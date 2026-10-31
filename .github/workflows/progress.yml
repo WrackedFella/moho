@@ -1,0 +1,75 @@
+name: Progress
+
+# Publishes the work-progress snapshot (D0068 in claude-skills): scripts/progress.sh builds
+# progress.json from issues, labels, PRs, reviews and Claude runs. The JSON is force-pushed
+# to the orphan `progress-data` branch, so `dev` gets no commits and any Claude session can
+# read it with the contents API, and is deployed with the page in site/progress to GitHub
+# Pages. Public by construction: no spend, no board Status, no secrets. No model call.
+#
+# Setup once: Settings > Pages > Source: GitHub Actions.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  issues: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: progress
+  cancel-in-progress: true
+
+jobs:
+  # The snapshot is published without the Pages environment, so a held or failed deploy
+  # never stops the JSON from reaching the data branch.
+  snapshot:
+    name: Snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build snapshot
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          scripts/progress.sh gather > out/facts.json
+          scripts/progress.sh build out/facts.json > out/progress.json
+          cp site/progress/* out/
+          rm out/facts.json
+          jq -r '"\(.items | length) items, \(.counts | tojson)"' out/progress.json
+      - name: Push data branch
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          cp out/progress.json "$d/"
+          cd "$d"
+          git init -q -b progress-data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add progress.json
+          git commit -qm "progress snapshot $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" progress-data
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+  deploy:
+    name: Deploy page
+    needs: snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
