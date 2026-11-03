@@ -1,0 +1,37 @@
+name: Ask owner
+
+# Mentions the repository owner when an issue or PR starts waiting for them, so the question
+# reaches them as a GitHub notification (scripts/ask-owner.sh). It runs after the workflows that
+# raise questions, because a label added with the default token starts no workflow.
+on:
+  workflow_run:
+    workflows: [Claude, Claude comment, PR review, Conflicts]
+    types: [completed]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+# Each run sweeps every open item, so one queued run covers any it replaces.
+concurrency:
+  group: ask-owner
+  cancel-in-progress: false
+
+jobs:
+  ask:
+    name: Ask
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ask-owner.sh
+      - name: Mention the owner on new questions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: scripts/ask-owner.sh sweep
