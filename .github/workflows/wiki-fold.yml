@@ -1,0 +1,65 @@
+name: Wiki fold
+
+# Shared wiki pages (CLAUDE.md, `Wiki shared pages`) are not edited by work-item PRs: each
+# PR writes a proposal file, `wiki/_proposals/<ID>.md`, so two PRs never conflict on the
+# page (claude-skills D0055). This workflow folds the proposals into their pages in one PR
+# a day and deletes them. With no proposal it makes no model call. The PR changes only
+# docs, so the PR review skips it and a person merges it. The action's own token opens the
+# PR (not the job's default token), so the PR's CI runs.
+on:
+  schedule:
+    - cron: '47 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: wiki-fold
+  cancel-in-progress: false
+
+jobs:
+  fold:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      # One fold PR at a time: a second would fold the same proposals again.
+      - name: Find proposals
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          n=$(find wiki/_proposals -maxdepth 1 -name '*.md' ! -name README.md 2>/dev/null | wc -l)
+          open=$(gh api "repos/$GH_REPO/pulls?state=open&base=dev&per_page=100" --jq '[.[] | select(.head.ref | startswith("wiki/fold-"))] | length')
+          if [ "$n" -eq 0 ]; then
+            echo "No proposals to fold." | tee -a "$GITHUB_STEP_SUMMARY"; echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif [ "$open" -gt 0 ]; then
+            echo "A fold PR is open; $n proposal(s) wait for it to merge." | tee -a "$GITHUB_STEP_SUMMARY"; echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: anthropics/claude-code-action@v1
+        if: steps.find.outputs.skip != 'true'
+        env:
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          plugin_marketplaces: https://github.com/WrackedFella/claude-skills.git
+          plugins: devflow@claude-skills
+          display_report: true
+          prompt: |
+            Run `/devflow:wiki fold`. Then, if it folded anything:
+            1. `git switch -c wiki/fold-$(date -u +%Y%m%d)`, commit the changed pages and the deleted proposal files as `docs(wiki): fold proposals`, and `git push -u origin HEAD`.
+            2. `gh pr create --base dev` with a body that lists each proposal folded and the page it changed. Do not merge it.
+            If the fold reported a block it could not apply, change nothing and stop.
+          claude_args: |
+            --max-turns 60
+            --append-system-prompt "This is a headless run that ends when you stop. Never end your turn with a status message."
+            --allowedTools "Bash(git:*),Bash(gh pr create:*),Bash(gh pr view:*),Bash(ls:*),Bash(cat:*),Bash(rg:*),Bash(grep:*),Bash(date:*),Edit,Write,Skill"
+            --disallowedTools "Bash(git push --force:*),Bash(git push -f:*),Bash(gh pr merge:*)"
