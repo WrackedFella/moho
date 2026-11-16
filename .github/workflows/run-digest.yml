@@ -1,0 +1,48 @@
+name: Run digest
+
+# Weekly regression alarm for the agent workflow, from production data only: the
+# orchestrate RUN-RECORDs of `claude.yml` joined with each issue's PR outcome (first
+# pr-review verdict, review rounds, merged or closed), per gate class, for this week and
+# the week before. It flags drift; it can't credit a change (no control arm), so a drop
+# is a reason to run an eval set (claude-skills D0069), not a finding.
+on:
+  schedule:
+    - cron: '17 12 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: run-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Digest
+        run: |
+          now=$(date -u +%s)
+          week=$(date -u -d @$((now - 7 * 86400)) +%Y-%m-%dT%H:%M:%SZ)
+          prev=$(date -u -d @$((now - 14 * 86400)) +%Y-%m-%dT%H:%M:%SZ)
+          RUN_RECORD_SINCE=$prev scripts/run-record.sh collect > "$RUNNER_TEMP/records.jsonl"
+          RUN_RECORD_SINCE=$prev scripts/run-record.sh pulls > "$RUNNER_TEMP/pulls.json"
+          scripts/run-record.sh outcome "$RUNNER_TEMP/pulls.json" < "$RUNNER_TEMP/records.jsonl" > "$RUNNER_TEMP/joined.jsonl"
+          {
+            echo "## Week from $week"
+            echo
+            jq -c --arg s "$week" 'select(.at >= $s)' "$RUNNER_TEMP/joined.jsonl" | scripts/run-record.sh digest
+            echo "## Week before ($prev to $week)"
+            echo
+            jq -c --arg s "$week" --arg p "$prev" 'select(.at >= $p and .at < $s)' "$RUNNER_TEMP/joined.jsonl" | scripts/run-record.sh digest
+          } >> "$GITHUB_STEP_SUMMARY"
