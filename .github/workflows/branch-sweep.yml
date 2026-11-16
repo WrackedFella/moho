@@ -1,0 +1,52 @@
+name: Branch sweep
+
+# Deletes the eval/ and eval-base/ branches orchestrate-eval.yml leaves behind (selection
+# rules: scripts/sweep-eval-branches.sh). Scoring reads run logs, so a branch is needed
+# only by a rereview. Merged PR branches are deleted by the repository's
+# delete-branch-on-merge setting; work branches are not swept.
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+    inputs:
+      days:
+        description: Age in days after which a replay branch is deleted
+        default: "7"
+      apply:
+        description: Delete (off lists what would go)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: branch-sweep
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      DAYS: ${{ inputs.days || '7' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts
+      - name: Delete stale eval branches
+        run: |
+          [[ $DAYS =~ ^[0-9]+$ ]] || { echo "::error::days must be a number"; exit 1; }
+          # Replays push to these branches while they run and a rereview reads them.
+          active=$(gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?per_page=50" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          [ "$active" -eq 0 ] || { echo "$active orchestrate-eval run(s) in flight; sweeping later."; exit 0; }
+          # Scheduled runs always delete; a manual run deletes only with `apply`.
+          apply=--apply
+          [ "${{ github.event_name }}" != workflow_dispatch ] || [ "${{ inputs.apply }}" = true ] || apply=
+          scripts/sweep-eval-branches.sh run "$DAYS" $apply
