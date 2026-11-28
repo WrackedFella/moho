@@ -31,6 +31,7 @@ pub mod sim;
 pub mod tag;
 pub mod tuning;
 pub mod wave;
+pub mod weapon_model;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
