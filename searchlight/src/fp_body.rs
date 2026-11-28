@@ -6,6 +6,7 @@ use std::sync::Arc;
 use glam::{Affine3A, Quat, Vec3};
 use moho_level::Model;
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
+use moho_level::humanoid::Bone;
 use searchlight_rules::{
     BodyPart, HeldBodyTuning, HeldClip, Lean, LeanReach, LeanSide, LeanTuning, PartOffset,
     body_pitch, held_clip, leaned_parts, pin_offset,
@@ -13,18 +14,13 @@ use searchlight_rules::{
 use thiserror::Error;
 
 use crate::TICK_HZ;
-use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under};
+use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_WALK_SPEED};
 
 /// How near the eye any bone but the head may come, in metres: more than twice the near plane.
 pub const CLEARANCE: f32 = 0.11;
-
-/// The bones the frame pose keys off, by their humanoid names.
-const PELVIS: &str = "pelvis";
-const SPINE: &str = "spine_01";
-const HEAD: &str = "head";
 
 /// The spine bones the aim pitch is shared over, those a model has, bottom first.
 const AIM_BONES: [&str; 3] = ["spine_01", "spine_02", "spine_03"];
@@ -56,11 +52,13 @@ fn node_index(model: &Model, name: &str) -> Option<usize> {
         .position(|node| node.name.as_deref() == Some(name))
 }
 
-/// The index of humanoid bone `name`, which every body the game draws has.
+/// The index of humanoid `bone`, which every body the game draws has: the first node with its
+/// name, as [`moho_level::humanoid::Humanoid`] resolves it.
 ///
 /// # Panics
 /// When `model` has no such node; [`crate::body::check`] refuses such a body at launch.
-fn bone(model: &Model, name: &str) -> usize {
+fn bone(model: &Model, bone: Bone) -> usize {
+    let name = bone.name();
     node_index(model, name)
         .unwrap_or_else(|| panic!("the player body was checked for the humanoid bone {name}"))
 }
@@ -203,7 +201,7 @@ pub fn frame_pose(
     let mut pitched = animator.clone();
     pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
     let mut nodes = pitched.pose(model).nodes().to_vec();
-    let head = bone(model, HEAD);
+    let head = bone(model, Bone::Head);
     lay_lean(model, &mut nodes, head, drawn.lean, lean);
     let standing =
         Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
@@ -220,7 +218,7 @@ fn lay_lean(model: &Model, nodes: &mut [Affine3A], head: usize, lean: Lean, tuni
     if lean.amount() == 0.0 {
         return;
     }
-    let pelvis = Vec3::from(nodes[bone(model, PELVIS)].translation);
+    let pelvis = Vec3::from(nodes[bone(model, Bone::Pelvis)].translation);
     let head = Vec3::from(nodes[head].translation);
     let upper: PartOffset = BodyPart::ALL
         .into_iter()
@@ -231,7 +229,7 @@ fn lay_lean(model: &Model, nodes: &mut [Affine3A], head: usize, lean: Lean, tuni
         upper.rotation,
         pelvis + upper.translation - upper.rotation * pelvis,
     );
-    let spine = bone(model, SPINE);
+    let spine = bone(model, Bone::Spine);
     for (index, node) in nodes.iter_mut().enumerate() {
         if is_under(model, index, spine) {
             *node = slide * *node;
@@ -448,23 +446,15 @@ pub(crate) fn play_for_speed(
     }
 }
 
-/// `model`'s node `index` by name, or by index when it has none.
-fn node_name(model: &Model, index: usize) -> String {
-    model.nodes()[index]
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("#{index}"))
-}
-
 /// Checks one tick's `pose` against `eye`. Lengths are checked from the pelvis down, below the
 /// clip's root motion; clearance covers every node but the head.
 fn check_tick(model: &Model, pose: &FramePose, eye: Vec3, tick: u32) -> Result<(), BobFault> {
     let nodes = model.nodes();
-    let pelvis = bone(model, PELVIS);
+    let pelvis = bone(model, Bone::Pelvis);
     // The one joint the stretch rule lets open: the lean slides the upper body rigidly off the
     // pelvis, so the root of the leaned upper body moves from its parent. Every other bone keeps
     // its rest length to its parent.
-    let lean_seam = bone(model, SPINE);
+    let lean_seam = bone(model, Bone::Spine);
     for (index, node) in nodes.iter().enumerate() {
         let Some(parent) = node.parent else {
             continue;
@@ -485,7 +475,7 @@ fn check_tick(model: &Model, pose: &FramePose, eye: Vec3, tick: u32) -> Result<(
             });
         }
     }
-    let head = bone(model, HEAD);
+    let head = bone(model, Bone::Head);
     for index in (0..nodes.len()).filter(|&index| index != head) {
         let distance = Vec3::from(pose.world(index).translation).distance(eye);
         if distance < CLEARANCE {

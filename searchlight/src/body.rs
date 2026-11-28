@@ -309,14 +309,19 @@ fn check_no_detached_mesh(
     let pelvis = humanoid.node(Bone::Pelvis);
     for mesh in model.meshes() {
         if mesh.skin.is_none() && !is_under(model, mesh.node, pelvis) {
-            let node = model.nodes()[mesh.node]
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("#{}", mesh.node));
+            let node = node_name(model, mesh.node);
             return Err(BodyError::DetachedMesh { file, node });
         }
     }
     Ok(())
+}
+
+/// `model`'s node `index` by name, or as `#index` when it has none.
+pub(crate) fn node_name(model: &Model, index: usize) -> String {
+    model.nodes()[index]
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("#{index}"))
 }
 
 /// The bones the first-person body must not show.
