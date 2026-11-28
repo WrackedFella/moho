@@ -2,6 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -213,6 +214,11 @@ impl<G, A: Clone> UiShell<G, A> {
     /// takes every input, releases included. `on_window_event` delegates here, so this is the
     /// platform-free part of that routing.
     pub fn route(&mut self, input: Input, pressed: bool, repeat: bool) -> Routing {
+        self.route_at(input, pressed, repeat, Instant::now())
+    }
+
+    /// `route` for an input that happened at `_at`, so a test can place two presses in time.
+    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, _at: Instant) -> Routing {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
@@ -222,7 +228,7 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
-            self.menu.click(self.cursor, size);
+            self.menu.click(self.cursor, size, false);
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
@@ -370,6 +376,7 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::time::Duration;
 
     use moho_input::bindings::Binding;
     use moho_input::bindings::{ActionMode, Modifiers, Trigger};
@@ -379,6 +386,7 @@ mod tests {
 
     use super::*;
     use crate::console::tests::Cmd;
+    use crate::lists::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, ListRow, RowAction};
     use crate::menu::Chevron;
     use crate::menu::{MenuEvent, MenuItem, MenuScreen, Slot};
     use crate::settings::{EngineSetting, EngineSettings};
@@ -448,6 +456,141 @@ mod tests {
                 MenuEvent::ActionPicked { .. } => None,
             })
             .collect()
+    }
+
+    const MEDKIT: [f64; 2] = [448.0, 72.0];
+    const BANDAGE: [f64; 2] = [448.0, 104.0];
+    const STONE: [f64; 2] = [832.0, 72.0];
+
+    fn item(label: &str, item: Choice, actions: Vec<RowAction<Choice>>) -> ListRow<Choice> {
+        ListRow {
+            label: label.to_owned(),
+            count: None,
+            tooltip: None,
+            item,
+            actions,
+            cell: None,
+        }
+    }
+
+    fn use_it() -> RowAction<Choice> {
+        RowAction {
+            label: "Use".to_owned(),
+            action: Choice::Settings,
+            target: ActionTarget::Itself,
+        }
+    }
+
+    /// Two lists in the 1280 by 720 window: the player's, whose rows are the medkit at
+    /// [`MEDKIT`] and the bandage at [`BANDAGE`], both with a "Use" action, and a crate with the
+    /// stone at [`STONE`].
+    fn lists_shell() -> UiShell<Cmd, Choice> {
+        let list = |id, rows| ItemList {
+            id: ListId(id),
+            title: String::new(),
+            layout: ListLayout::Rows,
+            rows,
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(
+                    1,
+                    vec![
+                        item("Medkit", Choice::Play, vec![use_it()]),
+                        item("Bandage", Choice::Settings, vec![use_it()]),
+                    ],
+                ),
+                list(2, vec![item("Stone", Choice::Quit, vec![])]),
+            ],
+            back: None,
+        });
+        shell
+    }
+
+    fn events(shell: &mut UiShell<Cmd, Choice>) -> Vec<MenuEvent<Choice>> {
+        shell.menu_mut().take_events()
+    }
+
+    /// The texts of the held row: those that start with the hold marker.
+    fn held_marks(shell: &mut UiShell<Cmd, Choice>) -> Vec<String> {
+        shell
+            .menu_mut()
+            .texts([1280.0, 720.0])
+            .into_iter()
+            .filter(|text| text.text.starts_with("» "))
+            .map(|text| text.text)
+            .collect()
+    }
+
+    #[test]
+    fn two_presses_within_300_ms_on_one_item_are_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let later = |millis| start + Duration::from_millis(millis);
+        let mut quick = lists_shell();
+        let mut slow = lists_shell();
+        let mut other_item = lists_shell();
+
+        cursor_at(&mut quick, MEDKIT);
+        quick.route_at(left, true, false, start);
+        quick.route_at(left, false, false, later(60));
+        quick.route_at(left, true, false, later(250));
+        cursor_at(&mut slow, MEDKIT);
+        slow.route_at(left, true, false, start);
+        slow.route_at(left, false, false, later(60));
+        slow.route_at(left, true, false, later(400));
+        cursor_at(&mut other_item, MEDKIT);
+        other_item.route_at(left, true, false, start);
+        other_item.route_at(left, false, false, later(60));
+        cursor_at(&mut other_item, BANDAGE);
+        other_item.route_at(left, true, false, later(250));
+
+        assert_eq!(
+            (events(&mut quick), held_marks(&mut quick)),
+            (
+                vec![MenuEvent::ActionPicked {
+                    action: Choice::Settings,
+                    item: Choice::Play,
+                    list: ListId(1),
+                    target: None,
+                }],
+                vec![]
+            ),
+            "the second press within 300 ms picks the first action and drops the hold"
+        );
+        assert_eq!(
+            (events(&mut slow), held_marks(&mut slow)),
+            (vec![], vec![]),
+            "400 ms apart is two clicks: the second lets go"
+        );
+        assert_eq!(
+            (events(&mut other_item), held_marks(&mut other_item)),
+            (vec![], vec![]),
+            "a press on another item is a click, not a double click"
+        );
+    }
+
+    #[test]
+    fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
+        let left = Input::Mouse(MouseButton::Left);
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, MEDKIT);
+        let press = shell.route(left, true, false);
+        cursor_at(&mut shell, STONE);
+        let release = shell.route(left, false, false);
+
+        assert_eq!((press, release), (Routing::Menu, Routing::Menu));
+        assert_eq!(
+            events(&mut shell),
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }]
+        );
     }
 
     #[test]

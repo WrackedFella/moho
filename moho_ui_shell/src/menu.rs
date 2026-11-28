@@ -1196,10 +1196,18 @@ impl<A: Clone> MenuStack<A> {
         }
     }
 
+    /// The left button let go at `point`: ends a slider drag and, on a lists screen, places a
+    /// dragged item where it was let go.
+    pub fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) {
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            self.events.extend(open.left_release(point, size));
+        }
+    }
+
     /// Chooses the row under `point` (see [`MenuStack::hover`]); a point over no row chooses
     /// nothing. A press on a slider row sets it from `point` and starts a drag that
     /// [`MenuStack::drag`] follows until the left button is released.
-    pub fn click(&mut self, point: [f32; 2], size: [f32; 2]) {
+    pub fn click(&mut self, point: [f32; 2], size: [f32; 2], _double: bool) {
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
             Some(Layer::Lists(open)) => {
@@ -1520,7 +1528,7 @@ mod tests {
             [640.0 - 120.5, ROW_Y[1]],
             [SIZE[0] - 1.0, ROW_Y[1]],
         ] {
-            stack.click(point, SIZE);
+            stack.click(point, SIZE, false);
         }
 
         assert_eq!(chosen(&mut stack), []);
@@ -1532,10 +1540,10 @@ mod tests {
         let mut stack = stack_of(main_screen());
         press(&mut stack, Key::ArrowDown);
 
-        stack.click([640.0, ROW_Y[2]], SIZE);
-        stack.click([640.0, ROW_Y[0]], SIZE);
-        stack.click([640.0 + 119.5, ROW_Y[1]], SIZE);
-        stack.click([640.0 - 119.5, ROW_Y[1]], SIZE);
+        stack.click([640.0, ROW_Y[2]], SIZE, false);
+        stack.click([640.0, ROW_Y[0]], SIZE, false);
+        stack.click([640.0 + 119.5, ROW_Y[1]], SIZE, false);
+        stack.click([640.0 - 119.5, ROW_Y[1]], SIZE, false);
 
         assert_eq!(
             chosen(&mut stack),
@@ -1567,8 +1575,8 @@ mod tests {
         let mut stack = stack_of(main_screen());
         let size = [1000.0, 400.0];
 
-        stack.click([500.0, 200.0], size);
-        stack.click([640.0, 360.0], size);
+        stack.click([500.0, 200.0], size, false);
+        stack.click([640.0, 360.0], size, false);
 
         assert_eq!(chosen(&mut stack), [Act::Settings]);
     }
@@ -1890,10 +1898,10 @@ mod tests {
         key_c(&mut by_enter_secondary, Key::Enter);
         key_c(&mut by_enter_secondary, Key::Q);
         let secondary = cell_point(&by_click_secondary, 1, SECONDARY_X);
-        by_click_secondary.click(secondary, SIZE);
+        by_click_secondary.click(secondary, SIZE, false);
         key_c(&mut by_click_secondary, Key::W);
         let primary = cell_point(&by_click_primary, 2, PRIMARY_X);
-        by_click_primary.click(primary, SIZE);
+        by_click_primary.click(primary, SIZE, false);
         key_c(&mut by_click_primary, Key::W);
 
         assert_eq!(
@@ -1956,11 +1964,11 @@ mod tests {
 
         key_c(&mut over_control, Key::Enter);
         let point = cell_point(&over_control, 1, SECONDARY_X);
-        over_control.click(point, SIZE);
+        over_control.click(point, SIZE, false);
         key_c(&mut over_control, Key::Q);
         key_c(&mut over_button, Key::Enter);
         let point = cell_point(&over_button, 1, 120.0);
-        over_button.click(point, SIZE);
+        over_button.click(point, SIZE, false);
 
         assert_eq!(
             over_control.take_events(),
@@ -2459,13 +2467,13 @@ mod tests {
         let slider_y = text_y(&pressed, volume.label());
         let apply_at = [640.0, text_y(&pressed, "Apply")];
 
-        pressed.click([592.0, slider_y], SIZE);
-        pressed.click(apply_at, SIZE);
-        dragged.click([592.0, slider_y], SIZE);
+        pressed.click([592.0, slider_y], SIZE, false);
+        pressed.click(apply_at, SIZE, false);
+        dragged.click([592.0, slider_y], SIZE, false);
         let dragging = dragged.is_dragging();
         dragged.drag([712.0, slider_y], SIZE);
         dragged.on_key(Input::Mouse(MouseButton::Left), false, false);
-        dragged.click(apply_at, SIZE);
+        dragged.click(apply_at, SIZE, false);
 
         let applied = |sound_effect_volume| {
             vec![MenuEvent::SettingsApplied(EngineSettings {
@@ -2476,6 +2484,32 @@ mod tests {
         assert!(dragging, "the press started a drag");
         assert_eq!(pressed.take_events(), applied(3.0));
         assert_eq!(dragged.take_events(), applied(8.0));
+    }
+
+    #[test]
+    fn a_left_release_still_ends_a_slider_drag() {
+        let volume = EngineSetting::SoundEffectVolume;
+        let mut stack = scrolled_settings_stack();
+        let slider_y = text_y(&stack, volume.label());
+        let apply_at = [640.0, text_y(&stack, "Apply")];
+
+        stack.click([592.0, slider_y], SIZE, false);
+        let dragging = stack.is_dragging();
+        stack.left_release([592.0, slider_y], SIZE);
+        let after_release = stack.is_dragging();
+        stack.drag([712.0, slider_y], SIZE);
+        stack.click(apply_at, SIZE, false);
+
+        assert!(dragging, "the press started a drag");
+        assert!(!after_release, "letting go of the left button ended it");
+        assert_eq!(
+            stack.take_events(),
+            [MenuEvent::SettingsApplied(EngineSettings {
+                sound_effect_volume: 3.0,
+                ..scrolled_base()
+            })],
+            "a move after the release leaves the slider where the press put it"
+        );
     }
 
     #[test]
@@ -2511,7 +2545,7 @@ mod tests {
             let mut stack = controls_stack(vec![control(0, [R, R]), control(1, [R, R])]);
             let point = cell_point(&stack, 1, offset);
 
-            stack.click(point, SIZE);
+            stack.click(point, SIZE, false);
             let capturing = stack.is_capturing();
             key_c(&mut stack, Key::Q);
 
@@ -2529,16 +2563,16 @@ mod tests {
 
         key_c(&mut primary_after_secondary, Key::ArrowRight);
         let point = cell_point(&primary_after_secondary, 0, PRIMARY_X);
-        primary_after_secondary.click(point, SIZE);
+        primary_after_secondary.click(point, SIZE, false);
         key_c(&mut primary_after_secondary, Key::Q);
         let point = cell_point(&secondary_after_primary, 0, SECONDARY_X);
-        secondary_after_primary.click(point, SIZE);
+        secondary_after_primary.click(point, SIZE, false);
         key_c(&mut secondary_after_primary, Key::Q);
         let point = cell_point(&at_cell_edge, 0, 440.0);
-        at_cell_edge.click(point, SIZE);
+        at_cell_edge.click(point, SIZE, false);
         key_c(&mut at_cell_edge, Key::Q);
         let point = cell_point(&below_cell_edge, 0, 439.5);
-        below_cell_edge.click(point, SIZE);
+        below_cell_edge.click(point, SIZE, false);
         key_c(&mut below_cell_edge, Key::Q);
 
         let q = Input::Key(Key::Q);
@@ -2675,7 +2709,7 @@ mod tests {
 
     /// A click at `point`; a capture it starts is answered with Q. Returns the events.
     fn click_and_settle(stack: &mut MenuStack<Bind>, point: [f32; 2]) -> Vec<MenuEvent<Bind>> {
-        stack.click(point, SIZE);
+        stack.click(point, SIZE, false);
         if stack.is_capturing() {
             key_c(stack, Key::Q);
         }
@@ -2723,7 +2757,7 @@ mod tests {
         key_c(&mut by_enter, Key::Enter);
         let enter_again = by_enter.take_events();
         let point = cell_point(&by_click, 1, 10.0);
-        by_click.click(point, SIZE);
+        by_click.click(point, SIZE, false);
         let after_click = by_click.take_events();
         let click_capturing = by_click.is_capturing();
         key_c(&mut by_click, Key::Q);
@@ -2943,7 +2977,7 @@ mod tests {
         press_all(&mut by_key, &[Key::ArrowDown; 3]);
         key_c(&mut by_key, Key::Enter);
         let point = cell_point(&by_click, 3, 120.0);
-        by_click.click(point, SIZE);
+        by_click.click(point, SIZE, false);
 
         assert_eq!(by_key.take_events(), [MenuEvent::Chosen(Bind::Reset)]);
         assert_eq!(by_click.take_events(), [MenuEvent::Chosen(Bind::Reset)]);
@@ -3104,7 +3138,7 @@ mod tests {
         press_all(&mut by_keys, &[Key::ArrowRight, Key::ArrowRight]);
         let by_keys_events = act(&mut by_keys);
         let point = cell_point(&by_click, 1, MODE_X);
-        by_click.click(point, SIZE);
+        by_click.click(point, SIZE, false);
         let click_capturing = by_click.is_capturing();
         let by_click_events = by_click.take_events();
         let plain_point = cell_point(&plain, 0, MODE_X);
@@ -3131,7 +3165,7 @@ mod tests {
         assert!(!click_capturing, "the empty column starts no capture");
         assert_eq!(by_click_events, []);
         let mut plain = plain;
-        plain.click(plain_point, SIZE);
+        plain.click(plain_point, SIZE, false);
         assert!(!plain.is_capturing());
         assert_eq!(plain.take_events(), [], "outside the row of a plain screen");
     }
@@ -3615,7 +3649,7 @@ mod tests {
                 Key::Backspace,
             ],
         );
-        stack.click(point, SIZE);
+        stack.click(point, SIZE, false);
         stack.hover(point, SIZE);
         stack.right_click(point, SIZE);
         let capturing = stack.is_capturing();
@@ -3656,7 +3690,7 @@ mod tests {
             let mut stack = controls_stack(rows());
             let point = cell_point(&stack, row, offset);
 
-            stack.click(point, SIZE);
+            stack.click(point, SIZE, false);
             let capturing = stack.is_capturing();
             key_c(&mut stack, Key::Q);
 
@@ -3709,7 +3743,7 @@ mod tests {
             let on_empty = cell_point(&without, 1, offset);
 
             let reported = click_and_settle(&mut with_mode, on_mode);
-            without.click(on_empty, SIZE);
+            without.click(on_empty, SIZE, false);
             let capturing = without.is_capturing();
 
             assert_eq!(
@@ -3876,7 +3910,7 @@ mod tests {
         fn click_row(stack: &mut MenuStack<Act>, setting: EngineSetting) {
             let row = row_of(stack, MenuItem::Setting(setting));
             let centre = row_centre(stack, row);
-            stack.click(centre, SIZE);
+            stack.click(centre, SIZE, false);
         }
 
         /// Presses Apply and returns the one event it emits.
@@ -4180,7 +4214,7 @@ mod tests {
             let row = row_of(stack, MenuItem::Setting(setting));
             let y = row_centre(stack, row)[1];
             let x = track_x(stack, setting, fraction);
-            stack.click([x, y], SIZE);
+            stack.click([x, y], SIZE, false);
         }
 
         #[test]
@@ -4330,7 +4364,7 @@ mod tests {
         fn press_band(stack: &mut MenuStack<Act>, key: &str, fraction: f32) {
             let rect = rect_of(stack, game_row(stack, key));
             let x = rect.min[0] + fraction * (rect.max[0] - rect.min[0]);
-            stack.click([x, (rect.min[1] + rect.max[1]) / 2.0], SIZE);
+            stack.click([x, (rect.min[1] + rect.max[1]) / 2.0], SIZE, false);
         }
 
         fn drag_band(stack: &mut MenuStack<Act>, key: &str, fraction: f32) {
@@ -4937,7 +4971,7 @@ mod tests {
         stack.push(screen);
         let mut flipped = MenuStack::new();
         flipped.push(mixed_screen());
-        flipped.click(rect_centre(&rects[1]), SIZE);
+        flipped.click(rect_centre(&rects[1]), SIZE, false);
 
         let nodes = stack.row_nodes(SIZE);
         let after_click = flipped.row_nodes(SIZE);
