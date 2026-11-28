@@ -25,7 +25,10 @@ pub use console::{CONSOLE_BINDING, Console, Routing};
 pub use host::UiShell;
 pub use image::{ScreenImage, ScreenImageError, ScreenImageId};
 pub use layers::UiLayers;
-pub use lists::{ActionTarget, ItemList, ItemLists, ListId, ListRow, RowAction, RowRef};
+pub use lists::{
+    ActionTarget, GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout, ListRow, RowAction,
+    RowRef,
+};
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
 pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 pub use text::{Anchor, ScreenText, ScreenTextError};
