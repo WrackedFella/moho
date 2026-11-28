@@ -808,6 +808,91 @@ fn setting_a_target_with_a_non_finite_up_panics_in_debug_builds() {
     );
 }
 
+#[test]
+fn an_up_opposed_to_the_sole_keeps_the_bones_finite_and_rigid() {
+    let (_dir, model) = load();
+    let feet = feet_for(&model, 0.3);
+    let unplanted = standing(&model);
+    let clip = unplanted.pose(&model);
+    // High enough that the flipped foot's ankle is within the leg's reach.
+    let goal = origin(&clip, feet.left.sole) + Vec3::new(0.0, 0.12, 0.0);
+
+    for weight in [1.0, 0.5] {
+        let pose = planting(
+            &unplanted,
+            feet,
+            Some(target(goal, Vec3::NEG_Y)),
+            None,
+            weight,
+        )
+        .pose(&model);
+
+        for node in pose.nodes() {
+            assert!(
+                node.to_cols_array().iter().all(|v| v.is_finite()),
+                "weight {weight}: {node:?}"
+            );
+        }
+        let leg = feet.left;
+        for (parent, child) in [
+            (leg.thigh, leg.calf),
+            (leg.calf, leg.foot),
+            (leg.foot, leg.sole),
+        ] {
+            let (was, is) = (length(&clip, parent, child), length(&pose, parent, child));
+            assert!(
+                (was - is).abs() <= EPSILON,
+                "weight {weight}, {parent}->{child}: {was} != {is}"
+            );
+        }
+        if weight == 1.0 {
+            assert_near(origin(&pose, leg.sole), goal, "sole at the goal");
+            assert_near(up_of(&pose, leg.sole), Vec3::NEG_Y, "sole faces down");
+        }
+    }
+}
+
+#[test]
+fn the_right_knee_stays_in_the_clip_leg_plane_and_the_left_leg_is_untouched() {
+    let (_dir, model) = load();
+    let feet = feet_for(&model, 0.3);
+    let unplanted = standing(&model);
+    let clip = unplanted.pose(&model);
+    let leg = feet.right;
+    let goal = origin(&clip, leg.sole) + Vec3::new(0.0, 0.1, 0.0);
+    let planting = planting(&unplanted, feet, None, Some(target(goal, Vec3::Y)), 1.0);
+
+    let pose = planting.pose(&model);
+
+    assert_near(origin(&pose, leg.sole), goal, "right sole");
+    let hip = origin(&clip, leg.thigh);
+    let normal = (origin(&clip, leg.calf) - hip)
+        .cross(origin(&clip, leg.foot) - hip)
+        .normalize();
+    let off_plane = (origin(&pose, leg.calf) - hip).dot(normal);
+    assert!(
+        off_plane.abs() <= EPSILON,
+        "the knee is {off_plane} off the plane"
+    );
+    assert!(
+        origin(&pose, leg.calf).distance(origin(&clip, leg.calf)) > 1e-3,
+        "the right knee bent"
+    );
+    let left = feet.left.thigh;
+    let mut compared = 0;
+    for node in 0..model.nodes().len() {
+        if node == left || is_below(&model, node, left) {
+            assert_eq!(
+                pose.nodes()[node].to_cols_array().map(f32::to_bits),
+                clip.nodes()[node].to_cols_array().map(f32::to_bits),
+                "left leg node {node}"
+            );
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 4, "thigh, calf, foot and sole");
+}
+
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "up")]

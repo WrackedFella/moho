@@ -335,5 +335,119 @@ mod tests {
             prop_assert!(origin(&planted, PELVIS).y <= origin(&clip, PELVIS).y + 1e-6);
             prop_assert!(origin(&planted, PELVIS).y >= origin(&clip, PELVIS).y - 0.3 - 1e-4);
         }
+
+        #[test]
+        fn any_weight_keeps_lengths_finite_nodes_and_a_bounded_pelvis_drop(
+            weight in 0.001_f32..=1.0,
+            left in foot(),
+            right in prop::option::of(foot()),
+        ) {
+            let (model, clip) = rig();
+            let targets = [
+                Some(FootTarget { point: left.0, up: left.1 }),
+                right.map(|(point, up)| FootTarget { point, up }),
+            ];
+
+            let planted = plant(&model, clip.clone(), &feet(), targets, weight);
+
+            for node in planted.nodes() {
+                prop_assert!(node.to_cols_array().iter().all(|v| v.is_finite()), "{node:?}");
+            }
+            for leg in [LEFT, RIGHT] {
+                for (parent, child) in [(leg.thigh, leg.calf), (leg.calf, leg.foot), (leg.foot, leg.sole)] {
+                    let (was, is) = (length(&clip, parent, child), length(&planted, parent, child));
+                    prop_assert!((was - is).abs() <= 1e-3, "{parent}->{child}: {was} != {is}");
+                }
+            }
+            let dropped = origin(&clip, PELVIS).y - origin(&planted, PELVIS).y;
+            prop_assert!(dropped >= -1e-6, "the pelvis rose by {}", -dropped);
+            prop_assert!(dropped <= weight * 0.3 + 1e-4, "dropped {dropped} at weight {weight}");
+        }
+    }
+
+    /// Two legs whose thigh and calf are both 0.4031 m, so the reach has no inner bound.
+    fn equal_rig() -> (Model, Pose) {
+        let at = |x: f32, y: f32, z: f32| Affine3A::from_translation(Vec3::new(x, y, z));
+        let rests = [
+            at(0.0, 1.0, 0.0),
+            at(-0.1, 0.95, 0.0),
+            at(-0.1, 0.6, 0.2),
+            at(-0.1, 0.25, 0.0),
+            at(-0.1, 0.2, 0.05),
+            at(0.1, 0.95, 0.0),
+            at(0.1, 0.6, 0.2),
+            at(0.1, 0.25, 0.0),
+            at(0.1, 0.2, 0.05),
+        ];
+        let parents = [
+            None,
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(0),
+            Some(5),
+            Some(6),
+            Some(7),
+        ];
+        let nodes = rests
+            .iter()
+            .zip(parents)
+            .map(|(&rest, parent)| ModelNode {
+                name: None,
+                parent,
+                local: parent.map_or(rest, |p: usize| rests[p].inverse() * rest),
+                rest,
+            })
+            .collect();
+        (
+            Model::for_tests(nodes, Vec::new()),
+            Pose::new(rests.to_vec()),
+        )
+    }
+
+    #[test]
+    fn equal_length_legs_with_the_goal_on_or_next_to_the_hip_stay_finite_and_rigid() {
+        let (model, clip) = equal_rig();
+        let hip = Vec3::new(-0.1, 0.95, 0.0);
+        let ankle_to_sole = Vec3::new(0.0, -0.05, 0.05);
+        assert!(
+            (length(&clip, LEFT.thigh, LEFT.calf) - length(&clip, LEFT.calf, LEFT.foot)).abs()
+                < 1e-6,
+            "the fixture's segments are equal"
+        );
+
+        for offset in [Vec3::ZERO, Vec3::new(1e-7, 0.0, 0.0)] {
+            let target = FootTarget {
+                point: hip + ankle_to_sole + offset,
+                up: Vec3::Y,
+            };
+
+            let planted = plant(&model, clip.clone(), &feet(), [Some(target), None], 1.0);
+
+            for node in planted.nodes() {
+                assert!(
+                    node.to_cols_array().iter().all(|v| v.is_finite()),
+                    "offset {offset}: {node:?}"
+                );
+            }
+            for leg in [LEFT, RIGHT] {
+                for (parent, child) in [
+                    (leg.thigh, leg.calf),
+                    (leg.calf, leg.foot),
+                    (leg.foot, leg.sole),
+                ] {
+                    let (was, is) = (
+                        length(&clip, parent, child),
+                        length(&planted, parent, child),
+                    );
+                    assert!(
+                        (was - is).abs() <= 1e-3,
+                        "offset {offset}, {parent}->{child}: {was} != {is}"
+                    );
+                }
+            }
+            assert!(origin(&planted, PELVIS).y <= origin(&clip, PELVIS).y + 1e-6);
+        }
     }
 }
