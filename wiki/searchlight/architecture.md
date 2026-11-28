@@ -53,7 +53,7 @@ flowchart LR
 | `shot` | `resolve_shot`: first tagged surface along a `ShotRay` in the `PhysicsWorld`; `passes_within`: whether a shot segment comes within a radius of a point |
 | `brain` | `Brain`: the enemy state machine (`Patrol`, `Engage`, `Cover`, `Chase`), pure over `glam` types; `Percept` and a `steer` function in, `Intent` out; `EnemyTuning` holds its numbers; `EnemyTuning::graded` scales reaction, cooldown and aim error by a `Grade` ([enemies](#5-enemies)) |
 | `cover` | `pick` and `offer`: choose the nearest free cover point an enemy under fire should run to, using world-only rays (level geometry and placed controls count as world) against the player (`Threat`) |
-| `body` | `check(assets, eye_height)`: validates the three character files (`BODY`, `PLAYER_BODY`, `HEAD` under `characters/mannequin/`), returning a `BodyReport` or a `BodyError` naming the file. Each full body must load as a humanoid (all `Bone::ALL` joints, every clip in `CLIPS`, finite poses, no mesh on no bone); the player body carries no mesh on `head` or `neck_01`; the head model has an `attach` node; the full body's standing head sits within 0.05 m of `eye_height`. Run it with `cargo run -p searchlight --example check_body -- <art folder>` (no folder checks the shipped placeholders); the files come from `just assets` ([assets README](../../searchlight/assets/README.md)) |
+| `body` | `check(assets, eye_height)`: validates the three character files (`BODY`, `PLAYER_BODY`, `HEAD` under `characters/mannequin/`), returning a `BodyReport` or a `BodyError` naming the file. Each full body must load as a humanoid (all `Bone::ALL` joints, every clip in `CLIPS`, finite poses, no mesh on no bone); the player body carries no mesh on `head` or `neck_01`; the head model has an `attach` node; the full body's standing head sits within 0.05 m of `eye_height`. Run it with `cargo run -p searchlight --example check_body -- <art folder>` (no folder checks the shipped placeholders), which then runs the head bob check on the player body ([held body](#12-held-body)); the files come from `just assets` ([assets README](../../searchlight/assets/README.md)) |
 | `fp_body` | The body the player sees ([held body](#12-held-body)): `HeldModels` (body, rifle, magazine), `frame_pose`, `play_for_speed`, `aim_chain`, the head bob check |
 | `sim` | `SearchlightSim`: player character and body, `Loadout` (rifle, `Rig` of spare magazines, backpack and inventory), dummies and enemies; a dead enemy leaves a body holding `SimConfig::remains_for` its grade, which the player searches and loots ([looting](#10-looting)); emits `Feedback`; counts player kills |
 | `wave` | `WaveTuning` (first wave size, growth per wave, points per kill, grade mix; zero size or growth is refused) and `WaveState` (running wave, enemies still to spawn, the wave's grades, score) as plain numbers, no physics; `step` scores and spawns, `call_next` begins the next wave |
@@ -128,8 +128,8 @@ The title status line appends `GOD MODE` (`hud::god_mode_text`).
 
 ## 3 Tick
 
-`SearchlightSim::tick(command, dt)` lets the enemies perceive and move, moves the player character
-(slower while a lean is held), steps the physics world, blends the player's lean ([posture](#8-posture)),
+`SearchlightSim::tick(command, dt)` advances the player body's clips ([held body](#12-held-body)), lets the enemies perceive and move, moves the player character
+(slower while a lean is held), steps the physics world, gives the player body the clip and pitch of the moved player, blends the player's lean ([posture](#8-posture)),
 steps the player's rounds in flight ([shot path](#6-shot-path)), applies weapon actions (a pull adds a round that first steps next
 tick), then resolves the shots the enemies decided on and removes enemies that died. The rifle is in one state at a time (ready, cooling down
 after a shot, reloading); cooldown and reload are tick counts. A reload takes `reload_ticks`, plus

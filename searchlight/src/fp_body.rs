@@ -968,7 +968,7 @@ mod tests {
     /// tick 0 and then reported too close at a later tick.
     fn assert_probe_caught_later(probe: &str, offset: [f32; 3]) {
         // The head bone is 0.65 m above the pelvis and the eye 0.03 m above the head bone, so the
-        // probe is sqrt(0.30^2 + 0.03^2) = 0.3015 m from the eye standing: clear of the 0.12 m.
+        // probe is sqrt(0.30^2 + 0.03^2) = 0.3015 m from the eye standing: clear of CLEARANCE.
         let model = body_with_probe(probe, offset);
 
         let result = bob_check(&model, &BobRun::shipped());
