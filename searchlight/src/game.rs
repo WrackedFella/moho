@@ -8253,8 +8253,76 @@ mod tests {
 
         let paint = painted(&mut game);
 
-        assert_eq!(paint, painted_prompt_reading("[F] Searching"));
+        assert_eq!(paint, painted_prompt_reading("[F] Searching [-----]"));
         assert_ne!(paint, painted_prompt_reading("[F] Search"));
+    }
+
+    #[test]
+    fn the_prompt_shows_three_steps_at_sixty_percent_of_the_search() {
+        let (mut game, mut clock) = game_beside_a_body();
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &press);
+        for _ in 0..4 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        assert_eq!(
+            game.sim().search_progress(),
+            Some(crate::sim::SearchProgress {
+                elapsed: 4,
+                total: 6
+            })
+        );
+
+        let paint = painted(&mut game);
+
+        assert_eq!(paint, painted_prompt_reading("[F] Searching [###--]"));
+    }
+
+    #[test]
+    fn looking_away_mid_search_paints_no_readout() {
+        let (mut game, mut clock) = game_beside_a_body();
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &press);
+        tick_with(&mut game, &mut clock, &turn_around());
+        assert_eq!(game.sim().search_progress(), None, "the search went on");
+
+        let paint = painted(&mut game);
+
+        assert_eq!(paint, painted(&mut game_beside_a_body_looking_away()));
+    }
+
+    /// A fresh game beside a body with the view turned off it, to compare against.
+    fn game_beside_a_body_looking_away() -> SearchlightGame {
+        let (mut game, mut clock) = game_beside_a_body();
+        tick_with(&mut game, &mut clock, &turn_around());
+        game
+    }
+
+    #[test]
+    fn reopening_a_searched_body_paints_no_readout() {
+        let (mut game, mut clock) = game_beside_a_body();
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &press);
+        for _ in 0..8 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        assert!(game.sim().looting().is_some(), "the search never finished");
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        game.route_input(&mut ctx, TAB, true, false);
+        tick_with(&mut game, &mut clock, &press);
+
+        assert_eq!(game.sim().search_progress(), None);
+        assert_eq!(game.sim().searching(), None);
     }
 
     #[test]

@@ -5908,6 +5908,80 @@ mod tests {
         }
     }
 
+    /// A sim looking at a body whose search takes `ticks`.
+    fn sim_to_search_for(ticks: u32) -> SearchlightSim {
+        let mut config = loot_config(two_magazines());
+        config.search_ticks = ticks;
+        let mut sim = sim_with_a_body(config, &[]);
+        look_down_at_the_body(&mut sim);
+        sim
+    }
+
+    #[test]
+    fn search_progress_counts_from_the_press() {
+        let mut sim = sim_to_search_for(10);
+        assert_eq!(sim.search_progress(), None, "no search before the press");
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 0,
+                total: 10
+            })
+        );
+
+        for elapsed in 1..=3 {
+            sim.tick(&idle(), DT);
+            assert_eq!(
+                sim.search_progress(),
+                Some(SearchProgress { elapsed, total: 10 })
+            );
+        }
+    }
+
+    #[test]
+    fn changing_search_ticks_mid_search_keeps_the_started_total() {
+        let mut sim = sim_to_search_for(10);
+        sim.tick(&using(), DT);
+        sim.tick(&idle(), DT);
+
+        sim.origin.1.search_ticks = 40;
+        sim.tick(&idle(), DT);
+
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 2,
+                total: 10
+            })
+        );
+    }
+
+    #[test]
+    fn a_cancelled_search_has_no_progress() {
+        let mut sim = sim_to_search_for(90);
+        sim.tick(&using(), DT);
+        assert!(sim.search_progress().is_some());
+
+        for _ in 0..60 {
+            sim.tick(&backing_away(), DT);
+        }
+
+        assert_eq!(sim.search_progress(), None);
+    }
+
+    #[test]
+    fn reopening_a_searched_body_has_no_progress() {
+        let mut sim = looting_sim(loot_config(two_magazines()));
+        sim.tick(&asking(InventoryCommand::Close), DT);
+
+        sim.tick(&using(), DT);
+
+        assert_eq!(sim.looting(), Some(0));
+        assert_eq!(sim.search_progress(), None);
+    }
+
     #[test]
     fn an_inventory_move_applies_with_no_body_being_looted() {
         let mut config = test_config(rifle_with(30), vec![]);
