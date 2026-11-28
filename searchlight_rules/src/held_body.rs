@@ -88,6 +88,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_nan_or_negative_speed_holds_idle() {
+        let tuning = starting();
+
+        assert_eq!(held_clip(f32::NAN, &tuning), HeldClip::Idle);
+        assert_eq!(held_clip(-1.0, &tuning), HeldClip::Idle);
+    }
+
     proptest! {
         #[test]
         fn body_pitch_clamps_to_limits_and_passes_inside(

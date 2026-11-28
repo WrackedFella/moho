@@ -7008,6 +7008,41 @@ mod tests {
         assert!(sim.player_pose().is_none());
         assert!(sim.player_animator().is_none());
     }
+
+    #[test]
+    fn a_restarted_sim_poses_the_player_like_a_fresh_one() {
+        let (mut restarted, _) = held_sim();
+        let (mut fresh, _) = held_sim();
+        hold(&mut restarted, &walk_forward(), 40);
+        hold(&mut restarted, &turning(0.3, 0.4), 5);
+        restarted.kill_player();
+        let restart = SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        };
+        restarted.tick(&restart, DT);
+        assert!(!restarted.player_body().is_dead());
+        assert_eq!(restarted.player_pose(), fresh.player_pose());
+        let script: Vec<SearchlightCommand> = (0..90)
+            .map(|tick| match tick / 30 {
+                0 => walk_forward(),
+                1 => turning(0.01, 0.02),
+                _ => idle(),
+            })
+            .collect();
+
+        for (tick, command) in script.iter().enumerate() {
+            restarted.tick(command, DT);
+            fresh.tick(command, DT);
+
+            assert_eq!(
+                restarted.player_pose(),
+                fresh.player_pose(),
+                "tick {tick} after the restart"
+            );
+        }
+        assert_eq!(restarted.player_animator(), fresh.player_animator());
+    }
 }
 
 #[cfg(test)]

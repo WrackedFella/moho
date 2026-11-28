@@ -1031,4 +1031,115 @@ mod tests {
             .expect_err("the check fails")
             .to_string()
     }
+
+    /// The placeholder body whose `rifle_walk` also writes `bone`'s translation, using the keys
+    /// another clip (a crouch or prone) writes to the pelvis: a translation that is not the
+    /// bone's own offset from its parent.
+    fn body_with_walk_pulling(bone: &str) -> Model {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let animations = json["animations"].as_array_mut().expect("animations");
+            let mut keys = None;
+            for animation in animations.iter() {
+                for channel in animation["channels"].as_array().expect("channels") {
+                    if channel["target"]["path"] == "translation" && keys.is_none() {
+                        let sampler = &animation["samplers"]
+                            [channel["sampler"].as_u64().expect("sampler index") as usize];
+                        keys = Some((sampler["input"].clone(), sampler["output"].clone()));
+                    }
+                }
+            }
+            let (input, output) = keys.expect("some placeholder clip writes a translation");
+            let target = json["nodes"]
+                .as_array()
+                .expect("nodes")
+                .iter()
+                .position(|node| node["name"] == bone)
+                .expect("the body has the bone");
+            let walk = json["animations"]
+                .as_array_mut()
+                .expect("animations")
+                .iter_mut()
+                .find(|animation| animation["name"] == "rifle_walk")
+                .expect("rifle_walk");
+            let sampler = walk["samplers"].as_array().expect("samplers").len();
+            walk["samplers"]
+                .as_array_mut()
+                .expect("samplers")
+                .push(serde_json::json!({
+                    "input": input,
+                    "output": output,
+                    "interpolation": "LINEAR"
+                }));
+            walk["channels"]
+                .as_array_mut()
+                .expect("channels")
+                .push(serde_json::json!({
+                    "sampler": sampler,
+                    "target": { "node": target, "path": "translation" }
+                }));
+        });
+        let dir = tempfile::tempdir().expect("temp folder");
+        let path = dir.path().join("body.glb");
+        std::fs::write(&path, edited).expect("temp body");
+        load_model(&path).expect("the edited body loads")
+    }
+
+    fn assert_stretch_names(bone: &str) {
+        let model = body_with_walk_pulling(bone);
+
+        let result = bob_check(&model, &BobRun::shipped());
+
+        let Err(BobFault::Stretched {
+            tick,
+            bone: named,
+            rest,
+            posed,
+        }) = result
+        else {
+            panic!("expected {bone} to stretch, got {result:?}");
+        };
+        assert_eq!(named, bone);
+        assert_eq!(tick, 20, "the first walking tick of the run");
+        assert!((rest - posed).abs() > 1e-3, "{rest} vs {posed}");
+    }
+
+    #[test]
+    fn bob_check_reports_a_stretched_leg_bone() {
+        assert_stretch_names("calf_l");
+    }
+
+    #[test]
+    fn bob_check_reports_a_stretched_upper_body_joint_other_than_the_lean_seam() {
+        assert_stretch_names("neck_01");
+        assert_stretch_names("hand_r");
+    }
+
+    #[test]
+    fn a_model_with_no_spine_bones_has_an_empty_aim_chain_and_still_poses() {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let spine = json["nodes"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|node| node["name"] == "spine_01")
+                .expect("the body has spine_01");
+            spine["name"] = serde_json::json!("torso_bone");
+        });
+        let dir = tempfile::tempdir().expect("temp folder");
+        let path = dir.path().join("body.glb");
+        std::fs::write(&path, edited).expect("temp body");
+        let model = load_model(&path).expect("the edited body loads");
+
+        let chain = aim_chain(&model);
+        let animator = animator(&model);
+        let level = posed(&model, &animator, &drawn(0.0, Lean::default()));
+        let up = posed(&model, &animator, &drawn(0.5, Lean::default()));
+
+        assert!(chain.is_empty(), "{chain:?}");
+        for (i, (a, b)) in level.nodes().iter().zip(up.nodes()).enumerate() {
+            assert!(a.abs_diff_eq(*b, 1e-6), "pitch moved node {i}");
+        }
+    }
 }
