@@ -511,12 +511,14 @@ mod tests {
     use crate::test_support::edit_glb_json;
 
     const LIMIT: f32 = FRAC_PI_4;
+    const EYE_AHEAD: f32 = 0.10;
 
     fn held() -> HeldBodyTuning {
         HeldBodyTuning {
             walk_from: 0.3,
             up_limit: LIMIT,
             down_limit: LIMIT,
+            eye_ahead: EYE_AHEAD,
         }
     }
 
@@ -795,7 +797,7 @@ mod tests {
     }
 
     #[test]
-    fn the_body_stands_on_the_feet_turned_by_the_yaw_with_its_head_under_the_eye() {
+    fn the_body_stands_on_the_feet_turned_by_the_yaw_with_its_head_just_behind_the_eye() {
         let model = load(PLAYER_BODY);
         let animator = animator(&model);
         let floor = 0.3;
@@ -808,8 +810,11 @@ mod tests {
         let pose = posed(&model, &animator, &drawn);
 
         let head = pose.world(node(&model, "head")).translation;
-        assert!((head.x - drawn.eye.x).abs() < 1e-3, "{head:?}");
-        assert!((head.z - drawn.eye.z).abs() < 1e-3, "{head:?}");
+        // Facing yaw 0.7 the body's forward is (sin 0.7, 0, cos 0.7); the head sits EYE_AHEAD
+        // behind the eye along it.
+        let spot = drawn.eye - Vec3::new(0.7_f32.sin(), 0.0, 0.7_f32.cos()) * EYE_AHEAD;
+        assert!((head.x - spot.x).abs() < 1e-3, "{head:?} vs {spot:?}");
+        assert!((head.z - spot.z).abs() < 1e-3, "{head:?} vs {spot:?}");
         let rest_y = |name: &str| model.node(name).expect("a bone").rest.translation.y;
         for bone in ["foot_l", "foot_r"] {
             let at = pose.world(node(&model, bone)).translation;
@@ -964,11 +969,12 @@ mod tests {
         load_model(&path).expect("the edited body loads")
     }
 
-    /// Checks that `probe`, 0.30 m from the head at head height standing, is clear of the eye at
-    /// tick 0 and then reported too close at a later tick.
+    /// Checks that `probe`, 0.30 m from the eye at the head's height standing, is clear of the eye
+    /// at tick 0 and then reported too close at a later tick.
     fn assert_probe_caught_later(probe: &str, offset: [f32; 3]) {
-        // The head bone is 0.65 m above the pelvis and the eye 0.03 m above the head bone, so the
-        // probe is sqrt(0.30^2 + 0.03^2) = 0.3015 m from the eye standing: clear of CLEARANCE.
+        // The head bone is 0.65 m above the pelvis, 0.03 m below the eye and 0.10 m behind it, so
+        // a probe 0.10 m ahead of the head and 0.30 m to a side or ahead of that is
+        // sqrt(0.30^2 + 0.03^2) = 0.3015 m from the eye standing: clear of CLEARANCE.
         let model = body_with_probe(probe, offset);
 
         let result = bob_check(&model, &BobRun::shipped());
@@ -988,17 +994,17 @@ mod tests {
 
     #[test]
     fn bob_check_reports_a_bone_that_only_the_lean_brings_close() {
-        // 0.30 m to the body's right (-X) of the head. A full right lean moves the eye 0.35 m
+        // 0.30 m to the body's right (-X) of the eye. A full right lean moves the eye 0.35 m
         // right while this bone, below the spine, stays: 0.05 m across and 0.03 m up.
-        assert_probe_caught_later("probe_right", [-0.30, 0.65, 0.0]);
+        assert_probe_caught_later("probe_right", [-0.30, 0.65, 0.10]);
     }
 
     #[test]
     fn bob_check_reports_a_bone_the_look_down_brings_close() {
-        // 0.30 m ahead of the head. Looking down 45 degrees bends the spine and carries the head
+        // 0.30 m ahead of the eye. Looking down 45 degrees bends the spine and carries the head
         // 0.5 * sin 45 = 0.35 m forward; the pin slides the body back by that, so this bone ends
         // 0.05 m behind the eye and 0.03 m below it.
-        assert_probe_caught_later("probe_forward", [0.0, 0.65, 0.30]);
+        assert_probe_caught_later("probe_forward", [0.0, 0.65, 0.40]);
     }
 
     fn result_message(model: &Model, run: &BobRun) -> String {

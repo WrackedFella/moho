@@ -1,5 +1,5 @@
 //! Held body rules: which clip the body the player sees plays, how far the rifle pitches with the
-//! view, and where the body stands so its head sits under the eye.
+//! view, and where the body stands so its head sits just behind the eye.
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,9 @@ pub struct HeldBodyTuning {
     pub up_limit: f32,
     /// The most the body pitches down with the view, in radians.
     pub down_limit: f32,
+    /// How far the eye sits ahead of the head bone, in metres, along the level forward: the head
+    /// bone is the skull's centre, and the eyes are in front of it.
+    pub eye_ahead: f32,
 }
 
 /// The clip for a player moving `horizontal_speed` m/s along the ground: walk at or above
@@ -40,11 +43,20 @@ pub fn body_pitch(view_pitch: f32, tuning: &HeldBodyTuning) -> f32 {
     view_pitch.clamp(-tuning.down_limit, tuning.up_limit)
 }
 
-/// The horizontal vector that moves a body whose posed head bone is at `head` so the bone sits
-/// under `eye`. Its Y is always 0, so the feet stay on the floor.
+/// Where the head bone sits for an eye at `eye` looking along `forward`: `tuning.eye_ahead` behind
+/// the eye along the level part of `forward`, at the eye's height. A `forward` with no level part
+/// (straight up or down) leaves the spot at the eye.
 #[must_use]
-pub fn pin_offset(head: Vec3, eye: Vec3) -> Vec3 {
-    Vec3::new(eye.x - head.x, 0.0, eye.z - head.z)
+pub fn head_spot(eye: Vec3, forward: Vec3, tuning: &HeldBodyTuning) -> Vec3 {
+    let level = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
+    eye - level * tuning.eye_ahead
+}
+
+/// The horizontal vector that moves a body whose posed head bone is at `head` so the bone sits
+/// under `spot`. Its Y is always 0, so the feet stay on the floor.
+#[must_use]
+pub fn pin_offset(head: Vec3, spot: Vec3) -> Vec3 {
+    Vec3::new(spot.x - head.x, 0.0, spot.z - head.z)
 }
 
 #[cfg(test)]
@@ -59,6 +71,7 @@ mod tests {
             walk_from: 0.3,
             up_limit: 45.0_f32.to_radians(),
             down_limit: 45.0_f32.to_radians(),
+            eye_ahead: 0.10,
         }
     }
 
@@ -103,7 +116,7 @@ mod tests {
             down in 0.1f32..1.5,
             view in -1.54f32..1.54,
         ) {
-            let tuning = HeldBodyTuning { walk_from: 0.3, up_limit: up, down_limit: down };
+            let tuning = HeldBodyTuning { up_limit: up, down_limit: down, ..starting() };
 
             let pitch = body_pitch(view, &tuning);
 
@@ -129,6 +142,25 @@ mod tests {
             prop_assert_eq!(offset.y, 0.0);
             prop_assert!(((head + offset).x - eye.x).abs() < 1e-4, "{head:?} + {offset:?} vs {eye:?}");
             prop_assert!(((head + offset).z - eye.z).abs() < 1e-4, "{head:?} + {offset:?} vs {eye:?}");
+        }
+
+        #[test]
+        fn head_spot_is_eye_ahead_behind_the_eye_along_the_level_forward(
+            eye in (-50.0f32..50.0, -5.0f32..5.0, -50.0f32..50.0),
+            yaw in -3.1f32..3.1,
+            pitch in -1.5f32..1.5,
+            ahead in 0.0f32..0.3,
+        ) {
+            let eye = Vec3::new(eye.0, eye.1, eye.2);
+            let level = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+            let forward = level * pitch.cos() + Vec3::Y * pitch.sin();
+            let tuning = HeldBodyTuning { eye_ahead: ahead, ..starting() };
+
+            let spot = head_spot(eye, forward, &tuning);
+
+            prop_assert!((spot.y - eye.y).abs() < 1e-5, "{spot:?} vs {eye:?}");
+            let back = eye - spot;
+            prop_assert!((back - level * ahead).length() < 1e-4, "{back:?} vs {:?}", level * ahead);
         }
     }
 }

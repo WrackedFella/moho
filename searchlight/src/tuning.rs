@@ -52,12 +52,13 @@ pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
     speed_factor: 0.5,
 };
 
-/// The body the player sees: it walks from 0.3 m/s and pitches with the view up to 45 degrees
-/// either way.
+/// The body the player sees: it walks from 0.3 m/s, pitches with the view up to 45 degrees
+/// either way, and stands with its head bone 0.10 m behind the eye.
 pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     walk_from: 0.3,
     up_limit: 45.0_f32.to_radians(),
     down_limit: 45.0_f32.to_radians(),
+    eye_ahead: 0.10,
 };
 
 /// The player's attribute sheet as `content/player.toml` ships it, for a config built with no

@@ -10225,11 +10225,14 @@ mod tests {
                     "frame {frame}: a palette entry is not finite"
                 );
             }
-            let (_, _, eye) = renderer.camera.expect("a frame began");
+            let (view, _, eye) = renderer.camera.expect("a frame began");
+            let forward = view.inverse().transform_vector3(Vec3::NEG_Z);
+            let flat = Vec3::new(forward.x, 0.0, forward.z).normalize();
+            let spot = eye - flat * crate::tuning::SHIPPED_HELD_BODY.eye_ahead;
             let head = bone_in_world(&models, &renderer, "head").translation;
             assert!(
-                (head.x - eye.x).abs() < 1e-3 && (head.z - eye.z).abs() < 1e-3,
-                "frame {frame}: the head is at {head:?}, the camera at {eye:?}"
+                (head.x - spot.x).abs() < 1e-3 && (head.z - spot.z).abs() < 1e-3,
+                "frame {frame}: the head is at {head:?}, not just behind the camera at {eye:?}"
             );
             let hold = hold_in_world(&models, &renderer);
             let grip = models.rifle.node("grip_r").expect("grip_r").rest;
