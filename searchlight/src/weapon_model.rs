@@ -3,7 +3,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use glam::{Affine3A, Vec3};
+use glam::Vec3;
 use moho_core::assets::{AssetError, AssetRoots};
 use moho_level::{LevelError, Model, ModelNode, load_model};
 use thiserror::Error;
@@ -38,13 +38,10 @@ pub const WEAPONS: [WeaponModel; 3] = [
     },
 ];
 
-/// The points every gun carries, in the order the report lists them.
-const GUN_POINTS: [&str; 5] = ["grip_r", "grip_l", "muzzle", "sight", "magazine"];
-
-/// The longest side of a gun, in metres: its band.
+/// The band a gun's longest side must lie in, as (min, max) metres.
 const GUN_SIZE: (f32, f32) = (0.1, 2.0);
 
-/// The longest side of a magazine, in metres: its band.
+/// The band a magazine's longest side must lie in, as (min, max) metres.
 const MAGAZINE_SIZE: (f32, f32) = (0.02, 0.6);
 
 /// The names that mark a collision node.
@@ -59,7 +56,7 @@ struct WeaponFound {
     name: &'static str,
     gun: PathBuf,
     magazine: PathBuf,
-    points: Vec<(&'static str, Vec3)>,
+    points: [(&'static str, Vec3); 5],
     length: f32,
     seat: Vec3,
     reach: f32,
@@ -151,7 +148,7 @@ pub enum WeaponModelError {
     },
     /// The model does not have exactly one usable collision node.
     #[error(
-        "{file}: the collision has {found} nodes, wanted exactly one with a finite positive scale"
+        "{file}: the collision must be exactly one node with a finite positive scale, found {found}"
     )]
     Collision {
         /// The asset name.
@@ -200,51 +197,78 @@ fn check_weapon(
     let gun = load(weapon.gun, &gun_path)?;
     let magazine = load(weapon.magazine, &magazine_path)?;
 
-    let mut points = Vec::with_capacity(GUN_POINTS.len());
-    for point in GUN_POINTS {
-        let node = gun.node(point).ok_or(WeaponModelError::MissingPoint {
-            file: weapon.gun,
-            point,
-        })?;
-        points.push((point, node.rest.translation.into()));
-    }
-    check_muzzle(weapon.gun, &gun)?;
+    let points = GunPoints::find(weapon.gun, &gun)?;
+    check_muzzle(weapon.gun, &points)?;
     let length = check_size(weapon.gun, &gun, GUN_SIZE)?;
     check_collision(weapon.gun, &gun)?;
 
     check_size(weapon.magazine, &magazine, MAGAZINE_SIZE)?;
     check_collision(weapon.magazine, &magazine)?;
-    if magazine.node("attach").is_none() {
-        return Err(WeaponModelError::MissingPoint {
-            file: weapon.magazine,
-            point: "attach",
-        });
-    }
+    let attach = required(weapon.magazine, &magazine, "attach")?;
     check_not_mirrored(weapon.gun, &gun)?;
     check_not_mirrored(weapon.magazine, &magazine)?;
 
-    let (seat, reach) = seated_magazine(&gun, &magazine);
+    let (seat, reach) = seated_magazine(&points, attach, &magazine);
     Ok(WeaponFound {
         name: weapon.name,
         gun: gun_path,
         magazine: magazine_path,
-        points,
+        points: points
+            .named()
+            .map(|(name, node)| (name, node.rest.translation.into())),
         length,
         seat,
         reach,
     })
 }
 
-fn rest_of(model: &Model, name: &str) -> Affine3A {
+/// The node called `point`, or the error naming the file that lacks it.
+fn required<'a>(
+    file: &'static str,
+    model: &'a Model,
+    point: &'static str,
+) -> Result<&'a ModelNode, WeaponModelError> {
     model
-        .node(name)
-        .map_or(Affine3A::IDENTITY, |node| node.rest)
+        .node(point)
+        .ok_or(WeaponModelError::MissingPoint { file, point })
+}
+
+/// The five points every gun carries.
+struct GunPoints<'a> {
+    grip_r: &'a ModelNode,
+    grip_l: &'a ModelNode,
+    muzzle: &'a ModelNode,
+    sight: &'a ModelNode,
+    magazine: &'a ModelNode,
+}
+
+impl<'a> GunPoints<'a> {
+    fn find(file: &'static str, gun: &'a Model) -> Result<Self, WeaponModelError> {
+        Ok(Self {
+            grip_r: required(file, gun, "grip_r")?,
+            grip_l: required(file, gun, "grip_l")?,
+            muzzle: required(file, gun, "muzzle")?,
+            sight: required(file, gun, "sight")?,
+            magazine: required(file, gun, "magazine")?,
+        })
+    }
+
+    /// The points by name, in the order the report lists them.
+    fn named(&self) -> [(&'static str, &'a ModelNode); 5] {
+        [
+            ("grip_r", self.grip_r),
+            ("grip_l", self.grip_l),
+            ("muzzle", self.muzzle),
+            ("sight", self.sight),
+            ("magazine", self.magazine),
+        ]
+    }
 }
 
 /// The muzzle lies ahead of the grip and points within the cone around +Z.
-fn check_muzzle(file: &'static str, gun: &Model) -> Result<(), WeaponModelError> {
-    let muzzle = rest_of(gun, "muzzle");
-    let ahead = muzzle.translation.z > rest_of(gun, "grip_r").translation.z;
+fn check_muzzle(file: &'static str, points: &GunPoints) -> Result<(), WeaponModelError> {
+    let muzzle = points.muzzle.rest;
+    let ahead = muzzle.translation.z > points.grip_r.rest.translation.z;
     let along = muzzle.transform_vector3(Vec3::Z).normalize_or_zero().z;
     if ahead && along >= MUZZLE_CONE_DEGREES.to_radians().cos() {
         Ok(())
@@ -268,7 +292,7 @@ fn mesh_points(model: &Model) -> Vec<Vec3> {
         .collect()
 }
 
-/// The longest side of the rest-pose bounds, which must lie inside `band`.
+/// The longest side of the rest-pose bounds, which must lie inside `min` to `max`.
 fn check_size(
     file: &'static str,
     model: &Model,
@@ -333,14 +357,14 @@ fn check_not_mirrored(file: &'static str, model: &Model) -> Result<(), WeaponMod
 
 /// Where the magazine's `attach` lands in the gun's frame, and how far below `grip_r` the
 /// seated magazine's lowest point reaches.
-fn seated_magazine(gun: &Model, magazine: &Model) -> (Vec3, f32) {
-    let seat = rest_of(gun, "magazine") * rest_of(magazine, "attach").inverse();
+fn seated_magazine(points: &GunPoints, attach: &ModelNode, magazine: &Model) -> (Vec3, f32) {
+    let seat = points.magazine.rest * attach.rest.inverse();
     let lowest = mesh_points(magazine)
         .into_iter()
         .map(|p| seat.transform_point3(p).y)
         .fold(f32::MAX, f32::min);
-    let reach = rest_of(gun, "grip_r").translation.y - lowest;
-    (rest_of(gun, "magazine").translation.into(), reach)
+    let reach = points.grip_r.rest.translation.y - lowest;
+    (points.magazine.rest.translation.into(), reach)
 }
 
 #[cfg(test)]

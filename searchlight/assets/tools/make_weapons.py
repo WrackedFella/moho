@@ -30,7 +30,8 @@ from gltf_writer import Document, Geometry, collision_box
 
 METAL = (0.22, 0.23, 0.25)
 
-# name -> (box (centre, size) list, points, mass_kg) for the gun; metres, grip_r at the origin.
+# name -> the gun's boxes as (centre, size), its points besides `grip_r` and its mass in kg;
+# metres, `grip_r` at the origin.
 GUNS = {
     # about 1.1 m: stock, receiver, barrel and grip
     "rifle": {
