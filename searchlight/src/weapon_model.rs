@@ -1,9 +1,11 @@
 //! The weapon models the game uses, and a check that says whether a weapon is one it can use.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
+use glam::{Affine3A, Vec3};
 use moho_core::assets::{AssetError, AssetRoots};
-use moho_level::LevelError;
+use moho_level::{LevelError, Model, ModelNode, load_model};
 use thiserror::Error;
 
 /// One weapon's model files, as asset names.
@@ -36,12 +38,61 @@ pub const WEAPONS: [WeaponModel; 3] = [
     },
 ];
 
+/// The points every gun carries, in the order the report lists them.
+const GUN_POINTS: [&str; 5] = ["grip_r", "grip_l", "muzzle", "sight", "magazine"];
+
+/// The longest side of a gun, in metres: its band.
+const GUN_SIZE: (f32, f32) = (0.1, 2.0);
+
+/// The longest side of a magazine, in metres: its band.
+const MAGAZINE_SIZE: (f32, f32) = (0.02, 0.6);
+
+/// The names that mark a collision node.
+const COLLISION_NODES: [&str; 4] = ["col_box", "col_sphere", "col_capsule", "col_cylinder"];
+
+/// How far the muzzle's +Z axis may lean from the model's +Z, in degrees.
+const MUZZLE_CONE_DEGREES: f32 = 10.0;
+
+/// What the check found in one weapon the game can use.
+#[derive(Debug)]
+struct WeaponFound {
+    name: &'static str,
+    gun: PathBuf,
+    magazine: PathBuf,
+    points: Vec<(&'static str, Vec3)>,
+    length: f32,
+    seat: Vec3,
+    reach: f32,
+}
+
 /// What the check found in weapons the game can use.
 #[derive(Debug)]
-pub struct WeaponReport {}
+pub struct WeaponReport {
+    weapons: Vec<WeaponFound>,
+}
 
 impl fmt::Display for WeaponReport {
-    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (at, weapon) in self.weapons.iter().enumerate() {
+            if at > 0 {
+                writeln!(f)?;
+            }
+            writeln!(f, "{}: {}", weapon.name, weapon.gun.display())?;
+            writeln!(f, "  magazine: {}", weapon.magazine.display())?;
+            for (point, position) in &weapon.points {
+                writeln!(
+                    f,
+                    "  {point} at ({:.2}, {:.2}, {:.2}) m",
+                    position.x, position.y, position.z
+                )?;
+            }
+            writeln!(f, "  length {:.2} m", weapon.length)?;
+            write!(
+                f,
+                "  magazine attach lands at ({:.2}, {:.2}, {:.2}) m, reaching {:.2} m below grip_r",
+                weapon.seat.x, weapon.seat.y, weapon.seat.z, weapon.reach
+            )?;
+        }
         Ok(())
     }
 }
@@ -99,7 +150,9 @@ pub enum WeaponModelError {
         max: f32,
     },
     /// The model does not have exactly one usable collision node.
-    #[error("{file}: the collision nodes found: {found}, wanted 1")]
+    #[error(
+        "{file}: the collision has {found} nodes, wanted exactly one with a finite positive scale"
+    )]
     Collision {
         /// The asset name.
         file: &'static str,
@@ -120,10 +173,174 @@ pub enum WeaponModelError {
 ///
 /// # Errors
 /// [`WeaponModelError`] naming the file and the fault.
-pub fn check(_assets: &AssetRoots) -> Result<WeaponReport, WeaponModelError> {
-    Err(WeaponModelError::NoMesh {
-        file: WEAPONS[0].gun,
+pub fn check(assets: &AssetRoots) -> Result<WeaponReport, WeaponModelError> {
+    let weapons = WEAPONS
+        .iter()
+        .map(|weapon| check_weapon(assets, weapon))
+        .collect::<Result<_, _>>()?;
+    Ok(WeaponReport { weapons })
+}
+
+fn resolve(assets: &AssetRoots, file: &'static str) -> Result<PathBuf, WeaponModelError> {
+    assets
+        .resolve(Path::new(file))
+        .map_err(|source| WeaponModelError::Resolve { file, source })
+}
+
+fn load(file: &'static str, path: &Path) -> Result<Model, WeaponModelError> {
+    load_model(path).map_err(|source| WeaponModelError::Load { file, source })
+}
+
+fn check_weapon(
+    assets: &AssetRoots,
+    weapon: &WeaponModel,
+) -> Result<WeaponFound, WeaponModelError> {
+    let gun_path = resolve(assets, weapon.gun)?;
+    let magazine_path = resolve(assets, weapon.magazine)?;
+    let gun = load(weapon.gun, &gun_path)?;
+    let magazine = load(weapon.magazine, &magazine_path)?;
+
+    let mut points = Vec::with_capacity(GUN_POINTS.len());
+    for point in GUN_POINTS {
+        let node = gun.node(point).ok_or(WeaponModelError::MissingPoint {
+            file: weapon.gun,
+            point,
+        })?;
+        points.push((point, node.rest.translation.into()));
+    }
+    check_muzzle(weapon.gun, &gun)?;
+    let length = check_size(weapon.gun, &gun, GUN_SIZE)?;
+    check_collision(weapon.gun, &gun)?;
+
+    check_size(weapon.magazine, &magazine, MAGAZINE_SIZE)?;
+    check_collision(weapon.magazine, &magazine)?;
+    if magazine.node("attach").is_none() {
+        return Err(WeaponModelError::MissingPoint {
+            file: weapon.magazine,
+            point: "attach",
+        });
+    }
+    check_not_mirrored(weapon.gun, &gun)?;
+    check_not_mirrored(weapon.magazine, &magazine)?;
+
+    let (seat, reach) = seated_magazine(&gun, &magazine);
+    Ok(WeaponFound {
+        name: weapon.name,
+        gun: gun_path,
+        magazine: magazine_path,
+        points,
+        length,
+        seat,
+        reach,
     })
+}
+
+fn rest_of(model: &Model, name: &str) -> Affine3A {
+    model
+        .node(name)
+        .map_or(Affine3A::IDENTITY, |node| node.rest)
+}
+
+/// The muzzle lies ahead of the grip and points within the cone around +Z.
+fn check_muzzle(file: &'static str, gun: &Model) -> Result<(), WeaponModelError> {
+    let muzzle = rest_of(gun, "muzzle");
+    let ahead = muzzle.translation.z > rest_of(gun, "grip_r").translation.z;
+    let along = muzzle.transform_vector3(Vec3::Z).normalize_or_zero().z;
+    if ahead && along >= MUZZLE_CONE_DEGREES.to_radians().cos() {
+        Ok(())
+    } else {
+        Err(WeaponModelError::MuzzleBackward { file })
+    }
+}
+
+/// The model-space points of every mesh at rest.
+fn mesh_points(model: &Model) -> Vec<Vec3> {
+    model
+        .meshes()
+        .iter()
+        .flat_map(|mesh| {
+            let rest = model.nodes()[mesh.node].rest;
+            mesh.mesh
+                .positions()
+                .iter()
+                .map(move |&p| rest.transform_point3(Vec3::from(p)))
+        })
+        .collect()
+}
+
+/// The longest side of the rest-pose bounds, which must lie inside `band`.
+fn check_size(
+    file: &'static str,
+    model: &Model,
+    (min, max): (f32, f32),
+) -> Result<f32, WeaponModelError> {
+    let points = mesh_points(model);
+    if points.is_empty() {
+        return Err(WeaponModelError::NoMesh { file });
+    }
+    let (low, high) = points.iter().fold(
+        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+        |(low, high), &p| (low.min(p), high.max(p)),
+    );
+    let length = (high - low).max_element();
+    if (min..=max).contains(&length) {
+        Ok(length)
+    } else {
+        Err(WeaponModelError::Size {
+            file,
+            length,
+            min,
+            max,
+        })
+    }
+}
+
+/// Exactly one collision node, with a finite positive scale.
+fn check_collision(file: &'static str, model: &Model) -> Result<(), WeaponModelError> {
+    let collisions: Vec<&ModelNode> = model
+        .nodes()
+        .iter()
+        .filter(|node| {
+            node.name
+                .as_deref()
+                .is_some_and(|name| COLLISION_NODES.contains(&name))
+        })
+        .collect();
+    let scaled = collisions.iter().all(|node| {
+        let (scale, _, _) = node.local.to_scale_rotation_translation();
+        scale.is_finite() && scale.min_element() > 0.0
+    });
+    if collisions.len() == 1 && scaled {
+        Ok(())
+    } else {
+        Err(WeaponModelError::Collision {
+            file,
+            found: collisions.len(),
+        })
+    }
+}
+
+/// No node's rest transform has a negative determinant.
+fn check_not_mirrored(file: &'static str, model: &Model) -> Result<(), WeaponModelError> {
+    for (at, node) in model.nodes().iter().enumerate() {
+        if node.rest.matrix3.determinant() < 0.0 {
+            let node = node.name.clone().unwrap_or_else(|| format!("#{at}"));
+            return Err(WeaponModelError::Mirrored { file, node });
+        }
+    }
+    Ok(())
+}
+
+/// Where the magazine's `attach` lands in the gun's frame, and how far below `grip_r` the
+/// seated magazine's lowest point reaches.
+fn seated_magazine(gun: &Model, magazine: &Model) -> (Vec3, f32) {
+    let seat = rest_of(gun, "magazine") * rest_of(magazine, "attach").inverse();
+    let lowest = mesh_points(magazine)
+        .into_iter()
+        .map(|p| seat.transform_point3(p).y)
+        .fold(f32::MAX, f32::min);
+    let reach = rest_of(gun, "grip_r").translation.y - lowest;
+    (rest_of(gun, "magazine").translation.into(), reach)
 }
 
 #[cfg(test)]
@@ -352,7 +569,7 @@ mod tests {
     #[test]
     fn magazine_without_attach_is_named() {
         let art = art_editing(&[RIFLE_MAGAZINE], |gltf| {
-            gltf.rename_node("attach", "mount")
+            gltf.rename_node("attach", "mount");
         });
 
         assert_refused(&art, RIFLE_MAGAZINE, "attach");

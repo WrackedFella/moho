@@ -10,6 +10,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 generators=(
   "searchlight/assets/tools/make_arena.py searchlight/assets"
   "searchlight/assets/tools/make_mannequin.py searchlight/assets/characters/mannequin"
+  "searchlight/assets/tools/make_weapons.py searchlight/assets/weapons"
   "flagstone/assets/tools/make_pickup.py flagstone/assets"
   "flagstone/assets/tools/make_dig.py flagstone/assets"
 )
@@ -33,10 +34,10 @@ for entry in "${generators[@]}"; do
   out="$scratch/$(basename "$generator" .py)"
   mkdir -p "$out"
   python3 -I "$generator" "$out"
-  for made in "$out"/*; do
-    committed="$root/$dir/$(basename "$made")"
-    cmp -s "$made" "$committed" || stale+=("$dir/$(basename "$made")")
-  done
+  while IFS= read -r -d '' made; do
+    rel="${made#"$out"/}"
+    cmp -s "$made" "$root/$dir/$rel" || stale+=("$dir/$rel")
+  done < <(find "$out" -type f -print0 | sort -z)
 done
 
 if ((${#stale[@]})); then
