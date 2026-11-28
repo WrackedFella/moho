@@ -295,6 +295,17 @@ model, a clip and a time; it never changes the model.
   carries to its whole subtree; the body above the chain turns by `pitch x sum(share)`. An empty
   chain, zero pitch or zero shares give the unpitched pose bit for bit. A turned link
   (non-zero angle) naming a node outside the model panics in `pose`.
+- Grounded feet (`moho_level/src/anim/feet.rs`): `set_feet` takes `Feet` (the pelvis node,
+  a `Leg` per side with thigh, calf, foot and sole node indices, and `max_drop` in metres),
+  `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per
+  foot, and `set_foot_weight` holds a weight in `[0, 1]`. Like the aim pitch, `advance` leaves
+  them alone and the sim sets them each tick, so the drawn pose, bone riders and hit volumes
+  read the same targets. The pose order is clip, upper-body layer, aim pitch, then feet. The
+  pelvis and everything below it drop by `weight x` the lowest target's offset below its clip
+  sole (at most `max_drop`, never up); each targeted sole goes to the clip sole blended toward
+  its target by the weight and tilts to the target up; a two-bone solve bends the knee in the
+  clip's thigh and calf plane and straightens an out-of-reach leg without stretching. No legs,
+  no target or weight 0 give the unplanted pose bit for bit.
 - `posed_placements(root, &pose)` is `placements` with posed nodes, so a rigid mesh on an
   animated node (a magazine) draws through 2.2's path; it lists skinned meshes too, which the
   game places with `place_skinned` instead (section 2, 5.2). `joint_palette(skin, &pose)` is
