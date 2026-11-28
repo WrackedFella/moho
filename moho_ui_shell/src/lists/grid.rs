@@ -87,6 +87,13 @@ pub(crate) fn reveal(scroll: u32, top: u32, height: u32, visible: u32) -> u32 {
     }
 }
 
+/// A cell's edges in cells: left, top, right, bottom.
+fn bounds(cell: &GridCell) -> [i64; 4] {
+    let (width, height) = size_of(cell);
+    let (left, top) = (i64::from(cell.at.column), i64::from(cell.at.row));
+    [left, top, left + i64::from(width), top + i64::from(height)]
+}
+
 /// The index, in `others` order, of the item nearest `from` in `direction`: among those that lie
 /// wholly beyond its edge that way, the smallest gap along the arrow, then the smallest distance
 /// between centres across it, then the earliest.
@@ -95,25 +102,21 @@ pub(crate) fn nearest<'a>(
     others: impl IntoIterator<Item = &'a GridCell>,
     direction: Direction,
 ) -> Option<usize> {
-    let (width, height) = size_of(from);
-    let (left, top) = (i64::from(from.at.column), i64::from(from.at.row));
-    let (right, bottom) = (left + i64::from(width), top + i64::from(height));
-    // Centres in half cells, so that they stay whole numbers.
-    let centre = (2 * left + i64::from(width), 2 * top + i64::from(height));
+    let [left, top, right, bottom] = bounds(from);
+    // Centres in half cells, so that they stay whole numbers: [x, y].
+    let centre = [left + right, top + bottom];
     others
         .into_iter()
         .enumerate()
         .filter_map(|(at, other)| {
-            let (other_width, other_height) = size_of(other);
-            let (l, t) = (i64::from(other.at.column), i64::from(other.at.row));
-            let (r, b) = (l + i64::from(other_width), t + i64::from(other_height));
-            let other_centre = (l + r, t + b);
-            let (gap, across) = match direction {
-                Direction::Right => (l - right, (other_centre.1 - centre.1).abs()),
-                Direction::Left => (left - r, (other_centre.1 - centre.1).abs()),
-                Direction::Down => (t - bottom, (other_centre.0 - centre.0).abs()),
-                Direction::Up => (top - b, (other_centre.0 - centre.0).abs()),
+            let [l, t, r, b] = bounds(other);
+            let (gap, across_axis) = match direction {
+                Direction::Right => (l - right, 1),
+                Direction::Left => (left - r, 1),
+                Direction::Down => (t - bottom, 0),
+                Direction::Up => (top - b, 0),
             };
+            let across = ([l + r, t + b][across_axis] - centre[across_axis]).abs();
             (gap >= 0).then_some((gap, across, at))
         })
         .min()

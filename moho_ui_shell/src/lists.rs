@@ -186,17 +186,41 @@ pub(crate) struct OpenLists<A> {
     size: Cell<[f32; 2]>,
 }
 
-/// How many whole rows fit in a window `size` points tall; at least one.
-fn fitting(size: [f32; 2]) -> usize {
-    (viewport(size) / ROW_HEIGHT).floor().max(1.0) as usize
+/// How many whole rows of `step` points fit in a window `size` points tall; at least one.
+fn fitting(size: [f32; 2], step: f32) -> usize {
+    (viewport(size) / step).floor().max(1.0) as usize
 }
 
-/// How many whole grid rows of `pitch` points fit in a window `size` points tall; at least one.
-fn grid_fitting(size: [f32; 2], pitch: f32) -> usize {
-    (viewport(size) / pitch).floor().max(1.0) as usize
+/// The last first-visible row of `list` in a window `size` points tall, where a grid's rows are
+/// `pitch` points tall.
+fn max_scroll<A>(list: &ItemList<A>, size: [f32; 2], pitch: f32) -> usize {
+    let rows = if list.layout.is_grid() {
+        grid_height(list) as usize
+    } else {
+        list.rows.len()
+    };
+    rows.saturating_sub(fitting(size, step_of(list, pitch)))
 }
+
+/// The height of one row of `list`: `pitch` on a grid, a row's height on a rows list.
+fn step_of<A>(list: &ItemList<A>, pitch: f32) -> f32 {
+    if list.layout.is_grid() {
+        pitch
+    } else {
+        ROW_HEIGHT
+    }
+}
+
+/// Stroke width of an item's box, in points.
+const STROKE: f32 = 1.0;
+/// Stroke width of the focused item's box and of the place marker.
+const FOCUS_STROKE: f32 = 2.0;
 
 impl ListLayout {
+    fn is_grid(self) -> bool {
+        matches!(self, Self::Grid { .. })
+    }
+
     /// The columns of a grid, at least one; `None` for a rows list.
     fn grid_width(self) -> Option<u32> {
         match self {
@@ -230,6 +254,11 @@ fn grid_height<A>(list: &ItemList<A>) -> u32 {
 /// The rectangle with corners `min` and `max`.
 fn rect_of(min: [f32; 2], max: [f32; 2]) -> Rect {
     Rect { min, max }
+}
+
+/// Whether `item` reaches into the vertical extent of `band`.
+fn crosses(item: Rect, band: Rect) -> bool {
+    item.max[1] > band.min[1] && item.min[1] < band.max[1]
 }
 
 /// Whether `point` is strictly inside `rect`.
@@ -282,7 +311,7 @@ impl<A> OpenLists<A> {
     /// first row that has one.
     fn skip_hidden_rows(&mut self) {
         for (list, view) in self.data.lists.iter().zip(&mut self.views) {
-            if list.layout.grid_width().is_some()
+            if list.layout.is_grid()
                 && list
                     .rows
                     .get(view.focus)
@@ -307,7 +336,7 @@ impl<A> OpenLists<A> {
         let Some(list) = self.data.lists.get(self.focus) else {
             return;
         };
-        if list.layout.grid_width().is_some() {
+        if list.layout.is_grid() {
             self.marker = list
                 .rows
                 .get(self.views[self.focus].focus)
@@ -423,10 +452,7 @@ impl<A> OpenLists<A> {
             .iter()
             .filter_map(|list| list.layout.grid_width())
             .sum();
-        let rows_lists = lists
-            .iter()
-            .filter(|list| list.layout.grid_width().is_none())
-            .count();
+        let rows_lists = lists.iter().filter(|list| !list.layout.is_grid()).count();
         let pitch = grid::pitch(
             size[0],
             rows_lists,
@@ -474,34 +500,33 @@ impl<A> OpenLists<A> {
     /// or the bottom band. It reaches further right when an item runs past the grid's width, so
     /// that the item is drawn where the game put it.
     fn grid_band(&self, index: usize, size: [f32; 2], columns: &Columns) -> Rect {
-        let list = &self.data.lists[index];
-        let rows = grid_height(list) as f32;
-        let bottom = (BAND + rows * columns.pitch).min(BAND + viewport(size));
-        let left = columns.lefts[index];
-        let right = list
+        let (last_row, last_column) = self.data.lists[index]
             .rows
             .iter()
             .filter_map(|row| row.cell.as_ref())
-            .map(|cell| {
-                let end = u32::from(cell.at.column) + grid::size_of(cell).0;
-                left + end as f32 * columns.pitch
-            })
-            .fold(left + columns.widths[index], f32::max);
+            .fold((0, 0), |(rows, columns), cell| {
+                let (width, height) = grid::size_of(cell);
+                (
+                    rows.max(u32::from(cell.at.row) + height),
+                    columns.max(u32::from(cell.at.column) + width),
+                )
+            });
+        let bottom = (BAND + (last_row + 1) as f32 * columns.pitch).min(BAND + viewport(size));
+        let left = columns.lefts[index];
+        let right = (left + last_column as f32 * columns.pitch).max(left + columns.widths[index]);
         rect_of([left, BAND], [right, bottom])
     }
 
-    /// The rows of grid list `index` with a box that crosses its band, in row order.
-    fn grid_rows_in_view(&self, index: usize, size: [f32; 2], columns: &Columns) -> Vec<usize> {
-        let band = self.grid_band(index, size, columns);
+    /// The rows of grid list `index` with a box that crosses `band`, in row order.
+    fn grid_rows_in_view(&self, index: usize, band: Rect, columns: &Columns) -> Vec<usize> {
         self.data.lists[index]
             .rows
             .iter()
             .enumerate()
             .filter(|(_, row)| {
-                row.cell.as_ref().is_some_and(|cell| {
-                    let at = self.cell_box(index, cell, columns);
-                    at.max[1] > band.min[1] && at.min[1] < band.max[1]
-                })
+                row.cell
+                    .as_ref()
+                    .is_some_and(|cell| crosses(self.cell_box(index, cell, columns), band))
             })
             .map(|(row, _)| row)
             .collect()
@@ -540,9 +565,7 @@ impl<A> OpenLists<A> {
             left + columns.widths[index] + TOOLTIP_GAP
         };
         let top = match &row.cell {
-            Some(cell) if list.layout.grid_width().is_some() => {
-                self.cell_box(index, cell, &columns).min[1]
-            }
+            Some(cell) if list.layout.is_grid() => self.cell_box(index, cell, &columns).min[1],
             _ => {
                 let scroll = self.views[index].scroll.get();
                 BAND + ROW_HEIGHT * (open.row as f32 - scroll as f32)
@@ -569,9 +592,9 @@ impl<A> OpenLists<A> {
     /// The action under `point` in the open action list.
     fn action_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<usize> {
         self.settle_all(size);
-        self.action_rects(size).iter().position(|r| {
-            point[0] > r.min[0] && point[0] < r.max[0] && point[1] > r.min[1] && point[1] < r.max[1]
-        })
+        self.action_rects(size)
+            .iter()
+            .position(|rect| inside(*rect, point))
     }
 
     /// Opens the actions of the focused row, if it has any.
@@ -634,29 +657,21 @@ impl<A> OpenLists<A> {
         let (Some(list), Some(view)) = (self.data.lists.get(index), self.views.get(index)) else {
             return;
         };
-        if list.layout.grid_width().is_some() {
-            let fit = grid_fitting(size, self.columns(size).pitch);
-            let last = (grid_height(list) as usize).saturating_sub(fit);
-            let mut scroll = view.scroll.get().min(last);
-            if view.reveal.take()
-                && let Some((top, height)) = self.reveal_target(index)
-            {
-                scroll = grid::reveal(scroll as u32, top, height, fit as u32) as usize;
-            }
-            view.scroll.set(scroll.min(last));
-            return;
-        }
-        let fit = fitting(size);
-        let last = list.rows.len().saturating_sub(fit);
+        let pitch = self.columns(size).pitch;
+        let fit = fitting(size, step_of(list, pitch));
+        let last = max_scroll(list, size, pitch);
         let mut scroll = view.scroll.get().min(last);
         if view.reveal.take() {
-            if view.focus < scroll {
-                scroll = view.focus;
-            } else if view.focus >= scroll + fit {
-                scroll = view.focus + 1 - fit;
+            let target = if list.layout.is_grid() {
+                self.reveal_target(index)
+            } else {
+                Some((view.focus as u32, 1))
+            };
+            if let Some((top, height)) = target {
+                scroll = grid::reveal(scroll as u32, top, height, fit as u32) as usize;
             }
         }
-        view.scroll.set(scroll);
+        view.scroll.set(scroll.min(last));
     }
 
     fn settle_all(&self, size: [f32; 2]) {
@@ -669,7 +684,7 @@ impl<A> OpenLists<A> {
     /// The rows of list `index` fully in view, after `settle_all`.
     fn visible(&self, index: usize, size: [f32; 2]) -> Range<usize> {
         let scroll = self.views[index].scroll.get();
-        scroll..(scroll + fitting(size)).min(self.data.lists[index].rows.len())
+        scroll..(scroll + fitting(size, ROW_HEIGHT)).min(self.data.lists[index].rows.len())
     }
 
     /// What is under `point`: a grid's items first, the later of overlapping ones on top and
@@ -709,7 +724,7 @@ impl<A> OpenLists<A> {
             .iter()
             .zip(&columns.widths)
             .position(|(left, width)| point[0] > *left && point[0] < left + width)?;
-        if self.data.lists[index].layout.grid_width().is_some() {
+        if self.data.lists[index].layout.is_grid() {
             return Some(Hit {
                 list: index,
                 row: None,
@@ -778,11 +793,7 @@ impl<A> OpenLists<A> {
         ) else {
             return;
         };
-        let last = if list.layout.grid_width().is_some() {
-            (grid_height(list) as usize).saturating_sub(grid_fitting(size, pitch))
-        } else {
-            list.rows.len().saturating_sub(fitting(size))
-        };
+        let last = max_scroll(list, size, pitch);
         let (scroll, remainder) = wheel(view.scroll.get(), view.remainder, rows, last);
         view.scroll.set(scroll);
         view.remainder = remainder;
@@ -824,17 +835,17 @@ impl<A> OpenLists<A> {
                 ROW_SIZE,
                 COLOR,
             ));
-            if list.layout.grid_width().is_some() {
-                for row in self.grid_rows_in_view(index, size, &columns) {
-                    let focused = index == self.focus && row == view.focus;
-                    if focused
-                        && self.actions.is_none()
-                        && let Some(tip) = &list.rows[row].tooltip
-                        && let Some(cell) = &list.rows[row].cell
-                    {
-                        let top = self.cell_box(index, cell, &columns).min[1].max(BAND);
-                        tooltip =
-                            Some((index == 0, left, width, top + ROW_HEIGHT / 2.0, tip.clone()));
+            if list.layout.is_grid() {
+                if index == self.focus
+                    && self.actions.is_none()
+                    && let Some(row) = list.rows.get(view.focus)
+                    && let Some(tip) = &row.tooltip
+                    && let Some(cell) = &row.cell
+                {
+                    let at = self.cell_box(index, cell, &columns);
+                    if crosses(at, self.grid_band(index, size, &columns)) {
+                        let y = at.min[1].max(BAND) + ROW_HEIGHT / 2.0;
+                        tooltip = Some((index == 0, left, width, y, tip.clone()));
                     }
                 }
                 continue;
@@ -904,11 +915,11 @@ impl<A> OpenLists<A> {
         let columns = self.columns(size);
         let mut cells = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
-            if list.layout.grid_width().is_none() {
+            if !list.layout.is_grid() {
                 continue;
             }
             let band = self.grid_band(index, size, &columns);
-            for row in self.grid_rows_in_view(index, size, &columns) {
+            for row in self.grid_rows_in_view(index, band, &columns) {
                 let Some(cell) = &list.rows[row].cell else {
                     continue;
                 };
@@ -917,27 +928,22 @@ impl<A> OpenLists<A> {
                     rect: self.cell_box(index, cell, &columns),
                     clip: band,
                     color: if focused { FOCUS_COLOR } else { COLOR },
-                    width: if focused { 2.0 } else { 1.0 },
+                    width: if focused { FOCUS_STROKE } else { STROKE },
                     label: Some(self.row_label(list, row)),
                 });
             }
             if index == self.focus && self.holding_to_move() {
                 let (width, height) = self.held_size();
-                let min = [
-                    columns.lefts[index] + f32::from(self.marker.column) * columns.pitch,
-                    self.grid_row_top(index, self.marker.row, columns.pitch),
-                ];
+                let marker = GridCell {
+                    at: self.marker,
+                    width: width as u16,
+                    height: height as u16,
+                };
                 cells.push(CellPaint {
-                    rect: rect_of(
-                        min,
-                        [
-                            min[0] + width as f32 * columns.pitch,
-                            min[1] + height as f32 * columns.pitch,
-                        ],
-                    ),
+                    rect: self.cell_box(index, &marker, &columns),
                     clip: band,
                     color: FOCUS_COLOR,
-                    width: 2.0,
+                    width: FOCUS_STROKE,
                     label: None,
                 });
             }
@@ -974,7 +980,7 @@ impl<A> OpenLists<A> {
                 min: [left, 0.0],
                 max: [left + columns.widths[index], BAND],
             });
-            if self.data.lists[index].layout.grid_width().is_some() {
+            if self.data.lists[index].layout.is_grid() {
                 rects.push(self.grid_band(index, size, &columns));
                 continue;
             }
@@ -1121,8 +1127,7 @@ impl<A: Clone> OpenLists<A> {
     fn step_list(&mut self, forward: bool) {
         let count = self.data.lists.len();
         if count > 0 {
-            self.focus = wrap(self.focus, count, forward);
-            self.views[self.focus].reveal.set(true);
+            self.set_focus_list(wrap(self.focus, count, forward));
             if self.holding_to_move() {
                 self.enter_focused_list();
             }
@@ -1132,12 +1137,7 @@ impl<A: Clone> OpenLists<A> {
     /// An arrow key. On a rows list Up and Down step the row and Left and Right the list. On a
     /// grid they jump to the nearest item, or with an item held to move step the place marker.
     fn arrow(&mut self, direction: Direction) {
-        let Some(width) = self
-            .data
-            .lists
-            .get(self.focus)
-            .and_then(|list| list.layout.grid_width())
-        else {
+        let Some(extent) = self.focused_grid_extent() else {
             match direction {
                 Direction::Up | Direction::Down => self.step_row(direction == Direction::Down),
                 Direction::Left | Direction::Right => self.step_list(direction == Direction::Right),
@@ -1145,7 +1145,7 @@ impl<A: Clone> OpenLists<A> {
             return;
         };
         if self.holding_to_move() {
-            self.step_marker(direction, width);
+            self.step_marker(direction, extent);
         } else if !self.step_item(direction)
             && matches!(direction, Direction::Left | Direction::Right)
         {
@@ -1177,12 +1177,9 @@ impl<A: Clone> OpenLists<A> {
         true
     }
 
-    /// Steps the place marker one cell within the focused grid of `width` columns; leaving by a
-    /// side goes to the neighbouring list.
-    fn step_marker(&mut self, direction: Direction, width: u32) {
-        let Some((_, height)) = self.focused_grid_extent() else {
-            return;
-        };
+    /// Steps the place marker one cell within the focused grid, `extent` columns and rows in all;
+    /// leaving by a side goes to the neighbouring list.
+    fn step_marker(&mut self, direction: Direction, (width, height): (u32, u32)) {
         let GridPos { column, row } = self.marker;
         match direction {
             Direction::Left if column == 0 => return self.step_list(false),
@@ -1211,7 +1208,7 @@ impl<A: Clone> OpenLists<A> {
             let row = row?;
             let list = &self.data.lists[index];
             let cell = &list.rows.get(row)?.cell;
-            if list.layout.grid_width().is_some() && cell.is_none() {
+            if list.layout.is_grid() && cell.is_none() {
                 return None;
             }
             if let Some(cell) = cell {
@@ -1246,7 +1243,7 @@ impl<A: Clone> OpenLists<A> {
                 target: Some(target),
             });
         }
-        let onto_grid = self.data.lists[index].layout.grid_width().is_some();
+        let onto_grid = self.data.lists[index].layout.is_grid();
         let target = if onto_grid {
             let Some(target) = at else {
                 self.held = Some(held);
