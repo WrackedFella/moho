@@ -5984,6 +5984,52 @@ mod tests {
     }
 
     #[test]
+    fn a_one_tick_search_shows_progress_after_the_press_and_opens_the_next_tick() {
+        let mut sim = sim_to_search_for(1);
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 0,
+                total: 1
+            })
+        );
+        assert_eq!(sim.looting(), None);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(sim.search_progress(), None);
+        assert_eq!(sim.looting(), Some(0));
+    }
+
+    #[test]
+    fn pressing_use_again_mid_search_does_not_reset_the_progress() {
+        let mut sim = sim_to_search_for(10);
+        sim.tick(&using(), DT);
+        sim.tick(&idle(), DT);
+        sim.tick(&idle(), DT);
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 3,
+                total: 10
+            })
+        );
+
+        sim.tick(&idle(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 4,
+                total: 10
+            })
+        );
+    }
+
+    #[test]
     fn a_cancelled_search_has_no_progress() {
         let mut sim = sim_to_search_for(90);
         sim.tick(&using(), DT);

@@ -8285,6 +8285,34 @@ mod tests {
     }
 
     #[test]
+    fn the_prompt_readout_advances_between_the_press_and_two_ticks_later() {
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        let (mut pressed, mut clock) = game_beside_a_body();
+        tick_with(&mut pressed, &mut clock, &press);
+        let (mut game, mut clock) = game_beside_a_body();
+        tick_with(&mut game, &mut clock, &press);
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        assert_eq!(
+            game.sim().search_progress(),
+            Some(crate::sim::SearchProgress {
+                elapsed: 2,
+                total: 6
+            })
+        );
+
+        let at_press = painted(&mut pressed);
+        let later = painted(&mut game);
+
+        assert_eq!(at_press, painted_prompt_reading("[F] Searching [-----]"));
+        assert_eq!(later, painted_prompt_reading("[F] Searching [#----]"));
+        assert_ne!(at_press, later);
+    }
+
+    #[test]
     fn looking_away_mid_search_paints_no_readout() {
         let (mut game, mut clock) = game_beside_a_body();
         let press = SearchlightCommand {

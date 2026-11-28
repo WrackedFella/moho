@@ -500,6 +500,11 @@ mod feedback_tests {
     }
 
     #[test]
+    fn the_search_prompt_clamps_steps_past_the_last_to_a_full_readout() {
+        assert_eq!(search_prompt("F", Some(9)), "[F] Searching [#####]");
+    }
+
+    #[test]
     fn the_search_prompt_fills_one_glyph_per_step() {
         let readings: Vec<String> = (0..=SEARCH_STEPS)
             .map(|steps| search_prompt("F", Some(steps)))
