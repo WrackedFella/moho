@@ -1,7 +1,7 @@
 //! Grounded feet: after the clip, upper-body layer and aim pitch pose a humanoid, plant each
 //! foot on a target point the sim gives it.
 
-use glam::Vec3;
+use glam::{Affine3A, Mat3A, Quat, Vec3};
 
 use crate::Model;
 use crate::anim::Pose;
@@ -33,15 +33,161 @@ pub struct FootTarget {
     pub up: Vec3,
 }
 
-/// `pose` with each targeted foot planted; the legs, targets and weight are the animator's state.
+/// `v` scaled to unit length, or `fallback` when it has none.
+fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
+    let length = v.length();
+    if length > 1e-12 { v / length } else { fallback }
+}
+
+/// Mark in `mask` the node `root` and every node below it. Parents precede children in walk
+/// order, so one pass finds them all.
+fn mark_subtree(model: &Model, root: usize, mask: &mut [bool]) {
+    mask.fill(false);
+    mask[root] = true;
+    for (index, node) in model.nodes().iter().enumerate().skip(root + 1) {
+        mask[index] = node.parent.is_some_and(|parent| mask[parent]);
+    }
+}
+
+/// Apply `motion` to every node of `nodes` that `mask` marks.
+fn move_marked(nodes: &mut [Affine3A], mask: &[bool], motion: Affine3A) {
+    for (node, _) in nodes.iter_mut().zip(mask).filter(|(_, marked)| **marked) {
+        *node = motion * *node;
+    }
+}
+
+/// `pivot` stays put while `turn` rotates everything else.
+fn turn_about(pivot: Vec3, turn: Quat) -> Affine3A {
+    Affine3A::from_translation(pivot)
+        * Affine3A::from_quat(turn)
+        * Affine3A::from_translation(-pivot)
+}
+
+/// `pose` with each targeted foot planted, in the model's frame; see [`crate::anim::Animator::pose`]
+/// for the contract.
+///
+/// With no target, or a `weight` of exactly 0, the pose comes back untouched.
+///
+/// # Panics
+/// When a leg's or the pelvis's node index is not a node of `model`.
 pub(crate) fn plant(
-    _model: &Model,
+    model: &Model,
     pose: Pose,
-    _feet: &Feet,
-    _targets: [Option<FootTarget>; 2],
-    _weight: f32,
+    feet: &Feet,
+    targets: [Option<FootTarget>; 2],
+    weight: f32,
 ) -> Pose {
-    pose
+    if weight == 0.0 || targets.iter().all(Option::is_none) {
+        return pose;
+    }
+    let mut nodes = pose.nodes;
+    let mut mask = vec![false; nodes.len()];
+    let legs = [feet.left, feet.right];
+    let origin = |nodes: &[Affine3A], node: usize| Vec3::from(nodes[node].translation);
+
+    let lowest = legs
+        .iter()
+        .zip(&targets)
+        .filter_map(|(leg, target)| Some(target.as_ref()?.point.y - origin(&nodes, leg.sole).y))
+        .fold(0.0_f32, f32::min);
+    let drop = weight * lowest.max(-feet.max_drop).min(0.0);
+    if drop != 0.0 {
+        mark_subtree(model, feet.pelvis, &mut mask);
+        move_marked(
+            &mut nodes,
+            &mask,
+            Affine3A::from_translation(Vec3::new(0.0, drop, 0.0)),
+        );
+    }
+
+    for (leg, target) in legs.iter().zip(&targets) {
+        if let Some(target) = target {
+            plant_leg(model, &mut nodes, &mut mask, leg, target, weight);
+        }
+    }
+    Pose::new(nodes)
+}
+
+/// Plant one leg of the dropped `nodes` on `target` at `weight`.
+fn plant_leg(
+    model: &Model,
+    nodes: &mut [Affine3A],
+    mask: &mut [bool],
+    leg: &Leg,
+    target: &FootTarget,
+    weight: f32,
+) {
+    let at = |nodes: &[Affine3A], node: usize| Vec3::from(nodes[node].translation);
+    let (hip, knee, ankle, sole) = (
+        at(nodes, leg.thigh),
+        at(nodes, leg.calf),
+        at(nodes, leg.foot),
+        at(nodes, leg.sole),
+    );
+    let dropped_foot = nodes[leg.foot];
+    let sole_up = unit(Vec3::from(nodes[leg.sole].matrix3.y_axis), Vec3::Y);
+    let target_up = unit(target.up, Vec3::Y);
+
+    let blended = sole_up.lerp(target_up, weight);
+    let surface = if blended.length_squared() > 1e-12 {
+        blended.normalize()
+    } else {
+        target_up
+    };
+    let goal = sole.lerp(target.point, weight);
+    let foot_turn = Quat::from_rotation_arc(sole_up, surface);
+    let ankle_goal = goal - foot_turn * (sole - ankle);
+
+    let (thigh_len, calf_len) = (knee.distance(hip), ankle.distance(knee));
+    let wanted = ankle_goal - hip;
+    let reach = wanted
+        .length()
+        .max((thigh_len - calf_len).abs())
+        .min(thigh_len + calf_len)
+        .max(1e-6);
+    let along = unit(wanted, unit(ankle - hip, Vec3::NEG_Y));
+
+    // The clip's knee side: its offset from the hip-to-ankle line, or forward when the clip
+    // leg is straight and has no plane.
+    let clip_dir = unit(ankle - hip, Vec3::NEG_Y);
+    let knee_offset = knee - hip;
+    let clip_side = knee_offset - clip_dir * knee_offset.dot(clip_dir);
+    let side = if clip_side.length() > 1e-4 * thigh_len {
+        knee_offset
+    } else {
+        Vec3::Z
+    };
+    let mut pole = side - along * side.dot(along);
+    if pole.length_squared() <= 1e-12 {
+        pole = Vec3::X - along * Vec3::X.dot(along);
+    }
+    let pole = unit(pole, Vec3::Z);
+
+    let forward = (reach * reach + thigh_len * thigh_len - calf_len * calf_len) / (2.0 * reach);
+    let bend = (thigh_len * thigh_len - forward * forward).max(0.0).sqrt();
+    let new_knee = hip + along * forward + pole * bend;
+    let new_ankle = hip + along * reach;
+
+    mark_subtree(model, leg.thigh, mask);
+    let thigh_turn = Quat::from_rotation_arc(
+        unit(knee - hip, Vec3::NEG_Y),
+        unit(new_knee - hip, Vec3::NEG_Y),
+    );
+    move_marked(nodes, mask, turn_about(hip, thigh_turn));
+
+    mark_subtree(model, leg.calf, mask);
+    let calf_turn = Quat::from_rotation_arc(
+        unit(at(nodes, leg.foot) - new_knee, Vec3::NEG_Y),
+        unit(new_ankle - new_knee, Vec3::NEG_Y),
+    );
+    move_marked(nodes, mask, turn_about(new_knee, calf_turn));
+
+    mark_subtree(model, leg.foot, mask);
+    let planted_foot = Affine3A {
+        matrix3: Mat3A::from_quat(foot_turn) * dropped_foot.matrix3,
+        translation: new_ankle.into(),
+    };
+    move_marked(nodes, mask, planted_foot * nodes[leg.foot].inverse());
 }
 
 #[cfg(test)]

@@ -374,6 +374,12 @@ impl ClipPlayer {
 ///
 /// It also holds an aim chain and an aim pitch the sim sets; [`Animator::advance`] leaves both
 /// alone, so set the pitch each tick from the eye, in that tick's commands.
+///
+/// It holds the legs, a target per foot and a weight too, set the same way each tick; see
+/// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch, then the feet.
+/// Nothing interpolates between ticks today: `pose` poses the held tick state only. If
+/// presentation interpolation lands, it interpolates the targets (lerp the point, nlerp the up)
+/// and the weight beside clip time, as presentation only.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animator {
     base: ClipPlayer,
@@ -405,8 +411,22 @@ impl Animator {
         self.feet = feet;
     }
 
-    /// Hold the left and right foot targets, in the model's frame, until set again.
+    /// Hold the left and right foot targets, in the model's frame (+Y up, +Z front, before the
+    /// root transform), until set again. `None` leaves that foot as the clip poses it.
+    ///
+    /// # Panics
+    /// In debug builds, when a point or up is not finite, or an up is zero.
     pub fn set_foot_targets(&mut self, left: Option<FootTarget>, right: Option<FootTarget>) {
+        for target in [left, right].into_iter().flatten() {
+            debug_assert!(
+                target.point.is_finite() && target.up.is_finite(),
+                "foot target point and up must be finite, got {target:?}"
+            );
+            debug_assert!(
+                target.up.length_squared() > 0.0,
+                "foot target up must be non-zero, got {target:?}"
+            );
+        }
         self.targets = [left, right];
     }
 
@@ -415,9 +435,17 @@ impl Animator {
         self.targets
     }
 
-    /// Hold the foot weight until set again.
+    /// Hold the foot weight, clamped to `[0, 1]`, until set again. 0 poses the clip exactly;
+    /// 1 plants the feet fully; see [`Animator::pose`].
+    ///
+    /// # Panics
+    /// In debug builds, when `weight` is not finite.
     pub fn set_foot_weight(&mut self, weight: f32) {
-        self.weight = weight;
+        debug_assert!(
+            weight.is_finite(),
+            "foot weight must be finite, got {weight}"
+        );
+        self.weight = weight.clamp(0.0, 1.0);
     }
 
     /// The held foot weight; 0 until set.
@@ -525,6 +553,15 @@ impl Animator {
     /// pitch or an empty chain turn nothing, so the pose is then bit-equal to the unpitched
     /// one. Sign and axis are as in [`Animator::set_aim_pitch`].
     ///
+    /// Then, with legs set, a weight above 0 and a target on a foot, the feet are planted on
+    /// the finished globals. The pelvis and everything below it drop by `weight` times the
+    /// lowest target's offset below its clip sole, at most `max_drop`, along model -Y; it never
+    /// rises. Each targeted foot's goal is the clip sole blended toward the target point by the
+    /// weight, and its sole's up turns toward the normalised target up by the same blend. The
+    /// knee bends in the plane of the clip's thigh and calf (forward, +Z, for a straight clip
+    /// leg), and a goal out of reach straightens the leg toward it without stretching. With no
+    /// legs, no target or a weight of exactly 0 the pose is the unplanted one, bit for bit.
+    ///
     /// # Panics
     /// When `model` has fewer clips than a player was made on, or when a turned link's node
     /// is not a node of `model`.
@@ -539,10 +576,8 @@ impl Animator {
             &self.aim_turns(),
         );
         match &self.feet {
-            Some(feet) if self.weight != 0.0 && self.targets.iter().any(Option::is_some) => {
-                feet::plant(model, pose, feet, self.targets, self.weight)
-            }
-            _ => pose,
+            Some(feet) => feet::plant(model, pose, feet, self.targets, self.weight),
+            None => pose,
         }
     }
 
