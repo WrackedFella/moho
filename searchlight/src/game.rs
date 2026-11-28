@@ -59,7 +59,7 @@ use crate::sim::{
     standing_floor,
 };
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, STRIP_FADE_TICKS};
+use crate::tuning::{SHIPPED_BODY, STRIP_FADE_TICKS};
 use crate::{TICK_HZ, hud};
 
 /// The note on a Controls row whose edit was refused as reserved.
@@ -764,7 +764,13 @@ impl Stage {
             return;
         };
         let body = &held.body.model;
-        let pose = frame_pose(body, animator, drawn, &SHIPPED_HELD_BODY, sim.lean_tuning());
+        let pose = frame_pose(
+            body,
+            animator,
+            drawn,
+            sim.held_body_tuning(),
+            sim.lean_tuning(),
+        );
         let world = self.scene.world_meshes_mut();
         for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
             match &mesh.skin {

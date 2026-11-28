@@ -249,7 +249,7 @@ fn lay_lean(model: &Model, nodes: &mut [Affine3A], lean: Lean, tuning: &LeanTuni
         pelvis + upper.translation - upper.rotation * pelvis,
     );
     let spine = bone(model, SPINE);
-    for (index, node) in nodes.iter_mut().enumerate().skip(spine) {
+    for (index, node) in nodes.iter_mut().enumerate() {
         if is_under(model, index, spine) {
             *node = slide * *node;
         }

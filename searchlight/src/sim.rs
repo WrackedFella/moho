@@ -15,11 +15,11 @@ use moho_physics::{
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide, LeanTuning, LoadState,
-    LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains, Rifle, Rig, RoundStats,
-    Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage, body_pitch,
-    disc_offset, equipment_contributions, held_clip, leaned_parts, load, load_contributions,
-    load_state, resolve,
+    Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
+    LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
+    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
+    arrival_damage, body_pitch, disc_offset, equipment_contributions, held_clip, leaned_parts,
+    load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -30,7 +30,7 @@ use crate::lean::lean_offset;
 use crate::round::{RoundInFlight, step_round};
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY};
+use crate::tuning::SHIPPED_BODY;
 
 /// The body the player holds the rifle with: its model and the clip playback the sim advances.
 /// Simulation state (ADR-0039); a frame poses a clone of the animator and never writes back.
@@ -187,6 +187,8 @@ pub struct SimConfig {
     pub enemy_aim_at: BodyPart,
     /// How far and how fast the player leans, and how much it slows walking.
     pub lean: LeanTuning,
+    /// When the player's held body walks and how far it pitches with the view.
+    pub held_body: HeldBodyTuning,
     /// How wide the player's shots scatter while moving and how quickly that settles.
     pub accuracy: AccuracyTuning,
     /// Ticks a search of a dead enemy takes.
@@ -563,6 +565,7 @@ pub struct SearchlightSim {
     weapon: Weapon,
     lean: Lean,
     lean_tuning: LeanTuning,
+    held_body_tuning: HeldBodyTuning,
     /// Whether the last tick's command held a lean, which the stance source reads. Simulation
     /// state; every stat contribution is derived from it and the loadout.
     leaning_held: bool,
@@ -726,6 +729,7 @@ impl SearchlightSim {
             weapon: Weapon::Ready,
             lean: Lean::default(),
             lean_tuning: config.lean,
+            held_body_tuning: config.held_body,
             leaning_held: false,
             accuracy: Accuracy::default(),
             landed: false,
@@ -788,17 +792,14 @@ impl SearchlightSim {
     /// pitches the body with the view within its limit.
     fn pose_player_body(&mut self) {
         let state = self.player();
+        let tuning = self.held_body_tuning;
         let Some(body) = &mut self.held_body else {
             return;
         };
         let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
-        crate::fp_body::play_clip(
-            &body.model,
-            &mut body.animator,
-            held_clip(speed, &SHIPPED_HELD_BODY),
-        );
+        crate::fp_body::play_clip(&body.model, &mut body.animator, held_clip(speed, &tuning));
         body.animator
-            .set_aim_pitch(body_pitch(state.pitch, &SHIPPED_HELD_BODY));
+            .set_aim_pitch(body_pitch(state.pitch, &tuning));
     }
 
     /// Runs one tick of `dt` seconds.
@@ -1746,6 +1747,11 @@ impl SearchlightSim {
     /// What a full lean looks like and how it blends.
     pub fn lean_tuning(&self) -> &LeanTuning {
         &self.lean_tuning
+    }
+
+    /// When the player's held body walks and how far it pitches with the view.
+    pub fn held_body_tuning(&self) -> &HeldBodyTuning {
+        &self.held_body_tuning
     }
 
     pub fn rifle(&self) -> &Rifle {

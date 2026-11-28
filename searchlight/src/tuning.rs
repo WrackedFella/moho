@@ -147,6 +147,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         enemy: EnemyTuning::default(),
         enemy_aim_at: BodyPart::Torso,
         lean: SHIPPED_LEAN,
+        held_body: SHIPPED_HELD_BODY,
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
             settle_seconds: 0.35,
