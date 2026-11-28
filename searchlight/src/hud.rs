@@ -123,10 +123,33 @@ pub fn use_prompt(key: &str, action: ControlAction) -> String {
     bracketed(key, what)
 }
 
-/// The prompt for a body in view: the `key` that searches it and `Search`, or `Searching` while
-/// the search is under way.
-pub fn search_prompt(key: &str, searching: bool) -> String {
-    bracketed(key, if searching { "Searching" } else { "Search" })
+/// The steps in a search's progress readout.
+pub const SEARCH_STEPS: u32 = 5;
+
+/// How many of the [`SEARCH_STEPS`] a search `elapsed` ticks into `total` has filled: each fills
+/// at its fifth of the time. A search of no time reads none.
+pub fn search_steps(elapsed: u32, total: u32) -> u32 {
+    if total == 0 {
+        return 0;
+    }
+    let filled = u64::from(elapsed) * u64::from(SEARCH_STEPS) / u64::from(total);
+    u32::try_from(filled).map_or(SEARCH_STEPS, |steps| steps.min(SEARCH_STEPS))
+}
+
+/// The prompt for a body in view: the `key` that searches it and `Search`, or `Searching` with
+/// the `[###--]` readout of `steps` filled while the search is under way.
+pub fn search_prompt(key: &str, steps: Option<u32>) -> String {
+    match steps {
+        None => bracketed(key, "Search"),
+        Some(steps) => {
+            let filled = steps.min(SEARCH_STEPS);
+            let (done, left) = (filled as usize, (SEARCH_STEPS - filled) as usize);
+            bracketed(
+                key,
+                &format!("Searching [{}{}]", "#".repeat(done), "-".repeat(left)),
+            )
+        }
+    }
 }
 
 /// A prompt line: the `key` in brackets, then what it does.
@@ -467,13 +490,79 @@ mod feedback_tests {
 
     #[test]
     fn the_search_prompt_names_the_key_and_search_or_searching() {
-        let idle = search_prompt("F", false);
-        let under_way = search_prompt("F", true);
-        let unbound = search_prompt("unbound", false);
+        let idle = search_prompt("F", None);
+        let begun = search_prompt("F", Some(0));
+        let unbound = search_prompt("unbound", None);
 
         assert_eq!(idle, "[F] Search");
-        assert_eq!(under_way, "[F] Searching");
+        assert_eq!(begun, "[F] Searching [-----]");
         assert_eq!(unbound, "[unbound] Search");
+    }
+
+    #[test]
+    fn the_search_prompt_clamps_steps_past_the_last_to_a_full_readout() {
+        assert_eq!(search_prompt("F", Some(9)), "[F] Searching [#####]");
+    }
+
+    #[test]
+    fn the_search_prompt_fills_one_glyph_per_step() {
+        let readings: Vec<String> = (0..=SEARCH_STEPS)
+            .map(|steps| search_prompt("F", Some(steps)))
+            .collect();
+
+        assert_eq!(
+            readings,
+            [
+                "[F] Searching [-----]",
+                "[F] Searching [#----]",
+                "[F] Searching [##---]",
+                "[F] Searching [###--]",
+                "[F] Searching [####-]",
+                "[F] Searching [#####]",
+            ]
+        );
+    }
+
+    #[test]
+    fn sixty_percent_of_a_search_fills_three_of_five_steps() {
+        assert_eq!(search_steps(60, 100), 3);
+    }
+
+    #[test]
+    fn under_a_fifth_of_a_search_fills_no_step() {
+        assert_eq!(search_steps(0, 100), 0);
+        assert_eq!(search_steps(19, 100), 0);
+    }
+
+    #[test]
+    fn each_step_fills_exactly_at_its_fifth() {
+        assert_eq!([search_steps(19, 100), search_steps(20, 100)], [0, 1]);
+        assert_eq!([search_steps(39, 100), search_steps(40, 100)], [1, 2]);
+        assert_eq!([search_steps(59, 100), search_steps(60, 100)], [2, 3]);
+        assert_eq!([search_steps(79, 100), search_steps(80, 100)], [3, 4]);
+        assert_eq!(search_steps(100, 100), 5);
+    }
+
+    #[test]
+    fn a_zero_length_search_reads_no_step() {
+        assert_eq!(search_steps(0, 0), 0);
+        assert_eq!(search_steps(7, 0), 0);
+    }
+
+    #[test]
+    fn search_steps_do_not_overflow_or_pass_five() {
+        assert_eq!(search_steps(u32::MAX, u32::MAX), 5);
+        assert_eq!(search_steps(u32::MAX, 1), 5);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn search_steps_never_fall_as_time_passes(total in 1_u32..=10_000, a in 0_u32..=12_000, b in 0_u32..=12_000) {
+            let (earlier, later) = (a.min(b), a.max(b));
+
+            proptest::prop_assert!(search_steps(earlier, total) <= search_steps(later, total));
+            proptest::prop_assert!(search_steps(later, total) <= SEARCH_STEPS);
+        }
     }
 
     #[test]

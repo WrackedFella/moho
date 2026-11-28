@@ -54,15 +54,24 @@ fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LootState {
     Idle,
-    /// A search of `body` with `left` ticks to go.
+    /// A search of `body` with `left` of its `total` ticks to go. `total` is the tuning the
+    /// search began with, so a later change does not skew the share done.
     Searching {
         body: u16,
         left: u32,
+        total: u32,
     },
     /// The screen shows `body`'s contents.
     Open {
         body: u16,
     },
+}
+
+/// How far a search has come: `elapsed` of its `total` ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchProgress {
+    pub elapsed: u32,
+    pub total: u32,
 }
 
 /// What a use press acts on.
@@ -787,7 +796,7 @@ impl SearchlightSim {
             None => {}
         }
         match self.loot {
-            LootState::Searching { body, left } => {
+            LootState::Searching { body, left, total } => {
                 if self.body_in_view() != Some(body) {
                     self.loot = LootState::Idle;
                     self.outbox.push(Feedback::SearchCancelled);
@@ -797,6 +806,7 @@ impl SearchlightSim {
                     self.loot = LootState::Searching {
                         body,
                         left: left - 1,
+                        total,
                     };
                 }
             }
@@ -807,7 +817,11 @@ impl SearchlightSim {
                     if searched || ticks == 0 {
                         self.open_body(body);
                     } else {
-                        self.loot = LootState::Searching { body, left: ticks };
+                        self.loot = LootState::Searching {
+                            body,
+                            left: ticks,
+                            total: ticks,
+                        };
                     }
                 }
             }
@@ -1529,6 +1543,17 @@ impl SearchlightSim {
     pub fn searching(&self) -> Option<u16> {
         match self.loot {
             LootState::Searching { body, .. } => Some(body),
+            LootState::Idle | LootState::Open { .. } => None,
+        }
+    }
+
+    /// How far the search under way has come, if one is.
+    pub fn search_progress(&self) -> Option<SearchProgress> {
+        match self.loot {
+            LootState::Searching { left, total, .. } => Some(SearchProgress {
+                elapsed: total.saturating_sub(left),
+                total,
+            }),
             LootState::Idle | LootState::Open { .. } => None,
         }
     }
@@ -5906,6 +5931,126 @@ mod tests {
                 "{ticks} ticks"
             );
         }
+    }
+
+    /// A sim looking at a body whose search takes `ticks`.
+    fn sim_to_search_for(ticks: u32) -> SearchlightSim {
+        let mut config = loot_config(two_magazines());
+        config.search_ticks = ticks;
+        let mut sim = sim_with_a_body(config, &[]);
+        look_down_at_the_body(&mut sim);
+        sim
+    }
+
+    #[test]
+    fn search_progress_counts_from_the_press() {
+        let mut sim = sim_to_search_for(10);
+        assert_eq!(sim.search_progress(), None, "no search before the press");
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 0,
+                total: 10
+            })
+        );
+
+        for elapsed in 1..=3 {
+            sim.tick(&idle(), DT);
+            assert_eq!(
+                sim.search_progress(),
+                Some(SearchProgress { elapsed, total: 10 })
+            );
+        }
+    }
+
+    #[test]
+    fn changing_search_ticks_mid_search_keeps_the_started_total() {
+        let mut sim = sim_to_search_for(10);
+        sim.tick(&using(), DT);
+        sim.tick(&idle(), DT);
+
+        sim.origin.1.search_ticks = 40;
+        sim.tick(&idle(), DT);
+
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 2,
+                total: 10
+            })
+        );
+    }
+
+    #[test]
+    fn a_one_tick_search_shows_progress_after_the_press_and_opens_the_next_tick() {
+        let mut sim = sim_to_search_for(1);
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 0,
+                total: 1
+            })
+        );
+        assert_eq!(sim.looting(), None);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(sim.search_progress(), None);
+        assert_eq!(sim.looting(), Some(0));
+    }
+
+    #[test]
+    fn pressing_use_again_mid_search_does_not_reset_the_progress() {
+        let mut sim = sim_to_search_for(10);
+        sim.tick(&using(), DT);
+        sim.tick(&idle(), DT);
+        sim.tick(&idle(), DT);
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 3,
+                total: 10
+            })
+        );
+
+        sim.tick(&idle(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 4,
+                total: 10
+            })
+        );
+    }
+
+    #[test]
+    fn a_cancelled_search_has_no_progress() {
+        let mut sim = sim_to_search_for(90);
+        sim.tick(&using(), DT);
+        assert!(sim.search_progress().is_some());
+
+        for _ in 0..60 {
+            sim.tick(&backing_away(), DT);
+        }
+
+        assert_eq!(sim.search_progress(), None);
+    }
+
+    #[test]
+    fn reopening_a_searched_body_has_no_progress() {
+        let mut sim = looting_sim(loot_config(two_magazines()));
+        sim.tick(&asking(InventoryCommand::Close), DT);
+
+        sim.tick(&using(), DT);
+
+        assert_eq!(sim.looting(), Some(0));
+        assert_eq!(sim.search_progress(), None);
     }
 
     #[test]
