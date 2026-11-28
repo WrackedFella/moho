@@ -666,4 +666,113 @@ mod tests {
 
         assert_refused(&art, RIFLE, "grip_l");
     }
+
+    /// Rotates the rifle's `muzzle` by `degrees` about Y.
+    fn muzzle_turned(degrees: f64) -> TempDir {
+        art_editing(&[RIFLE], |gltf| {
+            let half = degrees.to_radians() / 2.0;
+            let muzzle = gltf.node("muzzle");
+            gltf.json["nodes"][muzzle]["rotation"] = json!([0.0, half.sin(), 0.0, half.cos()]);
+        })
+    }
+
+    #[test]
+    fn muzzle_nine_degrees_off_passes() {
+        let art = muzzle_turned(9.0);
+
+        let result = check_over(Some(art.path()));
+
+        assert!(result.is_ok(), "{:?}", result.err());
+    }
+
+    #[test]
+    fn muzzle_eleven_degrees_off_is_refused() {
+        let art = muzzle_turned(11.0);
+
+        assert_refused(&art, RIFLE, "muzzle");
+    }
+
+    #[test]
+    fn gun_over_two_metres_is_refused() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.scale_roots(1.9));
+
+        assert_refused(&art, RIFLE, "the size");
+    }
+
+    #[test]
+    fn gun_just_under_two_metres_passes() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.scale_roots(1.8));
+
+        let result = check_over(Some(art.path()));
+
+        assert!(result.is_ok(), "{:?}", result.err());
+    }
+
+    #[test]
+    fn gun_under_a_tenth_of_a_metre_is_refused() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.scale_roots(0.0455));
+
+        assert_refused(&art, RIFLE, "the size");
+    }
+
+    #[test]
+    fn magazine_over_sixty_centimetres_is_refused_naming_the_magazine() {
+        let art = art_editing(&[RIFLE_MAGAZINE], |gltf| gltf.scale_roots(3.5));
+
+        assert_refused(&art, RIFLE_MAGAZINE, "the size");
+    }
+
+    #[test]
+    fn collision_node_with_zero_scale_is_refused() {
+        let art = art_editing(&[RIFLE], |gltf| {
+            let collision = gltf.node("col_box");
+            gltf.json["nodes"][collision]["scale"] = json!([0.0, 0.0, 0.0]);
+        });
+
+        assert_refused(&art, RIFLE, "the collision");
+    }
+
+    #[test]
+    fn collision_node_with_negative_scale_is_the_collision_not_the_mirror() {
+        let art = art_editing(&[RIFLE], |gltf| {
+            let collision = gltf.node("col_box");
+            gltf.json["nodes"][collision]["scale"] = json!([-0.1, 0.1, 0.1]);
+        });
+
+        let error = check_over(Some(art.path())).expect_err("the weapon is refused");
+
+        let message = error.to_string();
+        assert!(message.contains("the collision"), "{message}");
+        assert!(!message.contains("the mirror"), "{message}");
+    }
+
+    #[test]
+    fn muzzle_level_with_grip_is_refused() {
+        let art = art_editing(&[RIFLE], |gltf| {
+            gltf.set_translation("muzzle", [0.0, 0.06, 0.0]);
+        });
+
+        assert_refused(&art, RIFLE, "muzzle");
+    }
+
+    #[test]
+    fn placeholder_guns_shrink_from_rifle_to_smg_to_pistol() {
+        let report = check_over(None).expect("the box weapons pass");
+
+        let shown = report.to_string();
+        let lengths: Vec<f32> = shown
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("length "))
+            .map(|rest| {
+                rest.split_whitespace()
+                    .next()
+                    .expect("a number")
+                    .parse()
+                    .expect("a length")
+            })
+            .collect();
+        assert_eq!(lengths.len(), 3, "{shown}");
+        assert!(lengths[0] > lengths[1], "{shown}");
+        assert!(lengths[1] > lengths[2], "{shown}");
+    }
 }
