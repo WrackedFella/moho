@@ -758,7 +758,8 @@ impl<A> OpenLists<A> {
         view.reveal.set(true);
     }
 
-    /// Focuses the row under `point`; a point over no row keeps the focus.
+    /// Focuses the row under `point`; a point over no row keeps the focus. While an item is held
+    /// to move, a point over a grid cell also focuses that grid and moves the place marker there.
     pub(crate) fn hover(&mut self, point: [f32; 2], size: [f32; 2]) {
         if self.actions.is_some() {
             if let Some(at) = self.action_at(point, size)
@@ -1011,9 +1012,12 @@ impl<A> OpenLists<A> {
 }
 
 impl<A: Clone> OpenLists<A> {
-    /// Up and Down move the focus in the focused list and wrap; Left and Right switch list and
-    /// wrap; a non-repeat Enter picks up or places; a non-repeat Escape lets go of the held row
-    /// or chooses the back action; a non-repeat right click lets go.
+    /// On a rows list Up and Down move the focus and wrap, and Left and Right switch list and
+    /// wrap. On a grid an arrow jumps to the nearest item that way, or with an item held steps the
+    /// place marker one cell; Up and Down never wrap or leave the grid, and Left or Right with no
+    /// item (or, held, no cell) that way switches list. A non-repeat Enter picks up or places; a
+    /// non-repeat Escape lets go of the held row or chooses the back action; a non-repeat right
+    /// click lets go.
     pub(crate) fn on_key(&mut self, input: Input, repeat: bool) -> Option<MenuEvent<A>> {
         if self.actions.is_some() {
             return self.on_key_in_actions(input, repeat);
