@@ -10264,7 +10264,7 @@ mod tests {
         let walk_and_turn = SearchlightCommand {
             movement: moho_physics::CharacterCommand {
                 forward: 1.0,
-                yaw_delta: 0.5,
+                yaw_delta: 0.02,
                 ..moho_physics::CharacterCommand::default()
             },
             ..SearchlightCommand::default()
