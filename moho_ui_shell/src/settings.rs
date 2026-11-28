@@ -111,24 +111,38 @@ pub struct GameChoice {
 }
 
 impl GameChoice {
-    /// `value` read as a position on an option.
-    pub(crate) fn position(&self, _value: i32) -> i32 {
-        0
+    /// The position of the last option; 0 with no options.
+    fn last(&self) -> i32 {
+        i32::try_from(self.options.len().saturating_sub(1)).unwrap_or(i32::MAX)
+    }
+
+    /// `value` read as the nearest option's position: below 0 is the first option, past the end
+    /// the last, and 0 when there are no options.
+    pub(crate) fn position(&self, value: i32) -> i32 {
+        value.clamp(0, self.last())
     }
 
     /// `value` moved one option towards `direction`, stopping at the ends.
-    pub(crate) fn stepped(&self, value: i32, _direction: i8) -> i32 {
-        value
+    pub(crate) fn stepped(&self, value: i32, direction: i8) -> i32 {
+        self.position(
+            self.position(value)
+                .saturating_add(i32::from(direction.signum())),
+        )
     }
 
-    /// The option after `value`, wrapping to the first.
+    /// The option after `value`, wrapping to the first; `value` unchanged with no options.
     pub(crate) fn advanced(&self, value: i32) -> i32 {
-        value
+        if self.options.is_empty() {
+            return value;
+        }
+        let at = self.position(value);
+        if at >= self.last() { 0 } else { at + 1 }
     }
 
-    /// The name of the option at `value`.
-    pub(crate) fn value_text(&self, _value: i32) -> &str {
-        ""
+    /// The name of the option `value` reads as; `None` with no options.
+    pub(crate) fn value_text(&self, value: i32) -> Option<&str> {
+        let index = usize::try_from(self.position(value)).ok()?;
+        self.options.get(index).map(String::as_str)
     }
 }
 
@@ -826,7 +840,7 @@ mod tests {
                     }
                 );
                 let index = usize::try_from(at).expect("a position is not negative");
-                prop_assert_eq!(choice.value_text(at), names[index].as_str());
+                prop_assert_eq!(choice.value_text(at), Some(names[index].as_str()));
             }
         }
 

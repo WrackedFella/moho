@@ -77,7 +77,8 @@ pub enum MenuEvent<A> {
     Chosen(A),
     /// The player applied the settings staged on the top screen.
     SettingsApplied(EngineSettings),
-    /// The player applied the game's own slider rows: every row's value by its key.
+    /// The player applied the game's own rows: every row's value by its key (a choice row's is
+    /// the position of its option, 0 for the first).
     GameSettingsApplied(BTreeMap<String, i32>),
     /// The player pressed `input` while capturing `slot` of `action`.
     Captured { action: A, slot: Slot, input: Input },
@@ -270,6 +271,7 @@ fn same_row<A: PartialEq>(old: &MenuItem<A>, new: &MenuItem<A>) -> bool {
         ) => was_action == now_action && was_slot == now_slot,
         (MenuItem::Setting(was), MenuItem::Setting(now)) => was == now,
         (MenuItem::GameSlider(was), MenuItem::GameSlider(now)) => was.key == now.key,
+        (MenuItem::GameChoice(was), MenuItem::GameChoice(now)) => was.key == now.key,
         _ => false,
     }
 }
@@ -548,12 +550,12 @@ impl<A: Clone> Open<A> {
                 Vec::new()
             }
             Some(MenuItem::Apply) => self.apply(),
-            Some(
-                MenuItem::Control { .. }
-                | MenuItem::Details { .. }
-                | MenuItem::GameSlider(_)
-                | MenuItem::GameChoice(_),
-            )
+            Some(MenuItem::GameChoice(choice)) => {
+                let advanced = choice.advanced(self.choice_value(choice));
+                self.game_staged.insert(choice.key.clone(), advanced);
+                Vec::new()
+            }
+            Some(MenuItem::Control { .. } | MenuItem::Details { .. } | MenuItem::GameSlider(_))
             | None => Vec::new(),
         }
     }
@@ -569,15 +571,25 @@ impl<A: Clone> Open<A> {
         }
         let mut games = BTreeMap::new();
         for item in &self.screen.items {
-            if let MenuItem::GameSlider(slider) = item {
-                games
-                    .entry(slider.key.clone())
-                    .or_insert_with(|| self.game_value(slider));
+            match item {
+                MenuItem::GameSlider(slider) => {
+                    games
+                        .entry(slider.key.clone())
+                        .or_insert_with(|| self.game_value(slider));
+                }
+                MenuItem::GameChoice(choice) => {
+                    games
+                        .entry(choice.key.clone())
+                        .or_insert_with(|| self.choice_value(choice));
+                }
+                _ => {}
             }
         }
         for item in &mut self.screen.items {
-            if let MenuItem::GameSlider(slider) = item {
-                slider.value = games[&slider.key];
+            match item {
+                MenuItem::GameSlider(slider) => slider.value = games[&slider.key],
+                MenuItem::GameChoice(choice) => choice.value = games[&choice.key],
+                _ => {}
             }
         }
         self.game_staged.clear();
@@ -591,10 +603,29 @@ impl<A: Clone> Open<A> {
 impl<A> Open<A> {
     /// What `slider` shows: the value staged under its key, else its own.
     fn game_value(&self, slider: &GameSlider) -> i32 {
-        self.game_staged
-            .get(&slider.key)
-            .copied()
-            .unwrap_or(slider.value)
+        self.staged_or_start(&slider.key, slider.value)
+    }
+
+    /// The option `choice` shows and applies: the value staged under its key, else the start
+    /// value of the first game row with that key, read as the nearest option.
+    fn choice_value(&self, choice: &GameChoice) -> i32 {
+        choice.position(self.staged_or_start(&choice.key, choice.value))
+    }
+
+    /// The value staged under `key`, else the start value of the first game row with that key
+    /// in item order (`own` when no row has it).
+    fn staged_or_start(&self, key: &str, own: i32) -> i32 {
+        self.game_staged.get(key).copied().unwrap_or_else(|| {
+            self.screen
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    MenuItem::GameSlider(slider) if slider.key == key => Some(slider.value),
+                    MenuItem::GameChoice(choice) if choice.key == key => Some(choice.value),
+                    _ => None,
+                })
+                .unwrap_or(own)
+        })
     }
 
     /// The color of the cell in `column` of row `row`: focused when the focus is on it.
@@ -724,6 +755,9 @@ impl<A> Open<A> {
         if let Some(MenuItem::GameSlider(slider)) = self.screen.items.get(row) {
             let moved = slider.stepped(self.game_value(slider), direction);
             self.game_staged.insert(slider.key.clone(), moved);
+        } else if let Some(MenuItem::GameChoice(choice)) = self.screen.items.get(row) {
+            let moved = choice.stepped(self.choice_value(choice), direction);
+            self.game_staged.insert(choice.key.clone(), moved);
         } else if let (Some(staged), Some(MenuItem::Setting(setting))) =
             (&mut self.staged, self.screen.items.get(row))
         {
@@ -1000,8 +1034,8 @@ impl<A> MenuStack<A> {
                     texts.extend(setting_row(&slider.label, Some(&value), rect, color));
                 }
                 MenuItem::GameChoice(choice) => {
-                    let value = choice.value_text(choice.value);
-                    texts.extend(setting_row(&choice.label, Some(value), rect, color));
+                    let value = choice.value_text(open.choice_value(choice));
+                    texts.extend(setting_row(&choice.label, value, rect, color));
                 }
                 MenuItem::Setting(setting) => {
                     let value = open
