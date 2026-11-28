@@ -1,7 +1,8 @@
 //! A hand-built humanoid written as glTF from code: the sixteen mannequin bones in a
 //! tree, one extra node (`ik_hand_gun`) under `hand_r`, a skinned triangle over all
 //! sixteen bones with identity inverse binds, and the clips `walk` and `crouch` (plus
-//! `reload` when the spec asks for it).
+//! `reload`, `idle`, `lean` and `stand` when the spec asks for them, and the sole nodes
+//! `sole_l` and `sole_r` under the feet).
 //!
 //! Made for this repository from the numbers below; there is no third-party source and
 //! no licence to record. The glTF node array is written in reverse walk order, so a node's
@@ -87,7 +88,16 @@ pub struct HumanoidSpec {
     /// Adds the `lean` clip last: `pelvis` is held turned 0.5 rad about +Z and `spine_01` 0.4 rad
     /// about +Y, so the chain bones carry rotations of their own.
     pub lean: bool,
+    /// Appends the nodes `sole_l` and `sole_r` under `foot_l` and `foot_r` (after the duplicated
+    /// names, before `body`), each 0.05 m down and 0.05 m forward of its foot with no rotation.
+    pub soles: bool,
+    /// Adds the `stand` clip last: both thighs held turned 0.3 rad so the knees come forward
+    /// (+Z), the calves 0.6 rad back and the feet flat, so each leg is bent in the model's YZ plane.
+    pub stand: bool,
 }
+
+/// Where each sole node sits relative to its foot node.
+pub const SOLE_OFFSET: Vec3 = Vec3::new(0.0, -0.05, 0.05);
 
 /// How far each extra spine bone sits above its parent.
 pub const EXTRA_SPINE_STEP: f32 = 0.1;
@@ -187,6 +197,16 @@ fn defs(spec: &HumanoidSpec) -> Vec<Def> {
             translation: DUPLICATE_OFFSET.to_array(),
             body: false,
         });
+    }
+    if spec.soles {
+        for (name, foot) in [("sole_l", "foot_l"), ("sole_r", "foot_r")] {
+            defs.push(Def {
+                name: name.to_owned(),
+                parent: Some(position_of(foot)),
+                translation: SOLE_OFFSET.to_array(),
+                body: false,
+            });
+        }
     }
     defs.push(Def {
         name: "body".to_owned(),
@@ -389,6 +409,36 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
                 { "sampler": 0, "target": { "node": file(PELVIS), "path": "rotation" } },
                 { "sampler": 1, "target": { "node": file(1), "path": "rotation" } },
             ],
+        }));
+    }
+
+    if spec.stand {
+        let times = [0.0, 1.0];
+        let held = |q: Quat| [q.to_array(), q.to_array()].concat();
+        let thigh = held(Quat::from_rotation_x(-0.3));
+        let calf = held(Quat::from_rotation_x(0.6));
+        let foot = held(Quat::from_rotation_x(-0.3));
+        let mut samplers = Vec::new();
+        let mut channels = Vec::new();
+        for (bone, values) in [
+            ("thigh_l", &thigh),
+            ("calf_l", &calf),
+            ("foot_l", &foot),
+            ("thigh_r", &thigh),
+            ("calf_r", &calf),
+            ("foot_r", &foot),
+        ] {
+            let (input, output) = blob.keys(&times, values, "VEC4", 4);
+            channels.push(json!({
+                "sampler": samplers.len(),
+                "target": { "node": file(position_of(bone)), "path": "rotation" },
+            }));
+            samplers.push(json!({ "input": input, "output": output, "interpolation": "LINEAR" }));
+        }
+        animations.push(json!({
+            "name": "stand",
+            "samplers": samplers,
+            "channels": channels,
         }));
     }
 

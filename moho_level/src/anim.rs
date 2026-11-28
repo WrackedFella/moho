@@ -8,6 +8,10 @@ use glam::{Affine3A, Quat, Vec3};
 
 use crate::{Model, ModelNode};
 
+mod feet;
+
+pub use feet::{Feet, FootTarget, Leg};
+
 /// How a channel blends between neighbouring keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Interpolation {
@@ -376,17 +380,49 @@ pub struct Animator {
     action: Option<Action>,
     aim: Vec<AimLink>,
     pitch: f32,
+    feet: Option<Feet>,
+    targets: [Option<FootTarget>; 2],
+    weight: f32,
 }
 
 impl Animator {
-    /// An animator playing `base` with no action, an empty aim chain and no pitch.
+    /// An animator playing `base` with no action, an empty aim chain, no pitch, no legs, no
+    /// foot targets and foot weight 0.
     pub fn new(base: ClipPlayer) -> Self {
         Self {
             base,
             action: None,
             aim: Vec::new(),
             pitch: 0.0,
+            feet: None,
+            targets: [None; 2],
+            weight: 0.0,
         }
+    }
+
+    /// Replace the legs the foot targets plant, or clear them with `None`.
+    pub fn set_feet(&mut self, feet: Option<Feet>) {
+        self.feet = feet;
+    }
+
+    /// Hold the left and right foot targets, in the model's frame, until set again.
+    pub fn set_foot_targets(&mut self, left: Option<FootTarget>, right: Option<FootTarget>) {
+        self.targets = [left, right];
+    }
+
+    /// The held `[left, right]` foot targets; `None` until set.
+    pub fn foot_targets(&self) -> [Option<FootTarget>; 2] {
+        self.targets
+    }
+
+    /// Hold the foot weight until set again.
+    pub fn set_foot_weight(&mut self, weight: f32) {
+        self.weight = weight;
+    }
+
+    /// The held foot weight; 0 until set.
+    pub fn foot_weight(&self) -> f32 {
+        self.weight
     }
 
     pub fn base(&self) -> &ClipPlayer {
@@ -497,11 +533,17 @@ impl Animator {
             .action
             .as_ref()
             .map(|action| ((action.player.clip(), action.player.time()), action.region));
-        model.pose_turned(
+        let pose = model.pose_turned(
             (self.base.clip(), self.base.time()),
             action,
             &self.aim_turns(),
-        )
+        );
+        match &self.feet {
+            Some(feet) if self.weight != 0.0 && self.targets.iter().any(Option::is_some) => {
+                feet::plant(model, pose, feet, self.targets, self.weight)
+            }
+            _ => pose,
+        }
     }
 
     /// One `(node, turn)` per aim link whose angle is not exactly 0.
