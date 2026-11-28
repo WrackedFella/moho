@@ -145,11 +145,19 @@ mod tests {
         .prop_filter("up is not zero", |up| up.length() > 1e-3)
     }
 
+    /// A target pair, with the degenerate goal on the left hip and a flat sole hit on purpose.
+    fn foot() -> impl Strategy<Value = (Vec3, Vec3)> {
+        prop_oneof![
+            8 => (point(), up()),
+            1 => Just((Vec3::new(-0.1, 0.95, 0.0) + Vec3::new(0.0, -0.05, 0.05), Vec3::Y)),
+        ]
+    }
+
     proptest! {
         #[test]
         fn any_finite_target_keeps_bone_lengths_and_finite_nodes(
-            left in (point(), up()),
-            right in prop::option::of((point(), up())),
+            left in foot(),
+            right in prop::option::of(foot()),
         ) {
             let (model, clip) = rig();
             let targets = [

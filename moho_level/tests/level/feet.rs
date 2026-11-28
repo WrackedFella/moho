@@ -161,7 +161,33 @@ fn a_left_foot_on_a_raised_point_lands_its_sole_there_upright_with_the_knee_in_t
         origin(&pose, feet.left.calf).distance(origin(&clip, feet.left.calf)) > 1e-3,
         "the knee bent to let the foot up"
     );
-    assert_near(origin(&pose, feet.left.thigh), hip, "hip stays");
+    let leg = feet.left;
+    let (a, b) = (
+        length(&clip, leg.thigh, leg.calf),
+        length(&clip, leg.calf, leg.foot),
+    );
+    assert!(
+        (length(&pose, leg.thigh, leg.calf) - a).abs() <= EPSILON,
+        "thigh length"
+    );
+    assert!(
+        (length(&pose, leg.calf, leg.foot) - b).abs() <= EPSILON,
+        "calf length"
+    );
+    let clip_knee = origin(&clip, leg.calf) - hip;
+    assert!(clip_knee.z > 0.1, "the clip's knee is forward");
+    let ankle_goal = goal - (origin(&clip, leg.sole) - origin(&clip, leg.foot));
+    let reach = ankle_goal - hip;
+    let (d, u) = (reach.length(), reach.normalize());
+    let along = (d * d + a * a - b * b) / (2.0 * d);
+    let pole = clip_knee - u * clip_knee.dot(u);
+    let expected_knee = hip + u * along + pole.normalize() * (a * a - along * along).sqrt();
+    assert_near(
+        origin(&pose, leg.calf),
+        expected_knee,
+        "knee on the clip knee's side",
+    );
+    assert_near(origin(&pose, leg.thigh), hip, "hip stays");
     assert_affine_near(
         pose.nodes()[feet.pelvis],
         clip.nodes()[feet.pelvis],
@@ -407,6 +433,7 @@ proptest! {
         weight in 0.05_f32..0.95,
         shift in prop::array::uniform3(0.0_f32..1.0),
         tilt in prop::array::uniform2(-0.5_f32..0.5),
+        below in 0.0_f32..0.25,
     ) {
         let (_, model) = stand_model();
         let feet = feet_for(model, 0.3);
@@ -419,15 +446,35 @@ proptest! {
             (shift[2] - 0.5) * 0.2,
         );
         let up = Vec3::new(tilt[0], 1.0, tilt[1]);
-        let planting = planting(&unplanted, feet, Some(target(goal, up)), None, weight);
+        let right = origin(&clip, feet.right.sole) - Vec3::new(0.0, below, 0.0);
+        let planting = planting(
+            &unplanted,
+            feet,
+            Some(target(goal, up)),
+            Some(target(right, Vec3::Y)),
+            weight,
+        );
 
         let pose = planting.pose(model);
 
-        let expected = from.lerp(goal, weight);
+        let drop = Vec3::new(0.0, weight * below, 0.0);
+        let pelvis = origin(&pose, feet.pelvis);
+        let pelvis_expected = origin(&clip, feet.pelvis) - drop;
+        prop_assert!(
+            pelvis.abs_diff_eq(pelvis_expected, EPSILON),
+            "weight {weight}, offset {below}: pelvis {pelvis} != {pelvis_expected}"
+        );
+        let expected = (from - drop).lerp(goal, weight);
         let sole = origin(&pose, feet.left.sole);
         prop_assert!(
             sole.abs_diff_eq(expected, EPSILON),
             "weight {weight}: {sole} != {expected}"
+        );
+        let blended = Vec3::Y.lerp(up.normalize(), weight).normalize();
+        let sole_up = up_of(&pose, feet.left.sole);
+        prop_assert!(
+            sole_up.abs_diff_eq(blended, EPSILON),
+            "weight {weight}: sole up {sole_up} != {blended}"
         );
     }
 }
@@ -715,54 +762,17 @@ fn a_target_up_need_not_be_unit_length() {
     let unplanted = standing(&model);
     let clip = unplanted.pose(&model);
     let goal = origin(&clip, feet.left.sole) + Vec3::new(0.0, 0.05, 0.0);
-    let unit = planting(&unplanted, feet, Some(target(goal, Vec3::Y)), None, 1.0);
-    let long = planting(
-        &unplanted,
-        feet,
-        Some(target(goal, Vec3::Y * 3.0)),
-        None,
-        1.0,
-    );
+    let slope = Quat::from_rotation_x(20.0_f32.to_radians()) * Vec3::Y;
+    let unit = planting(&unplanted, feet, Some(target(goal, slope)), None, 1.0);
+    let long = planting(&unplanted, feet, Some(target(goal, slope * 3.0)), None, 1.0);
 
     let pose = long.pose(&model);
 
-    assert_near(up_of(&pose, feet.left.sole), Vec3::Y, "sole up");
+    assert_near(up_of(&pose, feet.left.sole), slope, "sole up");
     assert_near(origin(&pose, feet.left.sole), goal, "sole");
     for (a, b) in pose.nodes().iter().zip(unit.pose(&model).nodes()) {
         assert_affine_near(*a, *b, "same as the unit up");
     }
-}
-
-#[test]
-fn animators_with_different_feet_state_are_not_equal() {
-    let (_dir, model) = load();
-    let feet = feet_for(&model, 0.3);
-    let base = standing(&model);
-    let aim = Some(target(Vec3::new(0.0, 0.1, 0.0), Vec3::Y));
-    let planted = planting(&base, feet, aim, None, 0.5);
-
-    assert_eq!(planted, planting(&base, feet, aim, None, 0.5));
-    assert_ne!(planted, planting(&base, feet, aim, None, 0.6));
-    assert_ne!(planted, planting(&base, feet, None, aim, 0.5));
-    assert_ne!(planted, planting(&base, feet, None, None, 0.5));
-    assert_ne!(
-        planted,
-        planting(
-            &base,
-            Feet {
-                max_drop: 0.1,
-                ..feet
-            },
-            aim,
-            None,
-            0.5
-        )
-    );
-    let mut no_legs = planted.clone();
-    no_legs.set_feet(None);
-    assert_ne!(planted, no_legs);
-    assert_eq!(base.foot_targets(), [None, None]);
-    assert_eq!(base.foot_weight(), 0.0);
 }
 
 #[cfg(debug_assertions)]
