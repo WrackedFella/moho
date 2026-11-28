@@ -87,6 +87,20 @@ pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<
     Ok(shipped_with_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)?)
 }
 
+/// The player's body, the rifle and its magazine, each from the highest asset folder holding it,
+/// loaded once. The body is checked against `eye_height` as [`crate::body::check`] does.
+///
+/// # Errors
+/// The failure of the body check, naming the file; or of resolving or loading the rifle or the
+/// magazine, naming theirs.
+pub fn load_held_models(
+    assets: &AssetRoots,
+    eye_height: f32,
+) -> Result<crate::fp_body::HeldModels, Box<dyn StdError>> {
+    let _ = (assets, eye_height);
+    todo!("load_held_models: check the body, load the three models")
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -418,5 +432,46 @@ mod tests {
         let text = error.to_string();
         assert!(text.contains("not a folder"), "{text}");
         assert!(text.contains(&file.display().to_string()), "{text}");
+    }
+
+    const EYE: f32 = crate::tuning::SHIPPED_BODY.standing.eye_height;
+
+    #[test]
+    fn placeholders_load_the_body_the_rifle_and_the_magazine() {
+        let roots = asset_roots(&Launch::default(), &assets_root()).unwrap();
+
+        let held = load_held_models(&roots, EYE).expect("the placeholders are usable");
+
+        assert!(held.body.clip("rifle_idle").is_some());
+        assert!(held.body.node("hold_r").is_some());
+        assert!(held.rifle.node("grip_r").is_some());
+        assert!(held.rifle.node("magazine").is_some());
+        assert!(held.magazine.node("attach").is_some());
+    }
+
+    #[test]
+    fn a_body_that_fails_the_check_stops_the_start_naming_it() {
+        let art = tempfile::tempdir().unwrap();
+        let body = art.path().join(crate::body::PLAYER_BODY);
+        fs::create_dir_all(body.parent().unwrap()).unwrap();
+        fs::write(&body, b"this is not a glTF binary").unwrap();
+        let roots = asset_roots(&launch_naming(art.path()), &assets_root()).unwrap();
+
+        let error = load_held_models(&roots, EYE).expect_err("the body is refused");
+
+        let text = error.to_string();
+        assert!(text.contains("mannequin_fp.glb"), "{text}");
+    }
+
+    #[test]
+    fn a_missing_rifle_file_stops_the_start_naming_it() {
+        let copy = copied_install();
+        fs::remove_file(copy.path().join("assets").join(crate::body::RIFLE)).unwrap();
+        let roots = asset_roots(&Launch::default(), &copy.path().join("assets")).unwrap();
+
+        let error = load_held_models(&roots, EYE).expect_err("the rifle is missing");
+
+        let text = error.to_string();
+        assert!(text.contains("rifle.glb"), "{text}");
     }
 }

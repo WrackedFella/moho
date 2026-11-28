@@ -1880,6 +1880,14 @@ impl SearchlightGame {
         self
     }
 
+    /// Draws the player's body holding the rifle from `held`. The sim's mode needs the same body
+    /// ([`ArenaMode::with_player_body`]) for the pose to exist.
+    #[must_use]
+    pub fn with_held_body(self, held: crate::fp_body::HeldModels) -> Self {
+        let _ = held;
+        todo!("with_held_body: upsert the body, rifle and magazine meshes into the stage")
+    }
+
     pub fn sim(&self) -> &SearchlightSim {
         self.mode.sim()
     }
@@ -9813,6 +9821,319 @@ mod tests {
             "{max:?}"
         );
         assert!(reach > 0.2, "wider than the box on its own axes");
+    }
+
+    /// One skinned draw a frame made: where the body stands and its joint palette.
+    struct HeldSkinned {
+        palette: Vec<[[f32; 4]; 3]>,
+        instance: InstanceGpu,
+    }
+
+    /// Keeps what the last frame drew: its camera, the skinned draws and the plain placements.
+    #[derive(Default)]
+    struct HeldRenderer {
+        next_handle: u32,
+        skins: BTreeSet<u32>,
+        camera: Option<(Mat4, Mat4, Vec3)>,
+        skinned: Vec<HeldSkinned>,
+        placed: Vec<InstanceGpu>,
+    }
+
+    impl RendererBackend for HeldRenderer {
+        fn resize(&mut self, _width: u32, _height: u32) {}
+        fn register_mesh(&mut self, _vertices: &[[f32; 3]]) -> u32 {
+            self.next_handle += 1;
+            self.next_handle
+        }
+        fn register_indexed_mesh(
+            &mut self,
+            _vertices: &[[f32; 3]],
+            _normals: &[[f32; 3]],
+            _ao: &[f32],
+            _geometry_type: &[u32],
+            _light_level: &[f32],
+            _block_light_rgb: &[[f32; 3]],
+            _sky_exposed: &[f32],
+            _material: &[u32],
+            _indices: &[u32],
+        ) -> u32 {
+            self.next_handle += 1;
+            self.next_handle
+        }
+        fn register_skin(&mut self, mesh: u32, _joints: &[[u16; 4]], _weights: &[[f32; 4]]) {
+            self.skins.insert(mesh);
+        }
+        fn unregister_mesh(&mut self, _mesh: u32) {}
+        fn begin_frame(
+            &mut self,
+            camera: (Mat4, Mat4, Vec3),
+        ) -> Result<(), moho_renderer::FrameError> {
+            self.camera = Some(camera);
+            self.skinned.clear();
+            self.placed.clear();
+            Ok(())
+        }
+        fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
+        fn enqueue_textured_draw(&mut self, _mesh: u32, _texture: u32, instances: &[InstanceGpu]) {
+            self.placed.extend_from_slice(instances);
+        }
+        fn enqueue_skinned_draw(
+            &mut self,
+            mesh: u32,
+            _texture: u32,
+            palette: &[[[f32; 4]; 3]],
+            instance: InstanceGpu,
+        ) {
+            assert!(
+                self.skins.contains(&mesh),
+                "a skinned draw of an unskinned mesh"
+            );
+            self.skinned.push(HeldSkinned {
+                palette: palette.to_vec(),
+                instance,
+            });
+        }
+        fn submit_frame(&mut self) {}
+        fn set_materials(&mut self, _materials: &[MaterialGpu]) {}
+        fn update_lighting(&mut self, _lighting: LightingGpu) {}
+        fn add_point_light(&mut self, _p: Vec3, _c: Vec3, _intensity: f32, _range: f32) -> u32 {
+            0
+        }
+        fn remove_light(&mut self, _id: u32) -> bool {
+            true
+        }
+        fn set_light_position(&mut self, _id: u32, _position: Vec3) {}
+        fn set_light_enabled(&mut self, _id: u32, _enabled: bool) {}
+        fn set_shadow_quality(&mut self, quality: u8) -> u8 {
+            quality
+        }
+        fn set_ssao_quality(&mut self, _quality: u8) {}
+    }
+
+    fn held_models() -> crate::fp_body::HeldModels {
+        let load = |name: &str| {
+            Arc::new(
+                moho_level::load_model(&crate::assets_root().join(name))
+                    .unwrap_or_else(|error| panic!("{name}: {error}")),
+            )
+        };
+        crate::fp_body::HeldModels {
+            body: load(crate::body::PLAYER_BODY),
+            rifle: load(crate::body::RIFLE),
+            magazine: load(crate::body::MAGAZINE),
+        }
+    }
+
+    /// A game on an empty floor, the player at the origin facing +Z holding the rifle.
+    fn held_game() -> (SearchlightGame, crate::fp_body::HeldModels) {
+        let models = held_models();
+        let mode = ArenaMode::without_waves(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, 5)), vec![]),
+        )
+        .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        (game, models)
+    }
+
+    fn held_frame(game: &mut SearchlightGame, renderer: &mut HeldRenderer, alpha: f32) {
+        let clock = GameClock::default();
+        let backend: &mut dyn RendererBackend = renderer;
+        let mut ctx = FrameContext::new(TICK, &clock, Some(backend), None);
+        game.frame(&mut ctx, alpha);
+    }
+
+    fn rows_to_affine(rows: &[[f32; 4]; 3]) -> Affine3A {
+        Affine3A::from_cols(
+            Vec3::new(rows[0][0], rows[1][0], rows[2][0]).into(),
+            Vec3::new(rows[0][1], rows[1][1], rows[2][1]).into(),
+            Vec3::new(rows[0][2], rows[1][2], rows[2][2]).into(),
+            Vec3::new(rows[0][3], rows[1][3], rows[2][3]).into(),
+        )
+    }
+
+    /// Where the body bone `name` stands in the world in the first skinned draw.
+    fn bone_in_world(
+        models: &crate::fp_body::HeldModels,
+        renderer: &HeldRenderer,
+        name: &str,
+    ) -> Affine3A {
+        let body = &models.body;
+        let draw = renderer
+            .skinned
+            .first()
+            .expect("the body was drawn skinned");
+        let node = body
+            .nodes()
+            .iter()
+            .position(|node| node.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the body has no node {name}"));
+        let skin = &body.skins()[0];
+        let joint = skin
+            .joints
+            .iter()
+            .position(|&joint| joint == node)
+            .unwrap_or_else(|| panic!("{name} is not a joint"));
+        let root = Affine3A::from_mat4(Mat4::from_cols_array_2d(&draw.instance.model));
+        root * rows_to_affine(&draw.palette[joint]) * skin.inverse_binds[joint].inverse()
+    }
+
+    /// Where the body's `hold_r` point stands in the world: its hand moved by the point's offset.
+    fn hold_in_world(models: &crate::fp_body::HeldModels, renderer: &HeldRenderer) -> Affine3A {
+        let body = &models.body;
+        let hand = body.node("hand_r").expect("hand_r").rest;
+        let hold = body.node("hold_r").expect("hold_r").rest;
+        bone_in_world(models, renderer, "hand_r") * (hand.inverse() * hold)
+    }
+
+    fn at_identity(instance: &InstanceGpu) -> bool {
+        instance.model == Mat4::IDENTITY.to_cols_array_2d()
+    }
+
+    fn placement(instance: &InstanceGpu) -> Affine3A {
+        Affine3A::from_mat4(Mat4::from_cols_array_2d(&instance.model))
+    }
+
+    #[test]
+    fn playing_places_the_player_body_skinned_and_the_rifle_each_frame() {
+        let (mut game, models) = held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let walk = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                yaw_delta: 0.4,
+                pitch_delta: 0.2,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..20 {
+            tick_with(&mut game, &mut clock, &walk);
+        }
+        let skinned_meshes = models
+            .body
+            .meshes()
+            .iter()
+            .filter(|mesh| mesh.skin.is_some())
+            .count();
+
+        for frame in 0..2 {
+            held_frame(&mut game, &mut renderer, 1.0);
+
+            assert_eq!(
+                renderer.skinned.len(),
+                skinned_meshes,
+                "frame {frame}: one skinned draw per skinned mesh of the body"
+            );
+            let joints = models.body.skins()[0].joints.len();
+            for draw in &renderer.skinned {
+                assert_eq!(draw.palette.len(), joints, "frame {frame}");
+                assert!(
+                    draw.palette
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .all(|v| v.is_finite()),
+                    "frame {frame}: a palette entry is not finite"
+                );
+            }
+            let hold = hold_in_world(&models, &renderer);
+            let grip = models.rifle.node("grip_r").expect("grip_r").rest;
+            let held_rifle = renderer
+                .placed
+                .iter()
+                .filter(|instance| !at_identity(instance))
+                .map(placement)
+                .find(|placed| (*placed * grip).abs_diff_eq(hold, 1e-3));
+            let rifle_at = held_rifle.unwrap_or_else(|| {
+                panic!("frame {frame}: no placed mesh has its grip_r on the hand's hold_r {hold:?}")
+            });
+            let socket = rifle_at * models.rifle.node("magazine").expect("magazine point").rest;
+            let attach = models.magazine.node("attach").expect("attach").rest;
+            assert!(
+                renderer
+                    .placed
+                    .iter()
+                    .filter(|instance| !at_identity(instance))
+                    .map(placement)
+                    .any(|placed| (placed * attach).abs_diff_eq(socket, 1e-3)),
+                "frame {frame}: no placed mesh has its attach on the rifle's magazine point"
+            );
+        }
+    }
+
+    #[test]
+    fn looking_down_keeps_torso_and_leg_bones_inside_the_view() {
+        let (mut game, models) = held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let look_down = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                pitch_delta: -3.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &look_down);
+        assert!(
+            game.sim().player().pitch < -1.5,
+            "the view is straight down: {}",
+            game.sim().player().pitch
+        );
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let (view, projection, _) = renderer.camera.expect("a frame began");
+        let mut outside = Vec::new();
+        for bone in [
+            "pelvis", "spine_01", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r",
+        ] {
+            let at = bone_in_world(&models, &renderer, bone).translation;
+            let clip = projection * view * Vec3::from(at).extend(1.0);
+            let inside = clip.w > 0.0
+                && clip.x.abs() <= clip.w
+                && clip.y.abs() <= clip.w
+                && (0.0..=clip.w).contains(&clip.z);
+            if !inside {
+                outside.push((bone, at, clip));
+            }
+        }
+        assert!(
+            outside.is_empty(),
+            "outside the view looking down: {outside:?}"
+        );
+    }
+
+    #[test]
+    fn a_pending_look_down_lowers_the_drawn_rifle_hand_before_any_tick() {
+        let (mut game, models) = held_game();
+        game.input_mut()
+            .set_look(moho_input::action_map::LookSettings {
+                look_per_count: 0.002,
+                smoothing: false,
+                invert_y: false,
+                acceleration: 0.0,
+            });
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        game.event(&mut ctx, Event::Window(WindowEvent::Focused(true)));
+        let mut renderer = HeldRenderer::default();
+        held_frame(&mut game, &mut renderer, 0.5);
+        let level = hold_in_world(&models, &renderer).translation.y;
+        let player = game.sim().player();
+
+        mouse(&mut game, 0.0, 200.0);
+        held_frame(&mut game, &mut renderer, 0.5);
+
+        let lowered = hold_in_world(&models, &renderer).translation.y;
+        assert!(
+            lowered < level - 0.02,
+            "the hand is at {lowered} after looking down, {level} before"
+        );
+        assert_eq!(game.sim().player(), player, "no tick ran");
     }
 }
 

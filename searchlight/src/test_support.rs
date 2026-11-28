@@ -508,6 +508,38 @@ pub(crate) fn logged(run: impl FnOnce()) -> String {
     String::from_utf8(bytes).expect("log output is utf-8")
 }
 
+/// The glTF binary `bytes` with its JSON chunk edited by `edit`; the BIN chunk is kept.
+pub(crate) fn edit_glb_json(bytes: &[u8], edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+    fn word(bytes: &[u8], at: usize) -> usize {
+        let word: [u8; 4] = bytes[at..at + 4].try_into().expect("four bytes");
+        u32::from_le_bytes(word) as usize
+    }
+    let json_len = word(bytes, 12);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&bytes[20..20 + json_len]).expect("JSON chunk");
+    let bin_at = 20 + json_len;
+    let bin_len = word(bytes, bin_at);
+    let bin = &bytes[bin_at + 8..bin_at + 8 + bin_len];
+
+    edit(&mut json);
+
+    let mut json = serde_json::to_vec(&json).expect("JSON serializes");
+    while !json.len().is_multiple_of(4) {
+        json.push(b' ');
+    }
+    let total = 12 + 8 + json.len() + 8 + bin.len();
+    let mut out = b"glTF".to_vec();
+    out.extend(2u32.to_le_bytes());
+    out.extend(u32::try_from(total).expect("small file").to_le_bytes());
+    out.extend(u32::try_from(json.len()).expect("small file").to_le_bytes());
+    out.extend(b"JSON");
+    out.extend(json);
+    out.extend(u32::try_from(bin.len()).expect("small file").to_le_bytes());
+    out.extend(b"BIN\0");
+    out.extend(bin);
+    out
+}
+
 /// A level marker named `name` at `position`, with no properties.
 pub(crate) fn level_marker(name: &str, position: Vec3) -> LevelMarker {
     LevelMarker {

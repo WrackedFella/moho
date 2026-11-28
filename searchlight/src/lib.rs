@@ -11,6 +11,7 @@ pub mod control;
 pub mod controls;
 pub mod cover;
 pub mod debug_settings;
+pub mod fp_body;
 pub mod game;
 pub mod head_bob;
 pub mod hud;

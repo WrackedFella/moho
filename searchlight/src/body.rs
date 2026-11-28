@@ -24,6 +24,13 @@ pub const PLAYER_BODY: &str = "characters/mannequin/mannequin_fp.glb";
 /// The head, as an asset name.
 pub const HEAD: &str = "characters/mannequin/head.glb";
 
+/// The rifle the player holds, as an asset name: points `grip_r`, `grip_l`, `muzzle`, `sight` and
+/// `magazine`.
+pub const RIFLE: &str = "weapons/rifle/rifle.glb";
+
+/// The rifle's magazine, as an asset name: a point `attach` that sits on the rifle's `magazine`.
+pub const MAGAZINE: &str = "weapons/rifle/magazine.glb";
+
 /// The clips every body carries.
 pub const CLIPS: [&str; 10] = [
     "idle",
