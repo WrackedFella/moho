@@ -99,6 +99,39 @@ impl GameSlider {
     }
 }
 
+/// A game's own choice row; `key` names its position among the screen's game values.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameChoice {
+    pub key: String,
+    pub label: String,
+    /// The option names, in the order the row steps through them.
+    pub options: Vec<String>,
+    /// The position the row starts on (0 = first option).
+    pub value: i32,
+}
+
+impl GameChoice {
+    /// `value` read as a position on an option.
+    pub(crate) fn position(&self, _value: i32) -> i32 {
+        0
+    }
+
+    /// `value` moved one option towards `direction`, stopping at the ends.
+    pub(crate) fn stepped(&self, value: i32, _direction: i8) -> i32 {
+        value
+    }
+
+    /// The option after `value`, wrapping to the first.
+    pub(crate) fn advanced(&self, value: i32) -> i32 {
+        value
+    }
+
+    /// The name of the option at `value`.
+    pub(crate) fn value_text(&self, _value: i32) -> &str {
+        ""
+    }
+}
+
 impl EngineSetting {
     /// Every row, in the order a Settings screen lists them.
     pub const ALL: [EngineSetting; 12] = [
@@ -758,6 +791,45 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn game_choice_moves_stay_on_an_option(
+            names in prop::collection::vec("[A-Za-z]{1,6}", 1..=8),
+            start in any::<i32>(),
+            moves in prop::collection::vec(0u8..3, 0..24),
+        ) {
+            let choice = GameChoice {
+                key: "k".to_owned(),
+                label: "K".to_owned(),
+                options: names.clone(),
+                value: start,
+            };
+            let last = i32::try_from(names.len() - 1).expect("at most 8 options");
+            let mut at = choice.position(start);
+            prop_assert_eq!(at, start.clamp(0, last));
+
+            for kind in moves {
+                let before = at;
+                at = match kind {
+                    0 => choice.stepped(before, -1),
+                    1 => choice.stepped(before, 1),
+                    _ => choice.advanced(before),
+                };
+
+                prop_assert!((0..=last).contains(&at), "{before} -> {at} of {names:?}");
+                prop_assert_eq!(
+                    at,
+                    match kind {
+                        0 => (before - 1).max(0),
+                        1 => (before + 1).min(last),
+                        _ if before == last => 0,
+                        _ => before + 1,
+                    }
+                );
+                let index = usize::try_from(at).expect("a position is not negative");
+                prop_assert_eq!(choice.value_text(at), names[index].as_str());
+            }
+        }
+
         #[test]
         fn write_to_then_from_prefs_round_trips(
             earlier in any_settings(),

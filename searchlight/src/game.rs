@@ -5027,7 +5027,8 @@ mod tests {
                 | MenuItem::Apply
                 | MenuItem::Control { .. }
                 | MenuItem::Details { .. }
-                | MenuItem::GameSlider(_) => None,
+                | MenuItem::GameSlider(_)
+                | MenuItem::GameChoice(_) => None,
             })
             .collect()
     }
@@ -9877,7 +9878,8 @@ mod menu_tests {
                 | MenuItem::Apply
                 | MenuItem::Control { .. }
                 | MenuItem::Details { .. }
-                | MenuItem::GameSlider(_) => None,
+                | MenuItem::GameSlider(_)
+                | MenuItem::GameChoice(_) => None,
             })
             .collect()
     }
@@ -10363,7 +10365,8 @@ mod settings_tests {
                 | MenuItem::Apply
                 | MenuItem::Control { .. }
                 | MenuItem::Details { .. }
-                | MenuItem::GameSlider(_) => None,
+                | MenuItem::GameSlider(_)
+                | MenuItem::GameChoice(_) => None,
             })
             .collect()
     }
