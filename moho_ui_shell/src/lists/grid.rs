@@ -1,7 +1,7 @@
 //! The geometry of grid lists: pure functions over plain numbers, no egui. Sizes are in points
 //! unless a name says cells.
 
-use super::{GridCell, GridPos};
+use super::{GridCell, GridPos, LIST_GAP, LIST_WIDTH};
 
 /// The smallest cell size, in points; below it a screen runs off both sides.
 pub(crate) const MIN_PITCH: f32 = 36.0;
@@ -21,37 +21,70 @@ pub(crate) enum Direction {
 /// `gaps` gaps, shared by `grid_columns` columns in all, floored to whole points and kept within
 /// [`MIN_PITCH`] and [`MAX_PITCH`]. A screen with no grid columns gets [`MAX_PITCH`].
 pub(crate) fn pitch(window_width: f32, rows_lists: usize, gaps: usize, grid_columns: u32) -> f32 {
-    let _ = (window_width, rows_lists, gaps, grid_columns);
-    todo!("grid pitch")
+    if grid_columns == 0 {
+        return MAX_PITCH;
+    }
+    let left_over = window_width - LIST_WIDTH * rows_lists as f32 - LIST_GAP * gaps as f32;
+    (left_over / grid_columns as f32)
+        .floor()
+        .clamp(MIN_PITCH, MAX_PITCH)
 }
 
 /// The left edge of each column of `widths` points, side by side with the list gap between them
 /// and centred on a window `window_width` points across.
 pub(crate) fn column_lefts(window_width: f32, widths: &[f32]) -> Vec<f32> {
-    let _ = (window_width, widths);
-    todo!("grid column lefts")
+    let gaps = LIST_GAP * widths.len().saturating_sub(1) as f32;
+    let total = widths.iter().sum::<f32>() + gaps;
+    let mut left = window_width / 2.0 - total / 2.0;
+    widths
+        .iter()
+        .map(|width| {
+            let this = left;
+            left += width + LIST_GAP;
+            this
+        })
+        .collect()
+}
+
+/// A cell's size in whole cells, with 0 counted as 1.
+pub(crate) fn size_of(cell: &GridCell) -> (u32, u32) {
+    (u32::from(cell.width.max(1)), u32::from(cell.height.max(1)))
 }
 
 /// The height in cells of a grid holding `cells`: the lowest bottom plus one spare row; an empty
 /// grid has one row. A size of 0 counts as 1.
 pub(crate) fn height_in_cells<'a>(cells: impl IntoIterator<Item = &'a GridCell>) -> u32 {
-    let _ = cells.into_iter().count();
-    todo!("grid height")
+    cells
+        .into_iter()
+        .map(|cell| u32::from(cell.at.row) + size_of(cell).1)
+        .max()
+        .unwrap_or(0)
+        + 1
 }
 
 /// The cell under `offset`, measured in points from the top left of the grid's whole content
 /// (scroll included); `None` left of or above it.
 pub(crate) fn cell_at(offset: [f32; 2], pitch: f32) -> Option<GridPos> {
-    let _ = (offset, pitch);
-    todo!("grid cell at")
+    if offset[0] < 0.0 || offset[1] < 0.0 {
+        return None;
+    }
+    Some(GridPos {
+        column: (offset[0] / pitch).floor() as u16,
+        row: (offset[1] / pitch).floor() as u16,
+    })
 }
 
 /// The first visible grid row after revealing the item at row `top`, `height` cells tall, when
 /// `visible` rows fit and `scroll` is the first row visible now: its top comes into view, then as
 /// much of its bottom as fits.
 pub(crate) fn reveal(scroll: u32, top: u32, height: u32, visible: u32) -> u32 {
-    let _ = (scroll, top, height, visible);
-    todo!("grid reveal")
+    if top < scroll {
+        top
+    } else if top + height > scroll + visible {
+        (top + height).saturating_sub(visible).min(top)
+    } else {
+        scroll
+    }
 }
 
 /// The index, in `others` order, of the item nearest `from` in `direction`: among those that lie
@@ -62,8 +95,29 @@ pub(crate) fn nearest<'a>(
     others: impl IntoIterator<Item = &'a GridCell>,
     direction: Direction,
 ) -> Option<usize> {
-    let _ = (from, others.into_iter().count(), direction);
-    todo!("grid nearest")
+    let (width, height) = size_of(from);
+    let (left, top) = (i64::from(from.at.column), i64::from(from.at.row));
+    let (right, bottom) = (left + i64::from(width), top + i64::from(height));
+    // Centres in half cells, so that they stay whole numbers.
+    let centre = (2 * left + i64::from(width), 2 * top + i64::from(height));
+    others
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, other)| {
+            let (other_width, other_height) = size_of(other);
+            let (l, t) = (i64::from(other.at.column), i64::from(other.at.row));
+            let (r, b) = (l + i64::from(other_width), t + i64::from(other_height));
+            let other_centre = (l + r, t + b);
+            let (gap, across) = match direction {
+                Direction::Right => (l - right, (other_centre.1 - centre.1).abs()),
+                Direction::Left => (left - r, (other_centre.1 - centre.1).abs()),
+                Direction::Down => (t - bottom, (other_centre.0 - centre.0).abs()),
+                Direction::Up => (top - b, (other_centre.0 - centre.0).abs()),
+            };
+            (gap >= 0).then_some((gap, across, at))
+        })
+        .min()
+        .map(|(_, _, at)| at)
 }
 
 #[cfg(test)]
@@ -155,7 +209,7 @@ mod tests {
     fn a_rows_only_screen_keeps_its_list_columns_centred() {
         let lefts = column_lefts(1280.0, &[320.0, 320.0]);
 
-        assert_eq!(lefts, [256.0, 704.0]);
+        assert_eq!(lefts, [288.0, 672.0]);
     }
 
     #[test]

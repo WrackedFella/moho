@@ -11,6 +11,8 @@ pub(crate) const PANEL: egui::Color32 = egui::Color32::from_rgba_premultiplied(1
 /// Space between the outermost row or text and the panel's edge, in points.
 const PANEL_MARGIN: f32 = 16.0;
 const PANEL_ROUNDING: f32 = 8.0;
+/// Font size of a grid cell's label, in points.
+const LABEL_SIZE: f32 = 14.0;
 
 /// Paints the dim over the whole window, then the panel, then `texts` and the boxes of `cells`
 /// on it. The panel is the union of `rows` and the painted texts' rects, grown by a margin and
@@ -21,7 +23,6 @@ pub(crate) fn paint_menu(
     rows: &[Rect],
     cells: &[CellPaint],
 ) {
-    let _ = cells;
     let painter = ctx.layer_painter(crate::text::screen_layer());
     let window = ctx.content_rect();
     painter.rect_filled(window, 0.0, DIM);
@@ -39,6 +40,37 @@ pub(crate) fn paint_menu(
     let panel = bounds.map(|b| b.expand(PANEL_MARGIN).intersect(window));
     if let Some(panel) = panel.filter(egui::Rect::is_positive) {
         painter.set(slot, egui::Shape::rect_filled(panel, PANEL_ROUNDING, PANEL));
+    }
+    for cell in cells {
+        paint_cell(&painter, cell);
+    }
+}
+
+/// Strokes the box of `cell` and centres its label in it, all clipped to the cell's band. The
+/// label is cut short with an ellipsis where it would not fit inside the stroke.
+fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
+    let clip = egui::Rect::from_min_max(cell.clip.min.into(), cell.clip.max.into());
+    let painter = painter.with_clip_rect(clip);
+    let rect = egui::Rect::from_min_max(cell.rect.min.into(), cell.rect.max.into());
+    let [r, g, b, a] = cell.color;
+    let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+    painter.rect_stroke(
+        rect,
+        0.0,
+        egui::Stroke::new(cell.width, color),
+        egui::StrokeKind::Inside,
+    );
+    if let Some(label) = &cell.label {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            label.clone(),
+            egui::FontId::proportional(LABEL_SIZE),
+            color,
+        );
+        job.wrap =
+            egui::text::TextWrapping::truncate_at_width((rect.width() - 2.0 * cell.width).max(0.0));
+        let galley = painter.layout_job(job);
+        let at = rect.center() - galley.size() / 2.0;
+        painter.galley(at, galley, color);
     }
 }
 
