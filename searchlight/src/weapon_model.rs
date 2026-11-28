@@ -122,8 +122,10 @@ pub enum WeaponModelError {
         /// The point's name.
         point: &'static str,
     },
-    /// The muzzle sits behind the grip or points back toward it.
-    #[error("{file}: the muzzle points back toward the grip")]
+    /// The muzzle is not ahead of `grip_r` or leans more than the cone from +Z.
+    #[error(
+        "{file}: the muzzle must lie ahead of grip_r and point within {MUZZLE_CONE_DEGREES} degrees of +Z"
+    )]
     MuzzleBackward {
         /// The asset name.
         file: &'static str,
@@ -786,6 +788,52 @@ mod tests {
         });
 
         assert_refused(&art, RIFLE, "muzzle");
+    }
+
+    fn assert_line(shown: &str, line: &str) {
+        assert!(
+            shown.lines().any(|shown| shown == line),
+            "{line} in {shown}"
+        );
+    }
+
+    #[test]
+    fn report_lines_for_the_placeholders_carry_their_values() {
+        let report = check_over(None).expect("the box weapons pass");
+
+        let shown = report.to_string();
+        for line in [
+            "  muzzle at (0.00, 0.06, 0.75) m",
+            "  grip_l at (0.00, -0.02, 0.40) m",
+            "  sight at (0.00, 0.12, 0.25) m",
+            "  magazine at (0.00, 0.00, 0.20) m",
+            "  length 1.10 m",
+            "  magazine attach lands at (0.00, 0.00, 0.20) m, reaching 0.20 m below grip_r",
+            "  muzzle at (0.00, 0.05, 0.50) m",
+            "  length 0.60 m",
+            "  magazine attach lands at (0.00, 0.00, 0.15) m, reaching 0.18 m below grip_r",
+            "  muzzle at (0.00, 0.03, 0.15) m",
+            "  length 0.20 m",
+            "  magazine attach lands at (0.00, -0.04, -0.02) m, reaching 0.12 m below grip_r",
+        ] {
+            assert_line(&shown, line);
+        }
+    }
+
+    #[test]
+    fn seat_line_follows_a_moved_magazine_point() {
+        let art = art_editing(&[RIFLE], |gltf| {
+            gltf.set_translation("magazine", [0.0, -0.05, 0.3]);
+        });
+
+        let report = check_over(Some(art.path())).expect("a usable weapon passes");
+
+        let shown = report.to_string();
+        assert_line(&shown, "  magazine at (0.00, -0.05, 0.30) m");
+        assert_line(
+            &shown,
+            "  magazine attach lands at (0.00, -0.05, 0.30) m, reaching 0.25 m below grip_r",
+        );
     }
 
     #[test]

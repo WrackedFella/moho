@@ -34,10 +34,15 @@ for entry in "${generators[@]}"; do
   out="$scratch/$(basename "$generator" .py)"
   mkdir -p "$out"
   python3 -I "$generator" "$out"
-  while IFS= read -r -d '' made; do
+  # Listed to a file first: under `set -e` a failing `find` stops the script, which a process
+  # substitution would hide.
+  find "$out" -type f -print0 >"$out.list"
+  mapfile -d '' made_files <"$out.list"
+  ((${#made_files[@]})) || { echo "assets: $generator wrote no files" >&2; exit 1; }
+  for made in "${made_files[@]}"; do
     rel="${made#"$out"/}"
     cmp -s "$made" "$root/$dir/$rel" || stale+=("$dir/$rel")
-  done < <(find "$out" -type f -print0 | sort -z)
+  done
 done
 
 if ((${#stale[@]})); then
