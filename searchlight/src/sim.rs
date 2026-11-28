@@ -602,6 +602,24 @@ struct Spawns {
     covers: Vec<Vec3>,
     nav: Arc<NavMesh>,
     bounds: FlightBounds,
+    /// The body the player holds the rifle with, which starts its idle clip on every assemble.
+    player_model: Option<Arc<moho_level::Model>>,
+}
+
+impl PlayerBody {
+    /// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it
+    /// has.
+    ///
+    /// # Panics
+    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+    fn new(model: Arc<moho_level::Model>) -> Self {
+        let idle = crate::fp_body::clip_name(HeldClip::Idle);
+        let base = ClipPlayer::new(&model, idle, Playback::Loop)
+            .unwrap_or_else(|error| panic!("the player body was checked for {idle}: {error}"));
+        let mut animator = Animator::new(base);
+        animator.set_aim_chain(crate::fp_body::aim_chain(&model));
+        Self { model, animator }
+    }
 }
 
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
@@ -670,6 +688,7 @@ impl SearchlightSim {
                 std::iter::once(player_spawn).chain(dummy_spawns.iter().copied()),
                 FLIGHT_MARGIN,
             ),
+            player_model: None,
         };
         Self::assemble(world, spawns, config)
     }
@@ -699,6 +718,7 @@ impl SearchlightSim {
         }
         // Index the new hit volumes so the first tick's rays can strike them.
         world.step(SETTLE_DT);
+        let held_body = spawns.player_model.clone().map(PlayerBody::new);
         Self {
             world,
             player,
@@ -740,30 +760,22 @@ impl SearchlightSim {
             bodies: BTreeMap::new(),
             loot: LootState::Idle,
             origin: (spawns, config),
-            held_body: None,
+            held_body,
         }
     }
 
     /// This sim with the player holding the rifle in `model`, a rigged humanoid with the clips
-    /// `rifle_idle` and `rifle_walk`. Without one the sim has no player pose.
+    /// `rifle_idle` and `rifle_walk`. Without one the sim has no player pose. A restart keeps it.
     ///
     /// The body starts `rifle_idle` looping, its aim chain on the spine bones it has.
     ///
     /// # Panics
-    /// When `model` lacks either clip; [`crate::body::check`] refuses such a body at launch.
+    /// When `model` lacks `rifle_idle`, or lacks `rifle_walk` on the first tick that walks;
+    /// [`crate::body::check`] refuses such a body at launch.
     #[must_use]
     pub fn with_player_body(mut self, model: Arc<moho_level::Model>) -> Self {
-        let idle = crate::fp_body::clip_name(HeldClip::Idle);
-        let walk = crate::fp_body::clip_name(HeldClip::Walk);
-        let base = ClipPlayer::new(&model, idle, Playback::Loop)
-            .unwrap_or_else(|error| panic!("the player body was checked for {idle}: {error}"));
-        assert!(
-            model.clip(walk).is_some(),
-            "the player body was checked for {walk}"
-        );
-        let mut animator = Animator::new(base);
-        animator.set_aim_chain(crate::fp_body::aim_chain(&model));
-        self.held_body = Some(PlayerBody { model, animator });
+        self.origin.0.player_model = Some(Arc::clone(&model));
+        self.held_body = Some(PlayerBody::new(model));
         self
     }
 
@@ -1041,12 +1053,7 @@ impl SearchlightSim {
                 .expect("the sim removes each of its characters once");
         }
         let (spawns, config) = self.origin.clone();
-        let held_model = self.held_body.take().map(|body| body.model);
-        let fresh = Self::assemble(world, spawns, config);
-        *self = match held_model {
-            Some(model) => fresh.with_player_body(model),
-            None => fresh,
-        };
+        *self = Self::assemble(world, spawns, config);
     }
 
     /// Where the centre of the player's `part` is in the world, with the lean as it stands now.
@@ -1785,6 +1792,7 @@ impl SearchlightSim {
             covers: arena.covers.clone(),
             nav: Arc::clone(&arena.nav),
             bounds: arena.flight_bounds(),
+            player_model: None,
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }

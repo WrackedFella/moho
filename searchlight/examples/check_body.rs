@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use moho_core::assets::AssetRoots;
 use searchlight::assets_root;
-use searchlight::body::{PLAYER_BODY, check, load};
+use searchlight::body::check;
 use searchlight::fp_body::{BobRun, bob_check};
 use searchlight::tuning::SHIPPED_BODY;
 
@@ -20,9 +20,9 @@ fn run() -> Result<String, Box<dyn Error>> {
         roots = roots.with_folder(Path::new(&folder))?;
     }
     let report = check(&roots, SHIPPED_BODY.standing.eye_height)?;
-    let player_body = load(&roots, PLAYER_BODY)?;
-    bob_check(&player_body, &BobRun::shipped())?;
-    Ok(format!("{report}\nhead bob check: passed"))
+    let shown = report.to_string();
+    bob_check(&report.into_player_body(), &BobRun::shipped())?;
+    Ok(format!("{shown}\nhead bob check: passed"))
 }
 
 fn main() -> ExitCode {

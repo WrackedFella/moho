@@ -169,18 +169,11 @@ impl FramePose {
         self.root * self.nodes[node]
     }
 
-    /// The joint palette of skin `skin` of `model`, in the body's own frame.
+    /// Writes the joint palette of skin `skin` of `model`, in the body's own frame, into
+    /// `palette`, so a caller drawing every frame reuses one buffer.
     ///
     /// # Panics
     /// When `skin` is not a skin of `model` or this pose is not of `model`.
-    pub fn palette(&self, model: &Model, skin: usize) -> Vec<Affine3A> {
-        let mut palette = Vec::new();
-        self.write_palette(model, skin, &mut palette);
-        palette
-    }
-
-    /// [`FramePose::palette`] written into `palette`, so a caller drawing every frame reuses one
-    /// buffer.
     pub(crate) fn write_palette(&self, model: &Model, skin: usize, palette: &mut Vec<Affine3A>) {
         let skin = &model.skins()[skin];
         palette.clear();
@@ -210,23 +203,25 @@ pub fn frame_pose(
     let mut pitched = animator.clone();
     pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
     let mut nodes = pitched.pose(model).nodes().to_vec();
-    lay_lean(model, &mut nodes, drawn.lean, lean);
+    let head = bone(model, HEAD);
+    lay_lean(model, &mut nodes, head, drawn.lean, lean);
     let standing =
         Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
-    let head = standing.transform_point3(nodes[bone(model, HEAD)].translation.into());
+    let head = standing.transform_point3(nodes[head].translation.into());
     let root = Affine3A::from_translation(pin_offset(head, drawn.eye)) * standing;
     FramePose { root, nodes }
 }
 
-/// Lays `lean` over `nodes`, the posed nodes of `model`: everything from `spine_01` up takes the
-/// rigid roll and slide [`leaned_parts`] gives the upper body's hit volumes, about the posed
-/// pelvis, so the head lands the lean's shift to the side. The pelvis and legs stay.
-fn lay_lean(model: &Model, nodes: &mut [Affine3A], lean: Lean, tuning: &LeanTuning) {
+/// Lays `lean` over `nodes`, the posed nodes of `model` whose head bone is node `head`:
+/// everything from `spine_01` up takes the rigid roll and slide [`leaned_parts`] gives the upper
+/// body's hit volumes, about the posed pelvis, so the head lands the lean's shift to the side.
+/// The pelvis and legs stay.
+fn lay_lean(model: &Model, nodes: &mut [Affine3A], head: usize, lean: Lean, tuning: &LeanTuning) {
     if lean.amount() == 0.0 {
         return;
     }
     let pelvis = Vec3::from(nodes[bone(model, PELVIS)].translation);
-    let head = Vec3::from(nodes[bone(model, HEAD)].translation);
+    let head = Vec3::from(nodes[head].translation);
     let upper: PartOffset = BodyPart::ALL
         .into_iter()
         .zip(leaned_parts(lean, tuning, head.y - pelvis.y))
@@ -453,13 +448,6 @@ pub(crate) fn play_for_speed(
     }
 }
 
-/// The one joint the stretch rule lets open: the lean slides the upper body rigidly off the
-/// pelvis, so the root of the leaned upper body moves from its parent. Every other bone keeps
-/// its rest length to its parent.
-fn is_lean_seam(model: &Model, node: usize) -> bool {
-    node == bone(model, SPINE)
-}
-
 /// `model`'s node `index` by name, or by index when it has none.
 fn node_name(model: &Model, index: usize) -> String {
     model.nodes()[index]
@@ -473,11 +461,15 @@ fn node_name(model: &Model, index: usize) -> String {
 fn check_tick(model: &Model, pose: &FramePose, eye: Vec3, tick: u32) -> Result<(), BobFault> {
     let nodes = model.nodes();
     let pelvis = bone(model, PELVIS);
+    // The one joint the stretch rule lets open: the lean slides the upper body rigidly off the
+    // pelvis, so the root of the leaned upper body moves from its parent. Every other bone keeps
+    // its rest length to its parent.
+    let lean_seam = bone(model, SPINE);
     for (index, node) in nodes.iter().enumerate() {
         let Some(parent) = node.parent else {
             continue;
         };
-        if !is_under(model, parent, pelvis) || is_lean_seam(model, index) {
+        if !is_under(model, parent, pelvis) || index == lean_seam {
             continue;
         }
         let rest =

@@ -720,6 +720,15 @@ impl Stage {
 
     /// Uploads `model`'s images and meshes under the ids `next` hands out.
     fn stage_model(&mut self, model: Arc<moho_level::Model>, next: &mut StagedIds) -> StagedModel {
+        let materials: Vec<u32> = model
+            .meshes()
+            .iter()
+            .map(|mesh| {
+                self.scene
+                    .material_table
+                    .find_or_push(model.material_of(mesh))
+            })
+            .collect();
         let world = self.scene.world_meshes_mut();
         let textures: Vec<TextureId> = model
             .images()
@@ -732,7 +741,7 @@ impl Stage {
             })
             .collect();
         let mut meshes = Vec::with_capacity(model.meshes().len());
-        for mesh in model.meshes() {
+        for (mesh, material) in model.meshes().iter().zip(materials) {
             let id = WorldMeshId(next.mesh);
             next.mesh += 1;
             let upload = match &mesh.skin {
@@ -745,12 +754,14 @@ impl Stage {
                     ),
                 None => mesh.mesh.clone(),
             };
-            self.scene.world_meshes_mut().upsert_movable(id, upload);
-            let material = model.material_of(mesh);
+            world.upsert_movable(id, upload);
             meshes.push(StagedMesh {
                 id,
-                material: self.scene.material_table.find_or_push(material),
-                texture: material.base_colour_image.map(|image| textures[image]),
+                material,
+                texture: model
+                    .material_of(mesh)
+                    .base_colour_image
+                    .map(|image| textures[image]),
             });
         }
         StagedModel { model, meshes }
