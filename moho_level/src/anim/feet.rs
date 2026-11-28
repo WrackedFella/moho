@@ -41,6 +41,11 @@ pub struct FootTarget {
     pub up: Vec3,
 }
 
+/// Where `node` sits in `nodes`.
+fn at(nodes: &[Affine3A], node: usize) -> Vec3 {
+    Vec3::from(nodes[node].translation)
+}
+
 /// `v` scaled to unit length, or `fallback` when it has none.
 fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     let length = v.length();
@@ -91,12 +96,11 @@ pub(crate) fn plant(
     let mut nodes = pose.nodes;
     let mut mask = vec![false; nodes.len()];
     let legs = [feet.left, feet.right];
-    let origin = |nodes: &[Affine3A], node: usize| Vec3::from(nodes[node].translation);
 
     let lowest = legs
         .iter()
         .zip(&targets)
-        .filter_map(|(leg, target)| Some(target.as_ref()?.point.y - origin(&nodes, leg.sole).y))
+        .filter_map(|(leg, target)| Some(target.as_ref()?.point.y - at(&nodes, leg.sole).y))
         .fold(0.0_f32, f32::min);
     let drop = weight * lowest.max(-feet.max_drop).min(0.0);
     if drop != 0.0 {
@@ -125,7 +129,6 @@ fn plant_leg(
     target: &FootTarget,
     weight: f32,
 ) {
-    let at = |nodes: &[Affine3A], node: usize| Vec3::from(nodes[node].translation);
     let (hip, knee, ankle, sole) = (
         at(nodes, leg.thigh),
         at(nodes, leg.calf),
