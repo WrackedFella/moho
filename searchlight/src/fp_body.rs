@@ -13,7 +13,7 @@ use searchlight_rules::{
 use thiserror::Error;
 
 use crate::TICK_HZ;
-use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE};
+use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_WALK_SPEED};
@@ -63,18 +63,6 @@ fn node_index(model: &Model, name: &str) -> Option<usize> {
 fn bone(model: &Model, name: &str) -> usize {
     node_index(model, name)
         .unwrap_or_else(|| panic!("the player body was checked for the humanoid bone {name}"))
-}
-
-/// Whether `node` is `ancestor` or sits below it.
-fn is_under(model: &Model, node: usize, ancestor: usize) -> bool {
-    let mut at = Some(node);
-    while let Some(current) = at {
-        if current == ancestor {
-            return true;
-        }
-        at = model.nodes()[current].parent;
-    }
-    false
 }
 
 /// The three models the player holds the rifle with.
@@ -423,7 +411,7 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
                     (true, Some(_)) => SHIPPED_WALK_SPEED * run.lean.speed_factor,
                 };
                 animator.advance(model, dt);
-                play_clip(model, &mut animator, held_clip(speed, &run.held));
+                play_for_speed(model, &mut animator, speed, &run.held);
                 bob = bob.step(true, speed, SHIPPED_WALK_SPEED, dt);
                 lean = lean.step(stretch.lean, LeanReach::FULL, dt, &run.lean);
                 let drawn = Drawn {
@@ -444,12 +432,19 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
     Ok(())
 }
 
-/// Switches `animator`'s base to `clip`, looping from its start, unless it already plays it.
+/// Switches `animator`'s base to the clip [`held_clip`] picks for a player moving `speed` m/s
+/// along the ground, looping from its start, unless it already plays it. The sim and the bob
+/// check each call it at their own point in the tick, after the animator has advanced.
 ///
 /// # Panics
 /// When `model` lacks the clip; [`crate::body::check`] refuses such a body.
-pub(crate) fn play_clip(model: &Model, animator: &mut Animator, clip: HeldClip) {
-    let name = clip_name(clip);
+pub(crate) fn play_for_speed(
+    model: &Model,
+    animator: &mut Animator,
+    speed: f32,
+    tuning: &HeldBodyTuning,
+) {
+    let name = clip_name(held_clip(speed, tuning));
     if model.clip(name) != Some(animator.base().clip()) {
         animator
             .base_mut()

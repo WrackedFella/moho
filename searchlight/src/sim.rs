@@ -18,8 +18,8 @@ use searchlight_rules::{
     Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
     LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
     Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
-    arrival_damage, body_pitch, disc_offset, equipment_contributions, held_clip, leaned_parts,
-    load, load_contributions, load_state, resolve,
+    arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts, load,
+    load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -797,7 +797,7 @@ impl SearchlightSim {
             return;
         };
         let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
-        crate::fp_body::play_clip(&body.model, &mut body.animator, held_clip(speed, &tuning));
+        crate::fp_body::play_for_speed(&body.model, &mut body.animator, speed, &tuning);
         body.animator
             .set_aim_pitch(body_pitch(state.pitch, &tuning));
     }

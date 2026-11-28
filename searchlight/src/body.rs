@@ -279,7 +279,7 @@ fn play_clip(file: &'static str, model: &Model, clip: &'static str) -> Result<()
 }
 
 /// Whether `node` is `ancestor` or sits below it.
-fn is_under(model: &Model, node: usize, ancestor: usize) -> bool {
+pub(crate) fn is_under(model: &Model, node: usize, ancestor: usize) -> bool {
     let mut at = Some(node);
     while let Some(current) = at {
         if current == ancestor {
