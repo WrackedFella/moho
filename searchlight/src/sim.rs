@@ -6944,7 +6944,6 @@ mod tests {
     fn looking_up_and_down_sets_the_aim_pitch_within_the_limit() {
         let limit = 45.0_f32.to_radians();
         let (mut sim, _) = held_sim();
-        // The view's pitch after each look, and the pitch the body takes.
         let looks = [
             (0.3, 0.3, 0.3),
             (0.3, 0.6, 0.6),

@@ -374,13 +374,11 @@ pub enum BobFault {
 /// Replays `run` on `model` (walk, lean left and right, pitch at 0, the up limit and the down
 /// limit, head bob at 100 %) and checks every tick's frame pose against the drawn eye: no bone
 /// stretches, no bone but `head` is within [`CLEARANCE`] of the eye, and the head bone is within
-/// 1 mm of the eye horizontally.
+/// 1 mm of the eye horizontally. The player walks at the shipped speed, slowed by a held lean as
+/// in the sim, and the body plays the clip the sim would pick for it.
 ///
 /// # Errors
 /// The first [`BobFault`], naming the tick and the bone.
-///
-/// The player walks at the shipped walking speed, slowed by the lean while one is held, as the
-/// sim slows them; the body plays `rifle_walk` or `rifle_idle` for that speed as the sim picks.
 ///
 /// # Panics
 /// When `model` lacks `rifle_idle`, `rifle_walk` or a humanoid bone; run [`crate::body::check`]
