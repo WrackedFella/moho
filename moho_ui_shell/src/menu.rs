@@ -579,7 +579,8 @@ impl<A: Clone> Open<A> {
                 }
                 MenuItem::GameChoice(choice) => {
                     games.entry(choice.key.clone()).or_insert_with(|| {
-                        // A staged value was already moved onto an option by the row stepped.
+                        // A staged value is reported as staged; only an unstaged start is
+                        // read as the nearest option.
                         self.game_staged
                             .get(&choice.key)
                             .copied()
@@ -625,7 +626,9 @@ impl<A> Open<A> {
                 .iter()
                 .find_map(|item| match item {
                     MenuItem::GameSlider(slider) if slider.key == key => Some(slider.value),
-                    MenuItem::GameChoice(choice) if choice.key == key => Some(choice.value),
+                    MenuItem::GameChoice(choice) if choice.key == key => {
+                        Some(choice.position(choice.value))
+                    }
                     _ => None,
                 })
                 .unwrap_or(own)
@@ -5167,6 +5170,42 @@ mod tests {
             assert_eq!(second, first);
             assert_eq!(shown.as_deref(), Some("y"));
             assert_eq!(stepped, game_values(&[("max", 1), ("min", 0)]));
+        }
+
+        #[test]
+        fn a_slider_after_a_choice_with_an_off_list_start_shows_what_apply_reports() {
+            for (names, start, expected) in [(&[][..], 3, 0), (&["a", "b", "c"][..], 9, 2)] {
+                let mut stack = stack_of(screen_with(
+                    vec![
+                        MenuItem::GameChoice(choice("k", "Choice", names, start)),
+                        MenuItem::GameSlider(slider("k", "Slider", 50)),
+                    ],
+                    None,
+                ));
+
+                let shown = shown_value(&stack, "Slider");
+                let applied = applied_game(&mut stack);
+                let after = shown_value(&stack, "Slider");
+
+                assert_eq!(applied, game_values(&[("k", expected)]));
+                assert_eq!(shown, Some(format!("{expected} %")), "start {start}");
+                assert_eq!(after, shown, "the slider does not jump on Apply");
+            }
+        }
+
+        #[test]
+        fn sliders_sharing_a_key_show_and_apply_the_first_rows_start() {
+            let mut stack = stack_of(screen_of(
+                vec![slider("k", "First", 50), slider("k", "Second", 30)],
+                None,
+            ));
+
+            let shown = (shown_value(&stack, "First"), shown_value(&stack, "Second"));
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(shown.0.as_deref(), Some("50 %"));
+            assert_eq!(shown.1.as_deref(), Some("50 %"));
+            assert_eq!(applied, game_values(&[("k", 50)]));
         }
 
         #[test]
