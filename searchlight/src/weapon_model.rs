@@ -1,0 +1,452 @@
+//! The weapon models the game uses, and a check that says whether a weapon is one it can use.
+
+use std::fmt;
+
+use moho_core::assets::{AssetError, AssetRoots};
+use moho_level::LevelError;
+use thiserror::Error;
+
+/// One weapon's model files, as asset names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WeaponModel {
+    /// The weapon's name.
+    pub name: &'static str,
+    /// The gun, as an asset name.
+    pub gun: &'static str,
+    /// The gun's magazine, as an asset name.
+    pub magazine: &'static str,
+}
+
+/// The weapons the game ships, in the order the check walks them.
+pub const WEAPONS: [WeaponModel; 3] = [
+    WeaponModel {
+        name: "rifle",
+        gun: "weapons/rifle/rifle.glb",
+        magazine: "weapons/rifle/magazine.glb",
+    },
+    WeaponModel {
+        name: "smg",
+        gun: "weapons/smg/smg.glb",
+        magazine: "weapons/smg/magazine.glb",
+    },
+    WeaponModel {
+        name: "pistol",
+        gun: "weapons/pistol/pistol.glb",
+        magazine: "weapons/pistol/magazine.glb",
+    },
+];
+
+/// What the check found in weapons the game can use.
+#[derive(Debug)]
+pub struct WeaponReport {}
+
+impl fmt::Display for WeaponReport {
+    fn fmt(&self, _f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Ok(())
+    }
+}
+
+/// Why a weapon is one the game can't use; each variant names the asset file.
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum WeaponModelError {
+    /// No folder holds the file.
+    #[error("{file}: {source}")]
+    Resolve {
+        /// The asset name.
+        file: &'static str,
+        /// Why it did not resolve.
+        source: AssetError,
+    },
+    /// The loader refused the file.
+    #[error("{file}: {source}")]
+    Load {
+        /// The asset name.
+        file: &'static str,
+        /// What the loader said.
+        source: LevelError,
+    },
+    /// A required point is missing.
+    #[error("{file}: no point named {point}")]
+    MissingPoint {
+        /// The asset name.
+        file: &'static str,
+        /// The point's name.
+        point: &'static str,
+    },
+    /// The muzzle sits behind the grip or points back toward it.
+    #[error("{file}: the muzzle points back toward the grip")]
+    MuzzleBackward {
+        /// The asset name.
+        file: &'static str,
+    },
+    /// The model has no mesh.
+    #[error("{file}: no mesh")]
+    NoMesh {
+        /// The asset name.
+        file: &'static str,
+    },
+    /// The longest side is outside the band.
+    #[error("{file}: the size {length:.2} m is outside {min} to {max} m")]
+    Size {
+        /// The asset name.
+        file: &'static str,
+        /// The longest side, in metres.
+        length: f32,
+        /// The band's lower end, in metres.
+        min: f32,
+        /// The band's upper end, in metres.
+        max: f32,
+    },
+    /// The model does not have exactly one usable collision node.
+    #[error("{file}: the collision nodes found: {found}, wanted 1")]
+    Collision {
+        /// The asset name.
+        file: &'static str,
+        /// How many collision nodes the model has.
+        found: usize,
+    },
+    /// A node's rest transform is mirrored.
+    #[error("{file}: the mirror on node {node}")]
+    Mirrored {
+        /// The asset name.
+        file: &'static str,
+        /// The mirrored node's name, or its index when it has none.
+        node: String,
+    },
+}
+
+/// Checks the gun and magazine of every weapon `assets` resolves.
+///
+/// # Errors
+/// [`WeaponModelError`] naming the file and the fault.
+pub fn check(_assets: &AssetRoots) -> Result<WeaponReport, WeaponModelError> {
+    Err(WeaponModelError::NoMesh {
+        file: WEAPONS[0].gun,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use glam::{Affine3A, Vec3};
+    use moho_core::assets::AssetRoots;
+    use moho_level::{Model, load_model};
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::assets_root;
+    use crate::test_support::Gltf;
+
+    const RIFLE: &str = WEAPONS[0].gun;
+    const RIFLE_MAGAZINE: &str = WEAPONS[0].magazine;
+    const SMG: &str = WEAPONS[1].gun;
+    const POINTS: [&str; 5] = ["grip_r", "grip_l", "muzzle", "sight", "magazine"];
+
+    impl Gltf {
+        /// The node carrying the first mesh that is not a collision node.
+        fn mesh_node(&self) -> usize {
+            self.json["nodes"]
+                .as_array()
+                .expect("nodes")
+                .iter()
+                .position(|node| {
+                    node.get("mesh").is_some()
+                        && !node["name"].as_str().unwrap_or("").starts_with("col_")
+                })
+                .expect("fixture has a mesh node")
+        }
+
+        fn set_translation(&mut self, name: &str, translation: [f64; 3]) {
+            let node = self.node(name);
+            self.json["nodes"][node]["translation"] = json!(translation);
+        }
+
+        /// Multiplies the scale of every scene root by `factor`.
+        fn scale_roots(&mut self, factor: f64) {
+            let roots: Vec<usize> = self.json["scenes"][0]["nodes"]
+                .as_array()
+                .expect("scene nodes")
+                .iter()
+                .map(|root| root.as_u64().expect("node index") as usize)
+                .collect();
+            for root in roots {
+                let scale = self.json["nodes"][root]
+                    .get("scale")
+                    .and_then(|scale| scale.as_array())
+                    .map_or([1.0; 3], |scale| {
+                        [0, 1, 2].map(|axis| scale[axis].as_f64().expect("scale number"))
+                    });
+                self.json["nodes"][root]["scale"] = json!(scale.map(|axis| axis * factor));
+            }
+        }
+
+        /// Adds a mesh-less root node named `name`.
+        fn add_root(&mut self, name: &str) {
+            let nodes = self.json["nodes"].as_array_mut().expect("nodes");
+            let at = nodes.len();
+            nodes.push(json!({ "name": name }));
+            self.json["scenes"][0]["nodes"]
+                .as_array_mut()
+                .expect("scene nodes")
+                .push(json!(at));
+        }
+
+        fn remove_meshes(&mut self) {
+            for node in self.json["nodes"].as_array_mut().expect("nodes") {
+                node.as_object_mut().expect("node object").remove("mesh");
+            }
+        }
+    }
+
+    /// An art folder holding copies of the placeholder `files`, `edit` applied to each.
+    fn art_editing(files: &[&str], edit: impl Fn(&mut Gltf)) -> TempDir {
+        let dir = tempfile::tempdir().expect("temp folder");
+        for name in files {
+            let bytes = fs::read(assets_root().join(name)).expect("placeholder file");
+            let mut gltf = Gltf::parse(&bytes);
+            edit(&mut gltf);
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("art folders");
+            fs::write(path, gltf.pack()).expect("art file");
+        }
+        dir
+    }
+
+    fn check_over(folder: Option<&Path>) -> Result<WeaponReport, WeaponModelError> {
+        let mut roots = AssetRoots::placeholders(&assets_root()).expect("placeholders");
+        if let Some(folder) = folder {
+            roots = roots.with_folder(folder).expect("art folder");
+        }
+        check(&roots)
+    }
+
+    /// Asserts the check refuses `folder`, with a message naming `file` and `named`.
+    fn assert_refused(folder: &TempDir, file: &str, named: &str) {
+        let error = check_over(Some(folder.path())).expect_err("the weapon is refused");
+
+        let message = error.to_string();
+        assert!(message.contains(file), "{message}");
+        assert!(message.contains(named), "{message}");
+    }
+
+    /// The model-space points of every mesh of `model`, at rest.
+    fn mesh_points(model: &Model) -> Vec<Vec3> {
+        model
+            .meshes()
+            .iter()
+            .flat_map(|mesh| {
+                let rest: Affine3A = model.nodes()[mesh.node].rest;
+                mesh.mesh
+                    .positions()
+                    .iter()
+                    .map(move |&p| rest.transform_point3(Vec3::from(p)))
+            })
+            .collect()
+    }
+
+    fn rest_of(model: &Model, name: &str) -> Affine3A {
+        model.node(name).expect("the node exists").rest
+    }
+
+    #[test]
+    fn placeholders_pass_on_the_box_weapons() {
+        let report = check_over(None).expect("the box weapons pass");
+
+        let shown = report.to_string();
+        for weapon in WEAPONS {
+            for name in [weapon.gun, weapon.magazine] {
+                let source = assets_root().join(name);
+                assert!(shown.contains(&source.display().to_string()), "{shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn report_names_sources_points_length_and_seat() {
+        let art = art_editing(&[RIFLE, RIFLE_MAGAZINE], |_| {});
+        let gun_path = art.path().join(RIFLE);
+        let gun_at_rest = load_model(&gun_path).expect("the copied rifle loads");
+        let magazine = load_model(&art.path().join(RIFLE_MAGAZINE)).expect("the copied magazine");
+        let gun_points = mesh_points(&gun_at_rest);
+        let length = {
+            let (min, max) = gun_points.iter().fold(
+                (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                |(min, max), &p| (min.min(p), max.max(p)),
+            );
+            (max - min).max_element()
+        };
+        let seat = rest_of(&gun_at_rest, "magazine") * rest_of(&magazine, "attach").inverse();
+        let lowest = mesh_points(&magazine)
+            .into_iter()
+            .map(|p| seat.transform_point3(p).y)
+            .fold(f32::MAX, f32::min);
+        let reach = rest_of(&gun_at_rest, "grip_r").translation.y - lowest;
+        let seated_at = rest_of(&gun_at_rest, "magazine").translation;
+
+        let report = check_over(Some(art.path())).expect("a usable weapon passes");
+
+        let shown = report.to_string();
+        for name in [RIFLE, RIFLE_MAGAZINE] {
+            let source = art.path().join(name);
+            assert!(shown.contains(&source.display().to_string()), "{shown}");
+        }
+        let smg_source = assets_root().join(SMG);
+        assert!(shown.contains(&smg_source.display().to_string()), "{shown}");
+        assert!(
+            !shown.contains(&assets_root().join(RIFLE).display().to_string()),
+            "{shown}"
+        );
+        for point in POINTS {
+            assert!(shown.contains(point), "{point} in {shown}");
+        }
+        assert!(shown.contains(&format!("{length:.2}")), "{shown}");
+        assert!(shown.contains("below grip_r"), "{shown}");
+        assert!(shown.contains(&format!("{reach:.2}")), "{shown}");
+        for axis in seated_at.to_array() {
+            assert!(shown.contains(&format!("{axis:.2}")), "{axis} in {shown}");
+        }
+    }
+
+    #[test]
+    fn missing_muzzle_is_named() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.rename_node("muzzle", "barrel_end"));
+
+        assert_refused(&art, RIFLE, "muzzle");
+    }
+
+    #[test]
+    fn missing_grip_r_is_named() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.rename_node("grip_r", "grip_right"));
+
+        assert_refused(&art, RIFLE, "grip_r");
+    }
+
+    #[test]
+    fn missing_magazine_point_is_named() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.rename_node("magazine", "mag_well"));
+
+        assert_refused(&art, RIFLE, "magazine");
+    }
+
+    #[test]
+    fn muzzle_turned_back_is_refused() {
+        let art = art_editing(&[RIFLE], |gltf| {
+            let muzzle = gltf.node("muzzle");
+            gltf.json["nodes"][muzzle]["rotation"] = json!([0.0, 1.0, 0.0, 0.0]);
+        });
+
+        assert_refused(&art, RIFLE, "muzzle");
+    }
+
+    #[test]
+    fn rifle_in_centimetres_is_refused() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.scale_roots(100.0));
+
+        assert_refused(&art, RIFLE, "the size");
+    }
+
+    #[test]
+    fn magazine_without_attach_is_named() {
+        let art = art_editing(&[RIFLE_MAGAZINE], |gltf| {
+            gltf.rename_node("attach", "mount")
+        });
+
+        assert_refused(&art, RIFLE_MAGAZINE, "attach");
+    }
+
+    #[test]
+    fn magazine_without_collision_is_named() {
+        let art = art_editing(&[RIFLE_MAGAZINE], |gltf| {
+            gltf.rename_node("col_box", "hitbox");
+        });
+
+        assert_refused(&art, RIFLE_MAGAZINE, "the collision");
+    }
+
+    #[test]
+    fn gun_without_collision_is_named() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.rename_node("col_box", "hitbox"));
+
+        assert_refused(&art, RIFLE, "the collision");
+    }
+
+    #[test]
+    fn mirrored_node_is_refused() {
+        let art = art_editing(&[RIFLE], |gltf| {
+            let body = gltf.mesh_node();
+            gltf.json["nodes"][body]["scale"] = json!([-1.0, 1.0, 1.0]);
+        });
+
+        assert_refused(&art, RIFLE, "the mirror");
+    }
+
+    #[test]
+    fn muzzle_behind_grip_is_refused() {
+        let art = art_editing(&[RIFLE], |gltf| {
+            gltf.set_translation("muzzle", [0.0, 0.0, -0.3]);
+        });
+
+        assert_refused(&art, RIFLE, "muzzle");
+    }
+
+    #[test]
+    fn two_collision_nodes_are_refused() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.add_root("col_sphere"));
+
+        assert_refused(&art, RIFLE, "the collision");
+    }
+
+    #[test]
+    fn gun_without_mesh_is_refused() {
+        let art = art_editing(&[RIFLE], Gltf::remove_meshes);
+
+        assert_refused(&art, RIFLE, "mesh");
+    }
+
+    #[test]
+    fn missing_sight_is_named() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.rename_node("sight", "scope"));
+
+        assert_refused(&art, RIFLE, "sight");
+    }
+
+    #[test]
+    fn missing_grip_l_is_named() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.rename_node("grip_l", "grip_left"));
+
+        assert_refused(&art, RIFLE, "grip_l");
+    }
+
+    #[test]
+    fn mirrored_magazine_is_refused() {
+        let art = art_editing(&[RIFLE_MAGAZINE], |gltf| {
+            let body = gltf.mesh_node();
+            gltf.json["nodes"][body]["scale"] = json!([-1.0, 1.0, 1.0]);
+        });
+
+        assert_refused(&art, RIFLE_MAGAZINE, "the mirror");
+    }
+
+    #[test]
+    fn smg_fault_names_smg_file() {
+        let art = art_editing(&[SMG], |gltf| gltf.rename_node("muzzle", "barrel_end"));
+
+        let error = check_over(Some(art.path())).expect_err("the SMG is refused");
+
+        let message = error.to_string();
+        assert!(message.contains(SMG), "{message}");
+        assert!(message.contains("muzzle"), "{message}");
+        assert!(!message.contains(RIFLE), "{message}");
+    }
+
+    #[test]
+    fn missing_point_is_named_not_echoed() {
+        let art = art_editing(&[RIFLE], |gltf| gltf.rename_node("grip_l", "wrist_l"));
+
+        assert_refused(&art, RIFLE, "grip_l");
+    }
+}
