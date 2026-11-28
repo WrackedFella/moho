@@ -15,10 +15,12 @@ use moho_input::key::Key;
 use moho_physics::{CharacterBody, CharacterState, HitVolume, first_person_view};
 use moho_render_api::{
     InstanceGpu, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, RenderMaterial,
-    Renderable, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource, UiTextureId,
-    UiTextureSet, UiVertex, WorldMesh, WorldMeshId,
+    Renderable, TextureId, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource,
+    UiTextureId, UiTextureSet, UiVertex, WorldMesh, WorldMeshId,
 };
-use moho_renderer::{EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle};
+use moho_renderer::{
+    EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
+};
 use searchlight_rules::{Grade, GravityScale, Lean, LeanSide};
 use winit::event::WindowEvent;
 use winit::window::{CursorGrabMode, Window};
@@ -37,6 +39,7 @@ use crate::console_commands::{self, ConsoleCommand, GodModeArg, HeadBobArg, Simp
 use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
+use crate::fp_body::{Drawn, HeldModels, frame_pose, magazine_transform, rifle_transform};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
 use crate::input::{
@@ -53,9 +56,10 @@ use crate::menu_feed::{MenuCamera, MenuFeed};
 use crate::mode::ArenaMode;
 use crate::sim::{
     CarrySheet, Feedback, RoundTrace, SearchlightSim, UseTarget, dummy_at, dummy_hit_volumes_of,
+    standing_floor,
 };
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, STRIP_FADE_TICKS};
+use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, STRIP_FADE_TICKS};
 use crate::{TICK_HZ, hud};
 
 /// The note on a Controls row whose edit was refused as reserved.
@@ -476,6 +480,61 @@ fn grab_cursor(window: &Window) {
     }
 }
 
+/// The player's body, the rifle and the magazine take mesh ids counting up from here, clear of
+/// the arena's, the dummies', the enemies', the controls' and the bodies'.
+const HELD_MESH_BASE: u64 = 5 << 32;
+
+/// The next mesh and texture ids a staged model takes.
+#[derive(Debug)]
+struct StagedIds {
+    mesh: u64,
+    texture: u64,
+}
+
+/// One mesh of a staged model: its id, material and base-colour texture.
+#[derive(Clone, Copy, Debug)]
+struct StagedMesh {
+    id: WorldMeshId,
+    material: u32,
+    texture: Option<TextureId>,
+}
+
+impl StagedMesh {
+    /// Places this mesh at `transform` for the frame, with its texture when it has one.
+    fn place(self, world: &mut WorldMeshes, transform: Affine3A) {
+        match self.texture {
+            Some(texture) => world.place_textured(self.id, transform, self.material, texture),
+            None => world.place(self.id, transform, self.material),
+        }
+    }
+}
+
+/// A model uploaded to the scene, one [`StagedMesh`] per mesh in order.
+#[derive(Debug)]
+struct StagedModel {
+    model: Arc<moho_level::Model>,
+    meshes: Vec<StagedMesh>,
+}
+
+impl StagedModel {
+    /// Places every mesh at rest under `root`.
+    fn place(&self, world: &mut WorldMeshes, root: Affine3A) {
+        for (index, transform) in self.model.placements(root) {
+            self.meshes[index].place(world, transform);
+        }
+    }
+}
+
+/// The player's body holding the rifle, as uploaded to the scene.
+#[derive(Debug)]
+struct HeldStage {
+    body: StagedModel,
+    rifle: StagedModel,
+    magazine: StagedModel,
+    /// The body's joint palette, refilled each frame.
+    palette: Vec<Affine3A>,
+}
+
 /// Everything drawn or heard; the sim knows nothing of it.
 #[derive(Debug)]
 struct Stage {
@@ -515,6 +574,8 @@ struct Stage {
     cursor_captured: bool,
     /// Hit-volume outlines are in the scene.
     outlines_placed: bool,
+    /// The player's body holding the rifle, when the game draws one.
+    held: Option<HeldStage>,
     /// Times the cursor was captured, windowed or not, so tests can see it.
     #[cfg(test)]
     cursor_captures: u32,
@@ -633,9 +694,99 @@ impl Stage {
             ))),
             cursor_captured: false,
             outlines_placed: false,
+            held: None,
             #[cfg(test)]
             cursor_captures: 0,
         }
+    }
+
+    /// Uploads every mesh and base-colour image of the player's body, the rifle and the
+    /// magazine, skinned meshes with their skins, to be placed each frame.
+    fn add_held_body(&mut self, held: HeldModels) {
+        let mut next = StagedIds {
+            mesh: HELD_MESH_BASE,
+            texture: 0,
+        };
+        let body = self.stage_model(held.body, &mut next);
+        let rifle = self.stage_model(held.rifle, &mut next);
+        let magazine = self.stage_model(held.magazine, &mut next);
+        self.held = Some(HeldStage {
+            body,
+            rifle,
+            magazine,
+            palette: Vec::new(),
+        });
+    }
+
+    /// Uploads `model`'s images and meshes under the ids `next` hands out.
+    fn stage_model(&mut self, model: Arc<moho_level::Model>, next: &mut StagedIds) -> StagedModel {
+        let world = self.scene.world_meshes_mut();
+        let textures: Vec<TextureId> = model
+            .images()
+            .iter()
+            .map(|image| {
+                let id = TextureId(next.texture);
+                next.texture += 1;
+                world.upsert_texture(id, image.image.clone());
+                id
+            })
+            .collect();
+        let mut meshes = Vec::with_capacity(model.meshes().len());
+        for mesh in model.meshes() {
+            let id = WorldMeshId(next.mesh);
+            next.mesh += 1;
+            let upload = match &mesh.skin {
+                Some(skin) => mesh
+                    .mesh
+                    .clone()
+                    .with_skin(skin.joints.clone(), skin.weights.clone())
+                    .expect(
+                        "the loader gives each vertex of a skinned mesh its joints and weights",
+                    ),
+                None => mesh.mesh.clone(),
+            };
+            self.scene.world_meshes_mut().upsert_movable(id, upload);
+            let material = model.material_of(mesh);
+            meshes.push(StagedMesh {
+                id,
+                material: self.scene.material_table.find_or_push(material),
+                texture: material.base_colour_image.map(|image| textures[image]),
+            });
+        }
+        StagedModel { model, meshes }
+    }
+
+    /// Places the player's body as this frame draws it from `drawn`, skinned meshes with their
+    /// palette, and the rifle in its hand with the magazine in it. Nothing without a held body
+    /// or a sim posing one.
+    fn place_held_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
+        let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
+            return;
+        };
+        let body = &held.body.model;
+        let pose = frame_pose(body, animator, drawn, &SHIPPED_HELD_BODY, sim.lean_tuning());
+        let world = self.scene.world_meshes_mut();
+        for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
+            match &mesh.skin {
+                Some(skin) => {
+                    pose.write_palette(body, skin.skin, &mut held.palette);
+                    world.place_skinned(
+                        staged.id,
+                        pose.root(),
+                        staged.material,
+                        staged.texture,
+                        &held.palette,
+                    );
+                }
+                None => staged.place(world, pose.world(mesh.node)),
+            }
+        }
+        let rifle_root = rifle_transform(body, &pose, &held.rifle.model)
+            .expect("with_held_body checked the body's hold and the rifle's grip");
+        held.rifle.place(world, rifle_root);
+        let magazine_root = magazine_transform(rifle_root, &held.rifle.model, &held.magazine.model)
+            .expect("with_held_body checked the rifle's socket and the magazine's attach");
+        held.magazine.place(world, magazine_root);
     }
 
     /// Captures the cursor for mouse look, if there is a window to capture it in.
@@ -1883,9 +2034,15 @@ impl SearchlightGame {
     /// Draws the player's body holding the rifle from `held`. The sim's mode needs the same body
     /// ([`ArenaMode::with_player_body`]) for the pose to exist.
     #[must_use]
-    pub fn with_held_body(self, held: crate::fp_body::HeldModels) -> Self {
-        let _ = held;
-        todo!("with_held_body: upsert the body, rifle and magazine meshes into the stage")
+    ///
+    /// # Panics
+    /// When `held` fails [`HeldModels::check`], which [`crate::launch::load_held_models`] runs.
+    pub fn with_held_body(mut self, held: HeldModels) -> Self {
+        if let Err(error) = held.check() {
+            panic!("the held models were checked at launch: {error}");
+        }
+        self.stage.add_held_body(held);
+        self
     }
 
     pub fn sim(&self) -> &SearchlightSim {
@@ -1897,13 +2054,15 @@ impl SearchlightGame {
         self.listener
     }
 
-    /// The view matrix and eye the frame draws at `alpha` between ticks: the interpolated
-    /// pose with lean shift, head bob and lean roll.
-    fn frame_view(&self, alpha: f32) -> (Mat4, Vec3) {
+    /// The view matrix the frame draws at `alpha` between ticks, and where the view is: the
+    /// interpolated pose with lean shift, head bob and lean roll, turned by the pending look.
+    /// The drawn lean is the last tick's, the one the hit volumes take.
+    fn frame_view(&self, alpha: f32) -> (Mat4, Drawn) {
         let sim = self.mode.sim();
+        let current = sim.player();
         let view = first_person_view(
             &self.previous,
-            &sim.player(),
+            &current,
             alpha,
             look_to_turn(scale_look(self.input.pending_look(), self.aim_look_scale())),
         );
@@ -1914,9 +2073,17 @@ impl SearchlightGame {
         let bob = self.previous_bob.blend(self.bob, alpha);
         let eye =
             view.eye + lean_offset(yaw, amount * tuning.shift) + bob.offset(self.head_bob, yaw);
+        let centre = self.previous.position.lerp(current.position, alpha);
+        let drawn = Drawn {
+            yaw,
+            pitch: view.forward.y.clamp(-1.0, 1.0).asin(),
+            eye,
+            feet: standing_floor(sim.character_body(), centre),
+            lean: sim.player_lean(),
+        };
         (
             rolled_view_matrix(eye, view.forward, amount * tuning.roll),
-            eye,
+            drawn,
         )
     }
 
@@ -2172,7 +2339,7 @@ impl Game for SearchlightGame {
         }
         let feedback = self.mode.drain_feedback();
         self.settle_screen(&feedback);
-        let (view, eye) = self.frame_view(alpha);
+        let (view, drawn) = self.frame_view(alpha);
         self.listener = moho_audio::Listener::from_view(view);
         if let Some(audio) = ctx.audio() {
             audio.set_listener(self.listener);
@@ -2240,8 +2407,9 @@ impl Game for SearchlightGame {
         self.stage.show_tracers(alpha);
         self.stage.scene.effects_mut().advance(ctx.frame_dt);
         if let Some(renderer) = ctx.renderer() {
+            self.stage.place_held_body(self.mode.sim(), &drawn);
             let fov = self.play_fov_degrees();
-            self.stage.draw_at(renderer, (view, eye), fov);
+            self.stage.draw_at(renderer, (view, drawn.eye), fov);
         }
     }
 }

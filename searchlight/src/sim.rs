@@ -8,16 +8,18 @@ use glam::{Quat, Vec2, Vec3};
 use moho_core::rng::{SimRng, StreamId};
 use moho_core::sim_math::{atan2, sin_cos};
 use moho_level::NavMesh;
+use moho_level::anim::{Animator, ClipPlayer, Playback, Pose};
 use moho_physics::{
     CharacterBody, CharacterCommand, CharacterHandle, CharacterSpawn, CharacterState, HitVolume,
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide, LeanTuning, LoadState,
+    Grade, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide, LeanTuning, LoadState,
     LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains, Rifle, Rig, RoundStats,
-    Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage, disc_offset,
-    equipment_contributions, leaned_parts, load, load_contributions, load_state, resolve,
+    Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage, body_pitch,
+    disc_offset, equipment_contributions, held_clip, leaned_parts, load, load_contributions,
+    load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -28,7 +30,15 @@ use crate::lean::lean_offset;
 use crate::round::{RoundInFlight, step_round};
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
-use crate::tuning::SHIPPED_BODY;
+use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY};
+
+/// The body the player holds the rifle with: its model and the clip playback the sim advances.
+/// Simulation state (ADR-0039); a frame poses a clone of the animator and never writes back.
+#[derive(Clone, Debug)]
+struct PlayerBody {
+    model: Arc<moho_level::Model>,
+    animator: Animator,
+}
 
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
 /// off a wall.
@@ -46,7 +56,7 @@ fn standing_centre(body: &CharacterBody, floor: Vec3) -> Vec3 {
 }
 
 /// The floor point `body` stands on with its capsule centred at `centre`.
-fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
+pub(crate) fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
     centre - Vec3::Y * (body.standing.hull.length / 2.0)
 }
 
@@ -572,6 +582,8 @@ pub struct SearchlightSim {
     loot: LootState,
     /// What a restart rebuilds the characters from, in the same world.
     origin: (Spawns, SimConfig),
+    /// The body the player holds the rifle with, if the sim was given one.
+    held_body: Option<PlayerBody>,
 }
 
 /// Where a sim's characters start.
@@ -724,34 +736,78 @@ impl SearchlightSim {
             bodies: BTreeMap::new(),
             loot: LootState::Idle,
             origin: (spawns, config),
+            held_body: None,
         }
     }
 
     /// This sim with the player holding the rifle in `model`, a rigged humanoid with the clips
     /// `rifle_idle` and `rifle_walk`. Without one the sim has no player pose.
+    ///
+    /// The body starts `rifle_idle` looping, its aim chain on the spine bones it has.
+    ///
+    /// # Panics
+    /// When `model` lacks either clip; [`crate::body::check`] refuses such a body at launch.
     #[must_use]
-    pub fn with_player_body(self, model: Arc<moho_level::Model>) -> Self {
-        let _ = model;
-        todo!("with_player_body: start rifle_idle looping and set the aim chain")
+    pub fn with_player_body(mut self, model: Arc<moho_level::Model>) -> Self {
+        let idle = crate::fp_body::clip_name(HeldClip::Idle);
+        let walk = crate::fp_body::clip_name(HeldClip::Walk);
+        let base = ClipPlayer::new(&model, idle, Playback::Loop)
+            .unwrap_or_else(|error| panic!("the player body was checked for {idle}: {error}"));
+        assert!(
+            model.clip(walk).is_some(),
+            "the player body was checked for {walk}"
+        );
+        let mut animator = Animator::new(base);
+        animator.set_aim_chain(crate::fp_body::aim_chain(&model));
+        self.held_body = Some(PlayerBody { model, animator });
+        self
     }
 
     /// The player's body posed as of the last tick; `None` for a sim with no player body.
-    pub fn player_pose(&self) -> Option<moho_level::anim::Pose> {
-        todo!("player_pose: the animator's pose")
+    pub fn player_pose(&self) -> Option<Pose> {
+        self.held_body
+            .as_ref()
+            .map(|body| body.animator.pose(&body.model))
     }
 
     /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
     /// no player body.
-    pub fn player_animator(&self) -> Option<&moho_level::anim::Animator> {
-        todo!("player_animator: the sim's animator")
+    pub fn player_animator(&self) -> Option<&Animator> {
+        self.held_body.as_ref().map(|body| &body.animator)
+    }
+
+    /// Advances the player body's clips by `dt`, before the tick's commands (the [`Animator`]
+    /// tick order).
+    fn advance_player_body(&mut self, dt: f32) {
+        if let Some(body) = &mut self.held_body {
+            body.animator.advance(&body.model, dt);
+        }
+    }
+
+    /// Plays the clip the player's ground speed calls for, switching only when it changes, and
+    /// pitches the body with the view within its limit.
+    fn pose_player_body(&mut self) {
+        let state = self.player();
+        let Some(body) = &mut self.held_body else {
+            return;
+        };
+        let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
+        crate::fp_body::play_clip(
+            &body.model,
+            &mut body.animator,
+            held_clip(speed, &SHIPPED_HELD_BODY),
+        );
+        body.animator
+            .set_aim_pitch(body_pitch(state.pitch, &SHIPPED_HELD_BODY));
     }
 
     /// Runs one tick of `dt` seconds.
     ///
     /// While the player is dead only `command.restart` is read, and it puts every character
     /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the
-    /// enemies perceive and move, the player moves (slower while a lean is held), the world
-    /// steps, the player's lean blends within the room beside it, the player's rounds in flight
+    /// player body's clips advance, the enemies perceive and move, the player moves (slower while
+    /// a lean is held), the world steps, the player body takes the clip and pitch of the moved
+    /// player, the player's lean blends within the room beside it, the player's rounds in flight
     /// step, the player's weapon actions apply (a pull sends a round that first steps next tick,
     /// or under `command.simple` hits at once), then the enemies that decided to fire do, and
     /// enemies that died leave the world.
@@ -764,6 +820,7 @@ impl SearchlightSim {
             }
             return;
         }
+        self.advance_player_body(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
         let settings = MoveSettings {
@@ -774,6 +831,7 @@ impl SearchlightSim {
             .move_character(self.player, &command.movement, &settings, dt)
             .expect("the sim never removes the player");
         self.world.step(dt);
+        self.pose_player_body();
         self.step_lean(command.lean, dt);
         self.step_rounds(command.round_gravity.gravity(), dt);
 
@@ -982,7 +1040,12 @@ impl SearchlightSim {
                 .expect("the sim removes each of its characters once");
         }
         let (spawns, config) = self.origin.clone();
-        *self = Self::assemble(world, spawns, config);
+        let held_model = self.held_body.take().map(|body| body.model);
+        let fresh = Self::assemble(world, spawns, config);
+        *self = match held_model {
+            Some(model) => fresh.with_player_body(model),
+            None => fresh,
+        };
     }
 
     /// Where the centre of the player's `part` is in the world, with the lean as it stands now.

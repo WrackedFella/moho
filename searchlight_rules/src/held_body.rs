@@ -26,24 +26,25 @@ pub struct HeldBodyTuning {
 /// `tuning.walk_from`, idle below.
 #[must_use]
 pub fn held_clip(horizontal_speed: f32, tuning: &HeldBodyTuning) -> HeldClip {
-    let _ = (horizontal_speed, tuning);
-    todo!("held_clip: walk at or above walk_from, idle below")
+    if horizontal_speed >= tuning.walk_from {
+        HeldClip::Walk
+    } else {
+        HeldClip::Idle
+    }
 }
 
 /// The pitch, in radians (positive up), the body takes for a view pitched `view_pitch`: the view
 /// clamped to `[-down_limit, up_limit]`. Beyond the limit only the camera moves.
 #[must_use]
 pub fn body_pitch(view_pitch: f32, tuning: &HeldBodyTuning) -> f32 {
-    let _ = (view_pitch, tuning);
-    todo!("body_pitch: clamp the view pitch to the limits")
+    view_pitch.clamp(-tuning.down_limit, tuning.up_limit)
 }
 
 /// The horizontal vector that moves a body whose posed head bone is at `head` so the bone sits
 /// under `eye`. Its Y is always 0, so the feet stay on the floor.
 #[must_use]
 pub fn pin_offset(head: Vec3, eye: Vec3) -> Vec3 {
-    let _ = (head, eye);
-    todo!("pin_offset: the horizontal gap from the head to the eye")
+    Vec3::new(eye.x - head.x, 0.0, eye.z - head.z)
 }
 
 #[cfg(test)]

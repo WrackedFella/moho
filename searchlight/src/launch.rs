@@ -3,6 +3,7 @@
 use std::error::Error as StdError;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
@@ -91,14 +92,20 @@ pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<
 /// loaded once. The body is checked against `eye_height` as [`crate::body::check`] does.
 ///
 /// # Errors
-/// The failure of the body check, naming the file; or of resolving or loading the rifle or the
-/// magazine, naming theirs.
+/// The failure of the body check, naming the file; of resolving or loading the rifle or the
+/// magazine, naming theirs; or a point one of the three lacks ([`crate::fp_body::HeldModels::check`]).
 pub fn load_held_models(
     assets: &AssetRoots,
     eye_height: f32,
 ) -> Result<crate::fp_body::HeldModels, Box<dyn StdError>> {
-    let _ = (assets, eye_height);
-    todo!("load_held_models: check the body, load the three models")
+    crate::body::check(assets, eye_height)?;
+    let held = crate::fp_body::HeldModels {
+        body: Arc::new(crate::body::load(assets, crate::body::PLAYER_BODY)?),
+        rifle: Arc::new(crate::body::load(assets, crate::body::RIFLE)?),
+        magazine: Arc::new(crate::body::load(assets, crate::body::MAGAZINE)?),
+    };
+    held.check()?;
+    Ok(held)
 }
 
 #[cfg(test)]

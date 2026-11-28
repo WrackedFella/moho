@@ -3,14 +3,79 @@
 
 use std::sync::Arc;
 
-use glam::{Affine3A, Vec3};
+use glam::{Affine3A, Quat, Vec3};
 use moho_level::Model;
-use moho_level::anim::{AimLink, Animator};
-use searchlight_rules::{HeldBodyTuning, HeldClip, Lean, LeanTuning};
+use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
+use searchlight_rules::{
+    BodyPart, HeldBodyTuning, HeldClip, Lean, LeanReach, LeanSide, LeanTuning, PartOffset,
+    body_pitch, held_clip, leaned_parts, pin_offset,
+};
 use thiserror::Error;
 
+use crate::TICK_HZ;
+use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE};
+use crate::head_bob::{Bob, HeadBobLevel};
+use crate::lean::lean_offset;
+use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_WALK_SPEED};
+
 /// How near the eye any bone but the head may come, in metres: more than twice the near plane.
-pub const CLEARANCE: f32 = 0.12;
+pub const CLEARANCE: f32 = 0.11;
+
+/// The bones the frame pose keys off, by their humanoid names.
+const PELVIS: &str = "pelvis";
+const SPINE: &str = "spine_01";
+const HEAD: &str = "head";
+
+/// The spine bones the aim pitch is shared over, those a model has, bottom first.
+const AIM_BONES: [&str; 3] = ["spine_01", "spine_02", "spine_03"];
+
+/// The hand that holds the rifle: the body's point and the rifle's point that meet. One value, so
+/// a change of hand is a change of data.
+#[derive(Clone, Copy, Debug)]
+struct Grip {
+    /// The body's point, a child of the hand.
+    hold: &'static str,
+    /// The rifle's point that sits on it.
+    grip: &'static str,
+}
+
+const RIFLE_HAND: Grip = Grip {
+    hold: "hold_r",
+    grip: "grip_r",
+};
+
+/// The rifle's point the magazine sits on, and the magazine's point that sits there.
+const MAGAZINE_SOCKET: &str = "magazine";
+const MAGAZINE_ATTACH: &str = "attach";
+
+/// The index of `model`'s first node called `name`.
+fn node_index(model: &Model, name: &str) -> Option<usize> {
+    model
+        .nodes()
+        .iter()
+        .position(|node| node.name.as_deref() == Some(name))
+}
+
+/// The index of humanoid bone `name`, which every body the game draws has.
+///
+/// # Panics
+/// When `model` has no such node; [`crate::body::check`] refuses such a body at launch.
+fn bone(model: &Model, name: &str) -> usize {
+    node_index(model, name)
+        .unwrap_or_else(|| panic!("the player body was checked for the humanoid bone {name}"))
+}
+
+/// Whether `node` is `ancestor` or sits below it.
+fn is_under(model: &Model, node: usize, ancestor: usize) -> bool {
+    let mut at = Some(node);
+    while let Some(current) = at {
+        if current == ancestor {
+            return true;
+        }
+        at = model.nodes()[current].parent;
+    }
+    false
+}
 
 /// The three models the player holds the rifle with.
 #[derive(Clone, Debug)]
@@ -21,6 +86,28 @@ pub struct HeldModels {
     pub rifle: Arc<Model>,
     /// The rifle's magazine, `body::MAGAZINE`.
     pub magazine: Arc<Model>,
+}
+
+impl HeldModels {
+    /// Checks that each model has the points the rifle and magazine are placed by: the body's
+    /// `hold_r`, the rifle's `grip_r` and `magazine`, the magazine's `attach`.
+    ///
+    /// # Errors
+    /// [`BodyError::NoPoint`] naming the asset and the first point it lacks.
+    pub fn check(&self) -> Result<(), BodyError> {
+        let required = [
+            (PLAYER_BODY, &self.body, RIFLE_HAND.hold),
+            (RIFLE, &self.rifle, RIFLE_HAND.grip),
+            (RIFLE, &self.rifle, MAGAZINE_SOCKET),
+            (MAGAZINE, &self.magazine, MAGAZINE_ATTACH),
+        ];
+        for (file, model, point) in required {
+            if model.node(point).is_none() {
+                return Err(BodyError::NoPoint { file, point });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// A point a model must have and does not.
@@ -34,16 +121,25 @@ pub struct MissingPoint {
 /// The clip name of `clip`: the asset contract with the art.
 #[must_use]
 pub fn clip_name(clip: HeldClip) -> &'static str {
-    let _ = clip;
-    todo!("clip_name: rifle_idle and rifle_walk")
+    match clip {
+        HeldClip::Idle => "rifle_idle",
+        HeldClip::Walk => "rifle_walk",
+    }
 }
 
 /// The aim chain of `model`: those of `spine_01`, `spine_02` and `spine_03` it has, in that
 /// order, sharing the pitch equally.
 #[must_use]
 pub fn aim_chain(model: &Model) -> Vec<AimLink> {
-    let _ = model;
-    todo!("aim_chain: the model's spine bones, equal shares")
+    let nodes: Vec<usize> = AIM_BONES
+        .iter()
+        .filter_map(|name| node_index(model, name))
+        .collect();
+    let share = 1.0 / nodes.len() as f32;
+    nodes
+        .into_iter()
+        .map(|node| AimLink { node, share })
+        .collect()
 }
 
 /// Where the player's view is as a frame draws it.
@@ -86,15 +182,35 @@ impl FramePose {
     }
 
     /// The joint palette of skin `skin` of `model`, in the body's own frame.
+    ///
+    /// # Panics
+    /// When `skin` is not a skin of `model` or this pose is not of `model`.
     pub fn palette(&self, model: &Model, skin: usize) -> Vec<Affine3A> {
-        let _ = (model, skin);
-        todo!("palette: node transforms times inverse binds")
+        let mut palette = Vec::new();
+        self.write_palette(model, skin, &mut palette);
+        palette
+    }
+
+    /// [`FramePose::palette`] written into `palette`, so a caller drawing every frame reuses one
+    /// buffer.
+    pub(crate) fn write_palette(&self, model: &Model, skin: usize, palette: &mut Vec<Affine3A>) {
+        let skin = &model.skins()[skin];
+        palette.clear();
+        palette.extend(
+            skin.joints
+                .iter()
+                .zip(&skin.inverse_binds)
+                .map(|(&joint, &inverse_bind)| self.nodes[joint] * inverse_bind),
+        );
     }
 }
 
 /// The pose a frame draws: a clone of the sim's `animator` at `drawn.pitch` through the body's
 /// pitch limit, the upper body leaned like the hit volumes, and the whole body moved so its head
 /// bone sits under `drawn.eye`. `animator` is not changed.
+///
+/// # Panics
+/// When `model` lacks `pelvis`, `spine_01` or `head`; [`crate::body::check`] refuses such a body.
 #[must_use]
 pub fn frame_pose(
     model: &Model,
@@ -103,8 +219,41 @@ pub fn frame_pose(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> FramePose {
-    let _ = (model, animator, drawn, held, lean);
-    todo!("frame_pose: pitch, lean, pin")
+    let mut pitched = animator.clone();
+    pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
+    let mut nodes = pitched.pose(model).nodes().to_vec();
+    lay_lean(model, &mut nodes, drawn.lean, lean);
+    let standing =
+        Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
+    let head = standing.transform_point3(nodes[bone(model, HEAD)].translation.into());
+    let root = Affine3A::from_translation(pin_offset(head, drawn.eye)) * standing;
+    FramePose { root, nodes }
+}
+
+/// Lays `lean` over `nodes`, the posed nodes of `model`: everything from `spine_01` up takes the
+/// rigid roll and slide [`leaned_parts`] gives the upper body's hit volumes, about the posed
+/// pelvis, so the head lands the lean's shift to the side. The pelvis and legs stay.
+fn lay_lean(model: &Model, nodes: &mut [Affine3A], lean: Lean, tuning: &LeanTuning) {
+    if lean.amount() == 0.0 {
+        return;
+    }
+    let pelvis = Vec3::from(nodes[bone(model, PELVIS)].translation);
+    let head = Vec3::from(nodes[bone(model, HEAD)].translation);
+    let upper: PartOffset = BodyPart::ALL
+        .into_iter()
+        .zip(leaned_parts(lean, tuning, head.y - pelvis.y))
+        .find_map(|(part, offset)| (part == BodyPart::Torso).then_some(offset))
+        .expect("BodyPart::ALL lists the torso");
+    let slide = Affine3A::from_rotation_translation(
+        upper.rotation,
+        pelvis + upper.translation - upper.rotation * pelvis,
+    );
+    let spine = bone(model, SPINE);
+    for (index, node) in nodes.iter_mut().enumerate().skip(spine) {
+        if is_under(model, index, spine) {
+            *node = slide * *node;
+        }
+    }
 }
 
 /// Where the rifle's model is placed so its `grip_r` sits on the body's `hold_r` in `pose`.
@@ -116,8 +265,13 @@ pub fn rifle_transform(
     pose: &FramePose,
     rifle: &Model,
 ) -> Result<Affine3A, MissingPoint> {
-    let _ = (body, pose, rifle);
-    todo!("rifle_transform: pose[hold_r] times inverse(grip_r)")
+    let hold = node_index(body, RIFLE_HAND.hold).ok_or(MissingPoint {
+        node: RIFLE_HAND.hold,
+    })?;
+    let grip = rifle.node(RIFLE_HAND.grip).ok_or(MissingPoint {
+        node: RIFLE_HAND.grip,
+    })?;
+    Ok(pose.world(hold) * grip.rest.inverse())
 }
 
 /// Where the magazine's model is placed so its `attach` sits on the rifle's `magazine` point,
@@ -130,8 +284,13 @@ pub fn magazine_transform(
     rifle: &Model,
     magazine: &Model,
 ) -> Result<Affine3A, MissingPoint> {
-    let _ = (rifle_root, rifle, magazine);
-    todo!("magazine_transform: rifle magazine point times inverse(attach)")
+    let socket = rifle.node(MAGAZINE_SOCKET).ok_or(MissingPoint {
+        node: MAGAZINE_SOCKET,
+    })?;
+    let attach = magazine.node(MAGAZINE_ATTACH).ok_or(MissingPoint {
+        node: MAGAZINE_ATTACH,
+    })?;
+    Ok(rifle_root * socket.rest * attach.rest.inverse())
 }
 
 /// The scripted run of the head bob check.
@@ -149,9 +308,49 @@ impl BobRun {
     /// The run with the shipped tuning, head bob at 100 %.
     #[must_use]
     pub fn shipped() -> Self {
-        todo!("shipped: the shipped held-body and lean tuning and the shipped eye height")
+        Self {
+            held: SHIPPED_HELD_BODY,
+            lean: SHIPPED_LEAN,
+            eye_height: SHIPPED_BODY.standing.eye_height,
+        }
     }
 }
+
+/// One stretch of the bob check's run: how long, whether the player walks, and the lean held.
+#[derive(Clone, Copy, Debug)]
+struct Stretch {
+    ticks: u32,
+    walking: bool,
+    lean: Option<LeanSide>,
+}
+
+impl Stretch {
+    const fn new(ticks: u32, walking: bool, lean: Option<LeanSide>) -> Self {
+        Self {
+            ticks,
+            walking,
+            lean,
+        }
+    }
+}
+
+/// The run played at each pitch: stand, walk, walk leaning right then left, stand leaning right
+/// then left, stand upright. Each lean holds well past its blend, so it reaches full.
+const BOB_RUN: [Stretch; 7] = [
+    Stretch::new(20, false, None),
+    Stretch::new(60, true, None),
+    Stretch::new(40, true, Some(LeanSide::Right)),
+    Stretch::new(40, true, Some(LeanSide::Left)),
+    Stretch::new(40, false, Some(LeanSide::Right)),
+    Stretch::new(40, false, Some(LeanSide::Left)),
+    Stretch::new(30, false, None),
+];
+
+/// How far a bone may move from its rest length to its parent, in metres.
+const STRETCH_TOLERANCE: f32 = 1e-3;
+
+/// How far the head bone may sit from under the eye, in metres.
+const HEAD_TOLERANCE: f32 = 1e-3;
 
 /// What the head bob check found wrong with a body.
 #[derive(Debug, Error, PartialEq)]
@@ -198,9 +397,128 @@ pub enum BobFault {
 ///
 /// # Errors
 /// The first [`BobFault`], naming the tick and the bone.
+///
+/// The player walks at the shipped walking speed, slowed by the lean while one is held, as the
+/// sim slows them; the body plays `rifle_walk` or `rifle_idle` for that speed as the sim picks.
+///
+/// # Panics
+/// When `model` lacks `rifle_idle`, `rifle_walk` or a humanoid bone; run [`crate::body::check`]
+/// on it first.
 pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
-    let _ = (model, run);
-    todo!("bob_check: replay the run and check every tick")
+    let dt = 1.0 / TICK_HZ as f32;
+    let full_bob = HeadBobLevel::new(HeadBobLevel::MAX).expect("100 % is a head bob level");
+    let idle = ClipPlayer::new(model, clip_name(HeldClip::Idle), Playback::Loop)
+        .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
+    let mut animator = Animator::new(idle);
+    animator.set_aim_chain(aim_chain(model));
+    let mut bob = Bob::REST;
+    let mut lean = Lean::default();
+    let mut tick = 0;
+    for pitch in [0.0, run.held.up_limit, -run.held.down_limit] {
+        for stretch in BOB_RUN {
+            for _ in 0..stretch.ticks {
+                let speed = match (stretch.walking, stretch.lean) {
+                    (false, _) => 0.0,
+                    (true, None) => SHIPPED_WALK_SPEED,
+                    (true, Some(_)) => SHIPPED_WALK_SPEED * run.lean.speed_factor,
+                };
+                animator.advance(model, dt);
+                play_clip(model, &mut animator, held_clip(speed, &run.held));
+                bob = bob.step(true, speed, SHIPPED_WALK_SPEED, dt);
+                lean = lean.step(stretch.lean, LeanReach::FULL, dt, &run.lean);
+                let drawn = Drawn {
+                    yaw: 0.0,
+                    pitch,
+                    eye: Vec3::Y * run.eye_height
+                        + lean_offset(0.0, lean.shift(&run.lean))
+                        + bob.offset(full_bob, 0.0),
+                    feet: Vec3::ZERO,
+                    lean,
+                };
+                let pose = frame_pose(model, &animator, &drawn, &run.held, &run.lean);
+                check_tick(model, &pose, drawn.eye, tick)?;
+                tick += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Switches `animator`'s base to `clip`, looping from its start, unless it already plays it.
+///
+/// # Panics
+/// When `model` lacks the clip; [`crate::body::check`] refuses such a body.
+pub(crate) fn play_clip(model: &Model, animator: &mut Animator, clip: HeldClip) {
+    let name = clip_name(clip);
+    if model.clip(name) != Some(animator.base().clip()) {
+        animator
+            .base_mut()
+            .play(model, name, Playback::Loop)
+            .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
+    }
+}
+
+/// The one joint the stretch rule lets open: the lean slides the upper body rigidly off the
+/// pelvis, so the root of the leaned upper body moves from its parent. Every other bone keeps
+/// its rest length to its parent.
+fn is_lean_seam(model: &Model, node: usize) -> bool {
+    node == bone(model, SPINE)
+}
+
+/// `model`'s node `index` by name, or by index when it has none.
+fn node_name(model: &Model, index: usize) -> String {
+    model.nodes()[index]
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("#{index}"))
+}
+
+/// Checks one tick's `pose` against `eye`. Lengths are checked from the pelvis down, below the
+/// clip's root motion; clearance covers every node but the head.
+fn check_tick(model: &Model, pose: &FramePose, eye: Vec3, tick: u32) -> Result<(), BobFault> {
+    let nodes = model.nodes();
+    let pelvis = bone(model, PELVIS);
+    for (index, node) in nodes.iter().enumerate() {
+        let Some(parent) = node.parent else {
+            continue;
+        };
+        if !is_under(model, parent, pelvis) || is_lean_seam(model, index) {
+            continue;
+        }
+        let rest =
+            Vec3::from(node.rest.translation).distance(nodes[parent].rest.translation.into());
+        let posed = Vec3::from(pose.nodes[index].translation)
+            .distance(pose.nodes[parent].translation.into());
+        if (posed - rest).abs() > STRETCH_TOLERANCE {
+            return Err(BobFault::Stretched {
+                tick,
+                bone: node_name(model, index),
+                rest,
+                posed,
+            });
+        }
+    }
+    let head = bone(model, HEAD);
+    for index in (0..nodes.len()).filter(|&index| index != head) {
+        let distance = Vec3::from(pose.world(index).translation).distance(eye);
+        if distance < CLEARANCE {
+            return Err(BobFault::TooClose {
+                tick,
+                bone: node_name(model, index),
+                distance,
+            });
+        }
+    }
+    let at = Vec3::from(pose.world(head).translation);
+    let gap = (at - eye).with_y(0.0).length();
+    if gap > HEAD_TOLERANCE {
+        return Err(BobFault::HeadOffEye {
+            tick,
+            bone: node_name(model, head),
+            gap,
+        });
+    }
+    Ok(())
 }
 
 #[cfg(test)]

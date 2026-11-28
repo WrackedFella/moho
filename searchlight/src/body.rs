@@ -144,6 +144,14 @@ pub enum BodyError {
         /// The asset name.
         file: &'static str,
     },
+    /// A model lacks a point another part is placed by.
+    #[error("{file}: no point named {point}")]
+    NoPoint {
+        /// The asset name.
+        file: &'static str,
+        /// The point's node name.
+        point: &'static str,
+    },
     /// The standing head is not under the standing eye.
     #[error(
         "{file}: the head height {height:.2} m is not within {HEAD_TOLERANCE} m of the eye {eye:.2} m"
@@ -192,6 +200,15 @@ pub fn check(assets: &AssetRoots, eye_height: f32) -> Result<BodyReport, BodyErr
         head_height,
         eye_height,
     })
+}
+
+/// The model `file` from the highest folder of `assets` holding it.
+///
+/// # Errors
+/// [`BodyError::Resolve`] or [`BodyError::Load`] naming `file`.
+pub fn load(assets: &AssetRoots, file: &'static str) -> Result<Model, BodyError> {
+    let path = resolve(assets, file)?;
+    load_model(&path).map_err(|source| BodyError::Load { file, source })
 }
 
 fn resolve(assets: &AssetRoots, file: &'static str) -> Result<PathBuf, BodyError> {
