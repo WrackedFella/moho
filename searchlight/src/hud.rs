@@ -123,10 +123,33 @@ pub fn use_prompt(key: &str, action: ControlAction) -> String {
     bracketed(key, what)
 }
 
-/// The prompt for a body in view: the `key` that searches it and `Search`, or `Searching` while
-/// the search is under way.
-pub fn search_prompt(key: &str, searching: bool) -> String {
-    bracketed(key, if searching { "Searching" } else { "Search" })
+/// The steps in a search's progress readout.
+pub const SEARCH_STEPS: u32 = 5;
+
+/// How many of the [`SEARCH_STEPS`] a search `elapsed` ticks into `total` has filled: each fills
+/// at its fifth of the time. A search of no time reads none.
+pub fn search_steps(elapsed: u32, total: u32) -> u32 {
+    if total == 0 {
+        return 0;
+    }
+    let filled = u64::from(elapsed) * u64::from(SEARCH_STEPS) / u64::from(total);
+    u32::try_from(filled).map_or(SEARCH_STEPS, |steps| steps.min(SEARCH_STEPS))
+}
+
+/// The prompt for a body in view: the `key` that searches it and `Search`, or `Searching` with
+/// the `[###--]` readout of `steps` filled while the search is under way.
+pub fn search_prompt(key: &str, steps: Option<u32>) -> String {
+    match steps {
+        None => bracketed(key, "Search"),
+        Some(steps) => {
+            let filled = steps.min(SEARCH_STEPS);
+            let (done, left) = (filled as usize, (SEARCH_STEPS - filled) as usize);
+            bracketed(
+                key,
+                &format!("Searching [{}{}]", "#".repeat(done), "-".repeat(left)),
+            )
+        }
+    }
 }
 
 /// A prompt line: the `key` in brackets, then what it does.

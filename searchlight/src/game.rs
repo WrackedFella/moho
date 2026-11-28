@@ -1789,16 +1789,19 @@ impl SearchlightGame {
         /// The use prompt that shows below the crosshair.
         enum Prompt {
             Use(ControlAction),
-            Search { searching: bool },
+            Search { steps: Option<u32> },
         }
 
         let sim = self.mode.sim();
         let live = self.screen == Screen::Playing && !dead;
-        let searching = live && sim.searching().is_some();
+        let steps = live
+            .then(|| sim.search_progress())
+            .flatten()
+            .map(|progress| hud::search_steps(progress.elapsed, progress.total));
         let prompt = match live.then(|| sim.use_target()).flatten() {
             Some(UseTarget::Control(index)) => self.mode.control_action(index).map(Prompt::Use),
-            Some(UseTarget::Body(_)) => Some(Prompt::Search { searching }),
-            None => searching.then_some(Prompt::Search { searching: true }),
+            Some(UseTarget::Body(_)) => Some(Prompt::Search { steps }),
+            None => steps.map(|steps| Prompt::Search { steps: Some(steps) }),
         };
         let mut texts: Vec<ScreenText> = prompt
             .map(|prompt| {
@@ -1810,7 +1813,7 @@ impl SearchlightGame {
                     .map_or_else(|| "unbound".to_owned(), |binding| binding.label());
                 match prompt {
                     Prompt::Use(action) => hud::use_prompt(&key, action),
-                    Prompt::Search { searching } => hud::search_prompt(&key, searching),
+                    Prompt::Search { steps } => hud::search_prompt(&key, steps),
                 }
             })
             .map(|text| ScreenText {

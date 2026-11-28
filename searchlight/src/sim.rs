@@ -54,15 +54,24 @@ fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LootState {
     Idle,
-    /// A search of `body` with `left` ticks to go.
+    /// A search of `body` with `left` of its `total` ticks to go. `total` is the tuning the
+    /// search began with, so a later change does not skew the share done.
     Searching {
         body: u16,
         left: u32,
+        total: u32,
     },
     /// The screen shows `body`'s contents.
     Open {
         body: u16,
     },
+}
+
+/// How far a search has come: `elapsed` of its `total` ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchProgress {
+    pub elapsed: u32,
+    pub total: u32,
 }
 
 /// What a use press acts on.
@@ -787,7 +796,7 @@ impl SearchlightSim {
             None => {}
         }
         match self.loot {
-            LootState::Searching { body, left } => {
+            LootState::Searching { body, left, total } => {
                 if self.body_in_view() != Some(body) {
                     self.loot = LootState::Idle;
                     self.outbox.push(Feedback::SearchCancelled);
@@ -797,6 +806,7 @@ impl SearchlightSim {
                     self.loot = LootState::Searching {
                         body,
                         left: left - 1,
+                        total,
                     };
                 }
             }
@@ -807,7 +817,11 @@ impl SearchlightSim {
                     if searched || ticks == 0 {
                         self.open_body(body);
                     } else {
-                        self.loot = LootState::Searching { body, left: ticks };
+                        self.loot = LootState::Searching {
+                            body,
+                            left: ticks,
+                            total: ticks,
+                        };
                     }
                 }
             }
@@ -1529,6 +1543,17 @@ impl SearchlightSim {
     pub fn searching(&self) -> Option<u16> {
         match self.loot {
             LootState::Searching { body, .. } => Some(body),
+            LootState::Idle | LootState::Open { .. } => None,
+        }
+    }
+
+    /// How far the search under way has come, if one is.
+    pub fn search_progress(&self) -> Option<SearchProgress> {
+        match self.loot {
+            LootState::Searching { left, total, .. } => Some(SearchProgress {
+                elapsed: total.saturating_sub(left),
+                total,
+            }),
             LootState::Idle | LootState::Open { .. } => None,
         }
     }
