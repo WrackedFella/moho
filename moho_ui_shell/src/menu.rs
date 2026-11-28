@@ -606,7 +606,8 @@ impl<A: Clone> Open<A> {
 }
 
 impl<A> Open<A> {
-    /// What `slider` shows: the value staged under its key, else its own.
+    /// What `slider` shows and applies: the value staged under its key, else the start value of
+    /// the first game row with that key.
     fn game_value(&self, slider: &GameSlider) -> i32 {
         self.staged_or_start(&slider.key, slider.value)
     }
