@@ -246,6 +246,11 @@ struct Hit {
     at: Option<GridPos>,
 }
 
+/// The index of the last of `count` cells (at least one), kept within a cell index's range.
+fn last_index(count: u32) -> u16 {
+    u16::try_from(count.saturating_sub(1)).unwrap_or(u16::MAX)
+}
+
 /// The height in cells of grid `list`, spare row included.
 fn grid_height<A>(list: &ItemList<A>) -> u32 {
     grid::height_in_cells(list.rows.iter().filter_map(|row| row.cell.as_ref()))
@@ -371,12 +376,15 @@ impl<A> OpenLists<A> {
                         let item = &was.rows.get(before.focus)?.item;
                         list.rows.iter().position(|row| row.item == *item)
                     });
+                    let moved = followed.is_some_and(|row| {
+                        row != before.focus
+                            || was.rows.get(before.focus).map(|was| &was.cell)
+                                != Some(&list.rows[row].cell)
+                    });
                     View {
                         focus: followed.unwrap_or(clamped),
                         scroll: Cell::new(before.scroll.get()),
-                        reveal: Cell::new(
-                            before.reveal.get() || followed.is_some_and(|row| row != before.focus),
-                        ),
+                        reveal: Cell::new(before.reveal.get() || moved),
                         remainder: before.remainder,
                     }
                 }
@@ -439,8 +447,8 @@ impl<A> OpenLists<A> {
         self.skip_hidden_rows();
         if let Some((width, height)) = self.focused_grid_extent() {
             self.marker = GridPos {
-                column: self.marker.column.min((width - 1) as u16),
-                row: self.marker.row.min((height - 1) as u16),
+                column: self.marker.column.min(last_index(width)),
+                row: self.marker.row.min(last_index(height)),
             };
         }
     }
@@ -603,11 +611,9 @@ impl<A> OpenLists<A> {
             return;
         };
         let row = self.views[self.focus].focus;
-        if list
-            .rows
-            .get(row)
-            .is_some_and(|row| !row.actions.is_empty())
-        {
+        if list.rows.get(row).is_some_and(|row| {
+            !row.actions.is_empty() && (row.cell.is_some() || !list.layout.is_grid())
+        }) {
             self.actions = Some(OpenActions {
                 list: list.id,
                 row,
@@ -699,7 +705,13 @@ impl<A> OpenLists<A> {
             let Some(width) = list.layout.grid_width() else {
                 continue;
             };
-            if !inside(self.grid_band(index, size, &columns), point) {
+            // A box that overhangs into another list's column does not take hits from it.
+            let in_another_column = columns.lefts.iter().zip(&columns.widths).enumerate().any(
+                |(other, (left, width))| {
+                    other != index && point[0] > *left && point[0] < left + width
+                },
+            );
+            if in_another_column || !inside(self.grid_band(index, size, &columns), point) {
                 continue;
             }
             let scrolled = self.views[index].scroll.get() as f32 * columns.pitch;
@@ -1188,7 +1200,7 @@ impl<A: Clone> OpenLists<A> {
             Direction::Right => self.marker.column = column + 1,
             Direction::Up => self.marker.row = row.saturating_sub(1),
             Direction::Down => {
-                self.marker.row = (row + 1).min((height - 1) as u16);
+                self.marker.row = row.saturating_add(1).min(last_index(height));
             }
         }
         self.views[self.focus].reveal.set(true);
@@ -4718,5 +4730,128 @@ mod tests {
             assert_eq!(marked_cells(stack), Vec::<String>::new(), "after {how}");
             assert_eq!(placements(stack), [], "after {how}");
         }
+    }
+
+    /// A 4-wide grid (left edge 352, right edge 544) with a wide item that runs to 640, beside a
+    /// rows list whose column starts at 608.
+    fn overhanging_grid() -> MenuStack<u32> {
+        stack_of(vec![
+            grid_list(1, "Pack", 4, vec![on_grid("Big", 1, gcell(3, 0, 3, 2))]),
+            list(2, "Slots", rows_named("s", 3, 10)),
+        ])
+    }
+
+    #[test]
+    fn an_item_past_its_grids_width_does_not_take_hits_from_the_next_lists_column() {
+        let mut over_the_column = overhanging_grid();
+        let mut in_the_gap = overhanging_grid();
+        let second_row = [620.0, row_y(1)];
+
+        over_the_column.hover(second_row, SIZE);
+        let hovered = focused_labels(&over_the_column);
+        over_the_column.click(second_row, SIZE);
+        in_the_gap.click([560.0, row_y(1)], SIZE);
+
+        assert_eq!(hovered, "s01", "the rows list's column wins where it is");
+        assert_eq!(marked(&over_the_column), ["» s01"]);
+        assert_eq!(
+            marked_cells(&in_the_gap),
+            ["» Big"],
+            "the overhang still hits where no list's column is"
+        );
+    }
+
+    #[test]
+    fn set_lists_moving_the_focused_cell_far_away_brings_it_into_view() {
+        let moved = |row: u16| {
+            let mut rows: Vec<_> = (1..40u16)
+                .map(|i| on_grid(&format!("r{i:02}"), u32::from(i) + 1, gcell(0, i, 1, 1)))
+                .collect();
+            rows.insert(0, on_grid("r00", 1, gcell(0, row, 1, 1)));
+            lists_of(vec![grid_list(1, "Pack", 1, rows)])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(moved(0));
+        let _ = stack.cells(SIZE);
+
+        stack.set_lists(moved(30));
+
+        let focused = cell_of(&stack, "r00");
+        assert_eq!(focused.color, FOCUS);
+        assert!(
+            focused.rect.min[1] >= TOP && focused.rect.max[1] <= 664.0,
+            "the focused item is in view: {:?}",
+            focused.rect
+        );
+    }
+
+    #[test]
+    fn rows_at_the_largest_index_neither_overflow_nor_wrap_the_marker() {
+        let last = u16::MAX;
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            4,
+            vec![on_grid("Far", 1, gcell(0, last, 1, 1))],
+        )]);
+
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::ArrowDown);
+        press(&mut stack, Key::ArrowUp);
+        press(&mut stack, Key::ArrowDown);
+        let marker = marker(&stack).expect("the item is held");
+        press(&mut stack, Key::Enter);
+
+        assert!(
+            marker.rect.min[1] >= TOP && marker.rect.max[1] <= 664.0,
+            "the marker stays on row 65535 and in view: {:?}",
+            marker.rect
+        );
+        assert_eq!(placements(&mut stack), [], "its own cell");
+    }
+
+    #[test]
+    fn set_lists_clamps_the_marker_to_a_grid_taller_than_the_largest_index() {
+        let grid = |row| {
+            lists_of(vec![grid_list(
+                1,
+                "Pack",
+                4,
+                vec![on_grid("Far", 1, gcell(0, row, 1, 1))],
+            )])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(grid(u16::MAX));
+        press(&mut stack, Key::Enter);
+
+        stack.set_lists(grid(u16::MAX));
+
+        assert!(marker(&stack).is_some(), "still held");
+        press(&mut stack, Key::Enter);
+        assert_eq!(
+            placements(&mut stack),
+            [],
+            "the marker is still on the item's own cell, not wrapped to row 0"
+        );
+    }
+
+    #[test]
+    fn a_hidden_grid_row_with_actions_opens_no_actions_and_sends_nothing() {
+        let hidden = acting(row("Hidden", None, None, 9), vec![unload()]);
+        let mut stack = stack_of(vec![grid_list(1, "Pack", 4, vec![hidden])]);
+        let at = over_cell(544.0, CELL, 0, 0);
+
+        press(&mut stack, Key::Space);
+        let after_space = is_shown(&stack.texts(SIZE), "Unload");
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::Enter);
+        stack.right_click(at, SIZE);
+        stack.click(at, SIZE);
+        let after_all = is_shown(&stack.texts(SIZE), "Unload");
+
+        assert!(!after_space, "Space opens nothing on a row the grid hides");
+        assert!(!after_all);
+        assert_eq!(stack.cells(SIZE), []);
+        assert_eq!(stack.take_events(), []);
     }
 }
