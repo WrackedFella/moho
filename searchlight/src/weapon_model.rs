@@ -199,11 +199,8 @@ fn check_weapon(
 
     let points = GunPoints::find(weapon.gun, &gun)?;
     check_muzzle(weapon.gun, &points)?;
-    let length = check_size(weapon.gun, &gun, GUN_SIZE)?;
-    check_collision(weapon.gun, &gun)?;
-
-    check_size(weapon.magazine, &magazine, MAGAZINE_SIZE)?;
-    check_collision(weapon.magazine, &magazine)?;
+    let length = check_part(weapon.gun, &gun, GUN_SIZE)?;
+    check_part(weapon.magazine, &magazine, MAGAZINE_SIZE)?;
     let attach = required(weapon.magazine, &magazine, "attach")?;
     check_not_mirrored(weapon.gun, &gun)?;
     check_not_mirrored(weapon.magazine, &magazine)?;
@@ -290,6 +287,18 @@ fn mesh_points(model: &Model) -> Vec<Vec3> {
                 .map(move |&p| rest.transform_point3(Vec3::from(p)))
         })
         .collect()
+}
+
+/// A gun or magazine has a mesh of a size inside `band` and one collision node; returns the
+/// longest side.
+fn check_part(
+    file: &'static str,
+    model: &Model,
+    band: (f32, f32),
+) -> Result<f32, WeaponModelError> {
+    let length = check_size(file, model, band)?;
+    check_collision(file, model)?;
+    Ok(length)
 }
 
 /// The longest side of the rest-pose bounds, which must lie inside `min` to `max`.

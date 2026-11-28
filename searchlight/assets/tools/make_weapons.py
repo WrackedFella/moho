@@ -92,6 +92,12 @@ def extras(mass_kg):
     return {"mass_kg": mass_kg, "surface": "metal"}
 
 
+def add_body(doc, root, mesh_name, geo):
+    """The `body` mesh node and the `col_box` that fills it, under `root`."""
+    doc.node("body", root, mesh=doc.mesh(mesh_name, [(geo, doc.material("metal", METAL))]))
+    collision_box(doc, root, geo)
+
+
 def gun(name):
     spec = GUNS[name]
     doc = Document(name)
@@ -102,8 +108,7 @@ def gun(name):
     geo = Geometry()
     for centre, size in spec["boxes"]:
         geo.box(centre, size)
-    doc.node("body", root, mesh=doc.mesh(name, [(geo, doc.material("metal", METAL))]))
-    collision_box(doc, root, geo)
+    add_body(doc, root, name, geo)
     return doc.glb()
 
 
@@ -114,8 +119,7 @@ def magazine(name):
     doc.node("attach", root)
     geo = Geometry()
     geo.box(centre, size)
-    doc.node("body", root, mesh=doc.mesh(f"{name}_magazine", [(geo, doc.material("metal", METAL))]))
-    collision_box(doc, root, geo)
+    add_body(doc, root, f"{name}_magazine", geo)
     return doc.glb()
 
 
