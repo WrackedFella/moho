@@ -377,9 +377,7 @@ impl ClipPlayer {
 ///
 /// It holds the legs, a target per foot and a weight too, set the same way each tick; see
 /// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch, then the feet.
-/// Nothing interpolates between ticks today: `pose` poses the held tick state only. If
-/// presentation interpolation lands, it interpolates the targets (lerp the point, nlerp the up)
-/// and the weight beside clip time, as presentation only.
+/// Nothing interpolates between ticks: `pose` poses the held tick state only.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animator {
     base: ClipPlayer,
