@@ -60,7 +60,7 @@ pub struct GridPos {
 }
 
 /// Where a row sits on a grid: its top-left cell and its size in cells (0 lays out as 1).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridCell {
     pub at: GridPos,
     pub width: u16,
