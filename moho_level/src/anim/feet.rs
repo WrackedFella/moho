@@ -494,4 +494,198 @@ mod tests {
             assert!(origin(&planted, PELVIS).y <= origin(&clip, PELVIS).y + 1e-6);
         }
     }
+
+    /// Pins the thresholds and fallbacks of the helpers one at a time.
+    mod helpers {
+        use glam::{Affine3A, Vec3};
+
+        use super::{FootTarget, LEFT, PELVIS, RIGHT, feet, origin};
+        use crate::anim::Pose;
+        use crate::anim::feet::{bend_pole, plant, surface_up, unit};
+        use crate::{Model, ModelNode};
+
+        fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
+            assert!(
+                actual.abs_diff_eq(expected, 1e-5),
+                "{what}: {actual} != {expected}"
+            );
+        }
+
+        #[test]
+        fn a_vector_exactly_at_the_unit_threshold_has_no_direction() {
+            let at_threshold = Vec3::new(1e-12, 0.0, 0.0);
+            assert_eq!(
+                at_threshold.length(),
+                1e-12,
+                "the fixture sits on the threshold"
+            );
+
+            let result = unit(at_threshold, Vec3::Y);
+
+            assert_eq!(result, Vec3::Y);
+            assert_eq!(unit(Vec3::new(2e-12, 0.0, 0.0), Vec3::Y), Vec3::X);
+        }
+
+        #[test]
+        fn a_blend_whose_length_squared_is_exactly_the_threshold_falls_back_to_the_target_up() {
+            let threshold = 1e-12_f32;
+            let base = threshold.sqrt().to_bits();
+            let at_threshold = (base - 256..base + 256)
+                .map(f32::from_bits)
+                .find(|x| x * x == threshold)
+                .expect("a float squares to exactly the threshold");
+            // Halfway from `2v` to nothing lands exactly on `v`.
+            let sole_up = Vec3::new(2.0 * at_threshold, 0.0, 0.0);
+            assert_eq!(sole_up.lerp(Vec3::ZERO, 0.5).length_squared(), threshold);
+
+            let surface = surface_up(sole_up, Vec3::ZERO, 0.5);
+
+            assert_eq!(surface, Vec3::ZERO);
+        }
+
+        /// A rig whose coordinates are multiples of 1/16, so a goal on the hip is exact. The left
+        /// ankle is not under the left hip: the clip's hip-to-ankle direction is (0.2, -1, 0).
+        fn slanted_rig() -> (Model, Pose) {
+            let at = |x: f32, y: f32, z: f32| Affine3A::from_translation(Vec3::new(x, y, z));
+            let rests = [
+                at(0.0, 1.0, 0.0),
+                at(-0.125, 0.875, 0.0),
+                at(-0.125, 0.5, 0.125),
+                at(0.0, 0.25, 0.0),
+                at(0.0, 0.1875, 0.0625),
+                at(0.125, 0.875, 0.0),
+                at(0.125, 0.5, 0.125),
+                at(0.25, 0.25, 0.0),
+                at(0.25, 0.1875, 0.0625),
+            ];
+            let parents = [
+                None,
+                Some(0),
+                Some(1),
+                Some(2),
+                Some(3),
+                Some(0),
+                Some(5),
+                Some(6),
+                Some(7),
+            ];
+            let nodes = rests
+                .iter()
+                .zip(parents)
+                .map(|(&rest, parent)| ModelNode {
+                    name: None,
+                    parent,
+                    local: parent.map_or(rest, |p: usize| rests[p].inverse() * rest),
+                    rest,
+                })
+                .collect();
+            (
+                Model::for_tests(nodes, Vec::new()),
+                Pose::new(rests.to_vec()),
+            )
+        }
+
+        #[test]
+        fn a_goal_exactly_on_the_hip_leaves_the_ankle_along_the_clips_hip_to_ankle_line() {
+            let (model, clip) = slanted_rig();
+            let hip = origin(&clip, LEFT.thigh);
+            let ankle = origin(&clip, LEFT.foot);
+            let target = FootTarget {
+                point: hip + (origin(&clip, LEFT.sole) - ankle),
+                up: Vec3::Y,
+            };
+
+            let planted = plant(&model, clip.clone(), &feet(), [Some(target), None], 1.0);
+
+            let (a, b) = (
+                origin(&clip, LEFT.calf).distance(hip),
+                ankle.distance(origin(&clip, LEFT.calf)),
+            );
+            let along = (ankle - hip).normalize();
+            assert_near(
+                origin(&planted, LEFT.foot),
+                hip + along * (a - b).abs(),
+                "the ankle folds along the clip's own direction",
+            );
+            assert_eq!(origin(&planted, PELVIS), origin(&clip, PELVIS));
+            assert_eq!(origin(&planted, RIGHT.thigh), origin(&clip, RIGHT.thigh));
+        }
+
+        /// A leg whose knee lies exactly on the hip-to-ankle line, slanted so no axis hides a
+        /// wrong direction.
+        const STRAIGHT: (Vec3, Vec3, Vec3) = (
+            Vec3::new(0.1, 1.0, 0.1),
+            Vec3::new(0.3, 0.5, 0.2),
+            Vec3::new(0.5, 0.0, 0.3),
+        );
+
+        fn perpendicular(v: Vec3, along: Vec3) -> Vec3 {
+            (v - along * v.dot(along)).normalize()
+        }
+
+        #[test]
+        fn a_straight_clip_leg_bends_forward_whatever_its_slant() {
+            let (hip, knee, ankle) = STRAIGHT;
+            let along = (ankle - hip).normalize();
+
+            let pole = bend_pole(hip, knee, ankle, along);
+
+            assert_near(pole, perpendicular(Vec3::Z, along), "forward pole");
+        }
+
+        #[test]
+        fn a_knee_just_above_a_ten_thousandth_of_the_thigh_off_the_line_bends_to_its_own_side() {
+            let (hip, ankle) = (Vec3::ZERO, Vec3::new(0.0, -2.0, 0.0));
+            let knee = Vec3::new(2e-4, -1.0, 0.0);
+
+            let pole = bend_pole(hip, knee, ankle, Vec3::NEG_Y);
+
+            assert_near(pole, Vec3::X, "the clip's own side");
+        }
+
+        #[test]
+        fn a_knee_exactly_a_ten_thousandth_of_the_thigh_off_the_line_has_no_plane() {
+            let (hip, ankle) = (Vec3::ZERO, Vec3::new(0.0, -2.0, 0.0));
+            let knee = Vec3::new(1e-4, -1.0, 0.0);
+            let side = knee - Vec3::NEG_Y * knee.dot(Vec3::NEG_Y);
+            assert_eq!(
+                side.length(),
+                1e-4 * knee.distance(hip),
+                "the fixture sits on the threshold"
+            );
+
+            let pole = bend_pole(hip, knee, ankle, Vec3::NEG_Y);
+
+            assert_near(pole, Vec3::Z, "the forward fallback");
+        }
+
+        #[test]
+        fn the_threshold_scales_with_the_thigh_length() {
+            let (hip, ankle) = (Vec3::ZERO, Vec3::new(0.0, -4.0, 0.0));
+            let knee = Vec3::new(1e-4, -2.0, 0.0);
+
+            let pole = bend_pole(hip, knee, ankle, Vec3::NEG_Y);
+
+            assert_near(
+                pole,
+                Vec3::Z,
+                "1e-4 off a 2 m thigh is under a ten-thousandth of it",
+            );
+        }
+
+        #[test]
+        fn a_goal_along_the_knee_offset_bends_toward_plus_x() {
+            let (hip, knee, ankle) = (
+                Vec3::new(0.1, 1.0, 0.0),
+                Vec3::new(0.4, 0.6, 0.1),
+                Vec3::new(0.1, 0.2, 0.0),
+            );
+            let along = (knee - hip).normalize();
+
+            let pole = bend_pole(hip, knee, ankle, along);
+
+            assert_near(pole, perpendicular(Vec3::X, along), "sideways fallback");
+            assert!(pole.x > 0.0, "the knee moves toward +X, got {pole}");
+        }
+    }
 }
