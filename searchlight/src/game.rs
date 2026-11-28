@@ -8319,13 +8319,18 @@ mod tests {
             tick_with(&mut game, &mut clock, &SearchlightCommand::default());
         }
         assert!(game.sim().looting().is_some(), "the search never finished");
-        let events_clock = GameClock::default();
-        let mut ctx = EventContext::new(&events_clock, None, None);
-        game.route_input(&mut ctx, TAB, true, false);
+        let closing = SearchlightCommand {
+            inventory: Some(InventoryCommand::Close),
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &closing);
+        assert_eq!(game.sim().looting(), None, "the screen did not close");
         tick_with(&mut game, &mut clock, &press);
 
+        assert_eq!(game.sim().looting(), Some(0), "the body did not re-open");
         assert_eq!(game.sim().search_progress(), None);
-        assert_eq!(game.sim().searching(), None);
+        let paint = painted(&mut game);
+        assert_ne!(paint, painted_prompt_reading("[F] Searching [-----]"));
     }
 
     #[test]
