@@ -578,9 +578,13 @@ impl<A: Clone> Open<A> {
                         .or_insert_with(|| self.game_value(slider));
                 }
                 MenuItem::GameChoice(choice) => {
-                    games
-                        .entry(choice.key.clone())
-                        .or_insert_with(|| self.choice_value(choice));
+                    games.entry(choice.key.clone()).or_insert_with(|| {
+                        // A staged value was already moved onto an option by the row stepped.
+                        self.game_staged
+                            .get(&choice.key)
+                            .copied()
+                            .unwrap_or_else(|| self.choice_value(choice))
+                    });
                 }
                 _ => {}
             }
@@ -5080,6 +5084,113 @@ mod tests {
                 applied_game(&mut stack),
                 game_values(&[("ammo_readout", 2)])
             );
+        }
+
+        #[test]
+        fn choice_rows_sharing_a_key_each_show_the_nearest_option_to_one_value() {
+            let first = choice("k", "First", &["a", "b"], 1);
+            let second = choice("k", "Second", &["A", "B", "C", "D"], 3);
+            let mut stack = stack_of(choice_screen(vec![first, second], None));
+
+            let before = (shown_value(&stack, "First"), shown_value(&stack, "Second"));
+            focus(&mut stack, 1);
+            for _ in 0..3 {
+                press(&mut stack, Key::ArrowRight);
+            }
+            let after = (shown_value(&stack, "First"), shown_value(&stack, "Second"));
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(before.0.as_deref(), Some("b"));
+            assert_eq!(before.1.as_deref(), Some("B"));
+            assert_eq!(
+                after.0.as_deref(),
+                Some("b"),
+                "position 3 clamps to the last of two"
+            );
+            assert_eq!(after.1.as_deref(), Some("D"));
+            assert_eq!(applied, game_values(&[("k", 3)]));
+        }
+
+        #[test]
+        fn choice_rows_sharing_a_key_apply_the_first_rows_start() {
+            let first = choice("k", "First", &["a", "b"], 1);
+            let second = choice("k", "Second", &["A", "B", "C", "D"], 3);
+            let mut stack = stack_of(choice_screen(vec![first, second], None));
+
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(applied, game_values(&[("k", 1)]));
+        }
+
+        #[test]
+        fn an_empty_choice_before_a_slider_sharing_its_key_applies_zero_and_stays_put() {
+            let empty = choice("k", "Empty", &[], 3);
+            let mut stack = stack_of(screen_with(
+                vec![
+                    MenuItem::GameChoice(empty),
+                    MenuItem::GameSlider(slider("k", "Slider", 50)),
+                ],
+                None,
+            ));
+            let start = applied_game(&mut stack);
+            focus(&mut stack, 0);
+
+            press(&mut stack, Key::ArrowRight);
+            let after_right = applied_game(&mut stack);
+            focus(&mut stack, 0);
+            press(&mut stack, Key::Enter);
+            let after_enter = applied_game(&mut stack);
+
+            assert_eq!(start, game_values(&[("k", 0)]));
+            assert_eq!(after_right, game_values(&[("k", 0)]));
+            assert_eq!(after_enter, game_values(&[("k", 0)]));
+        }
+
+        #[test]
+        fn extreme_starts_read_as_the_nearest_option_and_stay_there() {
+            let names = ["x", "y", "z"];
+            let mut stack = stack_of(choice_screen(
+                vec![
+                    choice("max", "Max", &names, i32::MAX),
+                    choice("min", "Min", &names, i32::MIN),
+                ],
+                None,
+            ));
+
+            let first = applied_game(&mut stack);
+            let second = applied_game(&mut stack);
+            step_choice(&mut stack, "max", &[Key::ArrowLeft]);
+            let shown = shown_value(&stack, "Max");
+            let stepped = applied_game(&mut stack);
+
+            assert_eq!(first, game_values(&[("max", 2), ("min", 0)]));
+            assert_eq!(second, first);
+            assert_eq!(shown.as_deref(), Some("y"));
+            assert_eq!(stepped, game_values(&[("max", 1), ("min", 0)]));
+        }
+
+        #[test]
+        fn a_click_on_a_one_option_choice_keeps_it_and_starts_no_drag() {
+            let only = choice("only", "Only", &["Solo"], 0);
+            let mut stack = stack_of(screen_with(
+                vec![
+                    MenuItem::GameChoice(only),
+                    MenuItem::GameSlider(head_bob(50)),
+                ],
+                None,
+            ));
+
+            click_choice(&mut stack, "only");
+            let shown = shown_value(&stack, "Only");
+            let dragging = stack.is_dragging();
+            drag_band(&mut stack, "head_bob", 1.0);
+            let slider = shown_value(&stack, "Head bob");
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(shown.as_deref(), Some("Solo"));
+            assert!(!dragging);
+            assert_eq!(slider.as_deref(), Some("50 %"), "no drag was started");
+            assert_eq!(applied, game_values(&[("head_bob", 50), ("only", 0)]));
         }
     }
 
