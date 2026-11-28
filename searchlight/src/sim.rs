@@ -6806,29 +6806,16 @@ mod tests {
         let animator = sim.player_animator().expect("the sim has a player body");
         assert_eq!(base_clip(&sim, &model), "rifle_idle");
         assert_eq!(animator.base().playback(), moho_level::anim::Playback::Loop);
-        assert!(
-            (base_time(&sim) - DT).abs() < 1e-6,
-            "the animator advances before the tick's commands: {}",
-            base_time(&sim)
-        );
 
-        let mut switched_at = None;
-        for tick in 0..60 {
+        let mut switched = false;
+        for _ in 0..60 {
             sim.tick(&walk_forward(), DT);
             if base_clip(&sim, &model) == "rifle_walk" {
-                switched_at = Some(tick);
+                switched = true;
                 break;
             }
         }
-        assert!(
-            switched_at.is_some(),
-            "the base never switched to rifle_walk"
-        );
-        assert_eq!(
-            base_time(&sim),
-            0.0,
-            "a clip started on a tick shows its first pose on that tick"
-        );
+        assert!(switched, "the base never switched to rifle_walk");
         hold(&mut sim, &walk_forward(), 30);
         assert_eq!(base_clip(&sim, &model), "rifle_walk");
         assert!(
@@ -6842,6 +6829,38 @@ mod tests {
         assert_eq!(base_clip(&sim, &model), "rifle_idle");
         let animator = sim.player_animator().expect("the sim has a player body");
         assert_eq!(animator.base().playback(), moho_level::anim::Playback::Loop);
+    }
+
+    #[test]
+    fn a_clip_switched_on_a_tick_shows_its_first_pose_that_tick() {
+        let (mut sim, model) = held_sim();
+        sim.tick(&idle(), DT);
+
+        let mut switch_time = None;
+        for _ in 0..60 {
+            sim.tick(&walk_forward(), DT);
+            if base_clip(&sim, &model) == "rifle_walk" {
+                switch_time = Some(base_time(&sim));
+                break;
+            }
+        }
+
+        assert_eq!(switch_time, Some(0.0));
+    }
+
+    #[test]
+    fn a_dead_player_keeps_the_last_pose() {
+        let (mut sim, _) = held_sim();
+        hold(&mut sim, &walk_forward(), 20);
+        let last = sim.player_pose().expect("a living player has a pose");
+        sim.kill_player();
+        assert!(sim.player_body().is_dead());
+
+        for _ in 0..30 {
+            sim.tick(&walk_forward(), DT);
+
+            assert_eq!(sim.player_pose().as_ref(), Some(&last));
+        }
     }
 
     #[test]

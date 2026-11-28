@@ -451,27 +451,32 @@ mod tests {
 
     #[test]
     fn a_body_that_fails_the_check_stops_the_start_naming_it() {
-        let art = tempfile::tempdir().unwrap();
-        let body = art.path().join(crate::body::PLAYER_BODY);
-        fs::create_dir_all(body.parent().unwrap()).unwrap();
-        fs::write(&body, b"this is not a glTF binary").unwrap();
-        let roots = asset_roots(&launch_naming(art.path()), &assets_root()).unwrap();
+        let roots = asset_roots(&Launch::default(), &assets_root()).unwrap();
 
-        let error = load_held_models(&roots, EYE).expect_err("the body is refused");
+        let error = load_held_models(&roots, EYE + 0.5).expect_err("the body is refused");
 
+        // `body::check` finds the standing head of the full body, not the headless one, half a
+        // metre under this eye.
         let text = error.to_string();
-        assert!(text.contains("mannequin_fp.glb"), "{text}");
+        assert!(text.contains("mannequin.glb"), "{text}");
+        assert!(text.contains("the head height"), "{text}");
+        assert!(text.contains("is not within"), "{text}");
     }
 
     #[test]
     fn a_missing_rifle_file_stops_the_start_naming_it() {
-        let copy = copied_install();
-        fs::remove_file(copy.path().join("assets").join(crate::body::RIFLE)).unwrap();
-        let roots = asset_roots(&Launch::default(), &copy.path().join("assets")).unwrap();
+        for (missing, name) in [
+            (crate::body::RIFLE, "rifle.glb"),
+            (crate::body::MAGAZINE, "magazine.glb"),
+        ] {
+            let copy = copied_install();
+            fs::remove_file(copy.path().join("assets").join(missing)).unwrap();
+            let roots = asset_roots(&Launch::default(), &copy.path().join("assets")).unwrap();
 
-        let error = load_held_models(&roots, EYE).expect_err("the rifle is missing");
+            let error = load_held_models(&roots, EYE).expect_err("a file is missing");
 
-        let text = error.to_string();
-        assert!(text.contains("rifle.glb"), "{text}");
+            let text = error.to_string();
+            assert!(text.contains(name), "{missing}: {text}");
+        }
     }
 }

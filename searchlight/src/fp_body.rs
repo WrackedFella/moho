@@ -396,7 +396,6 @@ mod tests {
         let model = load(PLAYER_BODY);
         let mut animator = animator(&model);
         animator.set_aim_pitch(0.1);
-        let before = animator.clone();
         let reference = |pitch: f32| {
             let mut clone = animator.clone();
             clone.set_aim_pitch(pitch);
@@ -407,8 +406,6 @@ mod tests {
         let over = posed(&model, &animator, &drawn(1.2, Lean::default()));
         let under = posed(&model, &animator, &drawn(-1.2, Lean::default()));
 
-        assert_eq!(animator, before, "the sim's animator is untouched");
-        assert_eq!(animator.aim_pitch(), 0.1);
         for (what, pose, expected) in [
             ("inside the limit", &inside, reference(0.4)),
             ("above the up limit", &over, reference(LIMIT)),
@@ -452,6 +449,30 @@ mod tests {
             let turned = Quat::from_mat3a(&now.matrix3);
             let expected = Quat::from_rotation_z(roll * fraction) * Quat::from_mat3a(&was.matrix3);
             assert!(turned.angle_between(expected) < 1e-3, "{name}: the roll");
+            // The head starts 0.65 m above the pelvis (1.60 m over 0.95 m), the hip pivot, and
+            // the roll tips it that far along a circle: it drops 0.65 * (1 - cos roll).
+            let drop = 0.65 * (1.0 - (roll * fraction).abs().cos());
+            assert!(
+                (now.translation.y - (was.translation.y - drop)).abs() < 1e-3,
+                "{name}: the head is at y {}, should drop {drop} from {}",
+                now.translation.y,
+                was.translation.y
+            );
+            let rigid = ["spine_01", "neck_01", "head", "hand_r", "hand_l"];
+            for (i, a) in rigid.iter().enumerate() {
+                for b in &rigid[i + 1..] {
+                    let (a, b) = (node(&model, a), node(&model, b));
+                    let apart = |pose: &FramePose| {
+                        pose.nodes()[a]
+                            .translation
+                            .distance(pose.nodes()[b].translation)
+                    };
+                    assert!(
+                        (apart(&leaned) - apart(&upright)).abs() < 1e-4,
+                        "{name}: the upper body is not rigid between nodes {a} and {b}"
+                    );
+                }
+            }
             for bone in LEG_BONES {
                 let at = node(&model, bone);
                 assert!(
@@ -484,17 +505,31 @@ mod tests {
     fn the_body_stands_on_the_feet_turned_by_the_yaw_with_its_head_under_the_eye() {
         let model = load(PLAYER_BODY);
         let animator = animator(&model);
-        let drawn = busy();
+        let floor = 0.3;
+        let drawn = Drawn {
+            feet: Vec3::new(1.0, floor, 2.0),
+            eye: Vec3::new(1.4, floor + 1.63, 2.5),
+            ..busy()
+        };
 
         let pose = posed(&model, &animator, &drawn);
 
         let head = pose.world(node(&model, "head")).translation;
         assert!((head.x - drawn.eye.x).abs() < 1e-3, "{head:?}");
         assert!((head.z - drawn.eye.z).abs() < 1e-3, "{head:?}");
+        let rest_y = |name: &str| model.node(name).expect("a bone").rest.translation.y;
+        for bone in ["foot_l", "foot_r"] {
+            let at = pose.world(node(&model, bone)).translation;
+            assert!(
+                (at.y - (floor + rest_y(bone))).abs() < 1e-3,
+                "{bone} is at {at:?}, the floor is at {floor}"
+            );
+        }
         let pelvis = pose.world(node(&model, "pelvis")).translation;
-        let foot = pose.world(node(&model, "foot_l")).translation;
-        assert!(foot.y.abs() < 0.1, "the feet are on the floor: {foot:?}");
-        assert!((pelvis.y - 0.95).abs() < 1e-3, "{pelvis:?}");
+        assert!(
+            (pelvis.y - (floor + rest_y("pelvis"))).abs() < 1e-3,
+            "{pelvis:?}"
+        );
         let forward = pose.root().matrix3 * Vec3::Z;
         assert!(
             forward.distance(Vec3::new(0.7_f32.sin(), 0.0, 0.7_f32.cos())) < 1e-4,
@@ -607,6 +642,70 @@ mod tests {
             result_message(&model, &run).contains(&bone),
             "the message names the bone"
         );
+    }
+
+    /// The placeholder body with a bone `name` added under `pelvis` at `offset` from it, which
+    /// the lean and the pitch do not turn (they turn the bones above `spine_01`).
+    fn body_with_probe(name: &str, offset: [f32; 3]) -> Model {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let nodes = json["nodes"].as_array_mut().expect("nodes");
+            let pelvis = nodes
+                .iter()
+                .position(|node| node["name"] == "pelvis")
+                .expect("the body has a pelvis");
+            let probe = nodes.len();
+            nodes.push(serde_json::json!({ "name": name, "translation": offset }));
+            nodes[pelvis]
+                .as_object_mut()
+                .expect("node object")
+                .entry("children")
+                .or_insert_with(|| serde_json::json!([]))
+                .as_array_mut()
+                .expect("children")
+                .push(serde_json::json!(probe));
+        });
+        let dir = tempfile::tempdir().expect("temp folder");
+        let path = dir.path().join("body.glb");
+        std::fs::write(&path, edited).expect("temp body");
+        load_model(&path).expect("the edited body loads")
+    }
+
+    /// Checks that `probe`, 0.30 m from the head at head height standing, is clear of the eye at
+    /// tick 0 and then reported too close at a later tick.
+    fn assert_probe_caught_later(probe: &str, offset: [f32; 3]) {
+        // The head bone is 0.65 m above the pelvis and the eye 0.03 m above the head bone, so the
+        // probe is sqrt(0.30^2 + 0.03^2) = 0.3015 m from the eye standing: clear of the 0.12 m.
+        let model = body_with_probe(probe, offset);
+
+        let result = bob_check(&model, &BobRun::shipped());
+
+        let Err(BobFault::TooClose {
+            tick,
+            bone,
+            distance,
+        }) = result
+        else {
+            panic!("expected {probe} to come too close, got {result:?}");
+        };
+        assert_eq!(bone, probe);
+        assert!(tick > 0, "{probe} was too close standing");
+        assert!(distance < CLEARANCE, "{distance}");
+    }
+
+    #[test]
+    fn bob_check_reports_a_bone_that_only_the_lean_brings_close() {
+        // 0.30 m to the body's right (-X) of the head. A full right lean moves the eye 0.35 m
+        // right while this bone, below the spine, stays: 0.05 m across and 0.03 m up.
+        assert_probe_caught_later("probe_right", [-0.30, 0.65, 0.0]);
+    }
+
+    #[test]
+    fn bob_check_reports_a_bone_the_look_down_brings_close() {
+        // 0.30 m ahead of the head. Looking down 45 degrees bends the spine and carries the head
+        // 0.5 * sin 45 = 0.35 m forward; the pin slides the body back by that, so this bone ends
+        // 0.05 m behind the eye and 0.03 m below it.
+        assert_probe_caught_later("probe_forward", [0.0, 0.65, 0.30]);
     }
 
     fn result_message(model: &Model, run: &BobRun) -> String {

@@ -63,29 +63,28 @@ mod tests {
 
     #[test]
     fn speed_at_threshold_walks_and_below_idles() {
-        let tuning = starting();
+        let rows = [
+            (0.3, 0.3, HeldClip::Walk),
+            (0.3, 0.3 - 1e-4, HeldClip::Idle),
+            (0.3, 5.9, HeldClip::Walk),
+            (0.3, 0.0, HeldClip::Idle),
+            (2.5, 2.5, HeldClip::Walk),
+            (2.5, 2.4, HeldClip::Idle),
+            (2.5, 0.3, HeldClip::Idle),
+        ];
 
-        let at = held_clip(0.3, &tuning);
-        let just_below = held_clip(0.3 - 1e-4, &tuning);
-        let above = held_clip(5.9, &tuning);
-        let standing = held_clip(0.0, &tuning);
+        for (walk_from, speed, expected) in rows {
+            let tuning = HeldBodyTuning {
+                walk_from,
+                ..starting()
+            };
 
-        assert_eq!(at, HeldClip::Walk);
-        assert_eq!(just_below, HeldClip::Idle);
-        assert_eq!(above, HeldClip::Walk);
-        assert_eq!(standing, HeldClip::Idle);
-    }
-
-    #[test]
-    fn the_walk_threshold_is_the_tunings_not_a_constant() {
-        let brisk = HeldBodyTuning {
-            walk_from: 2.5,
-            ..starting()
-        };
-
-        assert_eq!(held_clip(2.5, &brisk), HeldClip::Walk);
-        assert_eq!(held_clip(2.4, &brisk), HeldClip::Idle);
-        assert_eq!(held_clip(0.3, &brisk), HeldClip::Idle);
+            assert_eq!(
+                held_clip(speed, &tuning),
+                expected,
+                "walk_from {walk_from}, speed {speed}"
+            );
+        }
     }
 
     proptest! {

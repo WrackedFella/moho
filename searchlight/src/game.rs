@@ -10040,6 +10040,12 @@ mod tests {
                     "frame {frame}: a palette entry is not finite"
                 );
             }
+            let (_, _, eye) = renderer.camera.expect("a frame began");
+            let head = bone_in_world(&models, &renderer, "head").translation;
+            assert!(
+                (head.x - eye.x).abs() < 1e-3 && (head.z - eye.z).abs() < 1e-3,
+                "frame {frame}: the head is at {head:?}, the camera at {eye:?}"
+            );
             let hold = hold_in_world(&models, &renderer);
             let grip = models.rifle.node("grip_r").expect("grip_r").rest;
             let held_rifle = renderer
@@ -10070,6 +10076,22 @@ mod tests {
         let (mut game, models) = held_game();
         let mut renderer = HeldRenderer::default();
         let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let walk_and_turn = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                yaw_delta: 0.5,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &walk_and_turn);
+        }
+        assert!(
+            game.sim().player().position.length() > 1.0,
+            "the player left the spawn: {:?}",
+            game.sim().player().position
+        );
         let look_down = SearchlightCommand {
             movement: moho_physics::CharacterCommand {
                 pitch_delta: -3.0,
@@ -10083,6 +10105,7 @@ mod tests {
             "the view is straight down: {}",
             game.sim().player().pitch
         );
+        game.stage.set_view_rows(FOV_DEGREES as i32, 100);
 
         held_frame(&mut game, &mut renderer, 1.0);
 
