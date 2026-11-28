@@ -1209,7 +1209,12 @@ impl<A: Clone> OpenLists<A> {
         let id = self.data.lists.get(index)?.id;
         let Some(held) = self.held.take() else {
             let row = row?;
-            if let Some(cell) = &self.data.lists[index].rows.get(row)?.cell {
+            let list = &self.data.lists[index];
+            let cell = &list.rows.get(row)?.cell;
+            if list.layout.grid_width().is_some() && cell.is_none() {
+                return None;
+            }
+            if let Some(cell) = cell {
                 self.marker = cell.at;
             }
             self.held = Some(Held {
@@ -4369,5 +4374,352 @@ mod tests {
             TOP + 10.0 * CELL,
             "the last row and the spare row end the view: 41 rows, 12 in view"
         );
+    }
+
+    /// A 4-wide grid (list 1, left edge 352) holding the medkit, beside a rows list (2, left 736).
+    fn grid_and_slots() -> MenuStack<u32> {
+        stack_of(vec![
+            grid_list(1, "Pack", 4, vec![on_grid("Medkit", 1, gcell(0, 0, 1, 1))]),
+            list(2, "Slots", vec![row("Mag", None, None, 2)]),
+        ])
+    }
+
+    #[test]
+    fn moving_between_a_grid_and_a_rows_list_reports_a_cell_only_for_the_grid() {
+        let slot = [736.0 + 160.0, row_y(0)];
+        let mut to_rows = grid_and_slots();
+        to_rows.click(over_cell(352.0, CELL, 0, 0), SIZE);
+        to_rows.click(slot, SIZE);
+        let to_rows_by_click = placements(&mut to_rows);
+        let mut to_rows_by_key = grid_and_slots();
+        press(&mut to_rows_by_key, Key::Enter);
+        to_rows_by_key.hover(slot, SIZE);
+        press(&mut to_rows_by_key, Key::Enter);
+        let mut from_rows = grid_and_slots();
+        from_rows.click(slot, SIZE);
+        from_rows.click(over_cell(352.0, CELL, 2, 1), SIZE);
+        let from_rows_by_click = placements(&mut from_rows);
+        let mut from_rows_by_key = grid_and_slots();
+        press(&mut from_rows_by_key, Key::ArrowRight);
+        press(&mut from_rows_by_key, Key::Enter);
+        press(&mut from_rows_by_key, Key::ArrowLeft);
+        press(&mut from_rows_by_key, Key::ArrowDown);
+        press(&mut from_rows_by_key, Key::Enter);
+
+        let to_rows_expected = [(1, ListId(1), ListId(2), None)];
+        assert_eq!(to_rows_by_click, to_rows_expected);
+        assert_eq!(placements(&mut to_rows_by_key), to_rows_expected);
+        assert_eq!(
+            from_rows_by_click,
+            [(2, ListId(2), ListId(1), Some(pos(2, 1)))]
+        );
+        assert_eq!(
+            placements(&mut from_rows_by_key),
+            [(2, ListId(2), ListId(1), Some(pos(0, 1)))],
+            "entering the grid puts the marker on its item, and Down steps it to the spare row"
+        );
+    }
+
+    #[test]
+    fn a_grid_of_width_zero_is_one_column_wide() {
+        // One column at 48 points, centred: left edge 616.
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            0,
+            vec![on_grid("Medkit", 1, gcell(0, 0, 1, 1))],
+        )]);
+
+        stack.click(over_cell(616.0, CELL, 0, 0), SIZE);
+        stack.click(over_cell(616.0, CELL, 3, 0), SIZE);
+        stack.click(over_cell(616.0, CELL, 3, 1), SIZE);
+        let beyond_the_width = placements(&mut stack);
+        let mut marker_boxes = Vec::new();
+        for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowRight] {
+            press(&mut stack, key);
+            marker_boxes.push(marker(&stack).map(|marker| marker.rect));
+        }
+
+        assert_eq!(beyond_the_width, []);
+        assert_eq!(
+            marker_boxes,
+            [Some(box_of(616.0, CELL, &gcell(0, 0, 1, 1))); 3],
+            "the marker cannot leave column 0"
+        );
+        assert_eq!(placements(&mut stack), [], "nothing was placed");
+        let own = stack.cells(SIZE);
+        assert_eq!(own[0].clip.max[0], 616.0 + CELL);
+    }
+
+    #[test]
+    fn a_grid_of_width_zero_places_on_its_own_spare_row_in_column_zero() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            0,
+            vec![on_grid("Medkit", 1, gcell(0, 0, 1, 1))],
+        )]);
+
+        stack.click(over_cell(616.0, CELL, 0, 0), SIZE);
+        stack.click(over_cell(616.0, CELL, 0, 1), SIZE);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(1, ListId(1), ListId(1), Some(pos(0, 1)))]
+        );
+    }
+
+    #[test]
+    fn set_lists_focus_never_lands_on_a_row_without_a_cell() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            4,
+            vec![
+                on_grid("A", 1, gcell(0, 0, 1, 1)),
+                on_grid("C", 3, gcell(2, 0, 1, 1)),
+            ],
+        )]);
+
+        stack.set_lists(lists_of(vec![grid_list(
+            1,
+            "Pack",
+            4,
+            vec![
+                row("Hidden", None, None, 9),
+                on_grid("C", 3, gcell(2, 0, 1, 1)),
+            ],
+        )]));
+        let after_removal = focused_cells(&stack);
+
+        assert_eq!(after_removal, ["C"], "the focus skips the hidden row 0");
+    }
+
+    #[test]
+    fn a_grid_of_rows_without_cells_survives_every_input() {
+        let hidden = |item| row("Hidden", None, None, item);
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            4,
+            vec![on_grid("A", 1, gcell(0, 0, 1, 1))],
+        )]);
+        stack.set_lists(lists_of(vec![grid_list(
+            1,
+            "Pack",
+            4,
+            vec![hidden(1), hidden(2)],
+        )]));
+        let at = over_cell(544.0, CELL, 0, 0);
+
+        for key in [
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::Enter,
+            Key::Space,
+            Key::Enter,
+            Key::ArrowDown,
+        ] {
+            press(&mut stack, key);
+        }
+        stack.hover(at, SIZE);
+        stack.click(at, SIZE);
+        stack.right_click(at, SIZE);
+        stack.scroll(3.0);
+        let _ = stack.texts(SIZE);
+        let _ = stack.visible_rows(SIZE);
+
+        assert_eq!(stack.cells(SIZE), [], "no box, and no place marker");
+        assert_eq!(stack.take_events(), []);
+    }
+
+    #[test]
+    fn past_the_budget_the_pitch_is_the_floor_and_clicks_land_where_the_cells_are_drawn() {
+        let one = |label: &str, item| vec![on_grid(label, item, gcell(0, 0, 1, 1))];
+        let mut stack = stack_of(vec![
+            grid_list(1, "A", 8, one("a", 1)),
+            grid_list(2, "B", 8, one("b", 2)),
+            grid_list(3, "C", 9, one("c", 3)),
+            list(4, "Slots", vec![row("Mag", None, None, 4)]),
+        ]);
+
+        let cells = stack.cells(SIZE);
+        let mut picked = Vec::new();
+        for cell in &cells {
+            let centre = [
+                (cell.rect.min[0] + cell.rect.max[0]) / 2.0,
+                (cell.rect.min[1] + cell.rect.max[1]) / 2.0,
+            ];
+            stack.click(centre, SIZE);
+            picked.push(marked_cells(&stack));
+            press(&mut stack, Key::Escape);
+        }
+
+        // 8 + 8 + 9 columns at 36 points, 320 for the slots and 3 gaps of 64: 1412 wide.
+        assert_eq!(cells.len(), 3);
+        assert_eq!(cells[0].rect, box_of(-66.0, 36.0, &gcell(0, 0, 1, 1)));
+        assert_eq!(cells[1].rect, box_of(286.0, 36.0, &gcell(0, 0, 1, 1)));
+        assert_eq!(cells[2].rect, box_of(638.0, 36.0, &gcell(0, 0, 1, 1)));
+        assert_eq!(picked, [["» a"], ["» b"], ["» c"]]);
+    }
+
+    #[test]
+    fn a_click_above_the_visible_band_misses_an_item_that_straddles_its_top_edge() {
+        let mut rows = vec![on_grid("Tall", 1, gcell(0, 0, 1, 3))];
+        rows.extend((3..30u16).map(|i| on_grid("Fill", u32::from(i) + 1, gcell(0, i, 1, 1))));
+        let mut stack = stack_of(vec![grid_list(1, "Pack", 1, rows)]);
+        let _ = stack.cells(SIZE);
+
+        stack.scroll(1.0);
+        let tall = cell_of(&stack, "Tall");
+        stack.click([640.0, 30.0], SIZE);
+        let in_the_title_band = marked_cells(&stack);
+        stack.click([640.0, TOP], SIZE);
+        let on_the_edge = marked_cells(&stack);
+        stack.click([640.0, 100.0], SIZE);
+        let on_the_visible_part = marked_cells(&stack);
+
+        assert_eq!(
+            tall.rect.min[1],
+            TOP - CELL,
+            "the box starts above the band"
+        );
+        assert_eq!(tall.clip.min[1], TOP, "and is clipped to it");
+        assert_eq!(in_the_title_band, Vec::<String>::new());
+        assert_eq!(on_the_edge, Vec::<String>::new());
+        assert_eq!(on_the_visible_part, ["» Tall"]);
+    }
+
+    /// Two 4-wide grids, 48 points a cell, left edges 416 and 672: the first holds the medkit at
+    /// 0,0 and a box at 2,1 (three rows with the spare), the second `second`.
+    fn two_grids(second: Vec<ListRow<u32>>) -> MenuStack<u32> {
+        stack_of(vec![
+            grid_list(
+                1,
+                "Pack",
+                4,
+                vec![
+                    on_grid("Medkit", 1, gcell(0, 0, 1, 1)),
+                    on_grid("Box", 2, gcell(2, 1, 1, 1)),
+                ],
+            ),
+            grid_list(2, "Crate", 4, second),
+        ])
+    }
+
+    fn marker_box(stack: &MenuStack<u32>) -> Option<Rect> {
+        marker(stack).map(|marker| marker.rect)
+    }
+
+    #[test]
+    fn the_marker_stops_at_the_top_and_the_spare_row_and_left_of_column_0_enters_the_next_list() {
+        let mut stack = two_grids(vec![on_grid("X", 3, gcell(1, 1, 1, 1))]);
+        let at = |left, column, row| Some(box_of(left, CELL, &gcell(column, row, 1, 1)));
+
+        press(&mut stack, Key::Enter);
+        presses(&mut stack, Key::ArrowUp, 2);
+        let top = marker_box(&stack);
+        presses(&mut stack, Key::ArrowDown, 5);
+        let bottom = marker_box(&stack);
+        press(&mut stack, Key::ArrowLeft);
+        let entered = marker_box(&stack);
+
+        assert_eq!(top, at(416.0, 0, 0));
+        assert_eq!(bottom, at(416.0, 0, 2), "the spare row is the last");
+        assert_eq!(entered, at(672.0, 1, 1), "on the neighbour's focused item");
+        assert_eq!(focused_cells(&stack), ["X"]);
+    }
+
+    #[test]
+    fn entering_an_empty_grid_while_holding_puts_the_marker_on_its_first_cell() {
+        let mut stack = two_grids(Vec::new());
+
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::ArrowLeft);
+        let marker_cell = marker_box(&stack);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(marker_cell, Some(box_of(672.0, CELL, &gcell(0, 0, 1, 1))));
+        assert_eq!(
+            placements(&mut stack),
+            [(1, ListId(1), ListId(2), Some(pos(0, 0)))]
+        );
+    }
+
+    #[test]
+    fn set_lists_shrinking_a_grid_clamps_the_marker_and_a_vanished_held_item_sends_nothing() {
+        let grid = |rows| lists_of(vec![grid_list(1, "Pack", 4, rows)]);
+        let tall = || {
+            vec![
+                on_grid("Medkit", 1, gcell(0, 0, 1, 1)),
+                on_grid("Far", 2, gcell(0, 5, 1, 1)),
+            ]
+        };
+        let mut shrunk = MenuStack::new();
+        shrunk.push_lists(grid(tall()));
+        press(&mut shrunk, Key::Enter);
+        presses(&mut shrunk, Key::ArrowDown, 10);
+        let on_the_old_bottom = marker_box(&shrunk);
+        let mut vanished = MenuStack::new();
+        vanished.push_lists(grid(tall()));
+        press(&mut vanished, Key::Enter);
+
+        shrunk.set_lists(grid(vec![on_grid("Medkit", 1, gcell(0, 0, 1, 1))]));
+        vanished.set_lists(grid(vec![on_grid("Other", 3, gcell(0, 0, 1, 1))]));
+        let after_vanishing = (marker_box(&vanished), marked_cells(&vanished));
+        press(&mut vanished, Key::Enter);
+
+        assert_eq!(
+            on_the_old_bottom,
+            Some(box_of(544.0, CELL, &gcell(0, 6, 1, 1)))
+        );
+        assert_eq!(
+            marker_box(&shrunk),
+            Some(box_of(544.0, CELL, &gcell(0, 1, 1, 1))),
+            "the new grid has two rows"
+        );
+        assert_eq!(marked_cells(&shrunk), ["» Medkit"]);
+        assert_eq!(after_vanishing, (None, vec![]));
+        assert_eq!(
+            placements(&mut vanished),
+            [],
+            "the hold is gone with its item"
+        );
+    }
+
+    #[test]
+    fn letting_go_of_a_held_grid_item_removes_the_place_marker() {
+        let build = || {
+            stack_of(vec![grid_list(
+                1,
+                "Pack",
+                4,
+                vec![on_grid("Medkit", 1, gcell(0, 0, 1, 1))],
+            )])
+        };
+        let mut by_escape = build();
+        let mut by_right_click = build();
+        let mut by_own_cell = build();
+        for stack in [&mut by_escape, &mut by_right_click, &mut by_own_cell] {
+            press(stack, Key::Enter);
+        }
+        let held = marker(&by_escape).is_some();
+
+        press(&mut by_escape, Key::Escape);
+        by_right_click.right_click(over_cell(544.0, CELL, 3, 1), SIZE);
+        by_own_cell.click(over_cell(544.0, CELL, 0, 0), SIZE);
+
+        assert!(held, "the marker shows while held");
+        for (how, stack) in [
+            ("Escape", &mut by_escape),
+            ("right click", &mut by_right_click),
+            ("own cell", &mut by_own_cell),
+        ] {
+            assert_eq!(marker(stack), None, "after {how}");
+            assert_eq!(marked_cells(stack), Vec::<String>::new(), "after {how}");
+            assert_eq!(placements(stack), [], "after {how}");
+        }
     }
 }
