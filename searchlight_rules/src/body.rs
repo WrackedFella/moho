@@ -29,6 +29,19 @@ impl BodyPart {
         BodyPart::LeftLeg,
         BodyPart::RightLeg,
     ];
+
+    /// Where this part sits in [`BodyPart::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            BodyPart::Head => 0,
+            BodyPart::Torso => 1,
+            BodyPart::LeftArm => 2,
+            BodyPart::RightArm => 3,
+            BodyPart::LeftLeg => 4,
+            BodyPart::RightLeg => 5,
+        }
+    }
 }
 
 /// Supplied pool sizes for a [`Body`].

@@ -25,6 +25,17 @@ pub struct LeanTuning {
     pub speed_factor: f32,
 }
 
+impl LeanSide {
+    /// The direction of this side in the body frame, which faces +Z at yaw 0.
+    #[must_use]
+    pub fn outward(self) -> Vec3 {
+        match self {
+            LeanSide::Left => -BODY_RIGHT,
+            LeanSide::Right => BODY_RIGHT,
+        }
+    }
+}
+
 /// How much of a full lean each side has room for, each in `[0, 1]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LeanReach {
@@ -50,6 +61,35 @@ impl Lean {
     /// The signed amount in `[-1, 1]`.
     pub fn amount(self) -> f32 {
         self.amount
+    }
+
+    /// A lean of `amount` in `[0, 1]` of a full lean toward `side`.
+    fn toward(side: LeanSide, amount: f32) -> Lean {
+        let sign = match side {
+            LeanSide::Left => -1.0,
+            LeanSide::Right => 1.0,
+        };
+        Lean {
+            amount: sign * amount,
+        }
+    }
+
+    /// A full lean toward `side`, whatever the blend time.
+    #[must_use]
+    pub fn full(side: LeanSide) -> Lean {
+        Lean::toward(side, 1.0)
+    }
+
+    /// The side this lean is on, or `None` when upright.
+    #[must_use]
+    pub fn side(self) -> Option<LeanSide> {
+        if self.amount < 0.0 {
+            Some(LeanSide::Left)
+        } else if self.amount > 0.0 {
+            Some(LeanSide::Right)
+        } else {
+            None
+        }
     }
 
     /// This lean after `dt` seconds of wanting `want`, held within `reach`.
@@ -173,26 +213,13 @@ pub fn lean_room(
     /// Halvings of the step that holds the first crossing.
     const HALVINGS: u32 = 16;
 
-    let sign = match side {
-        LeanSide::Left => -1.0,
-        LeanSide::Right => 1.0,
-    };
+    let outward = side.outward();
     let past_a_limit = |amount: f32| {
-        let upper = leaned_parts(
-            Lean {
-                amount: sign * amount,
-            },
-            tuning,
-            head_rise,
-        )[0];
+        let upper = leaned_parts(Lean::toward(side, amount), tuning, head_rise)[0];
         corners.iter().any(|corner| {
             corner.limit.is_some_and(|limit| {
                 let moved = upper.apply(corner.point, Quat::IDENTITY).0;
-                let out = match side {
-                    LeanSide::Left => moved.x,
-                    LeanSide::Right => -moved.x,
-                };
-                out > limit
+                moved.dot(outward) > limit
             })
         })
     };

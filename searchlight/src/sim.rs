@@ -358,14 +358,6 @@ fn lean_volumes(upright: &[HitVolume; 6], lean: Lean, tuning: &LeanTuning) -> [H
 /// shot from the front or back meets any of those parts before the piece.
 const HIP_PIECE_DEPTH_MARGIN: f32 = 0.01;
 
-/// Where `part` sits among six volumes in [`BodyPart::ALL`] order.
-fn part_slot(part: BodyPart) -> usize {
-    BodyPart::ALL
-        .iter()
-        .position(|&p| p == part)
-        .expect("BodyPart::ALL lists every part")
-}
-
 /// The seventh hit volume of a player who is not upright, reported as torso, spanning the hip
 /// band that `volumes` (the six posed volumes in [`BodyPart::ALL`] order) leave open: across
 /// from the outer edge of one leg to the other, up from the lower of the legs' tops and the
@@ -374,7 +366,7 @@ fn part_slot(part: BodyPart) -> usize {
 /// Built from the posed boxes, not the standing constants, so any pose that moves the six
 /// parts gets a matching piece.
 fn hip_piece(volumes: &[HitVolume; 6]) -> HitVolume {
-    let of = |part: BodyPart| volumes[part_slot(part)];
+    let of = |part: BodyPart| volumes[part.index()];
     let bottom_corners = |volume: HitVolume| {
         let half = volume.half_extents;
         [-1.0_f32, 1.0].into_iter().flat_map(move |x| {
@@ -1042,11 +1034,7 @@ impl SearchlightSim {
             }
         };
         let right = lean_offset(state.yaw, 1.0);
-        let held = match self.lean.amount() {
-            amount if amount < 0.0 => Some(LeanSide::Left),
-            amount if amount > 0.0 => Some(LeanSide::Right),
-            _ => None,
-        };
+        let held = self.lean.side();
         let body_room = |side: LeanSide| {
             if want == Some(side) || held == Some(side) {
                 self.body_room(side, right)
@@ -1070,20 +1058,41 @@ impl SearchlightSim {
     /// thick wall cannot be hit through it and is not limited.
     fn body_room(&self, side: LeanSide, right: Vec3) -> f32 {
         let state = self.player();
-        let (toward, body_out, arm) = match side {
-            LeanSide::Left => (-right, Vec3::X, BodyPart::LeftArm),
-            LeanSide::Right => (right, Vec3::NEG_X, BodyPart::RightArm),
+        let (toward, arm) = match side {
+            LeanSide::Left => (-right, BodyPart::LeftArm),
+            LeanSide::Right => (right, BodyPart::RightArm),
         };
+        let body_out = side.outward();
         let forward = Vec3::Y.cross(right);
         let hip = Vec3::new(0.0, HIP_Y, 0.0);
         let head_rise = HEAD_CENTRE_Y - HIP_Y;
-        let full = Lean::default().step(
-            Some(side),
-            LeanReach::FULL,
-            f32::INFINITY,
-            &self.lean_tuning,
-        );
-        let upper = leaned_parts(full, &self.lean_tuning, head_rise)[0];
+        let upper = leaned_parts(Lean::full(side), &self.lean_tuning, head_rise)[0];
+        let parts = [BodyPart::Head, BodyPart::Torso, arm];
+
+        let corners: [RoomCorner; 12] = std::array::from_fn(|i| {
+            let volume = self.upright_volumes[parts[i / 4].index()];
+            let sy = if i & 2 == 0 { -1.0 } else { 1.0 };
+            let sz = if i & 1 == 0 { -1.0 } else { 1.0 };
+            let local = Vec3::new(
+                body_out.x * volume.half_extents.x,
+                sy * volume.half_extents.y,
+                sz * volume.half_extents.z,
+            );
+            let point = volume.offset + volume.rotation * local - hip;
+            let moved = upper.apply(point, Quat::IDENTITY).0 + hip;
+            let origin = state.position + Vec3::Y * moved.y + forward * moved.z;
+            RoomCorner {
+                point,
+                limit: self.corner_limit(origin, toward, moved.dot(body_out)),
+            }
+        });
+        lean_room(side, &corners, &self.lean_tuning, head_rise)
+    }
+
+    /// How far toward `toward` from `origin` (on the centre line, at a corner's height and
+    /// depth) the corner may go when a full lean would take it `travel` metres out, or `None`
+    /// when no wall stops it.
+    fn corner_limit(&self, origin: Vec3, toward: Vec3, travel: f32) -> Option<f32> {
         let cast = |origin: Vec3, direction: Vec3, range: f32| {
             resolve_shot(
                 &self.world,
@@ -1095,35 +1104,13 @@ impl SearchlightSim {
                 },
             )
         };
-
-        let mut corners = Vec::with_capacity(12);
-        for part in [BodyPart::Head, BodyPart::Torso, arm] {
-            let volume = self.upright_volumes[part_slot(part)];
-            for sy in [-1.0, 1.0] {
-                for sz in [-1.0, 1.0] {
-                    let local = Vec3::new(
-                        body_out.x * volume.half_extents.x,
-                        sy * volume.half_extents.y,
-                        sz * volume.half_extents.z,
-                    );
-                    let point = volume.offset + volume.rotation * local - hip;
-                    let moved = upper.apply(point, Quat::IDENTITY).0 + hip;
-                    let travel = moved.dot(body_out);
-                    let origin = state.position + Vec3::Y * moved.y + forward * moved.z;
-                    let limit = cast(origin, toward, travel + PART_CLEARANCE).and_then(|strike| {
-                        let back = travel - strike.distance;
-                        // A corner that stops short of the wall, or one that reaches the near
-                        // face from inside a thick wall, has nothing to come out of.
-                        let thinner = back > 0.0
-                            && cast(origin + toward * travel, -toward, back - BACK_RAY_MARGIN)
-                                .is_some();
-                        thinner.then_some(strike.distance - PART_CLEARANCE)
-                    });
-                    corners.push(RoomCorner { point, limit });
-                }
-            }
-        }
-        lean_room(side, &corners, &self.lean_tuning, head_rise)
+        let strike = cast(origin, toward, travel + PART_CLEARANCE)?;
+        let back = travel - strike.distance;
+        // A corner that stops short of the wall, or one that reaches the near face from inside a
+        // thick wall, has nothing to come out of.
+        let thinner =
+            back > 0.0 && cast(origin + toward * travel, -toward, back - BACK_RAY_MARGIN).is_some();
+        thinner.then_some(strike.distance - PART_CLEARANCE)
     }
 
     /// Puts every character back at its spawn in the same world, as a fresh sim would be.
@@ -1146,10 +1133,9 @@ impl SearchlightSim {
     /// Where the centre of the player's `part` is in the world, with the lean as it stands now.
     fn leaned_centre(&self, part: BodyPart) -> Vec3 {
         let state = self.player();
-        let slot = part_slot(part);
         let (sin, cos) = sin_cos(state.yaw / 2.0);
         let facing = Quat::from_xyzw(0.0, sin, 0.0, cos);
-        state.position + facing * self.leaned_volumes[slot].offset
+        state.position + facing * self.leaned_volumes[part.index()].offset
     }
 
     /// Where the enemies aim: the chosen part of the player's body as it stands now.

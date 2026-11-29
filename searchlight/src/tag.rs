@@ -45,11 +45,7 @@ const PARTS: [BodyPart; 6] = [
 ];
 
 fn part_index(part: BodyPart) -> u32 {
-    PARTS
-        .iter()
-        .position(|&p| p == part)
-        .map(|index| index as u32)
-        .expect("PARTS lists every BodyPart")
+    part.index() as u32
 }
 
 impl From<SurfaceTag> for HitTag {
