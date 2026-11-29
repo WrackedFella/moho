@@ -4691,6 +4691,42 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_after_a_shot_draws_the_first_frame_with_no_kick() {
+        let mut game = turning_game(false);
+        let mut renderer = SettingsRenderer::default();
+        let mut clock = GameClock::default();
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..5 {
+            tick_once(&mut game);
+        }
+        let level = forward_of(draw_frame(&mut game, &mut renderer));
+        tick_with(&mut game, &mut clock, &fire);
+        game.mode.sim_mut().kill_player();
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        assert!(game.sim().player_kick() > 0.0, "the kick was running");
+
+        tick_with(
+            &mut game,
+            &mut clock,
+            &SearchlightCommand {
+                restart: true,
+                ..SearchlightCommand::default()
+            },
+        );
+
+        assert!(!game.sim().player_body().is_dead(), "the restart took");
+        assert_eq!(game.sim().player_kick(), 0.0);
+        let first = forward_of(draw_frame(&mut game, &mut renderer));
+        assert!(
+            first.distance(level) < 1e-5,
+            "the first frame after the restart is kicked: {level:?} then {first:?}"
+        );
+    }
+
+    #[test]
     fn pitch_held_at_the_limit_in_the_view_and_after_the_tick() {
         let mut game = turning_game(false);
         let mut renderer = SettingsRenderer::default();

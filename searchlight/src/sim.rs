@@ -11418,6 +11418,165 @@ mod kick_tests {
     }
 
     #[test]
+    fn aiming_down_at_the_limit_while_the_kick_settles_never_passes_the_limit() {
+        let config = config();
+        let settle = settle_ticks(&config);
+        let mut sim = sim_with(config);
+        idle(&mut sim, 5);
+        let at_limit = turn(&mut sim, 3.0);
+        assert_eq!(at_limit, PITCH_LIMIT);
+        let burst = rapid(&mut sim, 3);
+        assert!(burst[2].kick_before > 0.0, "the burst kicked nothing");
+        let lowered = turn(&mut sim, -0.01);
+        let held = command(true, 0.0);
+        let mut clamped = 0;
+
+        for _ in 0..40 {
+            let kick_before = sim.player_kick();
+            sim.tick(&held, DT);
+            if sim.drain_feedback().contains(&Feedback::Fired) {
+                let velocity = sim
+                    .rounds_in_flight()
+                    .last()
+                    .expect("a round fired this tick is in the air")
+                    .flight
+                    .velocity;
+                let wanted = (lowered + kick_before).min(PITCH_LIMIT);
+                assert_close(velocity.normalize().y, wanted.sin(), "the shot's climb");
+                assert!(velocity.normalize().y <= PITCH_LIMIT.sin() + CLOSE);
+                clamped += usize::from(lowered + kick_before > PITCH_LIMIT);
+            }
+        }
+
+        assert!(clamped >= 1, "no shot was held down by the limit");
+        idle(&mut sim, settle);
+        assert_eq!(sim.player_kick(), 0.0);
+        let after = single(&mut sim);
+        assert_close(after.offset.1, lowered.tan(), "the settled shot");
+        assert_eq!(sim.player().pitch, lowered);
+    }
+
+    #[test]
+    fn one_capped_burst_of_the_shipped_tuning_is_exactly_settled_after_the_settle_ticks() {
+        let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+            .expect("the shipped content");
+        let shipped = crate::tuning::shipped(&roots, crate::kit::START_KIT_ID)
+            .expect("the shipped tuning loads");
+        let mut config = config();
+        config.accuracy = shipped.accuracy;
+        config.cooldown_ticks = shipped.cooldown_ticks;
+        let ticks = (config.accuracy.settle_seconds / DT).ceil() as usize;
+        let mut sim = sim_with(config);
+        idle(&mut sim, 5);
+        let burst = rapid(&mut sim, 12);
+        assert!(burst[11].kick_before > 0.0, "the burst kicked nothing");
+
+        idle(&mut sim, ticks);
+
+        assert_eq!(sim.player_kick(), 0.0, "residue after {ticks} ticks");
+    }
+
+    fn leaning(fire: bool, pitch_delta: f32) -> SearchlightCommand {
+        SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..command(fire, pitch_delta)
+        }
+    }
+
+    /// A sim leaned fully right with the muzzle off the eye's axis, so the roll and the shift
+    /// show in where a round starts.
+    fn leaned_sim(kick_per_shot: f32) -> SearchlightSim {
+        let mut config = config();
+        config.muzzle = searchlight_rules::MuzzleOffset::new(0.10, 0.29, 0.87)
+            .expect("the placeholder offset is in range");
+        config.accuracy.kick_per_shot = kick_per_shot;
+        config.lean.blend_seconds = 0.1;
+        let mut sim = sim_with(config);
+        for _ in 0..40 {
+            sim.tick(&leaning(false, 0.0), DT);
+        }
+        assert!(sim.player_lean().amount() > 0.99, "the lean never settled");
+        sim
+    }
+
+    #[test]
+    fn a_kicked_shot_while_leaning_is_the_leaned_shot_of_a_view_raised_by_the_kick() {
+        let mut kicked = leaned_sim(0.02);
+        let mut plain = leaned_sim(0.0);
+        let held = leaning(true, 0.0);
+        let mut second = None;
+        let mut fired = 0;
+        for _ in 0..40 {
+            let kick_before = kicked.player_kick();
+            kicked.tick(&held, DT);
+            if kicked.drain_feedback().contains(&Feedback::Fired) {
+                fired += 1;
+                if fired == 2 {
+                    second = Some((kick_before, kicked.rounds_in_flight().last().cloned()));
+                    break;
+                }
+            }
+        }
+        let (kick_before, round) = second.expect("a second shot left");
+        let round = round.expect("the second round is in the air");
+        assert!(kick_before > 0.0, "the second shot met no kick");
+
+        plain.tick(&leaning(false, kick_before), DT);
+        plain.tick(&held, DT);
+
+        assert!(plain.drain_feedback().contains(&Feedback::Fired));
+        let reference = plain
+            .rounds_in_flight()
+            .last()
+            .expect("the reference round is in the air");
+        assert!(
+            round.flight.position.distance(reference.flight.position) < 1e-5,
+            "the kicked round starts at {:?}, the raised view's at {:?}",
+            round.flight.position,
+            reference.flight.position
+        );
+        assert!(
+            round.flight.velocity.distance(reference.flight.velocity) < 1e-2,
+            "the kicked round flies {:?}, the raised view's {:?}",
+            round.flight.velocity,
+            reference.flight.velocity
+        );
+    }
+
+    #[test]
+    fn the_kick_settles_on_the_same_schedule_standing_or_walking() {
+        let mut standing = sim_with(config());
+        let mut walking = sim_with(config());
+        let walk = SearchlightCommand {
+            movement: CharacterCommand {
+                forward: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let walk_and_fire = SearchlightCommand { fire: true, ..walk };
+        idle(&mut standing, 10);
+        for _ in 0..10 {
+            walking.tick(&walk, DT);
+        }
+
+        standing.tick(&command(true, 0.0), DT);
+        walking.tick(&walk_and_fire, DT);
+
+        assert!(walking.player_spread() > 0.0, "the walker has spread");
+        for tick in 0..30 {
+            assert_eq!(
+                standing.player_kick().to_bits(),
+                walking.player_kick().to_bits(),
+                "tick {tick}: the kick"
+            );
+            standing.tick(&command(false, 0.0), DT);
+            walking.tick(&walk, DT);
+        }
+        assert_eq!(walking.player_kick(), 0.0);
+    }
+
+    #[test]
     fn rapid_fire_replays_match_view_and_rounds() {
         let script = |tick: usize| {
             let pitch_delta = match tick {
