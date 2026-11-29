@@ -201,28 +201,92 @@ mod tests {
 
     #[test]
     fn a_dot_draws_at_its_alpha() {
-        let fill_alpha = 200u8;
-        for alpha in [1.0f32, 0.5, 0.0] {
+        // Premultiplied by the fill's alpha 200, then by the shape's alpha.
+        for (alpha, expected) in [(1.0f32, [200u8, 0, 200, 200]), (0.5, [100, 0, 100, 100])] {
             let shape = ScreenShape {
                 alpha,
-                ..placed(dot(6.0, 2.0, [255, 0, 255, fill_alpha], None))
+                ..placed(dot(6.0, 2.0, [255, 0, 255, 200], None))
             };
 
             let frame = frame_of(&[shape], [200.0, 200.0], 1.0);
 
-            let drawn = vertices(&frame);
-            if alpha == 0.0 {
-                assert!(drawn.is_empty(), "alpha 0 painted {} vertices", drawn.len());
-                assert!(frame.meshes.is_empty(), "alpha 0 painted a mesh");
-            } else {
-                let expected = f32::from(fill_alpha) * alpha;
-                let brightest = drawn.iter().map(|v| v.color[3]).max().expect("a vertex");
-                assert!(
-                    (f32::from(brightest) - expected).abs() <= 1.0,
-                    "alpha {alpha}: brightest vertex {brightest}, expected {expected}"
-                );
-            }
+            let brightest = vertices(&frame)
+                .into_iter()
+                .max_by_key(|v| v.color[3])
+                .expect("a vertex")
+                .color;
+            assert!(
+                brightest
+                    .iter()
+                    .zip(expected)
+                    .all(|(got, want)| got.abs_diff(want) <= 1),
+                "alpha {alpha}: brightest vertex {brightest:?}, expected {expected:?} +- 1"
+            );
         }
+    }
+
+    #[test]
+    fn a_dot_at_alpha_zero_paints_no_mesh() {
+        let shape = ScreenShape {
+            alpha: 0.0,
+            ..placed(dot(6.0, 2.0, [255, 0, 255, 200], None))
+        };
+
+        let frame = frame_of(&[shape], [200.0, 200.0], 1.0);
+
+        assert!(frame.meshes.is_empty(), "alpha 0 painted a mesh");
+        assert!(vertices(&frame).is_empty());
+    }
+
+    #[test]
+    fn a_refused_list_after_a_valid_one_leaves_no_shapes() {
+        let bad = [
+            ScreenShape {
+                alpha: 2.0,
+                ..simple()
+            },
+            placed(dot(0.0, 0.0, MAGENTA, None)),
+        ];
+        for refused in bad {
+            let mut shell = shell();
+            shell
+                .set_shapes(vec![simple()])
+                .expect("a valid list is set");
+
+            let result = shell.set_shapes(vec![simple(), refused]);
+
+            assert!(result.is_err(), "the bad list was accepted");
+            assert_eq!(shell.ui_frame([800, 600]), None);
+        }
+    }
+
+    #[test]
+    fn a_later_shape_in_the_list_paints_over_an_earlier_one() {
+        let first = placed(dot(6.0, 0.0, [255, 0, 255, 255], None));
+        let second = placed(dot(6.0, 0.0, [0, 255, 255, 255], None));
+
+        let frame = frame_of(&[first, second], [200.0, 200.0], 1.0);
+
+        let drawn = vertices(&frame);
+        let last_first = drawn.iter().rposition(|v| v.color == [255, 0, 255, 255]);
+        let first_second = drawn.iter().position(|v| v.color == [0, 255, 255, 255]);
+        assert!(
+            matches!((last_first, first_second), (Some(a), Some(b)) if a < b),
+            "list order is not paint order: {last_first:?}, {first_second:?}"
+        );
+    }
+
+    #[test]
+    fn a_border_of_width_zero_is_accepted() {
+        let mut shell = shell();
+        let border = Border {
+            width: 0.0,
+            color: [0, 0, 0, 255],
+        };
+
+        let accepted = shell.set_shapes(vec![placed(dot(5.0, 0.0, MAGENTA, Some(border)))]);
+
+        assert!(accepted.is_ok(), "{accepted:?}");
     }
 
     #[test]
@@ -419,9 +483,18 @@ mod tests {
         for (at_1x, at_2x) in pairs {
             assert!((at_1x - at_2x).abs() <= 1e-3, "{pairs:?}");
         }
+        for axis in 0..2 {
+            let (extent_1, extent_2) = (max_1[axis] - min_1[axis], max_2[axis] - min_2[axis]);
+            assert!(
+                (extent_2 - 2.0 * extent_1).abs() <= 0.25,
+                "axis {axis}: {extent_2} px at 4K is not twice {extent_1} px at 1080p"
+            );
+        }
+        // Diameter 2 * (radius 5 + half the 2 point rim).
         assert!(
-            (max_1[0] - min_1[0]) / 1920.0 > 0.004,
-            "the dot covers a visible share: {min_1:?} {max_1:?}"
+            (max_1[0] - min_1[0] - 12.0).abs() <= 0.5,
+            "the dot is {} px wide at 1080p, expected 12: {min_1:?} {max_1:?}",
+            max_1[0] - min_1[0]
         );
     }
 
@@ -439,7 +512,7 @@ mod tests {
             .map(|v| distance_from(v, centre))
             .fold(0.0, f32::max);
         assert!(
-            (outermost - (radius + rim / 2.0)).abs() <= 1.0,
+            (outermost - (radius + rim / 2.0)).abs() <= 0.25,
             "the rim ends at {outermost}, expected about {}",
             radius + rim / 2.0
         );
@@ -457,7 +530,7 @@ mod tests {
         assert!(!full.is_empty(), "no vertex is fully opaque");
         for v in full {
             assert!(
-                distance_from(v, centre) <= radius - rim / 2.0 + 1.0,
+                distance_from(v, centre) <= radius - rim / 2.0 + 0.25,
                 "an opaque vertex at {:?} is out in the rim",
                 v.pos
             );
@@ -499,5 +572,48 @@ mod tests {
             ring_vertices.iter().any(|d| *d >= 8.5),
             "the ring does not reach its radius: {ring_vertices:?}"
         );
+        let outside_the_dot: Vec<[u8; 4]> = vertices(&frame)
+            .iter()
+            .filter(|v| v.color[3] > 0 && distance_from(v, centre) > 6.0)
+            .map(|v| v.color)
+            .collect();
+        for [r, g, b, a] in &outside_the_dot {
+            assert!(
+                *r == 0 && *b == 0 && g == a,
+                "a ring vertex is not the border's green: {outside_the_dot:?}"
+            );
+        }
+        assert!(
+            outside_the_dot.contains(&[0, 255, 0, 255]),
+            "no ring vertex has the full border colour: {outside_the_dot:?}"
+        );
+        for mesh in &frame.meshes {
+            for triangle in mesh.indices.chunks_exact(3) {
+                let corners =
+                    [triangle[0], triangle[1], triangle[2]].map(|i| &mesh.vertices[i as usize]);
+                if corners.iter().all(|v| v.color[3] == 0) {
+                    continue;
+                }
+                for step in 0..16 {
+                    let angle = step as f32 * std::f32::consts::TAU / 16.0;
+                    let sample = [
+                        centre[0] + 6.25 * angle.cos(),
+                        centre[1] + 6.25 * angle.sin(),
+                    ];
+                    assert!(
+                        !in_triangle(sample, corners.map(|v| v.pos)),
+                        "a visible triangle covers {sample:?}, between the dot and the ring"
+                    );
+                }
+            }
+        }
+    }
+
+    fn in_triangle(p: [f32; 2], t: [[f32; 2]; 3]) -> bool {
+        let side = |a: [f32; 2], b: [f32; 2]| {
+            (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+        };
+        let signs = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+        signs.iter().all(|s| *s >= 0.0) || signs.iter().all(|s| *s <= 0.0)
     }
 }

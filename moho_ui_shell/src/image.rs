@@ -451,6 +451,7 @@ mod tests {
     #[test]
     fn an_image_draws_at_its_alpha() {
         for (alpha, expected) in [(1.0, 255u8), (0.5, 128), (0.25, 64)] {
+            let expected = [expected; 4];
             let mut shell = shell();
             shell.add_image(ICON, &icon());
             shell
@@ -463,18 +464,66 @@ mod tests {
             let frame = shell.ui_frame(SCREEN).expect("an image draws a frame");
 
             let (texture, _) = uploaded(&frame, [2, 2]).expect("the image is uploaded");
-            let tints: Vec<u8> = frame
+            let tints: Vec<[u8; 4]> = frame
                 .meshes
                 .iter()
                 .filter(|m| m.texture == texture)
-                .flat_map(|m| m.vertices.iter().map(|v| v.color[3]))
+                .flat_map(|m| m.vertices.iter().map(|v| v.color))
                 .collect();
             assert!(!tints.is_empty(), "alpha {alpha}: no vertices");
             assert!(
-                tints.iter().all(|a| a.abs_diff(expected) <= 1),
-                "alpha {alpha}: tint alphas {tints:?}, expected {expected} +- 1"
+                tints.iter().all(|t| t
+                    .iter()
+                    .zip(expected)
+                    .all(|(got, want)| got.abs_diff(want) <= 1)),
+                "alpha {alpha}: tints {tints:?}, expected {expected:?} +- 1"
             );
         }
+    }
+
+    #[test]
+    fn an_image_at_alpha_zero_paints_no_mesh() {
+        let mut shell = shell();
+        shell.add_image(ICON, &icon());
+        shell
+            .set_images(vec![ScreenImage {
+                alpha: 0.0,
+                ..screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0])
+            }])
+            .expect("a valid image");
+
+        let frame = shell.ui_frame(SCREEN);
+
+        if let Some(frame) = frame {
+            let image_textures: Vec<UiTextureId> = frame
+                .textures_set
+                .iter()
+                .filter(|set| set.image.size == [2, 2])
+                .map(|set| set.id)
+                .collect();
+            assert!(
+                frame
+                    .meshes
+                    .iter()
+                    .all(|m| !image_textures.contains(&m.texture)),
+                "a fully transparent image painted a mesh"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_list_after_a_valid_one_leaves_no_images() {
+        let mut shell = shell();
+        shell.add_image(ICON, &icon());
+        let good = screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0]);
+        shell
+            .set_images(vec![good.clone()])
+            .expect("a valid list is set");
+
+        let refused = shell.set_images(vec![good.clone(), ScreenImage { alpha: 2.0, ..good }]);
+
+        assert!(refused.is_err(), "the bad list was accepted");
+        assert_eq!(shell.ui_frame(SCREEN), None);
     }
 
     #[test]

@@ -1225,7 +1225,9 @@ mod tests {
             .expect("valid shape");
         shell.set_shapes(vec![dot_of(CYAN)]).expect("valid shape");
 
-        let frame = shell.ui_frame([800, 600]).expect("the shape draws a frame");
+        let frame = shell
+            .ui_frame([800, 600])
+            .expect("queued shapes alone draw a frame with the console closed");
 
         assert!(frame.meshes.iter().any(|m| has_colour(m, CYAN)));
         assert!(
@@ -1237,19 +1239,6 @@ mod tests {
             None,
             "shapes are cleared by the frame"
         );
-    }
-
-    #[test]
-    fn queued_shapes_alone_produce_a_frame() {
-        let mut shell = shell();
-        shell
-            .set_shapes(vec![dot_of(MAGENTA)])
-            .expect("valid shape");
-
-        let frame = shell.ui_frame([800, 600]);
-
-        let frame = frame.expect("a shape alone draws a frame with the console closed");
-        assert!(frame.meshes.iter().any(|m| has_colour(m, MAGENTA)));
     }
 
     fn drag_settings() -> EngineSettings {

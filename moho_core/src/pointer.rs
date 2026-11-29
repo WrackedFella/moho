@@ -335,6 +335,27 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_computed_point_lands_where_the_arithmetic_says() {
+        // 60 degree vertical FOV at 16:9: at depth 10 the half height is 10 * tan(30) = 5.774
+        // and the half width 10.264; the camera's right is -X looking along +Z. The point has
+        // ndc (-0.5, 0.5), so it lands a quarter across and a quarter down: (160, 90).
+        let viewport = Vec2::new(640.0, 360.0);
+        let view = look_at_mat4(Vec3::ZERO, Vec3::Z, Vec3::Y);
+        let proj = perspective(FOV_Y, 16.0 / 9.0, NEAR, FAR);
+        let world = Vec3::new(5.132, 2.887, 10.0);
+
+        let projected = world_to_screen(view, proj, viewport, world);
+
+        match projected {
+            Some(ScreenPoint::OnScreen(point)) => assert!(
+                point.distance(Vec2::new(160.0, 90.0)) < 0.05,
+                "{point:?} vs (160, 90)"
+            ),
+            other => panic!("expected OnScreen, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_point_ahead_outside_the_view_is_off_screen() {
         let (view, proj) = along_z();
         let beside = Vec3::new(100.0, 0.0, 10.0);
