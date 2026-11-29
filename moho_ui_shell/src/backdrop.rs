@@ -784,7 +784,6 @@ mod tests {
         })
     }
 
-    /// A box with no label and the given corner texts.
     fn cell_with_corners(rect: Rect, clip: Rect, corners: Corners) -> CellPaint {
         CellPaint {
             corners,
