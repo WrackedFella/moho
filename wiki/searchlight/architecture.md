@@ -287,12 +287,13 @@ Flow per tick:
    blends `player_lean`. Reach is the lesser of two limits per side. The first is one level ray per side from
    the upright eye. The second is body room, computed only for the side wanted or held (the other side is
    `1.0`; with no lean wanted and none held the reach is `LeanReach::FULL`): `SearchlightSim::body_room`
-   takes the twelve corners of the upright head, torso and arm volumes on that side, casts each from its
-   fully leaned position back toward the lean side (`corner_limit`), and passes them as `RoomCorner`s to
+   takes the twelve corners of the upright head, torso and arm volumes on that side and, for each,
+   casts a ray from the player's centre line toward the lean side at the corner's fully leaned height
+   and depth, as far as the corner travels (`corner_limit`). It passes them as `RoomCorner`s to
    `lean_room`, which returns the largest amount at which no corner has crossed its limit. A corner's
-   limit is the near face of a wall (less `PART_CLEARANCE`) only when a ray back from the corner's
-   fully leaned position shows the wall is thinner than the corner's travel; a thicker wall is left to
-   the eye ray. So a thin wall holds the lean short and no part of the leaned body pokes through it, and
+   limit is the near face of the wall that ray strikes (less `PART_CLEARANCE`), but only when a second
+   ray, cast from the corner's fully leaned position back toward the player, also strikes it, showing
+   the wall is thinner than the corner's travel; a thicker wall is left to the eye ray. So a thin wall holds the lean short and no part of the leaned body pokes through it, and
    the lean grows back when the player steps away.
 3. The player's eye (`SearchlightSim::player_eye`) is the upright eye shifted along the player's right by
    `lean * shift`. The player's shots leave from it, after the lean has stepped that tick.
