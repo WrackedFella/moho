@@ -244,6 +244,16 @@ impl StanceIntent {
     }
 }
 
+impl StanceIntent {
+    /// Whether a leg from `from` to `stance` still running is waited out rather than judged for
+    /// refusal: the engine starts no new leg until the running one settles, unless the wish is
+    /// to turn it back to `from`, so a wish for a stance two steps away is not a refused one.
+    #[must_use]
+    pub fn awaits_leg(self, from: Stance, stance: Stance) -> bool {
+        from != stance && self.wants != from
+    }
+}
+
 /// `intent` after the engine was asked for it from `before` and the body ended the tick in
 /// `after`: a leg the engine did not start leaves the intent at the stance the body is in, so a
 /// refused leg is not retried; every other intent stands.
@@ -267,6 +277,18 @@ pub struct StanceTuning {
     pub crouch_speed_factor: f32,
     /// Fraction of walking speed while prone.
     pub crawl_speed_factor: f32,
+}
+
+impl StanceTuning {
+    /// The fraction of walking speed `stance` slows to, or `None` when it does not slow walking.
+    #[must_use]
+    pub fn speed_factor(&self, stance: Stance) -> Option<f32> {
+        match stance {
+            Stance::Standing => None,
+            Stance::Crouched => Some(self.crouch_speed_factor),
+            Stance::Prone => Some(self.crawl_speed_factor),
+        }
+    }
 }
 
 /// One body part's box in the body's facing frame (faces +Z at yaw 0, left is +X), its centre

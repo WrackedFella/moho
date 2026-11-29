@@ -805,6 +805,14 @@ impl PlayerBody {
 
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
 /// grade it is an enemy of that grade, facing the nearest waypoint; without, a dummy.
+/// `body` as a target has it: targets are never asked to lie down, so they have no prone stature.
+fn standing_or_crouching_only(body: CharacterBody) -> CharacterBody {
+    CharacterBody {
+        prone: None,
+        ..body
+    }
+}
+
 fn new_target(
     world: &mut PhysicsWorld,
     index: usize,
@@ -904,10 +912,7 @@ impl SearchlightSim {
                 spawn,
                 enemy,
                 config.body,
-                CharacterBody {
-                    prone: None,
-                    ..config.character_body
-                },
+                standing_or_crouching_only(config.character_body),
             ));
         }
         // Index the new hit volumes so the first tick's rays can strike them.
@@ -1050,9 +1055,10 @@ impl SearchlightSim {
         let movement = self.stance_input.command(command, self.is_standing());
         let before_state = self.player();
         let before = before_state.stance;
-        // A leg running toward a stance two steps from the wish is waited out, not refused.
-        let waiting = before_state.from != before_state.stance
-            && self.stance_input.intent.wants() != posture(before_state.from);
+        let waiting = self
+            .stance_input
+            .intent
+            .awaits_leg(posture(before_state.from), posture(before));
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command, pool);
@@ -2354,18 +2360,14 @@ impl SearchlightSim {
                 verb: Verb::Scale(self.lean_tuning.speed_factor),
             });
         }
-        if self.player().stance == moho_physics::Stance::Crouch {
+        if let Some(factor) = self
+            .stance_tuning
+            .speed_factor(posture(self.player().stance))
+        {
             contributions.push(Contribution {
                 source: SourceLabel::Stance,
                 stat: Stat::MovementSpeed,
-                verb: Verb::Scale(self.stance_tuning.crouch_speed_factor),
-            });
-        }
-        if self.player().stance == moho_physics::Stance::Prone {
-            contributions.push(Contribution {
-                source: SourceLabel::Stance,
-                stat: Stat::MovementSpeed,
-                verb: Verb::Scale(self.stance_tuning.crawl_speed_factor),
+                verb: Verb::Scale(factor),
             });
         }
         CarrySheet {
