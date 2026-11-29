@@ -75,6 +75,24 @@ pub struct GridCell {
     pub at: GridPos,
     pub width: u16,
     pub height: u16,
+    /// The game's small texts at the cell's four corners.
+    pub corners: Corners,
+}
+
+/// The texts a cell shows at its four corners; a corner without one shows nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Corners {
+    pub top_left: Option<CornerText>,
+    pub top_right: Option<CornerText>,
+    pub bottom_left: Option<CornerText>,
+    pub bottom_right: Option<CornerText>,
+}
+
+/// One corner's text and its colour, straight-alpha sRGBA like `ScreenText::color`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CornerText {
+    pub text: String,
+    pub color: [u8; 4],
 }
 
 /// One box the shell draws for a grid item, or for the place marker.
@@ -88,6 +106,8 @@ pub(crate) struct CellPaint {
     pub width: f32,
     /// The text centred in the box; `None` on the place marker.
     pub label: Option<String>,
+    /// The texts at the box's corners; the place marker has none.
+    pub corners: Corners,
 }
 
 /// One row of a list.
@@ -987,6 +1007,7 @@ impl<A> OpenLists<A> {
                     color: if focused { FOCUS_COLOR } else { COLOR },
                     width: if focused { FOCUS_STROKE } else { STROKE },
                     label: Some(self.row_label(list, row)),
+                    corners: Corners::default(),
                 });
             }
             if index == self.focus && self.holding_to_move() {
@@ -995,6 +1016,7 @@ impl<A> OpenLists<A> {
                     at: self.marker,
                     width: width as u16,
                     height: height as u16,
+                    corners: Corners::default(),
                 };
                 cells.push(CellPaint {
                     rect: self.cell_box(index, &marker, &columns),
@@ -1002,6 +1024,7 @@ impl<A> OpenLists<A> {
                     color: FOCUS_COLOR,
                     width: FOCUS_STROKE,
                     label: None,
+                    corners: Corners::default(),
                 });
             }
         }
@@ -3591,6 +3614,7 @@ mod tests {
             at: pos(column, row),
             width,
             height,
+            corners: Corners::default(),
         }
     }
 
@@ -3785,6 +3809,7 @@ mod tests {
                     color: FOCUS,
                     width: 2.0,
                     label: Some("Rifle".to_owned()),
+                    corners: Corners::default(),
                 },
                 CellPaint {
                     rect: rect([640.0, 104.0], [736.0, 200.0]),
@@ -3792,6 +3817,7 @@ mod tests {
                     color: COLOR,
                     width: 1.0,
                     label: Some("Medkit".to_owned()),
+                    corners: Corners::default(),
                 },
             ]
         );
@@ -4322,9 +4348,117 @@ mod tests {
                 color: FOCUS,
                 width: 2.0,
                 label: None,
+                corners: Corners::default(),
             })
         );
         assert_eq!(marked_cells(&stack), ["» Rifle"]);
+    }
+
+    fn corner_text(text: &str, color: [u8; 4]) -> Option<CornerText> {
+        Some(CornerText {
+            text: text.to_owned(),
+            color,
+        })
+    }
+
+    fn with_corners(cell: GridCell, corners: Corners) -> GridCell {
+        GridCell { corners, ..cell }
+    }
+
+    #[test]
+    fn a_changed_corner_text_redraws_and_keeps_focus_on_its_cell() {
+        let orange = [255, 140, 0, 255];
+        let magazine = |text: &str| Corners {
+            bottom_left: corner_text(text, orange),
+            ..Corners::default()
+        };
+        let pack = |text: &str| {
+            lists_of(vec![grid_list(
+                1,
+                "Pack",
+                8,
+                vec![
+                    on_grid("Rifle", 1, gcell(0, 0, 2, 1)),
+                    on_grid("Mag", 2, with_corners(gcell(2, 0, 1, 1), magazine(text))),
+                ],
+            )])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(pack("17/30"));
+        stack.hover(over_cell(448.0, CELL, 2, 0), SIZE);
+        let before = cell_of(&stack, "Mag").corners;
+
+        stack.set_lists(pack("16/30"));
+        let after = cell_of(&stack, "Mag").corners;
+
+        assert_eq!(before, magazine("17/30"));
+        assert_eq!(after, magazine("16/30"), "the new text is drawn");
+        assert_eq!(
+            focused_cells(&stack),
+            ["Mag"],
+            "the focus stays on the cell"
+        );
+    }
+
+    #[test]
+    fn a_focused_cell_keeps_its_corner_colours() {
+        let yellow = [255, 220, 0, 255];
+        let white = [255, 255, 255, 255];
+        let corners = Corners {
+            top_right: corner_text("85%", yellow),
+            bottom_right: corner_text("3", white),
+            ..Corners::default()
+        };
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            8,
+            vec![
+                on_grid("A", 1, with_corners(gcell(0, 0, 1, 1), corners.clone())),
+                on_grid("B", 2, with_corners(gcell(2, 0, 1, 1), corners.clone())),
+            ],
+        )]);
+
+        let on_a = (cell_of(&stack, "A"), cell_of(&stack, "B"));
+        stack.hover(over_cell(448.0, CELL, 2, 0), SIZE);
+        let on_b = (cell_of(&stack, "A"), cell_of(&stack, "B"));
+
+        assert_eq!(on_a.0.color, FOCUS);
+        assert_eq!(on_b.1.color, FOCUS);
+        for cell in [&on_a.0, &on_a.1, &on_b.0, &on_b.1] {
+            assert_eq!(cell.corners, corners, "focus never changes a corner colour");
+        }
+    }
+
+    #[test]
+    fn the_place_marker_carries_no_corners() {
+        let corners = Corners {
+            bottom_right: corner_text("x14", [255, 255, 255, 255]),
+            ..Corners::default()
+        };
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            8,
+            vec![on_grid(
+                "Rifle",
+                1,
+                with_corners(gcell(0, 0, 3, 2), corners.clone()),
+            )],
+        )]);
+
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::ArrowRight);
+
+        assert_eq!(
+            marker(&stack).map(|marker| marker.corners),
+            Some(Corners::default())
+        );
+        assert_eq!(
+            cell_of(&stack, "» Rifle").corners,
+            corners,
+            "the held item keeps its own corners"
+        );
     }
 
     #[test]
