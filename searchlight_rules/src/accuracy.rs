@@ -390,6 +390,54 @@ mod tests {
     }
 
     #[test]
+    fn movement_spread_falling_onto_its_floor_stops_exactly_on_it() {
+        let tuning = tuning();
+        let tick = 1.0 / 60.0;
+        // The last ratio puts the floor under the negligible-residue snap.
+        for ratio in [0.5_f32, 0.1, 2.5e-5] {
+            let floor = tuning.walk_spread * ratio;
+            assert!(ratio > 0.01 || floor < 1e-6, "{ratio}: floor {floor}");
+            let walking = Accuracy::default().step(1.0, true, tick, &tuning);
+
+            let settled = (0..60).fold(walking, |accuracy, _| {
+                accuracy.step(ratio, true, tick, &tuning)
+            });
+
+            assert_eq!(settled.spread(&tuning), floor, "ratio {ratio}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn fire_spread_stays_between_nothing_and_the_fire_cap(
+            ops in proptest::collection::vec(
+                (
+                    any::<bool>(),
+                    prop_oneof![Just(0.0f32), 0.0f32..0.1, Just(1.0e6f32), Just(-1.0f32)],
+                ),
+                0..40,
+            ),
+        ) {
+            let tuning = tuning();
+            let mut accuracy = Accuracy::default();
+
+            for (shot, dt) in ops {
+                accuracy = if shot {
+                    accuracy.fired(&tuning)
+                } else {
+                    accuracy.step(0.0, true, dt, &tuning)
+                };
+
+                prop_assert!(
+                    (0.0..=tuning.fire_cap).contains(&accuracy.fire),
+                    "fire spread {} out of range",
+                    accuracy.fire
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_negative_step_never_grows_fire_spread() {
         let tuning = tuning();
         let fired = Accuracy::default().fired(&tuning);
