@@ -38,7 +38,9 @@ pub use group::{
     Wake, WakeTuning, group_sizes,
 };
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
-pub use inventory::{Item, MoveRefused, Place, Remains, RoundStack, Source, WearRefused};
+pub use inventory::{
+    AmmoBox, AmmoBoxError, Item, MoveRefused, Place, Remains, Source, WearRefused,
+};
 pub use item::{
     BackpackSpec, Caliber, ItemClass, ItemDef, ItemDefError, ItemId, ItemKind, ItemStat, Lifecycle,
     MagazineSpec, MagazineWell, RigSpec, RoundSpec, Size, SlotKind,
@@ -48,7 +50,7 @@ pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine};
 pub use load::{
     LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state, weigh,
 };
-pub use loadout::{Loadout, Worn};
+pub use loadout::{LoadRefused, LoadStep, Loadout, Worn};
 pub use magazine::{Magazine, MagazineError, MagazineLevel};
 pub use mix::{GradeMix, GradeMixError, WaveGrades};
 pub use muzzle::{Convergence, MuzzleError, MuzzleOffset, aim_point};

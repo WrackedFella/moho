@@ -13,10 +13,10 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    AccuracyTuning, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade, GradeMix, Item,
-    ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds, Loadout, Magazine,
-    MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig, RigSpec, RoundStats,
-    Size, SlotKind, VelocityFactor,
+    AccuracyTuning, AmmoBox, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade,
+    GradeMix, Item, ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds,
+    Loadout, Magazine, MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig,
+    RigSpec, RoundSpec, RoundStats, Size, SlotKind, VelocityFactor,
 };
 use serde_json::{Value, json};
 
@@ -229,6 +229,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
             kick_per_shot: 0.02,
             kick_cap: 0.05,
         },
+        load_ticks: LOAD_TICKS,
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
         body_radius: BODY_RADIUS,
@@ -316,6 +317,74 @@ pub(crate) fn carrying(mut config: SimConfig, kg: f32) -> SimConfig {
     config.loadout = config
         .loadout
         .with_inventory(vec![Item::Other(ItemId::new("ballast"))]);
+    config
+}
+
+/// Ticks one round takes to load in the test config.
+pub(crate) const LOAD_TICKS: u32 = 3;
+
+/// Rounds in a full box of the test rounds.
+pub(crate) const TEST_BOX_SIZE: u32 = 20;
+
+/// A round section of `caliber`, with boxes of `box_size`, as data writes it.
+pub(crate) fn round_spec(caliber: &str, box_size: u32) -> RoundSpec {
+    serde_json::from_value(json!({
+        "caliber": caliber, "muzzle_velocity": 940.0, "drag": 0.0, "damage": 30,
+        "box_size": box_size
+    }))
+    .expect("a round section names its box size")
+}
+
+/// A round item definition of `caliber` doing `damage`, weightless, with boxes of
+/// [`TEST_BOX_SIZE`].
+pub(crate) fn round_def(caliber: &str, damage: u32) -> ItemDef {
+    ItemDef {
+        class: ItemClass::Consumable,
+        kind: ItemKind::Round(RoundSpec {
+            damage,
+            ..round_spec(caliber, TEST_BOX_SIZE)
+        }),
+        ..weighing(0.0)
+    }
+}
+
+/// A box of `count` of the round item `round`.
+pub(crate) fn ammo_box(round: &str, count: u32) -> Item {
+    Item::AmmoBox(
+        AmmoBox::new(
+            ItemId::new(round),
+            count,
+            &round_spec("test", TEST_BOX_SIZE),
+        )
+        .expect("the test box is neither empty nor over a full box"),
+    )
+}
+
+/// `config` knowing the rounds a load test names: the `test` caliber `test_round` (30 damage)
+/// and `test_round_ap` (55), neither slowed by drag, and `test_round_other` of another caliber,
+/// each defined as a round item.
+pub(crate) fn with_round_defs(mut config: SimConfig) -> SimConfig {
+    let stats = |damage| RoundStats {
+        ballistics: Ballistics {
+            muzzle_velocity: 940.0,
+            drag: 0.0,
+        },
+        damage,
+    };
+    config.rounds.insert(ItemId::new("test_round"), stats(30));
+    config
+        .rounds
+        .insert(ItemId::new("test_round_ap"), stats(55));
+    for (name, caliber, damage) in [
+        ("test_round", "test", 30),
+        ("test_round_ap", "test", 55),
+        ("test_round_other", "other", 30),
+    ] {
+        config
+            .carry
+            .items
+            .insert(ItemId::new(name), round_def(caliber, damage));
+    }
     config
 }
 

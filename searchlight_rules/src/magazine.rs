@@ -1,6 +1,6 @@
 //! Magazine capacity, rounds and the approximate fill level.
 
-use crate::item::{Caliber, ItemId, MagazineSpec, MagazineWell, SlotKind};
+use crate::item::{Caliber, ItemId, MagazineSpec, MagazineWell, RoundSpec, SlotKind};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -129,7 +129,7 @@ impl Magazine {
     ///
     /// [`MagazineError::Full`] when the magazine is at capacity.
     pub fn load(&mut self, round: ItemId) -> Result<(), MagazineError> {
-        if self.rounds() >= self.capacity {
+        if self.is_full() {
             return Err(MagazineError::Full {
                 capacity: self.capacity,
             });
@@ -167,6 +167,12 @@ impl Magazine {
         &self.slot
     }
 
+    /// Whether a round defined by `spec` is of the caliber this magazine takes.
+    #[must_use]
+    pub fn accepts(&self, spec: &RoundSpec) -> bool {
+        spec.caliber == self.caliber
+    }
+
     /// Maximum rounds the magazine holds.
     #[must_use]
     pub fn capacity(&self) -> u32 {
@@ -177,6 +183,12 @@ impl Magazine {
     #[must_use]
     pub fn rounds(&self) -> u32 {
         round_count(&self.rounds)
+    }
+
+    /// Whether the magazine holds as many rounds as it can.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.rounds() >= self.capacity
     }
 
     /// The round item of each round held, last loaded last.
@@ -329,6 +341,14 @@ mod tests {
         assert_eq!(magazine.load(id("ball")), Ok(()));
         assert_eq!(magazine.rounds(), 2);
         assert_eq!(magazine.level(), MagazineLevel::Full);
+    }
+
+    #[test]
+    fn a_magazine_accepts_a_round_of_its_caliber_and_no_other() {
+        let magazine = mag(30, 0);
+
+        assert!(magazine.accepts(&crate::test_support::round_spec("5.56x45", 20)));
+        assert!(!magazine.accepts(&crate::test_support::round_spec("9mm", 20)));
     }
 
     #[test]

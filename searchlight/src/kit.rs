@@ -283,7 +283,7 @@ name = "Rifle magazine"
 [round_ball]
 class = "consumable"
 size = [1, 1]
-round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30 }
+round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30, box_size = 20 }
 weight = 0.01
 name = "Ball round"
 
@@ -696,7 +696,7 @@ class = "consumable"
 size = [1, 1]
 weight = 0.02
 name = "Heavy round"
-round = { caliber = "5.56x45", muzzle_velocity = 800.0, drag = 2.5, damage = 55 }
+round = { caliber = "5.56x45", muzzle_velocity = 800.0, drag = 2.5, damage = 55, box_size = 20 }
 
 [bandage]
 class = "consumable"
@@ -908,7 +908,7 @@ class = "consumable"
 size = [1, 1]
 weight = 0.01
 name = "Slow round"
-round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20 }
+round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }
 "#;
 
     /// A player rifle with a 0.5 barrel and an enemy carbine with the default barrel that
@@ -983,7 +983,7 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20 
             "charge_ticks = 30",
             "charge_ticks = 30\nmuzzle_velocity_factor = 1e10",
         );
-        let huge = "\n[round_huge]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nname = \"Huge round\"\nround = { caliber = \"5.56x45\", muzzle_velocity = 1e30, drag = 1.0, damage = 20 }\n";
+        let huge = "\n[round_huge]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nname = \"Huge round\"\nround = { caliber = \"5.56x45\", muzzle_velocity = 1e30, drag = 1.0, damage = 20, box_size = 20 }\n";
         let enemy = "[enemy]\nrig = \"rig_chest\"\nweapon = \"carbine\"\nloaded = { magazine = \"mag_rifle\", round = \"round_huge\" }\n";
         let (_dir, roots) = base_with(
             &format!("{items}{CARBINE_AND_SLOW_ROUND}{huge}"),
@@ -1121,5 +1121,140 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20 
             assert_eq!(id, "crowbar");
             assert!(reason.contains("weight"), "{bad}: {reason}");
         }
+    }
+
+    #[test]
+    fn the_shipped_items_define_ball_and_armor_piercing_rounds_with_boxes_of_twenty() {
+        use searchlight_rules::Caliber;
+
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+        let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
+        let round = |id: &str| match &items
+            .require(id)
+            .unwrap_or_else(|e| panic!("the shipped items lack {id}: {e}"))
+            .kind
+        {
+            ItemKind::Round(spec) => spec.clone(),
+            other => panic!("{id} is not a round: {other:?}"),
+        };
+
+        let ball = round("round_rifle_ball");
+        let armor_piercing = round("round_rifle_ap");
+
+        assert_eq!(ball.box_size, 20);
+        assert_eq!(armor_piercing.box_size, 20);
+        assert_eq!(armor_piercing.caliber, Caliber::new("5.56x45"));
+        assert_eq!(armor_piercing.caliber, ball.caliber);
+        assert!(
+            armor_piercing.damage > ball.damage,
+            "{} against {}",
+            armor_piercing.damage,
+            ball.damage
+        );
+    }
+
+    #[test]
+    fn a_mod_round_in_a_carried_box_loads_and_hits_for_its_damage() {
+        use crate::input::{InventoryCommand, SearchlightCommand};
+        use crate::sim::{Feedback, SearchlightSim, dummy_hit_volumes};
+        use crate::tag::SurfaceTag;
+        use crate::test_support::{DT, long_floor, run_until_hit, set_eye_above_centre};
+        use glam::Vec3;
+        use searchlight_rules::{BodyPart, GravityScale, Source};
+
+        let items = format!(
+            "{RIFLE}\n\
+            [mag_rifle]\nclass = \"gear\"\nsize = [1, 2]\nweight = 0.25\nname = \"Rifle magazine\"\n\
+            magazine = {{ well = \"rifle\", caliber = \"5.56x45\", capacity = 30, slot = \"rifle\" }}\n\
+            [round_ball]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nname = \"Ball round\"\n\
+            round = {{ caliber = \"5.56x45\", muzzle_velocity = 940.0, drag = 1.0, damage = 30, box_size = 20 }}\n\
+            [rig_chest]\nclass = \"gear\"\nsize = [3, 2]\nweight = 1.0\nname = \"Chest rig\"\n\
+            rig = {{ magazine_slots = {{ rifle = 3 }} }}\n"
+        );
+        let mod_items = "[round_mod]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.02\nname = \"Mod round\"\n\
+            round = { caliber = \"5.56x45\", muzzle_velocity = 800.0, drag = 0.0, damage = 77, box_size = 10 }\n";
+        let mod_kit = "[start]\nrig = \"rig_chest\"\nweapon = \"rifle\"\n\
+            loaded = { magazine = \"mag_rifle\", round = \"round_ball\", rounds = 0 }\n\
+            magazines = [{ magazine = \"mag_rifle\", round = \"round_ball\", rounds = 0 }]\n\
+            carried = [{ item = \"round_mod\", count = 5 }]\n";
+        let (dir, roots) = with_mod(&items, &start_kit(2), Some(mod_items), Some(mod_kit));
+        std::fs::copy(
+            content_root().join("player.toml"),
+            dir.path().join("content").join("player.toml"),
+        )
+        .expect("the player sheet is copied beside the items");
+        let mut config = crate::tuning::shipped(&roots, START_KIT_ID)
+            .expect("the modded start kit with a carried box loads");
+        let torso = dummy_hit_volumes(0)
+            .into_iter()
+            .find(|volume| {
+                volume.tag
+                    == SurfaceTag::Part {
+                        target: 0,
+                        part: BodyPart::Torso,
+                    }
+                    .into()
+            })
+            .expect("a dummy has a torso volume");
+        set_eye_above_centre(&mut config, torso.offset.y);
+        let ticks = |count: u32| (config.load_ticks * count) as usize;
+        let load_time = ticks(5);
+        let reload_time = (config.reload_ticks + config.charge_ticks) as usize + 2;
+        let mut sim = SearchlightSim::new(
+            long_floor(),
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 10.0)],
+            config,
+        );
+        let idle = SearchlightCommand::default();
+        let ask = |command| SearchlightCommand {
+            inventory: Some(command),
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(
+            &ask(InventoryCommand::Load {
+                magazine: Source::MagazineSlot(0),
+                from: 0,
+            }),
+            DT,
+        );
+        for _ in 0..load_time {
+            sim.tick(&idle, DT);
+        }
+        sim.tick(
+            &SearchlightCommand {
+                reload: true,
+                ..SearchlightCommand::default()
+            },
+            DT,
+        );
+        for _ in 0..reload_time {
+            sim.tick(&idle, DT);
+        }
+        let chambered = sim.rifle().chamber().cloned();
+        sim.drain_feedback();
+        let feedback = run_until_hit(
+            &mut sim,
+            &SearchlightCommand {
+                fire: true,
+                round_gravity: GravityScale::new(0.0).expect("a valid scale"),
+                ..SearchlightCommand::default()
+            },
+        );
+
+        assert_eq!(
+            chambered,
+            Some(ItemId::new("round_mod")),
+            "the mod round is loaded"
+        );
+        let damages: Vec<u32> = feedback
+            .iter()
+            .filter_map(|feedback| match feedback {
+                Feedback::Hit { report, .. } => Some(report.damage),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(damages, [77], "the hit reports the mod round's damage");
     }
 }

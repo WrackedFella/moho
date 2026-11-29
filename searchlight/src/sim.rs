@@ -16,9 +16,9 @@ use moho_physics::{
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Convergence, Flight,
     FlightBounds, Grade, GroupEvent, GroupId, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef,
-    ItemId, Kick, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds,
-    Loadout, MagazineLevel, MemberId, MuzzleOffset, Place, PlayerDef, PlayerSlot, Remains, Rifle,
-    Rig, RoomCorner, RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina,
+    ItemId, Kick, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadStep,
+    LoadThresholds, Loadout, MagazineLevel, MemberId, MuzzleOffset, Place, PlayerDef, PlayerSlot,
+    Remains, Rifle, Rig, RoomCorner, RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina,
     Stance as Posture, StanceIntent, StanceKey, StanceTuning, Stat, VelocityFactor, Verb,
     WakeTuning, Worn, aim_point, arrival_damage, blended_pose, body_pitch, disc_offset,
     equipment_contributions, lean_room, leaned_parts, load, load_contributions, load_state, pose,
@@ -217,6 +217,8 @@ pub struct SimConfig {
     pub held_body: HeldBodyTuning,
     /// How wide the player's shots scatter while moving and how quickly that settles.
     pub accuracy: AccuracyTuning,
+    /// Ticks one round takes to load from an ammo box.
+    pub load_ticks: u32,
     /// Ticks a search of a dead enemy takes.
     pub search_ticks: u32,
     /// How far from the eye a body can be searched, in metres.
@@ -742,10 +744,20 @@ pub struct SearchlightSim {
     bodies: BTreeMap<u16, DeadBody>,
     /// Whether a body is being searched or its screen is open.
     loot: LootState,
+    /// The magazine being loaded from an ammo box, if one is.
+    loading: Option<Loading>,
     /// What a restart rebuilds the characters from, in the same world.
     origin: (Spawns, SimConfig),
     /// The body the player holds the rifle with, if the sim was given one.
     held_body: Option<PlayerBody>,
+}
+
+/// A magazine being loaded from an ammo box, one round per load time.
+#[derive(Clone, Debug)]
+struct Loading {
+    magazine: Source,
+    from: usize,
+    ticks_left: u32,
 }
 
 /// Where a sim's characters start.
@@ -937,6 +949,7 @@ impl SearchlightSim {
             kills: 0,
             bodies: BTreeMap::new(),
             loot: LootState::Idle,
+            loading: None,
             origin: (spawns, config),
             held_body,
         };
@@ -1010,6 +1023,7 @@ impl SearchlightSim {
         self.traces.clear();
         if self.player_body.is_dead() {
             self.loot = LootState::Idle;
+            self.loading = None;
             self.stance_input
                 .hold_keys(command.sprint, command.movement.jump);
             if command.restart {
@@ -1068,6 +1082,7 @@ impl SearchlightSim {
         if self.player_body.is_dead() {
             // Death ends looting on the tick it happens: no queued move applies.
             self.loot = LootState::Idle;
+            self.loading = None;
             self.outbox.push(Feedback::PlayerDied);
         } else {
             self.step_looting(command);
@@ -1076,6 +1091,10 @@ impl SearchlightSim {
 
     /// Applies the inventory command, then advances the search or starts one on a use press.
     fn step_looting(&mut self, command: &SearchlightCommand) {
+        // Any inventory command ends a load first, since it can shift the indices the load holds.
+        if command.inventory.is_some() {
+            self.loading = None;
+        }
         match command.inventory {
             Some(InventoryCommand::Close) => {
                 if matches!(self.loot, LootState::Open { .. }) {
@@ -1084,7 +1103,8 @@ impl SearchlightSim {
             }
             Some(InventoryCommand::Move { from, to }) => self.move_item(from, to),
             Some(InventoryCommand::Wear { from }) => self.wear(from),
-            None => {}
+            Some(InventoryCommand::Load { magazine, from }) => self.begin_load(magazine, from),
+            None => self.step_loading(),
         }
         match self.loot {
             LootState::Searching { body, left, total } => {
@@ -1138,6 +1158,65 @@ impl SearchlightSim {
             Ok(Worn::Backpack) => {}
             Err(refused) => tracing::debug!(%refused, from, "wear refused"),
         }
+    }
+
+    fn load_time(&self) -> u32 {
+        self.config().load_ticks
+    }
+
+    /// Starts loading the magazine at `magazine` from the box at inventory index `from`, on the
+    /// gear screen only: a search or an open body ignores it. A load the loadout would refuse
+    /// (not a magazine and a box, another caliber, a full magazine) changes nothing and starts
+    /// no load.
+    fn begin_load(&mut self, magazine: Source, from: usize) {
+        if !matches!(self.loot, LootState::Idle) {
+            tracing::debug!(?magazine, from, "load ignored while looting");
+            return;
+        }
+        let items = &self.config().carry.items;
+        if let Err(refused) = self.loadout.check_load(magazine, from, |id| items.get(id)) {
+            tracing::debug!(%refused, ?magazine, from, "load refused");
+            return;
+        }
+        self.loading = Some(Loading {
+            magazine,
+            from,
+            ticks_left: self.load_time(),
+        });
+    }
+
+    /// Counts the load down and puts a round in when its time is up. The load ends on a full
+    /// magazine, an empty box, a refusal, a search or loot screen, or a reload that put the
+    /// rifle's old magazine into its slot.
+    fn step_loading(&mut self) {
+        let Some(mut load) = self.loading.take() else {
+            return;
+        };
+        if !matches!(self.loot, LootState::Idle) {
+            return;
+        }
+        if load.ticks_left > 1 {
+            load.ticks_left -= 1;
+            self.loading = Some(load);
+            return;
+        }
+        let items = &self.origin.1.carry.items;
+        match self
+            .loadout
+            .load_one(load.magazine, load.from, |id| items.get(id))
+        {
+            Ok(LoadStep::Loaded) => {
+                load.ticks_left = self.load_time();
+                self.loading = Some(load);
+            }
+            Ok(LoadStep::MagazineFull | LoadStep::BoxEmptied) => {}
+            Err(refused) => tracing::debug!(%refused, "load refused"),
+        }
+    }
+
+    /// The magazine being loaded from an ammo box, if one is.
+    pub fn loading(&self) -> Option<Source> {
+        self.loading.as_ref().map(|load| load.magazine)
     }
 
     /// Marks `body` searched and opens its screen.
@@ -2032,8 +2111,11 @@ impl SearchlightSim {
 
     /// Swaps in the next magazine from the rig; the ejected one takes its slot.
     fn finish_reload(&mut self) {
-        if self.loadout.reload() {
+        if let Some(slot) = self.loadout.reload_into_slot() {
             self.outbox.push(Feedback::ReloadDone);
+            if self.loading() == Some(Source::MagazineSlot(slot)) {
+                self.loading = None;
+            }
         }
     }
 
@@ -7224,10 +7306,7 @@ mod tests {
             backpack: Some(ItemId::new("backpack_small")),
             carried: vec![
                 Item::Other(ItemId::new("loot")),
-                Item::Rounds(searchlight_rules::RoundStack {
-                    round: ItemId::new("bullet"),
-                    count: 10,
-                }),
+                crate::test_support::ammo_box("bullet", 10),
                 Item::Weapon(crate::test_support::rifle_from(body_mag(5))),
             ],
         });
@@ -8806,6 +8885,424 @@ mod tests {
             );
         }
         assert_eq!(restarted.player_animator(), fresh.player_animator());
+    }
+
+    use crate::test_support::{LOAD_TICKS, ammo_box, with_round_defs};
+
+    const L: usize = LOAD_TICKS as usize;
+
+    fn loading(magazine: Source, from: usize) -> SearchlightCommand {
+        asking(InventoryCommand::Load { magazine, from })
+    }
+
+    /// A sim on a flat floor knowing the test rounds, carrying `inventory`.
+    fn loading_sim(rifle: Rifle, spares: Vec<Magazine>, inventory: Vec<Item>) -> SearchlightSim {
+        let mut config = with_round_defs(test_config(rifle, spares));
+        config.loadout = config.loadout.with_inventory(inventory);
+        SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
+    }
+
+    fn idle_for(sim: &mut SearchlightSim, ticks: usize) {
+        run(sim, &vec![idle(); ticks]);
+    }
+
+    fn magazine_at(sim: &SearchlightSim, index: usize) -> &Magazine {
+        match &sim.loadout().inventory()[index] {
+            Item::Magazine(magazine) => magazine,
+            other => panic!("expected a magazine at {index}, got {other:?}"),
+        }
+    }
+
+    /// The rounds in the box at inventory `index`, or `None` when it holds no box.
+    fn boxed_in(sim: &SearchlightSim, index: usize) -> Option<u32> {
+        match sim.loadout().inventory().get(index) {
+            Some(Item::AmmoBox(held)) => Some(held.count()),
+            _ => None,
+        }
+    }
+
+    fn bandage() -> Item {
+        Item::Other(ItemId::new("bandage"))
+    }
+
+    #[test]
+    fn loading_from_a_box_of_ten_takes_ten_load_steps_and_the_box_is_gone() {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, 10 * L - 1);
+        let before_the_last = (magazine_at(&sim, 0).rounds(), boxed_in(&sim, 1));
+        idle_for(&mut sim, 1);
+
+        assert_eq!(
+            before_the_last,
+            (9, Some(1)),
+            "nine steps in, one round left"
+        );
+        assert_eq!(magazine_at(&sim, 0).rounds(), 10);
+        assert_eq!(sim.loadout().inventory().len(), 1, "the empty box is gone");
+        idle_for(&mut sim, 3 * L);
+        assert_eq!(magazine_at(&sim, 0).rounds(), 10, "the load has ended");
+    }
+
+    #[test]
+    fn one_round_loads_every_load_ticks() {
+        for load_ticks in [1_u32, 5] {
+            let ticks = load_ticks as usize;
+            let mut config = with_round_defs(test_config(rifle_with(10), vec![]));
+            config.load_ticks = load_ticks;
+            config.loadout = config
+                .loadout
+                .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
+            let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+
+            sim.tick(&loading(Source::Inventory(0), 1), DT);
+            idle_for(&mut sim, ticks - 1);
+            let early = magazine_at(&sim, 0).rounds();
+            idle_for(&mut sim, 1);
+            let first = magazine_at(&sim, 0).rounds();
+            idle_for(&mut sim, ticks);
+            let second = magazine_at(&sim, 0).rounds();
+
+            assert_eq!(
+                (early, first, second),
+                (0, 1, 2),
+                "{load_ticks} ticks a round"
+            );
+        }
+    }
+
+    #[test]
+    fn closing_the_screen_after_four_load_steps_keeps_four_loaded_and_six_boxed() {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, 4 * L);
+        sim.tick(&asking(InventoryCommand::Close), DT);
+        idle_for(&mut sim, 3 * L);
+
+        assert_eq!(magazine_at(&sim, 0).rounds(), 4);
+        assert_eq!(boxed_in(&sim, 1), Some(6));
+    }
+
+    #[test]
+    fn five_ball_then_five_ap_loaded_fire_ap_first() {
+        let mut sim = loading_sim(
+            rifle_with(0),
+            vec![mag(30, 0)],
+            vec![ammo_box("test_round", 5), ammo_box("test_round_ap", 5)],
+        );
+
+        sim.tick(&loading(Source::MagazineSlot(0), 0), DT);
+        idle_for(&mut sim, 5 * L);
+        sim.tick(&loading(Source::MagazineSlot(0), 0), DT);
+        idle_for(&mut sim, 5 * L);
+        sim.tick(&reload(), DT);
+        idle_for(&mut sim, 12);
+
+        assert_eq!(sim.loadout().inventory(), [], "both boxes were emptied");
+        let mut chambered = Vec::new();
+        let mut fired = 0;
+        for _ in 0..10 {
+            chambered.push(sim.rifle().chamber().cloned());
+            let ticks = run(&mut sim, &[pull(), idle(), idle()]);
+            fired += fired_on(&ticks).len();
+        }
+        let ball = Some(ItemId::new("test_round"));
+        let ap = Some(ItemId::new("test_round_ap"));
+        assert_eq!(fired, 10);
+        assert_eq!(
+            chambered[..5],
+            [ap.clone(), ap.clone(), ap.clone(), ap.clone(), ap]
+        );
+        assert_eq!(
+            chambered[5..],
+            [ball.clone(), ball.clone(), ball.clone(), ball.clone(), ball]
+        );
+        assert_eq!(sim.rifle().chamber(), None);
+    }
+
+    #[test]
+    fn a_ball_and_an_ap_hit_report_each_profiles_damage() {
+        for (round, damage) in [("test_round", 30), ("test_round_ap", 55)] {
+            let mut config = with_round_defs(test_config(rifle_with(0), vec![mag(30, 0)]));
+            config.loadout = config.loadout.with_inventory(vec![ammo_box(round, 3)]);
+            let mut sim = dummy_ahead(10.0, BodyPart::Torso, config);
+            sim.tick(&loading(Source::MagazineSlot(0), 0), DT);
+            idle_for(&mut sim, 3 * L);
+            sim.tick(&reload(), DT);
+            idle_for(&mut sim, 12);
+            sim.drain_feedback();
+
+            let ticks = fire_and_wait(&mut sim, pull_without_gravity(), 60);
+
+            let damages: Vec<u32> = ticks
+                .iter()
+                .flatten()
+                .filter_map(|feedback| match feedback {
+                    Feedback::Hit { report, .. } => Some(report.damage),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(damages, [damage], "a hit by {round}");
+        }
+    }
+
+    #[test]
+    fn a_move_while_loading_ends_the_load_then_moves() {
+        // Each command leaves the indices the load holds valid, so only ending the load stops it.
+        let cases = [
+            (
+                "a move",
+                bandage(),
+                asking(InventoryCommand::Move {
+                    from: Source::Inventory(2),
+                    to: Place::Inventory,
+                }),
+                bandage(),
+            ),
+            (
+                "a wear",
+                rig_item("rig_five"),
+                wearing(2),
+                rig_item("test_rig"),
+            ),
+        ];
+        for (label, last, command, last_after) in cases {
+            let config = with_round_defs(with_gear_to_wear(
+                test_config(rifle_with(10), vec![]),
+                vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10), last],
+            ));
+            let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+
+            sim.tick(&loading(Source::Inventory(0), 1), DT);
+            idle_for(&mut sim, L);
+            sim.tick(&command, DT);
+            idle_for(&mut sim, 3 * L);
+
+            assert_eq!(
+                sim.loadout().inventory(),
+                [
+                    Item::Magazine(mag(30, 1)),
+                    ammo_box("test_round", 9),
+                    last_after
+                ],
+                "{label} ends the load after the one round that went in, and still applies"
+            );
+        }
+    }
+
+    #[test]
+    fn a_second_load_while_loading_ends_the_first() {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![
+                Item::Magazine(mag(30, 0)),
+                Item::Magazine(mag(30, 0)),
+                ammo_box("test_round", 20),
+            ],
+        );
+
+        sim.tick(&loading(Source::Inventory(0), 2), DT);
+        idle_for(&mut sim, L);
+        sim.tick(&loading(Source::Inventory(1), 2), DT);
+        idle_for(&mut sim, 3 * L);
+
+        assert_eq!(magazine_at(&sim, 0).rounds(), 1, "the first stopped");
+        assert_eq!(magazine_at(&sim, 1).rounds(), 3, "the second loads on");
+        assert_eq!(boxed_in(&sim, 2), Some(16));
+    }
+
+    #[test]
+    fn a_load_while_looting_is_refused() {
+        let mut config = with_round_defs(loot_config(two_magazines()));
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
+        let mut sim = looting_sim(config);
+        let before = sim.loadout().clone();
+
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, 2 * L);
+        let while_looting = sim.loadout().clone();
+        sim.tick(&asking(InventoryCommand::Close), DT);
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, 2 * L);
+
+        assert_eq!(while_looting, before, "nothing loads on the loot screen");
+        assert_eq!(sim.looting(), None);
+        assert_eq!(magazine_at(&sim, 0).rounds(), 2, "the gear screen loads");
+        assert_eq!(boxed_in(&sim, 1), Some(8));
+    }
+
+    #[test]
+    fn a_load_while_searching_is_refused() {
+        let mut config = with_round_defs(loot_config(two_magazines()));
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
+        let mut sim = sim_with_a_body(config, &[]);
+        look_down_at_the_body(&mut sim);
+        sim.tick(&using(), DT);
+        assert_eq!(sim.searching(), Some(0), "the search has begun");
+        let before = sim.loadout().clone();
+
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, L);
+
+        assert_eq!(sim.searching(), Some(0), "the search goes on");
+        assert_eq!(sim.loadout(), &before);
+    }
+
+    #[test]
+    fn a_refused_load_changes_nothing_and_starts_no_load() {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![
+                Item::Magazine(mag(30, 0)),
+                ammo_box("test_round_other", 5),
+                ammo_box("test_round", 10),
+            ],
+        );
+        let before = sim.loadout().clone();
+
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, 2 * L);
+        let after_the_refusal = sim.loadout().clone();
+        sim.tick(&loading(Source::Inventory(0), 2), DT);
+        idle_for(&mut sim, 2 * L);
+
+        assert_eq!(after_the_refusal, before, "another caliber loads nothing");
+        assert_eq!(
+            magazine_at(&sim, 0).rounds(),
+            2,
+            "a load of the right caliber goes on"
+        );
+        assert_eq!(boxed_in(&sim, 1), Some(5));
+        assert_eq!(boxed_in(&sim, 2), Some(8));
+    }
+
+    #[test]
+    fn a_load_from_a_box_of_another_caliber_loads_nothing_and_ends() {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round_other", 5)],
+        );
+        let before = sim.loadout().clone();
+
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, L);
+        let ended = sim.loading();
+        idle_for(&mut sim, 2 * L);
+
+        assert_eq!(ended, None, "the first step refused and ended the load");
+        assert_eq!(sim.loading(), None);
+        assert_eq!(sim.loadout(), &before);
+    }
+
+    #[test]
+    fn a_reload_that_swaps_the_loading_slot_magazine_ends_the_load() {
+        let mut sim = loading_sim(
+            rifle_with(5),
+            vec![mag(30, 0)],
+            vec![ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&loading(Source::MagazineSlot(0), 0), DT);
+        sim.tick(&reload(), DT);
+        idle_for(&mut sim, 6 * L);
+
+        let loaded = sim.rifle().magazine().rounds();
+        assert_eq!(
+            sim.rig().slots(),
+            [Some(mag(30, 4))],
+            "the rifle's old magazine took the slot and was not loaded into"
+        );
+        assert_eq!(
+            boxed_in(&sim, 0),
+            Some(10 - loaded),
+            "every round that left the box is in the magazine the reload put in the rifle"
+        );
+        assert!(loaded >= 1, "some rounds went in before the swap");
+    }
+
+    #[test]
+    fn a_reload_into_slot_one_ends_a_load_on_slot_one() {
+        use crate::test_support::foreign_mag;
+
+        // Slot 0 holds a magazine the rifle cannot take, so the reload takes slot 1.
+        let mut sim = loading_sim(
+            rifle_with(5),
+            vec![foreign_mag(30, 0), mag(30, 0)],
+            vec![ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&loading(Source::MagazineSlot(1), 0), DT);
+        sim.tick(&reload(), DT);
+        idle_for(&mut sim, 6 * L);
+
+        let loaded = sim.rifle().magazine().rounds();
+        assert_eq!(sim.loading(), None);
+        assert_eq!(
+            sim.rig().slots(),
+            [Some(foreign_mag(30, 0)), Some(mag(30, 4))],
+            "the old rifle magazine took slot 1 and was not loaded into"
+        );
+        assert_eq!(boxed_in(&sim, 0), Some(10 - loaded));
+    }
+
+    #[test]
+    fn a_reload_into_slot_one_leaves_a_load_on_slot_zero_going() {
+        use crate::test_support::foreign_mag;
+
+        let mut sim = loading_sim(
+            rifle_with(5),
+            vec![foreign_mag(30, 0), mag(30, 0)],
+            vec![ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&loading(Source::MagazineSlot(0), 0), DT);
+        sim.tick(&reload(), DT);
+        idle_for(&mut sim, 6 * L);
+
+        assert_eq!(sim.loading(), Some(Source::MagazineSlot(0)));
+        assert_eq!(
+            sim.rig().slots(),
+            [Some(foreign_mag(30, 6)), Some(mag(30, 4))],
+            "slot 0 kept loading through the reload into slot 1"
+        );
+        assert_eq!(boxed_in(&sim, 0), Some(4));
+    }
+
+    #[test]
+    fn death_ends_a_load_and_a_restart_does_not_resume_it() {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)],
+        );
+        let start = sim.loadout().clone();
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, L);
+        assert_eq!(magazine_at(&sim, 0).rounds(), 1, "the load was under way");
+
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+        sim.tick(&restart_now(), DT);
+        idle_for(&mut sim, 3 * L);
+
+        assert_eq!(sim.loadout(), &start, "the restart kit is not loaded into");
     }
 
     /// Ticks of a stand-or-crouch leg: 0.3 s at 60 Hz, as shipped.
