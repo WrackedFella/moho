@@ -287,7 +287,7 @@ model, a clip and a time; it never changes the model.
   action. Call `advance` once per tick before that tick's commands: an action finished before
   the call is dropped, so its last pose is read on the tick it is reached and the base returns
   on the next. `pose` is the base's with no action, the action's for `Whole`, else the layered
-  pose, then the aim pitch applied.
+  pose, then the aim pitch and yaw applied.
 - Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`, `yaw_share`),
   `set_aim_pitch` holds the pitch and `set_aim_yaw` the yaw, both in radians. Positive pitch
   raises the front (bodies face +Z with +Y up); positive yaw turns the front toward +X, and is
@@ -300,7 +300,8 @@ model, a clip and a time; it never changes the model.
   the pitch is applied about the legs' side axis, then the yaw, so yaw shares summing to 1 make
   the chest hold the aim whatever the clip does to the hips. An empty chain, zero angles or zero
   shares give the unturned pose bit for bit, and with every `yaw_share` 0 the pose equals the
-  pitch-only one. A turned link naming a node outside the model panics in `pose`.
+  pitch-only one. A link naming a node outside the model panics in `pose`: with a non-zero
+  `yaw_share` set, every link; otherwise a link whose pitch turn is not exactly 0.
 - Grounded feet (`moho_level/src/anim/feet.rs`): `set_feet` takes `Feet` (the pelvis node,
   a `Leg` per side with thigh, calf, foot and sole node indices, and `max_drop` in metres),
   `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per

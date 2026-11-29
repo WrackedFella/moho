@@ -601,7 +601,8 @@ impl Animator {
     ///
     /// # Panics
     /// When `model` has fewer clips than a player was made on, or when a link's node is not a
-    /// node of `model`.
+    /// node of `model` (with yaw shares set every link is checked; otherwise only a link whose
+    /// pitch turn is not exactly 0).
     pub fn pose(&self, model: &Model) -> Pose {
         let action = self
             .action

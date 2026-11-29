@@ -1098,6 +1098,20 @@ fn posing_with_a_link_past_the_last_node_panics() {
     animator.pose(&model);
 }
 
+#[test]
+#[should_panic(expected = "is not a node of the model")]
+fn posing_with_a_yaw_link_past_the_last_node_panics() {
+    let (_dir, model) = load_aimer();
+    let link = AimLink {
+        node: model.nodes().len(),
+        pitch_share: 0.0,
+        yaw_share: 1.0,
+    };
+    let animator = turning(&walker(&model), vec![link], 0.5, 0.0);
+
+    animator.pose(&model);
+}
+
 /// One link per `(name, pitch share, yaw share)`.
 fn shared_links(model: &Model, shares: &[(&str, f32, f32)]) -> Vec<AimLink> {
     shares
