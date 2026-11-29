@@ -163,7 +163,7 @@ pub fn load_contributions(state: LoadState, slowed_scale: f32) -> Vec<Contributi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::{Item, RoundStack};
+    use crate::inventory::Item;
     use crate::item::ItemDef;
     use crate::rifle::Rifle;
     use crate::rig::Rig;
@@ -424,10 +424,7 @@ mod tests {
             .with_backpack(id("pack"))
             .with_inventory(vec![
                 ballast("bandage"),
-                Item::Rounds(RoundStack {
-                    round: id("ball"),
-                    count: 10,
-                }),
+                Item::AmmoBox(crate::test_support::ammo_box("ball", 10)),
                 Item::Magazine(mag_of("mag2", "rifle", 30, 4)),
                 Item::Rig(id("rig2")),
             ]);
@@ -438,6 +435,19 @@ mod tests {
         // 0.25 and 30 rounds 0.36; pack 0.9; bandage 0.05; 10 loose rounds 0.12; inventory mag
         // 0.25 and 4 rounds 0.048; spare rig 1.2.
         assert!((total - 8.148).abs() < 1e-3, "carried {total} kg");
+    }
+
+    #[test]
+    fn a_box_weighs_its_rounds() {
+        let items = items(&[("ball", weighing(0.012))]);
+        let loadout = loadout(
+            0,
+            vec![Item::AmmoBox(crate::test_support::ammo_box("ball", 10))],
+        );
+
+        let total = carried(&items, &loadout);
+
+        assert!((total - 0.12).abs() < 1e-4, "carried {total} kg");
     }
 
     #[test]
@@ -476,10 +486,7 @@ mod tests {
             10,
             vec![
                 ballast("bandage"),
-                Item::Rounds(RoundStack {
-                    round: id("ball"),
-                    count: 5,
-                }),
+                Item::AmmoBox(crate::test_support::ammo_box("ball", 5)),
             ],
         );
 

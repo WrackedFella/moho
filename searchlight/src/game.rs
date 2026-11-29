@@ -28,8 +28,8 @@ use winit::window::{CursorGrabMode, Window};
 use moho_core::prefs::Prefs;
 use moho_ui_shell::host::input_of;
 use moho_ui_shell::{
-    Anchor, EngineSettings, ItemLists, ListId, MenuEvent, MenuItem, Routing, ScreenText, Slot,
-    UiLayers, UiShell, apply_engine_command, apply_engine_settings,
+    Anchor, EngineSettings, ItemLists, ListId, MenuEvent, MenuItem, Routing, RowRef, ScreenText,
+    Slot, UiLayers, UiShell, apply_engine_command, apply_engine_settings,
 };
 
 use crate::aim::{Magnification, aimed_fov_y, look_scale};
@@ -1284,6 +1284,9 @@ pub struct SearchlightGame {
     pending_settings: Option<EngineSettings>,
     /// The move the inventory screen asked for since the last tick, sent with the next command.
     queued_inventory: Option<InventoryCommand>,
+    /// How many items the inventory held when the screen's lists were last built. Rows are
+    /// indices, so a shorter inventory shifts them and a pick held on one would aim at another.
+    shown_inventory_len: usize,
     /// The bindings being edited while the Controls page is open.
     controls: Option<ControlsDraft>,
     /// The action whose details the Controls page shows; at most one.
@@ -1326,6 +1329,7 @@ impl SearchlightGame {
             flip_window_pending: false,
             pending_settings: None,
             queued_inventory: None,
+            shown_inventory_len: 0,
             controls: None,
             open_action: None,
             refused: None,
@@ -1396,7 +1400,12 @@ impl SearchlightGame {
                     sim.item_def(id)
                 })
             }
-            None => inventory::gear_lists(sim.loadout(), weapon, |id| sim.item_def(id)),
+            None => inventory::gear_lists_loading(
+                sim.loadout(),
+                weapon,
+                |id| sim.item_def(id),
+                sim.loading(),
+            ),
         }
     }
 
@@ -1430,6 +1439,7 @@ impl SearchlightGame {
     fn open_inventory(&mut self) {
         self.screen = Screen::Inventory;
         let lists = self.inventory_lists();
+        self.shown_inventory_len = self.mode.sim().loadout().inventory().len();
         self.stage.shell().menu_mut().push_lists(lists);
         self.hand_input_to_screen();
     }
@@ -1502,6 +1512,35 @@ impl SearchlightGame {
         }
         let from = usize::try_from(row).expect("a row index fits usize");
         self.queued_inventory = Some(InventoryCommand::Wear { from });
+    }
+
+    /// Queues the loading of the magazine on row `row` of list `list` from the box on row
+    /// `target`, for the next tick, or says on the status line why it cannot be. Like a move, one
+    /// command is sent per tick and a second request before it is sent is dropped.
+    fn queue_load(&mut self, magazine: (ListId, u32), target: &RowRef<MenuAction>) {
+        let MenuAction::Item(boxed) = target.item else {
+            return;
+        };
+        if let Some(pending) = self.queued_inventory {
+            tracing::debug!(?pending, "load dropped: one is already queued");
+            return;
+        }
+        let sim = self.mode.sim();
+        // A tick between the last frame and this pick may have emptied a box and shifted the rows.
+        if sim.loadout().inventory().len() != self.shown_inventory_len {
+            tracing::debug!("load dropped: the inventory changed since its rows were shown");
+            return;
+        }
+        let row = |row: u32| usize::try_from(row).expect("a row index fits usize");
+        match inventory::load_command(
+            sim.loadout(),
+            |id| sim.item_def(id),
+            (magazine.0, row(magazine.1)),
+            (target.list, row(boxed)),
+        ) {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => self.stage.status = status.to_owned(),
+        }
     }
 
     /// Answers what the player chose on the menu screens since the last call.
@@ -1612,6 +1651,12 @@ impl SearchlightGame {
                     list,
                     ..
                 } => self.queue_wear(row, list),
+                MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(inventory::ItemAction::Load),
+                    item: MenuAction::Item(row),
+                    list,
+                    target: Some(target),
+                } => self.queue_load((list, row), &target),
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
                 | MenuEvent::Chosen(MenuAction::Item(_) | MenuAction::ItemAction(_)) => {}
@@ -2441,7 +2486,13 @@ impl Game for SearchlightGame {
         let dead = self.mode.sim().player_body().is_dead();
         let mut inventory_list_count = 0;
         if self.screen == Screen::Inventory {
-            let lists = self.inventory_lists();
+            let mut lists = self.inventory_lists();
+            let len = self.mode.sim().loadout().inventory().len();
+            if len < self.shown_inventory_len {
+                // Showing the rows without `Load` ends a pick held on a row that has moved.
+                inventory::remove_load_actions(&mut lists);
+            }
+            self.shown_inventory_len = len;
             inventory_list_count = lists.lists.len();
             self.stage.shell().menu_mut().set_lists(lists);
         }
@@ -10361,6 +10412,163 @@ mod tests {
         let command = game.command();
 
         assert_eq!(command.inventory, Some(InventoryCommand::Wear { from: 1 }));
+    }
+
+    /// A game on the gear screen carrying `inventory`, knowing the test rounds, with the focus on
+    /// the inventory list's first row.
+    fn gear_screen_carrying(inventory: Vec<Item>) -> (SearchlightGame, GameClock) {
+        use crate::inventory::INVENTORY;
+        use crate::test_support::with_round_defs;
+
+        let mut config = with_round_defs(test_config(rifle_from(mag(30, 30)), vec![]));
+        config.loadout = config.loadout.with_inventory(inventory);
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            config,
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::default();
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        game.route_input(&mut ctx, TAB, true, false);
+        game.route_input(&mut ctx, TAB, false, false);
+        assert_eq!(game.screen, Screen::Inventory);
+        let inventory_at = position_of(&game, INVENTORY);
+        tap_keys(&mut game, &mut ctx, &vec![Key::ArrowRight; inventory_at]);
+        (game, clock)
+    }
+
+    /// Picks `Load` on the focused magazine row with the keys.
+    fn pick_load_on_the_focused_row(game: &mut SearchlightGame) {
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        tap_keys(game, &mut ctx, &[Key::Space, Key::Enter]);
+    }
+
+    fn gear_keys(game: &mut SearchlightGame, keys: &[Key]) {
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        tap_keys(game, &mut ctx, keys);
+    }
+
+    #[test]
+    fn picking_load_then_a_box_row_queues_a_load() {
+        let (mut game, _clock) = gear_screen_carrying(vec![
+            Item::Magazine(mag(30, 0)),
+            crate::test_support::ammo_box("test_round", 5),
+        ]);
+
+        pick_load_on_the_focused_row(&mut game);
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Load {
+                magazine: Source::Inventory(0),
+                from: 1,
+            })
+        );
+        assert_eq!(game.stage.status, "");
+    }
+
+    #[test]
+    fn picking_load_then_a_box_of_another_caliber_says_so_and_queues_nothing() {
+        let (mut game, _clock) = gear_screen_carrying(vec![
+            Item::Magazine(mag(30, 0)),
+            crate::test_support::ammo_box("test_round_other", 5),
+        ]);
+
+        pick_load_on_the_focused_row(&mut game);
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, "Wrong caliber");
+    }
+
+    #[test]
+    fn a_held_load_ends_when_a_box_emptying_shifts_the_rows_under_it() {
+        use crate::test_support::{LOAD_TICKS, ammo_box};
+
+        let (mut game, mut clock) = gear_screen_carrying(vec![
+            Item::Magazine(mag(30, 0)),
+            ammo_box("test_round", 1),
+            Item::Magazine(mag(30, 0)),
+            Item::Magazine(mag(30, 0)),
+            ammo_box("test_round", 5),
+        ]);
+        pick_load_on_the_focused_row(&mut game);
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        tick_and_frame(&mut game, &mut clock);
+        gear_keys(&mut game, &[Key::ArrowDown]);
+        pick_load_on_the_focused_row(&mut game);
+        for _ in 0..=LOAD_TICKS {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        assert_eq!(game.sim().loadout().inventory().len(), 4, "the box emptied");
+
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+        for _ in 0..=2 * LOAD_TICKS {
+            tick_and_frame(&mut game, &mut clock);
+        }
+
+        assert_eq!(command.inventory, None, "the hold on the old row 2 is over");
+        let rounds: Vec<u32> = game
+            .sim()
+            .loadout()
+            .inventory()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Magazine(magazine) => Some(magazine.rounds()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(rounds, [1, 0, 0], "no other magazine was loaded");
+    }
+
+    #[test]
+    fn a_held_load_ends_when_the_box_empties_on_a_tick_with_no_frame_after_it() {
+        use crate::test_support::{LOAD_TICKS, ammo_box};
+
+        let (mut game, mut clock) = gear_screen_carrying(vec![
+            Item::Magazine(mag(30, 0)),
+            ammo_box("test_round", 1),
+            Item::Magazine(mag(30, 0)),
+            Item::Magazine(mag(30, 5)),
+            ammo_box("test_round", 5),
+        ]);
+        pick_load_on_the_focused_row(&mut game);
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        tick_and_frame(&mut game, &mut clock);
+        gear_keys(&mut game, &[Key::ArrowDown]);
+        pick_load_on_the_focused_row(&mut game);
+        for _ in 0..LOAD_TICKS - 1 {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        // The emptying tick, with input answered before the next frame refreshes the rows.
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        assert_eq!(game.sim().loadout().inventory().len(), 4, "the box emptied");
+
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+
+        assert!(
+            matches!(
+                command.inventory,
+                None | Some(InventoryCommand::Load {
+                    magazine: Source::Inventory(1),
+                    from: 3
+                })
+            ),
+            "the pick on the moved magazine never loads another: got {:?}",
+            command.inventory
+        );
     }
 
     #[test]
