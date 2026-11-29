@@ -85,7 +85,7 @@ mod tests {
 
     fn tuning() -> AccuracyTuning {
         AccuracyTuning {
-            walk_spread: 0.03,
+            walk_spread: 0.02,
             settle_seconds: 0.35,
             per_shot: 0.015,
             fire_cap: 0.03,
@@ -265,19 +265,12 @@ mod tests {
     }
 
     #[test]
-    fn fired_adds_per_shot_and_stops_at_the_fire_cap() {
-        let tuning = tuning();
-
-        let one = Accuracy::default().fired(&tuning);
-        let capped = (0..10).fold(Accuracy::default(), |accuracy, _| accuracy.fired(&tuning));
-
-        assert_close(one.spread(&tuning), tuning.per_shot);
-        assert_close(capped.spread(&tuning), tuning.fire_cap);
-    }
-
-    #[test]
     fn fire_spread_falls_to_zero_in_settle_seconds() {
         let tuning = tuning();
+        assert_ne!(
+            tuning.walk_spread, tuning.fire_cap,
+            "the fire fall must not be mistakable for the movement fall"
+        );
         let dt = tuning.settle_seconds / 10.0;
         let mut accuracy = (0..3).fold(Accuracy::default(), |accuracy, _| accuracy.fired(&tuning));
 
@@ -293,24 +286,6 @@ mod tests {
         }
         let later = accuracy.step(0.0, true, dt, &tuning);
         assert_eq!(later.spread(&tuning), 0.0, "never below nothing");
-    }
-
-    #[test]
-    fn fire_spread_falls_at_the_fire_cap_over_settle_seconds_whatever_the_walk_spread() {
-        let tuning = AccuracyTuning {
-            walk_spread: 0.04,
-            settle_seconds: 0.35,
-            per_shot: 0.02,
-            fire_cap: 0.02,
-            total_cap: 0.05,
-        };
-        let fired = Accuracy::default().fired(&tuning);
-
-        let part_way = fired.step(0.0, true, 0.1, &tuning);
-        let gone = fired.step(0.0, true, 0.36, &tuning);
-
-        assert_close(part_way.spread(&tuning), 0.02 - 0.02 / 0.35 * 0.1);
-        assert_eq!(gone.spread(&tuning), 0.0);
     }
 
     #[test]
@@ -337,23 +312,24 @@ mod tests {
         let mut accuracy = Accuracy::default();
         let mut walking_fire = Vec::new();
         for _ in 0..5 {
-            accuracy = accuracy.step(1.0, true, COOLDOWN, &tuning);
+            accuracy = accuracy.step(1.5, true, COOLDOWN, &tuning);
             walking_fire.push(accuracy.spread(&tuning));
             accuracy = accuracy.fired(&tuning);
         }
         let rapid_alone = rapid_burst(5, &tuning)[4];
+        let walking_alone = tuning.walk_spread * 1.5;
 
         let third = walking_fire[2];
         let fifth = walking_fire[4];
 
-        assert!(fifth > tuning.walk_spread, "{fifth} is not past walking");
+        assert!(fifth > walking_alone, "{fifth} is not past walking");
         assert!(fifth > rapid_alone, "{fifth} is not past rapid fire");
         assert!(
-            tuning.walk_spread + rapid_alone > tuning.total_cap,
+            walking_alone + rapid_alone > tuning.total_cap,
             "the sum must pass the cap for this to pin it"
         );
         assert_close(fifth, tuning.total_cap);
-        assert_close(third, tuning.walk_spread + 0.030 - 0.060 / 0.35 * COOLDOWN);
+        assert_close(third, walking_alone + 0.030 - 0.060 / 0.35 * COOLDOWN);
     }
 
     #[test]

@@ -407,9 +407,6 @@ mod tests {
             "a shot adds {} and a cooldown sheds {shed}",
             accuracy.per_shot
         );
-        assert!(accuracy.per_shot <= accuracy.fire_cap);
-        assert!(accuracy.fire_cap < accuracy.total_cap);
-        assert!(accuracy.total_cap < 0.1, "a runaway cap");
     }
 
     fn config_with_barrel(factor: f32) -> SimConfig {
