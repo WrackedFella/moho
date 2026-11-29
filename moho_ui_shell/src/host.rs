@@ -1641,6 +1641,218 @@ mod tests {
         );
     }
 
+    /// How many uploads each texture got in `frame`, and how many of those were full ones.
+    fn uploads(frame: &UiFrame) -> BTreeMap<u64, (usize, usize)> {
+        let mut counts = BTreeMap::new();
+        for set in &frame.textures_set {
+            let entry = counts.entry(set.id.0).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += usize::from(set.pos.is_none());
+        }
+        counts
+    }
+
+    fn measured_then_text(measurements: usize) -> UiFrame {
+        let mut shell = shell();
+        for _ in 0..measurements {
+            shell.text_width(PICKUP, 16.0).expect("a valid size");
+        }
+        shell
+            .set_texts(vec![text_of(PICKUP, crate::text::Anchor::TopLeft)])
+            .expect("valid texts");
+        shell.ui_frame([800, 600]).expect("the text draws a frame")
+    }
+
+    #[test]
+    fn measuring_twice_uploads_the_atlas_once_like_measuring_once() {
+        let once = measured_then_text(1);
+        let twice = measured_then_text(2);
+
+        assert_eq!(uploads(&twice), uploads(&once));
+        assert_eq!(twice.textures_set.len(), once.textures_set.len());
+        for set in &twice.textures_set {
+            let first = twice
+                .textures_set
+                .iter()
+                .find(|other| other.id == set.id)
+                .expect("the id is set");
+            assert_eq!(first.pos, None, "{:?} starts with a partial update", set.id);
+        }
+        for (id, (_, full)) in uploads(&twice) {
+            assert_eq!(full, 1, "texture {id} has {full} full uploads");
+        }
+    }
+
+    #[test]
+    fn a_frame_with_nothing_queued_keeps_the_measured_atlas_for_the_next_frame() {
+        let mut shell = shell();
+        shell.text_width(PICKUP, 16.0).expect("a valid size");
+
+        let idle = shell.ui_frame([800, 600]);
+        shell
+            .set_texts(vec![text_of(PICKUP, crate::text::Anchor::TopLeft)])
+            .expect("valid texts");
+        let drawn = shell.ui_frame([800, 600]).expect("the text draws a frame");
+        shell
+            .set_texts(vec![text_of(PICKUP, crate::text::Anchor::TopLeft)])
+            .expect("valid texts");
+        let again = shell.ui_frame([800, 600]).expect("the text draws a frame");
+
+        assert_eq!(idle, None, "nothing was queued");
+        assert!(!drawn.meshes.is_empty());
+        for mesh in &drawn.meshes {
+            let first = drawn
+                .textures_set
+                .iter()
+                .find(|set| set.id == mesh.texture)
+                .unwrap_or_else(|| panic!("no texture {:?} is set", mesh.texture));
+            assert_eq!(first.pos, None, "the atlas was lost by the idle frame");
+        }
+        assert!(
+            again.textures_set.iter().all(|set| set.pos.is_some()),
+            "a full upload was delivered twice: {:?}",
+            uploads(&again)
+        );
+    }
+
+    #[test]
+    fn text_width_of_an_empty_line_is_zero_and_bad_sizes_are_refused_before_and_after_measuring() {
+        let bad_sizes = [f32::NAN, 0.0, -1.0, f32::INFINITY, f32::NEG_INFINITY];
+        for measured_first in [false, true] {
+            let mut shell = shell();
+            if measured_first {
+                shell.text_width(PICKUP, 16.0).expect("a valid size");
+            }
+
+            let empty = shell.text_width("", 16.0);
+            let tiny = shell.text_width("a", f32::MIN_POSITIVE);
+
+            assert_eq!(empty, Ok(0.0), "measured first: {measured_first}");
+            assert!(tiny.is_ok(), "measured first: {measured_first}: {tiny:?}");
+            for size in bad_sizes {
+                let refused = shell.text_width("", size);
+                assert!(
+                    matches!(refused, Err(TextWidthError::BadSize { size: s }) if s.to_bits() == size.to_bits()),
+                    "size {size}: {refused:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_text_list_leaves_the_shapes_set_before_it() {
+        let mut shell = shell();
+        shell
+            .set_shapes(vec![panel_of(100.0, None)])
+            .expect("valid shapes");
+        let bad_clip = crate::text::ScreenRect {
+            min: [f32::NAN, 0.0],
+            max: [10.0, 10.0],
+        };
+
+        let refused = shell.set_texts(vec![label_at([110.0, 110.0], Some(bad_clip))]);
+
+        assert!(
+            matches!(refused, Err(ScreenTextError::BadClip { index: 0 })),
+            "{refused:?}"
+        );
+        let frame = shell.ui_frame([800, 600]).expect("the shapes still draw");
+        assert!(frame.meshes.iter().any(|m| has_colour(m, PANEL_FILL)));
+        assert!(frame.meshes.iter().all(|m| !has_colour(m, LABEL_COLOUR)));
+    }
+
+    /// A panel, a dot, a text and an image, each with `clip`, drawn on an 800 by 600 screen.
+    fn clipped_frame(clip: crate::text::ScreenRect) -> UiFrame {
+        let mut shell = shell();
+        let icon = ScreenImageId(3);
+        shell.add_image(
+            icon,
+            &Rgba8Image::new([2, 2], vec![[0, 0, 255, 255]; 4]).expect("four pixels"),
+        );
+        shell
+            .set_shapes(vec![
+                panel_of(100.0, Some(clip)),
+                corner_dot([120.0, 120.0], Some(clip)),
+            ])
+            .expect("valid shapes");
+        shell
+            .set_texts(vec![label_at([110.0, 110.0], Some(clip))])
+            .expect("valid texts");
+        shell
+            .set_images(vec![ScreenImage {
+                image: icon,
+                anchor: crate::text::Anchor::TopLeft,
+                offset: [100.0, 100.0],
+                size: [64.0, 64.0],
+                alpha: 1.0,
+                clip: Some(clip),
+            }])
+            .expect("valid image");
+        shell.ui_frame([800, 600]).expect("a frame")
+    }
+
+    #[test]
+    fn a_clip_partly_offscreen_draws_as_its_intersection_with_the_screen() {
+        let clip = crate::text::ScreenRect {
+            min: [-50.0, -50.0],
+            max: [150.0, 150.0],
+        };
+        let visible = crate::text::ScreenRect {
+            min: [0.0, 0.0],
+            max: [150.0, 150.0],
+        };
+
+        let frame = clipped_frame(clip);
+
+        assert!(!frame.meshes.is_empty(), "nothing drew");
+        for mesh in &frame.meshes {
+            assert!(
+                lies_inside(mesh.clip_rect, visible),
+                "a scissor {:?} is past the screen's part of {clip:?}",
+                mesh.clip_rect
+            );
+        }
+        let right = frame
+            .meshes
+            .iter()
+            .map(|m| m.clip_rect.max[0])
+            .fold(f32::MIN, f32::max);
+        assert!(
+            (right - 150.0).abs() <= 0.01,
+            "the clip's visible part is cut short at {right}"
+        );
+        let clip_off_the_far_side = crate::text::ScreenRect {
+            min: [700.0, 500.0],
+            max: [900.0, 700.0],
+        };
+        let far = clipped_frame(clip_off_the_far_side);
+        for mesh in &far.meshes {
+            assert!(
+                mesh.clip_rect.max[0] <= 800.01 && mesh.clip_rect.max[1] <= 600.01,
+                "a scissor {:?} runs past the screen",
+                mesh.clip_rect
+            );
+        }
+    }
+
+    #[test]
+    fn a_clip_wholly_offscreen_draws_nothing() {
+        let clips = [
+            ([-300.0, -300.0], [-100.0, -100.0]),
+            ([900.0, 700.0], [1000.0, 800.0]),
+            ([-300.0, 100.0], [-1.0, 200.0]),
+        ];
+        for (min, max) in clips {
+            let frame = clipped_frame(crate::text::ScreenRect { min, max });
+
+            assert!(
+                frame.meshes.iter().all(|m| m.vertices.is_empty()),
+                "clip {min:?}..{max:?} drew {:?}",
+                frame.meshes
+            );
+        }
+    }
+
     fn drag_settings() -> EngineSettings {
         EngineSettings {
             mouse_sensitivity: 2.5,

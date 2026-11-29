@@ -130,6 +130,10 @@ pub(crate) fn validate(shapes: &[ScreenShape]) -> Result<(), ScreenShapeError> {
     Ok(())
 }
 
+/// The shortest an inset border's edge may be, in points: below it the path has collapsed to
+/// a point, whatever rounding left of it.
+const MIN_BORDER_EDGE: f64 = 1e-3;
+
 /// Why a polygon cannot be drawn.
 #[derive(Debug)]
 enum Fault {
@@ -246,8 +250,11 @@ impl Outline {
         for i in 0..count {
             let (a, b) = (outline[i], outline[(i + 1) % count]);
             let (p, q) = (path[i], path[(i + 1) % count]);
-            let along = (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]);
-            if along <= 0.0 {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            // The offset edge's length along the outline edge's direction: negative once the
+            // edge has reversed, and rounding noise near zero where it has collapsed.
+            let along = (dx * (q[0] - p[0]) + dy * (q[1] - p[1])) / dx.hypot(dy);
+            if along <= MIN_BORDER_EDGE {
                 return Err(Fault::BorderTooDeep);
             }
         }
@@ -1387,6 +1394,121 @@ mod tests {
                 );
                 assert_eq!(shell.ui_frame([800, 600]), None, "clip {clip:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_border_whose_path_collapses_to_a_point_is_refused_and_just_under_is_accepted() {
+        // The inradius of the square is 50; of the 40 by 30 right triangle (hypotenuse 50) it is
+        // (40 + 30 - 50) / 2 = 10.
+        let triangle = vec![[0.0, 0.0], [40.0, 0.0], [0.0, 30.0]];
+        let cases = [
+            ("square at its inradius", square(), 49.0, false),
+            ("square just under", square(), 48.9, true),
+            ("triangle at its inradius", triangle.clone(), 9.0, false),
+            ("triangle just under", triangle, 8.9, true),
+        ];
+        for (name, points, inset, accepted) in cases {
+            let mut shell = shell();
+            let bordered = panel(points, CYAN, light_border(2.0, inset));
+
+            let result = shell.set_shapes(vec![simple(), bordered]);
+
+            if accepted {
+                assert!(result.is_ok(), "{name}: {result:?}");
+            } else {
+                assert!(
+                    matches!(result, Err(ScreenShapeError::BorderTooDeep { index: 1 })),
+                    "{name}: {result:?}"
+                );
+                assert_eq!(shell.ui_frame([800, 600]), None, "{name}: list left empty");
+            }
+        }
+    }
+
+    #[test]
+    fn a_border_within_rounding_of_collapsing_is_refused_on_outlines_with_irrational_coordinates() {
+        let hexagon: Vec<[f32; 2]> = (0..6)
+            .map(|i| {
+                let angle = (60.0 * i as f32).to_radians();
+                [100.0 + 100.0 * angle.cos(), 100.0 + 100.0 * angle.sin()]
+            })
+            .collect();
+        let side = 120.0f32;
+        let triangle = vec![
+            [0.0, 0.0],
+            [side, 0.0],
+            [side / 2.0, side * 3.0f32.sqrt() / 2.0],
+        ];
+        // Each outline's inradius, from its own f32 coordinates: the distance from the centroid
+        // to the first edge.
+        let inradius = |points: &[[f32; 2]]| {
+            let centre = [
+                points.iter().map(|p| p[0]).sum::<f32>() / points.len() as f32,
+                points.iter().map(|p| p[1]).sum::<f32>() / points.len() as f32,
+            ];
+            let (a, b) = (points[0], points[1]);
+            let along = [b[0] - a[0], b[1] - a[1]];
+            let length = along[0].hypot(along[1]);
+            cross(along, [centre[0] - a[0], centre[1] - a[1]]).abs() / length
+        };
+        let width = 2.0;
+        for (name, points) in [("hexagon", hexagon), ("triangle", triangle)] {
+            let radius = inradius(&points);
+            let cases = [
+                ("at the inradius", radius - width / 2.0, false),
+                ("1e-5 under it", radius - width / 2.0 - 1e-5, false),
+                ("0.1 under it", radius - width / 2.0 - 0.1, true),
+            ];
+            for (when, inset, accepted) in cases {
+                let mut shell = shell();
+                let bordered = panel(points.clone(), CYAN, light_border(width, inset));
+
+                let result = shell.set_shapes(vec![simple(), bordered]);
+
+                if accepted {
+                    assert!(result.is_ok(), "{name} {when}: {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(ScreenShapeError::BorderTooDeep { index: 1 })),
+                        "{name} {when}: {result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_polygon_reports_its_own_index_amid_valid_dots_and_leaves_none() {
+        let closed_by_repeat = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 0.0]];
+        for (name, points) in [
+            ("a closing point", closed_by_repeat),
+            (
+                "a bow tie",
+                vec![[0.0, 0.0], [100.0, 100.0], [100.0, 0.0], [0.0, 100.0]],
+            ),
+        ] {
+            let mut shell = shell();
+            shell
+                .set_shapes(vec![simple()])
+                .expect("a valid list is set");
+
+            let refused = shell.set_shapes(vec![
+                simple(),
+                simple(),
+                panel(points, CYAN, None),
+                simple(),
+            ]);
+
+            assert!(
+                matches!(refused, Err(ScreenShapeError::NotConvex { index: 2 })),
+                "{name}: {refused:?}"
+            );
+            assert_eq!(
+                shell.ui_frame([800, 600]),
+                None,
+                "{name}: the earlier valid list is gone too"
+            );
         }
     }
 
