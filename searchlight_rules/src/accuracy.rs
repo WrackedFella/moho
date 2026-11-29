@@ -19,6 +19,55 @@ pub struct AccuracyTuning {
     pub fire_cap: f32,
     /// The most spread movement and rapid fire add up to, in radians.
     pub total_cap: f32,
+    /// Radians each shot kicks the view up.
+    pub kick_per_shot: f32,
+    /// The most the view is kicked up, in radians; it falls from here to nothing in
+    /// `settle_seconds`.
+    pub kick_cap: f32,
+}
+
+/// How far the player's view is kicked up by recent shots, in radians, on top of their own aim.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Kick {
+    radians: f32,
+}
+
+impl Kick {
+    /// The kick, in radians up.
+    pub fn radians(self) -> f32 {
+        self.radians
+    }
+
+    /// This kick just after a shot leaves: `kick_per_shot` more, up to `kick_cap`.
+    #[must_use]
+    pub fn fired(self, tuning: &AccuracyTuning) -> Kick {
+        Kick {
+            radians: (self.radians + tuning.kick_per_shot).min(tuning.kick_cap),
+        }
+    }
+
+    /// This kick after `dt` seconds: it falls linearly, `kick_cap` to nothing in `settle_seconds`;
+    /// a settle time not above zero closes it at once.
+    #[must_use]
+    pub fn step(self, dt: f32, tuning: &AccuracyTuning) -> Kick {
+        // A settle time not above zero divides to an infinite (or, over no time, NaN) fall,
+        // and `max` below then takes nothing either way.
+        let settle = tuning.settle_seconds.max(0.0);
+        let fall = tuning.kick_cap / settle * dt.max(0.0);
+        Kick {
+            radians: settled((self.radians - fall).max(0.0)),
+        }
+    }
+}
+
+/// `value`, or nothing when it is below [`Accuracy::NEGLIGIBLE`]: many small float falls leave a
+/// residue a hair above nothing where the settle time ends.
+fn settled(value: f32) -> f32 {
+    if value < Accuracy::NEGLIGIBLE {
+        0.0
+    } else {
+        value
+    }
 }
 
 /// The player's spread state, stepped once per tick.
@@ -62,15 +111,6 @@ impl Accuracy {
         let dt = dt.max(0.0);
         let fall = tuning.walk_spread / settle * dt;
         let fire_fall = tuning.fire_cap / settle * dt;
-        // Many small float falls leave a residue a hair above nothing where the settle time ends;
-        // a spread that small is nothing.
-        let settled = |spread: f32| {
-            if spread < Self::NEGLIGIBLE {
-                0.0
-            } else {
-                spread
-            }
-        };
         Accuracy {
             movement: (tuning.walk_spread * ratio).max(settled(self.movement - fall)),
             fire: settled((self.fire - fire_fall).max(0.0)),
@@ -115,6 +155,8 @@ mod tests {
             per_shot: 0.015,
             fire_cap: 0.03,
             total_cap: 0.05,
+            kick_per_shot: 0.02,
+            kick_cap: 0.05,
         }
     }
 
@@ -519,6 +561,86 @@ mod tests {
         let stepped = fired.step(0.0, true, 1.0 / 60.0, &tuning);
 
         assert_eq!(stepped.spread(&tuning), 0.0);
+    }
+
+    #[test]
+    fn a_shot_raises_the_kick() {
+        let tuning = tuning();
+        assert_eq!(
+            Kick::default().radians(),
+            0.0,
+            "a settled view is not kicked"
+        );
+
+        let once = Kick::default().fired(&tuning);
+        let twice = once.fired(&tuning);
+
+        assert_close(once.radians(), tuning.kick_per_shot);
+        assert_close(twice.radians(), 2.0 * tuning.kick_per_shot);
+    }
+
+    #[test]
+    fn the_kick_never_passes_its_cap() {
+        let tuning = tuning();
+
+        let kick = (0..10).fold(Kick::default(), |kick, _| kick.fired(&tuning));
+
+        assert_close(kick.radians(), tuning.kick_cap);
+    }
+
+    #[test]
+    fn kick_falls_to_zero_in_settle_seconds() {
+        let tuning = tuning();
+        let dt = tuning.settle_seconds / 10.0;
+        let mut kick = (0..3).fold(Kick::default(), |kick, _| kick.fired(&tuning));
+        assert_close(kick.radians(), tuning.kick_cap);
+
+        let mut kicks = Vec::new();
+        for _ in 0..10 {
+            kick = kick.step(dt, &tuning);
+            kicks.push(kick.radians());
+        }
+
+        for (index, radians) in kicks.iter().enumerate() {
+            let remaining = (9 - index) as f32 / 10.0;
+            assert_close(*radians, tuning.kick_cap * remaining);
+        }
+        assert_eq!(kicks[9], 0.0, "exact after the settle time");
+        assert_eq!(kick.step(dt, &tuning).radians(), 0.0, "never below nothing");
+    }
+
+    #[test]
+    fn a_small_kick_falls_at_the_rate_of_the_cap_not_of_itself() {
+        let tuning = tuning();
+        let dt = 0.1;
+
+        let fallen = Kick::default().fired(&tuning).step(dt, &tuning);
+
+        let fall = tuning.kick_cap / tuning.settle_seconds * dt;
+        assert_close(fallen.radians(), tuning.kick_per_shot - fall);
+    }
+
+    #[test]
+    fn a_negative_step_never_grows_the_kick() {
+        let tuning = tuning();
+        let fired = Kick::default().fired(&tuning);
+
+        let stepped = fired.step(-1.0, &tuning);
+
+        assert_close(stepped.radians(), tuning.kick_per_shot);
+    }
+
+    #[test]
+    fn a_settle_time_of_zero_closes_the_kick_at_once() {
+        let tuning = AccuracyTuning {
+            settle_seconds: 0.0,
+            ..tuning()
+        };
+        let fired = Kick::default().fired(&tuning);
+
+        let stepped = fired.step(1.0 / 60.0, &tuning);
+
+        assert_eq!(stepped.radians(), 0.0);
     }
 
     proptest! {
