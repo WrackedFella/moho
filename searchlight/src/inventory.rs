@@ -1708,6 +1708,39 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
+    fn empty_grids_are_grids_with_no_cells_on_both_screens() {
+        let defs = test_items();
+        let loadout = player(3, 0).with_inventory(Vec::new());
+
+        let gear = gear_with(&loadout, &defs);
+        let loot = loot_with(&loadout, &Remains::default(), &defs);
+
+        for (shown, list) in [(&gear, INVENTORY), (&loot, INVENTORY), (&loot, BODY)] {
+            assert_eq!(list_of(shown, list).layout, grid_of_eight(), "{list:?}");
+            assert!(list_of(shown, list).rows.is_empty(), "{list:?}");
+        }
+    }
+
+    #[test]
+    fn a_hundred_inventory_items_each_have_a_cell_in_rows_zero_to_twelve() {
+        let defs = test_items();
+        let loadout = player(3, 0).with_inventory(vec![bandage(); 100]);
+
+        let shown = gear_with(&loadout, &defs);
+
+        let cells: Vec<(u16, u16, u16, u16)> = cells(&shown, INVENTORY)
+            .into_iter()
+            .map(|cell| cell.expect("every item has a cell"))
+            .collect();
+        assert_eq!(cells.len(), 100);
+        let mut spots: Vec<(u16, u16)> = cells.iter().map(|c| (c.0, c.1)).collect();
+        spots.sort_unstable();
+        spots.dedup();
+        assert_eq!(spots.len(), 100, "no two cells overlap");
+        assert_eq!(cells.iter().map(|c| c.1).max(), Some(12));
+    }
+
+    #[test]
     fn a_rifle_four_by_two_is_one_cell_four_by_two_labelled_with_its_name() {
         use searchlight_rules::ItemClass;
         let mut defs = test_items();

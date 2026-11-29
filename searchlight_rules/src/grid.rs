@@ -329,6 +329,74 @@ mod tests {
         );
     }
 
+    #[test]
+    fn items_with_a_zero_side_are_placed_once_and_never_displace_the_others() {
+        let items = [
+            one_cell(ItemClass::Tool, "A"),
+            item(0, 0, ItemClass::Tool, "B"),
+            item(0, 3, ItemClass::Weapon, "C"),
+            item(4, 0, ItemClass::Gear, "D"),
+            item(2, 2, ItemClass::Gear, "E"),
+            one_cell(ItemClass::Tool, "F"),
+        ];
+        let normal = [0_usize, 4, 5];
+
+        for width in [0, 1, 8, u16::MAX] {
+            let placed = arrange(&items, width);
+
+            let mut indices: Vec<usize> = placed.iter().map(|p| p.index).collect();
+            indices.sort_unstable();
+            assert_eq!(indices, [0, 1, 2, 3, 4, 5], "width {width}");
+            let columns = width.max(1);
+            let rects: Vec<(u16, u16, u16, u16)> = normal
+                .iter()
+                .map(|&index| {
+                    let (column, row) = at(&placed, index);
+                    let size = items[index].size;
+                    (
+                        column,
+                        row,
+                        u16::from(size.width).min(columns),
+                        u16::from(size.height),
+                    )
+                })
+                .collect();
+            for (i, a) in rects.iter().enumerate() {
+                assert!(a.0 + a.2 <= columns, "width {width}: {a:?} inside");
+                for b in &rects[i + 1..] {
+                    let apart = a.0 + a.2 <= b.0
+                        || b.0 + b.2 <= a.0
+                        || a.1 + a.3 <= b.1
+                        || b.1 + b.3 <= a.1;
+                    assert!(apart, "width {width}: {a:?} overlaps {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arranging_nothing_places_nothing_at_any_width() {
+        for width in [0, 1, 8] {
+            assert_eq!(arrange(&[], width), [], "width {width}");
+        }
+    }
+
+    #[test]
+    fn a_hundred_one_cell_items_fill_thirteen_rows_of_eight_and_none_is_refused() {
+        let items = vec![one_cell(ItemClass::Tool, "Rag"); 100];
+
+        let placed = arrange(&items, 8);
+
+        assert_eq!(placed.len(), 100);
+        let mut spots: Vec<(u16, u16)> = placed.iter().map(|p| (p.column, p.row)).collect();
+        spots.sort_unstable();
+        spots.dedup();
+        assert_eq!(spots.len(), 100, "no two share a cell");
+        assert_eq!(placed.iter().map(|p| p.row).min(), Some(0));
+        assert_eq!(placed.iter().map(|p| p.row).max(), Some(12));
+        assert!(placed.iter().all(|p| p.column < 8));
+    }
+
     fn class_of(index: u8) -> ItemClass {
         [
             ItemClass::Weapon,

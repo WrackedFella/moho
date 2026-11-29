@@ -10528,6 +10528,21 @@ mod tests {
     }
 
     #[test]
+    fn a_wear_on_a_row_out_of_range_or_on_a_list_that_is_not_the_inventory_queues_nothing() {
+        use crate::inventory::{EQUIPMENT, INVENTORY, MAGAZINE_SLOTS};
+
+        let (mut game, _clock) =
+            gear_screen_carrying(vec![Item::Other(searchlight_rules::ItemId::new("rag"))]);
+
+        game.queue_wear(1, INVENTORY);
+        game.queue_wear(u32::MAX, INVENTORY);
+        game.queue_wear(0, EQUIPMENT);
+        game.queue_wear(0, MAGAZINE_SLOTS);
+
+        assert_eq!(game.queued_inventory, None);
+    }
+
+    #[test]
     fn picking_load_then_a_box_row_queues_a_load() {
         let (mut game, _clock) = gear_screen_carrying(vec![
             Item::Magazine(mag(30, 0)),
