@@ -407,6 +407,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_falling_spread_exactly_at_the_negligible_size_is_kept_and_one_below_it_is_dropped() {
+        let negligible = Accuracy::NEGLIGIBLE;
+        let at = |size: f32| AccuracyTuning {
+            walk_spread: size,
+            per_shot: size,
+            fire_cap: 1.0,
+            total_cap: 1.0,
+            ..tuning()
+        };
+
+        for (row, size, kept) in [("at", negligible, true), ("below", negligible * 0.5, false)] {
+            let tuning = at(size);
+            let fire = Accuracy::default()
+                .fired(&tuning)
+                .step(0.0, true, 0.0, &tuning);
+            let movement = Accuracy::default()
+                .step(1.0, true, 0.0, &tuning)
+                .step(0.0, true, 0.0, &tuning);
+
+            let expected = if kept { size } else { 0.0 };
+            assert_eq!(fire.spread(&tuning), expected, "fire {row}");
+            assert_eq!(movement.spread(&tuning), expected, "movement {row}");
+        }
+    }
+
     proptest! {
         #[test]
         fn fire_spread_stays_between_nothing_and_the_fire_cap(
