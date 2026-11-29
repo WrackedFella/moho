@@ -54,15 +54,19 @@ impl Kick {
         // and `max` below then takes nothing either way.
         let settle = tuning.settle_seconds.max(0.0);
         let fall = tuning.kick_cap / settle * dt.max(0.0);
-        let radians = (self.radians - fall).max(0.0);
-        // Many small float falls leave a residue a hair above nothing where the settle time ends.
         Kick {
-            radians: if radians < Accuracy::NEGLIGIBLE {
-                0.0
-            } else {
-                radians
-            },
+            radians: settled((self.radians - fall).max(0.0)),
         }
+    }
+}
+
+/// `value`, or nothing when it is below [`Accuracy::NEGLIGIBLE`]: many small float falls leave a
+/// residue a hair above nothing where the settle time ends.
+fn settled(value: f32) -> f32 {
+    if value < Accuracy::NEGLIGIBLE {
+        0.0
+    } else {
+        value
     }
 }
 
@@ -107,15 +111,6 @@ impl Accuracy {
         let dt = dt.max(0.0);
         let fall = tuning.walk_spread / settle * dt;
         let fire_fall = tuning.fire_cap / settle * dt;
-        // Many small float falls leave a residue a hair above nothing where the settle time ends;
-        // a spread that small is nothing.
-        let settled = |spread: f32| {
-            if spread < Self::NEGLIGIBLE {
-                0.0
-            } else {
-                spread
-            }
-        };
         Accuracy {
             movement: (tuning.walk_spread * ratio).max(settled(self.movement - fall)),
             fire: settled((self.fire - fire_fall).max(0.0)),
