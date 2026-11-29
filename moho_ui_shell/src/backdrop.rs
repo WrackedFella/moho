@@ -84,7 +84,7 @@ fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
 /// corner on the same edge has text too.
 fn paint_corners(painter: &egui::Painter, rect: egui::Rect, cell: &CellPaint) {
     let corners = &cell.corners;
-    let inner = (rect.width() - 2.0 * cell.width).max(0.0);
+    let inner = (rect.width() - 2.0 * CORNER_INSET).max(0.0);
     let share = |other: &Option<CornerText>| {
         if other.as_ref().is_some_and(|other| !other.text.is_empty()) {
             inner / 2.0
@@ -1099,6 +1099,93 @@ mod tests {
         assert!(alone.elided);
         assert!(alone.size().x <= 34.0, "{}", alone.size().x);
         assert!(alone.size().x > 17.0, "alone it gets the whole edge");
+    }
+
+    fn long_strings() -> Vec<String> {
+        let mut strings: Vec<String> = (1..=12).map(|n| "W".repeat(n)).collect();
+        strings.extend((1..=20).map(|n| "1234567890".repeat(2)[..n].to_owned()));
+        strings.extend((1..=20).map(|n| "iW".repeat(10)[..n].to_owned()));
+        strings
+    }
+
+    fn painted_bounds(window: egui::Rect, cell: &CellPaint) -> Vec<egui::Rect> {
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(cell));
+        });
+        shapes
+            .iter()
+            .filter(|shape| galley_of(shape).is_some())
+            .map(egui::Shape::visual_bounding_rect)
+            .collect()
+    }
+
+    #[test]
+    fn a_lone_long_corner_text_stays_inside_the_box() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        for size in [96.0, 36.0] {
+            let rect = row([100.0, 100.0], [100.0 + size, 100.0 + size]);
+            for text in long_strings() {
+                for right in [false, true] {
+                    let only = corner(&text, PALE);
+                    let corners = if right {
+                        Corners {
+                            bottom_right: only,
+                            ..Corners::default()
+                        }
+                    } else {
+                        Corners {
+                            bottom_left: only,
+                            ..Corners::default()
+                        }
+                    };
+                    let boxed = cell_with_corners(rect, band, corners);
+
+                    let bounds = painted_bounds(window, &boxed);
+
+                    assert_eq!(bounds.len(), 1, "{text:?}");
+                    assert!(
+                        egui_rect(rect).contains_rect(bounds[0]),
+                        "{size}pt {text:?} right={right}: {:?} outside {rect:?}",
+                        bounds[0]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_long_corner_texts_on_one_edge_of_a_small_cell_do_not_overlap() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let rect = row([100.0, 100.0], [136.0, 136.0]);
+        for text in long_strings() {
+            let boxed = cell_with_corners(
+                rect,
+                band,
+                Corners {
+                    bottom_left: corner(&text, PALE),
+                    bottom_right: corner(&text, YELLOW),
+                    ..Corners::default()
+                },
+            );
+
+            let bounds = painted_bounds(window, &boxed);
+
+            assert_eq!(bounds.len(), 2, "{text:?}");
+            assert!(
+                !bounds[0].intersects(bounds[1]),
+                "{text:?}: {:?} overlaps {:?}",
+                bounds[0],
+                bounds[1]
+            );
+            for bound in bounds {
+                assert!(
+                    egui_rect(rect).contains_rect(bound),
+                    "{text:?}: {bound:?} outside the box"
+                );
+            }
+        }
     }
 
     #[test]
