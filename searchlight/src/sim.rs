@@ -10086,6 +10086,191 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_prone_key_from_prone_under_a_1_2_m_overhang_rises_to_crouch_and_stays() {
+        let mut sim = prone_on(overhang_world());
+        crawl_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let mut highest = sim.player_eye().y;
+
+        sim.tick(&prone_press(), DT);
+        for _ in 0..(CROUCH_TICKS + PRONE_TICKS + 60) {
+            sim.tick(&idle(), DT);
+            highest = highest.max(sim.player_eye().y);
+        }
+
+        let under = sim.player();
+        assert_eq!(
+            (under.stance, under.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch),
+            "the prone key under the overhang should rise to crouch and no further"
+        );
+        assert!(
+            highest < 1.2,
+            "the eye rose to {highest} m, into the overhang"
+        );
+        walk_to(&mut sim, 5.8);
+        hold(&mut sim, &idle(), SETTLE_TICKS + CROUCH_TICKS);
+        let clear = sim.player();
+        assert_eq!(
+            (clear.stance, clear.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch),
+            "once clear of the overhang the player stood up by itself"
+        );
+    }
+
+    #[test]
+    fn a_second_prone_press_during_the_crouch_half_ends_standing_never_prone() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut stances = Vec::new();
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = if tick == 1 || tick == 5 {
+                prone_press()
+            } else {
+                idle()
+            };
+            sim.tick(&command, DT);
+            stances.push(sim.player().stance);
+        }
+
+        assert!(
+            !stances.contains(&moho_physics::Stance::Prone),
+            "the player reached prone: {stances:?}"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Stand, moho_physics::Stance::Stand)
+        );
+    }
+
+    #[test]
+    fn a_crouch_press_during_the_prone_leg_ends_settled_crouched() {
+        let mut sim = settled_for_prone_on(flat_floor());
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = match tick {
+                1 => prone_press(),
+                25 => crouch_press(),
+                _ => idle(),
+            };
+            sim.tick(&command, DT);
+            if tick == 24 {
+                assert_eq!(
+                    sim.player().stance,
+                    moho_physics::Stance::Prone,
+                    "the prone leg was not running at tick 24"
+                );
+            }
+        }
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch)
+        );
+    }
+
+    #[test]
+    fn a_jump_while_going_prone_never_leaves_the_ground_and_ends_standing() {
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut airborne = Vec::new();
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = match tick {
+                1 => prone_press(),
+                10..=12 => jump,
+                _ => idle(),
+            };
+            sim.tick(&command, DT);
+            let state = sim.player();
+            if !state.grounded || state.velocity.y.abs() > 0.5 {
+                airborne.push(tick);
+            }
+        }
+
+        assert!(airborne.is_empty(), "left the ground on ticks {airborne:?}");
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Stand, moho_physics::Stance::Stand)
+        );
+    }
+
+    #[test]
+    fn sprint_held_while_prone_under_the_gap_stays_prone_at_crawl_pace_and_keeps_stamina() {
+        let mut sim = prone_on(gap_world());
+        crawl_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let stamina = sim.stamina();
+        let sprint = moving(1.0, 0.0, None, true);
+        let mut fastest = 0.0_f32;
+
+        for _ in 0..120 {
+            sim.tick(&sprint, DT);
+            fastest = fastest.max(ground_speed(&sim));
+        }
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone)
+        );
+        assert!(
+            fastest <= 0.8 + 0.05,
+            "the player moved at {fastest} m/s, over the 0.8 m/s crawl"
+        );
+        assert_eq!(sim.stamina(), stamina, "the refused sprint drained stamina");
+    }
+
+    #[test]
+    fn a_ray_at_each_lying_part_hits_it_at_a_yaw_that_is_no_right_angle() {
+        let lying = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let sim = turned(prone_on(flat_floor()), 1.0);
+
+        for part in [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::LeftLeg,
+            BodyPart::RightLeg,
+        ] {
+            let slot = BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part");
+
+            let struck = struck_from_above(&sim, lying[slot].offset);
+
+            assert_eq!(struck, Some(SurfaceTag::Player(part)), "yaw 1.0: {part:?}");
+        }
+    }
+
+    #[test]
+    fn a_standing_player_goes_prone_in_front_of_the_gap_and_crawls_under() {
+        let mut sim = settled_for_prone_on(gap_world());
+
+        sim.tick(&prone_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS);
+        let lying = sim.player();
+        crawl_to(&mut sim, 5.6);
+
+        assert_eq!(
+            (lying.stance, lying.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the legs were not done in front of the gap"
+        );
+        assert!(lying.position.z < 1.0, "the player was already at the gap");
+        assert_eq!(sim.player().stance, moho_physics::Stance::Prone);
+    }
+
     /// A floor and a wall 0.6 m to the player's left (+X) at the spawn, running 3 m either way.
     fn wall_beside_world() -> PhysicsWorld {
         world_with(&[
