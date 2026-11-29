@@ -197,11 +197,13 @@ assets-check:
     cp -r searchlight/assets "$copy/searchlight/"
     cp -r flagstone/assets "$copy/flagstone/"
     printf '\x00' | dd of="$copy/flagstone/assets/dig.wav" bs=1 seek=100 conv=notrunc status=none
+    printf '\xff' | dd of="$copy/searchlight/assets/weapons/rifle/rifle.glb" bs=1 seek=100 conv=notrunc status=none
     if out=$(MOHO_ASSETS_ROOT="$copy" scripts/assets.sh check 2>&1); then
-        echo "assets check accepted a changed dig.wav" >&2
+        echo "assets check accepted a changed dig.wav and rifle.glb" >&2
         exit 1
     fi
     grep -q 'flagstone/assets/dig.wav' <<<"$out" || { echo "assets check did not name dig.wav: $out" >&2; exit 1; }
+    grep -q 'searchlight/assets/weapons/rifle/rifle.glb' <<<"$out" || { echo "assets check did not name weapons/rifle/rifle.glb: $out" >&2; exit 1; }
 
 [macos, windows]
 assets-check:

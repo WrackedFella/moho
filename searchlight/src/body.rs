@@ -345,65 +345,10 @@ mod tests {
 
     use super::*;
     use crate::assets_root;
+    use crate::test_support::Gltf;
     use crate::tuning::SHIPPED_BODY;
 
-    /// A glTF binary split into its JSON and BIN chunks, so a test can edit either.
-    struct Gltf {
-        json: Value,
-        bin: Vec<u8>,
-    }
-
-    fn word(bytes: &[u8], at: usize) -> usize {
-        let word: [u8; 4] = bytes[at..at + 4].try_into().expect("four bytes");
-        u32::from_le_bytes(word) as usize
-    }
-
     impl Gltf {
-        fn parse(bytes: &[u8]) -> Self {
-            let json_len = word(bytes, 12);
-            let json = serde_json::from_slice(&bytes[20..20 + json_len]).expect("JSON chunk");
-            let bin_at = 20 + json_len;
-            let bin_len = word(bytes, bin_at);
-            let bin = bytes[bin_at + 8..bin_at + 8 + bin_len].to_vec();
-            Self { json, bin }
-        }
-
-        fn pack(&self) -> Vec<u8> {
-            let mut json = serde_json::to_vec(&self.json).expect("JSON serializes");
-            while !json.len().is_multiple_of(4) {
-                json.push(b' ');
-            }
-            let total = 12 + 8 + json.len() + 8 + self.bin.len();
-            let mut out = b"glTF".to_vec();
-            out.extend(2u32.to_le_bytes());
-            out.extend(u32::try_from(total).expect("small file").to_le_bytes());
-            out.extend(u32::try_from(json.len()).expect("small file").to_le_bytes());
-            out.extend(b"JSON");
-            out.extend(json);
-            out.extend(
-                u32::try_from(self.bin.len())
-                    .expect("small file")
-                    .to_le_bytes(),
-            );
-            out.extend(b"BIN\0");
-            out.extend(&self.bin);
-            out
-        }
-
-        fn node(&self, name: &str) -> usize {
-            self.json["nodes"]
-                .as_array()
-                .expect("nodes")
-                .iter()
-                .position(|node| node["name"] == name)
-                .unwrap_or_else(|| panic!("fixture has no node {name}"))
-        }
-
-        fn rename_node(&mut self, from: &str, to: &str) {
-            let node = self.node(from);
-            self.json["nodes"][node]["name"] = json!(to);
-        }
-
         fn rename_clip(&mut self, from: &str, to: &str) {
             let clip = self.json["animations"]
                 .as_array_mut()
@@ -412,17 +357,6 @@ mod tests {
                 .find(|clip| clip["name"] == from)
                 .unwrap_or_else(|| panic!("fixture has no clip {from}"));
             clip["name"] = json!(to);
-        }
-
-        fn push_child(&mut self, parent: usize, child: usize) {
-            let node = self.json["nodes"][parent]
-                .as_object_mut()
-                .expect("node object");
-            node.entry("children")
-                .or_insert_with(|| json!([]))
-                .as_array_mut()
-                .expect("children")
-                .push(json!(child));
         }
 
         /// Inserts `node` at index `at`, renumbering every reference, and makes it the
