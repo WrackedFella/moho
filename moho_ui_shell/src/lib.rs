@@ -32,5 +32,5 @@ pub use lists::{
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
 pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
-pub use shape::{Border, Dot, ScreenShape, ScreenShapeError, ShapeKind};
-pub use text::{Anchor, ScreenText, ScreenTextError};
+pub use shape::{Border, Dot, InsetBorder, Polygon, ScreenShape, ScreenShapeError, ShapeKind};
+pub use text::{Anchor, ScreenRect, ScreenText, ScreenTextError, TextWidthError};

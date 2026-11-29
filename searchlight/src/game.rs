@@ -150,6 +150,7 @@ fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> 
         ],
         size: WEIGHT_SIZE,
         color: PROMPT_COLOR,
+        clip: None,
     }
 }
 
@@ -2073,6 +2074,7 @@ impl SearchlightGame {
                 offset: [0.0, PROMPT_OFFSET_Y],
                 size: PROMPT_SIZE,
                 color: PROMPT_COLOR,
+                clip: None,
             })
             .into_iter()
             .collect();
@@ -2084,6 +2086,7 @@ impl SearchlightGame {
                 offset: LOAD_ICON_OFFSET,
                 size: STRIP_SIZE,
                 color: load_icon_color(hud::load_icon(sheet.state)),
+                clip: None,
             });
         }
         if let Some(sheet) = sheet
@@ -2104,6 +2107,7 @@ impl SearchlightGame {
                 offset: [0.0, STRIP_OFFSET_Y],
                 size: STRIP_SIZE,
                 color: STRIP_COLOR,
+                clip: None,
             });
         }
         if let Err(error) = self.stage.shell().set_texts(texts) {
@@ -4227,6 +4231,7 @@ mod tests {
             offset: LOAD_ICON_OFFSET,
             size: STRIP_SIZE,
             color: load_icon_color(icon),
+            clip: None,
         }
     }
 
@@ -4354,6 +4359,7 @@ mod tests {
                 offset: [0.0, PROMPT_OFFSET_Y],
                 size: PROMPT_SIZE,
                 color: PROMPT_COLOR,
+                clip: None,
             },
             load_text(hud::LoadIcon::White),
         ])
@@ -4463,6 +4469,7 @@ mod tests {
                 offset: [0.0, STRIP_OFFSET_Y],
                 size: STRIP_SIZE,
                 color: STRIP_COLOR,
+                clip: None,
             },
         ])
     }

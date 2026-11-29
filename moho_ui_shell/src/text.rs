@@ -42,6 +42,24 @@ pub struct ScreenText {
     pub offset: [f32; 2],
     pub size: f32,
     pub color: [u8; 4],
+    /// Nothing of the text draws outside this rectangle.
+    pub clip: Option<ScreenRect>,
+}
+
+/// A screen rectangle in logical points from the top left. `min > max` on an axis clips
+/// everything.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenRect {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+}
+
+/// Why `UiShell::text_width` refused a measurement. Only what a single measurement can hit.
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TextWidthError {
+    #[error("text size {size} must be finite and positive")]
+    BadSize { size: f32 },
 }
 
 /// The alignment that names both the anchor's point on the screen and the matching point of the
@@ -62,9 +80,12 @@ pub(crate) fn align(anchor: Anchor) -> egui::Align2 {
 
 /// Why `UiShell::set_texts` refused a list.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ScreenTextError {
     #[error("screen text {index} has size {size}; a size must be finite and positive")]
     BadSize { index: usize, size: f32 },
+    #[error("screen text {index} has a clip with a side that is not finite")]
+    BadClip { index: usize },
 }
 
 /// Checks the invariant `paint` relies on: egui asserts on a font size that is not finite and
@@ -160,6 +181,7 @@ mod tests {
             offset,
             size: 24.0,
             color: [255, 255, 255, 255],
+            clip: None,
         }
     }
 
@@ -263,6 +285,50 @@ mod tests {
                 matches!(refused, Err(ScreenTextError::BadSize { index: 1, size: s }) if s.to_bits() == size.to_bits()),
                 "size {size}: {refused:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_clip_that_is_not_finite_is_refused_by_index() {
+        let rect = |min: [f32; 2], max: [f32; 2]| Some(ScreenRect { min, max });
+        let bad_clips = [
+            rect([f32::NAN, 0.0], [10.0, 10.0]),
+            rect([0.0, f32::NAN], [10.0, 10.0]),
+            rect([0.0, 0.0], [f32::NAN, 10.0]),
+            rect([0.0, 0.0], [10.0, f32::NAN]),
+            rect([f32::NEG_INFINITY, 0.0], [10.0, 10.0]),
+            rect([0.0, 0.0], [f32::INFINITY, 10.0]),
+        ];
+        for clip in bad_clips {
+            let good = fps("30 / 30", Anchor::Center, [0.0, 0.0]);
+            let bad = ScreenText {
+                clip,
+                ..good.clone()
+            };
+
+            let refused = validate(&[good, bad]);
+
+            assert!(
+                matches!(refused, Err(ScreenTextError::BadClip { index: 1 })),
+                "clip {clip:?}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finite_clip_is_accepted_even_when_it_is_empty() {
+        let rect = |min, max| Some(ScreenRect { min, max });
+        let clips = [
+            rect([0.0, 0.0], [100.0, 100.0]),
+            rect([300.0, 300.0], [200.0, 200.0]),
+        ];
+        for clip in clips {
+            let text = ScreenText {
+                clip,
+                ..fps("30 / 30", Anchor::Center, [0.0, 0.0])
+            };
+
+            assert!(validate(&[text]).is_ok(), "clip {clip:?}");
         }
     }
 

@@ -17,7 +17,7 @@ use crate::lists::ListId;
 use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
 use crate::shape::{self, ScreenShape, ScreenShapeError};
-use crate::text::{self, ScreenText, ScreenTextError};
+use crate::text::{self, ScreenText, ScreenTextError, TextWidthError};
 
 /// Rows one notch of a line-delta wheel scrolls.
 const WHEEL_LINE_ROWS: f32 = 3.0;
@@ -181,6 +181,15 @@ impl<G, A> UiShell<G, A> {
         shape::validate(&shapes)?;
         self.shapes = shapes;
         Ok(())
+    }
+
+    /// The width in logical points the shell draws `text` at `size` on one line.
+    ///
+    /// # Errors
+    ///
+    /// [`TextWidthError::BadSize`] when `size` is not finite and positive.
+    pub fn text_width(&mut self, _text: &str, _size: f32) -> Result<f32, TextWidthError> {
+        Ok(0.0)
     }
 
     /// Paints the queued shapes, images, screen text, menu and console into `ctx`, which the
@@ -1010,6 +1019,7 @@ mod tests {
             offset: [-10.0, -10.0],
             size: 24.0,
             color: [255, 255, 255, 255],
+            clip: None,
         }
     }
 
@@ -1074,6 +1084,7 @@ mod tests {
             offset: [0.0, 0.0],
             size: 24.0,
             color: [255, 255, 255, 255],
+            clip: None,
         }
     }
 
@@ -1149,6 +1160,7 @@ mod tests {
             anchor: crate::text::Anchor::Center,
             offset: [0.0, 0.0],
             alpha: 1.0,
+            clip: None,
         }
     }
 
@@ -1177,6 +1189,7 @@ mod tests {
                 offset: [0.0, 0.0],
                 size: [32.0, 32.0],
                 alpha: 1.0,
+                clip: None,
             }])
             .expect("valid image");
         shell.set_texts(vec![ammo()]).expect("valid texts");
@@ -1262,6 +1275,307 @@ mod tests {
             );
         }
         assert_eq!(shell.ui_frame([800, 600]), None, "shapes are cleared");
+    }
+
+    const PANEL_FILL: [u8; 4] = [0, 200, 200, 255];
+    const LABEL_COLOUR: [u8; 4] = [255, 255, 0, 255];
+
+    /// A panel `height` tall whose top left is at (100, 100), with an inset border.
+    fn panel_of(height: f32, clip: Option<crate::text::ScreenRect>) -> ScreenShape {
+        ScreenShape {
+            shape: crate::shape::ShapeKind::Polygon(crate::shape::Polygon {
+                points: vec![[0.0, 0.0], [100.0, 0.0], [100.0, height], [0.0, height]],
+                fill: PANEL_FILL,
+                border: Some(crate::shape::InsetBorder {
+                    width: 1.0,
+                    inset: 2.0,
+                    color: [230, 230, 230, 255],
+                }),
+            }),
+            anchor: crate::text::Anchor::TopLeft,
+            offset: [100.0, 100.0],
+            alpha: 1.0,
+            clip,
+        }
+    }
+
+    fn corner_dot(offset: [f32; 2], clip: Option<crate::text::ScreenRect>) -> ScreenShape {
+        ScreenShape {
+            anchor: crate::text::Anchor::TopLeft,
+            offset,
+            clip,
+            ..dot_of(MAGENTA)
+        }
+    }
+
+    fn label_at(offset: [f32; 2], clip: Option<crate::text::ScreenRect>) -> ScreenText {
+        ScreenText {
+            anchor: crate::text::Anchor::TopLeft,
+            offset,
+            size: 16.0,
+            color: LABEL_COLOUR,
+            clip,
+            ..ammo()
+        }
+    }
+
+    /// Whether `inner` lies inside `outer`, within a hundredth of a point.
+    fn lies_inside(inner: moho_render_api::UiRect, outer: crate::text::ScreenRect) -> bool {
+        const SLACK: f32 = 0.01;
+        inner.min[0] >= outer.min[0] - SLACK
+            && inner.min[1] >= outer.min[1] - SLACK
+            && inner.max[0] <= outer.max[0] + SLACK
+            && inner.max[1] <= outer.max[1] + SLACK
+    }
+
+    #[test]
+    fn nothing_draws_outside_its_clip() {
+        let clip = crate::text::ScreenRect {
+            min: [100.0, 100.0],
+            max: [200.0, 150.0],
+        };
+        let mut shell = shell();
+        // Each one crosses the clip's bottom edge, which is half the panel's height down.
+        shell
+            .set_shapes(vec![
+                panel_of(100.0, Some(clip)),
+                corner_dot([144.0, 144.0], Some(clip)),
+            ])
+            .expect("valid shapes");
+        shell
+            .set_texts(vec![label_at([110.0, 140.0], Some(clip))])
+            .expect("valid texts");
+
+        let frame = shell.ui_frame([800, 600]).expect("a frame");
+
+        for (name, colour) in [
+            ("the panel", PANEL_FILL),
+            ("the dot", MAGENTA),
+            ("the text", LABEL_COLOUR),
+        ] {
+            assert!(
+                frame.meshes.iter().any(|m| has_colour(m, colour)),
+                "{name} did not draw at all"
+            );
+        }
+        for mesh in &frame.meshes {
+            assert!(
+                lies_inside(mesh.clip_rect, clip),
+                "a mesh's scissor {:?} is not inside {clip:?}",
+                mesh.clip_rect
+            );
+        }
+    }
+
+    #[test]
+    fn a_clipped_image_draws_inside_its_clip() {
+        let clip = crate::text::ScreenRect {
+            min: [100.0, 100.0],
+            max: [132.0, 120.0],
+        };
+        let mut shell = shell();
+        let icon = ScreenImageId(3);
+        shell.add_image(
+            icon,
+            &Rgba8Image::new([2, 2], vec![[0, 0, 255, 255]; 4]).expect("four pixels"),
+        );
+        shell
+            .set_images(vec![ScreenImage {
+                image: icon,
+                anchor: crate::text::Anchor::TopLeft,
+                offset: [100.0, 100.0],
+                size: [64.0, 64.0],
+                alpha: 1.0,
+                clip: Some(clip),
+            }])
+            .expect("valid image");
+
+        let frame = shell.ui_frame([800, 600]).expect("a frame");
+
+        let texture = frame
+            .textures_set
+            .iter()
+            .find(|set| set.image.size == [2, 2])
+            .map(|set| set.id)
+            .expect("the image is uploaded");
+        let meshes: Vec<_> = frame
+            .meshes
+            .iter()
+            .filter(|m| m.texture == texture)
+            .collect();
+        assert!(!meshes.is_empty(), "the image did not draw at all");
+        for mesh in meshes {
+            assert!(
+                lies_inside(mesh.clip_rect, clip),
+                "the image's scissor {:?} is not inside {clip:?}",
+                mesh.clip_rect
+            );
+        }
+    }
+
+    #[test]
+    fn a_growing_clip_shows_more_each_frame_never_past_it() {
+        let mut shell = shell();
+        let mut last_bottom = f32::MIN;
+        for step in 1..=12 {
+            let height = 100.0 * step as f32 / 12.0;
+            let clip = crate::text::ScreenRect {
+                min: [100.0, 100.0],
+                max: [200.0, 100.0 + height],
+            };
+            shell
+                .set_shapes(vec![panel_of(height, Some(clip))])
+                .expect("valid shapes");
+            shell
+                .set_texts(vec![label_at([110.0, 104.0], Some(clip))])
+                .expect("valid texts");
+
+            let frame = shell.ui_frame([800, 600]).expect("a frame");
+
+            assert!(
+                frame.meshes.iter().any(|m| has_colour(m, PANEL_FILL)),
+                "step {step}: the panel did not draw"
+            );
+            for mesh in &frame.meshes {
+                assert!(
+                    lies_inside(mesh.clip_rect, clip),
+                    "step {step}: a scissor {:?} is not inside {clip:?}",
+                    mesh.clip_rect
+                );
+            }
+            let bottom = frame
+                .meshes
+                .iter()
+                .map(|m| m.clip_rect.max[1])
+                .fold(f32::MIN, f32::max);
+            assert!(
+                bottom > last_bottom,
+                "step {step}: the visible area did not grow, {bottom} after {last_bottom}"
+            );
+            last_bottom = bottom;
+        }
+    }
+
+    const PICKUP: &str = "Pick up Carbine, 5.45 [F]";
+
+    /// The rect `text::paint` gives `text` at `size` on a fresh context.
+    fn painted_rect(text: &str, size: f32) -> egui::Rect {
+        let ctx = egui::Context::default();
+        let texts = [ScreenText {
+            text: text.to_owned(),
+            size,
+            ..text_of(text, crate::text::Anchor::TopLeft)
+        }];
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..egui::RawInput::default()
+        };
+
+        let mut rects = Vec::new();
+        let output = ctx.run_ui(input, |ui| rects = text::paint(ui.ctx(), &texts));
+
+        assert!(!output.shapes.is_empty(), "the pass painted nothing");
+        rects.pop().expect("one text, one rect")
+    }
+
+    #[test]
+    fn text_width_is_the_width_the_shell_draws() {
+        let mut shell = shell();
+        for size in [16.0, 24.0] {
+            let drawn = painted_rect(PICKUP, size);
+
+            let width = shell.text_width(PICKUP, size).expect("a valid size");
+
+            assert!(width > 0.0, "size {size}: measured {width}");
+            assert!(
+                (width - drawn.width()).abs() <= 1e-3,
+                "size {size}: measured {width}, drawn {}",
+                drawn.width()
+            );
+            let padding = 8.0;
+            let panel_width = width + 2.0 * padding;
+            assert!(
+                drawn.width() + 2.0 * padding <= panel_width + 1e-3,
+                "size {size}: the line overflows a {panel_width} point panel"
+            );
+        }
+        let short = shell.text_width("Pick up", 16.0).expect("a valid size");
+        let long = shell.text_width(PICKUP, 16.0).expect("a valid size");
+        assert!(0.0 < short && short < long, "{short} vs {long}");
+        assert_eq!(shell.text_width("", 16.0), Ok(0.0));
+    }
+
+    #[test]
+    fn text_width_before_any_frame_measures_and_the_atlas_still_arrives() {
+        let mut shell = shell();
+
+        let width = shell.text_width(PICKUP, 16.0).expect("a valid size");
+        shell
+            .set_texts(vec![text_of(PICKUP, crate::text::Anchor::TopLeft)])
+            .expect("valid texts");
+        let frame = shell.ui_frame([800, 600]).expect("the text draws a frame");
+
+        assert!(width > 0.0, "a fresh shell measured {width}");
+        assert!(!frame.meshes.is_empty(), "the text painted nothing");
+        for mesh in &frame.meshes {
+            let first = frame
+                .textures_set
+                .iter()
+                .find(|set| set.id == mesh.texture)
+                .unwrap_or_else(|| panic!("no texture {:?} is set", mesh.texture));
+            assert_eq!(
+                first.pos, None,
+                "the first upload of {:?} is a partial update: the atlas was lost",
+                mesh.texture
+            );
+        }
+    }
+
+    #[test]
+    fn text_width_refuses_a_bad_size() {
+        for size in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut shell = shell();
+
+            let refused = shell.text_width(PICKUP, size);
+
+            assert!(
+                matches!(refused, Err(TextWidthError::BadSize { size: s }) if s.to_bits() == size.to_bits()),
+                "size {size}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_panel_dot_and_text_paint_in_that_order() {
+        let mut shell = shell();
+        // The dot sits on the panel; the panel is set first.
+        shell
+            .set_shapes(vec![
+                panel_of(100.0, None),
+                corner_dot([140.0, 140.0], None),
+            ])
+            .expect("valid shapes");
+        shell
+            .set_texts(vec![label_at([110.0, 110.0], None)])
+            .expect("valid texts");
+
+        let frame = shell.ui_frame([800, 600]).expect("a frame");
+
+        let colours = vertex_colours(&frame);
+        let last_panel = colours.iter().rposition(|c| *c == PANEL_FILL);
+        let first_dot = colours.iter().position(|c| *c == MAGENTA);
+        let first_text = colours.iter().position(|c| *c == LABEL_COLOUR);
+        assert!(
+            matches!((last_panel, first_dot), (Some(panel), Some(dot)) if panel < dot),
+            "the dot does not paint over the panel: {last_panel:?}, {first_dot:?}"
+        );
+        assert!(
+            matches!((first_dot, first_text), (Some(dot), Some(text)) if dot < text),
+            "the text does not paint over the dot: {first_dot:?}, {first_text:?}"
+        );
     }
 
     fn drag_settings() -> EngineSettings {
