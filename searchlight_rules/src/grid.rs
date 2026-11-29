@@ -133,21 +133,35 @@ mod tests {
 
         assert_eq!(at(&placed, 1), (0, 0), "3 cells before 2");
         assert_eq!(at(&placed, 0), (1, 0));
-    }
 
-    #[test]
-    fn identical_items_keep_their_input_order() {
         let items = [
-            one_cell(ItemClass::Tool, "Rag"),
-            one_cell(ItemClass::Tool, "Rag"),
-            one_cell(ItemClass::Tool, "Rag"),
+            item(1, 5, ItemClass::Tool, "A"),
+            item(2, 3, ItemClass::Tool, "Z"),
         ];
 
         let placed = arrange(&items, 8);
 
-        assert_eq!(at(&placed, 0), (0, 0));
-        assert_eq!(at(&placed, 1), (1, 0));
-        assert_eq!(at(&placed, 2), (2, 0));
+        assert_eq!(
+            at(&placed, 1),
+            (0, 0),
+            "6 cells before 5, whatever the names"
+        );
+        assert_eq!(at(&placed, 0), (2, 0));
+    }
+
+    #[test]
+    fn identical_items_keep_their_input_order() {
+        let items = vec![one_cell(ItemClass::Tool, "Rag"); 40];
+
+        let placed = arrange(&items, 8);
+
+        for index in 0..40_u16 {
+            assert_eq!(
+                at(&placed, usize::from(index)),
+                (index % 8, index / 8),
+                "item {index}"
+            );
+        }
     }
 
     #[test]
@@ -165,6 +179,16 @@ mod tests {
             (0, 2),
             "the clamped rifle fills columns 0 to 2 of rows 0 and 1"
         );
+
+        let items = [
+            item(5, 1, ItemClass::Weapon, "A"),
+            item(2, 2, ItemClass::Tool, "Z"),
+        ];
+
+        let placed = arrange(&items, 3);
+
+        assert_eq!(at(&placed, 1), (0, 0), "4 cells outrank the clamped 3");
+        assert_eq!(at(&placed, 0), (0, 2));
     }
 
     #[test]
@@ -214,6 +238,11 @@ mod tests {
         assert_eq!(at(&placed, 1), (0, 2), "no room beside Big for two across");
         assert_eq!(at(&placed, 2), (2, 0), "the gap beside Big, top first");
         assert_eq!(at(&placed, 3), (2, 1));
+        assert_eq!(
+            placed.iter().map(|p| p.index).collect::<Vec<_>>(),
+            [0, 2, 3, 1],
+            "returned in reading order, by row then column"
+        );
     }
 
     fn class_of(index: u8) -> ItemClass {

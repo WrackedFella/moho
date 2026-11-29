@@ -798,7 +798,7 @@ mod tests {
     }
 
     #[test]
-    fn the_body_list_shows_its_rig_the_rigs_magazines_its_backpack_then_what_it_carried() {
+    fn the_body_grid_shows_rig_magazines_backpack_and_carried_by_arranged_order() {
         let loadout = player(3, 0);
         let remains = Remains {
             rig: Some(rig_with(2, 1)),
@@ -1877,6 +1877,58 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             ),
             Err("Pick a magazine"),
             "the shown row 3 is the rag, not the magazine"
+        );
+
+        let reversed = player(3, 0).with_inventory(vec![
+            crate::test_support::ammo_box("test_round", 10),
+            Item::Other(ItemId::new("rag")),
+            Item::Other(ItemId::new("backpack_large")),
+            Item::Magazine(mag(30, 17)),
+        ]);
+        assert_eq!(
+            load_command(
+                &reversed,
+                &weapon(),
+                |id| defs.get(id),
+                (INVENTORY, 1),
+                (INVENTORY, 2)
+            ),
+            Ok(InventoryCommand::Load {
+                magazine: Source::Inventory(3),
+                from: 0
+            }),
+            "arranged backpack, magazine, box, rag: row 1 is index 3 and row 2 is index 0"
+        );
+    }
+
+    #[test]
+    fn the_rows_come_in_reading_order_not_placement_order() {
+        use searchlight_rules::ItemClass;
+        let mut defs = test_items();
+        shape(&mut defs, "backpack_small", "Big", (5, 2), ItemClass::Gear);
+        shape(&mut defs, "backpack_large", "Wide", (4, 1), ItemClass::Gear);
+        shape(&mut defs, "bandage", "Small", (1, 1), ItemClass::Tool);
+        let loadout = player(3, 0).with_inventory(vec![
+            Item::Other(ItemId::new("backpack_large")),
+            bandage(),
+            Item::Other(ItemId::new("backpack_small")),
+        ]);
+
+        let shown = gear_with(&loadout, &defs);
+
+        assert_eq!(labels(&shown, INVENTORY), ["Big", "Small", "Wide"]);
+        assert_eq!(
+            cells(&shown, INVENTORY),
+            [Some((0, 0, 5, 2)), Some((5, 0, 1, 1)), Some((0, 2, 4, 1))],
+            "the wide item was placed second but sits below the small one"
+        );
+        assert_eq!(
+            sources_with(&defs, &shown, INVENTORY, &loadout, None),
+            [
+                Some(Source::Inventory(2)),
+                Some(Source::Inventory(1)),
+                Some(Source::Inventory(0)),
+            ]
         );
     }
 
