@@ -14,12 +14,12 @@ use moho_physics::{
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
-    Accuracy, AccuracyTuning, Ballistics, Body, BodyPart, BodyProfile, Contribution, Convergence,
-    Flight, FlightBounds, Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean,
-    LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel,
-    MuzzleOffset, Place, PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel,
-    Stat, VelocityFactor, Verb, Worn, aim_point, arrival_damage, body_pitch, disc_offset,
-    equipment_contributions, leaned_parts, load, load_contributions, load_state, resolve,
+    Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Convergence, Flight,
+    FlightBounds, Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach,
+    LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, MuzzleOffset, Place,
+    PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor,
+    Verb, Worn, aim_point, arrival_damage, body_pitch, disc_offset, equipment_contributions,
+    leaned_parts, load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -1300,53 +1300,41 @@ impl SearchlightSim {
         let state = self.player();
         let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
         let eye = self.leaned_eye(&state);
-        let Some(&RoundStats { ballistics, damage }) = self.round_stats.get(round) else {
+        let Some(&stats) = self.round_stats.get(round) else {
             tracing::warn!(%round, "the round has no stats, nothing is fired");
             return;
         };
-        let launch = ballistics.through_barrel(self.muzzle_velocity_factor);
-        let dealt = arrival_damage(damage, ballistics.muzzle_velocity, launch.muzzle_velocity);
 
         let muzzle = self.muzzle_position(eye, view.forward);
-        // A wall between the eye and the muzzle takes the round: the gun is in it or past it.
-        if let Some(strike) = self.shot_along(eye, muzzle - eye, (muzzle - eye).length()) {
-            if simple {
-                self.land_player_shot(
-                    eye,
-                    strike.point,
-                    Some(strike),
-                    state.position,
-                    dealt,
-                    &mut Vec::new(),
-                );
-            } else {
-                // Nothing is hit on the firing tick: the round leaves the eye for the muzzle
-                // and meets the wall on its first step.
-                let direction = (muzzle - eye).normalize_or(view.forward);
-                self.fly_round(eye, direction, &launch, ballistics, damage, state.position);
-            }
-            return;
-        }
-
-        let aim_hit = self.shot_along(eye, view.forward, self.bounds.reach());
-        let aim = aim_point(
-            eye,
-            view.forward,
-            aim_hit.map(|strike| strike.distance),
-            self.config().convergence,
-        );
-        let direction = self.scattered((aim - muzzle).normalize_or(view.forward));
-        if simple {
-            self.hitscan(muzzle, direction, state.position, dealt);
+        let to_muzzle = muzzle - eye;
+        // A wall between the eye and the muzzle takes the round: the gun is in it or past it. The
+        // round then leaves the eye for the muzzle and meets the wall first, with no spread.
+        let (origin, direction) = if self
+            .shot_along(eye, to_muzzle, to_muzzle.length())
+            .is_some()
+        {
+            (eye, to_muzzle.normalize_or(view.forward))
         } else {
-            self.fly_round(
-                muzzle,
-                direction,
-                &launch,
-                ballistics,
-                damage,
-                state.position,
+            let aim_hit = self.shot_along(eye, view.forward, self.bounds.reach());
+            let aim = aim_point(
+                eye,
+                view.forward,
+                aim_hit.map(|strike| strike.distance),
+                self.config().convergence,
             );
+            let toward_aim = (aim - muzzle).normalize_or(view.forward);
+            (muzzle, self.scattered(toward_aim))
+        };
+        if simple {
+            let launch = stats.ballistics.through_barrel(self.muzzle_velocity_factor);
+            let dealt = arrival_damage(
+                stats.damage,
+                stats.ballistics.muzzle_velocity,
+                launch.muzzle_velocity,
+            );
+            self.hitscan(origin, direction, state.position, dealt);
+        } else {
+            self.fly_round(origin, direction, stats, state.position);
         }
     }
 
@@ -1374,15 +1362,9 @@ impl SearchlightSim {
     }
 
     /// Puts a round in the air at `origin` along `direction`, fired from `from`.
-    fn fly_round(
-        &mut self,
-        origin: Vec3,
-        direction: Vec3,
-        launch: &Ballistics,
-        ballistics: Ballistics,
-        damage: u32,
-        from: Vec3,
-    ) {
+    fn fly_round(&mut self, origin: Vec3, direction: Vec3, stats: RoundStats, from: Vec3) {
+        let RoundStats { ballistics, damage } = stats;
+        let launch = ballistics.through_barrel(self.muzzle_velocity_factor);
         let id = self.next_round_id;
         self.next_round_id = id.wrapping_add(1);
         self.traces.push(RoundTrace {
@@ -1394,7 +1376,7 @@ impl SearchlightSim {
         });
         self.rounds.push(RoundInFlight {
             id,
-            flight: Flight::fired(origin, direction, launch),
+            flight: Flight::fired(origin, direction, &launch),
             ballistics,
             damage,
             shooter: Some(self.player),
@@ -1420,15 +1402,7 @@ impl SearchlightSim {
     /// One ray from `origin` along `direction` to the edge of the flight bounds, resolved on
     /// the spot as a player's shot fired from `from`.
     fn hitscan(&mut self, origin: Vec3, direction: Vec3, from: Vec3, damage: u32) {
-        let strike = resolve_shot(
-            &self.world,
-            ShotRay {
-                origin,
-                direction,
-                range: self.bounds.reach(),
-                ignore: Some(self.player),
-            },
-        );
+        let strike = self.shot_along(origin, direction, self.bounds.reach());
         let end = strike.map_or(origin + direction * self.bounds.reach(), |strike| {
             strike.point
         });
@@ -1682,15 +1656,7 @@ impl SearchlightSim {
         let state = self.player();
         let forward = first_person_view(&state, &state, 1.0, (0.0, 0.0)).forward;
         let eye = self.leaned_eye(&state);
-        let strike = resolve_shot(
-            &self.world,
-            ShotRay {
-                origin: eye,
-                direction: forward,
-                range,
-                ignore: Some(self.player),
-            },
-        );
+        let strike = self.shot_along(eye, forward, range);
         Some((eye, forward, strike))
     }
 
