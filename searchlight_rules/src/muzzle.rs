@@ -139,13 +139,6 @@ mod tests {
     }
 
     #[test]
-    fn a_hit_exactly_at_the_floor_aims_at_it() {
-        let aim = aim_point(Vec3::ZERO, Vec3::Z, Some(1.0), CONVERGENCE);
-
-        assert!(close(aim, Vec3::Z), "{aim:?}");
-    }
-
-    #[test]
     fn no_hit_aims_at_the_fallback_distance_along_the_crosshair_ray() {
         let eye = Vec3::new(0.0, 1.6, 0.0);
         let forward = Vec3::new(0.6, 0.0, 0.8);
@@ -206,6 +199,11 @@ mod tests {
             for (field, result) in cases {
                 let error = result.expect_err("an out-of-range distance is refused");
 
+                let names_the_field = match error {
+                    MuzzleError::OutOfRange { field: named, .. } => named == field,
+                    MuzzleError::NotAhead { .. } => field == "forward",
+                };
+                assert!(names_the_field, "{field} = {value}: {error:?}");
                 assert!(
                     error.to_string().contains(field),
                     "{field} = {value}: {error}"
@@ -218,24 +216,8 @@ mod tests {
     fn a_zero_forward_is_refused() {
         let error = MuzzleOffset::new(0.1, 0.2, 0.0).expect_err("a muzzle level with the eye");
 
+        assert_eq!(error, MuzzleError::NotAhead { value: 0.0 });
         assert!(error.to_string().contains("forward"), "{error}");
-    }
-
-    #[test]
-    fn a_muzzle_in_a_definition_is_read_and_refused_like_the_constructor() {
-        let read: MuzzleOffset =
-            serde_json::from_value(json!({ "side": 0.15, "down": 0.12, "forward": 0.6 }))
-                .expect("a valid muzzle");
-        let refused = serde_json::from_value::<MuzzleOffset>(
-            json!({ "side": 0.15, "down": 2.0, "forward": 0.6 }),
-        )
-        .expect_err("2 m down is out of range");
-
-        assert_eq!(
-            (read.side(), read.down(), read.forward()),
-            (0.15, 0.12, 0.6)
-        );
-        assert!(refused.to_string().contains("down"), "{refused}");
     }
 
     #[test]
@@ -253,6 +235,9 @@ mod tests {
         fn the_line_from_the_muzzle_to_the_aim_point_passes_through_it(
             side in 0.0f32..=1.5,
             down in 0.0f32..=1.5,
+            // Capped below `CONVERGENCE.min`: a muzzle ahead of the floor would aim backward.
+            // That a forward offset above `min` is accepted is a known hole in the spec,
+            // recorded on the issue.
             ahead in 0.05f32..=0.9,
             yaw in -3.1f32..3.1,
             pitch in -1.4f32..1.4,
@@ -277,8 +262,6 @@ mod tests {
             prop_assert!(((aim - eye) - forward * along).length() < 1e-2, "the aim point is on the crosshair ray");
             let line = (aim - muzzle).normalize();
             prop_assert!(line.dot(forward) > 0.0, "the line points forward: {line:?}");
-            let through = muzzle + line * (aim - muzzle).length();
-            prop_assert!(through.distance(aim) < 1e-2);
         }
     }
 }

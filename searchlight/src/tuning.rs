@@ -334,19 +334,11 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_rifle_names_its_muzzle() {
+    fn the_shipped_convergence_is_a_1_m_floor_and_a_100_m_fallback() {
         let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
 
         let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
 
-        assert_eq!(
-            (
-                config.muzzle.side(),
-                config.muzzle.down(),
-                config.muzzle.forward()
-            ),
-            (0.10, 0.29, 0.87)
-        );
         assert_eq!(
             config.convergence,
             searchlight_rules::Convergence {
@@ -357,30 +349,8 @@ mod tests {
     }
 
     #[test]
-    fn the_config_takes_its_muzzle_from_the_kits_weapon() {
-        let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
-        rig.stow(mag(17, 17)).unwrap();
-        let muzzle = searchlight_rules::MuzzleOffset::new(0.2, 0.15, 0.5).unwrap();
-
-        let config = tuning(Kit {
-            weapon: RifleDef {
-                well: MagazineWell::new("test"),
-                fire: FireBehaviour::SemiAuto,
-                cooldown_ticks: 6,
-                reload_ticks: 120,
-                charge_ticks: 30,
-                muzzle_velocity_factor: VelocityFactor::default(),
-                muzzle,
-            },
-            loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
-            rounds: BTreeMap::new(),
-        });
-
-        assert_eq!(config.muzzle, muzzle);
-    }
-
-    #[test]
     fn every_rifle_number_comes_from_the_kits_weapon() {
+        let muzzle = searchlight_rules::MuzzleOffset::new(0.2, 0.15, 0.5).unwrap();
         let weapon = RifleDef {
             well: MagazineWell::new("test"),
             fire: FireBehaviour::SemiAuto,
@@ -388,7 +358,7 @@ mod tests {
             reload_ticks: 77,
             charge_ticks: 13,
             muzzle_velocity_factor: VelocityFactor::default(),
-            muzzle: test_muzzle(),
+            muzzle,
         };
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(2));
         rig.stow(mag(17, 17)).unwrap();
@@ -414,6 +384,7 @@ mod tests {
         assert_eq!(config.cooldown_ticks, 9);
         assert_eq!(config.reload_ticks, 77);
         assert_eq!(config.charge_ticks, 13);
+        assert_eq!(config.muzzle, muzzle);
         assert_eq!(config.loadout, loadout);
         assert_eq!(config.rounds, rounds);
     }

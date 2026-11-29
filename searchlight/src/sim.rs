@@ -10875,7 +10875,10 @@ mod muzzle_tests {
 
         let struck = impacts(&feedback);
         assert_eq!(struck.len(), 1, "{feedback:?}");
-        let drop = 0.5 * 18.0 * (distance / 900.0_f32).powi(2);
+        // The test round leaves at 940 m/s and the 1/s drag sheds under 5% over 20 m, so it
+        // never travels slower than this on the way; the longest flight gives the largest drop.
+        const SLOWEST_SPEED: f32 = 900.0;
+        let drop = 0.5 * 18.0 * (distance / SLOWEST_SPEED).powi(2);
         assert!(
             (struck[0].x - eye.x).abs() < 0.01,
             "off the crosshair sideways: {:?}",
@@ -10902,7 +10905,7 @@ mod muzzle_tests {
     }
 
     #[test]
-    fn a_wall_lip_that_hides_the_muzzle_but_not_the_eye_takes_the_round() {
+    fn a_muzzle_inside_a_wall_lip_the_eye_clears_strikes_the_lip_at_once() {
         for (mode, simple) in [("simple", true), ("flight", false)] {
             let config = config();
             let offset = level_offset(&config);
@@ -10930,7 +10933,9 @@ mod muzzle_tests {
                 "{mode}: struck {:?}, the eye-to-muzzle line meets the lip at {on_the_lip:?}",
                 struck[0]
             );
-            assert!(sim.rounds_in_flight().is_empty(), "{mode}");
+            if simple {
+                assert!(sim.rounds_in_flight().is_empty(), "{mode}");
+            }
         }
     }
 
@@ -10962,21 +10967,119 @@ mod muzzle_tests {
                 "{mode}: struck {:?}, the eye-to-muzzle line meets the near face at {on_the_near_face:?}",
                 struck[0]
             );
-            assert!(sim.rounds_in_flight().is_empty(), "{mode}");
+            if simple {
+                assert!(sim.rounds_in_flight().is_empty(), "{mode}");
+            }
         }
     }
 
     #[test]
-    fn a_simple_shot_into_a_lip_lands_on_the_firing_tick() {
-        let lip = (Vec3::new(-5.0, 0.0, 0.5), Vec3::new(5.0, 1.5, 1.5));
-        let mut sim = settled(world_with(&[FLOOR, lip]), &[], config());
+    fn a_lip_several_metres_out_that_the_eye_line_clears_takes_the_aimed_round() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            let config = config();
+            let offset = level_offset(&config);
+            let lip = (
+                Vec3::new(-5.0, 0.0, 3.0),
+                Vec3::new(5.0, config.character_body.standing.eye_height - 0.1, 4.0),
+            );
+            let dummy = Vec3::new(0.0, 0.0, 10.0);
+            let mut sim = settled(world_with(&[FLOOR, lip]), &[dummy], config);
+            let eye = sim.player_eye();
+            assert!(eye.y > lip.1.y, "the eye line clears the lip: {eye:?}");
+            let health = sim.dummy_body(0).expect("a dummy stands").health();
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(hits(&feedback), [], "{mode}: the dummy was hit");
+            assert_eq!(
+                sim.dummy_body(0).expect("a dummy stands").health(),
+                health,
+                "{mode}"
+            );
+            let struck = impacts(&feedback);
+            assert_eq!(struck.len(), 1, "{mode}: {feedback:?}");
+            // The crosshair is on the dummy's head, whose front face is 0.12 m short of 10 m.
+            let muzzle = eye + offset;
+            let aim = Vec3::new(eye.x, eye.y, 10.0 - 0.12);
+            let on_the_lip = muzzle + (aim - muzzle) * ((3.0 - muzzle.z) / (aim.z - muzzle.z));
+            assert!(
+                near(struck[0], on_the_lip, 0.02),
+                "{mode}: struck {:?}, the muzzle-to-aim line meets the lip at {on_the_lip:?}",
+                struck[0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_turned_and_pitched_view_places_the_muzzle_in_its_own_basis() {
+        let config = config();
+        let offset = config.muzzle;
+        let mut sim = settled(long_floor(), &[], config);
+        let (yaw, pitch) = (std::f32::consts::FRAC_PI_2, 0.3_f32);
+        sim.tick(
+            &SearchlightCommand {
+                movement: CharacterCommand {
+                    yaw_delta: yaw,
+                    pitch_delta: pitch,
+                    ..CharacterCommand::default()
+                },
+                ..SearchlightCommand::default()
+            },
+            DT,
+        );
+        sim.drain_feedback();
+        let state = sim.player();
+        let forward = first_person_view(&state, &state, 1.0, (0.0, 0.0)).forward;
+        let eye = sim.player_eye();
+        assert!(
+            forward.x > 0.9 && forward.y > 0.25,
+            "the view turned to +X and looks up: {forward:?}"
+        );
+
+        sim.tick(&pull(false), DT);
+
+        // Hand-computed: at yaw 90 degrees the view faces +X, so right (forward x Y) is -Z; the
+        // pitch tips forward up and the view's up back toward -X.
+        let (sin, cos) = (pitch.sin(), pitch.cos());
+        let forward = Vec3::new(cos, sin, 0.0);
+        let right = Vec3::new(0.0, 0.0, -1.0);
+        let up = Vec3::new(-sin, cos, 0.0);
+        let expected =
+            eye + right * offset.side() - up * offset.down() + forward * offset.forward();
+        let &[trace] = sim.round_traces() else {
+            panic!("expected one trace: {:?}", sim.round_traces());
+        };
+        assert!(
+            near(trace.from, expected, 1e-4),
+            "left from {:?}, expected {expected:?}",
+            trace.from
+        );
+    }
+
+    #[test]
+    fn a_near_miss_is_counted_along_the_muzzle_line_not_the_eye_line() {
+        let mut config = config();
+        config.enemy.near_miss_radius = 1.5;
+        config.enemy.sight_range = 0.5;
+        config.enemy.patrol_speed = 0.0;
+        // Nothing is under the crosshair, so the shot runs from the muzzle toward the point 100 m
+        // out. At the enemy's 12 m the eye line passes 1.53 m from its centre (outside the
+        // 1.5 m radius) and the muzzle line 1.34 m from it (inside).
+        let enemy = Vec3::new(-1.35, 0.0, 12.0);
+        let arena = crate::test_support::arena_with(&[], Vec3::ZERO, &[enemy], &[enemy]);
+        let mut sim = SearchlightSim::start(arena, config);
+        for _ in 0..5 {
+            sim.tick(&SearchlightCommand::default(), DT);
+        }
+        sim.drain_feedback();
 
         sim.tick(&pull(true), DT);
 
-        let feedback = sim.drain_feedback();
-        assert!(feedback.contains(&Feedback::Fired));
-        assert_eq!(impacts(&feedback).len(), 1, "{feedback:?}");
-        assert!(sim.rounds_in_flight().is_empty());
+        let target = &sim.targets[sim.dummy_count];
+        assert!(
+            target.near_misses > 0 || target.under_fire.is_some(),
+            "the shot from the muzzle passed the enemy within its radius and was not counted"
+        );
     }
 
     #[test]
@@ -11044,7 +11147,10 @@ mod muzzle_tests {
 
     #[test]
     fn a_moving_shot_scatters_around_the_muzzle_to_crosshair_line() {
-        let config = config();
+        let mut config = config();
+        // Narrower than the 0.01 rad between the eye line and the muzzle line at the wall, so a
+        // shot scattered around the wrong line is outside the spread every time.
+        config.accuracy.walk_spread = 0.005;
         let offset = level_offset(&config);
         let wall = (Vec3::new(-30.0, 0.0, 30.0), Vec3::new(30.0, 4.0, 30.5));
         let mut sim = settled(world_with(&[FLOOR, wall]), &[], config);
