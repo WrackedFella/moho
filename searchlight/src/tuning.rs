@@ -71,12 +71,9 @@ pub const SHIPPED_STANCE: StanceTuning = StanceTuning {
     crawl_speed_factor: 0.2,
 };
 
-/// Ticks per second of the fixed-tick simulation.
-const TICKS_PER_SECOND: f32 = 60.0;
-
 /// The ticks a leg of `seconds` takes.
 fn leg_ticks(seconds: f32) -> u16 {
-    (seconds * TICKS_PER_SECOND).round() as u16
+    (seconds * crate::TICK_HZ as f32).round() as u16
 }
 
 /// The body the player sees: it walks from 0.3 m/s, pitches with the view up to 45 degrees
