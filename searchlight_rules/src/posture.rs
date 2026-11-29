@@ -1560,8 +1560,10 @@ mod tests {
     #[test]
     fn a_prone_full_lean_rolls_6_degrees_and_a_crouched_one_the_standing_12() {
         let tuning = tuning();
+        let half = Lean::default().step(Some(LeanSide::Right), LeanReach::FULL, 0.125, &tuning);
         // (the stance, the lean, the roll expected in degrees)
         let rows = [
+            (Stance::Prone, half, 3.0),
             (Stance::Standing, settled(LeanSide::Right), 12.0),
             (Stance::Crouched, settled(LeanSide::Right), 12.0),
             (Stance::Crouched, settled(LeanSide::Left), -12.0),
@@ -1596,36 +1598,38 @@ mod tests {
     #[test]
     fn a_prone_lean_slides_head_torso_and_arms_sideways_without_turning_and_leaves_the_legs() {
         let tuning = tuning();
+        let half = Lean::default().step(Some(LeanSide::Right), LeanReach::FULL, 0.125, &tuning);
+        // (the lean, the slide expected toward the right in metres)
+        let rows = [
+            (settled(LeanSide::Right), 0.2),
+            (settled(LeanSide::Left), -0.2),
+            (half, 0.1),
+            (Lean::default(), 0.0),
+        ];
 
-        for (side, sign) in [(LeanSide::Right, 1.0), (LeanSide::Left, -1.0)] {
+        for (lean, slide) in rows {
             for head_rise in [HEAD_RISE, 0.3] {
-                let offsets = leaned_parts_in(settled(side), Stance::Prone, &tuning, head_rise);
+                let offsets = leaned_parts_in(lean, Stance::Prone, &tuning, head_rise);
 
                 for i in [HEAD, TORSO, LEFT_ARM, RIGHT_ARM] {
                     assert!(
                         offsets[i].rotation.abs_diff_eq(Quat::IDENTITY, 1e-6),
-                        "{side:?} part {i}: turned by {:?}",
+                        "{lean:?} part {i}: turned by {:?}",
                         offsets[i].rotation
                     );
                     assert!(
-                        offsets[i]
-                            .translation
-                            .abs_diff_eq(BODY_RIGHT * (sign * 0.2), 1e-5),
-                        "{side:?} part {i}: slid by {:?}, not 0.2 m {side:?}",
+                        offsets[i].translation.abs_diff_eq(BODY_RIGHT * slide, 1e-5),
+                        "{lean:?} part {i}: slid by {:?}, not {slide} m to the right",
                         offsets[i].translation
                     );
                 }
-                assert_eq!(offsets[LEFT_LEG], PartOffset::NONE, "{side:?}");
-                assert_eq!(offsets[RIGHT_LEG], PartOffset::NONE, "{side:?}");
+                assert_eq!(offsets[LEFT_LEG], PartOffset::NONE, "{lean:?}");
+                assert_eq!(offsets[RIGHT_LEG], PartOffset::NONE, "{lean:?}");
+                if slide == 0.0 {
+                    assert_eq!(offsets, [PartOffset::NONE; 6]);
+                }
             }
         }
-    }
-
-    #[test]
-    fn an_upright_prone_body_has_no_offsets() {
-        let offsets = leaned_parts_in(Lean::default(), Stance::Prone, &tuning(), HEAD_RISE);
-
-        assert_eq!(offsets, [PartOffset::NONE; 6]);
     }
 
     /// The raw material of a proptest room case: a corner's body-frame x and y, how much room it

@@ -3065,6 +3065,57 @@ mod tests {
     }
 
     #[test]
+    fn the_drawn_view_of_a_prone_lean_shifts_0_2_m_and_rolls_6_degrees() {
+        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        config.move_settings.crouch_ticks = 18;
+        config.move_settings.prone_ticks = 42;
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            config,
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let lie_down = SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &lie_down);
+        for _ in 0..120 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        let lean_right = SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &lean_right);
+        }
+        assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
+        assert!(game.sim().player_lean().amount() > 0.99);
+        let mut renderer = SettingsRenderer::default();
+
+        let view = draw_frame(&mut game, &mut renderer);
+
+        let at_rest = {
+            let player = game.sim().player();
+            player.eye_position()
+        };
+        let eye = view.inverse().w_axis.truncate();
+        assert!(
+            (eye.x - at_rest.x + 0.2).abs() < 1e-3,
+            "the eye should sit 0.2 m right, at {eye:?} from {at_rest:?}"
+        );
+        assert!((eye.y - at_rest.y).abs() < 1e-3 && (eye.z - at_rest.z).abs() < 1e-3);
+        let up = view.transpose().col(1).truncate();
+        assert!(
+            (up.x + 6.0_f32.to_radians().sin()).abs() < 1e-3,
+            "the view should roll 6 degrees right, up is {up:?}"
+        );
+    }
+
+    #[test]
     fn a_restart_after_dying_while_leaned_draws_the_first_frame_upright() {
         let mut game = game();
         let mut clock = GameClock::new(0.0, 1.0, 1.0);

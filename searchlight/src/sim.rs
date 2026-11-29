@@ -11755,6 +11755,7 @@ mod tests {
             (BodyPart::Head, Some(BodyPart::Head)),
             (BodyPart::RightArm, Some(BodyPart::RightArm)),
             (BodyPart::LeftLeg, None),
+            (BodyPart::RightLeg, None),
             (BodyPart::LeftArm, None),
         ];
         for (aim_at, outcome) in cases {
@@ -11780,6 +11781,200 @@ mod tests {
                     "{aim_at:?}: a shot reached the player past the crate: {hits:?}"
                 ),
             }
+        }
+    }
+
+    /// What a ray along the body's width strikes first, cast at `above_feet` (in the facing frame
+    /// of a player facing +Z at yaw 0, measured from the feet) from 3 m out on the `from_left`
+    /// side, or on the right when not.
+    fn struck_from_the_side(
+        sim: &SearchlightSim,
+        above_feet: Vec3,
+        from_left: bool,
+    ) -> Option<SurfaceTag> {
+        let position = sim.player().position;
+        let feet = Vec3::new(position.x, 0.0, position.z);
+        let outward = if from_left { Vec3::X } else { Vec3::NEG_X };
+        resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: feet + above_feet + outward * 3.0,
+                direction: -outward,
+                range: 10.0,
+                ignore: None,
+            },
+        )
+        .map(|strike| strike.tag)
+    }
+
+    #[test]
+    fn a_prone_lean_moves_the_head_0_2_m_right_and_leaves_the_legs() {
+        let prone = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let mut sim = prone_on(flat_floor());
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+        assert!(
+            (sim.player_lean().amount() - 1.0).abs() < 1e-4,
+            "the lean never settled"
+        );
+        // At yaw 0 the player's right is -X.
+        let leaned_head = prone[0].offset + Vec3::new(-0.2, 0.0, 0.0);
+
+        let at_leaned_head = struck_from_the_feet(&sim, leaned_head);
+        let at_rest_head = struck_from_the_feet(&sim, prone[0].offset);
+        let at_left_leg = struck_from_the_side(&sim, prone[4].offset, true);
+        let at_right_leg = struck_from_the_side(&sim, prone[5].offset, false);
+
+        assert_eq!(
+            at_leaned_head,
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "a ray at the head 0.2 m to the right"
+        );
+        assert_ne!(
+            at_rest_head,
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "the head was still where the body is not leaned"
+        );
+        assert_eq!(
+            at_left_leg,
+            Some(SurfaceTag::Player(BodyPart::LeftLeg)),
+            "a ray at the left leg's rest position"
+        );
+        assert_eq!(
+            at_right_leg,
+            Some(SurfaceTag::Player(BodyPart::RightLeg)),
+            "a ray at the right leg's rest position"
+        );
+    }
+
+    #[test]
+    fn a_wall_beside_a_prone_player_stops_the_lean_at_the_room_in_prone_shifts() {
+        const FACE: f32 = 0.5;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // At yaw 0 the player's right is -X. The standing body fits, so the wall is met by
+        // crawling toward it.
+        let wall = (
+            Vec3::new(-FACE - 1.0, 0.0, -5.0),
+            Vec3::new(-FACE, 4.0, 5.0),
+        );
+        let mut sim = prone_on(world_with(&[floor, wall]));
+        let crawl = SearchlightCommand {
+            movement: CharacterCommand {
+                right: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        hold(&mut sim, &crawl, 16);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let gap = FACE + sim.player().position.x;
+        assert!(
+            (0.26..0.34).contains(&gap),
+            "the lying player should rest 0.26 to 0.34 m from the wall, at {gap}"
+        );
+        let at_rest = sim.player_eye();
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let moved = (sim.player_eye() - at_rest).length();
+        let room = (gap - 0.15) / 0.2;
+        assert!(
+            sim.player_eye().x > -FACE,
+            "the eye went through the wall: {:?}",
+            sim.player_eye()
+        );
+        assert!(
+            (sim.player_lean().amount() - room).abs() < 0.03,
+            "the lean should use the room {room} (0.15 m clear of the wall, in 0.2 m shifts), \
+             got {}",
+            sim.player_lean().amount()
+        );
+        assert!(
+            (moved - (gap - 0.15)).abs() < 0.01,
+            "the eye should end 0.15 m short of the wall, it moved {moved} of {gap}"
+        );
+    }
+
+    #[test]
+    fn the_lean_blends_between_crouched_and_prone_shifts_over_the_prone_leg() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+        // Right is -X at yaw 0.
+        let sideways = |sim: &SearchlightSim| sim.player().eye_position().x - sim.player_eye().x;
+        assert!(
+            (sideways(&sim) - 0.35).abs() < 1e-3,
+            "the crouched lean should sit 0.35 m out, at {}",
+            sideways(&sim)
+        );
+        let press = SearchlightCommand {
+            prone: true,
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        let held = leaning(Some(LeanSide::Right));
+        let mut offsets = vec![sideways(&sim)];
+        let mut off_the_fraction = Vec::new();
+
+        sim.tick(&press, DT);
+        for tick in 0..(PRONE_TICKS + 5) {
+            let fraction = sim.leg_fraction();
+            let offset = sideways(&sim);
+            if (offset - (0.35 - 0.15 * fraction)).abs() > 2e-3 {
+                off_the_fraction.push((tick, fraction, offset));
+            }
+            offsets.push(offset);
+            sim.tick(&held, DT);
+        }
+
+        let one_tick = 0.15 / PRONE_TICKS as f32;
+        for (tick, pair) in offsets.windows(2).enumerate() {
+            assert!(
+                pair[1] <= pair[0] + 1e-4,
+                "tick {tick}: the shift grew from {} to {}",
+                pair[0],
+                pair[1]
+            );
+            assert!(
+                pair[0] - pair[1] <= one_tick + 5e-4,
+                "tick {tick}: the shift jumped from {} to {}, more than one tick's {one_tick}",
+                pair[0],
+                pair[1]
+            );
+        }
+        assert!(
+            off_the_fraction.is_empty(),
+            "the shift left the leg fraction on (tick, fraction, shift): {off_the_fraction:?}"
+        );
+        let last = offsets.last().copied().expect("ticks were recorded");
+        assert!(
+            (last - 0.2).abs() < 1e-3,
+            "the lean should settle 0.2 m out, at {last}"
+        );
+    }
+
+    #[test]
+    fn the_muzzle_rolls_with_the_lean_of_the_stance() {
+        // (the stance's sim, the roll of a full lean expected in degrees)
+        let rows = [
+            ("crouched", crouched_on(flat_floor()), 12.0_f32),
+            ("prone", prone_on(flat_floor()), 6.0_f32),
+        ];
+
+        for (stance, mut sim, degrees) in rows {
+            let angle = |sim: &SearchlightSim| {
+                let offset = sim.muzzle_position(Vec3::ZERO, Vec3::Z);
+                offset.y.atan2(offset.x)
+            };
+            let upright = angle(&sim);
+
+            hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+            let rolled = (angle(&sim) - upright).abs().to_degrees();
+            assert!(
+                (rolled - degrees).abs() < 0.1,
+                "{stance}: the muzzle rolled {rolled} degrees, expected {degrees}"
+            );
         }
     }
 }
