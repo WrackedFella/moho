@@ -1,6 +1,6 @@
 //! Load: what the player carries, set against what they can carry.
 
-use crate::carried::loadout_items;
+use crate::carried::{Carried, loadout_items};
 use crate::item::{ItemDef, ItemId};
 use crate::loadout::Loadout;
 use crate::stats::{Contribution, SourceLabel, Stat, UnknownItem, Verb};
@@ -99,8 +99,20 @@ pub fn load<'a>(
     weapon: &ItemId,
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
 ) -> Result<f32, UnknownItem> {
+    weigh(loadout_items(loadout, weapon), lookup)
+}
+
+/// The kilograms of `carried`: each id's weight times its count.
+///
+/// # Errors
+///
+/// [`UnknownItem`] when an id has no definition through `lookup`.
+pub fn weigh<'a>(
+    carried: impl IntoIterator<Item = Carried>,
+    lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+) -> Result<f32, UnknownItem> {
     let mut total = 0.0;
-    for (id, count) in loadout_items(loadout, weapon) {
+    for (id, count) in carried {
         let def = lookup(&id).ok_or_else(|| UnknownItem { id: id.clone() })?;
         total += def.weight * count as f32;
     }
@@ -151,7 +163,7 @@ pub fn load_contributions(state: LoadState, slowed_scale: f32) -> Vec<Contributi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::{Item, RoundStack};
+    use crate::inventory::Item;
     use crate::item::ItemDef;
     use crate::rifle::Rifle;
     use crate::rig::Rig;
@@ -172,12 +184,15 @@ mod tests {
             carry_capacity_per_strength: 3.0,
             movement_speed: 1.0,
             stamina_pool: 5.0,
+            recovery_per_second: 1.0,
+            restart_fraction: 0.25,
             slowed_scale: 0.7,
             thresholds: THRESHOLDS,
         }
     }
 
-    fn def(value: Value) -> ItemDef {
+    fn def(mut value: Value) -> ItemDef {
+        value["name"] = json!("Thing");
         serde_json::from_value(value).expect("the test definition is valid")
     }
 
@@ -409,10 +424,7 @@ mod tests {
             .with_backpack(id("pack"))
             .with_inventory(vec![
                 ballast("bandage"),
-                Item::Rounds(RoundStack {
-                    round: id("ball"),
-                    count: 10,
-                }),
+                Item::AmmoBox(crate::test_support::ammo_box("ball", 10)),
                 Item::Magazine(mag_of("mag2", "rifle", 30, 4)),
                 Item::Rig(id("rig2")),
             ]);
@@ -423,6 +435,72 @@ mod tests {
         // 0.25 and 30 rounds 0.36; pack 0.9; bandage 0.05; 10 loose rounds 0.12; inventory mag
         // 0.25 and 4 rounds 0.048; spare rig 1.2.
         assert!((total - 8.148).abs() < 1e-3, "carried {total} kg");
+    }
+
+    #[test]
+    fn a_box_weighs_its_rounds() {
+        let items = items(&[("ball", weighing(0.012))]);
+        let loadout = loadout(
+            0,
+            vec![Item::AmmoBox(crate::test_support::ammo_box("ball", 10))],
+        );
+
+        let total = carried(&items, &loadout);
+
+        assert!((total - 0.12).abs() < 1e-4, "carried {total} kg");
+    }
+
+    #[test]
+    fn weigh_sums_each_carried_id_by_its_count() {
+        let items = items(&[("plate", weighing(2.0)), ("round", weighing(0.25))]);
+        let carried = vec![(id("plate"), 1), (id("round"), 3), (id("plate"), 2)];
+
+        let total = weigh(carried, |item| items.get(item));
+
+        assert_eq!(total, Ok(2.0 + 0.75 + 4.0));
+    }
+
+    #[test]
+    fn weigh_of_nothing_is_zero_and_of_an_undefined_id_is_an_error_naming_it() {
+        let items = items(&[("plate", weighing(2.0))]);
+
+        let nothing = weigh(Vec::new(), |item| items.get(item));
+        let missing = weigh(vec![(id("plate"), 1), (id("ghost"), 2)], |item| {
+            items.get(item)
+        });
+
+        assert_eq!(nothing, Ok(0.0));
+        assert_eq!(missing, Err(UnknownItem { id: id("ghost") }));
+    }
+
+    #[test]
+    fn load_is_weigh_of_the_loadout_items() {
+        let items = items(&[
+            ("rifle", weighing(3.4)),
+            ("mag", weighing(0.25)),
+            ("ball", weighing(0.012)),
+            ("rig", weighing(1.2)),
+            ("bandage", weighing(0.05)),
+        ]);
+        let loadout = loadout(
+            10,
+            vec![
+                ballast("bandage"),
+                Item::AmmoBox(crate::test_support::ammo_box("ball", 5)),
+            ],
+        );
+
+        let weighed = weigh(loadout_items(&loadout, &id("rifle")), |item| {
+            items.get(item)
+        });
+
+        // rifle 3.4; its magazine 0.25 and 10 rounds (9 in it, 1 chambered) 0.12; rig 1.2;
+        // bandage 0.05; 5 loose rounds 0.06.
+        let by_hand = 5.08;
+        let weighed = weighed.expect("every item is defined");
+        assert!((weighed - by_hand).abs() < 1e-4, "weigh gave {weighed} kg");
+        let loaded = carried(&items, &loadout);
+        assert!((loaded - by_hand).abs() < 1e-4, "load gave {loaded} kg");
     }
 
     #[test]

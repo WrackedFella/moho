@@ -334,6 +334,8 @@ pub fn label(action: SearchlightAction) -> &'static str {
         SearchlightAction::Use => "Use",
         SearchlightAction::Inventory => "Inventory",
         SearchlightAction::Character => "Character",
+        SearchlightAction::Sprint => "Sprint",
+        SearchlightAction::Crouch => "Crouch",
         SearchlightAction::Aim => "Aim",
     }
 }
@@ -1333,6 +1335,7 @@ mod tests {
             );
             let mut by_pick = draft();
             by_pick.capture(SearchlightAction::Jump, Slot::Secondary, Input::Key(key));
+            by_pick.replace();
             let bare = by_pick.bindings();
 
             let captured =

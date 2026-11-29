@@ -15,6 +15,7 @@ pub mod lists;
 pub mod menu;
 pub mod paint_map;
 pub mod settings;
+pub mod shape;
 pub mod text;
 
 pub use apply::{
@@ -31,4 +32,5 @@ pub use lists::{
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
 pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
+pub use shape::{Border, Dot, ScreenShape, ScreenShapeError, ShapeKind};
 pub use text::{Anchor, ScreenText, ScreenTextError};

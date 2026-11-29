@@ -61,9 +61,13 @@ setup_credentials() {
     export GIT_TERMINAL_PROMPT=0
     if [ -n "$token" ]; then
         encoded=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')
-        export GIT_CONFIG_COUNT=1
+        # The empty first value resets any extraheader already configured (actions/checkout
+        # leaves its GITHUB_TOKEN one), so github.com never sees two Authorization headers.
+        export GIT_CONFIG_COUNT=2
         export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
-        export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $encoded"
+        export GIT_CONFIG_VALUE_0=
+        export GIT_CONFIG_KEY_1=http.https://github.com/.extraheader
+        export GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $encoded"
     fi
 }
 
@@ -249,7 +253,7 @@ st_shim_logging() {
     cat >"$1/git" <<EOF
 #!/bin/bash
 printf '%s\n' "\$*" >> "$2.args"
-printf '%s|%s|%s|%s\n' "\${GIT_CONFIG_COUNT:-}" "\${GIT_CONFIG_KEY_0:-}" "\${GIT_CONFIG_VALUE_0:-}" "\${GIT_TERMINAL_PROMPT:-}" >> "$2.env"
+printf '%s|%s|[%s]|%s|%s|%s\n' "\${GIT_CONFIG_COUNT:-}" "\${GIT_CONFIG_KEY_0:-}" "\${GIT_CONFIG_VALUE_0:-}" "\${GIT_CONFIG_KEY_1:-}" "\${GIT_CONFIG_VALUE_1:-}" "\${GIT_TERMINAL_PROMPT:-}" >> "$2.env"
 printf '%s\n' "\$*" >> "$2.calls"
 exec "$REAL_GIT" "\$@"
 EOF
@@ -530,9 +534,9 @@ case_token_reaches_git_as_extraheader() {
     PATH="$D/shim:$PATH" SEARCHLIGHT_ASSETS_TOKEN=$TOKEN st_run fetch --lock "$LOCK" --dest "$DEST"
 
     st_expect_rc 0
-    want="1|http.https://github.com/.extraheader|AUTHORIZATION: basic $B64|0"
+    want="2|http.https://github.com/.extraheader|[]|http.https://github.com/.extraheader|AUTHORIZATION: basic $B64|0"
     if ! grep -F -q -- "$want" "$D/log.env" 2>/dev/null; then
-        st_fail "no git call carried the extraheader and GIT_TERMINAL_PROMPT=0"
+        st_fail "no git call reset the existing extraheader, then carried ours, with GIT_TERMINAL_PROMPT=0"
     fi
     if ! paste -d '#' "$D/log.args" "$D/log.env" 2>/dev/null | grep -F -- "$want" | grep -q 'clone'; then
         st_fail "the clone call did not carry the extraheader"
@@ -705,7 +709,7 @@ self_test() {
     REAL_GIT=$(command -v git)
     T=$(mktemp -d "${TMPDIR:-/tmp}/assets-fetch-test.XXXXXX") || exit 2
     trap 'rm -rf "$T"' EXIT
-    unset SEARCHLIGHT_ASSETS_TOKEN CI GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
+    unset SEARCHLIGHT_ASSETS_TOKEN CI GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1
     export GIT_TERMINAL_PROMPT=0
     export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com
     export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com

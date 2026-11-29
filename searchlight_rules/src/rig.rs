@@ -133,6 +133,11 @@ impl Rig {
         self.slots[index].take().map(|magazine| (index, magazine))
     }
 
+    /// The magazine in `slot`, to change in place; `None` when the slot is free or out of range.
+    pub(crate) fn slot_mut(&mut self, slot: usize) -> Option<&mut Magazine> {
+        self.slots.get_mut(slot)?.as_mut()
+    }
+
     /// Takes the magazine out of `slot`; `None` when the slot is free or out of range.
     pub(crate) fn take_slot(&mut self, slot: usize) -> Option<Magazine> {
         self.slots.get_mut(slot)?.take()

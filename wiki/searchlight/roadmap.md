@@ -45,6 +45,7 @@ Order is the GDD's: systems arrive in the order they create costs, so the ledger
 | P.11 | FPS-F21 difficulty page and presets (draft; after the prototype gate, [section 12.1](#121-difficulty-settings-gdd-415)) | none |
 | P.12 | [FPS-F23](https://github.com/WrackedFella/moho/issues/1036) loot pips, look-at panel and hold-to-use (beside FPS-M3); hold-to-equip moved to FPS-F7 as FPS-F7-11 #1041 | ENG-F55 [#1047](https://github.com/WrackedFella/moho/issues/1047) world-anchored HUD shapes (row 3.4m, not fast-tracked): -01 #1048, -02 #1049 |
 | P.13 | FPS-F26 grounded feet (beside FPS-M3, after FPS-F12-02; not a gate item) | engine request [#1130](https://github.com/WrackedFella/moho/issues/1130) |
+| P.14 | [FPS-F27](https://github.com/WrackedFella/moho/issues/1220) art-skinned UI (later: after the basic layout of FPS-F19 and FPS-F25 is playtested; not a gate item; [section 11.2](#112-later-art-skinned-ui)) | engine requests to be filed: skin roles, 9-slice frames, fonts, images in cells, keycaps, bars (none yet) |
 
 Beside every milestone, not a gate item: [FPS-F22](https://github.com/WrackedFella/moho/issues/1021) sim math, moving the Searchlight sim's call sites onto the engine's deterministic math one file per card (#1024 shot spread, #1025 enemy brain, #1026 sim, #1027 lean), so co-op prediction and scripted runs match on every OS. Engine side ENG-F45-04 [#1028](https://github.com/WrackedFella/moho/issues/1028) (`sim_math::tan`), which #1024 waits on.
 
@@ -198,6 +199,14 @@ Which feature owns each inventory, rig and equipment concern (Justin, 2026-11-26
 - **Engine:** assemble a level from pieces (GDD §10 item 13), filed as an engine request when this is drafted.
 - **Cut lines:** generated terrain, free-form layout outside the kit's connection points.
 
+## 11.2 Later: art-skinned UI
+
+- **Outcome:** inventory, loot, equipment and tooltip screens draw from artist-made art (framed panels, item icons, stat bars, keycaps, fonts) in `searchlight-assets`; a missing skin file falls back to the flat look (FPS-F27 [#1220](https://github.com/WrackedFella/moho/issues/1220), Justin, 2026-11-29).
+- **Entry gate:** the basic UI layout (FPS-F19 #930, FPS-F25 #1124) built and playtested flat. Until then the paper-doll, tooltip and key-bar engine requests draw by role and colour token, not literals.
+- **Engine:** skin roles and tokens, 9-slice frames, fonts from assets, images in cells, keycaps, bars and pips, a skin check; filed as engine requests when this is drafted.
+- **Art:** skin first, then icons (rendered from the glb models where one exists, drawn otherwise); the artist spec sheet and `ui/` conventions can be written any time.
+- **Cut lines:** gamepad glyphs, animated UI, HUD and menu reskin until the inventory skin is proven.
+
 ## 12 Engine requests from this line
 
 The engine lane designs the answers.
@@ -230,7 +239,8 @@ The engine lane designs the answers.
 | [#1060](https://github.com/WrackedFella/moho/issues/1060) a game setting with named choices | not yet answered | FPS-M2: FPS-F24-05 #632 Default reload; FPS-F20-01 #922 |
 | [#955](https://github.com/WrackedFella/moho/issues/955) ground scatter by surface and detail levels for distant models | ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) scatter (row 3.4j), ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963) detail levels (row 3.4k), ENG-M3, ready by FPS-M3 entry (accepted 2026-11-25) | FPS-M3 first large map; a painted density mask needs an FPS-F16 density-channel export |
 | [#1035](https://github.com/WrackedFella/moho/issues/1035) HUD elements tied to world points; translucent panels with cut corners, fades and slides | ENG-F55 [#1047](https://github.com/WrackedFella/moho/issues/1047), ENG-M3 row 3.4m (accepted and reshaped 2026-11-26: parts, not a panel widget; deferred: edge arrows, concave or rounded shapes) | FPS-F23 (beside FPS-M3); not fast-tracked |
-| [#1130](https://github.com/WrackedFella/moho/issues/1130) a character's feet meet uneven ground after its clip poses it | not yet answered | FPS-M3: FPS-F26 grounded feet (beside the milestone); not fast-tracked |
+| [#1130](https://github.com/WrackedFella/moho/issues/1130) a character's feet meet uneven ground after its clip poses it | ENG-F39-12 [#1132](https://github.com/WrackedFella/moho/issues/1132) (row 3.4n, PR #1178, merged) | FPS-M3: FPS-F26 grounded feet [#1183](https://github.com/WrackedFella/moho/issues/1183), first card FPS-F26-01 [#1190](https://github.com/WrackedFella/moho/issues/1190) (beside the milestone); not fast-tracked |
+| [#1182](https://github.com/WrackedFella/moho/issues/1182) a character's upper body turns toward its aim while its legs keep their own facing | ENG-F39-13 [#1191](https://github.com/WrackedFella/moho/issues/1191), ENG-M2 row 2.22.1 (accepted and fast-tracked 2026-11-29): the aim chain takes a second angle, an aim yaw from the legs' facing, stacking with #964 pitch, #944 clips and #1132 feet | FPS-F8-14 [#1189](https://github.com/WrackedFella/moho/issues/1189) (blocked until #1191 merges) |
 
 New requests come from FPS-M3 onward (workbench interaction, save kinds, level switching). File them when a milestone's feature is drafted.
 

@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use moho_physics::{CharacterBody, Hull, HullShape, MoveSettings, Stature};
 use searchlight_rules::{
     AccuracyTuning, BodyPart, BodyProfile, Carried, Convergence, Grade, HeldBodyTuning, ItemId,
-    Kit, LeanTuning, LoadThresholds, PlayerDef, Remains, RoundStats, loadout_items, remains_items,
+    Kit, LeanTuning, LoadThresholds, PlayerDef, Remains, RoundStats, StanceTuning, loadout_items,
+    remains_items,
 };
 
 use moho_core::content::ContentRoots;
@@ -25,7 +26,14 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
         },
         eye_height: 1.63,
     },
-    crouched: None,
+    crouched: Some(Stature {
+        hull: Hull {
+            shape: HullShape::Capsule,
+            radius: 0.405,
+            length: 1.15,
+        },
+        eye_height: 1.05,
+    }),
     prone: None,
     lean: moho_physics::Lean {
         upright: moho_physics::LeanReach {
@@ -50,6 +58,9 @@ pub const SHIPPED_CONVERGENCE: Convergence = Convergence {
 /// The player's walking speed in metres per second, before load and lean slow it.
 pub const SHIPPED_WALK_SPEED: f32 = 6.0;
 
+/// The player's sprinting speed in metres per second, before load and lean slow it.
+pub const SHIPPED_SPRINT_SPEED: f32 = 9.0;
+
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees, blends in over
 /// 0.25 s, and halves walking speed while held.
 pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
@@ -58,6 +69,20 @@ pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
     blend_seconds: 0.25,
     speed_factor: 0.5,
 };
+
+/// The player's stances: a stand-or-crouch leg takes 0.3 s, a crouch-or-prone leg 0.7 s, and
+/// walking crouched or prone is half and a fifth of walking speed.
+pub const SHIPPED_STANCE: StanceTuning = StanceTuning {
+    crouch_seconds: 0.3,
+    prone_seconds: 0.7,
+    crouch_speed_factor: 0.5,
+    crawl_speed_factor: 0.2,
+};
+
+/// The ticks a leg of `seconds` takes.
+fn leg_ticks(seconds: f32) -> u16 {
+    (seconds * crate::TICK_HZ as f32).round() as u16
+}
 
 /// The body the player sees: it walks from 0.3 m/s, pitches with the view up to 45 degrees
 /// either way, and stands with its head bone 0.10 m behind the eye.
@@ -75,6 +100,8 @@ pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {
     carry_capacity_per_strength: 3.0,
     movement_speed: 1.0,
     stamina_pool: 5.0,
+    recovery_per_second: 1.0,
+    restart_fraction: 0.25,
     slowed_scale: 0.7,
     thresholds: LoadThresholds {
         slowed: 0.6,
@@ -85,6 +112,9 @@ pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {
 
 /// Ticks the rig strip stays up after a reload or switch.
 pub const STRIP_FADE_TICKS: u32 = 180;
+
+/// Ticks one round takes to load from an ammo box: 0.75 s.
+pub const LOAD_TICKS: u32 = 45;
 
 /// Ticks a search of a dead enemy takes: 1.5 s.
 pub const SEARCH_TICKS: u32 = 90;
@@ -134,10 +164,11 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             jump_speed: 6.5,
             max_velocity: 90.0,
             autohop: false,
-            crouch_ticks: 0,
-            prone_ticks: 0,
+            crouch_ticks: leg_ticks(SHIPPED_STANCE.crouch_seconds),
+            prone_ticks: leg_ticks(SHIPPED_STANCE.prone_seconds),
             lean_ticks: 0,
         },
+        sprint_speed: SHIPPED_SPRINT_SPEED,
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds,
@@ -157,6 +188,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         enemy: EnemyTuning::default(),
         enemy_aim_at: BodyPart::Torso,
         lean: SHIPPED_LEAN,
+        stance: SHIPPED_STANCE,
         held_body: SHIPPED_HELD_BODY,
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
@@ -164,7 +196,10 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             per_shot: 0.015,
             fire_cap: 0.03,
             total_cap: 0.05,
+            kick_per_shot: 0.02,
+            kick_cap: 0.05,
         },
+        load_ticks: LOAD_TICKS,
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
         body_radius: BODY_RADIUS,
@@ -409,6 +444,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_shipped_shot_kicks_more_than_one_shipped_cooldown_sheds_so_a_burst_climbs() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+        let accuracy = config.accuracy;
+
+        let shed = accuracy.kick_cap / accuracy.settle_seconds
+            * config.cooldown_ticks as f32
+            * crate::test_support::DT;
+
+        assert!(
+            accuracy.kick_per_shot > shed,
+            "a shot kicks {} and a cooldown sheds {shed}",
+            accuracy.kick_per_shot
+        );
+        assert!(
+            accuracy.kick_per_shot <= accuracy.kick_cap,
+            "one shot kicks {} past the cap {}",
+            accuracy.kick_per_shot,
+            accuracy.kick_cap
+        );
+    }
+
     fn config_with_barrel(factor: f32) -> SimConfig {
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
         rig.stow(mag(17, 17)).unwrap();
@@ -455,7 +513,8 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_body_is_sources_0_81_m_wide_1_83_m_tall_capsule_with_its_eye_at_1_63_m() {
+    fn the_shipped_standing_body_is_sources_0_81_m_wide_1_83_m_tall_capsule_with_its_eye_at_1_63_m()
+    {
         let config = shipped_config();
 
         assert_eq!(
@@ -469,7 +528,7 @@ mod tests {
                     },
                     eye_height: 1.63,
                 },
-                crouched: None,
+                crouched: config.character_body.crouched,
                 prone: None,
                 lean: moho_physics::Lean::default(),
             }
@@ -575,5 +634,29 @@ mod tests {
         assert!((config.lean.roll - 12.0_f32.to_radians()).abs() < 1e-6);
         assert_eq!(config.lean.blend_seconds, 0.25);
         assert_eq!(config.lean.speed_factor, 0.5);
+    }
+
+    #[test]
+    fn the_shipped_body_crouches_to_a_1_15_m_capsule_with_its_eye_at_1_05_m() {
+        let config = shipped_config();
+
+        assert_eq!(
+            config.character_body.crouched,
+            Some(Stature {
+                hull: Hull {
+                    shape: HullShape::Capsule,
+                    radius: 0.405,
+                    length: 1.15,
+                },
+                eye_height: 1.05,
+            })
+        );
+    }
+
+    #[test]
+    fn the_shipped_crouch_leg_takes_18_ticks() {
+        let config = shipped_config();
+
+        assert_eq!(config.move_settings.crouch_ticks, 18);
     }
 }

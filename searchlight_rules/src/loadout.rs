@@ -1,11 +1,12 @@
 //! One player's carried state: the rifle in hand, the rig that feeds it, the backpack worn and
 //! the inventory of everything else.
 
-use crate::inventory::{Item, MoveRefused, Place, Remains, Source, WearRefused};
+use crate::inventory::{AmmoBox, Item, MoveRefused, Place, Remains, Source, WearRefused};
 use crate::item::{ItemDef, ItemId, ItemKind, RigSpec, SlotKind};
 use crate::magazine::Magazine;
 use crate::rifle::{Rifle, Shot};
 use crate::rig::Rig;
+use thiserror::Error;
 
 /// What a successful wear changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +26,38 @@ impl Worn {
             Gear::Backpack(_) => Self::Backpack,
         })
     }
+}
+
+/// What follows the round [`Loadout::load_one`] just loaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadStep {
+    /// The magazine has room and the box has rounds: another can follow.
+    Loaded,
+    /// The magazine is now full.
+    MagazineFull,
+    /// The box is now empty and has left the inventory.
+    BoxEmptied,
+}
+
+/// Why a load step was refused. A refused step changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum LoadRefused {
+    /// The magazine's place or the box's index holds nothing.
+    #[error("nothing there to load")]
+    NoSuchItem,
+    /// The place named as the magazine holds something else.
+    #[error("that is not a magazine")]
+    NotAMagazine,
+    /// The index named as the box holds something else.
+    #[error("that is not an ammo box")]
+    NotABox,
+    /// The box's round is of another caliber than the magazine's.
+    #[error("the rounds are of another caliber")]
+    WrongCaliber,
+    /// The magazine is already full.
+    #[error("the magazine is full")]
+    Full,
 }
 
 /// An inventory item that can be worn, with what wearing it needs.
@@ -194,6 +227,127 @@ impl Loadout {
         }
     }
 
+    /// Moves the top round of the box at inventory index `from` onto the magazine at
+    /// `magazine` (an inventory or rig-slot source), looking definitions up through `lookup`.
+    /// A box this empties is removed from the inventory.
+    ///
+    /// # Errors
+    ///
+    /// A [`LoadRefused`] when either place holds nothing or the wrong kind, the round is of
+    /// another caliber (or has no round definition through `lookup`), or the magazine is full.
+    /// A refused step changes nothing. A box emptied on the step that fills the magazine
+    /// reports [`LoadStep::BoxEmptied`].
+    pub fn load_one<'a>(
+        &mut self,
+        magazine: Source,
+        from: usize,
+        lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    ) -> Result<LoadStep, LoadRefused> {
+        self.check_load(magazine, from, lookup)?;
+
+        // The round goes onto the magazine before the box gives it up, so no path takes a round
+        // out and then fails to place it. `check_load` found both places and room for the round.
+        let round = self
+            .box_mut(from)
+            .expect("check_load found the box")
+            .round()
+            .clone();
+        let target = self
+            .magazine_mut(magazine)
+            .expect("check_load found the magazine");
+        target.load(round).expect("check_load found room");
+        let full = target.is_full();
+        let (_, more) = self
+            .box_mut(from)
+            .expect("check_load found the box")
+            .take_one();
+        if !more {
+            self.inventory.remove(from);
+            return Ok(LoadStep::BoxEmptied);
+        }
+        Ok(if full {
+            LoadStep::MagazineFull
+        } else {
+            LoadStep::Loaded
+        })
+    }
+
+    /// Whether [`Self::load_one`] would move a round from the box at inventory index `from` onto
+    /// the magazine at `magazine`, changing nothing.
+    ///
+    /// # Errors
+    ///
+    /// The [`LoadRefused`] that `load_one` would give, checked in this order: the box's place,
+    /// the magazine's place and kind, the box's kind, the caliber, then room.
+    pub fn check_load<'a>(
+        &self,
+        magazine: Source,
+        from: usize,
+        lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    ) -> Result<(), LoadRefused> {
+        let held = self.inventory.get(from).ok_or(LoadRefused::NoSuchItem)?;
+        let target = self
+            .magazine(magazine)
+            .ok_or_else(|| self.why_no_magazine(magazine))?;
+        let Item::AmmoBox(held) = held else {
+            return Err(LoadRefused::NotABox);
+        };
+        match lookup(held.round()).map(|def| &def.kind) {
+            Some(ItemKind::Round(spec)) if target.accepts(spec) => {}
+            _ => return Err(LoadRefused::WrongCaliber),
+        }
+        if target.is_full() {
+            return Err(LoadRefused::Full);
+        }
+        Ok(())
+    }
+
+    /// The magazine in the inventory or a rig slot that `source` names; `None` for a place that
+    /// holds none, and for any other kind of source.
+    #[must_use]
+    pub fn magazine(&self, source: Source) -> Option<&Magazine> {
+        match source {
+            Source::Inventory(index) => match self.inventory.get(index) {
+                Some(Item::Magazine(magazine)) => Some(magazine),
+                _ => None,
+            },
+            Source::MagazineSlot(slot) => self.rig.slots().get(slot)?.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// [`Self::magazine`], to change in place.
+    fn magazine_mut(&mut self, source: Source) -> Option<&mut Magazine> {
+        match source {
+            Source::Inventory(index) => match self.inventory.get_mut(index) {
+                Some(Item::Magazine(magazine)) => Some(magazine),
+                _ => None,
+            },
+            Source::MagazineSlot(slot) => self.rig.slot_mut(slot),
+            _ => None,
+        }
+    }
+
+    /// The ammo box at inventory index `index`, to change in place.
+    fn box_mut(&mut self, index: usize) -> Option<&mut AmmoBox> {
+        match self.inventory.get_mut(index) {
+            Some(Item::AmmoBox(held)) => Some(held),
+            _ => None,
+        }
+    }
+
+    /// Why [`Self::magazine`] found nothing at `source`: the place is empty, or holds something
+    /// else.
+    fn why_no_magazine(&self, source: Source) -> LoadRefused {
+        match source {
+            Source::Inventory(index) if self.inventory.get(index).is_none() => {
+                LoadRefused::NoSuchItem
+            }
+            Source::MagazineSlot(_) => LoadRefused::NoSuchItem,
+            _ => LoadRefused::NotAMagazine,
+        }
+    }
+
     /// What `from` holds, if anything.
     fn held(&self, body: Option<&Remains>, from: Source) -> Option<Held> {
         let in_slot = |slots: &[Option<Magazine>], index: usize| {
@@ -267,22 +421,25 @@ impl Loadout {
     /// Takes the next fitting magazine from the rig and puts the ejected one in the slot
     /// that frees. Returns `false`, changing nothing, when no magazine fits.
     pub fn reload(&mut self) -> bool {
+        self.reload_into_slot().is_some()
+    }
+
+    /// [`Self::reload`], giving the rig slot the ejected magazine went into, or `None`, changing
+    /// nothing, when no magazine fits.
+    pub fn reload_into_slot(&mut self) -> Option<usize> {
         let rifle = &mut self.rifle;
-        let Some((slot, spare)) = self.rig.take_next(|m| rifle.fits(m)) else {
-            return false;
-        };
+        let (slot, spare) = self.rig.take_next(|m| rifle.fits(m))?;
         let Ok(ejected) = rifle.reload(spare) else {
             unreachable!("take_next only yields magazines that fit the rifle");
         };
         self.rig.put(slot, ejected);
-        true
+        Some(slot)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::RoundStack;
     use crate::item::ItemId;
     use crate::magazine::Magazine;
     use crate::rifle::{Rifle, Shot};
@@ -398,6 +555,44 @@ mod tests {
             loadout.rig().slots(),
             [Some(wrong), Some(mag_of("spent", "rifle", 30, 9))]
         );
+    }
+
+    #[test]
+    fn reload_into_slot_names_the_slot_the_ejected_magazine_went_into() {
+        let mut loadout = loadout(
+            mag_of("spent", "rifle", 30, 10),
+            &[None, None, Some(full("fresh"))],
+        );
+
+        let slot = loadout.reload_into_slot();
+
+        assert_eq!(slot, Some(2));
+        assert_eq!(
+            loadout.rig().slots()[2],
+            Some(mag_of("spent", "rifle", 30, 9))
+        );
+    }
+
+    #[test]
+    fn reload_into_slot_follows_the_cycle_through_each_slot() {
+        let mut loadout = loadout(
+            full("r"),
+            &[Some(full("a")), Some(full("b")), Some(full("c"))],
+        );
+
+        let slots: Vec<Option<usize>> = (0..4).map(|_| loadout.reload_into_slot()).collect();
+
+        assert_eq!(slots, [Some(0), Some(1), Some(2), Some(0)]);
+    }
+
+    #[test]
+    fn reload_into_slot_with_nothing_to_load_is_none_and_changes_nothing() {
+        let mut loadout = loadout(mag_of("spent", "rifle", 30, 10), &[None, None]);
+        let before = loadout.clone();
+
+        assert_eq!(loadout.reload_into_slot(), None);
+
+        assert_eq!(loadout, before);
     }
 
     #[test]
@@ -575,10 +770,11 @@ mod tests {
         match kind {
             0 => Item::Magazine(mag_of(&item, "rifle", 30, partial)),
             1 => Item::Other(id(&item)),
-            2 => Item::Rounds(RoundStack {
-                round: id(&item),
-                count: 5 + u32::try_from(n).unwrap(),
-            }),
+            2 => Item::AmmoBox(crate::test_support::ammo_box_of(
+                &item,
+                5 + u32::try_from(n).unwrap(),
+                1000,
+            )),
             3 => Item::Weapon(rifle_with(mag_of(
                 &format!("{item}_in"),
                 "rifle",
@@ -673,10 +869,7 @@ mod tests {
         let others = [
             bandage(),
             Item::Weapon(rifle_with(full("in_rifle"))),
-            Item::Rounds(RoundStack {
-                round: id("ball"),
-                count: 30,
-            }),
+            Item::AmmoBox(crate::test_support::ammo_box("ball", 20)),
             Item::Rig(id("spare_rig")),
         ];
         for item in others {
@@ -885,7 +1078,7 @@ mod tests {
                     rifle.magazine().rounds()
                 )),
                 Item::Magazine(m) => out.push(format!("mag {} {}", m.item(), m.rounds())),
-                Item::Rounds(stack) => out.push(format!("rounds {} {}", stack.round, stack.count)),
+                Item::AmmoBox(held) => out.push(format!("box {} {}", held.round(), held.count())),
                 Item::Rig(rig) => out.push(format!("rig {rig}")),
                 Item::Other(id) => out.push(format!("other {id}")),
             }
@@ -985,7 +1178,8 @@ mod tests {
         }
     }
 
-    fn def(value: serde_json::Value) -> ItemDef {
+    fn def(mut value: serde_json::Value) -> ItemDef {
+        value["name"] = serde_json::json!("Thing");
         serde_json::from_value(value).expect("the test definition is valid")
     }
 
@@ -1191,10 +1385,7 @@ mod tests {
             mag_item("m"),
             bandage(),
             Item::Weapon(rifle_with(full("in_rifle"))),
-            Item::Rounds(RoundStack {
-                round: id("ball"),
-                count: 30,
-            }),
+            Item::AmmoBox(crate::test_support::ammo_box("ball", 20)),
             Item::Other(id("no_such_definition")),
             Item::Rig(id("no_such_rig_definition")),
             Item::Rig(id("pack")),
@@ -1482,5 +1673,274 @@ mod tests {
             1,
             "the spent one took the slot"
         );
+    }
+
+    fn ammo_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
+        use crate::test_support::round_def;
+
+        defs(&[
+            ("ball", round_def("5.56x45", 20, 0.01)),
+            ("ap", round_def("5.56x45", 20, 0.01)),
+            ("nine", round_def("9mm", 20, 0.01)),
+            ("bandage", weighing(0.1)),
+        ])
+    }
+
+    fn box_item(round: &str, count: u32) -> Item {
+        Item::AmmoBox(crate::test_support::ammo_box(round, count))
+    }
+
+    fn partial(item: &str, rounds: u32) -> Item {
+        Item::Magazine(mag_of(item, "rifle", 30, rounds))
+    }
+
+    #[test]
+    fn load_one_into_one_free_place_fills_it_and_leaves_nine() {
+        let defs = ammo_defs();
+        let mut loadout = player(&[None], vec![partial("m", 29), box_item("ap", 10)]);
+
+        let step = loadout.load_one(Source::Inventory(0), 1, |item| defs.get(item));
+
+        assert_eq!(step, Ok(LoadStep::MagazineFull));
+        let Item::Magazine(loaded) = &loadout.inventory()[0] else {
+            panic!("the magazine stays in place: {:?}", loadout.inventory());
+        };
+        assert_eq!(loaded.rounds(), 30);
+        assert_eq!(
+            loaded.round_items().last(),
+            Some(&id("ap")),
+            "the box's round went on top"
+        );
+        assert_eq!(loadout.inventory()[1], box_item("ap", 9));
+    }
+
+    #[test]
+    fn load_one_from_a_box_of_another_caliber_is_refused_and_changes_nothing() {
+        let defs = ammo_defs();
+        let mut loadout = player(&[None], vec![partial("m", 10), box_item("nine", 5)]);
+        let before = loadout.clone();
+
+        let step = loadout.load_one(Source::Inventory(0), 1, |item| defs.get(item));
+
+        assert_eq!(step, Err(LoadRefused::WrongCaliber));
+        assert_eq!(loadout, before);
+    }
+
+    #[test]
+    fn load_one_into_a_rig_slot_magazine_loads() {
+        let defs = ammo_defs();
+        let mut loadout = loadout(
+            mag_of("held", "rifle", 30, 10),
+            &[None, Some(mag_of("slotted", "rifle", 30, 10))],
+        )
+        .with_inventory(vec![box_item("ball", 10)]);
+
+        let step = loadout.load_one(Source::MagazineSlot(1), 0, |item| defs.get(item));
+
+        assert_eq!(step, Ok(LoadStep::Loaded));
+        let slotted = loadout.rig().slots()[1].as_ref().expect("the slot is kept");
+        assert_eq!(slotted.rounds(), 11);
+        assert_eq!(loadout.inventory(), [box_item("ball", 9)]);
+        assert_eq!(
+            loadout.rifle().magazine().rounds(),
+            9,
+            "the rifle is not touched"
+        );
+    }
+
+    #[test]
+    fn load_one_from_a_magazine_or_into_a_box_is_refused() {
+        let defs = ammo_defs();
+        let inventory = || {
+            vec![
+                partial("m", 10),
+                partial("n", 10),
+                box_item("ball", 10),
+                Item::Other(id("bandage")),
+            ]
+        };
+        let cases = [
+            (
+                Source::Inventory(0),
+                1,
+                LoadRefused::NotABox,
+                "from a magazine",
+            ),
+            (
+                Source::Inventory(0),
+                3,
+                LoadRefused::NotABox,
+                "from a bandage",
+            ),
+            (Source::Inventory(0), 0, LoadRefused::NotABox, "from itself"),
+            (
+                Source::Inventory(2),
+                2,
+                LoadRefused::NotAMagazine,
+                "into a box",
+            ),
+            (
+                Source::Inventory(3),
+                2,
+                LoadRefused::NotAMagazine,
+                "into a bandage",
+            ),
+        ];
+        for (magazine, from, expected, label) in cases {
+            let mut loadout = player(&[Some("a")], inventory());
+            let before = loadout.clone();
+
+            let step = loadout.load_one(magazine, from, |item| defs.get(item));
+
+            assert_eq!(step, Err(expected), "{label}");
+            assert_eq!(loadout, before, "{label}");
+        }
+    }
+
+    #[test]
+    fn load_one_from_or_into_nothing_is_refused_as_no_such_item() {
+        let defs = ammo_defs();
+        let cases = [
+            (Source::Inventory(9), 2, "a magazine past the inventory"),
+            (Source::MagazineSlot(9), 2, "a slot past the rig"),
+            (Source::MagazineSlot(1), 2, "a free slot"),
+            (Source::Inventory(0), 9, "a box past the inventory"),
+        ];
+        for (magazine, from, label) in cases {
+            let mut loadout = player(
+                &[Some("a"), None],
+                vec![partial("m", 10), partial("n", 10), box_item("ball", 10)],
+            );
+            let before = loadout.clone();
+
+            let step = loadout.load_one(magazine, from, |item| defs.get(item));
+
+            assert_eq!(step, Err(LoadRefused::NoSuchItem), "{label}");
+            assert_eq!(loadout, before, "{label}");
+        }
+    }
+
+    #[test]
+    fn load_one_into_a_full_magazine_is_refused_and_changes_nothing() {
+        let defs = ammo_defs();
+        let mut loadout = player(&[None], vec![partial("m", 30), box_item("ball", 10)]);
+        let before = loadout.clone();
+
+        let step = loadout.load_one(Source::Inventory(0), 1, |item| defs.get(item));
+
+        assert_eq!(step, Err(LoadRefused::Full));
+        assert_eq!(loadout, before);
+    }
+
+    #[test]
+    fn load_one_of_the_last_round_removes_the_box_from_the_inventory() {
+        let defs = ammo_defs();
+        let other = Item::Other(id("other"));
+        let mut loadout = player(
+            &[None],
+            vec![
+                partial("m", 10),
+                box_item("ball", 2),
+                bandage(),
+                other.clone(),
+            ],
+        );
+
+        let first = loadout.load_one(Source::Inventory(0), 1, |item| defs.get(item));
+        let second = loadout.load_one(Source::Inventory(0), 1, |item| defs.get(item));
+
+        assert_eq!(first, Ok(LoadStep::Loaded));
+        assert_eq!(second, Ok(LoadStep::BoxEmptied));
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 10, "ball", 2), bandage(), other],
+            "the items after the box keep their order"
+        );
+    }
+
+    #[test]
+    fn load_one_of_the_last_round_into_the_last_free_place_reports_box_emptied_and_removes_the_box()
+    {
+        let defs = ammo_defs();
+        let mut loadout = player(
+            &[None],
+            vec![partial("m", 29), box_item("ball", 1), bandage()],
+        );
+
+        let step = loadout.load_one(Source::Inventory(0), 1, |item| defs.get(item));
+
+        assert_eq!(step, Ok(LoadStep::BoxEmptied));
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 29, "ball", 1), bandage()]
+        );
+    }
+
+    #[test]
+    fn load_one_from_a_box_before_the_magazine_empties_it_and_keeps_the_magazine_indexed() {
+        let defs = ammo_defs();
+        let other = Item::Other(id("other"));
+        let mut loadout = player(
+            &[None],
+            vec![box_item("ap", 2), other.clone(), partial("m", 1)],
+        );
+
+        let first = loadout.load_one(Source::Inventory(2), 0, |item| defs.get(item));
+        let second = loadout.load_one(Source::Inventory(2), 0, |item| defs.get(item));
+
+        assert_eq!(first, Ok(LoadStep::Loaded));
+        assert_eq!(second, Ok(LoadStep::BoxEmptied));
+        assert_eq!(
+            loadout.inventory(),
+            [other, partial_loaded("m", 1, "ap", 2)],
+            "the box left, the rounds went on top in order"
+        );
+    }
+
+    /// A 30-round magazine item `item` holding `rounds` of `ball`, with `added` rounds of
+    /// `round` loaded on top.
+    fn partial_loaded(item: &str, rounds: u32, round: &str, added: u32) -> Item {
+        let mut magazine = mag_of(item, "rifle", 30, rounds);
+        for _ in 0..added {
+            magazine.load(id(round)).expect("room for the added rounds");
+        }
+        Item::Magazine(magazine)
+    }
+
+    proptest! {
+        #[test]
+        fn loading_to_a_stop_moves_exactly_the_rounds_that_fit(
+            held in 0u32..30,
+            boxed in 1u32..=20,
+        ) {
+            let free = 30 - held;
+            let defs = ammo_defs();
+            let mut loadout = player(&[None], vec![partial("m", held), box_item("ball", boxed)]);
+
+            let mut steps = 0;
+            let last = loop {
+                let step = loadout
+                    .load_one(Source::Inventory(0), 1, |item| defs.get(item))
+                    .expect("a step with room and rounds is accepted");
+                steps += 1;
+                if step != LoadStep::Loaded {
+                    break step;
+                }
+            };
+
+            let moved = boxed.min(free);
+            prop_assert_eq!(steps, moved);
+            let Item::Magazine(magazine) = &loadout.inventory()[0] else {
+                panic!("the magazine stays first: {:?}", loadout.inventory());
+            };
+            prop_assert_eq!(magazine.rounds(), held + moved);
+            if boxed <= free {
+                prop_assert_eq!(last, LoadStep::BoxEmptied);
+                prop_assert_eq!(loadout.inventory().len(), 1);
+            } else {
+                prop_assert_eq!(last, LoadStep::MagazineFull);
+                prop_assert_eq!(&loadout.inventory()[1], &box_item("ball", boxed - free));
+            }
+        }
     }
 }

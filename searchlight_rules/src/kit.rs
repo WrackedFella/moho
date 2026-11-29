@@ -1,7 +1,7 @@
 //! Starting kits: a rig, a rifle and magazines named by item id, resolved against item data.
 
 use crate::ballistics::{MIN_SPEED, RoundStats};
-use crate::inventory::{Item, Remains, RoundStack};
+use crate::inventory::{AmmoBox, AmmoBoxError, Item, Remains};
 use crate::item::{ItemDef, ItemId, ItemKind, SlotKind};
 use crate::loadout::Loadout;
 use crate::magazine::Magazine;
@@ -147,6 +147,16 @@ pub enum KitError {
         /// The round item.
         round: ItemId,
     },
+    /// A carried round entry holds more rounds than a full box of that round.
+    #[error("{count} rounds of \"{id}\" exceed the box size of {box_size}")]
+    OverBox {
+        /// The round item.
+        id: ItemId,
+        /// Rounds listed.
+        count: u32,
+        /// Rounds in a full box of the round.
+        box_size: u32,
+    },
     /// A carried entry names fields its item does not take, or lacks one it needs.
     #[error("the entry for item \"{id}\" has fields that do not fit its item")]
     EntryFields {
@@ -240,7 +250,7 @@ impl KitDef {
             let ItemKind::Round(spec_round) = &find(round)?.kind else {
                 return Err(wrong(round, "round"));
             };
-            if spec_round.caliber != spec.caliber {
+            if !Magazine::empty(magazine.clone(), spec).accepts(spec_round) {
                 return Err(KitError::RoundDoesNotFit {
                     round: round.clone(),
                     magazine: magazine.clone(),
@@ -313,10 +323,18 @@ impl KitDef {
                         return Err(fields());
                     };
                     rounds.insert(entry.item.clone(), spec_round.stats());
-                    Item::Rounds(RoundStack {
-                        round: entry.item.clone(),
-                        count,
-                    })
+                    let held =
+                        AmmoBox::new(entry.item.clone(), count, spec_round).map_err(|refused| {
+                            match refused {
+                                AmmoBoxError::OverBox { count, box_size } => KitError::OverBox {
+                                    id: entry.item.clone(),
+                                    count,
+                                    box_size,
+                                },
+                                AmmoBoxError::Empty => fields(),
+                            }
+                        })?;
+                    Item::AmmoBox(held)
                 }
                 _ => {
                     if entry.round.is_some() || entry.rounds.is_some() || entry.count.is_some() {
@@ -382,7 +400,7 @@ struct Parts {
 mod tests {
     use super::*;
     use crate::ballistics::Ballistics;
-    use crate::inventory::{Item, RoundStack};
+    use crate::inventory::Item;
     use crate::item::{ItemDef, ItemId, MagazineWell};
     use crate::test_support::id;
     use crate::weapon::{FireBehaviour, RifleDef, VelocityFactor};
@@ -410,18 +428,23 @@ mod tests {
             "round_ball": {
                 "class": "consumable", "size": [1, 1],
                 "round": {
-                    "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30
+                    "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
+                    "box_size": 20
                 }
             },
             "round_heavy": {
                 "class": "consumable", "size": [1, 1],
                 "round": {
-                    "caliber": "5.56x45", "muzzle_velocity": 800.0, "drag": 2.5, "damage": 55
+                    "caliber": "5.56x45", "muzzle_velocity": 800.0, "drag": 2.5, "damage": 55,
+                    "box_size": 20
                 }
             },
             "round_9mm": {
                 "class": "consumable", "size": [1, 1],
-                "round": {"caliber": "9mm", "muzzle_velocity": 400.0, "drag": 3.0, "damage": 20}
+                "round": {
+                    "caliber": "9mm", "muzzle_velocity": 400.0, "drag": 3.0, "damage": 20,
+                    "box_size": 20
+                }
             },
             "rig_chest": {"class": "gear", "size": [3, 2], "rig": {"magazine_slots": {"rifle": 3}}},
             "crowbar": {"class": "tool", "size": [1, 3], "condition": 100}
@@ -432,6 +455,7 @@ mod tests {
         defs.into_iter()
             .map(|(name, mut def)| {
                 def["weight"] = json!(1.0);
+                def["name"] = json!(name.as_str());
                 let def = serde_json::from_value(def)
                     .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
                 (ItemId::new(name), def)
@@ -528,11 +552,13 @@ mod tests {
                     "class": "consumable", "size": [1, 1], "weight": 1.0,
                     "round": {
                         "caliber": "5.56x45", "muzzle_velocity": velocity,
-                        "drag": 1.0, "damage": 30
+                        "drag": 1.0, "damage": 30, "box_size": 20
                     }
                 }),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -643,8 +669,12 @@ mod tests {
         items.insert(
             id("round_slow_9mm"),
             serde_json::from_value(json!({
+                "name": "Slow 9mm round",
                 "class": "consumable", "size": [1, 1], "weight": 1.0,
-                "round": {"caliber": "9mm", "muzzle_velocity": 150.0, "drag": 1.0, "damage": 20}
+                "round": {
+                    "caliber": "9mm", "muzzle_velocity": 150.0, "drag": 1.0, "damage": 20,
+                    "box_size": 20
+                }
             }))
             .expect("the fixture round loads"),
         );
@@ -960,6 +990,8 @@ mod tests {
                 json!({"class": "consumable", "size": [1, 1], "weight": 0.1, "uses": 1}),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -1020,10 +1052,7 @@ mod tests {
         assert_eq!(inventory[1], held("round_ball", 10));
         assert_eq!(
             inventory[2],
-            Item::Rounds(RoundStack {
-                round: id("round_ball"),
-                count: 20
-            })
+            Item::AmmoBox(crate::test_support::ammo_box("round_ball", 20))
         );
         assert_eq!(
             inventory[3],
@@ -1235,6 +1264,8 @@ mod tests {
                         "slot": "pistol"}}),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -1290,7 +1321,7 @@ mod tests {
     #[test]
     fn a_magazine_kind_the_rig_lacks_reports_zero_slots() {
         let mut items = kinded_items();
-        let rifle_only = json!({"class": "gear", "size": [3, 2], "weight": 1.0,
+        let rifle_only = json!({"name": "Rig", "class": "gear", "size": [3, 2], "weight": 1.0,
             "rig": {"magazine_slots": {"rifle": 1}}});
         items.insert(
             id("rig_chest"),
@@ -1355,5 +1386,83 @@ mod tests {
             "pistol slots sort before the rifle slot"
         );
         assert_eq!(kit.loadout.rig().free_slots(), 0);
+    }
+
+    /// The loot fixtures with the ball round given boxes of 20.
+    fn boxed_items() -> HashMap<ItemId, ItemDef> {
+        let mut items = loot_items();
+        let ball = json!({
+            "name": "Ball round", "class": "consumable", "size": [1, 1], "weight": 1.0,
+            "round": {
+                "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
+                "box_size": 20
+            }
+        });
+        items.insert(
+            id("round_ball"),
+            serde_json::from_value(ball).expect("the fixture round loads"),
+        );
+        items
+    }
+
+    fn carrying_rounds(count: u32) -> KitDef {
+        with_loot(
+            json!("backpack_small"),
+            json!([{"item": "round_ball", "count": count}]),
+        )
+    }
+
+    #[test]
+    fn a_carried_round_entry_resolves_to_one_box_holding_that_many_rounds() {
+        let items = boxed_items();
+        let def = carrying_rounds(15);
+
+        let kit = def
+            .resolve(|item| items.get(item))
+            .expect("a box of 15 fits 20");
+
+        let [Item::AmmoBox(held)] = kit.loadout.inventory() else {
+            panic!("expected one box, got {:?}", kit.loadout.inventory());
+        };
+        assert_eq!(held.round(), &id("round_ball"));
+        assert_eq!(held.count(), 15);
+        let (remains, _) = def
+            .resolve_remains(|item| items.get(item))
+            .expect("an enemy kit with a box of 15 resolves");
+        let [Item::Weapon(_), Item::AmmoBox(enemy_box)] = remains.carried.as_slice() else {
+            panic!("expected the rifle then one box, got {:?}", remains.carried);
+        };
+        assert_eq!(enemy_box.round(), &id("round_ball"));
+        assert_eq!(enemy_box.count(), 15);
+    }
+
+    #[test]
+    fn a_carried_round_count_of_zero_is_refused_and_never_makes_an_empty_box() {
+        let items = boxed_items();
+        let def = carrying_rounds(0);
+
+        let resolved = def.resolve(|item| items.get(item));
+        let remains = def.resolve_remains(|item| items.get(item));
+
+        assert!(resolved.is_err(), "{resolved:?}");
+        assert!(remains.is_err(), "{remains:?}");
+    }
+
+    #[test]
+    fn a_carried_round_count_above_box_size_is_refused() {
+        let items = boxed_items();
+
+        let full = carrying_rounds(20).resolve(|item| items.get(item));
+        let over = carrying_rounds(21).resolve(|item| items.get(item));
+        let over_remains = carrying_rounds(21).resolve_remains(|item| items.get(item));
+
+        assert!(full.is_ok(), "{full:?}");
+        for error in [
+            over.expect_err("21 rounds do not fit a box of 20"),
+            over_remains.expect_err("21 rounds do not fit a box of 20"),
+        ] {
+            assert!(matches!(error, KitError::OverBox { .. }), "{error:?}");
+            assert!(error.to_string().contains("round_ball"), "{error}");
+        }
     }
 }

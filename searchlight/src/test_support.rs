@@ -13,10 +13,10 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    AccuracyTuning, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade, GradeMix, Item,
-    ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds, Loadout, Magazine,
-    MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig, RigSpec, RoundStats,
-    Size, SlotKind, VelocityFactor,
+    AccuracyTuning, AmmoBox, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade,
+    GradeMix, Item, ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds,
+    Loadout, Magazine, MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig,
+    RigSpec, RoundSpec, RoundStats, Size, SlotKind, VelocityFactor,
 };
 use serde_json::{Value, json};
 
@@ -26,7 +26,7 @@ use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
 use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::{CarryConfig, Feedback, SearchlightSim, SimConfig};
+use crate::sim::{CarryConfig, Feedback, SearchlightSim, SimConfig, Start};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -188,6 +188,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
     }
     SimConfig {
         move_settings: test_move_settings(),
+        sprint_speed: 7.0,
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds: BTreeMap::from([(
@@ -217,6 +218,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
             blend_seconds: 0.25,
             speed_factor: 0.5,
         },
+        stance: crate::tuning::SHIPPED_STANCE,
         held_body: crate::tuning::SHIPPED_HELD_BODY,
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
@@ -224,7 +226,10 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
             per_shot: 0.015,
             fire_cap: 0.03,
             total_cap: 0.05,
+            kick_per_shot: 0.02,
+            kick_cap: 0.05,
         },
+        load_ticks: LOAD_TICKS,
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
         body_radius: BODY_RADIUS,
@@ -246,6 +251,8 @@ pub(crate) fn test_player() -> PlayerDef {
         carry_capacity_per_strength: 3.0,
         movement_speed: 1.0,
         stamina_pool: 5.0,
+        recovery_per_second: 1.0,
+        restart_fraction: 0.25,
         slowed_scale: 0.7,
         thresholds: LoadThresholds {
             slowed: 0.6,
@@ -258,6 +265,7 @@ pub(crate) fn test_player() -> PlayerDef {
 /// A plain item weighing `kg`.
 pub(crate) fn weighing(kg: f32) -> ItemDef {
     ItemDef {
+        name: "Test item".to_owned(),
         class: ItemClass::Tool,
         size: Size {
             width: 1,
@@ -281,13 +289,23 @@ pub(crate) fn test_items() -> BTreeMap<ItemId, ItemDef> {
         "test_rig",
         "body_rig",
         "backpack_small",
+        "backpack_large",
+        "rig_assault",
         "bandage",
         "rag",
         "ballast",
     ]
     .into_iter()
-    .map(|name| (ItemId::new(name), weighing(0.0)))
+    .map(|name| (ItemId::new(name), named(name, weighing(0.0))))
     .collect()
+}
+
+/// `def` shown under `name`.
+pub(crate) fn named(name: &str, def: ItemDef) -> ItemDef {
+    ItemDef {
+        name: name.to_owned(),
+        ..def
+    }
 }
 
 /// `config` with the player carrying `kg` of ballast in the inventory, against 30 kg of capacity.
@@ -295,10 +313,78 @@ pub(crate) fn carrying(mut config: SimConfig, kg: f32) -> SimConfig {
     config
         .carry
         .items
-        .insert(ItemId::new("ballast"), weighing(kg));
+        .insert(ItemId::new("ballast"), named("ballast", weighing(kg)));
     config.loadout = config
         .loadout
         .with_inventory(vec![Item::Other(ItemId::new("ballast"))]);
+    config
+}
+
+/// Ticks one round takes to load in the test config.
+pub(crate) const LOAD_TICKS: u32 = 3;
+
+/// Rounds in a full box of the test rounds.
+pub(crate) const TEST_BOX_SIZE: u32 = 20;
+
+/// A round section of `caliber`, with boxes of `box_size`, as data writes it.
+pub(crate) fn round_spec(caliber: &str, box_size: u32) -> RoundSpec {
+    serde_json::from_value(json!({
+        "caliber": caliber, "muzzle_velocity": 940.0, "drag": 0.0, "damage": 30,
+        "box_size": box_size
+    }))
+    .expect("a round section names its box size")
+}
+
+/// A round item definition of `caliber` doing `damage`, weightless, with boxes of
+/// [`TEST_BOX_SIZE`].
+pub(crate) fn round_def(caliber: &str, damage: u32) -> ItemDef {
+    ItemDef {
+        class: ItemClass::Consumable,
+        kind: ItemKind::Round(RoundSpec {
+            damage,
+            ..round_spec(caliber, TEST_BOX_SIZE)
+        }),
+        ..weighing(0.0)
+    }
+}
+
+/// A box of `count` of the round item `round`.
+pub(crate) fn ammo_box(round: &str, count: u32) -> Item {
+    Item::AmmoBox(
+        AmmoBox::new(
+            ItemId::new(round),
+            count,
+            &round_spec("test", TEST_BOX_SIZE),
+        )
+        .expect("the test box is neither empty nor over a full box"),
+    )
+}
+
+/// `config` knowing the rounds a load test names: the `test` caliber `test_round` (30 damage)
+/// and `test_round_ap` (55), neither slowed by drag, and `test_round_other` of another caliber,
+/// each defined as a round item.
+pub(crate) fn with_round_defs(mut config: SimConfig) -> SimConfig {
+    let stats = |damage| RoundStats {
+        ballistics: Ballistics {
+            muzzle_velocity: 940.0,
+            drag: 0.0,
+        },
+        damage,
+    };
+    config.rounds.insert(ItemId::new("test_round"), stats(30));
+    config
+        .rounds
+        .insert(ItemId::new("test_round_ap"), stats(55));
+    for (name, caliber, damage) in [
+        ("test_round", "test", 30),
+        ("test_round_ap", "test", 55),
+        ("test_round_other", "other", 30),
+    ] {
+        config
+            .carry
+            .items
+            .insert(ItemId::new(name), round_def(caliber, damage));
+    }
     config
 }
 
@@ -350,6 +436,9 @@ pub(crate) fn enemy_tuning() -> EnemyTuning {
         chase_ticks: 600,
         cover_hide_height: 0.9,
         near_miss_radius: 1.5,
+        hearing_range: 20.0,
+        wake_min_ticks: 6,
+        wake_max_ticks: 30,
         seed: 7,
     }
 }
@@ -434,6 +523,24 @@ fn build_arena(
         covers: Vec::new(),
         menu_cameras: Vec::new(),
     })
+}
+
+/// A sim over `arena` that starts with no enemy and then stands one group for each
+/// `(marker, grades)` pair, in order, as the waves do.
+///
+/// # Panics
+/// If a group has no room at its marker.
+pub(crate) fn sim_with_groups(
+    arena: Arc<Arena>,
+    config: SimConfig,
+    groups: &[(usize, &[Grade])],
+) -> SearchlightSim {
+    let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+    for &(marker, grades) in groups {
+        sim.spawn_group(marker, grades)
+            .unwrap_or_else(|error| panic!("the group at marker {marker} has room: {error}"));
+    }
+    sim
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100

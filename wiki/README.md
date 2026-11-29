@@ -7,6 +7,12 @@ a diagram where one helps.
 Planning (features, work items, ADRs, roadmap) lives in [`_todo/`](../_todo/README.md).
 This wiki describes how the system **is**; `_todo/` describes what it **will be**.
 
+Pages that many work items change (listed under *Wiki shared pages* in
+[`CLAUDE.md`](../CLAUDE.md)) are edited through proposals: a PR adds
+`wiki/_proposals/<ID>.md`, and the daily `wiki-fold.yml` run folds the files into their pages
+and deletes them. A page may therefore lag its code by a day; read `_proposals/` for what is
+pending.
+
 ## Map
 
 ```mermaid
