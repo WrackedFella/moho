@@ -10019,10 +10019,15 @@ mod tests {
         for _ in 0..3 {
             tick_and_frame(&mut game, &mut clock);
         }
+        let towards_inventory = if inventory_at > body_at {
+            Key::ArrowRight
+        } else {
+            Key::ArrowLeft
+        };
         tap_keys(
             &mut game,
             &mut ctx,
-            &vec![Key::ArrowLeft; body_at - inventory_at],
+            &vec![towards_inventory; body_at.abs_diff(inventory_at)],
         );
         tap_keys(&mut game, &mut ctx, &[Key::Enter]);
         let command = game.command();
