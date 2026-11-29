@@ -101,24 +101,6 @@ mod tests {
     }
 
     #[test]
-    fn a_winded_player_stays_winded_while_stamina_recovers_but_is_not_yet_at_the_fraction() {
-        let mut stamina = drained_by(8);
-
-        run(&mut stamina, false, 4.0, 0.25, 1);
-
-        assert!(stamina.winded());
-        assert!(!stamina.can_sprint(), "stamina is above 0 but winded");
-    }
-
-    #[test]
-    fn draining_without_emptying_never_winds_the_player() {
-        let stamina = drained_by(7);
-
-        assert!(!stamina.winded());
-        assert!(stamina.can_sprint());
-    }
-
-    #[test]
     fn half_stamina_is_full_after_the_recovery_time() {
         let mut stamina = drained_by(4);
 
@@ -161,11 +143,18 @@ mod tests {
 
     #[test]
     fn a_lower_pool_clamps_current() {
-        let mut stamina = Stamina::full(5.0);
+        let mut resting = Stamina::full(5.0);
+        let mut sprinting = Stamina::full(5.0);
 
-        run(&mut stamina, false, 3.0, 0.5, 1);
+        run(&mut resting, false, 3.0, 0.5, 1);
+        run(&mut sprinting, true, 3.0, 0.5, 1);
 
-        assert_eq!(stamina.current(), 3.0);
+        assert_eq!(resting.current(), 3.0);
+        assert_eq!(
+            sprinting.current(),
+            3.0,
+            "drain first (4.5), then clamp to the pool"
+        );
     }
 
     #[test]

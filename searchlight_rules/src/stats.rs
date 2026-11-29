@@ -391,9 +391,9 @@ mod tests {
 
     #[test]
     fn a_restart_fraction_outside_0_to_1_is_refused_naming_its_field() {
-        for fraction in [-0.1, 1.5] {
+        for fraction in [-0.1, 0.0, 1.5] {
             let error = sheet("restart_fraction", serde_json::json!(fraction))
-                .expect_err("a fraction outside 0 to 1 is refused");
+                .expect_err("a fraction outside (0, 1] is refused; 0 would be no latch");
 
             assert!(error.contains("restart_fraction"), "{fraction}: {error}");
         }
@@ -418,13 +418,11 @@ mod tests {
     }
 
     #[test]
-    fn a_restart_fraction_of_exactly_0_or_1_is_kept() {
-        for fraction in [0.0, 1.0] {
-            let loaded = sheet("restart_fraction", serde_json::json!(fraction))
-                .expect("0 and 1 are the ends of the range");
+    fn a_restart_fraction_of_exactly_1_is_kept() {
+        let loaded = sheet("restart_fraction", serde_json::json!(1.0))
+            .expect("1 is the top of the range (0, 1]");
 
-            assert_eq!(loaded.restart_fraction, fraction as f32);
-        }
+        assert_eq!(loaded.restart_fraction, 1.0);
     }
 
     #[test]

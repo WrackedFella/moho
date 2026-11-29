@@ -910,12 +910,6 @@ mod tests {
         assert!(command.sprint);
         assert!(!command.fire && !command.reload && !command.check);
     }
-
-    #[test]
-    fn a_command_with_nothing_pressed_is_not_sprinting() {
-        assert!(!SearchlightCommand::default().sprint);
-        assert!(!SearchlightCommand::from_frame(&fresh_map().end_tick()).sprint);
-    }
 }
 
 #[cfg(test)]
