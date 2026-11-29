@@ -685,6 +685,7 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: crate::weapon::VelocityFactor::default(),
+                muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
         );
     }
