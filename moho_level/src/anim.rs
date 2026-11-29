@@ -659,7 +659,6 @@ impl Animator {
             Quat::from_mat3a(&clip.nodes()[last].matrix3).normalize(),
             Quat::from_mat3a(&model.nodes()[last].rest.matrix3).normalize(),
         );
-        // `sum` is (yaw, pitch) shares summed over the chain links at or above a node.
         let cumulative_turn = |sum: Vec2| {
             Quat::from_rotation_y(sum.x * self.yaw)
                 * Quat::from_rotation_x(self.pitch_angle(sum.y))
