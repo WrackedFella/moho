@@ -1063,4 +1063,68 @@ mod tests {
         );
         assert!(group.wake.iter().all(|&wake| is_waking(wake)));
     }
+
+    #[test]
+    fn a_member_removed_while_waking_leaves_nobody_to_wake_and_nothing_to_tell() {
+        let mut groups = Groups::default();
+        groups.add(members(&[1, 2]));
+        merge_with(
+            &mut groups,
+            &[seen(1, here())],
+            &at_origin,
+            &[0.0],
+            &tuning(),
+        );
+
+        groups.remove_member(MemberId(2));
+        for _ in 0..40 {
+            merge_without_draws(&mut groups, &[], &tuning());
+        }
+
+        let group = only(&groups);
+        assert_eq!(group.members, members(&[1]));
+        assert_eq!(group.wake, [Wake::Awake]);
+        assert_eq!(told(group, 2), None);
+        assert_eq!(told(group, 1), None, "the news was told once, long ago");
+    }
+
+    #[test]
+    fn a_reversed_wake_range_is_taken_as_the_same_range_either_way_round() {
+        let reversed = GroupTuning {
+            wake_min_ticks: 30,
+            wake_max_ticks: 6,
+            ..tuning()
+        };
+        for draws in [[0.0, 0.0], [0.5, 0.5], [0.99, 0.99], [0.0, 0.99]] {
+            let mut groups = Groups::default();
+            groups.add(members(&[1, 2, 3]));
+            merge_with(
+                &mut groups,
+                &[seen(1, here())],
+                &at_origin,
+                &draws,
+                &reversed,
+            );
+            let mut woke: [Option<u32>; 2] = [None, None];
+
+            for merge in 1..=60 {
+                if merge > 1 {
+                    merge_with(&mut groups, &[], &at_origin, &[], &reversed);
+                }
+                for (slot, member) in [2, 3].into_iter().enumerate() {
+                    if woke[slot].is_none() && wake_of(only(&groups), member) == Wake::Awake {
+                        woke[slot] = Some(merge);
+                    }
+                }
+            }
+
+            for ticks in woke {
+                let ticks = ticks.expect("every member wakes in the end");
+                assert!(
+                    (6..=30).contains(&ticks),
+                    "draws {draws:?}: woke after {ticks} ticks, outside 6 to 30"
+                );
+            }
+        }
+    }
 }

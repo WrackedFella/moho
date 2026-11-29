@@ -11830,4 +11830,111 @@ mod group_tests {
             );
         }
     }
+
+    #[test]
+    fn a_group_wakes_toward_the_second_shot_after_a_first_one_out_of_earshot() {
+        let first_spot = Vec3::new(0.0, 0.0, -20.0);
+        let mut config = config();
+        config.enemy.sight_range = 5.0;
+        // The group stands where it is, so the walk up to it is the only change in range.
+        config.enemy.patrol_speed = 0.0;
+        let arena = arena_with(&[], first_spot, &[GROUP_MARKER], &[BEHIND_GROUP]);
+        let mut sim = sim_with_groups(arena, config, &[(0, &EXPERIENCED)]);
+        let mut left_patrol_early = false;
+
+        for tick in 0..60 {
+            let command = if tick == 0 { aimed_away(true) } else { idle() };
+            sim.tick(&command, DT);
+            left_patrol_early |= (0..3).any(|member| !is_patrolling(brain_of(&sim, member)));
+        }
+        let mut walked = 0;
+        while flat(sim.player().position, GROUP_MARKER) > 14.0 && walked < 2000 {
+            let turn_round = if walked == 0 { PI } else { 0.0 };
+            sim.tick(
+                &SearchlightCommand {
+                    movement: CharacterCommand {
+                        forward: 1.0,
+                        yaw_delta: turn_round,
+                        ..CharacterCommand::default()
+                    },
+                    ..SearchlightCommand::default()
+                },
+                DT,
+            );
+            walked += 1;
+        }
+        play(&mut sim, &idle(), &idle(), 30);
+        let second_spot = sim.player().position;
+        let asleep_before_the_second = (0..3).all(|member| is_patrolling(brain_of(&sim, member)));
+        play(&mut sim, &aimed_away(true), &idle(), 90);
+
+        assert!(!left_patrol_early, "a shot 30 m away woke the group");
+        assert!(flat(second_spot, GROUP_MARKER) <= 15.0, "{second_spot:?}");
+        assert!(asleep_before_the_second, "walking up woke the group");
+        for member in 0..3 {
+            let brain = brain_of(&sim, member);
+            assert!(
+                matches!(
+                    brain,
+                    Brain::Chase { last_seen, .. }
+                        if flat(last_seen, second_spot) < 1.0 && flat(last_seen, first_spot) > 10.0
+                ),
+                "member {member} should chase the second shot at {second_spot:?}: {brain:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_sleeping_groups_in_earshot_of_one_shot_both_wake_on_the_same_ticks_every_run() {
+        let wake_ticks = || {
+            let mut config = config();
+            config.enemy.sight_range = 5.0;
+            let markers = [
+                GROUP_MARKER + Vec3::new(-4.0, 0.0, 0.0),
+                GROUP_MARKER + Vec3::new(4.0, 0.0, 0.0),
+            ];
+            let arena = arena_with(&[], Vec3::ZERO, &markers, &[BEHIND_GROUP]);
+            let mut sim = sim_with_groups(arena, config, &[(0, &EXPERIENCED), (1, &EXPERIENCED)]);
+            let mut woke: [Option<usize>; 6] = [None; 6];
+            for tick in 0..120 {
+                let command = if tick == 0 { aimed_away(true) } else { idle() };
+                sim.tick(&command, DT);
+                for (member, at) in woke.iter_mut().enumerate() {
+                    if at.is_none() && !is_patrolling(brain_of(&sim, member)) {
+                        *at = Some(tick);
+                    }
+                }
+            }
+            woke
+        };
+
+        let first = wake_ticks();
+        let second = wake_ticks();
+
+        assert!(
+            first.iter().all(Option::is_some),
+            "every member of both groups wakes: {first:?}"
+        );
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_group_still_stands_with_the_player_blocking_one_of_its_formation_points() {
+        let player = GROUP_MARKER + Vec3::new(1.3, 0.0, 0.0);
+        let arena = arena_with(&[], player, &[GROUP_MARKER], &[BEHIND_GROUP]);
+        let mut sim = SearchlightSim::with_start(arena, config(), Start::Empty);
+
+        let spawned = sim.spawn_group(0, &[Grade::Experienced; 3]);
+
+        assert_eq!(spawned, Ok(()));
+        assert_eq!(sim.enemy_count(), 3);
+        let clearance = 2.0 * sim.character_body().standing.hull.radius;
+        for member in 0..3 {
+            let apart = flat(position_of(&sim, member), player);
+            assert!(
+                apart >= clearance,
+                "member {member} stands {apart} m from the player, closer than {clearance}"
+            );
+        }
+    }
 }
