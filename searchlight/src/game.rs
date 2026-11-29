@@ -1507,16 +1507,10 @@ impl SearchlightGame {
     /// the Hands list, or says on the status line why it cannot be. One command is sent per tick
     /// and a second request before it is sent is dropped.
     fn queue_hand_reload(&mut self, from: ListId, row: usize) {
-        if let Some(pending) = self.queued_inventory {
-            tracing::debug!(?pending, "hand reload dropped: one is already queued");
+        if !self.can_queue_pick("hand reload") {
             return;
         }
         let sim = self.mode.sim();
-        // A tick between the last frame and this pick may have shifted the rows.
-        if sim.loadout().inventory().len() != self.shown_inventory_len {
-            tracing::debug!("hand reload dropped: the inventory changed since its rows were shown");
-            return;
-        }
         match inventory::hand_reload_command(sim.loadout(), (from, row)) {
             Ok(command) => self.queued_inventory = Some(command),
             Err(status) => self.stage.status = status.to_owned(),
@@ -1527,21 +1521,10 @@ impl SearchlightGame {
     /// status line why it cannot be. One command is sent per tick and a second request before it
     /// is sent is dropped.
     fn queue_put_in_slot(&mut self, row: u32, list: ListId) {
-        if let Some(pending) = self.queued_inventory {
-            tracing::debug!(
-                ?pending,
-                row,
-                "put in a slot dropped: one is already queued"
-            );
+        if !self.can_queue_pick("put in a slot") {
             return;
         }
         let sim = self.mode.sim();
-        if sim.loadout().inventory().len() != self.shown_inventory_len {
-            tracing::debug!(
-                "put in a slot dropped: the inventory changed since its rows were shown"
-            );
-            return;
-        }
         let row = usize::try_from(row).expect("a row index fits usize");
         match inventory::put_in_slot_command(sim.loadout(), sim.looted_remains(), (list, row)) {
             Ok(command) => self.queued_inventory = Some(command),
@@ -1565,6 +1548,24 @@ impl SearchlightGame {
         self.queued_inventory = Some(InventoryCommand::Wear { from });
     }
 
+    /// Whether a pick on the inventory screen (`what` names it for the log) may queue a command:
+    /// none is already queued, and no tick since the last frame has changed the inventory under
+    /// the rows shown (a box emptied, say), which would point the pick at another item.
+    fn can_queue_pick(&self, what: &'static str) -> bool {
+        if let Some(pending) = self.queued_inventory {
+            tracing::debug!(?pending, what, "pick dropped: one is already queued");
+            return false;
+        }
+        if self.mode.sim().loadout().inventory().len() != self.shown_inventory_len {
+            tracing::debug!(
+                what,
+                "pick dropped: the inventory changed since its rows were shown"
+            );
+            return false;
+        }
+        true
+    }
+
     /// Queues the loading of the magazine on row `row` of list `list` from the box on row
     /// `target`, for the next tick, or says on the status line why it cannot be. Like a move, one
     /// command is sent per tick and a second request before it is sent is dropped.
@@ -1572,16 +1573,10 @@ impl SearchlightGame {
         let MenuAction::Item(boxed) = target.item else {
             return;
         };
-        if let Some(pending) = self.queued_inventory {
-            tracing::debug!(?pending, "load dropped: one is already queued");
+        if !self.can_queue_pick("load") {
             return;
         }
         let sim = self.mode.sim();
-        // A tick between the last frame and this pick may have emptied a box and shifted the rows.
-        if sim.loadout().inventory().len() != self.shown_inventory_len {
-            tracing::debug!("load dropped: the inventory changed since its rows were shown");
-            return;
-        }
         let row = |row: u32| usize::try_from(row).expect("a row index fits usize");
         match inventory::load_command(
             sim.loadout(),

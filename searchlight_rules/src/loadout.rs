@@ -159,21 +159,7 @@ impl Loadout {
         to: Place,
     ) -> Result<(), MoveRefused> {
         let mut body = body;
-        if (to == Place::Body || from.on_body()) && body.is_none() {
-            return Err(MoveRefused::NoBody);
-        }
-        let held = self
-            .held(body.as_deref(), from)
-            .ok_or(MoveRefused::NoSuchItem)?;
-        if to == Place::MagazineSlots {
-            let Held::Magazine(kind) = held else {
-                return Err(MoveRefused::NotAMagazine);
-            };
-            let leaves_a_fitting_slot = matches!(from, Source::MagazineSlot(slot) if self.rig.slot_kind(slot) == Some(&kind));
-            if !leaves_a_fitting_slot && !self.rig.has_free_slot_for(&kind) {
-                return Err(MoveRefused::NoFreeSlot);
-            }
-        }
+        self.check_move(body.as_deref(), from, to)?;
 
         let item = self
             .take(body.as_deref_mut(), from)
@@ -190,6 +176,33 @@ impl Loadout {
                     .expect("a free slot was checked for");
             }
             (Place::MagazineSlots, _) => unreachable!("only a magazine was let through"),
+        }
+        Ok(())
+    }
+
+    /// Whether [`Self::move_item`] would move the item at `from` to `to`, changing nothing.
+    ///
+    /// # Errors
+    ///
+    /// The [`MoveRefused`] that `move_item` would give.
+    pub fn check_move(
+        &self,
+        body: Option<&Remains>,
+        from: Source,
+        to: Place,
+    ) -> Result<(), MoveRefused> {
+        if (to == Place::Body || from.on_body()) && body.is_none() {
+            return Err(MoveRefused::NoBody);
+        }
+        let held = self.held(body, from).ok_or(MoveRefused::NoSuchItem)?;
+        if to == Place::MagazineSlots {
+            let Held::Magazine(kind) = held else {
+                return Err(MoveRefused::NotAMagazine);
+            };
+            let leaves_a_fitting_slot = matches!(from, Source::MagazineSlot(slot) if self.rig.slot_kind(slot) == Some(&kind));
+            if !leaves_a_fitting_slot && !self.rig.has_free_slot_for(&kind) {
+                return Err(MoveRefused::NoFreeSlot);
+            }
         }
         Ok(())
     }

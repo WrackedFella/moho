@@ -85,6 +85,8 @@ pub const HANDS: ListId = ListId(4);
 
 /// The status line for a move onto the hands of anything but a magazine that fits the rifle.
 pub const NOT_A_MAGAZINE_FOR_THIS_WEAPON: &str = "Not a magazine for this weapon";
+/// The status line for a pick on a row that is not a magazine.
+pub const PICK_A_MAGAZINE: &str = "Pick a magazine";
 /// The status line for a Put in a slot with no free slot of the magazine's kind.
 pub const NO_FREE_SLOT: &str = "No free slot";
 
@@ -246,7 +248,7 @@ pub fn load_command<'a>(
     let Some(target) = source_of(magazine.0, magazine.1, loadout, None)
         .filter(|source| loadout.magazine(*source).is_some())
     else {
-        return Err("Pick a magazine");
+        return Err(PICK_A_MAGAZINE);
     };
     let Some(Source::Inventory(from)) = source_of(boxed.0, boxed.1, loadout, None) else {
         return Err("Pick an ammo box");
@@ -255,7 +257,7 @@ pub fn load_command<'a>(
         .check_load(target, from, lookup)
         .map_err(|refused| match refused {
             LoadRefused::NoSuchItem | LoadRefused::NotABox => "Pick an ammo box",
-            LoadRefused::NotAMagazine => "Pick a magazine",
+            LoadRefused::NotAMagazine => PICK_A_MAGAZINE,
             LoadRefused::WrongCaliber => "Wrong caliber",
             LoadRefused::Full => "Magazine full",
             _ => "Cannot load",
@@ -301,18 +303,16 @@ pub fn put_in_slot_command(
     let Some(source) =
         source_of(from.0, from.1, loadout, body).filter(|_| matches!(from.0, INVENTORY | BODY))
     else {
-        return Err("Pick a magazine");
+        return Err(PICK_A_MAGAZINE);
     };
-    // The loadout's own move rule decides, on copies, so the screen never restates it.
-    let mut trial = loadout.clone();
-    let mut trial_body = body.cloned();
-    match trial.move_item(trial_body.as_mut(), source, Place::MagazineSlots) {
+    // The loadout's own move rule decides, so the screen never restates it.
+    match loadout.check_move(body, source, Place::MagazineSlots) {
         Ok(()) => Ok(InventoryCommand::Move {
             from: source,
             to: Place::MagazineSlots,
         }),
         Err(MoveRefused::NoFreeSlot) => Err(NO_FREE_SLOT),
-        Err(_) => Err("Pick a magazine"),
+        Err(_) => Err(PICK_A_MAGAZINE),
     }
 }
 
