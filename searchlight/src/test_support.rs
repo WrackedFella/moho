@@ -225,6 +225,8 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
             per_shot: 0.015,
             fire_cap: 0.03,
             total_cap: 0.05,
+            kick_per_shot: 0.02,
+            kick_cap: 0.05,
         },
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
