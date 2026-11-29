@@ -11703,6 +11703,8 @@ mod muzzle_tests {
         // Narrower than the 0.01 rad between the eye line and the muzzle line at the wall, so a
         // shot scattered around the wrong line is outside the spread every time.
         config.accuracy.walk_spread = 0.005;
+        // Rapid fire would widen the cone past that gap; this test is about walking spread.
+        config.accuracy.per_shot = 0.0;
         let offset = level_offset(&config);
         let wall = (Vec3::new(-30.0, 0.0, 30.0), Vec3::new(30.0, 4.0, 30.5));
         let mut sim = settled(world_with(&[FLOOR, wall]), &[], config);
