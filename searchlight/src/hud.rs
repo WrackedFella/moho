@@ -226,6 +226,11 @@ pub fn load_icon(state: LoadState) -> LoadIcon {
     }
 }
 
+/// The word the HUD shows for `stance`.
+pub fn stance_text(_stance: Stance) -> &'static str {
+    ""
+}
+
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Overlay {
@@ -247,6 +252,20 @@ pub fn death_overlay(dead: bool, screen: [u32; 2]) -> Option<Overlay> {
 mod tests {
     use super::*;
     use crate::test_support::mag;
+
+    #[test]
+    fn stance_text_names_each_stance() {
+        let rows = [
+            (Stance::Standing, "STAND"),
+            (Stance::Crouched, "CROUCH"),
+            (Stance::Prone, "PRONE"),
+        ];
+
+        let texts: Vec<&str> = rows.iter().map(|&(s, _)| stance_text(s)).collect();
+
+        let expected: Vec<&str> = rows.iter().map(|&(_, t)| t).collect();
+        assert_eq!(texts, expected);
+    }
 
     #[test]
     fn magazine_levels_read_as_the_acceptance_wording() {

@@ -2494,6 +2494,12 @@ impl SearchlightSim {
         self.kick.radians()
     }
 
+    /// The stance the player's stance keys ask for, as of the last tick: the target, not the
+    /// body's current stance.
+    pub fn player_stance(&self) -> Posture {
+        Posture::Standing
+    }
+
     /// How far the player leans after the last tick.
     pub fn player_lean(&self) -> Lean {
         self.lean
@@ -9913,6 +9919,36 @@ mod tests {
                 pair[1]
             );
         }
+    }
+
+    #[test]
+    fn player_stance_is_the_target_on_the_tick_of_the_press() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let standing = sim.player_stance();
+
+        sim.tick(&prone_press(), DT);
+
+        let after_prone_press = sim.player_stance();
+        let body = sim.player().stance;
+        assert_eq!(standing, Posture::Standing, "a settled player stands");
+        assert_eq!(
+            after_prone_press,
+            Posture::Prone,
+            "the stance shows the target on the tick of the press"
+        );
+        assert_ne!(
+            body,
+            moho_physics::Stance::Prone,
+            "the body is still on its way down, so the stance is not read off the body"
+        );
+
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+
+        assert_eq!(
+            sim.player_stance(),
+            Posture::Prone,
+            "it stays prone once down"
+        );
     }
 
     #[test]
