@@ -319,7 +319,8 @@ Flow per tick:
    `PART_CLEARANCE` (`sample_limit`). It passes them as `RoomCorner`s to `lean_room`, which returns the
    largest amount at which no point has crossed its limit. A point's limit is the near face of the wall
    that ray strikes (less `PART_CLEARANCE`), but only when the wall is thin: a second ray, cast back
-   toward the player from `THIN_WALL_MAX` (0.3 m) past the strike point, meets the wall's far face. The
+   out of the wall square to the struck face from `THIN_WALL_MAX` (0.3 m) behind the strike point,
+   meets the wall's far face. Square to the face, so a wall met at an angle reads its own thickness. The
    test is made from the near face, so a point whose full-lean position would end inside a thin wall is
    still held short; a thicker wall is left to the eye ray. So a thin wall or a post narrower than a
    body part holds the lean short and no part of the leaned body pokes through it, and the lean grows

@@ -1195,9 +1195,10 @@ impl SearchlightSim {
     /// depth) the sample may go when a full lean would take it `travel` metres out, or `None`
     /// when no thin wall stops it.
     ///
-    /// A wall is thin when a ray back toward the player from `THIN_WALL_MAX` past the near face
-    /// meets its far face. Level boxes are two-sided meshes, so that ray hits a thick wall's
-    /// faces from inside only past its range, which stops short of the near face.
+    /// A wall is thin when a ray back out of it, square to the struck face from `THIN_WALL_MAX`
+    /// behind it, meets its far face; square, so a wall met at an angle reads its own thickness.
+    /// Level boxes are two-sided meshes, so that ray hits a thick wall's faces from inside only
+    /// past its range, which stops short of the near face.
     fn sample_limit(&self, origin: Vec3, toward: Vec3, travel: f32) -> Option<f32> {
         let cast = |origin: Vec3, direction: Vec3, range: f32| {
             resolve_shot(
@@ -1211,8 +1212,14 @@ impl SearchlightSim {
             )
         };
         let strike = cast(origin, toward, travel + PART_CLEARANCE)?;
-        let beyond = origin + toward * (strike.distance + THIN_WALL_MAX);
-        let thin = cast(beyond, -toward, THIN_WALL_MAX - THIN_RAY_MARGIN).is_some();
+        // The struck face's normal, turned to point into the wall.
+        let into = if strike.normal.dot(toward) > 0.0 {
+            strike.normal
+        } else {
+            -strike.normal
+        };
+        let beyond = strike.point + into * THIN_WALL_MAX;
+        let thin = cast(beyond, -into, THIN_WALL_MAX - THIN_RAY_MARGIN).is_some();
         thin.then_some(strike.distance - PART_CLEARANCE)
     }
 
@@ -3665,6 +3672,71 @@ mod tests {
             let amount = sim.player_lean().amount().abs();
             assert!(amount < 0.9, "{side:?}: the lean ran to {amount}");
         }
+    }
+
+    #[test]
+    fn releasing_a_lean_while_strafing_into_a_thin_wall_keeps_every_part_short() {
+        // The lean blends back from the side it is on, so that side is still checked once the
+        // lean is released.
+        const NEAR: f32 = 0.74;
+        let wall = box_toward(LeanSide::Right, NEAR, 0.05, (0.0, 4.0), (-5.0, 5.0));
+        let mut sim = sim_with_wall(wall, 0.0);
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+        let strafe = SearchlightCommand {
+            movement: CharacterCommand {
+                right: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..leaning(None)
+        };
+        let toward = side_direction(LeanSide::Right, 0.0);
+        let mut deepest = f32::NEG_INFINITY;
+
+        for _ in 0..SETTLE_TICKS {
+            sim.tick(&strafe, DT);
+            for corner in leaned_corners(&sim) {
+                deepest = deepest.max(corner.dot(toward));
+            }
+        }
+
+        assert!(
+            deepest <= NEAR + 1e-3,
+            "a corner reached {deepest} m out, past the near face at {NEAR}"
+        );
+    }
+
+    #[test]
+    fn a_low_wall_just_under_the_thin_limit_met_at_an_angle_keeps_the_arm_inside_it() {
+        // 29.5 cm thick, below the eye, met turned 0.25 rad: along the turned lean ray it reads
+        // over THIN_WALL_MAX, but square to its face it is thin.
+        const NEAR: f32 = 0.41;
+        const DEPTH: f32 = 0.295;
+        let wall = box_toward(LeanSide::Right, NEAR, DEPTH, (0.0, 1.45), (-5.0, 5.0));
+        let mut sim = sim_with_wall(wall, 0.25);
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let far = -(NEAR + DEPTH);
+        for corner in leaned_corners(&sim) {
+            assert!(
+                corner.x >= far + 1e-3,
+                "a corner at {corner:?} is past the far face at x = {far}"
+            );
+        }
+        let arm = sim.player().position
+            + Quat::from_rotation_y(sim.player().yaw)
+                * volume_of_slice(sim.player_hit_volumes(), BodyPart::RightArm).offset;
+        let strike = resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: Vec3::new(far - 1.0, arm.y, arm.z),
+                direction: Vec3::X,
+                range: 5.0,
+                ignore: None,
+            },
+        )
+        .expect("the shot meets the wall or the arm");
+        assert_eq!(strike.tag, SurfaceTag::World, "a shot from behind the wall");
     }
 
     #[test]
