@@ -4,12 +4,14 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How wide the cone is while moving and how quickly it closes once the player stops.
+/// How wide the cone is while moving and while firing, and how quickly it closes once the player
+/// stops and stops shooting.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccuracyTuning {
     /// Spread at walking speed, in radians.
     pub walk_spread: f32,
-    /// Seconds for the movement spread to close from walking to nothing.
+    /// Seconds for the movement spread to close from walking to nothing, and for the fire spread
+    /// to close from its cap to nothing.
     pub settle_seconds: f32,
     /// Spread each shot adds, in radians.
     pub per_shot: f32,
@@ -23,6 +25,7 @@ pub struct AccuracyTuning {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Accuracy {
     movement: f32,
+    fire: f32,
 }
 
 impl Accuracy {
@@ -33,7 +36,8 @@ impl Accuracy {
     ///
     /// The ratio is capped at 1.5 and an airborne player reads at least 1.0. The movement spread
     /// rises at once to `walk_spread * ratio` and falls linearly, closing from `walk_spread` to
-    /// nothing in `settle_seconds`; a settle time not above zero closes at once.
+    /// nothing in `settle_seconds`; a settle time not above zero closes at once. The fire spread
+    /// falls separately, from `fire_cap` to nothing in `settle_seconds`.
     #[must_use]
     pub fn step(
         self,
@@ -51,21 +55,29 @@ impl Accuracy {
         let ratio = if grounded { capped } else { capped.max(1.0) };
         // A settle time not above zero divides to an infinite (or, over no time, NaN) fall,
         // and `max` below then takes the target either way.
-        let fall = tuning.walk_spread / tuning.settle_seconds.max(0.0) * dt.max(0.0);
+        let settle = tuning.settle_seconds.max(0.0);
+        let dt = dt.max(0.0);
+        let fall = tuning.walk_spread / settle * dt;
+        let fire_fall = tuning.fire_cap / settle * dt;
         Accuracy {
             movement: (tuning.walk_spread * ratio).max(self.movement - fall),
+            fire: (self.fire - fire_fall).max(0.0),
         }
     }
 
     /// This state just after a shot leaves: the fire spread grows by `per_shot`, up to `fire_cap`.
     #[must_use]
-    pub fn fired(self, _tuning: &AccuracyTuning) -> Accuracy {
-        todo!("FPS-F18-02: fire spread")
+    pub fn fired(self, tuning: &AccuracyTuning) -> Accuracy {
+        Accuracy {
+            fire: (self.fire + tuning.per_shot).min(tuning.fire_cap),
+            ..self
+        }
     }
 
-    /// The cone's half-angle for the next shot, in radians.
-    pub fn spread(self, _tuning: &AccuracyTuning) -> f32 {
-        self.movement
+    /// The cone's half-angle for the next shot, in radians: movement and fire spread added, up to
+    /// `total_cap`.
+    pub fn spread(self, tuning: &AccuracyTuning) -> f32 {
+        (self.movement + self.fire).min(tuning.total_cap)
     }
 }
 

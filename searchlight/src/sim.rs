@@ -1325,6 +1325,7 @@ impl SearchlightSim {
             let toward_aim = (aim - muzzle).normalize_or(view.forward);
             (muzzle, self.scattered(toward_aim))
         };
+        self.accuracy = self.accuracy.fired(&self.accuracy_tuning);
         if simple {
             let launch = stats.ballistics.through_barrel(self.muzzle_velocity_factor);
             let dealt = arrival_damage(
@@ -10249,6 +10250,8 @@ mod player_spread_tests {
     fn config() -> SimConfig {
         let mut config = test_config(rifle_from(mag(400, 400)), vec![]);
         crate::test_support::muzzle_on_the_eye_axis(&mut config);
+        // These tests are about movement spread; rapid fire has its own tests.
+        config.accuracy.per_shot = 0.0;
         config.move_settings.max_speed = WALK_SPEED;
         config.move_settings.friction = 100.0;
         // Enough to reach full speed in one tick, so a ratio is the one asked for from tick 1.
