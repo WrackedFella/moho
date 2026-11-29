@@ -7490,6 +7490,54 @@ mod tests {
     }
 
     #[test]
+    fn a_reload_into_slot_one_ends_a_load_on_slot_one() {
+        use crate::test_support::foreign_mag;
+
+        // Slot 0 holds a magazine the rifle cannot take, so the reload takes slot 1.
+        let mut sim = loading_sim(
+            rifle_with(5),
+            vec![foreign_mag(30, 0), mag(30, 0)],
+            vec![ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&loading(Source::MagazineSlot(1), 0), DT);
+        sim.tick(&reload(), DT);
+        idle_for(&mut sim, 6 * L);
+
+        let loaded = sim.rifle().magazine().rounds();
+        assert_eq!(sim.loading(), None);
+        assert_eq!(
+            sim.rig().slots(),
+            [Some(foreign_mag(30, 0)), Some(mag(30, 4))],
+            "the old rifle magazine took slot 1 and was not loaded into"
+        );
+        assert_eq!(boxed_in(&sim, 0), Some(10 - loaded));
+    }
+
+    #[test]
+    fn a_reload_into_slot_one_leaves_a_load_on_slot_zero_going() {
+        use crate::test_support::foreign_mag;
+
+        let mut sim = loading_sim(
+            rifle_with(5),
+            vec![foreign_mag(30, 0), mag(30, 0)],
+            vec![ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&loading(Source::MagazineSlot(0), 0), DT);
+        sim.tick(&reload(), DT);
+        idle_for(&mut sim, 6 * L);
+
+        assert_eq!(sim.loading(), Some(Source::MagazineSlot(0)));
+        assert_eq!(
+            sim.rig().slots(),
+            [Some(foreign_mag(30, 6)), Some(mag(30, 4))],
+            "slot 0 kept loading through the reload into slot 1"
+        );
+        assert_eq!(boxed_in(&sim, 0), Some(4));
+    }
+
+    #[test]
     fn death_ends_a_load_and_a_restart_does_not_resume_it() {
         let mut sim = loading_sim(
             rifle_with(10),

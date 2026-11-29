@@ -108,6 +108,15 @@ fn mark_magazines(list: &mut ItemList<MenuAction>, loadout: &Loadout, loading: O
     }
 }
 
+/// Takes the [`ItemAction::Load`] off every row of `lists`. The shell ends a pick held on a row
+/// whose action is gone, which the game wants when the rows shifted under the pick.
+pub fn remove_load_actions(lists: &mut ItemLists<MenuAction>) {
+    for row in lists.lists.iter_mut().flat_map(|list| &mut list.rows) {
+        row.actions
+            .retain(|shown| shown.action != MenuAction::ItemAction(ItemAction::Load));
+    }
+}
+
 /// The load command for the `Load` picked on row `magazine` of its list and then on row `boxed`
 /// of its list, or the status line saying why it cannot be sent: the second row is not an ammo
 /// box of the inventory, or its round is of another caliber than the magazine's.

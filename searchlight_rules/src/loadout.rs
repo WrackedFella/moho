@@ -245,15 +245,22 @@ impl Loadout {
     ) -> Result<LoadStep, LoadRefused> {
         self.check_load(magazine, from, lookup)?;
 
-        // Everything that can refuse has been checked, so the lookups below find what the
-        // checks found and the load has room.
-        let (round, more) = self
+        // The round goes onto the magazine before the box gives it up, so no path takes a round
+        // out and then fails to place it. `check_load` found both places and room for the round.
+        let round = self
             .box_mut(from)
-            .ok_or(LoadRefused::NoSuchItem)?
-            .take_one();
-        let target = self.magazine_mut(magazine).ok_or(LoadRefused::NoSuchItem)?;
-        target.load(round).map_err(|_| LoadRefused::Full)?;
+            .expect("check_load found the box")
+            .round()
+            .clone();
+        let target = self
+            .magazine_mut(magazine)
+            .expect("check_load found the magazine");
+        target.load(round).expect("check_load found room");
         let full = target.is_full();
+        let (_, more) = self
+            .box_mut(from)
+            .expect("check_load found the box")
+            .take_one();
         if !more {
             self.inventory.remove(from);
             return Ok(LoadStep::BoxEmptied);
@@ -548,6 +555,44 @@ mod tests {
             loadout.rig().slots(),
             [Some(wrong), Some(mag_of("spent", "rifle", 30, 9))]
         );
+    }
+
+    #[test]
+    fn reload_into_slot_names_the_slot_the_ejected_magazine_went_into() {
+        let mut loadout = loadout(
+            mag_of("spent", "rifle", 30, 10),
+            &[None, None, Some(full("fresh"))],
+        );
+
+        let slot = loadout.reload_into_slot();
+
+        assert_eq!(slot, Some(2));
+        assert_eq!(
+            loadout.rig().slots()[2],
+            Some(mag_of("spent", "rifle", 30, 9))
+        );
+    }
+
+    #[test]
+    fn reload_into_slot_follows_the_cycle_through_each_slot() {
+        let mut loadout = loadout(
+            full("r"),
+            &[Some(full("a")), Some(full("b")), Some(full("c"))],
+        );
+
+        let slots: Vec<Option<usize>> = (0..4).map(|_| loadout.reload_into_slot()).collect();
+
+        assert_eq!(slots, [Some(0), Some(1), Some(2), Some(0)]);
+    }
+
+    #[test]
+    fn reload_into_slot_with_nothing_to_load_is_none_and_changes_nothing() {
+        let mut loadout = loadout(mag_of("spent", "rifle", 30, 10), &[None, None]);
+        let before = loadout.clone();
+
+        assert_eq!(loadout.reload_into_slot(), None);
+
+        assert_eq!(loadout, before);
     }
 
     #[test]
