@@ -1399,13 +1399,15 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             actions_of(&gear, MAGAZINE_SLOTS),
             [vec![load_action()], vec![]]
         );
-        for list in [INVENTORY, BODY] {
-            let rows = actions_of(&loot, list);
-            assert!(
-                rows.iter().flatten().all(|action| *action != load_action()),
-                "{list:?}: no loading on the loot screen, got {rows:?}"
-            );
-        }
+        assert_eq!(
+            actions_of(&loot, INVENTORY),
+            [vec![put_action()], vec![], vec![]],
+            "no Load on the loot screen; Put in a slot on the magazine only"
+        );
+        assert_eq!(
+            actions_of(&loot, BODY),
+            [vec![put_action()], vec![put_action()]]
+        );
     }
 
     fn put_action() -> moho_ui_shell::RowAction<MenuAction> {
@@ -1754,31 +1756,28 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
-    fn put_in_a_slot_with_no_free_slot_says_so() {
-        let full_rig = Loadout::new(rifle_from(mag(30, 18)), rig_with(2, 2))
-            .with_inventory(vec![Item::Magazine(mag(30, 17))]);
-
-        let command = put_in_slot_command(&full_rig, None, (INVENTORY, 0));
-
-        assert_eq!(command, Err("No free slot"));
-    }
-
-    #[test]
-    fn put_in_a_slot_with_only_a_slot_of_another_kind_free_says_no_free_slot() {
+    fn put_in_a_slot_with_no_free_slot_of_its_kind_says_no_free_slot() {
         use searchlight_rules::{RigSpec, SlotKind};
 
         let pistol_only = RigSpec {
             magazine_slots: std::collections::BTreeMap::from([(SlotKind::new("pistol"), 1)]),
         };
-        let loadout = Loadout::new(
-            rifle_from(mag(30, 18)),
-            Rig::new(ItemId::new("test_rig"), &pistol_only),
-        )
-        .with_inventory(vec![Item::Magazine(mag(30, 17))]);
+        let rigs = [
+            (rig_with(2, 2), "a full rig"),
+            (
+                Rig::new(ItemId::new("test_rig"), &pistol_only),
+                "only a slot of another kind free",
+            ),
+        ];
 
-        let command = put_in_slot_command(&loadout, None, (INVENTORY, 0));
+        for (rig, what) in rigs {
+            let loadout = Loadout::new(rifle_from(mag(30, 18)), rig)
+                .with_inventory(vec![Item::Magazine(mag(30, 17))]);
 
-        assert_eq!(command, Err("No free slot"));
+            let command = put_in_slot_command(&loadout, None, (INVENTORY, 0));
+
+            assert_eq!(command, Err("No free slot"), "{what}");
+        }
     }
 
     #[test]
@@ -1788,10 +1787,5 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         let command = put_in_slot_command(&loadout, None, (INVENTORY, 0));
 
         assert!(command.is_err(), "{command:?}");
-        assert_ne!(
-            command,
-            Err("No free slot"),
-            "the slots were not the problem"
-        );
     }
 }

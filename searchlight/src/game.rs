@@ -10491,6 +10491,155 @@ mod tests {
         assert_eq!(game.stage.status, "Wrong caliber");
     }
 
+    /// A game on the gear screen over `config`, with the focus on the inventory list's first row.
+    fn gear_screen_over(config: crate::sim::SimConfig) -> (SearchlightGame, GameClock) {
+        use crate::inventory::INVENTORY;
+
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            config,
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::default();
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        game.route_input(&mut ctx, TAB, true, false);
+        game.route_input(&mut ctx, TAB, false, false);
+        assert_eq!(game.screen, Screen::Inventory);
+        let inventory_at = position_of(&game, INVENTORY);
+        tap_keys(&mut game, &mut ctx, &vec![Key::ArrowRight; inventory_at]);
+        (game, clock)
+    }
+
+    /// A gear-screen config whose rig has `slots` free rifle-well slots and whose inventory holds
+    /// `inventory`.
+    fn config_with_free_slots(slots: u32, inventory: Vec<Item>) -> crate::sim::SimConfig {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.loadout = searchlight_rules::Loadout::new(
+            rifle_from(mag(30, 30)),
+            searchlight_rules::Rig::new(
+                searchlight_rules::ItemId::new("test_rig"),
+                &crate::test_support::rig_spec(slots),
+            ),
+        )
+        .with_inventory(inventory);
+        config
+    }
+
+    #[test]
+    fn dropping_a_magazine_on_the_hands_queues_a_hand_reload() {
+        use crate::inventory::{HANDS, INVENTORY};
+
+        let (mut game, _clock) =
+            gear_screen_over(config_with_free_slots(0, vec![Item::Magazine(mag(30, 17))]));
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        let focus = position_of(&game, INVENTORY);
+        assert_eq!(
+            list_ids_on_top(&game).and_then(|ids| ids.first().copied()),
+            Some(HANDS),
+            "the Hands list is first on the gear screen"
+        );
+
+        move_first_row(&mut game, &mut ctx, focus, INVENTORY, HANDS);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::HandReload {
+                from: Source::Inventory(0)
+            })
+        );
+        assert_eq!(game.stage.status, "");
+    }
+
+    #[test]
+    fn dropping_a_bandage_on_the_hands_says_so_and_queues_nothing() {
+        use crate::inventory::{HANDS, INVENTORY};
+
+        let bandage = Item::Other(searchlight_rules::ItemId::new("bandage"));
+        let (mut game, _clock) = gear_screen_over(config_with_free_slots(0, vec![bandage]));
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        let focus = position_of(&game, INVENTORY);
+        assert_eq!(
+            list_ids_on_top(&game).and_then(|ids| ids.first().copied()),
+            Some(HANDS),
+            "the Hands list is first on the gear screen"
+        );
+
+        move_first_row(&mut game, &mut ctx, focus, INVENTORY, HANDS);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, "Not a magazine for this weapon");
+    }
+
+    #[test]
+    fn picking_put_in_a_slot_queues_a_move_to_the_slots() {
+        let (mut game, _clock) =
+            gear_screen_over(config_with_free_slots(1, vec![Item::Magazine(mag(30, 17))]));
+
+        gear_keys(&mut game, &[Key::Space, Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Move {
+                from: Source::Inventory(0),
+                to: Place::MagazineSlots,
+            })
+        );
+        assert_eq!(game.stage.status, "");
+    }
+
+    #[test]
+    fn picking_put_in_a_slot_with_no_free_slot_says_so_and_queues_nothing() {
+        let (mut game, _clock) =
+            gear_screen_over(config_with_free_slots(0, vec![Item::Magazine(mag(30, 17))]));
+
+        gear_keys(&mut game, &[Key::Space, Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, "No free slot");
+    }
+
+    #[test]
+    fn the_hands_row_reads_reloading_while_the_sims_reload_runs() {
+        use crate::inventory::HANDS;
+
+        let config = test_config(rifle_from(mag(30, 30)), vec![mag(30, 30)]);
+        let (mut game, mut clock) = gear_screen_over(config);
+        assert_eq!(
+            list_ids_on_top(&game).and_then(|ids| ids.first().copied()),
+            Some(HANDS),
+            "the Hands list is first on the gear screen"
+        );
+        let before = row_labels(&game, HANDS);
+
+        let reload = SearchlightCommand {
+            reload: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &reload);
+        tick_and_frame(&mut game, &mut clock);
+        let during = row_labels(&game, HANDS);
+        for _ in 0..10 {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        let after = row_labels(&game, HANDS);
+
+        assert_eq!(before.len(), 1);
+        assert!(!before[0].ends_with("Reloading"), "{before:?}");
+        assert_eq!(during.len(), 1);
+        assert!(during[0].ends_with("· Reloading"), "{during:?}");
+        assert!(!after[0].ends_with("Reloading"), "{after:?}");
+    }
+
     #[test]
     fn a_held_load_ends_when_a_box_emptying_shifts_the_rows_under_it() {
         use crate::test_support::{LOAD_TICKS, ammo_box};

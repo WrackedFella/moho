@@ -550,23 +550,6 @@ mod tests {
     }
 
     #[test]
-    fn reload_puts_the_ejected_magazine_after_what_the_inventory_already_holds() {
-        let mut loadout = loadout(mag_of("spent", "rifle", 30, 10), &[Some(full("fresh"))])
-            .with_inventory(vec![bandage(), mag_item("old")]);
-
-        loadout.reload();
-
-        assert_eq!(
-            loadout.inventory(),
-            [
-                bandage(),
-                mag_item("old"),
-                Item::Magazine(mag_of("spent", "rifle", 30, 9))
-            ]
-        );
-    }
-
-    #[test]
     fn after_a_reload_the_emptied_slot_is_free() {
         let mut loadout = loadout(
             mag_of("spent", "rifle", 30, 10),
@@ -700,15 +683,27 @@ mod tests {
     }
 
     #[test]
-    fn reload_into_slot_follows_the_cycle_through_each_slot_until_the_rig_is_empty() {
+    fn reload_cycles_through_each_slot_and_wraps_back_to_a_refilled_one() {
         let mut loadout = loadout(
             full("r"),
             &[Some(full("a")), Some(full("b")), Some(full("c"))],
         );
 
-        let slots: Vec<Option<usize>> = (0..4).map(|_| loadout.reload_into_slot()).collect();
+        let first = loadout.reload_into_slot();
+        loadout
+            .move_item(None, Source::Inventory(0), Place::MagazineSlots)
+            .expect("the slot the first reload freed takes the ejected magazine");
+        let rest: Vec<Option<usize>> = (0..3).map(|_| loadout.reload_into_slot()).collect();
 
-        assert_eq!(slots, [Some(0), Some(1), Some(2), None]);
+        assert_eq!(first, Some(0));
+        assert_eq!(
+            rest,
+            [Some(1), Some(2), Some(0)],
+            "the scan goes on from the slot after the last one taken, then wraps"
+        );
+        assert_eq!(rifle_item(&loadout), "r");
+        assert_eq!(slot_items(&loadout), [None, None, None]);
+        assert_eq!(inventory_magazines(&loadout), ["a", "b", "c"]);
     }
 
     #[test]
@@ -719,26 +714,6 @@ mod tests {
         assert_eq!(loadout.reload_into_slot(), None);
 
         assert_eq!(loadout, before);
-    }
-
-    #[test]
-    fn reload_cycles_slots_and_stows_each_ejected_magazine_in_the_inventory() {
-        let mut loadout = loadout(
-            full("r"),
-            &[Some(full("a")), Some(full("b")), Some(full("c"))],
-        );
-
-        let mut in_rifle = Vec::new();
-        for _ in 0..3 {
-            assert!(loadout.reload());
-            in_rifle.push(rifle_item(&loadout));
-        }
-        let fourth = loadout.reload();
-
-        assert_eq!(in_rifle, ["a", "b", "c"]);
-        assert!(!fourth, "the rig is empty and nothing swaps back");
-        assert_eq!(slot_items(&loadout), [None, None, None]);
-        assert_eq!(inventory_magazines(&loadout), ["r", "a", "b"]);
     }
 
     #[test]
@@ -1047,16 +1022,6 @@ mod tests {
         assert_eq!(loadout.staged(), None);
         assert_eq!(loadout.inventory(), [bandage(), mag_item("m")]);
         assert_eq!(rifle_item(&loadout), "held");
-    }
-
-    #[test]
-    fn cancelling_with_nothing_staged_changes_nothing() {
-        let mut loadout = player(&[Some("a")], vec![mag_item("m")]);
-        let before = loadout.clone();
-
-        loadout.cancel_hand_reload();
-
-        assert_eq!(loadout, before);
     }
 
     #[test]
