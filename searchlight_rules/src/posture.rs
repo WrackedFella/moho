@@ -929,6 +929,52 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_running_leg_is_awaited_unless_the_wish_turns_it_back() {
+        use Stance::{Crouched, Prone, Standing};
+        // (the leg's start, the stance it heads to, the stance wanted, whether the leg is awaited)
+        let rows = [
+            (Standing, Standing, Crouched, false),
+            (Crouched, Crouched, Standing, false),
+            (Crouched, Crouched, Crouched, false),
+            (Prone, Prone, Prone, false),
+            (Prone, Prone, Standing, false),
+            (Standing, Crouched, Standing, false),
+            (Prone, Crouched, Prone, false),
+            (Crouched, Prone, Crouched, false),
+            (Standing, Crouched, Prone, true),
+            (Standing, Crouched, Crouched, true),
+            (Prone, Crouched, Standing, true),
+            (Prone, Crouched, Crouched, true),
+            (Crouched, Prone, Standing, true),
+            (Crouched, Prone, Prone, true),
+            (Crouched, Standing, Prone, true),
+        ];
+
+        for (from, stance, wants, expected) in rows {
+            let awaited = StanceIntent::new(wants).awaits_leg(from, stance);
+
+            assert_eq!(
+                awaited, expected,
+                "leg {from:?} to {stance:?}, wanting {wants:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_stance_slows_walking_by_its_own_factor_and_standing_not_at_all() {
+        let tuning = StanceTuning {
+            crouch_seconds: 0.3,
+            prone_seconds: 0.7,
+            crouch_speed_factor: 0.5,
+            crawl_speed_factor: 0.2,
+        };
+
+        assert_eq!(tuning.speed_factor(Stance::Standing), None);
+        assert_eq!(tuning.speed_factor(Stance::Crouched), Some(0.5));
+        assert_eq!(tuning.speed_factor(Stance::Prone), Some(0.2));
+    }
+
     fn any_posed_stance() -> impl Strategy<Value = Stance> {
         prop_oneof![Just(Stance::Standing), Just(Stance::Crouched)]
     }
