@@ -9716,7 +9716,6 @@ mod tests {
     /// Ticks of a crouch-or-prone leg: 0.7 s at 60 Hz, as shipped.
     const PRONE_TICKS: usize = 42;
 
-    /// Height of the prone eye above the floor, in metres.
     const PRONE_EYE: f32 = 0.35;
 
     /// The test tuning with the shipped crouch and prone legs.
