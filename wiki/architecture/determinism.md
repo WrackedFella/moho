@@ -27,8 +27,8 @@ are removed:
 - rapier3d is built with `enhanced-determinism`, which keeps parry and the step off the
   platform math library; `scripts/check-physics-features.sh` (run by `just deny`) fails
   unless rapier3d and parry3d resolve it.
-- Character movement and the searchlight lean offset take sine and cosine from
-  `moho_core::sim_math`.
+- Character movement and the searchlight lean offset take sine and cosine, and shot spread
+  (`searchlight_rules::disc_offset`) takes tangent, sine and cosine, from `moho_core::sim_math`.
 
 This is the groundwork for L1. Cross-OS agreement is reported per CI run, not gated
 (section 6).
@@ -48,7 +48,7 @@ This is the groundwork for L1. Cross-OS agreement is reported per CI run, not ga
 ## 4 The sim-math gate
 
 `just check` runs `scripts/check-sim-math.sh` over the files in `scripts/sim-math.txt`
-(the `moho_physics` movement and world files, including loose objects, `searchlight/src/sim.rs`, `searchlight/src/brain.rs` and `searchlight/src/lean.rs`). It prints the file and line of each
+(the `moho_physics` movement and world files, including loose objects, `searchlight_rules/src/accuracy.rs`, `searchlight/src/sim.rs`, `searchlight/src/brain.rs` and `searchlight/src/lean.rs`). It prints the file and line of each
 method call or `f32::`/`f64::` path of a platform transcendental and fails.
 
 - The list is the boundary. Files outside it (camera, rendering, UI) are never scanned.
