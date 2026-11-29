@@ -1660,6 +1660,14 @@ impl SearchlightSim {
             .map(|dead| &dead.remains)
     }
 
+    /// The grade of the enemy whose body is open; `None` when no body is open or the body was
+    /// not an enemy's.
+    pub fn looted_grade(&self) -> Option<Grade> {
+        self.looting()
+            .and_then(|number| self.bodies.get(&number))
+            .and_then(|dead| dead.grade)
+    }
+
     /// What the open body's remains weigh, in kilograms, summed as the player's load is; `None`
     /// when no body is open.
     ///

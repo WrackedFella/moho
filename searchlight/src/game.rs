@@ -1385,11 +1385,9 @@ impl SearchlightGame {
         let weapon = sim.weapon_item();
         match sim.looted_remains() {
             Some(remains) => {
-                let grade = sim
-                    .looting()
-                    .and_then(|number| sim.bodies().get(&number))
-                    .and_then(|body| body.grade);
-                inventory::loot_lists(sim.loadout(), remains, grade, weapon, |id| sim.item_def(id))
+                inventory::loot_lists(sim.loadout(), remains, sim.looted_grade(), weapon, |id| {
+                    sim.item_def(id)
+                })
             }
             None => inventory::gear_lists(sim.loadout(), weapon, |id| sim.item_def(id)),
         }
@@ -2039,7 +2037,7 @@ impl SearchlightGame {
             .filter(|_| self.screen == Screen::Inventory && !dead)
         {
             let looted = sim.looted_weight();
-            let lists = if looted.is_some() { 2 } else { 3 };
+            let lists = self.inventory_lists().lists.len();
             if let Some(kg) = looted {
                 texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 0));
             }
