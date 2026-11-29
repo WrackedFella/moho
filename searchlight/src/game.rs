@@ -48,6 +48,7 @@ use crate::input::{
 };
 use crate::inventory;
 use crate::lean::{lean_offset, rolled_view_matrix};
+use crate::load_time::LoadTime;
 use crate::menu::{
     MenuAction, conflict_screen, controls_rows_with, controls_screen, main_screen, pause_screen,
     settings_categories_screen, settings_page,
@@ -1259,6 +1260,11 @@ pub struct SearchlightGame {
     round_gravity: GravityScale,
     /// How much the view bobs while moving. Saved with the game's settings.
     head_bob: HeadBobLevel,
+    /// How long loading one round takes. Saved with the game's settings; sent on every command
+    /// as a host level.
+    /// `None` until a setting is loaded or applied: the commands then carry no load time and the
+    /// sim's config applies.
+    load_time: Option<LoadTime>,
     /// Aim was held as of the last tick: view state, read from the tick's frame once per tick.
     aiming: bool,
     /// The scale the pending look was sampled under: 1 unless `aiming` as of the last tick.
@@ -1318,6 +1324,7 @@ impl SearchlightGame {
             simple: false,
             round_gravity: GravityScale::default(),
             head_bob: HeadBobLevel::DEFAULT,
+            load_time: None,
             aiming: false,
             look_scale: 1.0,
             zoom: Magnification::DEFAULT,
@@ -1430,6 +1437,7 @@ impl SearchlightGame {
             forced_grade: self.forced_grade,
             simple: self.simple,
             round_gravity: self.round_gravity,
+            load_ticks: self.load_time.map_or(0, |time| time.ticks(TICK_HZ)),
             inventory: self.queued_inventory.take(),
             ..command
         }
@@ -1777,12 +1785,14 @@ impl SearchlightGame {
             fov,
             crosshair_opacity: opacity,
             head_bob: self.head_bob,
+            load_time: self.load_time.unwrap_or(LoadTime::DEFAULT),
         }
     }
 
     /// Makes `rows` live.
     fn apply_game_rows(&mut self, rows: GameRows) {
         self.head_bob = rows.head_bob;
+        self.load_time = Some(rows.load_time);
         self.stage.set_view_rows(rows.fov, rows.crosshair_opacity);
     }
 
@@ -1801,6 +1811,9 @@ impl SearchlightGame {
         }
         if let Some(&percent) = values.get(HeadBobLevel::KEY) {
             rows.head_bob = HeadBobLevel::nearest(percent);
+        }
+        if let Some(&ms) = values.get(LoadTime::KEY) {
+            rows.load_time = LoadTime::clamped(ms);
         }
         self.apply_game_rows(rows);
         if let Some(saved) = &mut self.debug_settings

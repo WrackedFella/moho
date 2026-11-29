@@ -1103,8 +1103,10 @@ impl SearchlightSim {
             }
             Some(InventoryCommand::Move { from, to }) => self.move_item(from, to),
             Some(InventoryCommand::Wear { from }) => self.wear(from),
-            Some(InventoryCommand::Load { magazine, from }) => self.begin_load(magazine, from),
-            None => self.step_loading(),
+            Some(InventoryCommand::Load { magazine, from }) => {
+                self.begin_load(magazine, from, self.load_time(command));
+            }
+            None => self.step_loading(self.load_time(command)),
         }
         match self.loot {
             LootState::Searching { body, left, total } => {
@@ -1160,15 +1162,20 @@ impl SearchlightSim {
         }
     }
 
-    fn load_time(&self) -> u32 {
-        self.config().load_ticks
+    /// Ticks one round takes to load: the command's setting, or the config's when the command
+    /// carries none (zero).
+    fn load_time(&self, command: &SearchlightCommand) -> u32 {
+        match command.load_ticks {
+            0 => self.config().load_ticks,
+            ticks => ticks,
+        }
     }
 
     /// Starts loading the magazine at `magazine` from the box at inventory index `from`, on the
     /// gear screen only: a search or an open body ignores it. A load the loadout would refuse
     /// (not a magazine and a box, another caliber, a full magazine) changes nothing and starts
     /// no load.
-    fn begin_load(&mut self, magazine: Source, from: usize) {
+    fn begin_load(&mut self, magazine: Source, from: usize, load_ticks: u32) {
         if !matches!(self.loot, LootState::Idle) {
             tracing::debug!(?magazine, from, "load ignored while looting");
             return;
@@ -1181,14 +1188,14 @@ impl SearchlightSim {
         self.loading = Some(Loading {
             magazine,
             from,
-            ticks_left: self.load_time(),
+            ticks_left: load_ticks,
         });
     }
 
     /// Counts the load down and puts a round in when its time is up. The load ends on a full
     /// magazine, an empty box, a refusal, a search or loot screen, or a reload that put the
     /// rifle's old magazine into its slot.
-    fn step_loading(&mut self) {
+    fn step_loading(&mut self, load_ticks: u32) {
         let Some(mut load) = self.loading.take() else {
             return;
         };
@@ -1206,7 +1213,7 @@ impl SearchlightSim {
             .load_one(load.magazine, load.from, |id| items.get(id))
         {
             Ok(LoadStep::Loaded) => {
-                load.ticks_left = self.load_time();
+                load.ticks_left = load_ticks;
                 self.loading = Some(load);
             }
             Ok(LoadStep::MagazineFull | LoadStep::BoxEmptied) => {}

@@ -19,7 +19,7 @@ impl LoadTime {
 
     /// The load time for `ms`, clamped to the range.
     pub fn clamped(ms: i32) -> Self {
-        Self(ms)
+        Self(ms.clamp(Self::MIN, Self::MAX))
     }
 
     /// The load time in milliseconds.
@@ -28,8 +28,10 @@ impl LoadTime {
     }
 
     /// The load time in whole ticks at `tick_hz` ticks a second, rounded to the nearest tick.
-    pub fn ticks(self, _tick_hz: u32) -> u32 {
-        0
+    pub fn ticks(self, tick_hz: u32) -> u32 {
+        let ms = u64::from(self.0.unsigned_abs());
+        let ticks = (ms * u64::from(tick_hz) + 500) / 1000;
+        u32::try_from(ticks).expect("a load time of at most 2000 ms is a small tick count")
     }
 }
 

@@ -25,6 +25,8 @@ pub struct GameRows {
     /// Crosshair opacity in percent, 0 to 100.
     pub crosshair_opacity: i32,
     pub head_bob: HeadBobLevel,
+    /// Load time per round, 250 to 2000 ms.
+    pub load_time: LoadTime,
 }
 
 impl GameRows {
@@ -42,6 +44,7 @@ impl Default for GameRows {
             fov: 75,
             crosshair_opacity: 100,
             head_bob: HeadBobLevel::DEFAULT,
+            load_time: LoadTime::DEFAULT,
         }
     }
 }
@@ -138,7 +141,10 @@ impl DebugSettings {
 
     /// The load time per round the prefs hold under `[game]`: 750 ms when absent or unparsable.
     pub fn load_time(&self) -> LoadTime {
-        LoadTime::DEFAULT
+        self.prefs
+            .game_value(LoadTime::KEY)
+            .and_then(|text| text.parse::<i32>().ok())
+            .map_or(LoadTime::DEFAULT, LoadTime::clamped)
     }
 
     /// Stores the load time under `[game]` and saves the prefs file; the value is kept if the
@@ -146,8 +152,11 @@ impl DebugSettings {
     ///
     /// # Errors
     /// The I/O error if the file cannot be written.
-    pub fn set_load_time(&mut self, _load_time: LoadTime) -> io::Result<()> {
-        Ok(())
+    pub fn set_load_time(&mut self, load_time: LoadTime) -> io::Result<()> {
+        self.prefs
+            .set_game_value(LoadTime::KEY, &load_time.ms().to_string())
+            .expect("\"load_time\" with a number is a name and value prefs always accepts");
+        self.prefs.save_to(&self.path)
     }
 
     /// The game rows the prefs hold under `[game]`: an absent or unparsable value reads as its
@@ -174,6 +183,7 @@ impl DebugSettings {
                 GameRows::CROSSHAIR_OPACITY_MAX,
             ),
             head_bob: self.head_bob(),
+            load_time: self.load_time(),
         }
     }
 
@@ -187,6 +197,7 @@ impl DebugSettings {
             (GameRows::FOV_KEY, rows.fov),
             (GameRows::CROSSHAIR_OPACITY_KEY, rows.crosshair_opacity),
             (HeadBobLevel::KEY, rows.head_bob.percent()),
+            (LoadTime::KEY, rows.load_time.ms()),
         ] {
             self.prefs
                 .set_game_value(key, &value.to_string())
@@ -653,6 +664,7 @@ mod tests {
             fov: 60,
             crosshair_opacity: 40,
             head_bob: level(25),
+            load_time: LoadTime::clamped(1250),
         };
 
         settings.set_game_rows(rows).unwrap();

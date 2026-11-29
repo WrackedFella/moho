@@ -203,7 +203,7 @@ pub struct SearchlightCommand {
     /// `god_mode`.
     pub round_gravity: GravityScale,
     /// Ticks one round takes to load, from the load-time setting. A host level like
-    /// `round_gravity`.
+    /// `round_gravity`. Zero means none is set and the sim's config applies.
     pub load_ticks: u32,
     /// The side the player holds a lean toward, after key resolution.
     pub lean: Option<LeanSide>,

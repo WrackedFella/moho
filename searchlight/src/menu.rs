@@ -271,6 +271,7 @@ pub fn settings_page(
         SettingsPage::Game => {
             items.push(crosshair_opacity_row(game.crosshair_opacity));
             items.push(head_bob_row(game.head_bob));
+            items.push(load_time_row(game.load_time));
         }
         SettingsPage::Controls
         | SettingsPage::Mouse
@@ -418,6 +419,7 @@ mod tests {
         let expected = vec![
             crosshair_opacity_row(100),
             head_bob_row(level(30)),
+            load_time_row(LoadTime::DEFAULT),
             MenuItem::Apply,
             MenuAction::Back.button(),
         ];
@@ -574,6 +576,7 @@ mod tests {
             fov: 60,
             crosshair_opacity: 30,
             head_bob: level(25),
+            load_time: LoadTime::clamped(1250),
         };
         let settings = EngineSettings::from_prefs(&Prefs::default());
 
@@ -590,6 +593,7 @@ mod tests {
                     30
                 ),
                 head_bob_row(level(25)),
+                load_time_row(LoadTime::clamped(1250)),
                 MenuItem::Apply,
                 MenuAction::Back.button(),
             ]
