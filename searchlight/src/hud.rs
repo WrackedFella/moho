@@ -1,7 +1,7 @@
 //! Wording the player reads for rifle state.
 
 use glam::Vec3;
-use searchlight_rules::{BodyPart, LoadState, MagazineLevel, Rig};
+use searchlight_rules::prelude::*;
 
 use crate::control::ControlAction;
 use crate::mode::Tally;
@@ -50,6 +50,7 @@ pub fn status_text(feedback: &Feedback) -> Option<String> {
         | Feedback::EnemyDied { .. }
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
+        | Feedback::Callout { .. }
         | Feedback::PlayerDied => None,
     }
 }
@@ -190,6 +191,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::EnemyDied { .. }
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
+        | Feedback::Callout { .. }
         | Feedback::PlayerDied => false,
     }
 }

@@ -21,7 +21,7 @@ use moho_render_api::{
 use moho_renderer::{
     EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
 };
-use searchlight_rules::{Grade, GravityScale, Lean, LeanSide};
+use searchlight_rules::prelude::*;
 use winit::event::WindowEvent;
 use winit::window::{CursorGrabMode, Window};
 
@@ -562,6 +562,26 @@ struct HeldStage {
     palette: Vec<Affine3A>,
 }
 
+/// The sound file each kind of callout plays, where one is set.
+#[derive(Debug, Default)]
+struct CalloutSounds {
+    leader_down: Option<PathBuf>,
+}
+
+impl CalloutSounds {
+    fn set(&mut self, kind: CalloutKind, path: &Path) {
+        match kind {
+            CalloutKind::LeaderDown => self.leader_down = Some(path.to_owned()),
+        }
+    }
+
+    fn path(&self, kind: CalloutKind) -> Option<&Path> {
+        match kind {
+            CalloutKind::LeaderDown => self.leader_down.as_deref(),
+        }
+    }
+}
+
 /// Everything drawn or heard; the sim knows nothing of it.
 #[derive(Debug)]
 struct Stage {
@@ -593,6 +613,7 @@ struct Stage {
     /// Vertical field of view in degrees of every scene drawn.
     fov_degrees: f32,
     shot_sound: Option<PathBuf>,
+    callout_sounds: CalloutSounds,
     window: Option<Arc<Window>>,
     status: String,
     title: String,
@@ -713,6 +734,7 @@ impl Stage {
             crosshair: Arc::new(Mutex::new(Crosshair::default())),
             fov_degrees: FOV_DEGREES,
             shot_sound: None,
+            callout_sounds: CalloutSounds::default(),
             window: None,
             status: String::new(),
             title: String::new(),
@@ -931,6 +953,7 @@ impl Stage {
                     );
                 }
             }
+            Feedback::Callout { .. } => self.play_callout(feedback, audio),
             Feedback::Impact { point, normal } => {
                 let style = impact_style(self.impact_material);
                 self.scene
@@ -1101,6 +1124,29 @@ impl Stage {
             Feedback::Fired => Some(source),
             Feedback::EnemyFired { from, .. } => Some(source.with_position(from.to_array())),
             _ => None,
+        }
+    }
+
+    /// The sound for a callout, positioned at the caller; `None` for any other feedback or when
+    /// no file is set for its kind.
+    fn callout_sound(&self, feedback: &Feedback) -> Option<moho_audio::AudioSource> {
+        let Feedback::Callout { kind, from } = feedback else {
+            return None;
+        };
+        let path = self.callout_sounds.path(*kind)?;
+        Some(
+            moho_audio::AudioSource::new(path)
+                .with_volume(SHOT_VOLUME)
+                .with_position(from.to_array()),
+        )
+    }
+
+    fn play_callout(&self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
+        let (Some(audio), Some(source)) = (audio, self.callout_sound(feedback)) else {
+            return;
+        };
+        if let Err(error) = audio.play_audio_source(&source) {
+            tracing::warn!(%error, path = source.path(), "callout could not be played");
         }
     }
 
@@ -2147,6 +2193,13 @@ impl SearchlightGame {
         self
     }
 
+    /// Plays the sound file at `path` for every callout of `kind`, from the caller's position.
+    #[must_use]
+    pub fn with_callout_sound(mut self, kind: CalloutKind, path: &Path) -> Self {
+        self.stage.callout_sounds.set(kind, path);
+        self
+    }
+
     /// Draws the player's body holding the rifle from `held`. The sim's mode needs the same body
     /// ([`ArenaMode::with_player_body`]) for the pose to exist.
     #[must_use]
@@ -2562,7 +2615,6 @@ mod tests {
         WaveScore, arena_with, arena_with_controls, mag, press, rifle_from, test_config,
         wave_tuning,
     };
-    use searchlight_rules::{Grade, LeanSide};
 
     #[test]
     fn a_title_line_without_waves_has_no_wave() {
@@ -2717,6 +2769,64 @@ mod tests {
 
         assert!(own.is_none(), "{own:?}");
         assert!(enemy.is_none(), "{enemy:?}");
+    }
+
+    fn leader_down_at(from: Vec3) -> Feedback {
+        Feedback::Callout {
+            kind: CalloutKind::LeaderDown,
+            from,
+        }
+    }
+
+    #[test]
+    fn a_callout_plays_positioned_at_its_caller() {
+        let game = game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+        let from = Vec3::new(3.0, 1.6, -7.5);
+
+        let source = game
+            .stage
+            .callout_sound(&leader_down_at(from))
+            .expect("a callout with a file set has a sound");
+
+        assert_eq!(source.position(), Some(from.to_array()));
+        assert_eq!(source.path(), "leader_down.wav");
+        assert_eq!(*source.category(), moho_audio::AudioCategory::SoundEffect);
+        assert!(source.volume() > 0.0, "{}", source.volume());
+    }
+
+    #[test]
+    fn no_callout_file_plays_no_callout_sound() {
+        let stage = Stage::new();
+
+        let sound = stage.callout_sound(&leader_down_at(Vec3::ZERO));
+
+        assert!(sound.is_none(), "{sound:?}");
+    }
+
+    #[test]
+    fn only_callouts_have_a_callout_sound() {
+        let game = game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+
+        for feedback in [
+            Feedback::Fired,
+            Feedback::Dry,
+            enemy_shot_from(Vec3::new(0.0, 0.0, 10.0)),
+        ] {
+            let sound = game.stage.callout_sound(&feedback);
+
+            assert!(sound.is_none(), "{feedback:?}: {sound:?}");
+        }
+    }
+
+    #[test]
+    fn a_callout_is_not_a_shot() {
+        let mut game =
+            game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+        game.stage.shot_sound = Some(shot_file().to_owned());
+
+        let as_a_shot = game.stage.shot_sound(&leader_down_at(Vec3::ZERO));
+
+        assert!(as_a_shot.is_none(), "{as_a_shot:?}");
     }
 
     #[test]
@@ -8349,7 +8459,7 @@ mod tests {
             &mut game,
             &mut ctx,
             SearchlightAction::Reload,
-            Input::Key(Key::Z),
+            Input::Key(Key::V),
         );
         let staged = control_row(&game, SearchlightAction::Reload).0;
 
@@ -8360,10 +8470,10 @@ mod tests {
         let reopened = control_row(&game, SearchlightAction::Reload).0;
         game.enter_play();
         let reload_on_t = reloads(tap(&mut game, &mut ctx, KEY_T));
-        let reload_on_z = reloads(tap(&mut game, &mut ctx, Input::Key(Key::Z)));
+        let reload_on_z = reloads(tap(&mut game, &mut ctx, Input::Key(Key::V)));
         let reload_on_r = reloads(tap(&mut game, &mut ctx, KEY_R));
 
-        assert_eq!(staged, [Some(Binding::key(Key::Z)), None]);
+        assert_eq!(staged, [Some(Binding::key(Key::V)), None]);
         assert_eq!(reopened, [Some(Binding::key(Key::T)), None]);
         assert!(reload_on_t, "the applied T still reloads");
         assert!(!reload_on_z && !reload_on_r);
@@ -8617,7 +8727,6 @@ mod tests {
     }
 
     use moho_ui_shell::ListId;
-    use searchlight_rules::{Item, Place, Remains, Source};
 
     /// A game whose one enemy lies dead 1.5 m ahead of the player carrying one magazine, the
     /// view tilted onto it and the use key not yet pressed.
@@ -9226,7 +9335,6 @@ mod tests {
     /// `carried_kg` of ballast against 30 kg of capacity.
     fn weighed_loot_config(body_kg: f32, carried_kg: f32) -> crate::sim::SimConfig {
         use crate::test_support::{named, weighing};
-        use searchlight_rules::ItemId;
 
         let mut config =
             crate::test_support::carrying(test_config(rifle_from(mag(30, 30)), vec![]), carried_kg);
@@ -9394,7 +9502,6 @@ mod tests {
     fn taking_every_item_leaves_the_body_at_zero_and_raises_the_load_by_the_remains_weight() {
         use crate::inventory::{BODY, INVENTORY};
         use crate::test_support::{named, weighing};
-        use searchlight_rules::ItemId;
 
         let mut config = weighed_loot_config(1.5, 10.0);
         config.enemy_remains = Remains {
@@ -10390,7 +10497,6 @@ mod tests {
     #[test]
     fn picking_wear_on_a_gear_screen_rig_row_queues_a_wear() {
         use crate::inventory::INVENTORY;
-        use searchlight_rules::{ItemClass, ItemDef, ItemId, ItemKind};
 
         let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
         config.carry.items.insert(
@@ -12592,7 +12698,6 @@ mod settings_tests {
 
 #[cfg(test)]
 mod presentation_tests {
-    use searchlight_rules::BodyPart;
 
     use super::*;
 
@@ -12668,7 +12773,6 @@ mod presentation_tests {
 #[cfg(test)]
 mod mutation_tests {
     use moho_renderer::FrameError;
-    use searchlight_rules::{Body, BodyPart, BodyProfile};
 
     use crate::sim::{STAND_HEIGHT, dummy_hit_volumes};
 
@@ -13384,7 +13488,6 @@ mod enemy_and_hud_tests {
     use moho_app::GameClock;
     use moho_input::bindings::ActionBindings;
     use moho_renderer::FrameError;
-    use searchlight_rules::Grade;
 
     use super::*;
     use crate::arena::{Arena, ArenaMarkers, oriented_box_mesh};

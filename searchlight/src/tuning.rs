@@ -3,11 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use moho_physics::{CharacterBody, Hull, HullShape, MoveSettings, Stature};
-use searchlight_rules::{
-    AccuracyTuning, BodyPart, BodyProfile, Carried, Convergence, Grade, HeldBodyTuning, ItemId,
-    Kit, LeanTuning, LoadThresholds, PlayerDef, Remains, RoundStats, StanceTuning, loadout_items,
-    remains_items,
-};
+use searchlight_rules::prelude::*;
 
 use moho_core::content::ContentRoots;
 
@@ -34,7 +30,15 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
         },
         eye_height: 1.05,
     }),
-    prone: None,
+    // Lying: the hull's length is along the facing, so it is 0.5 m tall and the eye is 0.35 m up.
+    prone: Some(Stature {
+        hull: Hull {
+            shape: HullShape::Capsule,
+            radius: 0.25,
+            length: 1.8,
+        },
+        eye_height: 0.35,
+    }),
     lean: moho_physics::Lean {
         upright: moho_physics::LeanReach {
             distance: 0.0,
@@ -361,10 +365,6 @@ mod tests {
     use crate::test_support::{DT, arena_with, mag, rifle_from, rig_spec};
     use glam::Vec3;
     use moho_physics::{Hull, HullShape, Stature};
-    use searchlight_rules::VelocityFactor;
-    use searchlight_rules::{
-        Ballistics, FireBehaviour, ItemId, Kit, Loadout, MagazineWell, RifleDef, Rig, RoundStats,
-    };
     use std::collections::BTreeMap;
 
     fn test_muzzle() -> searchlight_rules::MuzzleOffset {
@@ -529,7 +529,7 @@ mod tests {
                     eye_height: 1.63,
                 },
                 crouched: config.character_body.crouched,
-                prone: None,
+                prone: config.character_body.prone,
                 lean: moho_physics::Lean::default(),
             }
         );
@@ -585,7 +585,6 @@ mod tests {
 
     #[test]
     fn the_shipped_config_dresses_veterans_in_the_assault_rig() {
-        use searchlight_rules::Grade;
         let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
 
         let config = shipped_with_enemy(&roots, crate::kit::START_KIT_ID, crate::kit::ENEMY_KIT_ID)

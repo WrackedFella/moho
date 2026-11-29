@@ -4,7 +4,7 @@
 use std::iter::once;
 
 use moho_ui_shell::{ItemList, ItemLists, ListId, ListLayout};
-use searchlight_rules::{Contribution, SourceLabel, Stat, Verb, explain};
+use searchlight_rules::prelude::*;
 
 use crate::inventory::{label_of, load_header};
 use crate::menu::{MenuAction, item_row};
@@ -84,7 +84,6 @@ fn contribution_line(noun: &str, contribution: &Contribution, sim: &SearchlightS
 #[cfg(test)]
 mod tests {
     use glam::Vec3;
-    use searchlight_rules::{BackpackSpec, ItemClass, ItemDef, ItemId, ItemKind, ItemStat};
 
     use super::*;
     use crate::test_support::{

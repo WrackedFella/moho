@@ -73,7 +73,7 @@ const fn is_static_geometry(tag: SurfaceTag) -> bool {
 
 /// Whether level geometry lies between `from` and `to`. Characters do not count, and a
 /// ray starting inside one (the player's eye is inside the head volume) passes through it.
-fn world_blocks(world: &PhysicsWorld, from: Vec3, to: Vec3) -> bool {
+pub(crate) fn world_blocks(world: &PhysicsWorld, from: Vec3, to: Vec3) -> bool {
     let direction = (to - from).normalize_or_zero();
     let mut origin = from;
     loop {

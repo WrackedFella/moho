@@ -13,17 +13,8 @@ use moho_physics::{
     CharacterBody, CharacterCommand, CharacterHandle, CharacterSpawn, CharacterState, HitVolume,
     MoveSettings, PhysicsWorld, first_person_view,
 };
-use searchlight_rules::{
-    Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Convergence, Flight,
-    FlightBounds, Grade, GroupEvent, GroupId, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef,
-    ItemId, Kick, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadStep,
-    LoadThresholds, Loadout, MagazineLevel, MemberId, MuzzleOffset, Place, PlayerDef, PlayerSlot,
-    Remains, Rifle, Rig, RoomCorner, RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina,
-    Stance as Posture, StanceIntent, StanceKey, StanceTuning, Stat, VelocityFactor, Verb,
-    WakeTuning, Worn, aim_point, arrival_damage, blended_pose, body_pitch, disc_offset,
-    equipment_contributions, lean_room, leaned_parts, load, load_contributions, load_state, pose,
-    refused, remains_items, resolve, weigh,
-};
+use searchlight_rules::Stance as Posture;
+use searchlight_rules::prelude::*;
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::{Brain, EnemyTuning, Percept, flat_distance, notices};
@@ -309,6 +300,8 @@ pub enum Feedback {
     Impact { point: Vec3, normal: Vec3 },
     /// The player died.
     PlayerDied,
+    /// A member of a group called out `kind` from `from`, the caller's eye.
+    Callout { kind: CalloutKind, from: Vec3 },
     /// A search finished, or a searched body was used again: the screen opens with the body
     /// numbered `body`.
     SearchOpened { body: u16 },
@@ -383,6 +376,9 @@ fn lean_volumes(upright: &[HitVolume; 6], lean: Lean, tuning: &LeanTuning) -> [H
 /// shot from the front or back meets any of those parts before the piece.
 const HIP_PIECE_DEPTH_MARGIN: f32 = 0.01;
 
+/// The smallest half extent a hip piece may have, in metres, to be worth holding.
+const MIN_HIP_PIECE_HALF: f32 = 1e-3;
+
 /// The seventh hit volume of a player who is not upright, reported as torso, spanning the hip
 /// band that `volumes` (the six posed volumes in [`BodyPart::ALL`] order) leave open: across
 /// from the outer edge of one leg to the other, up from the lower of the legs' tops and the
@@ -448,7 +444,11 @@ fn hip_piece(volumes: &[HitVolume; 6]) -> HitVolume {
 fn player_world_volumes(leaned: &[HitVolume; 6], lean: Lean, posed: bool) -> Vec<HitVolume> {
     let mut volumes = leaned.to_vec();
     if lean.amount() != 0.0 || posed {
-        volumes.push(hip_piece(leaned));
+        let piece = hip_piece(leaned);
+        // A body lying along the facing leaves no hip band: the piece would be flat or inverted.
+        if piece.half_extents.min_element() > MIN_HIP_PIECE_HALF {
+            volumes.push(piece);
+        }
     }
     volumes
 }
@@ -496,6 +496,9 @@ impl StanceInput {
         if command.crouch {
             intent = intent.press(StanceKey::Crouch);
         }
+        if command.prone {
+            intent = intent.press(StanceKey::Prone);
+        }
         if command.movement.jump && !self.jump_held {
             intent = intent.press(StanceKey::Jump);
         }
@@ -518,9 +521,16 @@ impl StanceInput {
         }
     }
 
-    /// Drops the intent the engine did not take: the stance went from `before` to `after`.
-    fn refuse(&mut self, before: Posture, after: Posture) {
-        self.intent = refused(self.intent, before, after);
+    /// Drops the intent the engine did not take: the body was in `before` at the start of the
+    /// tick and its stance is `after` at the end. A leg that was still running, or a prone leg the
+    /// engine defers while the body is in the air, is waited out, not judged.
+    fn refuse(&mut self, before: &moho_physics::CharacterState, after: Posture) {
+        let (from, stance) = (posture(before.from), posture(before.stance));
+        if !self.intent.awaits_leg(from, stance)
+            && !self.intent.awaits_ground(stance, before.grounded)
+        {
+            self.intent = refused(self.intent, stance, after);
+        }
     }
 
     /// Records the sprint and jump levels of a tick that read no stance keys (the player is
@@ -601,6 +611,10 @@ struct Target {
 struct Enemy {
     brain: Brain,
     grade: Grade,
+    /// The grade it fights as this tick: `grade` lifted by `lift`.
+    effective: Grade,
+    /// The grade of its living leader when that leader is near and in its sight this tick.
+    lift: Option<Grade>,
     /// The group it belongs to, a place in the sim's `Groups`.
     group: GroupId,
 }
@@ -802,6 +816,14 @@ impl PlayerBody {
     }
 }
 
+/// `body` as a target has it: targets are never asked to lie down, so they have no prone stature.
+fn standing_or_crouching_only(body: CharacterBody) -> CharacterBody {
+    CharacterBody {
+        prone: None,
+        ..body
+    }
+}
+
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
 /// grade it is an enemy of that grade, facing the nearest waypoint; without, a dummy.
 fn new_target(
@@ -822,6 +844,8 @@ fn new_target(
                 Some(Enemy {
                     brain,
                     grade,
+                    effective: grade,
+                    lift: None,
                     group,
                 }),
                 yaw,
@@ -894,8 +918,9 @@ impl SearchlightSim {
         let mut groups = Groups::default();
         for (index, &spawn) in spawns.dummies.iter().chain(&spawns.enemies).enumerate() {
             let enemy = (index >= spawns.dummies.len()).then(|| {
-                let group = groups.add(vec![MemberId(target_number(index))]);
-                (spawns.route.as_slice(), Grade::default(), group)
+                let grade = Grade::default();
+                let group = groups.add(vec![(MemberId(target_number(index)), grade)]);
+                (spawns.route.as_slice(), grade, group)
             });
             targets.push(new_target(
                 &mut world,
@@ -903,7 +928,7 @@ impl SearchlightSim {
                 spawn,
                 enemy,
                 config.body,
-                config.character_body,
+                standing_or_crouching_only(config.character_body),
             ));
         }
         // Index the new hit volumes so the first tick's rays can strike them.
@@ -1044,7 +1069,7 @@ impl SearchlightSim {
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
         let movement = self.stance_input.command(command, self.is_standing());
-        let before = self.player().stance;
+        let before = self.player();
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command, pool);
@@ -1063,7 +1088,7 @@ impl SearchlightSim {
             .move_character(self.player, &movement, &settings, dt)
             .expect("the sim never removes the player");
         self.stance_input
-            .refuse(posture(before), posture(self.player().stance));
+            .refuse(&before, posture(self.player().stance));
         // Before the world steps, which is when volumes take effect, so the volumes follow the
         // body through its stance legs.
         self.apply_player_volumes();
@@ -1590,6 +1615,7 @@ impl SearchlightSim {
     /// those that want to fire.
     fn move_enemies(&mut self, dt: f32) -> Vec<usize> {
         self.merge_groups();
+        self.apply_lifts();
         let aim = self.player_aim_point();
         let threat = Threat {
             eye: self.player_eye(),
@@ -1617,7 +1643,7 @@ impl SearchlightSim {
             let (Some(handle), Some(enemy)) = (target.handle, target.enemy.as_mut()) else {
                 continue;
             };
-            let tuning = self.enemy.graded(enemy.grade);
+            let tuning = self.enemy.graded(enemy.effective);
             let state = self
                 .world
                 .character(handle)
@@ -1764,7 +1790,7 @@ impl SearchlightSim {
                 continue;
             };
             let enemy = target.enemy.expect("only enemies fire");
-            let tuning = self.enemy.graded(enemy.grade);
+            let tuning = self.enemy.graded(enemy.effective);
             let state = self
                 .world
                 .character(handle)
@@ -1809,6 +1835,7 @@ impl SearchlightSim {
 
     /// Takes enemies whose body died out of the world, so shots pass through.
     fn remove_dead_enemies(&mut self) {
+        let mut leaderless = Vec::new();
         for (index, target) in self.targets.iter_mut().enumerate().skip(self.dummy_count) {
             if !target.body.is_dead() {
                 continue;
@@ -1833,8 +1860,85 @@ impl SearchlightSim {
                 self.world
                     .remove_character(handle)
                     .expect("a living enemy is in the world");
+                let led = target.enemy.map(|enemy| enemy.group).filter(|&group| {
+                    self.groups
+                        .get(group)
+                        .is_some_and(|group| group.leader() == MemberId(number))
+                });
                 self.groups.remove_member(MemberId(number));
                 self.outbox.push(Feedback::EnemyDied { target: number });
+                leaderless.extend(led);
+            }
+        }
+        for group in leaderless {
+            self.call_leader_down(group);
+        }
+    }
+
+    /// Has a surviving member of `group` call out that its leader is down: the caller is picked
+    /// once every death of the tick is applied, so a member that died this tick never calls.
+    fn call_leader_down(&mut self, group: GroupId) {
+        let Some(group) = self.groups.get(group) else {
+            return;
+        };
+        let caller = group.caller(|member| {
+            self.targets[usize::from(member.0)]
+                .enemy
+                .expect("a group member is an enemy")
+                .grade
+        });
+        let from = caller
+            .and_then(|member| self.targets.get(usize::from(member.0)))
+            .and_then(|target| self.eye_of(target));
+        if let Some(from) = from {
+            self.outbox.push(Feedback::Callout {
+                kind: CalloutKind::LeaderDown,
+                from,
+            });
+        }
+    }
+
+    /// The eye of `target`'s character, or `None` once it left the world.
+    fn eye_of(&self, target: &Target) -> Option<Vec3> {
+        let state = self.world.character(target.handle?)?;
+        Some(state.eye_position())
+    }
+
+    /// The grade of the leader `member` of `group` is lifted under: the leader's grade when it
+    /// is another living member within `lift_range` eye to eye with no level geometry between
+    /// (characters do not block). `None` for the leader itself and for a group without one.
+    fn lift_for(&self, index: usize, group: GroupId) -> Option<Grade> {
+        let group = self
+            .groups
+            .get(group)
+            .filter(|group| group.leader_alive())?;
+        let leader = usize::from(group.leader().0);
+        if leader == index {
+            return None;
+        }
+        let leader = self.targets.get(leader)?;
+        let (from, to) = (self.eye_of(&self.targets[index])?, self.eye_of(leader)?);
+        let in_sight = from.distance(to) <= self.enemy.lift_range
+            && !cover::world_blocks(&self.world, from, to);
+        in_sight.then_some(leader.enemy?.grade)
+    }
+
+    /// Sets what each living group member fights as this tick from its leader's grade. Nothing
+    /// is stored beyond this tick's result, so the lift ends the tick its cause does.
+    fn apply_lifts(&mut self) {
+        let mut lifts = Vec::new();
+        for (index, target) in self.targets.iter().enumerate().skip(self.dummy_count) {
+            if let Some(enemy) = target.enemy.filter(|_| target.handle.is_some()) {
+                lifts.push((index, self.lift_for(index, enemy.group)));
+            }
+        }
+        for (index, lift) in lifts {
+            if let Some(enemy) = self.targets[index].enemy.as_mut() {
+                if enemy.lift.is_some() != lift.is_some() {
+                    tracing::debug!(enemy = index, lifted = lift.is_some(), "the lift changed");
+                }
+                enemy.lift = lift;
+                enemy.effective = effective_grade(enemy.grade, lift);
             }
         }
     }
@@ -2075,7 +2179,7 @@ impl SearchlightSim {
             if struck == Some(index) || near_missed.contains(&number) {
                 continue;
             }
-            let Some(needed) = enemy.grade.near_misses_to_cover() else {
+            let Some(needed) = enemy.effective.near_misses_to_cover() else {
                 continue;
             };
             let centre = self
@@ -2396,11 +2500,14 @@ impl SearchlightSim {
                 verb: Verb::Scale(self.lean_tuning.speed_factor),
             });
         }
-        if self.player().stance == moho_physics::Stance::Crouch {
+        if let Some(factor) = self
+            .stance_tuning
+            .speed_factor(posture(self.player().stance))
+        {
             contributions.push(Contribution {
                 source: SourceLabel::Stance,
                 stat: Stat::MovementSpeed,
-                verb: Verb::Scale(self.stance_tuning.crouch_speed_factor),
+                verb: Verb::Scale(factor),
             });
         }
         CarrySheet {
@@ -2559,7 +2666,8 @@ impl SearchlightSim {
         }
         let first = self.targets.len();
         let members = (first..first + grades.len())
-            .map(|index| MemberId(target_number(index)))
+            .zip(grades)
+            .map(|(index, &grade)| (MemberId(target_number(index)), grade))
             .collect();
         let group = self.groups.add(members);
         for (&grade, &place) in grades.iter().zip(&places) {
@@ -2701,6 +2809,26 @@ impl SearchlightSim {
             .map(|enemy| enemy.grade)
     }
 
+    /// The grade enemy `index` (enemy order) fights as after the last tick, its base grade
+    /// lifted by its leader; `None` if there is no such enemy.
+    #[cfg(test)]
+    pub(crate) fn enemy_effective(&self, index: usize) -> Option<Grade> {
+        self.targets
+            .get(self.dummy_count + index)?
+            .enemy
+            .map(|enemy| enemy.effective)
+    }
+
+    /// The leader grade enemy `index` was lifted under after the last tick, or `None` when it
+    /// has no lift or there is no such enemy.
+    #[cfg(test)]
+    pub(crate) fn enemy_lift(&self, index: usize) -> Option<Grade> {
+        self.targets
+            .get(self.dummy_count + index)?
+            .enemy
+            .and_then(|enemy| enemy.lift)
+    }
+
     /// Enemy `index`'s character after the last tick, or `None` if there is no such enemy or it
     /// died and was removed from the world.
     pub fn enemy_state(&self, index: usize) -> Option<CharacterState> {
@@ -2724,7 +2852,6 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
 
     use moho_physics::CharacterCommand;
-    use searchlight_rules::{Ballistics, ItemId, Loadout, Magazine, MagazineLevel, Rig};
 
     use super::*;
     use crate::tag::SurfaceTag;
@@ -3475,7 +3602,6 @@ mod tests {
     }
 
     use crate::test_support::world_with;
-    use searchlight_rules::LeanSide;
 
     /// Ticks that settle any lean: twice the blend time.
     const SETTLE_TICKS: usize = 30;
@@ -5301,8 +5427,6 @@ mod tests {
         assert_eq!(leaned, Some(0), "the post hides the leaned eye");
     }
 
-    use searchlight_rules::GravityScale;
-
     /// The hit volume of dummy 0's `part`, in the body frame.
     fn dummy_volume(part: BodyPart) -> HitVolume {
         let tag = SurfaceTag::Part { target: 0, part };
@@ -6536,7 +6660,6 @@ mod tests {
     use crate::input::InventoryCommand;
     use crate::mode::ArenaMode;
     use crate::test_support::{SEARCH_TICKS, wave_tuning};
-    use searchlight_rules::{Item, Place, Source};
 
     /// Where the enemy of a loot sim stands, and so lies once dead: 1.5 m ahead of the player.
     const BODY_AT: Vec3 = Vec3::new(0.0, 0.0, 1.5);
@@ -6661,7 +6784,6 @@ mod tests {
     }
 
     use crate::test_support::{carrying, weighing};
-    use searchlight_rules::{Contribution, LoadState, SourceLabel, Stat, Verb, explain};
 
     /// A sim on open ground whose player carries `kg` against 30 kg of capacity.
     fn load_sim(kg: f32) -> SearchlightSim {
@@ -10286,6 +10408,703 @@ mod tests {
         );
     }
 
+    /// Ticks of a crouch-or-prone leg: 0.7 s at 60 Hz, as shipped.
+    const PRONE_TICKS: usize = 42;
+
+    const PRONE_EYE: f32 = 0.35;
+
+    /// The test tuning with the shipped crouch and prone legs.
+    fn prone_config() -> SimConfig {
+        let mut config = crouching_config();
+        config.move_settings.prone_ticks = u16::try_from(PRONE_TICKS).expect("a short leg");
+        config
+    }
+
+    fn prone_press() -> SearchlightCommand {
+        SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// A standing player on `world`, on the prone tuning, who has landed and come to rest.
+    fn settled_for_prone_on(world: PhysicsWorld) -> SearchlightSim {
+        let mut sim = SearchlightSim::new(world, Vec3::ZERO, &[], prone_config());
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim
+    }
+
+    /// A player on `world` who has pressed prone and come to rest lying down.
+    fn prone_on(world: PhysicsWorld) -> SearchlightSim {
+        let mut sim = settled_for_prone_on(world);
+        sim.tick(&prone_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "pressing prone never laid the player down"
+        );
+        sim
+    }
+
+    #[test]
+    fn prone_from_standing_crouches_first_then_lies_down() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut states = Vec::new();
+        let mut eyes = vec![sim.player_eye().y];
+
+        sim.tick(&prone_press(), DT);
+        states.push(sim.player());
+        eyes.push(sim.player_eye().y);
+        for _ in 1..(CROUCH_TICKS + PRONE_TICKS) {
+            sim.tick(&idle(), DT);
+            states.push(sim.player());
+            eyes.push(sim.player_eye().y);
+        }
+
+        for (tick, state) in states[..CROUCH_TICKS].iter().enumerate() {
+            assert_eq!(
+                state.stance,
+                moho_physics::Stance::Crouch,
+                "tick {}: the player went toward prone, not crouch",
+                tick + 1
+            );
+        }
+        assert_eq!(
+            states[CROUCH_TICKS - 1].from,
+            moho_physics::Stance::Crouch,
+            "the crouch is not settled after the crouch time"
+        );
+        assert!(
+            (eyes[CROUCH_TICKS] - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at crouched height after the crouch time, got {}",
+            eyes[CROUCH_TICKS]
+        );
+        assert_eq!(
+            states[CROUCH_TICKS].stance,
+            moho_physics::Stance::Prone,
+            "the prone leg starts on the tick after the crouch settles"
+        );
+        assert_ne!(
+            states[CROUCH_TICKS + PRONE_TICKS - 2].from,
+            moho_physics::Stance::Prone,
+            "the player was prone a tick before the prone time had passed"
+        );
+        let lying = &states[CROUCH_TICKS + PRONE_TICKS - 1];
+        assert_eq!(lying.stance, moho_physics::Stance::Prone);
+        assert_eq!(
+            lying.from,
+            moho_physics::Stance::Prone,
+            "the prone leg is not settled after the prone time more"
+        );
+        assert!(
+            (eyes[CROUCH_TICKS + PRONE_TICKS] - PRONE_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at prone height after both times, got {}",
+            eyes[CROUCH_TICKS + PRONE_TICKS]
+        );
+        for (tick, pair) in eyes.windows(2).enumerate() {
+            assert!(
+                pair[1] < pair[0] - 1e-4,
+                "tick {}: the eye went from {} to {}",
+                tick + 1,
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn each_key_from_prone_ends_in_its_stance() {
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        // (the key, what the first ticks hold, how many ticks until the body is settled, the
+        // stance it ends in)
+        let rows = [
+            (
+                "crouch",
+                crouch_press(),
+                PRONE_TICKS,
+                moho_physics::Stance::Crouch,
+            ),
+            (
+                "prone",
+                prone_press(),
+                CROUCH_TICKS + PRONE_TICKS,
+                moho_physics::Stance::Stand,
+            ),
+            (
+                "jump",
+                jump,
+                CROUCH_TICKS + PRONE_TICKS,
+                moho_physics::Stance::Stand,
+            ),
+        ];
+
+        for (key, press, ticks, expected) in rows {
+            let mut sim = prone_on(flat_floor());
+            let mut grounded = Vec::new();
+            let mut states = Vec::new();
+            let rest = idle();
+
+            for tick in 0..ticks {
+                let held = if tick == 0 || (key == "jump" && tick < 3) {
+                    &press
+                } else {
+                    &rest
+                };
+                sim.tick(held, DT);
+                let state = sim.player();
+                grounded.push(state.grounded && state.velocity.y.abs() < 0.5);
+                states.push(state);
+            }
+
+            if expected == moho_physics::Stance::Stand {
+                assert_eq!(
+                    states[0].stance,
+                    moho_physics::Stance::Crouch,
+                    "{key} from prone goes up through crouch"
+                );
+                assert_ne!(
+                    states[ticks - 2].from,
+                    moho_physics::Stance::Stand,
+                    "{key} from prone: the body stood a tick before the crouch and prone times"
+                );
+            }
+            let state = sim.player();
+            assert_eq!(state.stance, expected, "{key} from prone");
+            assert_eq!(
+                state.from, expected,
+                "{key} from prone: the body is not settled after {ticks} ticks"
+            );
+            assert!(
+                grounded.iter().all(|&on_the_ground| on_the_ground),
+                "{key} from prone: the player left the ground, {grounded:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sprint_from_prone_stands_through_crouch_then_sprints() {
+        let mut sim = prone_on(long_floor());
+        hold(&mut sim, &moving(1.0, 0.0, None, false), 30);
+        let crawl = ground_speed(&sim);
+        let sprint = moving(1.0, 0.0, None, true);
+        let mut rising = Vec::new();
+        let mut stance_at_tick_1 = moho_physics::Stance::Prone;
+
+        for tick in 1..(CROUCH_TICKS + PRONE_TICKS) {
+            sim.tick(&sprint, DT);
+            rising.push(ground_speed(&sim));
+            if tick == 1 {
+                stance_at_tick_1 = sim.player().stance;
+            }
+        }
+        let stamina_while_rising = sim.stamina();
+        sim.tick(&sprint, DT);
+        let after_both_legs = sim.player();
+        let eye_after_both_legs = sim.player_eye().y;
+        hold(&mut sim, &sprint, 30);
+
+        assert!(
+            (crawl - 0.8).abs() < 0.1,
+            "a crawl is a fifth of the 4 m/s walk, got {crawl}"
+        );
+        assert!(
+            rising.iter().all(|&speed| speed < 4.1),
+            "the player sprinted while still rising: {rising:?}"
+        );
+        assert_eq!(
+            stamina_while_rising, 5.0,
+            "the rise drained stamina as if sprinting"
+        );
+        assert_eq!(
+            stance_at_tick_1,
+            moho_physics::Stance::Crouch,
+            "sprint from prone did not start up through crouch"
+        );
+        assert_eq!(after_both_legs.stance, moho_physics::Stance::Stand);
+        assert_eq!(
+            after_both_legs.from,
+            moho_physics::Stance::Stand,
+            "the legs are not settled after the crouch and prone times together"
+        );
+        assert!(
+            (eye_after_both_legs - STANDING_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at standing height after both times, got {eye_after_both_legs}"
+        );
+        assert!(
+            (ground_speed(&sim) - 7.0).abs() < 0.1,
+            "once standing the player sprints at 7 m/s, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn crawling_covers_less_ground_than_crouch_walking() {
+        let mut crouched = crouched_on(long_floor());
+        let mut lying = prone_on(long_floor());
+
+        let crouch_walked = covered(&mut crouched, &walking(None), 60);
+        let crawled = covered(&mut lying, &walking(None), 60);
+
+        assert!(crawled > 0.3, "the prone player barely moved: {crawled}");
+        assert!(
+            crawled > crouch_walked * 0.3 && crawled < crouch_walked * 0.5,
+            "crawled {crawled} m vs crouch-walked {crouch_walked} m: 0.2 against 0.5 of a walk"
+        );
+    }
+
+    #[test]
+    fn a_prone_player_has_a_stance_scale_of_a_fifth_on_movement_speed() {
+        let mut lying = prone_on(flat_floor());
+        lying.tick(&walking(None), DT);
+
+        assert_eq!(
+            movement_speed(&lying, SourceLabel::Stance),
+            [Verb::Scale(0.2)]
+        );
+        assert!((lying.stat(Stat::MovementSpeed) - 0.2).abs() < 1e-5);
+    }
+
+    /// A floor and a slab 0.6 m above it, over the ground from 2 to 5 m ahead of the spawn.
+    fn gap_world() -> PhysicsWorld {
+        world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0)),
+            (Vec3::new(-3.0, 0.6, 2.0), Vec3::new(3.0, 2.5, 5.0)),
+        ])
+    }
+
+    /// Walks `sim`'s player forward until it is at least as far as `z` along the floor, at
+    /// whatever pace its stance gives.
+    fn crawl_to(sim: &mut SearchlightSim, z: f32) {
+        for _ in 0..1500 {
+            if sim.player().position.z >= z {
+                return;
+            }
+            sim.tick(&walking(None), DT);
+        }
+        panic!(
+            "the player never reached z = {z}, it is at {:?}",
+            sim.player().position
+        );
+    }
+
+    #[test]
+    fn a_prone_player_crawls_under_a_0_6_m_gap() {
+        let mut crouched = crouched_on(gap_world());
+        let mut lying = prone_on(gap_world());
+
+        hold(&mut crouched, &walking(None), 600);
+        crawl_to(&mut lying, 5.6);
+
+        assert!(
+            crouched.player().position.z < 2.0,
+            "a crouched player walked into the gap, it is at {:?}",
+            crouched.player().position
+        );
+        assert_eq!(lying.player().stance, moho_physics::Stance::Prone);
+    }
+
+    /// A prone player under the middle of the gap, who has pressed `press` there and been
+    /// refused.
+    fn refused_under_the_gap(press: &SearchlightCommand) -> SearchlightSim {
+        const UNDERSIDE: f32 = 0.6;
+        let mut sim = prone_on(gap_world());
+        crawl_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+
+        sim.tick(press, DT);
+        let mut highest = sim.player_eye().y;
+        for _ in 0..(CROUCH_TICKS + PRONE_TICKS + 60) {
+            sim.tick(&idle(), DT);
+            highest = highest.max(sim.player_eye().y);
+        }
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the player rose into the gap"
+        );
+        assert!(
+            highest < UNDERSIDE,
+            "the eye rose to {highest} m, into the 0.6 m gap"
+        );
+        sim
+    }
+
+    #[test]
+    fn rising_under_a_low_gap_is_refused() {
+        for (key, press) in [("crouch", crouch_press()), ("prone", prone_press())] {
+            let mut sim = refused_under_the_gap(&press);
+
+            crawl_to(&mut sim, 6.2);
+            hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+
+            let state = sim.player();
+            assert_eq!(
+                (state.stance, state.from),
+                (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+                "{key}: once clear of the gap the player rose by itself"
+            );
+        }
+    }
+
+    #[test]
+    fn crouching_again_once_clear_of_the_gap_rises_to_crouch() {
+        let mut sim = refused_under_the_gap(&crouch_press());
+        crawl_to(&mut sim, 6.2);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), PRONE_TICKS);
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch)
+        );
+        // Measured from the body's own feet (the hull centre less its height), since a long crawl
+        // leaves the hull resting a skin above the floor.
+        let feet = state.position.y - sim.hull_centre_height(state.stance);
+        let eye_over_the_feet = sim.player_eye().y - feet;
+        assert!(
+            (eye_over_the_feet - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at crouched height over the feet, got {eye_over_the_feet}"
+        );
+    }
+
+    #[test]
+    fn the_prone_key_from_prone_under_a_1_2_m_overhang_rises_to_crouch_and_stays() {
+        let mut sim = prone_on(overhang_world());
+        crawl_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let mut highest = sim.player_eye().y;
+
+        sim.tick(&prone_press(), DT);
+        for _ in 0..(CROUCH_TICKS + PRONE_TICKS + 60) {
+            sim.tick(&idle(), DT);
+            highest = highest.max(sim.player_eye().y);
+        }
+
+        let under = sim.player();
+        assert_eq!(
+            (under.stance, under.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch),
+            "the prone key under the overhang should rise to crouch and no further"
+        );
+        assert!(
+            highest < 1.2,
+            "the eye rose to {highest} m, into the overhang"
+        );
+        walk_to(&mut sim, 5.8);
+        hold(&mut sim, &idle(), SETTLE_TICKS + CROUCH_TICKS);
+        let clear = sim.player();
+        assert_eq!(
+            (clear.stance, clear.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch),
+            "once clear of the overhang the player stood up by itself"
+        );
+    }
+
+    #[test]
+    fn a_second_prone_press_during_the_crouch_half_ends_standing_never_prone() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut stances = Vec::new();
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = if tick == 1 || tick == 5 {
+                prone_press()
+            } else {
+                idle()
+            };
+            sim.tick(&command, DT);
+            stances.push(sim.player().stance);
+        }
+
+        assert!(
+            !stances.contains(&moho_physics::Stance::Prone),
+            "the player reached prone: {stances:?}"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Stand, moho_physics::Stance::Stand)
+        );
+    }
+
+    #[test]
+    fn a_crouch_press_during_the_prone_leg_ends_settled_crouched() {
+        let mut sim = settled_for_prone_on(flat_floor());
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = match tick {
+                1 => prone_press(),
+                25 => crouch_press(),
+                _ => idle(),
+            };
+            sim.tick(&command, DT);
+            if tick == 24 {
+                assert_eq!(
+                    sim.player().stance,
+                    moho_physics::Stance::Prone,
+                    "the prone leg was not running at tick 24"
+                );
+            }
+        }
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch)
+        );
+    }
+
+    #[test]
+    fn a_jump_while_going_prone_never_leaves_the_ground_and_ends_standing() {
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut airborne = Vec::new();
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = match tick {
+                1 => prone_press(),
+                10..=12 => jump,
+                _ => idle(),
+            };
+            sim.tick(&command, DT);
+            let state = sim.player();
+            if !state.grounded || state.velocity.y.abs() > 0.5 {
+                airborne.push(tick);
+            }
+        }
+
+        assert!(airborne.is_empty(), "left the ground on ticks {airborne:?}");
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Stand, moho_physics::Stance::Stand)
+        );
+    }
+
+    #[test]
+    fn sprint_held_while_prone_under_the_gap_stays_prone_at_crawl_pace_and_keeps_stamina() {
+        let mut sim = prone_on(gap_world());
+        crawl_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let stamina = sim.stamina();
+        let sprint = moving(1.0, 0.0, None, true);
+        let mut fastest = 0.0_f32;
+
+        for _ in 0..120 {
+            sim.tick(&sprint, DT);
+            fastest = fastest.max(ground_speed(&sim));
+        }
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone)
+        );
+        assert!(
+            fastest <= 0.8 + 0.05,
+            "the player moved at {fastest} m/s, over the 0.8 m/s crawl"
+        );
+        assert_eq!(sim.stamina(), stamina, "the refused sprint drained stamina");
+    }
+
+    #[test]
+    fn a_ray_at_each_lying_part_hits_it_at_a_yaw_that_is_no_right_angle() {
+        let lying = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let sim = turned(prone_on(flat_floor()), 1.0);
+
+        for part in [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::LeftLeg,
+            BodyPart::RightLeg,
+        ] {
+            let slot = BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part");
+
+            let struck = struck_from_above(&sim, lying[slot].offset);
+
+            assert_eq!(struck, Some(SurfaceTag::Player(part)), "yaw 1.0: {part:?}");
+        }
+    }
+
+    #[test]
+    fn a_standing_player_goes_prone_in_front_of_the_gap_and_crawls_under() {
+        let mut sim = settled_for_prone_on(gap_world());
+
+        sim.tick(&prone_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS);
+        let lying = sim.player();
+        crawl_to(&mut sim, 5.6);
+
+        assert_eq!(
+            (lying.stance, lying.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the legs were not done in front of the gap"
+        );
+        assert!(lying.position.z < 1.0, "the player was already at the gap");
+        assert_eq!(sim.player().stance, moho_physics::Stance::Prone);
+    }
+
+    #[test]
+    fn targets_never_get_a_prone_stature_though_the_player_has_one() {
+        let config = prone_config();
+
+        let target = standing_or_crouching_only(config.character_body);
+
+        assert!(
+            config.character_body.prone.is_some(),
+            "the player lies down"
+        );
+        assert_eq!(target.prone, None);
+        assert_eq!(target.standing, config.character_body.standing);
+        assert_eq!(target.crouched, config.character_body.crouched);
+    }
+
+    #[test]
+    fn a_prone_press_just_after_take_off_still_ends_prone_after_landing() {
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut airborne_when_the_crouch_settled = false;
+
+        sim.tick(&jump, DT);
+        for tick in 2..=200 {
+            let command = if tick == 4 { prone_press() } else { idle() };
+            sim.tick(&command, DT);
+            if tick == 4 + CROUCH_TICKS {
+                airborne_when_the_crouch_settled = !sim.player().grounded;
+            }
+        }
+
+        assert!(
+            airborne_when_the_crouch_settled,
+            "the crouch half settled on the ground, so this proves nothing"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the prone press was lost while the player was in the air"
+        );
+    }
+
+    #[test]
+    fn walking_off_a_ledge_during_the_crouch_half_still_ends_prone_after_landing() {
+        // The floor ends at z = 0.5 and drops 3 m.
+        let world = world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 0.5)),
+            (Vec3::new(-30.0, -4.0, 0.5), Vec3::new(30.0, -3.0, 60.0)),
+        ]);
+        let mut sim = SearchlightSim::new(world, Vec3::new(0.0, 0.0, -3.0), &[], prone_config());
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        for _ in 0..300 {
+            if sim.player().position.z >= 0.7 {
+                break;
+            }
+            sim.tick(&walking(None), DT);
+        }
+        assert!(
+            sim.player().grounded,
+            "the player was off the ledge already"
+        );
+        let press = SearchlightCommand {
+            prone: true,
+            ..walking(None)
+        };
+        let mut airborne_when_the_crouch_settled = false;
+
+        sim.tick(&press, DT);
+        for tick in 2..=300 {
+            sim.tick(&walking(None), DT);
+            if tick == CROUCH_TICKS {
+                airborne_when_the_crouch_settled = !sim.player().grounded;
+            }
+        }
+        hold(&mut sim, &idle(), 200);
+
+        assert!(
+            airborne_when_the_crouch_settled,
+            "the player was on the ground when the crouch half settled"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the prone press was lost while the player was in the air"
+        );
+    }
+
+    /// A floor and a wall 0.6 m to the player's left (+X) at the spawn, running 3 m either way.
+    fn wall_beside_world() -> PhysicsWorld {
+        world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0)),
+            (Vec3::new(0.6, 0.0, -3.0), Vec3::new(1.0, 2.0, 3.0)),
+        ])
+    }
+
+    #[test]
+    fn a_wall_beside_a_prone_player_stops_the_turn() {
+        let turn = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: 0.02,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut lying = prone_on(wall_beside_world());
+        let mut standing = settled_for_prone_on(wall_beside_world());
+        let mut in_the_open = prone_on(flat_floor());
+        let mut furthest = f32::MIN;
+
+        for _ in 0..120 {
+            lying.tick(&turn, DT);
+            furthest = furthest.max(lying.player().yaw);
+        }
+        hold(&mut standing, &turn, 120);
+        hold(&mut in_the_open, &turn, 120);
+
+        assert!(
+            furthest > 0.5 && furthest < 0.6,
+            "the lying player's view turned to {furthest} rad: a 1.8 m body 0.35 m from the wall \
+             clears it only up to about 0.57 rad"
+        );
+        assert!(
+            (standing.player().yaw - 2.4).abs() < 1e-3,
+            "a standing player turns freely, got {}",
+            standing.player().yaw
+        );
+        assert!(
+            (in_the_open.player().yaw - 2.4).abs() < 1e-3,
+            "a lying player in the open turns freely, got {}",
+            in_the_open.player().yaw
+        );
+    }
+
     /// The player at the origin behind a 1.4 m crate across z from 2 to 3 m, and an enemy 8 m
     /// ahead of the player facing the crate, not yet spawned.
     fn crate_scene() -> SearchlightSim {
@@ -10341,6 +11160,78 @@ mod tests {
         for aim_at in [BodyPart::Head, BodyPart::Torso] {
             let mut sim = scene_aiming_at(&[], aim_at);
             crouch_then_spawn_the_enemy(&mut sim);
+
+            let feedback = run_leaning(&mut sim, None, 90);
+
+            let parts = parts_hit(&feedback);
+            assert!(!parts.is_empty(), "{aim_at:?}: no shot hit: {feedback:?}");
+            assert!(
+                parts.iter().all(|&part| part == aim_at),
+                "{aim_at:?}: the shots struck {parts:?}"
+            );
+        }
+    }
+
+    /// [`scene_aiming_at`] on the prone tuning.
+    fn prone_scene_aiming_at(boxes: &[(Vec3, Vec3)], aim_at: BodyPart) -> SearchlightSim {
+        let enemy = Vec3::new(0.0, 0.0, 8.0);
+        let toward_crate = enemy + Vec3::new(0.0, 0.0, -0.3);
+        let arena = arena_with(boxes, Vec3::ZERO, &[enemy], &[toward_crate]);
+        let mut config = prone_config();
+        config.enemy.patrol_speed = 0.0;
+        config.enemy_aim_at = aim_at;
+        SearchlightSim::with_start(arena, config, Start::Empty)
+    }
+
+    /// Lays `sim`'s player down, lets it settle and spawns the enemy.
+    fn lie_down_then_spawn_the_enemy(sim: &mut SearchlightSim) {
+        hold(sim, &idle(), SETTLE_TICKS);
+        sim.tick(&prone_press(), DT);
+        hold(sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Prone,
+            "pressing prone never laid the player down"
+        );
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+    }
+
+    #[test]
+    fn a_prone_player_behind_a_1_4_m_crate_is_unseen() {
+        let crate_box = (Vec3::new(-1.5, 0.0, 2.0), Vec3::new(1.5, 1.4, 3.0));
+        let mut behind = prone_scene_aiming_at(&[crate_box], BodyPart::Torso);
+        let mut in_the_open = prone_scene_aiming_at(&[], BodyPart::Torso);
+        lie_down_then_spawn_the_enemy(&mut behind);
+        lie_down_then_spawn_the_enemy(&mut in_the_open);
+
+        let hidden = run_leaning(&mut behind, None, 90);
+        let exposed = run_leaning(&mut in_the_open, None, 90);
+
+        assert_eq!(enemy_fired_count(&hidden), 0, "{hidden:?}");
+        assert!(parts_hit(&hidden).is_empty(), "{hidden:?}");
+        assert!(
+            enemy_fired_count(&exposed) >= 1,
+            "with no crate the enemy never saw the prone player: {exposed:?}"
+        );
+    }
+
+    #[test]
+    fn an_enemy_hits_a_prone_player_in_the_open() {
+        let mut facing = prone_scene_aiming_at(&[], BodyPart::Torso);
+        lie_down_then_spawn_the_enemy(&mut facing);
+
+        let feedback = run_leaning(&mut facing, None, 90);
+
+        assert!(
+            !parts_hit(&feedback).is_empty(),
+            "no shot hit the prone player facing the enemy: {feedback:?}"
+        );
+        // Side-on, no part shields another from the enemy.
+        for aim_at in [BodyPart::Head, BodyPart::Torso] {
+            let mut sim = prone_scene_aiming_at(&[], aim_at);
+            lie_down_then_spawn_the_enemy(&mut sim);
+            let mut sim = turned(sim, FRAC_PI_2);
 
             let feedback = run_leaning(&mut sim, None, 90);
 
@@ -10452,6 +11343,110 @@ mod tests {
         }
     }
 
+    /// What a ray straight down onto `above_feet` (in the body's facing frame, measured from the
+    /// feet on a floor at y = 0) from 3 m over it strikes first.
+    fn struck_from_above(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
+        let state = sim.player();
+        let facing = Quat::from_rotation_y(state.yaw);
+        let feet = Vec3::new(state.position.x, 0.0, state.position.z);
+        resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: feet + facing * above_feet + Vec3::Y * 3.0,
+                direction: Vec3::NEG_Y,
+                range: 10.0,
+                ignore: None,
+            },
+        )
+        .map(|strike| strike.tag)
+    }
+
+    /// What a ray from 3 m behind `above_feet`, along the facing, strikes first.
+    fn struck_from_behind(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
+        let state = sim.player();
+        let facing = Quat::from_rotation_y(state.yaw);
+        let feet = Vec3::new(state.position.x, 0.0, state.position.z);
+        let forward = facing * Vec3::Z;
+        resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: feet + facing * above_feet - forward * 3.0,
+                direction: forward,
+                range: 10.0,
+                ignore: None,
+            },
+        )
+        .map(|strike| strike.tag)
+    }
+
+    #[test]
+    fn a_ray_at_a_lying_part_hits_it() {
+        let lying = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let parts = [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::LeftLeg,
+            BodyPart::RightLeg,
+        ];
+        for yaw in [0.0, FRAC_PI_2] {
+            let sim = turned(prone_on(flat_floor()), yaw);
+
+            for part in parts {
+                let slot = BodyPart::ALL
+                    .iter()
+                    .position(|&p| p == part)
+                    .expect("BodyPart::ALL lists every part");
+
+                let struck = struck_from_above(&sim, lying[slot].offset);
+
+                assert_eq!(
+                    struck,
+                    Some(SurfaceTag::Player(part)),
+                    "yaw {yaw}: a ray down at the lying {part:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_ray_along_the_length_meets_the_head_ahead_and_a_leg_behind() {
+        let lying = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let slot = |part| {
+            BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part")
+        };
+        for yaw in [0.0, FRAC_PI_2] {
+            let sim = turned(prone_on(flat_floor()), yaw);
+
+            let from_ahead = struck_from_the_feet(&sim, lying[slot(BodyPart::Head)].offset);
+            let from_behind = struck_from_behind(&sim, lying[slot(BodyPart::LeftLeg)].offset);
+
+            assert_eq!(
+                from_ahead,
+                Some(SurfaceTag::Player(BodyPart::Head)),
+                "yaw {yaw}: the head lies ahead of the rest"
+            );
+            assert_eq!(
+                from_behind,
+                Some(SurfaceTag::Player(BodyPart::LeftLeg)),
+                "yaw {yaw}: the legs trail behind the rest"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ray_over_a_prone_player_misses_where_the_taller_bodies_were() {
+        let lying = prone_on(flat_floor());
+
+        for height in [0.8, 1.025, 1.3, 1.635] {
+            let struck = struck_from_the_feet(&lying, Vec3::new(0.0, height, 0.0));
+
+            assert_eq!(struck, None, "a ray {height} m above the feet");
+        }
+    }
+
     #[test]
     fn the_dummy_hit_volumes_are_the_standing_pose() {
         let standing = searchlight_rules::pose(searchlight_rules::Stance::Standing);
@@ -10545,20 +11540,58 @@ mod tests {
 
     #[test]
     fn a_ray_at_the_head_of_the_blended_pose_hits_it_on_every_tick_of_a_leg() {
-        let mut sim = settled_on(flat_floor());
+        type Beginning = Option<fn() -> SearchlightSim>;
 
-        for (press, legs_to) in [
-            (crouch_press(), moho_physics::Stance::Crouch),
-            (crouch_press(), moho_physics::Stance::Stand),
-        ] {
+        /// A prone-tuned player at rest crouched.
+        fn crouched_for_prone() -> SearchlightSim {
+            let mut sim = settled_for_prone_on(flat_floor());
+            sim.tick(&crouch_press(), DT);
+            hold(&mut sim, &idle(), SETTLE_TICKS);
+            sim
+        }
+
+        let mut sim = settled_on(flat_floor());
+        // (a player to start the row from, or `None` to go on with the last row's, the press, the
+        // stance the leg goes to, the ticks of the leg)
+        let rows: [(Beginning, _, _, _); 4] = [
+            (
+                None,
+                crouch_press(),
+                moho_physics::Stance::Crouch,
+                CROUCH_TICKS,
+            ),
+            (
+                None,
+                crouch_press(),
+                moho_physics::Stance::Stand,
+                CROUCH_TICKS,
+            ),
+            (
+                Some(crouched_for_prone),
+                prone_press(),
+                moho_physics::Stance::Prone,
+                PRONE_TICKS,
+            ),
+            (
+                None,
+                crouch_press(),
+                moho_physics::Stance::Crouch,
+                PRONE_TICKS,
+            ),
+        ];
+
+        for (start, press, legs_to, leg_ticks) in rows {
+            if let Some(start) = start {
+                sim = start();
+            }
             sim.tick(&press, DT);
-            for tick in 1..=CROUCH_TICKS {
+            for tick in 1..=leg_ticks {
                 let state = sim.player();
                 assert_eq!(
                     state.stance, legs_to,
                     "tick {tick}: the leg never started toward {legs_to:?}"
                 );
-                let fraction = f32::from(state.progress) / CROUCH_TICKS as f32;
+                let fraction = f32::from(state.progress) / leg_ticks as f32;
                 let head = searchlight_rules::blended_pose(
                     rules_stance(state.from),
                     rules_stance(state.stance),
@@ -11177,7 +12210,6 @@ mod tests {
 
 #[cfg(test)]
 mod dummy_pose_tests {
-    use searchlight_rules::BodyPart;
 
     use super::*;
     use crate::test_support::{DT, flat_floor, mag, rifle_from, run_until_hit, test_config};
@@ -11220,7 +12252,6 @@ mod dummy_pose_tests {
 #[cfg(test)]
 mod adversarial_tests {
     use moho_physics::{CharacterCommand, PITCH_LIMIT, first_person_view};
-    use searchlight_rules::{BodyPart, MagazineLevel};
 
     use super::*;
     use crate::test_support::{
@@ -14865,7 +15896,6 @@ mod group_tests {
     use std::f32::consts::PI;
 
     use moho_physics::CharacterCommand;
-    use searchlight_rules::{GroupId, MemberId, Wake};
 
     use super::*;
     use crate::test_support::{
@@ -17412,5 +18442,666 @@ mod muzzle_tests {
         assert_eq!(within.use_target(), Some(UseTarget::Control(0)));
         assert_eq!(beyond.control_in_reach(), None, "2.1 m from the eye");
         assert_eq!(beyond.use_target(), None);
+    }
+}
+
+#[cfg(test)]
+mod leader_lift_tests {
+    use moho_physics::CharacterCommand;
+    use searchlight_rules::{CalloutKind, Grade};
+
+    use super::*;
+    use crate::test_support::{
+        DT, arena_with, mag, rifle_from, set_eye_above_centre, sim_with_groups, test_config,
+    };
+
+    use Grade::{Experienced, Novice, Professional, Rookie, Veteran};
+
+    /// Where a group of up to three stands: the first member on the marker, the second 1.2 m
+    /// east of it and the third 1.2 m west.
+    const MARKER: Vec3 = Vec3::new(0.0, 0.0, 10.0);
+    const BEHIND: Vec3 = Vec3::new(0.0, 0.0, 25.0);
+    /// Twenty-eight metres from the marker, far beyond the 5 m sight the scenes give enemies.
+    const FAR_PLAYER: Vec3 = Vec3::new(0.0, 0.0, -18.0);
+
+    /// Enemies that stand where they are and cannot see the player.
+    fn config() -> SimConfig {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        set_eye_above_centre(&mut config, 0.72);
+        config.enemy.sight_range = 5.0;
+        config.enemy.patrol_speed = 0.0;
+        config.enemy.aim_error = 0.03;
+        config
+    }
+
+    fn idle() -> SearchlightCommand {
+        SearchlightCommand::default()
+    }
+
+    fn god() -> SearchlightCommand {
+        SearchlightCommand {
+            god_mode: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// One group of `grades` at the marker, the player far off, `walls` standing in the arena.
+    fn group_sim(config: SimConfig, walls: &[(Vec3, Vec3)], grades: &[Grade]) -> SearchlightSim {
+        let arena = arena_with(walls, FAR_PLAYER, &[MARKER], &[BEHIND]);
+        sim_with_groups(arena, config, &[(0, grades)])
+    }
+
+    /// `config` with the lift reaching `range` metres.
+    fn lifting_to(range: f32) -> SimConfig {
+        let mut config = config();
+        config.enemy.lift_range = range;
+        config
+    }
+
+    fn tick_idle(sim: &mut SearchlightSim, ticks: usize) -> Vec<Feedback> {
+        let mut all = Vec::new();
+        for _ in 0..ticks {
+            sim.tick(&idle(), DT);
+            all.extend(sim.drain_feedback());
+        }
+        all
+    }
+
+    fn callouts(feedback: &[Feedback]) -> Vec<(CalloutKind, Vec3)> {
+        feedback
+            .iter()
+            .filter_map(|feedback| match feedback {
+                Feedback::Callout { kind, from } => Some((*kind, *from)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn eye_of(sim: &SearchlightSim, enemy: usize) -> Vec3 {
+        sim.enemy_state(enemy)
+            .unwrap_or_else(|| panic!("enemy {enemy} is not alive"))
+            .eye_position()
+    }
+
+    fn effective(sim: &SearchlightSim) -> Vec<Option<Grade>> {
+        (0..sim.enemy_count())
+            .map(|enemy| sim.enemy_effective(enemy))
+            .collect()
+    }
+
+    #[test]
+    fn a_novice_beside_its_veteran_leader_fights_as_experienced() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice]);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(sim.enemy_effective(1), Some(Experienced));
+        assert_eq!(sim.enemy_lift(1), Some(Veteran));
+        assert_eq!(
+            sim.enemy_grade(1),
+            Some(Novice),
+            "the grade itself never changes"
+        );
+        assert_eq!(
+            sim.enemy_effective(0),
+            Some(Veteran),
+            "the leader is not lifted"
+        );
+        assert_eq!(sim.enemy_lift(0), None);
+    }
+
+    /// Whether the segment `a` to `b` crosses the box `wall` when seen from above.
+    fn crosses_wall(a: Vec3, b: Vec3, wall: (Vec3, Vec3), margin: f32) -> bool {
+        let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+        for (from, to, low, high) in [
+            (a.x, b.x, wall.0.x - margin, wall.1.x + margin),
+            (a.z, b.z, wall.0.z - margin, wall.1.z + margin),
+        ] {
+            let step = to - from;
+            if step.abs() < 1e-9 {
+                if from < low || from > high {
+                    return false;
+                }
+                continue;
+            }
+            let (near, far) = ((low - from) / step, (high - from) / step);
+            enter = enter.max(near.min(far));
+            leave = leave.min(near.max(far));
+        }
+        enter <= leave
+    }
+
+    #[test]
+    fn a_wall_between_a_novice_and_its_leader_ends_the_lift() {
+        // Both walk north to the waypoint behind the group; a short wall lies along their path
+        // between the lanes they walk in, so for some ticks it stands between them.
+        let wall = (Vec3::new(0.45, 0.0, 12.0), Vec3::new(0.5, 4.0, 14.0));
+        let mut config = config();
+        config.enemy.patrol_speed = 0.5;
+        let mut sim = group_sim(config, &[wall], &[Veteran, Novice]);
+        let mut before = (eye_of(&sim, 0), eye_of(&sim, 1));
+        let mut seen = Vec::new();
+
+        for tick in 0..150 {
+            sim.tick(&idle(), DT);
+
+            // The lift pass looks at where they stood when the tick began.
+            let blocked = crosses_wall(before.0, before.1, wall, 0.0);
+            let clearly = blocked == crosses_wall(before.0, before.1, wall, 0.01)
+                && blocked == crosses_wall(before.0, before.1, wall, -0.01);
+            if clearly {
+                let expected = if blocked { Novice } else { Experienced };
+                assert_eq!(
+                    sim.enemy_effective(1),
+                    Some(expected),
+                    "tick {tick}, from {before:?}"
+                );
+                if blocked {
+                    assert_eq!(sim.enemy_lift(1), None, "tick {tick}");
+                }
+                seen.push(expected);
+            }
+            before = (eye_of(&sim, 0), eye_of(&sim, 1));
+        }
+
+        let first_blocked = seen.iter().position(|&grade| grade == Novice);
+        let last_blocked = seen.iter().rposition(|&grade| grade == Novice);
+        assert_eq!(seen.first(), Some(&Experienced), "lifted before the wall");
+        assert!(first_blocked.is_some(), "the wall never came between them");
+        assert_eq!(
+            seen.last(),
+            Some(&Experienced),
+            "lifted again past the wall: {last_blocked:?} of {}",
+            seen.len()
+        );
+    }
+
+    #[test]
+    fn a_squadmate_between_member_and_leader_does_not_block_the_lift() {
+        // The leader is the middle one of the three by id, east of the one on the marker.
+        let mut sim = group_sim(config(), &[], &[Novice, Veteran, Novice]);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(
+            effective(&sim),
+            [Some(Experienced), Some(Veteran), Some(Experienced)],
+            "the novice west of the marker looks past the one standing between it and the leader"
+        );
+    }
+
+    #[test]
+    fn a_member_beyond_lift_range_is_not_lifted() {
+        // The leader is the east member: the one on the marker stands near it, the west one
+        // twice as far. The distances are measured from the eyes of a sim that has not ticked.
+        let probe = group_sim(config(), &[], &[Novice, Veteran, Novice]);
+        let near = eye_of(&probe, 0).distance(eye_of(&probe, 1));
+        let far = eye_of(&probe, 2).distance(eye_of(&probe, 1));
+        let margin = 0.01;
+        let cases = [
+            (far, [Some(Experienced), Some(Veteran), Some(Experienced)]),
+            (
+                far - margin,
+                [Some(Experienced), Some(Veteran), Some(Novice)],
+            ),
+            (near, [Some(Experienced), Some(Veteran), Some(Novice)]),
+            (near - margin, [Some(Novice), Some(Veteran), Some(Novice)]),
+        ];
+
+        for (range, expected) in cases {
+            let mut sim = group_sim(lifting_to(range), &[], &[Novice, Veteran, Novice]);
+
+            sim.tick(&idle(), DT);
+
+            assert_eq!(effective(&sim), expected, "lift range {range}");
+        }
+    }
+
+    #[test]
+    fn killing_the_leader_ends_the_lift_on_the_next_tick() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice]);
+        sim.tick(&idle(), DT);
+        let lifted = sim.enemy_effective(1);
+
+        sim.kill_enemy(0);
+        sim.tick(&idle(), DT);
+        sim.tick(&idle(), DT);
+
+        assert_eq!(
+            lifted,
+            Some(Experienced),
+            "the novice was lifted before the kill"
+        );
+        assert_eq!(sim.enemy_effective(1), Some(Novice));
+        assert_eq!(sim.enemy_lift(1), None);
+    }
+
+    #[test]
+    fn a_lifted_member_leaves_the_remains_of_its_own_grade() {
+        let remains_with_rig = |id: &str, slots| Remains {
+            rig: Some(Rig::new(
+                ItemId::new(id),
+                &crate::test_support::rig_spec(slots),
+            )),
+            ..Remains::default()
+        };
+        let novice_remains = remains_with_rig("rig_novice", 2);
+        let mut config = config();
+        config.enemy_remains = remains_with_rig("rig_default", 3);
+        config.grade_remains.insert(Novice, novice_remains.clone());
+        config
+            .grade_remains
+            .insert(Experienced, remains_with_rig("rig_experienced", 4));
+        let mut sim = group_sim(config, &[], &[Veteran, Novice]);
+        sim.tick(&idle(), DT);
+        let lifted = sim.enemy_effective(1);
+
+        sim.kill_enemy(1);
+        sim.tick(&idle(), DT);
+
+        let body = sim.bodies().get(&1).expect("the novice left a body");
+        assert_eq!(lifted, Some(Experienced), "it was fighting as experienced");
+        assert_eq!(body.grade, Some(Novice));
+        assert_eq!(body.remains, novice_remains);
+    }
+
+    #[test]
+    fn the_leader_of_a_group_never_lifts_another_group() {
+        let markers = [MARKER, MARKER + Vec3::new(3.0, 0.0, 0.0)];
+        let arena = arena_with(&[], FAR_PLAYER, &markers, &[BEHIND]);
+        let mut sim = SearchlightSim::with_start(arena, config(), Start::Empty);
+        sim.spawn_enemy(0, Veteran).expect("the marker is free");
+        sim.spawn_enemy(1, Novice).expect("the marker is free");
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(effective(&sim), [Some(Veteran), Some(Novice)]);
+        assert_eq!(sim.enemy_lift(1), None);
+    }
+
+    #[test]
+    fn killing_the_leader_queues_a_leader_down_callout_from_a_survivor() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced]);
+        sim.tick(&idle(), DT);
+        sim.drain_feedback();
+
+        sim.kill_enemy(0);
+        let feedback = tick_idle(&mut sim, 1);
+
+        assert_eq!(
+            callouts(&feedback),
+            [(CalloutKind::LeaderDown, eye_of(&sim, 2))],
+            "the experienced survivor, the best living grade, calls from its eye: {feedback:?}"
+        );
+        assert!(feedback.contains(&Feedback::EnemyDied { target: 0 }));
+    }
+
+    #[test]
+    fn killing_a_member_other_than_the_leader_calls_nothing() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced]);
+
+        sim.kill_enemy(1);
+        let feedback = tick_idle(&mut sim, 3);
+
+        assert!(feedback.contains(&Feedback::EnemyDied { target: 1 }));
+        assert_eq!(callouts(&feedback), []);
+    }
+
+    #[test]
+    fn the_callout_is_made_once_not_once_per_later_tick() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice]);
+        sim.kill_enemy(0);
+
+        let feedback = tick_idle(&mut sim, 20);
+
+        assert_eq!(callouts(&feedback).len(), 1, "{feedback:?}");
+    }
+
+    #[test]
+    fn after_the_leader_dies_no_member_is_lifted() {
+        let mut sim = group_sim(config(), &[], &[Professional, Veteran, Novice]);
+        sim.tick(&idle(), DT);
+        let before = effective(&sim);
+
+        sim.kill_enemy(0);
+        tick_idle(&mut sim, 3);
+
+        assert_eq!(
+            before,
+            [Some(Professional), Some(Professional), Some(Experienced)],
+            "the lift was on before the kill"
+        );
+        assert_eq!(
+            effective(&sim)[1..],
+            [Some(Veteran), Some(Novice)],
+            "the veteran survivor lifts no one, and the novice stays a novice"
+        );
+        assert_eq!(sim.enemy_lift(1), None);
+        assert_eq!(sim.enemy_lift(2), None);
+    }
+
+    #[test]
+    fn a_group_of_one_lifts_nobody_and_calls_nothing_when_it_dies() {
+        let mut sim = group_sim(config(), &[], &[Novice]);
+        sim.tick(&idle(), DT);
+        let alone = (sim.enemy_effective(0), sim.enemy_lift(0));
+
+        sim.kill_enemy(0);
+        let feedback = tick_idle(&mut sim, 3);
+
+        assert_eq!(alone, (Some(Novice), None));
+        assert!(feedback.contains(&Feedback::EnemyDied { target: 0 }));
+        assert_eq!(callouts(&feedback), []);
+    }
+
+    #[test]
+    fn a_group_wiped_out_on_one_tick_calls_nothing() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced]);
+        for enemy in 0..3 {
+            sim.kill_enemy(enemy);
+        }
+
+        let feedback = tick_idle(&mut sim, 3);
+
+        assert_eq!(callouts(&feedback), []);
+        assert_eq!(sim.enemies_alive(), 0);
+    }
+
+    #[test]
+    fn a_leader_and_a_member_dying_on_one_tick_leave_the_call_to_a_survivor() {
+        // The member that dies with the leader is the better grade of the two others, and sits
+        // either after the leader or before it in the order deaths are applied.
+        let cases: [([Grade; 3], [usize; 2]); 2] = [
+            ([Veteran, Experienced, Novice], [0, 1]),
+            ([Experienced, Veteran, Novice], [1, 0]),
+        ];
+
+        for (grades, dying) in cases {
+            let mut sim = group_sim(config(), &[], &grades);
+            for enemy in dying {
+                sim.kill_enemy(enemy);
+            }
+
+            let feedback = tick_idle(&mut sim, 1);
+
+            assert_eq!(
+                callouts(&feedback),
+                [(CalloutKind::LeaderDown, eye_of(&sim, 2))],
+                "{grades:?} with {dying:?} dying: {feedback:?}"
+            );
+        }
+    }
+
+    /// A trigger pull with the player turned to pass `wide` metres to the -x side of the floor
+    /// point `at`.
+    fn pull_past(sim: &SearchlightSim, at: Vec3, wide: f32) -> SearchlightCommand {
+        let from = sim.player().position;
+        let distance = Vec2::new(at.x - from.x, at.z - from.z).length();
+        let bearing = (at.x - from.x).atan2(at.z - from.z) - (wide / distance).asin();
+        SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: bearing - sim.player().yaw,
+                ..CharacterCommand::default()
+            },
+            fire: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    fn near_misses_of(sim: &SearchlightSim, enemy: usize) -> u32 {
+        sim.targets[sim.dummy_count + enemy].near_misses
+    }
+
+    /// The near misses the member east of the marker has after two rounds pass 0.8 m east of it,
+    /// with the lift reaching `range`.
+    fn near_misses_after_two_rounds(range: f32) -> u32 {
+        let mut config = lifting_to(range);
+        // Nobody wakes, so nobody moves out of the rounds' way.
+        config.enemy.wake_min_ticks = 1_000;
+        config.enemy.wake_max_ticks = 1_000;
+        let arena = arena_with(&[], Vec3::ZERO, &[MARKER], &[BEHIND]);
+        let mut sim = sim_with_groups(arena, config, &[(0, &[Veteran, Novice])]);
+        let member = sim.enemy_state(1).expect("the member stands").position;
+        let first = pull_past(&sim, member, -0.8);
+        let again = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&first, DT);
+        for _ in 0..40 {
+            if near_misses_of(&sim, 1) >= 1 {
+                break;
+            }
+            sim.tick(&idle(), DT);
+        }
+        assert_eq!(
+            near_misses_of(&sim, 1),
+            1,
+            "the first round passed the member"
+        );
+        tick_idle(&mut sim, 12);
+        sim.tick(&again, DT);
+        for _ in 0..40 {
+            if near_misses_of(&sim, 1) != 1 {
+                break;
+            }
+            sim.tick(&idle(), DT);
+        }
+        near_misses_of(&sim, 1)
+    }
+
+    #[test]
+    fn a_lifted_member_counts_near_misses_at_its_effective_grade() {
+        // A novice puts itself under fire on its third near miss, an experienced on its second,
+        // and the count then starts over.
+        let lifted = near_misses_after_two_rounds(10.0);
+        let alone = near_misses_after_two_rounds(0.0);
+
+        assert_eq!(
+            lifted, 0,
+            "lifted to experienced, two near misses were enough"
+        );
+        assert_eq!(
+            alone, 2,
+            "a novice out of the lift is two short of its three"
+        );
+    }
+
+    /// The player 10 m south of a group at the marker that faces him and fires, with every shot
+    /// scattered by a wide aim error.
+    fn duel_config() -> SimConfig {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        set_eye_above_centre(&mut config, 0.72);
+        config.enemy.reaction_ticks = 30;
+        config.enemy.cooldown_ticks = 12;
+        config.enemy.aim_error = 0.03;
+        config.enemy.seed = 11;
+        config
+    }
+
+    fn duel(config: SimConfig, grades: &[Grade]) -> SearchlightSim {
+        let arena = arena_with(&[], Vec3::ZERO, &[MARKER], &[Vec3::new(0.0, 0.0, 6.0)]);
+        sim_with_groups(arena, config, &[(0, grades)])
+    }
+
+    fn duel_feedback(config: SimConfig, grades: &[Grade], ticks: usize) -> Vec<Vec<Feedback>> {
+        let mut sim = duel(config, grades);
+        (0..ticks)
+            .map(|_| {
+                sim.tick(&god(), DT);
+                sim.drain_feedback()
+            })
+            .collect()
+    }
+
+    fn shot_ticks(feedback: &[Vec<Feedback>], target: u16) -> Vec<usize> {
+        feedback
+            .iter()
+            .enumerate()
+            .filter(|(_, tick)| {
+                tick.iter()
+                    .any(|fb| matches!(fb, Feedback::EnemyFired { target: t, .. } if *t == target))
+            })
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    #[test]
+    fn a_lifted_member_fires_at_its_effective_cadence() {
+        let lifted = duel_feedback(duel_config(), &[Veteran, Novice], 250);
+        let mut unlifted_config = duel_config();
+        unlifted_config.enemy.lift_range = 0.0;
+        let alone = duel_feedback(unlifted_config, &[Veteran, Novice], 250);
+
+        let gaps = |ticks: &[usize]| -> Vec<usize> {
+            ticks.windows(2).map(|pair| pair[1] - pair[0]).collect()
+        };
+        let lifted_gaps = gaps(&shot_ticks(&lifted, 1));
+        let alone_gaps = gaps(&shot_ticks(&alone, 1));
+
+        assert!(lifted_gaps.len() >= 3, "{lifted_gaps:?}");
+        assert!(alone_gaps.len() >= 3, "{alone_gaps:?}");
+        assert!(
+            lifted_gaps.iter().all(|&gap| gap == 12),
+            "an experienced cadence of 12: {lifted_gaps:?}"
+        );
+        assert!(
+            alone_gaps.iter().all(|&gap| gap == 18),
+            "a novice cadence of 18: {alone_gaps:?}"
+        );
+    }
+
+    #[test]
+    fn a_lifted_member_fights_exactly_as_an_unlifted_member_of_its_effective_grade() {
+        // A lifted rookie fights as a novice, so a fight with a novice standing alone from the
+        // lift is the same fight, shot for shot and draw for draw.
+        let mut no_lift = duel_config();
+        no_lift.enemy.lift_range = 0.0;
+        let lifted_rookie = duel_feedback(duel_config(), &[Experienced, Rookie], 200);
+        let plain_novice = duel_feedback(no_lift.clone(), &[Experienced, Novice], 200);
+        let plain_rookie = duel_feedback(no_lift, &[Experienced, Rookie], 200);
+
+        assert!(
+            shot_ticks(&plain_novice, 1).len() >= 3,
+            "the member fires: {:?}",
+            shot_ticks(&plain_novice, 1)
+        );
+        let hit_parts = |feedback: &[Vec<Feedback>]| -> Vec<(usize, BodyPart)> {
+            feedback
+                .iter()
+                .enumerate()
+                .flat_map(|(tick, fbs)| {
+                    fbs.iter().filter_map(move |fb| match fb {
+                        Feedback::PlayerHit { part, .. } => Some((tick, *part)),
+                        _ => None,
+                    })
+                })
+                .collect()
+        };
+        for target in [0, 1] {
+            assert_eq!(
+                shot_ticks(&lifted_rookie, target),
+                shot_ticks(&plain_novice, target),
+                "the shot ticks of member {target}"
+            );
+        }
+        assert_eq!(hit_parts(&lifted_rookie), hit_parts(&plain_novice));
+        assert_ne!(
+            shot_ticks(&lifted_rookie, 1),
+            shot_ticks(&plain_rookie, 1),
+            "the lift changed the member's cadence, so the comparison above is not vacuous"
+        );
+    }
+
+    #[test]
+    fn the_lift_draws_nothing_from_any_stream() {
+        let mut lifted = group_sim(config(), &[], &[Veteran, Novice, Novice]);
+        let mut unlifted = group_sim(lifting_to(0.0), &[], &[Veteran, Novice, Novice]);
+
+        let lifted_feedback = tick_idle(&mut lifted, 60);
+        let unlifted_feedback = tick_idle(&mut unlifted, 60);
+
+        assert_eq!(
+            effective(&lifted),
+            [Some(Veteran), Some(Experienced), Some(Experienced)],
+            "the lift was applied throughout"
+        );
+        assert_eq!(
+            effective(&unlifted),
+            [Some(Veteran), Some(Novice), Some(Novice)]
+        );
+        assert_eq!(lifted_feedback, unlifted_feedback);
+        assert_eq!(lifted.rng, unlifted.rng);
+        assert_eq!(lifted.group_rng, unlifted.group_rng);
+        assert_eq!(lifted.player_rng, unlifted.player_rng);
+    }
+
+    #[test]
+    fn a_member_regains_the_lift_on_the_first_tick_it_is_back_in_range() {
+        // The two novices converge on the waypoint, so the west one starts 2.4 m from the
+        // leader east of the marker, out of a 2 m lift range, and closes to within it.
+        let mut config = lifting_to(2.0);
+        config.enemy.patrol_speed = 0.5;
+        let mut sim = group_sim(config, &[], &[Novice, Veteran, Novice]);
+        let eyes = |sim: &SearchlightSim| [eye_of(sim, 1), eye_of(sim, 2)];
+        let mut before = eyes(&sim);
+        let mut seen = Vec::new();
+
+        for tick in 0..100 {
+            sim.tick(&idle(), DT);
+
+            // The lift pass measures where they stood when the tick began.
+            let near = before[0].distance(before[1]);
+            let expected = if near <= 2.0 { Experienced } else { Novice };
+            if (near - 2.0).abs() > 1e-3 {
+                assert_eq!(
+                    sim.enemy_effective(2),
+                    Some(expected),
+                    "tick {tick}, {near} m from the leader"
+                );
+                seen.push(expected);
+            }
+            before = eyes(&sim);
+        }
+
+        assert_eq!(seen.first(), Some(&Novice), "out of range at the start");
+        assert_eq!(seen.last(), Some(&Experienced), "back in range at the end");
+    }
+
+    #[test]
+    fn a_forced_professional_group_lifts_nobody_and_is_led_by_its_lowest_id() {
+        let mut sim = group_sim(config(), &[], &[Professional; 3]);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(effective(&sim), [Some(Professional); 3]);
+        assert_eq!(
+            sim.groups
+                .get(GroupId(0))
+                .map(searchlight_rules::Group::leader),
+            Some(MemberId(0))
+        );
+        assert_eq!(sim.enemy_lift(0), None);
+    }
+
+    #[test]
+    fn the_leader_down_callout_is_made_once_as_the_rest_of_the_group_dies() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced, Novice]);
+        sim.kill_enemy(0);
+        sim.kill_enemy(1);
+        let first = tick_idle(&mut sim, 1);
+        sim.kill_enemy(2);
+        let second = tick_idle(&mut sim, 1);
+        let rest = tick_idle(&mut sim, 5);
+
+        assert_eq!(callouts(&first).len(), 1, "{first:?}");
+        assert!(second.contains(&Feedback::EnemyDied { target: 2 }));
+        assert_eq!(
+            callouts(&second),
+            [],
+            "the caller's own death calls nothing"
+        );
+        assert_eq!(callouts(&rest), []);
     }
 }

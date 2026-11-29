@@ -58,6 +58,18 @@ impl Grade {
         }
     }
 
+    /// This grade as it fights beside a leader of grade `leader`: one step up the ladder when
+    /// below the leader, so never above it; otherwise unchanged.
+    pub fn lifted(self, leader: Grade) -> Grade {
+        if self >= leader {
+            return self;
+        }
+        Grade::LADDER
+            .into_iter()
+            .find(|&grade| grade > self)
+            .unwrap_or(self)
+    }
+
     /// The grade's scales; experienced is 1.0 on all three, so it is the base tuning.
     pub fn dials(self) -> GradeDials {
         let (reaction, aim_error, cooldown) = match self {
@@ -210,6 +222,67 @@ mod tests {
         for (grade, name) in Grade::LADDER.into_iter().zip(names) {
             assert_eq!(grade.name(), name);
             assert_eq!(name.parse::<Grade>(), Ok(grade));
+        }
+    }
+
+    #[test]
+    fn lifted_is_one_step_capped_at_the_leader() {
+        let rows = [
+            (Grade::Novice, Grade::Veteran, Grade::Experienced),
+            (Grade::Experienced, Grade::Veteran, Grade::Veteran),
+            (Grade::Experienced, Grade::Experienced, Grade::Experienced),
+            (Grade::Veteran, Grade::Professional, Grade::Professional),
+            (Grade::Rookie, Grade::Professional, Grade::Novice),
+            (Grade::Veteran, Grade::Novice, Grade::Veteran),
+            (
+                Grade::Professional,
+                Grade::Professional,
+                Grade::Professional,
+            ),
+        ];
+
+        for (member, leader, effective) in rows {
+            assert_eq!(
+                member.lifted(leader),
+                effective,
+                "{member:?} under {leader:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lift_never_passes_the_leader_never_drops_and_is_at_most_one_step() {
+        let step = |grade: Grade| Grade::LADDER.iter().position(|&g| g == grade).unwrap();
+
+        for member in Grade::LADDER {
+            for leader in Grade::LADDER {
+                let lifted = member.lifted(leader);
+
+                assert!(
+                    lifted >= member,
+                    "{member:?} under {leader:?} fell to {lifted:?}"
+                );
+                assert!(
+                    lifted <= member.max(leader),
+                    "{member:?} under {leader:?} passed the leader: {lifted:?}"
+                );
+                assert!(
+                    step(lifted) - step(member) <= 1,
+                    "{member:?} under {leader:?} rose more than a step: {lifted:?}"
+                );
+                if member < leader {
+                    assert_eq!(
+                        step(lifted),
+                        step(member) + 1,
+                        "{member:?} under {leader:?} is not lifted"
+                    );
+                } else {
+                    assert_eq!(
+                        lifted, member,
+                        "{member:?} under {leader:?} is not below it"
+                    );
+                }
+            }
         }
     }
 
