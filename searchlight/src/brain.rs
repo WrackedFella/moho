@@ -101,9 +101,9 @@ impl Default for EnemyTuning {
             chase_ticks: 600,
             cover_hide_height: 0.9,
             near_miss_radius: 1.5,
-            hearing_range: 0.0,
-            wake_min_ticks: 0,
-            wake_max_ticks: 0,
+            hearing_range: 20.0,
+            wake_min_ticks: 6,
+            wake_max_ticks: 30,
             seed: 0,
         }
     }
@@ -359,6 +359,19 @@ impl Brain {
         if let Some(shooter) = percept.under_fire {
             self.react_to_fire(shooter, percept.offer);
         }
+        if let Some(alert) = percept.alert {
+            match self {
+                Self::Patrol { next } => {
+                    *self = Self::Chase {
+                        next: *next,
+                        last_seen: alert,
+                        ticks: 0,
+                    };
+                }
+                Self::Chase { last_seen, .. } => *last_seen = alert,
+                Self::Engage { .. } | Self::Cover { .. } => {}
+            }
+        }
         let engaged = matches!(self, Self::Engage { .. });
         let seen = percept
             .target
@@ -431,7 +444,7 @@ fn turn_towards(percept: &Percept, point: Vec3, max_turn: f32) -> (f32, f32) {
 }
 
 /// Whether `target` is within sight range and the view cone.
-fn notices(percept: &Percept, target: Vec3, tuning: &EnemyTuning) -> bool {
+pub(crate) fn notices(percept: &Percept, target: Vec3, tuning: &EnemyTuning) -> bool {
     let (_, gap) = turn_towards(percept, target, 0.0);
     percept.position.distance(target) <= tuning.sight_range && gap.abs() <= tuning.view_half_angle
 }

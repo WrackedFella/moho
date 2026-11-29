@@ -70,15 +70,130 @@ pub struct Group {
     pub wake: Vec<Wake>,
     /// Whether the knowledge of each slot was set by this tick's merge.
     pub fresh: [bool; PLAYER_SLOTS],
+    /// Whether each member became awake in this tick's merge, in member order.
+    woke: Vec<bool>,
+}
+
+/// How good an event's source is; lower is better.
+fn rank(source: KnownSource) -> u8 {
+    match source {
+        KnownSource::Seen => 0,
+        KnownSource::Hit => 1,
+        KnownSource::Heard => 2,
+    }
 }
 
 impl Group {
+    fn new(members: Vec<MemberId>) -> Self {
+        let count = members.len();
+        Self {
+            members,
+            knowledge: [None; PLAYER_SLOTS],
+            wake: vec![Wake::Asleep; count],
+            fresh: [false; PLAYER_SLOTS],
+            woke: vec![false; count],
+        }
+    }
+
+    fn index_of(&self, member: MemberId) -> Option<usize> {
+        self.members.iter().position(|&id| id == member)
+    }
+
     /// Where member `member` is told to go for `slot`: the group's known position, only when
     /// the member is awake and the knowledge is fresh this tick, or when the member woke this
     /// tick. A member is never told the same news twice.
     pub fn alert_for(&self, member: MemberId, slot: PlayerSlot) -> Option<Vec3> {
-        let _ = (member, slot);
-        todo!("the position a member is told, once")
+        let at = self.index_of(member)?;
+        let known = self.knowledge.get(usize::from(slot.0))?.as_ref()?;
+        let told_now = self.fresh[usize::from(slot.0)] || self.woke[at];
+        (self.wake[at] == Wake::Awake && told_now).then_some(known.position)
+    }
+
+    fn merge(
+        &mut self,
+        events: &[GroupEvent],
+        position_of: &dyn Fn(MemberId) -> Vec3,
+        draw: &mut dyn FnMut() -> f32,
+        tuning: &GroupTuning,
+    ) {
+        self.fresh = [false; PLAYER_SLOTS];
+        self.woke.fill(false);
+        let nobody_awake = !self.wake.contains(&Wake::Awake);
+        let range_squared = tuning.hearing_range * tuning.hearing_range;
+        let mut reaching: Vec<(usize, &GroupEvent)> = Vec::new();
+        for (order, event) in events.iter().enumerate() {
+            let reaches = match event.member {
+                Some(member) => self.index_of(member).is_some(),
+                None => {
+                    nobody_awake
+                        && self.members.iter().any(|&member| {
+                            position_of(member).distance_squared(event.position) <= range_squared
+                        })
+                }
+            };
+            if reaches && usize::from(event.slot.0) < PLAYER_SLOTS {
+                reaching.push((order, event));
+            }
+        }
+        if reaching.is_empty() {
+            self.count_down();
+            return;
+        }
+
+        for slot in 0..PLAYER_SLOTS {
+            let best = reaching
+                .iter()
+                .filter(|(_, event)| usize::from(event.slot.0) == slot)
+                .min_by_key(|(order, event)| {
+                    (
+                        rank(event.source),
+                        event.member.map_or(u16::MAX, |member| member.0),
+                        *order,
+                    )
+                });
+            if let Some((_, event)) = best {
+                self.knowledge[slot] = Some(Known {
+                    position: event.position,
+                    source: event.source,
+                });
+                self.fresh[slot] = true;
+            }
+        }
+
+        let mut woken_at_once = vec![false; self.members.len()];
+        for (_, event) in &reaching {
+            if let Some(at) = event.member.and_then(|member| self.index_of(member)) {
+                woken_at_once[at] = true;
+            }
+        }
+        let mut by_id: Vec<usize> = (0..self.members.len()).collect();
+        by_id.sort_by_key(|&at| self.members[at]);
+        for at in by_id {
+            if woken_at_once[at] {
+                self.wake[at] = Wake::Awake;
+                self.woke[at] = true;
+            } else if self.wake[at] == Wake::Asleep {
+                let spread = tuning.wake_max_ticks.saturating_sub(tuning.wake_min_ticks) + 1;
+                let step = (draw() * spread as f32).floor() as u32;
+                self.wake[at] = Wake::WakingIn(tuning.wake_min_ticks + step.min(spread - 1));
+            }
+        }
+        self.count_down();
+    }
+
+    /// One tick of every wake in progress; a wake that runs out makes its member awake.
+    fn count_down(&mut self) {
+        for (wake, woke) in self.wake.iter_mut().zip(&mut self.woke) {
+            if let Wake::WakingIn(left) = *wake {
+                let left = left.saturating_sub(1);
+                if left == 0 {
+                    *wake = Wake::Awake;
+                    *woke = true;
+                } else {
+                    *wake = Wake::WakingIn(left);
+                }
+            }
+        }
     }
 }
 
@@ -92,8 +207,8 @@ pub struct Groups {
 impl Groups {
     /// A new group of `members`, all asleep and knowing nothing; the id is its place.
     pub fn add(&mut self, members: Vec<MemberId>) -> GroupId {
-        let _ = members;
-        todo!("add a sleeping group")
+        self.groups.push(Group::new(members));
+        GroupId(self.groups.len() - 1)
     }
 
     pub fn get(&self, id: GroupId) -> Option<&Group> {
@@ -112,8 +227,13 @@ impl Groups {
     /// Takes `member` out of its group (it died). The group stays where it is, even with no
     /// member left. Does nothing for a member in no group.
     pub fn remove_member(&mut self, member: MemberId) {
-        let _ = member;
-        todo!("remove a dead member")
+        for group in &mut self.groups {
+            if let Some(at) = group.index_of(member) {
+                group.members.remove(at);
+                group.wake.remove(at);
+                group.woke.remove(at);
+            }
+        }
     }
 
     /// Applies one tick's `events` to every group, in group order, then counts the wakes down.
@@ -128,16 +248,21 @@ impl Groups {
         draw: &mut dyn FnMut() -> f32,
         tuning: &GroupTuning,
     ) {
-        let _ = (events, position_of, draw, tuning);
-        todo!("merge the tick's events")
+        for group in &mut self.groups {
+            group.merge(events, position_of, draw, tuning);
+        }
     }
 }
 
 /// How a wave of `count` enemies divides into groups: `ceil(count / 4)` groups, as even as
-/// possible, larger first. A count of one gives one group of one.
+/// possible, larger first. A count of one gives one group of one; none gives no group.
 pub fn group_sizes(count: u32) -> Vec<u32> {
-    let _ = count;
-    todo!("split a head count into groups of two to four")
+    let groups = count.div_ceil(4);
+    if groups == 0 {
+        return Vec::new();
+    }
+    let (each, extra) = (count / groups, count % groups);
+    (0..groups).map(|at| each + u32::from(at < extra)).collect()
 }
 
 #[cfg(test)]

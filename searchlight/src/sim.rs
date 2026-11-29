@@ -15,15 +15,16 @@ use moho_physics::{
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
-    LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
-    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
-    arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts, load,
-    load_contributions, load_state, resolve,
+    Grade, GroupEvent, GroupId, GroupTuning, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef,
+    ItemId, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout,
+    MagazineLevel, MemberId, Place, PlayerDef, PlayerSlot, Remains, Rifle, Rig, RoundStats, Shot,
+    Source, SourceLabel, Stat, VelocityFactor, Verb, Wake, Worn, arrival_damage, body_pitch,
+    disc_offset, equipment_contributions, leaned_parts, load, load_contributions, load_state,
+    resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
-use crate::brain::{Brain, EnemyTuning, Percept};
+use crate::brain::{Brain, EnemyTuning, Percept, flat_distance, notices};
 use crate::cover::{self, Threat};
 use crate::input::{InventoryCommand, SearchlightCommand};
 use crate::lean::lean_offset;
@@ -490,7 +491,12 @@ struct Target {
 struct Enemy {
     brain: Brain,
     grade: Grade,
+    /// The group it belongs to, a place in the sim's `Groups`.
+    group: GroupId,
 }
+
+/// The only player the sim has; the groups keep room for four.
+const PLAYER_SLOT: PlayerSlot = PlayerSlot(0);
 
 /// The engine stream enemy aim error draws from; later draws add streams of their own.
 const SPREAD_STREAM: StreamId = StreamId::named("searchlight.enemy_spread");
@@ -501,6 +507,36 @@ const PLAYER_SPREAD_STREAM: StreamId = StreamId::named("searchlight.player_sprea
 
 /// The engine stream the groups' wake delays draw from, apart from every aim stream.
 const GROUP_STREAM: StreamId = StreamId::named("searchlight.group_tactics");
+
+/// Metres from a marker to the ring of places a group stands on.
+const FORMATION_RADIUS: f32 = 1.2;
+
+/// The places round a marker a group stands on after its first member, in order: the four axis
+/// points, then the four diagonals, all `FORMATION_RADIUS` out.
+fn formation_ring() -> [Vec3; 8] {
+    let axis = FORMATION_RADIUS;
+    let diagonal = FORMATION_RADIUS * std::f32::consts::FRAC_1_SQRT_2;
+    [
+        Vec3::new(axis, 0.0, 0.0),
+        Vec3::new(-axis, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, axis),
+        Vec3::new(0.0, 0.0, -axis),
+        Vec3::new(diagonal, 0.0, diagonal),
+        Vec3::new(-diagonal, 0.0, diagonal),
+        Vec3::new(diagonal, 0.0, -diagonal),
+        Vec3::new(-diagonal, 0.0, -diagonal),
+    ]
+}
+
+/// A gunshot fired from `origin`, which any group in earshot may hear.
+fn heard_shot(origin: Vec3) -> GroupEvent {
+    GroupEvent {
+        member: None,
+        slot: PLAYER_SLOT,
+        position: origin,
+        source: KnownSource::Heard,
+    }
+}
 
 /// The right and up axes across `forward` that an aim error turns a shot along; looking straight
 /// up or down, where right is undefined, takes +X.
@@ -585,6 +621,8 @@ pub struct SearchlightSim {
     groups: Groups,
     /// Draws the wake delay of each group member.
     group_rng: SimRng,
+    /// What reached the groups during the last tick, merged at the start of the next one.
+    group_events: Vec<GroupEvent>,
     outbox: Vec<Feedback>,
     /// Lethal player shots on enemies since the sim was built or last restarted.
     kills: u32,
@@ -637,17 +675,24 @@ fn new_target(
     world: &mut PhysicsWorld,
     index: usize,
     spawn: Vec3,
-    enemy: Option<(&[Vec3], Grade)>,
+    enemy: Option<(&[Vec3], Grade, GroupId)>,
     profile: BodyProfile,
     body: CharacterBody,
 ) -> Target {
     let target = target_number(index);
     let centre = standing_centre(&body, spawn);
     let (enemy, yaw) = match enemy {
-        Some((route, grade)) => {
+        Some((route, grade, group)) => {
             let (nearest, yaw) = nearest_waypoint(spawn, route);
             let brain = Brain::Patrol { next: nearest };
-            (Some(Enemy { brain, grade }), yaw)
+            (
+                Some(Enemy {
+                    brain,
+                    grade,
+                    group,
+                }),
+                yaw,
+            )
         }
         None => (None, 0.0),
     };
@@ -713,9 +758,12 @@ impl SearchlightSim {
             .set_hit_volumes(player, &player_volumes)
             .expect("the player was added a moment ago");
         let mut targets = Vec::new();
+        let mut groups = Groups::default();
         for (index, &spawn) in spawns.dummies.iter().chain(&spawns.enemies).enumerate() {
-            let enemy = (index >= spawns.dummies.len())
-                .then_some((spawns.route.as_slice(), Grade::default()));
+            let enemy = (index >= spawns.dummies.len()).then(|| {
+                let group = groups.add(vec![MemberId(target_number(index))]);
+                (spawns.route.as_slice(), Grade::default(), group)
+            });
             targets.push(new_target(
                 &mut world,
                 index,
@@ -764,8 +812,9 @@ impl SearchlightSim {
             landed: false,
             accuracy_tuning: config.accuracy,
             player_rng: SimRng::new(config.enemy.seed, PLAYER_SPREAD_STREAM),
-            groups: Groups::default(),
+            groups,
             group_rng: SimRng::new(config.enemy.seed, GROUP_STREAM),
+            group_events: Vec::new(),
             outbox: Vec::new(),
             kills: 0,
             bodies: BTreeMap::new(),
@@ -1087,6 +1136,8 @@ impl SearchlightSim {
     /// Lets every living enemy look for the player, think and move; returns the indices of
     /// those that want to fire.
     fn move_enemies(&mut self, dt: f32) -> Vec<usize> {
+        self.merge_groups();
+        let mut events = Vec::new();
         let aim = self.player_aim_point();
         let threat = Threat {
             eye: self.player_eye(),
@@ -1133,6 +1184,15 @@ impl SearchlightSim {
                 .is_some_and(|strike| matches!(strike.tag, SurfaceTag::Player(_)))
             });
             let under_fire = target.under_fire.take();
+            let member = MemberId(target_number(index));
+            if let Some(from) = under_fire {
+                events.push(GroupEvent {
+                    member: Some(member),
+                    slot: PLAYER_SLOT,
+                    position: from,
+                    source: KnownSource::Hit,
+                });
+            }
             let offer = under_fire.and_then(|_| {
                 let taken: Vec<usize> = claims
                     .iter()
@@ -1156,8 +1216,20 @@ impl SearchlightSim {
                 target: sees_player.then_some(aim),
                 under_fire,
                 offer,
-                alert: None,
+                alert: self
+                    .groups
+                    .get(enemy.group)
+                    .and_then(|group| group.alert_for(member, PLAYER_SLOT)),
             };
+            let engaged = matches!(enemy.brain, Brain::Engage { .. });
+            if sees_player && (engaged || notices(&percept, aim, &tuning)) {
+                events.push(GroupEvent {
+                    member: Some(member),
+                    slot: PLAYER_SLOT,
+                    position: aim,
+                    source: KnownSource::Seen,
+                });
+            }
             let position = state.position;
             let world = &self.world;
             let steer = |goal| {
@@ -1180,7 +1252,62 @@ impl SearchlightSim {
                 firing.push(index);
             }
         }
+        self.group_events.extend(events);
         firing
+    }
+
+    /// Merges what reached the groups during the last tick, drawing wake delays from the group
+    /// stream, and logs each group that has just begun to wake.
+    fn merge_groups(&mut self) {
+        let events = std::mem::take(&mut self.group_events);
+        let stirring = |groups: &Groups| -> Vec<bool> {
+            (0..groups.len())
+                .map(|at| {
+                    groups
+                        .get(GroupId(at))
+                        .is_some_and(|group| group.wake.iter().any(|&wake| wake != Wake::Asleep))
+                })
+                .collect()
+        };
+        let before = stirring(&self.groups);
+        let tuning = GroupTuning {
+            hearing_range: self.enemy.hearing_range,
+            wake_min_ticks: self.enemy.wake_min_ticks,
+            wake_max_ticks: self.enemy.wake_max_ticks,
+        };
+        let world = &self.world;
+        let targets = &self.targets;
+        let rng = &mut self.group_rng;
+        self.groups.merge(
+            &events,
+            &|member| {
+                targets
+                    .get(usize::from(member.0))
+                    .and_then(|target| target.handle)
+                    .and_then(|handle| world.character(handle))
+                    .expect("a member of a group is a living enemy in the world")
+                    .position
+            },
+            &mut || rng.next_f32(),
+            &tuning,
+        );
+        for (at, was_stirring) in before.into_iter().enumerate() {
+            let known = self
+                .groups
+                .get(GroupId(at))
+                .filter(|group| {
+                    !was_stirring && group.wake.iter().any(|&wake| wake != Wake::Asleep)
+                })
+                .and_then(|group| group.knowledge[usize::from(PLAYER_SLOT.0)]);
+            if let Some(known) = known {
+                tracing::debug!(
+                    group = at,
+                    source = ?known.source,
+                    position = ?known.position,
+                    "a group wakes"
+                );
+            }
+        }
     }
 
     /// Fires the enemies in `firing`, in order, skipping any that died this tick and all of
@@ -1210,6 +1337,7 @@ impl SearchlightSim {
                 target: u16::try_from(index).expect("target numbers fit a u16"),
                 from: eye,
             });
+            self.group_events.push(heard_shot(eye));
             let strike = resolve_shot(
                 &self.world,
                 ShotRay {
@@ -1269,6 +1397,7 @@ impl SearchlightSim {
                 self.world
                     .remove_character(handle)
                     .expect("a living enemy is in the world");
+                self.groups.remove_member(MemberId(number));
                 self.outbox.push(Feedback::EnemyDied { target: number });
             }
         }
@@ -1313,6 +1442,7 @@ impl SearchlightSim {
             tracing::warn!(%round, "the round has no stats, nothing is fired");
             return;
         };
+        self.group_events.push(heard_shot(origin));
         let launch = ballistics.through_barrel(self.muzzle_velocity_factor);
         if simple {
             let dealt = arrival_damage(damage, ballistics.muzzle_velocity, launch.muzzle_velocity);
@@ -1827,11 +1957,12 @@ impl SearchlightSim {
         }
         let index = self.targets.len();
         u16::try_from(index).map_err(|_| SpawnError::TooManyTargets)?;
+        let group = self.groups.add(vec![MemberId(target_number(index))]);
         let target = new_target(
             &mut self.world,
             index,
             spawn,
-            Some((&self.route, grade)),
+            Some((&self.route, grade, group)),
             self.origin.1.body,
             self.body,
         );
@@ -1853,8 +1984,63 @@ impl SearchlightSim {
     /// `grades` has entries exist, in which case nobody is spawned;
     /// [`SpawnError::TooManyTargets`] when the members cannot all be numbered.
     pub fn spawn_group(&mut self, marker: usize, grades: &[Grade]) -> Result<(), SpawnError> {
-        let _ = (marker, grades);
-        todo!("spawn a group on the formation points of a marker")
+        let centre = *self
+            .origin
+            .0
+            .markers
+            .get(marker)
+            .ok_or(SpawnError::UnknownMarker { marker })?;
+        let mut occupants = self.occupant_positions();
+        if !self.marker_is_free(centre, &occupants) {
+            return Err(SpawnError::OccupiedMarker { marker });
+        }
+        if grades.is_empty() {
+            return Ok(());
+        }
+        u16::try_from(self.targets.len() + grades.len() - 1)
+            .map_err(|_| SpawnError::TooManyTargets)?;
+        let mut places = vec![centre];
+        occupants.push(centre);
+        for offset in formation_ring() {
+            if places.len() == grades.len() {
+                break;
+            }
+            let point = centre + offset;
+            if self.marker_is_free(point, &occupants) && self.reaches(centre, point) {
+                places.push(point);
+                occupants.push(point);
+            }
+        }
+        if places.len() < grades.len() {
+            return Err(SpawnError::NoRoomForGroup { marker });
+        }
+        let first = self.targets.len();
+        let members = (first..first + grades.len())
+            .map(|index| MemberId(target_number(index)))
+            .collect();
+        let group = self.groups.add(members);
+        for (&grade, &place) in grades.iter().zip(&places) {
+            let target = new_target(
+                &mut self.world,
+                self.targets.len(),
+                place,
+                Some((&self.route, grade, group)),
+                self.origin.1.body,
+                self.body,
+            );
+            self.targets.push(target);
+        }
+        // Index the new hit volumes so the next tick's rays can strike them.
+        self.world.step(SETTLE_DT);
+        Ok(())
+    }
+
+    /// Whether a path from `from` ends within the arrive radius of `point`.
+    fn reaches(&self, from: Vec3, point: Vec3) -> bool {
+        self.nav
+            .path(from, cover::floor_below(&self.world, point))
+            .and_then(|path| path.last().copied())
+            .is_some_and(|end| flat_distance(end, point) <= self.enemy.arrive_radius)
     }
 
     /// Enemy spawn markers, ascending, with no living character within two capsule radii.

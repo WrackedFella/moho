@@ -57,9 +57,9 @@ impl ArenaMode {
         mode
     }
 
-    /// Scores the sim's new kills and spawns the wave's enemies at the first free markers, each
-    /// of `forced` or else the grade the wave's mix gives its place in the wave; none while the
-    /// player is dead. Does nothing on a level without waves.
+    /// Scores the sim's new kills and spawns the wave's groups at the first free markers, one
+    /// group to a marker, each member of `forced` or else the grade the wave deals its group;
+    /// none while the player is dead. Does nothing on a level without waves.
     fn step_waves(&mut self, forced: Option<Grade>) {
         let Some(waves) = self.waves.as_mut() else {
             return;
@@ -72,27 +72,28 @@ impl ArenaMode {
         } else {
             Vec::new()
         };
-        let spawn = waves.state.step(
+        let first = waves.state.groups_out();
+        waves.state.step(
             &waves.tuning,
             kills - waves.seen_kills,
             self.sim.enemies_alive(),
             free.len(),
         );
         waves.seen_kills = kills;
-        let grades = waves.state.grades();
-        let first = waves.state.spawned() - spawn;
-        let mut spawned = 0;
-        for (&marker, index) in free.iter().zip(first..first + spawn) {
-            let grade = forced
-                .or_else(|| grades.grade_of(index))
-                .unwrap_or_default();
-            if let Err(error) = self.sim.spawn_enemy(marker, grade) {
-                tracing::warn!(%error, marker, "wave enemy not spawned");
+        let handed_out = waves.state.groups_out() - first;
+        let mut placed = 0;
+        for (&marker, group) in free.iter().zip(first..first + handed_out) {
+            let mut grades = waves.state.group_grades(group);
+            if let Some(forced) = forced {
+                grades.fill(forced);
+            }
+            if let Err(error) = self.sim.spawn_group(marker, &grades) {
+                tracing::warn!(%error, marker, "wave group not spawned");
                 break;
             }
-            spawned += 1;
+            placed += 1;
         }
-        waves.state.unspawned(spawn - spawned);
+        waves.state.unspawned(handed_out - placed);
     }
 
     /// Runs one tick of `dt` seconds: the sim, then the score of its kills and the wave's

@@ -1,6 +1,6 @@
 //! Waves of enemies and the score for killing them, as plain numbers: no physics, no markers.
 
-use searchlight_rules::{Grade, GradeMix, WaveGrades};
+use searchlight_rules::{Grade, GradeMix, WaveGrades, group_sizes};
 
 const DEFAULT_FIRST_SIZE: u32 = 2;
 const DEFAULT_GROWTH: u32 = 2;
@@ -120,7 +120,7 @@ impl WaveState {
     /// How many enemies each group of the running wave holds, in the order the groups are
     /// handed out.
     pub fn group_sizes(&self) -> Vec<u32> {
-        todo!("the sizes of the running wave's groups")
+        group_sizes(self.grades.size())
     }
 
     /// Groups of the running wave handed out so far.
@@ -132,8 +132,25 @@ impl WaveState {
     /// wave's grades are dealt to its groups one at a time round the groups, highest grade
     /// first. Empty for a group the wave does not have.
     pub fn group_grades(&self, group: u32) -> Vec<Grade> {
-        let _ = group;
-        todo!("the grades dealt to one group")
+        let sizes = self.group_sizes();
+        let Some(&size) = usize::try_from(group)
+            .ok()
+            .and_then(|group| sizes.get(group))
+        else {
+            return Vec::new();
+        };
+        let best_first = Grade::LADDER
+            .into_iter()
+            .rev()
+            .flat_map(|grade| std::iter::repeat_n(grade, self.grades.count(grade) as usize));
+        // Dealing one card to each group in turn gives the larger groups, which come first,
+        // their extra card last.
+        best_first
+            .enumerate()
+            .filter(|(card, _)| *card % sizes.len() == group as usize)
+            .map(|(_, grade)| grade)
+            .take(size as usize)
+            .collect()
     }
 
     /// Enemies of the running wave handed out so far.
@@ -168,9 +185,16 @@ impl WaveState {
         self.score = self
             .score
             .saturating_add(kills.saturating_mul(tuning.score_per_kill));
-        let spawn = u32::try_from(free_spawns)
-            .unwrap_or(u32::MAX)
-            .min(self.to_spawn);
+        let sizes = self.group_sizes();
+        let mut spawn = 0;
+        for &size in sizes
+            .iter()
+            .skip(self.groups_out as usize)
+            .take(free_spawns)
+        {
+            spawn += size;
+            self.groups_out += 1;
+        }
         self.to_spawn -= spawn;
         spawn
     }
@@ -193,7 +217,10 @@ impl WaveState {
     /// Gives back the last `count` groups that [`step`](Self::step) handed out but that could
     /// not be spawned, so they stay to come, in their order.
     pub fn unspawned(&mut self, count: u32) {
-        self.to_spawn = self.to_spawn.saturating_add(count);
+        let sizes = self.group_sizes();
+        self.groups_out = self.groups_out.saturating_sub(count);
+        let out: u32 = sizes.iter().take(self.groups_out as usize).sum();
+        self.to_spawn = self.grades.size() - out;
     }
 }
 
