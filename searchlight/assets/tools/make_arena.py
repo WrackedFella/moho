@@ -611,7 +611,7 @@ def build_callout(path, pattern):
 
 
 def main():
-    target =Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+    target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     target.mkdir(parents=True, exist_ok=True)
     arena = [(name, material, box(centre, half)) for name, material, centre, half in solids()]
     (target / "arena.glb").write_bytes(build_glb(arena, markers(), MATERIALS))

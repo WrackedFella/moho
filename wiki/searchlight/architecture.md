@@ -200,6 +200,10 @@ A group keeps what it knows of each player (`Known`: position and `KnownSource`,
 
 An awake member gets `Percept::alert` from `Group::alert_for`: the group's known position, delivered once, on the tick the news is fresh or the member wakes. A `Patrol` brain given an alert starts `Chase` toward it, a `Chase` retargets, and `Engage` and `Cover` ignore it; sight and being under fire outrank it, and the chase's tick limit does not restart. A member that dies leaves its group (`Groups::remove_member`). Enemies are never awake without news: before it they patrol unaware.
 
+A group has a leader (`Group::leader`): its highest grade at creation, the lower member id among equals, never reassigned. Each tick the sim sets what every living member fights as (`SearchlightSim::enemy_effective`, over `enemy_grade`): a member below its living leader, within `EnemyTuning::lift_range` eye to eye and with no level geometry between (characters do not block), fights one grade up (`Grade::lifted`, never above the leader's grade; `searchlight_rules::effective_grade`). The leader's grade is read back with `enemy_lift`. Nothing is stored beyond the tick, so a lift ends the tick its cause does, and a restart starts every member unlifted. `EnemyTuning::graded` leaves `lift_range` alone.
+
+When a group's leader dies, one surviving member calls out: `Group::caller` picks the leader's replacement by grade (highest living, lower id among equals), after every death of the tick is applied, and the sim queues `Feedback::Callout { kind: CalloutKind::LeaderDown, from }` at the caller's eye. `SearchlightGame` plays the sound for the kind, positioned at `from`. Sound files resolve at launch through `launch::resolve_callouts` (`callout_leader_down.wav`, overridable from an assets folder; a missing file stops the launch) and are set with `SearchlightGame::with_callout_sound`.
+
 ## 6 Shot path
 
 A player's shot is a round in flight ([ADR-0033](../../_todo/adr/0033-rounds-fly-as-stepped-segments.md)).
