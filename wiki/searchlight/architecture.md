@@ -287,14 +287,18 @@ Flow per tick:
    blends `player_lean`. Reach is the lesser of two limits per side. The first is one level ray per side from
    the upright eye. The second is body room, computed only for the side wanted or held (the other side is
    `1.0`; with no lean wanted and none held the reach is `LeanReach::FULL`): `SearchlightSim::body_room`
-   takes the twelve corners of the upright head, torso and arm volumes on that side and, for each,
-   casts a ray from the player's centre line toward the lean side at the corner's fully leaned height
-   and depth, as far as the corner travels (`corner_limit`). It passes them as `RoomCorner`s to
-   `lean_room`, which returns the largest amount at which no corner has crossed its limit. A corner's
-   limit is the near face of the wall that ray strikes (less `PART_CLEARANCE`), but only when a second
-   ray, cast from the corner's fully leaned position back toward the player, also strikes it, showing
-   the wall is thinner than the corner's travel; a thicker wall is left to the eye ray. So a thin wall holds the lean short and no part of the leaned body pokes through it, and
-   the lean grows back when the player steps away.
+   samples a grid of points across the outer face (the lean side) of the upright head, torso and arm
+   volumes, no more than `SAMPLE_SPACING` (4 cm) apart in height and depth with the face's edges
+   included, about 150 points in all. For each it casts a ray from the player's centre line toward the
+   lean side at the point's fully leaned height and depth, as far as the point travels plus
+   `PART_CLEARANCE` (`sample_limit`). It passes them as `RoomCorner`s to `lean_room`, which returns the
+   largest amount at which no point has crossed its limit. A point's limit is the near face of the wall
+   that ray strikes (less `PART_CLEARANCE`), but only when the wall is thin: a second ray, cast back
+   toward the player from `THIN_WALL_MAX` (0.3 m) past the strike point, meets the wall's far face. The
+   test is made from the near face, so a point whose full-lean position would end inside a thin wall is
+   still held short; a thicker wall is left to the eye ray. So a thin wall or a post narrower than a
+   body part holds the lean short and no part of the leaned body pokes through it, and the lean grows
+   back when the player steps away.
 3. The player's eye (`SearchlightSim::player_eye`) is the upright eye shifted along the player's right by
    `lean * shift`. The player's shots leave from it, after the lean has stepped that tick.
 4. The hit volumes follow the lean. `leaned_parts` returns one `PartOffset` per part in `BodyPart::ALL`

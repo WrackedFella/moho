@@ -46,9 +46,15 @@ const LEAN_CLEARANCE: f32 = 0.15;
 /// How far a leaned body part stays from the near face of a wall it must not cross, in metres,
 /// and how far past its full-lean point its reach ray goes.
 const PART_CLEARANCE: f32 = 0.02;
-/// How much shorter than the way to the near face the ray back from a corner is, in metres, so a
-/// corner buried in a wall does not count the near face it is seen from inside as a surface.
-const BACK_RAY_MARGIN: f32 = 1e-3;
+/// The most a wall's far face may lie past its near face, in metres, for the wall to count as
+/// thin cover that a leaned body part must not cross.
+const THIN_WALL_MAX: f32 = 0.3;
+/// How much shorter than `THIN_WALL_MAX` the thickness ray is, in metres, so a thick wall's near
+/// face, seen from inside, is not counted as a far face.
+const THIN_RAY_MARGIN: f32 = 1e-3;
+/// The most space between the points cast across a body part's outer face, in metres, in height
+/// and depth.
+const SAMPLE_SPACING: f32 = 0.04;
 /// How far from the eye a control can be used, in metres.
 pub const USE_REACH: f32 = 2.0;
 
@@ -1052,10 +1058,10 @@ impl SearchlightSim {
     /// before a corner comes out the far side of a wall. `right` is the player's right in the
     /// world.
     ///
-    /// Each outer-face corner of those parts is cast to level from the centre line at its
-    /// fully leaned height and depth. A wall met there stops the corner only if the corner would
-    /// end past the wall's far face, which a ray back from the corner finds; a corner buried in a
-    /// thick wall cannot be hit through it and is not limited.
+    /// A grid of points across each part's outer face, at most `SAMPLE_SPACING` apart in height
+    /// and depth with the face's edges included, is cast to level from the centre line at each
+    /// point's fully leaned height and depth. A thin wall met there stops the point short of its
+    /// near face; a thick wall is left to the eye ray.
     fn body_room(&self, side: LeanSide, right: Vec3) -> f32 {
         let state = self.player();
         let (toward, arm) = match side {
@@ -1069,30 +1075,41 @@ impl SearchlightSim {
         let upper = leaned_parts(Lean::full(side), &self.lean_tuning, head_rise)[0];
         let parts = [BodyPart::Head, BodyPart::Torso, arm];
 
-        let corners: [RoomCorner; 12] = std::array::from_fn(|i| {
-            let volume = self.upright_volumes[parts[i / 4].index()];
-            let sy = if i & 2 == 0 { -1.0 } else { 1.0 };
-            let sz = if i & 1 == 0 { -1.0 } else { 1.0 };
-            let local = Vec3::new(
-                body_out.x * volume.half_extents.x,
-                sy * volume.half_extents.y,
-                sz * volume.half_extents.z,
-            );
-            let point = volume.offset + volume.rotation * local - hip;
-            let moved = upper.apply(point, Quat::IDENTITY).0 + hip;
-            let origin = state.position + Vec3::Y * moved.y + forward * moved.z;
-            RoomCorner {
-                point,
-                limit: self.corner_limit(origin, toward, moved.dot(body_out)),
+        // Points per axis across a face edge `length` long, ends included.
+        let across = |length: f32| (length / SAMPLE_SPACING).ceil().max(1.0) as usize;
+        let mut samples = Vec::new();
+        for part in parts {
+            let volume = self.upright_volumes[part.index()];
+            let half = volume.half_extents;
+            let (rows, columns) = (across(2.0 * half.y), across(2.0 * half.z));
+            for row in 0..=rows {
+                for column in 0..=columns {
+                    let local = Vec3::new(
+                        body_out.x * half.x,
+                        half.y * (2.0 * row as f32 / rows as f32 - 1.0),
+                        half.z * (2.0 * column as f32 / columns as f32 - 1.0),
+                    );
+                    let point = volume.offset + volume.rotation * local - hip;
+                    let moved = upper.apply(point, Quat::IDENTITY).0 + hip;
+                    let origin = state.position + Vec3::Y * moved.y + forward * moved.z;
+                    samples.push(RoomCorner {
+                        point,
+                        limit: self.sample_limit(origin, toward, moved.dot(body_out)),
+                    });
+                }
             }
-        });
-        lean_room(side, &corners, &self.lean_tuning, head_rise)
+        }
+        lean_room(side, &samples, &self.lean_tuning, head_rise)
     }
 
-    /// How far toward `toward` from `origin` (on the centre line, at a corner's height and
-    /// depth) the corner may go when a full lean would take it `travel` metres out, or `None`
-    /// when no wall stops it.
-    fn corner_limit(&self, origin: Vec3, toward: Vec3, travel: f32) -> Option<f32> {
+    /// How far toward `toward` from `origin` (on the centre line, at a sample's height and
+    /// depth) the sample may go when a full lean would take it `travel` metres out, or `None`
+    /// when no thin wall stops it.
+    ///
+    /// A wall is thin when a ray back toward the player from `THIN_WALL_MAX` past the near face
+    /// meets its far face. Level boxes are two-sided meshes, so that ray hits a thick wall's
+    /// faces from inside only past its range, which stops short of the near face.
+    fn sample_limit(&self, origin: Vec3, toward: Vec3, travel: f32) -> Option<f32> {
         let cast = |origin: Vec3, direction: Vec3, range: f32| {
             resolve_shot(
                 &self.world,
@@ -1105,12 +1122,9 @@ impl SearchlightSim {
             )
         };
         let strike = cast(origin, toward, travel + PART_CLEARANCE)?;
-        let back = travel - strike.distance;
-        // A corner that stops short of the wall, or one that reaches the near face from inside a
-        // thick wall, has nothing to come out of.
-        let thinner =
-            back > 0.0 && cast(origin + toward * travel, -toward, back - BACK_RAY_MARGIN).is_some();
-        thinner.then_some(strike.distance - PART_CLEARANCE)
+        let beyond = origin + toward * (strike.distance + THIN_WALL_MAX);
+        let thin = cast(beyond, -toward, THIN_WALL_MAX - THIN_RAY_MARGIN).is_some();
+        thin.then_some(strike.distance - PART_CLEARANCE)
     }
 
     /// Puts every character back at its spawn in the same world, as a fresh sim would be.
@@ -3184,6 +3198,87 @@ mod tests {
         }
         let amount = sim.player_lean().amount();
         assert!(amount > 0.1 && amount < 1.0, "{amount}");
+    }
+
+    #[test]
+    fn a_lean_toward_a_5_cm_wall_the_arm_would_end_inside_stops_short_of_its_near_face() {
+        // The arm's upper outer corners travel 0.706 m on a full lean, so they would end inside
+        // this wall, whose far face is 0.73 m out.
+        const NEAR: f32 = 0.68;
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let wall = match side {
+                LeanSide::Left => (Vec3::new(NEAR, 0.0, -5.0), Vec3::new(NEAR + 0.05, 4.0, 5.0)),
+                LeanSide::Right => (
+                    Vec3::new(-NEAR - 0.05, 0.0, -5.0),
+                    Vec3::new(-NEAR, 4.0, 5.0),
+                ),
+            };
+            let mut sim = sim_with_wall(wall, 0.0);
+
+            hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+
+            let toward = side_direction(side, 0.0);
+            for corner in leaned_corners(&sim) {
+                let out = corner.dot(toward);
+                assert!(
+                    out <= NEAR + 1e-3,
+                    "{side:?}: a corner at {corner:?} is {out} m out, past the near face at {NEAR}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_lean_toward_a_5_cm_post_stops_short_and_a_shot_from_behind_hits_the_post() {
+        // The post is narrower in depth than the gap between the arm's corner rays (z = +-0.1),
+        // so rays at the corners alone miss it.
+        const NEAR: f32 = 0.52;
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let post = match side {
+                LeanSide::Left => (
+                    Vec3::new(NEAR, 0.0, -0.025),
+                    Vec3::new(NEAR + 0.05, 4.0, 0.025),
+                ),
+                LeanSide::Right => (
+                    Vec3::new(-NEAR - 0.05, 0.0, -0.025),
+                    Vec3::new(-NEAR, 4.0, 0.025),
+                ),
+            };
+            let mut sim = sim_with_wall(post, 0.0);
+            hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+            let arm = match side {
+                LeanSide::Left => BodyPart::LeftArm,
+                LeanSide::Right => BodyPart::RightArm,
+            };
+            let toward = side_direction(side, 0.0);
+            let mut aim =
+                sim.player().position + volume_of_slice(sim.player_hit_volumes(), arm).offset;
+            aim.z = sim.player().position.z;
+
+            let strike = resolve_shot(
+                &sim.world,
+                ShotRay {
+                    origin: aim + toward * 1.0,
+                    direction: -toward,
+                    range: 5.0,
+                    ignore: None,
+                },
+            )
+            .expect("the shot meets the post or the arm");
+
+            assert_eq!(
+                strike.tag,
+                SurfaceTag::World,
+                "{side:?}: a shot from behind the post at the leaned arm"
+            );
+            for corner in leaned_corners(&sim) {
+                let out = corner.dot(toward);
+                assert!(
+                    out <= NEAR + 1e-3,
+                    "{side:?}: a corner at {corner:?} is {out} m out, past the post's near face"
+                );
+            }
+        }
     }
 
     #[test]
