@@ -1437,6 +1437,36 @@ mod tests {
     }
 
     #[test]
+    fn hold_angle_of_a_half_turn_twist_keeps_its_sign() {
+        let positive = hold_angle(Quat::from_xyzw(0.0, 1.0, 0.0, 0.0), Quat::IDENTITY);
+        let negative = hold_angle(Quat::from_xyzw(0.0, -1.0, 0.0, 0.0), Quat::IDENTITY);
+
+        assert!(
+            (positive - std::f32::consts::PI).abs() <= 1e-6,
+            "{positive}"
+        );
+        assert!(
+            (negative + std::f32::consts::PI).abs() <= 1e-6,
+            "{negative}"
+        );
+    }
+
+    #[test]
+    fn hold_angle_is_the_same_for_a_quaternion_and_its_negation() {
+        let rest = Quat::from_rotation_x(0.4) * Quat::from_rotation_y(0.3);
+
+        for angle in [0.7_f32, -0.7, 2.9, -2.9] {
+            let twist = Quat::from_rotation_y(angle);
+
+            let plain = hold_angle(-twist, Quat::IDENTITY);
+            let rested = hold_angle(-(twist * rest), rest);
+
+            assert!((plain - angle).abs() <= 1e-5, "{angle}: {plain}");
+            assert!((rested - angle).abs() <= 1e-5, "{angle}: {rested}");
+        }
+    }
+
+    #[test]
     fn hold_angle_of_a_half_turn_about_x_is_zero_and_finite() {
         let angle = hold_angle(Quat::from_rotation_x(std::f32::consts::PI), Quat::IDENTITY);
 
