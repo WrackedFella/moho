@@ -138,10 +138,9 @@ fn list_centre_x(index: usize, count: usize) -> f32 {
     (index as f32 - (count as f32 - 1.0) / 2.0) * (LIST_WIDTH + LIST_GAP)
 }
 
-/// `text` centred under list `index` of `count`, in the band under the lists; `line` 0 is the
-/// upper of two lines and 1 the lower.
-fn weight_line(text: String, index: usize, count: usize, line: usize) -> ScreenText {
-    let lines_below = 1 - line;
+/// `text` centred under list `index` of `count`, in the band under the lists, with
+/// `lines_below` more lines under it.
+fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> ScreenText {
     ScreenText {
         text,
         anchor: Anchor::Bottom,
@@ -1981,8 +1980,10 @@ impl SearchlightGame {
     }
 
     /// Shows the game's screen text: the prompt of the control in reach below the crosshair, and
-    /// the rig strip while it is up. Only while playing and alive; otherwise shows none.
-    fn refresh_screen_texts(&mut self, dead: bool) {
+    /// the rig strip while it is up. Only while playing and alive; otherwise shows none. `lists`
+    /// is how many lists the inventory screen was just built with, which the weight lines sit
+    /// under.
+    fn refresh_screen_texts(&mut self, dead: bool, lists: usize) {
         /// The use prompt that shows below the crosshair.
         enum Prompt {
             Use(ControlAction),
@@ -2036,18 +2037,12 @@ impl SearchlightGame {
             .as_ref()
             .filter(|_| self.screen == Screen::Inventory && !dead)
         {
-            let looted = sim.looted_weight();
-            let lists = self.inventory_lists().lists.len();
-            if let Some(kg) = looted {
-                texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 0));
+            if let Some(kg) = sim.looted_weight() {
+                texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 1));
             }
             let header = header_of(sheet);
-            let [slowed, no_sprint, cannot_move] = header.marks;
-            let thresholds = format!(
-                "slowed {slowed:.1} · no sprint {no_sprint:.1} · cannot move {cannot_move:.1}"
-            );
-            texts.push(weight_line(header.text, lists - 1, lists, 0));
-            texts.push(weight_line(thresholds, lists - 1, lists, 1));
+            texts.push(weight_line(header.text, lists - 1, lists, 1));
+            texts.push(weight_line(header.marks_text, lists - 1, lists, 0));
         }
         if let Some(marks) = self.strip_marks().filter(|_| !dead) {
             texts.push(ScreenText {
@@ -2430,8 +2425,10 @@ impl Game for SearchlightGame {
             return;
         }
         let dead = self.mode.sim().player_body().is_dead();
+        let mut inventory_list_count = 0;
         if self.screen == Screen::Inventory {
             let lists = self.inventory_lists();
+            inventory_list_count = lists.lists.len();
             self.stage.shell().menu_mut().set_lists(lists);
         }
         if self.screen == Screen::Character {
@@ -2445,7 +2442,7 @@ impl Game for SearchlightGame {
         if self.screen == Screen::Paused {
             self.stage.hide_hud();
         }
-        self.refresh_screen_texts(dead);
+        self.refresh_screen_texts(dead, inventory_list_count);
         self.stage.sync_enemies(self.mode.sim());
         self.stage.sync_bodies(self.mode.sim());
         self.stage

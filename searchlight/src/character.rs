@@ -6,7 +6,7 @@ use std::iter::once;
 use moho_ui_shell::{ItemList, ItemLists, ListId, ListLayout};
 use searchlight_rules::{Contribution, SourceLabel, Stat, Verb, explain};
 
-use crate::inventory::load_header;
+use crate::inventory::{label_of, load_header};
 use crate::menu::{MenuAction, item_row};
 use crate::sim::{CarrySheet, SearchlightSim};
 
@@ -69,11 +69,7 @@ fn value_line(sheet: &CarrySheet, stat: Stat) -> String {
 /// If an equipment source has no definition in the sim's carry config.
 fn contribution_line(noun: &str, contribution: &Contribution, sim: &SearchlightSim) -> String {
     let source = match &contribution.source {
-        SourceLabel::Equipment(item) => sim
-            .item_def(item)
-            .expect("every worn item is defined in the carry config")
-            .name
-            .clone(),
+        SourceLabel::Equipment(item) => label_of(|id| sim.item_def(id), item),
         SourceLabel::Load => "Load".to_owned(),
         SourceLabel::Stance => "Stance".to_owned(),
     };
