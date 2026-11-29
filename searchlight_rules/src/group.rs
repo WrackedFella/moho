@@ -330,46 +330,31 @@ mod tests {
 
     #[test]
     fn the_member_whose_event_it_was_wakes_at_once() {
-        let mut groups = Groups::default();
-        groups.add(members(&[1, 2, 3]));
+        for (event, source) in [
+            (seen(2, here()), KnownSource::Seen),
+            (hit(2, here()), KnownSource::Hit),
+        ] {
+            let mut groups = Groups::default();
+            groups.add(members(&[1, 2, 3]));
 
-        let drawn = merge_with(
-            &mut groups,
-            &[seen(2, here())],
-            &at_origin,
-            &[0.0, 0.5],
-            &tuning(),
-        );
+            let drawn = merge_with(&mut groups, &[event], &at_origin, &[0.0, 0.5], &tuning());
 
-        let group = only(&groups);
-        assert_eq!(drawn, 2, "one draw for each of the other two");
-        assert_eq!(wake_of(group, 2), Wake::Awake);
-        assert!(is_waking(wake_of(group, 1)), "{:?}", group.wake);
-        assert!(is_waking(wake_of(group, 3)), "{:?}", group.wake);
-        assert_eq!(
-            group.knowledge[0],
-            Some(Known {
-                position: here(),
-                source: KnownSource::Seen
-            })
-        );
-        assert_eq!(told(group, 2), Some(here()));
-        assert_eq!(told(group, 1), None, "it is still waking");
-        assert_eq!(told(group, 3), None, "it is still waking");
-    }
-
-    #[test]
-    fn a_hit_member_wakes_at_once_like_one_that_saw() {
-        let groups = group_after(&[1, 2], &[hit(1, there())], &[0.0]);
-
-        let group = only(&groups);
-        assert_eq!(wake_of(group, 1), Wake::Awake);
-        assert!(is_waking(wake_of(group, 2)), "{:?}", group.wake);
-        assert_eq!(
-            group.knowledge[0].map(|known| known.source),
-            Some(KnownSource::Hit)
-        );
-        assert_eq!(told(group, 1), Some(there()));
+            let group = only(&groups);
+            assert_eq!(drawn, 2, "{source:?}: one draw for each of the other two");
+            assert_eq!(wake_of(group, 2), Wake::Awake, "{source:?}");
+            assert!(is_waking(wake_of(group, 1)), "{source:?}: {:?}", group.wake);
+            assert!(is_waking(wake_of(group, 3)), "{source:?}: {:?}", group.wake);
+            assert_eq!(
+                group.knowledge[0],
+                Some(Known {
+                    position: here(),
+                    source
+                })
+            );
+            assert_eq!(told(group, 2), Some(here()), "{source:?}");
+            assert_eq!(told(group, 1), None, "{source:?}: it is still waking");
+            assert_eq!(told(group, 3), None, "{source:?}: it is still waking");
+        }
     }
 
     #[test]
@@ -414,7 +399,7 @@ mod tests {
         let mut groups = Groups::default();
         groups.add(members(&[1, 2]));
         let delay = waking_in(3);
-        merge_without_draws_for_one(&mut groups, &[seen(1, here())], &delay);
+        merge_with_one_draw(&mut groups, &[seen(1, here())], &delay);
         let mut woke = Vec::new();
 
         for tick in 2..=5 {
@@ -438,12 +423,8 @@ mod tests {
         );
     }
 
-    /// One merge whose single draw is 0.0; the delay of the tuning does not depend on it.
-    fn merge_without_draws_for_one(
-        groups: &mut Groups,
-        events: &[GroupEvent],
-        tuning: &GroupTuning,
-    ) {
+    /// One merge that takes exactly one draw, 0.0.
+    fn merge_with_one_draw(groups: &mut Groups, events: &[GroupEvent], tuning: &GroupTuning) {
         merge_with(groups, events, &at_origin, &[0.0], tuning);
     }
 
@@ -602,8 +583,8 @@ mod tests {
             &mut groups,
             &[heard(here())],
             &at_origin,
-            &[0.0, 0.1, 0.2, 0.3],
-            &waking_in(2),
+            &[0.0, 0.0, 0.99, 0.99],
+            &tuning(),
         );
 
         assert_eq!(drawn, 4);
@@ -616,6 +597,23 @@ mod tests {
             );
             assert!(group.wake.iter().all(|&wake| is_waking(wake)), "{id:?}");
         }
+        // The first merge is the first tick of each wait: 6 ticks for the first group's
+        // draws of 0.0, 30 for the second group's draws of 0.99.
+        let mut woke = [None, None];
+        for merge in 2..=30 {
+            merge_without_draws(&mut groups, &[], &tuning());
+            for (slot, id) in [GroupId(0), GroupId(1)].into_iter().enumerate() {
+                let group = groups.get(id).expect("both groups exist");
+                if woke[slot].is_none() && group.wake.iter().all(|&wake| wake == Wake::Awake) {
+                    woke[slot] = Some(merge);
+                }
+            }
+        }
+        assert_eq!(
+            woke,
+            [Some(6), Some(30)],
+            "the merge on which each group woke"
+        );
     }
 
     #[test]
@@ -661,11 +659,13 @@ mod tests {
 
     #[test]
     fn a_heard_shot_is_not_passed_on_to_a_group_out_of_its_range() {
+        // 15 m from the shot, and the second group another 15 m on: 30 m from the shot but
+        // inside the range of the first group, which is awake long before the checks.
         let near = |member: MemberId| {
             if member.0 <= 2 {
-                Vec3::ZERO
+                here() + Vec3::new(15.0, 0.0, 0.0)
             } else {
-                Vec3::new(500.0, 0.0, 0.0)
+                here() + Vec3::new(30.0, 0.0, 0.0)
             }
         };
         let mut groups = Groups::default();
@@ -886,13 +886,56 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_merge_changes_nothing_in_a_group_asleep() {
+    fn a_sighting_and_a_hit_in_one_tick_wake_both_members_and_draw_once() {
+        let mut groups = Groups::default();
+        groups.add(members(&[1, 2, 3]));
+
+        let drawn = merge_with(
+            &mut groups,
+            &[seen(3, here()), hit(2, there())],
+            &at_origin,
+            &[0.0],
+            &tuning(),
+        );
+
+        let group = only(&groups);
+        assert_eq!(drawn, 1, "only member 1 is left to schedule");
+        assert_eq!(wake_of(group, 2), Wake::Awake);
+        assert_eq!(wake_of(group, 3), Wake::Awake);
+        assert!(is_waking(wake_of(group, 1)), "{:?}", group.wake);
+        assert_eq!(
+            group.knowledge[0],
+            Some(Known {
+                position: here(),
+                source: KnownSource::Seen
+            })
+        );
+    }
+
+    #[test]
+    fn a_second_shot_heard_while_waking_updates_the_knowledge_and_draws_nothing() {
         let mut groups = Groups::default();
         groups.add(members(&[1, 2]));
-        let before = groups.clone();
-
+        merge_with(
+            &mut groups,
+            &[heard(here())],
+            &at_origin,
+            &[0.0, 0.0],
+            &tuning(),
+        );
         merge_without_draws(&mut groups, &[], &tuning());
 
-        assert_eq!(groups, before);
+        let drawn = merge_with(&mut groups, &[heard(there())], &at_origin, &[], &tuning());
+
+        let group = only(&groups);
+        assert_eq!(drawn, 0, "members already waking are not drawn for again");
+        assert_eq!(
+            group.knowledge[0],
+            Some(Known {
+                position: there(),
+                source: KnownSource::Heard
+            })
+        );
+        assert!(group.wake.iter().all(|&wake| is_waking(wake)));
     }
 }

@@ -469,12 +469,28 @@ mod tests {
     }
 
     #[test]
-    fn the_default_tuning_hears_twenty_metres_and_wakes_a_group_in_six_to_thirty_ticks() {
+    fn the_default_tuning_hears_less_than_the_arena_is_wide_and_wakes_a_group_within_a_second() {
         let default = EnemyTuning::default();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
+        let (_, markers) = crate::arena::load(&path).expect("the shipped arena loads");
+        let spawns: Vec<Vec3> = markers.enemy_spawns.iter().map(|m| m.position).collect();
+        let widest = spawns
+            .iter()
+            .flat_map(|&a| spawns.iter().map(move |&b| a.distance(b)))
+            .fold(0.0_f32, f32::max);
 
-        assert_eq!(default.hearing_range, 20.0);
-        assert_eq!(default.wake_min_ticks, 6);
-        assert_eq!(default.wake_max_ticks, 30);
+        assert!(default.hearing_range > 0.0, "{}", default.hearing_range);
+        assert!(
+            default.hearing_range < widest,
+            "a shot at one side spawn must not reach the other, {widest} m away: {}",
+            default.hearing_range
+        );
+        assert!(default.wake_min_ticks <= default.wake_max_ticks);
+        assert!(
+            default.wake_max_ticks + 1 <= 60,
+            "the last member wakes at {} ticks, with one tick of lag, past a second",
+            default.wake_max_ticks
+        );
     }
 
     #[test]

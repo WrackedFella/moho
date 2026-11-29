@@ -10928,7 +10928,18 @@ mod group_tests {
     /// through. Without `slit` the wall is whole and nobody sees him.
     const SLIT_PLAYER: Vec3 = Vec3::new(8.0, 0.0, 0.0);
 
+    /// A waypoint 1.5 m from the marker along the line to [`SLIT_PLAYER`]: the group faces it at
+    /// the start, so the member on the marker looks through the slit at the player.
+    const TOWARD_SLIT_PLAYER: Vec3 = Vec3::new(0.94, 0.0, 8.83);
+
     fn slit_sim(slit: bool) -> SearchlightSim {
+        slit_scene(slit, TOWARD_SLIT_PLAYER, 0.5)
+    }
+
+    /// The slit scene with the group facing `waypoint` at the start and patrolling at `speed`.
+    fn slit_scene(slit: bool, waypoint: Vec3, speed: f32) -> SearchlightSim {
+        let mut config = config();
+        config.enemy.patrol_speed = speed;
         let walls: Vec<(Vec3, Vec3)> = if slit {
             vec![
                 (Vec3::new(-30.0, 0.0, 7.3), Vec3::new(1.83, 4.0, 7.5)),
@@ -10937,21 +10948,20 @@ mod group_tests {
         } else {
             vec![(Vec3::new(-30.0, 0.0, 7.3), Vec3::new(6.5, 4.0, 7.5))]
         };
-        let arena = arena_with(&walls, SLIT_PLAYER, &[GROUP_MARKER], &[BEHIND_GROUP]);
-        sim_with_groups(arena, config(), &[(0, &EXPERIENCED)])
+        let arena = arena_with(&walls, SLIT_PLAYER, &[GROUP_MARKER], &[waypoint]);
+        sim_with_groups(arena, config, &[(0, &EXPERIENCED)])
     }
 
     #[test]
     fn a_member_seeing_the_player_turns_the_other_two_toward_the_player_within_a_second() {
         let mut sim = slit_sim(true);
         let mut walled = slit_sim(false);
-        let before = gaps_to(&sim, 3, SLIT_PLAYER);
         let on_the_marker = position_of(&sim, 0);
         let mut engaged_ever = [false; 3];
 
         for _ in 0..60 {
-            sim.tick(&idle(), DT);
-            walled.tick(&idle(), DT);
+            sim.tick(&god(), DT);
+            walled.tick(&god(), DT);
             for (member, engaged) in engaged_ever.iter_mut().enumerate() {
                 *engaged |= matches!(brain_of(&sim, member), Brain::Engage { .. });
             }
@@ -10962,7 +10972,12 @@ mod group_tests {
             "member 0 stands on the marker, the one that can see through the slit: {on_the_marker:?}"
         );
         for member in 1..3 {
-            assert_turned_toward(&sim, member, SLIT_PLAYER, before[member]);
+            // The group faces the player already, so the others are told by their chase.
+            let brain = brain_of(&sim, member);
+            assert!(
+                matches!(brain, Brain::Chase { last_seen, .. } if flat(last_seen, SLIT_PLAYER) < 1.0),
+                "member {member} should chase the player: {brain:?}"
+            );
             assert!(
                 !engaged_ever[member],
                 "member {member} must not see the player itself"
@@ -10977,6 +10992,28 @@ mod group_tests {
     }
 
     #[test]
+    fn a_member_with_the_player_behind_it_does_not_wake_its_group() {
+        let mut behind = slit_scene(true, BEHIND_GROUP, 0.0);
+        let mut facing = slit_scene(true, TOWARD_SLIT_PLAYER, 0.0);
+        let mut behind_left_patrol = false;
+
+        for _ in 0..60 {
+            behind.tick(&god(), DT);
+            facing.tick(&god(), DT);
+            behind_left_patrol |= (0..3).any(|member| !is_patrolling(brain_of(&behind, member)));
+        }
+
+        assert!(
+            !behind_left_patrol,
+            "the member on the marker has a clear line to the player but faces away from him"
+        );
+        assert!(
+            (0..3).all(|member| !is_patrolling(brain_of(&facing, member))),
+            "the same scene with the group facing the player wakes it, so the line is clear"
+        );
+    }
+
+    #[test]
     fn an_alerted_member_out_of_sight_walks_to_the_last_seen_position() {
         let mut sim = slit_sim(true);
         let start: Vec<f32> = (0..3)
@@ -10984,7 +11021,7 @@ mod group_tests {
             .collect();
 
         for _ in 0..180 {
-            sim.tick(&idle(), DT);
+            sim.tick(&god(), DT);
         }
 
         for member in 1..3 {
@@ -11032,27 +11069,37 @@ mod group_tests {
 
     #[test]
     fn near_misses_reaching_the_grade_count_turn_the_other_two_within_a_second() {
-        let grades = [Grade::Professional, Grade::Rookie, Grade::Rookie];
-        let mut sim = far_sim(&grades, 7);
+        // Member 0 is Experienced, which counts two near misses; the rookies count none.
+        let grades = [Grade::Experienced, Grade::Rookie, Grade::Rookie];
+        let mut once = far_sim(&grades, 7);
+        let mut twice = far_sim(&grades, 7);
         let mut rookies = far_sim(&ROOKIES, 7);
-        let before = gaps_to(&sim, 3, FAR_PLAYER);
-        let shot = aimed_past(&sim, GROUP_MARKER, 0.6);
+        let before = gaps_to(&twice, 3, FAR_PLAYER);
+        let shot = aimed_past(&twice, GROUP_MARKER, 0.6);
 
-        let feedback = play(&mut sim, &shot, &idle(), 60);
-        let rookie_feedback = play(&mut rookies, &shot, &idle(), 60);
+        let mut feedback = Vec::new();
+        for tick in 0..60 {
+            let pull = |at: &[usize]| if at.contains(&tick) { shot } else { idle() };
+            once.tick(&pull(&[0]), DT);
+            twice.tick(&pull(&[0, 8]), DT);
+            rookies.tick(&pull(&[0, 8]), DT);
+            feedback.extend(twice.drain_feedback());
+            feedback.extend(rookies.drain_feedback());
+            once.drain_feedback();
+        }
 
-        assert!(hits(&feedback).is_empty(), "the round passes every body");
-        assert!(
-            hits(&rookie_feedback).is_empty(),
-            "the round passes every body"
-        );
+        assert!(hits(&feedback).is_empty(), "the rounds pass every body");
         for member in 1..3 {
-            assert_turned_toward(&sim, member, FAR_PLAYER, before[member]);
+            assert!(
+                is_patrolling(brain_of(&once, member)),
+                "one near miss is short of Experienced's two: member {member}"
+            );
+            assert_turned_toward(&twice, member, FAR_PLAYER, before[member]);
         }
         for member in 0..3 {
             assert!(
                 is_patrolling(brain_of(&rookies, member)),
-                "rookies never count near misses, so the same shot wakes nobody: member {member}"
+                "rookies never count near misses, so two shots wake nobody: member {member}"
             );
         }
     }
@@ -11078,6 +11125,31 @@ mod group_tests {
                     "simple {simple}: a group nobody fires near stays asleep: member {member}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_shot_is_heard_through_a_wall_by_straight_line_distance() {
+        let wall = [(Vec3::new(-30.0, 0.0, 4.0), Vec3::new(6.5, 4.0, 4.2))];
+        let build = || {
+            let mut config = config();
+            config.enemy.sight_range = 5.0;
+            let arena = arena_with(&wall, Vec3::ZERO, &[GROUP_MARKER], &[BEHIND_GROUP]);
+            sim_with_groups(arena, config, &[(0, &EXPERIENCED)])
+        };
+        let mut sim = build();
+        let mut quiet = build();
+        let before = gaps_to(&sim, 3, Vec3::ZERO);
+
+        play(&mut sim, &aimed_away(false), &idle(), 60);
+        play(&mut quiet, &idle(), &idle(), 60);
+
+        for member in 0..3 {
+            assert_turned_toward(&sim, member, Vec3::ZERO, before[member]);
+            assert!(
+                is_patrolling(brain_of(&quiet, member)),
+                "without the shot the group sleeps on: member {member}"
+            );
         }
     }
 
@@ -11389,14 +11461,23 @@ mod group_tests {
             GROUP_MARKER + Vec3::new(-ring, 0.0, 0.0),
             GROUP_MARKER + Vec3::new(0.0, 0.0, ring),
         ];
-        let arena = arena_with(&[], Vec3::ZERO, &markers, &[BEHIND_GROUP]);
-        let mut sim = SearchlightSim::with_start(arena, config(), Start::Empty);
-        for marker in 1..4 {
-            sim.spawn_enemy(marker, Grade::Experienced)
-                .expect("the marker is free");
-        }
+        let crowded = || {
+            let arena = arena_with(&[], Vec3::ZERO, &markers, &[BEHIND_GROUP]);
+            let mut sim = SearchlightSim::with_start(arena, config(), Start::Empty);
+            for marker in 1..4 {
+                sim.spawn_enemy(marker, Grade::Experienced)
+                    .expect("the marker is free");
+            }
+            sim
+        };
+        let mut sim = crowded();
+        let mut full = crowded();
+        let mut too_many = crowded();
 
         let spawned = sim.spawn_group(0, &[Grade::Experienced; 2]);
+        // The marker, the one axis point left and the four diagonals are clear: six places.
+        let six = full.spawn_group(0, &[Grade::Experienced; 6]);
+        let seven = too_many.spawn_group(0, &[Grade::Experienced; 7]);
 
         assert_eq!(spawned, Ok(()));
         let member = position_of(&sim, 4);
@@ -11404,6 +11485,13 @@ mod group_tests {
             flat(member, GROUP_MARKER + Vec3::new(0.0, 0.0, -ring)) < 1e-3,
             "the only axis point left is south of the marker: {member:?}"
         );
+        assert_eq!(six, Ok(()), "six places are clear");
+        assert_eq!(
+            seven,
+            Err(SpawnError::NoRoomForGroup { marker: 0 }),
+            "a seventh has nowhere to stand"
+        );
+        assert_eq!(too_many.enemy_count(), 3, "the refusal spawned nobody");
     }
 
     #[test]

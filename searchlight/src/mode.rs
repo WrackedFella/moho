@@ -407,6 +407,8 @@ mod tests {
             mode.tick(&idle(), DT);
         }
 
+        mode.tick(&using(), DT);
+
         assert_eq!(mode.sim().enemy_count(), 0, "nobody stood in the closet");
         assert_eq!(mode.sim().enemies_alive(), 0);
         assert_eq!((mode.wave(), mode.score()), (1, 0));

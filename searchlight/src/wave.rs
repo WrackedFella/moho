@@ -431,7 +431,7 @@ mod tests {
         let left_after_none = state.to_spawn();
         let fewer = state.step(&tuning, 0, 0, 1);
         let left_after_fewer = state.to_spawn();
-        let exactly = state.step(&tuning, 0, 1, 3);
+        let exactly = state.step(&tuning, 0, 1, 1);
         let left_after_exactly = state.to_spawn();
         let nothing_left = state.step(&tuning, 0, 4, 10);
 
@@ -561,37 +561,37 @@ mod tests {
 
     #[test]
     fn groups_are_handed_out_one_per_free_marker_in_group_order() {
-        let tuning = tuning(9, 1, 10);
+        let tuning = tuning(10, 1, 10);
         let mut state = WaveState::begin(&tuning);
 
         let none = state.step(&tuning, 0, 0, 0);
         let two = state.step(&tuning, 0, 0, 2);
         let two_out = (state.groups_out(), state.spawned());
-        let last = state.step(&tuning, 0, 6, 5);
+        let last = state.step(&tuning, 0, 7, 5);
 
-        assert_eq!(state.group_sizes(), [3, 3, 3]);
+        assert_eq!(state.group_sizes(), [4, 3, 3]);
         assert_eq!(none, 0);
-        assert_eq!((two, two_out), (6, (2, 6)));
+        assert_eq!((two, two_out), (7, (2, 7)));
         assert_eq!((last, state.groups_out()), (3, 3));
     }
 
     #[test]
     fn a_group_given_back_comes_again_before_the_ones_after_it() {
-        let tuning = tuning(9, 1, 10);
+        let tuning = tuning(10, 1, 10);
         let mut state = WaveState::begin(&tuning);
-        state.step(&tuning, 0, 0, 3);
+        state.step(&tuning, 0, 0, 2);
 
-        state.unspawned(2);
+        state.unspawned(1);
         let back = (state.groups_out(), state.spawned(), state.to_spawn());
-        let again = state.step(&tuning, 0, 3, 1);
+        let again = state.step(&tuning, 0, 4, 1);
         let then = (state.groups_out(), state.to_spawn());
 
         assert_eq!(
             back,
-            (1, 3, 6),
-            "the last two groups are the ones given back"
+            (1, 4, 6),
+            "the last group handed out is the one given back"
         );
-        assert_eq!(again, 3);
+        assert_eq!(again, 3, "the group of three, not the one of four");
         assert_eq!(then, (2, 3));
     }
 
