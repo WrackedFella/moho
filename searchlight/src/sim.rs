@@ -2897,6 +2897,168 @@ mod tests {
         }
     }
 
+    /// The 5 cm wall of the thin-cover tests: its near face is `THIN_FACE` m from the player's
+    /// centre line, so a full lean's eye (0.35 m out) clears it but the arm (about 0.7 m out)
+    /// reaches through it.
+    const THIN_FACE: f32 = 0.5;
+    const THIN_WALL: f32 = 0.05;
+
+    /// A sim on a floor with a 5 cm wall beside the player on `side` when the player faces
+    /// `yaw`, the player having turned to face that way.
+    fn sim_beside_thin_wall(side: LeanSide, yaw: f32) -> SearchlightSim {
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        let (near, far) = (THIN_FACE, THIN_FACE + THIN_WALL);
+        // Facing +X (a quarter turn) the player's right is +Z and its left is -Z.
+        let wall = match (side, yaw == 0.0) {
+            (LeanSide::Left, true) => (Vec3::new(near, 0.0, -5.0), Vec3::new(far, 4.0, 5.0)),
+            (LeanSide::Right, true) => (Vec3::new(-far, 0.0, -5.0), Vec3::new(-near, 4.0, 5.0)),
+            (LeanSide::Left, false) => (Vec3::new(-5.0, 0.0, -far), Vec3::new(5.0, 4.0, -near)),
+            (LeanSide::Right, false) => (Vec3::new(-5.0, 0.0, near), Vec3::new(5.0, 4.0, far)),
+        };
+        let mut sim = SearchlightSim::new(
+            world_with(&[floor, wall]),
+            Vec3::ZERO,
+            &[],
+            test_config(rifle_with(5), vec![]),
+        );
+        let turn = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: yaw,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&turn, DT);
+        sim
+    }
+
+    /// The world direction of `side` for a player facing `yaw`.
+    fn side_direction(side: LeanSide, yaw: f32) -> Vec3 {
+        let left = Quat::from_rotation_y(yaw) * Vec3::X;
+        match side {
+            LeanSide::Left => left,
+            LeanSide::Right => -left,
+        }
+    }
+
+    #[test]
+    fn a_full_lean_toward_a_5_cm_wall_keeps_every_part_short_of_its_near_face() {
+        for yaw in [0.0, FRAC_PI_2] {
+            for side in [LeanSide::Left, LeanSide::Right] {
+                let mut sim = sim_beside_thin_wall(side, yaw);
+
+                hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+
+                let state = sim.player();
+                let (position, facing) = (state.position, Quat::from_rotation_y(state.yaw));
+                let toward = side_direction(side, yaw);
+                for volume in sim.player_hit_volumes() {
+                    for corner in volume_corners(volume) {
+                        let out = (facing * corner).dot(toward) + position.dot(toward);
+                        assert!(
+                            out <= THIN_FACE + 1e-3,
+                            "{side:?} at yaw {yaw}: a corner of {:?} is {out} m out, past the \
+                             wall's near face at {THIN_FACE}",
+                            volume.tag
+                        );
+                    }
+                }
+                let amount = sim.player_lean().amount().abs();
+                assert!(
+                    amount > 0.1 && amount < 1.0,
+                    "{side:?} at yaw {yaw}: the lean should be shortened, not gone or full: {amount}"
+                );
+            }
+        }
+    }
+
+    /// The eight corners of `volume` in the body frame.
+    fn volume_corners(volume: &HitVolume) -> Vec<Vec3> {
+        let half = volume.half_extents;
+        [-1.0, 1.0]
+            .into_iter()
+            .flat_map(|sx| {
+                [-1.0, 1.0].into_iter().flat_map(move |sy| {
+                    [-1.0, 1.0]
+                        .into_iter()
+                        .map(move |sz| Vec3::new(sx * half.x, sy * half.y, sz * half.z))
+                })
+            })
+            .map(|local| volume.offset + volume.rotation * local)
+            .collect()
+    }
+
+    #[test]
+    fn a_shot_from_behind_a_5_cm_wall_at_the_leaned_arm_strikes_the_wall() {
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let mut sim = sim_beside_thin_wall(side, 0.0);
+            hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+            let arm = match side {
+                LeanSide::Left => BodyPart::LeftArm,
+                LeanSide::Right => BodyPart::RightArm,
+            };
+            let aim = sim.player().position + volume_of_slice(sim.player_hit_volumes(), arm).offset;
+            let toward = side_direction(side, 0.0);
+
+            let strike = resolve_shot(
+                &sim.world,
+                ShotRay {
+                    origin: aim + toward * 1.0,
+                    direction: -toward,
+                    range: 5.0,
+                    ignore: None,
+                },
+            )
+            .expect("the shot meets the wall or the arm");
+
+            assert_eq!(
+                strike.tag,
+                SurfaceTag::World.into(),
+                "{side:?}: a shot at the leaned arm from behind the wall"
+            );
+        }
+    }
+
+    /// The volume for `part` among `volumes` in any order.
+    fn volume_of_slice(volumes: &[HitVolume], part: BodyPart) -> HitVolume {
+        *volumes
+            .iter()
+            .find(|v| v.tag == SurfaceTag::Player(part).into())
+            .expect("the player has a volume for every part")
+    }
+
+    #[test]
+    fn stepping_away_from_a_thin_wall_lets_the_lean_grow_back_to_full() {
+        let mut sim = sim_beside_thin_wall(LeanSide::Right, 0.0);
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+        let held_short = sim.player_lean().amount();
+        let away = SearchlightCommand {
+            movement: CharacterCommand {
+                right: -1.0,
+                ..CharacterCommand::default()
+            },
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+
+        hold(&mut sim, &away, 90);
+
+        assert!(
+            held_short > 0.1 && held_short < 0.9,
+            "the thin wall should hold the lean short first: {held_short}"
+        );
+        assert!(
+            sim.player().position.x > 1.0,
+            "the player never stepped away: {:?}",
+            sim.player().position
+        );
+        assert!(
+            (sim.player_lean().amount() - 1.0).abs() < 1e-4,
+            "the lean should grow back to full: {}",
+            sim.player_lean().amount()
+        );
+    }
+
     #[test]
     fn walking_while_leaning_covers_less_ground_than_walking_upright() {
         let travelled = |side: Option<LeanSide>| {

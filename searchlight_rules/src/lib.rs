@@ -44,7 +44,10 @@ pub use load::{
 pub use loadout::{Loadout, Worn};
 pub use magazine::{Magazine, MagazineError, MagazineLevel};
 pub use mix::{GradeMix, GradeMixError, WaveGrades};
-pub use posture::{BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, leaned_parts};
+pub use posture::{
+    BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, RoomCorner, lean_room,
+    leaned_parts,
+};
 pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;
 pub use stats::{

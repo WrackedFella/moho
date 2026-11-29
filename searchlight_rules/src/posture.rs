@@ -146,6 +146,31 @@ pub fn leaned_parts(lean: Lean, tuning: &LeanTuning, head_rise: f32) -> [PartOff
     })
 }
 
+/// A point of the upright body, in the body frame relative to the hip pivot, and how far toward a
+/// lean side it may go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomCorner {
+    pub point: Vec3,
+    /// How far toward the lean side the point may go, in metres from the body's centre line;
+    /// `None` when nothing stops it.
+    pub limit: Option<f32>,
+}
+
+/// The largest lean amount toward `side`, in `[0, 1]`, such that for every amount from 0 up to it
+/// every corner, moved as [`leaned_parts`] moves the upper body, stays within its limit.
+///
+/// A corner's sideways travel need not grow with the lean, so this stops at the first amount
+/// where any corner crosses its limit. A corner already past its limit upright allows no lean.
+#[must_use]
+pub fn lean_room(
+    _side: LeanSide,
+    _corners: &[RoomCorner],
+    _tuning: &LeanTuning,
+    _head_rise: f32,
+) -> f32 {
+    todo!("lean_room: first crossing of any corner limit")
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -579,6 +604,242 @@ mod tests {
             );
             prop_assert_eq!(offsets[LEFT_LEG], PartOffset::NONE);
             prop_assert_eq!(offsets[RIGHT_LEG], PartOffset::NONE);
+        }
+    }
+
+    /// How far toward `side`, in metres from the centre line, `point` sits when leaning `amount`
+    /// in `[0, 1]` of a full lean toward `side`.
+    fn outward_at(
+        side: LeanSide,
+        point: Vec3,
+        amount: f32,
+        tuning: &LeanTuning,
+        head_rise: f32,
+    ) -> f32 {
+        let signed = match side {
+            LeanSide::Left => -amount,
+            LeanSide::Right => amount,
+        };
+        let offsets = leaned_parts(lean_of(signed, tuning), tuning, head_rise);
+        let moved = offsets[HEAD].apply(point, Quat::IDENTITY).0;
+        match side {
+            LeanSide::Right => -moved.x,
+            LeanSide::Left => moved.x,
+        }
+    }
+
+    fn corner(point: Vec3, limit: Option<f32>) -> RoomCorner {
+        RoomCorner { point, limit }
+    }
+
+    #[test]
+    fn lean_room_is_a_full_lean_when_no_corner_has_a_limit() {
+        let tuning = tuning();
+        let corners = [
+            corner(Vec3::new(-0.4, 0.8, 0.0), None),
+            corner(Vec3::new(0.4, 0.3, 0.1), None),
+            corner(Vec3::new(0.0, 0.0, -0.1), None),
+        ];
+
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let room = lean_room(side, &corners, &tuning, HEAD_RISE);
+            let alone = lean_room(side, &[], &tuning, HEAD_RISE);
+
+            assert_eq!(room, 1.0, "{side:?}");
+            assert_eq!(alone, 1.0, "{side:?} with no corners");
+        }
+    }
+
+    #[test]
+    fn lean_room_is_a_full_lean_when_every_limit_is_beyond_the_full_travel() {
+        let tuning = tuning();
+        let corners = [
+            corner(Vec3::new(-0.4, 0.8, 0.0), Some(5.0)),
+            corner(Vec3::new(0.4, 0.3, 0.0), Some(5.0)),
+        ];
+
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let room = lean_room(side, &corners, &tuning, HEAD_RISE);
+
+            assert_eq!(room, 1.0, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn lean_room_stops_where_the_head_reaches_its_limit() {
+        let tuning = tuning();
+        // The head centre travels exactly the lean's shift, 0.35 m, so 0.175 m is half a lean.
+        let head = Vec3::new(0.0, HEAD_RISE, 0.0);
+
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let room = lean_room(side, &[corner(head, Some(0.175))], &tuning, HEAD_RISE);
+
+            assert!((room - 0.5).abs() < 3e-3, "{side:?}: {room}");
+        }
+    }
+
+    #[test]
+    fn lean_room_is_set_by_the_tightest_corner() {
+        let tuning = tuning();
+        let head = Vec3::new(0.0, HEAD_RISE, 0.0);
+        let corners = [
+            corner(head, Some(0.35 * 0.8)),
+            corner(head, Some(0.35 * 0.3)),
+            corner(head, None),
+        ];
+
+        let room = lean_room(LeanSide::Right, &corners, &tuning, HEAD_RISE);
+
+        assert!((room - 0.3).abs() < 3e-3, "{room}");
+    }
+
+    #[test]
+    fn lean_room_stops_at_the_first_crossing_of_a_corner_that_comes_back() {
+        // A corner level with the head and 0.5 m out on the lean side sits at
+        // 0.5 cos(roll) + shift metres out, which rises past 0.52 m near a lean of 0.13, peaks
+        // near 0.28 and falls back under it near 0.37, staying under to a full lean.
+        let tuning = LeanTuning {
+            shift: 0.2,
+            roll: 1.2,
+            ..tuning()
+        };
+        let limit = 0.52;
+        for (side, x) in [(LeanSide::Right, -0.5), (LeanSide::Left, 0.5)] {
+            let point = Vec3::new(x, HEAD_RISE, 0.0);
+            assert!(
+                outward_at(side, point, 0.3, &tuning, HEAD_RISE) > limit
+                    && outward_at(side, point, 1.0, &tuning, HEAD_RISE) < limit,
+                "{side:?}: the fixture must cross, come back and stay under"
+            );
+
+            let room = lean_room(side, &[corner(point, Some(limit))], &tuning, HEAD_RISE);
+
+            assert!((room - 0.1325).abs() < 5e-3, "{side:?}: {room}");
+        }
+    }
+
+    #[test]
+    fn a_corner_past_its_limit_upright_allows_no_lean() {
+        let tuning = tuning();
+        let corners = [
+            corner(Vec3::new(0.0, HEAD_RISE, 0.0), None),
+            corner(Vec3::new(-0.3, 0.5, 0.0), Some(0.1)),
+        ];
+
+        let right = lean_room(LeanSide::Right, &corners, &tuning, HEAD_RISE);
+        let left = lean_room(
+            LeanSide::Left,
+            &[corner(Vec3::new(0.3, 0.5, 0.0), Some(0.1))],
+            &tuning,
+            HEAD_RISE,
+        );
+
+        assert_eq!(right, 0.0);
+        assert_eq!(left, 0.0);
+    }
+
+    /// The raw material of a proptest room case: a corner's body-frame x and y, how much room it
+    /// has upright if it has a limit, and how much wider a looser limit is.
+    type RawCorner = (f32, f32, Option<f32>, f32, bool);
+
+    fn any_raw_corners() -> impl Strategy<Value = Vec<RawCorner>> {
+        proptest::collection::vec(
+            (
+                -0.6f32..0.6,
+                -0.2f32..1.2,
+                proptest::option::of(0.0f32..0.8),
+                0.0f32..0.5,
+                any::<bool>(),
+            ),
+            1..6,
+        )
+    }
+
+    /// The corners of `raw`, each limited to its upright travel plus its slack; `looser` widens
+    /// every limit by its extra and drops the ones flagged to go.
+    fn corners_of(
+        side: LeanSide,
+        tuning: &LeanTuning,
+        head_rise: f32,
+        raw: &[RawCorner],
+        looser: bool,
+    ) -> Vec<RoomCorner> {
+        raw.iter()
+            .map(|&(x, y, slack, extra, dropped)| {
+                let point = Vec3::new(x, y, 0.0);
+                let upright = outward_at(side, point, 0.0, tuning, head_rise);
+                let limit = slack.map(|slack| upright + slack);
+                let limit = match limit {
+                    Some(_) if looser && dropped => None,
+                    Some(limit) if looser => Some(limit + extra),
+                    other => other,
+                };
+                corner(point, limit)
+            })
+            .collect()
+    }
+
+    proptest! {
+        #[test]
+        fn lean_room_keeps_every_corner_within_its_limit(
+            right in any::<bool>(),
+            shift in 0.0f32..0.6,
+            roll in 0.0f32..0.9,
+            head_rise in 0.3f32..1.2,
+            raw in any_raw_corners(),
+        ) {
+            let side = if right { LeanSide::Right } else { LeanSide::Left };
+            let tuning = LeanTuning { shift, roll, ..tuning() };
+            let corners = corners_of(side, &tuning, head_rise, &raw, false);
+
+            let room = lean_room(side, &corners, &tuning, head_rise);
+
+            prop_assert!((0.0..=1.0).contains(&room), "{room}");
+            let beyond = |amount: f32| {
+                corners.iter().any(|c| {
+                    c.limit.is_some_and(|limit| {
+                        outward_at(side, c.point, amount, &tuning, head_rise) > limit
+                    })
+                })
+            };
+            for step in 0..=50 {
+                let amount = room * step as f32 / 50.0;
+                for c in &corners {
+                    if let Some(limit) = c.limit {
+                        let out = outward_at(side, c.point, amount, &tuning, head_rise);
+                        prop_assert!(
+                            out <= limit + 3e-3,
+                            "at {amount} of a lean (room {room}) {:?} is {out} m out, past {limit}",
+                            c.point
+                        );
+                    }
+                }
+            }
+            if room < 1.0 - 1e-3 {
+                let stopped = (1..=6)
+                    .map(|k| (room + 0.002 * k as f32).min(1.0))
+                    .any(beyond);
+                prop_assert!(stopped, "room {room} is short of a limit nothing crosses");
+            }
+        }
+
+        #[test]
+        fn a_wider_limit_never_shortens_the_lean(
+            right in any::<bool>(),
+            shift in 0.0f32..0.6,
+            roll in 0.0f32..0.9,
+            head_rise in 0.3f32..1.2,
+            raw in any_raw_corners(),
+        ) {
+            let side = if right { LeanSide::Right } else { LeanSide::Left };
+            let tuning = LeanTuning { shift, roll, ..tuning() };
+            let tight = corners_of(side, &tuning, head_rise, &raw, false);
+            let loose = corners_of(side, &tuning, head_rise, &raw, true);
+
+            let narrow = lean_room(side, &tight, &tuning, head_rise);
+            let wide = lean_room(side, &loose, &tuning, head_rise);
+
+            prop_assert!(wide >= narrow, "wider limits left {wide}, narrower {narrow}");
         }
     }
 }
