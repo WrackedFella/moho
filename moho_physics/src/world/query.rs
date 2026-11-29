@@ -127,6 +127,18 @@ impl PhysicsWorld {
         })
     }
 
+    /// How far a ball of `radius` centred at `from` travels along `direction` (its length does
+    /// not matter) before it touches fixed geometry, up to `max_distance`.
+    ///
+    /// Only colliders on no body or a fixed one stop it: characters' capsules, hit volumes and
+    /// loose objects never do. A ball that starts touching returns 0, as do a zero or
+    /// non-finite direction and a `max_distance` that is not positive. Reads the world as the
+    /// last `step` left it.
+    pub fn ball_reach(&self, from: Vec3, direction: Vec3, max_distance: f32, radius: f32) -> f32 {
+        let _ = (from, direction, max_distance, radius);
+        f32::NAN
+    }
+
     /// The tag of `collider`; `None` for an untagged or removed collider.
     pub fn collider_tag(&self, collider: ColliderId) -> Option<HitTag> {
         decode_tag(self.collider_set.get(collider.0)?.user_data)
@@ -615,6 +627,57 @@ mod tests {
             prop_assert_eq!(decode_tag(encode_loose(loose)), None);
             prop_assert_eq!(decode_loose(encode_loose(loose)), Some(loose));
             prop_assert_eq!(decode_tag(encode_tag(HitTag(tag))), Some(HitTag(tag)));
+        }
+    }
+
+    #[test]
+    fn ball_reach_is_max_distance_on_open_ground() {
+        let mut world = PhysicsWorld::new();
+        world.set_world_mesh(WorldMeshId(1), &x_wall_mesh(10.0), HitTag(1));
+        world.step(DT);
+
+        let reach = world.ball_reach(Vec3::ZERO, Vec3::X, 4.0, 0.2);
+
+        assert!((reach - 4.0).abs() < EPS, "reach {reach}");
+    }
+
+    #[test]
+    fn ball_reach_stops_a_radius_short_of_a_wall() {
+        let world = world_with_wall(5.0, HitTag(1));
+
+        let reach = world.ball_reach(Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0), 20.0, 0.25);
+
+        assert!((reach - 4.75).abs() < EPS, "reach {reach}");
+    }
+
+    #[test]
+    fn ball_reach_starting_inside_a_wall_is_zero() {
+        let world = world_with_wall(0.1, HitTag(1));
+
+        let reach = world.ball_reach(Vec3::ZERO, Vec3::X, 4.0, 0.2);
+
+        assert_eq!(reach, 0.0);
+    }
+
+    #[test]
+    fn ball_reach_with_a_zero_or_nan_direction_is_zero() {
+        let world = world_with_wall(5.0, HitTag(1));
+        let directions = [
+            Vec3::ZERO,
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, f32::NAN),
+        ];
+
+        for direction in directions {
+            let reach = world.ball_reach(Vec3::ZERO, direction, 4.0, 0.2);
+
+            assert_eq!(reach, 0.0, "direction {direction:?}");
+        }
+        for max_distance in [0.0, -1.0, f32::NAN] {
+            let reach = world.ball_reach(Vec3::ZERO, Vec3::X, max_distance, 0.2);
+
+            assert_eq!(reach, 0.0, "max_distance {max_distance}");
         }
     }
 

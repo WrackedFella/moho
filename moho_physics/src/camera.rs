@@ -1,7 +1,7 @@
 //! First-person camera built from a character's eye and look direction.
 
 use crate::movement::turned_look;
-use crate::world::CharacterState;
+use crate::world::{CharacterState, PhysicsWorld};
 use glam::{FloatExt, Mat4, Quat, Vec3};
 
 /// Where a first-person camera sits and looks for one frame.
@@ -42,13 +42,218 @@ pub fn first_person_view(
     }
 }
 
+/// How a third-person view stands back from its pivot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Orbit {
+    /// Distance from the pivot on open ground, in metres.
+    pub distance: f32,
+    /// The nearest the camera comes to the pivot, in metres, whatever is behind it.
+    pub min_distance: f32,
+    /// The probe ball's radius: how far the camera stays off a wall, in metres. Covers the near plane.
+    pub radius: f32,
+}
+
+/// Where a third-person view stands this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrbitEye {
+    pub eye: Vec3,
+    /// The wall was nearer than `min_distance`, so the eye is at the minimum and may be inside it.
+    pub held_at_min: bool,
+}
+
+/// The eye of a view looking along `forward` (unit) at `pivot`, stood back `orbit.distance`
+/// along `-forward` and pulled in to the free reach of a ball of `orbit.radius`, never nearer than
+/// `orbit.min_distance`.
+pub fn orbit_eye(world: &PhysicsWorld, pivot: Vec3, forward: Vec3, orbit: &Orbit) -> OrbitEye {
+    let _ = (world, forward, orbit);
+    OrbitEye {
+        eye: pivot,
+        held_at_min: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::movement::{Anchor, Stance};
-    use crate::PITCH_LIMIT;
+    use crate::world::test_support::{TEST_TAG, floor_mesh, test_settings, wall_mesh};
+    use crate::world::{HitTag, HitVolume, LooseShape, LooseSpawn};
+    use crate::{CharacterCommand, PITCH_LIMIT};
+    use moho_render_api::WorldMeshId;
 
     const EPS: f32 = 1e-5;
+    const DT: f32 = 1.0 / 60.0;
+    const PIVOT: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+
+    fn orbit(distance: f32, min_distance: f32, radius: f32) -> Orbit {
+        Orbit {
+            distance,
+            min_distance,
+            radius,
+        }
+    }
+
+    fn world_with(meshes: &[moho_render_api::WorldMesh]) -> PhysicsWorld {
+        let mut world = PhysicsWorld::new();
+        for (id, mesh) in (1..).zip(meshes) {
+            world.set_world_mesh(WorldMeshId(id), mesh, TEST_TAG);
+        }
+        world.step(DT);
+        world
+    }
+
+    fn looking(pitch: f32) -> Vec3 {
+        Vec3::new(0.0, pitch.sin(), pitch.cos())
+    }
+
+    #[test]
+    fn open_ground_stands_the_eye_back_the_full_distance() {
+        let world = world_with(&[wall_mesh(-20.0)]);
+
+        let view = orbit_eye(&world, PIVOT, Vec3::Z, &orbit(3.0, 0.5, 0.2));
+
+        assert!(view.eye.distance(PIVOT - Vec3::Z * 3.0) < EPS, "{view:?}");
+        assert!(!view.held_at_min, "{view:?}");
+    }
+
+    #[test]
+    fn a_wall_one_metre_behind_pulls_the_eye_to_a_radius_off_it() {
+        let world = world_with(&[wall_mesh(-1.0)]);
+
+        let view = orbit_eye(&world, PIVOT, Vec3::Z, &orbit(3.0, 0.5, 0.2));
+
+        assert!(view.eye.distance(PIVOT - Vec3::Z * 0.8) < 1e-3, "{view:?}");
+        assert!(view.eye.z > -1.0 && view.eye.z < PIVOT.z, "{view:?}");
+        assert!(!view.held_at_min, "{view:?}");
+    }
+
+    #[test]
+    fn a_wall_nearer_than_the_minimum_holds_the_eye_at_the_minimum_and_says_so() {
+        let world = world_with(&[wall_mesh(-0.2)]);
+
+        let view = orbit_eye(&world, PIVOT, Vec3::Z, &orbit(3.0, 0.5, 0.2));
+
+        assert!(view.eye.distance(PIVOT - Vec3::Z * 0.5) < EPS, "{view:?}");
+        assert!(view.held_at_min, "{view:?}");
+    }
+
+    #[test]
+    fn characters_and_loose_objects_do_not_stop_the_probe() {
+        let mut world = world_with(&[]);
+        world.set_gravity(0.0);
+        let character = world.add_character(Vec3::new(0.0, 0.0, -1.5));
+        world
+            .set_hit_volumes(
+                character,
+                &[HitVolume {
+                    offset: Vec3::Y,
+                    rotation: Quat::IDENTITY,
+                    half_extents: Vec3::splat(0.5),
+                    tag: HitTag(3),
+                }],
+            )
+            .expect("the character is alive");
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 1.0, -2.5),
+            ..LooseSpawn::new(
+                LooseShape::Box {
+                    half_extents: Vec3::splat(0.4),
+                },
+                1.0,
+            )
+        });
+        world.step(DT);
+
+        let view = orbit_eye(&world, PIVOT, Vec3::Z, &orbit(3.0, 0.5, 0.2));
+
+        assert!(view.eye.distance(PIVOT - Vec3::Z * 3.0) < EPS, "{view:?}");
+        assert!(!view.held_at_min, "{view:?}");
+    }
+
+    #[test]
+    fn looking_down_stands_the_eye_above_and_behind() {
+        let world = world_with(&[]);
+        let forward = looking((-60.0_f32).to_radians());
+
+        let view = orbit_eye(&world, PIVOT, forward, &orbit(3.0, 0.5, 0.2));
+
+        assert!(view.eye.distance(PIVOT - forward * 3.0) < EPS, "{view:?}");
+        assert!(view.eye.y > PIVOT.y, "above: {view:?}");
+        assert!(view.eye.z < PIVOT.z, "behind: {view:?}");
+    }
+
+    #[test]
+    fn a_floor_pulls_in_a_view_looking_up() {
+        let world = world_with(&[floor_mesh(0.0)]);
+        let forward = looking(60.0_f32.to_radians());
+        let reach = (PIVOT.y - 0.2) / forward.y;
+
+        let view = orbit_eye(&world, PIVOT, forward, &orbit(3.0, 0.3, 0.2));
+
+        assert!(
+            view.eye.distance(PIVOT - forward * reach) < 1e-3,
+            "{view:?}"
+        );
+        assert!(view.eye.y > 0.2 - 1e-3, "above the floor: {view:?}");
+        assert!(!view.held_at_min, "{view:?}");
+    }
+
+    fn bits(v: Vec3) -> [u32; 3] {
+        v.to_array().map(f32::to_bits)
+    }
+
+    #[test]
+    fn reading_the_orbit_every_tick_leaves_300_ticks_bit_equal() {
+        let build = || {
+            let mut world = world_with(&[floor_mesh(0.0), wall_mesh(-4.0)]);
+            let character = world.add_character(Vec3::new(0.0, 0.0, 0.0));
+            let body = world.add_dynamic_sphere(Vec3::new(2.0, 3.0, 2.0), 0.4);
+            (world, character, body)
+        };
+        let (mut plain, plain_character, plain_body) = build();
+        let (mut watched, watched_character, watched_body) = build();
+        let command = CharacterCommand {
+            forward: 1.0,
+            yaw_delta: 0.01,
+            ..CharacterCommand::default()
+        };
+        let settings = test_settings();
+        let orbit = orbit(3.0, 0.5, 0.2);
+
+        for _ in 0..300 {
+            plain
+                .move_character(plain_character, &command, &settings, DT)
+                .expect("the character is alive");
+            plain.step(DT);
+            watched
+                .move_character(watched_character, &command, &settings, DT)
+                .expect("the character is alive");
+            watched.step(DT);
+            let state = watched
+                .character(watched_character)
+                .expect("the character is alive");
+            let (yaw_sin, yaw_cos) = state.yaw.sin_cos();
+            let forward = Vec3::new(yaw_sin, 0.0, yaw_cos);
+            orbit_eye(&watched, state.eye_position(), forward, &orbit);
+        }
+
+        let a = plain
+            .character_record(plain_character)
+            .expect("the character is alive");
+        let b = watched
+            .character_record(watched_character)
+            .expect("the character is alive");
+        assert_eq!(a, b);
+        assert_eq!(bits(a.state.position), bits(b.state.position));
+        assert_eq!(bits(a.state.velocity), bits(b.state.velocity));
+        assert_eq!(a.state.yaw.to_bits(), b.state.yaw.to_bits());
+        assert_ne!(a.state.position, Vec3::ZERO, "the character moved");
+        let plain_at = plain.body_position(plain_body).expect("the body exists");
+        let watched_at = watched
+            .body_position(watched_body)
+            .expect("the body exists");
+        assert_eq!(bits(plain_at), bits(watched_at));
+    }
 
     /// A standing state whose eye is 1.6 m above `position`.
     fn state_at(position: Vec3, yaw: f32, pitch: f32) -> CharacterState {
