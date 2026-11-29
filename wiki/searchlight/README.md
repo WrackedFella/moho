@@ -9,6 +9,7 @@ work and architecture, kept apart from the [strategy line](../flagstone/README.m
 | [Game design document](game-design-document.md) | What the player experiences: pillars, systems, phases, open questions |
 | [Roadmap](roadmap.md) | Milestones FPS-M1 to FPS-M7, entry gates, exit goals, engine requests |
 | [Architecture](architecture.md) | The `searchlight` arena, shot path, simulation and game adapter |
+| [Model requirements](model-requirements.md) | What a sourced or commissioned model must satisfy, and why: the brief for a 3D artist |
 
 ## Determinism call sites
 
