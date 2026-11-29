@@ -99,9 +99,7 @@ pub fn arrange(items: &[GridItem], width: u16) -> Vec<Placed> {
     for index in order {
         let (cells_wide, cells_high) = span(&items[index]);
         let (column, row) = first_fit(&taken, columns, cells_wide, cells_high);
-        if taken.len() < row + cells_high {
-            taken.resize(row + cells_high, vec![false; columns]);
-        }
+        taken.resize(taken.len().max(row + cells_high), vec![false; columns]);
         for cells in &mut taken[row..row + cells_high] {
             cells[column..column + cells_wide].fill(true);
         }
