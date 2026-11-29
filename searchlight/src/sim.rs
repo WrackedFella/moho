@@ -12226,6 +12226,61 @@ mod tests {
     }
 
     #[test]
+    fn a_thin_partition_level_with_the_crouched_arm_holds_the_lean_short_of_it() {
+        const FACE: f32 = 0.5;
+        const TOP: f32 = 0.85;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // 5 cm thin and below the crouched eye (1.05 m), over the crouched torso and arm (0.4 to
+        // 0.9 m); right is -X at yaw 0.
+        let partition = (
+            Vec3::new(-FACE - 0.05, 0.0, -5.0),
+            Vec3::new(-FACE, TOP, 5.0),
+        );
+        let mut sim = crouched_on(world_with(&[floor, partition]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        assert!(
+            amount > 0.1 && amount < 0.6,
+            "the lean should stop where the arm reaches the partition, at {amount}"
+        );
+        let state = sim.player();
+        for volume in sim.player_hit_volumes() {
+            let in_the_partition = volume_corners(volume).into_iter().any(|corner| {
+                let at = state.position + corner;
+                at.x < -FACE + 1e-3 && at.x > -FACE - 0.05 && at.y < TOP
+            });
+            assert!(
+                !in_the_partition,
+                "a corner of {:?} is inside the partition at a lean of {amount}",
+                volume.tag
+            );
+        }
+    }
+
+    #[test]
+    fn a_thin_parapet_below_the_crouched_torso_lets_the_lean_reach_its_full_shift() {
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // 0.3 m high: under the leaned torso and arm, whose lowest corners stay above 0.36 m.
+        let parapet = (Vec3::new(-0.55, 0.0, -5.0), Vec3::new(-0.5, 0.3, 5.0));
+        let mut sim = crouched_on(world_with(&[floor, parapet]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        assert!(
+            (sim.player_lean().amount() - 1.0).abs() < 1e-4,
+            "the parapet clamped the lean to {}",
+            sim.player_lean().amount()
+        );
+        assert!(
+            (eye_out_to_the_right(&sim) - 0.35).abs() < 1e-3,
+            "the eye is {} m out",
+            eye_out_to_the_right(&sim)
+        );
+    }
+
+    #[test]
     fn a_lean_begun_part_way_through_the_prone_leg_never_passes_the_crouched_shift() {
         let mut sim = settled_for_prone_on(flat_floor());
         sim.tick(&crouch_press(), DT);
