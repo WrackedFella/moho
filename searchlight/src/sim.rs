@@ -16,10 +16,10 @@ use moho_physics::{
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Convergence, Flight,
     FlightBounds, Grade, GroupEvent, GroupId, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef,
-    ItemId, Kick, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout,
-    MagazineLevel, MemberId, MuzzleOffset, Place, PlayerDef, PlayerSlot, Remains, Rifle, Rig,
-    RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina, Stance as Posture, StanceIntent,
-    StanceKey, StanceTuning, Stat, VelocityFactor, Verb, WakeTuning, Worn, aim_point,
+    ItemId, Kick, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds,
+    Loadout, MagazineLevel, MemberId, MuzzleOffset, Place, PlayerDef, PlayerSlot, Remains, Rifle,
+    Rig, RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina, Stance as Posture,
+    StanceIntent, StanceKey, StanceTuning, Stat, VelocityFactor, Verb, WakeTuning, Worn, aim_point,
     arrival_damage, blended_pose, body_pitch, disc_offset, equipment_contributions, leaned_parts,
     load, load_contributions, load_state, refused, remains_items, resolve, weigh,
 };
