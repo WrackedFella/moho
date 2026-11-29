@@ -902,3 +902,192 @@ fn setting_a_target_with_a_zero_up_panics_in_debug_builds() {
 
     animator.set_foot_targets(Some(target(Vec3::ZERO, Vec3::ZERO)), None);
 }
+
+/// Ground under a walk: its height and up at world `z`, and the body's height at `progress`.
+trait Ground {
+    fn height(&self, z: f32) -> f32;
+    fn up(&self) -> Vec3;
+    fn body_height(&self, progress: f32) -> f32;
+}
+
+/// The 30° ramp the spec's manual check walks; the body rides the surface.
+struct Ramp;
+
+impl Ground for Ramp {
+    fn height(&self, z: f32) -> f32 {
+        z * 30.0_f32.to_radians().tan()
+    }
+    fn up(&self) -> Vec3 {
+        Quat::from_rotation_x(-30.0_f32.to_radians()) * Vec3::Y
+    }
+    fn body_height(&self, progress: f32) -> f32 {
+        self.height(progress)
+    }
+}
+
+/// A stair flight of 0.2 m risers and 0.3 m treads (the proving ground's); the body rides
+/// the line through the nosings, as a capsule does.
+struct Stairs;
+
+const RISE: f32 = 0.2;
+const RUN: f32 = 0.3;
+
+impl Stairs {
+    fn tread(z: f32) -> f32 {
+        (z / RUN).floor()
+    }
+}
+
+impl Ground for Stairs {
+    fn height(&self, z: f32) -> f32 {
+        Self::tread(z) * RISE
+    }
+    fn up(&self) -> Vec3 {
+        Vec3::Y
+    }
+    fn body_height(&self, progress: f32) -> f32 {
+        progress * RISE / RUN
+    }
+}
+
+/// A planted leg's knee as seen from its hip: the bend angle and the bend side (the knee's
+/// offset from the hip-ankle line).
+struct Knee {
+    angle: f32,
+    side: Vec3,
+}
+
+fn knee(pose: &Pose, leg: &Leg) -> Knee {
+    let hip = origin(pose, leg.thigh);
+    let knee = origin(pose, leg.calf);
+    let ankle = origin(pose, leg.foot);
+    let reach = (ankle - hip).normalize();
+    let thigh = knee - hip;
+    Knee {
+        angle: thigh.angle_between(ankle - knee),
+        side: thigh - reach * thigh.dot(reach),
+    }
+}
+
+/// One tick of a planted walk: each foot's target point (model frame) and its knee.
+struct Planted {
+    goals: [Vec3; 2],
+    knees: [Knee; 2],
+}
+
+/// How far each foot swings fore and aft of its clip sole while the body climbs. The `stand`
+/// fixture's legs are nearly straight, so a larger swing puts a rear sole out of reach.
+const SWING: f32 = 0.08;
+
+/// Walks the standing body `distance` m up `ground` along +Z over 600 ticks, its feet
+/// swinging fore and aft out of phase (four strides, both feet always planted, no swing lift),
+/// as a sim would set targets from casts under each foot. Asserts every sole lands on its
+/// target tilted to the ground, and returns the clip's knees and every tick.
+fn walk_over(ground: &impl Ground, distance: f32) -> ([Knee; 2], Vec<Planted>) {
+    const TICKS: usize = 600;
+    let (_, model) = stand_model();
+    let feet = feet_for(model, 0.4);
+    let unplanted = standing(model);
+    let clip = unplanted.pose(model);
+    let legs = [feet.left, feet.right];
+    let mut ticks = Vec::with_capacity(TICKS);
+    for tick in 0..TICKS {
+        let phase = tick as f32 / TICKS as f32;
+        let progress = phase * distance;
+        let swing = SWING * (phase * std::f32::consts::TAU * 4.0).cos();
+        let offsets = [swing, -swing];
+        let goals = [0, 1].map(|i| {
+            let sole = origin(&clip, legs[i].sole);
+            let z = sole.z + offsets[i];
+            let y = sole.y + ground.height(progress + z) - ground.body_height(progress);
+            Vec3::new(sole.x, y, z)
+        });
+        let planting = planting(
+            &unplanted,
+            feet,
+            Some(target(goals[0], ground.up())),
+            Some(target(goals[1], ground.up())),
+            1.0,
+        );
+
+        let pose = planting.pose(model);
+
+        for (leg, goal) in legs.iter().zip(goals) {
+            assert_near(origin(&pose, leg.sole), goal, "sole on the ground");
+            assert_near(up_of(&pose, leg.sole), ground.up(), "sole up");
+        }
+        ticks.push(Planted {
+            goals,
+            knees: legs.map(|leg| knee(&pose, &leg)),
+        });
+    }
+    (legs.map(|leg| knee(&clip, &leg)), ticks)
+}
+
+/// A target that moves further than this in one tick jumped (a stair edge): the sim eases
+/// such jumps, so the knee may follow them in one tick.
+const JUMP: f32 = RISE / 2.0;
+
+/// The most a knee may bend or unbend per centimetre a target moves, in degrees. A smooth
+/// walk on this fixture peaks near 5.5°/cm; a pop (a knee snapping as the leg passes
+/// straight, or an unstable bend solve) is far above it.
+const MAX_BEND_PER_CM: f32 = 8.0;
+
+/// Asserts no knee flips to the other side of its leg, and no knee bends faster than its
+/// targets move except across a jump. Returns how many tick pairs were compared and jumped.
+fn assert_no_pop_or_flip(clip: &[Knee; 2], ticks: &[Planted]) -> (usize, usize) {
+    for (tick, planted) in ticks.iter().enumerate() {
+        for (i, (knee, clip)) in planted.knees.iter().zip(clip).enumerate() {
+            assert!(
+                knee.side.dot(clip.side) > 0.0,
+                "tick {tick}: leg {i}'s knee flipped to the other side"
+            );
+        }
+    }
+    let (mut compared, mut jumped) = (0, 0);
+    for (tick, pair) in ticks.windows(2).enumerate() {
+        let (before, after) = (&pair[0], &pair[1]);
+        let moved = (0..2)
+            .map(|i| before.goals[i].distance(after.goals[i]))
+            .fold(0.0, f32::max);
+        if moved > JUMP {
+            jumped += 1;
+            continue;
+        }
+        compared += 1;
+        for i in 0..2 {
+            let bend = (after.knees[i].angle - before.knees[i].angle)
+                .abs()
+                .to_degrees();
+            assert!(
+                bend <= MAX_BEND_PER_CM * moved * 100.0,
+                "tick {}: leg {i}'s knee popped {bend}° for a {moved} m target move",
+                tick + 1
+            );
+        }
+    }
+    (compared, jumped)
+}
+
+#[test]
+fn walking_a_30_degree_ramp_keeps_both_soles_on_it_with_no_knee_pop_or_flip() {
+    let (clip, ticks) = walk_over(&Ramp, 2.0);
+
+    let (compared, jumped) = assert_no_pop_or_flip(&clip, &ticks);
+
+    assert_eq!(
+        (compared, jumped),
+        (ticks.len() - 1, 0),
+        "a ramp never jumps"
+    );
+}
+
+#[test]
+fn walking_a_stair_flight_keeps_both_soles_on_the_treads_with_no_knee_pop_or_flip() {
+    let (clip, ticks) = walk_over(&Stairs, 2.0);
+
+    let (compared, jumped) = assert_no_pop_or_flip(&clip, &ticks);
+
+    assert!(jumped > 0, "the walk crosses tread edges");
+    assert!(compared > ticks.len() * 9 / 10, "most ticks are compared");
+}
