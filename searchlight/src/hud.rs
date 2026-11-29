@@ -44,7 +44,8 @@ pub fn status_text(feedback: &Feedback) -> Option<String> {
             Some(format!("magazine is {}", magazine_level_text(*level)))
         }
         Feedback::ReloadDone => Some("reloaded".to_owned()),
-        Feedback::EnemyFired { .. }
+        Feedback::Drawn
+        | Feedback::EnemyFired { .. }
         | Feedback::PlayerHit { .. }
         | Feedback::Impact { .. }
         | Feedback::EnemyDied { .. }
@@ -185,6 +186,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::Dry
         | Feedback::Hit { .. }
         | Feedback::MagazineLevel(_)
+        | Feedback::Drawn
         | Feedback::EnemyFired { .. }
         | Feedback::PlayerHit { .. }
         | Feedback::Impact { .. }

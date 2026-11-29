@@ -176,6 +176,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds,
+        weapons: BTreeMap::new(),
         cooldown_ticks: weapon.cooldown_ticks,
         reload_ticks: weapon.reload_ticks,
         charge_ticks: weapon.charge_ticks,
@@ -390,6 +391,9 @@ mod tests {
     fn every_rifle_number_comes_from_the_kits_weapon() {
         let muzzle = searchlight_rules::MuzzleOffset::new(0.2, 0.15, 0.5).unwrap();
         let weapon = FirearmDef {
+            slot: WeaponSlotKind::LongGun,
+            draw_ticks: 0,
+            one_handed: false,
             well: MagazineWell::new("test"),
             fire: FireBehaviour::SemiAuto,
             cooldown_ticks: 9,
@@ -472,6 +476,9 @@ mod tests {
         rig.stow(mag(17, 17)).unwrap();
         tuning(Kit {
             weapon: FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -499,6 +506,9 @@ mod tests {
         rig.stow(mag(17, 17)).unwrap();
         tuning(Kit {
             weapon: FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -615,6 +625,9 @@ mod tests {
         rig.stow(mag(17, 17)).unwrap();
         let kit = Kit {
             weapon: FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,

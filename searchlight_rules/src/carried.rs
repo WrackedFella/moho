@@ -133,6 +133,52 @@ mod tests {
     }
 
     #[test]
+    fn every_weapon_carried_is_listed_under_its_own_item() {
+        use crate::test_support::{firearm, mag_of, rig_spec};
+
+        let rig = Rig::new(id("rig"), &rig_spec(&[("rifle", 1)]));
+        let loadout = Loadout::new(
+            firearm("rifle_item", "rifle", mag_of("rifle_mag", "rifle", 30, 2)),
+            rig,
+        )
+        .with_sidearm(firearm(
+            "pistol_item",
+            "pistol",
+            mag_of("pistol_mag", "pistol", 15, 1),
+        ))
+        .with_inventory(vec![Item::Weapon(firearm(
+            "smg_item",
+            "smg",
+            mag_of("smg_mag", "smg", 30, 0),
+        ))]);
+        let body = Remains {
+            carried: vec![Item::Weapon(firearm(
+                "smg_item",
+                "smg",
+                mag_of("body_mag", "smg", 30, 0),
+            ))],
+            ..Remains::default()
+        };
+
+        let worn = loadout_items(&loadout, &id("rifle_item"));
+        let looted = remains_items(&body, &id("rifle_item"));
+
+        let count = |items: &[Carried], item: &str| {
+            items
+                .iter()
+                .filter(|(listed, _)| *listed == id(item))
+                .map(|(_, count)| count)
+                .sum::<u32>()
+        };
+        assert_eq!(count(&worn, "rifle_item"), 1, "{worn:?}");
+        assert_eq!(count(&worn, "pistol_item"), 1, "{worn:?}");
+        assert_eq!(count(&worn, "smg_item"), 1, "{worn:?}");
+        assert_eq!(count(&worn, "pistol_mag"), 1, "the sidearm's magazine too");
+        assert_eq!(count(&looted, "smg_item"), 1, "{looted:?}");
+        assert_eq!(count(&looted, "rifle_item"), 0, "{looted:?}");
+    }
+
+    #[test]
     fn empty_remains_list_nothing() {
         assert_eq!(remains_items(&Remains::default(), &id("rifle")), []);
     }

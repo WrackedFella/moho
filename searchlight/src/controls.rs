@@ -338,6 +338,9 @@ pub fn label(action: SearchlightAction) -> &'static str {
         SearchlightAction::Crouch => "Crouch",
         SearchlightAction::Prone => "Prone",
         SearchlightAction::Aim => "Aim",
+        SearchlightAction::Primary => "Primary weapon",
+        SearchlightAction::Secondary => "Secondary weapon",
+        SearchlightAction::Sidearm => "Sidearm",
     }
 }
 
@@ -1086,6 +1089,54 @@ mod tests {
         assert_eq!(label(SearchlightAction::CheckMagazine), "Check magazine");
         assert_eq!(label(SearchlightAction::Restart), "Restart");
         assert_eq!(label(SearchlightAction::LeanLeft), "Lean left");
+    }
+
+    #[test]
+    fn the_weapon_actions_have_labelled_rows_holding_their_keys_and_conflict_with_them() {
+        let mut draft = draft();
+        let weapons = [
+            (SearchlightAction::Primary, "Primary weapon", Key::Digit1),
+            (
+                SearchlightAction::Secondary,
+                "Secondary weapon",
+                Key::Digit2,
+            ),
+            (SearchlightAction::Sidearm, "Sidearm", Key::Digit3),
+        ];
+
+        for (action, text, key) in weapons {
+            assert_eq!(label(action), text);
+            assert!(SearchlightAction::ALL.contains(&action), "{text} has a row");
+            assert_eq!(
+                draft.slots(action),
+                [Some(Binding::key(key)), None],
+                "{text}"
+            );
+        }
+        let taken = draft.capture(
+            SearchlightAction::Sidearm,
+            Slot::Primary,
+            Input::Key(Key::Digit1),
+        );
+        let free = draft.capture(
+            SearchlightAction::Sidearm,
+            Slot::Primary,
+            Input::Key(Key::G),
+        );
+
+        assert_eq!(
+            taken,
+            Capture::Conflict {
+                by: SearchlightAction::Primary,
+                slot: Some(Slot::Primary),
+            },
+            "1 is the primary weapon's key"
+        );
+        assert_eq!(free, Capture::Set);
+        assert_eq!(
+            draft.bindings().get(SearchlightAction::Sidearm),
+            [Binding::key(Key::G)]
+        );
     }
 
     #[test]

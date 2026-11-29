@@ -48,8 +48,8 @@ pub use group::{
 };
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
 pub use inventory::{
-    AmmoBox, AmmoBoxError, HandReloadRefused, Item, MoveRefused, Place, Remains, Source,
-    WearRefused,
+    AmmoBox, AmmoBoxError, EquipRefused, HandReloadRefused, Item, MoveRefused, Place, Remains,
+    Source, WearRefused,
 };
 pub use item::{
     BackpackSpec, Caliber, ItemClass, ItemDef, ItemDefError, ItemId, ItemKind, ItemStat, Lifecycle,
@@ -60,7 +60,7 @@ pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine};
 pub use load::{
     LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state, weigh,
 };
-pub use loadout::{LoadRefused, LoadStep, Loadout, Worn};
+pub use loadout::{LoadRefused, LoadStep, Loadout, WeaponSlot, Worn};
 pub use magazine::{Magazine, MagazineError, MagazineLevel};
 pub use mix::{GradeMix, GradeMixError, WaveGrades};
 pub use muzzle::{Convergence, MuzzleError, MuzzleOffset, aim_point};
@@ -74,4 +74,4 @@ pub use stats::{
     Contribution, PlayerDef, PlayerDefError, SourceLabel, Stat, UnknownItem, Verb,
     equipment_contributions, explain, resolve,
 };
-pub use weapon::{FireBehaviour, FirearmDef, VelocityFactor, VelocityFactorError};
+pub use weapon::{FireBehaviour, FirearmDef, VelocityFactor, VelocityFactorError, WeaponSlotKind};

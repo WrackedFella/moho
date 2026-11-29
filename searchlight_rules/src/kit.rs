@@ -43,16 +43,44 @@ pub struct KitItem {
     pub count: Option<u32>,
 }
 
+/// A weapon in a kit's weapon slot, with the magazine loaded in it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KitWeapon {
+    /// The weapon item.
+    pub weapon: ItemId,
+    /// The magazine item in the weapon.
+    pub magazine: ItemId,
+    /// The round item stacked in it.
+    pub round: ItemId,
+    /// Rounds held; a full magazine when absent.
+    #[serde(default)]
+    pub rounds: Option<u32>,
+}
+
+/// The weapons a kit wears, by slot.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KitWeapons {
+    /// The primary slot.
+    #[serde(default)]
+    pub primary: Option<KitWeapon>,
+    /// The secondary slot.
+    #[serde(default)]
+    pub secondary: Option<KitWeapon>,
+    /// The sidearm slot.
+    #[serde(default)]
+    pub sidearm: Option<KitWeapon>,
+}
+
 /// A kit as defined in data.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KitDef {
     /// The rig item worn.
     pub rig: ItemId,
-    /// The weapon item carried.
-    pub weapon: ItemId,
-    /// The magazine in the weapon.
-    pub loaded: KitMagazine,
+    /// The weapons worn, by slot.
+    pub weapons: KitWeapons,
     /// Magazines on the rig, stowed in order.
     #[serde(default)]
     pub magazines: Vec<KitMagazine>,
@@ -84,6 +112,17 @@ pub enum KitError {
     UnknownItem {
         /// The id.
         id: ItemId,
+    },
+    /// The kit wears no primary weapon, so the player would hold nothing.
+    #[error("the kit wears no primary weapon")]
+    NoPrimaryWeapon,
+    /// A weapon is in a slot of another kind than its own.
+    #[error("weapon \"{weapon}\" does not fit the {slot} slot")]
+    WrongWeaponSlot {
+        /// The weapon item.
+        weapon: ItemId,
+        /// The slot named.
+        slot: &'static str,
     },
     /// An item is not the kind its place in the kit needs.
     #[error("item \"{id}\" is not a {expected}")]
@@ -228,8 +267,14 @@ impl KitDef {
         let ItemKind::Rig(rig_spec) = &find(&self.rig)?.kind else {
             return Err(wrong(&self.rig, "rig"));
         };
-        let ItemKind::Weapon(weapon) = &find(&self.weapon)?.kind else {
-            return Err(wrong(&self.weapon, "weapon"));
+        let Some(primary) = &self.weapons.primary else {
+            return Err(KitError::UnknownItem {
+                id: ItemId::new(""),
+            });
+        };
+        let weapon_id = &primary.weapon;
+        let ItemKind::Weapon(weapon) = &find(weapon_id)?.kind else {
+            return Err(wrong(weapon_id, "weapon"));
         };
 
         if let Some(backpack) = &self.backpack
@@ -258,7 +303,7 @@ impl KitDef {
             }
             let stats = spec_round.stats();
             if spec.well == weapon.well {
-                check_launch(&self.weapon, weapon, round, &stats)?;
+                check_launch(weapon_id, weapon, round, &stats)?;
             }
             let count = held.unwrap_or(spec.capacity);
             let filled = Magazine::filled(magazine.clone(), spec, round, count).map_err(|_| {
@@ -272,12 +317,16 @@ impl KitDef {
             Ok(filled)
         };
 
-        let loaded = &self.loaded;
-        let in_hand = build(&mut rounds, &loaded.magazine, &loaded.round, loaded.rounds)?;
+        let in_hand = build(
+            &mut rounds,
+            &primary.magazine,
+            &primary.round,
+            primary.rounds,
+        )?;
         let rifle = Firearm::loaded(weapon.well.clone(), in_hand).map_err(|_| {
             KitError::MagazineDoesNotFit {
-                magazine: loaded.magazine.clone(),
-                weapon: self.weapon.clone(),
+                magazine: primary.magazine.clone(),
+                weapon: weapon_id.clone(),
             }
         })?;
         let mut rig = Rig::new(self.rig.clone(), rig_spec);
@@ -402,8 +451,9 @@ mod tests {
     use crate::ballistics::Ballistics;
     use crate::inventory::Item;
     use crate::item::{ItemDef, ItemId, MagazineWell};
+    use crate::loadout::WeaponSlot;
     use crate::test_support::id;
-    use crate::weapon::{FireBehaviour, FirearmDef, VelocityFactor};
+    use crate::weapon::{FireBehaviour, FirearmDef, VelocityFactor, WeaponSlotKind};
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, HashMap};
 
@@ -470,8 +520,7 @@ mod tests {
     fn start(magazines: Value) -> KitDef {
         kit_def(json!({
             "rig": "rig_chest",
-            "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
             "magazines": magazines
         }))
     }
@@ -518,6 +567,9 @@ mod tests {
         assert_eq!(
             kit.weapon,
             FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -568,8 +620,8 @@ mod tests {
 
     fn barrel_kit(loaded_round: &str, stowed: Value) -> KitDef {
         kit_def(json!({
-            "rig": "rig_chest", "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": loaded_round},
+            "rig": "rig_chest",
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": loaded_round}},
             "magazines": stowed
         }))
     }
@@ -646,8 +698,8 @@ mod tests {
     fn a_stowed_round_the_barrel_slows_too_far_is_refused_naming_both() {
         let items = barrel_items(0.5, 150.0);
         let def = kit_def(json!({
-            "rig": "rig_chest", "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+            "rig": "rig_chest",
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
             "magazines": [{"magazine": "mag_rifle", "round": "round_fast"}]
         }));
 
@@ -679,8 +731,8 @@ mod tests {
             .expect("the fixture round loads"),
         );
         let def = kit_def(json!({
-            "rig": "rig_chest", "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+            "rig": "rig_chest",
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
             "magazines": [{"magazine": "mag_pistol", "round": "round_slow_9mm"}]
         }));
 
@@ -694,8 +746,7 @@ mod tests {
     fn a_resolved_kit_carries_the_stats_of_every_round_it_names() {
         let def = kit_def(json!({
             "rig": "rig_chest",
-            "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
             "magazines": [
                 {"magazine": "mag_rifle", "round": "round_heavy"},
                 {"magazine": "mag_rifle", "round": "round_ball"}
@@ -759,8 +810,9 @@ mod tests {
     fn a_short_fill_holds_only_the_listed_rounds() {
         let def = kit_def(json!({
             "rig": "rig_chest",
-            "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball", "rounds": 10}
+            "weapons": {"primary": {
+                "weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball", "rounds": 10
+            }}
         }));
 
         let kit = resolve(&def).expect("a kit with no spare magazines resolves");
@@ -808,16 +860,16 @@ mod tests {
     #[test]
     fn an_unknown_item_id_is_refused_naming_it() {
         let cases = [
-            json!({"rig": "nope", "weapon": "rifle",
-                   "loaded": {"magazine": "mag_rifle", "round": "round_ball"}}),
-            json!({"rig": "rig_chest", "weapon": "nope",
-                   "loaded": {"magazine": "mag_rifle", "round": "round_ball"}}),
-            json!({"rig": "rig_chest", "weapon": "rifle",
-                   "loaded": {"magazine": "nope", "round": "round_ball"}}),
-            json!({"rig": "rig_chest", "weapon": "rifle",
-                   "loaded": {"magazine": "mag_rifle", "round": "nope"}}),
-            json!({"rig": "rig_chest", "weapon": "rifle",
-                   "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+            json!({"rig": "nope", "weapons": {"primary":
+                   {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}}}),
+            json!({"rig": "rig_chest", "weapons": {"primary":
+                   {"weapon": "nope", "magazine": "mag_rifle", "round": "round_ball"}}}),
+            json!({"rig": "rig_chest", "weapons": {"primary":
+                   {"weapon": "rifle", "magazine": "nope", "round": "round_ball"}}}),
+            json!({"rig": "rig_chest", "weapons": {"primary":
+                   {"weapon": "rifle", "magazine": "mag_rifle", "round": "nope"}}}),
+            json!({"rig": "rig_chest", "weapons": {"primary":
+                   {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
                    "magazines": [{"magazine": "nope", "round": "round_ball"}]}),
         ];
         for case in cases {
@@ -837,32 +889,32 @@ mod tests {
             (
                 "crowbar",
                 "rig",
-                json!({"rig": "crowbar", "weapon": "rifle",
-                "loaded": {"magazine": "mag_rifle", "round": "round_ball"}}),
+                json!({"rig": "crowbar", "weapons": {"primary":
+                {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}}}),
             ),
             (
                 "mag_rifle",
                 "weapon",
-                json!({"rig": "rig_chest", "weapon": "mag_rifle",
-                "loaded": {"magazine": "mag_rifle", "round": "round_ball"}}),
+                json!({"rig": "rig_chest", "weapons": {"primary":
+                {"weapon": "mag_rifle", "magazine": "mag_rifle", "round": "round_ball"}}}),
             ),
             (
                 "round_ball",
                 "magazine",
-                json!({"rig": "rig_chest", "weapon": "rifle",
-                "loaded": {"magazine": "round_ball", "round": "round_ball"}}),
+                json!({"rig": "rig_chest", "weapons": {"primary":
+                {"weapon": "rifle", "magazine": "round_ball", "round": "round_ball"}}}),
             ),
             (
                 "rig_chest",
                 "round",
-                json!({"rig": "rig_chest", "weapon": "rifle",
-                "loaded": {"magazine": "mag_rifle", "round": "rig_chest"}}),
+                json!({"rig": "rig_chest", "weapons": {"primary":
+                {"weapon": "rifle", "magazine": "mag_rifle", "round": "rig_chest"}}}),
             ),
             (
                 "crowbar",
                 "magazine",
-                json!({"rig": "rig_chest", "weapon": "rifle",
-                "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+                json!({"rig": "rig_chest", "weapons": {"primary":
+                {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
                 "magazines": [{"magazine": "crowbar", "round": "round_ball"}]}),
             ),
         ];
@@ -883,8 +935,8 @@ mod tests {
 
     #[test]
     fn a_round_of_another_caliber_is_refused() {
-        let def = kit_def(json!({"rig": "rig_chest", "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_9mm"}}));
+        let def = kit_def(json!({"rig": "rig_chest", "weapons": {"primary":
+            {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_9mm"}}}));
 
         let error = error_of(&def);
 
@@ -916,8 +968,8 @@ mod tests {
 
     #[test]
     fn more_rounds_than_the_magazine_holds_is_refused() {
-        let loaded = kit_def(json!({"rig": "rig_chest", "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball", "rounds": 31}}));
+        let loaded = kit_def(json!({"rig": "rig_chest", "weapons": {"primary":
+            {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball", "rounds": 31}}}));
         let stowed = start(json!([
             {"magazine": "mag_rifle", "round": "round_ball", "rounds": 31}
         ]));
@@ -938,8 +990,8 @@ mod tests {
 
     #[test]
     fn the_loaded_magazine_must_fit_the_weapon() {
-        let def = kit_def(json!({"rig": "rig_chest", "weapon": "rifle",
-            "loaded": {"magazine": "mag_pistol", "round": "round_9mm"}}));
+        let def = kit_def(json!({"rig": "rig_chest", "weapons": {"primary":
+            {"weapon": "rifle", "magazine": "mag_pistol", "round": "round_9mm"}}}));
 
         let error = error_of(&def);
 
@@ -969,13 +1021,198 @@ mod tests {
     #[test]
     fn a_kit_with_an_unknown_field_is_refused() {
         let result = serde_json::from_value::<KitDef>(json!({
-            "rig": "rig_chest", "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+            "rig": "rig_chest",
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
             "magzines": []
         }));
 
         let text = result.expect_err("a misspelt field is refused").to_string();
         assert!(text.contains("magzines"), "{text}");
+    }
+
+    /// [`items`] plus a sidearm pistol for the pistol well, a long-gun SMG for an SMG well, and
+    /// the SMG's magazine, which takes a pistol slot.
+    fn armed_items() -> HashMap<ItemId, ItemDef> {
+        let mut items = items();
+        let muzzle = json!({ "side": 0.10, "down": 0.2, "forward": 0.5 });
+        for (name, def) in [
+            (
+                "pistol",
+                json!({
+                    "class": "weapon", "size": [1, 2], "condition": 100, "weight": 1.0,
+                    "weapon": {
+                        "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4,
+                        "reload_ticks": 60, "charge_ticks": 15, "slot": "sidearm",
+                        "draw_ticks": 20, "muzzle": muzzle
+                    }
+                }),
+            ),
+            (
+                "smg",
+                json!({
+                    "class": "weapon", "size": [2, 3], "condition": 100, "weight": 3.0,
+                    "weapon": {
+                        "well": "smg", "fire": "semi_auto", "cooldown_ticks": 3,
+                        "reload_ticks": 90, "charge_ticks": 20, "slot": "long_gun",
+                        "draw_ticks": 30, "muzzle": muzzle
+                    }
+                }),
+            ),
+            (
+                "mag_smg",
+                json!({
+                    "class": "gear", "size": [1, 2], "weight": 0.5,
+                    "magazine": {"well": "smg", "caliber": "9mm", "capacity": 30, "slot": "pistol"}
+                }),
+            ),
+        ] {
+            let mut def = def;
+            def["name"] = json!(name);
+            let def = serde_json::from_value(def)
+                .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
+            items.insert(ItemId::new(name), def);
+        }
+        items
+    }
+
+    fn armed_kit(weapons: Value) -> KitDef {
+        kit_def(json!({"rig": "rig_chest", "weapons": weapons}))
+    }
+
+    fn rifle_entry() -> Value {
+        json!({"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"})
+    }
+
+    fn pistol_entry() -> Value {
+        json!({"weapon": "pistol", "magazine": "mag_pistol", "round": "round_9mm", "rounds": 5})
+    }
+
+    fn resolve_armed(def: &KitDef) -> Result<Kit, KitError> {
+        let items = armed_items();
+        def.resolve(|item| items.get(item))
+    }
+
+    #[test]
+    fn a_sidearm_entry_is_worn_loaded_in_the_sidearm_slot_while_the_primary_stays_in_hand() {
+        let def = armed_kit(json!({"primary": rifle_entry(), "sidearm": pistol_entry()}));
+
+        let kit = resolve_armed(&def).expect("a rifle and a pistol resolve");
+
+        let loadout = &kit.loadout;
+        assert_eq!(loadout.held_slot(), WeaponSlot::Primary);
+        let sidearm = loadout
+            .weapon(WeaponSlot::Sidearm)
+            .expect("the pistol is in the sidearm slot");
+        assert_eq!(sidearm.item(), Some(&id("pistol")));
+        assert_eq!(sidearm.magazine().item(), &id("mag_pistol"));
+        assert_eq!(sidearm.magazine().rounds(), 4, "five rounds, one chambered");
+        assert!(sidearm.is_chambered());
+        assert_eq!(
+            loadout.weapon(WeaponSlot::Primary).and_then(Firearm::item),
+            Some(&id("rifle"))
+        );
+        assert_eq!(loadout.weapon(WeaponSlot::Secondary), None);
+        assert!(kit.rounds.contains_key(&id("round_9mm")));
+    }
+
+    #[test]
+    fn a_secondary_entry_is_worn_in_the_secondary_slot() {
+        let smg = json!({"weapon": "smg", "magazine": "mag_smg", "round": "round_9mm"});
+        let def = armed_kit(json!({"primary": rifle_entry(), "secondary": smg}));
+
+        let kit = resolve_armed(&def).expect("a rifle and an SMG resolve");
+
+        let secondary = kit
+            .loadout
+            .weapon(WeaponSlot::Secondary)
+            .expect("the SMG is in the secondary slot");
+        assert_eq!(secondary.item(), Some(&id("smg")));
+        assert_eq!(secondary.magazine().capacity(), 30);
+        assert_eq!(kit.loadout.weapon(WeaponSlot::Sidearm), None);
+    }
+
+    #[test]
+    fn a_kit_without_a_primary_weapon_is_refused() {
+        let def = armed_kit(json!({"sidearm": pistol_entry()}));
+
+        let error = resolve_armed(&def).expect_err("the player would hold nothing");
+
+        assert_eq!(error, KitError::NoPrimaryWeapon);
+    }
+
+    #[test]
+    fn a_weapon_in_the_wrong_kind_of_slot_is_refused_naming_it() {
+        let smg = json!({"weapon": "smg", "magazine": "mag_smg", "round": "round_9mm"});
+        let cases = [
+            (
+                "sidearm",
+                json!({"primary": rifle_entry(), "sidearm": smg}),
+                "smg",
+            ),
+            ("primary", json!({"primary": pistol_entry()}), "pistol"),
+            (
+                "secondary",
+                json!({"primary": rifle_entry(), "secondary": pistol_entry()}),
+                "pistol",
+            ),
+        ];
+        for (slot, weapons, weapon) in cases {
+            let error = resolve_armed(&armed_kit(weapons.clone()))
+                .expect_err("a weapon of another kind does not fit the slot");
+
+            assert_eq!(
+                error,
+                KitError::WrongWeaponSlot {
+                    weapon: id(weapon),
+                    slot
+                },
+                "{weapons}"
+            );
+            assert!(error.to_string().contains(weapon), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_sidearm_magazine_must_fit_the_sidearm() {
+        let wrong = json!({"weapon": "pistol", "magazine": "mag_smg", "round": "round_9mm"});
+        let def = armed_kit(json!({"primary": rifle_entry(), "sidearm": wrong}));
+
+        let error = resolve_armed(&def).expect_err("an SMG magazine does not fit the pistol");
+
+        assert_eq!(
+            error,
+            KitError::MagazineDoesNotFit {
+                magazine: id("mag_smg"),
+                weapon: id("pistol")
+            }
+        );
+    }
+
+    #[test]
+    fn a_dead_enemys_remains_carry_every_weapon_its_kit_wears_in_slot_order() {
+        let smg = json!({"weapon": "smg", "magazine": "mag_smg", "round": "round_9mm"});
+        let def = armed_kit(json!({
+            "primary": rifle_entry(), "secondary": smg, "sidearm": pistol_entry()
+        }));
+        let items = armed_items();
+
+        let (remains, rounds) = def
+            .resolve_remains(|item| items.get(item))
+            .expect("the kit resolves as remains");
+
+        let carried: Vec<Option<&ItemId>> = remains
+            .carried
+            .iter()
+            .map(|item| match item {
+                Item::Weapon(weapon) => weapon.item(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            carried,
+            [Some(&id("rifle")), Some(&id("smg")), Some(&id("pistol"))]
+        );
+        assert!(rounds.contains_key(&id("round_9mm")));
     }
 
     fn loot_items() -> HashMap<ItemId, ItemDef> {
@@ -1002,8 +1239,7 @@ mod tests {
     fn with_loot(backpack: Value, carried: Value) -> KitDef {
         kit_def(json!({
             "rig": "rig_chest",
-            "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
             "magazines": [{"magazine": "mag_rifle", "round": "round_ball", "rounds": 12}],
             "backpack": backpack,
             "carried": carried
@@ -1209,8 +1445,8 @@ mod tests {
     #[test]
     fn remains_carry_the_ballistics_of_every_round_in_the_kit() {
         let def = kit_def(json!({
-            "rig": "rig_chest", "weapon": "rifle",
-            "loaded": {"magazine": "mag_rifle", "round": "round_ball"},
+            "rig": "rig_chest",
+            "weapons": {"primary": {"weapon": "rifle", "magazine": "mag_rifle", "round": "round_ball"}},
             "magazines": [{"magazine": "mag_rifle", "round": "round_heavy", "rounds": 12}],
             "carried": [{"item": "round_9mm", "count": 5}]
         }));

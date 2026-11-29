@@ -31,6 +31,7 @@ pub enum FirearmError {
 /// A rifle with a chamber and a magazine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Firearm {
+    item: Option<ItemId>,
     well: MagazineWell,
     chamber: Option<ItemId>,
     magazine: Magazine,
@@ -45,6 +46,7 @@ impl Firearm {
     /// [`FirearmError::DoesNotFit`] when the magazine is for another well.
     pub fn loaded(well: MagazineWell, magazine: Magazine) -> Result<Self, FirearmError> {
         let mut rifle = Self {
+            item: None,
             well,
             chamber: None,
             magazine,
@@ -57,6 +59,19 @@ impl Firearm {
         }
         rifle.feed();
         Ok(rifle)
+    }
+
+    /// This weapon as an instance of the item `item`.
+    #[must_use]
+    pub fn with_item(mut self, item: ItemId) -> Self {
+        self.item = Some(item);
+        self
+    }
+
+    /// The item this weapon is an instance of, when it was made from one.
+    #[must_use]
+    pub fn item(&self) -> Option<&ItemId> {
+        self.item.as_ref()
     }
 
     /// Chambers a round from the magazine when the chamber is empty.

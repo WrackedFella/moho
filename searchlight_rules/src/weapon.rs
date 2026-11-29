@@ -57,10 +57,30 @@ pub enum FireBehaviour {
     SemiAuto,
 }
 
+/// The kind of weapon slot a weapon is worn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeaponSlotKind {
+    /// A primary or secondary slot.
+    #[default]
+    LongGun,
+    /// The sidearm slot.
+    Sidearm,
+}
+
 /// The rifle's definition. A misspelt field is refused, not ignored.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FirearmDef {
+    /// The kind of slot the weapon is worn in.
+    #[serde(default)]
+    pub slot: WeaponSlotKind,
+    /// Ticks drawing the weapon takes after a switch to it.
+    #[serde(default)]
+    pub draw_ticks: u32,
+    /// Whether the weapon is held in one hand; nothing reads it yet.
+    #[serde(default, skip_deserializing)]
+    pub one_handed: bool,
     /// The magazine well the rifle takes.
     pub well: MagazineWell,
     /// How a pull becomes shots.
@@ -102,6 +122,9 @@ mod tests {
         assert_eq!(
             rifle,
             FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,

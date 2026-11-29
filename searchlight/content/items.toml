@@ -39,7 +39,7 @@ name = "Chest rig"
 class = "gear"
 size = [3, 2]
 weight = 1.2
-rig = { magazine_slots = { rifle = 3 } }
+rig = { magazine_slots = { rifle = 3, pistol = 2 } }
 stats = [{ stat = "carry_capacity", add = 2.0 }]
 
 [rig_assault]
@@ -47,7 +47,7 @@ name = "Assault rig"
 class = "gear"
 size = [3, 3]
 weight = 2.4
-rig = { magazine_slots = { rifle = 5 } }
+rig = { magazine_slots = { rifle = 5, pistol = 2 } }
 stats = [{ stat = "carry_capacity", add = 5.0 }]
 
 [backpack_small]

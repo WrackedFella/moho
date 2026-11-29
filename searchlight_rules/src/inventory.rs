@@ -147,6 +147,24 @@ pub enum WearRefused {
     NoSuchItem,
 }
 
+/// Why an equip was refused. A refused equip changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum EquipRefused {
+    /// The item is not a weapon, or its definition is missing.
+    #[error("that is not a weapon")]
+    NotAWeapon,
+    /// Every slot the weapon fits is taken.
+    #[error("no free slot for that weapon")]
+    NoFreeSlot,
+    /// The source holds nothing.
+    #[error("nothing there to equip")]
+    NoSuchItem,
+    /// The source is on a body and no body was given.
+    #[error("there is no body to equip from")]
+    NoBody,
+}
+
 /// Why a hand reload was refused. A refused hand reload changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[non_exhaustive]

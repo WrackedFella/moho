@@ -455,7 +455,7 @@ impl TryFrom<RawItemDef> for ItemDef {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::weapon::{FireBehaviour, FirearmDef};
+    use crate::weapon::{FireBehaviour, FirearmDef, WeaponSlotKind};
     use serde_json::{Value, json};
     use std::num::NonZeroU32;
 
@@ -705,6 +705,9 @@ mod tests {
         assert_eq!(
             rifle,
             FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -714,6 +717,54 @@ mod tests {
                 muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
         );
+    }
+
+    fn weapon_of(section: Value) -> FirearmDef {
+        let item = parse(json!({
+            "class": "weapon", "size": [1, 2], "condition": 100, "weapon": section
+        }))
+        .expect("a weapon with a weapon section loads");
+        let ItemKind::Weapon(def) = item.kind else {
+            panic!("expected a weapon kind, got {:?}", item.kind);
+        };
+        def
+    }
+
+    #[test]
+    fn the_pistol_is_one_handed_and_the_rifle_is_not() {
+        let pistol = weapon_of(json!({
+            "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4, "reload_ticks": 60,
+            "charge_ticks": 15, "slot": "sidearm", "draw_ticks": 20, "one_handed": true,
+            "muzzle": { "side": 0.10, "down": 0.20, "forward": 0.5 }
+        }));
+        let rifle = weapon_of(json!({
+            "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6, "reload_ticks": 120,
+            "charge_ticks": 30, "slot": "long_gun", "draw_ticks": 40,
+            "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
+        }));
+
+        assert!(pistol.one_handed);
+        assert_eq!(pistol.slot, WeaponSlotKind::Sidearm);
+        assert_eq!(pistol.draw_ticks, 20);
+        assert!(!rifle.one_handed, "the flag defaults to false");
+        assert_eq!(rifle.slot, WeaponSlotKind::LongGun);
+        assert_eq!(rifle.draw_ticks, 40);
+    }
+
+    #[test]
+    fn a_weapon_in_an_unknown_kind_of_slot_is_refused_naming_it() {
+        let error = parse(json!({
+            "class": "weapon", "size": [1, 2], "condition": 100,
+            "weapon": {
+                "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
+                "reload_ticks": 120, "charge_ticks": 30, "slot": "holster",
+                "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
+            }
+        }))
+        .expect_err("a holster is not a slot kind")
+        .to_string();
+
+        assert!(error.contains("holster"), "{error}");
     }
 
     #[test]
