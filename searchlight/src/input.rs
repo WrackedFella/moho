@@ -29,6 +29,7 @@ pub enum SearchlightAction {
     Character,
     Sprint,
     Crouch,
+    Prone,
     Aim,
 }
 
@@ -50,6 +51,7 @@ impl Action for SearchlightAction {
         SearchlightAction::Character,
         SearchlightAction::Sprint,
         SearchlightAction::Crouch,
+        SearchlightAction::Prone,
         SearchlightAction::Aim,
     ];
 
@@ -71,6 +73,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Character => "character",
             SearchlightAction::Sprint => "sprint",
             SearchlightAction::Crouch => "crouch",
+            SearchlightAction::Prone => "prone",
             SearchlightAction::Aim => "aim",
         }
     }
@@ -95,6 +98,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Character => const { &[Binding::key(Key::K)] },
             SearchlightAction::Sprint => const { &[Binding::key(Key::Shift)] },
             SearchlightAction::Crouch => const { &[Binding::key(Key::C)] },
+            SearchlightAction::Prone => const { &[Binding::key(Key::Z)] },
             SearchlightAction::Aim => const { &[Binding::mouse(MouseButton::Right)] },
         }
     }
@@ -209,6 +213,8 @@ pub struct SearchlightCommand {
     /// The crouch input went down this tick: a press edge, which the sim turns into the stance
     /// the player wants.
     pub crouch: bool,
+    /// The prone input went down this tick: a press edge, like `crouch`.
+    pub prone: bool,
     /// The use input went down this tick.
     pub use_pressed: bool,
     /// What the inventory screen asks of the sim this tick, at most one.
@@ -280,6 +286,7 @@ impl SearchlightCommand {
             lean: None,
             sprint: frame.held(SearchlightAction::Sprint),
             crouch: frame.pressed(SearchlightAction::Crouch),
+            prone: frame.pressed(SearchlightAction::Prone),
             use_pressed: frame.pressed(SearchlightAction::Use),
             inventory: None,
         }
@@ -955,6 +962,53 @@ mod tests {
         let up = SearchlightCommand::from_frame(&map.end_tick());
 
         assert_eq!([down.crouch, held.crouch, up.crouch], [true, false, false]);
+    }
+
+    #[test]
+    fn z_goes_prone_by_default() {
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&BTreeMap::new());
+        let mut map = fresh_map();
+        map.key(Key::Z, true);
+
+        let down = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(SearchlightAction::Prone.name(), "prone");
+        assert_eq!(warnings, vec![]);
+        assert_eq!(
+            bindings.get(SearchlightAction::Prone),
+            [Binding::key(Key::Z)]
+        );
+        assert!(down.prone, "pressing Z goes prone");
+        assert!(!down.crouch, "Z does not crouch");
+    }
+
+    #[test]
+    fn only_prone_binds_z_by_default() {
+        for action in SearchlightAction::ALL {
+            let binds_z = action
+                .default_bindings()
+                .iter()
+                .any(|b| b.input == Input::Key(Key::Z));
+
+            assert_eq!(
+                binds_z,
+                *action == SearchlightAction::Prone,
+                "{action:?} on Z by default"
+            );
+        }
+    }
+
+    #[test]
+    fn prone_is_a_press_edge_on_the_command_not_a_level() {
+        let mut map = fresh_map();
+        map.key(Key::Z, true);
+
+        let down = SearchlightCommand::from_frame(&map.end_tick());
+        let held = SearchlightCommand::from_frame(&map.end_tick());
+        map.key(Key::Z, false);
+        let up = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!([down.prone, held.prone, up.prone], [true, false, false]);
     }
 }
 

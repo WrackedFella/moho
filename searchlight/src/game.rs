@@ -8436,7 +8436,7 @@ mod tests {
             &mut game,
             &mut ctx,
             SearchlightAction::Reload,
-            Input::Key(Key::Z),
+            Input::Key(Key::V),
         );
         let staged = control_row(&game, SearchlightAction::Reload).0;
 
@@ -8447,10 +8447,10 @@ mod tests {
         let reopened = control_row(&game, SearchlightAction::Reload).0;
         game.enter_play();
         let reload_on_t = reloads(tap(&mut game, &mut ctx, KEY_T));
-        let reload_on_z = reloads(tap(&mut game, &mut ctx, Input::Key(Key::Z)));
+        let reload_on_z = reloads(tap(&mut game, &mut ctx, Input::Key(Key::V)));
         let reload_on_r = reloads(tap(&mut game, &mut ctx, KEY_R));
 
-        assert_eq!(staged, [Some(Binding::key(Key::Z)), None]);
+        assert_eq!(staged, [Some(Binding::key(Key::V)), None]);
         assert_eq!(reopened, [Some(Binding::key(Key::T)), None]);
         assert!(reload_on_t, "the applied T still reloads");
         assert!(!reload_on_z && !reload_on_r);
