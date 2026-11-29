@@ -8,7 +8,7 @@ use searchlight_rules::Grade;
 use crate::arena::Arena;
 use crate::control::ControlAction;
 use crate::input::SearchlightCommand;
-use crate::sim::{Feedback, SearchlightSim, SimConfig, Start};
+use crate::sim::{Feedback, SearchlightSim, SimConfig, SpawnError, Start};
 use crate::wave::{WaveState, WaveTuning};
 
 /// The player slot of the only player until slots exist; it is the host.
@@ -82,16 +82,30 @@ impl ArenaMode {
         waves.seen_kills = kills;
         let handed_out = waves.state.groups_out() - first;
         let mut placed = 0;
-        for (&marker, group) in free.iter().zip(first..first + handed_out) {
+        let mut markers = free.iter();
+        'groups: for group in first..first + handed_out {
             let mut grades = waves.state.group_grades(group);
             if let Some(forced) = forced {
                 grades.fill(forced);
             }
-            if let Err(error) = self.sim.spawn_group(marker, &grades) {
-                tracing::warn!(%error, marker, "wave group not spawned");
-                break;
+            // A marker with too little room is passed over for this tick; each marker is tried
+            // once, and a group that finds none stays to come.
+            for &marker in markers.by_ref() {
+                match self.sim.spawn_group(marker, &grades) {
+                    Ok(()) => {
+                        placed += 1;
+                        continue 'groups;
+                    }
+                    Err(error @ SpawnError::NoRoomForGroup { .. }) => {
+                        tracing::warn!(%error, marker, "wave group has no room at this marker");
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, marker, "wave group not spawned");
+                        break 'groups;
+                    }
+                }
             }
-            placed += 1;
+            break;
         }
         waves.state.unspawned(handed_out - placed);
     }
@@ -397,6 +411,22 @@ mod tests {
             corner(-1.2, -1.2, 1.2, -0.8),
             corner(-1.2, 0.8, 1.2, 1.2),
         ]
+    }
+
+    #[test]
+    fn a_group_with_no_room_at_one_marker_stands_at_the_next_free_one() {
+        let markers = markers(2);
+        let closet = closet_round(markers[0]);
+
+        let mut mode = calm_mode_with_walls(2, tuning(4, 1, 100), &closet);
+        mode.tick(&idle(), DT);
+
+        assert_eq!(mode.sim().enemy_count(), 4, "the group of four stands");
+        assert_enemy_at(&mode, 0, markers[1]);
+        for member in 1..4 {
+            assert_enemy_in_formation_of(&mode, member, markers[1]);
+        }
+        assert_eq!(mode.wave(), 1);
     }
 
     #[test]

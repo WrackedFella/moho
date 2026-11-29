@@ -602,6 +602,33 @@ mod tests {
     }
 
     #[test]
+    fn every_enemy_marker_of_the_shipped_arena_has_room_for_a_group_of_four() {
+        use crate::sim::{SearchlightSim, Start};
+        use crate::test_support::{mag, rifle_from, test_config};
+        use searchlight_rules::Grade;
+
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+        let arena = std::sync::Arc::new(
+            Arena::from_level(&level, &markers).expect("the shipped arena builds"),
+        );
+
+        let without_room: Vec<usize> = (0..arena.enemy_spawns.len())
+            .filter(|&marker| {
+                let config = test_config(rifle_from(mag(30, 30)), vec![]);
+                let mut sim =
+                    SearchlightSim::with_start(std::sync::Arc::clone(&arena), config, Start::Empty);
+                sim.spawn_group(marker, &[Grade::Experienced; 4]).is_err()
+            })
+            .collect();
+
+        assert_eq!(
+            without_room,
+            Vec::<usize>::new(),
+            "markers too tight for four"
+        );
+    }
+
+    #[test]
     fn the_shipped_arena_has_an_enemy_spawn_and_a_waypoint_loop() {
         let (_, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 

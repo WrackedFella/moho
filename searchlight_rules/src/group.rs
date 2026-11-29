@@ -168,9 +168,12 @@ impl Group {
                 *wake = Wake::Awake;
                 *woke = true;
             } else if *wake == Wake::Asleep {
-                let spread = tuning.wake_max_ticks.saturating_sub(tuning.wake_min_ticks) + 1;
+                // A reversed pair is the same range.
+                let shortest = tuning.wake_min_ticks.min(tuning.wake_max_ticks);
+                let longest = tuning.wake_min_ticks.max(tuning.wake_max_ticks);
+                let spread = longest - shortest + 1;
                 let step = (draw() * spread as f32).floor() as u32;
-                *wake = Wake::WakingIn(tuning.wake_min_ticks + step.min(spread - 1));
+                *wake = Wake::WakingIn(shortest + step.min(spread - 1));
             }
         }
         self.count_down();
@@ -1129,5 +1132,162 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_group_is_stirring_once_any_member_is_waking_or_awake() {
+        let mut asleep = Groups::default();
+        asleep.add(members(&[1, 2]));
+        merge_without_draws(&mut asleep, &[], &tuning());
+        let mut waking = Groups::default();
+        waking.add(members(&[1, 2]));
+        merge_with(
+            &mut waking,
+            &[heard(here())],
+            &at_origin,
+            &[0.99, 0.99],
+            &tuning(),
+        );
+        let awake = group_after(&[1], &[seen(1, here())], &[]);
+
+        assert!(!only(&asleep).is_stirring());
+        assert!(only(&waking).is_stirring());
+        assert!(only(&awake).is_stirring());
+        assert_eq!(
+            only(&waking)
+                .wake
+                .iter()
+                .filter(|&&w| w == Wake::Awake)
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_merge_returns_the_groups_that_began_to_stir_in_it() {
+        let mut groups = Groups::default();
+        groups.add(members(&[1, 2]));
+        groups.add(members(&[3, 4]));
+        groups.add(members(&[5, 6]));
+
+        let quiet = merge_with_ids(&mut groups, &[], &[]);
+        let first = merge_with_ids(&mut groups, &[seen(3, here())], &[0.99]);
+        let still_stirring = merge_with_ids(&mut groups, &[], &[]);
+        let again = merge_with_ids(&mut groups, &[hit(4, there())], &[]);
+        let two_at_once = merge_with_ids(
+            &mut groups,
+            &[seen(1, here()), seen(5, here())],
+            &[0.99, 0.99],
+        );
+
+        assert_eq!(quiet, []);
+        assert_eq!(first, [GroupId(1)]);
+        assert_eq!(still_stirring, []);
+        assert_eq!(again, [], "a group already stirring is not new");
+        assert_eq!(two_at_once, [GroupId(0), GroupId(2)]);
+    }
+
+    /// A merge with `draws`, returning the groups it began to stir.
+    fn merge_with_ids(groups: &mut Groups, events: &[GroupEvent], draws: &[f32]) -> Vec<GroupId> {
+        let used = Cell::new(0);
+        groups.merge(
+            events,
+            &at_origin,
+            &mut || {
+                let next = *draws
+                    .get(used.get())
+                    .unwrap_or_else(|| panic!("draw {} was not expected", used.get()));
+                used.set(used.get() + 1);
+                next
+            },
+            &tuning(),
+        )
+    }
+
+    #[test]
+    fn an_event_for_a_slot_the_group_has_no_room_for_does_nothing() {
+        let mut groups = Groups::default();
+        groups.add(members(&[1, 2]));
+        let before = groups.clone();
+        let out_of_range = GroupEvent {
+            slot: PlayerSlot(u8::try_from(PLAYER_SLOTS).expect("a few slots")),
+            ..seen(1, here())
+        };
+
+        let drawn = merge_with(&mut groups, &[out_of_range], &at_origin, &[], &tuning());
+
+        assert_eq!(drawn, 0);
+        assert_eq!(groups, before);
+    }
+
+    #[test]
+    fn a_draw_of_one_never_waits_past_the_longest_wake() {
+        for draw in [1.0, 0.999_999_9, 0.99] {
+            let mut groups = Groups::default();
+            groups.add(members(&[1, 2]));
+            merge_with(
+                &mut groups,
+                &[seen(1, here())],
+                &at_origin,
+                &[draw],
+                &tuning(),
+            );
+            let mut awake_on = None;
+
+            for merge in 1..=40 {
+                if merge > 1 {
+                    merge_without_draws(&mut groups, &[], &tuning());
+                }
+                if awake_on.is_none() && wake_of(only(&groups), 2) == Wake::Awake {
+                    awake_on = Some(merge);
+                }
+            }
+
+            assert_eq!(
+                awake_on,
+                Some(30),
+                "draw {draw}: the member wakes on the longest wake"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reversed_wake_range_spreads_a_draw_over_the_whole_range() {
+        let reversed = GroupTuning {
+            wake_min_ticks: 30,
+            wake_max_ticks: 6,
+            ..tuning()
+        };
+        let wake_merge = |draw: f32| {
+            let mut groups = Groups::default();
+            groups.add(members(&[1, 2]));
+            merge_with(
+                &mut groups,
+                &[seen(1, here())],
+                &at_origin,
+                &[draw],
+                &reversed,
+            );
+            (1..=40).find(|&merge| {
+                if merge > 1 {
+                    merge_with(&mut groups, &[], &at_origin, &[], &reversed);
+                }
+                wake_of(only(&groups), 2) == Wake::Awake
+            })
+        };
+
+        assert_eq!(wake_merge(0.0), Some(6));
+        assert_eq!(wake_merge(0.99), Some(30));
+    }
+
+    #[test]
+    fn groups_are_empty_until_one_is_added() {
+        let mut groups = Groups::default();
+        let before = groups.is_empty();
+
+        groups.add(members(&[1]));
+
+        assert!(before);
+        assert!(!groups.is_empty());
     }
 }
