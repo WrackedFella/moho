@@ -8,16 +8,18 @@ use glam::{Quat, Vec2, Vec3};
 use moho_core::rng::{SimRng, StreamId};
 use moho_core::sim_math::{atan2, sin_cos};
 use moho_level::NavMesh;
+use moho_level::anim::{Animator, ClipPlayer, Playback, Pose};
 use moho_physics::{
     CharacterBody, CharacterCommand, CharacterHandle, CharacterSpawn, CharacterState, HitVolume,
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
-    Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide, LeanTuning, LoadState,
-    LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains, Rifle, Rig, RoundStats,
-    Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage, disc_offset,
-    equipment_contributions, leaned_parts, load, load_contributions, load_state, resolve,
+    Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Convergence, Flight,
+    FlightBounds, Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach,
+    LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, MuzzleOffset, Place,
+    PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor,
+    Verb, Worn, aim_point, arrival_damage, body_pitch, disc_offset, equipment_contributions,
+    leaned_parts, load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -29,6 +31,14 @@ use crate::round::{RoundInFlight, step_round};
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
+
+/// The body the player holds the rifle with: its model and the clip playback the sim advances.
+/// Simulation state (ADR-0039); a frame poses a clone of the animator and never writes back.
+#[derive(Clone, Debug)]
+struct PlayerBody {
+    model: Arc<moho_level::Model>,
+    animator: Animator,
+}
 
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
 /// off a wall.
@@ -46,7 +56,7 @@ fn standing_centre(body: &CharacterBody, floor: Vec3) -> Vec3 {
 }
 
 /// The floor point `body` stands on with its capsule centred at `centre`.
-fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
+pub(crate) fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
     centre - Vec3::Y * (body.standing.hull.length / 2.0)
 }
 
@@ -54,15 +64,24 @@ fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LootState {
     Idle,
-    /// A search of `body` with `left` ticks to go.
+    /// A search of `body` with `left` of its `total` ticks to go. `total` is the tuning the
+    /// search began with, so a later change does not skew the share done.
     Searching {
         body: u16,
         left: u32,
+        total: u32,
     },
     /// The screen shows `body`'s contents.
     Open {
         body: u16,
     },
+}
+
+/// How far a search has come: `elapsed` of its `total` ticks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SearchProgress {
+    pub elapsed: u32,
+    pub total: u32,
 }
 
 /// What a use press acts on.
@@ -157,6 +176,10 @@ pub struct SimConfig {
     pub charge_ticks: u32,
     /// How much the player's barrel scales the speed rounds leave at.
     pub muzzle_velocity_factor: VelocityFactor,
+    /// Where the player's rounds leave the rifle, from the eye in the view frame.
+    pub muzzle: MuzzleOffset,
+    /// Where the player's rounds aim along the crosshair ray.
+    pub convergence: Convergence,
     /// Pools of the dummies', enemies' and the player's bodies.
     pub body: BodyProfile,
     /// The rifle in hand and the rig it reloads from.
@@ -168,6 +191,8 @@ pub struct SimConfig {
     pub enemy_aim_at: BodyPart,
     /// How far and how fast the player leans, and how much it slows walking.
     pub lean: LeanTuning,
+    /// When the player's held body walks and how far it pitches with the view.
+    pub held_body: HeldBodyTuning,
     /// How wide the player's shots scatter while moving and how quickly that settles.
     pub accuracy: AccuracyTuning,
     /// Ticks a search of a dead enemy takes.
@@ -544,6 +569,7 @@ pub struct SearchlightSim {
     weapon: Weapon,
     lean: Lean,
     lean_tuning: LeanTuning,
+    held_body_tuning: HeldBodyTuning,
     /// Whether the last tick's command held a lean, which the stance source reads. Simulation
     /// state; every stat contribution is derived from it and the loadout.
     leaning_held: bool,
@@ -563,6 +589,8 @@ pub struct SearchlightSim {
     loot: LootState,
     /// What a restart rebuilds the characters from, in the same world.
     origin: (Spawns, SimConfig),
+    /// The body the player holds the rifle with, if the sim was given one.
+    held_body: Option<PlayerBody>,
 }
 
 /// Where a sim's characters start.
@@ -578,6 +606,24 @@ struct Spawns {
     covers: Vec<Vec3>,
     nav: Arc<NavMesh>,
     bounds: FlightBounds,
+    /// The body the player holds the rifle with, which starts its idle clip on every assemble.
+    player_model: Option<Arc<moho_level::Model>>,
+}
+
+impl PlayerBody {
+    /// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it
+    /// has.
+    ///
+    /// # Panics
+    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+    fn new(model: Arc<moho_level::Model>) -> Self {
+        let idle = crate::fp_body::clip_name(HeldClip::Idle);
+        let base = ClipPlayer::new(&model, idle, Playback::Loop)
+            .unwrap_or_else(|error| panic!("the player body was checked for {idle}: {error}"));
+        let mut animator = Animator::new(base);
+        animator.set_aim_chain(crate::fp_body::aim_chain(&model));
+        Self { model, animator }
+    }
 }
 
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
@@ -646,6 +692,7 @@ impl SearchlightSim {
                 std::iter::once(player_spawn).chain(dummy_spawns.iter().copied()),
                 FLIGHT_MARGIN,
             ),
+            player_model: None,
         };
         Self::assemble(world, spawns, config)
     }
@@ -675,6 +722,7 @@ impl SearchlightSim {
         }
         // Index the new hit volumes so the first tick's rays can strike them.
         world.step(SETTLE_DT);
+        let held_body = spawns.player_model.clone().map(PlayerBody::new);
         Self {
             world,
             player,
@@ -705,6 +753,7 @@ impl SearchlightSim {
             weapon: Weapon::Ready,
             lean: Lean::default(),
             lean_tuning: config.lean,
+            held_body_tuning: config.held_body,
             leaning_held: false,
             accuracy: Accuracy::default(),
             landed: false,
@@ -715,15 +764,67 @@ impl SearchlightSim {
             bodies: BTreeMap::new(),
             loot: LootState::Idle,
             origin: (spawns, config),
+            held_body,
         }
+    }
+
+    /// This sim with the player holding the rifle in `model`, a rigged humanoid with the clips
+    /// `rifle_idle` and `rifle_walk`. Without one the sim has no player pose. A restart keeps it.
+    ///
+    /// The body starts `rifle_idle` looping, its aim chain on the spine bones it has.
+    ///
+    /// # Panics
+    /// When `model` lacks `rifle_idle`, or lacks `rifle_walk` on the first tick that walks;
+    /// [`crate::body::check`] refuses such a body at launch.
+    #[must_use]
+    pub fn with_player_body(mut self, model: Arc<moho_level::Model>) -> Self {
+        self.origin.0.player_model = Some(Arc::clone(&model));
+        self.held_body = Some(PlayerBody::new(model));
+        self
+    }
+
+    /// The player's body posed as of the last tick; `None` for a sim with no player body.
+    pub fn player_pose(&self) -> Option<Pose> {
+        self.held_body
+            .as_ref()
+            .map(|body| body.animator.pose(&body.model))
+    }
+
+    /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
+    /// no player body.
+    pub fn player_animator(&self) -> Option<&Animator> {
+        self.held_body.as_ref().map(|body| &body.animator)
+    }
+
+    /// Advances the player body's clips by `dt`, before the tick's commands (the [`Animator`]
+    /// tick order).
+    fn advance_player_body(&mut self, dt: f32) {
+        if let Some(body) = &mut self.held_body {
+            body.animator.advance(&body.model, dt);
+        }
+    }
+
+    /// Plays the clip the player's ground speed calls for, switching only when it changes, and
+    /// pitches the body with the view within its limit.
+    fn pose_player_body(&mut self) {
+        let state = self.player();
+        let tuning = self.held_body_tuning;
+        let Some(body) = &mut self.held_body else {
+            return;
+        };
+        let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
+        crate::fp_body::play_for_speed(&body.model, &mut body.animator, speed, &tuning);
+        body.animator
+            .set_aim_pitch(body_pitch(state.pitch, &tuning));
     }
 
     /// Runs one tick of `dt` seconds.
     ///
     /// While the player is dead only `command.restart` is read, and it puts every character
     /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the
-    /// enemies perceive and move, the player moves (slower while a lean is held), the world
-    /// steps, the player's lean blends within the room beside it, the player's rounds in flight
+    /// player body's clips advance, the enemies perceive and move, the player moves (slower while
+    /// a lean is held), the world steps, the player body takes the clip and pitch of the moved
+    /// player, the player's lean blends within the room beside it, the player's rounds in flight
     /// step, the player's weapon actions apply (a pull sends a round that first steps next tick,
     /// or under `command.simple` hits at once), then the enemies that decided to fire do, and
     /// enemies that died leave the world.
@@ -736,6 +837,7 @@ impl SearchlightSim {
             }
             return;
         }
+        self.advance_player_body(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
         let settings = MoveSettings {
@@ -746,6 +848,7 @@ impl SearchlightSim {
             .move_character(self.player, &command.movement, &settings, dt)
             .expect("the sim never removes the player");
         self.world.step(dt);
+        self.pose_player_body();
         self.step_lean(command.lean, dt);
         self.step_rounds(command.round_gravity.gravity(), dt);
 
@@ -787,7 +890,7 @@ impl SearchlightSim {
             None => {}
         }
         match self.loot {
-            LootState::Searching { body, left } => {
+            LootState::Searching { body, left, total } => {
                 if self.body_in_view() != Some(body) {
                     self.loot = LootState::Idle;
                     self.outbox.push(Feedback::SearchCancelled);
@@ -797,6 +900,7 @@ impl SearchlightSim {
                     self.loot = LootState::Searching {
                         body,
                         left: left - 1,
+                        total,
                     };
                 }
             }
@@ -807,7 +911,11 @@ impl SearchlightSim {
                     if searched || ticks == 0 {
                         self.open_body(body);
                     } else {
-                        self.loot = LootState::Searching { body, left: ticks };
+                        self.loot = LootState::Searching {
+                            body,
+                            left: ticks,
+                            total: ticks,
+                        };
                     }
                 }
             }
@@ -1191,18 +1299,73 @@ impl SearchlightSim {
     fn release_round(&mut self, round: &ItemId, simple: bool) {
         let state = self.player();
         let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
-        let origin = self.leaned_eye(&state);
-        let direction = self.scattered(view.forward);
-        let Some(&RoundStats { ballistics, damage }) = self.round_stats.get(round) else {
+        let eye = self.leaned_eye(&state);
+        let Some(&stats) = self.round_stats.get(round) else {
             tracing::warn!(%round, "the round has no stats, nothing is fired");
             return;
         };
-        let launch = ballistics.through_barrel(self.muzzle_velocity_factor);
+
+        let muzzle = self.muzzle_position(eye, view.forward);
+        let to_muzzle = muzzle - eye;
+        // A wall between the eye and the muzzle takes the round: the gun is in it or past it. The
+        // round then leaves the eye for the muzzle and meets the wall first, with no spread.
+        let (origin, direction) = if self
+            .shot_along(eye, to_muzzle, to_muzzle.length())
+            .is_some()
+        {
+            (eye, to_muzzle.normalize_or(view.forward))
+        } else {
+            let aim_hit = self.shot_along(eye, view.forward, self.bounds.reach());
+            let aim = aim_point(
+                eye,
+                view.forward,
+                aim_hit.map(|strike| strike.distance),
+                self.config().convergence,
+            );
+            let toward_aim = (aim - muzzle).normalize_or(view.forward);
+            (muzzle, self.scattered(toward_aim))
+        };
+        self.accuracy = self.accuracy.fired(&self.accuracy_tuning);
         if simple {
-            let dealt = arrival_damage(damage, ballistics.muzzle_velocity, launch.muzzle_velocity);
+            let launch = stats.ballistics.through_barrel(self.muzzle_velocity_factor);
+            let dealt = arrival_damage(
+                stats.damage,
+                stats.ballistics.muzzle_velocity,
+                launch.muzzle_velocity,
+            );
             self.hitscan(origin, direction, state.position, dealt);
-            return;
+        } else {
+            self.fly_round(origin, direction, stats, state.position);
         }
+    }
+
+    /// Where the player's muzzle is: the configured offset from `eye` in the view looking along
+    /// `forward`, rolled with the lean.
+    fn muzzle_position(&self, eye: Vec3, forward: Vec3) -> Vec3 {
+        let (right, up) = aim_basis(forward);
+        let (sin, cos) = sin_cos(self.lean.roll(&self.lean_tuning));
+        self.config()
+            .muzzle
+            .place(eye, right * cos - up * sin, up * cos + right * sin, forward)
+    }
+
+    /// What the world strikes within `range` of `origin` along `direction`, ignoring the player.
+    fn shot_along(&self, origin: Vec3, direction: Vec3, range: f32) -> Option<Strike> {
+        resolve_shot(
+            &self.world,
+            ShotRay {
+                origin,
+                direction,
+                range,
+                ignore: Some(self.player),
+            },
+        )
+    }
+
+    /// Puts a round in the air at `origin` along `direction`, fired from `from`.
+    fn fly_round(&mut self, origin: Vec3, direction: Vec3, stats: RoundStats, from: Vec3) {
+        let RoundStats { ballistics, damage } = stats;
+        let launch = ballistics.through_barrel(self.muzzle_velocity_factor);
         let id = self.next_round_id;
         self.next_round_id = id.wrapping_add(1);
         self.traces.push(RoundTrace {
@@ -1218,7 +1381,7 @@ impl SearchlightSim {
             ballistics,
             damage,
             shooter: Some(self.player),
-            from: state.position,
+            from,
             near_missed: Vec::new(),
         });
     }
@@ -1240,15 +1403,7 @@ impl SearchlightSim {
     /// One ray from `origin` along `direction` to the edge of the flight bounds, resolved on
     /// the spot as a player's shot fired from `from`.
     fn hitscan(&mut self, origin: Vec3, direction: Vec3, from: Vec3, damage: u32) {
-        let strike = resolve_shot(
-            &self.world,
-            ShotRay {
-                origin,
-                direction,
-                range: self.bounds.reach(),
-                ignore: Some(self.player),
-            },
-        );
+        let strike = self.shot_along(origin, direction, self.bounds.reach());
         let end = strike.map_or(origin + direction * self.bounds.reach(), |strike| {
             strike.point
         });
@@ -1502,15 +1657,7 @@ impl SearchlightSim {
         let state = self.player();
         let forward = first_person_view(&state, &state, 1.0, (0.0, 0.0)).forward;
         let eye = self.leaned_eye(&state);
-        let strike = resolve_shot(
-            &self.world,
-            ShotRay {
-                origin: eye,
-                direction: forward,
-                range,
-                ignore: Some(self.player),
-            },
-        );
+        let strike = self.shot_along(eye, forward, range);
         Some((eye, forward, strike))
     }
 
@@ -1529,6 +1676,17 @@ impl SearchlightSim {
     pub fn searching(&self) -> Option<u16> {
         match self.loot {
             LootState::Searching { body, .. } => Some(body),
+            LootState::Idle | LootState::Open { .. } => None,
+        }
+    }
+
+    /// How far the search under way has come, if one is.
+    pub fn search_progress(&self) -> Option<SearchProgress> {
+        match self.loot {
+            LootState::Searching { left, total, .. } => Some(SearchProgress {
+                elapsed: total.saturating_sub(left),
+                total,
+            }),
             LootState::Idle | LootState::Open { .. } => None,
         }
     }
@@ -1641,6 +1799,11 @@ impl SearchlightSim {
         &self.lean_tuning
     }
 
+    /// When the player's held body walks and how far it pitches with the view.
+    pub fn held_body_tuning(&self) -> &HeldBodyTuning {
+        &self.held_body_tuning
+    }
+
     pub fn rifle(&self) -> &Rifle {
         self.loadout.rifle()
     }
@@ -1672,6 +1835,7 @@ impl SearchlightSim {
             covers: arena.covers.clone(),
             nav: Arc::clone(&arena.nav),
             bounds: arena.flight_bounds(),
+            player_model: None,
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -2499,6 +2663,7 @@ mod tests {
                 .find(|v| v.tag == tag.into())
                 .expect("a volume per part");
             let mut config = test_config(rifle_with(5), vec![]);
+            crate::test_support::muzzle_on_the_eye_axis(&mut config);
             crate::test_support::set_eye_above_centre(&mut config, volume.offset.y);
             let mut sim = SearchlightSim::new(
                 flat_floor(),
@@ -4333,8 +4498,10 @@ mod tests {
             ..idle()
         };
 
-        let health =
-            dummy_health_after_a_shot(2.0, BodyPart::Head, with_round(slow, 30), heavy_gravity);
+        let mut config = with_round(slow, 30);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
+
+        let health = dummy_health_after_a_shot(2.0, BodyPart::Head, config, heavy_gravity);
 
         assert_eq!(
             health, 70,
@@ -4464,13 +4631,21 @@ mod tests {
         }
     }
 
+    /// Where the player's muzzle is now, as a shot fired this tick leaves it.
+    fn muzzle_of(sim: &SearchlightSim) -> Vec3 {
+        let state = sim.player();
+        let forward = first_person_view(&state, &state, 1.0, (0.0, 0.0)).forward;
+        sim.muzzle_position(sim.player_eye(), forward)
+    }
+
     #[test]
     fn a_round_fired_this_tick_is_traced_at_the_muzzle() {
         let mut sim = dummy_ahead(300.0, BodyPart::Torso, with_ball(BALL));
 
         sim.tick(&pull(), DT);
 
-        let muzzle = sim.player_eye();
+        let muzzle = muzzle_of(&sim);
+        let toward_the_dummy = (sim.player_eye() + Vec3::Z * 300.0 - muzzle).normalize();
         let &[trace] = sim.round_traces() else {
             panic!("expected one trace: {:?}", sim.round_traces());
         };
@@ -4478,7 +4653,7 @@ mod tests {
         assert_eq!(trace.to, muzzle);
         assert!(!trace.ended);
         assert!(
-            trace.heading.normalize().distance(Vec3::Z) < 1e-3,
+            trace.heading.normalize().distance(toward_the_dummy) < 1e-3,
             "{:?}",
             trace.heading
         );
@@ -4540,7 +4715,8 @@ mod tests {
         let mut sim =
             SearchlightSim::new(world_with(&[floor, wall]), Vec3::ZERO, &[], with_ball(BALL));
         sim.tick(&pull(), DT);
-        let muzzle = sim.player_eye();
+        let muzzle = muzzle_of(&sim);
+        let crosshair_point = Vec3::new(sim.player_eye().x, sim.player_eye().y, 3.0);
 
         sim.tick(&idle(), DT);
 
@@ -4554,7 +4730,13 @@ mod tests {
             "ended at {:?}, not on the wall's face",
             trace.to
         );
-        assert!(trace.heading.normalize().distance(Vec3::Z) < 1e-2);
+        assert!(
+            trace
+                .heading
+                .normalize()
+                .distance((crosshair_point - muzzle).normalize())
+                < 1e-2
+        );
         sim.tick(&idle(), DT);
         assert_eq!(sim.round_traces(), [], "the trace outlived its tick");
     }
@@ -4726,6 +4908,7 @@ mod tests {
                 &[Vec3::new(-40.0, 0.0, 20.0)],
             );
             let mut config = standing_config();
+            crate::test_support::muzzle_on_the_eye_axis(&mut config);
             config.enemy.patrol_speed = 4.0;
             crate::test_support::set_eye_above_centre(
                 &mut config,
@@ -5046,6 +5229,7 @@ mod tests {
         let enemy = Vec3::new(0.9, 0.0, 0.0);
         let arena = arena_on(100.0, &[], Vec3::ZERO, &[enemy], &[enemy]);
         let mut config = standing_config();
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         config.enemy.near_miss_radius = 1.0;
         let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
         sim.spawn_enemy(0, Grade::Novice)
@@ -5908,6 +6092,126 @@ mod tests {
         }
     }
 
+    /// A sim looking at a body whose search takes `ticks`.
+    fn sim_to_search_for(ticks: u32) -> SearchlightSim {
+        let mut config = loot_config(two_magazines());
+        config.search_ticks = ticks;
+        let mut sim = sim_with_a_body(config, &[]);
+        look_down_at_the_body(&mut sim);
+        sim
+    }
+
+    #[test]
+    fn search_progress_counts_from_the_press() {
+        let mut sim = sim_to_search_for(10);
+        assert_eq!(sim.search_progress(), None, "no search before the press");
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 0,
+                total: 10
+            })
+        );
+
+        for elapsed in 1..=3 {
+            sim.tick(&idle(), DT);
+            assert_eq!(
+                sim.search_progress(),
+                Some(SearchProgress { elapsed, total: 10 })
+            );
+        }
+    }
+
+    #[test]
+    fn changing_search_ticks_mid_search_keeps_the_started_total() {
+        let mut sim = sim_to_search_for(10);
+        sim.tick(&using(), DT);
+        sim.tick(&idle(), DT);
+
+        sim.origin.1.search_ticks = 40;
+        sim.tick(&idle(), DT);
+
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 2,
+                total: 10
+            })
+        );
+    }
+
+    #[test]
+    fn a_one_tick_search_shows_progress_after_the_press_and_opens_the_next_tick() {
+        let mut sim = sim_to_search_for(1);
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 0,
+                total: 1
+            })
+        );
+        assert_eq!(sim.looting(), None);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(sim.search_progress(), None);
+        assert_eq!(sim.looting(), Some(0));
+    }
+
+    #[test]
+    fn pressing_use_again_mid_search_does_not_reset_the_progress() {
+        let mut sim = sim_to_search_for(10);
+        sim.tick(&using(), DT);
+        sim.tick(&idle(), DT);
+        sim.tick(&idle(), DT);
+
+        sim.tick(&using(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 3,
+                total: 10
+            })
+        );
+
+        sim.tick(&idle(), DT);
+        assert_eq!(
+            sim.search_progress(),
+            Some(SearchProgress {
+                elapsed: 4,
+                total: 10
+            })
+        );
+    }
+
+    #[test]
+    fn a_cancelled_search_has_no_progress() {
+        let mut sim = sim_to_search_for(90);
+        sim.tick(&using(), DT);
+        assert!(sim.search_progress().is_some());
+
+        for _ in 0..60 {
+            sim.tick(&backing_away(), DT);
+        }
+
+        assert_eq!(sim.search_progress(), None);
+    }
+
+    #[test]
+    fn reopening_a_searched_body_has_no_progress() {
+        let mut sim = looting_sim(loot_config(two_magazines()));
+        sim.tick(&asking(InventoryCommand::Close), DT);
+
+        sim.tick(&using(), DT);
+
+        assert_eq!(sim.looting(), Some(0));
+        assert_eq!(sim.search_progress(), None);
+    }
+
     #[test]
     fn an_inventory_move_applies_with_no_body_being_looted() {
         let mut config = test_config(rifle_with(30), vec![]);
@@ -6596,6 +6900,225 @@ mod tests {
 
         assert_eq!(sim.carry_sheet().capacity, 35.0);
     }
+
+    fn held_model() -> Arc<moho_level::Model> {
+        let path = crate::assets_root().join(crate::body::PLAYER_BODY);
+        Arc::new(moho_level::load_model(&path).expect("the placeholder player body loads"))
+    }
+
+    fn held_sim() -> (SearchlightSim, Arc<moho_level::Model>) {
+        let model = held_model();
+        let sim = arena_sim(rifle_with(5), vec![]).with_player_body(Arc::clone(&model));
+        (sim, model)
+    }
+
+    fn base_clip(sim: &SearchlightSim, model: &moho_level::Model) -> String {
+        let animator = sim.player_animator().expect("the sim has a player body");
+        model.clips()[animator.base().clip()]
+            .name()
+            .expect("the clip is named")
+            .to_owned()
+    }
+
+    fn base_time(sim: &SearchlightSim) -> f32 {
+        sim.player_animator()
+            .expect("the sim has a player body")
+            .base()
+            .time()
+    }
+
+    fn walk_forward() -> SearchlightCommand {
+        SearchlightCommand {
+            movement: CharacterCommand {
+                forward: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        }
+    }
+
+    #[test]
+    fn walking_switches_the_base_to_rifle_walk_and_stopping_back_to_idle() {
+        let (mut sim, model) = held_sim();
+
+        sim.tick(&idle(), DT);
+
+        let animator = sim.player_animator().expect("the sim has a player body");
+        assert_eq!(base_clip(&sim, &model), "rifle_idle");
+        assert_eq!(animator.base().playback(), moho_level::anim::Playback::Loop);
+
+        let mut switched = false;
+        for _ in 0..60 {
+            sim.tick(&walk_forward(), DT);
+            if base_clip(&sim, &model) == "rifle_walk" {
+                switched = true;
+                break;
+            }
+        }
+        assert!(switched, "the base never switched to rifle_walk");
+        hold(&mut sim, &walk_forward(), 30);
+        assert_eq!(base_clip(&sim, &model), "rifle_walk");
+        assert!(
+            base_time(&sim) > 0.3,
+            "the walk keeps playing and is not restarted every tick: {}",
+            base_time(&sim)
+        );
+
+        hold(&mut sim, &idle(), 180);
+
+        assert_eq!(base_clip(&sim, &model), "rifle_idle");
+        let animator = sim.player_animator().expect("the sim has a player body");
+        assert_eq!(animator.base().playback(), moho_level::anim::Playback::Loop);
+    }
+
+    #[test]
+    fn a_clip_switched_on_a_tick_shows_its_first_pose_that_tick() {
+        let (mut sim, model) = held_sim();
+        sim.tick(&idle(), DT);
+
+        let mut switch_time = None;
+        for _ in 0..60 {
+            sim.tick(&walk_forward(), DT);
+            if base_clip(&sim, &model) == "rifle_walk" {
+                switch_time = Some(base_time(&sim));
+                break;
+            }
+        }
+
+        assert_eq!(switch_time, Some(0.0));
+    }
+
+    #[test]
+    fn a_dead_player_keeps_the_last_pose() {
+        let (mut sim, _) = held_sim();
+        hold(&mut sim, &walk_forward(), 20);
+        let last = sim.player_pose().expect("a living player has a pose");
+        sim.kill_player();
+        assert!(sim.player_body().is_dead());
+
+        for _ in 0..30 {
+            sim.tick(&walk_forward(), DT);
+
+            assert_eq!(sim.player_pose().as_ref(), Some(&last));
+        }
+    }
+
+    #[test]
+    fn looking_up_and_down_sets_the_aim_pitch_within_the_limit() {
+        let limit = 45.0_f32.to_radians();
+        let (mut sim, _) = held_sim();
+        let looks = [
+            (0.3, 0.3, 0.3),
+            (0.3, 0.6, 0.6),
+            (0.6, 1.2, limit),
+            (-2.4, -1.2, -limit),
+            (0.9, -0.3, -0.3),
+        ];
+
+        for (delta, view, body) in looks {
+            sim.tick(&turning(0.0, delta), DT);
+
+            let pitch = sim.player().pitch;
+            let aim = sim
+                .player_animator()
+                .expect("the sim has a player body")
+                .aim_pitch();
+            assert!(
+                (pitch - view).abs() < 1e-4,
+                "the view is at {pitch}, not {view}"
+            );
+            assert!(
+                (aim - body).abs() < 1e-4,
+                "the view at {view} aims the body at {aim}, not {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_runs_of_the_same_inputs_give_equal_player_poses_every_tick() {
+        let (mut first, _) = held_sim();
+        let (mut second, _) = held_sim();
+        let script: Vec<SearchlightCommand> = (0..240)
+            .map(|tick| match tick / 60 {
+                0 => walk_forward(),
+                1 => SearchlightCommand {
+                    lean: Some(LeanSide::Left),
+                    ..turning(0.01, 0.01)
+                },
+                2 => SearchlightCommand {
+                    lean: Some(LeanSide::Right),
+                    ..walking(None)
+                },
+                _ => turning(-0.005, -0.012),
+            })
+            .collect();
+        let mut poses = Vec::new();
+
+        for command in &script {
+            first.tick(command, DT);
+            second.tick(command, DT);
+
+            let a = first.player_pose().expect("the first sim has a body");
+            let b = second.player_pose().expect("the second sim has a body");
+            assert_eq!(a, b);
+            poses.push(a);
+        }
+
+        assert!(
+            poses.windows(2).any(|pair| pair[0] != pair[1]),
+            "the pose never changed over the run"
+        );
+        assert_ne!(
+            poses[0], poses[239],
+            "walking, leaning and looking moves the body"
+        );
+    }
+
+    #[test]
+    fn a_sim_without_a_player_body_has_no_pose() {
+        let mut sim = arena_sim(rifle_with(5), vec![]);
+
+        sim.tick(&idle(), DT);
+        hold(&mut sim, &walk_forward(), 10);
+
+        assert!(sim.player_pose().is_none());
+        assert!(sim.player_animator().is_none());
+    }
+
+    #[test]
+    fn a_restarted_sim_poses_the_player_like_a_fresh_one() {
+        let (mut restarted, _) = held_sim();
+        let (mut fresh, _) = held_sim();
+        hold(&mut restarted, &walk_forward(), 40);
+        hold(&mut restarted, &turning(0.3, 0.4), 5);
+        restarted.kill_player();
+        let restart = SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        };
+        restarted.tick(&restart, DT);
+        assert!(!restarted.player_body().is_dead());
+        assert_eq!(restarted.player_pose(), fresh.player_pose());
+        let script: Vec<SearchlightCommand> = (0..90)
+            .map(|tick| match tick / 30 {
+                0 => walk_forward(),
+                1 => turning(0.01, 0.02),
+                _ => idle(),
+            })
+            .collect();
+
+        for (tick, command) in script.iter().enumerate() {
+            restarted.tick(command, DT);
+            fresh.tick(command, DT);
+
+            assert_eq!(
+                restarted.player_pose(),
+                fresh.player_pose(),
+                "tick {tick} after the restart"
+            );
+        }
+        assert_eq!(restarted.player_animator(), fresh.player_animator());
+    }
 }
 
 #[cfg(test)]
@@ -6616,6 +7139,7 @@ mod dummy_pose_tests {
             .find(|v| v.tag == torso.into())
             .expect("a torso volume");
         let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         crate::test_support::set_eye_above_centre(&mut config, volume.offset.y);
         let mut sim = SearchlightSim::new(
             flat_floor(),
@@ -6693,6 +7217,7 @@ mod adversarial_tests {
     fn a_shot_at_the_second_dummys_head_damages_only_that_dummy() {
         let head = volume_of(1, BodyPart::Head);
         let mut config = test_config(rifle_with(5), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         crate::test_support::set_eye_above_centre(&mut config, head.offset.y);
         let mut sim = SearchlightSim::new(
             flat_floor(),
@@ -7049,6 +7574,7 @@ mod hit_volume_and_cooldown_tests {
     /// offset `x`, reports a hit.
     fn level_shot_hits(eye_height: f32, x: f32, distance: f32) -> bool {
         let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         crate::test_support::set_eye_above_centre(&mut config, eye_height);
         let mut sim = SearchlightSim::new(
             flat_floor(),
@@ -8603,6 +9129,7 @@ mod enemy_tests {
 
     fn head_aiming_cover_config() -> SimConfig {
         let mut config = cover_config();
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         config.enemy_aim_at = BodyPart::Head;
         config
     }
@@ -9722,6 +10249,9 @@ mod player_spread_tests {
 
     fn config() -> SimConfig {
         let mut config = test_config(rifle_from(mag(400, 400)), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
+        // These tests are about movement spread; rapid fire has its own tests.
+        config.accuracy.per_shot = 0.0;
         config.move_settings.max_speed = WALK_SPEED;
         config.move_settings.friction = 100.0;
         // Enough to reach full speed in one tick, so a ratio is the one asked for from tick 1.
@@ -10259,5 +10789,997 @@ mod player_spread_tests {
                 "{row}: the move opens the next shot"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod rapid_fire_tests {
+    use moho_physics::CharacterCommand;
+
+    use super::*;
+    use crate::test_support::{DT, long_floor, mag, rifle_from, test_config, world_with};
+
+    /// The rifle's cooldown as shipped: 6 ticks, so a held trigger fires every 0.1 s.
+    const COOLDOWN_TICKS: u32 = 6;
+
+    /// Ticks walked before a volley so the speed and the spread have settled.
+    const WARM_UP: usize = 10;
+
+    fn config() -> SimConfig {
+        let mut config = test_config(rifle_from(mag(400, 400)), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
+        config.cooldown_ticks = COOLDOWN_TICKS;
+        config.move_settings.max_speed = 1.0;
+        config.move_settings.friction = 100.0;
+        config.move_settings.ground_accel = 1000.0;
+        config
+    }
+
+    fn sim_with(config: SimConfig) -> SearchlightSim {
+        SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
+    }
+
+    fn command(forward: f32, fire: bool, simple: bool) -> SearchlightCommand {
+        SearchlightCommand {
+            movement: CharacterCommand {
+                forward,
+                ..CharacterCommand::default()
+            },
+            fire,
+            simple,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    fn idle(sim: &mut SearchlightSim, forward: f32, ticks: usize) {
+        for _ in 0..ticks {
+            sim.tick(&command(forward, false, false), DT);
+        }
+    }
+
+    /// One shot: the spread the crosshair showed as it left, and its direction as `(x, y)`
+    /// tangents off the view direction (+Z).
+    #[derive(Debug)]
+    struct Shot {
+        shown: f32,
+        offset: (f32, f32),
+    }
+
+    /// Holds the trigger while walking at `forward` until `count` rounds leave.
+    fn rapid(sim: &mut SearchlightSim, forward: f32, count: usize) -> Vec<Shot> {
+        let held = command(forward, true, false);
+        let mut shots = Vec::new();
+        for _ in 0..count * 10 {
+            let shown = sim.player_spread();
+            sim.tick(&held, DT);
+            if sim.drain_feedback().contains(&Feedback::Fired) {
+                let velocity = sim
+                    .rounds_in_flight()
+                    .last()
+                    .expect("a round fired this tick is in the air")
+                    .flight
+                    .velocity;
+                shots.push(Shot {
+                    shown,
+                    offset: (velocity.x / velocity.z, velocity.y / velocity.z),
+                });
+                if shots.len() == count {
+                    break;
+                }
+            }
+        }
+        assert_eq!(shots.len(), count, "the volley ran out of ticks");
+        shots
+    }
+
+    fn single(sim: &mut SearchlightSim) -> Shot {
+        let shown = sim.player_spread();
+        sim.tick(&command(0.0, true, false), DT);
+        assert!(sim.drain_feedback().contains(&Feedback::Fired));
+        let velocity = sim
+            .rounds_in_flight()
+            .last()
+            .expect("a round fired this tick is in the air")
+            .flight
+            .velocity;
+        Shot {
+            shown,
+            offset: (velocity.x / velocity.z, velocity.y / velocity.z),
+        }
+    }
+
+    fn settle_ticks(config: &SimConfig) -> usize {
+        (config.accuracy.settle_seconds / DT).ceil() as usize + 2
+    }
+
+    #[test]
+    fn the_first_rapid_shot_is_exact_and_each_later_one_wider() {
+        let config = config();
+        let tuning = config.accuracy;
+        let mut sim = sim_with(config);
+
+        let shots = rapid(&mut sim, 0.0, 5);
+
+        assert_eq!(shots[0].shown, 0.0);
+        assert_eq!(shots[0].offset, (0.0, 0.0), "the first shot is exact");
+        assert!(
+            shots[..5]
+                .windows(2)
+                .all(|pair| pair[0].shown < pair[1].shown),
+            "the first five shots do not each widen: {shots:?}"
+        );
+        let one_cooldown = tuning.fire_cap / tuning.settle_seconds * COOLDOWN_TICKS as f32 * DT;
+        assert!(
+            (shots[1].shown - (tuning.per_shot - one_cooldown)).abs() < 1e-4,
+            "the second shot's spread {} is not one shot less one cooldown's fall",
+            shots[1].shown
+        );
+        assert!(
+            shots[1..].iter().all(|shot| shot.offset != (0.0, 0.0)),
+            "a widened cone drew nothing: {shots:?}"
+        );
+    }
+
+    #[test]
+    fn shots_a_settle_time_apart_are_all_exact() {
+        let config = config();
+        let wait = settle_ticks(&config);
+        let mut sim = sim_with(config);
+
+        let mut shots = Vec::new();
+        for _ in 0..5 {
+            shots.push(single(&mut sim));
+            assert!(
+                sim.player_spread() > 0.0,
+                "the shot opened nothing to reset"
+            );
+            idle(&mut sim, 0.0, wait);
+        }
+
+        assert!(
+            shots
+                .iter()
+                .all(|shot| shot.shown == 0.0 && shot.offset == (0.0, 0.0)),
+            "{shots:?}"
+        );
+    }
+
+    #[test]
+    fn after_a_pause_the_next_shot_is_exact() {
+        let config = config();
+        let wait = settle_ticks(&config);
+        let mut sim = sim_with(config);
+        let group = rapid(&mut sim, 0.0, 5);
+
+        let open = sim.player_spread();
+        idle(&mut sim, 0.0, wait);
+        let closed = sim.player_spread();
+        let next = single(&mut sim);
+
+        assert!(
+            group[4].shown > 0.0 && open > 0.0,
+            "rapid fire opened nothing"
+        );
+        assert_eq!(closed, 0.0, "the crosshair's gap closes to today's");
+        assert_eq!(next.offset, (0.0, 0.0));
+    }
+
+    #[test]
+    fn moving_and_rapid_fire_add_up_and_stop_at_the_total_cap() {
+        let config = config();
+        let tuning = config.accuracy;
+        let mut walking = sim_with(config.clone());
+        idle(&mut walking, 1.0, WARM_UP);
+        let mut standing = sim_with(config);
+
+        let moving = rapid(&mut walking, 1.0, 8);
+        let still = rapid(&mut standing, 0.0, 8);
+
+        assert!(
+            (moving[0].shown - tuning.walk_spread).abs() < 1e-4,
+            "walking alone: {}",
+            moving[0].shown
+        );
+        assert!(
+            moving[4].shown > moving[0].shown,
+            "no wider than walking alone"
+        );
+        assert!(
+            moving[4].shown > still[4].shown,
+            "no wider than rapid fire alone"
+        );
+        assert!(
+            moving
+                .iter()
+                .all(|shot| shot.shown <= tuning.total_cap + 1e-6),
+            "past the total cap: {moving:?}"
+        );
+        assert!(
+            (moving[4].shown - tuning.total_cap).abs() < 1e-4,
+            "the fifth shot reads {}, the cap is {}",
+            moving[4].shown,
+            tuning.total_cap
+        );
+    }
+
+    #[test]
+    fn a_round_that_leaves_opens_the_group_in_both_models_and_with_a_blocked_muzzle() {
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 400.0));
+        let wall = (Vec3::new(-5.0, 0.0, 0.43), Vec3::new(5.0, 4.0, 0.53));
+
+        for (muzzle, solids) in [("clear", vec![floor]), ("blocked", vec![floor, wall])] {
+            for (model, simple) in [("simple", true), ("flight", false)] {
+                let mut config = config();
+                config.muzzle = searchlight_rules::MuzzleOffset::new(0.10, 0.29, 0.87)
+                    .expect("the placeholder offset is in range");
+                let mut sim = SearchlightSim::new(world_with(&solids), Vec3::ZERO, &[], config);
+                idle(&mut sim, 0.0, 5);
+
+                sim.tick(&command(0.0, true, simple), DT);
+
+                assert!(
+                    sim.drain_feedback().contains(&Feedback::Fired),
+                    "{muzzle} {model}: the rifle fired"
+                );
+                assert!(
+                    sim.player_spread() > 0.0,
+                    "{muzzle} {model}: the shot left the group closed"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn with_the_shipped_tuning_a_shot_exactly_the_settle_time_after_a_capped_burst_is_exact() {
+        let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+            .expect("the shipped content");
+        let shipped = crate::tuning::shipped(&roots, crate::kit::START_KIT_ID)
+            .expect("the shipped tuning loads");
+        let mut config = config();
+        config.accuracy = shipped.accuracy;
+        config.cooldown_ticks = shipped.cooldown_ticks;
+        let settle = (config.accuracy.settle_seconds * 60.0).round() as usize;
+        let mut sim = sim_with(config);
+        let burst = rapid(&mut sim, 0.0, 12);
+
+        idle(&mut sim, 0.0, settle - 1);
+        let after = single(&mut sim);
+
+        assert!(burst[11].shown > 0.0, "the burst opened nothing");
+        assert_eq!(settle, 21);
+        assert_eq!(after.shown, 0.0, "{after:?}");
+        assert_eq!(after.offset, (0.0, 0.0));
+    }
+
+    #[test]
+    fn one_pull_held_through_the_cooldown_releases_one_round_and_opens_the_group_once() {
+        let mut sim = sim_with(config());
+        idle(&mut sim, 0.0, 5);
+        sim.drain_feedback();
+        let mut fired = 0;
+
+        for _ in 0..COOLDOWN_TICKS {
+            sim.tick(&command(0.0, true, false), DT);
+            fired += sim
+                .drain_feedback()
+                .iter()
+                .filter(|feedback| **feedback == Feedback::Fired)
+                .count();
+        }
+
+        let tuning = sim.config().accuracy;
+        assert_eq!(fired, 1);
+        assert!(sim.player_spread() > 0.0);
+        assert!(
+            sim.player_spread() <= tuning.per_shot,
+            "{} is more than one shot's {}",
+            sim.player_spread(),
+            tuning.per_shot
+        );
+    }
+
+    #[test]
+    fn a_pull_that_releases_no_round_opens_nothing() {
+        let mut no_stats = config();
+        no_stats.rounds.clear();
+        let mut empty = test_config(rifle_from(mag(30, 0)), vec![]);
+        empty.cooldown_ticks = COOLDOWN_TICKS;
+        let rows = [
+            ("rounds with no stats", no_stats, Feedback::Fired),
+            ("an empty magazine", empty, Feedback::Dry),
+        ];
+
+        for (row, config, pulled) in rows {
+            let mut sim = sim_with(config);
+            idle(&mut sim, 0.0, 5);
+            sim.drain_feedback();
+
+            sim.tick(&command(0.0, true, false), DT);
+
+            assert!(sim.drain_feedback().contains(&pulled), "{row}");
+            assert_eq!(sim.player_spread(), 0.0, "{row}: nothing left the rifle");
+        }
+    }
+}
+
+#[cfg(test)]
+mod muzzle_tests {
+    use moho_physics::CharacterCommand;
+
+    use super::*;
+    use crate::test_support::{
+        DT, arena_with_controls, long_floor, mag, rifle_from, run_until_settled, test_config,
+        world_with,
+    };
+
+    const FLOOR: (Vec3, Vec3) = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 400.0));
+
+    fn config() -> SimConfig {
+        let mut config = test_config(rifle_from(mag(400, 400)), vec![]);
+        config.move_settings.max_speed = 1.0;
+        config.move_settings.friction = 100.0;
+        config.move_settings.ground_accel = 1000.0;
+        config
+    }
+
+    /// A sim with the player at the origin facing +Z, settled on the floor of `world`.
+    fn settled(world: PhysicsWorld, dummies: &[Vec3], config: SimConfig) -> SearchlightSim {
+        let mut sim = SearchlightSim::new(world, Vec3::ZERO, dummies, config);
+        for _ in 0..5 {
+            sim.tick(&SearchlightCommand::default(), DT);
+        }
+        sim.drain_feedback();
+        sim
+    }
+
+    fn pull(simple: bool) -> SearchlightCommand {
+        SearchlightCommand {
+            fire: true,
+            simple,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// The configured offset in world axes for a level view facing +Z, where right is -X.
+    fn level_offset(config: &SimConfig) -> Vec3 {
+        let muzzle = config.muzzle;
+        Vec3::new(-muzzle.side(), -muzzle.down(), muzzle.forward())
+    }
+
+    fn near(a: Vec3, b: Vec3, tolerance: f32) -> bool {
+        a.distance(b) < tolerance
+    }
+
+    fn impacts(feedback: &[Feedback]) -> Vec<Vec3> {
+        feedback
+            .iter()
+            .filter_map(|fb| match fb {
+                Feedback::Impact { point, .. } => Some(*point),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn hits(feedback: &[Feedback]) -> Vec<(u16, BodyPart)> {
+        feedback
+            .iter()
+            .filter_map(|fb| match fb {
+                Feedback::Hit { target, part, .. } => Some((*target, *part)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Fires `simple` or in flight and returns the feedback until the shot has landed: the firing
+    /// tick alone in Simple, else every tick until no round is in the air.
+    fn shoot(sim: &mut SearchlightSim, simple: bool) -> Vec<Feedback> {
+        if simple {
+            sim.tick(&pull(true), DT);
+            sim.drain_feedback()
+        } else {
+            run_until_settled(sim, &pull(false))
+        }
+    }
+
+    #[test]
+    fn a_fired_round_starts_right_of_below_and_ahead_of_the_eye() {
+        let config = config();
+        let offset = config.muzzle;
+        let mut sim = settled(long_floor(), &[], config);
+        let eye = sim.player_eye();
+
+        sim.tick(&pull(false), DT);
+
+        let &[trace] = sim.round_traces() else {
+            panic!("expected one trace: {:?}", sim.round_traces());
+        };
+        let from = trace.from - eye;
+        assert!(
+            (-from.x - offset.side()).abs() < 1e-4,
+            "right of the eye (-X facing +Z) by {}, got {from:?}",
+            offset.side()
+        );
+        assert!(
+            (-from.y - offset.down()).abs() < 1e-4,
+            "below the eye by {}, got {from:?}",
+            offset.down()
+        );
+        assert!(
+            (from.z - offset.forward()).abs() < 1e-4,
+            "ahead of the eye by {}, got {from:?}",
+            offset.forward()
+        );
+        let in_flight = sim.rounds_in_flight();
+        assert_eq!(in_flight.len(), 1);
+        assert!(near(in_flight[0].flight.position, trace.from, 1e-4));
+    }
+
+    #[test]
+    fn a_settled_simple_shot_strikes_the_crosshair_point_at_each_distance() {
+        for distance in [5.0, 20.0, 50.0] {
+            let wall = (
+                Vec3::new(-10.0, 0.0, distance),
+                Vec3::new(10.0, 4.0, distance + 0.5),
+            );
+            let mut sim = settled(world_with(&[FLOOR, wall]), &[], config());
+            let eye = sim.player_eye();
+
+            let feedback = shoot(&mut sim, true);
+
+            let struck = impacts(&feedback);
+            assert_eq!(struck.len(), 1, "{distance} m: {feedback:?}");
+            let crosshair_point = Vec3::new(eye.x, eye.y, distance);
+            assert!(
+                near(struck[0], crosshair_point, 0.01),
+                "{distance} m: struck {:?}, the crosshair is on {crosshair_point:?}",
+                struck[0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_settled_flying_round_lands_on_the_crosshair_point_less_its_drop() {
+        let distance = 20.0;
+        let wall = (
+            Vec3::new(-10.0, 0.0, distance),
+            Vec3::new(10.0, 4.0, distance + 0.5),
+        );
+        let mut sim = settled(world_with(&[FLOOR, wall]), &[], config());
+        let eye = sim.player_eye();
+
+        let feedback = shoot(&mut sim, false);
+
+        let struck = impacts(&feedback);
+        assert_eq!(struck.len(), 1, "{feedback:?}");
+        // The test round leaves at 940 m/s and the 1/s drag sheds under 5% over 20 m, so it
+        // never travels slower than this on the way; the longest flight gives the largest drop.
+        let slowest_speed = 900.0_f32;
+        let drop = 0.5 * 18.0 * (distance / slowest_speed).powi(2);
+        assert!(
+            (struck[0].x - eye.x).abs() < 0.01,
+            "off the crosshair sideways: {:?}",
+            struck[0]
+        );
+        assert!(
+            struck[0].y <= eye.y + 0.01 && struck[0].y >= eye.y - drop - 0.01,
+            "struck at height {}, the crosshair is at {} with {drop} m of drop",
+            struck[0].y,
+            eye.y
+        );
+        assert!((struck[0].z - distance).abs() < 0.01, "{:?}", struck[0]);
+    }
+
+    #[test]
+    fn a_shot_aimed_at_a_dummys_head_hits_its_head_in_both_modes() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            let mut sim = settled(world_with(&[FLOOR]), &[Vec3::new(0.0, 0.0, 20.0)], config());
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(hits(&feedback), [(0, BodyPart::Head)], "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_muzzle_inside_a_wall_lip_the_eye_clears_strikes_the_lip_at_once() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            let config = config();
+            let offset = level_offset(&config);
+            let lip = (Vec3::new(-5.0, 0.0, 0.5), Vec3::new(5.0, 1.5, 1.5));
+            let dummy = Vec3::new(0.0, 0.0, 10.0);
+            let mut sim = settled(world_with(&[FLOOR, lip]), &[dummy], config);
+            let eye = sim.player_eye();
+            let health = sim.dummy_body(0).expect("a dummy stands").health();
+            assert!(eye.y > 1.5, "the eye clears the lip: {eye:?}");
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(hits(&feedback), [], "{mode}: the dummy was hit");
+            assert_eq!(
+                sim.dummy_body(0).expect("a dummy stands").health(),
+                health,
+                "{mode}"
+            );
+            let struck = impacts(&feedback);
+            assert_eq!(struck.len(), 1, "{mode}: {feedback:?}");
+            let along = (0.5 - eye.z) / offset.z;
+            let on_the_lip = eye + offset * along;
+            assert!(
+                near(struck[0], on_the_lip, 0.01),
+                "{mode}: struck {:?}, the eye-to-muzzle line meets the lip at {on_the_lip:?}",
+                struck[0]
+            );
+            if simple {
+                assert!(sim.rounds_in_flight().is_empty(), "{mode}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_muzzle_past_a_wall_the_player_hugs_strikes_the_wall_at_once() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            let config = config();
+            let offset = level_offset(&config);
+            let wall = (Vec3::new(-5.0, 0.0, 0.43), Vec3::new(5.0, 4.0, 0.53));
+            let dummy = Vec3::new(0.0, 0.0, 3.0);
+            let mut sim = settled(world_with(&[FLOOR, wall]), &[dummy], config);
+            let eye = sim.player_eye();
+            let health = sim.dummy_body(0).expect("a dummy stands").health();
+            assert!(offset.z > 0.53, "the muzzle is past the wall");
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(hits(&feedback), [], "{mode}: the dummy was hit");
+            assert_eq!(
+                sim.dummy_body(0).expect("a dummy stands").health(),
+                health,
+                "{mode}"
+            );
+            let struck = impacts(&feedback);
+            assert_eq!(struck.len(), 1, "{mode}: {feedback:?}");
+            let on_the_near_face = eye + offset * ((0.43 - eye.z) / offset.z);
+            assert!(
+                near(struck[0], on_the_near_face, 0.01),
+                "{mode}: struck {:?}, the eye-to-muzzle line meets the near face at {on_the_near_face:?}",
+                struck[0]
+            );
+            if simple {
+                assert!(sim.rounds_in_flight().is_empty(), "{mode}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_lip_several_metres_out_that_the_eye_line_clears_takes_the_aimed_round() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            let config = config();
+            let offset = level_offset(&config);
+            let lip = (
+                Vec3::new(-5.0, 0.0, 3.0),
+                Vec3::new(5.0, config.character_body.standing.eye_height - 0.1, 4.0),
+            );
+            let dummy = Vec3::new(0.0, 0.0, 10.0);
+            let mut sim = settled(world_with(&[FLOOR, lip]), &[dummy], config);
+            let eye = sim.player_eye();
+            assert!(eye.y > lip.1.y, "the eye line clears the lip: {eye:?}");
+            let health = sim.dummy_body(0).expect("a dummy stands").health();
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(hits(&feedback), [], "{mode}: the dummy was hit");
+            assert_eq!(
+                sim.dummy_body(0).expect("a dummy stands").health(),
+                health,
+                "{mode}"
+            );
+            let struck = impacts(&feedback);
+            assert_eq!(struck.len(), 1, "{mode}: {feedback:?}");
+            // The crosshair is on the dummy's head, whose front face is 0.12 m short of 10 m.
+            let muzzle = eye + offset;
+            let aim = Vec3::new(eye.x, eye.y, 10.0 - 0.12);
+            let on_the_lip = muzzle + (aim - muzzle) * ((3.0 - muzzle.z) / (aim.z - muzzle.z));
+            assert!(
+                near(struck[0], on_the_lip, 0.02),
+                "{mode}: struck {:?}, the muzzle-to-aim line meets the lip at {on_the_lip:?}",
+                struck[0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_turned_and_pitched_view_places_the_muzzle_in_its_own_basis() {
+        let config = config();
+        let offset = config.muzzle;
+        let mut sim = settled(long_floor(), &[], config);
+        let (yaw, pitch) = (std::f32::consts::FRAC_PI_2, 0.3_f32);
+        sim.tick(
+            &SearchlightCommand {
+                movement: CharacterCommand {
+                    yaw_delta: yaw,
+                    pitch_delta: pitch,
+                    ..CharacterCommand::default()
+                },
+                ..SearchlightCommand::default()
+            },
+            DT,
+        );
+        sim.drain_feedback();
+        let state = sim.player();
+        let forward = first_person_view(&state, &state, 1.0, (0.0, 0.0)).forward;
+        let eye = sim.player_eye();
+        assert!(
+            forward.x > 0.9 && forward.y > 0.25,
+            "the view turned to +X and looks up: {forward:?}"
+        );
+
+        sim.tick(&pull(false), DT);
+
+        // Hand-computed: at yaw 90 degrees the view faces +X, so right (forward x Y) is +Z; the
+        // pitch tips forward up and the view's up back toward -X.
+        let (sin, cos) = (pitch.sin(), pitch.cos());
+        let forward = Vec3::new(cos, sin, 0.0);
+        let right = Vec3::new(0.0, 0.0, 1.0);
+        let up = Vec3::new(-sin, cos, 0.0);
+        let expected =
+            eye + right * offset.side() - up * offset.down() + forward * offset.forward();
+        let &[trace] = sim.round_traces() else {
+            panic!("expected one trace: {:?}", sim.round_traces());
+        };
+        assert!(
+            near(trace.from, expected, 1e-4),
+            "left from {:?}, expected {expected:?}",
+            trace.from
+        );
+    }
+
+    #[test]
+    fn a_near_miss_is_counted_along_the_muzzle_line_not_the_eye_line() {
+        let mut config = config();
+        config.enemy.near_miss_radius = 1.5;
+        config.enemy.sight_range = 0.5;
+        config.enemy.patrol_speed = 0.0;
+        // Nothing is under the crosshair, so the shot runs from the muzzle toward the point 100 m
+        // out. At the enemy's 12 m the eye line passes 1.53 m from its centre (outside the
+        // 1.5 m radius) and the muzzle line 1.34 m from it (inside).
+        let enemy = Vec3::new(-1.35, 0.0, 12.0);
+        let arena = crate::test_support::arena_with(&[], Vec3::ZERO, &[enemy], &[enemy]);
+        let mut sim = SearchlightSim::start(arena, config);
+        for _ in 0..5 {
+            sim.tick(&SearchlightCommand::default(), DT);
+        }
+        sim.drain_feedback();
+
+        sim.tick(&pull(true), DT);
+
+        let target = &sim.targets[sim.dummy_count];
+        assert!(
+            target.near_misses > 0 || target.under_fire.is_some(),
+            "the shot from the muzzle passed the enemy within its radius and was not counted"
+        );
+    }
+
+    #[test]
+    fn with_nothing_under_the_crosshair_the_round_flies_through_the_convergence_point() {
+        let config = config();
+        let offset = level_offset(&config);
+        let mut sim = settled(long_floor(), &[], config);
+        let eye = sim.player_eye();
+
+        sim.tick(&pull(false), DT);
+
+        let &[trace] = sim.round_traces() else {
+            panic!("expected one trace: {:?}", sim.round_traces());
+        };
+        let muzzle = eye + offset;
+        let convergence_point = eye + Vec3::Z * 100.0;
+        let heading = trace.heading.normalize();
+        let to_point = convergence_point - muzzle;
+        assert!(to_point.dot(heading) > 0.0, "{heading:?}");
+        let miss = to_point.cross(heading).length();
+        assert!(
+            miss < 1e-3,
+            "the heading {heading:?} from {muzzle:?} passes {miss} m from {convergence_point:?}"
+        );
+    }
+
+    #[test]
+    fn a_leaned_muzzle_turns_with_the_view_roll() {
+        for side in [LeanSide::Right, LeanSide::Left] {
+            let config = config();
+            let tuning = config.lean;
+            let offset = level_offset(&config);
+            let mut sim = settled(long_floor(), &[], config);
+            let leaning = SearchlightCommand {
+                lean: Some(side),
+                ..SearchlightCommand::default()
+            };
+            for _ in 0..40 {
+                sim.tick(&leaning, DT);
+            }
+            sim.drain_feedback();
+
+            sim.tick(
+                &SearchlightCommand {
+                    fire: true,
+                    ..leaning
+                },
+                DT,
+            );
+
+            let lean = sim.player_lean();
+            assert_eq!(lean.amount().abs(), 1.0, "{side:?}: a full lean");
+            let &[trace] = sim.round_traces() else {
+                panic!("expected one trace: {:?}", sim.round_traces());
+            };
+            let rolled = Quat::from_axis_angle(Vec3::Z, lean.roll(&tuning)) * offset;
+            let expected = sim.player_eye() + rolled;
+            assert!(
+                near(trace.from, expected, 1e-4),
+                "{side:?}: left from {:?}, expected {expected:?}",
+                trace.from
+            );
+        }
+    }
+
+    /// A sim whose eye is level with the centre of dummy 0's torso, the player at the origin
+    /// facing +Z and the dummy standing on `z`, with a wall 3 m out behind it.
+    fn torso_level_sim_with_dummy_at(z: f32) -> SearchlightSim {
+        let mut config = config();
+        crate::test_support::set_eye_above_centre(&mut config, 0.25);
+        let behind = (Vec3::new(-5.0, 0.0, 3.0), Vec3::new(5.0, 4.0, 3.5));
+        settled(
+            world_with(&[FLOOR, behind]),
+            &[Vec3::new(0.0, 0.0, z)],
+            config,
+        )
+    }
+
+    #[test]
+    fn a_muzzle_inside_a_body_at_point_blank_hits_that_body_once_and_nothing_behind_it() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            // The torso's front face is 0.12 m short of the dummy's centre: 0.6 m from the eye.
+            let mut sim = torso_level_sim_with_dummy_at(0.72);
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(
+                hits(&feedback),
+                [(0, BodyPart::Torso)],
+                "{mode}: {feedback:?}"
+            );
+            assert_eq!(impacts(&feedback), [], "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_body_nearer_than_the_floor_but_beyond_the_muzzle_is_hit() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            // The torso's front face is 0.95 m out: past the muzzle (0.87 m), short of the 1 m
+            // floor, so the aim point is clamped to 1 m, inside the body.
+            let mut sim = torso_level_sim_with_dummy_at(1.07);
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(
+                hits(&feedback),
+                [(0, BodyPart::Torso)],
+                "{mode}: {feedback:?}"
+            );
+            assert_eq!(impacts(&feedback), [], "{mode}");
+        }
+    }
+
+    /// Fires from a view pitched by `pitch_delta` (clamped by the sim) standing in the open and
+    /// returns the first trace of the round when it flies, with all feedback until it landed.
+    fn fire_pitched(pitch_delta: f32, simple: bool) -> (Option<RoundTrace>, Vec<Feedback>) {
+        let mut sim = settled(world_with(&[FLOOR]), &[], config());
+        let look = SearchlightCommand {
+            movement: CharacterCommand {
+                pitch_delta,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&look, DT);
+        sim.drain_feedback();
+        sim.tick(&pull(simple), DT);
+        let first = sim.round_traces().first().copied();
+        let mut feedback = sim.drain_feedback();
+        for _ in 0..600 {
+            if sim.rounds_in_flight().is_empty() {
+                break;
+            }
+            sim.tick(&SearchlightCommand::default(), DT);
+            feedback.extend(sim.drain_feedback());
+        }
+        (first, feedback)
+    }
+
+    #[test]
+    fn looking_straight_down_the_round_strikes_the_floor_not_the_player() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            let (first, feedback) = fire_pitched(-10.0, simple);
+
+            if let Some(trace) = first {
+                assert!(
+                    trace.from.is_finite() && trace.heading.is_finite(),
+                    "{mode}: {trace:?}"
+                );
+            } else {
+                assert!(simple, "{mode}: no round flew");
+            }
+            let struck = impacts(&feedback);
+            assert_eq!(struck.len(), 1, "{mode}: {feedback:?}");
+            assert!(struck[0].is_finite(), "{mode}: {:?}", struck[0]);
+            assert!(
+                struck[0].y.abs() < 0.05,
+                "{mode}: not on the floor: {:?}",
+                struck[0]
+            );
+            assert!(
+                struck[0].x.abs() < 2.0 && struck[0].z.abs() < 2.0,
+                "{mode}: not below the player: {:?}",
+                struck[0]
+            );
+            assert_eq!(hits(&feedback), [], "{mode}");
+        }
+    }
+
+    #[test]
+    fn looking_straight_up_the_round_flies_with_a_finite_heading() {
+        let (first, _) = fire_pitched(10.0, false);
+
+        let trace = first.expect("a round flew");
+        assert!(trace.from.is_finite(), "{trace:?}");
+        assert!(
+            trace.heading.is_finite() && trace.heading.length() > 0.0,
+            "{trace:?}"
+        );
+        assert!(trace.heading.normalize().y > 0.99, "{trace:?}");
+    }
+
+    #[test]
+    fn looking_straight_up_a_simple_shot_is_finite_and_strikes_nothing() {
+        let (_, feedback) = fire_pitched(10.0, true);
+
+        assert!(feedback.contains(&Feedback::Fired), "{feedback:?}");
+        assert_eq!(impacts(&feedback), []);
+        assert_eq!(hits(&feedback), []);
+    }
+
+    #[test]
+    fn a_turned_and_fully_leaned_simple_shot_strikes_the_crosshair_point() {
+        let mut sim = settled(
+            world_with(&[
+                FLOOR,
+                (Vec3::new(10.0, 0.0, -10.0), Vec3::new(10.5, 4.0, 10.0)),
+            ]),
+            &[],
+            config(),
+        );
+        let turn_and_lean = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: std::f32::consts::FRAC_PI_2,
+                ..CharacterCommand::default()
+            },
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&turn_and_lean, DT);
+        let leaning = SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..40 {
+            sim.tick(&leaning, DT);
+        }
+        sim.drain_feedback();
+        assert_eq!(sim.player_lean().amount(), 1.0, "a full lean");
+        let eye = sim.player_eye();
+
+        sim.tick(
+            &SearchlightCommand {
+                fire: true,
+                simple: true,
+                ..leaning
+            },
+            DT,
+        );
+
+        let feedback = sim.drain_feedback();
+        let struck = impacts(&feedback);
+        assert_eq!(struck.len(), 1, "{feedback:?}");
+        let crosshair_point = Vec3::new(10.0, eye.y, eye.z);
+        assert!(
+            near(struck[0], crosshair_point, 0.01),
+            "struck {:?}, the crosshair is on {crosshair_point:?}",
+            struck[0]
+        );
+    }
+
+    #[test]
+    fn a_moving_shot_scatters_around_the_muzzle_to_crosshair_line() {
+        let mut config = config();
+        // Narrower than the 0.01 rad between the eye line and the muzzle line at the wall, so a
+        // shot scattered around the wrong line is outside the spread every time.
+        config.accuracy.walk_spread = 0.005;
+        // Rapid fire would widen the cone past that gap; this test is about walking spread.
+        config.accuracy.per_shot = 0.0;
+        let offset = level_offset(&config);
+        let wall = (Vec3::new(-30.0, 0.0, 30.0), Vec3::new(30.0, 4.0, 30.5));
+        let mut sim = settled(world_with(&[FLOOR, wall]), &[], config);
+        let stride = |fire: bool| SearchlightCommand {
+            movement: CharacterCommand {
+                forward: 1.0,
+                ..CharacterCommand::default()
+            },
+            fire,
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..10 {
+            sim.tick(&stride(false), DT);
+        }
+        let mut shots = 0;
+        let mut widest = 0.0_f32;
+
+        for _ in 0..150 {
+            sim.tick(&stride(true), DT);
+            if !sim.drain_feedback().contains(&Feedback::Fired) {
+                continue;
+            }
+            shots += 1;
+            let eye = sim.player_eye();
+            let line = (Vec3::new(eye.x, eye.y, 30.0) - (eye + offset)).normalize();
+            let shot = sim
+                .rounds_in_flight()
+                .last()
+                .expect("a round fired this tick is in the air")
+                .flight
+                .velocity
+                .normalize();
+            let angle = shot.dot(line).clamp(-1.0, 1.0).acos();
+            assert!(
+                angle <= sim.player_spread() + 1e-4,
+                "shot {shots}: {angle} rad off the muzzle line, spread {}",
+                sim.player_spread()
+            );
+            widest = widest.max(angle);
+        }
+
+        assert!(shots >= 30, "only {shots} shots fired");
+        assert!(widest > 0.0, "a walking shot never scattered");
+    }
+
+    #[test]
+    fn use_still_reaches_from_the_eye() {
+        let post = |distance: f32| {
+            (
+                Vec3::new(-0.3, 0.0, distance),
+                Vec3::new(0.3, 2.0, distance + 0.4),
+            )
+        };
+        let sim_with_post = |distance: f32| {
+            let arena = arena_with_controls(&[], Vec3::ZERO, &[], &[], &[post(distance)]);
+            let mut sim = SearchlightSim::with_start(arena, config(), Start::Empty);
+            sim.tick(&SearchlightCommand::default(), DT);
+            sim
+        };
+        let within = sim_with_post(1.95);
+        let beyond = sim_with_post(2.1);
+
+        let (origin, _, strike) = within
+            .use_ray(USE_REACH)
+            .expect("a living player has a use ray");
+
+        assert_eq!(origin, within.player_eye());
+        let strike = strike.expect("the post is within reach of the eye");
+        assert!(
+            (strike.distance - 1.95).abs() < 1e-3,
+            "measured from the eye, not the muzzle: {}",
+            strike.distance
+        );
+        assert_eq!(within.use_target(), Some(UseTarget::Control(0)));
+        assert_eq!(beyond.control_in_reach(), None, "2.1 m from the eye");
+        assert_eq!(beyond.use_target(), None);
     }
 }

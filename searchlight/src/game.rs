@@ -10,15 +10,17 @@ use glam::{Affine3A, Mat3, Mat4, Quat, Vec3};
 use moho_app::{Event, EventContext, FrameContext, Game, InitContext, TickContext, WindowMode};
 use moho_audio::AudioSystem;
 use moho_input::action_map::{ActionMap, handle_device_event, handle_window_event};
-use moho_input::bindings::{Binding, Input};
+use moho_input::bindings::{Input, Modifiers, Trigger};
 use moho_input::key::Key;
 use moho_physics::{CharacterBody, CharacterState, HitVolume, first_person_view};
 use moho_render_api::{
     InstanceGpu, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, RenderMaterial,
-    Renderable, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource, UiTextureId,
-    UiTextureSet, UiVertex, WorldMesh, WorldMeshId,
+    Renderable, TextureId, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource,
+    UiTextureId, UiTextureSet, UiVertex, WorldMesh, WorldMeshId,
 };
-use moho_renderer::{EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle};
+use moho_renderer::{
+    EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
+};
 use searchlight_rules::{Grade, GravityScale, Lean, LeanSide};
 use winit::event::WindowEvent;
 use winit::window::{CursorGrabMode, Window};
@@ -26,8 +28,8 @@ use winit::window::{CursorGrabMode, Window};
 use moho_core::prefs::Prefs;
 use moho_ui_shell::host::input_of;
 use moho_ui_shell::{
-    Anchor, EngineSettings, ItemLists, ListId, MenuEvent, Routing, ScreenText, Slot, UiLayers,
-    UiShell, apply_engine_command, apply_engine_settings,
+    Anchor, EngineSettings, ItemLists, ListId, MenuEvent, MenuItem, Routing, ScreenText, Slot,
+    UiLayers, UiShell, apply_engine_command, apply_engine_settings,
 };
 
 use crate::aim::{Magnification, aimed_fov_y, look_scale};
@@ -37,6 +39,7 @@ use crate::console_commands::{self, ConsoleCommand, GodModeArg, HeadBobArg, Simp
 use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
+use crate::fp_body::{Drawn, HeldModels, frame_pose, magazine_transform, rifle_transform};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
 use crate::input::{
@@ -46,18 +49,21 @@ use crate::input::{
 use crate::inventory;
 use crate::lean::{lean_offset, rolled_view_matrix};
 use crate::menu::{
-    MenuAction, conflict_screen, controls_rows, controls_screen, main_screen, pause_screen,
+    MenuAction, conflict_screen, controls_rows_with, controls_screen, main_screen, pause_screen,
     settings_categories_screen, settings_page,
 };
 use crate::menu_feed::{MenuCamera, MenuFeed};
 use crate::mode::ArenaMode;
 use crate::sim::{
     CarrySheet, Feedback, RoundTrace, SearchlightSim, UseTarget, dummy_at, dummy_hit_volumes_of,
+    standing_floor,
 };
 use crate::tag::SurfaceTag;
 use crate::tuning::{SHIPPED_BODY, STRIP_FADE_TICKS};
 use crate::{TICK_HZ, hud};
 
+/// The note on a Controls row whose edit was refused as reserved.
+const REFUSED_NOTE: &str = "That input can't be bound";
 /// Ticks a struck dummy segment stays lit.
 const FLASH_TICKS: u32 = TICK_HZ / 6;
 /// Dummy segment mesh ids start here, clear of the arena's (which count up from 0).
@@ -474,6 +480,61 @@ fn grab_cursor(window: &Window) {
     }
 }
 
+/// The player's body, the rifle and the magazine take mesh ids counting up from here, clear of
+/// the arena's, the dummies', the enemies', the controls' and the bodies'.
+const HELD_MESH_BASE: u64 = 5 << 32;
+
+/// The next mesh and texture ids a staged model takes.
+#[derive(Debug)]
+struct StagedIds {
+    mesh: u64,
+    texture: u64,
+}
+
+/// One mesh of a staged model: its id, material and base-colour texture.
+#[derive(Clone, Copy, Debug)]
+struct StagedMesh {
+    id: WorldMeshId,
+    material: u32,
+    texture: Option<TextureId>,
+}
+
+impl StagedMesh {
+    /// Places this mesh at `transform` for the frame, with its texture when it has one.
+    fn place(self, world: &mut WorldMeshes, transform: Affine3A) {
+        match self.texture {
+            Some(texture) => world.place_textured(self.id, transform, self.material, texture),
+            None => world.place(self.id, transform, self.material),
+        }
+    }
+}
+
+/// A model uploaded to the scene, one [`StagedMesh`] per mesh in order.
+#[derive(Debug)]
+struct StagedModel {
+    model: Arc<moho_level::Model>,
+    meshes: Vec<StagedMesh>,
+}
+
+impl StagedModel {
+    /// Places every mesh at rest under `root`.
+    fn place(&self, world: &mut WorldMeshes, root: Affine3A) {
+        for (index, transform) in self.model.placements(root) {
+            self.meshes[index].place(world, transform);
+        }
+    }
+}
+
+/// The player's body holding the rifle, as uploaded to the scene.
+#[derive(Debug)]
+struct HeldStage {
+    body: StagedModel,
+    rifle: StagedModel,
+    magazine: StagedModel,
+    /// The body's joint palette, refilled each frame.
+    palette: Vec<Affine3A>,
+}
+
 /// Everything drawn or heard; the sim knows nothing of it.
 #[derive(Debug)]
 struct Stage {
@@ -513,6 +574,8 @@ struct Stage {
     cursor_captured: bool,
     /// Hit-volume outlines are in the scene.
     outlines_placed: bool,
+    /// The player's body holding the rifle, when the game draws one.
+    held: Option<HeldStage>,
     /// Times the cursor was captured, windowed or not, so tests can see it.
     #[cfg(test)]
     cursor_captures: u32,
@@ -631,9 +694,116 @@ impl Stage {
             ))),
             cursor_captured: false,
             outlines_placed: false,
+            held: None,
             #[cfg(test)]
             cursor_captures: 0,
         }
+    }
+
+    /// Uploads every mesh and base-colour image of the player's body, the rifle and the
+    /// magazine, skinned meshes with their skins, to be placed each frame.
+    fn add_held_body(&mut self, held: HeldModels) {
+        let mut next = StagedIds {
+            mesh: HELD_MESH_BASE,
+            texture: 0,
+        };
+        let body = self.stage_model(held.body, &mut next);
+        let rifle = self.stage_model(held.rifle, &mut next);
+        let magazine = self.stage_model(held.magazine, &mut next);
+        self.held = Some(HeldStage {
+            body,
+            rifle,
+            magazine,
+            palette: Vec::new(),
+        });
+    }
+
+    /// Uploads `model`'s images and meshes under the ids `next` hands out.
+    fn stage_model(&mut self, model: Arc<moho_level::Model>, next: &mut StagedIds) -> StagedModel {
+        let materials: Vec<u32> = model
+            .meshes()
+            .iter()
+            .map(|mesh| {
+                self.scene
+                    .material_table
+                    .find_or_push(model.material_of(mesh))
+            })
+            .collect();
+        let world = self.scene.world_meshes_mut();
+        let textures: Vec<TextureId> = model
+            .images()
+            .iter()
+            .map(|image| {
+                let id = TextureId(next.texture);
+                next.texture += 1;
+                world.upsert_texture(id, image.image.clone());
+                id
+            })
+            .collect();
+        let mut meshes = Vec::with_capacity(model.meshes().len());
+        for (mesh, material) in model.meshes().iter().zip(materials) {
+            let id = WorldMeshId(next.mesh);
+            next.mesh += 1;
+            let upload = match &mesh.skin {
+                Some(skin) => mesh
+                    .mesh
+                    .clone()
+                    .with_skin(skin.joints.clone(), skin.weights.clone())
+                    .expect(
+                        "the loader gives each vertex of a skinned mesh its joints and weights",
+                    ),
+                None => mesh.mesh.clone(),
+            };
+            world.upsert_movable(id, upload);
+            meshes.push(StagedMesh {
+                id,
+                material,
+                texture: model
+                    .material_of(mesh)
+                    .base_colour_image
+                    .map(|image| textures[image]),
+            });
+        }
+        StagedModel { model, meshes }
+    }
+
+    /// Places the player's body as this frame draws it from `drawn`, skinned meshes with their
+    /// palette, and the rifle in its hand with the magazine in it. Nothing without a held body
+    /// or a sim posing one.
+    fn place_held_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
+        let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
+            return;
+        };
+        let body = &held.body.model;
+        let pose = frame_pose(
+            body,
+            animator,
+            drawn,
+            sim.held_body_tuning(),
+            sim.lean_tuning(),
+        );
+        let world = self.scene.world_meshes_mut();
+        for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
+            match &mesh.skin {
+                Some(skin) => {
+                    pose.write_palette(body, skin.skin, &mut held.palette);
+                    world.place_skinned(
+                        staged.id,
+                        pose.root(),
+                        staged.material,
+                        staged.texture,
+                        &held.palette,
+                    );
+                }
+                None => staged.place(world, pose.world(mesh.node)),
+            }
+        }
+        let rifle_root = rifle_transform(body, &pose, &held.rifle.model)
+            .expect("with_held_body checked the body's hold and the rifle's grip");
+        held.rifle.place(world, rifle_root);
+        let magazine_root = magazine_transform(rifle_root, &held.rifle.model, &held.magazine.model)
+            .expect("with_held_body checked the rifle's socket and the magazine's attach");
+        held.magazine.place(world, magazine_root);
     }
 
     /// Captures the cursor for mouse look, if there is a window to capture it in.
@@ -1082,6 +1252,10 @@ pub struct SearchlightGame {
     queued_inventory: Option<InventoryCommand>,
     /// The bindings being edited while the Controls page is open.
     controls: Option<ControlsDraft>,
+    /// The action whose details the Controls page shows; at most one.
+    open_action: Option<SearchlightAction>,
+    /// The action whose last edit was refused as reserved; its row notes it on the next refresh.
+    refused: Option<SearchlightAction>,
     /// Ticks the rig strip stays up after the last trigger.
     strip_ticks_left: u32,
     /// Outlines of every character's hit volumes are drawn; session state, off at every launch.
@@ -1118,6 +1292,8 @@ impl SearchlightGame {
             pending_settings: None,
             queued_inventory: None,
             controls: None,
+            open_action: None,
+            refused: None,
             strip_ticks_left: 0,
             hit_volumes: false,
         }
@@ -1318,6 +1494,7 @@ impl SearchlightGame {
                 }
                 MenuEvent::Chosen(MenuAction::Controls) => {
                     let draft = ControlsDraft::new(self.input.bindings());
+                    self.open_action = None;
                     self.stage.shell().menu_mut().push(controls_screen(&draft));
                     self.controls = Some(draft);
                 }
@@ -1329,6 +1506,12 @@ impl SearchlightGame {
                     self.show_controls();
                 }
                 MenuEvent::Chosen(MenuAction::Rebind(_)) => {}
+                MenuEvent::Chosen(MenuAction::ResetAction(action)) => {
+                    if let Some(draft) = &mut self.controls {
+                        draft.reset(action);
+                    }
+                    self.show_controls();
+                }
                 MenuEvent::Chosen(MenuAction::Back) if self.screen == Screen::Inventory => {
                     self.close_inventory();
                 }
@@ -1337,6 +1520,7 @@ impl SearchlightGame {
                 }
                 MenuEvent::Chosen(MenuAction::Back) => {
                     self.controls = None;
+                    self.open_action = None;
                     self.stage.shell().menu_mut().pop();
                 }
                 MenuEvent::Chosen(MenuAction::Replace) => self.answer_conflict(true),
@@ -1348,6 +1532,7 @@ impl SearchlightGame {
                     item: MenuAction::Item(row),
                     from,
                     to,
+                    at: _,
                 } => self.queue_move(row, from, to),
                 MenuEvent::Captured {
                     action: MenuAction::Rebind(action),
@@ -1364,9 +1549,28 @@ impl SearchlightGame {
                     self.show_controls();
                 }
                 MenuEvent::Captured { .. } | MenuEvent::Cleared { .. } => self.show_controls(),
-                MenuEvent::DetailsToggled { .. }
-                | MenuEvent::Picked { .. }
-                | MenuEvent::ModeChosen { .. } => {}
+                MenuEvent::ModeChosen { action, mode } => {
+                    if let (MenuAction::Rebind(action), Some(draft)) = (action, &mut self.controls)
+                    {
+                        draft.set_mode(action, mode);
+                    }
+                    self.show_controls();
+                }
+                MenuEvent::DetailsToggled {
+                    action: MenuAction::Rebind(action),
+                } => {
+                    self.open_action = (self.open_action != Some(action)).then_some(action);
+                    self.show_controls();
+                }
+                MenuEvent::Picked {
+                    action: MenuAction::Rebind(action),
+                    slot,
+                    trigger,
+                    modifiers,
+                } => self.picked(action, slot, trigger, modifiers),
+                MenuEvent::DetailsToggled { .. } | MenuEvent::Picked { .. } => {
+                    self.show_controls();
+                }
                 MenuEvent::ActionPicked {
                     action: MenuAction::ItemAction(inventory::ItemAction::Wear),
                     item: MenuAction::Item(row),
@@ -1383,7 +1587,20 @@ impl SearchlightGame {
     /// Shows the Controls page's rows from the draft.
     fn show_controls(&mut self) {
         if let Some(draft) = &self.controls {
-            let rows = controls_rows(draft);
+            let mut rows = controls_rows_with(draft, self.open_action);
+            if let Some(refused) = self.refused.take() {
+                for row in &mut rows {
+                    if let MenuItem::Control {
+                        action: MenuAction::Rebind(action),
+                        note,
+                        ..
+                    } = row
+                        && *action == refused
+                    {
+                        *note = Some(REFUSED_NOTE.to_owned());
+                    }
+                }
+            }
             self.stage.shell().menu_mut().set_items(rows);
         }
     }
@@ -1394,12 +1611,44 @@ impl SearchlightGame {
         let Some(draft) = &mut self.controls else {
             return;
         };
-        if let Capture::Conflict { by, .. } = draft.capture(action, slot, input) {
-            let dialog = conflict_screen(&Binding::from(input).label(), label(by));
-            self.stage.shell().menu_mut().push(dialog);
+        let outcome = draft.capture(action, slot, input);
+        self.answer_edit(action, outcome);
+    }
+
+    /// Stages the kind and modifiers a picker chose for `action`'s `slot`.
+    fn picked(
+        &mut self,
+        action: SearchlightAction,
+        slot: Slot,
+        trigger: Trigger,
+        modifiers: Modifiers,
+    ) {
+        let Some(draft) = &mut self.controls else {
             return;
+        };
+        let outcome = draft.pick(action, slot, trigger, modifiers);
+        self.answer_edit(action, outcome);
+    }
+
+    /// Answers an edit of `action`'s row: a conflict opens the dialog, a refusal is noted on the
+    /// row, anything else refreshes the page.
+    fn answer_edit(&mut self, action: SearchlightAction, outcome: Capture) {
+        match outcome {
+            Capture::Conflict { by, .. } => {
+                let held = self
+                    .controls
+                    .as_ref()
+                    .and_then(ControlsDraft::pending_binding)
+                    .map_or_else(String::new, moho_input::bindings::Binding::label);
+                let dialog = conflict_screen(&held, label(by));
+                self.stage.shell().menu_mut().push(dialog);
+            }
+            Capture::Reserved => {
+                self.refused = Some(action);
+                self.show_controls();
+            }
+            Capture::Set | Capture::Unchanged => self.show_controls(),
         }
-        self.show_controls();
     }
 
     /// Closes the conflict dialog, answers it through the draft and refreshes the Controls rows.
@@ -1709,16 +1958,19 @@ impl SearchlightGame {
         /// The use prompt that shows below the crosshair.
         enum Prompt {
             Use(ControlAction),
-            Search { searching: bool },
+            Search { steps: Option<u32> },
         }
 
         let sim = self.mode.sim();
         let live = self.screen == Screen::Playing && !dead;
-        let searching = live && sim.searching().is_some();
+        let steps = live
+            .then(|| sim.search_progress())
+            .flatten()
+            .map(|progress| hud::search_steps(progress.elapsed, progress.total));
         let prompt = match live.then(|| sim.use_target()).flatten() {
             Some(UseTarget::Control(index)) => self.mode.control_action(index).map(Prompt::Use),
-            Some(UseTarget::Body(_)) => Some(Prompt::Search { searching }),
-            None => searching.then_some(Prompt::Search { searching: true }),
+            Some(UseTarget::Body(_)) => Some(Prompt::Search { steps }),
+            None => steps.map(|steps| Prompt::Search { steps: Some(steps) }),
         };
         let mut texts: Vec<ScreenText> = prompt
             .map(|prompt| {
@@ -1730,7 +1982,7 @@ impl SearchlightGame {
                     .map_or_else(|| "unbound".to_owned(), |binding| binding.label());
                 match prompt {
                     Prompt::Use(action) => hud::use_prompt(&key, action),
-                    Prompt::Search { searching } => hud::search_prompt(&key, searching),
+                    Prompt::Search { steps } => hud::search_prompt(&key, steps),
                 }
             })
             .map(|text| ScreenText {
@@ -1797,6 +2049,20 @@ impl SearchlightGame {
         self
     }
 
+    /// Draws the player's body holding the rifle from `held`. The sim's mode needs the same body
+    /// ([`ArenaMode::with_player_body`]) for the pose to exist.
+    #[must_use]
+    ///
+    /// # Panics
+    /// When `held` fails [`HeldModels::check`], which [`crate::launch::load_held_models`] runs.
+    pub fn with_held_body(mut self, held: HeldModels) -> Self {
+        if let Err(error) = held.check() {
+            panic!("the held models were checked at launch: {error}");
+        }
+        self.stage.add_held_body(held);
+        self
+    }
+
     pub fn sim(&self) -> &SearchlightSim {
         self.mode.sim()
     }
@@ -1806,13 +2072,15 @@ impl SearchlightGame {
         self.listener
     }
 
-    /// The view matrix and eye the frame draws at `alpha` between ticks: the interpolated
-    /// pose with lean shift, head bob and lean roll.
-    fn frame_view(&self, alpha: f32) -> (Mat4, Vec3) {
+    /// The view matrix the frame draws at `alpha` between ticks, and where the view is: the
+    /// interpolated pose with lean shift, head bob and lean roll, turned by the pending look.
+    /// The drawn lean is the last tick's, the one the hit volumes take.
+    fn frame_view(&self, alpha: f32) -> (Mat4, Drawn) {
         let sim = self.mode.sim();
+        let current = sim.player();
         let view = first_person_view(
             &self.previous,
-            &sim.player(),
+            &current,
             alpha,
             look_to_turn(scale_look(self.input.pending_look(), self.aim_look_scale())),
         );
@@ -1823,9 +2091,17 @@ impl SearchlightGame {
         let bob = self.previous_bob.blend(self.bob, alpha);
         let eye =
             view.eye + lean_offset(yaw, amount * tuning.shift) + bob.offset(self.head_bob, yaw);
+        let centre = self.previous.position.lerp(current.position, alpha);
+        let drawn = Drawn {
+            yaw,
+            pitch: view.forward.y.clamp(-1.0, 1.0).asin(),
+            eye,
+            feet: standing_floor(sim.character_body(), centre),
+            lean: sim.player_lean(),
+        };
         (
             rolled_view_matrix(eye, view.forward, amount * tuning.roll),
-            eye,
+            drawn,
         )
     }
 
@@ -2081,7 +2357,7 @@ impl Game for SearchlightGame {
         }
         let feedback = self.mode.drain_feedback();
         self.settle_screen(&feedback);
-        let (view, eye) = self.frame_view(alpha);
+        let (view, drawn) = self.frame_view(alpha);
         self.listener = moho_audio::Listener::from_view(view);
         if let Some(audio) = ctx.audio() {
             audio.set_listener(self.listener);
@@ -2149,8 +2425,9 @@ impl Game for SearchlightGame {
         self.stage.show_tracers(alpha);
         self.stage.scene.effects_mut().advance(ctx.frame_dt);
         if let Some(renderer) = ctx.renderer() {
+            self.stage.place_held_body(self.mode.sim(), &drawn);
             let fov = self.play_fov_degrees();
-            self.stage.draw_at(renderer, (view, eye), fov);
+            self.stage.draw_at(renderer, (view, drawn.eye), fov);
         }
     }
 }
@@ -2777,6 +3054,13 @@ mod tests {
         column(instance, 3) + column(instance, 0)
     }
 
+    /// Where the configured muzzle sits from the eye of a player looking level along +Z, where
+    /// right is -X.
+    fn level_muzzle_offset() -> Vec3 {
+        let muzzle = tracer_config().muzzle;
+        Vec3::new(-muzzle.side(), -muzzle.down(), muzzle.forward())
+    }
+
     #[test]
     fn a_round_in_flight_has_one_tracer_at_its_interpolated_position() {
         let mut game = tracer_game(&[], tracer_config());
@@ -2786,7 +3070,7 @@ mod tests {
 
         tracer_frame(&mut game, &mut renderer, 0.5);
 
-        let muzzle = game.sim().player_eye();
+        let muzzle = game.sim().player_eye() + level_muzzle_offset();
         let [at_muzzle] = renderer.tracers.as_slice() else {
             panic!("{} tracers after the shot", renderer.tracers.len());
         };
@@ -3022,7 +3306,7 @@ mod tests {
         tick_with(&mut game, &mut clock, &pull_command());
         tracer_frame(&mut game, &mut renderer, 0.5);
 
-        let muzzle = game.sim().player_eye();
+        let muzzle = game.sim().player_eye() + level_muzzle_offset();
         let fresh: Vec<&InstanceGpu> = renderer
             .tracers
             .iter()
@@ -4944,7 +5228,8 @@ mod tests {
                 | MenuItem::Apply
                 | MenuItem::Control { .. }
                 | MenuItem::Details { .. }
-                | MenuItem::GameSlider(_) => None,
+                | MenuItem::GameSlider(_)
+                | MenuItem::GameChoice(_) => None,
             })
             .collect()
     }
@@ -6967,6 +7252,639 @@ mod tests {
         );
     }
 
+    use moho_input::bindings::{Modifiers, Trigger};
+    use moho_ui_shell::Chevron;
+
+    type DetailRow = (SearchlightAction, Slot, Trigger, Modifiers);
+
+    fn top_items(game: &SearchlightGame) -> Vec<MenuItem<MenuAction>> {
+        let mut shell = game.stage.shell();
+        let screen = shell.menu_mut().top().expect("a menu screen is open");
+        screen.items.clone()
+    }
+
+    /// The chevron every Controls row on the top screen shows, in row order.
+    fn chevrons(game: &SearchlightGame) -> Vec<(SearchlightAction, Chevron)> {
+        top_items(game)
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Control {
+                    action: MenuAction::Rebind(action),
+                    chevron: Some(chevron),
+                    ..
+                } => Some((action, chevron)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The details rows of the top screen, in row order.
+    fn detail_rows(game: &SearchlightGame) -> Vec<DetailRow> {
+        top_items(game)
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Details {
+                    action: MenuAction::Rebind(action),
+                    slot,
+                    trigger,
+                    modifiers,
+                } => Some((action, slot, trigger, modifiers)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The actions whose reset button the top screen shows.
+    fn action_resets(game: &SearchlightGame) -> Vec<SearchlightAction> {
+        top_items(game)
+            .into_iter()
+            .filter_map(|item| match item {
+                MenuItem::Button {
+                    action: MenuAction::ResetAction(action),
+                    ..
+                } => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn open_chevrons(game: &SearchlightGame) -> Vec<SearchlightAction> {
+        chevrons(game)
+            .into_iter()
+            .filter(|(_, chevron)| *chevron == Chevron::Open)
+            .map(|(action, _)| action)
+            .collect()
+    }
+
+    /// Presses the chevron of `action`'s row.
+    fn toggle_details(
+        game: &mut SearchlightGame,
+        ctx: &mut EventContext<'_>,
+        action: SearchlightAction,
+    ) {
+        focus_control(game, action);
+        press_keys(game, ctx, &[Key::ArrowLeft, Key::Enter]);
+    }
+
+    fn is_details(wanted: SearchlightAction, at: Slot) -> impl Fn(&MenuItem<MenuAction>) -> bool {
+        move |item| {
+            matches!(
+                item,
+                MenuItem::Details { action: MenuAction::Rebind(action), slot, .. }
+                    if *action == wanted && *slot == at
+            )
+        }
+    }
+
+    /// Steps the kind picker of `action`'s `slot` once.
+    fn step_kind(
+        game: &mut SearchlightGame,
+        ctx: &mut EventContext<'_>,
+        action: SearchlightAction,
+        slot: Slot,
+    ) {
+        press_item(game, ctx, "kind picker", is_details(action, slot));
+    }
+
+    /// Steps the modifier picker of `action`'s `slot` once.
+    fn step_modifier(
+        game: &mut SearchlightGame,
+        ctx: &mut EventContext<'_>,
+        action: SearchlightAction,
+        slot: Slot,
+    ) {
+        focus_row(game, "modifier picker", is_details(action, slot));
+        press_keys(game, ctx, &[Key::ArrowRight, Key::Enter]);
+    }
+
+    /// Captures `input` into `action`'s secondary slot.
+    fn capture_secondary(
+        game: &mut SearchlightGame,
+        ctx: &mut EventContext<'_>,
+        action: SearchlightAction,
+        input: Input,
+    ) {
+        focus_control(game, action);
+        press_keys(game, ctx, &[Key::ArrowRight, Key::Enter]);
+        game.route_input(ctx, input, true, false);
+        game.route_input(ctx, input, false, false);
+    }
+
+    /// Whether holding `input` for `ticks` ticks checks the magazine.
+    fn checks_when_held(
+        game: &mut SearchlightGame,
+        ctx: &mut EventContext<'_>,
+        input: Input,
+        ticks: usize,
+    ) -> bool {
+        game.route_input(ctx, input, true, false);
+        let checked = (0..ticks).any(|_| game.command().check);
+        game.route_input(ctx, input, false, false);
+        checked
+    }
+
+    const KEY_Y: Input = Input::Key(Key::Y);
+    const KEY_CTRL: Input = Input::Key(Key::Ctrl);
+
+    #[test]
+    fn expanding_one_action_shows_its_pickers_and_reset_only() {
+        let mut game = quiet_menu_game();
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        let before = (chevrons(&game), detail_rows(&game), action_resets(&game));
+
+        toggle_details(&mut game, &mut ctx, SearchlightAction::CheckMagazine);
+
+        let all_closed: Vec<_> = SearchlightAction::ALL
+            .iter()
+            .map(|&action| (action, Chevron::Closed))
+            .collect();
+        assert_eq!(
+            before,
+            (all_closed, vec![], vec![]),
+            "nothing starts expanded"
+        );
+        assert_eq!(open_chevrons(&game), [SearchlightAction::CheckMagazine]);
+        assert_eq!(
+            detail_rows(&game),
+            [
+                (
+                    SearchlightAction::CheckMagazine,
+                    Slot::Primary,
+                    Trigger::Hold,
+                    Modifiers::NONE
+                ),
+                (
+                    SearchlightAction::CheckMagazine,
+                    Slot::Secondary,
+                    Trigger::Press,
+                    Modifiers::NONE
+                ),
+            ]
+        );
+        assert_eq!(action_resets(&game), [SearchlightAction::CheckMagazine]);
+    }
+
+    #[test]
+    fn toggling_the_open_action_closes_it() {
+        let mut game = quiet_menu_game();
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::CheckMagazine);
+        let opened = open_chevrons(&game);
+
+        toggle_details(&mut game, &mut ctx, SearchlightAction::CheckMagazine);
+
+        assert_eq!(opened, [SearchlightAction::CheckMagazine]);
+        assert_eq!(open_chevrons(&game), []);
+        assert_eq!(detail_rows(&game), []);
+        assert_eq!(action_resets(&game), []);
+        assert_eq!(chevrons(&game).len(), SearchlightAction::ALL.len());
+    }
+
+    #[test]
+    fn opening_another_action_closes_the_first() {
+        let mut game = quiet_menu_game();
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::CheckMagazine);
+
+        toggle_details(&mut game, &mut ctx, SearchlightAction::Fire);
+
+        assert_eq!(open_chevrons(&game), [SearchlightAction::Fire]);
+        assert_eq!(
+            detail_rows(&game),
+            [
+                (
+                    SearchlightAction::Fire,
+                    Slot::Primary,
+                    Trigger::Press,
+                    Modifiers::NONE
+                ),
+                (
+                    SearchlightAction::Fire,
+                    Slot::Secondary,
+                    Trigger::Press,
+                    Modifiers::NONE
+                ),
+            ]
+        );
+        assert_eq!(action_resets(&game), [SearchlightAction::Fire]);
+    }
+
+    #[test]
+    fn an_applied_hold_slot_fires_after_the_hold_threshold() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut game = quiet_menu_game().with_debug_settings(settings);
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::CheckMagazine);
+        step_kind(
+            &mut game,
+            &mut ctx,
+            SearchlightAction::CheckMagazine,
+            Slot::Secondary,
+        );
+        capture_secondary(&mut game, &mut ctx, SearchlightAction::CheckMagazine, KEY_Y);
+        let staged = control_row(&game, SearchlightAction::CheckMagazine);
+        press_item(&mut game, &mut ctx, "Apply", is_apply);
+        game.enter_play();
+
+        let tapped = tap(&mut game, &mut ctx, KEY_Y).iter().any(|c| c.check);
+        let early = checks_when_held(&mut game, &mut ctx, KEY_Y, 10);
+        let held = checks_when_held(&mut game, &mut ctx, KEY_Y, 30);
+
+        assert_eq!(
+            staged.0,
+            [
+                Some(Binding::key(Key::R).held()),
+                Some(Binding::key(Key::Y).held())
+            ],
+            "the slot shows Hold Y"
+        );
+        assert!(!tapped, "a tap of Y does not check");
+        assert!(!early, "ten ticks is short of the hold time");
+        assert!(held, "holding Y past the hold time checks the magazine");
+        assert_eq!(
+            saved_bindings(&path).get(SearchlightAction::CheckMagazine),
+            [Binding::key(Key::R).held(), Binding::key(Key::Y).held()],
+            "Apply saved the hold"
+        );
+    }
+
+    #[test]
+    fn an_applied_chord_slot_fires_with_its_modifier() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut game = quiet_menu_game().with_debug_settings(settings);
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::CheckMagazine);
+        step_modifier(
+            &mut game,
+            &mut ctx,
+            SearchlightAction::CheckMagazine,
+            Slot::Secondary,
+        );
+        capture_secondary(&mut game, &mut ctx, SearchlightAction::CheckMagazine, KEY_Y);
+        let staged = control_row(&game, SearchlightAction::CheckMagazine);
+        press_item(&mut game, &mut ctx, "Apply", is_apply);
+        game.enter_play();
+
+        let bare = tap(&mut game, &mut ctx, KEY_Y).iter().any(|c| c.check);
+        game.route_input(&mut ctx, KEY_CTRL, true, false);
+        let chord = tap(&mut game, &mut ctx, KEY_Y).iter().any(|c| c.check);
+        game.route_input(&mut ctx, KEY_CTRL, false, false);
+
+        assert_eq!(
+            staged.0,
+            [
+                Some(Binding::key(Key::R).held()),
+                Some(Binding::key(Key::Y).with(Modifiers::CTRL))
+            ],
+            "the slot shows Ctrl+Y"
+        );
+        assert!(!bare, "Y alone does not check");
+        assert!(chord, "Ctrl held with a press of Y checks the magazine");
+        assert_eq!(
+            saved_bindings(&path).get(SearchlightAction::CheckMagazine),
+            [
+                Binding::key(Key::R).held(),
+                Binding::key(Key::Y).with(Modifiers::CTRL)
+            ],
+            "Apply saved the chord"
+        );
+    }
+
+    #[test]
+    fn a_picker_step_into_a_held_binding_opens_the_conflict_dialog() {
+        let mut game = quiet_menu_game();
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::CheckMagazine);
+        step_kind(
+            &mut game,
+            &mut ctx,
+            SearchlightAction::CheckMagazine,
+            Slot::Primary,
+        );
+        let after_first = title(&game);
+
+        step_kind(
+            &mut game,
+            &mut ctx,
+            SearchlightAction::CheckMagazine,
+            Slot::Primary,
+        );
+        let dialog = title(&game);
+        press_item(&mut game, &mut ctx, "Replace", is_button("Replace"));
+
+        assert_eq!(
+            after_first.as_deref(),
+            Some("Controls"),
+            "Hold to Double is free"
+        );
+        assert_eq!(dialog.as_deref(), Some("R is used by Reload"));
+        assert_eq!(
+            control_row(&game, SearchlightAction::CheckMagazine).0,
+            [Some(Binding::key(Key::R)), None]
+        );
+        assert_eq!(
+            control_row(&game, SearchlightAction::Reload).0,
+            [None, None]
+        );
+    }
+
+    #[test]
+    fn an_applied_action_reset_puts_one_action_on_its_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut game = quiet_menu_game().with_debug_settings(settings);
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        capture_input(&mut game, &mut ctx, SearchlightAction::Reload, KEY_T);
+        capture_input(&mut game, &mut ctx, SearchlightAction::Fire, MIDDLE_BUTTON);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::Reload);
+
+        press_item(&mut game, &mut ctx, "action reset", |item| {
+            matches!(
+                item,
+                MenuItem::Button {
+                    action: MenuAction::ResetAction(SearchlightAction::Reload),
+                    ..
+                }
+            )
+        });
+        let reload = control_row(&game, SearchlightAction::Reload).0;
+        let fire = control_row(&game, SearchlightAction::Fire).0;
+        press_item(&mut game, &mut ctx, "Apply", is_apply);
+
+        assert_eq!(reload, default_slots(SearchlightAction::Reload));
+        assert_eq!(fire, [Some(Binding::mouse(MouseButton::Middle)), None]);
+        let saved = saved_bindings(&path);
+        assert_eq!(
+            saved.get(SearchlightAction::Reload),
+            SearchlightAction::Reload.default_bindings()
+        );
+        assert_eq!(
+            saved.get(SearchlightAction::Fire),
+            [Binding::mouse(MouseButton::Middle)],
+            "Fire keeps the player's choice"
+        );
+    }
+
+    #[test]
+    fn a_modifier_key_captured_into_its_own_chord_is_noted_once() {
+        let mut game = quiet_menu_game();
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::Jump);
+        step_modifier(
+            &mut game,
+            &mut ctx,
+            SearchlightAction::Jump,
+            Slot::Secondary,
+        );
+
+        capture_secondary(&mut game, &mut ctx, SearchlightAction::Jump, KEY_CTRL);
+        let refused = control_row(&game, SearchlightAction::Jump);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::Jump);
+        let later = control_row(&game, SearchlightAction::Jump);
+
+        assert_eq!(
+            refused,
+            (
+                [Some(Binding::key(Key::Space)), None],
+                Some("That input can't be bound".to_owned())
+            )
+        );
+        assert_eq!(later.1, None, "the note is gone after the next refresh");
+    }
+
+    #[test]
+    fn a_conflict_dialog_names_the_full_binding_for_a_chord_and_a_hold() {
+        let mut game = quiet_menu_game();
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::CheckMagazine);
+        step_modifier(
+            &mut game,
+            &mut ctx,
+            SearchlightAction::CheckMagazine,
+            Slot::Secondary,
+        );
+        capture_secondary(&mut game, &mut ctx, SearchlightAction::CheckMagazine, KEY_Y);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::Jump);
+        step_modifier(
+            &mut game,
+            &mut ctx,
+            SearchlightAction::Jump,
+            Slot::Secondary,
+        );
+
+        capture_secondary(&mut game, &mut ctx, SearchlightAction::Jump, KEY_Y);
+        let chord = title(&game);
+        press_item(&mut game, &mut ctx, "Cancel", is_button("Cancel"));
+        toggle_details(&mut game, &mut ctx, SearchlightAction::Reload);
+        step_kind(
+            &mut game,
+            &mut ctx,
+            SearchlightAction::Reload,
+            Slot::Primary,
+        );
+        let hold = title(&game);
+
+        assert_eq!(
+            chord.as_deref(),
+            Some("Ctrl+Y is used by Check magazine"),
+            "a capture into a chord slot"
+        );
+        assert_eq!(
+            hold.as_deref(),
+            Some("Hold R is used by Check magazine"),
+            "a pick into a hold"
+        );
+    }
+
+    #[test]
+    fn backing_out_of_controls_discards_the_open_action_and_a_staged_pick() {
+        let mut game = quiet_menu_game();
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        let live = game.input.bindings().clone();
+        open_controls(&mut game, &mut ctx);
+        toggle_details(&mut game, &mut ctx, SearchlightAction::Jump);
+        step_kind(&mut game, &mut ctx, SearchlightAction::Jump, Slot::Primary);
+        let staged = detail_rows(&game);
+
+        reopen_controls(&mut game, &mut ctx);
+
+        assert_eq!(
+            staged,
+            [
+                (
+                    SearchlightAction::Jump,
+                    Slot::Primary,
+                    Trigger::Hold,
+                    Modifiers::NONE
+                ),
+                (
+                    SearchlightAction::Jump,
+                    Slot::Secondary,
+                    Trigger::Press,
+                    Modifiers::NONE
+                ),
+            ]
+        );
+        assert_eq!(open_chevrons(&game), []);
+        assert_eq!(detail_rows(&game), []);
+        assert_eq!(
+            control_row(&game, SearchlightAction::Jump).0,
+            default_slots(SearchlightAction::Jump)
+        );
+        assert_eq!(game.input.bindings(), &live);
+    }
+
+    /// The hold/toggle choice the top screen shows on `action`'s row.
+    fn shown_mode(
+        game: &SearchlightGame,
+        action: SearchlightAction,
+    ) -> Option<moho_input::bindings::ActionMode> {
+        let mut shell = game.stage.shell();
+        let screen = shell.menu_mut().top().expect("a menu screen is open");
+        screen
+            .items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Control {
+                    label: shown, mode, ..
+                } if shown == label(action) => Some(*mode),
+                _ => None,
+            })
+            .expect("the screen lists the action")
+    }
+
+    /// Ticks `action`'s hold/toggle checkbox on the Controls page: the focus moves from the
+    /// primary slot across the secondary to the checkbox, and Enter reports the other mode.
+    fn tick_mode_checkbox(
+        game: &mut SearchlightGame,
+        ctx: &mut EventContext<'_>,
+        action: SearchlightAction,
+    ) {
+        focus_control(game, action);
+        press_keys(game, ctx, &[Key::ArrowRight, Key::ArrowRight, Key::Enter]);
+    }
+
+    /// The commands of four ticks after two taps of `input` in play: the press and release of
+    /// the first tap, then those of the second.
+    fn two_taps(
+        game: &mut SearchlightGame,
+        ctx: &mut EventContext<'_>,
+        input: Input,
+    ) -> [SearchlightCommand; 4] {
+        let [first_down, first_up] = tap(game, ctx, input);
+        let [second_down, second_up] = tap(game, ctx, input);
+        [first_down, first_up, second_down, second_up]
+    }
+
+    #[test]
+    fn a_toggled_lean_holds_after_one_press_and_ends_after_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, _path) = settings_in(&dir);
+        let mut game = quiet_menu_game().with_debug_settings(settings);
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        tick_mode_checkbox(&mut game, &mut ctx, SearchlightAction::LeanLeft);
+        press_item(&mut game, &mut ctx, "Apply", is_apply);
+        game.enter_play();
+
+        let [first_down, first_up, second_down, second_up] = two_taps(&mut game, &mut ctx, KEY_Q);
+        let idle = game.command();
+
+        assert_eq!(
+            first_down.lean,
+            Some(LeanSide::Left),
+            "the first press leans"
+        );
+        assert_eq!(
+            first_up.lean,
+            Some(LeanSide::Left),
+            "the release keeps the lean"
+        );
+        assert_eq!(
+            second_down.lean, None,
+            "the press that releases the latch does not lean for a tick"
+        );
+        assert_eq!(second_up.lean, None, "the second release leans no more");
+        assert_eq!(idle.lean, None);
+    }
+
+    #[test]
+    fn a_chosen_mode_waits_for_apply_and_back_drops_it() {
+        use moho_input::bindings::ActionMode;
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut game = quiet_menu_game().with_debug_settings(settings);
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_controls(&mut game, &mut ctx);
+        let before = shown_mode(&game, SearchlightAction::LeanLeft);
+        assert_eq!(before, Some(ActionMode::Hold), "Hold is the default");
+
+        tick_mode_checkbox(&mut game, &mut ctx, SearchlightAction::LeanLeft);
+        let staged = shown_mode(&game, SearchlightAction::LeanLeft);
+        let live_while_staged = game.input.bindings().mode(SearchlightAction::LeanLeft);
+        let reload_row = shown_mode(&game, SearchlightAction::Reload);
+        assert_eq!(
+            staged,
+            Some(ActionMode::Toggle),
+            "the page shows the choice"
+        );
+        reopen_controls(&mut game, &mut ctx);
+        let after_back = shown_mode(&game, SearchlightAction::LeanLeft);
+        let live_after_back = game.input.bindings().mode(SearchlightAction::LeanLeft);
+        let saved_after_back = path.exists();
+        tick_mode_checkbox(&mut game, &mut ctx, SearchlightAction::LeanLeft);
+        press_item(&mut game, &mut ctx, "Apply", is_apply);
+        let live_after_apply = game.input.bindings().mode(SearchlightAction::LeanLeft);
+
+        assert_eq!(
+            live_while_staged,
+            ActionMode::Hold,
+            "nothing is live before Apply"
+        );
+        assert_eq!(reload_row, None, "Reload offers no checkbox");
+        assert_eq!(
+            after_back,
+            Some(ActionMode::Hold),
+            "Back dropped the choice"
+        );
+        assert_eq!(live_after_back, ActionMode::Hold);
+        assert!(!saved_after_back, "Back saved nothing");
+        assert_eq!(live_after_apply, ActionMode::Toggle, "Apply made it live");
+        let (prefs, _warnings) = Prefs::load_from(&path);
+        let mut saved = saved_bindings(&path);
+        let mode_warnings = saved.load_modes(prefs.action_modes());
+        assert_eq!(mode_warnings, vec![]);
+        assert_eq!(
+            saved.mode(SearchlightAction::LeanLeft),
+            ActionMode::Toggle,
+            "Apply saved the mode"
+        );
+        assert_eq!(saved.mode(SearchlightAction::LeanRight), ActionMode::Hold);
+    }
+
     #[test]
     fn clear_then_back_keeps_the_applied_secondary() {
         let dir = tempfile::tempdir().unwrap();
@@ -7540,8 +8458,109 @@ mod tests {
 
         let paint = painted(&mut game);
 
-        assert_eq!(paint, painted_prompt_reading("[F] Searching"));
+        assert_eq!(paint, painted_prompt_reading("[F] Searching [-----]"));
         assert_ne!(paint, painted_prompt_reading("[F] Search"));
+    }
+
+    #[test]
+    fn the_prompt_shows_three_steps_at_sixty_percent_of_the_search() {
+        let (mut game, mut clock) = game_beside_a_body();
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &press);
+        for _ in 0..4 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        assert_eq!(
+            game.sim().search_progress(),
+            Some(crate::sim::SearchProgress {
+                elapsed: 4,
+                total: 6
+            })
+        );
+
+        let paint = painted(&mut game);
+
+        assert_eq!(paint, painted_prompt_reading("[F] Searching [###--]"));
+    }
+
+    #[test]
+    fn the_prompt_readout_advances_between_the_press_and_two_ticks_later() {
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        let (mut pressed, mut clock) = game_beside_a_body();
+        tick_with(&mut pressed, &mut clock, &press);
+        let (mut game, mut clock) = game_beside_a_body();
+        tick_with(&mut game, &mut clock, &press);
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        assert_eq!(
+            game.sim().search_progress(),
+            Some(crate::sim::SearchProgress {
+                elapsed: 2,
+                total: 6
+            })
+        );
+
+        let at_press = painted(&mut pressed);
+        let later = painted(&mut game);
+
+        assert_eq!(at_press, painted_prompt_reading("[F] Searching [-----]"));
+        assert_eq!(later, painted_prompt_reading("[F] Searching [#----]"));
+        assert_ne!(at_press, later);
+    }
+
+    #[test]
+    fn looking_away_mid_search_paints_no_readout() {
+        let (mut game, mut clock) = game_beside_a_body();
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &press);
+        tick_with(&mut game, &mut clock, &turn_around());
+        assert_eq!(game.sim().search_progress(), None, "the search went on");
+
+        let paint = painted(&mut game);
+
+        assert_eq!(paint, painted(&mut game_beside_a_body_looking_away()));
+    }
+
+    /// A fresh game beside a body with the view turned off it, to compare against.
+    fn game_beside_a_body_looking_away() -> SearchlightGame {
+        let (mut game, mut clock) = game_beside_a_body();
+        tick_with(&mut game, &mut clock, &turn_around());
+        game
+    }
+
+    #[test]
+    fn reopening_a_searched_body_paints_no_readout() {
+        let (mut game, mut clock) = game_beside_a_body();
+        let press = SearchlightCommand {
+            use_pressed: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &press);
+        for _ in 0..8 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        assert!(game.sim().looting().is_some(), "the search never finished");
+        let closing = SearchlightCommand {
+            inventory: Some(InventoryCommand::Close),
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &closing);
+        assert_eq!(game.sim().looting(), None, "the screen did not close");
+        tick_with(&mut game, &mut clock, &press);
+
+        assert_eq!(game.sim().looting(), Some(0), "the body did not re-open");
+        assert_eq!(game.sim().search_progress(), None);
+        let paint = painted(&mut game);
+        assert_ne!(paint, painted_prompt_reading("[F] Searching [-----]"));
     }
 
     #[test]
@@ -8997,6 +10016,345 @@ mod tests {
         );
         assert!(reach > 0.2, "wider than the box on its own axes");
     }
+
+    /// One skinned draw a frame made: where the body stands and its joint palette.
+    struct HeldSkinned {
+        palette: Vec<[[f32; 4]; 3]>,
+        instance: InstanceGpu,
+    }
+
+    /// Keeps what the last frame drew: its camera, the skinned draws and the plain placements.
+    #[derive(Default)]
+    struct HeldRenderer {
+        next_handle: u32,
+        skins: BTreeSet<u32>,
+        camera: Option<(Mat4, Mat4, Vec3)>,
+        skinned: Vec<HeldSkinned>,
+        placed: Vec<InstanceGpu>,
+    }
+
+    impl RendererBackend for HeldRenderer {
+        fn resize(&mut self, _width: u32, _height: u32) {}
+        fn register_mesh(&mut self, _vertices: &[[f32; 3]]) -> u32 {
+            self.next_handle += 1;
+            self.next_handle
+        }
+        fn register_indexed_mesh(
+            &mut self,
+            _vertices: &[[f32; 3]],
+            _normals: &[[f32; 3]],
+            _ao: &[f32],
+            _geometry_type: &[u32],
+            _light_level: &[f32],
+            _block_light_rgb: &[[f32; 3]],
+            _sky_exposed: &[f32],
+            _material: &[u32],
+            _indices: &[u32],
+        ) -> u32 {
+            self.next_handle += 1;
+            self.next_handle
+        }
+        fn register_skin(&mut self, mesh: u32, _joints: &[[u16; 4]], _weights: &[[f32; 4]]) {
+            self.skins.insert(mesh);
+        }
+        fn unregister_mesh(&mut self, _mesh: u32) {}
+        fn begin_frame(
+            &mut self,
+            camera: (Mat4, Mat4, Vec3),
+        ) -> Result<(), moho_renderer::FrameError> {
+            self.camera = Some(camera);
+            self.skinned.clear();
+            self.placed.clear();
+            Ok(())
+        }
+        fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
+        fn enqueue_textured_draw(&mut self, _mesh: u32, _texture: u32, instances: &[InstanceGpu]) {
+            self.placed.extend_from_slice(instances);
+        }
+        fn enqueue_skinned_draw(
+            &mut self,
+            mesh: u32,
+            _texture: u32,
+            palette: &[[[f32; 4]; 3]],
+            instance: InstanceGpu,
+        ) {
+            assert!(
+                self.skins.contains(&mesh),
+                "a skinned draw of an unskinned mesh"
+            );
+            self.skinned.push(HeldSkinned {
+                palette: palette.to_vec(),
+                instance,
+            });
+        }
+        fn submit_frame(&mut self) {}
+        fn set_materials(&mut self, _materials: &[MaterialGpu]) {}
+        fn update_lighting(&mut self, _lighting: LightingGpu) {}
+        fn add_point_light(&mut self, _p: Vec3, _c: Vec3, _intensity: f32, _range: f32) -> u32 {
+            0
+        }
+        fn remove_light(&mut self, _id: u32) -> bool {
+            true
+        }
+        fn set_light_position(&mut self, _id: u32, _position: Vec3) {}
+        fn set_light_enabled(&mut self, _id: u32, _enabled: bool) {}
+        fn set_shadow_quality(&mut self, quality: u8) -> u8 {
+            quality
+        }
+        fn set_ssao_quality(&mut self, _quality: u8) {}
+    }
+
+    fn held_models() -> crate::fp_body::HeldModels {
+        let load = |name: &str| {
+            Arc::new(
+                moho_level::load_model(&crate::assets_root().join(name))
+                    .unwrap_or_else(|error| panic!("{name}: {error}")),
+            )
+        };
+        crate::fp_body::HeldModels {
+            body: load(crate::body::PLAYER_BODY),
+            rifle: load(crate::body::RIFLE),
+            magazine: load(crate::body::MAGAZINE),
+        }
+    }
+
+    /// A game on an empty floor, the player at the origin facing +Z holding the rifle.
+    fn held_game() -> (SearchlightGame, crate::fp_body::HeldModels) {
+        let models = held_models();
+        let mode = ArenaMode::without_waves(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, 5)), vec![]),
+        )
+        .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        (game, models)
+    }
+
+    fn held_frame(game: &mut SearchlightGame, renderer: &mut HeldRenderer, alpha: f32) {
+        let clock = GameClock::default();
+        let backend: &mut dyn RendererBackend = renderer;
+        let mut ctx = FrameContext::new(TICK, &clock, Some(backend), None);
+        game.frame(&mut ctx, alpha);
+    }
+
+    fn rows_to_affine(rows: &[[f32; 4]; 3]) -> Affine3A {
+        Affine3A::from_cols(
+            Vec3::new(rows[0][0], rows[1][0], rows[2][0]).into(),
+            Vec3::new(rows[0][1], rows[1][1], rows[2][1]).into(),
+            Vec3::new(rows[0][2], rows[1][2], rows[2][2]).into(),
+            Vec3::new(rows[0][3], rows[1][3], rows[2][3]).into(),
+        )
+    }
+
+    /// Where the body bone `name` stands in the world in the first skinned draw.
+    fn bone_in_world(
+        models: &crate::fp_body::HeldModels,
+        renderer: &HeldRenderer,
+        name: &str,
+    ) -> Affine3A {
+        let body = &models.body;
+        let draw = renderer
+            .skinned
+            .first()
+            .expect("the body was drawn skinned");
+        let node = body
+            .nodes()
+            .iter()
+            .position(|node| node.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the body has no node {name}"));
+        let skin = &body.skins()[0];
+        let joint = skin
+            .joints
+            .iter()
+            .position(|&joint| joint == node)
+            .unwrap_or_else(|| panic!("{name} is not a joint"));
+        let root = Affine3A::from_mat4(Mat4::from_cols_array_2d(&draw.instance.model));
+        root * rows_to_affine(&draw.palette[joint]) * skin.inverse_binds[joint].inverse()
+    }
+
+    /// Where the body's `hold_r` point stands in the world: its hand moved by the point's offset.
+    fn hold_in_world(models: &crate::fp_body::HeldModels, renderer: &HeldRenderer) -> Affine3A {
+        let body = &models.body;
+        let hand = body.node("hand_r").expect("hand_r").rest;
+        let hold = body.node("hold_r").expect("hold_r").rest;
+        bone_in_world(models, renderer, "hand_r") * (hand.inverse() * hold)
+    }
+
+    fn at_identity(instance: &InstanceGpu) -> bool {
+        instance.model == Mat4::IDENTITY.to_cols_array_2d()
+    }
+
+    fn placement(instance: &InstanceGpu) -> Affine3A {
+        Affine3A::from_mat4(Mat4::from_cols_array_2d(&instance.model))
+    }
+
+    #[test]
+    fn playing_places_the_player_body_skinned_and_the_rifle_each_frame() {
+        let (mut game, models) = held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let walk = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                yaw_delta: 0.4,
+                pitch_delta: 0.2,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..20 {
+            tick_with(&mut game, &mut clock, &walk);
+        }
+        let skinned_meshes = models
+            .body
+            .meshes()
+            .iter()
+            .filter(|mesh| mesh.skin.is_some())
+            .count();
+
+        for frame in 0..2 {
+            held_frame(&mut game, &mut renderer, 1.0);
+
+            assert_eq!(
+                renderer.skinned.len(),
+                skinned_meshes,
+                "frame {frame}: one skinned draw per skinned mesh of the body"
+            );
+            let joints = models.body.skins()[0].joints.len();
+            for draw in &renderer.skinned {
+                assert_eq!(draw.palette.len(), joints, "frame {frame}");
+                assert!(
+                    draw.palette
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .all(|v| v.is_finite()),
+                    "frame {frame}: a palette entry is not finite"
+                );
+            }
+            let (view, _, eye) = renderer.camera.expect("a frame began");
+            let forward = view.inverse().transform_vector3(Vec3::NEG_Z);
+            let level = Vec3::new(forward.x, 0.0, forward.z);
+            let spot = eye - level * crate::tuning::SHIPPED_HELD_BODY.eye_ahead;
+            let head = bone_in_world(&models, &renderer, "head").translation;
+            assert!(
+                (head.x - spot.x).abs() < 1e-3 && (head.z - spot.z).abs() < 1e-3,
+                "frame {frame}: the head is at {head:?}, not just behind the camera at {eye:?}"
+            );
+            let hold = hold_in_world(&models, &renderer);
+            let grip = models.rifle.node("grip_r").expect("grip_r").rest;
+            let held_rifle = renderer
+                .placed
+                .iter()
+                .filter(|instance| !at_identity(instance))
+                .map(placement)
+                .find(|placed| (*placed * grip).abs_diff_eq(hold, 1e-3));
+            let rifle_at = held_rifle.unwrap_or_else(|| {
+                panic!("frame {frame}: no placed mesh has its grip_r on the hand's hold_r {hold:?}")
+            });
+            let socket = rifle_at * models.rifle.node("magazine").expect("magazine point").rest;
+            let attach = models.magazine.node("attach").expect("attach").rest;
+            assert!(
+                renderer
+                    .placed
+                    .iter()
+                    .filter(|instance| !at_identity(instance))
+                    .map(placement)
+                    .any(|placed| (placed * attach).abs_diff_eq(socket, 1e-3)),
+                "frame {frame}: no placed mesh has its attach on the rifle's magazine point"
+            );
+        }
+    }
+
+    #[test]
+    fn looking_down_keeps_torso_and_leg_bones_inside_the_view() {
+        let (mut game, models) = held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let walk_and_turn = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                yaw_delta: 0.02,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &walk_and_turn);
+        }
+        assert!(
+            game.sim().player().position.length() > 1.0,
+            "the player left the spawn: {:?}",
+            game.sim().player().position
+        );
+        let look_down = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                pitch_delta: -3.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &look_down);
+        assert!(
+            game.sim().player().pitch < -1.5,
+            "the view is straight down: {}",
+            game.sim().player().pitch
+        );
+        game.stage.set_view_rows(FOV_DEGREES as i32, 100);
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let (view, projection, _) = renderer.camera.expect("a frame began");
+        let mut outside = Vec::new();
+        for bone in [
+            "pelvis", "spine_01", "thigh_l", "thigh_r", "calf_l", "calf_r", "foot_l", "foot_r",
+        ] {
+            let at = bone_in_world(&models, &renderer, bone).translation;
+            let clip = projection * view * Vec3::from(at).extend(1.0);
+            let inside = clip.w > 0.0
+                && clip.x.abs() <= clip.w
+                && clip.y.abs() <= clip.w
+                && (0.0..=clip.w).contains(&clip.z);
+            if !inside {
+                outside.push((bone, at, clip));
+            }
+        }
+        assert!(
+            outside.is_empty(),
+            "outside the view looking down: {outside:?}"
+        );
+    }
+
+    #[test]
+    fn a_pending_look_down_lowers_the_drawn_rifle_hand_before_any_tick() {
+        let (mut game, models) = held_game();
+        game.input_mut()
+            .set_look(moho_input::action_map::LookSettings {
+                look_per_count: 0.002,
+                smoothing: false,
+                invert_y: false,
+                acceleration: 0.0,
+            });
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        game.event(&mut ctx, Event::Window(WindowEvent::Focused(true)));
+        let mut renderer = HeldRenderer::default();
+        held_frame(&mut game, &mut renderer, 0.5);
+        let level = hold_in_world(&models, &renderer).translation.y;
+        let player = game.sim().player();
+
+        mouse(&mut game, 0.0, 200.0);
+        held_frame(&mut game, &mut renderer, 0.5);
+
+        let lowered = hold_in_world(&models, &renderer).translation.y;
+        assert!(
+            lowered < level - 0.02,
+            "the hand is at {lowered} after looking down, {level} before"
+        );
+        assert_eq!(game.sim().player(), player, "no tick ran");
+    }
 }
 
 /// The menus, observed through the shell's screen stack and the game's outward behavior.
@@ -9060,7 +10418,8 @@ mod menu_tests {
                 | MenuItem::Apply
                 | MenuItem::Control { .. }
                 | MenuItem::Details { .. }
-                | MenuItem::GameSlider(_) => None,
+                | MenuItem::GameSlider(_)
+                | MenuItem::GameChoice(_) => None,
             })
             .collect()
     }
@@ -9312,6 +10671,9 @@ mod menu_tests {
     }
 }
 
+#[cfg(test)]
+mod read_checks;
+
 /// The Settings screen as the player drives it: through keys and the game's frames, with the
 /// prefs file and the renderer as the places a change shows.
 #[cfg(test)]
@@ -9543,7 +10905,8 @@ mod settings_tests {
                 | MenuItem::Apply
                 | MenuItem::Control { .. }
                 | MenuItem::Details { .. }
-                | MenuItem::GameSlider(_) => None,
+                | MenuItem::GameSlider(_)
+                | MenuItem::GameChoice(_) => None,
             })
             .collect()
     }
@@ -11961,5 +13324,61 @@ mod crosshair_spread_tests {
             "the bar is at {walking} while walking"
         );
         assert_eq!(stopped, 400.0 + Crosshair::GAP);
+    }
+
+    #[test]
+    fn rapid_fire_opens_the_crosshair_gap_and_a_pause_closes_it() {
+        let mut config = crate::test_support::test_config(
+            crate::test_support::rifle_from(crate::test_support::mag(400, 400)),
+            vec![],
+        );
+        config.cooldown_ticks = 6;
+        let settle_ticks = (config.accuracy.settle_seconds * 60.0).ceil() as usize;
+        let mode = ArenaMode::new(
+            crate::test_support::arena_with(&[], Vec3::ZERO, &[], &[]),
+            config,
+            crate::test_support::wave_tuning(1),
+        );
+        let (bindings, _) = moho_input::bindings::ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = moho_app::GameClock::new(0.0, 1.0, 1.0);
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let mut step = |game: &mut SearchlightGame, command: &SearchlightCommand, ticks: usize| {
+            for _ in 0..ticks {
+                let mut ctx = TickContext {
+                    tick: 0,
+                    tick_length: std::time::Duration::from_secs_f32(1.0 / 60.0),
+                    clock: &mut clock,
+                };
+                game.tick(&mut ctx, command);
+            }
+            let frame_clock = moho_app::GameClock::default();
+            let mut ctx = FrameContext::new(
+                std::time::Duration::from_millis(16),
+                &frame_clock,
+                None,
+                None,
+            );
+            game.frame(&mut ctx, 0.5);
+            right_bar_inner(game)
+        };
+
+        let settled = step(&mut game, &SearchlightCommand::default(), 2);
+        let first = step(&mut game, &fire, 1);
+        let third = step(&mut game, &fire, 12);
+        let fifth = step(&mut game, &fire, 12);
+        let paused = step(&mut game, &SearchlightCommand::default(), settle_ticks + 3);
+
+        assert_eq!(settled, 400.0 + Crosshair::GAP);
+        assert!(
+            first > settled + 1.0,
+            "one shot left the gap at {first}, settled {settled}"
+        );
+        assert!(third > first + 1.0, "{third} is not wider than {first}");
+        assert!(fifth > third, "{fifth} is not wider than {third}");
+        assert_eq!(paused, 400.0 + Crosshair::GAP);
     }
 }

@@ -1,7 +1,7 @@
 //! The inventory screen's data: the lists the shell draws, built from what the sim holds. The
 //! screen only shows and asks; the sim owns the items and applies every move.
 
-use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, RowAction};
+use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, RowAction};
 use searchlight_rules::{
     Item, ItemDef, ItemId, LoadThresholds, Loadout, Magazine, Place, Remains, SlotKind, Source,
     Worn,
@@ -240,6 +240,7 @@ fn list(
     ItemList {
         id,
         title: title.to_owned(),
+        layout: ListLayout::Rows,
         rows,
     }
 }
@@ -638,7 +639,7 @@ class = "weapon"
 size = [2, 5]
 weight = 3.4
 condition = 100
-weapon = { well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30 }
+weapon = { well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30, muzzle = { side = 0.10, down = 0.29, forward = 0.87 } }
 
 [mag_rifle]
 class = "gear"

@@ -2,6 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -12,12 +13,15 @@ use winit::window::Window;
 use crate::backdrop;
 use crate::console::{Console, Routing};
 use crate::image::{ScreenImage, ScreenImageError, ScreenImageId, ScreenImages};
-use crate::menu::MenuStack;
+use crate::lists::ListId;
+use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
 use crate::text::{self, ScreenText, ScreenTextError};
 
 /// Rows one notch of a line-delta wheel scrolls.
 const WHEEL_LINE_ROWS: f32 = 3.0;
+/// Two left presses on one item closer together than this are a double click (egui's window).
+const DOUBLE_CLICK: Duration = Duration::from_millis(300);
 /// Pixel-delta wheel distance that scrolls one row, in logical points.
 const WHEEL_ROW_POINTS: f32 = 32.0;
 
@@ -31,6 +35,8 @@ pub struct UiShell<G, A> {
     menu: MenuStack<A>,
     /// The cursor's last position, in logical points from the window's top left.
     cursor: [f32; 2],
+    /// When and on which list row the last left press landed, for double-click detection.
+    last_press: Option<(Instant, (ListId, usize))>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
 }
@@ -52,6 +58,7 @@ impl<G, A> UiShell<G, A> {
             console,
             menu: MenuStack::new(),
             cursor: [0.0, 0.0],
+            last_press: None,
             texts: Vec::new(),
             images: ScreenImages::default(),
         }
@@ -170,7 +177,13 @@ impl<G, A> UiShell<G, A> {
         if self.menu.is_open() {
             let screen = ctx.content_rect().size();
             let size = [screen.x, screen.y];
-            backdrop::paint_menu(ctx, &self.menu.texts(size), &self.menu.visible_rows(size));
+            backdrop::paint_menu(
+                ctx,
+                &self.menu.texts(size),
+                &self.menu.visible_rows(size),
+                &self.menu.cells(size),
+            );
+            expose_rows(ctx, &self.menu.row_nodes(size));
         }
         if self.console.is_open() {
             self.console.show(ctx);
@@ -207,6 +220,11 @@ impl<G, A: Clone> UiShell<G, A> {
     /// takes every input, releases included. `on_window_event` delegates here, so this is the
     /// platform-free part of that routing.
     pub fn route(&mut self, input: Input, pressed: bool, repeat: bool) -> Routing {
+        self.route_at(input, pressed, repeat, Instant::now())
+    }
+
+    /// `route` for an input that happened at `at`, so a test can place two presses in time.
+    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, at: Instant) -> Routing {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
@@ -216,7 +234,30 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
-            self.menu.click(self.cursor, size);
+            let under = self.menu.lists_row_at(self.cursor, size);
+            // The first press's hold must still exist: a double click is its second press.
+            let double = match (self.last_press, under) {
+                (Some((before, was)), Some(now)) => {
+                    was == now
+                        && at.saturating_duration_since(before) < DOUBLE_CLICK
+                        && self.menu.lists_holding()
+                }
+                _ => false,
+            };
+            self.menu.click(self.cursor, size, double);
+            // Only a press that picked a row up can start a double click: the second press
+            // drops the hold the first one made.
+            self.last_press = under
+                .filter(|_| !double && self.menu.lists_holding())
+                .map(|row| (at, row));
+        } else if input == Input::Mouse(MouseButton::Left) && !pressed {
+            let size = self.window_points();
+            let before = self.menu.pending_events();
+            self.menu.left_release(self.cursor, size);
+            if self.menu.pending_events() > before {
+                // The move changes what the game shows at the pressed spot.
+                self.last_press = None;
+            }
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
@@ -266,6 +307,38 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         self.feed_egui(event);
         Routing::Game
+    }
+}
+
+/// Gives each menu row an accessible node in a background layer that paints nothing. The nodes
+/// only hover: clicks stay on `UiShell::route`, so no click is acted on twice.
+fn expose_rows(ctx: &egui::Context, nodes: &[RowNode]) {
+    egui::Area::new(egui::Id::new("moho_menu_rows"))
+        .order(egui::Order::Background)
+        .fixed_pos(egui::Pos2::ZERO)
+        .show(ctx, |ui| {
+            for (index, node) in nodes.iter().enumerate() {
+                let rect = egui::Rect::from_min_max(node.rect.min.into(), node.rect.max.into());
+                let response =
+                    ui.interact(rect, egui::Id::new(("row", index)), egui::Sense::hover());
+                response.widget_info(|| info_of(node));
+            }
+        });
+}
+
+fn info_of(node: &RowNode) -> egui::WidgetInfo {
+    let label = node.label.as_str();
+    match &node.role {
+        RowRole::Button => egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label),
+        RowRole::Checkbox { checked } => {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *checked, label)
+        }
+        RowRole::Slider { value } => egui::WidgetInfo::slider(true, *value, label),
+        RowRole::Choice { shown } => egui::WidgetInfo {
+            label: Some(label.to_owned()),
+            current_text_value: Some(shown.clone()),
+            ..egui::WidgetInfo::new(egui::WidgetType::ComboBox)
+        },
     }
 }
 
@@ -332,6 +405,7 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::time::Duration;
 
     use moho_input::bindings::Binding;
     use moho_input::bindings::{ActionMode, Modifiers, Trigger};
@@ -341,6 +415,7 @@ mod tests {
 
     use super::*;
     use crate::console::tests::Cmd;
+    use crate::lists::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, ListRow, RowAction};
     use crate::menu::Chevron;
     use crate::menu::{MenuEvent, MenuItem, MenuScreen, Slot};
     use crate::settings::{EngineSetting, EngineSettings};
@@ -410,6 +485,254 @@ mod tests {
                 MenuEvent::ActionPicked { .. } => None,
             })
             .collect()
+    }
+
+    const MEDKIT: [f64; 2] = [448.0, 72.0];
+    const BANDAGE: [f64; 2] = [448.0, 104.0];
+    const STONE: [f64; 2] = [832.0, 72.0];
+
+    fn item(label: &str, item: Choice, actions: Vec<RowAction<Choice>>) -> ListRow<Choice> {
+        ListRow {
+            label: label.to_owned(),
+            count: None,
+            tooltip: None,
+            item,
+            actions,
+            cell: None,
+        }
+    }
+
+    fn use_it() -> RowAction<Choice> {
+        RowAction {
+            label: "Use".to_owned(),
+            action: Choice::Settings,
+            target: ActionTarget::Itself,
+        }
+    }
+
+    /// Two lists in the 1280 by 720 window: the player's, whose rows are the medkit at
+    /// [`MEDKIT`] and the bandage at [`BANDAGE`], both with a "Use" action, and a crate with the
+    /// stone at [`STONE`].
+    fn lists_shell() -> UiShell<Cmd, Choice> {
+        let list = |id, rows| ItemList {
+            id: ListId(id),
+            title: String::new(),
+            layout: ListLayout::Rows,
+            rows,
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(
+                    1,
+                    vec![
+                        item("Medkit", Choice::Play, vec![use_it()]),
+                        item("Bandage", Choice::Settings, vec![use_it()]),
+                    ],
+                ),
+                list(2, vec![item("Stone", Choice::Quit, vec![])]),
+            ],
+            back: None,
+        });
+        shell
+    }
+
+    fn events(shell: &mut UiShell<Cmd, Choice>) -> Vec<MenuEvent<Choice>> {
+        shell.menu_mut().take_events()
+    }
+
+    /// The texts of the held row: those that start with the hold marker.
+    fn held_marks(shell: &mut UiShell<Cmd, Choice>) -> Vec<String> {
+        shell
+            .menu_mut()
+            .texts([1280.0, 720.0])
+            .into_iter()
+            .filter(|text| text.text.starts_with("» "))
+            .map(|text| text.text)
+            .collect()
+    }
+
+    #[test]
+    fn two_presses_within_300_ms_on_one_item_are_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let later = |millis| start + Duration::from_millis(millis);
+        let mut quick = lists_shell();
+        let mut slow = lists_shell();
+        let mut other_item = lists_shell();
+
+        cursor_at(&mut quick, MEDKIT);
+        quick.route_at(left, true, false, start);
+        quick.route_at(left, false, false, later(60));
+        quick.route_at(left, true, false, later(250));
+        cursor_at(&mut slow, MEDKIT);
+        slow.route_at(left, true, false, start);
+        slow.route_at(left, false, false, later(60));
+        slow.route_at(left, true, false, later(400));
+        cursor_at(&mut other_item, MEDKIT);
+        other_item.route_at(left, true, false, start);
+        other_item.route_at(left, false, false, later(60));
+        cursor_at(&mut other_item, BANDAGE);
+        other_item.route_at(left, true, false, later(250));
+
+        assert_eq!(
+            (events(&mut quick), held_marks(&mut quick)),
+            (
+                vec![MenuEvent::ActionPicked {
+                    action: Choice::Settings,
+                    item: Choice::Play,
+                    list: ListId(1),
+                    target: None,
+                }],
+                vec![]
+            ),
+            "the second press within 300 ms picks the first action and drops the hold"
+        );
+        assert_eq!(
+            (events(&mut slow), held_marks(&mut slow)),
+            (vec![], vec![]),
+            "400 ms apart is two clicks: the second lets go"
+        );
+        assert_eq!(
+            (events(&mut other_item), held_marks(&mut other_item)),
+            (vec![], vec![]),
+            "a press on another item is a click, not a double click"
+        );
+    }
+
+    #[test]
+    fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
+        let left = Input::Mouse(MouseButton::Left);
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, MEDKIT);
+        let press = shell.route(left, true, false);
+        cursor_at(&mut shell, STONE);
+        let release = shell.route(left, false, false);
+
+        assert_eq!((press, release), (Routing::Menu, Routing::Menu));
+        assert_eq!(
+            events(&mut shell),
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }]
+        );
+    }
+
+    fn two_lists(first: Vec<ListRow<Choice>>, second: Vec<ListRow<Choice>>) -> ItemLists<Choice> {
+        let list = |id, rows| ItemList {
+            id: ListId(id),
+            title: String::new(),
+            layout: ListLayout::Rows,
+            rows,
+        };
+        ItemLists {
+            lists: vec![list(1, first), list(2, second)],
+            back: None,
+        }
+    }
+
+    #[test]
+    fn a_double_click_does_not_span_a_move_that_changed_the_row_under_the_cursor() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let later = |millis| start + Duration::from_millis(millis);
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, MEDKIT);
+        shell.route_at(left, true, false, start);
+        cursor_at(&mut shell, STONE);
+        shell.route_at(left, false, false, later(50));
+        let moved = events(&mut shell);
+        shell.menu_mut().set_lists(two_lists(
+            vec![item("Bandage", Choice::Settings, vec![use_it()])],
+            vec![item("Stone", Choice::Quit, vec![])],
+        ));
+        cursor_at(&mut shell, MEDKIT);
+        shell.route_at(left, true, false, later(150));
+
+        assert_eq!(
+            moved,
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }]
+        );
+        assert_eq!(
+            (events(&mut shell), held_marks(&mut shell)),
+            (vec![], vec!["» Bandage".to_owned()]),
+            "the press picks up the new item; it is not a double click"
+        );
+    }
+
+    #[test]
+    fn a_press_after_the_first_ones_hold_ended_is_not_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let right = Input::Mouse(MouseButton::Right);
+        let start = Instant::now();
+        let later = |millis| start + Duration::from_millis(millis);
+        let mut by_right_click = lists_shell();
+        let mut by_release_outside = lists_shell();
+
+        cursor_at(&mut by_right_click, MEDKIT);
+        by_right_click.route_at(left, true, false, start);
+        by_right_click.route_at(left, false, false, later(30));
+        by_right_click.route_at(right, true, false, later(60));
+        by_right_click.route_at(left, true, false, later(150));
+        cursor_at(&mut by_release_outside, MEDKIT);
+        by_release_outside.route_at(left, true, false, start);
+        cursor_at(&mut by_release_outside, [5.0, 5.0]);
+        by_release_outside.route_at(left, false, false, later(60));
+        cursor_at(&mut by_release_outside, MEDKIT);
+        by_release_outside.route_at(left, true, false, later(150));
+
+        for (how, shell) in [
+            ("a right click", &mut by_right_click),
+            ("a release outside", &mut by_release_outside),
+        ] {
+            assert_eq!(
+                (events(shell), held_marks(shell)),
+                (vec![], vec!["» Medkit".to_owned()]),
+                "after {how} the press picks the medkit up again"
+            );
+        }
+    }
+
+    #[test]
+    fn a_press_that_placed_a_held_item_does_not_start_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let later = |millis| start + Duration::from_millis(millis);
+        let mut shell = lists_shell();
+        shell.menu_mut().set_lists(two_lists(
+            vec![item("Medkit", Choice::Play, vec![use_it()])],
+            vec![item("Stone", Choice::Quit, vec![use_it()])],
+        ));
+
+        cursor_at(&mut shell, MEDKIT);
+        shell.route_at(left, true, false, start);
+        shell.route_at(left, false, false, later(50));
+        cursor_at(&mut shell, STONE);
+        shell.route_at(left, true, false, later(1000));
+        shell.route_at(left, false, false, later(1050));
+        shell.route_at(left, true, false, later(1200));
+
+        assert_eq!(
+            events(&mut shell),
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }],
+            "the first press placed the medkit; no action was picked on the stone"
+        );
+        assert_eq!(held_marks(&mut shell), ["» Stone"]);
     }
 
     #[test]
@@ -1150,6 +1473,7 @@ mod tests {
                 lists: vec![ItemList {
                     id: ListId(1),
                     title: "Rig".to_owned(),
+                    layout: crate::lists::ListLayout::Rows,
                     rows: vec![ListRow {
                         label: "Magazine".to_owned(),
                         count: None,
@@ -1160,6 +1484,7 @@ mod tests {
                             action: Choice::Quit,
                             target: ActionTarget::Itself,
                         }],
+                        cell: None,
                     }],
                 }],
                 back: None,

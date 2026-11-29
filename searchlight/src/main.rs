@@ -7,13 +7,12 @@ use std::sync::Arc;
 
 use moho_app::{AppConfig, LoopConfig, split_fullscreen_binding};
 use moho_core::prefs::Prefs;
-use moho_input::bindings::ActionBindings;
 use moho_ui_shell::UiShell;
 use searchlight::arena::{self, Arena};
 use searchlight::console_commands;
 use searchlight::debug_settings::DebugSettings;
 use searchlight::game::{SearchlightGame, WINDOW_TITLE, start_window_mode};
-use searchlight::input::build_action_map;
+use searchlight::input::{build_action_map, load_bindings};
 use searchlight::launch;
 use searchlight::levels;
 use searchlight::mode::ArenaMode;
@@ -92,16 +91,21 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::FAILURE);
         }
     };
+    let held = match launch::load_held_models(&assets, config.character_body.standing.eye_height) {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::error!(%error, "Player body refused");
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let (level, markers) = arena::load(&level_file)?;
     let arena = Arc::new(Arena::from_level(&level, &markers)?);
     let notices = levels::load_notices(&arena);
-    let mode = ArenaMode::for_level(arena.clone(), config, WaveTuning::default());
+    let mode = ArenaMode::for_level(arena.clone(), config, WaveTuning::default())
+        .with_player_body(Arc::clone(&held.body));
     let (toggle_keys, bindings_section) = split_fullscreen_binding(prefs.bindings());
     let (console_section, game_section) = split_console_binding(&bindings_section);
-    let (bindings, warnings) = ActionBindings::load(&game_section);
-    for warning in warnings {
-        tracing::warn!(?warning, "bindings");
-    }
+    let bindings = load_bindings(&game_section, prefs.action_modes());
     let actions = build_action_map(bindings, &prefs);
     let window_mode = start_window_mode(prefs.window_mode());
     let debug_settings = DebugSettings::new(prefs, prefs_path());
@@ -125,6 +129,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         .with_controls(arena.controls.iter().map(|control| control.mesh.clone()))
         .with_menu_cameras(arena.menu_cameras.clone())
         .with_shot_sound(&shot_sound)
+        .with_held_body(held)
         .with_main_menu();
 
     moho_app::run(

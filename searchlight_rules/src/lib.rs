@@ -6,6 +6,7 @@ mod ballistics;
 mod body;
 mod carried;
 mod grade;
+mod held_body;
 mod inventory;
 mod item;
 mod kit;
@@ -13,6 +14,7 @@ mod load;
 mod loadout;
 mod magazine;
 mod mix;
+mod muzzle;
 mod posture;
 mod rifle;
 mod rig;
@@ -29,6 +31,7 @@ pub use ballistics::{
 pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
 pub use grade::{Grade, GradeDials, UnknownGrade};
+pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
 pub use inventory::{Item, MoveRefused, Place, Remains, RoundStack, Source, WearRefused};
 pub use item::{
     BackpackSpec, Caliber, ItemClass, ItemDef, ItemDefError, ItemId, ItemKind, ItemStat, Lifecycle,
@@ -42,6 +45,7 @@ pub use load::{
 pub use loadout::{Loadout, Worn};
 pub use magazine::{Magazine, MagazineError, MagazineLevel};
 pub use mix::{GradeMix, GradeMixError, WaveGrades};
+pub use muzzle::{Convergence, MuzzleError, MuzzleOffset, aim_point};
 pub use posture::{BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, leaned_parts};
 pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;

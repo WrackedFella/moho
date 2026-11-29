@@ -1224,6 +1224,7 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "egui-winit",
+ "egui_kittest",
  "flagstone_game",
  "glam 0.33.12",
  "moho_app",
@@ -2092,6 +2093,7 @@ version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
  "moho_core",
+ "moho_physics",
  "moho_render_api",
  "postcard",
  "proptest",
@@ -3458,6 +3460,8 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 name = "searchlight"
 version = "0.1.0"
 dependencies = [
+ "egui",
+ "egui_kittest",
  "glam 0.33.12",
  "moho_app",
  "moho_audio",
@@ -3470,6 +3474,7 @@ dependencies = [
  "moho_ui_shell",
  "proptest",
  "searchlight_rules",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.20",
  "tracing",
@@ -3482,6 +3487,8 @@ name = "searchlight_rules"
 version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
+ "libm",
+ "moho_core",
  "proptest",
  "serde",
  "serde_json",

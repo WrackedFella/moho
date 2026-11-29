@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test chain-test replay-hashes-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test chain-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -132,6 +132,12 @@ merge-eligibility-test:
             exit 1
         fi
     done < "$f/cases.txt"
+    # The base's last CI verdict skips cancelled runs, and reports none when all are.
+    runs() { jq -nc --argjson r "$1" '{workflow_runs: ($r | map({head_sha: ("s" + (. | tostring | .[0:1])), conclusion: .}))}'; }
+    ci() { runs "$1" > "$facts"; scripts/merge-eligibility.sh base-ci "$facts" | jq -r '.conclusion // "none"'; }
+    [[ $(ci '["cancelled","success","failure"]') == success ]] || { echo "merge-eligibility: base-ci kept a cancelled run" >&2; exit 1; }
+    [[ $(ci '["cancelled","failure","success"]') == failure ]] || { echo "merge-eligibility: base-ci skipped a failed run" >&2; exit 1; }
+    [[ $(ci '["cancelled","cancelled"]') == none ]] || { echo "merge-eligibility: base-ci trusted cancelled runs" >&2; exit 1; }
     echo "merge-eligibility: OK"
 
 # Self-test of the chain rules: each case edits two queued items' facts and expects
@@ -157,6 +163,23 @@ chain-test:
 # Self-test of the replay hash comparison against fixtures.
 replay-hashes-test:
     scripts/compare-replay-hashes.sh --self-test
+
+# Fetches the searchlight art at the version pinned in searchlight/assets.lock into the
+# git-ignored assets/searchlight/. An unchanged pin makes no network call.
+assets-fetch:
+    scripts/assets-fetch.sh fetch
+
+# Starts searchlight on the fetched art, or on placeholders when nothing is fetched.
+[positional-arguments]
+play *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    art=$(scripts/assets-fetch.sh play-args)
+    cargo run -p searchlight -- $art "$@"
+
+# Self-test of the pinned art fetch against a local fixture repo (no network, no art).
+assets-fetch-test:
+    scripts/assets-fetch.sh --self-test
 
 # Self-test of the orchestrate eval scoring against fixtures: review cause classes (a
 # needs-decision outside the Blockers section doesn't count), main-loop context per call,
@@ -191,11 +214,13 @@ assets-check:
     cp -r searchlight/assets "$copy/searchlight/"
     cp -r flagstone/assets "$copy/flagstone/"
     printf '\x00' | dd of="$copy/flagstone/assets/dig.wav" bs=1 seek=100 conv=notrunc status=none
+    printf '\xff' | dd of="$copy/searchlight/assets/weapons/rifle/rifle.glb" bs=1 seek=100 conv=notrunc status=none
     if out=$(MOHO_ASSETS_ROOT="$copy" scripts/assets.sh check 2>&1); then
-        echo "assets check accepted a changed dig.wav" >&2
+        echo "assets check accepted a changed dig.wav and rifle.glb" >&2
         exit 1
     fi
     grep -q 'flagstone/assets/dig.wav' <<<"$out" || { echo "assets check did not name dig.wav: $out" >&2; exit 1; }
+    grep -q 'searchlight/assets/weapons/rifle/rifle.glb' <<<"$out" || { echo "assets check did not name weapons/rifle/rifle.glb: $out" >&2; exit 1; }
 
 [macos, windows]
 assets-check:

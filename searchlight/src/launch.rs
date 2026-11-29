@@ -3,6 +3,7 @@
 use std::error::Error as StdError;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
@@ -85,6 +86,26 @@ pub fn resolve_shipped(
 pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<dyn StdError>> {
     let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
     Ok(shipped_with_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)?)
+}
+
+/// The player's body, the rifle and its magazine, each from the highest asset folder holding it,
+/// loaded once. The body is checked against `eye_height` as [`crate::body::check`] does.
+///
+/// # Errors
+/// The failure of the body check, naming the file; of resolving or loading the rifle or the
+/// magazine, naming theirs; or a point one of the three lacks ([`crate::fp_body::HeldModels::check`]).
+pub fn load_held_models(
+    assets: &AssetRoots,
+    eye_height: f32,
+) -> Result<crate::fp_body::HeldModels, Box<dyn StdError>> {
+    let body = crate::body::check(assets, eye_height)?.into_player_body();
+    let held = crate::fp_body::HeldModels {
+        body: Arc::new(body),
+        rifle: Arc::new(crate::body::load(assets, crate::body::RIFLE)?),
+        magazine: Arc::new(crate::body::load(assets, crate::body::MAGAZINE)?),
+    };
+    held.check()?;
+    Ok(held)
 }
 
 #[cfg(test)]
@@ -312,12 +333,26 @@ mod tests {
     { magazine = \"mag_rifle\", round = \"round_rifle_ball\" },
 ]";
 
+    /// `text` with the line endings `file` uses, since a Windows checkout of `kits.toml` can
+    /// end its lines in `\r\n` while this source's literals end them in `\n`.
+    fn in_line_endings_of(file: &str, text: &str) -> String {
+        if file.contains("\r\n") {
+            text.replace('\n', "\r\n")
+        } else {
+            text.to_owned()
+        }
+    }
+
     #[test]
     fn a_copy_outside_the_checkout_starts_from_its_own_folders() {
         let copy = copied_install();
         let kits = copy.path().join("content").join("kits.toml");
         let original = fs::read_to_string(&kits).unwrap();
-        let edited = original.replacen(THREE_MAGAZINES, TWO_MAGAZINES, 1);
+        let edited = original.replacen(
+            &in_line_endings_of(&original, THREE_MAGAZINES),
+            &in_line_endings_of(&original, TWO_MAGAZINES),
+            1,
+        );
         assert_ne!(
             edited, original,
             "the start kit's three magazines were not found"
@@ -404,5 +439,51 @@ mod tests {
         let text = error.to_string();
         assert!(text.contains("not a folder"), "{text}");
         assert!(text.contains(&file.display().to_string()), "{text}");
+    }
+
+    const EYE: f32 = crate::tuning::SHIPPED_BODY.standing.eye_height;
+
+    #[test]
+    fn placeholders_load_the_body_the_rifle_and_the_magazine() {
+        let roots = asset_roots(&Launch::default(), &assets_root()).unwrap();
+
+        let held = load_held_models(&roots, EYE).expect("the placeholders are usable");
+
+        assert!(held.body.clip("rifle_idle").is_some());
+        assert!(held.body.node("hold_r").is_some());
+        assert!(held.rifle.node("grip_r").is_some());
+        assert!(held.rifle.node("magazine").is_some());
+        assert!(held.magazine.node("attach").is_some());
+    }
+
+    #[test]
+    fn a_body_that_fails_the_check_stops_the_start_naming_it() {
+        let roots = asset_roots(&Launch::default(), &assets_root()).unwrap();
+
+        let error = load_held_models(&roots, EYE + 0.5).expect_err("the body is refused");
+
+        // `body::check` finds the standing head of the full body, not the headless one, half a
+        // metre under this eye.
+        let text = error.to_string();
+        assert!(text.contains("mannequin.glb"), "{text}");
+        assert!(text.contains("the head height"), "{text}");
+        assert!(text.contains("is not within"), "{text}");
+    }
+
+    #[test]
+    fn a_missing_rifle_file_stops_the_start_naming_it() {
+        for (missing, name) in [
+            (crate::body::RIFLE, "rifle.glb"),
+            (crate::body::MAGAZINE, "magazine.glb"),
+        ] {
+            let copy = copied_install();
+            fs::remove_file(copy.path().join("assets").join(missing)).unwrap();
+            let roots = asset_roots(&Launch::default(), &copy.path().join("assets")).unwrap();
+
+            let error = load_held_models(&roots, EYE).expect_err("a file is missing");
+
+            let text = error.to_string();
+            assert!(text.contains(name), "{missing}: {text}");
+        }
     }
 }
