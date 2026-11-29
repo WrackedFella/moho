@@ -172,7 +172,7 @@ bearing and off cooldown. Aim error comes from the `searchlight.enemy_spread` `S
 An enemy is put under fire by a non-lethal hit, or by near misses. Every player round that
 passes within `EnemyTuning::near_miss_radius` of a living enemy's capsule centre
 (`shot::passes_within`, on the segment a step of the round covers, from where it was to the strike point or where it got)
-counts a near miss on that enemy on the tick it passes, once per round, except the enemy the step hit. Under Simple the segment runs from the eye to the strike point or the edge of the flight bounds. When the count reaches
+counts a near miss on that enemy on the tick it passes, once per round, except the enemy the step hit. Under Simple the segment runs from the muzzle to the strike point or the edge of the flight bounds. When the count reaches
 `Grade::near_misses_to_cover` (`None` for a rookie, so only a hit moves it) the count resets and
 the enemy is under fire. The sim then records the player's position on
 that enemy (`Target::under_fire`) and, from the `Arena` cover points, asks `cover::offer` for a
@@ -196,7 +196,7 @@ Each enemy has a `searchlight_rules::Grade` (`Rookie`, `Novice`, `Experienced`, 
 
 A player's shot is a round in flight ([ADR-0033](../../_todo/adr/0033-rounds-fly-as-stepped-segments.md)).
 Pulling the trigger on `Shot::Fired(round)` pushes a `round::RoundInFlight` (a `searchlight_rules::Flight`
-from the leaned eye along the view, the round's `Ballistics` and `damage`, the shooter and where it stood). Each later tick
+from the muzzle along the line to the aim point, the round's `Ballistics` and `damage`, the shooter and where it stood). Each later tick
 `round::step_round` steps it once (`Flight::step`: semi-implicit Euler, linear drag, gravity from
 `GravityScale::gravity`, only correctly rounded IEEE operations) and casts the segment from the old
 position to the new one through the route below. A round ends on a strike, at or below `MIN_SPEED`, or
@@ -205,6 +205,15 @@ outside the `FlightBounds` (the arena's mesh box plus `FLIGHT_MARGIN`). Nothing 
 the edge of the bounds; `round_gravity` (console, session only, 1 at launch) scales round gravity and
 never the world's. Rounds in flight are not saved, and a restart clears them. Enemy shots stay one ray on
 the firing tick until FPS-F15-03.
+
+The muzzle is `SimConfig::muzzle` (a `searchlight_rules::MuzzleOffset`, from the rifle's `muzzle` in the content file)
+placed from the leaned eye in the view basis rolled with the lean (`SearchlightSim::muzzle_position`). The aim point
+(`searchlight_rules::aim_point`, `SimConfig::convergence`) is where the crosshair ray from the eye first strikes,
+no nearer than `Convergence::min`, else `Convergence::fallback` out; the round leaves the muzzle toward it, with
+spread applied about that line, so a settled shot lands on the crosshair point (less drop in flight). When a
+wall lies between the eye and the muzzle, the round leaves the eye for the muzzle with no spread and meets the wall:
+at once under Simple, on its first step (the next tick) in flight. The same origin and direction serve the simple ray. Use and search still reach from the eye. The shipped
+offset puts the muzzle on the drawn rifle's `muzzle` point ([held body](#12-held-body)).
 
 Each round is drawn as a tracer, a streak from the engine's effects ([section 10 of the rendering
 page](../architecture/rendering.md)). `SearchlightSim` rebuilds `round_traces` every tick, one
