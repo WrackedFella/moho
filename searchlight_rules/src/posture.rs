@@ -163,12 +163,57 @@ pub struct RoomCorner {
 /// where any corner crosses its limit. A corner already past its limit upright allows no lean.
 #[must_use]
 pub fn lean_room(
-    _side: LeanSide,
-    _corners: &[RoomCorner],
-    _tuning: &LeanTuning,
-    _head_rise: f32,
+    side: LeanSide,
+    corners: &[RoomCorner],
+    tuning: &LeanTuning,
+    head_rise: f32,
 ) -> f32 {
-    todo!("lean_room: first crossing of any corner limit")
+    /// Equal steps from upright to a full lean searched for the first crossing.
+    const STEPS: u32 = 256;
+    /// Halvings of the step that holds the first crossing.
+    const HALVINGS: u32 = 16;
+
+    let sign = match side {
+        LeanSide::Left => -1.0,
+        LeanSide::Right => 1.0,
+    };
+    let past_a_limit = |amount: f32| {
+        let upper = leaned_parts(
+            Lean {
+                amount: sign * amount,
+            },
+            tuning,
+            head_rise,
+        )[0];
+        corners.iter().any(|corner| {
+            corner.limit.is_some_and(|limit| {
+                let moved = upper.apply(corner.point, Quat::IDENTITY).0;
+                let out = match side {
+                    LeanSide::Left => moved.x,
+                    LeanSide::Right => -moved.x,
+                };
+                out > limit
+            })
+        })
+    };
+
+    if past_a_limit(0.0) {
+        return 0.0;
+    }
+    let at = |step: u32| step as f32 / STEPS as f32;
+    let Some(crossing) = (1..=STEPS).find(|&step| past_a_limit(at(step))) else {
+        return 1.0;
+    };
+    let (mut ok, mut past) = (at(crossing - 1), at(crossing));
+    for _ in 0..HALVINGS {
+        let middle = (ok + past) / 2.0;
+        if past_a_limit(middle) {
+            past = middle;
+        } else {
+            ok = middle;
+        }
+    }
+    ok
 }
 
 #[cfg(test)]

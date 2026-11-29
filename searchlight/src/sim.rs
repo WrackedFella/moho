@@ -17,9 +17,9 @@ use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
     Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
     LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
-    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
-    arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts, load,
-    load_contributions, load_state, resolve,
+    Rifle, Rig, RoomCorner, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb,
+    Worn, arrival_damage, body_pitch, disc_offset, equipment_contributions, lean_room,
+    leaned_parts, load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -43,6 +43,12 @@ struct PlayerBody {
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
 /// off a wall.
 const LEAN_CLEARANCE: f32 = 0.15;
+/// How far a leaned body part stays from the near face of a wall it must not cross, in metres,
+/// and how far past its full-lean point its reach ray goes.
+const PART_CLEARANCE: f32 = 0.02;
+/// How much shorter than the way to the near face the ray back from a corner is, in metres, so a
+/// corner buried in a wall does not count the near face it is seen from inside as a surface.
+const BACK_RAY_MARGIN: f32 = 1e-3;
 /// How far from the eye a control can be used, in metres.
 pub const USE_REACH: f32 = 2.0;
 
@@ -993,7 +999,7 @@ impl SearchlightSim {
         let reach = if want.is_none() && self.lean.amount() == 0.0 {
             LeanReach::FULL
         } else {
-            self.lean_reach()
+            self.lean_reach(want)
         };
         let lean = self.lean.step(want, reach, dt, &self.lean_tuning);
         if lean != self.lean {
@@ -1009,9 +1015,10 @@ impl SearchlightSim {
         }
     }
 
-    /// How much of a full lean each side has room for, from one level ray per side out of the
-    /// upright eye.
-    fn lean_reach(&self) -> LeanReach {
+    /// How much of a full lean each side has room for: the less of one level ray per side out of
+    /// the upright eye and, for the side leaned toward or held, the room for the body's corners.
+    /// A side neither wanted nor held reads the eye's room alone.
+    fn lean_reach(&self, want: Option<LeanSide>) -> LeanReach {
         let state = self.player();
         let eye = state.eye_position();
         let shift = self.lean_tuning.shift;
@@ -1033,10 +1040,96 @@ impl SearchlightSim {
             }
         };
         let right = lean_offset(state.yaw, 1.0);
+        let held = match self.lean.amount() {
+            amount if amount < 0.0 => Some(LeanSide::Left),
+            amount if amount > 0.0 => Some(LeanSide::Right),
+            _ => None,
+        };
+        let body_room = |side: LeanSide| {
+            if want == Some(side) || held == Some(side) {
+                self.body_room(side, right)
+            } else {
+                1.0
+            }
+        };
         LeanReach {
-            left: room(-right),
-            right: room(right),
+            left: room(-right).min(body_room(LeanSide::Left)),
+            right: room(right).min(body_room(LeanSide::Right)),
         }
+    }
+
+    /// How much of a full lean toward `side` the head, torso and that side's arm have room for
+    /// before a corner comes out the far side of a wall. `right` is the player's right in the
+    /// world.
+    ///
+    /// Each outer-face corner of those parts is cast to level from the centre line at its
+    /// fully leaned height and depth. A wall met there stops the corner only if the corner would
+    /// end past the wall's far face, which a ray back from the corner finds; a corner buried in a
+    /// thick wall cannot be hit through it and is not limited.
+    fn body_room(&self, side: LeanSide, right: Vec3) -> f32 {
+        let state = self.player();
+        let (toward, arm) = match side {
+            LeanSide::Left => (-right, BodyPart::LeftArm),
+            LeanSide::Right => (right, BodyPart::RightArm),
+        };
+        let forward = Vec3::Y.cross(right);
+        let body_out = match side {
+            LeanSide::Left => Vec3::X,
+            LeanSide::Right => Vec3::NEG_X,
+        };
+        let hip = Vec3::new(0.0, HIP_Y, 0.0);
+        let head_rise = HEAD_CENTRE_Y - HIP_Y;
+        let full = Lean::default().step(
+            Some(side),
+            LeanReach::FULL,
+            f32::INFINITY,
+            &self.lean_tuning,
+        );
+        let upper = leaned_parts(full, &self.lean_tuning, head_rise)[0];
+        let cast = |origin: Vec3, direction: Vec3, range: f32| {
+            resolve_shot(
+                &self.world,
+                ShotRay {
+                    origin,
+                    direction,
+                    range,
+                    ignore: Some(self.player),
+                },
+            )
+        };
+
+        let mut corners = Vec::with_capacity(12);
+        for part in [BodyPart::Head, BodyPart::Torso, arm] {
+            let slot = BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part");
+            let volume = self.upright_volumes[slot];
+            for sy in [-1.0, 1.0] {
+                for sz in [-1.0, 1.0] {
+                    let local = Vec3::new(
+                        body_out.x * volume.half_extents.x,
+                        sy * volume.half_extents.y,
+                        sz * volume.half_extents.z,
+                    );
+                    let point = volume.offset + volume.rotation * local - hip;
+                    let moved = upper.apply(point, Quat::IDENTITY).0 + hip;
+                    let travel = moved.dot(body_out);
+                    let origin = state.position + Vec3::Y * moved.y + forward * moved.z;
+                    let limit = cast(origin, toward, travel + PART_CLEARANCE).and_then(|strike| {
+                        let back = travel - strike.distance;
+                        // A corner that stops short of the wall, or one that reaches the near
+                        // face from inside a thick wall, has nothing to come out of.
+                        let thinner = back > 0.0
+                            && cast(origin + toward * travel, -toward, back - BACK_RAY_MARGIN)
+                                .is_some();
+                        thinner.then_some(strike.distance - PART_CLEARANCE)
+                    });
+                    corners.push(RoomCorner { point, limit });
+                }
+            }
+        }
+        lean_room(side, &corners, &self.lean_tuning, head_rise)
     }
 
     /// Puts every character back at its spawn in the same world, as a fresh sim would be.
