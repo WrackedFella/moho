@@ -10971,17 +10971,14 @@ mod group_tests {
             flat(on_the_marker, GROUP_MARKER) < 1e-3,
             "member 0 stands on the marker, the one that can see through the slit: {on_the_marker:?}"
         );
-        for member in 1..3 {
+        for (member, &engaged) in engaged_ever.iter().enumerate().skip(1) {
             // The group faces the player already, so the others are told by their chase.
             let brain = brain_of(&sim, member);
             assert!(
                 matches!(brain, Brain::Chase { last_seen, .. } if flat(last_seen, SLIT_PLAYER) < 1.0),
                 "member {member} should chase the player: {brain:?}"
             );
-            assert!(
-                !engaged_ever[member],
-                "member {member} must not see the player itself"
-            );
+            assert!(!engaged, "member {member} must not see the player itself");
         }
         for member in 0..3 {
             assert!(
@@ -11020,23 +11017,28 @@ mod group_tests {
             .map(|member| flat(position_of(&sim, member), SLIT_PLAYER))
             .collect();
 
+        // Once round the wall's end a member sees the player and engages, as a chase does, so
+        // the chase toward the last seen position is checked on every tick it lasts.
+        let mut chased_the_last_seen = [false; 3];
         for _ in 0..180 {
             sim.tick(&god(), DT);
-        }
-
-        for member in 1..3 {
-            let now = flat(position_of(&sim, member), SLIT_PLAYER);
-            assert!(
-                now < start[member] - 2.0,
-                "member {member} was {} m from the player and is {now} m",
-                start[member]
-            );
-            assert!(
-                matches!(
+            for (member, chased) in chased_the_last_seen.iter_mut().enumerate() {
+                *chased |= matches!(
                     brain_of(&sim, member),
                     Brain::Chase { last_seen, .. } if flat(last_seen, SLIT_PLAYER) < 1.0
-                ),
-                "member {member}: {:?}",
+                );
+            }
+        }
+
+        for (member, &was) in start.iter().enumerate().skip(1) {
+            let now = flat(position_of(&sim, member), SLIT_PLAYER);
+            assert!(
+                now < was - 2.0,
+                "member {member} was {was} m from the player and is {now} m"
+            );
+            assert!(
+                chased_the_last_seen[member],
+                "member {member} never chased the last seen position: {:?}",
                 brain_of(&sim, member)
             );
         }
@@ -11076,10 +11078,19 @@ mod group_tests {
         let mut rookies = far_sim(&ROOKIES, 7);
         let before = gaps_to(&twice, 3, FAR_PLAYER);
         let shot = aimed_past(&twice, GROUP_MARKER, 0.6);
+        // The first pull turns the player onto the bearing; the second fires along it unturned.
+        let again = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
 
         let mut feedback = Vec::new();
         for tick in 0..60 {
-            let pull = |at: &[usize]| if at.contains(&tick) { shot } else { idle() };
+            let pull = |at: &[usize]| match tick {
+                0 if at.contains(&0) => shot,
+                _ if at.contains(&tick) => again,
+                _ => idle(),
+            };
             once.tick(&pull(&[0]), DT);
             twice.tick(&pull(&[0, 8]), DT);
             rookies.tick(&pull(&[0, 8]), DT);
@@ -11089,12 +11100,12 @@ mod group_tests {
         }
 
         assert!(hits(&feedback).is_empty(), "the rounds pass every body");
-        for member in 1..3 {
+        for (member, &gap) in before.iter().enumerate().skip(1) {
             assert!(
                 is_patrolling(brain_of(&once, member)),
                 "one near miss is short of Experienced's two: member {member}"
             );
-            assert_turned_toward(&twice, member, FAR_PLAYER, before[member]);
+            assert_turned_toward(&twice, member, FAR_PLAYER, gap);
         }
         for member in 0..3 {
             assert!(
@@ -11118,8 +11129,8 @@ mod group_tests {
                 hits(&feedback).is_empty(),
                 "simple {simple}: the shot hits nothing"
             );
-            for member in 0..3 {
-                assert_turned_toward(&sim, member, Vec3::ZERO, before[member]);
+            for (member, &gap) in before.iter().enumerate() {
+                assert_turned_toward(&sim, member, Vec3::ZERO, gap);
                 assert!(
                     is_patrolling(brain_of(&quiet, member)),
                     "simple {simple}: a group nobody fires near stays asleep: member {member}"
@@ -11144,8 +11155,8 @@ mod group_tests {
         play(&mut sim, &aimed_away(false), &idle(), 60);
         play(&mut quiet, &idle(), &idle(), 60);
 
-        for member in 0..3 {
-            assert_turned_toward(&sim, member, Vec3::ZERO, before[member]);
+        for (member, &gap) in before.iter().enumerate() {
+            assert_turned_toward(&sim, member, Vec3::ZERO, gap);
             assert!(
                 is_patrolling(brain_of(&quiet, member)),
                 "without the shot the group sleeps on: member {member}"
@@ -11183,7 +11194,7 @@ mod group_tests {
             enemy_shots(&feedback) >= 3,
             "group A should be shooting at the player: {feedback:?}"
         );
-        for member in 3..6 {
+        for (member, &gap) in before.iter().enumerate().skip(3) {
             let brain = brain_of(&sim, member);
             assert!(
                 matches!(
@@ -11194,7 +11205,7 @@ mod group_tests {
                 "member {member} should head for the shooter, not the player: {brain:?}"
             );
             assert!(
-                facing_gap(&sim, member, AT_THE_FIGHT) < before[member] - 0.5,
+                facing_gap(&sim, member, AT_THE_FIGHT) < gap - 0.5,
                 "member {member} still faces away from the fight"
             );
         }

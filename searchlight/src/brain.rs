@@ -487,7 +487,7 @@ mod tests {
         );
         assert!(default.wake_min_ticks <= default.wake_max_ticks);
         assert!(
-            default.wake_max_ticks + 1 <= 60,
+            default.wake_max_ticks < 60,
             "the last member wakes at {} ticks, with one tick of lag, past a second",
             default.wake_max_ticks
         );
