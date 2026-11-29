@@ -9784,6 +9784,87 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_reload_after_the_player_died_stages_nothing() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let before = sim.loadout().clone();
+
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+        sim.tick(&hand_reloading(Source::Inventory(0)), DT);
+        let ticks = run(&mut sim, &[idle(); 12]);
+
+        assert!(sim.player_body().is_dead());
+        assert_eq!(sim.loadout(), &before);
+        assert!(ticks.iter().flatten().all(|fb| *fb != Feedback::ReloadDone));
+    }
+
+    #[test]
+    fn a_put_in_a_slot_on_the_magazine_being_loaded_ends_the_load_and_keeps_its_rounds() {
+        let mut config = crate::test_support::with_round_defs(test_config(rifle_with(5), vec![]));
+        config.loadout = Loadout::new(
+            rifle_with(5),
+            Rig::new(ItemId::new("test_rig"), &crate::test_support::rig_spec(1)),
+        )
+        .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, L);
+        assert_eq!(sim.loading(), Some(Source::Inventory(0)));
+
+        sim.tick(
+            &asking(InventoryCommand::Move {
+                from: Source::Inventory(0),
+                to: Place::MagazineSlots,
+            }),
+            DT,
+        );
+        let ended = sim.loading();
+        idle_for(&mut sim, 3 * L);
+
+        assert_eq!(ended, None);
+        assert_eq!(sim.loading(), None);
+        assert_eq!(sim.rig().slots(), [Some(mag(30, 1))]);
+        assert_eq!(
+            boxed_in(&sim, 0),
+            Some(9),
+            "no round went in after the move"
+        );
+    }
+
+    #[test]
+    fn a_hand_reload_with_an_empty_magazine_is_allowed_and_leaves_the_chamber_as_it_was() {
+        let cases = [
+            (rifle_with(10), 10, (true, 0)),
+            (rifle_with(0), 14, (false, 0)),
+        ];
+        for (rifle, done_at, expected) in cases {
+            let chambered = rifle.is_chambered();
+            let mut sim = hand_reload_sim(rifle, vec![], vec![Item::Magazine(mag(30, 0))], (10, 4));
+            let mut script = vec![hand_reloading(Source::Inventory(0))];
+            script.extend([idle(); 14]);
+
+            let ticks = run(&mut sim, &script);
+
+            assert!(
+                ticks[..done_at].iter().all(Vec::is_empty),
+                "chambered {chambered}: {ticks:?}"
+            );
+            assert_eq!(
+                ticks[done_at],
+                [Feedback::ReloadDone],
+                "chambered {chambered}"
+            );
+            assert_eq!(sim.rifle().magazine(), &mag(30, 0), "chambered {chambered}");
+            assert_eq!(sim_rounds(&sim), expected, "chambered {chambered}");
+        }
+    }
+
+    #[test]
     fn a_refused_wear_mid_hand_reload_changes_nothing_and_the_reload_finishes() {
         let inventory = || {
             vec![

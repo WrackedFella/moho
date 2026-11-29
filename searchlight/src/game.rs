@@ -1511,7 +1511,13 @@ impl SearchlightGame {
             tracing::debug!(?pending, "hand reload dropped: one is already queued");
             return;
         }
-        match inventory::hand_reload_command(self.mode.sim().loadout(), (from, row)) {
+        let sim = self.mode.sim();
+        // A tick between the last frame and this pick may have shifted the rows.
+        if sim.loadout().inventory().len() != self.shown_inventory_len {
+            tracing::debug!("hand reload dropped: the inventory changed since its rows were shown");
+            return;
+        }
+        match inventory::hand_reload_command(sim.loadout(), (from, row)) {
             Ok(command) => self.queued_inventory = Some(command),
             Err(status) => self.stage.status = status.to_owned(),
         }
@@ -1530,6 +1536,12 @@ impl SearchlightGame {
             return;
         }
         let sim = self.mode.sim();
+        if sim.loadout().inventory().len() != self.shown_inventory_len {
+            tracing::debug!(
+                "put in a slot dropped: the inventory changed since its rows were shown"
+            );
+            return;
+        }
         let row = usize::try_from(row).expect("a row index fits usize");
         match inventory::put_in_slot_command(sim.loadout(), sim.looted_remains(), (list, row)) {
             Ok(command) => self.queued_inventory = Some(command),
@@ -10651,6 +10663,72 @@ mod tests {
 
         assert_eq!(command.inventory, None);
         assert_eq!(game.stage.status, "No free slot");
+    }
+
+    /// A gear-screen game with a free slot and the inventory [box of one round, empty magazine,
+    /// magazine of 5], the empty one loaded from the box up to the tick that empties the box. No
+    /// frame follows that tick, so the screen still shows the three old rows while the inventory
+    /// has two.
+    fn game_whose_rows_went_stale_when_a_box_emptied() -> (SearchlightGame, GameClock) {
+        use crate::test_support::{LOAD_TICKS, ammo_box, with_round_defs};
+
+        let inventory = vec![
+            ammo_box("test_round", 1),
+            Item::Magazine(mag(30, 0)),
+            Item::Magazine(mag(30, 5)),
+        ];
+        let (mut game, mut clock) =
+            gear_screen_over(with_round_defs(config_with_free_slots(1, inventory)));
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Space, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowUp, Key::Enter]);
+        for _ in 0..LOAD_TICKS {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        assert_eq!(game.sim().loadout().inventory().len(), 2, "the box emptied");
+        (game, clock)
+    }
+
+    #[test]
+    fn a_hand_reload_picked_on_a_row_that_went_stale_stages_nothing() {
+        use crate::inventory::{HANDS, INVENTORY};
+
+        let (mut game, mut clock) = game_whose_rows_went_stale_when_a_box_emptied();
+        let steps = position_of(&game, INVENTORY) - position_of(&game, HANDS);
+
+        gear_keys(
+            &mut game,
+            &[
+                vec![Key::Enter],
+                vec![Key::ArrowLeft; steps],
+                vec![Key::Enter],
+            ]
+            .concat(),
+        );
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+
+        assert_eq!(
+            command.inventory, None,
+            "the old row 0 is not what is there"
+        );
+        assert_eq!(game.sim().loadout().staged(), None);
+    }
+
+    #[test]
+    fn a_put_in_a_slot_picked_on_a_row_that_went_stale_moves_nothing() {
+        let (mut game, mut clock) = game_whose_rows_went_stale_when_a_box_emptied();
+        let before = game.sim().loadout().clone();
+
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Space, Key::Enter]);
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+
+        assert_eq!(
+            command.inventory, None,
+            "the old row 1 is not what is there"
+        );
+        assert_eq!(game.sim().loadout(), &before);
     }
 
     #[test]
