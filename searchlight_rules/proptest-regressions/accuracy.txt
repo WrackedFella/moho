@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 2240be1b92c23fff81fc0cf7e8b9f89ba50eb927e8c9111b913ca2932caafed9 # shrinks to u = 0.0, v = 0.0, spread = 0.16068389
+cc d1456b672674baf72a041d4bbc88c935e7c78577f17dc97f2d7663e4aad8885c # shrinks to u = 0.8970034, v = 0.0, spread = 0.60950536

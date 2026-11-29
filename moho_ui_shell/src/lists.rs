@@ -59,12 +59,40 @@ pub struct GridPos {
     pub row: u16,
 }
 
+impl GridPos {
+    /// This cell moved back by `by` columns and rows, stopping at column 0 and row 0.
+    fn back_by(self, by: Self) -> Self {
+        Self {
+            column: self.column.saturating_sub(by.column),
+            row: self.row.saturating_sub(by.row),
+        }
+    }
+}
+
 /// Where a row sits on a grid: its top-left cell and its size in cells (0 lays out as 1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridCell {
     pub at: GridPos,
     pub width: u16,
     pub height: u16,
+    /// The game's small texts at the cell's four corners.
+    pub corners: Corners,
+}
+
+/// The texts a cell shows at its four corners; a corner without one shows nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Corners {
+    pub top_left: Option<CornerText>,
+    pub top_right: Option<CornerText>,
+    pub bottom_left: Option<CornerText>,
+    pub bottom_right: Option<CornerText>,
+}
+
+/// One corner's text and its colour, straight-alpha sRGBA like `ScreenText::color`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CornerText {
+    pub text: String,
+    pub color: [u8; 4],
 }
 
 /// One box the shell draws for a grid item, or for the place marker.
@@ -78,6 +106,8 @@ pub(crate) struct CellPaint {
     pub width: f32,
     /// The text centred in the box; `None` on the place marker.
     pub label: Option<String>,
+    /// The texts at the box's corners; the place marker has none.
+    pub corners: Corners,
 }
 
 /// One row of a list.
@@ -166,6 +196,18 @@ struct OpenActions {
     focus: usize,
 }
 
+/// Where a left press picked a row up, until the button is let go: the spot it landed on and, on
+/// a grid, how far into the item the pressed cell is.
+#[derive(Clone, Copy, Debug)]
+struct Grab {
+    list: ListId,
+    row: usize,
+    /// The cell pressed, when the list is a grid.
+    at: Option<GridPos>,
+    /// Columns and rows from the item's top-left cell to the pressed cell.
+    offset: GridPos,
+}
+
 /// Width of the action list.
 const ACTION_WIDTH: f32 = 200.0;
 
@@ -178,6 +220,8 @@ pub(crate) struct OpenLists<A> {
     /// The index of the focused list.
     focus: usize,
     held: Option<Held<A>>,
+    /// Set by a left press that picks a row up; ends at the next release.
+    grab: Option<Grab>,
     /// The cell a held item would be placed at on the focused grid; used only while an item is
     /// held to move.
     marker: GridPos,
@@ -304,6 +348,7 @@ impl<A> OpenLists<A> {
             views,
             focus: 0,
             held: None,
+            grab: None,
             marker: GridPos { column: 0, row: 0 },
             actions: None,
             size: Cell::new(DEFAULT_SIZE),
@@ -421,6 +466,13 @@ impl<A> OpenLists<A> {
                 row,
                 purpose,
                 ..held
+            })
+        });
+        self.grab = self.grab.take().and_then(|grab| {
+            let held = self.held.as_ref()?;
+            matches!(held.purpose, Purpose::Move).then_some(Grab {
+                row: held.row,
+                ..grab
             })
         });
         let open = self.actions.take();
@@ -751,6 +803,17 @@ impl<A> OpenLists<A> {
         })
     }
 
+    /// Whether a row is held.
+    pub(crate) fn is_holding(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// The list and row index under `point`, if any.
+    pub(crate) fn row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
+        let hit = self.hit(point, size)?;
+        Some((self.data.lists[hit.list].id, hit.row?))
+    }
+
     fn set_focus(&mut self, list: usize, row: usize) {
         self.focus = list;
         let view = &mut self.views[list];
@@ -781,7 +844,7 @@ impl<A> OpenLists<A> {
             if hit.row.is_none() {
                 self.set_focus_list(hit.list);
             }
-            self.marker = at;
+            self.marker = self.grab.map_or(at, |grab| at.back_by(grab.offset));
             self.views[hit.list].reveal.set(true);
         }
     }
@@ -814,6 +877,7 @@ impl<A> OpenLists<A> {
 
     /// Lets go of the held row; a target pick focuses its source row again.
     pub(crate) fn release(&mut self) {
+        self.grab = None;
         if let Some(held) = self.held.take()
             && matches!(held.purpose, Purpose::Action { .. })
             && let Some((index, _)) = list_by_id(&self.data.lists, held.list)
@@ -943,6 +1007,7 @@ impl<A> OpenLists<A> {
                     color: if focused { FOCUS_COLOR } else { COLOR },
                     width: if focused { FOCUS_STROKE } else { STROKE },
                     label: Some(self.row_label(list, row)),
+                    corners: cell.corners.clone(),
                 });
             }
             if index == self.focus && self.holding_to_move() {
@@ -951,6 +1016,7 @@ impl<A> OpenLists<A> {
                     at: self.marker,
                     width: width as u16,
                     height: height as u16,
+                    corners: Corners::default(),
                 };
                 cells.push(CellPaint {
                     rect: self.cell_box(index, &marker, &columns),
@@ -958,6 +1024,7 @@ impl<A> OpenLists<A> {
                     color: FOCUS_COLOR,
                     width: FOCUS_STROKE,
                     label: None,
+                    corners: Corners::default(),
                 });
             }
         }
@@ -1054,7 +1121,15 @@ impl<A: Clone> OpenLists<A> {
 
     /// A left press at `point`: picks up the row under it, or places the held row on the list
     /// column under it.
-    pub(crate) fn click(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
+    ///
+    /// A `double` press on a row lets go of any hold and picks that row's first action.
+    pub(crate) fn click(
+        &mut self,
+        point: [f32; 2],
+        size: [f32; 2],
+        double: bool,
+    ) -> Option<MenuEvent<A>> {
+        self.grab = None;
         if self.actions.is_some() {
             let at = self.action_at(point, size);
             if let (Some(at), Some(open)) = (at, &mut self.actions) {
@@ -1065,10 +1140,59 @@ impl<A: Clone> OpenLists<A> {
             return None;
         }
         let hit = self.hit(point, size)?;
-        if self.held.is_none() {
+        if double && let Some(row) = hit.row {
+            self.held = None;
+            self.set_focus(hit.list, row);
+            self.open_actions();
+            return self.pick_action();
+        }
+        let was_held = self.held.is_some();
+        if !was_held {
             self.set_focus(hit.list, hit.row?);
         }
-        self.press_on(hit.list, hit.row, hit.at)
+        let placed = self.press_on(hit.list, hit.row, hit.at);
+        if !was_held
+            && self.holding_to_move()
+            && let Some(row) = hit.row
+        {
+            let origin = self.data.lists[hit.list].rows[row]
+                .cell
+                .as_ref()
+                .map(|cell| cell.at);
+            self.grab = Some(Grab {
+                list: self.data.lists[hit.list].id,
+                row,
+                at: hit.at,
+                offset: match (hit.at, origin) {
+                    (Some(at), Some(origin)) => at.back_by(origin),
+                    _ => GridPos { column: 0, row: 0 },
+                },
+            });
+        }
+        placed
+    }
+
+    /// The left button let go at `point`. After a press that picked a row up, a release on
+    /// another row, cell or list places the row there as a click would, keeping the cell it was
+    /// grabbed by on a grid; a release on the pressed spot keeps the hold; a release outside
+    /// every list lets go. Without such a press it does nothing.
+    pub(crate) fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
+        let grab = self.grab.take()?;
+        if self.actions.is_some() || !self.holding_to_move() {
+            return None;
+        }
+        let Some(hit) = self.hit(point, size) else {
+            self.release();
+            return None;
+        };
+        let on_the_pressed_spot = self.data.lists[hit.list].id == grab.list
+            && hit.row == Some(grab.row)
+            && hit.at == grab.at;
+        if on_the_pressed_spot {
+            return None;
+        }
+        let at = hit.at.map(|at| at.back_by(grab.offset));
+        self.press_on(hit.list, hit.row, at)
     }
 
     /// The keys while the action list is open: Up and Down move among the actions and wrap, a
@@ -1690,16 +1814,16 @@ mod tests {
         press(&mut stack, Key::ArrowLeft);
         press(&mut stack, Key::Enter);
         let placed_back = (moves(&mut stack), marked(&stack));
-        stack.click([640.0, row_y(0)], SIZE);
-        stack.click([5.0, 5.0], SIZE);
-        stack.click(over(0, 2, 5), SIZE);
+        stack.click([640.0, row_y(0)], SIZE, false);
+        stack.click([5.0, 5.0], SIZE, false);
+        stack.click(over(0, 2, 5), SIZE, false);
         let misses = (moves(&mut stack), marked(&stack));
-        stack.click(over(0, 2, 1), SIZE);
+        stack.click(over(0, 2, 1), SIZE, false);
         let clicked_up = (moves(&mut stack), marked(&stack));
-        stack.click(over(1, 2, 5), SIZE);
+        stack.click(over(1, 2, 5), SIZE, false);
         let clicked_down_on_the_empty_space = (moves(&mut stack), marked(&stack));
-        stack.click(over(1, 2, 0), SIZE);
-        stack.click(over(0, 2, 0), SIZE);
+        stack.click(over(1, 2, 0), SIZE, false);
+        stack.click(over(0, 2, 0), SIZE, false);
         let clicked_across_rows = (moves(&mut stack), marked(&stack));
 
         assert_eq!(repeat_and_release, (vec![], vec![]));
@@ -1761,8 +1885,8 @@ mod tests {
         held_then(&mut stack, &|s| press(s, Key::Escape));
         held_then(&mut stack, &|s| s.right_click(over(1, 2, 0), SIZE));
         held_then(&mut stack, &|s| s.right_click([5.0, 5.0], SIZE));
-        held_then(&mut stack, &|s| s.click(over(0, 2, 2), SIZE));
-        held_then(&mut stack, &|s| s.click(over(0, 2, 7), SIZE));
+        held_then(&mut stack, &|s| s.click(over(0, 2, 2), SIZE, false));
+        held_then(&mut stack, &|s| s.click(over(0, 2, 7), SIZE, false));
         let nothing_held = (stack.take_events(), marked(&stack));
         stack.right_click(over(0, 2, 0), SIZE);
         let right_click_with_nothing_held = (stack.take_events(), marked(&stack));
@@ -1791,8 +1915,8 @@ mod tests {
         press(&mut stack, Key::ArrowRight);
         press(&mut stack, Key::Enter);
         let by_key = (moves(&mut stack), marked(&stack));
-        stack.click(over(0, 2, 0), SIZE);
-        stack.click(over(1, 2, 0), SIZE);
+        stack.click(over(0, 2, 0), SIZE, false);
+        stack.click(over(1, 2, 0), SIZE, false);
         let by_click = (moves(&mut stack), marked(&stack));
 
         assert_eq!(by_key, (vec![(11, ListId(1), ListId(2))], vec![]));
@@ -1866,8 +1990,8 @@ mod tests {
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::ArrowLeft);
         press(&mut stack, Key::Enter);
-        stack.click(over(2, 3, 0), SIZE);
-        stack.click(over(0, 3, 0), SIZE);
+        stack.click(over(2, 3, 0), SIZE, false);
+        stack.click(over(0, 3, 0), SIZE, false);
         let requested = moves(&mut stack);
 
         for (title, label, count, left) in [
@@ -1932,8 +2056,8 @@ mod tests {
             presses(&mut by_key, Key::ArrowRight, (to + 4 - from) % 4);
             press(&mut by_key, Key::Enter);
             at = to;
-            by_click.click(over_in(WIDE[0], from, 4, 0), WIDE);
-            by_click.click(over_in(WIDE[0], to, 4, 0), WIDE);
+            by_click.click(over_in(WIDE[0], from, 4, 0), WIDE, false);
+            by_click.click(over_in(WIDE[0], to, 4, 0), WIDE, false);
         }
 
         assert_eq!(pairs.len(), 12);
@@ -2112,7 +2236,7 @@ mod tests {
         for key in [Key::Enter, Key::ArrowUp, Key::ArrowDown] {
             press(&mut stack, key);
         }
-        stack.click(over(0, 2, 0), SIZE);
+        stack.click(over(0, 2, 0), SIZE, false);
         stack.right_click(over(0, 2, 0), SIZE);
         stack.scroll(3.0);
         let after_keys = (moves(&mut stack), marked(&stack), stack.texts(SIZE));
@@ -2285,7 +2409,7 @@ mod tests {
         ] {
             press(&mut stack, key);
         }
-        stack.click(over(0, 1, 0), SIZE);
+        stack.click(over(0, 1, 0), SIZE, false);
         stack.right_click(over(0, 1, 0), SIZE);
         stack.hover(over(0, 1, 0), SIZE);
         stack.scroll(3.0);
@@ -2620,13 +2744,13 @@ mod tests {
         let mut by_click = MenuStack::new();
         by_click.push_lists(data.clone());
         by_click.right_click(over(0, 2, 0), SIZE);
-        by_click.click([172.0, row_y(1)], SIZE);
+        by_click.click([172.0, row_y(1)], SIZE, false);
         let by_click_texts = by_click.texts(SIZE);
         let by_click_events = by_click.take_events();
         let mut on_the_flask = MenuStack::new();
         on_the_flask.push_lists(data.clone());
         on_the_flask.right_click(over(1, 2, 1), SIZE);
-        on_the_flask.click([1108.0, row_y(1)], SIZE);
+        on_the_flask.click([1108.0, row_y(1)], SIZE, false);
         let flask_events = on_the_flask.take_events();
 
         assert_eq!(on_unload, FOCUS);
@@ -2663,9 +2787,9 @@ mod tests {
         let mut by_click = MenuStack::new();
         by_click.push_lists(data.clone());
         by_click.right_click(over(0, 2, 0), SIZE);
-        by_click.click([172.0, row_y(0)], SIZE);
+        by_click.click([172.0, row_y(0)], SIZE, false);
         let click_started = (by_click.take_events(), marked(&by_click));
-        by_click.click(over(1, 2, 0), SIZE);
+        by_click.click(over(1, 2, 0), SIZE, false);
         let by_click_done = (by_click.take_events(), marked(&by_click));
 
         let picking = vec![PICKING_LOAD_FROM_MAGAZINE.to_owned()];
@@ -2971,8 +3095,8 @@ mod tests {
         let by_space = closed_by(&|stack| press(stack, Key::Space));
         let by_right_click = closed_by(&|stack| stack.right_click(over(0, 2, 0), SIZE));
         let by_right_click_elsewhere = closed_by(&|stack| stack.right_click(over(1, 2, 1), SIZE));
-        let by_click_on_a_row = closed_by(&|stack| stack.click(over(1, 2, 0), SIZE));
-        let by_click_on_nothing = closed_by(&|stack| stack.click([5.0, 5.0], SIZE));
+        let by_click_on_a_row = closed_by(&|stack| stack.click(over(1, 2, 0), SIZE, false));
+        let by_click_on_nothing = closed_by(&|stack| stack.click([5.0, 5.0], SIZE, false));
 
         assert_eq!(by_escape, expected);
         assert_eq!(by_space, expected);
@@ -3035,8 +3159,8 @@ mod tests {
         let mut by_click = MenuStack::new();
         by_click.push_lists(data);
         by_click.right_click(over(0, 2, 0), SIZE);
-        by_click.click([172.0, row_y(0)], SIZE);
-        by_click.click(over(0, 2, 1), SIZE);
+        by_click.click([172.0, row_y(0)], SIZE, false);
+        by_click.click(over(0, 2, 1), SIZE, false);
 
         let expected = vec![action_picked(LOAD, 10, 7, Some((11, 7)))];
         assert_eq!(by_key.take_events(), expected);
@@ -3067,7 +3191,7 @@ mod tests {
         );
 
         let by_enter = released_by(&|stack| press(stack, Key::Enter));
-        let by_click = released_by(&|stack| stack.click(over(0, 2, 0), SIZE));
+        let by_click = released_by(&|stack| stack.click(over(0, 2, 0), SIZE, false));
 
         assert_eq!(by_enter, expected);
         assert_eq!(by_click, expected);
@@ -3085,11 +3209,11 @@ mod tests {
         press(&mut stack, Key::ArrowRight);
         press(&mut stack, Key::Enter);
         let on_empty_list = (marked(&stack), stack.take_events());
-        stack.click(over(1, 2, 0), SIZE);
-        stack.click([5.0, 5.0], SIZE);
-        stack.click(over(0, 2, 7), SIZE);
+        stack.click(over(1, 2, 0), SIZE, false);
+        stack.click([5.0, 5.0], SIZE, false);
+        stack.click(over(0, 2, 7), SIZE, false);
         let on_no_row = (marked(&stack), stack.take_events());
-        stack.click(over(0, 2, 1), SIZE);
+        stack.click(over(0, 2, 1), SIZE, false);
         let placed = (marked(&stack), stack.take_events());
 
         let picking = vec![PICKING_LOAD_FROM_MAGAZINE.to_owned()];
@@ -3490,6 +3614,7 @@ mod tests {
             at: pos(column, row),
             width,
             height,
+            corners: Corners::default(),
         }
     }
 
@@ -3684,6 +3809,7 @@ mod tests {
                     color: FOCUS,
                     width: 2.0,
                     label: Some("Rifle".to_owned()),
+                    corners: Corners::default(),
                 },
                 CellPaint {
                     rect: rect([640.0, 104.0], [736.0, 200.0]),
@@ -3691,6 +3817,7 @@ mod tests {
                     color: COLOR,
                     width: 1.0,
                     label: Some("Medkit".to_owned()),
+                    corners: Corners::default(),
                 },
             ]
         );
@@ -3817,10 +3944,10 @@ mod tests {
 
         for (name, target, (to, at)) in targets {
             let mut by_click = placing_stack();
-            by_click.click(medkit, SIZE);
-            by_click.click(target, SIZE);
+            by_click.click(medkit, SIZE, false);
+            by_click.click(target, SIZE, false);
             let mut by_enter = placing_stack();
-            by_enter.click(medkit, SIZE);
+            by_enter.click(medkit, SIZE, false);
             by_enter.hover(target, SIZE);
             press(&mut by_enter, Key::Enter);
 
@@ -3848,12 +3975,12 @@ mod tests {
         let mut stack = placing_stack();
         let before = stack.top_lists().cloned();
 
-        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE);
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
         let held = marked_cells(&stack);
-        stack.click(over_cell(INVENTORY_LEFT, CELL, 1, 0), SIZE);
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 1, 0), SIZE, false);
         let on_the_rifle = placements(&mut stack);
-        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE);
-        stack.click(over_cell(CRATE_LEFT, CELL, 0, 0), SIZE);
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+        stack.click(over_cell(CRATE_LEFT, CELL, 0, 0), SIZE, false);
         let on_the_bandage = placements(&mut stack);
 
         assert_eq!(held, ["» Medkit"], "the medkit is picked up");
@@ -3873,11 +4000,11 @@ mod tests {
     fn placing_on_its_own_cell_lets_go_and_sends_nothing() {
         let mut stack = placing_stack();
 
-        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE);
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
         let held = marked_cells(&stack);
-        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE);
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
         let medkit = (placements(&mut stack), marked_cells(&stack));
-        stack.click(over_cell(INVENTORY_LEFT, CELL, 0, 0), SIZE);
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 0, 0), SIZE, false);
         stack.hover(over_cell(INVENTORY_LEFT, CELL, 0, 0), SIZE);
         press(&mut stack, Key::Enter);
         let rifle = (placements(&mut stack), marked_cells(&stack));
@@ -3910,10 +4037,10 @@ mod tests {
             .into_iter()
             .map(|cell| cell.rect)
             .collect();
-        stack.click(over_cell(544.0, CELL, 1, 1), SIZE);
+        stack.click(over_cell(544.0, CELL, 1, 1), SIZE, false);
         let on_the_overlap = marked_cells(&stack);
         press(&mut stack, Key::Escape);
-        stack.click(over_cell(544.0, CELL, 4, 0), SIZE);
+        stack.click(over_cell(544.0, CELL, 4, 0), SIZE, false);
         let past_the_width = marked_cells(&stack);
 
         assert_eq!(
@@ -4004,9 +4131,9 @@ mod tests {
         let open = stack.texts(SIZE);
         press(&mut stack, Key::Enter);
         let picking = marked_cells(&stack);
-        stack.click(over_cell(672.0, CELL, 5, 1), SIZE);
+        stack.click(over_cell(672.0, CELL, 5, 1), SIZE, false);
         let after_empty = (stack.take_events(), marked_cells(&stack));
-        stack.click(over_cell(672.0, CELL, 3, 0), SIZE);
+        stack.click(over_cell(672.0, CELL, 3, 0), SIZE, false);
         let events = stack.take_events();
 
         let load_text = find(&open, LOAD_LABEL);
@@ -4221,9 +4348,117 @@ mod tests {
                 color: FOCUS,
                 width: 2.0,
                 label: None,
+                corners: Corners::default(),
             })
         );
         assert_eq!(marked_cells(&stack), ["» Rifle"]);
+    }
+
+    fn corner_text(text: &str, color: [u8; 4]) -> Option<CornerText> {
+        Some(CornerText {
+            text: text.to_owned(),
+            color,
+        })
+    }
+
+    fn with_corners(cell: GridCell, corners: Corners) -> GridCell {
+        GridCell { corners, ..cell }
+    }
+
+    #[test]
+    fn a_changed_corner_text_redraws_and_keeps_focus_on_its_cell() {
+        let orange = [255, 140, 0, 255];
+        let magazine = |text: &str| Corners {
+            bottom_left: corner_text(text, orange),
+            ..Corners::default()
+        };
+        let pack = |text: &str| {
+            lists_of(vec![grid_list(
+                1,
+                "Pack",
+                8,
+                vec![
+                    on_grid("Rifle", 1, gcell(0, 0, 2, 1)),
+                    on_grid("Mag", 2, with_corners(gcell(2, 0, 1, 1), magazine(text))),
+                ],
+            )])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(pack("17/30"));
+        stack.hover(over_cell(448.0, CELL, 2, 0), SIZE);
+        let before = cell_of(&stack, "Mag").corners;
+
+        stack.set_lists(pack("16/30"));
+        let after = cell_of(&stack, "Mag").corners;
+
+        assert_eq!(before, magazine("17/30"));
+        assert_eq!(after, magazine("16/30"), "the new text is drawn");
+        assert_eq!(
+            focused_cells(&stack),
+            ["Mag"],
+            "the focus stays on the cell"
+        );
+    }
+
+    #[test]
+    fn a_focused_cell_keeps_its_corner_colours() {
+        let yellow = [255, 220, 0, 255];
+        let white = [255, 255, 255, 255];
+        let corners = Corners {
+            top_right: corner_text("85%", yellow),
+            bottom_right: corner_text("3", white),
+            ..Corners::default()
+        };
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            8,
+            vec![
+                on_grid("A", 1, with_corners(gcell(0, 0, 1, 1), corners.clone())),
+                on_grid("B", 2, with_corners(gcell(2, 0, 1, 1), corners.clone())),
+            ],
+        )]);
+
+        let on_a = (cell_of(&stack, "A"), cell_of(&stack, "B"));
+        stack.hover(over_cell(448.0, CELL, 2, 0), SIZE);
+        let on_b = (cell_of(&stack, "A"), cell_of(&stack, "B"));
+
+        assert_eq!(on_a.0.color, FOCUS);
+        assert_eq!(on_b.1.color, FOCUS);
+        for cell in [&on_a.0, &on_a.1, &on_b.0, &on_b.1] {
+            assert_eq!(cell.corners, corners, "focus never changes a corner colour");
+        }
+    }
+
+    #[test]
+    fn the_place_marker_carries_no_corners() {
+        let corners = Corners {
+            bottom_right: corner_text("x14", [255, 255, 255, 255]),
+            ..Corners::default()
+        };
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            8,
+            vec![on_grid(
+                "Rifle",
+                1,
+                with_corners(gcell(0, 0, 3, 2), corners.clone()),
+            )],
+        )]);
+
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::ArrowRight);
+
+        assert_eq!(
+            marker(&stack).map(|marker| marker.corners),
+            Some(Corners::default())
+        );
+        assert_eq!(
+            cell_of(&stack, "» Rifle").corners,
+            corners,
+            "the held item keeps its own corners"
+        );
     }
 
     #[test]
@@ -4242,8 +4477,8 @@ mod tests {
         let on_b = (focused_cells(&stack), stack.cells(SIZE));
         stack.hover(over_cell(448.0, CELL, 5, 0), SIZE);
         let hovered_empty = (focused_cells(&stack), stack.cells(SIZE));
-        stack.click(over_cell(448.0, CELL, 5, 0), SIZE);
-        stack.click(over_cell(448.0, CELL, 5, 1), SIZE);
+        stack.click(over_cell(448.0, CELL, 5, 0), SIZE, false);
+        stack.click(over_cell(448.0, CELL, 5, 1), SIZE, false);
         let clicked_empty = (focused_cells(&stack), stack.cells(SIZE));
 
         assert_eq!(on_b.0, ["B"], "hovering an item focuses it");
@@ -4401,16 +4636,16 @@ mod tests {
     fn moving_between_a_grid_and_a_rows_list_reports_a_cell_only_for_the_grid() {
         let slot = [736.0 + 160.0, row_y(0)];
         let mut to_rows = grid_and_slots();
-        to_rows.click(over_cell(352.0, CELL, 0, 0), SIZE);
-        to_rows.click(slot, SIZE);
+        to_rows.click(over_cell(352.0, CELL, 0, 0), SIZE, false);
+        to_rows.click(slot, SIZE, false);
         let to_rows_by_click = placements(&mut to_rows);
         let mut to_rows_by_key = grid_and_slots();
         press(&mut to_rows_by_key, Key::Enter);
         to_rows_by_key.hover(slot, SIZE);
         press(&mut to_rows_by_key, Key::Enter);
         let mut from_rows = grid_and_slots();
-        from_rows.click(slot, SIZE);
-        from_rows.click(over_cell(352.0, CELL, 2, 1), SIZE);
+        from_rows.click(slot, SIZE, false);
+        from_rows.click(over_cell(352.0, CELL, 2, 1), SIZE, false);
         let from_rows_by_click = placements(&mut from_rows);
         let mut from_rows_by_key = grid_and_slots();
         press(&mut from_rows_by_key, Key::ArrowRight);
@@ -4443,9 +4678,9 @@ mod tests {
             vec![on_grid("Medkit", 1, gcell(0, 0, 1, 1))],
         )]);
 
-        stack.click(over_cell(616.0, CELL, 0, 0), SIZE);
-        stack.click(over_cell(616.0, CELL, 3, 0), SIZE);
-        stack.click(over_cell(616.0, CELL, 3, 1), SIZE);
+        stack.click(over_cell(616.0, CELL, 0, 0), SIZE, false);
+        stack.click(over_cell(616.0, CELL, 3, 0), SIZE, false);
+        stack.click(over_cell(616.0, CELL, 3, 1), SIZE, false);
         let beyond_the_width = placements(&mut stack);
         let mut marker_boxes = Vec::new();
         for key in [Key::ArrowRight, Key::ArrowLeft, Key::ArrowRight] {
@@ -4473,8 +4708,8 @@ mod tests {
             vec![on_grid("Medkit", 1, gcell(0, 0, 1, 1))],
         )]);
 
-        stack.click(over_cell(616.0, CELL, 0, 0), SIZE);
-        stack.click(over_cell(616.0, CELL, 0, 1), SIZE);
+        stack.click(over_cell(616.0, CELL, 0, 0), SIZE, false);
+        stack.click(over_cell(616.0, CELL, 0, 1), SIZE, false);
 
         assert_eq!(
             placements(&mut stack),
@@ -4538,7 +4773,7 @@ mod tests {
             press(&mut stack, key);
         }
         stack.hover(at, SIZE);
-        stack.click(at, SIZE);
+        stack.click(at, SIZE, false);
         stack.right_click(at, SIZE);
         stack.scroll(3.0);
         let _ = stack.texts(SIZE);
@@ -4565,7 +4800,7 @@ mod tests {
                 (cell.rect.min[0] + cell.rect.max[0]) / 2.0,
                 (cell.rect.min[1] + cell.rect.max[1]) / 2.0,
             ];
-            stack.click(centre, SIZE);
+            stack.click(centre, SIZE, false);
             picked.push(marked_cells(&stack));
             press(&mut stack, Key::Escape);
         }
@@ -4587,11 +4822,11 @@ mod tests {
 
         stack.scroll(1.0);
         let tall = cell_of(&stack, "Tall");
-        stack.click([640.0, 30.0], SIZE);
+        stack.click([640.0, 30.0], SIZE, false);
         let in_the_title_band = marked_cells(&stack);
-        stack.click([640.0, TOP], SIZE);
+        stack.click([640.0, TOP], SIZE, false);
         let on_the_edge = marked_cells(&stack);
-        stack.click([640.0, 100.0], SIZE);
+        stack.click([640.0, 100.0], SIZE, false);
         let on_the_visible_part = marked_cells(&stack);
 
         assert_eq!(
@@ -4722,7 +4957,7 @@ mod tests {
 
         press(&mut by_escape, Key::Escape);
         by_right_click.right_click(over_cell(544.0, CELL, 3, 1), SIZE);
-        by_own_cell.click(over_cell(544.0, CELL, 0, 0), SIZE);
+        by_own_cell.click(over_cell(544.0, CELL, 0, 0), SIZE, false);
 
         assert!(held, "the marker shows while held");
         for (how, stack) in [
@@ -4734,6 +4969,423 @@ mod tests {
             assert_eq!(marked_cells(stack), Vec::<String>::new(), "after {how}");
             assert_eq!(placements(stack), [], "after {how}");
         }
+    }
+
+    #[test]
+    fn a_drag_places_the_item_where_the_button_is_let_go() {
+        let medkit = over_cell(INVENTORY_LEFT, CELL, 4, 0);
+        let targets = [
+            (
+                "an empty cell of the crate grid",
+                over_cell(CRATE_LEFT, CELL, 3, 0),
+                (ListId(20), Some(pos(3, 0))),
+            ),
+            (
+                "another cell of the inventory grid",
+                over_cell(INVENTORY_LEFT, CELL, 6, 1),
+                (ListId(10), Some(pos(6, 1))),
+            ),
+            (
+                "the magazine slot list",
+                [SLOTS_LEFT + 160.0, row_y(0)],
+                (ListId(30), None),
+            ),
+        ];
+
+        for (name, target, (to, at)) in targets {
+            let mut stack = placing_stack();
+            stack.click(medkit, SIZE, false);
+            stack.hover(target, SIZE);
+            stack.left_release(target, SIZE);
+
+            assert_eq!(
+                placements(&mut stack),
+                [(2, ListId(10), to, at)],
+                "dragging onto {name}"
+            );
+            assert_eq!(marked_cells(&stack), Vec::<String>::new(), "{name}");
+            assert_eq!(marked(&stack), Vec::<String>::new(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_drag_between_row_lists_requests_the_move() {
+        let build = || {
+            stack_of(vec![
+                list(0, "Player", rows_named("p", 3, 10)),
+                list(1, "Crate", rows_named("c", 2, 20)),
+            ])
+        };
+        let mut over_a_row = build();
+        let mut over_the_empty_part = build();
+
+        over_a_row.click(over(0, 2, 1), SIZE, false);
+        over_a_row.left_release(over(1, 2, 0), SIZE);
+        over_the_empty_part.click(over(0, 2, 1), SIZE, false);
+        over_the_empty_part.left_release(over(1, 2, 5), SIZE);
+
+        for (how, stack) in [
+            ("a row", &mut over_a_row),
+            ("the empty part", &mut over_the_empty_part),
+        ] {
+            assert_eq!(moves(stack), [(11, ListId(0), ListId(1))], "over {how}");
+            assert_eq!(marked(stack), Vec::<String>::new(), "over {how}");
+        }
+    }
+
+    #[test]
+    fn a_drag_keeps_the_cell_the_item_was_grabbed_by() {
+        let inventory = |column, row| over_cell(INVENTORY_LEFT, CELL, column, row);
+        let drag = |grabbed: [f32; 2], released: [f32; 2]| {
+            let mut stack = placing_stack();
+            stack.click(grabbed, SIZE, false);
+            stack.left_release(released, SIZE);
+            placements(&mut stack)
+        };
+        let mut tall = stack_of(vec![grid_list(
+            1,
+            "Pack",
+            8,
+            vec![on_grid("Crate", 1, gcell(0, 0, 2, 3))],
+        )]);
+        tall.click(over_cell(448.0, CELL, 1, 2), SIZE, false);
+        tall.left_release(over_cell(448.0, CELL, 5, 3), SIZE);
+
+        let by_the_third_cell = drag(inventory(2, 0), inventory(4, 1));
+        let into_the_crate = drag(inventory(2, 0), over_cell(CRATE_LEFT, CELL, 5, 1));
+        let past_the_left_edge = drag(inventory(2, 0), inventory(1, 1));
+        let by_a_tall_items_cell = placements(&mut tall);
+
+        assert_eq!(
+            by_the_third_cell,
+            [(1, ListId(10), ListId(10), Some(pos(2, 1)))],
+            "the rifle's third cell is under the pointer"
+        );
+        assert_eq!(
+            into_the_crate,
+            [(1, ListId(10), ListId(20), Some(pos(3, 1)))]
+        );
+        assert_eq!(
+            past_the_left_edge,
+            [(1, ListId(10), ListId(10), Some(pos(0, 1)))],
+            "the corner stops at column 0"
+        );
+        assert_eq!(
+            by_a_tall_items_cell,
+            [(1, ListId(1), ListId(1), Some(pos(4, 1)))],
+            "the offset is kept in both directions"
+        );
+    }
+
+    #[test]
+    fn the_place_marker_follows_a_drag_with_the_grab_offset() {
+        let mut stack = placing_stack();
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 2, 0), SIZE, false);
+
+        stack.hover(over_cell(CRATE_LEFT, CELL, 5, 1), SIZE);
+        let following = marker_box(&stack);
+        stack.hover(over_cell(CRATE_LEFT, CELL, 1, 0), SIZE);
+        let at_the_edge = marker_box(&stack);
+
+        assert_eq!(
+            following,
+            Some(box_of(CRATE_LEFT, CELL, &gcell(3, 1, 4, 1))),
+            "the rifle's size, its third cell under the pointer"
+        );
+        assert_eq!(
+            at_the_edge,
+            Some(box_of(CRATE_LEFT, CELL, &gcell(0, 0, 4, 1))),
+            "the marker's corner stops at column 0"
+        );
+    }
+
+    #[test]
+    fn a_release_on_the_pressed_item_keeps_it_held_and_click_click_still_places() {
+        let mut grid = placing_stack();
+        let mut rows = stack_of(vec![
+            list(0, "Player", rows_named("p", 3, 10)),
+            list(1, "Crate", rows_named("c", 2, 20)),
+        ]);
+        let third_cell = over_cell(INVENTORY_LEFT, CELL, 2, 0);
+
+        grid.click(third_cell, SIZE, false);
+        grid.left_release(third_cell, SIZE);
+        let held = marked_cells(&grid);
+        let quiet = grid.take_events();
+        grid.hover(over_cell(CRATE_LEFT, CELL, 5, 1), SIZE);
+        let marker_on_hover = marker_box(&grid);
+        grid.click(over_cell(CRATE_LEFT, CELL, 5, 1), SIZE, false);
+        rows.click(over(0, 2, 0), SIZE, false);
+        rows.left_release(over(0, 2, 0), SIZE);
+        let held_row = marked(&rows);
+        rows.click(over(1, 2, 0), SIZE, false);
+
+        assert_eq!(held, ["» Rifle"], "the release keeps the hold");
+        assert_eq!(quiet, []);
+        assert_eq!(
+            marker_on_hover,
+            Some(box_of(CRATE_LEFT, CELL, &gcell(5, 1, 4, 1))),
+            "a click, not a drag, puts the clicked cell at the corner"
+        );
+        assert_eq!(
+            placements(&mut grid),
+            [(1, ListId(10), ListId(20), Some(pos(5, 1)))],
+            "the click that follows places with no grab offset"
+        );
+        assert_eq!(held_row, ["» p00"]);
+        assert_eq!(moves(&mut rows), [(10, ListId(0), ListId(1))]);
+    }
+
+    #[test]
+    fn a_release_outside_every_list_lets_go_and_sends_nothing() {
+        let mut stack = placing_stack();
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+
+        stack.left_release([5.0, 5.0], SIZE);
+        let after = (
+            stack.take_events(),
+            marked_cells(&stack),
+            marker_box(&stack),
+        );
+        stack.click(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE, false);
+
+        assert_eq!(after, (vec![], vec![], None));
+        assert_eq!(
+            (stack.take_events(), marked_cells(&stack)),
+            (vec![], vec![]),
+            "nothing is held to place"
+        );
+    }
+
+    #[test]
+    fn a_drag_onto_a_covered_cell_is_reported() {
+        let mut onto_the_rifle = placing_stack();
+        let mut onto_the_bandage = placing_stack();
+        let before = onto_the_rifle.top_lists().cloned();
+
+        onto_the_rifle.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+        onto_the_rifle.left_release(over_cell(INVENTORY_LEFT, CELL, 1, 0), SIZE);
+        onto_the_bandage.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+        onto_the_bandage.left_release(over_cell(CRATE_LEFT, CELL, 0, 0), SIZE);
+
+        assert_eq!(
+            placements(&mut onto_the_rifle),
+            [(2, ListId(10), ListId(10), Some(pos(1, 0)))]
+        );
+        assert_eq!(
+            placements(&mut onto_the_bandage),
+            [(2, ListId(10), ListId(20), Some(pos(0, 0)))]
+        );
+        assert_eq!(onto_the_rifle.top_lists().cloned(), before, "nothing moved");
+    }
+
+    #[test]
+    fn a_double_click_picks_the_items_first_action_and_leaves_nothing_held() {
+        let at = over(0, 2, 0);
+        let mut by_itself = stack_of(vec![
+            rig(vec![magazine(vec![unload(), load()]), bandage()]),
+            backpack(),
+        ]);
+        let mut by_target = rb_stack();
+
+        by_itself.click(at, SIZE, false);
+        by_itself.click(at, SIZE, true);
+        by_target.click(at, SIZE, false);
+        by_target.click(at, SIZE, true);
+        let picking = (by_target.take_events(), marked(&by_target));
+        by_target.click(over(1, 2, 0), SIZE, false);
+
+        assert_eq!(
+            (by_itself.take_events(), marked(&by_itself)),
+            (vec![action_picked(UNLOAD, 10, 7, None)], vec![]),
+            "an action that needs nothing is sent at once"
+        );
+        assert_eq!(
+            picking,
+            (vec![], vec![PICKING_LOAD_FROM_MAGAZINE.to_owned()]),
+            "an action that needs a row starts the pick"
+        );
+        assert_eq!(
+            by_target.take_events(),
+            [action_picked(LOAD, 10, 7, Some((20, 8)))]
+        );
+    }
+
+    #[test]
+    fn a_double_click_on_an_item_without_actions_sends_nothing_and_holds_nothing() {
+        let at = over(0, 2, 1);
+        let mut after_a_press = rb_stack();
+        let mut on_its_own = rb_stack();
+
+        after_a_press.click(at, SIZE, false);
+        after_a_press.click(at, SIZE, true);
+        on_its_own.click(at, SIZE, true);
+
+        for (how, stack) in [
+            ("after a press", &mut after_a_press),
+            ("on its own", &mut on_its_own),
+        ] {
+            assert_eq!(stack.take_events(), [], "double click {how}");
+            assert_eq!(marked(stack), Vec::<String>::new(), "double click {how}");
+        }
+    }
+
+    #[test]
+    fn a_release_with_nothing_grabbed_does_nothing() {
+        let mut stack = placing_stack();
+
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+        let idle = (stack.take_events(), marked_cells(&stack));
+        press(&mut stack, Key::Enter);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+        let held_by_key = (stack.take_events(), marked_cells(&stack));
+
+        assert_eq!(idle, (vec![], vec![]));
+        assert_eq!(
+            held_by_key,
+            (vec![], vec!["» Rifle".to_owned()]),
+            "a hold made with the keyboard is not a drag"
+        );
+    }
+
+    #[test]
+    fn set_lists_dropping_the_held_item_ends_the_grab() {
+        let lists = |with_medkit: bool| {
+            let mut inventory = vec![on_grid("Rifle", 1, gcell(0, 0, 4, 1))];
+            if with_medkit {
+                inventory.push(on_grid("Medkit", 2, gcell(4, 0, 1, 1)));
+            }
+            lists_of(vec![
+                grid_list(10, "Inventory", 8, inventory),
+                grid_list(20, "Crate", 8, vec![on_grid("Gauze", 5, gcell(2, 0, 1, 1))]),
+            ])
+        };
+        let mut kept = MenuStack::new();
+        kept.push_lists(lists(true));
+        let mut dropped = MenuStack::new();
+        dropped.push_lists(lists(true));
+        // Two 8-wide grids lay out with their left edges at 224 and 672.
+        kept.click(over_cell(224.0, CELL, 4, 0), SIZE, false);
+        dropped.click(over_cell(224.0, CELL, 4, 0), SIZE, false);
+
+        kept.set_lists(lists(true));
+        dropped.set_lists(lists(false));
+        kept.left_release(over_cell(672.0, CELL, 3, 0), SIZE);
+        dropped.left_release(over_cell(224.0, CELL, 1, 0), SIZE);
+
+        assert_eq!(
+            placements(&mut kept),
+            [(2, ListId(10), ListId(20), Some(pos(3, 0)))],
+            "the grab survives new data that keeps the item"
+        );
+        assert_eq!(
+            (dropped.take_events(), marked_cells(&dropped)),
+            (vec![], vec![]),
+            "a release after the item is gone picks nothing up"
+        );
+    }
+
+    #[test]
+    fn a_release_while_the_action_list_is_open_does_nothing() {
+        let mut stack = rb_stack();
+        stack.hover(over(0, 2, 0), SIZE);
+        press(&mut stack, Key::Space);
+        let opened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
+
+        stack.left_release(over(1, 2, 0), SIZE);
+
+        assert!(opened, "Space opened the action list");
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+        assert!(
+            is_shown(&stack.texts(SIZE), LOAD_LABEL),
+            "the release leaves the action list open"
+        );
+    }
+
+    #[test]
+    fn a_release_over_a_tooltip_counts_as_outside_and_cancels() {
+        let mut stack = stack_of(vec![
+            grid_list(
+                1,
+                "Inventory",
+                8,
+                vec![ListRow {
+                    tooltip: Some("Stops bleeding.".to_owned()),
+                    ..on_grid("Bandage", 1, gcell(2, 1, 1, 1))
+                }],
+            ),
+            grid_list(2, "Crate", 8, vec![]),
+        ]);
+        stack.click(over_cell(224.0, CELL, 2, 1), SIZE, false);
+        let tooltip_shown = is_shown(&stack.texts(SIZE), "Stops bleeding.");
+
+        stack.left_release([150.0, TOP + CELL + 24.0], SIZE);
+
+        assert!(tooltip_shown, "the tooltip is beside the grid");
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+        assert_eq!(marker_box(&stack), None);
+    }
+
+    /// The `placing_stack` lists with the inventory's rows in the order and number given.
+    fn placing_lists(inventory: Vec<ListRow<u32>>) -> ItemLists<u32> {
+        lists_of(vec![
+            grid_list(10, "Inventory", 8, inventory),
+            grid_list(
+                20,
+                "Crate",
+                8,
+                vec![on_grid("Bandage", 3, gcell(0, 0, 1, 1))],
+            ),
+            list(30, "Slots", vec![row("Mag", None, None, 4)]),
+        ])
+    }
+
+    #[test]
+    fn a_click_outside_every_list_ends_the_grab_so_its_release_keeps_the_hold() {
+        let mut stack = placing_stack();
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 0, 0), SIZE, false);
+        stack.click([5.0, 5.0], SIZE, false);
+        stack.left_release([5.0, 5.0], SIZE);
+
+        assert_eq!(marked_cells(&stack), ["» Rifle"], "the hold is kept");
+        assert_eq!(stack.take_events(), []);
+    }
+
+    #[test]
+    fn a_keyboard_hold_after_the_grab_ended_is_not_a_drag() {
+        let mut stack = placing_stack();
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+
+        stack.set_lists(placing_lists(vec![on_grid("Rifle", 1, gcell(0, 0, 4, 1))]));
+        press(&mut stack, Key::Enter);
+        let held = marked_cells(&stack);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+
+        assert_eq!(held, ["» Rifle"], "Enter picked up the rifle");
+        assert_eq!(stack.take_events(), [], "the release moves nothing");
+        assert_eq!(marked_cells(&stack), ["» Rifle"], "the hold stays");
+    }
+
+    #[test]
+    fn reordering_rows_mid_drag_keeps_the_grab_on_the_pressed_item() {
+        let mut stack = placing_stack();
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+
+        stack.set_lists(placing_lists(vec![
+            on_grid("Medkit", 2, gcell(4, 0, 1, 1)),
+            on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+        ]));
+        stack.left_release(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(
+            marked_cells(&stack),
+            ["» Medkit"],
+            "a release on the pressed item keeps the hold"
+        );
     }
 
     /// A 4-wide grid (left edge 352, right edge 544) with a wide item that runs to 640, beside a
@@ -4753,8 +5405,8 @@ mod tests {
 
         over_the_column.hover(second_row, SIZE);
         let hovered = focused_labels(&over_the_column);
-        over_the_column.click(second_row, SIZE);
-        in_the_gap.click([560.0, row_y(1)], SIZE);
+        over_the_column.click(second_row, SIZE, false);
+        in_the_gap.click([560.0, row_y(1)], SIZE, false);
 
         assert_eq!(hovered, "s01", "the rows list's column wins where it is");
         assert_eq!(marked(&over_the_column), ["» s01"]);
@@ -4850,7 +5502,7 @@ mod tests {
         press(&mut stack, Key::Enter);
         press(&mut stack, Key::Enter);
         stack.right_click(at, SIZE);
-        stack.click(at, SIZE);
+        stack.click(at, SIZE, false);
         let after_all = is_shown(&stack.texts(SIZE), "Unload");
 
         assert!(!after_space, "Space opens nothing on a row the grid hides");
