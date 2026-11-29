@@ -1,6 +1,6 @@
 //! Posture rules: how far the player leans around a corner and how fast the lean blends.
 
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::BodyPart;
@@ -152,27 +152,39 @@ impl Lean {
     }
 }
 
-/// `from` to `to` by `fraction`; exactly `from` or `to` at the ends.
-fn blend(from: f32, to: f32, fraction: f32) -> f32 {
-    from + (to - from) * fraction
-}
-
 impl LeanTuning {
-    /// The shift and roll of a full lean of the view in `stance`: the prone pair while prone, the
+    /// The (shift, roll) of a full lean of the view in `stance`: the prone pair while prone, the
     /// standing pair otherwise (a crouched lean reaches as far as a standing one).
-    fn view_pair(&self, stance: Stance) -> (f32, f32) {
+    fn view_pair(&self, stance: Stance) -> Vec2 {
         match stance {
-            Stance::Prone => (self.prone_shift, self.prone_roll),
-            Stance::Standing | Stance::Crouched => (self.shift, self.roll),
+            Stance::Prone => Vec2::new(self.prone_shift, self.prone_roll),
+            Stance::Standing | Stance::Crouched => Vec2::new(self.shift, self.roll),
         }
     }
 
-    /// The shift and roll of a full lean of the body's volumes in `stance`. A lying body slides
+    /// The (shift, roll) of a full lean of the body's volumes in `stance`. A lying body slides
     /// sideways without rolling about the hips.
-    fn body_pair(&self, stance: Stance) -> (f32, f32) {
+    fn body_pair(&self, stance: Stance) -> Vec2 {
         match stance {
-            Stance::Prone => (self.prone_shift, 0.0),
-            Stance::Standing | Stance::Crouched => (self.shift, self.roll),
+            Stance::Prone => Vec2::new(self.prone_shift, 0.0),
+            Stance::Standing | Stance::Crouched => Vec2::new(self.shift, self.roll),
+        }
+    }
+
+    /// This tuning with `shift` and `roll` the `pair` of `from` and of `to` blended `fraction` of
+    /// the way.
+    fn blended(
+        &self,
+        pair: fn(&Self, Stance) -> Vec2,
+        from: Stance,
+        to: Stance,
+        fraction: f32,
+    ) -> LeanTuning {
+        let blended = pair(self, from).lerp(pair(self, to), fraction);
+        LeanTuning {
+            shift: blended.x,
+            roll: blended.y,
+            ..*self
         }
     }
 
@@ -181,24 +193,14 @@ impl LeanTuning {
     /// settled in `stance` is `view_in(stance, stance, 1.0)`.
     #[must_use]
     pub fn view_in(&self, from: Stance, to: Stance, fraction: f32) -> LeanTuning {
-        let (a, b) = (self.view_pair(from), self.view_pair(to));
-        LeanTuning {
-            shift: blend(a.0, b.0, fraction),
-            roll: blend(a.1, b.1, fraction),
-            ..*self
-        }
+        self.blended(Self::view_pair, from, to, fraction)
     }
 
     /// Like [`LeanTuning::view_in`] for the body's volumes, which [`leaned_parts`] and
     /// [`lean_room`] read.
     #[must_use]
     pub fn body_in(&self, from: Stance, to: Stance, fraction: f32) -> LeanTuning {
-        let (a, b) = (self.body_pair(from), self.body_pair(to));
-        LeanTuning {
-            shift: blend(a.0, b.0, fraction),
-            roll: blend(a.1, b.1, fraction),
-            ..*self
-        }
+        self.blended(Self::body_pair, from, to, fraction)
     }
 }
 

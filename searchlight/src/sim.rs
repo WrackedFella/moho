@@ -1363,18 +1363,20 @@ impl SearchlightSim {
     /// The lean tuning the view reads now: the shift and roll of the stance the body is in,
     /// blended by the leg fraction through a stance leg.
     pub fn lean_view_tuning(&self) -> LeanTuning {
-        let state = self.player();
-        self.lean_tuning.view_in(
-            posture(state.from),
-            posture(state.stance),
-            self.leg_fraction(),
-        )
+        let (from, to, fraction) = self.stance_leg();
+        self.lean_tuning.view_in(from, to, fraction)
     }
 
     /// The lean tuning the player's volumes read now, blended like [`Self::lean_view_tuning`].
     fn lean_body_tuning(&self) -> LeanTuning {
+        let (from, to, fraction) = self.stance_leg();
+        self.lean_tuning.body_in(from, to, fraction)
+    }
+
+    /// The stance leg the player is in: where it started, where it heads and how far along it is.
+    fn stance_leg(&self) -> (Posture, Posture, f32) {
         let state = self.player();
-        self.lean_tuning.body_in(
+        (
             posture(state.from),
             posture(state.stance),
             self.leg_fraction(),
