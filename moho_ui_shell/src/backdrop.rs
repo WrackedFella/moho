@@ -86,7 +86,11 @@ fn paint_corners(painter: &egui::Painter, rect: egui::Rect, cell: &CellPaint) {
     let corners = &cell.corners;
     let inner = (rect.width() - 2.0 * cell.width).max(0.0);
     let share = |other: &Option<CornerText>| {
-        if other.is_some() { inner / 2.0 } else { inner }
+        if other.as_ref().is_some_and(|other| !other.text.is_empty()) {
+            inner / 2.0
+        } else {
+            inner
+        }
     };
     let placed = [
         (&corners.top_left, share(&corners.top_right), false, false),
@@ -1005,6 +1009,120 @@ mod tests {
                 .visual_bounding_rect()
                 .intersects(shared_shapes[1].visual_bounding_rect()),
             "the two halves of the edge do not overlap"
+        );
+    }
+
+    #[test]
+    fn an_empty_corner_text_does_not_halve_the_other_corner_on_its_edge() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let tiny = cell_with_corners(
+            row([100.0, 100.0], [136.0, 136.0]),
+            band,
+            Corners {
+                bottom_left: corner("", PALE),
+                bottom_right: corner("12345678901234567890", PALE),
+                ..Corners::default()
+            },
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&tiny));
+        });
+
+        let long = shapes
+            .iter()
+            .filter_map(galley_of)
+            .find(|galley| galley.job.text.starts_with('1'))
+            .expect("the long text is painted");
+        assert!(long.elided);
+        assert!(long.size().x <= 34.0, "{}", long.size().x);
+        assert!(
+            long.size().x > 17.0,
+            "an empty text takes no share of the edge"
+        );
+    }
+
+    #[test]
+    fn two_top_corner_texts_on_a_small_cell_share_the_top_edge_without_overlap() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let rect = row([100.0, 100.0], [136.0, 136.0]);
+        let both = cell_with_corners(
+            rect,
+            band,
+            Corners {
+                top_left: corner("A", PALE),
+                top_right: corner("85%", YELLOW),
+                ..Corners::default()
+            },
+        );
+        let left_only = cell_with_corners(
+            rect,
+            band,
+            Corners {
+                top_left: corner("12345678901234567890", PALE),
+                ..Corners::default()
+            },
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&both));
+        });
+        let (alone_shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&left_only));
+        });
+
+        let letter = shapes
+            .iter()
+            .find(|shape| text_string(shape) == Some("A"))
+            .expect("A is painted")
+            .visual_bounding_rect();
+        let percent = shapes
+            .iter()
+            .filter(|shape| galley_of(shape).is_some_and(|galley| galley.job.text.starts_with('8')))
+            .map(egui::Shape::visual_bounding_rect)
+            .next()
+            .expect("the percentage is painted");
+        assert!(
+            !letter.intersects(percent),
+            "{letter:?} overlaps {percent:?}"
+        );
+        for bounds in [letter, percent] {
+            assert!(egui_rect(rect).contains_rect(bounds), "{bounds:?}");
+            assert!(bounds.center().y < egui_rect(rect).center().y, "{bounds:?}");
+        }
+        assert!(letter.center().x < percent.center().x);
+        let alone = alone_shapes
+            .iter()
+            .find_map(galley_of)
+            .expect("the long text is painted");
+        assert!(alone.elided);
+        assert!(alone.size().x <= 34.0, "{}", alone.size().x);
+        assert!(alone.size().x > 17.0, "alone it gets the whole edge");
+    }
+
+    #[test]
+    fn a_corner_colour_with_alpha_is_painted_straight_alpha() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let faint = cell_with_corners(
+            row([100.0, 100.0], [196.0, 196.0]),
+            band,
+            Corners {
+                top_left: corner("A", [200, 100, 50, 128]),
+                ..Corners::default()
+            },
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&faint));
+        });
+
+        let (_, color, _) = painted(&shapes, "A");
+        assert_eq!(
+            color,
+            egui::Color32::from_rgba_unmultiplied(200, 100, 50, 128)
         );
     }
 }
