@@ -13,10 +13,10 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    AccuracyTuning, Ballistics, BodyPart, BodyProfile, Caliber, Grade, GradeMix, Item, ItemClass,
-    ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds, Loadout, Magazine,
-    MagazineSpec, MagazineWell, PlayerDef, Remains, Rifle, Rig, RigSpec, RoundStats, Size,
-    SlotKind, VelocityFactor,
+    AccuracyTuning, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade, GradeMix, Item,
+    ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds, Loadout, Magazine,
+    MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig, RigSpec, RoundStats,
+    Size, SlotKind, VelocityFactor,
 };
 use serde_json::{Value, json};
 
@@ -202,6 +202,12 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         reload_ticks: 10,
         charge_ticks: 0,
         muzzle_velocity_factor: VelocityFactor::default(),
+        muzzle: MuzzleOffset::new(0.10, 0.29, 0.87)
+            .expect("the shipped placeholder offset is in range"),
+        convergence: Convergence {
+            min: 1.0,
+            fallback: 100.0,
+        },
         body: test_profile(),
         loadout: Loadout::new(rifle, rig),
         enemy: enemy_tuning(),
@@ -308,6 +314,13 @@ pub(crate) const BODY_RADIUS: f32 = 0.8;
 pub(crate) fn set_eye_above_centre(config: &mut SimConfig, height: f32) {
     let standing = &mut config.character_body.standing;
     standing.eye_height = height + standing.hull.length / 2.0;
+}
+
+/// Puts `config`'s muzzle on the eye's axis, 0.87 m ahead, for tests of something other than
+/// where the gun sits: a level shot stays level and a round's speed and damage do not depend on a
+/// climb to the crosshair.
+pub(crate) fn muzzle_on_the_eye_axis(config: &mut SimConfig) {
+    config.muzzle = MuzzleOffset::new(0.0, 0.0, 0.87).expect("a muzzle on the axis is in range");
 }
 
 pub(crate) fn set_round_damage(config: &mut SimConfig, damage: u32) {

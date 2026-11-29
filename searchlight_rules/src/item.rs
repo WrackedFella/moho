@@ -560,6 +560,7 @@ mod tests {
             "fire": "semi_auto",
             "cooldown_ticks": 6,
             "reload_ticks": 120,
+            "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
             "charge_ticks": 30
         })
     }
@@ -685,6 +686,7 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: crate::weapon::VelocityFactor::default(),
+                muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
         );
     }
