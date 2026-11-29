@@ -182,8 +182,8 @@ impl<G, A> UiShell<G, A> {
         Ok(())
     }
 
-    /// Paints the queued shapes, images, screen text, menu and console into `ctx`, which the caller owns
-    /// because a test or probe harness has its own egui context.
+    /// Paints the queued shapes, images, screen text, menu and console into `ctx`, which the
+    /// caller owns because a test or probe harness has its own egui context.
     ///
     /// Queued images are uploaded to the shell's own context, so only a call with that context
     /// draws them. A call with any other context must leave the image queue empty. The queued
