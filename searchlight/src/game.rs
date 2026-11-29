@@ -21,7 +21,7 @@ use moho_render_api::{
 use moho_renderer::{
     EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
 };
-use searchlight_rules::{Grade, GravityScale, Lean, LeanSide};
+use searchlight_rules::prelude::*;
 use winit::event::WindowEvent;
 use winit::window::{CursorGrabMode, Window};
 
@@ -2540,7 +2540,6 @@ mod tests {
         WaveScore, arena_with, arena_with_controls, mag, press, rifle_from, test_config,
         wave_tuning,
     };
-    use searchlight_rules::{Grade, LeanSide};
 
     #[test]
     fn a_title_line_without_waves_has_no_wave() {
@@ -8594,7 +8593,6 @@ mod tests {
     }
 
     use moho_ui_shell::ListId;
-    use searchlight_rules::{Item, Place, Remains, Source};
 
     /// A game whose one enemy lies dead 1.5 m ahead of the player carrying one magazine, the
     /// view tilted onto it and the use key not yet pressed.
@@ -9203,7 +9201,6 @@ mod tests {
     /// `carried_kg` of ballast against 30 kg of capacity.
     fn weighed_loot_config(body_kg: f32, carried_kg: f32) -> crate::sim::SimConfig {
         use crate::test_support::{named, weighing};
-        use searchlight_rules::ItemId;
 
         let mut config =
             crate::test_support::carrying(test_config(rifle_from(mag(30, 30)), vec![]), carried_kg);
@@ -9371,7 +9368,6 @@ mod tests {
     fn taking_every_item_leaves_the_body_at_zero_and_raises_the_load_by_the_remains_weight() {
         use crate::inventory::{BODY, INVENTORY};
         use crate::test_support::{named, weighing};
-        use searchlight_rules::ItemId;
 
         let mut config = weighed_loot_config(1.5, 10.0);
         config.enemy_remains = Remains {
@@ -10367,7 +10363,6 @@ mod tests {
     #[test]
     fn picking_wear_on_a_gear_screen_rig_row_queues_a_wear() {
         use crate::inventory::INVENTORY;
-        use searchlight_rules::{ItemClass, ItemDef, ItemId, ItemKind};
 
         let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
         config.carry.items.insert(
@@ -12258,7 +12253,6 @@ mod settings_tests {
 
 #[cfg(test)]
 mod presentation_tests {
-    use searchlight_rules::BodyPart;
 
     use super::*;
 
@@ -12334,7 +12328,6 @@ mod presentation_tests {
 #[cfg(test)]
 mod mutation_tests {
     use moho_renderer::FrameError;
-    use searchlight_rules::{Body, BodyPart, BodyProfile};
 
     use crate::sim::{STAND_HEIGHT, dummy_hit_volumes};
 
@@ -13050,7 +13043,6 @@ mod enemy_and_hud_tests {
     use moho_app::GameClock;
     use moho_input::bindings::ActionBindings;
     use moho_renderer::FrameError;
-    use searchlight_rules::Grade;
 
     use super::*;
     use crate::arena::{Arena, ArenaMarkers, oriented_box_mesh};
