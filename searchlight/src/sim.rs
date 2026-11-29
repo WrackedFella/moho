@@ -3152,6 +3152,110 @@ mod tests {
         );
     }
 
+    use std::f32::consts::FRAC_PI_4;
+
+    /// A sim on a floor with `wall` beside the player, who has turned `yaw` radians.
+    fn sim_with_wall(wall: (Vec3, Vec3), yaw: f32) -> SearchlightSim {
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        let mut sim = SearchlightSim::new(
+            world_with(&[floor, wall]),
+            Vec3::ZERO,
+            &[],
+            test_config(rifle_with(5), vec![]),
+        );
+        let turn = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: yaw,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&turn, DT);
+        sim
+    }
+
+    /// Every corner of every leaned volume of `sim`'s player, in the world.
+    fn leaned_corners(sim: &SearchlightSim) -> Vec<Vec3> {
+        let state = sim.player();
+        let facing = Quat::from_rotation_y(state.yaw);
+        sim.player_hit_volumes()
+            .iter()
+            .flat_map(volume_corners)
+            .map(|corner| state.position + facing * corner)
+            .collect()
+    }
+
+    #[test]
+    fn a_diagonal_lean_toward_a_thin_wall_keeps_every_part_on_this_side_of_its_near_face() {
+        // Facing a diagonal the player's right is (-1, 0, 1) / sqrt 2. The wall's near face is
+        // the plane x = -0.424, 0.6 m out along that line and clear of the 0.405 m hull; the
+        // wall is 5 cm thick across x.
+        const NEAR_X: f32 = -0.424;
+        let wall = (
+            Vec3::new(NEAR_X - THIN_WALL, 0.0, -5.0),
+            Vec3::new(NEAR_X, 4.0, 5.0),
+        );
+        let mut sim = sim_with_wall(wall, FRAC_PI_4);
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        for corner in leaned_corners(&sim) {
+            assert!(
+                corner.x >= NEAR_X - 1e-3,
+                "a corner at {corner:?} is past the near face at x = {NEAR_X}"
+            );
+        }
+        let amount = sim.player_lean().amount();
+        assert!(amount > 0.1 && amount < 1.0, "{amount}");
+    }
+
+    #[test]
+    fn a_thin_wall_on_the_right_does_not_shorten_a_lean_to_the_left() {
+        let mut sim = sim_beside_thin_wall(LeanSide::Right, 0.0);
+
+        hold(&mut sim, &leaning(Some(LeanSide::Left)), SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        assert!((amount + 1.0).abs() < 1e-3, "{amount}");
+    }
+
+    #[test]
+    fn a_thin_parapet_below_the_torso_does_not_shorten_the_lean() {
+        let near = THIN_FACE;
+        let parapet = (
+            Vec3::new(-near - THIN_WALL, 0.0, -5.0),
+            Vec3::new(-near, 0.7, 5.0),
+        );
+        // A fully right-leaned arm's lowest outer corner is 0.78 m up, so this clears it.
+        let mut sim = sim_with_wall(parapet, 0.0);
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        assert!((amount - 1.0).abs() < 1e-3, "{amount}");
+    }
+
+    #[test]
+    fn switching_the_lean_from_the_open_side_to_a_thin_wall_stops_short_of_the_wall() {
+        let mut sim = sim_beside_thin_wall(LeanSide::Right, 0.0);
+        hold(&mut sim, &leaning(Some(LeanSide::Left)), SETTLE_TICKS);
+        assert!(
+            (sim.player_lean().amount() + 1.0).abs() < 1e-3,
+            "the lean away from the wall never settled"
+        );
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), 2 * SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        assert!(amount > 0.1 && amount < 1.0, "{amount}");
+        for corner in leaned_corners(&sim) {
+            assert!(
+                -corner.x <= THIN_FACE + 1e-3,
+                "a corner at {corner:?} is past the near face {THIN_FACE} m out"
+            );
+        }
+    }
+
     #[test]
     fn walking_while_leaning_covers_less_ground_than_walking_upright() {
         let travelled = |side: Option<LeanSide>| {
