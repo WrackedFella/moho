@@ -59,6 +59,16 @@ pub struct GridPos {
     pub row: u16,
 }
 
+impl GridPos {
+    /// This cell moved back by `by` columns and rows, stopping at column 0 and row 0.
+    fn back_by(self, by: Self) -> Self {
+        Self {
+            column: self.column.saturating_sub(by.column),
+            row: self.row.saturating_sub(by.row),
+        }
+    }
+}
+
 /// Where a row sits on a grid: its top-left cell and its size in cells (0 lays out as 1).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GridCell {
@@ -814,13 +824,7 @@ impl<A> OpenLists<A> {
             if hit.row.is_none() {
                 self.set_focus_list(hit.list);
             }
-            self.marker = match self.grab {
-                Some(grab) => GridPos {
-                    column: at.column.saturating_sub(grab.offset.column),
-                    row: at.row.saturating_sub(grab.offset.row),
-                },
-                None => at,
-            };
+            self.marker = self.grab.map_or(at, |grab| at.back_by(grab.offset));
             self.views[hit.list].reveal.set(true);
         }
     }
@@ -1137,10 +1141,7 @@ impl<A: Clone> OpenLists<A> {
                 row,
                 at: hit.at,
                 offset: match (hit.at, origin) {
-                    (Some(at), Some(origin)) => GridPos {
-                        column: at.column.saturating_sub(origin.column),
-                        row: at.row.saturating_sub(origin.row),
-                    },
+                    (Some(at), Some(origin)) => at.back_by(origin),
                     _ => GridPos { column: 0, row: 0 },
                 },
             });
@@ -1167,10 +1168,7 @@ impl<A: Clone> OpenLists<A> {
         if on_the_pressed_spot {
             return None;
         }
-        let at = hit.at.map(|at| GridPos {
-            column: at.column.saturating_sub(grab.offset.column),
-            row: at.row.saturating_sub(grab.offset.row),
-        });
+        let at = hit.at.map(|at| at.back_by(grab.offset));
         self.press_on(hit.list, hit.row, at)
     }
 
