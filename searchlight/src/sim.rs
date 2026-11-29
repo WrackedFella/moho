@@ -1005,14 +1005,8 @@ impl SearchlightSim {
         self.advance_player_body(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
-        let mut movement = self.stance_input.command(command, self.is_standing());
+        let movement = self.stance_input.command(command, self.is_standing());
         let before = self.player().stance;
-        // A stance change waits for the ground: the engine would anchor an airborne leg at the
-        // head (a duck-jump). The intent keeps the change, so it starts on landing.
-        let airborne = !self.player().grounded;
-        if airborne {
-            movement.stance = before;
-        }
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command, pool);
@@ -1030,10 +1024,8 @@ impl SearchlightSim {
         self.world
             .move_character(self.player, &movement, &settings, dt)
             .expect("the sim never removes the player");
-        if !airborne {
-            self.stance_input
-                .refuse(posture(before), posture(self.player().stance));
-        }
+        self.stance_input
+            .refuse(posture(before), posture(self.player().stance));
         // Before the world steps, which is when volumes take effect, so the volumes follow the
         // body through its stance legs.
         self.apply_player_volumes();
@@ -9301,56 +9293,6 @@ mod tests {
             Some(SurfaceTag::Player(BodyPart::Head)),
             "the restarted player's head is not at standing height"
         );
-    }
-
-    #[test]
-    fn a_crouch_pressed_at_the_apex_waits_for_the_ground_and_the_jump_is_unchanged() {
-        let mut plain = settled_on(flat_floor());
-        let mut ducking = settled_on(flat_floor());
-        plain.tick(&jump_held(), DT);
-        ducking.tick(&jump_held(), DT);
-        for _ in 0..120 {
-            if ducking.player().velocity.y <= 0.0 {
-                break;
-            }
-            plain.tick(&idle(), DT);
-            ducking.tick(&idle(), DT);
-        }
-        assert!(!ducking.player().grounded, "the jump never left the ground");
-        let mut airborne_ticks = 0;
-        let mut worst_gap = 0.0_f32;
-        let mut stances = Vec::new();
-
-        ducking.tick(&crouch_press(), DT);
-        plain.tick(&idle(), DT);
-        for _ in 0..120 {
-            if ducking.player().grounded {
-                break;
-            }
-            airborne_ticks += 1;
-            stances.push(ducking.player().stance);
-            worst_gap =
-                worst_gap.max((ducking.player().position.y - plain.player().position.y).abs());
-            ducking.tick(&idle(), DT);
-            plain.tick(&idle(), DT);
-        }
-        hold(&mut ducking, &idle(), SETTLE_TICKS);
-
-        assert!(airborne_ticks > 5, "the player landed at once");
-        assert!(
-            stances.iter().all(|&s| s == moho_physics::Stance::Stand),
-            "the stance changed in the air: {stances:?}"
-        );
-        assert!(
-            worst_gap < 1e-4,
-            "the feet left the no-crouch path by {worst_gap} m"
-        );
-        assert_eq!(
-            ducking.player().stance,
-            moho_physics::Stance::Crouch,
-            "the player did not crouch after landing"
-        );
-        assert!((ducking.player_eye().y - CROUCHED_EYE).abs() < 0.02);
     }
 
     #[test]

@@ -796,15 +796,13 @@ impl Stage {
 
     /// Places the player's body as this frame draws it from `drawn`, skinned meshes with their
     /// palette, and the rifle in its hand with the magazine in it. Nothing without a held body
-    /// or a sim posing one, and nothing while the player is not settled standing: the crouched
-    /// body is not drawn, and the standing one would show its inside.
+    /// or a sim posing one. While the player is not settled standing the body is not drawn (the
+    /// standing body would show its inside), but the rifle and magazine still are: the pose is
+    /// pinned to the eye, so the standing hold keeps them where the view expects them.
     fn place_held_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
         };
-        if !sim.is_standing() {
-            return;
-        }
         let body = &held.body.model;
         let pose = frame_pose(
             body,
@@ -814,19 +812,21 @@ impl Stage {
             sim.lean_tuning(),
         );
         let world = self.scene.world_meshes_mut();
-        for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
-            match &mesh.skin {
-                Some(skin) => {
-                    pose.write_palette(body, skin.skin, &mut held.palette);
-                    world.place_skinned(
-                        staged.id,
-                        pose.root(),
-                        staged.material,
-                        staged.texture,
-                        &held.palette,
-                    );
+        if sim.is_standing() {
+            for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
+                match &mesh.skin {
+                    Some(skin) => {
+                        pose.write_palette(body, skin.skin, &mut held.palette);
+                        world.place_skinned(
+                            staged.id,
+                            pose.root(),
+                            staged.material,
+                            staged.texture,
+                            &held.palette,
+                        );
+                    }
+                    None => staged.place(world, pose.world(mesh.node)),
                 }
-                None => staged.place(world, pose.world(mesh.node)),
             }
         }
         let rifle_root = rifle_transform(body, &pose, &held.rifle.model)
@@ -10782,6 +10782,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_crouched_player_still_sees_the_rifle_and_magazine_near_the_eye() {
+        let (mut game, models) = crouching_held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let held_meshes = models.rifle.meshes().len() + models.magazine.meshes().len();
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        tick_with(&mut game, &mut clock, &crouch);
+        for _ in 0..40 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        assert!(!game.sim().is_standing(), "the player is crouched");
+        assert!(
+            renderer.skinned.is_empty(),
+            "the crouched body is not drawn"
+        );
+        let (_, _, eye) = renderer.camera.expect("a frame began");
+        let held: Vec<Vec3> = renderer
+            .placed
+            .iter()
+            .filter(|instance| !at_identity(instance))
+            .map(|instance| Vec3::from(placement(instance).translation))
+            .collect();
+        assert_eq!(
+            held.len(),
+            held_meshes,
+            "one placement per rifle and magazine mesh"
+        );
+        assert!(
+            held.iter().all(|at| at.distance(eye) < 1.0),
+            "the rifle and magazine are not by the crouched eye {eye:?}: {held:?}"
+        );
+    }
     #[test]
     fn restarting_while_crouched_draws_the_first_person_body_again() {
         let (mut game, models) = crouching_held_game();
