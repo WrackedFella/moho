@@ -356,13 +356,20 @@ const HEAD_CENTRE_Y: f32 = 0.72;
 /// lean rolls the upper body about it.
 const HIP_Y: f32 = TORSO_CENTRE_Y - TORSO_HALF_Y;
 
+/// The hip pivot the lean rolls `volumes` (the player's six, in [`BodyPart::ALL`] order) about,
+/// the bottom of the torso box, and how far the head centre sits above it.
+fn lean_pivot(volumes: &[HitVolume; 6]) -> (Vec3, f32) {
+    let [head, torso, ..] = volumes;
+    let hip = Vec3::new(0.0, torso.offset.y - torso.half_extents.y, 0.0);
+    (hip, head.offset.y - hip.y)
+}
+
 /// `upright` (the player's volumes in [`BodyPart::ALL`] order) with `lean` laid over them: head,
 /// torso and arms rolled about the hips and slid so the head follows the leaned eye; the legs
 /// stay.
 fn lean_volumes(upright: &[HitVolume; 6], lean: Lean, tuning: &LeanTuning) -> [HitVolume; 6] {
-    let [head, torso, ..] = upright;
-    let hip = Vec3::new(0.0, torso.offset.y - torso.half_extents.y, 0.0);
-    let offsets = leaned_parts(lean, tuning, head.offset.y - hip.y);
+    let (hip, head_rise) = lean_pivot(upright);
+    let offsets = leaned_parts(lean, tuning, head_rise);
     let mut leaned = *upright;
     for (volume, offset) in leaned.iter_mut().zip(offsets) {
         let (point, rotation) = offset.apply(volume.offset - hip, volume.rotation);
@@ -1498,8 +1505,8 @@ impl SearchlightSim {
         };
         let body_out = side.outward();
         let forward = Vec3::Y.cross(right);
-        let hip = Vec3::new(0.0, HIP_Y, 0.0);
-        let head_rise = HEAD_CENTRE_Y - HIP_Y;
+        let posed = self.posed_volumes();
+        let (hip, head_rise) = lean_pivot(&posed);
         let body_tuning = self.lean_body_tuning();
         let upper = leaned_parts(Lean::full(side), &body_tuning, head_rise)[0];
         let parts = [BodyPart::Head, BodyPart::Torso, arm];
@@ -1508,7 +1515,7 @@ impl SearchlightSim {
         let across = |length: f32| (length / SAMPLE_SPACING).ceil().max(1.0) as usize;
         let mut samples = Vec::new();
         for part in parts {
-            let volume = self.upright_volumes[part.index()];
+            let volume = posed[part.index()];
             let half = volume.half_extents;
             let (rows, columns) = (across(2.0 * half.y), across(2.0 * half.z));
             for row in 0..=rows {
@@ -12152,6 +12159,63 @@ mod tests {
         assert!(
             (sim.player_lean().amount() - 1.0).abs() < 1e-4,
             "the wall on the far side clamped the lean to {}",
+            sim.player_lean().amount()
+        );
+        assert!(
+            (eye_out_to_the_right(&sim) - 0.2).abs() < 1e-3,
+            "the eye is {} m out",
+            eye_out_to_the_right(&sim)
+        );
+    }
+
+    #[test]
+    fn a_thin_post_beside_the_prone_arm_holds_the_lean_short_of_it() {
+        const FACE: f32 = 0.35;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // 5 cm thin, 0.25 m high, beside the lying arm's depth; right is -X at yaw 0. The eye is
+        // 0.35 m up, over it, and a standing arm's samples are higher and nearer the hips.
+        let post = (
+            Vec3::new(-FACE - 0.05, 0.0, 0.3),
+            Vec3::new(-FACE, 0.25, 0.5),
+        );
+        let mut sim = prone_on(world_with(&[floor, post]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        assert!(
+            amount > 0.1 && amount < 0.6,
+            "the lean should stop where the arm reaches the post, at {amount}"
+        );
+        let state = sim.player();
+        for volume in sim.player_hit_volumes() {
+            let in_the_post = volume_corners(volume).into_iter().any(|corner| {
+                let at = state.position + corner;
+                at.x < -FACE + 1e-3
+                    && at.x > -FACE - 0.05
+                    && (0.3..0.5).contains(&at.z)
+                    && at.y < 0.25
+            });
+            assert!(
+                !in_the_post,
+                "a corner of {:?} is inside the post at a lean of {amount}",
+                volume.tag
+            );
+        }
+    }
+
+    #[test]
+    fn a_thin_plank_beside_a_prone_player_lets_the_lean_reach_its_full_shift() {
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // The lying arm leaned out reaches 0.45 m; a standing arm's would reach 0.6.
+        let plank = (Vec3::new(-0.60, 0.0, -5.0), Vec3::new(-0.55, 4.0, 5.0));
+        let mut sim = prone_on(world_with(&[floor, plank]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        assert!(
+            (sim.player_lean().amount() - 1.0).abs() < 1e-4,
+            "the plank clamped the lean to {}",
             sim.player_lean().amount()
         );
         assert!(

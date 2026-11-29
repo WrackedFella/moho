@@ -143,11 +143,15 @@ impl Lean {
     }
 
     /// The sideways shift in metres of this lean of a body settled in `stance`, positive right.
+    #[cfg(test)]
+    #[must_use]
     pub fn shift_in(self, stance: Stance, tuning: &LeanTuning) -> f32 {
         self.shift(&tuning.view_in(stance, stance, 1.0))
     }
 
     /// The roll in radians of this lean of a body settled in `stance`, positive right.
+    #[cfg(test)]
+    #[must_use]
     pub fn roll_in(self, stance: Stance, tuning: &LeanTuning) -> f32 {
         self.roll(&tuning.view_in(stance, stance, 1.0))
     }
@@ -255,6 +259,7 @@ pub fn leaned_parts(lean: Lean, tuning: &LeanTuning, head_rise: f32) -> [PartOff
 
 /// [`leaned_parts`] for a body settled in `stance`: a crouched body leans as a standing one does;
 /// a prone body slides head, torso and arms sideways by the prone shift, without turning.
+#[cfg(test)]
 #[must_use]
 pub fn leaned_parts_in(
     lean: Lean,

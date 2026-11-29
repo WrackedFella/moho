@@ -831,7 +831,7 @@ impl Stage {
             animator,
             drawn,
             sim.held_body_tuning(),
-            sim.lean_tuning(),
+            &sim.lean_view_tuning(),
         );
         let world = self.scene.world_meshes_mut();
         if sim.is_standing() {
@@ -1285,6 +1285,9 @@ pub struct SearchlightGame {
     previous: CharacterState,
     /// The player's lean as the tick before the last left it, blended like `previous`.
     previous_lean: Lean,
+    /// The lean tuning the view read as the tick before the last left it, blended like
+    /// `previous_lean`.
+    previous_lean_view: LeanTuning,
     /// The side the last command held a lean toward, for the most-recent-press rule.
     lean_side: Option<LeanSide>,
     /// Whether the window has focus; look is sampled only while it does.
@@ -1349,12 +1352,14 @@ impl SearchlightGame {
     /// A game ticking `mode` with commands sampled from `input`.
     pub fn new(mode: ArenaMode, input: ActionMap<SearchlightAction>) -> Self {
         let previous = mode.sim().player();
+        let previous_lean_view = mode.sim().lean_view_tuning();
         Self {
             screen: Screen::Playing,
             mode,
             input,
             previous,
             previous_lean: Lean::default(),
+            previous_lean_view,
             lean_side: None,
             focused: true,
             stage: Stage::new(),
@@ -2217,7 +2222,13 @@ impl SearchlightGame {
             alpha,
             (turn_yaw, turn_pitch + kick),
         );
-        let tuning = sim.lean_view_tuning();
+        let now = sim.lean_view_tuning();
+        let tuning = LeanTuning {
+            shift: self.previous_lean_view.shift
+                + alpha * (now.shift - self.previous_lean_view.shift),
+            roll: self.previous_lean_view.roll + alpha * (now.roll - self.previous_lean_view.roll),
+            ..now
+        };
         let from = self.previous_lean.amount();
         let amount = from + alpha * (sim.player_lean().amount() - from);
         let yaw = view.forward.x.atan2(view.forward.z);
@@ -2405,6 +2416,7 @@ impl Game for SearchlightGame {
     fn tick(&mut self, ctx: &mut TickContext<'_>, command: &SearchlightCommand) {
         self.previous = self.mode.sim().player();
         self.previous_lean = self.mode.sim().player_lean();
+        self.previous_lean_view = self.mode.sim().lean_view_tuning();
         self.previous_kick = self.mode.sim().player_kick();
         let was_dead = self.mode.sim().player_body().is_dead();
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
@@ -2426,6 +2438,7 @@ impl Game for SearchlightGame {
         if was_dead && !self.mode.sim().player_body().is_dead() {
             self.previous = self.mode.sim().player();
             self.previous_lean = self.mode.sim().player_lean();
+            self.previous_lean_view = self.mode.sim().lean_view_tuning();
             self.previous_bob = Bob::REST;
             self.previous_kick = self.mode.sim().player_kick();
             self.bob = Bob::REST;
@@ -11116,6 +11129,87 @@ mod tests {
             .find(|placed| (*placed * grip).abs_diff_eq(hold, 1e-3))
             .expect("a placed mesh has its grip_r on the hand's hold_r");
         (rifle_at * muzzle).translation.into()
+    }
+
+    /// [`held_game`] with the shipped crouch and prone legs.
+    fn held_prone_game() -> SearchlightGame {
+        let models = held_models();
+        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        config.move_settings.crouch_ticks = 18;
+        config.move_settings.prone_ticks = 42;
+        let mode = ArenaMode::without_waves(arena_with(&[], Vec3::ZERO, &[], &[]), config)
+            .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models)
+    }
+
+    #[test]
+    fn a_prone_full_lean_rolls_the_drawn_rifle_by_the_prone_roll() {
+        // The body's idle animation moves the rifle with time, so the leaned rifle is compared
+        // with a control that takes the same ticks and never leans.
+        let mut leaning = held_prone_game();
+        let mut control = held_prone_game();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+        let lie_down = SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+        let lean_right = SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut leaning, &mut clock, &lie_down);
+        tick_with(&mut control, &mut control_clock, &lie_down);
+        for _ in 0..120 {
+            tick_with(&mut leaning, &mut clock, &SearchlightCommand::default());
+            tick_with(
+                &mut control,
+                &mut control_clock,
+                &SearchlightCommand::default(),
+            );
+        }
+        for _ in 0..30 {
+            tick_with(&mut leaning, &mut clock, &lean_right);
+            tick_with(
+                &mut control,
+                &mut control_clock,
+                &SearchlightCommand::default(),
+            );
+        }
+        assert_eq!(leaning.sim().player().stance, moho_physics::Stance::Prone);
+        assert!(leaning.sim().player_lean().amount() > 0.99);
+        let mut renderer = HeldRenderer::default();
+        let mut control_renderer = HeldRenderer::default();
+
+        held_frame(&mut leaning, &mut renderer, 1.0);
+        held_frame(&mut control, &mut control_renderer, 1.0);
+
+        let placements = |renderer: &HeldRenderer| -> Vec<Affine3A> {
+            renderer
+                .placed
+                .iter()
+                .filter(|instance| !at_identity(instance))
+                .map(placement)
+                .collect()
+        };
+        let (leaned, level) = (placements(&renderer), placements(&control_renderer));
+        assert!(
+            leaned.len() >= 2 && leaned.len() == level.len(),
+            "the rifle and magazine are placed in both: {} and {}",
+            leaned.len(),
+            level.len()
+        );
+        for (index, (leaned, level)) in leaned.iter().zip(&level).enumerate() {
+            let (_, leaned_turn, _) = leaned.to_scale_rotation_translation();
+            let (_, level_turn, _) = level.to_scale_rotation_translation();
+            let rolled = leaned_turn.angle_between(level_turn);
+            assert!(
+                (rolled - 6.0_f32.to_radians()).abs() < 0.3_f32.to_radians(),
+                "placed mesh {index} rolled {} degrees with the lean, the view rolls 6",
+                rolled.to_degrees()
+            );
+        }
     }
 
     #[test]
