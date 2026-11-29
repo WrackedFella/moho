@@ -12,12 +12,7 @@ use moho_input::bindings::Input;
 use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
-use searchlight_rules::{
-    AccuracyTuning, AmmoBox, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade,
-    GradeMix, Item, ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds,
-    Loadout, Magazine, MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig,
-    RigSpec, RoundSpec, RoundStats, Size, SlotKind, VelocityFactor,
-};
+use searchlight_rules::prelude::*;
 use serde_json::{Value, json};
 
 use crate::arena::{Arena, ArenaControl, nav_profile};

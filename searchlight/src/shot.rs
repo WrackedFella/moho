@@ -68,7 +68,7 @@ pub fn passes_within(origin: Vec3, end: Vec3, point: Vec3, radius: f32) -> bool 
 
 #[cfg(test)]
 mod tests {
-    use searchlight_rules::BodyPart;
+    use searchlight_rules::prelude::*;
 
     use super::*;
     use crate::sim::{dummy_hit_volumes, player_hit_volumes};

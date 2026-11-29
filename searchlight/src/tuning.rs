@@ -3,11 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use moho_physics::{CharacterBody, Hull, HullShape, MoveSettings, Stature};
-use searchlight_rules::{
-    AccuracyTuning, BodyPart, BodyProfile, Carried, Convergence, Grade, HeldBodyTuning, ItemId,
-    Kit, LeanTuning, LoadThresholds, PlayerDef, Remains, RoundStats, StanceTuning, loadout_items,
-    remains_items,
-};
+use searchlight_rules::prelude::*;
 
 use moho_core::content::ContentRoots;
 
@@ -361,10 +357,6 @@ mod tests {
     use crate::test_support::{DT, arena_with, mag, rifle_from, rig_spec};
     use glam::Vec3;
     use moho_physics::{Hull, HullShape, Stature};
-    use searchlight_rules::VelocityFactor;
-    use searchlight_rules::{
-        Ballistics, FireBehaviour, ItemId, Kit, Loadout, MagazineWell, RifleDef, Rig, RoundStats,
-    };
     use std::collections::BTreeMap;
 
     fn test_muzzle() -> searchlight_rules::MuzzleOffset {
@@ -585,7 +577,6 @@ mod tests {
 
     #[test]
     fn the_shipped_config_dresses_veterans_in_the_assault_rig() {
-        use searchlight_rules::Grade;
         let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
 
         let config = shipped_with_enemy(&roots, crate::kit::START_KIT_ID, crate::kit::ENEMY_KIT_ID)

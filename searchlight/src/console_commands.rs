@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use moho_input::bindings::BindingWarning;
 use moho_ui_shell::Console;
 use moho_ui_shell::console::registry::{CommandSpec, ParseFn};
-use searchlight_rules::{Grade, GravityScale, MAX_GRAVITY_SCALE};
+use searchlight_rules::prelude::*;
 
 use crate::aim::Magnification;
 use crate::head_bob::HeadBobLevel;

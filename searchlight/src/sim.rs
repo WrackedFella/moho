@@ -13,17 +13,8 @@ use moho_physics::{
     CharacterBody, CharacterCommand, CharacterHandle, CharacterSpawn, CharacterState, HitVolume,
     MoveSettings, PhysicsWorld, first_person_view,
 };
-use searchlight_rules::{
-    Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, CalloutKind, Contribution, Convergence,
-    Flight, FlightBounds, Grade, GroupEvent, GroupId, Groups, HeldBodyTuning, HeldClip, HitReport,
-    ItemDef, ItemId, Kick, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadStep,
-    LoadThresholds, Loadout, MagazineLevel, MemberId, MuzzleOffset, Place, PlayerDef, PlayerSlot,
-    Remains, Rifle, Rig, RoomCorner, RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina,
-    Stance as Posture, StanceIntent, StanceKey, StanceTuning, Stat, VelocityFactor, Verb,
-    WakeTuning, Worn, aim_point, arrival_damage, blended_pose, body_pitch, disc_offset,
-    effective_grade, equipment_contributions, lean_room, leaned_parts, load, load_contributions,
-    load_state, pose, refused, remains_items, resolve, weigh,
-};
+use searchlight_rules::Stance as Posture;
+use searchlight_rules::prelude::*;
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::{Brain, EnemyTuning, Percept, flat_distance, notices};
@@ -2772,7 +2763,6 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
 
     use moho_physics::CharacterCommand;
-    use searchlight_rules::{Ballistics, ItemId, Loadout, Magazine, MagazineLevel, Rig};
 
     use super::*;
     use crate::tag::SurfaceTag;
@@ -3513,7 +3503,6 @@ mod tests {
     }
 
     use crate::test_support::world_with;
-    use searchlight_rules::LeanSide;
 
     /// Ticks that settle any lean: twice the blend time.
     const SETTLE_TICKS: usize = 30;
@@ -5339,8 +5328,6 @@ mod tests {
         assert_eq!(leaned, Some(0), "the post hides the leaned eye");
     }
 
-    use searchlight_rules::GravityScale;
-
     /// The hit volume of dummy 0's `part`, in the body frame.
     fn dummy_volume(part: BodyPart) -> HitVolume {
         let tag = SurfaceTag::Part { target: 0, part };
@@ -6574,7 +6561,6 @@ mod tests {
     use crate::input::InventoryCommand;
     use crate::mode::ArenaMode;
     use crate::test_support::{SEARCH_TICKS, wave_tuning};
-    use searchlight_rules::{Item, Place, Source};
 
     /// Where the enemy of a loot sim stands, and so lies once dead: 1.5 m ahead of the player.
     const BODY_AT: Vec3 = Vec3::new(0.0, 0.0, 1.5);
@@ -6699,7 +6685,6 @@ mod tests {
     }
 
     use crate::test_support::{carrying, weighing};
-    use searchlight_rules::{Contribution, LoadState, SourceLabel, Stat, Verb, explain};
 
     /// A sim on open ground whose player carries `kg` against 30 kg of capacity.
     fn load_sim(kg: f32) -> SearchlightSim {
@@ -10687,7 +10672,6 @@ mod tests {
 
 #[cfg(test)]
 mod dummy_pose_tests {
-    use searchlight_rules::BodyPart;
 
     use super::*;
     use crate::test_support::{DT, flat_floor, mag, rifle_from, run_until_hit, test_config};
@@ -10730,7 +10714,6 @@ mod dummy_pose_tests {
 #[cfg(test)]
 mod adversarial_tests {
     use moho_physics::{CharacterCommand, PITCH_LIMIT, first_person_view};
-    use searchlight_rules::{BodyPart, MagazineLevel};
 
     use super::*;
     use crate::test_support::{
@@ -14364,7 +14347,6 @@ mod group_tests {
     use std::f32::consts::PI;
 
     use moho_physics::CharacterCommand;
-    use searchlight_rules::{GroupId, MemberId, Wake};
 
     use super::*;
     use crate::test_support::{

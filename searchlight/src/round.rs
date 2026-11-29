@@ -3,7 +3,7 @@
 
 use glam::Vec3;
 use moho_physics::{CharacterHandle, PhysicsWorld};
-use searchlight_rules::{Ballistics, Flight};
+use searchlight_rules::prelude::*;
 
 use crate::shot::{ShotRay, Strike, resolve_shot};
 

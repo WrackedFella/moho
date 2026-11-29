@@ -1,6 +1,6 @@
 //! Waves of enemies and the score for killing them, as plain numbers: no physics, no markers.
 
-use searchlight_rules::{Grade, GradeMix, WaveGrades, group_sizes};
+use searchlight_rules::prelude::*;
 
 const DEFAULT_FIRST_SIZE: u32 = 2;
 const DEFAULT_GROWTH: u32 = 2;
@@ -223,7 +223,6 @@ impl WaveState {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
-    use searchlight_rules::Grade;
 
     use super::*;
 
