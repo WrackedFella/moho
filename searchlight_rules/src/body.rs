@@ -162,6 +162,13 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn each_parts_index_is_its_place_in_all() {
+        for (place, part) in BodyPart::ALL.into_iter().enumerate() {
+            assert_eq!(part.index(), place, "{part:?}");
+        }
+    }
+
     const PROFILE: BodyProfile = BodyProfile {
         max_health: 100,
         head_status: 30,

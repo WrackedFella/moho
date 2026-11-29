@@ -723,6 +723,42 @@ mod tests {
     }
 
     #[test]
+    fn a_full_lean_is_one_whole_lean_toward_its_side() {
+        assert_eq!(Lean::full(LeanSide::Left).amount(), -1.0);
+        assert_eq!(Lean::full(LeanSide::Right).amount(), 1.0);
+    }
+
+    #[test]
+    fn a_lean_reports_the_side_it_is_on_and_none_when_upright() {
+        let tuning = tuning();
+
+        assert_eq!(Lean::default().side(), None);
+        assert_eq!(lean_of(-0.3, &tuning).side(), Some(LeanSide::Left));
+        assert_eq!(lean_of(0.3, &tuning).side(), Some(LeanSide::Right));
+        assert_eq!(lean_of(-1.0, &tuning).side(), Some(LeanSide::Left));
+        assert_eq!(lean_of(1.0, &tuning).side(), Some(LeanSide::Right));
+    }
+
+    #[test]
+    fn a_corner_exactly_at_its_limit_upright_is_within_it() {
+        // With no shift, a corner level with the head and 0.5 m out only moves in as the body
+        // rolls, so a limit of exactly 0.5 m holds it for the whole lean.
+        let tuning = LeanTuning {
+            shift: 0.0,
+            roll: 1.0,
+            ..tuning()
+        };
+
+        for (side, x) in [(LeanSide::Right, -0.5), (LeanSide::Left, 0.5)] {
+            let point = Vec3::new(x, HEAD_RISE, 0.0);
+
+            let room = lean_room(side, &[corner(point, Some(0.5))], &tuning, HEAD_RISE);
+
+            assert_eq!(room, 1.0, "{side:?}");
+        }
+    }
+
+    #[test]
     fn lean_room_is_a_full_lean_when_every_limit_is_beyond_the_full_travel() {
         let tuning = tuning();
         let corners = [
