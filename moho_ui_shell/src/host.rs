@@ -1239,6 +1239,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_list_of_only_invisible_shapes_draws_nothing_and_is_cleared() {
+        let mut shell = shell();
+        let invisible = ScreenShape {
+            alpha: 0.0,
+            ..dot_of(MAGENTA)
+        };
+        shell
+            .set_shapes(vec![invisible.clone(), invisible])
+            .expect("valid shapes");
+
+        let frame = shell.ui_frame([800, 600]);
+
+        if let Some(frame) = frame {
+            assert!(
+                frame
+                    .meshes
+                    .iter()
+                    .all(|m| m.vertices.iter().all(|v| v.color[3] == 0)),
+                "an alpha 0 shape painted a visible vertex"
+            );
+        }
+        assert_eq!(shell.ui_frame([800, 600]), None, "shapes are cleared");
+    }
+
     fn drag_settings() -> EngineSettings {
         EngineSettings {
             mouse_sensitivity: 2.5,

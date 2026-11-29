@@ -158,7 +158,10 @@ fn dot_shapes(
         .border
         .filter(|border| border.width > 0.0)
         .map(|border| {
-            let overshoot = (feather - border.width).clamp(0.0, dot.radius);
+            // A stroke thinner than `feather` is drawn `feather` wide about its own centre, so
+            // it is pulled in by half the shortfall to keep that centre where a `feather` wide
+            // stroke ending at the edge would put it.
+            let overshoot = ((feather - border.width) / 2.0).clamp(0.0, dot.radius);
             circle(
                 square.shrink(overshoot),
                 egui::Color32::TRANSPARENT,
@@ -779,6 +782,41 @@ mod tests {
                     "{name}: half extent {half}, expected {outer}: {min:?} {max:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_border_thinner_than_a_pixel_still_paints_and_keeps_the_extent() {
+        let (radius, width) = (5.0, 0.3);
+        let shape = placed(dot(
+            radius,
+            0.0,
+            [0, 0, 0, 0],
+            Some(Border {
+                width,
+                color: [0, 255, 0, 255],
+            }),
+        ));
+        let centre = [100.0, 100.0];
+        for ppp in [1.0, 2.0] {
+            let feather = 1.0 / ppp;
+
+            let frame = frame_of(std::slice::from_ref(&shape), [200.0, 200.0], ppp);
+
+            let drawn = vertices(&frame);
+            assert!(
+                drawn.iter().any(|v| v.color[3] > 0),
+                "ppp {ppp}: the thin border vanished"
+            );
+            let outermost = drawn
+                .iter()
+                .map(|v| distance_from(v, centre))
+                .fold(0.0, f32::max);
+            assert!(
+                (outermost - (radius + feather / 2.0)).abs() <= width,
+                "ppp {ppp}: outer extent {outermost}, expected about {}",
+                radius + feather / 2.0
+            );
         }
     }
 

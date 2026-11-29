@@ -493,6 +493,69 @@ mod tests {
     }
 
     #[test]
+    fn the_view_volume_boundaries_are_on_screen_and_just_beyond_are_off() {
+        // With identity matrices the world point is the ndc point (w stays 1).
+        let on = |x: f32, y: f32, z: f32| {
+            world_to_screen(
+                Mat4::IDENTITY,
+                Mat4::IDENTITY,
+                viewport_vec(),
+                Vec3::new(x, y, z),
+            )
+        };
+        let inside = [
+            ("right edge", (1.0, 0.0, 0.5)),
+            ("left edge", (-1.0, 0.0, 0.5)),
+            ("top edge", (0.0, 1.0, 0.5)),
+            ("bottom edge", (0.0, -1.0, 0.5)),
+            ("near plane", (0.0, 0.0, 0.0)),
+            ("far plane", (0.0, 0.0, 1.0)),
+        ];
+        let outside = [
+            ("past right", (1.001, 0.0, 0.5)),
+            ("past left", (-1.001, 0.0, 0.5)),
+            ("past top", (0.0, 1.001, 0.5)),
+            ("past bottom", (0.0, -1.001, 0.5)),
+            ("before near", (0.0, 0.0, -0.001)),
+            ("past far", (0.0, 0.0, 1.001)),
+        ];
+
+        for (name, (x, y, z)) in inside {
+            assert!(
+                matches!(on(x, y, z), Some(ScreenPoint::OnScreen(_))),
+                "{name}: {:?}",
+                on(x, y, z)
+            );
+        }
+        for (name, (x, y, z)) in outside {
+            assert!(
+                matches!(on(x, y, z), Some(ScreenPoint::OffScreen(_))),
+                "{name}: {:?}",
+                on(x, y, z)
+            );
+        }
+    }
+
+    #[test]
+    fn a_point_with_a_tiny_positive_w_never_returns_a_non_finite_point() {
+        let proj = Mat4::from_cols(
+            glam::Vec4::X,
+            glam::Vec4::Y,
+            glam::Vec4::new(0.0, 0.0, 1.0, 1e-30),
+            glam::Vec4::ZERO,
+        );
+
+        let projected = world_to_screen(Mat4::IDENTITY, proj, viewport_vec(), Vec3::splat(0.5));
+
+        match projected {
+            None | Some(ScreenPoint::Behind) => {}
+            Some(ScreenPoint::OnScreen(point) | ScreenPoint::OffScreen(point)) => {
+                assert!(point.is_finite(), "{point:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_point_on_the_view_axis_lands_on_the_viewport_centre() {
         let eye = Vec3::new(4.0, -2.0, 7.0);
         let forward = Vec3::new(0.3, 0.2, -1.0).normalize();
