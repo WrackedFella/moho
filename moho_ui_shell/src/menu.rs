@@ -905,6 +905,16 @@ impl<A> MenuStack<A> {
         }
     }
 
+    /// How many events wait for `take_events`.
+    pub(crate) fn pending_events(&self) -> usize {
+        self.events.len()
+    }
+
+    /// Whether the top screen is an item lists screen with a row held.
+    pub(crate) fn lists_holding(&self) -> bool {
+        matches!(self.screens.last(), Some(Layer::Lists(open)) if open.is_holding())
+    }
+
     /// The events since the last call, oldest first.
     pub fn take_events(&mut self) -> Vec<MenuEvent<A>> {
         std::mem::take(&mut self.events)

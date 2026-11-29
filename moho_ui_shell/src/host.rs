@@ -241,15 +241,20 @@ impl<G, A: Clone> UiShell<G, A> {
                 }
                 _ => false,
             };
-            self.last_press = if double {
-                None
-            } else {
-                under.map(|row| (at, row))
-            };
             self.menu.click(self.cursor, size, double);
+            // Only a press that picked a row up can start a double click: the second press
+            // drops the hold the first one made.
+            self.last_press = under
+                .filter(|_| !double && self.menu.lists_holding())
+                .map(|row| (at, row));
         } else if input == Input::Mouse(MouseButton::Left) && !pressed {
             let size = self.window_points();
+            let before = self.menu.pending_events();
             self.menu.left_release(self.cursor, size);
+            if self.menu.pending_events() > before {
+                // The move changes what the game shows at the pressed spot.
+                self.last_press = None;
+            }
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
@@ -612,6 +617,86 @@ mod tests {
                 at: None,
             }]
         );
+    }
+
+    fn two_lists(first: Vec<ListRow<Choice>>, second: Vec<ListRow<Choice>>) -> ItemLists<Choice> {
+        let list = |id, rows| ItemList {
+            id: ListId(id),
+            title: String::new(),
+            layout: ListLayout::Rows,
+            rows,
+        };
+        ItemLists {
+            lists: vec![list(1, first), list(2, second)],
+            back: None,
+        }
+    }
+
+    #[test]
+    fn a_double_click_does_not_span_a_move_that_changed_the_row_under_the_cursor() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let later = |millis| start + Duration::from_millis(millis);
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, MEDKIT);
+        shell.route_at(left, true, false, start);
+        cursor_at(&mut shell, STONE);
+        shell.route_at(left, false, false, later(50));
+        let moved = events(&mut shell);
+        shell.menu_mut().set_lists(two_lists(
+            vec![item("Bandage", Choice::Settings, vec![use_it()])],
+            vec![item("Stone", Choice::Quit, vec![])],
+        ));
+        cursor_at(&mut shell, MEDKIT);
+        shell.route_at(left, true, false, later(150));
+
+        assert_eq!(
+            moved,
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }]
+        );
+        assert_eq!(
+            (events(&mut shell), held_marks(&mut shell)),
+            (vec![], vec!["» Bandage".to_owned()]),
+            "the press picks up the new item; it is not a double click"
+        );
+    }
+
+    #[test]
+    fn a_press_that_placed_a_held_item_does_not_start_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let later = |millis| start + Duration::from_millis(millis);
+        let mut shell = lists_shell();
+        shell.menu_mut().set_lists(two_lists(
+            vec![item("Medkit", Choice::Play, vec![use_it()])],
+            vec![item("Stone", Choice::Quit, vec![use_it()])],
+        ));
+
+        cursor_at(&mut shell, MEDKIT);
+        shell.route_at(left, true, false, start);
+        shell.route_at(left, false, false, later(50));
+        cursor_at(&mut shell, STONE);
+        shell.route_at(left, true, false, later(1000));
+        shell.route_at(left, false, false, later(1050));
+        shell.route_at(left, true, false, later(1200));
+
+        assert_eq!(
+            events(&mut shell),
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }],
+            "the first press placed the medkit; no action was picked on the stone"
+        );
+        assert_eq!(held_marks(&mut shell), ["» Stone"]);
     }
 
     #[test]

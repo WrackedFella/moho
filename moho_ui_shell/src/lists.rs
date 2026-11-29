@@ -773,6 +773,11 @@ impl<A> OpenLists<A> {
         })
     }
 
+    /// Whether a row is held.
+    pub(crate) fn is_holding(&self) -> bool {
+        self.held.is_some()
+    }
+
     /// The list and row index under `point`, if any.
     pub(crate) fn row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
         let hit = self.hit(point, size)?;
@@ -5146,6 +5151,49 @@ mod tests {
             (vec![], vec![]),
             "a release after the item is gone picks nothing up"
         );
+    }
+
+    #[test]
+    fn a_release_while_the_action_list_is_open_does_nothing() {
+        let mut stack = rb_stack();
+        stack.hover(over(0, 2, 0), SIZE);
+        press(&mut stack, Key::Space);
+        let opened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
+
+        stack.left_release(over(1, 2, 0), SIZE);
+
+        assert!(opened, "Space opened the action list");
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+        assert!(
+            is_shown(&stack.texts(SIZE), LOAD_LABEL),
+            "the release leaves the action list open"
+        );
+    }
+
+    #[test]
+    fn a_release_over_a_tooltip_counts_as_outside_and_cancels() {
+        let mut stack = stack_of(vec![
+            grid_list(
+                1,
+                "Inventory",
+                8,
+                vec![ListRow {
+                    tooltip: Some("Stops bleeding.".to_owned()),
+                    ..on_grid("Bandage", 1, gcell(2, 1, 1, 1))
+                }],
+            ),
+            grid_list(2, "Crate", 8, vec![]),
+        ]);
+        stack.click(over_cell(224.0, CELL, 2, 1), SIZE, false);
+        let tooltip_shown = is_shown(&stack.texts(SIZE), "Stops bleeding.");
+
+        stack.left_release([150.0, TOP + CELL + 24.0], SIZE);
+
+        assert!(tooltip_shown, "the tooltip is beside the grid");
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+        assert_eq!(marker_box(&stack), None);
     }
 
     /// A 4-wide grid (left edge 352, right edge 544) with a wide item that runs to 640, beside a
