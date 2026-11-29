@@ -256,9 +256,8 @@ mod tests {
         fn the_line_from_the_muzzle_to_the_aim_point_passes_through_it(
             side in 0.0f32..=1.5,
             down in 0.0f32..=1.5,
-            // Capped below `CONVERGENCE.min`: a muzzle ahead of the floor would aim backward.
-            // That a forward offset above `min` is accepted is a known hole in the spec,
-            // recorded on the issue.
+            // Capped below `CONVERGENCE.min`: a muzzle ahead of the floor would aim backward, yet
+            // `MuzzleOffset::new` accepts such a forward offset.
             ahead in 0.05f32..=0.9,
             yaw in -3.1f32..3.1,
             pitch in -1.4f32..1.4,
