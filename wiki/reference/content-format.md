@@ -27,6 +27,7 @@ fire = "semi_auto"
 cooldown_ticks = 6
 reload_ticks = 120
 charge_ticks = 30
+muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 
 [mag_rifle]
 name = "Rifle magazine"
@@ -86,7 +87,7 @@ Item sections (`ItemKind`), each valid only on its class:
 
 | Section | Class | Fields |
 |---|---|---|
-| `weapon` | `weapon` | `well`, `fire` (`semi_auto`), `cooldown_ticks`, `reload_ticks`, `charge_ticks` (ticks added to a reload when the chamber is empty), optional `muzzle_velocity_factor` (the barrel's scale on the speed its rounds leave at; finite and above 0, 1.0 when absent; a bad value is refused as `VelocityFactorError`); `searchlight_rules::RifleDef`. A weapon that still names a `range` or a `damage` is refused: a round's reach comes from its flight and its damage from the round |
+| `weapon` | `weapon` | `well`, `fire` (`semi_auto`), `cooldown_ticks`, `reload_ticks`, `charge_ticks` (ticks added to a reload when the chamber is empty), `muzzle = { side, down, forward }` (metres from the eye in the view frame: `side` toward the shooting hand, `down` below the eye, `forward` ahead of it; each finite and within 0 to 1.5, `forward` above 0; a bad value is refused as `MuzzleError`; the player's rounds and tracers start there), optional `muzzle_velocity_factor` (the barrel's scale on the speed its rounds leave at; finite and above 0, 1.0 when absent; a bad value is refused as `VelocityFactorError`); `searchlight_rules::RifleDef`. A weapon that still names a `range` or a `damage` is refused: a round's reach comes from its flight and its damage from the round |
 | `magazine` | `gear` | `well` (the weapon's `well` it fits), `caliber`, `capacity`, `slot` (the `SlotKind` of rig slot it takes, such as `rifle` or `pistol`; a kind no rig defines is allowed and fits no slot) |
 | `round` | `consumable` | `caliber`, `muzzle_velocity` (m/s, above `MIN_SPEED` = 100), `drag` (1/s, 0 or more), `damage` (at least 1: the hit's damage at muzzle velocity, scaled down in proportion to the speed the round arrives at, never below 1); all required, a bad value fails the load naming the round and the field; `searchlight_rules::RoundSpec` |
 | `rig` | `gear` | `magazine_slots`: slot count by `SlotKind`, such as `{ rifle = 3 }`; a kind left out has no slots, and slots run in sorted kind order |

@@ -1,0 +1,80 @@
+# Model requirements
+
+What a sourced or commissioned model must satisfy for Searchlight to use it, and why. This is the
+brief to hand a 3D artist. File mechanics are the art repo's
+[`CONVENTIONS.md`](https://github.com/WrackedFella/searchlight-assets/blob/main/CONVENTIONS.md):
+units, folders, names, named points, collision nodes, budgets, licences and the manifest. This
+page adds the requirements that come from how the game uses a model.
+
+Source: `searchlight/src/body.rs` (`check`), `searchlight/src/weapon_model.rs` (`check`), and the
+cards named in each row. A row marked *planned* names the card that will enforce it. When a card
+finds a new requirement, it adds a row here in the same PR.
+
+## Every model
+
+| Requirement | Why | Checked by |
+|---|---|---|
+| glTF binary, metres, +Y up, front along +Z, transforms applied | The engine reads glTF as is, with no import step | CONVENTIONS |
+| No negative scale on any node | A mirrored node draws inside out. Left-handed play never mirrors a model; it moves it | `check_weapons` (weapons); CONVENTIONS |
+| Base colour texture only, within the category budget | The engine reads no other map yet | CONVENTIONS |
+| Licence `Commissioned`, `CC0-1.0`, `CC-BY-3.0`, `CC-BY-4.0` or `OFL-1.1`, with attribution where it's needed. No Valve assets | The repos ship, and any licence outside the list would need its own review | `check_manifest.py` |
+| Same path and named points as the placeholder it replaces | Replacing art needs no code change | `check_body`, `check_weapons` |
+
+## Characters
+
+The player's body, enemies and co-op players share one rig.
+
+| Requirement | Why | Checked by |
+|---|---|---|
+| The 16 bone names the engine requires (Unreal mannequin names). Extra bones are fine | The engine poses humanoids by these names ([ADR-0039](../../_todo/adr/0039-clip-playback-is-simulation-state.md)) | `check_body` |
+| Three files: the full body, a headless first-person body with no mesh on `head` or `neck_01`, and the head as one rigid mesh with an `attach` point | The camera sits where the head would be. The head is drawn for the shadow only | `check_body` |
+| Standing head bone within 0.05 m of the eye height, 1.63 m | The body is pinned under the camera; a taller or shorter body stretches the view | `check_body` |
+| The clips `idle`, `walk`, `run`, `crouch_idle`, `crouch_walk`, `prone_idle`, `crawl`, `rifle_idle`, `rifle_walk` and `death` | The sim picks clips by name | `check_body` |
+| Facing +Z | Aim pitch turns the spine about X; a rig facing -Z pitches upside down | — |
+| `hold_r` and `hold_l` points under the hands, `sole_l` and `sole_r` under the feet | A held weapon's `grip_r` goes on `hold_r`; foot placement reads the soles | CONVENTIONS |
+| **Left-right symmetric.** Every `_l` bone has an `_r` twin. Each pair's rest pose and bind mirror each other across the centre plane within 2 mm and 1°, centre bones sit on that plane, and the mesh is its own mirror image. Named points are exempt | Left-handed play draws the right-handed body mirrored at runtime ([#1087](https://github.com/WrackedFella/moho/issues/1087)). A pouch or strap that belongs on one side goes on a gear model, not the body | *planned*, `check_body` (#1087) |
+| No bone within 0.12 m of the eye in the scripted head-bob run (walk, lean, look up and down) | The near plane is 0.05 m; a bone closer than this puts skin in the view | *planned*, `check_body` (FPS-F8-01 [#966](https://github.com/WrackedFella/moho/issues/966)) |
+
+## First-person clips
+
+| Requirement | Why |
+|---|---|
+| Author right-handed only. Never author a left-hand variant | Left-handed play is the right-handed result mirrored (#1087) |
+| **Hands touch only the gun's centre-line features**: pistol grip, handguard, magazine well, top rail, sights, a centred charging handle. A clip that has to touch a side feature (a jam clear at the ejection port) is raised before it's authored | A mirrored hand reaches the mirror of what it touched, so a side feature would be missed by twice its offset |
+| Pistol empty reload uses an overhand rack, not the slide-release lever | The rack is symmetric. The lever sits on one side ([#1150](https://github.com/WrackedFella/moho/issues/1150)) |
+| Action clips (reload, magazine check, item use, draw, sprint carry) pose the upper body. The legs come from the locomotion clip underneath | The game layers actions over walking ([#967](https://github.com/WrackedFella/moho/issues/967)) |
+| Author at natural speed, and note where the key moments fall (magazine out, magazine seated, item spent) | The sim stretches each clip to its own time (#943). How the key moments reach the game is open on #967 |
+| Rifle hold: shouldered ready, butt in the right shoulder, muzzle level to about 5° down, sight about 12 cm under the eye line | That keeps the rifle at the bottom of the first-person view (searchlight-assets PR #3) |
+| Item use: one clip per item kind (bandage, pills, medkit, food, drink), over a lowered weapon, with the item riding the hand | Each kind has its own clip, and a kind without one falls back to a generic pose ([#1148](https://github.com/WrackedFella/moho/issues/1148)) |
+| Long-gun and pistol hold styles only. The SMG uses the rifle's | Clips multiply by hold style, not by weapon ([#1150](https://github.com/WrackedFella/moho/issues/1150)) |
+
+## Weapons
+
+| Requirement | Why | Checked by |
+|---|---|---|
+| Files `weapons/<name>/<name>.glb` and `weapons/<name>/magazine.glb`: one model for world and first person, with the magazine in its own file | One asset per weapon; the magazine moves between gun, hand and floor | `check_weapons` |
+| Origin at `grip_r`, barrel along +Z, top +Y. Gun points `grip_r`, `grip_l`, `muzzle` (+Z down the bore), `sight`, `magazine`; the magazine's point is `attach`. Every point sits on the centre plane, \|x\| ≤ 5 mm | The body holds the gun at `grip_r`, rounds leave `muzzle`, and the magazine's `attach` seats at `magazine`. Centred points mirror onto themselves for left-handed play (#1087) | `check_weapons` (points present); centre plane by review (#1139) |
+| `muzzle` ahead of `grip_r`, pointing within 10° of +Z, at the barrel's end | Shots start at the muzzle (#1086), so a muzzle inside the barrel shows rounds leaving from the wrong place | `check_weapons` |
+| Real-world length; the check's bands are gun 0.1 to 2 m and magazine 0.02 to 0.6 m. Each file has exactly one `col_*` node and the root extras `mass_kg` and `surface` | Weapons lie on the floor as loose objects | `check_weapons` |
+| 10,000 triangles, and one 1024 px base-colour texture or flat colours | The first-person budget (CONVENTIONS) | review |
+| **Never mirrored, one gun for both hands.** The ejection port stays on the gun's right | Decided 2026-11-28 (#1138). Left-handed players hold the same gun | `check_weapons` (no mirrored node) |
+| **Every part a hand touches sits on the centre line**, \|x\| ≤ 5 mm: pistol grip, handguard, magazine well, and on long guns the **`charging_handle`, its own node at the rear top (AR style)**, modelled if the source lacks one. One-sided details no hand touches (ejection port, selector) may stay off-centre | Left-handed play mirrors the hands (#1087). A side charging handle leaves the mirrored charge about 9 cm off ([#1139](https://github.com/WrackedFella/moho/issues/1139)) | review (#1139) |
+| SMG `grip_r` to `grip_l` the same as the rifle's | The SMG shares the long-gun clips (#1150) | *planned*, tolerance open on #1150 |
+| Pistol: two-handed grip, a slide graspable at the rear, and no `charging_handle` | Two-handed only, and the empty reload racks overhand on the slide (#1150) | — |
+
+Run `cargo run -p searchlight --example check_weapons -- <export folder>` before handing a weapon over.
+
+## Gear and loose objects
+
+| Requirement | Why | Checked by |
+|---|---|---|
+| Worn gear attaches at a bone through `attach` (helmet at `head`, plate carrier at `spine_01`) | Gear follows the body's pose | CONVENTIONS |
+| Gear may be asymmetric | Gear is moved with the body, never mirrored, so a left-handed player wears the same kit | — |
+| Loose objects: one `col_*` node, `mass_kg` and `surface` | The engine's loose objects use primitive shapes | CONVENTIONS |
+
+## Open
+
+- Skin, not just bones, near the eye. On the v0.1.1 body the left clavicle sits about 0.1 m
+  from the eye, and whether a skin-to-near-plane check is needed is undecided (#966).
+- The SMG hold-point tolerance (#1150).
+- Levels of detail: the names are reserved in CONVENTIONS, but the engine draws `lod0` only.

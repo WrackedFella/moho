@@ -395,6 +395,7 @@ mod tests {
                 "class": "weapon", "size": [2, 5], "condition": 100,
                 "weapon": {
                     "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
+                    "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
                     "reload_ticks": 120, "charge_ticks": 30
                 }
             },
@@ -500,6 +501,7 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
+                muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
         );
     }
@@ -515,6 +517,7 @@ mod tests {
                     "class": "weapon", "size": [2, 5], "condition": 100, "weight": 1.0,
                     "weapon": {
                         "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
+                        "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
                         "reload_ticks": 120, "charge_ticks": 30,
                         "muzzle_velocity_factor": factor
                     }

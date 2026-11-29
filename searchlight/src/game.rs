@@ -3079,6 +3079,13 @@ mod tests {
         column(instance, 3) + column(instance, 0)
     }
 
+    /// Where the configured muzzle sits from the eye of a player looking level along +Z, where
+    /// right is -X.
+    fn level_muzzle_offset() -> Vec3 {
+        let muzzle = tracer_config().muzzle;
+        Vec3::new(-muzzle.side(), -muzzle.down(), muzzle.forward())
+    }
+
     #[test]
     fn a_round_in_flight_has_one_tracer_at_its_interpolated_position() {
         let mut game = tracer_game(&[], tracer_config());
@@ -3088,7 +3095,7 @@ mod tests {
 
         tracer_frame(&mut game, &mut renderer, 0.5);
 
-        let muzzle = game.sim().player_eye();
+        let muzzle = game.sim().player_eye() + level_muzzle_offset();
         let [at_muzzle] = renderer.tracers.as_slice() else {
             panic!("{} tracers after the shot", renderer.tracers.len());
         };
@@ -3324,7 +3331,7 @@ mod tests {
         tick_with(&mut game, &mut clock, &pull_command());
         tracer_frame(&mut game, &mut renderer, 0.5);
 
-        let muzzle = game.sim().player_eye();
+        let muzzle = game.sim().player_eye() + level_muzzle_offset();
         let fresh: Vec<&InstanceGpu> = renderer
             .tracers
             .iter()

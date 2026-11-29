@@ -719,7 +719,7 @@ size = [2, 5]
 weight = 3.4
 name = "Rifle"
 condition = 100
-weapon = { well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30 }
+weapon = { well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30, muzzle = { side = 0.10, down = 0.29, forward = 0.87 } }
 
 [mag_rifle]
 class = "gear"
