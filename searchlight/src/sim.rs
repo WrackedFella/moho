@@ -15,11 +15,11 @@ use moho_physics::{
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Convergence, Flight,
-    FlightBounds, Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach,
-    LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, MuzzleOffset, Place,
-    PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor,
-    Verb, Worn, aim_point, arrival_damage, body_pitch, disc_offset, equipment_contributions,
-    leaned_parts, load, load_contributions, load_state, resolve,
+    FlightBounds, Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Kick, Lean,
+    LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel,
+    MuzzleOffset, Place, PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel,
+    Stat, VelocityFactor, Verb, Worn, aim_point, arrival_damage, body_pitch, disc_offset,
+    equipment_contributions, leaned_parts, load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -574,6 +574,8 @@ pub struct SearchlightSim {
     /// state; every stat contribution is derived from it and the loadout.
     leaning_held: bool,
     accuracy: Accuracy,
+    /// How far shots have kicked the view up, on top of the player's own pitch.
+    kick: Kick,
     /// Whether the player has touched ground since spawning: a fresh spawn reads airborne until
     /// its first move, and that is not a jump.
     landed: bool,
@@ -756,6 +758,7 @@ impl SearchlightSim {
             held_body_tuning: config.held_body,
             leaning_held: false,
             accuracy: Accuracy::default(),
+            kick: Kick::default(),
             landed: false,
             accuracy_tuning: config.accuracy,
             player_rng: SimRng::new(config.enemy.seed, PLAYER_SPREAD_STREAM),
@@ -1781,6 +1784,11 @@ impl SearchlightSim {
     /// The half-angle in radians of the cone the player's next shot leaves in.
     pub fn player_spread(&self) -> f32 {
         self.accuracy.spread(&self.accuracy_tuning)
+    }
+
+    /// How far shots have kicked the player's view up after the last tick, in radians.
+    pub fn player_kick(&self) -> f32 {
+        self.kick.radians()
     }
 
     /// How far the player leans after the last tick.
@@ -11098,6 +11106,378 @@ mod rapid_fire_tests {
 
             assert!(sim.drain_feedback().contains(&pulled), "{row}");
             assert_eq!(sim.player_spread(), 0.0, "{row}: nothing left the rifle");
+        }
+    }
+}
+
+#[cfg(test)]
+mod kick_tests {
+    use moho_physics::{CharacterCommand, PITCH_LIMIT};
+
+    use super::*;
+    use crate::test_support::{DT, long_floor, mag, rifle_from, test_config, world_with};
+
+    /// The rifle's cooldown as shipped: 6 ticks, so a held trigger fires every 0.1 s.
+    const COOLDOWN_TICKS: u32 = 6;
+
+    /// Close enough for angles that went through a sine, a tangent and a division.
+    const CLOSE: f32 = 1e-5;
+
+    /// Spread is off, so a shot leaves exactly along the (kicked) view and a test can compare it
+    /// to the view's direction.
+    fn config() -> SimConfig {
+        let mut config = test_config(rifle_from(mag(400, 400)), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
+        config.cooldown_ticks = COOLDOWN_TICKS;
+        config.accuracy.per_shot = 0.0;
+        config
+    }
+
+    fn sim_with(config: SimConfig) -> SearchlightSim {
+        SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
+    }
+
+    fn command(fire: bool, pitch_delta: f32) -> SearchlightCommand {
+        SearchlightCommand {
+            movement: CharacterCommand {
+                pitch_delta,
+                ..CharacterCommand::default()
+            },
+            fire,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    fn idle(sim: &mut SearchlightSim, ticks: usize) {
+        for _ in 0..ticks {
+            sim.tick(&command(false, 0.0), DT);
+        }
+    }
+
+    fn settle_ticks(config: &SimConfig) -> usize {
+        (config.accuracy.settle_seconds / DT).ceil() as usize + 2
+    }
+
+    /// One shot: the kick the view carried as the tick began, and the round's direction as
+    /// `(x, y)` tangents off +Z.
+    #[derive(Debug)]
+    struct Fired {
+        kick_before: f32,
+        offset: (f32, f32),
+    }
+
+    fn offset_of(sim: &SearchlightSim) -> (f32, f32) {
+        let velocity = sim
+            .rounds_in_flight()
+            .last()
+            .expect("a round fired this tick is in the air")
+            .flight
+            .velocity;
+        (velocity.x / velocity.z, velocity.y / velocity.z)
+    }
+
+    /// Holds the trigger until `count` rounds have left.
+    fn rapid(sim: &mut SearchlightSim, count: usize) -> Vec<Fired> {
+        let held = command(true, 0.0);
+        let mut shots = Vec::new();
+        for _ in 0..count * 10 {
+            let kick_before = sim.player_kick();
+            sim.tick(&held, DT);
+            if sim.drain_feedback().contains(&Feedback::Fired) {
+                shots.push(Fired {
+                    kick_before,
+                    offset: offset_of(sim),
+                });
+                if shots.len() == count {
+                    break;
+                }
+            }
+        }
+        assert_eq!(shots.len(), count, "the burst ran out of ticks");
+        shots
+    }
+
+    fn single(sim: &mut SearchlightSim) -> Fired {
+        rapid(sim, 1).remove(0)
+    }
+
+    /// A tick that turns the view by `pitch_delta` without a pull, then the pitch it left.
+    fn turn(sim: &mut SearchlightSim, pitch_delta: f32) -> f32 {
+        sim.tick(&command(false, pitch_delta), DT);
+        sim.player().pitch
+    }
+
+    fn assert_close(actual: f32, expected: f32, what: &str) {
+        assert!(
+            (actual - expected).abs() < CLOSE,
+            "{what}: expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn a_shot_kicks_the_view_up_and_it_falls_back_to_nothing() {
+        let config = config();
+        let tuning = config.accuracy;
+        let settle = settle_ticks(&config);
+        let mut sim = sim_with(config);
+        idle(&mut sim, 5);
+        assert_eq!(sim.player_kick(), 0.0, "a settled player is not kicked");
+
+        sim.tick(&command(true, 0.0), DT);
+
+        assert!(sim.drain_feedback().contains(&Feedback::Fired));
+        let fall = tuning.kick_cap / tuning.settle_seconds * DT;
+        assert_close(
+            sim.player_kick(),
+            tuning.kick_per_shot - fall,
+            "one shot's kick less the tick's fall",
+        );
+        idle(&mut sim, settle);
+        assert_eq!(sim.player_kick(), 0.0, "settled after the settle time");
+    }
+
+    #[test]
+    fn the_second_rapid_shot_leaves_along_the_kicked_view() {
+        let config = config();
+        let tuning = config.accuracy;
+        let mut sim = sim_with(config);
+        idle(&mut sim, 5);
+
+        let shots = rapid(&mut sim, 4);
+
+        assert_eq!(shots[0].offset, (0.0, 0.0), "the first shot is unkicked");
+        let cooldown_fall = tuning.kick_cap / tuning.settle_seconds * COOLDOWN_TICKS as f32 * DT;
+        assert_close(
+            shots[1].kick_before,
+            tuning.kick_per_shot - cooldown_fall,
+            "the kick the second shot meets",
+        );
+        for (index, shot) in shots.iter().enumerate().skip(1) {
+            assert!(shot.kick_before > 0.0, "shot {index} meets no kick");
+            assert_close(
+                shot.offset.1,
+                shot.kick_before.tan(),
+                &format!("shot {index} climb"),
+            );
+            assert!(
+                shot.offset.0.abs() < CLOSE,
+                "shot {index} drifted sideways: {:?}",
+                shot.offset
+            );
+        }
+        assert!(
+            shots
+                .windows(2)
+                .all(|pair| pair[0].kick_before < pair[1].kick_before),
+            "a burst at the shipped cooldown climbs: {shots:?}"
+        );
+    }
+
+    #[test]
+    fn the_kick_adds_to_the_players_own_pitch_and_never_writes_it() {
+        let mut sim = sim_with(config());
+        idle(&mut sim, 5);
+        let aimed = turn(&mut sim, 0.2);
+
+        let shots = rapid(&mut sim, 3);
+
+        for (index, shot) in shots.iter().enumerate() {
+            assert_close(
+                shot.offset.1,
+                (aimed + shot.kick_before).tan(),
+                &format!("shot {index}"),
+            );
+        }
+        assert!(shots[2].kick_before > 0.0, "the burst kicked nothing");
+        assert_eq!(
+            sim.player().pitch,
+            aimed,
+            "the kick is not in the player's pitch"
+        );
+    }
+
+    #[test]
+    fn after_settling_the_shot_view_is_the_pre_burst_view() {
+        let config = config();
+        let settle = settle_ticks(&config);
+        let mut sim = sim_with(config);
+        idle(&mut sim, 5);
+        let aimed = turn(&mut sim, 0.3);
+        let before = single(&mut sim);
+        idle(&mut sim, settle);
+        let burst = rapid(&mut sim, 3);
+
+        idle(&mut sim, settle);
+        let after = single(&mut sim);
+
+        assert!(burst[2].kick_before > 0.0, "the burst kicked nothing");
+        assert_close(before.offset.1, aimed.tan(), "the pre-burst shot");
+        assert_eq!(sim.player_kick(), after.kick_before, "no kick left to read");
+        assert_eq!(after.kick_before, 0.0, "the view settled");
+        assert_close(after.offset.1, aimed.tan(), "the settled shot");
+    }
+
+    #[test]
+    fn aim_moved_down_during_a_burst_is_kept_after_the_kick_settles() {
+        let config = config();
+        let settle = settle_ticks(&config);
+        let mut sim = sim_with(config);
+        idle(&mut sim, 5);
+        let aimed = turn(&mut sim, 0.2);
+        let first = single(&mut sim);
+        let lowered = turn(&mut sim, -0.1);
+        let burst = rapid(&mut sim, 2);
+
+        idle(&mut sim, settle);
+        let after = single(&mut sim);
+
+        assert!(burst[1].kick_before > 0.0, "the burst kicked nothing");
+        assert_close(
+            lowered,
+            aimed - 0.1,
+            "the player's pitch fell by the amount",
+        );
+        assert_close(first.offset.1, aimed.tan(), "the shot before moving down");
+        assert_eq!(after.kick_before, 0.0, "the view settled");
+        assert_close(
+            after.offset.1,
+            (aimed - 0.1).tan(),
+            "the view is the amount below where it aimed",
+        );
+        assert_eq!(sim.player().pitch, lowered);
+    }
+
+    #[test]
+    fn kick_at_the_pitch_limit_is_clamped() {
+        let mut sim = sim_with(config());
+        idle(&mut sim, 5);
+        let aimed = turn(&mut sim, 3.0);
+        assert_eq!(aimed, PITCH_LIMIT, "the player looks straight up");
+
+        let held = command(true, 0.0);
+        let mut climbed = 0;
+        for _ in 0..40 {
+            let kick_before = sim.player_kick();
+            sim.tick(&held, DT);
+            if sim.drain_feedback().contains(&Feedback::Fired) {
+                let velocity = sim
+                    .rounds_in_flight()
+                    .last()
+                    .expect("a round fired this tick is in the air")
+                    .flight
+                    .velocity;
+                assert_close(
+                    velocity.normalize().y,
+                    PITCH_LIMIT.sin(),
+                    "the shot stays at the limit",
+                );
+                if kick_before > 0.0 {
+                    climbed += 1;
+                }
+            }
+        }
+
+        assert!(climbed >= 2, "only {climbed} shots met a kick");
+        assert_eq!(sim.player().pitch, PITCH_LIMIT);
+    }
+
+    #[test]
+    fn rapid_fire_replays_match_view_and_rounds() {
+        let script = |tick: usize| {
+            let pitch_delta = match tick {
+                8 => 0.1,
+                31 => -0.05,
+                _ => 0.0,
+            };
+            command(tick >= 5, pitch_delta)
+        };
+        let mut first = sim_with(config());
+        let mut second = sim_with(config());
+        let mut fired = 0;
+        let mut kicked = 0;
+
+        for tick in 0..90 {
+            first.tick(&script(tick), DT);
+            second.tick(&script(tick), DT);
+
+            assert_eq!(first.player(), second.player(), "tick {tick}: the view");
+            assert_eq!(
+                first.player_kick().to_bits(),
+                second.player_kick().to_bits(),
+                "tick {tick}: the kick"
+            );
+            let velocities = |sim: &SearchlightSim| -> Vec<Vec3> {
+                sim.rounds_in_flight()
+                    .iter()
+                    .map(|round| round.flight.velocity)
+                    .collect()
+            };
+            assert_eq!(
+                velocities(&first),
+                velocities(&second),
+                "tick {tick}: rounds"
+            );
+            let feedback = first.drain_feedback();
+            assert_eq!(feedback, second.drain_feedback(), "tick {tick}: feedback");
+            fired += feedback.iter().filter(|f| **f == Feedback::Fired).count();
+            kicked += usize::from(first.player_kick() > 0.0);
+        }
+
+        assert!(fired >= 10, "only {fired} rounds fired");
+        assert!(kicked > 60, "the view was kicked on only {kicked} ticks");
+    }
+
+    #[test]
+    fn a_pull_that_releases_no_round_kicks_nothing() {
+        let mut no_stats = config();
+        no_stats.rounds.clear();
+        let mut empty = test_config(rifle_from(mag(30, 0)), vec![]);
+        empty.cooldown_ticks = COOLDOWN_TICKS;
+        let rows = [
+            ("rounds with no stats", no_stats, Feedback::Fired),
+            ("an empty magazine", empty, Feedback::Dry),
+        ];
+
+        for (row, config, pulled) in rows {
+            let mut sim = sim_with(config);
+            idle(&mut sim, 5);
+            sim.drain_feedback();
+
+            sim.tick(&command(true, 0.0), DT);
+
+            assert!(sim.drain_feedback().contains(&pulled), "{row}");
+            assert_eq!(sim.player_kick(), 0.0, "{row}: nothing left the rifle");
+        }
+    }
+
+    #[test]
+    fn a_round_that_leaves_kicks_the_view_in_both_models_and_with_a_blocked_muzzle() {
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 400.0));
+        let wall = (Vec3::new(-5.0, 0.0, 0.43), Vec3::new(5.0, 4.0, 0.53));
+
+        for (muzzle, solids) in [("clear", vec![floor]), ("blocked", vec![floor, wall])] {
+            for (model, simple) in [("simple", true), ("flight", false)] {
+                let mut config = config();
+                config.muzzle = searchlight_rules::MuzzleOffset::new(0.10, 0.29, 0.87)
+                    .expect("the placeholder offset is in range");
+                let mut sim = SearchlightSim::new(world_with(&solids), Vec3::ZERO, &[], config);
+                idle(&mut sim, 5);
+                let pull = SearchlightCommand {
+                    simple,
+                    ..command(true, 0.0)
+                };
+
+                sim.tick(&pull, DT);
+
+                assert!(
+                    sim.drain_feedback().contains(&Feedback::Fired),
+                    "{muzzle} {model}: the rifle fired"
+                );
+                assert!(
+                    sim.player_kick() > 0.0,
+                    "{muzzle} {model}: the shot left the view unkicked"
+                );
+            }
         }
     }
 }

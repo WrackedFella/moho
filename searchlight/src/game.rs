@@ -4613,6 +4613,55 @@ mod tests {
     }
 
     #[test]
+    fn a_shot_raises_the_drawn_view() {
+        let mut game = turning_game(false);
+        let mut renderer = SettingsRenderer::default();
+        let mut clock = GameClock::default();
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..5 {
+            tick_once(&mut game);
+        }
+        let level = forward_of(draw_frame(&mut game, &mut renderer));
+
+        tick_with(&mut game, &mut clock, &fire);
+        let kicked = forward_of(draw_frame(&mut game, &mut renderer));
+
+        let kick = game.sim().player_kick();
+        assert!(kick > 0.0, "the shot kicked the view");
+        assert!(
+            kicked.y > level.y,
+            "the view did not rise: {level:?} then {kicked:?}"
+        );
+        // The previous tick was unkicked, so the frame blends from nothing to this tick's kick.
+        let drawn = kicked.y.asin() - level.y.asin();
+        assert!(
+            (drawn - ALPHA * kick).abs() < 1e-5,
+            "the view rose {drawn}, the blended kick is {}",
+            ALPHA * kick
+        );
+        assert!(
+            kicked.x.abs() < 1e-5,
+            "the kick is vertical only: {kicked:?}"
+        );
+        assert_eq!(
+            game.sim().player().pitch,
+            0.0,
+            "the kick is not the player's aim"
+        );
+        for _ in 0..30 {
+            tick_once(&mut game);
+        }
+        let settled = forward_of(draw_frame(&mut game, &mut renderer));
+        assert!(
+            settled.distance(level) < 1e-5,
+            "the view did not settle back: {level:?} then {settled:?}"
+        );
+    }
+
+    #[test]
     fn pitch_held_at_the_limit_in_the_view_and_after_the_tick() {
         let mut game = turning_game(false);
         let mut renderer = SettingsRenderer::default();
@@ -10266,6 +10315,64 @@ mod tests {
                 "frame {frame}: no placed mesh has its attach on the rifle's magazine point"
             );
         }
+    }
+
+    /// Where the held rifle's muzzle stands in the world: the placed mesh whose `grip_r` is on the
+    /// hand's `hold_r`, moved by the muzzle point's offset.
+    fn muzzle_in_world(models: &crate::fp_body::HeldModels, renderer: &HeldRenderer) -> Vec3 {
+        let hold = hold_in_world(models, renderer);
+        let grip = models.rifle.node("grip_r").expect("grip_r").rest;
+        let muzzle = models.rifle.node("muzzle").expect("muzzle").rest;
+        let rifle_at = renderer
+            .placed
+            .iter()
+            .filter(|instance| !at_identity(instance))
+            .map(placement)
+            .find(|placed| (*placed * grip).abs_diff_eq(hold, 1e-3))
+            .expect("a placed mesh has its grip_r on the hand's hold_r");
+        (rifle_at * muzzle).translation.into()
+    }
+
+    #[test]
+    fn a_shot_raises_the_drawn_rifle_and_it_settles_back() {
+        let (mut game, models) = held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let idle = SearchlightCommand::default();
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..5 {
+            tick_with(&mut game, &mut clock, &idle);
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let level = muzzle_in_world(&models, &renderer);
+
+        tick_with(&mut game, &mut clock, &fire);
+        held_frame(&mut game, &mut renderer, 1.0);
+        let kicked = muzzle_in_world(&models, &renderer);
+
+        assert!(game.sim().player_kick() > 0.0, "the shot kicked the view");
+        assert!(
+            kicked.y > level.y + 1e-3,
+            "the rifle did not rise with the view: {level:?} then {kicked:?}"
+        );
+        let settle = (test_config(rifle_from(mag(30, 5)), vec![])
+            .accuracy
+            .settle_seconds
+            * 60.0)
+            .ceil() as usize
+            + 2;
+        for _ in 0..settle {
+            tick_with(&mut game, &mut clock, &idle);
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let settled = muzzle_in_world(&models, &renderer);
+        assert!(
+            settled.distance(level) < 1e-4,
+            "the rifle did not settle back: {level:?} then {settled:?}"
+        );
     }
 
     #[test]
