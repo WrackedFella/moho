@@ -147,8 +147,9 @@ impl Rig {
     ///
     /// # Panics
     ///
-    /// When `slot` is out of range or occupied: callers put back into a slot they just
-    /// freed, and overwriting would silently drop a magazine.
+    /// When `slot` is out of range or occupied: overwriting would silently drop a
+    /// magazine.
+    #[cfg(test)]
     pub(crate) fn put(&mut self, slot: usize, magazine: Magazine) {
         let target = &mut self.slots[slot];
         assert!(target.is_none(), "rig slot {slot} is occupied");
