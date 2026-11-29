@@ -30,5 +30,5 @@ pub use lists::{
     RowRef,
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
-pub use settings::{Control, EngineSetting, EngineSettings, GameSlider};
+pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 pub use text::{Anchor, ScreenText, ScreenTextError};

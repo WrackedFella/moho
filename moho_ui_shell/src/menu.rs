@@ -9,7 +9,7 @@ use moho_input::bindings::{ActionMode, Binding, Input, Modifiers, Trigger};
 use moho_input::key::{Key, MouseButton};
 
 use crate::lists::{CellPaint, GridPos, ItemLists, ListId, OpenLists, RowRef};
-use crate::settings::{Control, EngineSetting, EngineSettings, GameSlider};
+use crate::settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 use crate::text::{Anchor, ScreenText};
 
 /// One screen: an optional title, a column of items and the action Escape chooses.
@@ -52,6 +52,8 @@ pub enum MenuItem<A> {
     },
     /// A game's own slider row, staged and applied beside the engine's rows.
     GameSlider(GameSlider),
+    /// A game's own choice row, staged and applied beside the engine's rows.
+    GameChoice(GameChoice),
 }
 
 /// Whether a [`MenuItem::Control`] row's details are shown under it.
@@ -75,7 +77,8 @@ pub enum MenuEvent<A> {
     Chosen(A),
     /// The player applied the settings staged on the top screen.
     SettingsApplied(EngineSettings),
-    /// The player applied the game's own slider rows: every row's value by its key.
+    /// The player applied the game's own rows: every row's value by its key (a choice row's is
+    /// the position of its option, 0 for the first).
     GameSettingsApplied(BTreeMap<String, i32>),
     /// The player pressed `input` while capturing `slot` of `action`.
     Captured { action: A, slot: Slot, input: Input },
@@ -274,6 +277,7 @@ fn same_row<A: PartialEq>(old: &MenuItem<A>, new: &MenuItem<A>) -> bool {
         ) => was_action == now_action && was_slot == now_slot,
         (MenuItem::Setting(was), MenuItem::Setting(now)) => was == now,
         (MenuItem::GameSlider(was), MenuItem::GameSlider(now)) => was.key == now.key,
+        (MenuItem::GameChoice(was), MenuItem::GameChoice(now)) => was.key == now.key,
         _ => false,
     }
 }
@@ -552,6 +556,11 @@ impl<A: Clone> Open<A> {
                 Vec::new()
             }
             Some(MenuItem::Apply) => self.apply(),
+            Some(MenuItem::GameChoice(choice)) => {
+                let advanced = choice.advanced(self.choice_value(choice));
+                self.game_staged.insert(choice.key.clone(), advanced);
+                Vec::new()
+            }
             Some(MenuItem::Control { .. } | MenuItem::Details { .. } | MenuItem::GameSlider(_))
             | None => Vec::new(),
         }
@@ -568,15 +577,30 @@ impl<A: Clone> Open<A> {
         }
         let mut games = BTreeMap::new();
         for item in &self.screen.items {
-            if let MenuItem::GameSlider(slider) = item {
-                games
-                    .entry(slider.key.clone())
-                    .or_insert_with(|| self.game_value(slider));
+            match item {
+                MenuItem::GameSlider(slider) => {
+                    games
+                        .entry(slider.key.clone())
+                        .or_insert_with(|| self.game_value(slider));
+                }
+                MenuItem::GameChoice(choice) => {
+                    games.entry(choice.key.clone()).or_insert_with(|| {
+                        // A staged value is reported as staged; only an unstaged start is
+                        // read as the nearest option.
+                        self.game_staged
+                            .get(&choice.key)
+                            .copied()
+                            .unwrap_or_else(|| self.choice_value(choice))
+                    });
+                }
+                _ => {}
             }
         }
         for item in &mut self.screen.items {
-            if let MenuItem::GameSlider(slider) = item {
-                slider.value = games[&slider.key];
+            match item {
+                MenuItem::GameSlider(slider) => slider.value = games[&slider.key],
+                MenuItem::GameChoice(choice) => choice.value = games[&choice.key],
+                _ => {}
             }
         }
         self.game_staged.clear();
@@ -588,12 +612,34 @@ impl<A: Clone> Open<A> {
 }
 
 impl<A> Open<A> {
-    /// What `slider` shows: the value staged under its key, else its own.
+    /// What `slider` shows and applies: the value staged under its key, else the start value of
+    /// the first game row with that key.
     fn game_value(&self, slider: &GameSlider) -> i32 {
-        self.game_staged
-            .get(&slider.key)
-            .copied()
-            .unwrap_or(slider.value)
+        self.staged_or_start(&slider.key, slider.value)
+    }
+
+    /// The option `choice` shows and applies: the value staged under its key, else the start
+    /// value of the first game row with that key, read as the nearest option.
+    fn choice_value(&self, choice: &GameChoice) -> i32 {
+        choice.position(self.staged_or_start(&choice.key, choice.value))
+    }
+
+    /// The value staged under `key`, else the start value of the first game row with that key
+    /// in item order (`own` when no row has it).
+    fn staged_or_start(&self, key: &str, own: i32) -> i32 {
+        self.game_staged.get(key).copied().unwrap_or_else(|| {
+            self.screen
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    MenuItem::GameSlider(slider) if slider.key == key => Some(slider.value),
+                    MenuItem::GameChoice(choice) if choice.key == key => {
+                        Some(choice.position(choice.value))
+                    }
+                    _ => None,
+                })
+                .unwrap_or(own)
+        })
     }
 
     /// The color of the cell in `column` of row `row`: focused when the focus is on it.
@@ -723,6 +769,9 @@ impl<A> Open<A> {
         if let Some(MenuItem::GameSlider(slider)) = self.screen.items.get(row) {
             let moved = slider.stepped(self.game_value(slider), direction);
             self.game_staged.insert(slider.key.clone(), moved);
+        } else if let Some(MenuItem::GameChoice(choice)) = self.screen.items.get(row) {
+            let moved = choice.stepped(self.choice_value(choice), direction);
+            self.game_staged.insert(choice.key.clone(), moved);
         } else if let (Some(staged), Some(MenuItem::Setting(setting))) =
             (&mut self.staged, self.screen.items.get(row))
         {
@@ -1008,6 +1057,10 @@ impl<A> MenuStack<A> {
                     let value = slider.value_text(open.game_value(slider));
                     texts.extend(setting_row(&slider.label, Some(&value), rect, color));
                 }
+                MenuItem::GameChoice(choice) => {
+                    let value = choice.value_text(open.choice_value(choice));
+                    texts.extend(setting_row(&choice.label, value, rect, color));
+                }
                 MenuItem::Setting(setting) => {
                     let value = open
                         .staged
@@ -1073,7 +1126,9 @@ impl<A> MenuStack<A> {
                         };
                         (setting.label().to_owned(), role)
                     }
-                    MenuItem::Control { .. } | MenuItem::Details { .. } => return None,
+                    MenuItem::Control { .. }
+                    | MenuItem::Details { .. }
+                    | MenuItem::GameChoice(_) => return None,
                 };
                 Some(RowNode {
                     rect: rects[row],
@@ -4729,6 +4784,525 @@ mod tests {
             );
             assert_eq!(second, game_values(&[("head_bob", 0)]));
             assert_eq!(third, game_values(&[("head_bob", 5)]));
+        }
+
+        fn choice(key: &str, label: &str, names: &[&str], value: i32) -> GameChoice {
+            GameChoice {
+                key: key.to_owned(),
+                label: label.to_owned(),
+                options: names.iter().map(|name| (*name).to_owned()).collect(),
+                value,
+            }
+        }
+
+        fn default_reload(value: i32) -> GameChoice {
+            choice(
+                "default_reload",
+                "Default reload",
+                &["Normal", "Quick"],
+                value,
+            )
+        }
+
+        fn ammo_readout(value: i32) -> GameChoice {
+            choice(
+                "ammo_readout",
+                "Ammo readout",
+                &["Pips", "Words", "Counter", "None"],
+                value,
+            )
+        }
+
+        /// `rows`, then Apply and Back; an engine volume row leads when `engine` is given.
+        fn screen_with(
+            rows: Vec<MenuItem<Act>>,
+            engine: Option<EngineSettings>,
+        ) -> MenuScreen<Act> {
+            let mut items: Vec<MenuItem<Act>> = Vec::new();
+            if engine.is_some() {
+                items.push(MenuItem::Setting(EngineSetting::MusicVolume));
+            }
+            items.extend(rows);
+            items.push(MenuItem::Apply);
+            items.push(button("Back", Act::Back));
+            MenuScreen {
+                title: Some("Settings".to_owned()),
+                items,
+                back: Some(Act::Back),
+                settings: engine,
+            }
+        }
+
+        fn choice_screen(
+            choices: Vec<GameChoice>,
+            engine: Option<EngineSettings>,
+        ) -> MenuScreen<Act> {
+            screen_with(
+                choices.into_iter().map(MenuItem::GameChoice).collect(),
+                engine,
+            )
+        }
+
+        fn choice_row(stack: &MenuStack<Act>, key: &str) -> usize {
+            let screen = stack.top().expect("a screen is open");
+            screen
+                .items
+                .iter()
+                .position(|item| matches!(item, MenuItem::GameChoice(c) if c.key == key))
+                .expect("the screen lists the game choice")
+        }
+
+        fn step_choice(stack: &mut MenuStack<Act>, key: &str, keys: &[Key]) {
+            let row = choice_row(stack, key);
+            focus(stack, row);
+            for &pressed in keys {
+                press(stack, pressed);
+            }
+        }
+
+        fn click_choice(stack: &mut MenuStack<Act>, key: &str) {
+            let rect = rect_of(stack, choice_row(stack, key));
+            stack.click(
+                [
+                    (rect.min[0] + rect.max[0]) / 2.0,
+                    (rect.min[1] + rect.max[1]) / 2.0,
+                ],
+                SIZE,
+                false,
+            );
+        }
+
+        #[test]
+        fn a_game_choice_shows_label_and_option_name() {
+            let stack = stack_of(choice_screen(
+                vec![default_reload(0), ammo_readout(3)],
+                None,
+            ));
+
+            let (label, value) = row_texts_of(&stack, "Default reload");
+            let (other_label, other_value) = row_texts_of(&stack, "Ammo readout");
+
+            let rect = rect_of(&stack, choice_row(&stack, "default_reload"));
+            let value = value.expect("the row shows a value");
+            assert_eq!(value.text, "Normal");
+            assert_eq!(label.anchor, Anchor::Left);
+            assert_eq!(label.offset[0], rect.min[0]);
+            assert_eq!(value.anchor, Anchor::Right);
+            assert_eq!(value.offset[0], rect.max[0] - SIZE[0]);
+            assert_eq!(value.offset[1], label.offset[1]);
+            assert_eq!(other_value.map(|value| value.text).as_deref(), Some("None"));
+            assert_eq!(other_label.anchor, Anchor::Left);
+        }
+
+        #[test]
+        fn apply_sends_a_game_choice_position_beside_engine_values() {
+            let mut stack = stack_of(choice_screen(vec![ammo_readout(0)], Some(engine_base())));
+            step_choice(&mut stack, "ammo_readout", &[Key::ArrowRight]);
+
+            let events = apply_events(&mut stack);
+
+            assert_eq!(
+                events,
+                [
+                    MenuEvent::SettingsApplied(engine_base()),
+                    MenuEvent::GameSettingsApplied(game_values(&[("ammo_readout", 1)])),
+                ]
+            );
+        }
+
+        #[test]
+        fn pop_discards_a_staged_game_choice() {
+            let mut stack = stack_of(main_screen());
+            stack.push(choice_screen(vec![default_reload(0)], Some(engine_base())));
+            step_choice(&mut stack, "default_reload", &[Key::ArrowRight]);
+            let staged = shown_value(&stack, "Default reload");
+
+            stack.pop();
+            let after_pop = stack.take_events();
+            stack.push(choice_screen(vec![default_reload(0)], Some(engine_base())));
+            let reshown = shown_value(&stack, "Default reload");
+            let events = apply_events(&mut stack);
+
+            assert_eq!(staged.as_deref(), Some("Quick"));
+            assert_eq!(after_pop, []);
+            assert_eq!(reshown.as_deref(), Some("Normal"));
+            assert_eq!(
+                events,
+                [
+                    MenuEvent::SettingsApplied(engine_base()),
+                    MenuEvent::GameSettingsApplied(game_values(&[("default_reload", 0)])),
+                ]
+            );
+        }
+
+        #[test]
+        fn arrows_step_and_stop_a_game_choice_at_its_ends() {
+            let mut stack = stack_of(choice_screen(vec![ammo_readout(2)], None));
+
+            step_choice(&mut stack, "ammo_readout", &[Key::ArrowRight]);
+            let at_none = shown_value(&stack, "Ammo readout");
+            press(&mut stack, Key::ArrowRight);
+            let still_none = shown_value(&stack, "Ammo readout");
+            press(&mut stack, Key::ArrowLeft);
+            let back_to_counter = shown_value(&stack, "Ammo readout");
+            press(&mut stack, Key::ArrowLeft);
+            press(&mut stack, Key::ArrowLeft);
+            let at_pips = shown_value(&stack, "Ammo readout");
+            press(&mut stack, Key::ArrowLeft);
+            let still_pips = shown_value(&stack, "Ammo readout");
+
+            assert_eq!(at_none.as_deref(), Some("None"));
+            assert_eq!(still_none.as_deref(), Some("None"));
+            assert_eq!(back_to_counter.as_deref(), Some("Counter"));
+            assert_eq!(at_pips.as_deref(), Some("Pips"));
+            assert_eq!(still_pips.as_deref(), Some("Pips"));
+            assert_eq!(stack.take_events(), [], "a choice chooses nothing");
+            assert_eq!(
+                applied_game(&mut stack),
+                game_values(&[("ammo_readout", 0)])
+            );
+        }
+
+        #[test]
+        fn enter_advances_a_game_choice_and_wraps() {
+            let on_off = choice("toggle", "Toggle", &["On", "Off"], 1);
+            let mut stack = stack_of(choice_screen(vec![on_off], None));
+
+            step_choice(&mut stack, "toggle", &[Key::Enter]);
+            let after_one = shown_value(&stack, "Toggle");
+            let events = stack.take_events();
+            press(&mut stack, Key::Enter);
+            let after_two = shown_value(&stack, "Toggle");
+            press(&mut stack, Key::Enter);
+            let after_three = shown_value(&stack, "Toggle");
+
+            assert_eq!(after_one.as_deref(), Some("On"));
+            assert_eq!(events, [], "a press on a choice chooses nothing");
+            assert_eq!(after_two.as_deref(), Some("Off"));
+            assert_eq!(after_three.as_deref(), Some("On"));
+            assert_eq!(applied_game(&mut stack), game_values(&[("toggle", 0)]));
+        }
+
+        #[test]
+        fn a_click_advances_a_game_choice_and_wraps() {
+            let mut stack = stack_of(choice_screen(vec![default_reload(0)], None));
+
+            click_choice(&mut stack, "default_reload");
+            let after_one = shown_value(&stack, "Default reload");
+            let dragging = stack.is_dragging();
+            click_choice(&mut stack, "default_reload");
+            let after_two = shown_value(&stack, "Default reload");
+
+            assert_eq!(after_one.as_deref(), Some("Quick"));
+            assert!(!dragging, "a choice row is not dragged");
+            assert_eq!(after_two.as_deref(), Some("Normal"));
+            assert_eq!(
+                stack.take_events(),
+                [],
+                "a click on a choice chooses nothing"
+            );
+        }
+
+        #[test]
+        fn choice_and_slider_rows_share_one_apply() {
+            let mut stack = stack_of(screen_with(
+                vec![
+                    MenuItem::GameSlider(head_bob(50)),
+                    MenuItem::GameChoice(default_reload(0)),
+                ],
+                None,
+            ));
+            step_choice(&mut stack, "default_reload", &[Key::ArrowRight]);
+
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(
+                applied,
+                game_values(&[("default_reload", 1), ("head_bob", 50)])
+            );
+        }
+
+        #[test]
+        fn an_off_list_start_shows_and_applies_the_nearest_option() {
+            let names = ["Pips", "Words", "Counter"];
+            let below = choice("below", "Below", &names, -1);
+            let above = choice("above", "Above", &names, 9);
+            let mut stack = stack_of(choice_screen(vec![below, above], None));
+
+            let shown = (shown_value(&stack, "Below"), shown_value(&stack, "Above"));
+            let applied = applied_game(&mut stack);
+            let mut stepped = stack_of(choice_screen(
+                vec![choice("below", "Below", &names, -1)],
+                None,
+            ));
+            step_choice(&mut stepped, "below", &[Key::ArrowRight]);
+            let after_step = shown_value(&stepped, "Below");
+
+            assert_eq!(shown.0.as_deref(), Some("Pips"));
+            assert_eq!(shown.1.as_deref(), Some("Counter"));
+            assert_eq!(applied, game_values(&[("above", 2), ("below", 0)]));
+            assert_eq!(after_step.as_deref(), Some("Words"));
+            assert_eq!(applied_game(&mut stepped), game_values(&[("below", 1)]));
+        }
+
+        #[test]
+        fn a_game_choice_without_options_shows_its_label_and_applies_zero() {
+            let empty = choice("empty", "Empty", &[], 3);
+            let mut stack = stack_of(choice_screen(vec![empty], None));
+
+            let (label, value) = row_texts_of(&stack, "Empty");
+            step_choice(
+                &mut stack,
+                "empty",
+                &[Key::ArrowRight, Key::ArrowLeft, Key::Enter],
+            );
+            let after = shown_value(&stack, "Empty");
+            let events = stack.take_events();
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(label.anchor, Anchor::Left);
+            assert!(
+                value.is_none_or(|value| value.text.is_empty()),
+                "no option, no value"
+            );
+            assert!(after.is_none_or(|text| text.is_empty()));
+            assert_eq!(events, []);
+            assert_eq!(applied, game_values(&[("empty", 0)]));
+        }
+
+        #[test]
+        fn a_second_apply_sends_the_applied_choice() {
+            let mut stack = stack_of(choice_screen(vec![ammo_readout(0)], None));
+            step_choice(&mut stack, "ammo_readout", &[Key::ArrowRight]);
+
+            let first = applied_game(&mut stack);
+            let baseline = stack.top().and_then(|screen| {
+                screen.items.iter().find_map(|item| match item {
+                    MenuItem::GameChoice(choice) => Some(choice.value),
+                    _ => None,
+                })
+            });
+            let second = applied_game(&mut stack);
+            step_choice(&mut stack, "ammo_readout", &[Key::ArrowRight]);
+            let third = applied_game(&mut stack);
+
+            assert_eq!(first, game_values(&[("ammo_readout", 1)]));
+            assert_eq!(
+                baseline,
+                Some(1),
+                "Apply makes the staged option the baseline"
+            );
+            assert_eq!(second, game_values(&[("ammo_readout", 1)]));
+            assert_eq!(third, game_values(&[("ammo_readout", 2)]));
+        }
+
+        #[test]
+        fn a_key_shared_by_a_slider_and_a_choice_applies_once() {
+            let shared = |value| choice("level", "Level choice", &["Low", "Mid", "High"], value);
+            let mut choice_first = stack_of(screen_with(
+                vec![
+                    MenuItem::GameChoice(shared(1)),
+                    MenuItem::GameSlider(slider("level", "Level slider", 50)),
+                ],
+                None,
+            ));
+            let mut slider_first = stack_of(screen_with(
+                vec![
+                    MenuItem::GameSlider(slider("level", "Level slider", 50)),
+                    MenuItem::GameChoice(shared(1)),
+                ],
+                None,
+            ));
+
+            let choice_shows = shown_value(&choice_first, "Level choice");
+            let slider_shows = shown_value(&choice_first, "Level slider");
+            let slider_first_shows = shown_value(&slider_first, "Level choice");
+
+            assert_eq!(choice_shows.as_deref(), Some("Mid"));
+            assert_eq!(slider_shows.as_deref(), Some("1 %"));
+            assert_eq!(
+                applied_game(&mut choice_first),
+                game_values(&[("level", 1)])
+            );
+            assert_eq!(slider_first_shows.as_deref(), Some("High"));
+            assert_eq!(
+                applied_game(&mut slider_first),
+                game_values(&[("level", 50)])
+            );
+        }
+
+        #[test]
+        fn set_items_keeps_a_staged_game_choice_and_its_focus() {
+            let rows = |extra: bool| {
+                let mut rows = Vec::new();
+                if extra {
+                    rows.push(button("Extra", Act::Back));
+                }
+                rows.push(MenuItem::GameChoice(ammo_readout(0)));
+                rows
+            };
+            let mut stack = stack_of(screen_with(rows(false), None));
+            step_choice(&mut stack, "ammo_readout", &[Key::ArrowRight]);
+            let screen = screen_with(rows(true), None);
+
+            stack.set_items(screen.items);
+            let kept = shown_value(&stack, "Ammo readout");
+            press(&mut stack, Key::ArrowRight);
+            let moved_on = shown_value(&stack, "Ammo readout");
+
+            assert_eq!(kept.as_deref(), Some("Words"));
+            assert_eq!(
+                moved_on.as_deref(),
+                Some("Counter"),
+                "the focus stayed on the choice row"
+            );
+            assert_eq!(
+                applied_game(&mut stack),
+                game_values(&[("ammo_readout", 2)])
+            );
+        }
+
+        #[test]
+        fn choice_rows_sharing_a_key_each_show_the_nearest_option_to_one_value() {
+            let first = choice("k", "First", &["a", "b"], 1);
+            let second = choice("k", "Second", &["A", "B", "C", "D"], 3);
+            let mut stack = stack_of(choice_screen(vec![first, second], None));
+
+            let before = (shown_value(&stack, "First"), shown_value(&stack, "Second"));
+            focus(&mut stack, 1);
+            for _ in 0..3 {
+                press(&mut stack, Key::ArrowRight);
+            }
+            let after = (shown_value(&stack, "First"), shown_value(&stack, "Second"));
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(before.0.as_deref(), Some("b"));
+            assert_eq!(before.1.as_deref(), Some("B"));
+            assert_eq!(
+                after.0.as_deref(),
+                Some("b"),
+                "position 3 clamps to the last of two"
+            );
+            assert_eq!(after.1.as_deref(), Some("D"));
+            assert_eq!(applied, game_values(&[("k", 3)]));
+        }
+
+        #[test]
+        fn choice_rows_sharing_a_key_apply_the_first_rows_start() {
+            let first = choice("k", "First", &["a", "b"], 1);
+            let second = choice("k", "Second", &["A", "B", "C", "D"], 3);
+            let mut stack = stack_of(choice_screen(vec![first, second], None));
+
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(applied, game_values(&[("k", 1)]));
+        }
+
+        #[test]
+        fn an_empty_choice_before_a_slider_sharing_its_key_applies_zero_and_stays_put() {
+            let empty = choice("k", "Empty", &[], 3);
+            let mut stack = stack_of(screen_with(
+                vec![
+                    MenuItem::GameChoice(empty),
+                    MenuItem::GameSlider(slider("k", "Slider", 50)),
+                ],
+                None,
+            ));
+            let start = applied_game(&mut stack);
+            focus(&mut stack, 0);
+
+            press(&mut stack, Key::ArrowRight);
+            let after_right = applied_game(&mut stack);
+            focus(&mut stack, 0);
+            press(&mut stack, Key::Enter);
+            let after_enter = applied_game(&mut stack);
+
+            assert_eq!(start, game_values(&[("k", 0)]));
+            assert_eq!(after_right, game_values(&[("k", 0)]));
+            assert_eq!(after_enter, game_values(&[("k", 0)]));
+        }
+
+        #[test]
+        fn extreme_starts_read_as_the_nearest_option_and_stay_there() {
+            let names = ["x", "y", "z"];
+            let mut stack = stack_of(choice_screen(
+                vec![
+                    choice("max", "Max", &names, i32::MAX),
+                    choice("min", "Min", &names, i32::MIN),
+                ],
+                None,
+            ));
+
+            let first = applied_game(&mut stack);
+            let second = applied_game(&mut stack);
+            step_choice(&mut stack, "max", &[Key::ArrowLeft]);
+            let shown = shown_value(&stack, "Max");
+            let stepped = applied_game(&mut stack);
+
+            assert_eq!(first, game_values(&[("max", 2), ("min", 0)]));
+            assert_eq!(second, first);
+            assert_eq!(shown.as_deref(), Some("y"));
+            assert_eq!(stepped, game_values(&[("max", 1), ("min", 0)]));
+        }
+
+        #[test]
+        fn a_slider_after_a_choice_with_an_off_list_start_shows_what_apply_reports() {
+            for (names, start, expected) in [(&[][..], 3, 0), (&["a", "b", "c"][..], 9, 2)] {
+                let mut stack = stack_of(screen_with(
+                    vec![
+                        MenuItem::GameChoice(choice("k", "Choice", names, start)),
+                        MenuItem::GameSlider(slider("k", "Slider", 50)),
+                    ],
+                    None,
+                ));
+
+                let shown = shown_value(&stack, "Slider");
+                let applied = applied_game(&mut stack);
+                let after = shown_value(&stack, "Slider");
+
+                assert_eq!(applied, game_values(&[("k", expected)]));
+                assert_eq!(shown, Some(format!("{expected} %")), "start {start}");
+                assert_eq!(after, shown, "the slider does not jump on Apply");
+            }
+        }
+
+        #[test]
+        fn sliders_sharing_a_key_show_and_apply_the_first_rows_start() {
+            let mut stack = stack_of(screen_of(
+                vec![slider("k", "First", 50), slider("k", "Second", 30)],
+                None,
+            ));
+
+            let shown = (shown_value(&stack, "First"), shown_value(&stack, "Second"));
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(shown.0.as_deref(), Some("50 %"));
+            assert_eq!(shown.1.as_deref(), Some("50 %"));
+            assert_eq!(applied, game_values(&[("k", 50)]));
+        }
+
+        #[test]
+        fn a_click_on_a_one_option_choice_keeps_it_and_starts_no_drag() {
+            let only = choice("only", "Only", &["Solo"], 0);
+            let mut stack = stack_of(screen_with(
+                vec![
+                    MenuItem::GameChoice(only),
+                    MenuItem::GameSlider(head_bob(50)),
+                ],
+                None,
+            ));
+
+            click_choice(&mut stack, "only");
+            let shown = shown_value(&stack, "Only");
+            let dragging = stack.is_dragging();
+            drag_band(&mut stack, "head_bob", 1.0);
+            let slider = shown_value(&stack, "Head bob");
+            let applied = applied_game(&mut stack);
+
+            assert_eq!(shown.as_deref(), Some("Solo"));
+            assert!(!dragging);
+            assert_eq!(slider.as_deref(), Some("50 %"), "no drag was started");
+            assert_eq!(applied, game_values(&[("head_bob", 50), ("only", 0)]));
         }
     }
 

@@ -27,6 +27,12 @@
       "Bash(*/devflow/*/scripts/card link *)",
       "mcp__gitnexus__context",
       "mcp__gitnexus__query"
+    ],
+    "deny": [
+      "Read(/assets/**)",
+      "Edit(/assets/**)",
+      "Read(/searchlight/assets/local/**)",
+      "Edit(/searchlight/assets/local/**)"
     ]
   },
   "enabledMcpjsonServers": [
