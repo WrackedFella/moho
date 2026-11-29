@@ -16,6 +16,7 @@ use crate::image::{ScreenImage, ScreenImageError, ScreenImageId, ScreenImages};
 use crate::lists::ListId;
 use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
+use crate::shape::{self, ScreenShape, ScreenShapeError};
 use crate::text::{self, ScreenText, ScreenTextError};
 
 /// Rows one notch of a line-delta wheel scrolls.
@@ -39,6 +40,7 @@ pub struct UiShell<G, A> {
     last_press: Option<(Instant, (ListId, usize))>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
+    shapes: Vec<ScreenShape>,
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -61,6 +63,7 @@ impl<G, A> UiShell<G, A> {
             last_press: None,
             texts: Vec::new(),
             images: ScreenImages::default(),
+            shapes: Vec::new(),
         }
     }
 
@@ -76,7 +79,7 @@ impl<G, A> UiShell<G, A> {
     pub fn cursor_moved(&mut self, physical: [f64; 2], scale: f64) {
         self.cursor = [(physical[0] / scale) as f32, (physical[1] / scale) as f32];
         if !self.console.is_open() {
-            let size = self.window_points();
+            let size = self.screen_points();
             if self.menu.is_dragging() {
                 self.menu.drag(self.cursor, size);
             } else {
@@ -85,8 +88,10 @@ impl<G, A> UiShell<G, A> {
         }
     }
 
-    /// The window's size in logical points; 1280 by 720 when no window is attached.
-    fn window_points(&self) -> [f32; 2] {
+    /// The window's size in logical points, so a game projects into and places on the screen
+    /// the shell paints. With no window attached it is 1280 by 720, which a frame drawn at
+    /// another size does not match.
+    pub fn screen_points(&self) -> [f32; 2] {
         match &self.window {
             Some(window) => {
                 let size = window.inner_size().to_logical::<f32>(window.scale_factor());
@@ -164,14 +169,29 @@ impl<G, A> UiShell<G, A> {
         self.images.set(images)
     }
 
-    /// Paints the queued images, screen text, menu and console into `ctx`, which the caller owns
-    /// because a test or probe harness has its own egui context.
+    /// Replaces the shapes the next `ui_frame` paints, like [`set_texts`](Self::set_texts); a
+    /// refused list leaves none.
+    ///
+    /// # Errors
+    ///
+    /// [`ScreenShapeError::BadAlpha`] or [`ScreenShapeError::BadDot`] naming the first offending
+    /// shape.
+    pub fn set_shapes(&mut self, shapes: Vec<ScreenShape>) -> Result<(), ScreenShapeError> {
+        self.shapes.clear();
+        shape::validate(&shapes)?;
+        self.shapes = shapes;
+        Ok(())
+    }
+
+    /// Paints the queued shapes, images, screen text, menu and console into `ctx`, which the
+    /// caller owns because a test or probe harness has its own egui context.
     ///
     /// Queued images are uploaded to the shell's own context, so only a call with that context
     /// draws them. A call with any other context must leave the image queue empty. The queued
-    /// text and images stay queued: only `ui_frame` clears them.
+    /// text, shapes and images stay queued: only `ui_frame` clears them.
     pub fn paint(&mut self, ctx: &egui::Context) {
-        // Game images, then game text, then the menu, so the console paints over all.
+        // Game shapes, then images, then text, then the menu, so the console paints over all.
+        shape::paint(ctx, &self.shapes);
         self.images.paint(ctx);
         text::paint(ctx, &self.texts);
         if self.menu.is_open() {
@@ -233,7 +253,7 @@ impl<G, A: Clone> UiShell<G, A> {
             return routing;
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
-            let size = self.window_points();
+            let size = self.screen_points();
             let under = self.menu.lists_row_at(self.cursor, size);
             // The first press's hold must still exist: a double click is its second press.
             let double = match (self.last_press, under) {
@@ -251,7 +271,7 @@ impl<G, A: Clone> UiShell<G, A> {
                 .filter(|_| !double && self.menu.lists_holding())
                 .map(|row| (at, row));
         } else if input == Input::Mouse(MouseButton::Left) && !pressed {
-            let size = self.window_points();
+            let size = self.screen_points();
             let before = self.menu.pending_events();
             self.menu.left_release(self.cursor, size);
             if self.menu.pending_events() > before {
@@ -259,7 +279,7 @@ impl<G, A: Clone> UiShell<G, A> {
                 self.last_press = None;
             }
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
-            let size = self.window_points();
+            let size = self.screen_points();
             self.menu.right_click(self.cursor, size);
         } else {
             self.menu.on_key(input, pressed, repeat);
@@ -297,7 +317,7 @@ impl<G, A: Clone> UiShell<G, A> {
                 MouseScrollDelta::LineDelta(_, y) => -y * WHEEL_LINE_ROWS,
                 MouseScrollDelta::PixelDelta(position) => -(position.y as f32) / WHEEL_ROW_POINTS,
             });
-            let size = self.window_points();
+            let size = self.screen_points();
             self.menu.hover(self.cursor, size);
             return Routing::Menu;
         }
@@ -382,6 +402,7 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
         let input = self.take_input(size_in_pixels);
         if !self.console.is_open()
             && self.texts.is_empty()
+            && self.shapes.is_empty()
             && !self.images.has_work()
             && !self.menu.is_open()
         {
@@ -390,6 +411,7 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
         let context = self.context.clone();
         let output = context.run_ui(input, |ui| self.paint(ui.ctx()));
         self.texts.clear();
+        self.shapes.clear();
         self.images.end_frame();
         // Platform output is dropped: handing it to egui-winit would show the cursor the game
         // grabbed. Copy, IME and cursor icons in the console go with it.
@@ -1114,6 +1136,132 @@ mod tests {
 
         let frame = frame.expect("a set text still runs the frame");
         assert!(frame.meshes.is_empty());
+    }
+
+    fn dot_of(fill: [u8; 4]) -> ScreenShape {
+        ScreenShape {
+            shape: crate::shape::ShapeKind::Dot(crate::shape::Dot {
+                radius: 6.0,
+                rim: 0.0,
+                fill,
+                border: None,
+            }),
+            anchor: crate::text::Anchor::Center,
+            offset: [0.0, 0.0],
+            alpha: 1.0,
+        }
+    }
+
+    const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+    const CYAN: [u8; 4] = [0, 255, 255, 255];
+
+    fn has_colour(mesh: &moho_render_api::UiMesh, colour: [u8; 4]) -> bool {
+        mesh.vertices.iter().any(|v| v.color == colour)
+    }
+
+    #[test]
+    fn shapes_paint_under_images_under_text() {
+        let mut shell = shell();
+        let icon = ScreenImageId(3);
+        shell.add_image(
+            icon,
+            &Rgba8Image::new([2, 2], vec![[0, 0, 255, 255]; 4]).expect("four pixels"),
+        );
+        shell
+            .set_shapes(vec![dot_of(MAGENTA)])
+            .expect("valid shape");
+        shell
+            .set_images(vec![ScreenImage {
+                image: icon,
+                anchor: crate::text::Anchor::Center,
+                offset: [0.0, 0.0],
+                size: [32.0, 32.0],
+                alpha: 1.0,
+            }])
+            .expect("valid image");
+        shell.set_texts(vec![ammo()]).expect("valid texts");
+
+        let frame = shell.ui_frame([800, 600]).expect("a frame");
+
+        let image_texture = frame
+            .textures_set
+            .iter()
+            .find(|set| set.image.size == [2, 2])
+            .map(|set| set.id)
+            .expect("the image is uploaded");
+        let image_at = frame
+            .meshes
+            .iter()
+            .position(|m| m.texture == image_texture)
+            .expect("the image paints a mesh");
+        let (below, above) = frame.meshes.split_at(image_at);
+        assert!(
+            below.iter().any(|m| has_colour(m, MAGENTA)),
+            "the shape does not paint before the image"
+        );
+        assert!(
+            above.iter().all(|m| !has_colour(m, MAGENTA)),
+            "the shape paints over the image or text"
+        );
+        assert!(
+            above[1..]
+                .iter()
+                .any(|m| has_colour(m, [255, 255, 255, 255])),
+            "the text does not paint after the image"
+        );
+        assert!(
+            below.iter().all(|m| !has_colour(m, [255, 255, 255, 255])),
+            "text paints under the image"
+        );
+    }
+
+    #[test]
+    fn only_this_frames_shapes_are_drawn() {
+        let mut shell = shell();
+        shell
+            .set_shapes(vec![dot_of(MAGENTA)])
+            .expect("valid shape");
+        shell.set_shapes(vec![dot_of(CYAN)]).expect("valid shape");
+
+        let frame = shell
+            .ui_frame([800, 600])
+            .expect("queued shapes alone draw a frame with the console closed");
+
+        assert!(frame.meshes.iter().any(|m| has_colour(m, CYAN)));
+        assert!(
+            frame.meshes.iter().all(|m| !has_colour(m, MAGENTA)),
+            "a replaced shape was drawn"
+        );
+        assert_eq!(
+            shell.ui_frame([800, 600]),
+            None,
+            "shapes are cleared by the frame"
+        );
+    }
+
+    #[test]
+    fn a_list_of_only_invisible_shapes_draws_nothing_and_is_cleared() {
+        let mut shell = shell();
+        let invisible = ScreenShape {
+            alpha: 0.0,
+            ..dot_of(MAGENTA)
+        };
+        shell
+            .set_shapes(vec![invisible.clone(), invisible])
+            .expect("valid shapes");
+
+        let frame = shell.ui_frame([800, 600]);
+
+        if let Some(frame) = frame {
+            assert!(
+                frame
+                    .meshes
+                    .iter()
+                    .all(|m| m.vertices.iter().all(|v| v.color[3] == 0)),
+                "an alpha 0 shape painted a visible vertex"
+            );
+        }
+        assert_eq!(shell.ui_frame([800, 600]), None, "shapes are cleared");
     }
 
     fn drag_settings() -> EngineSettings {

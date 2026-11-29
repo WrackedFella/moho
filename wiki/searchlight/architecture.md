@@ -97,7 +97,15 @@ fixed sizes; each new size grows the font atlas.
 Images work the same way (`moho_ui_shell/src/image.rs`): `UiShell::add_image(ScreenImageId, &Rgba8Image)`
 uploads once (replacing any image under that id), `remove_image` frees it, and
 `set_images(Vec<ScreenImage>)` replaces the anchored, sized images the next `ui_frame` paints. A
-`ScreenImage` naming an unknown id or a non-finite or non-positive size is a `ScreenImageError`.
+`ScreenImage` naming an unknown id, a non-finite or non-positive size or an `alpha` outside `0..=1` (an
+opacity multiplier) is a `ScreenImageError`.
+
+Shapes follow the same per-frame pattern (`moho_ui_shell/src/shape.rs`): `set_shapes(Vec<ScreenShape>)`
+replaces the list. A `ScreenShape` is a `ShapeKind` (a `Dot`: radius up to `MAX_DOT_RADIUS`, soft `rim`, fill
+and optional `Border`, in logical points), an anchor, an offset and an `alpha` in `0..=1`. A bad alpha or a
+dot that cannot be drawn with its rim at full width is a `ScreenShapeError` and leaves no shapes.
+`UiShell::screen_points` gives the window size in logical points, the viewport a game projects into so a mark
+lands where the shell paints it.
 
 The binary starts on the main menu (`SearchlightGame::with_main_menu`); a game built without it starts
 in play. `SearchlightGame` holds a `Screen` (`MainMenu`, `Playing` or `Paused`). On either menu screen the loop is paused
@@ -255,6 +263,18 @@ at `fire_cap / settle_seconds`, separately from the movement term. Shipped, a sh
 `SimRng` stream and `disc_offset` turns them into a point uniform in a disc of radius `tan(spread)`, applied along
 the right and up of `aim_basis` (shared with enemy aim error); a spread of zero leaves along the view and draws
 nothing. Both the round and the `simple` ray use the scattered direction.
+
+Each shot also kicks the view up. `searchlight_rules::accuracy::Kick` holds the radians up; `AccuracyTuning` adds
+`kick_per_shot` and `kick_cap`, and the kick shares `settle_seconds`, falling linearly at `kick_cap /
+settle_seconds` so it reaches nothing exactly. The sim steps it once per tick beside `Accuracy` and calls
+`Kick::fired` in `release_round` after the shot, so a shot is not kicked by itself. The kick is only an offset on
+the pitch: `release_round` passes it as the pending pitch of `first_person_view`, so `PITCH_LIMIT` still clamps, and
+the muzzle, the aim ray and the spread cone all follow the kicked view, which keeps the crosshair the shot's centre.
+`CharacterState::pitch` is never written, the use ray and the body's `set_aim_pitch` stay on the player's own pitch,
+and when the kick falls to nothing the view is wherever the player's mouse left it. Shipped, a shot kicks more than
+the 6-tick cooldown sheds, so a burst climbs to the cap. `SearchlightSim::player_kick` gives the radians; the game
+keeps the previous tick's kick beside `previous_bob`, blends it by `alpha` and adds it to the pending pitch in
+`frame_view`, so `Drawn::pitch`, and with it the drawn body and rifle, rise with the view.
 
 `SearchlightGame::frame` hands `player_spread` to the crosshair, whose gap is the resting gap plus the cone's
 circle on screen by a pinhole projection (`Crosshair::gap`), so a settled crosshair is unchanged and the gap

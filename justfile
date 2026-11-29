@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test chain-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test chain-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -139,6 +139,17 @@ merge-eligibility-test:
     [[ $(ci '["cancelled","failure","success"]') == failure ]] || { echo "merge-eligibility: base-ci skipped a failed run" >&2; exit 1; }
     [[ $(ci '["cancelled","cancelled"]') == none ]] || { echo "merge-eligibility: base-ci trusted cancelled runs" >&2; exit 1; }
     echo "merge-eligibility: OK"
+
+# Self-test of the carried-verdict comparison: the same change after a merge of `dev`
+# (new blob ids, shifted lines) carries; a different change does not.
+carry-verdict-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/carry-verdict
+    scripts/carry-verdict.sh same "$f/a.diff" "$f/a-moved.diff" || { echo "carry-verdict: a moved change did not carry" >&2; exit 1; }
+    ! scripts/carry-verdict.sh same "$f/a.diff" "$f/b.diff" || { echo "carry-verdict: a different change carried" >&2; exit 1; }
+    ! scripts/carry-verdict.sh same /dev/null /dev/null || { echo "carry-verdict: an empty diff carried" >&2; exit 1; }
+    echo "carry-verdict: OK"
 
 # Self-test of the chain rules: each case edits two queued items' facts and expects
 # decide's lines (tabs shown as ":").

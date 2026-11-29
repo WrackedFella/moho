@@ -193,6 +193,8 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             per_shot: 0.015,
             fire_cap: 0.03,
             total_cap: 0.05,
+            kick_per_shot: 0.02,
+            kick_cap: 0.05,
         },
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
@@ -435,6 +437,29 @@ mod tests {
             accuracy.per_shot > shed,
             "a shot adds {} and a cooldown sheds {shed}",
             accuracy.per_shot
+        );
+    }
+
+    #[test]
+    fn a_shipped_shot_kicks_more_than_one_shipped_cooldown_sheds_so_a_burst_climbs() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+        let accuracy = config.accuracy;
+
+        let shed = accuracy.kick_cap / accuracy.settle_seconds
+            * config.cooldown_ticks as f32
+            * crate::test_support::DT;
+
+        assert!(
+            accuracy.kick_per_shot > shed,
+            "a shot kicks {} and a cooldown sheds {shed}",
+            accuracy.kick_per_shot
+        );
+        assert!(
+            accuracy.kick_per_shot <= accuracy.kick_cap,
+            "one shot kicks {} past the cap {}",
+            accuracy.kick_per_shot,
+            accuracy.kick_cap
         );
     }
 
