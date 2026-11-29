@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 91f027c632f8e93f21c9987bebbe482adef985f2758c3cc642178b2ba19b920a # shrinks to width = 493.7311, height = 300.0, fx = 0.250371, fy = 0.45137817
+cc 3968480282de404ecb157329b02dfb8a7d0a3f4448208bc89b7337f082da8739 # shrinks to width = 608.56696, height = 683.13324, fx = 0.83617896, fy = 0.56836474

@@ -108,49 +108,63 @@ pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
         let align = text::align(placed.anchor);
         let at = align.pos_in_rect(&screen) + egui::Vec2::from(placed.offset);
         match &placed.shape {
-            ShapeKind::Dot(dot) => painter.add(dot_shape(dot, placed.alpha, align, at, feather)),
-        };
+            ShapeKind::Dot(dot) => {
+                let (fill, border) = dot_shapes(dot, placed.alpha, align, at, feather);
+                painter.add(fill);
+                if let Some(border) = border {
+                    painter.add(border);
+                }
+            }
+        }
     }
 }
 
-/// One rounded rect over the dot's square, whose blur feathers the edge in points at the
-/// pass's scale; `feather` is one physical pixel in points, the least epaint feathers by.
+/// The fill, and the border drawn over it when the dot has one.
 ///
-/// epaint feathers a stroke thinner than the feathering past the rect's edge, by the feathering
-/// less the stroke's width, which would push the dot's outer fade out past `radius + rim / 2`;
-/// the rect is shrunk by that much so the outer fade ends there with or without a border.
-fn dot_shape(
+/// The fill is a rounded rect over the dot's square whose blur feathers the edge by `rim`
+/// points. The border is a second, unblurred stroke-only rect: a blurred stroke thinner than
+/// its blur is feathered outward past the rect and, when the rect is shrunk to cancel that,
+/// epaint narrows the blur or collapses the rect, so a wide rim could not be drawn with one
+/// shape. `feather` is one physical pixel in points, the least epaint feathers a stroke by.
+fn dot_shapes(
     dot: &Dot,
     alpha: f32,
     align: egui::Align2,
     at: egui::Pos2,
     feather: f32,
-) -> egui::epaint::RectShape {
+) -> (egui::epaint::RectShape, Option<egui::epaint::RectShape>) {
     let colour = |[r, g, b, a]: [u8; 4]| {
         egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
     };
-    let stroke = dot.border.map_or(egui::Stroke::NONE, |border| {
-        egui::Stroke::new(border.width, colour(border.color))
-    });
-    let feathering = dot.rim.max(feather);
-    let overshoot = dot.border.map_or(0.0, |border| {
-        (feathering - border.width).clamp(0.0, dot.radius)
-    });
-    let rect = align
-        .anchor_size(at, egui::Vec2::splat(2.0 * dot.radius))
-        .shrink(overshoot);
+    let square = align.anchor_size(at, egui::Vec2::splat(2.0 * dot.radius));
     // A corner radius of `u8::MAX` is clamped by epaint to half the side: a true circle.
-    let mut shape = egui::epaint::RectShape::new(
-        rect,
-        egui::CornerRadius::same(u8::MAX),
-        colour(dot.fill),
-        stroke,
-        egui::StrokeKind::Inside,
-    );
-    shape.blur_width = dot.rim;
-    // A moving dot glides rather than snapping a pixel at a time.
-    shape.round_to_pixels = Some(false);
-    shape
+    let circle = |rect, fill, stroke| {
+        let mut shape = egui::epaint::RectShape::new(
+            rect,
+            egui::CornerRadius::same(u8::MAX),
+            fill,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        // A moving dot glides rather than snapping a pixel at a time.
+        shape.round_to_pixels = Some(false);
+        shape
+    };
+    let mut fill = circle(square, colour(dot.fill), egui::Stroke::NONE);
+    fill.blur_width = dot.rim;
+    // A zero-width stroke paints nothing and gets no feathering past the edge to cancel.
+    let border = dot
+        .border
+        .filter(|border| border.width > 0.0)
+        .map(|border| {
+            let overshoot = (feather - border.width).clamp(0.0, dot.radius);
+            circle(
+                square.shrink(overshoot),
+                egui::Color32::TRANSPARENT,
+                egui::Stroke::new(border.width, colour(border.color)),
+            )
+        });
+    (fill, border)
 }
 
 #[cfg(test)]
@@ -287,8 +301,11 @@ mod tests {
 
             let (min, max) = bounds(&vertices(&frame));
             let centre = [f32::midpoint(min[0], max[0]), f32::midpoint(min[1], max[1])];
-            prop_assert!((centre[0] - point[0]).abs() <= 0.01, "{centre:?} vs {point:?}");
-            prop_assert!((centre[1] - point[1]).abs() <= 0.01, "{centre:?} vs {point:?}");
+            // epaint's polygon circle is not mirrored about its centre at every sub-pixel
+            // position, so its extreme vertices put the bounds' centre up to ~0.02 off; a pixel
+            // snap would be off by up to 0.5.
+            prop_assert!((centre[0] - point[0]).abs() <= 0.03, "{centre:?} vs {point:?}");
+            prop_assert!((centre[1] - point[1]).abs() <= 0.03, "{centre:?} vs {point:?}");
         }
     }
 
@@ -700,6 +717,66 @@ mod tests {
                         "a visible triangle covers {sample:?}, between the dot and the ring"
                     );
                 }
+            }
+        }
+    }
+
+    fn extent_of(dot: Dot) -> ([f32; 2], [f32; 2]) {
+        bounds(&vertices(&frame_of(&[placed(dot)], [200.0, 200.0], 1.0)))
+    }
+
+    #[test]
+    fn a_border_of_width_zero_spans_the_same_extent_as_no_border() {
+        let zero = Some(Border {
+            width: 0.0,
+            color: [0, 0, 0, 255],
+        });
+
+        let with_border = extent_of(dot(5.0, 2.0, MAGENTA, zero));
+        let without = extent_of(dot(5.0, 2.0, MAGENTA, None));
+
+        for axis in 0..2 {
+            assert!(
+                (with_border.0[axis] - without.0[axis]).abs() <= 0.05
+                    && (with_border.1[axis] - without.1[axis]).abs() <= 0.05,
+                "{with_border:?} vs {without:?}"
+            );
+        }
+        assert!(
+            (without.1[0] - without.0[0] - 12.0).abs() <= 0.5,
+            "{without:?}"
+        );
+    }
+
+    #[test]
+    fn a_rim_at_the_validation_limit_still_paints_its_full_width() {
+        let thin = Some(Border {
+            width: 1.0,
+            color: [0, 0, 0, 255],
+        });
+        let thick = Some(Border {
+            width: 3.0,
+            color: [0, 0, 0, 255],
+        });
+        let cases = [
+            ("thin border", dot(5.0, 7.9, MAGENTA, thin), 5.0 + 3.95),
+            ("no border", dot(5.0, 9.8, MAGENTA, None), 5.0 + 4.9),
+            ("thick border", dot(5.0, 3.9, MAGENTA, thick), 5.0 + 1.95),
+        ];
+        for (name, shape, outer) in cases {
+            let mut shell = shell();
+            shell
+                .set_shapes(vec![placed(shape.clone())])
+                .expect("accepted by validation");
+
+            let (min, max) = extent_of(shape);
+
+            for axis in 0..2 {
+                let half = (max[axis] - min[axis]) / 2.0;
+                assert!(
+                    (half - outer).abs() <= 0.5,
+                    "{name}: half extent {half}, expected {outer}: {min:?} {max:?}"
+                );
             }
         }
     }
