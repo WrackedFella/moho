@@ -11,8 +11,6 @@ set -u
 
 SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
-# ---------------------------------------------------------------- commands
-
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LOCK=$ROOT/searchlight/assets.lock
 DEST=assets/searchlight
@@ -154,8 +152,6 @@ cmd_play_args() {
     fi
     echo "--assets $DEST/export"
 }
-
-# ---------------------------------------------------------------- self-test
 
 ST_FAILS=0
 ST_CASE=""
@@ -670,8 +666,6 @@ self_test() {
     fi
     echo "assets-fetch self-test: all cases passed"
 }
-
-# ---------------------------------------------------------------- entry
 
 case "${1:-}" in
     --self-test) self_test ;;
