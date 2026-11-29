@@ -41,15 +41,28 @@ impl Kick {
     /// This kick just after a shot leaves: `kick_per_shot` more, up to `kick_cap`.
     #[must_use]
     pub fn fired(self, tuning: &AccuracyTuning) -> Kick {
-        let _ = tuning;
-        todo!("Kick::fired")
+        Kick {
+            radians: (self.radians + tuning.kick_per_shot).min(tuning.kick_cap),
+        }
     }
 
-    /// This kick after `dt` seconds: it falls linearly, `kick_cap` to nothing in `settle_seconds`.
+    /// This kick after `dt` seconds: it falls linearly, `kick_cap` to nothing in `settle_seconds`;
+    /// a settle time not above zero closes it at once.
     #[must_use]
     pub fn step(self, dt: f32, tuning: &AccuracyTuning) -> Kick {
-        let _ = (dt, tuning);
-        todo!("Kick::step")
+        // A settle time not above zero divides to an infinite (or, over no time, NaN) fall,
+        // and `max` below then takes nothing either way.
+        let settle = tuning.settle_seconds.max(0.0);
+        let fall = tuning.kick_cap / settle * dt.max(0.0);
+        let radians = (self.radians - fall).max(0.0);
+        // Many small float falls leave a residue a hair above nothing where the settle time ends.
+        Kick {
+            radians: if radians < Accuracy::NEGLIGIBLE {
+                0.0
+            } else {
+                radians
+            },
+        }
     }
 }
 

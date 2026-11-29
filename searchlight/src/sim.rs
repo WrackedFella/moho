@@ -993,6 +993,7 @@ impl SearchlightSim {
         self.accuracy = self
             .accuracy
             .step(ratio, grounded, dt, &self.accuracy_tuning);
+        self.kick = self.kick.step(dt, &self.accuracy_tuning);
     }
 
     /// Blends the lean toward `want`, held short of any wall beside the player.
@@ -1301,7 +1302,9 @@ impl SearchlightSim {
     /// Sends the player's `round` on its way: a hitscan ray under Simple, else a round in flight.
     fn release_round(&mut self, round: &ItemId, simple: bool) {
         let state = self.player();
-        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
+        // The kick turns the view up, within the pitch limit, so the muzzle, the aim ray and the
+        // spread cone all follow it; the player's own pitch is left as it is.
+        let view = first_person_view(&state, &state, 1.0, (0.0, self.kick.radians()));
         let eye = self.leaned_eye(&state);
         let Some(&stats) = self.round_stats.get(round) else {
             tracing::warn!(%round, "the round has no stats, nothing is fired");
@@ -1329,6 +1332,7 @@ impl SearchlightSim {
             (muzzle, self.scattered(toward_aim))
         };
         self.accuracy = self.accuracy.fired(&self.accuracy_tuning);
+        self.kick = self.kick.fired(&self.accuracy_tuning);
         if simple {
             let launch = stats.ballistics.through_barrel(self.muzzle_velocity_factor);
             let dealt = arrival_damage(
@@ -5163,6 +5167,9 @@ mod tests {
         config.enemy.sight_range = 60.0;
         config.enemy.seed = 5;
         config.enemy.damage = 1;
+        // The fight replays enemy fire and hits; a kick would lift the player's shots off the
+        // enemy and leave too few hits to compare.
+        config.accuracy.kick_per_shot = 0.0;
         let yaw = [0.004_f32, -0.008, 0.008, -0.004];
         let script = (0..150)
             .map(|tick| SearchlightCommand {
@@ -7452,6 +7459,8 @@ mod adversarial_tests {
         let mut config = test_config(rifle_with(20), vec![]);
         crate::test_support::set_eye_above_centre(&mut config, torso.offset.y);
         config.cooldown_ticks = 0;
+        // This test is about a dead dummy's hit reports; a kick would lift shots off it.
+        config.accuracy.kick_per_shot = 0.0;
         let mut sim = SearchlightSim::new(
             flat_floor(),
             Vec3::new(torso.offset.x, 0.0, 0.0),
@@ -10260,6 +10269,7 @@ mod player_spread_tests {
         crate::test_support::muzzle_on_the_eye_axis(&mut config);
         // These tests are about movement spread; rapid fire has its own tests.
         config.accuracy.per_shot = 0.0;
+        config.accuracy.kick_per_shot = 0.0;
         config.move_settings.max_speed = WALK_SPEED;
         config.move_settings.friction = 100.0;
         // Enough to reach full speed in one tick, so a ratio is the one asked for from tick 1.
@@ -11522,6 +11532,9 @@ mod muzzle_tests {
 
     fn config() -> SimConfig {
         let mut config = test_config(rifle_from(mag(400, 400)), vec![]);
+        // These tests are about where the muzzle sits and the line from it; a kick would turn the
+        // view between shots.
+        config.accuracy.kick_per_shot = 0.0;
         config.move_settings.max_speed = 1.0;
         config.move_settings.friction = 100.0;
         config.move_settings.ground_accel = 1000.0;

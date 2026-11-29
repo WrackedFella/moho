@@ -1239,6 +1239,9 @@ pub struct SearchlightGame {
     /// The view bob after the last tick, and the tick before it for blending.
     bob: Bob,
     previous_bob: Bob,
+    /// The sim's view kick as the last tick began, in radians, blended toward the current one by
+    /// the frame like `previous_bob`.
+    previous_kick: f32,
     /// The listener of the last frame, read from the view that frame draws.
     listener: moho_audio::Listener,
     debug_settings: Option<DebugSettings>,
@@ -1286,6 +1289,7 @@ impl SearchlightGame {
             zoom: Magnification::DEFAULT,
             bob: Bob::REST,
             previous_bob: Bob::REST,
+            previous_kick: 0.0,
             listener: moho_audio::Listener::default(),
             debug_settings: None,
             flip_window_pending: false,
@@ -2078,11 +2082,15 @@ impl SearchlightGame {
     fn frame_view(&self, alpha: f32) -> (Mat4, Drawn) {
         let sim = self.mode.sim();
         let current = sim.player();
+        let (turn_yaw, turn_pitch) =
+            look_to_turn(scale_look(self.input.pending_look(), self.aim_look_scale()));
+        // The shots' kick lifts the drawn view and the body and rifle drawn from it.
+        let kick = self.previous_kick + alpha * (sim.player_kick() - self.previous_kick);
         let view = first_person_view(
             &self.previous,
             &current,
             alpha,
-            look_to_turn(scale_look(self.input.pending_look(), self.aim_look_scale())),
+            (turn_yaw, turn_pitch + kick),
         );
         let tuning = sim.lean_tuning();
         let from = self.previous_lean.amount();
@@ -2272,6 +2280,7 @@ impl Game for SearchlightGame {
     fn tick(&mut self, ctx: &mut TickContext<'_>, command: &SearchlightCommand) {
         self.previous = self.mode.sim().player();
         self.previous_lean = self.mode.sim().player_lean();
+        self.previous_kick = self.mode.sim().player_kick();
         let was_dead = self.mode.sim().player_body().is_dead();
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
         let dt = ctx.tick_length.as_secs_f32();
@@ -2293,6 +2302,7 @@ impl Game for SearchlightGame {
             self.previous = self.mode.sim().player();
             self.previous_lean = self.mode.sim().player_lean();
             self.previous_bob = Bob::REST;
+            self.previous_kick = self.mode.sim().player_kick();
             self.bob = Bob::REST;
             self.stage.status.clear();
             self.strip_ticks_left = 0;
@@ -4614,6 +4624,8 @@ mod tests {
 
     #[test]
     fn a_shot_raises_the_drawn_view() {
+        /// The frame `alpha` that pins a blend from a non-zero previous kick.
+        const EARLY: f32 = 0.25;
         let mut game = turning_game(false);
         let mut renderer = SettingsRenderer::default();
         let mut clock = GameClock::default();
@@ -4658,7 +4670,6 @@ mod tests {
             before_idle > 0.0 && after_idle < before_idle,
             "the kick falls between ticks: {before_idle} then {after_idle}"
         );
-        const EARLY: f32 = 0.25;
         let frame_clock = GameClock::default();
         let mut ctx = FrameContext::new(TICK, &frame_clock, Some(&mut renderer), None);
         game.frame(&mut ctx, EARLY);
@@ -10387,9 +10398,19 @@ mod tests {
         }
         held_frame(&mut game, &mut renderer, 1.0);
         let settled = muzzle_in_world(&models, &renderer);
+        // The body's idle animation moves the rifle with time, so the settled rifle is compared
+        // with one that took the same ticks and never fired.
+        let (mut control, control_models) = held_game();
+        let mut control_renderer = HeldRenderer::default();
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+        for _ in 0..5 + 1 + settle {
+            tick_with(&mut control, &mut control_clock, &idle);
+        }
+        held_frame(&mut control, &mut control_renderer, 1.0);
+        let unshot = muzzle_in_world(&control_models, &control_renderer);
         assert!(
-            settled.distance(level) < 1e-4,
-            "the rifle did not settle back: {level:?} then {settled:?}"
+            settled.distance(unshot) < 1e-4,
+            "the rifle did not settle back: {unshot:?} without a shot, {settled:?} after one"
         );
     }
 
