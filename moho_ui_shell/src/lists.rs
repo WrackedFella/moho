@@ -1007,7 +1007,7 @@ impl<A> OpenLists<A> {
                     color: if focused { FOCUS_COLOR } else { COLOR },
                     width: if focused { FOCUS_STROKE } else { STROKE },
                     label: Some(self.row_label(list, row)),
-                    corners: Corners::default(),
+                    corners: cell.corners.clone(),
                 });
             }
             if index == self.focus && self.holding_to_move() {

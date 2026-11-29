@@ -1,6 +1,6 @@
 //! The look behind an open menu screen: the scene dimmed, and a panel under the rows.
 
-use crate::lists::CellPaint;
+use crate::lists::{CellPaint, CornerText};
 use crate::menu::Rect;
 use crate::text::ScreenText;
 
@@ -13,6 +13,10 @@ const PANEL_MARGIN: f32 = 16.0;
 const PANEL_ROUNDING: f32 = 8.0;
 /// Font size of a grid cell's label, in points.
 const LABEL_SIZE: f32 = 14.0;
+/// Font size of a grid cell's corner texts, in points.
+const CORNER_SIZE: f32 = 12.0;
+/// Space between a corner text and the box's edges, in points.
+const CORNER_INSET: f32 = 3.0;
 
 /// Paints the dim over the whole window, then the panel, then `texts` and the boxes of `cells`
 /// on it. The panel is the union of `rows` and the painted texts' rects, grown by a margin and
@@ -71,6 +75,59 @@ fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
         let galley = painter.layout_job(job);
         let at = rect.center() - galley.size() / 2.0;
         painter.galley(at, galley, color);
+    }
+    paint_corners(&painter, rect, cell);
+}
+
+/// Draws each of `cell`'s corner texts in its corner of `rect`, inset by `CORNER_INSET`. A text
+/// is cut short with an ellipsis to the box's inner width, or to half of it when the other
+/// corner on the same edge has text too.
+fn paint_corners(painter: &egui::Painter, rect: egui::Rect, cell: &CellPaint) {
+    let corners = &cell.corners;
+    let inner = (rect.width() - 2.0 * cell.width).max(0.0);
+    let share = |other: &Option<CornerText>| {
+        if other.is_some() { inner / 2.0 } else { inner }
+    };
+    let placed = [
+        (&corners.top_left, share(&corners.top_right), false, false),
+        (&corners.top_right, share(&corners.top_left), true, false),
+        (
+            &corners.bottom_left,
+            share(&corners.bottom_right),
+            false,
+            true,
+        ),
+        (
+            &corners.bottom_right,
+            share(&corners.bottom_left),
+            true,
+            true,
+        ),
+    ];
+    for (corner, width, right, bottom) in placed {
+        let Some(CornerText { text, color }) = corner else {
+            continue;
+        };
+        let [red, green, blue, alpha] = *color;
+        let color = egui::Color32::from_rgba_unmultiplied(red, green, blue, alpha);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            text.clone(),
+            egui::FontId::proportional(CORNER_SIZE),
+            color,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let galley = painter.layout_job(job);
+        let left = if right {
+            rect.max.x - CORNER_INSET - galley.size().x
+        } else {
+            rect.min.x + CORNER_INSET
+        };
+        let top = if bottom {
+            rect.max.y - CORNER_INSET - galley.size().y
+        } else {
+            rect.min.y + CORNER_INSET
+        };
+        painter.galley(egui::pos2(left, top), galley, color);
     }
 }
 
@@ -830,7 +887,9 @@ mod tests {
             },
         );
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &[], &[stack.clone()]));
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&stack));
+        });
 
         let (count, count_color, _) = painted(&shapes, "x14");
         let (condition, condition_color, _) = painted(&shapes, "94%");
@@ -912,10 +971,12 @@ mod tests {
             },
         );
 
-        let (alone_shapes, _) =
-            shapes_of(window, |ctx| paint_menu(ctx, &[], &[], &[alone.clone()]));
-        let (shared_shapes, _) =
-            shapes_of(window, |ctx| paint_menu(ctx, &[], &[], &[shared.clone()]));
+        let (alone_shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&alone));
+        });
+        let (shared_shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&shared));
+        });
 
         let alone_galleys: Vec<_> = alone_shapes.iter().filter_map(galley_of).collect();
         assert_eq!(alone_galleys.len(), 1, "{alone_shapes:?}");
