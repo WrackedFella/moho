@@ -10845,7 +10845,7 @@ mod rapid_fire_tests {
         offset: (f32, f32),
     }
 
-    /// Holds the trigger, walking at `forward`, until `count` rounds have left.
+    /// Holds the trigger while walking at `forward` until `count` rounds leave.
     fn rapid(sim: &mut SearchlightSim, forward: f32, count: usize) -> Vec<Shot> {
         let held = command(forward, true, false);
         let mut shots = Vec::new();
@@ -10872,7 +10872,6 @@ mod rapid_fire_tests {
         shots
     }
 
-    /// One shot from a trigger pull on a single tick.
     fn single(sim: &mut SearchlightSim) -> Shot {
         let shown = sim.player_spread();
         sim.tick(&command(0.0, true, false), DT);

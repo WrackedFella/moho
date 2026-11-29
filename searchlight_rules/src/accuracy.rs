@@ -4,8 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How wide the cone is while moving and while firing, and how quickly it closes once the player
-/// stops and stops shooting.
+/// Cone widths for movement and rapid fire, and how fast they close.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccuracyTuning {
     /// Spread at walking speed, in radians.
