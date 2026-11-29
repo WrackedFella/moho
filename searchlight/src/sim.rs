@@ -529,11 +529,13 @@ impl StanceInput {
     }
 
     /// Drops the intent the engine did not take: the body was in `before` at the start of the
-    /// tick and its stance is `after` at the end. A leg that was still running is waited out, not
-    /// judged.
+    /// tick and its stance is `after` at the end. A leg that was still running, or a prone leg the
+    /// engine defers while the body is in the air, is waited out, not judged.
     fn refuse(&mut self, before: &moho_physics::CharacterState, after: Posture) {
         let (from, stance) = (posture(before.from), posture(before.stance));
-        if !self.intent.awaits_leg(from, stance) {
+        if !self.intent.awaits_leg(from, stance)
+            && !self.intent.awaits_ground(stance, before.grounded)
+        {
             self.intent = refused(self.intent, stance, after);
         }
     }
@@ -10268,6 +10270,100 @@ mod tests {
         );
         assert!(lying.position.z < 1.0, "the player was already at the gap");
         assert_eq!(sim.player().stance, moho_physics::Stance::Prone);
+    }
+
+    #[test]
+    fn targets_never_get_a_prone_stature_though_the_player_has_one() {
+        let config = prone_config();
+
+        let target = standing_or_crouching_only(config.character_body);
+
+        assert!(
+            config.character_body.prone.is_some(),
+            "the player lies down"
+        );
+        assert_eq!(target.prone, None);
+        assert_eq!(target.standing, config.character_body.standing);
+        assert_eq!(target.crouched, config.character_body.crouched);
+    }
+
+    #[test]
+    fn a_prone_press_just_after_take_off_still_ends_prone_after_landing() {
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut airborne_when_the_crouch_settled = false;
+
+        sim.tick(&jump, DT);
+        for tick in 2..=200 {
+            let command = if tick == 4 { prone_press() } else { idle() };
+            sim.tick(&command, DT);
+            if tick == 4 + CROUCH_TICKS {
+                airborne_when_the_crouch_settled = !sim.player().grounded;
+            }
+        }
+
+        assert!(
+            airborne_when_the_crouch_settled,
+            "the crouch half settled on the ground, so this proves nothing"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the prone press was lost while the player was in the air"
+        );
+    }
+
+    #[test]
+    fn walking_off_a_ledge_during_the_crouch_half_still_ends_prone_after_landing() {
+        // The floor ends at z = 0.5 and drops 3 m.
+        let world = world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 0.5)),
+            (Vec3::new(-30.0, -4.0, 0.5), Vec3::new(30.0, -3.0, 60.0)),
+        ]);
+        let mut sim = SearchlightSim::new(world, Vec3::new(0.0, 0.0, -3.0), &[], prone_config());
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        for _ in 0..300 {
+            if sim.player().position.z >= 0.7 {
+                break;
+            }
+            sim.tick(&walking(None), DT);
+        }
+        assert!(
+            sim.player().grounded,
+            "the player was off the ledge already"
+        );
+        let press = SearchlightCommand {
+            prone: true,
+            ..walking(None)
+        };
+        let mut airborne_when_the_crouch_settled = false;
+
+        sim.tick(&press, DT);
+        for tick in 2..=300 {
+            sim.tick(&walking(None), DT);
+            if tick == CROUCH_TICKS {
+                airborne_when_the_crouch_settled = !sim.player().grounded;
+            }
+        }
+        hold(&mut sim, &idle(), 200);
+
+        assert!(
+            airborne_when_the_crouch_settled,
+            "the player was on the ground when the crouch half settled"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the prone press was lost while the player was in the air"
+        );
     }
 
     /// A floor and a wall 0.6 m to the player's left (+X) at the spawn, running 3 m either way.

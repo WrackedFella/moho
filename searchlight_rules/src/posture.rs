@@ -244,11 +244,27 @@ impl StanceIntent {
     }
 
     /// Whether a leg from `from` to `stance` still running is waited out rather than judged for
-    /// refusal: the engine starts no new leg until the running one settles, unless the wish is
-    /// to turn it back to `from`, so a wish for a stance two steps away is not a refused one.
+    /// refusal: the engine starts no new leg until the running one settles, and it only reverses
+    /// a running leg back toward where it started. The intent is judged only when it wishes for
+    /// `from`, the one reversal that always fits (the body was just there). The engine reverses
+    /// a few other legs too (a crouched-to-prone leg wished standing), which fit for the same
+    /// reason, so waiting those out loses nothing.
     #[must_use]
     pub fn awaits_leg(self, from: Stance, stance: Stance) -> bool {
         from != stance && self.wants != from
+    }
+
+    /// Whether the next leg toward this intent is deferred only because the body is in the air,
+    /// and so is retried by the engine each tick rather than refused: a leg into or out of prone
+    /// starts on the ground only.
+    #[must_use]
+    pub fn awaits_ground(self, stance: Stance, grounded: bool) -> bool {
+        let next = if stance == Stance::Crouched {
+            self.wants
+        } else {
+            Stance::Crouched
+        };
+        !grounded && self.wants != stance && (next == Stance::Prone || stance == Stance::Prone)
     }
 }
 
@@ -300,7 +316,8 @@ pub struct PartPose {
 
 /// The six part boxes of `stance`, in [`BodyPart::ALL`] order. The prone row lies along the
 /// facing in the 1.8 m lying hull: head ahead (the 0.35 m eye is inside it), torso behind the
-/// head, arms beside the torso and legs trailing behind, no two boxes overlapping in plan.
+/// head, arms beside the torso and legs trailing behind, no two boxes overlapping in plan beyond
+/// touching (the torso meets the head and the legs along a face).
 #[must_use]
 pub fn pose(stance: Stance) -> [PartPose; 6] {
     // A box centred at (x, y, z) from the feet, z along the facing.
@@ -957,6 +974,36 @@ mod tests {
             assert_eq!(
                 awaited, expected,
                 "leg {from:?} to {stance:?}, wanting {wants:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_prone_leg_is_deferred_only_in_the_air() {
+        use Stance::{Crouched, Prone, Standing};
+        // (the stance the body is in, the stance wanted, grounded, whether the next leg awaits
+        // the ground)
+        let rows = [
+            (Crouched, Prone, false, true),
+            (Crouched, Prone, true, false),
+            (Standing, Prone, false, false),
+            (Standing, Prone, true, false),
+            (Prone, Standing, false, true),
+            (Prone, Crouched, false, true),
+            (Prone, Standing, true, false),
+            (Prone, Prone, false, false),
+            (Crouched, Standing, false, false),
+            (Crouched, Crouched, false, false),
+            (Standing, Crouched, false, false),
+            (Standing, Standing, false, false),
+        ];
+
+        for (stance, wants, grounded, expected) in rows {
+            let awaited = StanceIntent::new(wants).awaits_ground(stance, grounded);
+
+            assert_eq!(
+                awaited, expected,
+                "in {stance:?}, wanting {wants:?}, grounded {grounded}"
             );
         }
     }
