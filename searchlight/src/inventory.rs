@@ -38,11 +38,8 @@ pub(crate) fn label_of<'a>(lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>, id: 
 
 /// What a row shows, before a name is looked up for it.
 enum Shown<'a> {
-    /// The display name of this item.
     Item(&'a ItemId),
-    /// The display name of the rifle.
     Weapon,
-    /// A free magazine slot of this kind.
     FreeSlot(&'a SlotKind),
 }
 
@@ -978,7 +975,6 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         .collect()
     }
 
-    /// One of every kind of item.
     fn every_kind_of_item() -> Vec<Item> {
         vec![
             Item::Weapon(rifle_from(mag(30, 30))),
