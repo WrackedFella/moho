@@ -19,6 +19,7 @@ mod muzzle;
 mod posture;
 mod rifle;
 mod rig;
+mod stamina;
 mod stats;
 #[cfg(test)]
 mod test_support;
@@ -57,6 +58,7 @@ pub use posture::{
 };
 pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;
+pub use stamina::{SprintIntent, Stamina, StaminaTuning};
 pub use stats::{
     Contribution, PlayerDef, PlayerDefError, SourceLabel, Stat, UnknownItem, Verb,
     equipment_contributions, explain, resolve,

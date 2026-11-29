@@ -188,6 +188,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
     }
     SimConfig {
         move_settings: test_move_settings(),
+        sprint_speed: 7.0,
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds: BTreeMap::from([(
@@ -246,6 +247,8 @@ pub(crate) fn test_player() -> PlayerDef {
         carry_capacity_per_strength: 3.0,
         movement_speed: 1.0,
         stamina_pool: 5.0,
+        recovery_per_second: 1.0,
+        restart_fraction: 0.25,
         slowed_scale: 0.7,
         thresholds: LoadThresholds {
             slowed: 0.6,
