@@ -15,11 +15,11 @@ use moho_physics::{
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
-    LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
-    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
-    arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts, load,
-    load_contributions, load_state, resolve,
+    Grade, HeldBodyTuning, HeldClip, HitReport, Item, ItemDef, ItemId, Lean, LeanReach, LeanSide,
+    LeanTuning, LoadState, LoadStep, LoadThresholds, Loadout, Magazine, MagazineLevel, Place,
+    PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor,
+    Verb, Worn, arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts,
+    load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -585,10 +585,26 @@ pub struct SearchlightSim {
     bodies: BTreeMap<u16, DeadBody>,
     /// Whether a body is being searched or its screen is open.
     loot: LootState,
+    /// The magazine being loaded from an ammo box, if one is.
+    loading: Option<Loading>,
     /// What a restart rebuilds the characters from, in the same world.
     origin: (Spawns, SimConfig),
     /// The body the player holds the rifle with, if the sim was given one.
     held_body: Option<PlayerBody>,
+}
+
+/// A magazine being loaded from an ammo box, one round per load time.
+#[derive(Clone, Debug)]
+struct Loading {
+    /// Where the magazine is, in the inventory or a rig slot.
+    magazine: Source,
+    /// The inventory index of the box.
+    from: usize,
+    /// The magazine as the load left it: another magazine at `magazine` (a reload put one
+    /// there) ends the load.
+    expected: Magazine,
+    /// Ticks until the next round goes in.
+    ticks_left: u32,
 }
 
 /// Where a sim's characters start.
@@ -761,6 +777,7 @@ impl SearchlightSim {
             kills: 0,
             bodies: BTreeMap::new(),
             loot: LootState::Idle,
+            loading: None,
             origin: (spawns, config),
             held_body,
         }
@@ -830,6 +847,7 @@ impl SearchlightSim {
         self.traces.clear();
         if self.player_body.is_dead() {
             self.loot = LootState::Idle;
+            self.loading = None;
             if command.restart {
                 self.restart();
             }
@@ -869,6 +887,7 @@ impl SearchlightSim {
         if self.player_body.is_dead() {
             // Death ends looting on the tick it happens: no queued move applies.
             self.loot = LootState::Idle;
+            self.loading = None;
             self.outbox.push(Feedback::PlayerDied);
         } else {
             self.step_looting(command);
@@ -877,6 +896,10 @@ impl SearchlightSim {
 
     /// Applies the inventory command, then advances the search or starts one on a use press.
     fn step_looting(&mut self, command: &SearchlightCommand) {
+        // Any inventory command ends a load first, since it can shift the indices the load holds.
+        if command.inventory.is_some() {
+            self.loading = None;
+        }
         match command.inventory {
             Some(InventoryCommand::Close) => {
                 if matches!(self.loot, LootState::Open { .. }) {
@@ -885,8 +908,8 @@ impl SearchlightSim {
             }
             Some(InventoryCommand::Move { from, to }) => self.move_item(from, to),
             Some(InventoryCommand::Wear { from }) => self.wear(from),
-            Some(InventoryCommand::Load { .. }) => {}
-            None => {}
+            Some(InventoryCommand::Load { magazine, from }) => self.begin_load(magazine, from),
+            None => self.step_loading(),
         }
         match self.loot {
             LootState::Searching { body, left, total } => {
@@ -940,6 +963,82 @@ impl SearchlightSim {
             Ok(Worn::Backpack) => {}
             Err(refused) => tracing::debug!(%refused, from, "wear refused"),
         }
+    }
+
+    /// The magazine in the inventory or a rig slot that `source` names.
+    fn magazine_at(&self, source: Source) -> Option<&Magazine> {
+        match source {
+            Source::Inventory(index) => match self.loadout.inventory().get(index) {
+                Some(Item::Magazine(magazine)) => Some(magazine),
+                _ => None,
+            },
+            Source::MagazineSlot(slot) => self.loadout.rig().slots().get(slot)?.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Ticks one round takes to load.
+    fn load_time(&self) -> u32 {
+        self.config().load_ticks
+    }
+
+    /// Starts loading the magazine at `magazine` from the box at inventory index `from`, on the
+    /// gear screen only: a search or an open body ignores it. A load of something that is not a
+    /// magazine and a box changes nothing.
+    fn begin_load(&mut self, magazine: Source, from: usize) {
+        if !matches!(self.loot, LootState::Idle) {
+            tracing::debug!(?magazine, from, "load ignored while looting");
+            return;
+        }
+        let boxed = matches!(self.loadout.inventory().get(from), Some(Item::AmmoBox(_)));
+        let Some(expected) = self.magazine_at(magazine).filter(|_| boxed).cloned() else {
+            tracing::debug!(?magazine, from, "load refused: not a magazine and a box");
+            return;
+        };
+        self.loading = Some(Loading {
+            magazine,
+            from,
+            expected,
+            ticks_left: self.load_time(),
+        });
+    }
+
+    /// Counts the load down and puts a round in when its time is up. The load ends on a full
+    /// magazine, an empty box, a refusal, a search or loot screen, or another magazine at its
+    /// place (a reload swapped it).
+    fn step_loading(&mut self) {
+        let Some(mut load) = self.loading.take() else {
+            return;
+        };
+        let same = self.magazine_at(load.magazine) == Some(&load.expected);
+        if !same || !matches!(self.loot, LootState::Idle) {
+            return;
+        }
+        if load.ticks_left > 1 {
+            load.ticks_left -= 1;
+            self.loading = Some(load);
+            return;
+        }
+        let items = &self.origin.1.carry.items;
+        match self
+            .loadout
+            .load_one(load.magazine, load.from, |id| items.get(id))
+        {
+            Ok(LoadStep::Loaded) => {
+                if let Some(now) = self.magazine_at(load.magazine).cloned() {
+                    load.expected = now;
+                    load.ticks_left = self.load_time();
+                    self.loading = Some(load);
+                }
+            }
+            Ok(LoadStep::MagazineFull | LoadStep::BoxEmptied) => {}
+            Err(refused) => tracing::debug!(%refused, "load refused"),
+        }
+    }
+
+    /// The magazine being loaded from an ammo box, if one is.
+    pub fn loading(&self) -> Option<Source> {
+        self.loading.as_ref().map(|load| load.magazine)
     }
 
     /// Marks `body` searched and opens its screen.

@@ -280,7 +280,7 @@ weight = 0.25
 [round_ball]
 class = "consumable"
 size = [1, 1]
-round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30 }
+round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30, box_size = 20 }
 weight = 0.01
 
 [rig_chest]
@@ -643,7 +643,7 @@ weight = 0.2
 class = "consumable"
 size = [1, 1]
 weight = 0.02
-round = { caliber = "5.56x45", muzzle_velocity = 800.0, drag = 2.5, damage = 55 }
+round = { caliber = "5.56x45", muzzle_velocity = 800.0, drag = 2.5, damage = 55, box_size = 20 }
 
 [bandage]
 class = "consumable"
@@ -849,7 +849,7 @@ charge_ticks = 30
 class = "consumable"
 size = [1, 1]
 weight = 0.01
-round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20 }
+round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }
 "#;
 
     /// A player rifle with a 0.5 barrel and an enemy carbine with the default barrel that
@@ -924,7 +924,7 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20 
             "charge_ticks = 30",
             "charge_ticks = 30\nmuzzle_velocity_factor = 1e10",
         );
-        let huge = "\n[round_huge]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 1e30, drag = 1.0, damage = 20 }\n";
+        let huge = "\n[round_huge]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 1e30, drag = 1.0, damage = 20, box_size = 20 }\n";
         let enemy = "[enemy]\nrig = \"rig_chest\"\nweapon = \"carbine\"\nloaded = { magazine = \"mag_rifle\", round = \"round_huge\" }\n";
         let (_dir, roots) = base_with(
             &format!("{items}{CARBINE_AND_SLOW_ROUND}{huge}"),

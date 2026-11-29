@@ -3,10 +3,11 @@
 
 use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, RowAction};
 use searchlight_rules::{
-    Item, ItemDef, ItemId, LoadThresholds, Loadout, Magazine, Place, Remains, SlotKind, Source,
-    Worn,
+    Item, ItemDef, ItemId, ItemKind, LoadThresholds, Loadout, Magazine, Place, Remains, SlotKind,
+    Source, Worn,
 };
 
+use crate::input::InventoryCommand;
 use crate::menu::{MenuAction, item_row};
 
 /// The label of a free magazine slot of kind `kind`, such as "Rifle slot · Empty".
@@ -40,30 +41,7 @@ pub fn gear_lists<'a>(
     loadout: &Loadout,
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
 ) -> ItemLists<MenuAction> {
-    let rig = loadout.rig();
-    let slots_title = format!(
-        "Magazine slots: {} ({} slots)",
-        rig.item(),
-        rig.slots().len()
-    );
-    let mut inventory = list(INVENTORY, "Inventory", loadout, None);
-    for (row, item) in inventory.rows.iter_mut().zip(loadout.inventory()) {
-        if Worn::of(item, &lookup).is_some() {
-            row.actions.push(RowAction {
-                label: "Wear".to_owned(),
-                action: MenuAction::ItemAction(ItemAction::Wear),
-                target: ActionTarget::Itself,
-            });
-        }
-    }
-    ItemLists {
-        lists: vec![
-            list(EQUIPMENT, "Equipment", loadout, None),
-            list(MAGAZINE_SLOTS, &slots_title, loadout, None),
-            inventory,
-        ],
-        back: Some(MenuAction::Back),
-    }
+    gear_lists_loading(loadout, lookup, None)
 }
 
 /// [`gear_lists`] while the sim is loading the magazine at `loading`, if it is: that magazine's
@@ -75,8 +53,110 @@ pub fn gear_lists_loading<'a>(
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     loading: Option<Source>,
 ) -> ItemLists<MenuAction> {
-    let _ = (loadout, lookup, loading);
-    todo!("gear_lists_loading")
+    let rig = loadout.rig();
+    let slots_title = format!(
+        "Magazine slots: {} ({} slots)",
+        rig.item(),
+        rig.slots().len()
+    );
+    let mut slots = list(MAGAZINE_SLOTS, &slots_title, loadout, None);
+    let mut inventory = list(INVENTORY, "Inventory", loadout, None);
+    for (row, item) in inventory.rows.iter_mut().zip(loadout.inventory()) {
+        if Worn::of(item, &lookup).is_some() {
+            row.actions.push(RowAction {
+                label: "Wear".to_owned(),
+                action: MenuAction::ItemAction(ItemAction::Wear),
+                target: ActionTarget::Itself,
+            });
+        }
+    }
+    mark_magazines(&mut slots, loadout, loading);
+    mark_magazines(&mut inventory, loadout, loading);
+    ItemLists {
+        lists: vec![
+            list(EQUIPMENT, "Equipment", loadout, None),
+            slots,
+            inventory,
+        ],
+        back: Some(MenuAction::Back),
+    }
+}
+
+/// Gives each magazine row of `list` a `Load` action, or, for the magazine at `loading`, the
+/// "Loading" label in its place.
+fn mark_magazines(list: &mut ItemList<MenuAction>, loadout: &Loadout, loading: Option<Source>) {
+    for (row, shown) in list.rows.iter_mut().enumerate() {
+        let source = source_of(list.id, row, loadout, None);
+        let magazine = match source {
+            Some(Source::Inventory(index)) => match loadout.inventory().get(index) {
+                Some(Item::Magazine(magazine)) => Some(magazine),
+                _ => None,
+            },
+            Some(Source::MagazineSlot(slot)) => {
+                loadout.rig().slots().get(slot).and_then(Option::as_ref)
+            }
+            _ => None,
+        };
+        let Some(magazine) = magazine else {
+            continue;
+        };
+        if source == loading {
+            shown.label = format!(
+                "{} {}/{} · Loading",
+                magazine.item(),
+                magazine.rounds(),
+                magazine.capacity()
+            );
+        } else {
+            shown.actions.push(RowAction {
+                label: "Load".to_owned(),
+                action: MenuAction::ItemAction(ItemAction::Load),
+                target: ActionTarget::AnotherRow,
+            });
+        }
+    }
+}
+
+/// The load command for the `Load` picked on row `magazine` of its list and then on row `boxed`
+/// of its list, or the status line saying why it cannot be sent: the second row is not an ammo
+/// box of the inventory, or its round is of another caliber than the magazine's.
+///
+/// # Errors
+///
+/// The status text: "Pick a magazine", "Pick an ammo box" or "Wrong caliber".
+pub fn load_command<'a>(
+    loadout: &Loadout,
+    lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    magazine: (ListId, usize),
+    boxed: (ListId, usize),
+) -> Result<InventoryCommand, &'static str> {
+    let target = source_of(magazine.0, magazine.1, loadout, None);
+    let held = match target {
+        Some(Source::Inventory(index)) => match loadout.inventory().get(index) {
+            Some(Item::Magazine(held)) => Some(held),
+            _ => None,
+        },
+        Some(Source::MagazineSlot(slot)) => {
+            loadout.rig().slots().get(slot).and_then(Option::as_ref)
+        }
+        _ => None,
+    };
+    let (Some(magazine), Some(target)) = (held, target) else {
+        return Err("Pick a magazine");
+    };
+    let Some(Source::Inventory(from)) = source_of(boxed.0, boxed.1, loadout, None) else {
+        return Err("Pick an ammo box");
+    };
+    let Some(Item::AmmoBox(held)) = loadout.inventory().get(from) else {
+        return Err("Pick an ammo box");
+    };
+    match lookup(held.round()).map(|def| &def.kind) {
+        Some(ItemKind::Round(spec)) if magazine.accepts(spec) => Ok(InventoryCommand::Load {
+            magazine: target,
+            from,
+        }),
+        _ => Err("Wrong caliber"),
+    }
 }
 
 /// The loot screen, left to right: the player's flat inventory and one container's flat
@@ -168,8 +248,11 @@ impl Entry {
         match item {
             Item::Weapon(_) => Self::new("Rifle", None, Some(source)),
             Item::Magazine(magazine) => Self::of_magazine(magazine, source),
-            Item::Rounds(stack) => Self::new(&stack.round, Some(stack.count), Some(source)),
-            Item::AmmoBox(_) => todo!("an ammo box row reads its round and count"),
+            Item::AmmoBox(held) => Self::new(
+                format!("{} box", held.round()),
+                Some(held.count()),
+                Some(source),
+            ),
             Item::Rig(rig) => Self::new(rig, None, Some(source)),
             Item::Other(id) => Self::new(id, None, Some(source)),
         }
@@ -667,7 +750,7 @@ magazine = { well = "rifle", caliber = "5.56x45", capacity = 30, slot = "rifle" 
 class = "consumable"
 size = [1, 1]
 weight = 0.01
-round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30 }
+round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30, box_size = 20 }
 
 [rig_mixed]
 class = "gear"

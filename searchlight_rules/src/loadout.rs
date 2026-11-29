@@ -234,15 +234,83 @@ impl Loadout {
     /// # Errors
     ///
     /// A [`LoadRefused`] when either place holds nothing or the wrong kind, the round is of
-    /// another caliber, or the magazine is full. A refused step changes nothing.
+    /// another caliber (or has no round definition through `lookup`), or the magazine is full.
+    /// A refused step changes nothing. A box emptied on the step that fills the magazine
+    /// reports [`LoadStep::BoxEmptied`].
     pub fn load_one<'a>(
         &mut self,
         magazine: Source,
         from: usize,
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     ) -> Result<LoadStep, LoadRefused> {
-        let _ = (magazine, from, lookup);
-        todo!("Loadout::load_one")
+        let held = self.inventory.get(from).ok_or(LoadRefused::NoSuchItem)?;
+        let target = self.magazine_at(magazine)?;
+        let Item::AmmoBox(held) = held else {
+            return Err(LoadRefused::NotABox);
+        };
+        match lookup(held.round()).map(|def| &def.kind) {
+            Some(ItemKind::Round(spec)) if target.accepts(spec) => {}
+            _ => return Err(LoadRefused::WrongCaliber),
+        }
+        if target.rounds() >= target.capacity() {
+            return Err(LoadRefused::Full);
+        }
+
+        let Some(Item::AmmoBox(held)) = self.inventory.get_mut(from) else {
+            unreachable!("the box was just found at this index");
+        };
+        let (round, more) = held.take_one();
+        let full = match magazine {
+            Source::Inventory(index) => match &mut self.inventory[index] {
+                Item::Magazine(target) => Self::load_round(target, round),
+                _ => unreachable!("the magazine was just found at this index"),
+            },
+            Source::MagazineSlot(slot) => {
+                let mut target = self
+                    .rig
+                    .take_slot(slot)
+                    .expect("the magazine was just found in this slot");
+                let full = Self::load_round(&mut target, round);
+                self.rig.put(slot, target);
+                full
+            }
+            _ => unreachable!("only the inventory and the rig hold a magazine to load"),
+        };
+        if !more {
+            self.inventory.remove(from);
+            return Ok(LoadStep::BoxEmptied);
+        }
+        Ok(if full {
+            LoadStep::MagazineFull
+        } else {
+            LoadStep::Loaded
+        })
+    }
+
+    /// Loads `round` onto `magazine`, which has room, and says whether it is now full.
+    fn load_round(magazine: &mut Magazine, round: ItemId) -> bool {
+        magazine
+            .load(round)
+            .expect("the magazine was checked to have room");
+        magazine.rounds() >= magazine.capacity()
+    }
+
+    /// The magazine in the inventory or a rig slot that `source` names.
+    fn magazine_at(&self, source: Source) -> Result<&Magazine, LoadRefused> {
+        match source {
+            Source::Inventory(index) => match self.inventory.get(index) {
+                Some(Item::Magazine(magazine)) => Ok(magazine),
+                Some(_) => Err(LoadRefused::NotAMagazine),
+                None => Err(LoadRefused::NoSuchItem),
+            },
+            Source::MagazineSlot(slot) => self
+                .rig
+                .slots()
+                .get(slot)
+                .and_then(Option::as_ref)
+                .ok_or(LoadRefused::NoSuchItem),
+            _ => Err(LoadRefused::NotAMagazine),
+        }
     }
 
     /// What `from` holds, if anything.
@@ -333,7 +401,6 @@ impl Loadout {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::RoundStack;
     use crate::item::ItemId;
     use crate::magazine::Magazine;
     use crate::rifle::{Rifle, Shot};
@@ -626,10 +693,11 @@ mod tests {
         match kind {
             0 => Item::Magazine(mag_of(&item, "rifle", 30, partial)),
             1 => Item::Other(id(&item)),
-            2 => Item::Rounds(RoundStack {
-                round: id(&item),
-                count: 5 + u32::try_from(n).unwrap(),
-            }),
+            2 => Item::AmmoBox(crate::test_support::ammo_box_of(
+                &item,
+                5 + u32::try_from(n).unwrap(),
+                1000,
+            )),
             3 => Item::Weapon(rifle_with(mag_of(
                 &format!("{item}_in"),
                 "rifle",
@@ -724,10 +792,7 @@ mod tests {
         let others = [
             bandage(),
             Item::Weapon(rifle_with(full("in_rifle"))),
-            Item::Rounds(RoundStack {
-                round: id("ball"),
-                count: 30,
-            }),
+            Item::AmmoBox(crate::test_support::ammo_box("ball", 20)),
             Item::Rig(id("spare_rig")),
         ];
         for item in others {
@@ -936,7 +1001,6 @@ mod tests {
                     rifle.magazine().rounds()
                 )),
                 Item::Magazine(m) => out.push(format!("mag {} {}", m.item(), m.rounds())),
-                Item::Rounds(stack) => out.push(format!("rounds {} {}", stack.round, stack.count)),
                 Item::AmmoBox(held) => out.push(format!("box {} {}", held.round(), held.count())),
                 Item::Rig(rig) => out.push(format!("rig {rig}")),
                 Item::Other(id) => out.push(format!("other {id}")),
@@ -1243,10 +1307,7 @@ mod tests {
             mag_item("m"),
             bandage(),
             Item::Weapon(rifle_with(full("in_rifle"))),
-            Item::Rounds(RoundStack {
-                round: id("ball"),
-                count: 30,
-            }),
+            Item::AmmoBox(crate::test_support::ammo_box("ball", 20)),
             Item::Other(id("no_such_definition")),
             Item::Rig(id("no_such_rig_definition")),
             Item::Rig(id("pack")),

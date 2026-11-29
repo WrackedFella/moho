@@ -28,8 +28,8 @@ use winit::window::{CursorGrabMode, Window};
 use moho_core::prefs::Prefs;
 use moho_ui_shell::host::input_of;
 use moho_ui_shell::{
-    Anchor, EngineSettings, ItemLists, ListId, MenuEvent, MenuItem, Routing, ScreenText, Slot,
-    UiLayers, UiShell, apply_engine_command, apply_engine_settings,
+    Anchor, EngineSettings, ItemLists, ListId, MenuEvent, MenuItem, Routing, RowRef, ScreenText,
+    Slot, UiLayers, UiShell, apply_engine_command, apply_engine_settings,
 };
 
 use crate::aim::{Magnification, aimed_fov_y, look_scale};
@@ -1356,7 +1356,9 @@ impl SearchlightGame {
         let sim = self.mode.sim();
         match sim.looted_remains() {
             Some(remains) => inventory::loot_lists(sim.loadout(), remains),
-            None => inventory::gear_lists(sim.loadout(), |id| sim.item_def(id)),
+            None => {
+                inventory::gear_lists_loading(sim.loadout(), |id| sim.item_def(id), sim.loading())
+            }
         }
     }
 
@@ -1469,6 +1471,30 @@ impl SearchlightGame {
         self.queued_inventory = Some(InventoryCommand::Wear { from });
     }
 
+    /// Queues the loading of the magazine on row `row` of list `list` from the box on row
+    /// `target`, for the next tick, or says on the status line why it cannot be. Like a move, one
+    /// command is sent per tick and a second request before it is sent is dropped.
+    fn queue_load(&mut self, magazine: (ListId, u32), target: &RowRef<MenuAction>) {
+        let MenuAction::Item(boxed) = target.item else {
+            return;
+        };
+        if let Some(pending) = self.queued_inventory {
+            tracing::debug!(?pending, "load dropped: one is already queued");
+            return;
+        }
+        let sim = self.mode.sim();
+        let row = |row: u32| usize::try_from(row).expect("a row index fits usize");
+        match inventory::load_command(
+            sim.loadout(),
+            |id| sim.item_def(id),
+            (magazine.0, row(magazine.1)),
+            (target.list, row(boxed)),
+        ) {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => self.stage.status = status.to_owned(),
+        }
+    }
+
     /// Answers what the player chose on the menu screens since the last call.
     fn answer_menu(&mut self, ctx: &mut EventContext<'_>) {
         let events = self.stage.shell().menu_mut().take_events();
@@ -1577,6 +1603,12 @@ impl SearchlightGame {
                     list,
                     ..
                 } => self.queue_wear(row, list),
+                MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(inventory::ItemAction::Load),
+                    item: MenuAction::Item(row),
+                    list,
+                    target: Some(target),
+                } => self.queue_load((list, row), &target),
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
                 | MenuEvent::Chosen(MenuAction::Item(_) | MenuAction::ItemAction(_)) => {}

@@ -38,8 +38,7 @@ fn item_items(item: &Item, weapon: &ItemId, out: &mut Vec<Carried>) {
     match item {
         Item::Weapon(rifle) => rifle_items(rifle, weapon, out),
         Item::Magazine(magazine) => magazine_items(magazine, out),
-        Item::Rounds(stack) => out.push((stack.round.clone(), stack.count)),
-        Item::AmmoBox(_) => todo!("an ammo box lists its round and count"),
+        Item::AmmoBox(held) => out.push((held.round().clone(), held.count())),
         Item::Rig(id) | Item::Other(id) => out.push((id.clone(), 1)),
     }
 }
@@ -83,7 +82,6 @@ pub fn remains_items(remains: &Remains, weapon: &ItemId) -> Vec<Carried> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::RoundStack;
 
     fn id(name: &str) -> ItemId {
         ItemId::new(name)
@@ -96,10 +94,7 @@ mod tests {
             backpack: Some(id("pack")),
             carried: vec![
                 Item::Other(id("rag")),
-                Item::Rounds(RoundStack {
-                    round: id("round"),
-                    count: 7,
-                }),
+                Item::AmmoBox(crate::test_support::ammo_box("round", 7)),
             ],
         };
 

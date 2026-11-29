@@ -1,7 +1,7 @@
 //! Starting kits: a rig, a rifle and magazines named by item id, resolved against item data.
 
 use crate::ballistics::{MIN_SPEED, RoundStats};
-use crate::inventory::{Item, Remains, RoundStack};
+use crate::inventory::{AmmoBox, AmmoBoxError, Item, Remains};
 use crate::item::{ItemDef, ItemId, ItemKind, SlotKind};
 use crate::loadout::Loadout;
 use crate::magazine::Magazine;
@@ -250,7 +250,7 @@ impl KitDef {
             let ItemKind::Round(spec_round) = &find(round)?.kind else {
                 return Err(wrong(round, "round"));
             };
-            if spec_round.caliber != spec.caliber {
+            if !Magazine::empty(magazine.clone(), spec).accepts(spec_round) {
                 return Err(KitError::RoundDoesNotFit {
                     round: round.clone(),
                     magazine: magazine.clone(),
@@ -323,10 +323,18 @@ impl KitDef {
                         return Err(fields());
                     };
                     rounds.insert(entry.item.clone(), spec_round.stats());
-                    Item::Rounds(RoundStack {
-                        round: entry.item.clone(),
-                        count,
-                    })
+                    let held =
+                        AmmoBox::new(entry.item.clone(), count, spec_round).map_err(|refused| {
+                            match refused {
+                                AmmoBoxError::OverBox { count, box_size } => KitError::OverBox {
+                                    id: entry.item.clone(),
+                                    count,
+                                    box_size,
+                                },
+                                _ => fields(),
+                            }
+                        })?;
+                    Item::AmmoBox(held)
                 }
                 _ => {
                     if entry.round.is_some() || entry.rounds.is_some() || entry.count.is_some() {
@@ -392,7 +400,7 @@ struct Parts {
 mod tests {
     use super::*;
     use crate::ballistics::Ballistics;
-    use crate::inventory::{Item, RoundStack};
+    use crate::inventory::Item;
     use crate::item::{ItemDef, ItemId, MagazineWell};
     use crate::test_support::id;
     use crate::weapon::{FireBehaviour, RifleDef, VelocityFactor};
@@ -419,18 +427,23 @@ mod tests {
             "round_ball": {
                 "class": "consumable", "size": [1, 1],
                 "round": {
-                    "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30
+                    "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
+                    "box_size": 20
                 }
             },
             "round_heavy": {
                 "class": "consumable", "size": [1, 1],
                 "round": {
-                    "caliber": "5.56x45", "muzzle_velocity": 800.0, "drag": 2.5, "damage": 55
+                    "caliber": "5.56x45", "muzzle_velocity": 800.0, "drag": 2.5, "damage": 55,
+                    "box_size": 20
                 }
             },
             "round_9mm": {
                 "class": "consumable", "size": [1, 1],
-                "round": {"caliber": "9mm", "muzzle_velocity": 400.0, "drag": 3.0, "damage": 20}
+                "round": {
+                    "caliber": "9mm", "muzzle_velocity": 400.0, "drag": 3.0, "damage": 20,
+                    "box_size": 20
+                }
             },
             "rig_chest": {"class": "gear", "size": [3, 2], "rig": {"magazine_slots": {"rifle": 3}}},
             "crowbar": {"class": "tool", "size": [1, 3], "condition": 100}
@@ -535,7 +548,7 @@ mod tests {
                     "class": "consumable", "size": [1, 1], "weight": 1.0,
                     "round": {
                         "caliber": "5.56x45", "muzzle_velocity": velocity,
-                        "drag": 1.0, "damage": 30
+                        "drag": 1.0, "damage": 30, "box_size": 20
                     }
                 }),
             ),
@@ -651,7 +664,10 @@ mod tests {
             id("round_slow_9mm"),
             serde_json::from_value(json!({
                 "class": "consumable", "size": [1, 1], "weight": 1.0,
-                "round": {"caliber": "9mm", "muzzle_velocity": 150.0, "drag": 1.0, "damage": 20}
+                "round": {
+                    "caliber": "9mm", "muzzle_velocity": 150.0, "drag": 1.0, "damage": 20,
+                    "box_size": 20
+                }
             }))
             .expect("the fixture round loads"),
         );
@@ -1027,10 +1043,7 @@ mod tests {
         assert_eq!(inventory[1], held("round_ball", 10));
         assert_eq!(
             inventory[2],
-            Item::Rounds(RoundStack {
-                round: id("round_ball"),
-                count: 20
-            })
+            Item::AmmoBox(crate::test_support::ammo_box("round_ball", 20))
         );
         assert_eq!(
             inventory[3],

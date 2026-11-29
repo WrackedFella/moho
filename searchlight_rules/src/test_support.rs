@@ -28,7 +28,13 @@ pub(crate) fn round_def(caliber: &str, box_size: u32, weight: f32) -> ItemDef {
 
 /// A box of `count` rounds of the 5.56x45 item `round`, whose full box holds 20.
 pub(crate) fn ammo_box(round: &str, count: u32) -> AmmoBox {
-    AmmoBox::new(id(round), count, &round_spec("5.56x45", 20)).expect("the test box is not empty")
+    ammo_box_of(round, count, 20)
+}
+
+/// A box of `count` rounds of the 5.56x45 item `round`, whose full box holds `box_size`.
+pub(crate) fn ammo_box_of(round: &str, count: u32, box_size: u32) -> AmmoBox {
+    AmmoBox::new(id(round), count, &round_spec("5.56x45", box_size))
+        .expect("the test box is neither empty nor over a full box")
 }
 
 pub(crate) fn id(text: &str) -> ItemId {

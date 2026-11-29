@@ -170,8 +170,7 @@ impl Magazine {
     /// Whether a round defined by `spec` is of the caliber this magazine takes.
     #[must_use]
     pub fn accepts(&self, spec: &RoundSpec) -> bool {
-        let _ = spec;
-        todo!("Magazine::accepts")
+        spec.caliber == self.caliber
     }
 
     /// Maximum rounds the magazine holds.

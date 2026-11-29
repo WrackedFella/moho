@@ -151,7 +151,7 @@ pub fn load_contributions(state: LoadState, slowed_scale: f32) -> Vec<Contributi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::{Item, RoundStack};
+    use crate::inventory::Item;
     use crate::item::ItemDef;
     use crate::rifle::Rifle;
     use crate::rig::Rig;
@@ -409,10 +409,7 @@ mod tests {
             .with_backpack(id("pack"))
             .with_inventory(vec![
                 ballast("bandage"),
-                Item::Rounds(RoundStack {
-                    round: id("ball"),
-                    count: 10,
-                }),
+                Item::AmmoBox(crate::test_support::ammo_box("ball", 10)),
                 Item::Magazine(mag_of("mag2", "rifle", 30, 4)),
                 Item::Rig(id("rig2")),
             ]);

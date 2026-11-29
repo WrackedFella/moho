@@ -142,7 +142,6 @@ struct RawRoundSpec {
     muzzle_velocity: f32,
     drag: f32,
     damage: u32,
-    #[serde(default)]
     box_size: u32,
 }
 
@@ -158,6 +157,9 @@ impl TryFrom<RawRoundSpec> for RoundSpec {
         }
         if raw.damage == 0 {
             return Err(RoundSpecError::Damage(raw.damage));
+        }
+        if raw.box_size == 0 {
+            return Err(RoundSpecError::BoxSize(raw.box_size));
         }
         Ok(Self {
             caliber: raw.caliber,
@@ -574,7 +576,8 @@ mod tests {
 
     fn round_section(muzzle_velocity: Value, drag: Value) -> Value {
         json!({
-            "caliber": "5.56x45", "muzzle_velocity": muzzle_velocity, "drag": drag, "damage": 30
+            "caliber": "5.56x45", "muzzle_velocity": muzzle_velocity, "drag": drag, "damage": 30,
+            "box_size": 20
         })
     }
 
@@ -755,7 +758,8 @@ mod tests {
             let item = parse(json!({
                 "class": "consumable", "size": [1, 1],
                 "round": {
-                    "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": damage
+                    "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": damage,
+                    "box_size": 20
                 }
             }))
             .unwrap_or_else(|e| panic!("a round with damage {damage} loads: {e}"));
@@ -779,7 +783,8 @@ mod tests {
     #[test]
     fn a_round_with_damage_0_is_refused_naming_the_field() {
         let text = round_error(json!({
-            "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 0
+            "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 0,
+            "box_size": 20
         }));
 
         assert!(text.contains("damage must be at least 1, got 0"), "{text}");

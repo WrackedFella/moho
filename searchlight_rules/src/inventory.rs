@@ -37,30 +37,36 @@ impl AmmoBox {
     ///
     /// [`AmmoBoxError::Empty`] for 0 rounds, [`AmmoBoxError::OverBox`] above `spec.box_size`.
     pub fn new(round: ItemId, count: u32, spec: &RoundSpec) -> Result<Self, AmmoBoxError> {
-        let _ = (round, count, spec);
-        todo!("AmmoBox::new")
+        if count == 0 {
+            return Err(AmmoBoxError::Empty);
+        }
+        if count > spec.box_size {
+            return Err(AmmoBoxError::OverBox {
+                count,
+                box_size: spec.box_size,
+            });
+        }
+        Ok(Self { round, count })
     }
 
     /// The round item in the box.
     #[must_use]
     pub fn round(&self) -> &ItemId {
-        todo!("AmmoBox::round")
+        &self.round
     }
 
     /// How many rounds the box holds.
     #[must_use]
     pub fn count(&self) -> u32 {
-        todo!("AmmoBox::count")
+        self.count
     }
-}
 
-/// A stack of loose rounds of one kind.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoundStack {
-    /// The round item.
-    pub round: ItemId,
-    /// How many rounds.
-    pub count: u32,
+    /// Takes the top round out of the box, leaving it with one fewer. Returns the round and
+    /// whether any remain; the caller removes a box that does not.
+    pub(crate) fn take_one(&mut self) -> (ItemId, bool) {
+        self.count -= 1;
+        (self.round.clone(), self.count > 0)
+    }
 }
 
 /// One thing carried.
@@ -70,8 +76,6 @@ pub enum Item {
     Weapon(Rifle),
     /// A magazine and the rounds in it.
     Magazine(Magazine),
-    /// Loose rounds.
-    Rounds(RoundStack),
     /// Rounds of one type in a box.
     AmmoBox(AmmoBox),
     /// A rig by item id. Carried, it is a plain item holding no magazines; only a worn rig
