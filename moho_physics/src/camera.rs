@@ -202,6 +202,47 @@ mod tests {
         assert!(!view.held_at_min, "{view:?}");
     }
 
+    #[test]
+    fn a_pivot_touching_a_wall_holds_the_eye_at_the_minimum() {
+        let world = world_with(&[wall_mesh(0.0)]);
+
+        let view = orbit_eye(&world, PIVOT, Vec3::Z, &orbit(3.0, 0.5, 0.2));
+
+        assert!(view.eye.distance(PIVOT - Vec3::Z * 0.5) < EPS, "{view:?}");
+        assert!(view.held_at_min, "{view:?}");
+    }
+
+    #[test]
+    fn a_zero_minimum_is_never_held_and_lets_a_wall_pull_the_eye_in() {
+        let open = world_with(&[wall_mesh(-20.0)]);
+        let walled = world_with(&[wall_mesh(-0.5)]);
+        let orbit = orbit(3.0, 0.0, 0.2);
+
+        let in_the_open = orbit_eye(&open, PIVOT, Vec3::Z, &orbit);
+        let against_a_wall = orbit_eye(&walled, PIVOT, Vec3::Z, &orbit);
+
+        assert!(
+            in_the_open.eye.distance(PIVOT - Vec3::Z * 3.0) < EPS,
+            "{in_the_open:?}"
+        );
+        assert!(!in_the_open.held_at_min, "{in_the_open:?}");
+        assert!(
+            against_a_wall.eye.distance(PIVOT - Vec3::Z * 0.3) < 1e-3,
+            "{against_a_wall:?}"
+        );
+        assert!(!against_a_wall.held_at_min, "{against_a_wall:?}");
+    }
+
+    #[test]
+    fn a_wall_just_beyond_the_distance_and_radius_leaves_the_full_distance() {
+        let world = world_with(&[wall_mesh(-3.3)]);
+
+        let view = orbit_eye(&world, PIVOT, Vec3::Z, &orbit(3.0, 0.5, 0.2));
+
+        assert!(view.eye.distance(PIVOT - Vec3::Z * 3.0) < EPS, "{view:?}");
+        assert!(!view.held_at_min, "{view:?}");
+    }
+
     fn bits(v: Vec3) -> [u32; 3] {
         v.to_array().map(f32::to_bits)
     }
