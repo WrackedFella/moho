@@ -1990,3 +1990,34 @@ fn a_zero_yaw_with_yaw_shares_on_idle_is_bit_equal_to_the_plain_pose() {
 
     assert_eq!(bits_of(&held, &model), bits_of(&idling, &model));
 }
+
+#[test]
+fn the_chest_lands_at_the_aim_yaw_under_a_scaled_ancestor_while_a_step_turns_the_hips() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        step: true,
+        extra_spine: 2,
+        scaled_pelvis: true,
+        ..HumanoidSpec::default()
+    });
+    let stepping = advanced(&model, "step", 50);
+    let chain = spine_chain(&model, 0.0, 1.0 / 3.0);
+
+    let held = turning(&stepping, chain.clone(), 0.0, 0.0).pose(&model);
+    let yawed = turning(&stepping, chain, -0.7, 0.0).pose(&model);
+
+    assert!(
+        twist_of(&model, &held, "pelvis") < -degrees(10.0),
+        "the pelvis is turned by the step"
+    );
+    let tolerance = 1e-4;
+    let at_zero = twist_of(&model, &held, "spine_03");
+    assert!(
+        at_zero.abs() <= tolerance,
+        "chest twist at yaw 0: {at_zero}"
+    );
+    let at_yaw = twist_of(&model, &yawed, "spine_03");
+    assert!(
+        (at_yaw + 0.7).abs() <= tolerance,
+        "chest twist at yaw -0.7: {at_yaw}"
+    );
+}

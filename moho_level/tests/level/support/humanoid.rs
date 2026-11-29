@@ -108,6 +108,8 @@ pub struct HumanoidSpec {
     /// Writes `spine_01` and `spine_02` with rest rotations (see `rested_rotation`): a turn
     /// about +Y mixed with a tilt, so the chest's rest rotation is not the identity.
     pub tilted_rest: bool,
+    /// Writes `pelvis` with a uniform scale of 0.01, so every bone below it has a scaled ancestor.
+    pub scaled_pelvis: bool,
 }
 
 /// How far the `spine_twist` clip turns `spine_01` about +Y, in radians.
@@ -532,6 +534,9 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
     for walk_index in (0..count).rev() {
         let def = &defs[walk_index];
         let mut node = json!({ "name": def.name, "translation": def.translation });
+        if spec.scaled_pelvis && walk_index == PELVIS {
+            node["scale"] = json!([0.01, 0.01, 0.01]);
+        }
         if spec.tilted_rest
             && let Some(rotation) = rested_rotation(&def.name)
         {
@@ -588,8 +593,8 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
 /// The twist about +Y, in radians within (-pi, pi], of `posed`'s rotation relative to `rest`'s
 /// (the swing-twist twist of `posed * rest^-1`, taking the shorter way round).
 pub fn twist_from_rest(posed: Affine3A, rest: Affine3A) -> f32 {
-    let posed = Quat::from_mat3a(&posed.matrix3).normalize();
-    let rest = Quat::from_mat3a(&rest.matrix3).normalize();
+    let posed = posed.to_scale_rotation_translation().1;
+    let rest = rest.to_scale_rotation_translation().1;
     let delta = posed * rest.inverse();
     let (w, y) = if delta.w < 0.0 {
         (-delta.w, -delta.y)
