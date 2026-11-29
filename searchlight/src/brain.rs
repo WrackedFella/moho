@@ -487,15 +487,19 @@ mod tests {
 
     #[test]
     fn the_default_lift_range_is_ten_metres_and_grading_leaves_it_alone() {
-        let base = EnemyTuning::default();
+        let default = EnemyTuning::default();
+        let base = EnemyTuning {
+            lift_range: 7.0,
+            ..default
+        };
 
         let graded: Vec<f32> = Grade::LADDER
             .into_iter()
             .map(|grade| base.graded(grade).lift_range)
             .collect();
 
-        assert_eq!(base.lift_range, 10.0);
-        assert!(graded.iter().all(|&range| range == 10.0), "{graded:?}");
+        assert_eq!(default.lift_range, 10.0);
+        assert!(graded.iter().all(|&range| range == 7.0), "{graded:?}");
     }
 
     #[test]

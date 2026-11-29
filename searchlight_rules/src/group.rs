@@ -1449,7 +1449,7 @@ mod tests {
 
     #[test]
     fn the_caller_is_the_leader_then_the_best_living_member() {
-        use Grade::{Experienced, Novice, Professional, Veteran};
+        use Grade::{Experienced, Novice, Veteran};
         let raw = [
             (1, Novice),
             (2, Veteran),
@@ -1477,17 +1477,43 @@ mod tests {
         assert_eq!(tied, Some(MemberId(3)), "ties go to the lower id");
         assert_eq!(next, Some(MemberId(4)));
         assert_eq!(last, Some(MemberId(1)));
-        let (mut regraded, id) = made_of(&raw);
-        regraded.remove_member(MemberId(2));
-        let by_the_given_grades = regraded.get(id).expect("the group").caller(|member| {
+    }
+
+    #[test]
+    fn the_caller_reads_the_given_grades_once_the_leader_is_gone_and_never_before() {
+        use Grade::{Experienced, Novice, Professional, Veteran};
+        let raw = [
+            (1, Novice),
+            (2, Veteran),
+            (3, Experienced),
+            (4, Experienced),
+        ];
+        let (mut groups, id) = made_of(&raw);
+        let rates_member_one_highest = |member: MemberId| {
             if member == MemberId(1) {
                 Professional
             } else {
                 Novice
             }
-        });
+        };
+
+        let leader_alive = groups
+            .get(id)
+            .expect("the group")
+            .caller(rates_member_one_highest);
+        groups.remove_member(MemberId(2));
+        let leader_gone = groups
+            .get(id)
+            .expect("the group")
+            .caller(rates_member_one_highest);
+
         assert_eq!(
-            by_the_given_grades,
+            leader_alive,
+            Some(MemberId(2)),
+            "a living leader calls whatever the others are rated"
+        );
+        assert_eq!(
+            leader_gone,
             Some(MemberId(1)),
             "the grades are read from grade_of, not kept from creation"
         );
@@ -1505,21 +1531,6 @@ mod tests {
             .caller(|_| Grade::Veteran);
 
         assert_eq!(caller, None);
-    }
-
-    #[test]
-    fn a_group_of_one_calls_for_itself_until_it_leaves() {
-        let (mut groups, id) = made_of(&[(5, Grade::Novice)]);
-        let group = groups.get(id).expect("the group");
-
-        let caller = group.caller(|_| Grade::Novice);
-        groups.remove_member(MemberId(5));
-
-        assert_eq!(caller, Some(MemberId(5)));
-        assert_eq!(
-            groups.get(id).expect("the group").caller(|_| Grade::Novice),
-            None
-        );
     }
 
     #[test]

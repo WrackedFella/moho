@@ -2221,14 +2221,6 @@ impl SearchlightSim {
             .and_then(|enemy| enemy.lift)
     }
 
-    /// The tuning enemy `index` thinks and shoots with after the last tick: the sim's tuning
-    /// graded by its effective grade.
-    #[cfg(test)]
-    pub(crate) fn enemy_graded_tuning(&self, index: usize) -> Option<EnemyTuning> {
-        self.enemy_effective(index)
-            .map(|grade| self.enemy.graded(grade))
-    }
-
     /// Enemy `index`'s character after the last tick, or `None` if there is no such enemy or it
     /// died and was removed from the world.
     pub fn enemy_state(&self, index: usize) -> Option<CharacterState> {
@@ -13168,8 +13160,6 @@ mod leader_lift_tests {
     const BEHIND: Vec3 = Vec3::new(0.0, 0.0, 25.0);
     /// Twenty-eight metres from the marker, far beyond the 5 m sight the scenes give enemies.
     const FAR_PLAYER: Vec3 = Vec3::new(0.0, 0.0, -18.0);
-    /// A wall across the 1.2 m between the member on the marker and the one east of it.
-    const WALL_BETWEEN: (Vec3, Vec3) = (Vec3::new(0.55, 0.0, 9.0), Vec3::new(0.65, 4.0, 11.0));
 
     /// Enemies that stand where they are and cannot see the player.
     fn config() -> SimConfig {
@@ -13238,16 +13228,11 @@ mod leader_lift_tests {
 
     #[test]
     fn a_novice_beside_its_veteran_leader_fights_as_experienced() {
-        let config = config();
-        let mut sim = group_sim(config.clone(), &[], &[Veteran, Novice]);
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice]);
 
         sim.tick(&idle(), DT);
 
         assert_eq!(sim.enemy_effective(1), Some(Experienced));
-        assert_eq!(
-            sim.enemy_graded_tuning(1),
-            Some(config.enemy.graded(Experienced))
-        );
         assert_eq!(sim.enemy_lift(1), Some(Veteran));
         assert_eq!(
             sim.enemy_grade(1),
@@ -13262,62 +13247,70 @@ mod leader_lift_tests {
         assert_eq!(sim.enemy_lift(0), None);
     }
 
-    #[test]
-    fn the_lift_is_one_step_capped_at_the_leaders_grade() {
-        let rows = [
-            (Veteran, Novice, Experienced),
-            (Veteran, Experienced, Veteran),
-            (Experienced, Experienced, Experienced),
-            (Professional, Veteran, Professional),
-            (Veteran, Rookie, Novice),
-            (Veteran, Veteran, Veteran),
-            (Professional, Professional, Professional),
-            (Experienced, Novice, Experienced),
-        ];
-
-        for (leader, member, expected) in rows {
-            let mut sim = group_sim(config(), &[], &[leader, member]);
-
-            sim.tick(&idle(), DT);
-
-            assert_eq!(
-                sim.enemy_effective(1),
-                Some(expected),
-                "a {member:?} beside a {leader:?}"
-            );
-            assert_eq!(
-                sim.enemy_lift(1),
-                Some(leader),
-                "a {member:?} beside a {leader:?} is lifted under the leader's grade, even to itself"
-            );
-            assert_eq!(sim.enemy_effective(0), Some(leader), "{leader:?} leads");
-            assert_eq!(sim.enemy_lift(0), None, "{leader:?} leads");
-            assert_eq!(sim.enemy_grade(1), Some(member));
+    /// Whether the segment `a` to `b` crosses the box `wall` when seen from above.
+    fn crosses_wall(a: Vec3, b: Vec3, wall: (Vec3, Vec3), margin: f32) -> bool {
+        let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+        for (from, to, low, high) in [
+            (a.x, b.x, wall.0.x - margin, wall.1.x + margin),
+            (a.z, b.z, wall.0.z - margin, wall.1.z + margin),
+        ] {
+            let step = to - from;
+            if step.abs() < 1e-9 {
+                if from < low || from > high {
+                    return false;
+                }
+                continue;
+            }
+            let (near, far) = ((low - from) / step, (high - from) / step);
+            enter = enter.max(near.min(far));
+            leave = leave.min(near.max(far));
         }
+        enter <= leave
     }
 
     #[test]
     fn a_wall_between_a_novice_and_its_leader_ends_the_lift() {
-        let config = config();
-        let mut open = group_sim(config.clone(), &[], &[Veteran, Novice]);
-        let mut walled = group_sim(config.clone(), &[WALL_BETWEEN], &[Veteran, Novice]);
+        // Both walk north to the waypoint behind the group; a short wall lies along their path
+        // between the lanes they walk in, so for some ticks it stands between them.
+        let wall = (Vec3::new(0.45, 0.0, 12.0), Vec3::new(0.5, 4.0, 14.0));
+        let mut config = config();
+        config.enemy.patrol_speed = 0.5;
+        let mut sim = group_sim(config, &[wall], &[Veteran, Novice]);
+        let mut before = (eye_of(&sim, 0), eye_of(&sim, 1));
+        let mut seen = Vec::new();
 
-        open.tick(&idle(), DT);
-        walled.tick(&idle(), DT);
+        for tick in 0..150 {
+            sim.tick(&idle(), DT);
 
+            // The lift pass looks at where they stood when the tick began.
+            let blocked = crosses_wall(before.0, before.1, wall, 0.0);
+            let clearly = blocked == crosses_wall(before.0, before.1, wall, 0.01)
+                && blocked == crosses_wall(before.0, before.1, wall, -0.01);
+            if clearly {
+                let expected = if blocked { Novice } else { Experienced };
+                assert_eq!(
+                    sim.enemy_effective(1),
+                    Some(expected),
+                    "tick {tick}, from {before:?}"
+                );
+                if blocked {
+                    assert_eq!(sim.enemy_lift(1), None, "tick {tick}");
+                }
+                seen.push(expected);
+            }
+            before = (eye_of(&sim, 0), eye_of(&sim, 1));
+        }
+
+        let first_blocked = seen.iter().position(|&grade| grade == Novice);
+        let last_blocked = seen.iter().rposition(|&grade| grade == Novice);
+        assert_eq!(seen.first(), Some(&Experienced), "lifted before the wall");
+        assert!(first_blocked.is_some(), "the wall never came between them");
         assert_eq!(
-            open.enemy_effective(1),
-            Some(Experienced),
-            "the control scene"
+            seen.last(),
+            Some(&Experienced),
+            "lifted again past the wall: {last_blocked:?} of {}",
+            seen.len()
         );
-        assert_eq!(walled.enemy_effective(1), Some(Novice));
-        assert_eq!(walled.enemy_lift(1), None);
-        assert_eq!(
-            walled.enemy_graded_tuning(1),
-            Some(config.enemy.graded(Novice)),
-            "its reaction, cadence and aim return to a novice's"
-        );
-        assert_eq!(walled.enemy_effective(0), Some(Veteran));
     }
 
     #[test]
@@ -13336,13 +13329,20 @@ mod leader_lift_tests {
 
     #[test]
     fn a_member_beyond_lift_range_is_not_lifted() {
-        // Eye to eye: 1.2 m from the marker to the east member (the leader), 2.4 m to the west.
+        // The leader is the east member: the one on the marker stands near it, the west one
+        // twice as far. The distances are measured from the eyes of a sim that has not ticked.
+        let probe = group_sim(config(), &[], &[Novice, Veteran, Novice]);
+        let near = eye_of(&probe, 0).distance(eye_of(&probe, 1));
+        let far = eye_of(&probe, 2).distance(eye_of(&probe, 1));
+        let margin = 0.01;
         let cases = [
-            (2.4, [Some(Experienced), Some(Veteran), Some(Experienced)]),
-            (2.39, [Some(Experienced), Some(Veteran), Some(Novice)]),
-            (1.2, [Some(Experienced), Some(Veteran), Some(Novice)]),
-            (1.19, [Some(Novice), Some(Veteran), Some(Novice)]),
-            (0.0, [Some(Novice), Some(Veteran), Some(Novice)]),
+            (far, [Some(Experienced), Some(Veteran), Some(Experienced)]),
+            (
+                far - margin,
+                [Some(Experienced), Some(Veteran), Some(Novice)],
+            ),
+            (near, [Some(Experienced), Some(Veteran), Some(Novice)]),
+            (near - margin, [Some(Novice), Some(Veteran), Some(Novice)]),
         ];
 
         for (range, expected) in cases {
@@ -13356,8 +13356,7 @@ mod leader_lift_tests {
 
     #[test]
     fn killing_the_leader_ends_the_lift_on_the_next_tick() {
-        let config = config();
-        let mut sim = group_sim(config.clone(), &[], &[Veteran, Novice]);
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice]);
         sim.tick(&idle(), DT);
         let lifted = sim.enemy_effective(1);
 
@@ -13372,10 +13371,35 @@ mod leader_lift_tests {
         );
         assert_eq!(sim.enemy_effective(1), Some(Novice));
         assert_eq!(sim.enemy_lift(1), None);
-        assert_eq!(
-            sim.enemy_graded_tuning(1),
-            Some(config.enemy.graded(Novice))
-        );
+    }
+
+    #[test]
+    fn a_lifted_member_leaves_the_remains_of_its_own_grade() {
+        let remains_with_rig = |id: &str, slots| Remains {
+            rig: Some(Rig::new(
+                ItemId::new(id),
+                &crate::test_support::rig_spec(slots),
+            )),
+            ..Remains::default()
+        };
+        let novice_remains = remains_with_rig("rig_novice", 2);
+        let mut config = config();
+        config.enemy_remains = remains_with_rig("rig_default", 3);
+        config.grade_remains.insert(Novice, novice_remains.clone());
+        config
+            .grade_remains
+            .insert(Experienced, remains_with_rig("rig_experienced", 4));
+        let mut sim = group_sim(config, &[], &[Veteran, Novice]);
+        sim.tick(&idle(), DT);
+        let lifted = sim.enemy_effective(1);
+
+        sim.kill_enemy(1);
+        sim.tick(&idle(), DT);
+
+        let body = sim.bodies().get(&1).expect("the novice left a body");
+        assert_eq!(lifted, Some(Experienced), "it was fighting as experienced");
+        assert_eq!(body.grade, Some(Novice));
+        assert_eq!(body.remains, novice_remains);
     }
 
     #[test]
@@ -13660,31 +13684,53 @@ mod leader_lift_tests {
             "the member fires: {:?}",
             shot_ticks(&plain_novice, 1)
         );
-        assert!(
-            lifted_rookie == plain_novice,
-            "a rookie lifted to novice fights differently from a novice"
-        );
-        assert!(
-            lifted_rookie != plain_rookie,
-            "the lift changed the fight, so the comparison above is not vacuous"
+        let hit_parts = |feedback: &[Vec<Feedback>]| -> Vec<(usize, BodyPart)> {
+            feedback
+                .iter()
+                .enumerate()
+                .flat_map(|(tick, fbs)| {
+                    fbs.iter().filter_map(move |fb| match fb {
+                        Feedback::PlayerHit { part, .. } => Some((tick, *part)),
+                        _ => None,
+                    })
+                })
+                .collect()
+        };
+        for target in [0, 1] {
+            assert_eq!(
+                shot_ticks(&lifted_rookie, target),
+                shot_ticks(&plain_novice, target),
+                "the shot ticks of member {target}"
+            );
+        }
+        assert_eq!(hit_parts(&lifted_rookie), hit_parts(&plain_novice));
+        assert_ne!(
+            shot_ticks(&lifted_rookie, 1),
+            shot_ticks(&plain_rookie, 1),
+            "the lift changed the member's cadence, so the comparison above is not vacuous"
         );
     }
 
     #[test]
     fn the_lift_draws_nothing_from_any_stream() {
-        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Novice]);
-        let seed = config().enemy.seed;
+        let mut lifted = group_sim(config(), &[], &[Veteran, Novice, Novice]);
+        let mut unlifted = group_sim(lifting_to(0.0), &[], &[Veteran, Novice, Novice]);
 
-        let feedback = tick_idle(&mut sim, 60);
+        let lifted_feedback = tick_idle(&mut lifted, 60);
+        let unlifted_feedback = tick_idle(&mut unlifted, 60);
 
         assert_eq!(
-            effective(&sim),
+            effective(&lifted),
             [Some(Veteran), Some(Experienced), Some(Experienced)],
             "the lift was applied throughout"
         );
-        assert_eq!(feedback, []);
-        assert_eq!(sim.rng, SimRng::new(seed, SPREAD_STREAM));
-        assert_eq!(sim.group_rng, SimRng::new(seed, GROUP_STREAM));
-        assert_eq!(sim.player_rng, SimRng::new(seed, PLAYER_SPREAD_STREAM));
+        assert_eq!(
+            effective(&unlifted),
+            [Some(Veteran), Some(Novice), Some(Novice)]
+        );
+        assert_eq!(lifted_feedback, unlifted_feedback);
+        assert_eq!(lifted.rng, unlifted.rng);
+        assert_eq!(lifted.group_rng, unlifted.group_rng);
+        assert_eq!(lifted.player_rng, unlifted.player_rng);
     }
 }

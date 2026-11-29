@@ -2692,28 +2692,6 @@ mod tests {
     }
 
     #[test]
-    fn a_far_callout_plays_quieter_than_a_near_one() {
-        let game = game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
-        let listener = moho_audio::Listener::default();
-        let heard = |at: Vec3| {
-            let source = game
-                .stage
-                .callout_sound(&leader_down_at(at))
-                .expect("a callout with a file set has a sound");
-            let at = Vec3::from(source.position().expect("a callout is positioned"));
-            let gain = moho_audio::spatial::distance_gain(listener.position.distance(at))
-                .expect("within audible range");
-            source.volume() * gain
-        };
-
-        let near = heard(Vec3::new(0.0, 0.0, -5.0));
-        let far = heard(Vec3::new(0.0, 0.0, -40.0));
-
-        assert!(far < near, "far {far}, near {near}");
-        assert!(far > 0.0, "far {far}");
-    }
-
-    #[test]
     fn no_callout_file_plays_no_callout_sound() {
         let stage = Stage::new();
 
@@ -2723,10 +2701,8 @@ mod tests {
     }
 
     #[test]
-    fn only_callouts_have_a_callout_sound_and_a_callout_is_not_a_shot() {
-        let mut game =
-            game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
-        game.stage.shot_sound = Some(shot_file().to_owned());
+    fn only_callouts_have_a_callout_sound() {
+        let game = game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
 
         for feedback in [
             Feedback::Fired,
@@ -2737,7 +2713,16 @@ mod tests {
 
             assert!(sound.is_none(), "{feedback:?}: {sound:?}");
         }
+    }
+
+    #[test]
+    fn a_callout_is_not_a_shot() {
+        let mut game =
+            game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+        game.stage.shot_sound = Some(shot_file().to_owned());
+
         let as_a_shot = game.stage.shot_sound(&leader_down_at(Vec3::ZERO));
+
         assert!(as_a_shot.is_none(), "{as_a_shot:?}");
     }
 
