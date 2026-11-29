@@ -528,9 +528,14 @@ impl StanceInput {
         }
     }
 
-    /// Drops the intent the engine did not take: the stance went from `before` to `after`.
-    fn refuse(&mut self, before: Posture, after: Posture) {
-        self.intent = refused(self.intent, before, after);
+    /// Drops the intent the engine did not take: the body was in `before` at the start of the
+    /// tick and its stance is `after` at the end. A leg that was still running is waited out, not
+    /// judged.
+    fn refuse(&mut self, before: &moho_physics::CharacterState, after: Posture) {
+        let (from, stance) = (posture(before.from), posture(before.stance));
+        if !self.intent.awaits_leg(from, stance) {
+            self.intent = refused(self.intent, stance, after);
+        }
     }
 
     /// Records the sprint and jump levels of a tick that read no stance keys (the player is
@@ -803,8 +808,6 @@ impl PlayerBody {
     }
 }
 
-/// A target standing on the floor point `spawn` as target number `index`. With a route and a
-/// grade it is an enemy of that grade, facing the nearest waypoint; without, a dummy.
 /// `body` as a target has it: targets are never asked to lie down, so they have no prone stature.
 fn standing_or_crouching_only(body: CharacterBody) -> CharacterBody {
     CharacterBody {
@@ -813,6 +816,8 @@ fn standing_or_crouching_only(body: CharacterBody) -> CharacterBody {
     }
 }
 
+/// A target standing on the floor point `spawn` as target number `index`. With a route and a
+/// grade it is an enemy of that grade, facing the nearest waypoint; without, a dummy.
 fn new_target(
     world: &mut PhysicsWorld,
     index: usize,
@@ -1053,12 +1058,7 @@ impl SearchlightSim {
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
         let movement = self.stance_input.command(command, self.is_standing());
-        let before_state = self.player();
-        let before = before_state.stance;
-        let waiting = self
-            .stance_input
-            .intent
-            .awaits_leg(posture(before_state.from), posture(before));
+        let before = self.player();
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command, pool);
@@ -1076,10 +1076,8 @@ impl SearchlightSim {
         self.world
             .move_character(self.player, &movement, &settings, dt)
             .expect("the sim never removes the player");
-        if !waiting {
-            self.stance_input
-                .refuse(posture(before), posture(self.player().stance));
-        }
+        self.stance_input
+            .refuse(&before, posture(self.player().stance));
         // Before the world steps, which is when volumes take effect, so the volumes follow the
         // body through its stance legs.
         self.apply_player_volumes();

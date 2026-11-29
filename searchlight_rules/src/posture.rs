@@ -242,9 +242,7 @@ impl StanceIntent {
         };
         StanceIntent { wants }
     }
-}
 
-impl StanceIntent {
     /// Whether a leg from `from` to `stance` still running is waited out rather than judged for
     /// refusal: the engine starts no new leg until the running one settles, unless the wish is
     /// to turn it back to `from`, so a wish for a stance two steps away is not a refused one.
@@ -305,12 +303,8 @@ pub struct PartPose {
 /// head, arms beside the torso and legs trailing behind, no two boxes overlapping in plan.
 #[must_use]
 pub fn pose(stance: Stance) -> [PartPose; 6] {
-    let part = |x: f32, y: f32, half: [f32; 3]| PartPose {
-        offset: Vec3::new(x, y, 0.0),
-        rotation: Quat::IDENTITY,
-        half_extents: Vec3::from(half),
-    };
-    let lying = |x: f32, y: f32, z: f32, half: [f32; 3]| PartPose {
+    // A box centred at (x, y, z) from the feet, z along the facing.
+    let part = |x: f32, y: f32, z: f32, half: [f32; 3]| PartPose {
         offset: Vec3::new(x, y, z),
         rotation: Quat::IDENTITY,
         half_extents: Vec3::from(half),
@@ -318,31 +312,31 @@ pub fn pose(stance: Stance) -> [PartPose; 6] {
     match stance {
         // The dummy body: the hull is 1.83 m tall and its legs reach the feet.
         Stance::Standing => [
-            part(0.0, 1.635, [0.12, 0.12, 0.12]),
-            part(0.0, 1.165, [0.2, 0.35, 0.12]),
-            part(0.3, 1.165, [0.1, 0.3, 0.1]),
-            part(-0.3, 1.165, [0.1, 0.3, 0.1]),
-            part(0.12, 0.4075, [0.1, 0.4075, 0.1]),
-            part(-0.12, 0.4075, [0.1, 0.4075, 0.1]),
+            part(0.0, 1.635, 0.0, [0.12, 0.12, 0.12]),
+            part(0.0, 1.165, 0.0, [0.2, 0.35, 0.12]),
+            part(0.3, 1.165, 0.0, [0.1, 0.3, 0.1]),
+            part(-0.3, 1.165, 0.0, [0.1, 0.3, 0.1]),
+            part(0.12, 0.4075, 0.0, [0.1, 0.4075, 0.1]),
+            part(-0.12, 0.4075, 0.0, [0.1, 0.4075, 0.1]),
         ],
         // Inside the 1.15 m hull, the head around the 1.05 m eye, the parts stacked with no gap.
         Stance::Crouched => [
-            part(0.0, 1.025, [0.12, 0.12, 0.12]),
-            part(0.0, 0.655, [0.2, 0.25, 0.12]),
-            part(0.3, 0.655, [0.1, 0.2, 0.1]),
-            part(-0.3, 0.655, [0.1, 0.2, 0.1]),
-            part(0.12, 0.2025, [0.1, 0.2025, 0.1]),
-            part(-0.12, 0.2025, [0.1, 0.2025, 0.1]),
+            part(0.0, 1.025, 0.0, [0.12, 0.12, 0.12]),
+            part(0.0, 0.655, 0.0, [0.2, 0.25, 0.12]),
+            part(0.3, 0.655, 0.0, [0.1, 0.2, 0.1]),
+            part(-0.3, 0.655, 0.0, [0.1, 0.2, 0.1]),
+            part(0.12, 0.2025, 0.0, [0.1, 0.2025, 0.1]),
+            part(-0.12, 0.2025, 0.0, [0.1, 0.2025, 0.1]),
         ],
         // Inside the 0.5 m tall, 0.5 m wide, 1.8 m long hull centred on the origin.
         Stance::Prone => [
-            lying(0.0, 0.3, 0.65, [0.12, 0.12, 0.12]),
-            lying(0.0, 0.25, 0.24, [0.12, 0.12, 0.29]),
+            part(0.0, 0.3, 0.65, [0.12, 0.12, 0.12]),
+            part(0.0, 0.25, 0.24, [0.12, 0.12, 0.29]),
             // Low at the torso's sides, so the torso centre is not shielded from a shot from the side.
-            lying(0.19, 0.17, 0.24, [0.06, 0.04, 0.27]),
-            lying(-0.19, 0.17, 0.24, [0.06, 0.04, 0.27]),
-            lying(0.1, 0.15, -0.475, [0.08, 0.12, 0.425]),
-            lying(-0.1, 0.15, -0.475, [0.08, 0.12, 0.425]),
+            part(0.19, 0.17, 0.24, [0.06, 0.04, 0.27]),
+            part(-0.19, 0.17, 0.24, [0.06, 0.04, 0.27]),
+            part(0.1, 0.15, -0.475, [0.08, 0.12, 0.425]),
+            part(-0.1, 0.15, -0.475, [0.08, 0.12, 0.425]),
         ],
     }
 }
