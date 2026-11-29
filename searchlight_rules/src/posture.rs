@@ -186,6 +186,137 @@ pub fn leaned_parts(lean: Lean, tuning: &LeanTuning, head_rise: f32) -> [PartOff
     })
 }
 
+/// What the body is doing: standing, crouched or lying prone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stance {
+    #[default]
+    Standing,
+    Crouched,
+    Prone,
+}
+
+/// A key that changes the stance the player wants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StanceKey {
+    /// The crouch key went down.
+    Crouch,
+    /// Jump went down.
+    Jump,
+    /// The sprint key went down: held this tick and not the last.
+    Sprint,
+}
+
+/// The stance the player wants, which the body works toward. Sim state, never derived: it is
+/// saved with the rest of the sim.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StanceIntent {
+    wants: Stance,
+}
+
+impl StanceIntent {
+    /// An intent for `wants`.
+    #[must_use]
+    pub fn new(wants: Stance) -> Self {
+        Self { wants }
+    }
+
+    /// The stance wanted.
+    #[must_use]
+    pub fn wants(self) -> Stance {
+        self.wants
+    }
+
+    /// This intent after `key`: the stance table, read from the stance wanted, so a key pressed
+    /// mid-change heads for its new target from where the body is.
+    #[must_use]
+    pub fn press(self, key: StanceKey) -> StanceIntent {
+        let wants = match (self.wants, key) {
+            (Stance::Standing | Stance::Prone, StanceKey::Crouch) => Stance::Crouched,
+            (Stance::Crouched, StanceKey::Crouch) | (_, StanceKey::Jump | StanceKey::Sprint) => {
+                Stance::Standing
+            }
+        };
+        StanceIntent { wants }
+    }
+}
+
+/// `intent` after the engine was asked for it from `before` and the body ended the tick in
+/// `after`: a leg the engine did not start leaves the intent at the stance the body is in, so a
+/// refused leg is not retried; every other intent stands.
+#[must_use]
+pub fn refused(intent: StanceIntent, before: Stance, after: Stance) -> StanceIntent {
+    if intent.wants != before && after == before {
+        StanceIntent::new(after)
+    } else {
+        intent
+    }
+}
+
+/// How long the stance legs take and how much each stance slows walking.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StanceTuning {
+    /// Seconds of a leg between standing and crouched.
+    pub crouch_seconds: f32,
+    /// Seconds of a leg between crouched and prone.
+    pub prone_seconds: f32,
+    /// Fraction of walking speed while crouched.
+    pub crouch_speed_factor: f32,
+    /// Fraction of walking speed while prone.
+    pub crawl_speed_factor: f32,
+}
+
+/// One body part's box in the body's facing frame (faces +Z at yaw 0, left is +X), its centre
+/// measured from the feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartPose {
+    pub offset: Vec3,
+    pub rotation: Quat,
+    pub half_extents: Vec3,
+}
+
+/// The six part boxes of `stance`, in [`BodyPart::ALL`] order. [`Stance::Prone`] reads as the
+/// crouched row: no key asks for it yet.
+#[must_use]
+pub fn pose(stance: Stance) -> [PartPose; 6] {
+    let part = |x: f32, y: f32, half: [f32; 3]| PartPose {
+        offset: Vec3::new(x, y, 0.0),
+        rotation: Quat::IDENTITY,
+        half_extents: Vec3::from(half),
+    };
+    match stance {
+        // The dummy body: the hull is 1.83 m tall and its legs reach the feet.
+        Stance::Standing => [
+            part(0.0, 1.635, [0.12, 0.12, 0.12]),
+            part(0.0, 1.165, [0.2, 0.35, 0.12]),
+            part(0.3, 1.165, [0.1, 0.3, 0.1]),
+            part(-0.3, 1.165, [0.1, 0.3, 0.1]),
+            part(0.12, 0.4075, [0.1, 0.4075, 0.1]),
+            part(-0.12, 0.4075, [0.1, 0.4075, 0.1]),
+        ],
+        // Inside the 1.15 m hull, the head around the 1.05 m eye, the parts stacked with no gap.
+        Stance::Crouched | Stance::Prone => [
+            part(0.0, 1.025, [0.12, 0.12, 0.12]),
+            part(0.0, 0.655, [0.2, 0.25, 0.12]),
+            part(0.3, 0.655, [0.1, 0.2, 0.1]),
+            part(-0.3, 0.655, [0.1, 0.2, 0.1]),
+            part(0.12, 0.2025, [0.1, 0.2025, 0.1]),
+            part(-0.12, 0.2025, [0.1, 0.2025, 0.1]),
+        ],
+    }
+}
+
+/// The part boxes `fraction` of the way from the pose of `from` to the pose of `to`: offsets and
+/// sizes blend linearly and rotations by slerp.
+#[must_use]
+pub fn blended_pose(from: Stance, to: Stance, fraction: f32) -> [PartPose; 6] {
+    let (a, b) = (pose(from), pose(to));
+    std::array::from_fn(|i| PartPose {
+        offset: a[i].offset.lerp(b[i].offset, fraction),
+        rotation: a[i].rotation.slerp(b[i].rotation, fraction),
+        half_extents: a[i].half_extents.lerp(b[i].half_extents, fraction),
+    })
+}
+
 /// A point of the upright body, in the body frame relative to the hip pivot, and how far toward a
 /// lean side it may go.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -676,6 +807,322 @@ mod tests {
             );
             prop_assert_eq!(offsets[LEFT_LEG], PartOffset::NONE);
             prop_assert_eq!(offsets[RIGHT_LEG], PartOffset::NONE);
+        }
+    }
+
+    #[test]
+    fn press_follows_the_stance_table() {
+        use Stance::{Crouched, Prone, Standing};
+        use StanceKey::{Crouch, Jump, Sprint};
+        let table = [
+            (Standing, Crouch, Crouched),
+            (Crouched, Crouch, Standing),
+            (Prone, Crouch, Crouched),
+            (Standing, Jump, Standing),
+            (Crouched, Jump, Standing),
+            (Prone, Jump, Standing),
+            (Standing, Sprint, Standing),
+            (Crouched, Sprint, Standing),
+            (Prone, Sprint, Standing),
+        ];
+
+        for (from, key, expected) in table {
+            let intent = StanceIntent::new(from).press(key);
+
+            assert_eq!(intent.wants(), expected, "{key:?} from {from:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_leg_leaves_the_intent_at_the_body() {
+        use Stance::{Crouched, Prone, Standing};
+        // (what the row is, the stance wanted, the body before the tick, the body after it, the
+        // intent that follows)
+        let rows = [
+            (
+                "a ceiling refuses standing up",
+                Standing,
+                Crouched,
+                Crouched,
+                Crouched,
+            ),
+            (
+                "a leg that started keeps the wish",
+                Standing,
+                Crouched,
+                Standing,
+                Standing,
+            ),
+            (
+                "nothing is asked of a body already there",
+                Crouched,
+                Crouched,
+                Crouched,
+                Crouched,
+            ),
+            (
+                "a first leg toward a stance two away keeps the wish",
+                Prone,
+                Standing,
+                Crouched,
+                Prone,
+            ),
+            (
+                "a refused leg to prone stays where the body is",
+                Prone,
+                Crouched,
+                Crouched,
+                Crouched,
+            ),
+            (
+                "a refused first leg toward a stance two away stays where the body is",
+                Prone,
+                Standing,
+                Standing,
+                Standing,
+            ),
+        ];
+
+        for (row, wanted, before, after, expected) in rows {
+            let intent = refused(StanceIntent::new(wanted), before, after);
+
+            assert_eq!(intent.wants(), expected, "{row}");
+        }
+    }
+
+    fn any_posed_stance() -> impl Strategy<Value = Stance> {
+        prop_oneof![Just(Stance::Standing), Just(Stance::Crouched)]
+    }
+
+    proptest! {
+        #[test]
+        fn a_blended_part_lies_between_its_two_stances(
+            from in any_posed_stance(),
+            to in any_posed_stance(),
+            fraction in prop_oneof![Just(0.0f32), Just(1.0f32), 0.0f32..=1.0],
+        ) {
+            let (start, end) = (pose(from), pose(to));
+
+            let blended = blended_pose(from, to, fraction);
+
+            for (i, ((a, b), got)) in start.iter().zip(&end).zip(&blended).enumerate() {
+                let offset = a.offset.lerp(b.offset, fraction);
+                let half = a.half_extents.lerp(b.half_extents, fraction);
+                prop_assert!(
+                    got.offset.abs_diff_eq(offset, 1e-5),
+                    "part {i}: offset {:?}, expected {offset:?}", got.offset
+                );
+                prop_assert!(
+                    got.half_extents.abs_diff_eq(half, 1e-5),
+                    "part {i}: size {:?}, expected {half:?}", got.half_extents
+                );
+                let at_an_end = if fraction == 0.0 {
+                    Some(a.rotation)
+                } else if fraction == 1.0 {
+                    Some(b.rotation)
+                } else {
+                    None
+                };
+                if let Some(end_rotation) = at_an_end {
+                    prop_assert!(
+                        got.rotation.dot(end_rotation).abs() > 1.0 - 1e-6,
+                        "part {i}: at {fraction} the rotation is {:?}, not {end_rotation:?}",
+                        got.rotation
+                    );
+                }
+                let whole = a.rotation.angle_between(b.rotation);
+                let turned = got.rotation.angle_between(a.rotation);
+                let left = got.rotation.angle_between(b.rotation);
+                prop_assert!(
+                    (turned - fraction * whole).abs() < 5e-3,
+                    "part {i}: turned {turned} of {whole} at {fraction}"
+                );
+                prop_assert!(
+                    (turned + left - whole).abs() < 5e-3,
+                    "part {i}: left the geodesic: {turned} + {left} vs {whole}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_standing_pose_is_the_dummy_body() {
+        // Today's dummy boxes, which sit around the capsule centre 0.915 m above the feet, moved
+        // to be measured from the feet.
+        let part = |x: f32, y: f32, half: [f32; 3]| (Vec3::new(x, y, 0.0), Vec3::from(half));
+        let expected = [
+            part(0.0, 1.635, [0.12, 0.12, 0.12]),
+            part(0.0, 1.165, [0.2, 0.35, 0.12]),
+            part(0.3, 1.165, [0.1, 0.3, 0.1]),
+            part(-0.3, 1.165, [0.1, 0.3, 0.1]),
+            part(0.12, 0.4075, [0.1, 0.4075, 0.1]),
+            part(-0.12, 0.4075, [0.1, 0.4075, 0.1]),
+        ];
+
+        let standing = pose(Stance::Standing);
+
+        for (i, (got, (offset, half))) in standing.iter().zip(expected).enumerate() {
+            assert!(
+                got.offset.abs_diff_eq(offset, 1e-4),
+                "{:?}: centre {:?}, expected {offset:?}",
+                BodyPart::ALL[i],
+                got.offset
+            );
+            assert!(
+                got.half_extents.abs_diff_eq(half, 1e-4),
+                "{:?}: half sizes {:?}, expected {half:?}",
+                BodyPart::ALL[i],
+                got.half_extents
+            );
+            assert!(
+                got.rotation.abs_diff_eq(Quat::IDENTITY, 1e-5),
+                "{:?}: turned {:?}",
+                BodyPart::ALL[i],
+                got.rotation
+            );
+        }
+    }
+
+    /// The eight corners of `part`'s box, from the feet.
+    fn corners(part: &PartPose) -> Vec<Vec3> {
+        let half = part.half_extents;
+        let mut corners = Vec::new();
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                for z in [-1.0, 1.0] {
+                    let local = Vec3::new(x * half.x, y * half.y, z * half.z);
+                    corners.push(part.offset + part.rotation * local);
+                }
+            }
+        }
+        corners
+    }
+
+    #[test]
+    fn the_crouched_pose_fits_inside_the_crouched_hull() {
+        const HULL_LENGTH: f32 = 1.15;
+        const RADIUS: f32 = 0.405;
+        const TOLERANCE: f32 = 1e-4;
+
+        for (i, part) in pose(Stance::Crouched).iter().enumerate() {
+            for corner in corners(part) {
+                let which = BodyPart::ALL[i];
+                assert!(
+                    corner.y >= -TOLERANCE && corner.y <= HULL_LENGTH + TOLERANCE,
+                    "{which:?}: a corner at {corner:?} is outside the 1.15 m hull"
+                );
+                assert!(
+                    corner.x.abs() <= RADIUS + TOLERANCE && corner.z.abs() <= RADIUS + TOLERANCE,
+                    "{which:?}: a corner at {corner:?} sticks out of the 0.405 m radius"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_crouched_eye_is_inside_the_crouched_head() {
+        const CROUCHED_EYE: f32 = 1.05;
+        let head = pose(Stance::Crouched)[0];
+
+        let heights: Vec<f32> = corners(&head).iter().map(|corner| corner.y).collect();
+
+        let bottom = heights.iter().copied().fold(f32::INFINITY, f32::min);
+        let top = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            bottom <= CROUCHED_EYE && CROUCHED_EYE <= top,
+            "the head spans {bottom} to {top} m, the eye is at {CROUCHED_EYE} m"
+        );
+    }
+
+    #[test]
+    fn a_pose_is_a_body_head_over_torso_over_legs_left_and_right() {
+        const FLOOR_TOLERANCE: f32 = 0.05;
+        const SEAM_TOLERANCE: f32 = 1e-3;
+        const SMALLEST_HALF: f32 = 0.05;
+        let [head, torso, left_arm, right_arm, left_leg, right_leg] = [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::LeftArm,
+            BodyPart::RightArm,
+            BodyPart::LeftLeg,
+            BodyPart::RightLeg,
+        ]
+        .map(|part| {
+            BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part")
+        });
+        for stance in [Stance::Standing, Stance::Crouched] {
+            let parts = pose(stance);
+            let y = |slot: usize| parts[slot].offset.y;
+            let x = |slot: usize| parts[slot].offset.x;
+            let span = |slots: &[usize]| {
+                let heights: Vec<f32> = slots
+                    .iter()
+                    .flat_map(|&slot| corners(&parts[slot]))
+                    .map(|corner| corner.y)
+                    .collect();
+                (
+                    heights.iter().copied().fold(f32::INFINITY, f32::min),
+                    heights.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+                )
+            };
+
+            assert!(
+                y(head) > y(torso) && y(torso) > y(left_leg) && y(torso) > y(right_leg),
+                "{stance:?}: head {}, torso {}, legs {} and {}",
+                y(head),
+                y(torso),
+                y(left_leg),
+                y(right_leg)
+            );
+            assert!(
+                x(left_arm) > 0.0 && x(left_leg) > 0.0 && x(right_arm) < 0.0 && x(right_leg) < 0.0,
+                "{stance:?}: left is +X and right is -X"
+            );
+            let (feet, _) = span(&[left_leg, right_leg]);
+            assert!(
+                feet <= FLOOR_TOLERANCE,
+                "{stance:?}: the legs end {feet} m above the floor"
+            );
+            let mut stack = [span(&[head]), span(&[torso]), span(&[left_leg, right_leg])];
+            stack.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut covered = stack[0].1;
+            for (bottom, top) in &stack[1..] {
+                assert!(
+                    *bottom <= covered + SEAM_TOLERANCE,
+                    "{stance:?}: a vertical gap from {covered} to {bottom} m"
+                );
+                covered = covered.max(*top);
+            }
+            assert_eq!(
+                covered,
+                span(&[head]).1,
+                "{stance:?}: the head is not the top"
+            );
+            for (slot, part) in parts.iter().enumerate() {
+                assert!(
+                    part.half_extents.min_element() >= SMALLEST_HALF,
+                    "{stance:?}: {:?} is only {:?} half sizes",
+                    BodyPart::ALL[slot],
+                    part.half_extents
+                );
+            }
+
+            for (i, centre) in parts.iter().map(|part| part.offset).enumerate() {
+                for (j, other) in parts.iter().enumerate().filter(|&(j, _)| j != i) {
+                    let local = other.rotation.inverse() * (centre - other.offset);
+                    let inside = local.abs().cmple(other.half_extents).all();
+
+                    assert!(
+                        !inside,
+                        "{stance:?}: the centre of {:?} is inside {:?}",
+                        BodyPart::ALL[i],
+                        BodyPart::ALL[j]
+                    );
+                }
+            }
         }
     }
 

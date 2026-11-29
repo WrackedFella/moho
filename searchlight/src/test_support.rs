@@ -218,6 +218,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
             blend_seconds: 0.25,
             speed_factor: 0.5,
         },
+        stance: crate::tuning::SHIPPED_STANCE,
         held_body: crate::tuning::SHIPPED_HELD_BODY,
         accuracy: AccuracyTuning {
             walk_spread: 0.03,

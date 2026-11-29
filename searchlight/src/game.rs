@@ -796,7 +796,9 @@ impl Stage {
 
     /// Places the player's body as this frame draws it from `drawn`, skinned meshes with their
     /// palette, and the rifle in its hand with the magazine in it. Nothing without a held body
-    /// or a sim posing one.
+    /// or a sim posing one. While the player is not settled standing the body is not drawn (the
+    /// standing body would show its inside), but the rifle and magazine still are: the pose is
+    /// pinned to the eye, so the standing hold keeps them where the view expects them.
     fn place_held_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
@@ -810,19 +812,21 @@ impl Stage {
             sim.lean_tuning(),
         );
         let world = self.scene.world_meshes_mut();
-        for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
-            match &mesh.skin {
-                Some(skin) => {
-                    pose.write_palette(body, skin.skin, &mut held.palette);
-                    world.place_skinned(
-                        staged.id,
-                        pose.root(),
-                        staged.material,
-                        staged.texture,
-                        &held.palette,
-                    );
+        if sim.is_standing() {
+            for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
+                match &mesh.skin {
+                    Some(skin) => {
+                        pose.write_palette(body, skin.skin, &mut held.palette);
+                        world.place_skinned(
+                            staged.id,
+                            pose.root(),
+                            staged.material,
+                            staged.texture,
+                            &held.palette,
+                        );
+                    }
+                    None => staged.place(world, pose.world(mesh.node)),
                 }
-                None => staged.place(world, pose.world(mesh.node)),
             }
         }
         let rifle_root = rifle_transform(body, &pose, &held.rifle.model)
@@ -10887,6 +10891,190 @@ mod tests {
             "the hand is at {lowered} after looking down, {level} before"
         );
         assert_eq!(game.sim().player(), player, "no tick ran");
+    }
+
+    /// [`held_game`] with the shipped 18-tick crouch leg.
+    fn crouching_held_game() -> (SearchlightGame, crate::fp_body::HeldModels) {
+        let models = held_models();
+        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        config.move_settings.crouch_ticks = 18;
+        let mode = ArenaMode::without_waves(arena_with(&[], Vec3::ZERO, &[], &[]), config)
+            .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        (game, models)
+    }
+
+    #[test]
+    fn the_first_person_body_is_hidden_while_the_player_is_not_standing() {
+        let (mut game, models) = crouching_held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let idle = SearchlightCommand::default();
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let skinned_meshes = models
+            .body
+            .meshes()
+            .iter()
+            .filter(|mesh| mesh.skin.is_some())
+            .count();
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &idle);
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let drawn_standing = renderer.skinned.len();
+        // (the command, ticks of it) for a crouch, a rest, a stand and a rest.
+        let script = [(&crouch, 1), (&idle, 40), (&crouch, 1), (&idle, 40)];
+        let mut seen = Vec::new();
+
+        for (command, ticks) in script {
+            for _ in 0..ticks {
+                tick_with(&mut game, &mut clock, command);
+                held_frame(&mut game, &mut renderer, 1.0);
+                let state = game.sim().player();
+                let standing = state.stance == moho_physics::Stance::Stand
+                    && state.from == moho_physics::Stance::Stand;
+                seen.push((standing, renderer.skinned.len(), state.stance));
+            }
+        }
+
+        assert_eq!(
+            drawn_standing, skinned_meshes,
+            "the standing player's body is drawn"
+        );
+        assert!(skinned_meshes > 0, "the body has skinned meshes");
+        for (tick, (standing, drawn, stance)) in seen.iter().enumerate() {
+            let expected = if *standing { skinned_meshes } else { 0 };
+            assert_eq!(
+                *drawn, expected,
+                "tick {tick}: {drawn} skinned draws with the player {stance:?}, standing {standing}"
+            );
+        }
+        assert!(
+            seen.iter().any(|(standing, _, _)| !standing),
+            "the player never left standing"
+        );
+        assert!(
+            !seen[0].0 && seen.last().is_some_and(|(standing, _, _)| *standing),
+            "the first tick of the crouch is not standing and the script ends standing"
+        );
+    }
+
+    #[test]
+    fn a_crouched_player_still_sees_the_rifle_and_magazine_near_the_eye() {
+        let (mut game, models) = crouching_held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let held_meshes = models.rifle.meshes().len() + models.magazine.meshes().len();
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        tick_with(&mut game, &mut clock, &crouch);
+        for _ in 0..40 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        assert!(!game.sim().is_standing(), "the player is crouched");
+        assert!(
+            renderer.skinned.is_empty(),
+            "the crouched body is not drawn"
+        );
+        let (_, _, eye) = renderer.camera.expect("a frame began");
+        let held: Vec<Vec3> = renderer
+            .placed
+            .iter()
+            .filter(|instance| !at_identity(instance))
+            .map(|instance| Vec3::from(placement(instance).translation))
+            .collect();
+        assert_eq!(
+            held.len(),
+            held_meshes,
+            "one placement per rifle and magazine mesh"
+        );
+        assert!(
+            held.iter().all(|at| at.distance(eye) < 1.0),
+            "the rifle and magazine are not by the crouched eye {eye:?}: {held:?}"
+        );
+    }
+    #[test]
+    fn restarting_while_crouched_draws_the_first_person_body_again() {
+        let (mut game, models) = crouching_held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let skinned_meshes = models
+            .body
+            .meshes()
+            .iter()
+            .filter(|mesh| mesh.skin.is_some())
+            .count();
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        tick_with(&mut game, &mut clock, &crouch);
+        for _ in 0..40 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let hidden_crouched = renderer.skinned.len();
+        game.mode.sim_mut().kill_player();
+
+        tick_with(&mut game, &mut clock, &restart_command());
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        assert_eq!(hidden_crouched, 0, "the crouched body is not drawn");
+        assert!(
+            game.sim().is_standing(),
+            "the restarted player should stand"
+        );
+        assert_eq!(
+            renderer.skinned.len(),
+            skinned_meshes,
+            "the restarted standing player's body is drawn"
+        );
+    }
+
+    #[test]
+    fn closing_the_inventory_with_shift_held_through_it_does_not_stand_a_crouched_player_up() {
+        let mut game = game();
+        let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+        headless.step(&mut game, 5);
+        press(game.input_mut(), SearchlightAction::Sprint);
+        headless.step(&mut game, 5);
+        press(game.input_mut(), SearchlightAction::Crouch);
+        headless.step(&mut game, 5);
+        let crouched = game.sim().player().stance;
+
+        game.open_inventory();
+        headless.step(&mut game, 5);
+        press(game.input_mut(), SearchlightAction::Sprint);
+        headless.step(&mut game, 5);
+        game.close_inventory();
+        headless.step(&mut game, 20);
+
+        assert_eq!(
+            crouched,
+            moho_physics::Stance::Crouch,
+            "the setup never crouched"
+        );
+        assert_eq!(
+            game.sim().player().stance,
+            moho_physics::Stance::Crouch,
+            "closing the inventory with Shift down stood the player up"
+        );
     }
 }
 
