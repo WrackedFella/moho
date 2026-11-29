@@ -105,6 +105,12 @@ cmd_fetch() {
         fi
     fi
 
+    if ! has_clone && [ -e "$DEST" ]; then
+        if [ ! -d "$DEST" ] || [ -n "$(ls -A "$DEST")" ]; then
+            die "$DEST exists and is not a clone of the asset repo; move it away or choose another folder"
+        fi
+    fi
+
     refs=$(git ls-remote "$REPO" "refs/tags/$TAG" "refs/tags/$TAG^{}" 2>"$ERRF") || net_failure
     remote_commit=$(printf '%s\n' "$refs" | grep -F "refs/tags/$TAG^{}" | cut -f 1)
     if [ -z "$remote_commit" ]; then
@@ -569,6 +575,57 @@ case_play_args_warn_when_the_clone_is_not_at_the_pin() {
     st_end
 }
 
+case_non_clone_destination_is_refused() {
+    st_begin non_clone_destination_is_refused
+    st_workdir non_clone
+    st_lock "$LOCK" "file://$R" v0.1.0 "$SHA1"
+    mkdir -p "$DEST"
+    printf 'mine\n' >"$DEST/notes.txt"
+
+    st_run fetch --lock "$LOCK" --dest "$DEST"
+
+    st_expect_rc 1
+    st_expect_in_output "$DEST"
+    st_expect_in_output "not a clone of the asset repo"
+    if cat "$OUT" "$ERR" | grep -F -q "could not reach"; then
+        st_fail "blamed the network for a non-clone folder"
+    fi
+    if [ "$(cat "$DEST/notes.txt" 2>/dev/null)" != "mine" ]; then
+        st_fail "the developer's file was changed"
+    fi
+    [ ! -e "$DEST/.git" ] || st_fail "a clone was made inside the non-empty folder"
+    st_end
+}
+
+case_missing_tag_is_reported() {
+    st_begin missing_tag_is_reported
+    st_workdir missing_tag
+    st_lock "$LOCK" "file://$R" v9.9.9 "$SHA1"
+
+    st_run fetch --lock "$LOCK" --dest "$DEST"
+
+    st_expect_rc 1
+    st_expect_in_output "tag v9.9.9 not found in the asset repo file://$R"
+    [ ! -e "$DEST" ] || st_fail "a destination was created"
+    st_end
+}
+
+case_crlf_lock_is_read() {
+    st_begin crlf_lock_is_read
+    st_workdir crlf
+    {
+        printf 'repo = "file://%s"\r\n' "$R"
+        printf 'tag = "v0.1.0"\r\n'
+        printf 'commit = "%s"\r\n' "$SHA1"
+    } >"$LOCK"
+
+    st_run fetch --lock "$LOCK" --dest "$DEST"
+
+    st_expect_rc 0
+    st_expect_head "$DEST" "$SHA1"
+    st_end
+}
+
 self_test() {
     REAL_GIT=$(command -v git)
     T=$(mktemp -d "${TMPDIR:-/tmp}/assets-fetch-test.XXXXXX") || exit 2
@@ -600,6 +657,9 @@ self_test() {
     case_play_args_name_the_export_folder
     case_play_args_empty_and_say_how_to_fetch
     case_play_args_warn_when_the_clone_is_not_at_the_pin
+    case_non_clone_destination_is_refused
+    case_missing_tag_is_reported
+    case_crlf_lock_is_read
 
     if [ "$ST_FAILS" -ne 0 ]; then
         echo "assets-fetch self-test: $ST_FAILS case(s) failed"
