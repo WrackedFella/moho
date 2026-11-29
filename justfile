@@ -194,6 +194,14 @@ eval-score-test:
     diff "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
     echo "eval-score: OK"
 
+# Self-test of the eval branch sweep's selection rules against a fixture.
+eval-sweep-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/eval-sweep
+    diff "$f/expected.txt" <(scripts/sweep-eval-branches.sh select 7 "$(date -u -d 2026-11-29 +%s)" < "$f/input.json")
+    echo "eval-sweep: OK"
+
 # Self-test of the production run record against fixtures: per-step tokens and yield,
 # mutation counts, the job-summary table and the digest.
 # Rerun every asset generator in place (`scripts/assets.sh`); commit what changes.
