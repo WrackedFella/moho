@@ -358,6 +358,14 @@ fn lean_volumes(upright: &[HitVolume; 6], lean: Lean, tuning: &LeanTuning) -> [H
 /// shot from the front or back meets any of those parts before the piece.
 const HIP_PIECE_DEPTH_MARGIN: f32 = 0.01;
 
+/// Where `part` sits among six volumes in [`BodyPart::ALL`] order.
+fn part_slot(part: BodyPart) -> usize {
+    BodyPart::ALL
+        .iter()
+        .position(|&p| p == part)
+        .expect("BodyPart::ALL lists every part")
+}
+
 /// The seventh hit volume of a player who is not upright, reported as torso, spanning the hip
 /// band that `volumes` (the six posed volumes in [`BodyPart::ALL`] order) leave open: across
 /// from the outer edge of one leg to the other, up from the lower of the legs' tops and the
@@ -366,13 +374,7 @@ const HIP_PIECE_DEPTH_MARGIN: f32 = 0.01;
 /// Built from the posed boxes, not the standing constants, so any pose that moves the six
 /// parts gets a matching piece.
 fn hip_piece(volumes: &[HitVolume; 6]) -> HitVolume {
-    let of = |part: BodyPart| {
-        let slot = BodyPart::ALL
-            .iter()
-            .position(|&p| p == part)
-            .expect("BodyPart::ALL lists every part");
-        volumes[slot]
-    };
+    let of = |part: BodyPart| volumes[part_slot(part)];
     let bottom_corners = |volume: HitVolume| {
         let half = volume.half_extents;
         [-1.0_f32, 1.0].into_iter().flat_map(move |x| {
@@ -1068,15 +1070,11 @@ impl SearchlightSim {
     /// thick wall cannot be hit through it and is not limited.
     fn body_room(&self, side: LeanSide, right: Vec3) -> f32 {
         let state = self.player();
-        let (toward, arm) = match side {
-            LeanSide::Left => (-right, BodyPart::LeftArm),
-            LeanSide::Right => (right, BodyPart::RightArm),
+        let (toward, body_out, arm) = match side {
+            LeanSide::Left => (-right, Vec3::X, BodyPart::LeftArm),
+            LeanSide::Right => (right, Vec3::NEG_X, BodyPart::RightArm),
         };
         let forward = Vec3::Y.cross(right);
-        let body_out = match side {
-            LeanSide::Left => Vec3::X,
-            LeanSide::Right => Vec3::NEG_X,
-        };
         let hip = Vec3::new(0.0, HIP_Y, 0.0);
         let head_rise = HEAD_CENTRE_Y - HIP_Y;
         let full = Lean::default().step(
@@ -1100,11 +1098,7 @@ impl SearchlightSim {
 
         let mut corners = Vec::with_capacity(12);
         for part in [BodyPart::Head, BodyPart::Torso, arm] {
-            let slot = BodyPart::ALL
-                .iter()
-                .position(|&p| p == part)
-                .expect("BodyPart::ALL lists every part");
-            let volume = self.upright_volumes[slot];
+            let volume = self.upright_volumes[part_slot(part)];
             for sy in [-1.0, 1.0] {
                 for sz in [-1.0, 1.0] {
                     let local = Vec3::new(
@@ -1152,10 +1146,7 @@ impl SearchlightSim {
     /// Where the centre of the player's `part` is in the world, with the lean as it stands now.
     fn leaned_centre(&self, part: BodyPart) -> Vec3 {
         let state = self.player();
-        let slot = BodyPart::ALL
-            .iter()
-            .position(|&p| p == part)
-            .expect("BodyPart::ALL lists every part");
+        let slot = part_slot(part);
         let (sin, cos) = sin_cos(state.yaw / 2.0);
         let facing = Quat::from_xyzw(0.0, sin, 0.0, cos);
         state.position + facing * self.leaned_volumes[slot].offset
