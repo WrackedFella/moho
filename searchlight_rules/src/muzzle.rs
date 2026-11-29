@@ -200,6 +200,15 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_reads_back_each_distance_it_was_given_as_a_distinct_value() {
+        let offset = MuzzleOffset::new(0.15, 0.12, 0.6).expect("a valid offset");
+
+        assert_eq!(offset.side(), 0.15);
+        assert_eq!(offset.down(), 0.12);
+        assert_eq!(offset.forward(), 0.6);
+    }
+
+    #[test]
     fn an_offset_out_of_range_or_not_finite_is_refused_naming_the_field() {
         let bad = [-0.01, 1.51, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
         for value in bad {
