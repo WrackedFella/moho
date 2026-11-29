@@ -468,6 +468,8 @@ struct StanceInput {
     intent: StanceIntent,
     /// Whether the last tick's command held sprint, so a press can be told from a hold.
     sprint_held: bool,
+    /// Whether the last tick's command held jump, so a press can be told from a hold.
+    jump_held: bool,
     /// Whether a jump held since it was withheld is still held; it stays withheld until released
     /// so a key held through a stand-up does not jump once standing.
     jump_withheld: bool,
@@ -478,20 +480,21 @@ impl StanceInput {
     /// and with jump withheld while the player is not `standing` and wants to be (a jump from a
     /// crouch stands the player up instead).
     ///
-    /// Crouch presses, jump and the sprint press edge (sprint held this tick and not the last)
+    /// Crouch presses and the jump and sprint press edges (held this tick and not the last)
     /// update the intent first.
     fn command(&mut self, command: &SearchlightCommand, standing: bool) -> CharacterCommand {
         let mut intent = self.intent;
         if command.crouch {
             intent = intent.press(StanceKey::Crouch);
         }
-        if command.movement.jump {
+        if command.movement.jump && !self.jump_held {
             intent = intent.press(StanceKey::Jump);
         }
         if command.sprint && !self.sprint_held {
             intent = intent.press(StanceKey::Sprint);
         }
         self.sprint_held = command.sprint;
+        self.jump_held = command.movement.jump;
         self.intent = intent;
         let upright = intent.wants() == Posture::Standing && standing;
         if !command.movement.jump {
@@ -511,10 +514,11 @@ impl StanceInput {
         self.intent = refused(self.intent, before, after);
     }
 
-    /// Records the sprint level of a tick that read no stance keys (the player is dead), so a
-    /// key held through it is not a press afterwards.
-    fn hold_sprint(&mut self, held: bool) {
-        self.sprint_held = held;
+    /// Records the sprint and jump levels of a tick that read no stance keys (the player is
+    /// dead), so a key held through it is not a press afterwards.
+    fn hold_keys(&mut self, sprint: bool, jump: bool) {
+        self.sprint_held = sprint;
+        self.jump_held = jump;
     }
 }
 
@@ -996,7 +1000,8 @@ impl SearchlightSim {
         self.traces.clear();
         if self.player_body.is_dead() {
             self.loot = LootState::Idle;
-            self.stance_input.hold_sprint(command.sprint);
+            self.stance_input
+                .hold_keys(command.sprint, command.movement.jump);
             if command.restart {
                 self.restart();
             }
@@ -1325,10 +1330,14 @@ impl SearchlightSim {
                 .expect("the sim removes each of its characters once");
         }
         let (spawns, config) = self.origin.clone();
-        // A sprint key held through the restart is not a new press.
-        let sprint_held = self.stance_input.sprint_held;
+        // A sprint or jump key held through the restart is not a new press.
+        let StanceInput {
+            sprint_held,
+            jump_held,
+            ..
+        } = self.stance_input;
         *self = Self::assemble(world, spawns, config);
-        self.stance_input.hold_sprint(sprint_held);
+        self.stance_input.hold_keys(sprint_held, jump_held);
     }
 
     /// Where the centre of the player's `part` is in the world, with the lean as it stands now.
@@ -8919,6 +8928,66 @@ mod tests {
         assert!(rise > 1.0, "a fresh jump press did not jump, got {rise}");
     }
 
+    #[test]
+    fn a_crouch_pressed_with_jump_still_held_after_standing_up_crouches() {
+        let mut sim = crouched_on(flat_floor());
+        hold(&mut sim, &jump_held(), 40);
+        assert!(sim.is_standing(), "the held jump never stood the player up");
+
+        sim.tick(
+            &SearchlightCommand {
+                crouch: true,
+                ..jump_held()
+            },
+            DT,
+        );
+        hold(&mut sim, &jump_held(), 40);
+
+        assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
+    }
+
+    #[test]
+    fn a_crouch_pressed_while_holding_jump_on_flat_ground_crouches() {
+        let mut sim = settled_on(flat_floor());
+        hold(&mut sim, &jump_held(), 120);
+        assert!(sim.player().grounded, "the player is still in the air");
+
+        sim.tick(
+            &SearchlightCommand {
+                crouch: true,
+                ..jump_held()
+            },
+            DT,
+        );
+        hold(&mut sim, &jump_held(), 40);
+
+        assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
+    }
+
+    #[test]
+    fn a_jump_held_across_a_restart_does_not_stand_a_crouch_pressed_after_it() {
+        let mut sim = crouched_on(flat_floor());
+        sim.kill_player();
+        sim.tick(
+            &SearchlightCommand {
+                restart: true,
+                ..jump_held()
+            },
+            DT,
+        );
+        hold(&mut sim, &jump_held(), 120);
+
+        sim.tick(
+            &SearchlightCommand {
+                crouch: true,
+                ..jump_held()
+            },
+            DT,
+        );
+        hold(&mut sim, &jump_held(), 40);
+
+        assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
+    }
     #[test]
     fn restarting_while_crouched_stands_the_player_with_no_stale_sprint_press() {
         let mut sim = crouched_on(flat_floor());
