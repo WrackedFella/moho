@@ -3,8 +3,8 @@
 //! [`step`] is a pure function of the character's state, the tick's command, the
 //! game's settings and one collide-and-slide query, so it can be re-run for prediction.
 
-use crate::ColliderId;
 use crate::world::CharacterState;
+use crate::ColliderId;
 use glam::Vec3;
 use moho_core::sim_math;
 use serde::{Deserialize, Serialize};

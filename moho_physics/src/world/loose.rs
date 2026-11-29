@@ -1,5 +1,5 @@
-use super::PhysicsWorld;
 use super::query::encode_loose;
+use super::PhysicsWorld;
 use glam::{Quat, Vec3};
 use moho_core::sim_math;
 use rapier3d::prelude::{
@@ -616,7 +616,7 @@ fn shrink(v: Vec3, cut: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::test_support::{TEST_TAG, floor_mesh, slab_mesh, slope_mesh, x_wall_mesh};
+    use crate::world::test_support::{floor_mesh, slab_mesh, slope_mesh, x_wall_mesh, TEST_TAG};
     use crate::world::{HitTag, RayQuery};
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;

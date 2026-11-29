@@ -76,7 +76,7 @@ pub fn orbit_eye(world: &PhysicsWorld, pivot: Vec3, forward: Vec3, orbit: &Orbit
 mod tests {
     use super::*;
     use crate::movement::{Anchor, Stance};
-    use crate::world::test_support::{TEST_TAG, floor_mesh, test_settings, wall_mesh};
+    use crate::world::test_support::{floor_mesh, test_settings, wall_mesh, TEST_TAG};
     use crate::world::{HitTag, HitVolume, LooseShape, LooseSpawn};
     use crate::{CharacterCommand, PITCH_LIMIT};
     use moho_render_api::WorldMeshId;
