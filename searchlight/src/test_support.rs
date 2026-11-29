@@ -26,7 +26,7 @@ use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
 use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::{CarryConfig, Feedback, SearchlightSim, SimConfig};
+use crate::sim::{CarryConfig, Feedback, SearchlightSim, SimConfig, Start};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -221,6 +221,9 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
             settle_seconds: 0.35,
+            per_shot: 0.015,
+            fire_cap: 0.03,
+            total_cap: 0.05,
         },
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
@@ -255,6 +258,7 @@ pub(crate) fn test_player() -> PlayerDef {
 /// A plain item weighing `kg`.
 pub(crate) fn weighing(kg: f32) -> ItemDef {
     ItemDef {
+        name: "Test item".to_owned(),
         class: ItemClass::Tool,
         size: Size {
             width: 1,
@@ -278,13 +282,23 @@ pub(crate) fn test_items() -> BTreeMap<ItemId, ItemDef> {
         "test_rig",
         "body_rig",
         "backpack_small",
+        "backpack_large",
+        "rig_assault",
         "bandage",
         "rag",
         "ballast",
     ]
     .into_iter()
-    .map(|name| (ItemId::new(name), weighing(0.0)))
+    .map(|name| (ItemId::new(name), named(name, weighing(0.0))))
     .collect()
+}
+
+/// `def` shown under `name`.
+pub(crate) fn named(name: &str, def: ItemDef) -> ItemDef {
+    ItemDef {
+        name: name.to_owned(),
+        ..def
+    }
 }
 
 /// `config` with the player carrying `kg` of ballast in the inventory, against 30 kg of capacity.
@@ -292,7 +306,7 @@ pub(crate) fn carrying(mut config: SimConfig, kg: f32) -> SimConfig {
     config
         .carry
         .items
-        .insert(ItemId::new("ballast"), weighing(kg));
+        .insert(ItemId::new("ballast"), named("ballast", weighing(kg)));
     config.loadout = config
         .loadout
         .with_inventory(vec![Item::Other(ItemId::new("ballast"))]);
@@ -347,6 +361,9 @@ pub(crate) fn enemy_tuning() -> EnemyTuning {
         chase_ticks: 600,
         cover_hide_height: 0.9,
         near_miss_radius: 1.5,
+        hearing_range: 20.0,
+        wake_min_ticks: 6,
+        wake_max_ticks: 30,
         seed: 7,
     }
 }
@@ -431,6 +448,24 @@ fn build_arena(
         covers: Vec::new(),
         menu_cameras: Vec::new(),
     })
+}
+
+/// A sim over `arena` that starts with no enemy and then stands one group for each
+/// `(marker, grades)` pair, in order, as the waves do.
+///
+/// # Panics
+/// If a group has no room at its marker.
+pub(crate) fn sim_with_groups(
+    arena: Arc<Arena>,
+    config: SimConfig,
+    groups: &[(usize, &[Grade])],
+) -> SearchlightSim {
+    let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+    for &(marker, grades) in groups {
+        sim.spawn_group(marker, grades)
+            .unwrap_or_else(|error| panic!("the group at marker {marker} has room: {error}"));
+    }
+    sim
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100

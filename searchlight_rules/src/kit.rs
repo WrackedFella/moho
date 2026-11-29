@@ -432,6 +432,7 @@ mod tests {
         defs.into_iter()
             .map(|(name, mut def)| {
                 def["weight"] = json!(1.0);
+                def["name"] = json!(name.as_str());
                 let def = serde_json::from_value(def)
                     .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
                 (ItemId::new(name), def)
@@ -533,6 +534,8 @@ mod tests {
                 }),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -643,6 +646,7 @@ mod tests {
         items.insert(
             id("round_slow_9mm"),
             serde_json::from_value(json!({
+                "name": "Slow 9mm round",
                 "class": "consumable", "size": [1, 1], "weight": 1.0,
                 "round": {"caliber": "9mm", "muzzle_velocity": 150.0, "drag": 1.0, "damage": 20}
             }))
@@ -960,6 +964,8 @@ mod tests {
                 json!({"class": "consumable", "size": [1, 1], "weight": 0.1, "uses": 1}),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -1235,6 +1241,8 @@ mod tests {
                         "slot": "pistol"}}),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -1290,7 +1298,7 @@ mod tests {
     #[test]
     fn a_magazine_kind_the_rig_lacks_reports_zero_slots() {
         let mut items = kinded_items();
-        let rifle_only = json!({"class": "gear", "size": [3, 2], "weight": 1.0,
+        let rifle_only = json!({"name": "Rig", "class": "gear", "size": [3, 2], "weight": 1.0,
             "rig": {"magazine_slots": {"rifle": 1}}});
         items.insert(
             id("rig_chest"),
