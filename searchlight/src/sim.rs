@@ -1418,58 +1418,56 @@ impl SearchlightSim {
         let Some(group) = self.groups.get(group) else {
             return;
         };
-        let targets = &self.targets;
         let caller = group.caller(|member| {
-            targets
-                .get(usize::from(member.0))
-                .and_then(|target| target.enemy)
-                .map_or(Grade::default(), |enemy| enemy.grade)
+            self.targets[usize::from(member.0)]
+                .enemy
+                .expect("a group member is an enemy")
+                .grade
         });
-        let Some(from) = caller
-            .and_then(|member| targets.get(usize::from(member.0)))
-            .and_then(|target| target.handle)
-            .and_then(|handle| self.world.character(handle))
-            .map(|state| state.eye_position())
-        else {
-            return;
-        };
-        self.outbox.push(Feedback::Callout {
-            kind: CalloutKind::LeaderDown,
-            from,
-        });
+        let from = caller
+            .and_then(|member| self.targets.get(usize::from(member.0)))
+            .and_then(|target| self.eye_of(target));
+        if let Some(from) = from {
+            self.outbox.push(Feedback::Callout {
+                kind: CalloutKind::LeaderDown,
+                from,
+            });
+        }
     }
 
-    /// Sets what each living group member fights as this tick: its grade lifted one step under
-    /// its leader's grade when the leader is alive, within `lift_range` eye to eye and not behind
-    /// level geometry. Characters do not block the line. Nothing is stored beyond this tick's
-    /// result, so the lift ends the tick its cause does.
+    /// The eye of `target`'s character, or `None` once it left the world.
+    fn eye_of(&self, target: &Target) -> Option<Vec3> {
+        let state = self.world.character(target.handle?)?;
+        Some(state.eye_position())
+    }
+
+    /// The grade of the leader `member` of `group` is lifted under: the leader's grade when it
+    /// is another living member within `lift_range` eye to eye with no level geometry between
+    /// (characters do not block). `None` for the leader itself and for a group without one.
+    fn lift_for(&self, index: usize, group: GroupId) -> Option<Grade> {
+        let group = self
+            .groups
+            .get(group)
+            .filter(|group| group.leader_alive())?;
+        let leader = usize::from(group.leader().0);
+        if leader == index {
+            return None;
+        }
+        let leader = self.targets.get(leader)?;
+        let (from, to) = (self.eye_of(&self.targets[index])?, self.eye_of(leader)?);
+        let in_sight = from.distance(to) <= self.enemy.lift_range
+            && !cover::world_blocks(&self.world, from, to);
+        in_sight.then_some(leader.enemy?.grade)
+    }
+
+    /// Sets what each living group member fights as this tick from its leader's grade. Nothing
+    /// is stored beyond this tick's result, so the lift ends the tick its cause does.
     fn apply_lifts(&mut self) {
-        let eye_of = |target: &Target| {
-            target
-                .handle
-                .and_then(|handle| self.world.character(handle))
-                .map(|state| state.eye_position())
-        };
         let mut lifts = Vec::new();
         for (index, target) in self.targets.iter().enumerate().skip(self.dummy_count) {
-            let Some(enemy) = target.enemy.filter(|_| target.handle.is_some()) else {
-                continue;
-            };
-            let lift = self
-                .groups
-                .get(enemy.group)
-                .filter(|group| group.leader_alive())
-                .map(|group| usize::from(group.leader().0))
-                .filter(|&leader| leader != index)
-                .and_then(|leader| self.targets.get(leader))
-                .and_then(|leader| {
-                    let (from, to) = (eye_of(target)?, eye_of(leader)?);
-                    let near = from.distance(to) <= self.enemy.lift_range;
-                    (near && !cover::world_blocks(&self.world, from, to))
-                        .then(|| leader.enemy.map(|enemy| enemy.grade))
-                        .flatten()
-                });
-            lifts.push((index, lift));
+            if let Some(enemy) = target.enemy.filter(|_| target.handle.is_some()) {
+                lifts.push((index, self.lift_for(index, enemy.group)));
+            }
         }
         for (index, lift) in lifts {
             if let Some(enemy) = self.targets[index].enemy.as_mut() {
