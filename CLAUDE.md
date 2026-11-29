@@ -84,6 +84,13 @@ cargo run -p searchlight           # the FPS prototype
   it is approved; the approving thread files the issue and deletes the file
   (`_todo/_STANDARDS.md`, Drafts).
 - **ADRs:** `_todo/adr/`. Order of work: `wiki/roadmap.md`.
+- **Wiki shared pages:** pages many work items change; `/devflow:wiki` writes a proposal
+  to `wiki/_proposals/<ID>.md` for them instead of editing, and `wiki-fold.yml` folds the
+  proposals into the pages daily in one PR:
+  - `wiki/searchlight/architecture.md`
+  - `wiki/searchlight/game-design-document.md`
+  - `wiki/architecture/overview.md`
+  - `wiki/reference/content-format.md`
 - **Docs directory:** `wiki/`, sections and conventions in `wiki/README.md`. The
   orchestrator keeps it current through `/devflow:wiki`; new pages are flagged in the
   PR, and PR review is their approval. The wiki is the documentation source of

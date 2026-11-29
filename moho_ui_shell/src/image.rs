@@ -22,11 +22,16 @@ pub struct ScreenImage {
     pub anchor: Anchor,
     pub offset: [f32; 2],
     pub size: [f32; 2],
+    /// Opacity multiplier, finite in `0..=1`.
+    pub alpha: f32,
 }
 
 /// Why `UiShell::set_images` refused a list.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ScreenImageError {
+    #[error("screen image {index} has alpha {alpha}; alpha must be finite in 0 to 1")]
+    BadAlpha { index: usize, alpha: f32 },
     #[error("screen image {index} names image {id:?}, which was never added or was removed")]
     UnknownImage { index: usize, id: ScreenImageId },
     #[error("screen image {index} has size {size:?}; each side must be finite and positive")]
@@ -67,8 +72,8 @@ impl ScreenImages {
         self.placed.retain(|placed| placed.image != id);
     }
 
-    /// Replaces the placed images, refusing an unknown id or a size that is not finite and
-    /// positive; a refused list leaves none placed.
+    /// Replaces the placed images, refusing an unknown id, a size that is not finite and
+    /// positive, or an alpha outside `0..=1`; a refused list leaves none placed.
     pub(crate) fn set(&mut self, images: Vec<ScreenImage>) -> Result<(), ScreenImageError> {
         self.placed.clear();
         for (index, placed) in images.iter().enumerate() {
@@ -82,6 +87,12 @@ impl ScreenImages {
                 return Err(ScreenImageError::BadSize {
                     index,
                     size: placed.size,
+                });
+            }
+            if !(0.0..=1.0).contains(&placed.alpha) {
+                return Err(ScreenImageError::BadAlpha {
+                    index,
+                    alpha: placed.alpha,
                 });
             }
         }
@@ -99,7 +110,7 @@ impl ScreenImages {
         let painter = ctx.layer_painter(text::screen_layer());
         let screen = ctx.content_rect();
         let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        for placed in &self.placed {
+        for placed in self.placed.iter().filter(|placed| placed.alpha > 0.0) {
             let texture = self
                 .textures
                 .get(&placed.image)
@@ -109,7 +120,8 @@ impl ScreenImages {
                 align.pos_in_rect(&screen) + egui::Vec2::from(placed.offset),
                 egui::Vec2::from(placed.size),
             );
-            painter.image(texture.id(), rect, full, egui::Color32::WHITE);
+            let tint = egui::Color32::WHITE.gamma_multiply(placed.alpha);
+            painter.image(texture.id(), rect, full, tint);
         }
     }
 
@@ -174,6 +186,7 @@ mod tests {
             anchor,
             offset,
             size,
+            alpha: 1.0,
         }
     }
 
@@ -439,6 +452,129 @@ mod tests {
                 "size {size:?}: {refused:?}"
             );
             assert_eq!(shell.ui_frame(SCREEN), None, "size {size:?}");
+        }
+    }
+
+    #[test]
+    fn an_image_draws_at_its_alpha() {
+        for (alpha, expected) in [(1.0, 255u8), (0.5, 128), (0.25, 64)] {
+            let expected = [expected; 4];
+            let mut shell = shell();
+            shell.add_image(ICON, &icon());
+            shell
+                .set_images(vec![ScreenImage {
+                    alpha,
+                    ..screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0])
+                }])
+                .expect("a valid image");
+
+            let frame = shell.ui_frame(SCREEN).expect("an image draws a frame");
+
+            let (texture, _) = uploaded(&frame, [2, 2]).expect("the image is uploaded");
+            let tints: Vec<[u8; 4]> = frame
+                .meshes
+                .iter()
+                .filter(|m| m.texture == texture)
+                .flat_map(|m| m.vertices.iter().map(|v| v.color))
+                .collect();
+            assert!(!tints.is_empty(), "alpha {alpha}: no vertices");
+            assert!(
+                tints.iter().all(|t| t
+                    .iter()
+                    .zip(expected)
+                    .all(|(got, want)| got.abs_diff(want) <= 1)),
+                "alpha {alpha}: tints {tints:?}, expected {expected:?} +- 1"
+            );
+        }
+    }
+
+    #[test]
+    fn an_image_at_alpha_zero_paints_no_mesh() {
+        let mut shell = shell();
+        shell.add_image(ICON, &icon());
+        shell
+            .set_images(vec![ScreenImage {
+                alpha: 0.0,
+                ..screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0])
+            }])
+            .expect("a valid image");
+
+        let frame = shell.ui_frame(SCREEN);
+
+        if let Some(frame) = frame {
+            let image_textures: Vec<UiTextureId> = frame
+                .textures_set
+                .iter()
+                .filter(|set| set.image.size == [2, 2])
+                .map(|set| set.id)
+                .collect();
+            assert!(
+                frame
+                    .meshes
+                    .iter()
+                    .all(|m| !image_textures.contains(&m.texture)),
+                "a fully transparent image painted a mesh"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_list_after_a_valid_one_leaves_no_images() {
+        let mut shell = shell();
+        shell.add_image(ICON, &icon());
+        let good = screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0]);
+        shell
+            .set_images(vec![good.clone()])
+            .expect("a valid list is set");
+
+        let refused = shell.set_images(vec![good.clone(), ScreenImage { alpha: 2.0, ..good }]);
+
+        assert!(refused.is_err(), "the bad list was accepted");
+        assert_eq!(shell.ui_frame(SCREEN), None);
+    }
+
+    #[test]
+    fn an_alpha_outside_zero_to_one_is_refused_by_index() {
+        for alpha in [-0.1, 1.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut shell = shell();
+            shell.add_image(ICON, &icon());
+            let good = screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0]);
+            let bad = ScreenImage {
+                alpha,
+                ..good.clone()
+            };
+
+            let refused = shell.set_images(vec![good, bad]);
+
+            assert!(
+                matches!(
+                    refused,
+                    Err(ScreenImageError::BadAlpha { index: 1, alpha: a })
+                        if a.to_bits() == alpha.to_bits()
+                ),
+                "alpha {alpha}: {refused:?}"
+            );
+            assert_eq!(
+                shell.ui_frame(SCREEN),
+                None,
+                "alpha {alpha}: list left empty"
+            );
+        }
+    }
+
+    #[test]
+    fn the_alpha_limits_zero_and_one_are_accepted() {
+        for alpha in [0.0, 1.0] {
+            let mut shell = shell();
+            shell.add_image(ICON, &icon());
+            let image = ScreenImage {
+                alpha,
+                ..screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0])
+            };
+
+            let accepted = shell.set_images(vec![image]);
+
+            assert!(accepted.is_ok(), "alpha {alpha}: {accepted:?}");
         }
     }
 

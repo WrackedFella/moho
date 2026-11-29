@@ -118,8 +118,8 @@ jobs:
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
           NON_CODE: '\.md$|^wiki/|^_todo/|^\.github/|^\.claude/|^\.vscode/|^\.mcp\.json$|^\.gitignore$|^scripts/|^justfile$'
         run: |
-          read -r state repo ref head_sha author issue < <(gh api "repos/$GH_REPO/pulls/$PR" \
-            --jq '[.state, (.head.repo.full_name // "-"), .head.ref, .head.sha, .user.login,
+          read -r state mergeable repo ref head_sha author issue < <(gh api "repos/$GH_REPO/pulls/$PR" \
+            --jq '[.state, .mergeable_state, (.head.repo.full_name // "-"), .head.ref, .head.sha, .user.login,
               ([.body // "" | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #([0-9]+)") | .[0]] | first // "-")] | @tsv')
           reviews=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate \
             --jq ".[] | select(.user.login as \$u | $REVIEWERS | index(\$u)) | select(.body | startswith(\"Verdict:\"))" | jq -sc .)
@@ -136,6 +136,8 @@ jobs:
             reason="PR #$PR changes only docs, agent, CI or gate config; a person reviews it."
           elif [ "$reviewed" -gt 0 ]; then
             reason="PR #$PR head $head_sha already has a review."
+          elif [ "$mergeable" = "dirty" ]; then
+            reason="PR #$PR conflicts with dev; conflicts.yml resolves an agent PR's conflict and dispatches the review of the new head, and a person merges dev into any other."
           elif [ "$EVENT" = "workflow_run" ]; then
             last_review=$(jq -r 'map(.submitted_at) | max // ""' <<<"$reviews")
             last_fix=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate \
@@ -199,24 +201,45 @@ jobs:
           done
           echo "::error::Checks on $HEAD_SHA did not finish in 45 minutes."
           exit 1
-      - name: Check out the PR head
+      # A head whose own change equals the last reviewed head's (a clean merge of dev) takes
+      # that review's approve without a model run, so the steps below skip (claude-skills D0053).
+      # The script comes from the default branch, never from the PR head it judges.
+      - name: Fetch the carry script
         if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/carry-verdict.sh
+          path: trusted
+      - name: Carry an approving review
+        id: carry
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
+        run: |
+          trusted/scripts/carry-verdict.sh run "$PR" | tee -a "$GITHUB_OUTPUT"
+          if grep -q '^carried=true' "$GITHUB_OUTPUT"; then
+            echo "Carried the approving review to $HEAD_SHA; no model review ran." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Check out the PR head
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Switch to the PR branch
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         run: |
           gh pr checkout "$PR"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       # Installs the pinned Rust toolchain and the gate's tools (just, nextest, ...).
       - name: Install toolchain
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         run: |
           bash scripts/cloud-tools.sh --force
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+      - if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         env:
           CARGO_TERM_COLOR: always
@@ -231,7 +254,7 @@ jobs:
       # included, is denied); the head check after it proves nothing was pushed.
       - name: Review
         id: review
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         uses: anthropics/claude-code-action@v1
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
@@ -290,7 +313,7 @@ jobs:
       # skill stopped before a verdict: a skip or a wait is reported, anything else fails.
       - name: Read verdict
         id: verdict
-        if: steps.review.outcome == 'success'
+        if: steps.review.outcome == 'success' || steps.carry.outputs.carried == 'true'
         env:
           REVIEWERS: ${{ steps.pr.outputs.reviewers }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}

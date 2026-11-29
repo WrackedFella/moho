@@ -4,19 +4,43 @@
   "items": [
     {
       "number": 721,
-      "labels": ["line:fps", "agent-queued"],
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
       "eligible": "yes",
       "open_blockers": 0,
-      "blockers": [{"number": 720, "state": "closed", "state_reason": "completed"}],
-      "markers": []
+      "blockers": [
+        {
+          "number": 720,
+          "state": "closed",
+          "state_reason": "completed"
+        }
+      ],
+      "markers": [],
+      "footprint": [
+        "searchlight/src/sim.rs",
+        "searchlight_rules/src"
+      ]
     },
     {
       "number": 722,
-      "labels": ["line:fps", "agent-queued"],
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
       "eligible": "yes",
       "open_blockers": 1,
-      "blockers": [{"number": 721, "state": "open", "state_reason": null}],
-      "markers": []
+      "blockers": [
+        {
+          "number": 721,
+          "state": "open",
+          "state_reason": null
+        }
+      ],
+      "markers": [],
+      "footprint": []
     }
-  ]
+  ],
+  "prs": []
 }
