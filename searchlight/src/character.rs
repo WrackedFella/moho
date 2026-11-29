@@ -6,7 +6,7 @@ use std::iter::once;
 use moho_ui_shell::{ItemList, ItemLists, ListId, ListLayout};
 use searchlight_rules::{Contribution, SourceLabel, Stat, Verb, explain};
 
-use crate::inventory::load_header;
+use crate::inventory::{label_of, load_header};
 use crate::menu::{MenuAction, item_row};
 use crate::sim::{CarrySheet, SearchlightSim};
 
@@ -31,7 +31,7 @@ pub fn character_lists(sim: &SearchlightSim) -> ItemLists<MenuAction> {
                 .chain(
                     contributions
                         .iter()
-                        .map(|contribution| contribution_line(noun, contribution)),
+                        .map(|contribution| contribution_line(noun, contribution, sim)),
                 )
                 .enumerate()
                 .map(|(row, label)| item_row(row, label, None))
@@ -64,9 +64,12 @@ fn value_line(sheet: &CarrySheet, stat: Stat) -> String {
 }
 
 /// One contribution to the stat called `noun` as a row, such as "Load: speed ×0.70".
-fn contribution_line(noun: &str, contribution: &Contribution) -> String {
+///
+/// # Panics
+/// If an equipment source has no definition in the sim's carry config.
+fn contribution_line(noun: &str, contribution: &Contribution, sim: &SearchlightSim) -> String {
     let source = match &contribution.source {
-        SourceLabel::Equipment(item) => item.to_string(),
+        SourceLabel::Equipment(item) => label_of(|id| sim.item_def(id), item),
         SourceLabel::Load => "Load".to_owned(),
         SourceLabel::Stance => "Stance".to_owned(),
     };
@@ -80,9 +83,13 @@ fn contribution_line(noun: &str, contribution: &Contribution) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::test_support::{carrying, flat_floor, mag, rifle_from, test_config};
     use glam::Vec3;
+    use searchlight_rules::{BackpackSpec, ItemClass, ItemDef, ItemId, ItemKind, ItemStat};
+
+    use super::*;
+    use crate::test_support::{
+        carrying, flat_floor, mag, named, rifle_from, test_config, weighing,
+    };
 
     fn stamina_rows(kg: f32) -> Vec<String> {
         let config = carrying(test_config(rifle_from(mag(30, 5)), vec![]), kg);
@@ -110,5 +117,55 @@ mod tests {
         let rows = stamina_rows(15.0);
 
         assert_eq!(rows, ["Now 5.0 s"]);
+    }
+
+    #[test]
+    fn equipment_contributions_read_display_names() {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        let pack = ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Backpack(BackpackSpec {}),
+            stats: vec![ItemStat {
+                stat: Stat::CarryCapacity,
+                verb: Verb::Add(10.0),
+            }],
+            ..weighing(0.0)
+        };
+        let rig = ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Rig(crate::test_support::rig_spec(0)),
+            stats: vec![ItemStat {
+                stat: Stat::CarryCapacity,
+                verb: Verb::Add(2.0),
+            }],
+            ..weighing(0.0)
+        };
+        let items = &mut config.carry.items;
+        items.insert(ItemId::new("pack_cap"), named("Capacity pack", pack));
+        items.insert(ItemId::new("test_rig"), named("Padded rig", rig));
+        config.loadout = config.loadout.with_backpack(ItemId::new("pack_cap"));
+        let sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+
+        let shown = character_lists(&sim);
+
+        let capacity: Vec<&str> = shown.lists[0]
+            .rows
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect();
+        assert!(
+            capacity.contains(&"Capacity pack: capacity +10.00"),
+            "{capacity:?}"
+        );
+        assert!(
+            capacity.contains(&"Padded rig: capacity +2.00"),
+            "{capacity:?}"
+        );
+        assert!(
+            capacity
+                .iter()
+                .all(|row| !row.starts_with("pack_cap") && !row.starts_with("test_rig")),
+            "{capacity:?}"
+        );
     }
 }
