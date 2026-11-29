@@ -204,6 +204,8 @@ pub enum StanceKey {
     Jump,
     /// The sprint key went down: held this tick and not the last.
     Sprint,
+    /// The prone key went down.
+    Prone,
 }
 
 /// The stance the player wants, which the body works toward. Sim state, never derived: it is
@@ -231,6 +233,7 @@ impl StanceIntent {
     #[must_use]
     pub fn press(self, key: StanceKey) -> StanceIntent {
         let wants = match (self.wants, key) {
+            (unchanged, StanceKey::Prone) => unchanged,
             (Stance::Standing | Stance::Prone, StanceKey::Crouch) => Stance::Crouched,
             (Stance::Crouched, StanceKey::Crouch) | (_, StanceKey::Jump | StanceKey::Sprint) => {
                 Stance::Standing
@@ -824,6 +827,9 @@ mod tests {
             (Standing, Sprint, Standing),
             (Crouched, Sprint, Standing),
             (Prone, Sprint, Standing),
+            (Standing, StanceKey::Prone, Prone),
+            (Crouched, StanceKey::Prone, Prone),
+            (Prone, StanceKey::Prone, Standing),
         ];
 
         for (from, key, expected) in table {
@@ -1031,6 +1037,95 @@ mod tests {
         assert!(
             bottom <= CROUCHED_EYE && CROUCHED_EYE <= top,
             "the head spans {bottom} to {top} m, the eye is at {CROUCHED_EYE} m"
+        );
+    }
+
+    /// The lying hull: 1.8 m long about its centre, 0.25 m radius, so 0.5 m across and tall.
+    const LYING_HALF_LENGTH: f32 = 0.9;
+    const LYING_RADIUS: f32 = 0.25;
+
+    /// A point of `part`'s box, from the feet, at `fraction` of the way from its centre to a face
+    /// along each local axis (each in `[-1, 1]`).
+    fn point_in(part: &PartPose, fraction: Vec3) -> Vec3 {
+        part.offset + part.rotation * (part.half_extents * fraction)
+    }
+
+    fn any_fraction() -> impl Strategy<Value = f32> {
+        prop_oneof![Just(-1.0f32), Just(1.0f32), -1.0f32..=1.0]
+    }
+
+    proptest! {
+        #[test]
+        fn lying_parts_fit_the_prone_hull(
+            slot in 0usize..6,
+            x in any_fraction(),
+            y in any_fraction(),
+            z in any_fraction(),
+        ) {
+            const TOLERANCE: f32 = 1e-4;
+            let part = pose(Stance::Prone)[slot];
+
+            let point = point_in(&part, Vec3::new(x, y, z));
+
+            prop_assert!(
+                point.z.abs() <= LYING_HALF_LENGTH + TOLERANCE,
+                "{:?}: {point:?} is past the {LYING_HALF_LENGTH} m half length",
+                BodyPart::ALL[slot]
+            );
+            prop_assert!(
+                point.y >= -TOLERANCE && point.y <= 2.0 * LYING_RADIUS + TOLERANCE,
+                "{:?}: {point:?} is outside the 0.5 m height",
+                BodyPart::ALL[slot]
+            );
+            prop_assert!(
+                point.x.abs() <= LYING_RADIUS + TOLERANCE,
+                "{:?}: {point:?} is wider than the 0.25 m radius",
+                BodyPart::ALL[slot]
+            );
+        }
+    }
+
+    #[test]
+    fn the_prone_pose_lies_head_ahead_torso_between_legs_behind_and_is_not_the_crouched_one() {
+        let [head, torso, left_arm, right_arm, left_leg, right_leg] = pose(Stance::Prone);
+
+        assert!(
+            (head.offset.z - 0.65).abs() < 0.05,
+            "the head sits about 0.65 m ahead of the centre, got {:?}",
+            head.offset
+        );
+        assert!(
+            head.offset.z > torso.offset.z && torso.offset.z > left_leg.offset.z,
+            "head {:?}, torso {:?}, legs {:?}",
+            head.offset,
+            torso.offset,
+            left_leg.offset
+        );
+        assert_eq!(left_leg.offset.z, right_leg.offset.z);
+        assert!(left_leg.offset.z < 0.0, "the legs trail behind the centre");
+        assert!(
+            left_arm.offset.x > 0.0 && right_arm.offset.x < 0.0,
+            "left is +X and right is -X"
+        );
+        assert!(
+            left_leg.offset.x > 0.0 && right_leg.offset.x < 0.0,
+            "left is +X and right is -X"
+        );
+        assert_ne!(pose(Stance::Prone), pose(Stance::Crouched));
+    }
+
+    #[test]
+    fn the_prone_eye_is_inside_the_prone_head() {
+        const PRONE_EYE: f32 = 0.35;
+        let head = pose(Stance::Prone)[0];
+
+        let heights: Vec<f32> = corners(&head).iter().map(|corner| corner.y).collect();
+
+        let bottom = heights.iter().copied().fold(f32::INFINITY, f32::min);
+        let top = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            bottom <= PRONE_EYE && PRONE_EYE <= top,
+            "the head spans {bottom} to {top} m, the eye is at {PRONE_EYE} m"
         );
     }
 

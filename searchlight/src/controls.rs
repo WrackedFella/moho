@@ -336,6 +336,7 @@ pub fn label(action: SearchlightAction) -> &'static str {
         SearchlightAction::Character => "Character",
         SearchlightAction::Sprint => "Sprint",
         SearchlightAction::Crouch => "Crouch",
+        SearchlightAction::Prone => "Prone",
         SearchlightAction::Aim => "Aim",
     }
 }
