@@ -2555,6 +2555,12 @@ impl SearchlightSim {
         self.kick.radians()
     }
 
+    /// The stance the player's stance keys ask for, as of the last tick: the target, not the
+    /// body's current stance.
+    pub fn player_stance(&self) -> Posture {
+        self.stance_input.intent.wants()
+    }
+
     /// How far the player leans after the last tick.
     pub fn player_lean(&self) -> Lean {
         self.lean
@@ -10301,6 +10307,31 @@ mod tests {
     }
 
     #[test]
+    fn player_stance_follows_the_body_once_a_rise_is_refused() {
+        let under_overhang = refused_under_the_overhang();
+        let under_gap_after_crouch = refused_under_the_gap(&crouch_press());
+        let under_gap_after_prone = refused_under_the_gap(&prone_press());
+
+        assert_eq!(under_overhang.player_stance(), Posture::Crouched);
+        assert_eq!(under_gap_after_crouch.player_stance(), Posture::Prone);
+        assert_eq!(under_gap_after_prone.player_stance(), Posture::Prone);
+    }
+
+    #[test]
+    fn crouch_and_prone_pressed_together_want_prone_on_that_tick() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let both = SearchlightCommand {
+            crouch: true,
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&both, DT);
+
+        assert_eq!(sim.player_stance(), Posture::Prone);
+    }
+
+    #[test]
     fn crouching_again_once_clear_of_the_overhang_stands_up() {
         let mut sim = refused_under_the_overhang();
         walk_to(&mut sim, 5.8);
@@ -10512,6 +10543,36 @@ mod tests {
                 pair[1]
             );
         }
+    }
+
+    #[test]
+    fn player_stance_is_the_target_on_the_tick_of_the_press() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let standing = sim.player_stance();
+
+        sim.tick(&prone_press(), DT);
+
+        let after_prone_press = sim.player_stance();
+        let body = sim.player().stance;
+        assert_eq!(standing, Posture::Standing, "a settled player stands");
+        assert_eq!(
+            after_prone_press,
+            Posture::Prone,
+            "the stance shows the target on the tick of the press"
+        );
+        assert_ne!(
+            body,
+            moho_physics::Stance::Prone,
+            "the body is still on its way down, so the stance is not read off the body"
+        );
+
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+
+        assert_eq!(
+            sim.player_stance(),
+            Posture::Prone,
+            "it stays prone once down"
+        );
     }
 
     #[test]
