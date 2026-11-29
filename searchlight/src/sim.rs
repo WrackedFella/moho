@@ -3013,7 +3013,7 @@ mod tests {
 
             assert_eq!(
                 strike.tag,
-                SurfaceTag::World.into(),
+                SurfaceTag::World,
                 "{side:?}: a shot at the leaned arm from behind the wall"
             );
         }
