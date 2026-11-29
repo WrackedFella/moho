@@ -2,6 +2,7 @@
 //!
 //! All angles are in radians and a spread is the half-angle of the cone the shots leave in.
 
+use moho_core::sim_math;
 use serde::{Deserialize, Serialize};
 
 /// How wide the cone is while moving and how quickly it closes once the player stops.
@@ -60,9 +61,10 @@ impl Accuracy {
 /// The sideways and upward offsets `(a, b)` of a shot, as tangents off the view direction, from
 /// two unit draws `u` and `v` in `[0, 1)`: uniform in a disc of radius `tan(spread)`.
 pub fn disc_offset(u: f32, v: f32, spread: f32) -> (f32, f32) {
-    let radius = spread.tan() * u.sqrt();
+    let radius = sim_math::tan(spread) * u.sqrt();
     let angle = std::f32::consts::TAU * v;
-    (radius * angle.cos(), radius * angle.sin())
+    let (sin, cos) = sim_math::sin_cos(angle);
+    (radius * cos, radius * sin)
 }
 
 #[cfg(test)]

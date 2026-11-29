@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 glam = { workspace = true, features = ["serde"] }
+moho_core = { path = "../moho_core" }
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
 
