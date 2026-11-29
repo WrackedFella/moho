@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use moho_physics::{CharacterBody, Hull, HullShape, MoveSettings, Stature};
 use searchlight_rules::{
-    AccuracyTuning, BodyPart, BodyProfile, Carried, Grade, HeldBodyTuning, ItemId, Kit, LeanTuning,
-    LoadThresholds, PlayerDef, Remains, RoundStats, loadout_items, remains_items,
+    AccuracyTuning, BodyPart, BodyProfile, Carried, Convergence, Grade, HeldBodyTuning, ItemId,
+    Kit, LeanTuning, LoadThresholds, PlayerDef, Remains, RoundStats, loadout_items, remains_items,
 };
 
 use moho_core::content::ContentRoots;
@@ -38,6 +38,13 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
         },
         head_radius: 0.0,
     },
+};
+
+/// Where the player's rounds aim: at the crosshair ray's first hit, at least 1 m out, else at 100 m
+/// (the zeroing distance, until scopes exist).
+pub const SHIPPED_CONVERGENCE: Convergence = Convergence {
+    min: 1.0,
+    fallback: 100.0,
 };
 
 /// The player's walking speed in metres per second, before load and lean slow it.
@@ -138,6 +145,8 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         reload_ticks: weapon.reload_ticks,
         charge_ticks: weapon.charge_ticks,
         muzzle_velocity_factor: weapon.muzzle_velocity_factor,
+        muzzle: weapon.muzzle,
+        convergence: SHIPPED_CONVERGENCE,
         body: BodyProfile {
             max_health: 100,
             head_status: 30,
@@ -320,8 +329,28 @@ mod tests {
     };
     use std::collections::BTreeMap;
 
+    fn test_muzzle() -> searchlight_rules::MuzzleOffset {
+        searchlight_rules::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap()
+    }
+
+    #[test]
+    fn the_shipped_convergence_is_a_1_m_floor_and_a_100_m_fallback() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+
+        assert_eq!(
+            config.convergence,
+            searchlight_rules::Convergence {
+                min: 1.0,
+                fallback: 100.0
+            }
+        );
+    }
+
     #[test]
     fn every_rifle_number_comes_from_the_kits_weapon() {
+        let muzzle = searchlight_rules::MuzzleOffset::new(0.2, 0.15, 0.5).unwrap();
         let weapon = RifleDef {
             well: MagazineWell::new("test"),
             fire: FireBehaviour::SemiAuto,
@@ -329,6 +358,7 @@ mod tests {
             reload_ticks: 77,
             charge_ticks: 13,
             muzzle_velocity_factor: VelocityFactor::default(),
+            muzzle,
         };
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(2));
         rig.stow(mag(17, 17)).unwrap();
@@ -354,6 +384,7 @@ mod tests {
         assert_eq!(config.cooldown_ticks, 9);
         assert_eq!(config.reload_ticks, 77);
         assert_eq!(config.charge_ticks, 13);
+        assert_eq!(config.muzzle, muzzle);
         assert_eq!(config.loadout, loadout);
         assert_eq!(config.rounds, rounds);
     }
@@ -369,6 +400,7 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::try_from(factor).unwrap(),
+                muzzle: test_muzzle(),
             },
             loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
             rounds: BTreeMap::new(),
@@ -395,6 +427,7 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
+                muzzle: test_muzzle(),
             },
             loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
             rounds: BTreeMap::new(),
@@ -510,6 +543,7 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
+                muzzle: test_muzzle(),
             },
             loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
             rounds: BTreeMap::new(),

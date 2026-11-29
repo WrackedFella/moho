@@ -1,6 +1,7 @@
 //! The rifle's tunable numbers, as a definition a content file can supply.
 
 use crate::item::MagazineWell;
+use crate::muzzle::MuzzleOffset;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -73,6 +74,8 @@ pub struct RifleDef {
     /// How much the barrel scales the speed rounds leave at; 1.0 when absent.
     #[serde(default)]
     pub muzzle_velocity_factor: VelocityFactor,
+    /// Where the muzzle sits from the eye.
+    pub muzzle: MuzzleOffset,
 }
 
 #[cfg(test)]
@@ -87,6 +90,7 @@ mod tests {
             "fire": "semi_auto",
             "cooldown_ticks": 6,
             "reload_ticks": 120,
+            "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
             "charge_ticks": 30
         })
     }
@@ -104,8 +108,58 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
+                muzzle: MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
         );
+    }
+
+    fn with_muzzle(muzzle: serde_json::Value) -> serde_json::Value {
+        let mut value = valid();
+        value["muzzle"] = muzzle;
+        value
+    }
+
+    #[test]
+    fn a_rifle_with_a_muzzle_keeps_it() {
+        let rifle: RifleDef = serde_json::from_value(with_muzzle(
+            json!({ "side": 0.15, "down": 0.12, "forward": 0.6 }),
+        ))
+        .unwrap();
+
+        assert_eq!(rifle.muzzle, MuzzleOffset::new(0.15, 0.12, 0.6).unwrap());
+    }
+
+    #[test]
+    fn a_rifle_without_a_muzzle_is_refused() {
+        let value = with_muzzle(json!({ "side": 0.15, "down": 0.12, "forward": 0.6 }));
+        let mut without = value.clone();
+        without.as_object_mut().unwrap().remove("muzzle");
+
+        let error = serde_json::from_value::<RifleDef>(without)
+            .expect_err("a rifle must say where its muzzle is");
+
+        assert!(error.to_string().contains("muzzle"), "{error}");
+        assert!(serde_json::from_value::<RifleDef>(value).is_ok());
+    }
+
+    #[test]
+    fn a_rifle_with_an_out_of_range_muzzle_is_refused_naming_the_field() {
+        let error = serde_json::from_value::<RifleDef>(with_muzzle(
+            json!({ "side": 0.15, "down": 9.0, "forward": 0.6 }),
+        ))
+        .expect_err("9 m below the eye is out of range");
+
+        assert!(error.to_string().contains("down"), "{error}");
+    }
+
+    #[test]
+    fn a_rifle_with_a_muzzle_missing_a_distance_is_refused_naming_it() {
+        let error = serde_json::from_value::<RifleDef>(with_muzzle(
+            json!({ "side": 0.15, "forward": 0.6 }),
+        ))
+        .expect_err("a muzzle names all three distances");
+
+        assert!(error.to_string().contains("down"), "{error}");
     }
 
     fn with_factor(factor: serde_json::Value) -> serde_json::Value {

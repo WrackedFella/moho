@@ -1068,6 +1068,37 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_muzzle_offset_sits_on_the_drawn_rifles_muzzle() {
+        let body = load(PLAYER_BODY);
+        let rifle = rifle();
+        let animator = animator(&body);
+        let eye = Vec3::new(0.0, SHIPPED_BODY.standing.eye_height, 0.0);
+        let level = Drawn {
+            yaw: 0.0,
+            pitch: 0.0,
+            eye,
+            feet: Vec3::ZERO,
+            lean: Lean::default(),
+        };
+        let pose = frame_pose(&body, &animator, &level, &SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+        let placed = rifle_transform(&body, &pose, &rifle).expect("the rifle has grip_r");
+        let drawn_muzzle = Vec3::from(
+            (placed * rifle.node("muzzle").expect("the rifle has a muzzle").rest).translation,
+        );
+        let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+            .expect("the shipped content");
+        let config = crate::tuning::shipped(&roots, crate::kit::START_KIT_ID)
+            .expect("the shipped tuning loads");
+
+        let shipped_muzzle = config.muzzle.place(eye, -Vec3::X, Vec3::Y, Vec3::Z);
+
+        assert!(
+            drawn_muzzle.distance(shipped_muzzle) < 0.01,
+            "the drawn rifle's muzzle is at {drawn_muzzle:?}, the shipped offset puts it at {shipped_muzzle:?}"
+        );
+    }
+
+    #[test]
     fn magazine_attach_sits_on_the_rifle_magazine_point() {
         let rifle = rifle();
         let magazine = magazine();
