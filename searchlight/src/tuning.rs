@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use moho_physics::{CharacterBody, Hull, HullShape, MoveSettings, Stature};
 use searchlight_rules::{
     AccuracyTuning, BodyPart, BodyProfile, Carried, Grade, HeldBodyTuning, ItemId, Kit, LeanTuning,
-    LoadThresholds, PlayerDef, Remains, RoundStats, loadout_items, remains_items,
+    LoadThresholds, PlayerDef, Remains, RoundStats, StanceTuning, loadout_items, remains_items,
 };
 
 use moho_core::content::ContentRoots;
@@ -25,7 +25,14 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
         },
         eye_height: 1.63,
     },
-    crouched: None,
+    crouched: Some(Stature {
+        hull: Hull {
+            shape: HullShape::Capsule,
+            radius: 0.405,
+            length: 1.15,
+        },
+        eye_height: 1.05,
+    }),
     prone: None,
     lean: moho_physics::Lean {
         upright: moho_physics::LeanReach {
@@ -54,6 +61,23 @@ pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
     blend_seconds: 0.25,
     speed_factor: 0.5,
 };
+
+/// The player's stances: a stand-or-crouch leg takes 0.3 s, a crouch-or-prone leg 0.7 s, and
+/// walking crouched or prone is half and a fifth of walking speed.
+pub const SHIPPED_STANCE: StanceTuning = StanceTuning {
+    crouch_seconds: 0.3,
+    prone_seconds: 0.7,
+    crouch_speed_factor: 0.5,
+    crawl_speed_factor: 0.2,
+};
+
+/// Ticks per second of the fixed-tick simulation.
+const TICKS_PER_SECOND: f32 = 60.0;
+
+/// The ticks a leg of `seconds` takes.
+fn leg_ticks(seconds: f32) -> u16 {
+    (seconds * TICKS_PER_SECOND).round() as u16
+}
 
 /// The body the player sees: it walks from 0.3 m/s, pitches with the view up to 45 degrees
 /// either way, and stands with its head bone 0.10 m behind the eye.
@@ -132,8 +156,8 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             jump_speed: 6.5,
             max_velocity: 90.0,
             autohop: false,
-            crouch_ticks: 0,
-            prone_ticks: 0,
+            crouch_ticks: leg_ticks(SHIPPED_STANCE.crouch_seconds),
+            prone_ticks: leg_ticks(SHIPPED_STANCE.prone_seconds),
             lean_ticks: 0,
         },
         sprint_speed: SHIPPED_SPRINT_SPEED,
@@ -154,6 +178,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         enemy: EnemyTuning::default(),
         enemy_aim_at: BodyPart::Torso,
         lean: SHIPPED_LEAN,
+        stance: SHIPPED_STANCE,
         held_body: SHIPPED_HELD_BODY,
         accuracy: AccuracyTuning {
             walk_spread: 0.03,

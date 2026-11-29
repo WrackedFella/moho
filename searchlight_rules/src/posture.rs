@@ -189,8 +189,14 @@ impl StanceIntent {
     /// This intent after `key`: the stance table, read from the stance wanted, so a key pressed
     /// mid-change heads for its new target from where the body is.
     #[must_use]
-    pub fn press(self, _key: StanceKey) -> StanceIntent {
-        panic!("not implemented: StanceIntent::press")
+    pub fn press(self, key: StanceKey) -> StanceIntent {
+        let wants = match (self.wants, key) {
+            (Stance::Standing | Stance::Prone, StanceKey::Crouch) => Stance::Crouched,
+            (Stance::Crouched, StanceKey::Crouch) | (_, StanceKey::Jump | StanceKey::Sprint) => {
+                Stance::Standing
+            }
+        };
+        StanceIntent { wants }
     }
 }
 
@@ -198,8 +204,25 @@ impl StanceIntent {
 /// `after`: a leg the engine did not start leaves the intent at the stance the body is in, so a
 /// refused leg is not retried; every other intent stands.
 #[must_use]
-pub fn refused(_intent: StanceIntent, _before: Stance, _after: Stance) -> StanceIntent {
-    panic!("not implemented: refused")
+pub fn refused(intent: StanceIntent, before: Stance, after: Stance) -> StanceIntent {
+    if intent.wants != before && after == before {
+        StanceIntent::new(after)
+    } else {
+        intent
+    }
+}
+
+/// How long the stance legs take and how much each stance slows walking.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StanceTuning {
+    /// Seconds of a leg between standing and crouched.
+    pub crouch_seconds: f32,
+    /// Seconds of a leg between crouched and prone.
+    pub prone_seconds: f32,
+    /// Fraction of walking speed while crouched.
+    pub crouch_speed_factor: f32,
+    /// Fraction of walking speed while prone.
+    pub crawl_speed_factor: f32,
 }
 
 /// One body part's box in the body's facing frame (faces +Z at yaw 0, left is +X), its centre
@@ -213,15 +236,45 @@ pub struct PartPose {
 
 /// The six part boxes of `stance`, in [`BodyPart::ALL`] order.
 #[must_use]
-pub fn pose(_stance: Stance) -> [PartPose; 6] {
-    panic!("not implemented: pose")
+pub fn pose(stance: Stance) -> [PartPose; 6] {
+    let part = |x: f32, y: f32, half: [f32; 3]| PartPose {
+        offset: Vec3::new(x, y, 0.0),
+        rotation: Quat::IDENTITY,
+        half_extents: Vec3::from(half),
+    };
+    match stance {
+        // The dummy body: the hull is 1.83 m tall and its legs reach the feet.
+        Stance::Standing => [
+            part(0.0, 1.635, [0.12, 0.12, 0.12]),
+            part(0.0, 1.165, [0.2, 0.35, 0.12]),
+            part(0.3, 1.165, [0.1, 0.3, 0.1]),
+            part(-0.3, 1.165, [0.1, 0.3, 0.1]),
+            part(0.12, 0.4075, [0.1, 0.4075, 0.1]),
+            part(-0.12, 0.4075, [0.1, 0.4075, 0.1]),
+        ],
+        // TODO: the prone row; until a body can go prone it reads as crouched.
+        // Inside the 1.15 m hull, the head around the 1.05 m eye, the parts stacked with no gap.
+        Stance::Crouched | Stance::Prone => [
+            part(0.0, 1.025, [0.12, 0.12, 0.12]),
+            part(0.0, 0.655, [0.2, 0.25, 0.12]),
+            part(0.3, 0.655, [0.1, 0.2, 0.1]),
+            part(-0.3, 0.655, [0.1, 0.2, 0.1]),
+            part(0.12, 0.2025, [0.1, 0.2025, 0.1]),
+            part(-0.12, 0.2025, [0.1, 0.2025, 0.1]),
+        ],
+    }
 }
 
 /// The part boxes `fraction` of the way from the pose of `from` to the pose of `to`: offsets and
 /// sizes blend linearly and rotations by slerp.
 #[must_use]
-pub fn blended_pose(_from: Stance, _to: Stance, _fraction: f32) -> [PartPose; 6] {
-    panic!("not implemented: blended_pose")
+pub fn blended_pose(from: Stance, to: Stance, fraction: f32) -> [PartPose; 6] {
+    let (a, b) = (pose(from), pose(to));
+    std::array::from_fn(|i| PartPose {
+        offset: a[i].offset.lerp(b[i].offset, fraction),
+        rotation: a[i].rotation.slerp(b[i].rotation, fraction),
+        half_extents: a[i].half_extents.lerp(b[i].half_extents, fraction),
+    })
 }
 
 #[cfg(test)]

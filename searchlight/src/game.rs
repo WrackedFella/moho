@@ -769,11 +769,15 @@ impl Stage {
 
     /// Places the player's body as this frame draws it from `drawn`, skinned meshes with their
     /// palette, and the rifle in its hand with the magazine in it. Nothing without a held body
-    /// or a sim posing one.
+    /// or a sim posing one, and nothing while the player is not settled standing: the crouched
+    /// body is not drawn, and the standing one would show its inside.
     fn place_held_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
         };
+        if !sim.is_standing() {
+            return;
+        }
         let body = &held.body.model;
         let pose = frame_pose(
             body,
