@@ -453,6 +453,62 @@ fn posture(stance: moho_physics::Stance) -> Posture {
     }
 }
 
+/// The stance the player wants and the key state that turns presses into it.
+#[derive(Clone, Copy, Debug, Default)]
+struct StanceInput {
+    intent: StanceIntent,
+    /// Whether the last tick's command held sprint, so a press can be told from a hold.
+    sprint_held: bool,
+    /// Whether a jump held since it was withheld is still held; it stays withheld until released
+    /// so a key held through a stand-up does not jump once standing.
+    jump_withheld: bool,
+}
+
+impl StanceInput {
+    /// The command the engine gets: `command.movement` with the stance the player now wants,
+    /// and with jump withheld while the player is not `standing` and wants to be (a jump from a
+    /// crouch stands the player up instead).
+    ///
+    /// Crouch presses, jump and the sprint press edge (sprint held this tick and not the last)
+    /// update the intent first.
+    fn command(&mut self, command: &SearchlightCommand, standing: bool) -> CharacterCommand {
+        let mut intent = self.intent;
+        if command.crouch {
+            intent = intent.press(StanceKey::Crouch);
+        }
+        if command.movement.jump {
+            intent = intent.press(StanceKey::Jump);
+        }
+        if command.sprint && !self.sprint_held {
+            intent = intent.press(StanceKey::Sprint);
+        }
+        self.sprint_held = command.sprint;
+        self.intent = intent;
+        let upright = intent.wants() == Posture::Standing && standing;
+        if !command.movement.jump {
+            self.jump_withheld = false;
+        } else if !upright {
+            self.jump_withheld = true;
+        }
+        CharacterCommand {
+            jump: command.movement.jump && !self.jump_withheld,
+            stance: engine_stance(intent.wants()),
+            ..command.movement
+        }
+    }
+
+    /// Drops the intent the engine did not take: the stance went from `before` to `after`.
+    fn refuse(&mut self, before: Posture, after: Posture) {
+        self.intent = refused(self.intent, before, after);
+    }
+
+    /// Records the sprint level of a tick that read no stance keys (the player is dead), so a
+    /// key held through it is not a press afterwards.
+    fn hold_sprint(&mut self, held: bool) {
+        self.sprint_held = held;
+    }
+}
+
 /// The six hit volumes every body shares, in [`BodyPart::ALL`] order, each tagged by `tag_of`
 /// for its part. The legs run from the torso's bottom to the feet of `body`'s hull.
 fn body_volumes(body: &CharacterBody, tag_of: impl Fn(BodyPart) -> SurfaceTag) -> [HitVolume; 6] {
@@ -593,15 +649,10 @@ pub struct SearchlightSim {
     leaned_volumes: [HitVolume; 6],
     /// Whether the world holds the hip piece after `leaned_volumes`.
     hip_piece_held: bool,
-    /// The stance the player wants. Simulation state; it joins the save with the rest of the
-    /// sim (M6).
-    stance_intent: StanceIntent,
+    /// The stance the player wants and the key state that turns presses into it. Simulation
+    /// state; it joins the save with the rest of the sim (M6).
+    stance_input: StanceInput,
     stance_tuning: StanceTuning,
-    /// Whether the last tick's command held sprint, so a press can be told from a hold.
-    sprint_held: bool,
-    /// Whether a jump held since it was withheld is still held; it stays withheld until released
-    /// so a key held through a stand-up does not jump once standing.
-    jump_withheld: bool,
     aim_part: BodyPart,
     rng: SimRng,
     weapon: Weapon,
@@ -789,10 +840,8 @@ impl SearchlightSim {
             upright_volumes: player_volumes,
             leaned_volumes: player_volumes,
             hip_piece_held: false,
-            stance_intent: StanceIntent::default(),
+            stance_input: StanceInput::default(),
             stance_tuning: config.stance,
-            sprint_held: false,
-            jump_withheld: false,
             aim_part: config.enemy_aim_at,
             rng: SimRng::new(config.enemy.seed, SPREAD_STREAM),
             weapon: Weapon::Ready,
@@ -881,7 +930,7 @@ impl SearchlightSim {
         self.traces.clear();
         if self.player_body.is_dead() {
             self.loot = LootState::Idle;
-            self.sprint_held = command.sprint;
+            self.stance_input.hold_sprint(command.sprint);
             if command.restart {
                 self.restart();
             }
@@ -890,7 +939,7 @@ impl SearchlightSim {
         self.advance_player_body(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
-        let movement = self.stance_command(command);
+        let movement = self.stance_input.command(command, self.is_standing());
         let before = self.player().stance;
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
@@ -909,11 +958,8 @@ impl SearchlightSim {
         self.world
             .move_character(self.player, &movement, &settings, dt)
             .expect("the sim never removes the player");
-        self.stance_intent = refused(
-            self.stance_intent,
-            posture(before),
-            posture(self.player().stance),
-        );
+        self.stance_input
+            .refuse(posture(before), posture(self.player().stance));
         // Before the world steps, which is when volumes take effect, so the volumes follow the
         // body through its stance legs.
         self.apply_player_volumes();
@@ -1083,39 +1129,9 @@ impl SearchlightSim {
         state.stance == moho_physics::Stance::Stand && state.from == moho_physics::Stance::Stand
     }
 
-    /// The command the engine gets: `command.movement` with the stance the player now wants,
-    /// and with jump withheld while the player is not standing and wants to be (a jump from a
-    /// crouch stands the player up instead).
-    ///
-    /// Crouch presses, jump and the sprint press edge (sprint held this tick and not the last)
-    /// update the intent first.
-    fn stance_command(&mut self, command: &SearchlightCommand) -> CharacterCommand {
-        let mut intent = self.stance_intent;
-        if command.crouch {
-            intent = intent.press(StanceKey::Crouch);
-        }
-        if command.movement.jump {
-            intent = intent.press(StanceKey::Jump);
-        }
-        if command.sprint && !self.sprint_held {
-            intent = intent.press(StanceKey::Sprint);
-        }
-        self.sprint_held = command.sprint;
-        self.stance_intent = intent;
-        let upright = intent.wants() == Posture::Standing && self.is_standing();
-        if !command.movement.jump {
-            self.jump_withheld = false;
-        } else if !upright {
-            self.jump_withheld = true;
-        }
-        CharacterCommand {
-            jump: command.movement.jump && !self.jump_withheld,
-            stance: engine_stance(intent.wants()),
-            ..command.movement
-        }
-    }
-
-    /// The height of the centre of the hull `stance` uses above the feet.
+    /// The height of the centre of the hull `stance` uses above the feet. Mirrors the engine's
+    /// stature lookup: a body without a prone stature crouches in it, and one without a crouched
+    /// stature stands in both.
     fn hull_centre_height(&self, stance: moho_physics::Stance) -> f32 {
         let body = &self.body;
         let stature = match stance {
@@ -1130,13 +1146,10 @@ impl SearchlightSim {
         stature.hull.length / 2.0
     }
 
-    /// The player's six volumes as the body is posed now, in the body frame around the capsule
-    /// centre: the stance blended by the same leg fraction the engine uses for the eye.
-    fn posed_volumes(&self) -> [HitVolume; 6] {
+    /// How far along its leg the player's stance is, in `[0, 1]`. Mirrors the engine's eye blend:
+    /// a prone leg takes `prone_ticks`, any other `crouch_ticks`, and no leg or no ticks is done.
+    fn leg_fraction(&self) -> f32 {
         let state = self.player();
-        if self.is_standing() {
-            return self.upright_volumes;
-        }
         let ticks = if state.from == moho_physics::Stance::Prone
             || state.stance == moho_physics::Stance::Prone
         {
@@ -1144,11 +1157,21 @@ impl SearchlightSim {
         } else {
             self.move_settings.crouch_ticks
         };
-        let fraction = if ticks == 0 || state.from == state.stance {
+        if ticks == 0 || state.from == state.stance {
             1.0
         } else {
             f32::from(state.progress) / f32::from(ticks)
-        };
+        }
+    }
+
+    /// The player's six volumes as the body is posed now, in the body frame around the capsule
+    /// centre: the stance blended by the leg fraction.
+    fn posed_volumes(&self) -> [HitVolume; 6] {
+        let state = self.player();
+        if self.is_standing() {
+            return self.upright_volumes;
+        }
+        let fraction = self.leg_fraction();
         let from_centre = Vec3::Y * self.hull_centre_height(state.stance);
         let posed = blended_pose(posture(state.from), posture(state.stance), fraction);
         let mut volumes = self.upright_volumes;
@@ -1167,19 +1190,21 @@ impl SearchlightSim {
     /// world if they changed.
     fn apply_player_volumes(&mut self) {
         let posed = self.posed_volumes();
-        let leaned = if self.lean.amount() == 0.0 {
-            posed
-        } else {
+        let leaning = self.lean.amount() != 0.0;
+        let not_standing = !self.is_standing();
+        let leaned = if leaning {
             lean_volumes(&posed, self.lean, &self.lean_tuning)
+        } else {
+            posed
         };
-        let piece = self.lean.amount() != 0.0 || !self.is_standing();
+        let piece = leaning || not_standing;
         if leaned != self.leaned_volumes || piece != self.hip_piece_held {
             self.leaned_volumes = leaned;
             self.hip_piece_held = piece;
             self.world
                 .set_hit_volumes(
                     self.player,
-                    &player_world_volumes(&leaned, self.lean, !self.is_standing()),
+                    &player_world_volumes(&leaned, self.lean, not_standing),
                 )
                 .expect("the sim never removes the player");
         }
@@ -1230,9 +1255,9 @@ impl SearchlightSim {
         }
         let (spawns, config) = self.origin.clone();
         // A sprint key held through the restart is not a new press.
-        let sprint_held = self.sprint_held;
+        let sprint_held = self.stance_input.sprint_held;
         *self = Self::assemble(world, spawns, config);
-        self.sprint_held = sprint_held;
+        self.stance_input.hold_sprint(sprint_held);
     }
 
     /// Where the centre of the player's `part` is in the world, with the lean as it stands now.
@@ -1860,7 +1885,7 @@ impl SearchlightSim {
     /// Whether this tick's `command` sprints, by the stamina rules over what the command asks and
     /// whether a lean is held or still blending out, once the player stands and wants to.
     fn sprint_permitted(&self, command: &SearchlightCommand, pool: f32) -> bool {
-        if self.stance_intent.wants() != Posture::Standing || !self.is_standing() {
+        if self.stance_input.intent.wants() != Posture::Standing || !self.is_standing() {
             return false;
         }
         let intent = SprintIntent {
