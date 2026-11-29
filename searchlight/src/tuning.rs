@@ -70,6 +70,8 @@ pub const SHIPPED_SPRINT_SPEED: f32 = 9.0;
 pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
     shift: 0.35,
     roll: 12.0_f32.to_radians(),
+    prone_shift: 0.2,
+    prone_roll: 6.0_f32.to_radians(),
     blend_seconds: 0.25,
     speed_factor: 0.5,
 };

@@ -11607,6 +11607,181 @@ mod tests {
             "the head left the eye on (tick, head minus eye, ray at the eye): {misses:?}"
         );
     }
+
+    /// How far the eye of `sim`'s resting player moves, in metres and the world frame, when the
+    /// player holds a lean toward `side` until it settles (a full lean unless a wall stops it).
+    fn eye_shift_of_a_full_lean(sim: &mut SearchlightSim, side: LeanSide) -> Vec3 {
+        let at_rest = sim.player_eye();
+
+        hold(sim, &leaning(Some(side)), SETTLE_TICKS);
+
+        sim.player_eye() - at_rest
+    }
+
+    #[test]
+    fn a_full_lean_shifts_the_eye_in_every_stance() {
+        // At yaw 0 the player's right is -X. The shift is the stance's: 0.35 m crouched (the
+        // standing reach) and 0.2 m prone.
+        let rows = [
+            ("crouched", crouched_on(flat_floor()), 0.35),
+            ("prone", prone_on(flat_floor()), 0.2),
+        ];
+
+        for (stance, mut sim, expected) in rows {
+            let moved = eye_shift_of_a_full_lean(&mut sim, LeanSide::Right);
+
+            assert!(
+                moved.x < -0.05,
+                "{stance}: the eye did not move right: {moved:?}"
+            );
+            assert!(
+                moved.distance(Vec3::new(-expected, 0.0, 0.0)) < 0.01,
+                "{stance}: the eye moved {moved:?}, expected {expected} m to the right"
+            );
+        }
+    }
+
+    #[test]
+    fn a_prone_lean_reaches_less_far_than_a_crouched_one() {
+        let mut crouched = crouched_on(flat_floor());
+        let mut prone = prone_on(flat_floor());
+
+        let crouched_reach = eye_shift_of_a_full_lean(&mut crouched, LeanSide::Right).length();
+        let prone_reach = eye_shift_of_a_full_lean(&mut prone, LeanSide::Right).length();
+
+        assert!(
+            prone_reach > 0.05,
+            "the prone eye hardly moved: {prone_reach}"
+        );
+        assert!(
+            prone_reach < crouched_reach - 0.05,
+            "prone reached {prone_reach} m, crouched {crouched_reach} m"
+        );
+    }
+
+    #[test]
+    fn a_wall_stops_a_crouched_lean_short() {
+        const FACE: f32 = 0.45;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // At yaw 0 the player's right is -X.
+        let wall = (
+            Vec3::new(-FACE - 1.0, 0.0, -5.0),
+            Vec3::new(-FACE, 4.0, 5.0),
+        );
+        let mut sim = crouched_on(world_with(&[floor, wall]));
+
+        let moved = eye_shift_of_a_full_lean(&mut sim, LeanSide::Right);
+
+        assert!(
+            sim.player_eye().x > -FACE,
+            "the eye went through the wall at {}: {:?}",
+            -FACE,
+            sim.player_eye()
+        );
+        assert!(
+            moved.length() <= FACE - 0.15 + 1e-3,
+            "the eye is {} m out, within 0.15 m of the wall at {FACE}",
+            moved.length()
+        );
+        assert!(
+            (moved.length() - (FACE - 0.15)).abs() < 0.02,
+            "the lean should use all the room, the eye moved {}",
+            moved.length()
+        );
+    }
+
+    /// The 1.4 m crate whose end is at x = -0.44 (it runs off toward +X) across z in [0.6, 0.9],
+    /// the player at the origin facing +Z and an enemy 8 m ahead and 3 m to the right, aiming at
+    /// `aim_at`; not yet spawned. Seen from the enemy, a point on the player's line of x -0.35 or
+    /// further right clears the crate's end and one at x -0.12 or further left is behind it.
+    fn crate_end_scene(aim_at: BodyPart) -> SearchlightSim {
+        let crate_box = (Vec3::new(-0.44, 0.0, 0.6), Vec3::new(6.0, 1.4, 0.9));
+        let enemy = Vec3::new(-3.0, 0.0, 8.0);
+        let toward_player = enemy + Vec3::new(0.1, 0.0, -0.28);
+        let arena = arena_with(&[crate_box], Vec3::ZERO, &[enemy], &[toward_player]);
+        let mut config = crouching_config();
+        config.enemy.patrol_speed = 0.0;
+        config.enemy_aim_at = aim_at;
+        SearchlightSim::with_start(arena, config, Start::Empty)
+    }
+
+    /// [`crate_end_scene`] with the player crouched and holding a settled lean toward `side`, and
+    /// the enemy spawned.
+    fn crouched_crate_end_duel(side: Option<LeanSide>, aim_at: BodyPart) -> SearchlightSim {
+        let mut sim = crate_end_scene(aim_at);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "pressing crouch never crouched the player"
+        );
+        hold(&mut sim, &leaning(side), SETTLE_TICKS);
+        assert_eq!(
+            sim.player_lean().side(),
+            side,
+            "the lean never settled: {:?}",
+            sim.player_lean()
+        );
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+        sim
+    }
+
+    #[test]
+    fn leaning_past_a_crate_end_crouched_is_seen() {
+        let mut behind = crouched_crate_end_duel(None, BodyPart::LeftLeg);
+        let mut leaning_out = crouched_crate_end_duel(Some(LeanSide::Right), BodyPart::LeftLeg);
+
+        let hidden = run_leaning(&mut behind, None, 60);
+        let seen = run_leaning(&mut leaning_out, Some(LeanSide::Right), 60);
+
+        assert_eq!(
+            enemy_fired_count(&hidden),
+            0,
+            "the crouched player was seen behind the crate: {hidden:?}"
+        );
+        assert!(
+            enemy_fired_count(&seen) >= 1,
+            "the enemy never saw the crouched player lean out: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn shots_at_hidden_parts_of_a_crouched_lean_strike_the_crate() {
+        // `None`: the shot is fired but strikes the crate, never the player.
+        let cases = [
+            (BodyPart::Head, Some(BodyPart::Head)),
+            (BodyPart::RightArm, Some(BodyPart::RightArm)),
+            (BodyPart::LeftLeg, None),
+            (BodyPart::LeftArm, None),
+        ];
+        for (aim_at, outcome) in cases {
+            let mut sim = crouched_crate_end_duel(Some(LeanSide::Right), aim_at);
+
+            let feedback = run_leaning(&mut sim, Some(LeanSide::Right), 30);
+
+            assert!(
+                enemy_fired_count(&feedback) >= 1,
+                "{aim_at:?}: the enemy never fired: {feedback:?}"
+            );
+            let hits = parts_hit(&feedback);
+            match outcome {
+                Some(part) => {
+                    assert!(!hits.is_empty(), "{aim_at:?}: no shot landed: {feedback:?}");
+                    assert!(
+                        hits.iter().all(|&struck| struck == part),
+                        "{aim_at:?}: struck {hits:?}, expected only {part:?}"
+                    );
+                }
+                None => assert!(
+                    hits.is_empty(),
+                    "{aim_at:?}: a shot reached the player past the crate: {hits:?}"
+                ),
+            }
+        }
+    }
 }
 
 #[cfg(test)]

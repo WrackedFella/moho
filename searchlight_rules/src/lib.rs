@@ -64,7 +64,8 @@ pub use mix::{GradeMix, GradeMixError, WaveGrades};
 pub use muzzle::{Convergence, MuzzleError, MuzzleOffset, aim_point};
 pub use posture::{
     BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, PartPose, RoomCorner, Stance,
-    StanceIntent, StanceKey, StanceTuning, blended_pose, lean_room, leaned_parts, pose, refused,
+    StanceIntent, StanceKey, StanceTuning, blended_pose, lean_room, leaned_parts, leaned_parts_in,
+    pose, refused,
 };
 pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;

@@ -19,6 +19,10 @@ pub struct LeanTuning {
     pub shift: f32,
     /// Roll of a full lean, in radians.
     pub roll: f32,
+    /// Sideways shift of a full lean while prone, in metres.
+    pub prone_shift: f32,
+    /// Roll of a full lean while prone, in radians.
+    pub prone_roll: f32,
     /// Seconds from upright to a full lean; not above zero snaps.
     pub blend_seconds: f32,
     /// Fraction of walking speed while a lean is held.
@@ -136,6 +140,20 @@ impl Lean {
     pub fn roll(self, tuning: &LeanTuning) -> f32 {
         self.amount * tuning.roll
     }
+
+    /// The sideways shift in metres of this lean in `stance`, positive right.
+    ///
+    /// Stub: ignores `stance` until the stance-aware shift is implemented.
+    pub fn shift_in(self, _stance: Stance, tuning: &LeanTuning) -> f32 {
+        self.shift(tuning)
+    }
+
+    /// The roll in radians of this lean in `stance`, positive right.
+    ///
+    /// Stub: ignores `stance` until the stance-aware roll is implemented.
+    pub fn roll_in(self, _stance: Stance, tuning: &LeanTuning) -> f32 {
+        self.roll(tuning)
+    }
 }
 
 /// A rigid change laid over a posed body part, in the body frame (faces +Z at yaw 0, right is
@@ -184,6 +202,19 @@ pub fn leaned_parts(lean: Lean, tuning: &LeanTuning, head_rise: f32) -> [PartOff
         BodyPart::Head | BodyPart::Torso | BodyPart::LeftArm | BodyPart::RightArm => upper,
         BodyPart::LeftLeg | BodyPart::RightLeg => PartOffset::NONE,
     })
+}
+
+/// [`leaned_parts`] for a body in `stance`.
+///
+/// Stub: ignores `stance` until the stance-aware offsets are implemented.
+#[must_use]
+pub fn leaned_parts_in(
+    lean: Lean,
+    _stance: Stance,
+    tuning: &LeanTuning,
+    head_rise: f32,
+) -> [PartOffset; 6] {
+    leaned_parts(lean, tuning, head_rise)
 }
 
 /// What the body is doing: standing, crouched or lying prone.
@@ -437,6 +468,8 @@ mod tests {
         LeanTuning {
             shift: 0.35,
             roll: 12.0_f32.to_radians(),
+            prone_shift: 0.2,
+            prone_roll: 6.0_f32.to_radians(),
             blend_seconds: 0.25,
             speed_factor: 0.5,
         }
@@ -1496,6 +1529,103 @@ mod tests {
 
         assert_eq!(right, 0.0);
         assert_eq!(left, 0.0);
+    }
+
+    #[test]
+    fn a_prone_full_lean_shifts_less_than_a_standing_or_crouched_one() {
+        let tuning = tuning();
+        let half = Lean::default().step(Some(LeanSide::Right), LeanReach::FULL, 0.125, &tuning);
+        // (the stance, the lean, the shift expected in metres)
+        let rows = [
+            (Stance::Standing, settled(LeanSide::Right), 0.35),
+            (Stance::Standing, settled(LeanSide::Left), -0.35),
+            (Stance::Crouched, settled(LeanSide::Right), 0.35),
+            (Stance::Crouched, settled(LeanSide::Left), -0.35),
+            (Stance::Prone, settled(LeanSide::Right), 0.2),
+            (Stance::Prone, settled(LeanSide::Left), -0.2),
+            (Stance::Prone, half, 0.1),
+            (Stance::Prone, Lean::default(), 0.0),
+        ];
+
+        for (stance, lean, expected) in rows {
+            let shift = lean.shift_in(stance, &tuning);
+
+            assert!(
+                (shift - expected).abs() < 1e-5,
+                "{stance:?} {lean:?}: shift {shift}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_prone_full_lean_rolls_6_degrees_and_a_crouched_one_the_standing_12() {
+        let tuning = tuning();
+        // (the stance, the lean, the roll expected in degrees)
+        let rows = [
+            (Stance::Standing, settled(LeanSide::Right), 12.0),
+            (Stance::Crouched, settled(LeanSide::Right), 12.0),
+            (Stance::Crouched, settled(LeanSide::Left), -12.0),
+            (Stance::Prone, settled(LeanSide::Right), 6.0),
+            (Stance::Prone, settled(LeanSide::Left), -6.0),
+            (Stance::Prone, Lean::default(), 0.0),
+        ];
+
+        for (stance, lean, degrees) in rows {
+            let degrees: f32 = degrees;
+            let roll = lean.roll_in(stance, &tuning);
+
+            assert!(
+                (roll - degrees.to_radians()).abs() < 1e-5,
+                "{stance:?} {lean:?}: roll {roll}, expected {degrees} degrees"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crouched_body_leans_as_a_standing_one_does() {
+        let tuning = tuning();
+
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let crouched = leaned_parts_in(settled(side), Stance::Crouched, &tuning, HEAD_RISE);
+            let standing = leaned_parts(settled(side), &tuning, HEAD_RISE);
+
+            assert_eq!(crouched, standing, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn a_prone_lean_slides_head_torso_and_arms_sideways_without_turning_and_leaves_the_legs() {
+        let tuning = tuning();
+
+        for (side, sign) in [(LeanSide::Right, 1.0), (LeanSide::Left, -1.0)] {
+            for head_rise in [HEAD_RISE, 0.3] {
+                let offsets = leaned_parts_in(settled(side), Stance::Prone, &tuning, head_rise);
+
+                for i in [HEAD, TORSO, LEFT_ARM, RIGHT_ARM] {
+                    assert!(
+                        offsets[i].rotation.abs_diff_eq(Quat::IDENTITY, 1e-6),
+                        "{side:?} part {i}: turned by {:?}",
+                        offsets[i].rotation
+                    );
+                    assert!(
+                        offsets[i]
+                            .translation
+                            .abs_diff_eq(BODY_RIGHT * (sign * 0.2), 1e-5),
+                        "{side:?} part {i}: slid by {:?}, not 0.2 m {side:?}",
+                        offsets[i].translation
+                    );
+                }
+                assert_eq!(offsets[LEFT_LEG], PartOffset::NONE, "{side:?}");
+                assert_eq!(offsets[RIGHT_LEG], PartOffset::NONE, "{side:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_upright_prone_body_has_no_offsets() {
+        let offsets = leaned_parts_in(Lean::default(), Stance::Prone, &tuning(), HEAD_RISE);
+
+        assert_eq!(offsets, [PartOffset::NONE; 6]);
     }
 
     /// The raw material of a proptest room case: a corner's body-frame x and y, how much room it
