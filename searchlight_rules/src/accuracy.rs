@@ -11,6 +11,12 @@ pub struct AccuracyTuning {
     pub walk_spread: f32,
     /// Seconds for the movement spread to close from walking to nothing.
     pub settle_seconds: f32,
+    /// Spread each shot adds, in radians.
+    pub per_shot: f32,
+    /// The most spread rapid fire adds, in radians.
+    pub fire_cap: f32,
+    /// The most spread movement and rapid fire add up to, in radians.
+    pub total_cap: f32,
 }
 
 /// The player's spread state, stepped once per tick.
@@ -51,6 +57,12 @@ impl Accuracy {
         }
     }
 
+    /// This state just after a shot leaves: the fire spread grows by `per_shot`, up to `fire_cap`.
+    #[must_use]
+    pub fn fired(self, _tuning: &AccuracyTuning) -> Accuracy {
+        todo!("FPS-F18-02: fire spread")
+    }
+
     /// The cone's half-angle for the next shot, in radians.
     pub fn spread(self, _tuning: &AccuracyTuning) -> f32 {
         self.movement
@@ -75,7 +87,24 @@ mod tests {
         AccuracyTuning {
             walk_spread: 0.03,
             settle_seconds: 0.35,
+            per_shot: 0.015,
+            fire_cap: 0.03,
+            total_cap: 0.05,
         }
+    }
+
+    /// The rifle's cooldown: 6 ticks of the 60 Hz tick.
+    const COOLDOWN: f32 = 6.0 / 60.0;
+
+    /// Fires `shots` shots one `COOLDOWN` apart, returning the spread before each shot.
+    fn rapid_burst(shots: usize, tuning: &AccuracyTuning) -> Vec<f32> {
+        let mut accuracy = Accuracy::default();
+        let mut before = Vec::new();
+        for _ in 0..shots {
+            before.push(accuracy.spread(tuning));
+            accuracy = accuracy.fired(tuning).step(0.0, true, COOLDOWN, tuning);
+        }
+        before
     }
 
     fn assert_close(actual: f32, expected: f32) {
@@ -208,7 +237,169 @@ mod tests {
         );
     }
 
+    #[test]
+    fn each_shot_widens_the_spread_up_to_the_cap() {
+        let tuning = tuning();
+        // Each cooldown sheds fire_cap / settle_seconds * 0.1 s = 0.0085714 of what shots added.
+        let expected = [
+            0.0,
+            0.015 - 0.030 / 0.35 * COOLDOWN,
+            0.030 - 0.060 / 0.35 * COOLDOWN,
+            0.045 - 0.090 / 0.35 * COOLDOWN,
+        ];
+
+        let before = rapid_burst(12, &tuning);
+
+        for (shot, spread) in expected.iter().enumerate() {
+            assert_close(before[shot], *spread);
+        }
+        assert!(
+            before.windows(2).take(4).all(|pair| pair[0] < pair[1]),
+            "the first five shots do not each widen: {before:?}"
+        );
+        let cap_reached = tuning.fire_cap - tuning.fire_cap / tuning.settle_seconds * COOLDOWN;
+        for spread in &before[4..] {
+            assert_close(*spread, cap_reached);
+        }
+        assert!(before.iter().all(|spread| *spread <= tuning.fire_cap));
+    }
+
+    #[test]
+    fn fired_adds_per_shot_and_stops_at_the_fire_cap() {
+        let tuning = tuning();
+
+        let one = Accuracy::default().fired(&tuning);
+        let capped = (0..10).fold(Accuracy::default(), |accuracy, _| accuracy.fired(&tuning));
+
+        assert_close(one.spread(&tuning), tuning.per_shot);
+        assert_close(capped.spread(&tuning), tuning.fire_cap);
+    }
+
+    #[test]
+    fn fire_spread_falls_to_zero_in_settle_seconds() {
+        let tuning = tuning();
+        let dt = tuning.settle_seconds / 10.0;
+        let mut accuracy = (0..3).fold(Accuracy::default(), |accuracy, _| accuracy.fired(&tuning));
+
+        let mut spreads = Vec::new();
+        for _ in 0..10 {
+            accuracy = accuracy.step(0.0, true, dt, &tuning);
+            spreads.push(accuracy.spread(&tuning));
+        }
+
+        for (index, spread) in spreads.iter().enumerate() {
+            let remaining = (9 - index) as f32 / 10.0;
+            assert_close(*spread, tuning.fire_cap * remaining);
+        }
+        let later = accuracy.step(0.0, true, dt, &tuning);
+        assert_eq!(later.spread(&tuning), 0.0, "never below nothing");
+    }
+
+    #[test]
+    fn fire_spread_falls_at_the_fire_cap_over_settle_seconds_whatever_the_walk_spread() {
+        let tuning = AccuracyTuning {
+            walk_spread: 0.04,
+            settle_seconds: 0.35,
+            per_shot: 0.02,
+            fire_cap: 0.02,
+            total_cap: 0.05,
+        };
+        let fired = Accuracy::default().fired(&tuning);
+
+        let part_way = fired.step(0.0, true, 0.1, &tuning);
+        let gone = fired.step(0.0, true, 0.36, &tuning);
+
+        assert_close(part_way.spread(&tuning), 0.02 - 0.02 / 0.35 * 0.1);
+        assert_eq!(gone.spread(&tuning), 0.0);
+    }
+
+    #[test]
+    fn fire_spread_falls_beside_movement_spread_not_with_it() {
+        let tuning = tuning();
+        let dt = 0.1;
+        let walking_and_firing = Accuracy::default()
+            .step(1.0, true, dt, &tuning)
+            .fired(&tuning);
+
+        let stopped = walking_and_firing.step(0.0, true, dt, &tuning);
+
+        let fall = tuning.fire_cap / tuning.settle_seconds * dt;
+        let movement_fall = tuning.walk_spread / tuning.settle_seconds * dt;
+        assert_close(
+            stopped.spread(&tuning),
+            tuning.walk_spread - movement_fall + tuning.per_shot - fall,
+        );
+    }
+
+    #[test]
+    fn walking_while_firing_rapidly_is_wider_than_either_alone_and_no_wider_than_the_cap() {
+        let tuning = tuning();
+        let mut accuracy = Accuracy::default();
+        let mut walking_fire = Vec::new();
+        for _ in 0..5 {
+            accuracy = accuracy.step(1.0, true, COOLDOWN, &tuning);
+            walking_fire.push(accuracy.spread(&tuning));
+            accuracy = accuracy.fired(&tuning);
+        }
+        let rapid_alone = rapid_burst(5, &tuning)[4];
+
+        let third = walking_fire[2];
+        let fifth = walking_fire[4];
+
+        assert!(fifth > tuning.walk_spread, "{fifth} is not past walking");
+        assert!(fifth > rapid_alone, "{fifth} is not past rapid fire");
+        assert!(
+            tuning.walk_spread + rapid_alone > tuning.total_cap,
+            "the sum must pass the cap for this to pin it"
+        );
+        assert_close(fifth, tuning.total_cap);
+        assert_close(third, tuning.walk_spread + 0.030 - 0.060 / 0.35 * COOLDOWN);
+    }
+
+    #[test]
+    fn a_negative_step_never_grows_fire_spread() {
+        let tuning = tuning();
+        let fired = Accuracy::default().fired(&tuning);
+
+        let stepped = fired.step(0.0, true, -1.0, &tuning);
+
+        assert_close(stepped.spread(&tuning), tuning.per_shot);
+    }
+
+    #[test]
+    fn a_settle_time_of_zero_closes_fire_spread_at_once() {
+        let tuning = AccuracyTuning {
+            settle_seconds: 0.0,
+            ..tuning()
+        };
+        let fired = Accuracy::default().fired(&tuning);
+
+        let stepped = fired.step(0.0, true, 1.0 / 60.0, &tuning);
+
+        assert_eq!(stepped.spread(&tuning), 0.0);
+    }
+
     proptest! {
+        #[test]
+        fn movement_and_fire_add_and_never_pass_the_total_cap(
+            ratio in 0.0f32..4.0,
+            shots in 0usize..12,
+        ) {
+            let tuning = tuning();
+            let moving = Accuracy::default().step(ratio, true, 1.0 / 60.0, &tuning);
+
+            let accuracy = (0..shots).fold(moving, |accuracy, _| accuracy.fired(&tuning));
+
+            let movement = tuning.walk_spread * ratio.min(1.5);
+            let fire = (shots as f32 * tuning.per_shot).min(tuning.fire_cap);
+            let spread = accuracy.spread(&tuning);
+            prop_assert!(spread <= tuning.total_cap, "{spread} past the cap");
+            prop_assert!(
+                (spread - (movement + fire).min(tuning.total_cap)).abs() < 1e-5,
+                "{spread} for movement {movement} and fire {fire}"
+            );
+        }
+
         #[test]
         fn every_draw_lies_inside_the_cone(
             u in 0.0f32..1.0,
