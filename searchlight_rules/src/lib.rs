@@ -40,7 +40,7 @@ pub use item::{
 pub use kit::check_launch;
 pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine};
 pub use load::{
-    LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state,
+    LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state, weigh,
 };
 pub use loadout::{Loadout, Worn};
 pub use magazine::{Magazine, MagazineError, MagazineLevel};

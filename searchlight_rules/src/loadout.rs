@@ -985,7 +985,8 @@ mod tests {
         }
     }
 
-    fn def(value: serde_json::Value) -> ItemDef {
+    fn def(mut value: serde_json::Value) -> ItemDef {
+        value["name"] = serde_json::json!("Thing");
         serde_json::from_value(value).expect("the test definition is valid")
     }
 

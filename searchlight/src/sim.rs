@@ -19,7 +19,7 @@ use searchlight_rules::{
     LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, MuzzleOffset, Place,
     PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor,
     Verb, Worn, aim_point, arrival_damage, body_pitch, disc_offset, equipment_contributions,
-    leaned_parts, load, load_contributions, load_state, resolve,
+    leaned_parts, load, load_contributions, load_state, remains_items, resolve, weigh,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -299,6 +299,8 @@ pub struct DeadBody {
     pub point: Vec3,
     /// What it carried and wore, less what the player has taken.
     pub remains: Remains,
+    /// The enemy's grade, or `None` for a target that had none.
+    pub grade: Option<Grade>,
     /// Whether the player has finished searching it, which makes using it again instant.
     pub searched: bool,
 }
@@ -1241,6 +1243,7 @@ impl SearchlightSim {
             }
             if let Some(handle) = target.handle.take() {
                 let number = u16::try_from(index).expect("target numbers fit a u16");
+                let grade = target.enemy.map(|enemy| enemy.grade);
                 let centre = self
                     .world
                     .character(handle)
@@ -1250,11 +1253,8 @@ impl SearchlightSim {
                     number,
                     DeadBody {
                         point: standing_floor(&self.body, centre),
-                        remains: self
-                            .origin
-                            .1
-                            .remains_for(target.enemy.map(|enemy| enemy.grade))
-                            .clone(),
+                        remains: self.origin.1.remains_for(grade).clone(),
+                        grade,
                         searched: false,
                     },
                 );
@@ -1621,6 +1621,11 @@ impl SearchlightSim {
         self.config().carry.items.get(id)
     }
 
+    /// The item id of the rifle in hand, which names and weighs every weapon on a screen.
+    pub fn weapon_item(&self) -> &ItemId {
+        &self.config().carry.weapon
+    }
+
     /// The control and the body the player looks at, from one ray as long as either's reach.
     fn sight(&self) -> Sight {
         let (reach, radius) = (self.config().search_reach, self.config().body_radius);
@@ -1696,6 +1701,29 @@ impl SearchlightSim {
         self.looting()
             .and_then(|number| self.bodies.get(&number))
             .map(|dead| &dead.remains)
+    }
+
+    /// The grade of the enemy whose body is open; `None` when no body is open or the body was
+    /// not an enemy's.
+    pub fn looted_grade(&self) -> Option<Grade> {
+        self.looting()
+            .and_then(|number| self.bodies.get(&number))
+            .and_then(|dead| dead.grade)
+    }
+
+    /// What the open body's remains weigh, in kilograms, summed as the player's load is; `None`
+    /// when no body is open.
+    ///
+    /// # Panics
+    /// If the remains hold an item the carry config has no definition of.
+    pub fn looted_weight(&self) -> Option<f32> {
+        let carry = &self.config().carry;
+        self.looted_remains().map(|remains| {
+            weigh(remains_items(remains, &carry.weapon), |id| {
+                carry.items.get(id)
+            })
+            .expect("every item the body holds is defined in the carry config")
+        })
     }
 
     /// The number of the body whose screen is open, if any.
@@ -5627,6 +5655,127 @@ mod tests {
         assert_eq!(before, LoadState::Fine);
         assert_eq!(sim.load_kg(), 20.0);
         assert_eq!(sim.load_state(), LoadState::Slowed);
+    }
+
+    /// A magazine of the `body_mag` item holding `rounds` of `bullet`.
+    fn body_mag(rounds: u32) -> Magazine {
+        let spec = searchlight_rules::MagazineSpec {
+            well: searchlight_rules::MagazineWell::new("test"),
+            caliber: searchlight_rules::Caliber::new("test"),
+            slot: searchlight_rules::SlotKind::new("test"),
+            capacity: 30,
+        };
+        Magazine::filled(
+            ItemId::new("body_mag"),
+            &spec,
+            &ItemId::new("bullet"),
+            rounds,
+        )
+        .expect("the rounds fit the magazine")
+    }
+
+    /// Remains of 9.6 kg: a 0.5 kg backpack, a 4 kg `loot` item, 10 loose rounds of 0.02 kg
+    /// (0.2), a 1 kg rig holding a 0.3 kg magazine of 10 rounds (1.5 in all) and a 3 kg rifle
+    /// whose 0.3 kg magazine holds 5 rounds, one chambered (3.4 in all).
+    fn weighed_remains_config() -> SimConfig {
+        let mut rig = Rig::new(ItemId::new("body_rig"), &crate::test_support::rig_spec(1));
+        rig.stow(body_mag(10)).expect("the rig has a slot");
+        let mut config = loot_config(Remains {
+            rig: Some(rig),
+            backpack: Some(ItemId::new("backpack_small")),
+            carried: vec![
+                Item::Other(ItemId::new("loot")),
+                Item::Rounds(searchlight_rules::RoundStack {
+                    round: ItemId::new("bullet"),
+                    count: 10,
+                }),
+                Item::Weapon(crate::test_support::rifle_from(body_mag(5))),
+            ],
+        });
+        let items = &mut config.carry.items;
+        items.insert(ItemId::new("loot"), weighing(4.0));
+        items.insert(ItemId::new("backpack_small"), weighing(0.5));
+        items.insert(ItemId::new("bullet"), weighing(0.02));
+        items.insert(ItemId::new("body_mag"), weighing(0.3));
+        items.insert(ItemId::new("body_rig"), weighing(1.0));
+        items.insert(ItemId::new("test_rifle"), weighing(3.0));
+        config
+    }
+
+    #[test]
+    fn looted_weight_is_the_remains_weight() {
+        let mut sim = looting_sim(weighed_remains_config());
+        sim.tick(&idle(), DT);
+        let before = sim.looted_weight().expect("a body is open");
+        let load_before = sim.load_kg();
+
+        sim.tick(&taking_the_first_item(), DT);
+        sim.tick(&idle(), DT);
+
+        let after = sim.looted_weight().expect("the body is still open");
+        assert!((before - 9.6).abs() < 1e-4, "{before} kg");
+        assert!(
+            (after - 5.6).abs() < 1e-4,
+            "{after} kg after taking the 4 kg item"
+        );
+        assert!(
+            (sim.load_kg() - load_before - 4.0).abs() < 1e-4,
+            "the player's load rose by what the body lost"
+        );
+    }
+
+    #[test]
+    fn looted_weight_is_none_until_a_body_is_open() {
+        let mut sim = sim_with_a_body(weighed_remains_config(), &[]);
+        look_down_at_the_body(&mut sim);
+        let unsearched = sim.looted_weight();
+
+        let (done, _) = search(&mut sim, 30);
+
+        assert!(done.is_some(), "the search never finished");
+        assert_eq!(unsearched, None);
+        assert!(sim.looted_weight().is_some());
+    }
+
+    #[test]
+    fn a_dead_enemy_keeps_its_grade() {
+        let markers = [Vec3::new(5.0, 0.0, 5.0), Vec3::new(-5.0, 0.0, 5.0)];
+        let mut sim = SearchlightSim::with_start(
+            arena_with(&[], Vec3::ZERO, &markers, &[Vec3::new(0.0, 0.0, 40.0)]),
+            test_config(rifle_with(10), vec![]),
+            Start::Empty,
+        );
+        sim.spawn_enemy(0, Grade::Veteran).expect("a free marker");
+        sim.spawn_enemy(1, Grade::Novice).expect("a free marker");
+
+        sim.kill_enemy(0);
+        sim.kill_enemy(1);
+        sim.tick(&idle(), DT);
+
+        let grade_of = |number: u16| sim.bodies().get(&number).map(|body| body.grade);
+        assert_eq!(grade_of(0), Some(Some(Grade::Veteran)));
+        assert_eq!(grade_of(1), Some(Some(Grade::Novice)));
+    }
+
+    #[test]
+    fn a_dead_target_that_was_no_enemy_leaves_a_body_with_no_grade() {
+        let markers = [Vec3::new(5.0, 0.0, 5.0), Vec3::new(-5.0, 0.0, 5.0)];
+        let mut sim = SearchlightSim::with_start(
+            arena_with(&[], Vec3::ZERO, &markers, &[Vec3::new(0.0, 0.0, 40.0)]),
+            test_config(rifle_with(10), vec![]),
+            Start::Empty,
+        );
+        sim.spawn_enemy(0, Grade::Veteran).expect("a free marker");
+        sim.spawn_enemy(1, Grade::Veteran).expect("a free marker");
+        sim.targets[sim.dummy_count + 1].enemy = None;
+
+        sim.kill_enemy(0);
+        sim.kill_enemy(1);
+        sim.tick(&idle(), DT);
+
+        let grade_of = |number: u16| sim.bodies().get(&number).map(|body| body.grade);
+        assert_eq!(grade_of(0), Some(Some(Grade::Veteran)));
+        assert_eq!(grade_of(1), Some(None));
     }
 
     #[test]
