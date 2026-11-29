@@ -3,10 +3,10 @@
 
 use std::sync::Arc;
 
-use glam::{Affine3A, Quat, Vec3};
-use moho_level::Model;
+use glam::{Affine3A, Quat, Vec2, Vec3};
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
 use moho_level::humanoid::Bone;
+use moho_level::{Model, ModelMesh};
 use searchlight_rules::{
     BodyPart, HeldBodyTuning, HeldClip, Lean, LeanReach, LeanSide, LeanTuning, PartOffset,
     body_pitch, head_spot, held_clip, leaned_parts, pin_offset,
@@ -19,8 +19,13 @@ use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_WALK_SPEED};
 
-/// How near the eye any bone but the head may come, in metres: more than twice the near plane.
-pub const CLEARANCE: f32 = 0.12;
+/// How near the eye, in metres of view depth, the body's skin may come where a view can see it:
+/// 5 mm past the game's 0.05 m near plane, so the view never cuts the body open.
+pub const SKIN_CLEARANCE: f32 = 0.055;
+
+/// The widest view's half extents as tangents, `(right, up)`: a 90 degree vertical view at 21:9.
+/// Skin outside it is off screen at every view setting.
+const WIDEST_VIEW: Vec2 = Vec2::new(21.0 / 9.0, 1.0);
 
 /// The spine bones the aim pitch is shared over, those a model has, bottom first.
 const AIM_BONES: [&str; 3] = ["spine_01", "spine_02", "spine_03"];
@@ -343,14 +348,17 @@ const HEAD_TOLERANCE: f32 = 1e-3;
 #[derive(Debug, Error, PartialEq)]
 #[non_exhaustive]
 pub enum BobFault {
-    /// A bone sits nearer the eye than [`CLEARANCE`].
-    #[error("tick {tick}: {bone} is {distance:.3} m from the eye, under {CLEARANCE} m")]
+    /// Skin the view can see is nearer the eye than [`SKIN_CLEARANCE`].
+    #[error(
+        "tick {tick}: skin on {bone} is {distance:.3} m in front of the eye, under {SKIN_CLEARANCE} m"
+    )]
     TooClose {
         /// The tick of the run.
         tick: u32,
-        /// The bone's node name.
+        /// The node the skin moves with: a skinned vertex's heaviest joint, or a rigid mesh's node.
         bone: String,
-        /// Its distance from the eye, in metres.
+        /// The nearest depth of that skin along the view, in metres, 0 when it reaches behind the
+        /// eye.
         distance: f32,
     },
     /// A bone is not its rest length from its parent.
@@ -379,9 +387,10 @@ pub enum BobFault {
 
 /// Replays `run` on `model` (walk, lean left and right, pitch at 0, the up limit and the down
 /// limit, head bob at 100 %) and checks every tick's frame pose against the drawn eye: no bone
-/// stretches (the lean seam may open by the lean's shift), no bone but `head` is within [`CLEARANCE`] of the eye, and the head bone is within
-/// 1 mm of its spot just behind the eye horizontally. The player walks at the shipped speed, slowed by a held lean as
-/// in the sim, and the body plays the clip the sim would pick for it.
+/// stretches (the lean seam may open by the lean's shift), no skin the widest view can see is
+/// nearer the eye than [`SKIN_CLEARANCE`], and the head bone is within 1 mm of its spot just
+/// behind the eye horizontally. The player walks at the shipped speed, slowed by a held lean as in
+/// the sim, and the body plays the clip the sim would pick for it.
 ///
 /// # Errors
 /// The first [`BobFault`], naming the tick and the bone.
@@ -398,36 +407,53 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
     animator.set_aim_chain(aim_chain(model));
     let mut bob = Bob::REST;
     let mut lean = Lean::default();
+    let mut palette = Vec::new();
     let mut tick = 0;
-    for pitch in [0.0, run.held.up_limit, -run.held.down_limit] {
-        for stretch in BOB_RUN {
-            for _ in 0..stretch.ticks {
-                let speed = match (stretch.walking, stretch.lean) {
-                    (false, _) => 0.0,
-                    (true, None) => SHIPPED_WALK_SPEED,
-                    (true, Some(_)) => SHIPPED_WALK_SPEED * run.lean.speed_factor,
-                };
-                animator.advance(model, dt);
-                play_for_speed(model, &mut animator, speed, &run.held);
-                bob = bob.step(true, speed, SHIPPED_WALK_SPEED, dt);
-                lean = lean.step(stretch.lean, LeanReach::FULL, dt, &run.lean);
-                let drawn = Drawn {
-                    yaw: 0.0,
-                    pitch,
-                    eye: Vec3::Y * run.eye_height
-                        + lean_offset(0.0, lean.shift(&run.lean))
-                        + bob.offset(full_bob, 0.0),
-                    feet: Vec3::ZERO,
-                    lean,
-                };
-                let pose = frame_pose(model, &animator, &drawn, &run.held, &run.lean);
-                let spot = head_spot(drawn.eye, view_forward(0.0, pitch), &run.held);
-                check_tick(model, &pose, drawn.eye, spot, run.lean.shift, tick)?;
-                tick += 1;
+    for (pitch, stretch) in bob_stretches(run) {
+        for _ in 0..stretch.ticks {
+            let speed = match (stretch.walking, stretch.lean) {
+                (false, _) => 0.0,
+                (true, None) => SHIPPED_WALK_SPEED,
+                (true, Some(_)) => SHIPPED_WALK_SPEED * run.lean.speed_factor,
+            };
+            animator.advance(model, dt);
+            play_for_speed(model, &mut animator, speed, &run.held);
+            bob = bob.step(true, speed, SHIPPED_WALK_SPEED, dt);
+            lean = lean.step(stretch.lean, LeanReach::FULL, dt, &run.lean);
+            let drawn = Drawn {
+                yaw: 0.0,
+                pitch,
+                eye: Vec3::Y * run.eye_height
+                    + lean_offset(0.0, lean.shift(&run.lean))
+                    + bob.offset(full_bob, 0.0),
+                feet: Vec3::ZERO,
+                lean,
+            };
+            let pose = frame_pose(model, &animator, &drawn, &run.held, &run.lean);
+            let forward = view_forward(0.0, pitch);
+            let spot = head_spot(drawn.eye, forward, &run.held);
+            check_lengths(model, &pose, run.lean.shift, tick)?;
+            let view = View::new(drawn.eye, forward, lean.amount() * run.lean.roll);
+            if let Some((bone, distance)) = skin_in_view(model, &pose, &view, &mut palette) {
+                return Err(BobFault::TooClose {
+                    tick,
+                    bone,
+                    distance,
+                });
             }
+            check_head(model, &pose, spot, tick)?;
+            tick += 1;
         }
     }
     Ok(())
+}
+
+/// The bob check's run in order: every stretch of [`BOB_RUN`] at pitch 0, then at the up limit,
+/// then at the down limit.
+fn bob_stretches(run: &BobRun) -> impl Iterator<Item = (f32, Stretch)> {
+    [0.0, run.held.up_limit, -run.held.down_limit]
+        .into_iter()
+        .flat_map(|pitch| BOB_RUN.into_iter().map(move |stretch| (pitch, stretch)))
 }
 
 /// Switches `animator`'s base to the clip [`held_clip`] picks for a player moving `speed` m/s
@@ -451,14 +477,11 @@ pub(crate) fn play_for_speed(
     }
 }
 
-/// Checks one tick's `pose` against `eye` and the head's `spot`. Lengths are checked from the
-/// pelvis down, below the clip's root motion, with the lean seam allowed to open by
-/// `seam_opening`; clearance covers every node but the head.
-fn check_tick(
+/// Checks one tick's lengths from the pelvis down, below the clip's root motion, with the lean
+/// seam allowed to open by `seam_opening`.
+fn check_lengths(
     model: &Model,
     pose: &FramePose,
-    eye: Vec3,
-    spot: Vec3,
     seam_opening: f32,
     tick: u32,
 ) -> Result<(), BobFault> {
@@ -493,17 +516,12 @@ fn check_tick(
             });
         }
     }
+    Ok(())
+}
+
+/// Checks that the head bone sits within [`HEAD_TOLERANCE`] of `spot` horizontally.
+fn check_head(model: &Model, pose: &FramePose, spot: Vec3, tick: u32) -> Result<(), BobFault> {
     let head = bone(model, Bone::Head);
-    for index in (0..nodes.len()).filter(|&index| index != head) {
-        let distance = Vec3::from(pose.world(index).translation).distance(eye);
-        if distance < CLEARANCE {
-            return Err(BobFault::TooClose {
-                tick,
-                bone: node_name(model, index),
-                distance,
-            });
-        }
-    }
     let at = Vec3::from(pose.world(head).translation);
     let gap = (at - spot).with_y(0.0).length();
     if gap > HEAD_TOLERANCE {
@@ -516,9 +534,160 @@ fn check_tick(
     Ok(())
 }
 
+/// The drawn camera's frame: where it is and its unit axes, rolled like the drawn view.
+struct View {
+    eye: Vec3,
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+}
+
+impl View {
+    /// The camera at `eye` looking along the unit `forward`, rolled `roll` radians about it as
+    /// [`crate::lean::rolled_view_matrix`] rolls the drawn view.
+    fn new(eye: Vec3, forward: Vec3, roll: f32) -> Self {
+        let rolled_up = Quat::from_axis_angle(forward, roll) * Vec3::Y;
+        let right = forward.cross(rolled_up).normalize();
+        Self {
+            eye,
+            forward,
+            right,
+            up: right.cross(forward),
+        }
+    }
+
+    /// `point` as `(right, up)` across the view and its depth along it.
+    fn local(&self, point: Vec3) -> (Vec2, f32) {
+        let offset = point - self.eye;
+        (
+            Vec2::new(offset.dot(self.right), offset.dot(self.up)),
+            offset.dot(self.forward),
+        )
+    }
+}
+
+/// The nearest skin of `model` in `pose` that [`WIDEST_VIEW`] from `view` sees nearer than
+/// [`SKIN_CLEARANCE`], as the node it moves with and its depth (0 when it reaches behind the
+/// eye). A triangle counts when a vertex is on screen under that depth, or when it crosses
+/// the plane at that depth on screen. `palette` is scratch.
+fn skin_in_view(
+    model: &Model,
+    pose: &FramePose,
+    view: &View,
+    palette: &mut Vec<Affine3A>,
+) -> Option<(String, f32)> {
+    let mut points = Vec::new();
+    let mut owners = Vec::new();
+    let mut nearest: Option<(usize, f32)> = None;
+    for mesh in model.meshes() {
+        posed_vertices(model, pose, mesh, palette, &mut points, &mut owners);
+        for &[a, b, c] in mesh.mesh.indices().as_chunks::<3>().0 {
+            let corners = [a, b, c].map(|index| index as usize);
+            let local = corners.map(|corner| view.local(points[corner]));
+            let vertex_in_view = local.iter().any(|&(across, depth)| {
+                depth > 0.0
+                    && depth < SKIN_CLEARANCE
+                    && across.abs().cmple(WIDEST_VIEW * depth).all()
+            });
+            let cap_in_view = cap_crossing(local).is_some_and(|(from, to)| {
+                segment_meets_box(from, to, WIDEST_VIEW * SKIN_CLEARANCE)
+            });
+            if vertex_in_view || cap_in_view {
+                let (corner, depth) = corners
+                    .into_iter()
+                    .zip(local.map(|(_, depth)| depth.max(0.0)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .expect("a triangle has three corners");
+                if nearest.is_none_or(|(_, best)| depth < best) {
+                    nearest = Some((owners[corner], depth));
+                }
+            }
+        }
+    }
+    nearest.map(|(owner, depth)| (node_name(model, owner), depth))
+}
+
+/// Writes `mesh`'s vertices as `pose` draws them into `points`, and the node each moves with into
+/// `owners`: a skinned vertex blends its joints and is owned by the heaviest; a rigid mesh moves
+/// with its node.
+fn posed_vertices(
+    model: &Model,
+    pose: &FramePose,
+    mesh: &ModelMesh,
+    palette: &mut Vec<Affine3A>,
+    points: &mut Vec<Vec3>,
+    owners: &mut Vec<usize>,
+) {
+    points.clear();
+    owners.clear();
+    let positions = mesh
+        .mesh
+        .positions()
+        .iter()
+        .map(|&position| Vec3::from(position));
+    if let Some(skin) = &mesh.skin {
+        pose.write_palette(model, skin.skin, palette);
+        let joints = &model.skins()[skin.skin].joints;
+        for ((position, influences), weights) in positions.zip(&skin.joints).zip(&skin.weights) {
+            let blended = influences
+                .iter()
+                .zip(weights)
+                .map(|(&joint, &weight)| {
+                    palette[usize::from(joint)].transform_point3(position) * weight
+                })
+                .sum::<Vec3>();
+            points.push(pose.root.transform_point3(blended));
+            let heaviest = (0..4)
+                .max_by(|&a, &b| weights[a].total_cmp(&weights[b]))
+                .expect("four influences");
+            owners.push(joints[usize::from(influences[heaviest])]);
+        }
+    } else {
+        let place = pose.world(mesh.node);
+        points.extend(positions.map(|position| place.transform_point3(position)));
+        owners.resize(points.len(), mesh.node);
+    }
+}
+
+/// Where the triangle with corners `local` (across the view, depth) crosses the plane at
+/// [`SKIN_CLEARANCE`]: the two points across the view on its edges, or `None` when it lies to one
+/// side.
+fn cap_crossing(local: [(Vec2, f32); 3]) -> Option<(Vec2, Vec2)> {
+    let mut found = [Vec2::ZERO; 2];
+    let mut count = 0;
+    for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+        let (from, to) = (local[a].1 - SKIN_CLEARANCE, local[b].1 - SKIN_CLEARANCE);
+        if (from < 0.0) != (to < 0.0) && count < 2 {
+            found[count] = local[a].0.lerp(local[b].0, from / (from - to));
+            count += 1;
+        }
+    }
+    (count == 2).then_some((found[0], found[1]))
+}
+
+/// Whether the segment `from`..`to` touches the box of half extents `half` round the origin:
+/// the segment clipped to each slab of the box, Liang–Barsky.
+fn segment_meets_box(from: Vec2, to: Vec2, half: Vec2) -> bool {
+    let along = to - from;
+    let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+    for axis in 0..2 {
+        if along[axis] == 0.0 {
+            if from[axis].abs() > half[axis] {
+                return false;
+            }
+            continue;
+        }
+        let t0 = (-half[axis] - from[axis]) / along[axis];
+        let t1 = (half[axis] - from[axis]) / along[axis];
+        enter = enter.max(t0.min(t1));
+        leave = leave.min(t0.max(t1));
+    }
+    enter <= leave
+}
+
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::FRAC_PI_4;
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
     use glam::{Quat, Vec3};
     use moho_level::anim::{ClipPlayer, Playback};
@@ -933,7 +1102,7 @@ mod tests {
     }
 
     #[test]
-    fn bob_check_reports_a_bone_inside_clearance() {
+    fn bob_check_reports_skin_in_view_nearer_than_the_clearance() {
         let model = load(PLAYER_BODY);
         let neck_height = model.node("neck_01").expect("neck_01").rest.translation.y;
         let run = BobRun {
@@ -956,7 +1125,7 @@ mod tests {
             "an eye at the neck is too close from the first tick"
         );
         assert_ne!(bone, "head", "the head is allowed under the eye");
-        assert!(distance < CLEARANCE, "{distance}");
+        assert!(distance < SKIN_CLEARANCE, "{distance}");
         assert!(
             result_message(&model, &run).contains(&bone),
             "the message names the bone"
@@ -965,67 +1134,127 @@ mod tests {
 
     /// The placeholder body with a bone `name` added under `pelvis` at `offset` from it, which
     /// the lean and the pitch do not turn (they turn the bones above `spine_01`).
-    fn body_with_probe(name: &str, offset: [f32; 3]) -> Model {
-        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
-        let edited = edit_glb_json(&bytes, |json| {
-            let nodes = json["nodes"].as_array_mut().expect("nodes");
-            let pelvis = nodes
-                .iter()
-                .position(|node| node["name"] == "pelvis")
-                .expect("the body has a pelvis");
-            let probe = nodes.len();
-            nodes.push(serde_json::json!({ "name": name, "translation": offset }));
-            nodes[pelvis]
-                .as_object_mut()
-                .expect("node object")
-                .entry("children")
-                .or_insert_with(|| serde_json::json!([]))
-                .as_array_mut()
-                .expect("children")
-                .push(serde_json::json!(probe));
-        });
-        let dir = tempfile::tempdir().expect("temp folder");
-        let path = dir.path().join("body.glb");
-        std::fs::write(&path, edited).expect("temp body");
-        load_model(&path).expect("the edited body loads")
-    }
-
-    /// Checks that `probe`, 0.30 m from the eye at the head's height standing, is clear of the eye
-    /// at tick 0 and then reported too close at a later tick.
-    fn assert_probe_caught_later(probe: &str, offset: [f32; 3]) {
-        // The head bone is 0.65 m above the pelvis, 0.03 m below the eye and 0.10 m behind it, so
-        // a probe 0.10 m ahead of the head and 0.30 m to a side or ahead of that is
-        // sqrt(0.30^2 + 0.03^2) = 0.3015 m from the eye standing: clear of CLEARANCE.
-        let model = body_with_probe(probe, offset);
-
-        let result = bob_check(&model, &BobRun::shipped());
-
-        let Err(BobFault::TooClose {
-            tick,
-            bone,
-            distance,
-        }) = result
-        else {
-            panic!("expected {probe} to come too close, got {result:?}");
-        };
-        assert_eq!(bone, probe);
-        assert!(tick > 0, "{probe} was too close standing");
-        assert!(distance < CLEARANCE, "{distance}");
+    /// The body's highest skinned vertex whose normal points up, posed, with its owning bone.
+    fn top_of_the_skin(model: &Model, pose: &FramePose) -> (Vec3, String) {
+        let mut palette = Vec::new();
+        let (mut points, mut owners) = (Vec::new(), Vec::new());
+        let mut top: Option<(Vec3, String)> = None;
+        for mesh in model.meshes() {
+            posed_vertices(model, pose, mesh, &mut palette, &mut points, &mut owners);
+            for ((&point, normal), &owner) in points.iter().zip(mesh.mesh.normals()).zip(&owners) {
+                let higher = top.as_ref().is_none_or(|(best, _)| point.y > best.y);
+                if normal[1] > 0.9 && higher {
+                    top = Some((point, node_name(model, owner)));
+                }
+            }
+        }
+        top.expect("the body has skin that faces up")
     }
 
     #[test]
-    fn bob_check_reports_a_bone_that_only_the_lean_brings_close() {
-        // 0.30 m to the body's right (-X) of the eye. A full right lean moves the eye 0.35 m
-        // right while this bone, below the spine, stays: 0.05 m across and 0.03 m up.
-        assert_probe_caught_later("probe_right", [-0.30, 0.65, 0.10]);
+    fn skin_straight_ahead_inside_the_clearance_is_reported_and_skin_behind_is_not() {
+        let model = load(PLAYER_BODY);
+        let pose = posed(&model, &animator(&model), &drawn(0.0, Lean::default()));
+        let (top, owner) = top_of_the_skin(&model, &pose);
+        let above = top + Vec3::Y * 0.03;
+        let mut palette = Vec::new();
+
+        let looking_down = skin_in_view(
+            &model,
+            &pose,
+            &View::new(above, view_forward(0.0, -FRAC_PI_2), 0.0),
+            &mut palette,
+        );
+        let looking_up = skin_in_view(
+            &model,
+            &pose,
+            &View::new(above, view_forward(0.0, FRAC_PI_2), 0.0),
+            &mut palette,
+        );
+
+        let (bone, distance) = looking_down.expect("skin 3 cm straight ahead is in view");
+        assert!(distance <= 0.03 + 1e-4, "{distance}");
+        assert_eq!(bone, owner, "the vertex is named by its heaviest joint");
+        assert_eq!(looking_up, None, "no skin is above the body's top");
     }
 
     #[test]
-    fn bob_check_reports_a_bone_the_look_down_brings_close() {
-        // 0.30 m ahead of the eye. Looking down 45 degrees bends the spine and carries the head
-        // 0.5 * sin 45 = 0.35 m forward; the pin slides the body back by that, so this bone ends
-        // 0.05 m behind the eye and 0.03 m below it.
-        assert_probe_caught_later("probe_forward", [0.0, 0.65, 0.40]);
+    fn a_segment_meets_the_box_through_its_corner_with_both_ends_outside() {
+        let half = Vec2::new(0.14, 0.06);
+        let rows = [
+            // Both ends outside, cutting the bottom-left corner.
+            (Vec2::new(-0.10, -0.08), Vec2::new(-0.16, -0.04), true),
+            // Both ends outside, passing just beyond the corner.
+            (Vec2::new(-0.12, -0.09), Vec2::new(-0.17, -0.06), false),
+            // Through the middle, end to end.
+            (Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0), true),
+            // Wholly inside.
+            (Vec2::new(0.01, 0.01), Vec2::new(0.02, -0.01), true),
+            // Upright, beside the box.
+            (Vec2::new(0.15, -1.0), Vec2::new(0.15, 1.0), false),
+            // A point on the edge.
+            (Vec2::new(0.14, 0.0), Vec2::new(0.14, 0.0), true),
+        ];
+
+        for (from, to, meets) in rows {
+            assert_eq!(segment_meets_box(from, to, half), meets, "{from} .. {to}");
+            assert_eq!(segment_meets_box(to, from, half), meets, "{to} .. {from}");
+        }
+    }
+
+    #[test]
+    fn a_triangle_crosses_the_clearance_plane_on_the_two_edges_that_straddle_it() {
+        let near = SKIN_CLEARANCE - 0.02;
+        let far = SKIN_CLEARANCE + 0.02;
+        let straddling = [
+            (Vec2::new(0.0, 0.0), near),
+            (Vec2::new(1.0, 0.0), far),
+            (Vec2::new(0.0, 1.0), far),
+        ];
+        let behind = straddling.map(|(across, _)| (across, near));
+
+        let (from, to) = cap_crossing(straddling).expect("it straddles the plane");
+
+        assert!((from - Vec2::new(0.5, 0.0)).length() < 1e-4, "{from}");
+        assert!((to - Vec2::new(0.0, 0.5)).length() < 1e-4, "{to}");
+        assert_eq!(cap_crossing(behind), None);
+    }
+
+    #[test]
+    fn the_view_rolls_like_the_drawn_view() {
+        let eye = Vec3::new(0.3, 1.6, -2.0);
+        let forward = view_forward(0.7, 0.3);
+        let roll = 0.2;
+        let matrix = crate::lean::rolled_view_matrix(eye, forward, roll);
+
+        let view = View::new(eye, forward, roll);
+
+        let point = Vec3::new(1.0, 2.0, 0.5);
+        let drawn = matrix.transform_point3(point);
+        let (across, depth) = view.local(point);
+        assert!((across.x - drawn.x).abs() < 1e-4, "{across} vs {drawn}");
+        assert!((across.y - drawn.y).abs() < 1e-4, "{across} vs {drawn}");
+        assert!((depth + drawn.z).abs() < 1e-4, "{depth} vs {drawn}");
+    }
+
+    #[test]
+    fn the_bob_run_walks_and_leans_both_ways_at_level_and_at_both_pitch_limits() {
+        let run = BobRun::shipped();
+
+        let covered: Vec<(f32, bool, Option<LeanSide>)> = bob_stretches(&run)
+            .map(|(pitch, stretch)| (pitch, stretch.walking, stretch.lean))
+            .collect();
+
+        for pitch in [0.0, run.held.up_limit, -run.held.down_limit] {
+            for walking in [false, true] {
+                for lean in [None, Some(LeanSide::Left), Some(LeanSide::Right)] {
+                    assert!(
+                        covered.contains(&(pitch, walking, lean)),
+                        "pitch {pitch}, walking {walking}, lean {lean:?} is never played"
+                    );
+                }
+            }
+        }
     }
 
     fn result_message(model: &Model, run: &BobRun) -> String {
@@ -1122,22 +1351,6 @@ mod tests {
         // The lean may open the pelvis to spine_01 joint by at most the lean's shift; a clip that
         // pulls spine_01 most of a metre from the pelvis is a stretch.
         assert_stretch_names("spine_01");
-    }
-
-    #[test]
-    fn bob_check_reports_a_bone_inside_the_twelve_centimetre_clearance() {
-        // Standing, the eye is 1.63 m up and the head bone 0.10 m behind it. A bone 0.565 m above
-        // the pelvis (0.95 m) and 0.10 m ahead of it sits 0.115 m straight below the eye: inside
-        // 0.12 m, outside 0.11 m.
-        let model = body_with_probe("probe_low", [0.0, 0.565, 0.10]);
-
-        let result = bob_check(&model, &BobRun::shipped());
-
-        let Err(BobFault::TooClose { bone, distance, .. }) = result else {
-            panic!("expected probe_low to come too close, got {result:?}");
-        };
-        assert_eq!(bone, "probe_low");
-        assert!(distance > 0.11 && distance < 0.12, "{distance}");
     }
 
     #[test]
