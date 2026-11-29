@@ -31,7 +31,7 @@ pub fn character_lists(sim: &SearchlightSim) -> ItemLists<MenuAction> {
                 .chain(
                     contributions
                         .iter()
-                        .map(|contribution| contribution_line(noun, contribution)),
+                        .map(|contribution| contribution_line(noun, contribution, sim)),
                 )
                 .enumerate()
                 .map(|(row, label)| item_row(row, label, None))
@@ -64,9 +64,16 @@ fn value_line(sheet: &CarrySheet, stat: Stat) -> String {
 }
 
 /// One contribution to the stat called `noun` as a row, such as "Load: speed ×0.70".
-fn contribution_line(noun: &str, contribution: &Contribution) -> String {
+///
+/// # Panics
+/// If an equipment source has no definition in the sim's carry config.
+fn contribution_line(noun: &str, contribution: &Contribution, sim: &SearchlightSim) -> String {
     let source = match &contribution.source {
-        SourceLabel::Equipment(item) => item.to_string(),
+        SourceLabel::Equipment(item) => sim
+            .item_def(item)
+            .expect("every worn item is defined in the carry config")
+            .name
+            .clone(),
         SourceLabel::Load => "Load".to_owned(),
         SourceLabel::Stance => "Stance".to_owned(),
     };

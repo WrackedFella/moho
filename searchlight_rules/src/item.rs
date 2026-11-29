@@ -320,6 +320,9 @@ pub(crate) fn finite_non_negative(value: f32) -> bool {
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum ItemDefError {
+    /// The name is empty or only whitespace.
+    #[error("name must not be blank")]
+    EmptyName,
     /// The weight is negative or not finite.
     #[error("weight must be 0 kg or more, got {0}")]
     Weight(f32),
@@ -358,7 +361,6 @@ pub enum ItemDefError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawItemDef {
-    #[serde(default)]
     name: String,
     class: ItemClass,
     size: [u8; 2],
@@ -392,6 +394,10 @@ impl TryFrom<RawItemDef> for ItemDef {
     type Error = ItemDefError;
 
     fn try_from(raw: RawItemDef) -> Result<Self, Self::Error> {
+        let name = raw.name.trim().to_owned();
+        if name.is_empty() {
+            return Err(ItemDefError::EmptyName);
+        }
         let lifecycle = raw.lifecycle()?;
         if !finite_non_negative(raw.weight) {
             return Err(ItemDefError::Weight(raw.weight));
@@ -425,7 +431,7 @@ impl TryFrom<RawItemDef> for ItemDef {
             return Err(ItemDefError::SectionForClass { section, class });
         }
         Ok(Self {
-            name: raw.name,
+            name,
             class,
             size: Size { width, height },
             lifecycle,

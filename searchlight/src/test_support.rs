@@ -273,6 +273,8 @@ pub(crate) fn test_items() -> BTreeMap<ItemId, ItemDef> {
         "test_rig",
         "body_rig",
         "backpack_small",
+        "backpack_large",
+        "rig_assault",
         "bandage",
         "rag",
         "ballast",

@@ -109,8 +109,12 @@ const STRIP_COLOR: [u8; 4] = [220, 220, 220, 230];
 /// The load icon's distance from the bottom left corner, in logical points. It is drawn at the
 /// strip's size.
 const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
-/// The inventory's load header's distance below the top edge, in logical points.
-const LOAD_HEADER_OFFSET_Y: f32 = 32.0;
+/// The size of a weight line under a list, in logical points.
+const WEIGHT_SIZE: f32 = 18.0;
+/// The distance from the bottom edge to the bottom of the lowest weight line, and between
+/// weight lines, in logical points: two lines fit the free band under the lists.
+const WEIGHT_BOTTOM: f32 = 6.0;
+const WEIGHT_PITCH: f32 = 22.0;
 
 /// The colour the load icon is drawn in.
 fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
@@ -129,8 +133,25 @@ fn header_of(sheet: &CarrySheet) -> inventory::LoadHeader {
 /// The horizontal centre of list `index` of `count` rows lists, in points from the window's
 /// centre, mirroring the row-list layout of `moho_ui_shell::lists`.
 fn list_centre_x(index: usize, count: usize) -> f32 {
-    let _ = (index, count);
-    todo!("the centre of a 320-point list among count, 64 points apart")
+    const LIST_WIDTH: f32 = 320.0;
+    const LIST_GAP: f32 = 64.0;
+    (index as f32 - (count as f32 - 1.0) / 2.0) * (LIST_WIDTH + LIST_GAP)
+}
+
+/// `text` centred under list `index` of `count`, in the band under the lists; `line` 0 is the
+/// upper of two lines and 1 the lower.
+fn weight_line(text: String, index: usize, count: usize, line: usize) -> ScreenText {
+    let lines_below = 1 - line;
+    ScreenText {
+        text,
+        anchor: Anchor::Bottom,
+        offset: [
+            list_centre_x(index, count),
+            -(WEIGHT_BOTTOM + WEIGHT_PITCH * lines_below as f32),
+        ],
+        size: WEIGHT_SIZE,
+        color: PROMPT_COLOR,
+    }
 }
 
 /// Width over height, treating a zero height as one so a minimised window cannot divide by zero.
@@ -1364,7 +1385,11 @@ impl SearchlightGame {
         let weapon = sim.weapon_item();
         match sim.looted_remains() {
             Some(remains) => {
-                inventory::loot_lists(sim.loadout(), remains, None, weapon, |id| sim.item_def(id))
+                let grade = sim
+                    .looting()
+                    .and_then(|number| sim.bodies().get(&number))
+                    .and_then(|body| body.grade);
+                inventory::loot_lists(sim.loadout(), remains, grade, weapon, |id| sim.item_def(id))
             }
             None => inventory::gear_lists(sim.loadout(), weapon, |id| sim.item_def(id)),
         }
@@ -1373,11 +1398,6 @@ impl SearchlightGame {
     /// The colour of the HUD's load icon, from the sim's load state.
     pub fn load_icon(&self) -> hud::LoadIcon {
         hud::load_icon(self.mode.sim().carry_sheet().state)
-    }
-
-    /// The load line the open inventory screen shows; `None` while it is closed.
-    pub fn inventory_header(&self) -> Option<inventory::LoadHeader> {
-        (self.screen == Screen::Inventory).then(|| header_of(&self.mode.sim().carry_sheet()))
     }
 
     /// Opens the character screen over play, the world still running behind it.
@@ -2014,22 +2034,22 @@ impl SearchlightGame {
                 color: load_icon_color(hud::load_icon(sheet.state)),
             });
         }
-        let header = sheet
+        if let Some(sheet) = sheet
             .as_ref()
             .filter(|_| self.screen == Screen::Inventory && !dead)
-            .map(header_of);
-        if let Some(header) = header {
+        {
+            let looted = sim.looted_weight();
+            let lists = if looted.is_some() { 2 } else { 3 };
+            if let Some(kg) = looted {
+                texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 0));
+            }
+            let header = header_of(sheet);
             let [slowed, no_sprint, cannot_move] = header.marks;
-            texts.push(ScreenText {
-                text: format!(
-                    "{}  (slowed {slowed:.1}, no sprint {no_sprint:.1}, cannot move {cannot_move:.1})",
-                    header.text
-                ),
-                anchor: Anchor::Top,
-                offset: [0.0, LOAD_HEADER_OFFSET_Y],
-                size: PROMPT_SIZE,
-                color: PROMPT_COLOR,
-            });
+            let thresholds = format!(
+                "slowed {slowed:.1} · no sprint {no_sprint:.1} · cannot move {cannot_move:.1}"
+            );
+            texts.push(weight_line(header.text, lists - 1, lists, 0));
+            texts.push(weight_line(thresholds, lists - 1, lists, 1));
         }
         if let Some(marks) = self.strip_marks().filter(|_| !dead) {
             texts.push(ScreenText {

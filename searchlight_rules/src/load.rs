@@ -99,12 +99,7 @@ pub fn load<'a>(
     weapon: &ItemId,
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
 ) -> Result<f32, UnknownItem> {
-    let mut total = 0.0;
-    for (id, count) in loadout_items(loadout, weapon) {
-        let def = lookup(&id).ok_or_else(|| UnknownItem { id: id.clone() })?;
-        total += def.weight * count as f32;
-    }
-    Ok(total)
+    weigh(loadout_items(loadout, weapon), lookup)
 }
 
 /// The kilograms of `carried`: each id's weight times its count.
@@ -116,8 +111,12 @@ pub fn weigh<'a>(
     carried: impl IntoIterator<Item = Carried>,
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
 ) -> Result<f32, UnknownItem> {
-    let _ = (carried, lookup);
-    todo!("weigh sums weight times count over carried")
+    let mut total = 0.0;
+    for (id, count) in carried {
+        let def = lookup(&id).ok_or_else(|| UnknownItem { id: id.clone() })?;
+        total += def.weight * count as f32;
+    }
+    Ok(total)
 }
 
 /// The state `load_kg` puts the player in against `capacity_kg`: each threshold is a

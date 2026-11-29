@@ -9,14 +9,38 @@ use searchlight_rules::{
 
 use crate::menu::{MenuAction, item_row};
 
-/// The label of a free magazine slot of kind `kind`, such as "Rifle slot · Empty".
-fn free_slot_label(kind: &SlotKind) -> String {
-    let mut letters = kind.as_str().chars();
-    let name: String = letters
+/// `text` with its first letter in upper case.
+fn capitalised(text: &str) -> String {
+    let mut letters = text.chars();
+    letters
         .next()
         .map(|first| first.to_uppercase().chain(letters).collect())
-        .unwrap_or_default();
-    format!("{name} slot · Empty")
+        .unwrap_or_default()
+}
+
+/// The label of a free magazine slot of kind `kind`, such as "Rifle slot · Empty".
+fn free_slot_label(kind: &SlotKind) -> String {
+    format!("{} slot · Empty", capitalised(kind.as_str()))
+}
+
+/// What the rows read: the item id of the weapon an [`Item::Weapon`] row stands for, and how an
+/// item id is shown.
+struct Names<'a> {
+    weapon: &'a ItemId,
+    label: &'a dyn Fn(&ItemId) -> String,
+}
+
+/// The display name of item `id`.
+///
+/// # Panics
+/// If `lookup` has no definition of `id`: the loader defines every item a screen can show.
+fn label_of<'a>(lookup: &impl Fn(&ItemId) -> Option<&'a ItemDef>, id: &ItemId) -> String {
+    lookup(id)
+        .unwrap_or_else(|| {
+            panic!("every item on a screen is defined in the carry config; {id} is not")
+        })
+        .name
+        .clone()
 }
 
 /// The worn rig and backpack; nothing in it moves.
@@ -30,24 +54,33 @@ pub const BODY: ListId = ListId(3);
 
 /// The gear screen, left to right: equipment, magazine slots and inventory. Escape is back.
 ///
-/// A row is labelled with its item's id; a magazine's count is its rounds and a stack of
-/// rounds' is its size. The magazine slots list has one row per slot, a free one labelled
-/// with its kind, such as "Rifle slot · Empty", and no count.
+/// A row is labelled with its item's display name, from `lookup`; `weapon` is the item of the
+/// rifle. A magazine's count is its rounds and a stack of rounds' is its size. The magazine
+/// slots list has one row per slot, a free one labelled with its kind, such as
+/// "Rifle slot · Empty", and no count.
 ///
 /// The rig and backpack rows of the inventory offer [`ItemAction::Wear`], `lookup` telling a
 /// backpack from other items, and the slot list's title names the worn rig and its slot count.
+///
+/// # Panics
+/// If `lookup` has no definition of an item shown.
 pub fn gear_lists<'a>(
     loadout: &Loadout,
-    _weapon: &ItemId,
+    weapon: &ItemId,
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
 ) -> ItemLists<MenuAction> {
+    let label = |id: &ItemId| label_of(&lookup, id);
+    let names = Names {
+        weapon,
+        label: &label,
+    };
     let rig = loadout.rig();
     let slots_title = format!(
         "Magazine slots: {} ({} slots)",
-        rig.item(),
+        label(rig.item()),
         rig.slots().len()
     );
-    let mut inventory = list(INVENTORY, "Inventory", loadout, None);
+    let mut inventory = list(INVENTORY, "Inventory", loadout, None, &names);
     for (row, item) in inventory.rows.iter_mut().zip(loadout.inventory()) {
         if Worn::of(item, &lookup).is_some() {
             row.actions.push(RowAction {
@@ -59,29 +92,39 @@ pub fn gear_lists<'a>(
     }
     ItemLists {
         lists: vec![
-            list(EQUIPMENT, "Equipment", loadout, None),
-            list(MAGAZINE_SLOTS, &slots_title, loadout, None),
+            list(EQUIPMENT, "Equipment", loadout, None, &names),
+            list(MAGAZINE_SLOTS, &slots_title, loadout, None, &names),
             inventory,
         ],
         back: Some(MenuAction::Back),
     }
 }
 
-/// The loot screen, left to right: the player's flat inventory and one container's flat
-/// contents. This is the shape every container takes; today the only one is a dead enemy's
-/// body, whose list shows its rig, the magazines in the rig (not its free slots), its backpack,
-/// then its carried items.
+/// The loot screen, left to right: one container's flat contents under its header, then the
+/// player's flat inventory. This is the shape every container takes; today the only one is a
+/// dead enemy's body, whose list shows its rig, the magazines in the rig (not its free slots),
+/// its backpack, then its carried items. The header is the body's `grade`, capitalised, or
+/// "Body" when it had none. Rows read display names as on [`gear_lists`].
+///
+/// # Panics
+/// If `lookup` has no definition of an item shown.
 pub fn loot_lists<'a>(
     loadout: &Loadout,
     container: &Remains,
-    _grade: Option<Grade>,
-    _weapon: &ItemId,
-    _lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    grade: Option<Grade>,
+    weapon: &ItemId,
+    lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
 ) -> ItemLists<MenuAction> {
+    let label = |id: &ItemId| label_of(&lookup, id);
+    let names = Names {
+        weapon,
+        label: &label,
+    };
+    let header = grade.map_or_else(|| "Body".to_owned(), |grade| capitalised(grade.name()));
     ItemLists {
         lists: vec![
-            list(INVENTORY, "Inventory", loadout, Some(container)),
-            list(BODY, "Body", loadout, Some(container)),
+            list(BODY, &header, loadout, Some(container), &names),
+            list(INVENTORY, "Inventory", loadout, Some(container), &names),
         ],
         back: Some(MenuAction::Back),
     }
@@ -95,7 +138,13 @@ pub fn source_of(
     loadout: &Loadout,
     body: Option<&Remains>,
 ) -> Option<Source> {
-    entries(list, loadout, body)
+    let by_id = |id: &ItemId| id.to_string();
+    let no_weapon = ItemId::new("");
+    let names = Names {
+        weapon: &no_weapon,
+        label: &by_id,
+    };
+    entries(list, loadout, body, &names)
         .into_iter()
         .nth(row)
         .and_then(|entry| entry.source)
@@ -156,29 +205,38 @@ impl Entry {
         }
     }
 
-    fn of_item(item: &Item, source: Source) -> Self {
+    fn of_item(item: &Item, source: Source, names: &Names<'_>) -> Self {
+        let shown = |id: &ItemId, count| Self::new((names.label)(id), count, Some(source));
         match item {
-            Item::Weapon(_) => Self::new("Rifle", None, Some(source)),
-            Item::Magazine(magazine) => Self::of_magazine(magazine, source),
-            Item::Rounds(stack) => Self::new(&stack.round, Some(stack.count), Some(source)),
-            Item::Rig(rig) => Self::new(rig, None, Some(source)),
-            Item::Other(id) => Self::new(id, None, Some(source)),
+            Item::Weapon(_) => shown(names.weapon, None),
+            Item::Magazine(magazine) => Self::of_magazine(magazine, source, names),
+            Item::Rounds(stack) => shown(&stack.round, Some(stack.count)),
+            Item::Rig(id) | Item::Other(id) => shown(id, None),
         }
     }
 
-    fn of_magazine(magazine: &Magazine, source: Source) -> Self {
-        Self::new(magazine.item(), Some(magazine.rounds()), Some(source))
+    fn of_magazine(magazine: &Magazine, source: Source, names: &Names<'_>) -> Self {
+        Self::new(
+            (names.label)(magazine.item()),
+            Some(magazine.rounds()),
+            Some(source),
+        )
     }
 }
 
 /// The rows of list `list` in order; none for an unknown list or the body's without a body.
-fn entries(list: ListId, loadout: &Loadout, body: Option<&Remains>) -> Vec<Entry> {
+fn entries(
+    list: ListId,
+    loadout: &Loadout,
+    body: Option<&Remains>,
+    names: &Names<'_>,
+) -> Vec<Entry> {
     match list {
-        EQUIPMENT => std::iter::once(Entry::new(loadout.rig().item(), None, None))
+        EQUIPMENT => std::iter::once(Entry::new((names.label)(loadout.rig().item()), None, None))
             .chain(
                 loadout
                     .backpack()
-                    .map(|backpack| Entry::new(backpack, None, None)),
+                    .map(|backpack| Entry::new((names.label)(backpack), None, None)),
             )
             .collect(),
         MAGAZINE_SLOTS => loadout
@@ -187,7 +245,7 @@ fn entries(list: ListId, loadout: &Loadout, body: Option<&Remains>) -> Vec<Entry
             .iter()
             .enumerate()
             .map(|(slot, held)| match held {
-                Some(magazine) => Entry::of_magazine(magazine, Source::MagazineSlot(slot)),
+                Some(magazine) => Entry::of_magazine(magazine, Source::MagazineSlot(slot), names),
                 None => Entry::new(
                     free_slot_label(
                         loadout
@@ -204,31 +262,45 @@ fn entries(list: ListId, loadout: &Loadout, body: Option<&Remains>) -> Vec<Entry
             .inventory()
             .iter()
             .enumerate()
-            .map(|(index, item)| Entry::of_item(item, Source::Inventory(index)))
+            .map(|(index, item)| Entry::of_item(item, Source::Inventory(index), names))
             .collect(),
-        BODY => body.map(body_entries).unwrap_or_default(),
+        BODY => body
+            .map(|body| body_entries(body, names))
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
 
-fn body_entries(body: &Remains) -> Vec<Entry> {
+fn body_entries(body: &Remains, names: &Names<'_>) -> Vec<Entry> {
     let mut rows = Vec::new();
     if let Some(rig) = &body.rig {
-        rows.push(Entry::new(rig.item(), None, Some(Source::BodyRig)));
+        rows.push(Entry::new(
+            (names.label)(rig.item()),
+            None,
+            Some(Source::BodyRig),
+        ));
         for (slot, held) in rig.slots().iter().enumerate() {
             if let Some(magazine) = held {
-                rows.push(Entry::of_magazine(magazine, Source::BodyMagazineSlot(slot)));
+                rows.push(Entry::of_magazine(
+                    magazine,
+                    Source::BodyMagazineSlot(slot),
+                    names,
+                ));
             }
         }
     }
     if let Some(backpack) = &body.backpack {
-        rows.push(Entry::new(backpack, None, Some(Source::BodyBackpack)));
+        rows.push(Entry::new(
+            (names.label)(backpack),
+            None,
+            Some(Source::BodyBackpack),
+        ));
     }
     rows.extend(
         body.carried
             .iter()
             .enumerate()
-            .map(|(index, item)| Entry::of_item(item, Source::BodyCarried(index))),
+            .map(|(index, item)| Entry::of_item(item, Source::BodyCarried(index), names)),
     );
     rows
 }
@@ -238,8 +310,9 @@ fn list(
     title: &str,
     loadout: &Loadout,
     body: Option<&Remains>,
+    names: &Names<'_>,
 ) -> ItemList<MenuAction> {
-    let rows = entries(id, loadout, body)
+    let rows = entries(id, loadout, body, names)
         .into_iter()
         .enumerate()
         .map(|(row, entry)| item_row(row, entry.label, entry.count))

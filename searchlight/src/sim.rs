@@ -19,7 +19,7 @@ use searchlight_rules::{
     LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
     Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
     arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts, load,
-    load_contributions, load_state, resolve,
+    load_contributions, load_state, remains_items, resolve, weigh,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -1239,6 +1239,7 @@ impl SearchlightSim {
             }
             if let Some(handle) = target.handle.take() {
                 let number = u16::try_from(index).expect("target numbers fit a u16");
+                let grade = target.enemy.map(|enemy| enemy.grade);
                 let centre = self
                     .world
                     .character(handle)
@@ -1248,12 +1249,8 @@ impl SearchlightSim {
                     number,
                     DeadBody {
                         point: standing_floor(&self.body, centre),
-                        remains: self
-                            .origin
-                            .1
-                            .remains_for(target.enemy.map(|enemy| enemy.grade))
-                            .clone(),
-                        grade: None,
+                        remains: self.origin.1.remains_for(grade).clone(),
+                        grade,
                         searched: false,
                     },
                 );
@@ -1669,7 +1666,13 @@ impl SearchlightSim {
     /// # Panics
     /// If the remains hold an item the carry config has no definition of.
     pub fn looted_weight(&self) -> Option<f32> {
-        todo!("weigh the open body's remains")
+        let carry = &self.config().carry;
+        self.looted_remains().map(|remains| {
+            weigh(remains_items(remains, &carry.weapon), |id| {
+                carry.items.get(id)
+            })
+            .expect("every item the body holds is defined in the carry config")
+        })
     }
 
     /// The number of the body whose screen is open, if any.
