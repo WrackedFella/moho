@@ -10,6 +10,19 @@ pub struct StaminaTuning {
     pub restart_fraction: f32,
 }
 
+/// What the player is asking for and doing on a tick, as far as sprinting is concerned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SprintIntent {
+    /// The sprint input is held.
+    pub held: bool,
+    /// Forward move input; above 0 is forward.
+    pub forward: f32,
+    /// Sideways move input; any non-zero value is a strafe.
+    pub right: f32,
+    /// A lean is held or the body is still leaned.
+    pub leaning: bool,
+}
+
 /// How much sprint the player has left, in seconds, and whether an empty pool still holds sprint
 /// back. Sim state: saved with the sim, never derived.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +57,19 @@ impl Stamina {
     #[must_use]
     pub fn can_sprint(&self) -> bool {
         !self.winded && self.current > 0.0
+    }
+
+    /// Whether the player sprints this tick: the one predicate over every sprint condition, which
+    /// later stance rules extend. The key is held, the move is straight forward, the player is
+    /// not leaning, `pool` (the resolved pool) is above 0, and stamina allows it.
+    #[must_use]
+    pub fn may_sprint(&self, pool: f32, intent: &SprintIntent) -> bool {
+        intent.held
+            && intent.forward > 0.0
+            && intent.right == 0.0
+            && !intent.leaning
+            && pool > 0.0
+            && self.can_sprint()
     }
 
     /// This pool after `dt` seconds: it drains one second per second while `sprinting`, recovers
@@ -131,6 +157,66 @@ mod tests {
             "2 s of a 4 s pool at 2 s per second is 1 s"
         );
         assert_eq!(well_after, 4.0, "recovery stops at the pool");
+    }
+
+    const FORWARD: SprintIntent = SprintIntent {
+        held: true,
+        forward: 1.0,
+        right: 0.0,
+        leaning: false,
+    };
+
+    #[test]
+    fn a_held_straight_forward_sprint_with_stamina_is_allowed() {
+        assert!(Stamina::full(4.0).may_sprint(4.0, &FORWARD));
+    }
+
+    #[test]
+    fn sprint_is_refused_when_the_key_is_not_held() {
+        let intent = SprintIntent {
+            held: false,
+            ..FORWARD
+        };
+
+        assert!(!Stamina::full(4.0).may_sprint(4.0, &intent));
+    }
+
+    #[test]
+    fn sprint_is_refused_backward_sideways_and_diagonally() {
+        for (forward, right) in [(-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (0.0, 0.0)] {
+            let intent = SprintIntent {
+                forward,
+                right,
+                ..FORWARD
+            };
+
+            assert!(
+                !Stamina::full(4.0).may_sprint(4.0, &intent),
+                "({forward}, {right})"
+            );
+        }
+    }
+
+    #[test]
+    fn sprint_is_refused_while_leaning() {
+        let intent = SprintIntent {
+            leaning: true,
+            ..FORWARD
+        };
+
+        assert!(!Stamina::full(4.0).may_sprint(4.0, &intent));
+    }
+
+    #[test]
+    fn sprint_is_refused_on_a_zero_pool_even_with_stamina_left() {
+        assert!(!Stamina::full(4.0).may_sprint(0.0, &FORWARD));
+    }
+
+    #[test]
+    fn sprint_is_refused_while_winded() {
+        let winded = drained_by(8);
+
+        assert!(!winded.may_sprint(4.0, &FORWARD));
     }
 
     #[test]

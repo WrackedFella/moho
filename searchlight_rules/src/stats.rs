@@ -4,6 +4,7 @@
 use crate::item::{ItemDef, ItemId, finite_non_negative};
 use crate::load::LoadThresholds;
 use crate::loadout::Loadout;
+use crate::stamina::StaminaTuning;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -162,6 +163,15 @@ impl TryFrom<RawPlayerDef> for PlayerDef {
 }
 
 impl PlayerDef {
+    /// How this player's stamina recovers and when a sprint may restart.
+    #[must_use]
+    pub fn stamina_tuning(&self) -> StaminaTuning {
+        StaminaTuning {
+            recovery_per_second: self.recovery_per_second,
+            restart_fraction: self.restart_fraction,
+        }
+    }
+
     /// The value `stat` starts from before any source contributes.
     #[must_use]
     pub fn baseline(&self, stat: Stat) -> f32 {

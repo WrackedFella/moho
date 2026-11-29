@@ -17,9 +17,9 @@ use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
     Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
     LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
-    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stamina, StaminaTuning, Stat,
-    VelocityFactor, Verb, Worn, arrival_damage, body_pitch, disc_offset, equipment_contributions,
-    leaned_parts, load, load_contributions, load_state, resolve,
+    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina, Stat, VelocityFactor,
+    Verb, Worn, arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts,
+    load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -857,11 +857,8 @@ impl SearchlightSim {
             max_speed: gait * sheet.stat(Stat::MovementSpeed),
             ..self.move_settings
         };
-        let tuning = StaminaTuning {
-            recovery_per_second: sheet.player.recovery_per_second,
-            restart_fraction: sheet.player.restart_fraction,
-        };
-        self.stamina.step(sprinting, pool, dt, &tuning);
+        self.stamina
+            .step(sprinting, pool, dt, &sheet.player.stamina_tuning());
         self.world
             .move_character(self.player, &command.movement, &settings, dt)
             .expect("the sim never removes the player");
@@ -1701,16 +1698,16 @@ impl SearchlightSim {
         self.stamina.current()
     }
 
-    /// Whether this tick's `command` sprints: the key is held, the move is straight forward, no
-    /// lean is held or still blending out, there is a pool to draw on and the player is not winded.
+    /// Whether this tick's `command` sprints, by the stamina rules over what the command asks and
+    /// whether a lean is held or still blending out.
     fn sprint_permitted(&self, command: &SearchlightCommand, pool: f32) -> bool {
-        command.sprint
-            && command.movement.forward > 0.0
-            && command.movement.right == 0.0
-            && !self.leaning_held
-            && self.lean.amount() == 0.0
-            && pool > 0.0
-            && self.stamina.can_sprint()
+        let intent = SprintIntent {
+            held: command.sprint,
+            forward: command.movement.forward,
+            right: command.movement.right,
+            leaning: self.leaning_held || self.lean.amount() != 0.0,
+        };
+        self.stamina.may_sprint(pool, &intent)
     }
 
     /// What the player carries, can carry and is slowed by, worked out from the loadout and the

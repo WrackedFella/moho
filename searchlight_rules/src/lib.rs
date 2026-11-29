@@ -48,7 +48,7 @@ pub use mix::{GradeMix, GradeMixError, WaveGrades};
 pub use posture::{BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, leaned_parts};
 pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;
-pub use stamina::{Stamina, StaminaTuning};
+pub use stamina::{SprintIntent, Stamina, StaminaTuning};
 pub use stats::{
     Contribution, PlayerDef, PlayerDefError, SourceLabel, Stat, UnknownItem, Verb,
     equipment_contributions, explain, resolve,
