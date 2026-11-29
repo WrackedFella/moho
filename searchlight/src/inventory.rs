@@ -87,17 +87,7 @@ pub fn gear_lists_loading<'a>(
 fn mark_magazines(list: &mut ItemList<MenuAction>, loadout: &Loadout, loading: Option<Source>) {
     for (row, shown) in list.rows.iter_mut().enumerate() {
         let source = source_of(list.id, row, loadout, None);
-        let magazine = match source {
-            Some(Source::Inventory(index)) => match loadout.inventory().get(index) {
-                Some(Item::Magazine(magazine)) => Some(magazine),
-                _ => None,
-            },
-            Some(Source::MagazineSlot(slot)) => {
-                loadout.rig().slots().get(slot).and_then(Option::as_ref)
-            }
-            _ => None,
-        };
-        let Some(magazine) = magazine else {
+        let Some(magazine) = source.and_then(|source| loadout.magazine(source)) else {
             continue;
         };
         if source == loading {
@@ -131,16 +121,7 @@ pub fn load_command<'a>(
     boxed: (ListId, usize),
 ) -> Result<InventoryCommand, &'static str> {
     let target = source_of(magazine.0, magazine.1, loadout, None);
-    let held = match target {
-        Some(Source::Inventory(index)) => match loadout.inventory().get(index) {
-            Some(Item::Magazine(held)) => Some(held),
-            _ => None,
-        },
-        Some(Source::MagazineSlot(slot)) => {
-            loadout.rig().slots().get(slot).and_then(Option::as_ref)
-        }
-        _ => None,
-    };
+    let held = target.and_then(|source| loadout.magazine(source));
     let (Some(magazine), Some(target)) = (held, target) else {
         return Err("Pick a magazine");
     };

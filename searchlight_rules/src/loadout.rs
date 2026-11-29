@@ -1,7 +1,7 @@
 //! One player's carried state: the rifle in hand, the rig that feeds it, the backpack worn and
 //! the inventory of everything else.
 
-use crate::inventory::{Item, MoveRefused, Place, Remains, Source, WearRefused};
+use crate::inventory::{AmmoBox, Item, MoveRefused, Place, Remains, Source, WearRefused};
 use crate::item::{ItemDef, ItemId, ItemKind, RigSpec, SlotKind};
 use crate::magazine::Magazine;
 use crate::rifle::{Rifle, Shot};
@@ -244,7 +244,9 @@ impl Loadout {
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     ) -> Result<LoadStep, LoadRefused> {
         let held = self.inventory.get(from).ok_or(LoadRefused::NoSuchItem)?;
-        let target = self.magazine_at(magazine)?;
+        let target = self
+            .magazine(magazine)
+            .ok_or_else(|| self.why_no_magazine(magazine))?;
         let Item::AmmoBox(held) = held else {
             return Err(LoadRefused::NotABox);
         };
@@ -256,26 +258,15 @@ impl Loadout {
             return Err(LoadRefused::Full);
         }
 
-        let Some(Item::AmmoBox(held)) = self.inventory.get_mut(from) else {
-            unreachable!("the box was just found at this index");
-        };
-        let (round, more) = held.take_one();
-        let full = match magazine {
-            Source::Inventory(index) => match &mut self.inventory[index] {
-                Item::Magazine(target) => Self::load_round(target, round),
-                _ => unreachable!("the magazine was just found at this index"),
-            },
-            Source::MagazineSlot(slot) => {
-                let mut target = self
-                    .rig
-                    .take_slot(slot)
-                    .expect("the magazine was just found in this slot");
-                let full = Self::load_round(&mut target, round);
-                self.rig.put(slot, target);
-                full
-            }
-            _ => unreachable!("only the inventory and the rig hold a magazine to load"),
-        };
+        // Everything that can refuse has been checked, so the lookups below find what the
+        // checks found and the load has room.
+        let (round, more) = self
+            .box_mut(from)
+            .ok_or(LoadRefused::NoSuchItem)?
+            .take_one();
+        let target = self.magazine_mut(magazine).ok_or(LoadRefused::NoSuchItem)?;
+        target.load(round).map_err(|_| LoadRefused::Full)?;
+        let full = target.rounds() >= target.capacity();
         if !more {
             self.inventory.remove(from);
             return Ok(LoadStep::BoxEmptied);
@@ -287,29 +278,49 @@ impl Loadout {
         })
     }
 
-    /// Loads `round` onto `magazine`, which has room, and says whether it is now full.
-    fn load_round(magazine: &mut Magazine, round: ItemId) -> bool {
-        magazine
-            .load(round)
-            .expect("the magazine was checked to have room");
-        magazine.rounds() >= magazine.capacity()
-    }
-
-    /// The magazine in the inventory or a rig slot that `source` names.
-    fn magazine_at(&self, source: Source) -> Result<&Magazine, LoadRefused> {
+    /// The magazine in the inventory or a rig slot that `source` names; `None` for a place that
+    /// holds none, and for any other kind of source.
+    #[must_use]
+    pub fn magazine(&self, source: Source) -> Option<&Magazine> {
         match source {
             Source::Inventory(index) => match self.inventory.get(index) {
-                Some(Item::Magazine(magazine)) => Ok(magazine),
-                Some(_) => Err(LoadRefused::NotAMagazine),
-                None => Err(LoadRefused::NoSuchItem),
+                Some(Item::Magazine(magazine)) => Some(magazine),
+                _ => None,
             },
-            Source::MagazineSlot(slot) => self
-                .rig
-                .slots()
-                .get(slot)
-                .and_then(Option::as_ref)
-                .ok_or(LoadRefused::NoSuchItem),
-            _ => Err(LoadRefused::NotAMagazine),
+            Source::MagazineSlot(slot) => self.rig.slots().get(slot)?.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// [`Self::magazine`], to change in place.
+    fn magazine_mut(&mut self, source: Source) -> Option<&mut Magazine> {
+        match source {
+            Source::Inventory(index) => match self.inventory.get_mut(index) {
+                Some(Item::Magazine(magazine)) => Some(magazine),
+                _ => None,
+            },
+            Source::MagazineSlot(slot) => self.rig.slot_mut(slot),
+            _ => None,
+        }
+    }
+
+    /// The ammo box at inventory index `index`, to change in place.
+    fn box_mut(&mut self, index: usize) -> Option<&mut AmmoBox> {
+        match self.inventory.get_mut(index) {
+            Some(Item::AmmoBox(held)) => Some(held),
+            _ => None,
+        }
+    }
+
+    /// Why [`Self::magazine`] found nothing at `source`: the place is empty, or holds something
+    /// else.
+    fn why_no_magazine(&self, source: Source) -> LoadRefused {
+        match source {
+            Source::Inventory(index) if self.inventory.get(index).is_none() => {
+                LoadRefused::NoSuchItem
+            }
+            Source::MagazineSlot(_) => LoadRefused::NoSuchItem,
+            _ => LoadRefused::NotAMagazine,
         }
     }
 

@@ -965,18 +965,6 @@ impl SearchlightSim {
         }
     }
 
-    /// The magazine in the inventory or a rig slot that `source` names.
-    fn magazine_at(&self, source: Source) -> Option<&Magazine> {
-        match source {
-            Source::Inventory(index) => match self.loadout.inventory().get(index) {
-                Some(Item::Magazine(magazine)) => Some(magazine),
-                _ => None,
-            },
-            Source::MagazineSlot(slot) => self.loadout.rig().slots().get(slot)?.as_ref(),
-            _ => None,
-        }
-    }
-
     /// Ticks one round takes to load.
     fn load_time(&self) -> u32 {
         self.config().load_ticks
@@ -991,7 +979,7 @@ impl SearchlightSim {
             return;
         }
         let boxed = matches!(self.loadout.inventory().get(from), Some(Item::AmmoBox(_)));
-        let Some(expected) = self.magazine_at(magazine).filter(|_| boxed).cloned() else {
+        let Some(expected) = self.loadout.magazine(magazine).filter(|_| boxed).cloned() else {
             tracing::debug!(?magazine, from, "load refused: not a magazine and a box");
             return;
         };
@@ -1010,7 +998,7 @@ impl SearchlightSim {
         let Some(mut load) = self.loading.take() else {
             return;
         };
-        let same = self.magazine_at(load.magazine) == Some(&load.expected);
+        let same = self.loadout.magazine(load.magazine) == Some(&load.expected);
         if !same || !matches!(self.loot, LootState::Idle) {
             return;
         }
@@ -1025,7 +1013,7 @@ impl SearchlightSim {
             .load_one(load.magazine, load.from, |id| items.get(id))
         {
             Ok(LoadStep::Loaded) => {
-                if let Some(now) = self.magazine_at(load.magazine).cloned() {
+                if let Some(now) = self.loadout.magazine(load.magazine).cloned() {
                     load.expected = now;
                     load.ticks_left = self.load_time();
                     self.loading = Some(load);
