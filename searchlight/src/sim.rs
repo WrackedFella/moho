@@ -725,7 +725,7 @@ impl SearchlightSim {
         // Index the new hit volumes so the first tick's rays can strike them.
         world.step(SETTLE_DT);
         let held_body = spawns.player_model.clone().map(PlayerBody::new);
-        Self {
+        let mut sim = Self {
             world,
             player,
             move_settings: config.move_settings,
@@ -769,7 +769,10 @@ impl SearchlightSim {
             loot: LootState::Idle,
             origin: (spawns, config),
             held_body,
-        }
+        };
+        // Full against the pool the start kit resolves to, not the bare baseline.
+        sim.stamina = Stamina::full(sim.stat(Stat::Stamina));
+        sim
     }
 
     /// This sim with the player holding the rifle in `model`, a rigged humanoid with the clips
@@ -826,8 +829,9 @@ impl SearchlightSim {
     ///
     /// While the player is dead only `command.restart` is read, and it puts every character
     /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the
-    /// player body's clips advance, the enemies perceive and move, the player moves (slower while
-    /// a lean is held), the world steps, the player body takes the clip and pitch of the moved
+    /// player body's clips advance, the enemies perceive and move, the player's stamina steps and
+    /// the player moves (at sprint speed while sprinting, slower while a lean is held), the world
+    /// steps, the player body takes the clip and pitch of the moved
     /// player, the player's lean blends within the room beside it, the player's rounds in flight
     /// step, the player's weapon actions apply (a pull sends a round that first steps next tick,
     /// or under `command.simple` hits at once), then the enemies that decided to fire do, and
@@ -5975,6 +5979,43 @@ mod tests {
         assert_eq!(speed, [Verb::Cap(0.0)]);
         let stamina: Vec<Contribution> = explain(Stat::Stamina, &sim.stat_contributions());
         assert_eq!(stamina.len(), 1, "{stamina:?}");
+    }
+
+    /// A sim whose start rig adds 2 s to the stamina pool.
+    fn stamina_rig_sim() -> SearchlightSim {
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.carry.items.insert(
+            ItemId::new("test_rig"),
+            gear_def(
+                searchlight_rules::ItemKind::Rig(crate::test_support::rig_spec(0)),
+                vec![searchlight_rules::ItemStat {
+                    stat: Stat::Stamina,
+                    verb: Verb::Add(2.0),
+                }],
+            ),
+        );
+        SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
+    }
+
+    #[test]
+    fn a_new_sim_starts_with_stamina_at_the_resolved_pool() {
+        let sim = stamina_rig_sim();
+
+        assert_eq!(sim.stat(Stat::Stamina), 7.0);
+        assert_eq!(sim.stamina(), 7.0);
+    }
+
+    #[test]
+    fn a_restarted_sim_starts_with_stamina_at_the_resolved_pool() {
+        let mut sim = stamina_rig_sim();
+        hold(&mut sim, &moving(1.0, 0.0, None, true), 30);
+        assert!(sim.stamina() < 7.0, "sprinting drained the pool");
+
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+        sim.tick(&restart_now(), DT);
+
+        assert_eq!(sim.stamina(), 7.0);
     }
 
     #[test]

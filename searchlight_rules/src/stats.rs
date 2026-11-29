@@ -76,7 +76,7 @@ pub struct PlayerDef {
     /// Seconds of sprint the stamina gets back per second not sprinting; above 0.
     pub recovery_per_second: f32,
     /// The fraction of the pool stamina must recover to, from empty, before sprint starts again;
-    /// from 0 to 1.
+    /// above 0 and at most 1.
     pub restart_fraction: f32,
     /// The movement speed factor load applies once it passes the slowed threshold.
     pub slowed_scale: f32,
@@ -102,7 +102,7 @@ pub enum PlayerDefError {
     /// The recovery rate is not a finite number above 0, so a spent pool would never refill.
     #[error("recovery_per_second must be a finite number above 0, got {0}")]
     Recovery(f32),
-    /// The restart fraction is outside (0, 1]; 0 would never latch.
+    /// The restart fraction is outside (0, 1]; at 0 the winded latch would clear on the same tick it is set.
     #[error("restart_fraction must be above 0 and at most 1, got {0}")]
     RestartFraction(f32),
 }
