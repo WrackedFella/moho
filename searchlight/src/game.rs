@@ -2093,7 +2093,8 @@ impl SearchlightGame {
     }
 
     /// Shows the game's screen text: the prompt of the control in reach below the crosshair, and
-    /// the rig strip while it is up. Only while playing and alive; otherwise shows none. `lists`
+    /// the rig strip while it is up, and the stance marker beside the load icon. Only while
+    /// playing and alive; otherwise shows none. `lists`
     /// is how many lists the inventory screen was just built with, which the weight lines sit
     /// under.
     fn refresh_screen_texts(&mut self, dead: bool, lists: usize) {
@@ -9306,7 +9307,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stance_marker_sits_beside_the_load_icon_and_clear_of_the_crosshair() {
+    fn the_stance_marker_sits_level_with_the_load_icon_and_past_its_text() {
         let [load_x, load_y] = LOAD_ICON_OFFSET;
         let [stance_x, stance_y] = STANCE_MARKER_OFFSET;
 
