@@ -235,9 +235,12 @@ impl<G, A: Clone> UiShell<G, A> {
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
             let under = self.menu.lists_row_at(self.cursor, size);
+            // The first press's hold must still exist: a double click is its second press.
             let double = match (self.last_press, under) {
                 (Some((before, was)), Some(now)) => {
-                    was == now && at.saturating_duration_since(before) < DOUBLE_CLICK
+                    was == now
+                        && at.saturating_duration_since(before) < DOUBLE_CLICK
+                        && self.menu.lists_holding()
                 }
                 _ => false,
             };
@@ -665,6 +668,39 @@ mod tests {
             (vec![], vec!["» Bandage".to_owned()]),
             "the press picks up the new item; it is not a double click"
         );
+    }
+
+    #[test]
+    fn a_press_after_the_first_ones_hold_ended_is_not_a_double_click() {
+        let left = Input::Mouse(MouseButton::Left);
+        let right = Input::Mouse(MouseButton::Right);
+        let start = Instant::now();
+        let later = |millis| start + Duration::from_millis(millis);
+        let mut by_right_click = lists_shell();
+        let mut by_release_outside = lists_shell();
+
+        cursor_at(&mut by_right_click, MEDKIT);
+        by_right_click.route_at(left, true, false, start);
+        by_right_click.route_at(left, false, false, later(30));
+        by_right_click.route_at(right, true, false, later(60));
+        by_right_click.route_at(left, true, false, later(150));
+        cursor_at(&mut by_release_outside, MEDKIT);
+        by_release_outside.route_at(left, true, false, start);
+        cursor_at(&mut by_release_outside, [5.0, 5.0]);
+        by_release_outside.route_at(left, false, false, later(60));
+        cursor_at(&mut by_release_outside, MEDKIT);
+        by_release_outside.route_at(left, true, false, later(150));
+
+        for (how, shell) in [
+            ("a right click", &mut by_right_click),
+            ("a release outside", &mut by_release_outside),
+        ] {
+            assert_eq!(
+                (events(shell), held_marks(shell)),
+                (vec![], vec!["» Medkit".to_owned()]),
+                "after {how} the press picks the medkit up again"
+            );
+        }
     }
 
     #[test]

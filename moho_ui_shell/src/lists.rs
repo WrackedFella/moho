@@ -1106,6 +1106,7 @@ impl<A: Clone> OpenLists<A> {
         size: [f32; 2],
         double: bool,
     ) -> Option<MenuEvent<A>> {
+        self.grab = None;
         if self.actions.is_some() {
             let at = self.action_at(point, size);
             if let (Some(at), Some(open)) = (at, &mut self.actions) {
@@ -1116,7 +1117,6 @@ impl<A: Clone> OpenLists<A> {
             return None;
         }
         let hit = self.hit(point, size)?;
-        self.grab = None;
         if double && let Some(row) = hit.row {
             self.held = None;
             self.set_focus(hit.list, row);
@@ -5192,6 +5192,66 @@ mod tests {
         assert_eq!(stack.take_events(), []);
         assert_eq!(marked_cells(&stack), Vec::<String>::new());
         assert_eq!(marker_box(&stack), None);
+    }
+
+    /// The `placing_stack` lists with the inventory's rows in the order and number given.
+    fn placing_lists(inventory: Vec<ListRow<u32>>) -> ItemLists<u32> {
+        lists_of(vec![
+            grid_list(10, "Inventory", 8, inventory),
+            grid_list(
+                20,
+                "Crate",
+                8,
+                vec![on_grid("Bandage", 3, gcell(0, 0, 1, 1))],
+            ),
+            list(30, "Slots", vec![row("Mag", None, None, 4)]),
+        ])
+    }
+
+    #[test]
+    fn a_click_outside_every_list_ends_the_grab_so_its_release_keeps_the_hold() {
+        let mut stack = placing_stack();
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 0, 0), SIZE, false);
+        stack.click([5.0, 5.0], SIZE, false);
+        stack.left_release([5.0, 5.0], SIZE);
+
+        assert_eq!(marked_cells(&stack), ["» Rifle"], "the hold is kept");
+        assert_eq!(stack.take_events(), []);
+    }
+
+    #[test]
+    fn a_keyboard_hold_after_the_grab_ended_is_not_a_drag() {
+        let mut stack = placing_stack();
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+
+        stack.set_lists(placing_lists(vec![on_grid("Rifle", 1, gcell(0, 0, 4, 1))]));
+        press(&mut stack, Key::Enter);
+        let held = marked_cells(&stack);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+
+        assert_eq!(held, ["» Rifle"], "Enter picked up the rifle");
+        assert_eq!(stack.take_events(), [], "the release moves nothing");
+        assert_eq!(marked_cells(&stack), ["» Rifle"], "the hold stays");
+    }
+
+    #[test]
+    fn reordering_rows_mid_drag_keeps_the_grab_on_the_pressed_item() {
+        let mut stack = placing_stack();
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+
+        stack.set_lists(placing_lists(vec![
+            on_grid("Medkit", 2, gcell(4, 0, 1, 1)),
+            on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+        ]));
+        stack.left_release(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(
+            marked_cells(&stack),
+            ["» Medkit"],
+            "a release on the pressed item keeps the hold"
+        );
     }
 
     /// A 4-wide grid (left edge 352, right edge 544) with a wide item that runs to 640, beside a
