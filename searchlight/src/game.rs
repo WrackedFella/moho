@@ -4651,6 +4651,24 @@ mod tests {
             0.0,
             "the kick is not the player's aim"
         );
+        let before_idle = game.sim().player_kick();
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        let after_idle = game.sim().player_kick();
+        assert!(
+            before_idle > 0.0 && after_idle < before_idle,
+            "the kick falls between ticks: {before_idle} then {after_idle}"
+        );
+        const EARLY: f32 = 0.25;
+        let frame_clock = GameClock::default();
+        let mut ctx = FrameContext::new(TICK, &frame_clock, Some(&mut renderer), None);
+        game.frame(&mut ctx, EARLY);
+        let early = forward_of(*renderer.views.last().expect("a frame began"));
+        let blended = before_idle + EARLY * (after_idle - before_idle);
+        assert!(
+            (early.y.asin() - level.y.asin() - blended).abs() < 1e-5,
+            "the view rose {}, the kick blended a quarter of the way is {blended}",
+            early.y.asin() - level.y.asin()
+        );
         for _ in 0..30 {
             tick_once(&mut game);
         }

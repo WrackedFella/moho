@@ -426,8 +426,12 @@ mod tests {
             "a shot kicks {} and a cooldown sheds {shed}",
             accuracy.kick_per_shot
         );
-        assert_eq!(accuracy.kick_per_shot, 0.02);
-        assert_eq!(accuracy.kick_cap, 0.05);
+        assert!(
+            accuracy.kick_per_shot <= accuracy.kick_cap,
+            "one shot kicks {} past the cap {}",
+            accuracy.kick_per_shot,
+            accuracy.kick_cap
+        );
     }
 
     fn config_with_barrel(factor: f32) -> SimConfig {

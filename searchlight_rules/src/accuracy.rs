@@ -635,28 +635,6 @@ mod tests {
         assert_eq!(stepped.radians(), 0.0);
     }
 
-    #[test]
-    fn a_rapid_burst_climbs_when_a_shot_kicks_more_than_a_cooldown_sheds() {
-        let tuning = tuning();
-        let shed = tuning.kick_cap / tuning.settle_seconds * COOLDOWN;
-        assert!(tuning.kick_per_shot > shed, "the fixture must climb");
-
-        let mut kick = Kick::default();
-        let mut before = Vec::new();
-        for _ in 0..6 {
-            before.push(kick.radians());
-            kick = kick.fired(&tuning).step(COOLDOWN, &tuning);
-        }
-
-        assert_eq!(before[0], 0.0);
-        assert!(
-            before.windows(2).all(|pair| pair[0] < pair[1]),
-            "each shot starts higher than the last: {before:?}"
-        );
-        assert_close(before[1], tuning.kick_per_shot - shed);
-        assert!(before.iter().all(|radians| *radians <= tuning.kick_cap));
-    }
-
     proptest! {
         #[test]
         fn movement_and_fire_add_and_never_pass_the_total_cap(

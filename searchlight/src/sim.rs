@@ -11308,11 +11308,11 @@ mod kick_tests {
         let burst = rapid(&mut sim, 3);
 
         idle(&mut sim, settle);
+        assert_eq!(sim.player_kick(), 0.0, "no kick left after the settle time");
         let after = single(&mut sim);
 
         assert!(burst[2].kick_before > 0.0, "the burst kicked nothing");
         assert_close(before.offset.1, aimed.tan(), "the pre-burst shot");
-        assert_eq!(sim.player_kick(), after.kick_before, "no kick left to read");
         assert_eq!(after.kick_before, 0.0, "the view settled");
         assert_close(after.offset.1, aimed.tan(), "the settled shot");
     }
@@ -11345,6 +11345,32 @@ mod kick_tests {
             "the view is the amount below where it aimed",
         );
         assert_eq!(sim.player().pitch, lowered);
+    }
+
+    #[test]
+    fn the_players_body_aims_at_the_unkicked_pitch_through_a_burst() {
+        let model = Arc::new(
+            moho_level::load_model(&crate::assets_root().join(crate::body::PLAYER_BODY))
+                .expect("the placeholder player body loads"),
+        );
+        let mut sim = sim_with(config()).with_player_body(model);
+        idle(&mut sim, 5);
+        let aimed = turn(&mut sim, 0.3);
+        let held = command(true, 0.0);
+        let mut highest_kick = 0.0_f32;
+
+        for tick in 0..40 {
+            sim.tick(&held, DT);
+
+            highest_kick = highest_kick.max(sim.player_kick());
+            let aim = sim
+                .player_animator()
+                .expect("the sim has a player body")
+                .aim_pitch();
+            assert_close(aim, aimed, &format!("tick {tick}: the body's aim"));
+        }
+
+        assert!(highest_kick > 0.0, "the burst kicked nothing");
     }
 
     #[test]
