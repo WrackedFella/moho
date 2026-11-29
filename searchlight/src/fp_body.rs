@@ -7,10 +7,7 @@ use glam::{Affine3A, Quat, Vec2, Vec3};
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
 use moho_level::humanoid::Bone;
 use moho_level::{Model, ModelMesh};
-use searchlight_rules::{
-    BodyPart, HeldBodyTuning, HeldClip, Lean, LeanReach, LeanSide, LeanTuning, PartOffset,
-    body_pitch, head_spot, held_clip, leaned_parts, pin_offset,
-};
+use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use crate::TICK_HZ;
@@ -692,7 +689,6 @@ mod tests {
     use glam::{Quat, Vec3};
     use moho_level::anim::{ClipPlayer, Playback};
     use moho_level::load_model;
-    use searchlight_rules::{LeanReach, LeanSide};
 
     use super::*;
     use crate::assets_root;

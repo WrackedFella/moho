@@ -2,10 +2,7 @@
 //! screen only shows and asks; the sim owns the items and applies every move.
 
 use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, RowAction};
-use searchlight_rules::{
-    Grade, Item, ItemDef, ItemId, LoadRefused, LoadThresholds, Loadout, Magazine, Place, Remains,
-    SlotKind, Source, Worn,
-};
+use searchlight_rules::prelude::*;
 
 use crate::input::InventoryCommand;
 use crate::menu::{MenuAction, item_row};
@@ -432,7 +429,6 @@ fn list(
 
 #[cfg(test)]
 mod tests {
-    use searchlight_rules::{Item, ItemId, Place, Rig, Source};
 
     use super::*;
     use crate::test_support::{mag, rifle_from, rig_spec, test_items};
@@ -887,7 +883,6 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
 
     fn gear_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
         use crate::test_support::{named, weighing};
-        use searchlight_rules::{BackpackSpec, ItemClass, ItemKind};
 
         let rig = |slots| ItemDef {
             class: ItemClass::Gear,

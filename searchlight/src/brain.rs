@@ -7,7 +7,7 @@ use std::f32::consts::PI;
 
 use glam::{Vec2, Vec3};
 use moho_core::sim_math;
-use searchlight_rules::Grade;
+use searchlight_rules::prelude::*;
 
 /// What the enemy knows this tick.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use searchlight_rules::Grade;
+use searchlight_rules::prelude::*;
 
 use crate::arena::Arena;
 use crate::control::ControlAction;
@@ -216,7 +216,6 @@ impl ArenaMode {
 #[cfg(test)]
 mod tests {
     use glam::{Vec2, Vec3};
-    use searchlight_rules::GradeMix;
 
     use super::*;
     use crate::sim::STAND_HEIGHT;
