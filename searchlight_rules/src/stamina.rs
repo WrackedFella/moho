@@ -220,6 +220,42 @@ mod tests {
     }
 
     #[test]
+    fn a_pool_at_exactly_zero_cannot_sprint_though_not_winded() {
+        let stamina = Stamina::full(0.0);
+
+        assert!(!stamina.winded());
+        assert!(!stamina.can_sprint());
+    }
+
+    #[test]
+    fn a_pool_that_starts_empty_is_not_winded_when_it_grows() {
+        let mut stamina = Stamina::full(0.0);
+
+        run(&mut stamina, false, 0.0, 0.25, 1);
+        let capped_winded = stamina.winded();
+        run(&mut stamina, false, 5.0, 0.25, 1);
+
+        assert!(!capped_winded, "nothing fell from above 0");
+        assert_eq!(stamina.current(), 0.5);
+        assert!(!stamina.winded());
+        assert!(stamina.can_sprint());
+    }
+
+    #[test]
+    fn a_winded_player_stays_winded_through_a_zero_pool_until_the_fraction() {
+        let mut stamina = drained_by(8);
+
+        run(&mut stamina, false, 0.0, 0.25, 1);
+        let capped = (stamina.current(), stamina.winded());
+        run(&mut stamina, false, 4.0, 0.25, 1);
+
+        assert_eq!(capped, (0.0, true), "a zero pool does not clear the latch");
+        assert_eq!(stamina.current(), 0.5);
+        assert!(stamina.winded(), "0.5 s is under the 2 s restart");
+        assert!(!stamina.can_sprint());
+    }
+
+    #[test]
     fn draining_stops_at_zero() {
         let mut stamina = Stamina::full(4.0);
 
