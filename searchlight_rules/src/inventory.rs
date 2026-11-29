@@ -49,13 +49,12 @@ impl AmmoBox {
         Ok(Self { round, count })
     }
 
-    /// The round item in the box.
     #[must_use]
     pub fn round(&self) -> &ItemId {
         &self.round
     }
 
-    /// How many rounds the box holds.
+    /// Rounds held; at least 1.
     #[must_use]
     pub fn count(&self) -> u32 {
         self.count

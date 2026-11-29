@@ -596,11 +596,8 @@ pub struct SearchlightSim {
 /// A magazine being loaded from an ammo box, one round per load time.
 #[derive(Clone, Debug)]
 struct Loading {
-    /// Where the magazine is, in the inventory or a rig slot.
     magazine: Source,
-    /// The inventory index of the box.
     from: usize,
-    /// Ticks until the next round goes in.
     ticks_left: u32,
 }
 
@@ -962,7 +959,6 @@ impl SearchlightSim {
         }
     }
 
-    /// Ticks one round takes to load.
     fn load_time(&self) -> u32 {
         self.config().load_ticks
     }
@@ -7145,7 +7141,6 @@ mod tests {
 
     use crate::test_support::{LOAD_TICKS, ammo_box, with_round_defs};
 
-    /// Ticks one round takes to load in the test config.
     const L: usize = LOAD_TICKS as usize;
 
     fn loading(magazine: Source, from: usize) -> SearchlightCommand {
