@@ -94,7 +94,17 @@ pub struct HumanoidSpec {
     /// Adds the `stand` clip last: both thighs held turned 0.3 rad so the knees come forward
     /// (+Z), the calves 0.6 rad back and the feet flat, so each leg is bent in the model's YZ plane.
     pub stand: bool,
+    /// Adds the `step` clip last: `pelvis` turns from its rest to 30 degrees right of it (a
+    /// rotation of `-STEP_TURN` about +Y, since positive turns toward +X, the model's left)
+    /// linearly over `STEP_DURATION` seconds, and nothing else moves.
+    pub step: bool,
 }
+
+/// How far the `step` clip turns the pelvis right, in radians.
+pub const STEP_TURN: f32 = 30.0 * std::f32::consts::PI / 180.0;
+
+/// `step` lasts this many seconds when the spec asks for it.
+pub const STEP_DURATION: f32 = 1.0;
 
 /// Where each sole node sits relative to its foot node.
 pub const SOLE_OFFSET: Vec3 = Vec3::new(0.0, -0.05, 0.05);
@@ -442,6 +452,21 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
         }));
     }
 
+    if spec.step {
+        let turns: Vec<f32> = [Quat::IDENTITY, Quat::from_rotation_y(-STEP_TURN)]
+            .iter()
+            .flat_map(|q| q.to_array())
+            .collect();
+        let (input, output) = blob.keys(&[0.0, STEP_DURATION], &turns, "VEC4", 4);
+        animations.push(json!({
+            "name": "step",
+            "samplers": [{ "input": input, "output": output, "interpolation": "LINEAR" }],
+            "channels": [
+                { "sampler": 0, "target": { "node": file(PELVIS), "path": "rotation" } },
+            ],
+        }));
+    }
+
     let mut nodes = Vec::new();
     for walk_index in (0..count).rev() {
         let def = &defs[walk_index];
@@ -492,6 +517,20 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
         "buffers": [{ "byteLength": blob.bytes.len(), "uri": "humanoid.bin" }],
     });
     (doc, blob.bytes)
+}
+
+/// The twist about +Y, in radians within (-pi, pi], of `posed`'s rotation relative to `rest`'s
+/// (the swing-twist twist of `posed * rest^-1`, taking the shorter way round).
+pub fn twist_from_rest(posed: Affine3A, rest: Affine3A) -> f32 {
+    let posed = Quat::from_mat3a(&posed.matrix3).normalize();
+    let rest = Quat::from_mat3a(&rest.matrix3).normalize();
+    let delta = posed * rest.inverse();
+    let (w, y) = if delta.w < 0.0 {
+        (-delta.w, -delta.y)
+    } else {
+        (delta.w, delta.y)
+    };
+    2.0 * y.atan2(w)
 }
 
 /// Write `humanoid.gltf` plus `humanoid.bin` into a fresh temp dir.
