@@ -17,11 +17,9 @@ const MAX_CELLS: u64 = 1 << 20;
 /// How far from a grid line a vertex may sit and still count as on it, so no sliver is cut.
 const ON_LINE: f32 = 1e-4;
 
-/// Index of the x and z coordinates in a `Vec3`.
 const X: usize = 0;
 const Z: usize = 2;
 
-/// Whether `estimate` cells are within the limit.
 fn fits(estimate: u64) -> bool {
     estimate <= MAX_CELLS
 }
@@ -339,7 +337,7 @@ pub enum CellCost {
 pub struct CostMultiplier(f32);
 
 impl CostMultiplier {
-    /// The plain cost of walking a cell.
+    /// No extra cost.
     pub const ONE: Self = Self(1.0);
 
     /// # Errors
