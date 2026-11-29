@@ -32,6 +32,9 @@ impl Accuracy {
     /// The speed ratio beyond which more speed adds no spread.
     const MAX_SPEED_RATIO: f32 = 1.5;
 
+    /// A spread below this, in radians, is float residue: 0.1 mm of drift at 100 m.
+    const NEGLIGIBLE: f32 = 1e-6;
+
     /// This state after `dt` seconds at `speed_ratio` times walking speed.
     ///
     /// The ratio is capped at 1.5 and an airborne player reads at least 1.0. The movement spread
@@ -59,9 +62,18 @@ impl Accuracy {
         let dt = dt.max(0.0);
         let fall = tuning.walk_spread / settle * dt;
         let fire_fall = tuning.fire_cap / settle * dt;
+        // Many small float falls leave a residue a hair above nothing where the settle time ends;
+        // a spread that small is nothing.
+        let settled = |spread: f32| {
+            if spread < Self::NEGLIGIBLE {
+                0.0
+            } else {
+                spread
+            }
+        };
         Accuracy {
-            movement: (tuning.walk_spread * ratio).max(self.movement - fall),
-            fire: (self.fire - fire_fall).max(0.0),
+            movement: (tuning.walk_spread * ratio).max(settled(self.movement - fall)),
+            fire: settled((self.fire - fire_fall).max(0.0)),
         }
     }
 
@@ -342,6 +354,39 @@ mod tests {
         );
         assert_close(fifth, tuning.total_cap);
         assert_close(third, walking_alone + 0.030 - 0.060 / 0.35 * COOLDOWN);
+    }
+
+    #[test]
+    fn stepping_exactly_the_settle_time_in_ticks_leaves_no_residue_at_either_cap() {
+        let tick = 1.0 / 60.0;
+        for settle_seconds in [0.35_f32, 0.3, 0.25, 0.5] {
+            let tuning = AccuracyTuning {
+                settle_seconds,
+                ..tuning()
+            };
+            let ticks = (settle_seconds * 60.0).round() as usize;
+            let capped_burst =
+                (0..5).fold(Accuracy::default(), |accuracy, _| accuracy.fired(&tuning));
+            let walking_and_capped = (0..5).fold(
+                Accuracy::default().step(1.0, true, tick, &tuning),
+                |accuracy, _| accuracy.fired(&tuning),
+            );
+
+            for (row, start) in [
+                ("fire", capped_burst),
+                ("movement and fire", walking_and_capped),
+            ] {
+                let settled =
+                    (0..ticks).fold(start, |accuracy, _| accuracy.step(0.0, true, tick, &tuning));
+
+                assert!(start.spread(&tuning) > 0.0, "{row}: nothing to settle");
+                assert_eq!(
+                    settled.spread(&tuning),
+                    0.0,
+                    "{row}: residue after {ticks} ticks of a {settle_seconds} s settle"
+                );
+            }
+        }
     }
 
     #[test]

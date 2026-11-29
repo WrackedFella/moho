@@ -11031,6 +11031,55 @@ mod rapid_fire_tests {
     }
 
     #[test]
+    fn with_the_shipped_tuning_a_shot_exactly_the_settle_time_after_a_capped_burst_is_exact() {
+        let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+            .expect("the shipped content");
+        let shipped = crate::tuning::shipped(&roots, crate::kit::START_KIT_ID)
+            .expect("the shipped tuning loads");
+        let mut config = config();
+        config.accuracy = shipped.accuracy;
+        config.cooldown_ticks = shipped.cooldown_ticks;
+        let settle = (config.accuracy.settle_seconds * 60.0).round() as usize;
+        let mut sim = sim_with(config);
+        let burst = rapid(&mut sim, 0.0, 12);
+
+        idle(&mut sim, 0.0, settle - 1);
+        let after = single(&mut sim);
+
+        assert!(burst[11].shown > 0.0, "the burst opened nothing");
+        assert_eq!(settle, 21);
+        assert_eq!(after.shown, 0.0, "{after:?}");
+        assert_eq!(after.offset, (0.0, 0.0));
+    }
+
+    #[test]
+    fn one_pull_held_through_the_cooldown_releases_one_round_and_opens_the_group_once() {
+        let mut sim = sim_with(config());
+        idle(&mut sim, 0.0, 5);
+        sim.drain_feedback();
+        let mut fired = 0;
+
+        for _ in 0..COOLDOWN_TICKS {
+            sim.tick(&command(0.0, true, false), DT);
+            fired += sim
+                .drain_feedback()
+                .iter()
+                .filter(|feedback| **feedback == Feedback::Fired)
+                .count();
+        }
+
+        let tuning = sim.config().accuracy;
+        assert_eq!(fired, 1);
+        assert!(sim.player_spread() > 0.0);
+        assert!(
+            sim.player_spread() <= tuning.per_shot,
+            "{} is more than one shot's {}",
+            sim.player_spread(),
+            tuning.per_shot
+        );
+    }
+
+    #[test]
     fn a_pull_that_releases_no_round_opens_nothing() {
         let mut no_stats = config();
         no_stats.rounds.clear();
