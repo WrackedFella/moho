@@ -2102,16 +2102,14 @@ impl SearchlightSim {
     }
 
     /// Whether this tick's `command` sprints, by the stamina rules over what the command asks and
-    /// whether a lean is held or still blending out, once the player stands and wants to.
+    /// whether a lean is held or still blending out, and whether the player stands and wants to.
     fn sprint_permitted(&self, command: &SearchlightCommand, pool: f32) -> bool {
-        if self.stance_input.intent.wants() != Posture::Standing || !self.is_standing() {
-            return false;
-        }
         let intent = SprintIntent {
             held: command.sprint,
             forward: command.movement.forward,
             right: command.movement.right,
             leaning: self.leaning_held || self.lean.amount() != 0.0,
+            standing: self.stance_input.intent.wants() == Posture::Standing && self.is_standing(),
         };
         self.stamina.may_sprint(pool, &intent)
     }
