@@ -14,6 +14,20 @@ pub enum Anchor {
     BottomRight,
 }
 
+impl Anchor {
+    /// The offset that puts this anchor's point of an element at `point` (logical points from
+    /// the top left) on a `screen` that size: free placement with this anchor as the pivot.
+    ///
+    /// Shapes are placed exactly. Images and text anchor to egui's content rectangle, which
+    /// egui rounds to its pixel grid, so on a fractional window size they land up to a few
+    /// hundredths of a point from the same point.
+    pub fn offset_to(self, point: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::from(screen));
+        let anchor_point = align(self).pos_in_rect(&rect);
+        [point[0] - anchor_point.x, point[1] - anchor_point.y]
+    }
+}
+
 /// One line of text drawn over the game for a single frame.
 ///
 /// `offset` is in logical points on screen axes (x right, y down) from the anchor point; `color`
@@ -368,6 +382,30 @@ mod tests {
                 "{text}: {at:?} vs {want:?}"
             );
         }
+    }
+
+    #[test]
+    fn offset_to_puts_the_anchors_point_at_the_point() {
+        let screen = [800.0, 600.0];
+        let point = [123.0, 45.0];
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(screen[0], screen[1]));
+
+        for anchor in ALL {
+            let offset = anchor.offset_to(point, screen);
+
+            let anchor_point = align(anchor).pos_in_rect(&rect);
+            assert!(
+                (anchor_point.x + offset[0] - point[0]).abs() <= 1e-3
+                    && (anchor_point.y + offset[1] - point[1]).abs() <= 1e-3,
+                "{anchor:?}: anchor {anchor_point:?} + {offset:?} is not {point:?}"
+            );
+        }
+        assert_eq!(Anchor::TopLeft.offset_to(point, screen), point);
+        assert_eq!(
+            Anchor::BottomRight.offset_to([790.0, 588.0], screen),
+            [-10.0, -12.0]
+        );
+        assert_eq!(Anchor::Center.offset_to([400.0, 300.0], screen), [0.0, 0.0]);
     }
 
     proptest! {

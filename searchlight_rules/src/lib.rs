@@ -25,7 +25,7 @@ mod stats;
 mod test_support;
 mod weapon;
 
-pub use accuracy::{Accuracy, AccuracyTuning, disc_offset};
+pub use accuracy::{Accuracy, AccuracyTuning, Kick, disc_offset};
 pub use ballistics::{
     Ballistics, Flight, FlightBounds, GravityScale, GravityScaleError, MAX_GRAVITY_SCALE,
     MIN_SPEED, RoundStats, STANDARD_GRAVITY, arrival_damage,
@@ -38,7 +38,9 @@ pub use group::{
     PlayerSlot, Wake, WakeTuning, effective_grade, group_sizes,
 };
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
-pub use inventory::{Item, MoveRefused, Place, Remains, RoundStack, Source, WearRefused};
+pub use inventory::{
+    AmmoBox, AmmoBoxError, Item, MoveRefused, Place, Remains, Source, WearRefused,
+};
 pub use item::{
     BackpackSpec, Caliber, ItemClass, ItemDef, ItemDefError, ItemId, ItemKind, ItemStat, Lifecycle,
     MagazineSpec, MagazineWell, RigSpec, RoundSpec, Size, SlotKind,
@@ -48,11 +50,14 @@ pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine};
 pub use load::{
     LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state, weigh,
 };
-pub use loadout::{Loadout, Worn};
+pub use loadout::{LoadRefused, LoadStep, Loadout, Worn};
 pub use magazine::{Magazine, MagazineError, MagazineLevel};
 pub use mix::{GradeMix, GradeMixError, WaveGrades};
 pub use muzzle::{Convergence, MuzzleError, MuzzleOffset, aim_point};
-pub use posture::{BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, leaned_parts};
+pub use posture::{
+    BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, PartPose, RoomCorner, Stance,
+    StanceIntent, StanceKey, StanceTuning, blended_pose, lean_room, leaned_parts, pose, refused,
+};
 pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;
 pub use stamina::{SprintIntent, Stamina, StaminaTuning};

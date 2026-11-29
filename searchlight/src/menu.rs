@@ -695,6 +695,7 @@ mod tests {
             "Tab",
             "K",
             "Shift",
+            "C",
             "Mouse Right",
         ]
         .map(|text| Some(text.to_owned()))
@@ -777,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn check_magazine_shows_hold_r_and_no_c() {
+    fn check_magazine_row_shows_hold_r() {
         let draft = ControlsDraft::new(&default_bindings());
 
         let rows = control_rows(&controls_screen(&draft));
@@ -787,11 +788,6 @@ mod tests {
             .position(|&a| a == SearchlightAction::CheckMagazine)
             .expect("the action is listed");
         assert_eq!(rows[at].1, [Some(Binding::key(Key::R).held()), None]);
-        assert!(
-            rows.iter()
-                .all(|(_, slots)| !slots.contains(&Some(Binding::key(Key::C)))),
-            "no row shows C"
-        );
     }
 
     fn control_chevrons(
