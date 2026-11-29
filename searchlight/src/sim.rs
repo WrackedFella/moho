@@ -1162,11 +1162,8 @@ impl SearchlightSim {
         let items = &self.origin.1.carry.items;
         match self.loadout.wear(|id| items.get(id), from) {
             Ok(Worn::Rig) => {
-                if let Weapon::Reloading(_, kind) = self.weapon {
-                    if kind == ReloadKind::Hand {
-                        self.loadout.cancel_hand_reload();
-                    }
-                    self.weapon = Weapon::Ready;
+                if self.is_reloading() {
+                    self.abort_reload();
                 }
             }
             Ok(Worn::Backpack) => {}
@@ -1186,7 +1183,7 @@ impl SearchlightSim {
             tracing::debug!(?from, "hand reload refused: not an inventory source");
             return;
         };
-        if matches!(self.weapon, Weapon::Reloading(..)) {
+        if self.is_reloading() {
             tracing::debug!(index, "hand reload refused: a reload is running");
             return;
         }
@@ -2131,7 +2128,7 @@ impl SearchlightSim {
     }
 
     fn begin_reload(&mut self) {
-        if matches!(self.weapon, Weapon::Reloading(..)) || !self.loadout.can_reload() {
+        if self.is_reloading() || !self.loadout.can_reload() {
             return;
         }
         self.start_reload(ReloadKind::Key);
@@ -2169,6 +2166,13 @@ impl SearchlightSim {
                 }
             }
         }
+    }
+
+    /// Stops the reload under way: the rifle keeps its magazine and a magazine in hand goes back
+    /// to the inventory.
+    fn abort_reload(&mut self) {
+        self.weapon = Weapon::Ready;
+        self.loadout.cancel_hand_reload();
     }
 
     /// Whether a reload of either kind is running.

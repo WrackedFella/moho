@@ -1462,58 +1462,25 @@ impl SearchlightGame {
         self.stage.release_cursor();
     }
 
-    /// Queues the move of row `row` of list `from` onto list `to` for the next tick. One move is
-    /// sent per tick: a second request before it is sent is dropped, as is one that names worn
-    /// equipment or a row that is gone.
+    /// Queues what dropping row `row` of list `from` onto list `to` means, for the next tick: a
+    /// move, or on the Hands list a hand reload that may instead say on the status line why it
+    /// cannot be. One command is sent per tick: a second request before it is sent is dropped,
+    /// as is one that names worn equipment or a row that is gone.
     fn queue_move(&mut self, row: u32, from: ListId, to: ListId) {
+        if !self.can_queue_pick("move") {
+            return;
+        }
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
-        if to == inventory::HANDS {
-            self.queue_hand_reload(from, row);
-            return;
-        }
-        let Some(source) = inventory::source_of(from, row, sim.loadout(), sim.looted_remains())
-        else {
-            tracing::debug!(
-                list = from.0,
-                row,
-                "inventory move dropped: nothing movable there"
-            );
-            return;
-        };
-        let Some(place) = inventory::place_of(to) else {
-            tracing::debug!(
-                list = to.0,
-                "inventory move dropped: nothing drops on that list"
-            );
-            return;
-        };
-        if let Some(pending) = self.queued_inventory {
-            tracing::debug!(
-                ?pending,
-                ?source,
-                ?place,
-                "inventory move dropped: one is already queued"
-            );
-            return;
-        }
-        self.queued_inventory = Some(InventoryCommand::Move {
-            from: source,
-            to: place,
-        });
-    }
-
-    /// Queues the reload of the rifle with the magazine on row `row` of list `from`, dropped on
-    /// the Hands list, or says on the status line why it cannot be. One command is sent per tick
-    /// and a second request before it is sent is dropped.
-    fn queue_hand_reload(&mut self, from: ListId, row: usize) {
-        if !self.can_queue_pick("hand reload") {
-            return;
-        }
-        let sim = self.mode.sim();
-        match inventory::hand_reload_command(sim.loadout(), (from, row)) {
+        match inventory::drop_command(sim.loadout(), sim.looted_remains(), (from, row), to) {
             Ok(command) => self.queued_inventory = Some(command),
-            Err(status) => self.stage.status = status.to_owned(),
+            Err(Some(status)) => self.stage.status = status.to_owned(),
+            Err(None) => tracing::debug!(
+                from = from.0,
+                row,
+                to = to.0,
+                "inventory move dropped: nothing movable there, or nothing drops on that list"
+            ),
         }
     }
 

@@ -153,8 +153,8 @@ pub fn gear_lists_in_hand<'a>(
         names.item(rig.item()),
         rig.slots().len()
     );
-    let mut slots = list(MAGAZINE_SLOTS, &slots_title, loadout, None, &names);
-    let mut inventory = list(INVENTORY, "Inventory", loadout, None, &names);
+    let (mut slots, slot_entries) = list(MAGAZINE_SLOTS, &slots_title, loadout, None, &names);
+    let (mut inventory, inventory_entries) = list(INVENTORY, "Inventory", loadout, None, &names);
     for (row, item) in inventory.rows.iter_mut().zip(loadout.inventory()) {
         if Worn::of(item, &lookup).is_some() {
             row.actions.push(RowAction {
@@ -164,13 +164,34 @@ pub fn gear_lists_in_hand<'a>(
             });
         }
     }
-    mark_magazines(&mut slots, loadout, loading, &names);
-    mark_magazines(&mut inventory, loadout, loading, &names);
-    mark_put_in_slot(&mut inventory, loadout, None);
+    let offers_load = Offers {
+        load: true,
+        put: false,
+    };
+    mark_magazines(
+        &mut slots,
+        &slot_entries,
+        loadout,
+        loading,
+        &names,
+        offers_load,
+    );
+    let offers_both = Offers {
+        load: true,
+        put: true,
+    };
+    mark_magazines(
+        &mut inventory,
+        &inventory_entries,
+        loadout,
+        loading,
+        &names,
+        offers_both,
+    );
     ItemLists {
         lists: vec![
             hands,
-            list(EQUIPMENT, "Equipment", loadout, None, &names),
+            list(EQUIPMENT, "Equipment", loadout, None, &names).0,
             slots,
             inventory,
         ],
@@ -178,46 +199,54 @@ pub fn gear_lists_in_hand<'a>(
     }
 }
 
-/// Gives each magazine row of `list` a Put in a slot action.
-fn mark_put_in_slot(list: &mut ItemList<MenuAction>, loadout: &Loadout, body: Option<&Remains>) {
-    let rows = entries(list.id, loadout, body);
+/// Which actions a list's magazine rows offer.
+#[derive(Clone, Copy)]
+struct Offers {
+    /// `Load` from an ammo box.
+    load: bool,
+    /// Put in a slot.
+    put: bool,
+}
+
+/// Gives each magazine row of `list`, whose rows `rows` were built from, the actions `offers`
+/// names, `Load` first; for the magazine at `loading`, the "Loading" label stands in for `Load`.
+fn mark_magazines(
+    list: &mut ItemList<MenuAction>,
+    rows: &[Entry<'_>],
+    loadout: &Loadout,
+    loading: Option<Source>,
+    names: &Names<'_, '_>,
+    offers: Offers,
+) {
     for (shown, entry) in list.rows.iter_mut().zip(rows) {
-        if entry.magazine {
+        if !entry.magazine {
+            continue;
+        }
+        let source = entry.source;
+        if let Some(magazine) = source
+            .and_then(|source| loadout.magazine(source))
+            .filter(|_| offers.load)
+        {
+            if source == loading {
+                shown.label = format!(
+                    "{} {}/{} · Loading",
+                    names.item(magazine.item()),
+                    magazine.rounds(),
+                    magazine.capacity()
+                );
+            } else {
+                shown.actions.push(RowAction {
+                    label: "Load".to_owned(),
+                    action: MenuAction::ItemAction(ItemAction::Load),
+                    target: ActionTarget::AnotherRow,
+                });
+            }
+        }
+        if offers.put {
             shown.actions.push(RowAction {
                 label: "Put in a slot".to_owned(),
                 action: MenuAction::ItemAction(ItemAction::PutInSlot),
                 target: ActionTarget::Itself,
-            });
-        }
-    }
-}
-
-/// Gives each magazine row of `list` a `Load` action, or, for the magazine at `loading`, the
-/// "Loading" label in its place.
-fn mark_magazines(
-    list: &mut ItemList<MenuAction>,
-    loadout: &Loadout,
-    loading: Option<Source>,
-    names: &Names<'_, '_>,
-) {
-    let sources = entries(list.id, loadout, None);
-    for (shown, entry) in list.rows.iter_mut().zip(sources) {
-        let source = entry.source;
-        let Some(magazine) = source.and_then(|source| loadout.magazine(source)) else {
-            continue;
-        };
-        if source == loading {
-            shown.label = format!(
-                "{} {}/{} · Loading",
-                names.item(magazine.item()),
-                magazine.rounds(),
-                magazine.capacity()
-            );
-        } else {
-            shown.actions.push(RowAction {
-                label: "Load".to_owned(),
-                action: MenuAction::ItemAction(ItemAction::Load),
-                target: ActionTarget::AnotherRow,
             });
         }
     }
@@ -268,6 +297,30 @@ pub fn load_command<'a>(
     })
 }
 
+/// The command for dropping row `from` of its list onto list `to`: a [`InventoryCommand::Move`]
+/// onto a list that takes items, a hand reload onto [`HANDS`].
+///
+/// # Errors
+///
+/// `Some` status line when a drop on the Hands cannot be sent (see [`hand_reload_command`]);
+/// `None` when nothing is dropped: the row holds nothing that moves, or nothing drops on `to`.
+pub fn drop_command(
+    loadout: &Loadout,
+    body: Option<&Remains>,
+    from: (ListId, usize),
+    to: ListId,
+) -> Result<InventoryCommand, Option<&'static str>> {
+    if to == HANDS {
+        return hand_reload_command(loadout, from).map_err(Some);
+    }
+    let source = source_of(from.0, from.1, loadout, body).ok_or(None)?;
+    let place = place_of(to).ok_or(None)?;
+    Ok(InventoryCommand::Move {
+        from: source,
+        to: place,
+    })
+}
+
 /// The hand-reload command for a magazine dropped on the Hands list from row `from` of its
 /// list, or the status line saying why it cannot be sent.
 ///
@@ -279,10 +332,8 @@ pub fn hand_reload_command(
     loadout: &Loadout,
     from: (ListId, usize),
 ) -> Result<InventoryCommand, &'static str> {
-    let (list, row) = from;
-    let source = Source::Inventory(row);
-    match loadout.magazine(source) {
-        Some(magazine) if list == INVENTORY && loadout.rifle().fits(magazine) => {
+    match source_of(from.0, from.1, loadout, None) {
+        Some(source @ Source::Inventory(index)) if loadout.check_hand_reload(index).is_ok() => {
             Ok(InventoryCommand::HandReload { from: source })
         }
         _ => Err(NOT_A_MAGAZINE_FOR_THIS_WEAPON),
@@ -333,10 +384,19 @@ pub fn loot_lists<'a>(
 ) -> ItemLists<MenuAction> {
     let names = Names::new(weapon, &lookup);
     let header = grade.map_or_else(|| "Body".to_owned(), |grade| capitalised(grade.name()));
-    let mut body = list(BODY, &header, loadout, Some(container), &names);
-    let mut inventory = list(INVENTORY, "Inventory", loadout, Some(container), &names);
-    mark_put_in_slot(&mut body, loadout, Some(container));
-    mark_put_in_slot(&mut inventory, loadout, Some(container));
+    let (mut body, body_entries) = list(BODY, &header, loadout, Some(container), &names);
+    let (mut inventory, inventory_entries) =
+        list(INVENTORY, "Inventory", loadout, Some(container), &names);
+    let offers_put = Offers {
+        load: false,
+        put: true,
+    };
+    for (shown, entries) in [
+        (&mut body, &body_entries),
+        (&mut inventory, &inventory_entries),
+    ] {
+        mark_magazines(shown, entries, loadout, None, &names, offers_put);
+    }
     ItemLists {
         lists: vec![body, inventory],
         back: Some(MenuAction::Back),
@@ -518,24 +578,27 @@ fn body_entries(body: &Remains) -> Vec<Entry<'_>> {
     rows
 }
 
-fn list(
+/// List `id` as the shell draws it, with the entries its rows were built from.
+fn list<'a>(
     id: ListId,
     title: &str,
-    loadout: &Loadout,
-    body: Option<&Remains>,
+    loadout: &'a Loadout,
+    body: Option<&'a Remains>,
     names: &Names<'_, '_>,
-) -> ItemList<MenuAction> {
-    let rows = entries(id, loadout, body)
-        .into_iter()
+) -> (ItemList<MenuAction>, Vec<Entry<'a>>) {
+    let rows = entries(id, loadout, body);
+    let shown = rows
+        .iter()
         .enumerate()
         .map(|(row, entry)| item_row(row, names.label(&entry.shown), entry.count))
         .collect();
-    ItemList {
+    let list = ItemList {
         id,
         title: title.to_owned(),
         layout: ListLayout::Rows,
-        rows,
-    }
+        rows: shown,
+    };
+    (list, rows)
 }
 
 #[cfg(test)]

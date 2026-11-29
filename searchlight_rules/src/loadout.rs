@@ -470,6 +470,22 @@ impl Loadout {
     /// magazine, holds one that does not fit the rifle's well, or a magazine is already
     /// staged. A refused begin changes nothing.
     pub fn begin_hand_reload(&mut self, index: usize) -> Result<(), HandReloadRefused> {
+        self.check_hand_reload(index)?;
+        let Some(Item::Magazine(magazine)) = self.take(None, Source::Inventory(index)) else {
+            unreachable!("check_hand_reload found a magazine at the index");
+        };
+        self.staged = Some(magazine);
+        Ok(())
+    }
+
+    /// Whether [`Self::begin_hand_reload`] would take the magazine at inventory index `index`,
+    /// changing nothing.
+    ///
+    /// # Errors
+    ///
+    /// The [`HandReloadRefused`] that `begin_hand_reload` would give, checked in this order: the
+    /// index, the item's kind, its fit to the rifle's well, then a magazine already staged.
+    pub fn check_hand_reload(&self, index: usize) -> Result<(), HandReloadRefused> {
         match self.inventory.get(index) {
             None => return Err(HandReloadRefused::NoSuchItem),
             Some(Item::Magazine(magazine)) if !self.rifle.fits(magazine) => {
@@ -481,10 +497,6 @@ impl Loadout {
         if self.staged.is_some() {
             return Err(HandReloadRefused::Busy);
         }
-        let Item::Magazine(magazine) = self.inventory.remove(index) else {
-            unreachable!("the index was checked to hold a magazine");
-        };
-        self.staged = Some(magazine);
         Ok(())
     }
 
