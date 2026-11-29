@@ -162,7 +162,7 @@ pub enum StanceKey {
     Crouch,
     /// Jump went down.
     Jump,
-    /// Sprint is held.
+    /// The sprint key went down: held this tick and not the last.
     Sprint,
 }
 
@@ -749,7 +749,7 @@ mod tests {
         fn a_blended_part_lies_between_its_two_stances(
             from in any_posed_stance(),
             to in any_posed_stance(),
-            fraction in 0.0f32..=1.0,
+            fraction in prop_oneof![Just(0.0f32), Just(1.0f32), 0.0f32..=1.0],
         ) {
             let (start, end) = (pose(from), pose(to));
 
@@ -759,13 +759,27 @@ mod tests {
                 let offset = a.offset.lerp(b.offset, fraction);
                 let half = a.half_extents.lerp(b.half_extents, fraction);
                 prop_assert!(
-                    got.offset.abs_diff_eq(offset, 1e-4),
+                    got.offset.abs_diff_eq(offset, 1e-5),
                     "part {i}: offset {:?}, expected {offset:?}", got.offset
                 );
                 prop_assert!(
-                    got.half_extents.abs_diff_eq(half, 1e-4),
+                    got.half_extents.abs_diff_eq(half, 1e-5),
                     "part {i}: size {:?}, expected {half:?}", got.half_extents
                 );
+                let at_an_end = if fraction == 0.0 {
+                    Some(a.rotation)
+                } else if fraction == 1.0 {
+                    Some(b.rotation)
+                } else {
+                    None
+                };
+                if let Some(end_rotation) = at_an_end {
+                    prop_assert!(
+                        got.rotation.dot(end_rotation).abs() > 1.0 - 1e-6,
+                        "part {i}: at {fraction} the rotation is {:?}, not {end_rotation:?}",
+                        got.rotation
+                    );
+                }
                 let whole = a.rotation.angle_between(b.rotation);
                 let turned = got.rotation.angle_between(a.rotation);
                 let left = got.rotation.angle_between(b.rotation);
@@ -778,31 +792,6 @@ mod tests {
                     "part {i}: left the geodesic: {turned} + {left} vs {whole}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn a_blend_starts_at_the_first_stance_and_ends_at_the_second() {
-        let (standing, crouched) = (pose(Stance::Standing), pose(Stance::Crouched));
-
-        let at_start = blended_pose(Stance::Standing, Stance::Crouched, 0.0);
-        let at_end = blended_pose(Stance::Standing, Stance::Crouched, 1.0);
-
-        for (i, (got, want)) in at_start.iter().zip(&standing).enumerate() {
-            assert!(got.offset.abs_diff_eq(want.offset, 1e-5), "start {i}");
-            assert!(
-                got.half_extents.abs_diff_eq(want.half_extents, 1e-5),
-                "start {i}"
-            );
-            assert!(got.rotation.abs_diff_eq(want.rotation, 1e-5), "start {i}");
-        }
-        for (i, (got, want)) in at_end.iter().zip(&crouched).enumerate() {
-            assert!(got.offset.abs_diff_eq(want.offset, 1e-5), "end {i}");
-            assert!(
-                got.half_extents.abs_diff_eq(want.half_extents, 1e-5),
-                "end {i}"
-            );
-            assert!(got.rotation.abs_diff_eq(want.rotation, 1e-5), "end {i}");
         }
     }
 
@@ -896,9 +885,80 @@ mod tests {
     }
 
     #[test]
-    fn no_part_centre_lies_inside_another_part() {
+    fn a_pose_is_a_body_head_over_torso_over_legs_left_and_right() {
+        const FLOOR_TOLERANCE: f32 = 0.05;
+        const SEAM_TOLERANCE: f32 = 1e-3;
+        const SMALLEST_HALF: f32 = 0.05;
+        let [head, torso, left_arm, right_arm, left_leg, right_leg] = [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::LeftArm,
+            BodyPart::RightArm,
+            BodyPart::LeftLeg,
+            BodyPart::RightLeg,
+        ]
+        .map(|part| {
+            BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part")
+        });
         for stance in [Stance::Standing, Stance::Crouched] {
             let parts = pose(stance);
+            let y = |slot: usize| parts[slot].offset.y;
+            let x = |slot: usize| parts[slot].offset.x;
+            let span = |slots: &[usize]| {
+                let heights: Vec<f32> = slots
+                    .iter()
+                    .flat_map(|&slot| corners(&parts[slot]))
+                    .map(|corner| corner.y)
+                    .collect();
+                (
+                    heights.iter().copied().fold(f32::INFINITY, f32::min),
+                    heights.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+                )
+            };
+
+            assert!(
+                y(head) > y(torso) && y(torso) > y(left_leg) && y(torso) > y(right_leg),
+                "{stance:?}: head {}, torso {}, legs {} and {}",
+                y(head),
+                y(torso),
+                y(left_leg),
+                y(right_leg)
+            );
+            assert!(
+                x(left_arm) > 0.0 && x(left_leg) > 0.0 && x(right_arm) < 0.0 && x(right_leg) < 0.0,
+                "{stance:?}: left is +X and right is -X"
+            );
+            let (feet, _) = span(&[left_leg, right_leg]);
+            assert!(
+                feet <= FLOOR_TOLERANCE,
+                "{stance:?}: the legs end {feet} m above the floor"
+            );
+            let mut stack = [span(&[head]), span(&[torso]), span(&[left_leg, right_leg])];
+            stack.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut covered = stack[0].1;
+            for (bottom, top) in &stack[1..] {
+                assert!(
+                    *bottom <= covered + SEAM_TOLERANCE,
+                    "{stance:?}: a vertical gap from {covered} to {bottom} m"
+                );
+                covered = covered.max(*top);
+            }
+            assert_eq!(
+                covered,
+                span(&[head]).1,
+                "{stance:?}: the head is not the top"
+            );
+            for (slot, part) in parts.iter().enumerate() {
+                assert!(
+                    part.half_extents.min_element() >= SMALLEST_HALF,
+                    "{stance:?}: {:?} is only {:?} half sizes",
+                    BodyPart::ALL[slot],
+                    part.half_extents
+                );
+            }
 
             for (i, centre) in parts.iter().map(|part| part.offset).enumerate() {
                 for (j, other) in parts.iter().enumerate().filter(|&(j, _)| j != i) {

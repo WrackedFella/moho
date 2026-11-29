@@ -7913,14 +7913,19 @@ mod tests {
         let crouch_walk = ground_speed(&sim);
         let sprint = moving(1.0, 0.0, None, true);
         let mut rising = Vec::new();
+        let mut unsettled_at_tick_1 = false;
 
-        for _ in 1..CROUCH_TICKS {
+        for tick in 1..CROUCH_TICKS {
             sim.tick(&sprint, DT);
             rising.push(ground_speed(&sim));
+            if tick == 1 {
+                unsettled_at_tick_1 = sim.player().from != moho_physics::Stance::Stand;
+            }
         }
         let stamina_while_rising = sim.stamina();
         sim.tick(&sprint, DT);
-        let stance_after_leg = sim.player().stance;
+        let after_leg = sim.player();
+        let eye_after_leg = sim.player_eye().y;
         hold(&mut sim, &sprint, 30);
 
         assert!(
@@ -7935,7 +7940,20 @@ mod tests {
             stamina_while_rising, 5.0,
             "the rise drained stamina as if sprinting"
         );
-        assert_eq!(stance_after_leg, moho_physics::Stance::Stand);
+        assert!(
+            unsettled_at_tick_1,
+            "the rise had not begun on the first sprint tick"
+        );
+        assert_eq!(after_leg.stance, moho_physics::Stance::Stand);
+        assert_eq!(
+            after_leg.from,
+            moho_physics::Stance::Stand,
+            "the leg is not settled on the 18th tick"
+        );
+        assert!(
+            (eye_after_leg - STANDING_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at standing height on the 18th tick, got {eye_after_leg}"
+        );
         assert!(
             (ground_speed(&sim) - 7.0).abs() < 0.1,
             "once standing the player sprints at 7 m/s, got {}",
@@ -7947,21 +7965,25 @@ mod tests {
     /// ahead of the player facing the crate, not yet spawned.
     fn crate_scene() -> SearchlightSim {
         let crate_box = (Vec3::new(-1.5, 0.0, 2.0), Vec3::new(1.5, 1.4, 3.0));
+        scene_aiming_at(&[crate_box], BodyPart::Torso)
+    }
+
+    /// [`crate_scene`] with `boxes` for cover and the enemy aiming at `aim_at`.
+    fn scene_aiming_at(boxes: &[(Vec3, Vec3)], aim_at: BodyPart) -> SearchlightSim {
         let enemy = Vec3::new(0.0, 0.0, 8.0);
         let toward_crate = enemy + Vec3::new(0.0, 0.0, -0.3);
-        let arena = arena_with(&[crate_box], Vec3::ZERO, &[enemy], &[toward_crate]);
+        let arena = arena_with(boxes, Vec3::ZERO, &[enemy], &[toward_crate]);
         let mut config = crouching_config();
         config.enemy.patrol_speed = 0.0;
-        config.enemy_aim_at = BodyPart::Torso;
+        config.enemy_aim_at = aim_at;
         SearchlightSim::with_start(arena, config, Start::Empty)
     }
 
-    #[test]
-    fn a_crouched_player_behind_a_1_4_m_crate_is_unseen() {
-        let mut sim = crate_scene();
-        hold(&mut sim, &idle(), SETTLE_TICKS);
+    /// Crouches `sim`'s player, lets it settle and spawns the enemy.
+    fn crouch_then_spawn_the_enemy(sim: &mut SearchlightSim) {
+        hold(sim, &idle(), SETTLE_TICKS);
         sim.tick(&crouch_press(), DT);
-        hold(&mut sim, &idle(), SETTLE_TICKS);
+        hold(sim, &idle(), SETTLE_TICKS);
         assert_eq!(
             sim.player().stance,
             moho_physics::Stance::Crouch,
@@ -7969,11 +7991,41 @@ mod tests {
         );
         sim.spawn_enemy(0, Grade::Experienced)
             .expect("the marker is free");
+    }
 
-        let feedback = run_leaning(&mut sim, None, 90);
+    #[test]
+    fn a_crouched_player_behind_a_1_4_m_crate_is_unseen() {
+        let mut behind = crate_scene();
+        let mut in_the_open = scene_aiming_at(&[], BodyPart::Torso);
+        crouch_then_spawn_the_enemy(&mut behind);
+        crouch_then_spawn_the_enemy(&mut in_the_open);
 
-        assert_eq!(enemy_fired_count(&feedback), 0, "{feedback:?}");
-        assert!(parts_hit(&feedback).is_empty(), "{feedback:?}");
+        let hidden = run_leaning(&mut behind, None, 90);
+        let exposed = run_leaning(&mut in_the_open, None, 90);
+
+        assert_eq!(enemy_fired_count(&hidden), 0, "{hidden:?}");
+        assert!(parts_hit(&hidden).is_empty(), "{hidden:?}");
+        assert!(
+            enemy_fired_count(&exposed) >= 1,
+            "with no crate the enemy never saw the crouched player: {exposed:?}"
+        );
+    }
+
+    #[test]
+    fn an_enemy_aims_at_a_crouched_players_posed_part_in_the_open() {
+        for aim_at in [BodyPart::Head, BodyPart::Torso] {
+            let mut sim = scene_aiming_at(&[], aim_at);
+            crouch_then_spawn_the_enemy(&mut sim);
+
+            let feedback = run_leaning(&mut sim, None, 90);
+
+            let parts = parts_hit(&feedback);
+            assert!(!parts.is_empty(), "{aim_at:?}: no shot hit: {feedback:?}");
+            assert!(
+                parts.iter().all(|&part| part == aim_at),
+                "{aim_at:?}: the shots struck {parts:?}"
+            );
+        }
     }
 
     #[test]
@@ -8107,47 +8159,143 @@ mod tests {
 
     #[test]
     fn level_shots_across_a_crouched_players_hips_all_hit_a_part() {
+        const MARGIN: f32 = 0.05;
         let sim = crouched_on(flat_floor());
         let volumes: [HitVolume; 6] = sim
             .player_hit_volumes()
             .try_into()
             .expect("the six posed volumes");
-        let (low, high) = hip_band(&volumes);
-        let side_reach = |part| {
+        // The join of torso and legs: the open hip band, if the pose leaves one, and 5 cm
+        // either side, so the span is never empty.
+        let (open_low, open_high) = hip_band(&volumes);
+        let (low, high) = (open_low - MARGIN, open_high + MARGIN);
+        let reach = |part| {
             let volume = volume_of(&volumes, part);
             let axes = glam::Mat3::from_quat(volume.rotation);
             let half = volume.half_extents;
-            (axes.x_axis.abs() * half.x + axes.y_axis.abs() * half.y + axes.z_axis.abs() * half.z).x
+            axes.x_axis.abs() * half.x + axes.y_axis.abs() * half.y + axes.z_axis.abs() * half.z
         };
-        let legs = [BodyPart::LeftLeg, BodyPart::RightLeg];
-        let left = legs
-            .iter()
-            .map(|&leg| volume_of(&volumes, leg).offset.x - side_reach(leg))
-            .fold(f32::INFINITY, f32::min);
-        let right = legs
-            .iter()
-            .map(|&leg| volume_of(&volumes, leg).offset.x + side_reach(leg))
-            .fold(f32::NEG_INFINITY, f32::max);
+        let across = |part| {
+            let centre = volume_of(&volumes, part).offset.x;
+            (centre - reach(part).x, centre + reach(part).x)
+        };
+        let (torso_left, torso_right) = across(BodyPart::Torso);
+        let leg_spans = [across(BodyPart::LeftLeg), across(BodyPart::RightLeg)];
         let mut misses = Vec::new();
+        let mut shots = 0;
 
-        let mut x = left + 0.005;
-        while x < right - 0.005 {
-            let mut y = low + 0.005;
-            while y < high - 0.005 {
-                let struck = struck_at(&sim, Vec3::new(x, y, 0.0));
-                if !matches!(struck, Some(SurfaceTag::Player(_))) {
-                    misses.push((x, y, struck));
+        let mut x = torso_left + 0.005;
+        while x < torso_right - 0.005 {
+            // Columns over a leg: the gap between the legs is open below the join in any pose.
+            if leg_spans.iter().any(|&(from, to)| from <= x && x <= to) {
+                let mut y = low + 0.005;
+                while y < high - 0.005 {
+                    shots += 1;
+                    let struck = struck_at(&sim, Vec3::new(x, y, 0.0));
+                    if !matches!(struck, Some(SurfaceTag::Player(_))) {
+                        misses.push((x, y, struck));
+                    }
+                    y += 0.01;
                 }
-                y += 0.01;
             }
             x += 0.01;
         }
 
+        assert!(shots >= 40, "only {shots} shots were fired");
         assert!(
             misses.is_empty(),
             "{} shots passed through the crouched hips, first {:?}",
             misses.len(),
             misses.first()
+        );
+    }
+
+    fn rules_stance(stance: moho_physics::Stance) -> searchlight_rules::Stance {
+        match stance {
+            moho_physics::Stance::Stand => searchlight_rules::Stance::Standing,
+            moho_physics::Stance::Crouch => searchlight_rules::Stance::Crouched,
+            moho_physics::Stance::Prone => searchlight_rules::Stance::Prone,
+        }
+    }
+
+    #[test]
+    fn a_ray_at_the_head_of_the_blended_pose_hits_it_on_every_tick_of_a_leg() {
+        let mut sim = settled_on(flat_floor());
+
+        for (press, legs_to) in [
+            (crouch_press(), moho_physics::Stance::Crouch),
+            (crouch_press(), moho_physics::Stance::Stand),
+        ] {
+            sim.tick(&press, DT);
+            for tick in 1..=CROUCH_TICKS {
+                let state = sim.player();
+                assert_eq!(
+                    state.stance, legs_to,
+                    "tick {tick}: the leg never started toward {legs_to:?}"
+                );
+                let fraction = f32::from(state.progress) / CROUCH_TICKS as f32;
+                let head = searchlight_rules::blended_pose(
+                    rules_stance(state.from),
+                    rules_stance(state.stance),
+                    fraction,
+                )[0]
+                .offset;
+
+                let struck = struck_from_the_feet(&sim, head);
+
+                assert_eq!(
+                    struck,
+                    Some(SurfaceTag::Player(BodyPart::Head)),
+                    "tick {tick} of the leg to {legs_to:?}: a ray at the head posed {fraction} of the way"
+                );
+                sim.tick(&idle(), DT);
+            }
+        }
+    }
+
+    /// A command that holds sprint and forward, with a crouch press when `crouch`.
+    fn sprinting(crouch: bool) -> SearchlightCommand {
+        SearchlightCommand {
+            crouch,
+            ..moving(1.0, 0.0, None, true)
+        }
+    }
+
+    #[test]
+    fn crouching_while_holding_sprint_stays_crouched_until_sprint_is_pressed_again() {
+        let mut sim = settled_on(long_floor());
+        hold(&mut sim, &sprinting(false), 20);
+        let sprint_speed = ground_speed(&sim);
+
+        sim.tick(&sprinting(true), DT);
+        hold(&mut sim, &sprinting(false), 60);
+        let held_stance = sim.player().stance;
+        let held_speed = ground_speed(&sim);
+        hold(&mut sim, &moving(1.0, 0.0, None, false), 2);
+        hold(&mut sim, &sprinting(false), 60);
+
+        assert!(
+            (sprint_speed - 7.0).abs() < 0.5,
+            "the player was sprinting before crouching, got {sprint_speed}"
+        );
+        assert_eq!(
+            held_stance,
+            moho_physics::Stance::Crouch,
+            "a sprint key held through the crouch stood the player up"
+        );
+        assert!(
+            (held_speed - 2.0).abs() < 0.1,
+            "crouched with sprint held walks at half pace, got {held_speed}"
+        );
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Stand,
+            "pressing sprint again did not stand the player up"
+        );
+        assert!(
+            (ground_speed(&sim) - 7.0).abs() < 0.1,
+            "standing, the player sprints, got {}",
+            ground_speed(&sim)
         );
     }
 }

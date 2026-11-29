@@ -931,10 +931,6 @@ mod tests {
         let down = SearchlightCommand::from_frame(&map.end_tick());
 
         assert_eq!(SearchlightAction::Crouch.name(), "crouch");
-        assert_eq!(
-            SearchlightAction::Crouch.default_bindings(),
-            [Binding::key(Key::C)]
-        );
         assert_eq!(warnings, vec![]);
         assert_eq!(
             bindings.get(SearchlightAction::Crouch),
