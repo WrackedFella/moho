@@ -1284,9 +1284,12 @@ pub struct SearchlightGame {
     pending_settings: Option<EngineSettings>,
     /// The move the inventory screen asked for since the last tick, sent with the next command.
     queued_inventory: Option<InventoryCommand>,
-    /// How many items the inventory held when the screen's lists were last built. Rows are
-    /// indices, so a shorter inventory shifts them and a pick held on one would aim at another.
-    shown_inventory_len: usize,
+    /// The inventory as it was when the screen's lists were last built. Rows are indices, so a
+    /// tick that changes the inventory under them (a box emptied, a reload's ejected magazine
+    /// appended) can shift them, and a pick on a stale row would aim at another item. A pick is
+    /// dropped while the live inventory differs from this; a shorter live one also ends a held
+    /// `Load` pick.
+    shown_inventory: Vec<searchlight_rules::Item>,
     /// The bindings being edited while the Controls page is open.
     controls: Option<ControlsDraft>,
     /// The action whose details the Controls page shows; at most one.
@@ -1329,7 +1332,7 @@ impl SearchlightGame {
             flip_window_pending: false,
             pending_settings: None,
             queued_inventory: None,
-            shown_inventory_len: 0,
+            shown_inventory: Vec::new(),
             controls: None,
             open_action: None,
             refused: None,
@@ -1440,7 +1443,7 @@ impl SearchlightGame {
     fn open_inventory(&mut self) {
         self.screen = Screen::Inventory;
         let lists = self.inventory_lists();
-        self.shown_inventory_len = self.mode.sim().loadout().inventory().len();
+        self.shown_inventory = self.mode.sim().loadout().inventory().to_vec();
         self.stage.shell().menu_mut().push_lists(lists);
         self.hand_input_to_screen();
     }
@@ -1523,7 +1526,7 @@ impl SearchlightGame {
             tracing::debug!(?pending, what, "pick dropped: one is already queued");
             return false;
         }
-        if self.mode.sim().loadout().inventory().len() != self.shown_inventory_len {
+        if self.mode.sim().loadout().inventory() != self.shown_inventory {
             tracing::debug!(
                 what,
                 "pick dropped: the inventory changed since its rows were shown"
@@ -2506,12 +2509,12 @@ impl Game for SearchlightGame {
         let mut inventory_list_count = 0;
         if self.screen == Screen::Inventory {
             let mut lists = self.inventory_lists();
-            let len = self.mode.sim().loadout().inventory().len();
-            if len < self.shown_inventory_len {
+            let live = self.mode.sim().loadout().inventory().to_vec();
+            if live.len() < self.shown_inventory.len() {
                 // Showing the rows without `Load` ends a pick held on a row that has moved.
                 inventory::remove_load_actions(&mut lists);
             }
-            self.shown_inventory_len = len;
+            self.shown_inventory = live;
             inventory_list_count = lists.lists.len();
             self.stage.shell().menu_mut().set_lists(lists);
         }
@@ -10691,6 +10694,102 @@ mod tests {
             "the old row 1 is not what is there"
         );
         assert_eq!(game.sim().loadout(), &before);
+    }
+
+    /// A gear-screen game with a free slot and the inventory [box of one round, empty magazine,
+    /// magazine of 5]. The magazine of 5 is hand-reloaded, then the empty one is loaded from the
+    /// box, timed so that on one tick, with no frame after it, the reload finishes (the ejected
+    /// magazine joins the end of the inventory) and the box empties (it leaves). The inventory
+    /// is two items long before and after, but the rows after the box have shifted. The focus is
+    /// on the box's row, the screen still shows [box, empty magazine loading].
+    fn game_whose_rows_shifted_at_the_same_length() -> (SearchlightGame, GameClock) {
+        use crate::inventory::{HANDS, INVENTORY};
+        use crate::test_support::{ammo_box, with_round_defs};
+
+        let inventory = vec![
+            ammo_box("test_round", 1),
+            Item::Magazine(mag(30, 0)),
+            Item::Magazine(mag(30, 5)),
+        ];
+        let (mut game, mut clock) =
+            gear_screen_over(with_round_defs(config_with_free_slots(1, inventory)));
+        let hands_to_inventory = position_of(&game, INVENTORY) - position_of(&game, HANDS);
+        gear_keys(
+            &mut game,
+            &[
+                vec![Key::ArrowDown, Key::ArrowDown, Key::Enter],
+                vec![Key::ArrowLeft; hands_to_inventory],
+                vec![Key::Enter],
+            ]
+            .concat(),
+        );
+        tick_and_frame(&mut game, &mut clock);
+        assert!(
+            game.sim().loadout().staged().is_some(),
+            "the hand reload began"
+        );
+        for _ in 0..6 {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        gear_keys(
+            &mut game,
+            &[
+                vec![Key::ArrowRight; hands_to_inventory],
+                vec![Key::Space, Key::Enter, Key::ArrowUp, Key::Enter],
+            ]
+            .concat(),
+        );
+        tick_and_frame(&mut game, &mut clock);
+        assert!(game.sim().loading().is_some(), "the load began");
+        tick_and_frame(&mut game, &mut clock);
+        tick_and_frame(&mut game, &mut clock);
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        let inventory = game.sim().loadout().inventory().to_vec();
+        assert_eq!(
+            inventory,
+            [Item::Magazine(mag(30, 1)), Item::Magazine(mag(30, 29))],
+            "the box emptied and the ejected magazine arrived on the same tick"
+        );
+        (game, clock)
+    }
+
+    #[test]
+    fn a_put_in_a_slot_picked_after_a_same_length_shift_moves_nothing() {
+        let (mut game, mut clock) = game_whose_rows_shifted_at_the_same_length();
+        let before = game.sim().loadout().clone();
+
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Space, Key::Enter]);
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+
+        assert_eq!(
+            command.inventory, None,
+            "the shown row 1 is not the magazine that is there now"
+        );
+        assert_eq!(game.sim().loadout(), &before);
+    }
+
+    #[test]
+    fn a_hand_reload_picked_after_a_same_length_shift_stages_nothing() {
+        use crate::inventory::{HANDS, INVENTORY};
+
+        let (mut game, mut clock) = game_whose_rows_shifted_at_the_same_length();
+        let steps = position_of(&game, INVENTORY) - position_of(&game, HANDS);
+
+        gear_keys(
+            &mut game,
+            &[
+                vec![Key::ArrowDown, Key::Enter],
+                vec![Key::ArrowLeft; steps],
+                vec![Key::Enter],
+            ]
+            .concat(),
+        );
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.sim().loadout().staged(), None);
     }
 
     #[test]
