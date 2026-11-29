@@ -19,3 +19,10 @@
 .items[0].labels += ["agent-paused"] | .items[0].markers = ["paused"]	wait:721:paused:reported | wait:722:blocked:1 open blocker(s)
 .items[1].blockers[0].labels = ["agent-paused"]	start:721:-:no open blocker | comment:722:blocker-paused:The chain waits here: blocker #721 is paused for a human answer. A comment starting with `Resume` on it lets the chain continue.
 .items[1].blockers[0].labels = ["agent-paused"] | .items[1].markers = ["blocker-paused"]	start:721:-:no open blocker | wait:722:blocker-paused:reported
+.prs = [{"number":900,"files":["searchlight/src/sim.rs","wiki/x.md"]}]	comment:721:footprint:The chain holds this item: open PR #900 changes searchlight/src/sim.rs from its Footprint. It starts when that PR merges or closes. | wait:722:blocked:1 open blocker(s)
+.prs = [{"number":900,"files":["searchlight_rules/src/lib.rs"]}]	comment:721:footprint:The chain holds this item: open PR #900 changes searchlight_rules/src/lib.rs from its Footprint. It starts when that PR merges or closes. | wait:722:blocked:1 open blocker(s)
+.prs = [{"number":900,"files":["searchlight_rules/src_other/lib.rs","searchlight/src/game.rs"]}]	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)
+.prs = [{"number":900,"files":["searchlight/src/sim.rs"]}] | .items[0].markers = ["footprint"]	wait:721:footprint:reported | wait:722:blocked:1 open blocker(s)
+.prs = [{"number":900,"files":["searchlight/src/sim.rs"]}] | .items[0].footprint = ["searchlight/src/*.rs"]	comment:721:footprint:The chain holds this item: open PR #900 changes searchlight/src/sim.rs from its Footprint. It starts when that PR merges or closes. | wait:722:blocked:1 open blocker(s)
+.prs = [{"number":900,"files":["searchlight/src/sim/deep.rs"]}] | .items[0].footprint = ["searchlight/src/*.rs"]	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)
+.prs = [{"number":900,"files":["searchlight/src/sim.rs"]}] | .items[0].footprint = []	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)

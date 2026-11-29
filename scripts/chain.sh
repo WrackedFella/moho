@@ -9,6 +9,11 @@
 #                                wait    <n>  <key>  <why>
 #                                comment <n>  <key>  <text to post once>
 #
+# A queued item whose tech-spec Footprint (the backticked paths in its `### Footprint`
+# list) names a path that an open PR into `dev` changes is held until that PR merges or
+# closes, so it starts on a `dev` that already carries the change (D0054). Paths under
+# `wiki/` and `_todo/` do not count: shared wiki pages change by proposal (D0055).
+#
 # `decide` is pure, so the rules are tested against fixtures (`just chain-test`). A
 # `comment` line is printed only while the item has no comment carrying the key's marker
 # (`<!-- chain: <key> -->`), so each stop is reported once.
@@ -30,6 +35,12 @@ gather() {
             --jq '.[].body | scan("<!-- chain: ([a-z-]+) -->") | .[0]' | jq -R . | jq -s 'unique')
         items=$(jq --argjson i "$issue" --argjson b "$blockers" --argjson m "$markers" '. + [{
             number: $i.number,
+            footprint: (($i.body // "") | split("\n")
+                | reduce .[] as $l ({on: false, p: []};
+                    if ($l | test("^#+ +Footprint")) then .on = true
+                    elif ($l | test("^#")) then .on = false
+                    elif .on then .p += [$l | capture("^[-*] +`(?<p>[^` ]+)`")? | .p] else . end)
+                | .p | map(rtrimstr("/") | select(test("[/.]")) | select(test("^(wiki|_todo)/") | not))),
             labels: [$i.labels[].name],
             eligible: ((($i.body // "") | capture("<!-- board:[^>]*\\beligible=(?<e>[a-z]+)") | .e) // null),
             open_blockers: $i.issue_dependencies_summary.blocked_by,
@@ -45,8 +56,14 @@ gather() {
             active=$((active + $(gh api "repos/$GH_REPO/actions/workflows/$wf/runs?status=$status&per_page=1" --jq .total_count)))
         done
     done
-    jq -n --argjson items "$items" --argjson active "$active" --arg cap "${AGENT_MAX_RUNS:-1}" \
-        '{cap: ($cap | tonumber? // 1), active: $active, items: $items}'
+    # Open PRs into `dev` and the files each changes.
+    local prs='[]' f
+    for n in $(gh api "repos/$GH_REPO/pulls?state=open&base=dev&per_page=100" --paginate --jq '.[].number'); do
+        f=$(gh api "repos/$GH_REPO/pulls/$n/files" --paginate --jq '.[].filename' | jq -R . | jq -s .)
+        prs=$(jq --argjson n "$n" --argjson f "$f" '. + [{number: $n, files: $f}]' <<<"$prs")
+    done
+    jq -n --argjson items "$items" --argjson prs "$prs" --argjson active "$active" --arg cap "${AGENT_MAX_RUNS:-1}" \
+        '{cap: ($cap | tonumber? // 1), active: $active, prs: $prs, items: $items}'
 }
 
 decide() {
@@ -55,7 +72,18 @@ decide() {
         # A stop is reported once: a comment while the marker is missing, then a wait.
         def stop($n; $markers; $k; $text):
             if ($markers | index($k)) then line("wait"; $n; $k; "reported") else line("comment"; $n; $k; $text) end;
+        # The open PRs that change a path in a Footprint: the path itself, a file
+        # under it, or a `*` glob match.
+        def globre: gsub("\\."; "\\.") | gsub("\\*\\*"; "\u0001") | gsub("\\*"; "[^/]*") | gsub("\u0001"; ".*") | "^" + . + "$";
+        def hits($i; $prs):
+            [$prs[] | . as $pr
+             | ([$i.footprint[] | . as $p
+                 | $pr.files[] | . as $f
+                 | select($f == $p or ($f | startswith($p + "/")) or ($p | contains("*") and ($f | test($p | globre))))]
+                | unique) as $h
+             | select(($h | length) > 0) | {number, files: $h}];
         .cap as $cap
+        | (.prs // []) as $prs
         | ([$cap - .active, 0] | max) as $free
         | reduce (.items | sort_by(.number))[] as $i ({out: [], free: $free};
             ($i.blockers | map(select(.state == "closed" and .state_reason != "completed")) | map("#\(.number)")) as $dropped
@@ -72,6 +100,10 @@ decide() {
                   else line("wait"; $i.number; "blocked"; "\($i.open_blockers // "unknown") open blocker(s)") end]
               elif ($dropped | length) > 0 then .out += [stop($i.number; $i.markers; "blocker-dropped";
                   "The chain stops here: blocker \($dropped | join(", ")) closed without completing. A person decides whether this item still runs; remove the dependency to let it start.")]
+              elif (hits($i; $prs) | length) > 0 then
+                  (hits($i; $prs)) as $h
+                  | .out += [stop($i.number; $i.markers; "footprint";
+                      "The chain holds this item: open PR #\($h[0].number) changes \($h[0].files | join(", ")) from its Footprint. It starts when that PR merges or closes.")]
               elif .free > 0 then .out += [line("start"; $i.number; "-"; "no open blocker")] | .free -= 1
               else .out += [line("wait"; $i.number; "cap"; "run cap reached (\($cap))")]
               end)

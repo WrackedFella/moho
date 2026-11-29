@@ -21,6 +21,8 @@ pub struct SprintIntent {
     pub right: f32,
     /// A lean is held or the body is still leaned.
     pub leaning: bool,
+    /// The player is settled standing and wants to stay standing.
+    pub standing: bool,
 }
 
 /// How much sprint the player has left, in seconds, and whether an empty pool still holds sprint
@@ -59,15 +61,16 @@ impl Stamina {
         !self.winded && self.current > 0.0
     }
 
-    /// Whether the player sprints this tick: the one predicate over every sprint condition, which
-    /// later stance rules extend. The key is held, the move is straight forward, the player is
-    /// not leaning, `pool` (the resolved pool) is above 0, and stamina allows it.
+    /// Whether the player may sprint this tick, the one predicate over every sprint condition:
+    /// the key is held, the move is straight forward, the player is standing and not leaning,
+    /// `pool` (the resolved pool) is above 0, and stamina allows it.
     #[must_use]
     pub fn may_sprint(&self, pool: f32, intent: &SprintIntent) -> bool {
         intent.held
             && intent.forward > 0.0
             && intent.right == 0.0
             && !intent.leaning
+            && intent.standing
             && pool > 0.0
             && self.can_sprint()
     }
@@ -163,6 +166,7 @@ mod tests {
         forward: 1.0,
         right: 0.0,
         leaning: false,
+        standing: true,
     };
 
     #[test]
@@ -200,6 +204,16 @@ mod tests {
     fn sprint_is_refused_while_leaning() {
         let intent = SprintIntent {
             leaning: true,
+            ..FORWARD
+        };
+
+        assert!(!Stamina::full(4.0).may_sprint(4.0, &intent));
+    }
+
+    #[test]
+    fn sprint_is_refused_while_not_standing() {
+        let intent = SprintIntent {
+            standing: false,
             ..FORWARD
         };
 
