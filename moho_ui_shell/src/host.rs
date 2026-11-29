@@ -2,7 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -13,12 +13,15 @@ use winit::window::Window;
 use crate::backdrop;
 use crate::console::{Console, Routing};
 use crate::image::{ScreenImage, ScreenImageError, ScreenImageId, ScreenImages};
+use crate::lists::ListId;
 use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
 use crate::text::{self, ScreenText, ScreenTextError};
 
 /// Rows one notch of a line-delta wheel scrolls.
 const WHEEL_LINE_ROWS: f32 = 3.0;
+/// Two left presses on one item closer together than this are a double click (egui's window).
+const DOUBLE_CLICK: Duration = Duration::from_millis(300);
 /// Pixel-delta wheel distance that scrolls one row, in logical points.
 const WHEEL_ROW_POINTS: f32 = 32.0;
 
@@ -32,6 +35,8 @@ pub struct UiShell<G, A> {
     menu: MenuStack<A>,
     /// The cursor's last position, in logical points from the window's top left.
     cursor: [f32; 2],
+    /// When and on which list row the last left press landed, for double-click detection.
+    last_press: Option<(Instant, (ListId, usize))>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
 }
@@ -53,6 +58,7 @@ impl<G, A> UiShell<G, A> {
             console,
             menu: MenuStack::new(),
             cursor: [0.0, 0.0],
+            last_press: None,
             texts: Vec::new(),
             images: ScreenImages::default(),
         }
@@ -217,8 +223,8 @@ impl<G, A: Clone> UiShell<G, A> {
         self.route_at(input, pressed, repeat, Instant::now())
     }
 
-    /// `route` for an input that happened at `_at`, so a test can place two presses in time.
-    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, _at: Instant) -> Routing {
+    /// `route` for an input that happened at `at`, so a test can place two presses in time.
+    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, at: Instant) -> Routing {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
@@ -228,7 +234,22 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
-            self.menu.click(self.cursor, size, false);
+            let under = self.menu.lists_row_at(self.cursor, size);
+            let double = match (self.last_press, under) {
+                (Some((before, was)), Some(now)) => {
+                    was == now && at.saturating_duration_since(before) < DOUBLE_CLICK
+                }
+                _ => false,
+            };
+            self.last_press = if double {
+                None
+            } else {
+                under.map(|row| (at, row))
+            };
+            self.menu.click(self.cursor, size, double);
+        } else if input == Input::Mouse(MouseButton::Left) && !pressed {
+            let size = self.window_points();
+            self.menu.left_release(self.cursor, size);
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);

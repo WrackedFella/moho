@@ -166,6 +166,18 @@ struct OpenActions {
     focus: usize,
 }
 
+/// Where a left press picked a row up, until the button is let go: the spot it landed on and, on
+/// a grid, how far into the item the pressed cell is.
+#[derive(Clone, Copy, Debug)]
+struct Grab {
+    list: ListId,
+    row: usize,
+    /// The cell pressed, when the list is a grid.
+    at: Option<GridPos>,
+    /// Columns and rows from the item's top-left cell to the pressed cell.
+    offset: GridPos,
+}
+
 /// Width of the action list.
 const ACTION_WIDTH: f32 = 200.0;
 
@@ -178,6 +190,8 @@ pub(crate) struct OpenLists<A> {
     /// The index of the focused list.
     focus: usize,
     held: Option<Held<A>>,
+    /// Set by a left press that picks a row up; ends at the next release.
+    grab: Option<Grab>,
     /// The cell a held item would be placed at on the focused grid; used only while an item is
     /// held to move.
     marker: GridPos,
@@ -304,6 +318,7 @@ impl<A> OpenLists<A> {
             views,
             focus: 0,
             held: None,
+            grab: None,
             marker: GridPos { column: 0, row: 0 },
             actions: None,
             size: Cell::new(DEFAULT_SIZE),
@@ -421,6 +436,13 @@ impl<A> OpenLists<A> {
                 row,
                 purpose,
                 ..held
+            })
+        });
+        self.grab = self.grab.take().and_then(|grab| {
+            let held = self.held.as_ref()?;
+            matches!(held.purpose, Purpose::Move).then_some(Grab {
+                row: held.row,
+                ..grab
             })
         });
         let open = self.actions.take();
@@ -751,6 +773,12 @@ impl<A> OpenLists<A> {
         })
     }
 
+    /// The list and row index under `point`, if any.
+    pub(crate) fn row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
+        let hit = self.hit(point, size)?;
+        Some((self.data.lists[hit.list].id, hit.row?))
+    }
+
     fn set_focus(&mut self, list: usize, row: usize) {
         self.focus = list;
         let view = &mut self.views[list];
@@ -781,7 +809,13 @@ impl<A> OpenLists<A> {
             if hit.row.is_none() {
                 self.set_focus_list(hit.list);
             }
-            self.marker = at;
+            self.marker = match self.grab {
+                Some(grab) => GridPos {
+                    column: at.column.saturating_sub(grab.offset.column),
+                    row: at.row.saturating_sub(grab.offset.row),
+                },
+                None => at,
+            };
             self.views[hit.list].reveal.set(true);
         }
     }
@@ -814,6 +848,7 @@ impl<A> OpenLists<A> {
 
     /// Lets go of the held row; a target pick focuses its source row again.
     pub(crate) fn release(&mut self) {
+        self.grab = None;
         if let Some(held) = self.held.take()
             && matches!(held.purpose, Purpose::Action { .. })
             && let Some((index, _)) = list_by_id(&self.data.lists, held.list)
@@ -1054,7 +1089,14 @@ impl<A: Clone> OpenLists<A> {
 
     /// A left press at `point`: picks up the row under it, or places the held row on the list
     /// column under it.
-    pub(crate) fn click(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
+    ///
+    /// A `double` press on a row lets go of any hold and picks that row's first action.
+    pub(crate) fn click(
+        &mut self,
+        point: [f32; 2],
+        size: [f32; 2],
+        double: bool,
+    ) -> Option<MenuEvent<A>> {
         if self.actions.is_some() {
             let at = self.action_at(point, size);
             if let (Some(at), Some(open)) = (at, &mut self.actions) {
@@ -1065,19 +1107,66 @@ impl<A: Clone> OpenLists<A> {
             return None;
         }
         let hit = self.hit(point, size)?;
-        if self.held.is_none() {
+        self.grab = None;
+        if double && let Some(row) = hit.row {
+            self.held = None;
+            self.set_focus(hit.list, row);
+            self.open_actions();
+            return self.pick_action();
+        }
+        let was_held = self.held.is_some();
+        if !was_held {
             self.set_focus(hit.list, hit.row?);
         }
-        self.press_on(hit.list, hit.row, hit.at)
+        let placed = self.press_on(hit.list, hit.row, hit.at);
+        if !was_held
+            && self.holding_to_move()
+            && let Some(row) = hit.row
+        {
+            let origin = self.data.lists[hit.list].rows[row]
+                .cell
+                .as_ref()
+                .map(|cell| cell.at);
+            self.grab = Some(Grab {
+                list: self.data.lists[hit.list].id,
+                row,
+                at: hit.at,
+                offset: match (hit.at, origin) {
+                    (Some(at), Some(origin)) => GridPos {
+                        column: at.column.saturating_sub(origin.column),
+                        row: at.row.saturating_sub(origin.row),
+                    },
+                    _ => GridPos { column: 0, row: 0 },
+                },
+            });
+        }
+        placed
     }
 
-    /// The left button let go at `point`: a drag places the held row where it was let go.
-    pub(crate) fn left_release(
-        &mut self,
-        _point: [f32; 2],
-        _size: [f32; 2],
-    ) -> Option<MenuEvent<A>> {
-        None
+    /// The left button let go at `point`. After a press that picked a row up, a release on
+    /// another row, cell or list places the row there as a click would, keeping the cell it was
+    /// grabbed by on a grid; a release on the pressed spot keeps the hold; a release outside
+    /// every list lets go. Without such a press it does nothing.
+    pub(crate) fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
+        let grab = self.grab.take()?;
+        if self.actions.is_some() || !self.holding_to_move() {
+            return None;
+        }
+        let Some(hit) = self.hit(point, size) else {
+            self.release();
+            return None;
+        };
+        let on_the_pressed_spot = self.data.lists[hit.list].id == grab.list
+            && hit.row == Some(grab.row)
+            && hit.at == grab.at;
+        if on_the_pressed_spot {
+            return None;
+        }
+        let at = hit.at.map(|at| GridPos {
+            column: at.column.saturating_sub(grab.offset.column),
+            row: at.row.saturating_sub(grab.offset.row),
+        });
+        self.press_on(hit.list, hit.row, at)
     }
 
     /// The keys while the action list is open: Up and Down move among the actions and wrap, a
@@ -4823,7 +4912,7 @@ mod tests {
             vec![on_grid("Crate", 1, gcell(0, 0, 2, 3))],
         )]);
         tall.click(over_cell(448.0, CELL, 1, 2), SIZE, false);
-        tall.left_release(over_cell(448.0, CELL, 5, 4), SIZE);
+        tall.left_release(over_cell(448.0, CELL, 5, 3), SIZE);
 
         let by_the_third_cell = drag(inventory(2, 0), inventory(4, 1));
         let into_the_crate = drag(inventory(2, 0), over_cell(CRATE_LEFT, CELL, 5, 1));
@@ -4846,7 +4935,7 @@ mod tests {
         );
         assert_eq!(
             by_a_tall_items_cell,
-            [(1, ListId(1), ListId(1), Some(pos(4, 2)))],
+            [(1, ListId(1), ListId(1), Some(pos(4, 1)))],
             "the offset is kept in both directions"
         );
     }
@@ -5038,13 +5127,14 @@ mod tests {
         kept.push_lists(lists(true));
         let mut dropped = MenuStack::new();
         dropped.push_lists(lists(true));
-        kept.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
-        dropped.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+        // Two 8-wide grids lay out with their left edges at 224 and 672.
+        kept.click(over_cell(224.0, CELL, 4, 0), SIZE, false);
+        dropped.click(over_cell(224.0, CELL, 4, 0), SIZE, false);
 
         kept.set_lists(lists(true));
         dropped.set_lists(lists(false));
-        kept.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
-        dropped.left_release(over_cell(INVENTORY_LEFT, CELL, 1, 0), SIZE);
+        kept.left_release(over_cell(672.0, CELL, 3, 0), SIZE);
+        dropped.left_release(over_cell(224.0, CELL, 1, 0), SIZE);
 
         assert_eq!(
             placements(&mut kept),
