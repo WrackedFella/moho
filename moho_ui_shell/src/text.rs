@@ -17,6 +17,10 @@ pub enum Anchor {
 impl Anchor {
     /// The offset that puts this anchor's point of an element at `point` (logical points from
     /// the top left) on a `screen` that size: free placement with this anchor as the pivot.
+    ///
+    /// Shapes are placed exactly. Images and text anchor to egui's content rectangle, which
+    /// egui rounds to its pixel grid, so on a fractional window size they land up to a few
+    /// hundredths of a point from the same point.
     pub fn offset_to(self, point: [f32; 2], screen: [f32; 2]) -> [f32; 2] {
         let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::from(screen));
         let anchor_point = align(self).pos_in_rect(&rect);

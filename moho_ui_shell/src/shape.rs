@@ -25,8 +25,9 @@ pub enum ShapeKind {
     Dot(Dot),
 }
 
-/// A filled circle; `rim` softens its edge, border included. Logical points; `radius` is to the
-/// middle of the rim. Colours are straight-alpha sRGBA.
+/// A filled circle; `rim` softens the fill's edge, centred on `radius`. The border is a crisp,
+/// unblurred line drawn inside `radius`, so the fill's fade shows just outside it. Logical
+/// points. Colours are straight-alpha sRGBA.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dot {
     pub radius: f32,
@@ -674,13 +675,13 @@ mod tests {
         assert!(!ring_vertices.is_empty(), "the ring painted nothing");
         for d in &ring_vertices {
             assert!(
-                (6.5..=10.0).contains(d),
+                (7.0..=9.6).contains(d),
                 "a ring vertex at {d} is outside 7.5 to 9 plus feathering: {ring_vertices:?}"
             );
         }
         assert!(
-            // The border's outer edge is radius 8.5; epaint's polygon circle sits a few
-            // thousandths inside it (8.4976).
+            // The opaque outer vertices are the border's outer edge less half a feather
+            // (9 - 0.5); epaint's polygon circle sits a few thousandths inside it (8.4976).
             ring_vertices.iter().any(|d| *d >= 8.49),
             "the ring does not reach its radius: {ring_vertices:?}"
         );

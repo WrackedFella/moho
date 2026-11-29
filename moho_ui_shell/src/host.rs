@@ -88,8 +88,9 @@ impl<G, A> UiShell<G, A> {
         }
     }
 
-    /// The window's size in logical points, so a game projects into and places on the same
-    /// screen the shell paints; 1280 by 720 when no window is attached.
+    /// The window's size in logical points, so a game projects into and places on the screen
+    /// the shell paints. With no window attached it is 1280 by 720, which a frame drawn at
+    /// another size does not match.
     pub fn screen_points(&self) -> [f32; 2] {
         match &self.window {
             Some(window) => {
@@ -187,7 +188,7 @@ impl<G, A> UiShell<G, A> {
     ///
     /// Queued images are uploaded to the shell's own context, so only a call with that context
     /// draws them. A call with any other context must leave the image queue empty. The queued
-    /// text and images stay queued: only `ui_frame` clears them.
+    /// text, shapes and images stay queued: only `ui_frame` clears them.
     pub fn paint(&mut self, ctx: &egui::Context) {
         // Game shapes, then images, then text, then the menu, so the console paints over all.
         shape::paint(ctx, &self.shapes);
