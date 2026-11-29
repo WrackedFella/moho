@@ -284,8 +284,16 @@ Flow per tick:
    carried as `SearchlightCommand::lean`, `None` while the console or a menu captures input.
 2. `SearchlightSim::tick` scales walking speed by the resolved `MovementSpeed`, where a held `lean` is a
    `Stance` scale of `speed_factor` in the stat layer ([load and stats](#11-load-and-stats)), then `step_lean`
-   blends `player_lean`. Reach comes from one level ray per side from the upright eye, so a wall beside
-   the player stops the lean short; with no lean wanted and none held it is `LeanReach::FULL`.
+   blends `player_lean`. Reach is the lesser of two limits per side. The first is one level ray per side from
+   the upright eye. The second is body room, computed only for the side wanted or held (the other side is
+   `1.0`; with no lean wanted and none held the reach is `LeanReach::FULL`): `SearchlightSim::body_room`
+   takes the twelve corners of the upright head, torso and arm volumes on that side, casts each from its
+   fully leaned position back toward the lean side (`corner_limit`), and passes them as `RoomCorner`s to
+   `lean_room`, which returns the largest amount at which no corner has crossed its limit. A corner's
+   limit is the near face of a wall (less `PART_CLEARANCE`) only when a ray back from the corner's
+   fully leaned position shows the wall is thinner than the corner's travel; a thicker wall is left to
+   the eye ray. So a thin wall holds the lean short and no part of the leaned body pokes through it, and
+   the lean grows back when the player steps away.
 3. The player's eye (`SearchlightSim::player_eye`) is the upright eye shifted along the player's right by
    `lean * shift`. The player's shots leave from it, after the lean has stepped that tick.
 4. The hit volumes follow the lean. `leaned_parts` returns one `PartOffset` per part in `BodyPart::ALL`
