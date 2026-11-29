@@ -87,11 +87,14 @@ const BLUR_MARGIN: f32 = 0.1;
 /// 1) is accepted although `0.1` is not exact in `f32`; far below any width a screen can show.
 const RIM_EPSILON: f32 = 1e-4;
 
+fn finite_non_negative(value: f32) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
 impl Dot {
     /// Whether `paint` draws this dot as described, with the rim at its full width.
     fn is_drawable(&self) -> bool {
         let border_width = self.border.map_or(0.0, |border| border.width);
-        let finite_non_negative = |value: f32| value.is_finite() && value >= 0.0;
         self.radius.is_finite()
             && self.radius > 0.0
             && self.radius <= MAX_DOT_RADIUS
@@ -162,15 +165,8 @@ impl Outline {
             .map(|border| Self::inset_path(&wound, border))
             .transpose()?;
         Ok(Self {
-            points: wound
-                .iter()
-                .map(|p| egui::pos2(p[0] as f32, p[1] as f32))
-                .collect(),
-            border: border.map(|path| {
-                path.iter()
-                    .map(|p| egui::pos2(p[0] as f32, p[1] as f32))
-                    .collect()
-            }),
+            points: to_points(&wound),
+            border: border.map(|path| to_points(&path)),
         })
     }
 
@@ -224,7 +220,6 @@ impl Outline {
     fn inset_path(outline: &[[f64; 2]], border: InsetBorder) -> Result<Vec<[f64; 2]>, Fault> {
         // A border that is not a finite, non-negative width at a finite, non-negative inset has
         // no path to stroke; the only error that names a border is the depth one.
-        let finite_non_negative = |value: f32| value.is_finite() && value >= 0.0;
         if !(finite_non_negative(border.width) && finite_non_negative(border.inset)) {
             return Err(Fault::BorderTooDeep);
         }
@@ -295,6 +290,17 @@ pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
     }
 }
 
+fn to_points(path: &[[f64; 2]]) -> Vec<egui::Pos2> {
+    path.iter()
+        .map(|p| egui::pos2(p[0] as f32, p[1] as f32))
+        .collect()
+}
+
+/// A straight-alpha sRGBA colour with its opacity scaled by `alpha`.
+fn tint([r, g, b, a]: [u8; 4], alpha: f32) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
+}
+
 /// The convex fill, and the border stroked over it when the polygon has one, with the outline's
 /// bounding box placed at `at` by `align`.
 fn paint_polygon(
@@ -305,9 +311,7 @@ fn paint_polygon(
     align: egui::Align2,
     at: egui::Pos2,
 ) {
-    let colour = |[r, g, b, a]: [u8; 4]| {
-        egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
-    };
+    let colour = |rgba| tint(rgba, alpha);
     let bounds = egui::Rect::from_points(&outline.points);
     let shift = align.anchor_size(at, bounds.size()).min - bounds.min;
     let moved = |points: &[egui::Pos2]| points.iter().map(|p| *p + shift).collect::<Vec<_>>();
@@ -340,9 +344,7 @@ fn dot_shapes(
     at: egui::Pos2,
     feather: f32,
 ) -> (egui::epaint::RectShape, Option<egui::epaint::RectShape>) {
-    let colour = |[r, g, b, a]: [u8; 4]| {
-        egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
-    };
+    let colour = |rgba| tint(rgba, alpha);
     let square = align.anchor_size(at, egui::Vec2::splat(2.0 * dot.radius));
     // A corner radius of `u8::MAX` is clamped by epaint to half the side: a true circle.
     let circle = |rect, fill, stroke| {

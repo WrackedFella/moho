@@ -199,7 +199,7 @@ impl<G, A> UiShell<G, A> {
     /// egui caches each laid-out line, so measuring the same line every frame is cheap; many
     /// distinct strings measured per frame grow that cache.
     pub fn text_width(&mut self, text: &str, size: f32) -> Result<f32, TextWidthError> {
-        if !(size.is_finite() && size > 0.0) {
+        if !text::valid_size(size) {
             return Err(TextWidthError::BadSize { size });
         }
         self.warm_up_fonts();

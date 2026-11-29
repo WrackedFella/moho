@@ -92,7 +92,7 @@ pub enum ScreenTextError {
 /// positive.
 pub(crate) fn validate(texts: &[ScreenText]) -> Result<(), ScreenTextError> {
     for (index, t) in texts.iter().enumerate() {
-        if !(t.size.is_finite() && t.size > 0.0) {
+        if !valid_size(t.size) {
             return Err(ScreenTextError::BadSize {
                 index,
                 size: t.size,
@@ -103,6 +103,11 @@ pub(crate) fn validate(texts: &[ScreenText]) -> Result<(), ScreenTextError> {
         }
     }
     Ok(())
+}
+
+/// Whether egui can lay text out at `size`: it asserts on one that is not finite and positive.
+pub(crate) fn valid_size(size: f32) -> bool {
+    size.is_finite() && size > 0.0
 }
 
 impl ScreenRect {
