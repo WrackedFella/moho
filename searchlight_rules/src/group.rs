@@ -7,9 +7,24 @@ use glam::Vec3;
 /// The most players a group keeps knowledge of.
 pub const PLAYER_SLOTS: usize = 4;
 
-/// Which player an event or a piece of knowledge is about.
+/// Which player an event or a piece of knowledge is about: one of [`PLAYER_SLOTS`] slots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct PlayerSlot(pub u8);
+pub struct PlayerSlot(u8);
+
+impl PlayerSlot {
+    /// The first slot, the only one a single-player sim uses.
+    pub const FIRST: Self = Self(0);
+
+    /// Slot `index`, or `None` past the last of the [`PLAYER_SLOTS`].
+    pub fn new(index: u8) -> Option<Self> {
+        (usize::from(index) < PLAYER_SLOTS).then_some(Self(index))
+    }
+
+    /// Where this slot sits in a group's per-player arrays, always below [`PLAYER_SLOTS`].
+    pub fn index(self) -> usize {
+        usize::from(self.0)
+    }
+}
 
 /// A group member: the sim's target number of the enemy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -52,9 +67,9 @@ pub struct GroupEvent {
     pub source: KnownSource,
 }
 
-/// The numbers a merge reads.
+/// The hearing range and wake delays a merge reads, from the enemy tuning.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GroupTuning {
+pub struct WakeTuning {
     /// Metres within which a shot wakes a group.
     pub hearing_range: f32,
     pub wake_min_ticks: u32,
@@ -97,7 +112,7 @@ impl Group {
     /// tick. A member is never told the same news twice.
     pub fn alert_for(&self, member: MemberId, slot: PlayerSlot) -> Option<Vec3> {
         let at = self.index_of(member)?;
-        let slot = usize::from(slot.0);
+        let slot = slot.index();
         let known = self.knowledge.get(slot)?.as_ref()?;
         let fresh = *self.fresh.get(slot)?;
         let woke = *self.woke.get(at)?;
@@ -114,7 +129,7 @@ impl Group {
         events: &[GroupEvent],
         position_of: &dyn Fn(MemberId) -> Vec3,
         draw: &mut dyn FnMut() -> f32,
-        tuning: &GroupTuning,
+        tuning: &WakeTuning,
     ) {
         self.fresh = [false; PLAYER_SLOTS];
         self.woke.fill(false);
@@ -134,7 +149,6 @@ impl Group {
                         })
                 }
             })
-            .filter(|event| usize::from(event.slot.0) < PLAYER_SLOTS)
             .collect();
         if reaching.is_empty() {
             self.count_down();
@@ -145,7 +159,7 @@ impl Group {
             // Of equal events `min_by_key` keeps the earlier.
             let best = reaching
                 .iter()
-                .filter(|event| usize::from(event.slot.0) == slot)
+                .filter(|event| event.slot.index() == slot)
                 .min_by_key(|event| (event.source, event.member.map_or(u16::MAX, |m| m.0)));
             if let Some(event) = best {
                 self.knowledge[slot] = Some(Known {
@@ -246,7 +260,7 @@ impl Groups {
         events: &[GroupEvent],
         position_of: &dyn Fn(MemberId) -> Vec3,
         draw: &mut dyn FnMut() -> f32,
-        tuning: &GroupTuning,
+        tuning: &WakeTuning,
     ) -> Vec<GroupId> {
         let mut stirred = Vec::new();
         for (at, group) in self.groups.iter_mut().enumerate() {
@@ -281,8 +295,8 @@ mod tests {
 
     const SLOT: PlayerSlot = PlayerSlot(0);
 
-    fn tuning() -> GroupTuning {
-        GroupTuning {
+    fn tuning() -> WakeTuning {
+        WakeTuning {
             hearing_range: 20.0,
             wake_min_ticks: 6,
             wake_max_ticks: 30,
@@ -290,8 +304,8 @@ mod tests {
     }
 
     /// A tuning whose every wake takes `ticks`.
-    fn waking_in(ticks: u32) -> GroupTuning {
-        GroupTuning {
+    fn waking_in(ticks: u32) -> WakeTuning {
+        WakeTuning {
             wake_min_ticks: ticks,
             wake_max_ticks: ticks,
             ..tuning()
@@ -349,7 +363,7 @@ mod tests {
         events: &[GroupEvent],
         position_of: &dyn Fn(MemberId) -> Vec3,
         draws: &[f32],
-        tuning: &GroupTuning,
+        tuning: &WakeTuning,
     ) -> usize {
         let used = Cell::new(0);
         groups.merge(
@@ -368,7 +382,7 @@ mod tests {
     }
 
     /// A merge that fails the test if it draws.
-    fn merge_without_draws(groups: &mut Groups, events: &[GroupEvent], tuning: &GroupTuning) {
+    fn merge_without_draws(groups: &mut Groups, events: &[GroupEvent], tuning: &WakeTuning) {
         merge_with(groups, events, &at_origin, &[], tuning);
     }
 
@@ -555,7 +569,7 @@ mod tests {
     }
 
     /// One merge that takes exactly one draw, 0.0.
-    fn merge_with_one_draw(groups: &mut Groups, events: &[GroupEvent], tuning: &GroupTuning) {
+    fn merge_with_one_draw(groups: &mut Groups, events: &[GroupEvent], tuning: &WakeTuning) {
         merge_with(groups, events, &at_origin, &[0.0], tuning);
     }
 
@@ -567,7 +581,7 @@ mod tests {
             first in 0.0f32..0.999,
             second in 0.0f32..0.999,
         ) {
-            let tuning = GroupTuning {
+            let tuning = WakeTuning {
                 wake_min_ticks: min,
                 wake_max_ticks: min + span,
                 ..tuning()
@@ -1096,7 +1110,7 @@ mod tests {
 
     #[test]
     fn a_reversed_wake_range_is_taken_as_the_same_range_either_way_round() {
-        let reversed = GroupTuning {
+        let reversed = WakeTuning {
             wake_min_ticks: 30,
             wake_max_ticks: 6,
             ..tuning()
@@ -1205,19 +1219,15 @@ mod tests {
     }
 
     #[test]
-    fn an_event_for_a_slot_the_group_has_no_room_for_does_nothing() {
-        let mut groups = Groups::default();
-        groups.add(members(&[1, 2]));
-        let before = groups.clone();
-        let out_of_range = GroupEvent {
-            slot: PlayerSlot(u8::try_from(PLAYER_SLOTS).expect("a few slots")),
-            ..seen(1, here())
-        };
-
-        let drawn = merge_with(&mut groups, &[out_of_range], &at_origin, &[], &tuning());
-
-        assert_eq!(drawn, 0);
-        assert_eq!(groups, before);
+    fn a_slot_exists_only_below_the_slot_count() {
+        let last = u8::try_from(PLAYER_SLOTS - 1).expect("a few slots");
+        assert_eq!(PlayerSlot::new(0), Some(PlayerSlot::FIRST));
+        assert_eq!(
+            PlayerSlot::new(last).map(PlayerSlot::index),
+            Some(PLAYER_SLOTS - 1)
+        );
+        assert_eq!(PlayerSlot::new(last + 1), None);
+        assert_eq!(PlayerSlot::new(u8::MAX), None);
     }
 
     #[test]
@@ -1253,7 +1263,7 @@ mod tests {
 
     #[test]
     fn a_reversed_wake_range_spreads_a_draw_over_the_whole_range() {
-        let reversed = GroupTuning {
+        let reversed = WakeTuning {
             wake_min_ticks: 30,
             wake_max_ticks: 6,
             ..tuning()

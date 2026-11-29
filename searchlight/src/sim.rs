@@ -15,11 +15,12 @@ use moho_physics::{
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, GroupEvent, GroupId, GroupTuning, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef,
-    ItemId, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout,
+    Grade, GroupEvent, GroupId, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId,
+    KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout,
     MagazineLevel, MemberId, Place, PlayerDef, PlayerSlot, Remains, Rifle, Rig, RoundStats, Shot,
-    Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage, body_pitch, disc_offset,
-    equipment_contributions, leaned_parts, load, load_contributions, load_state, resolve,
+    Source, SourceLabel, Stat, VelocityFactor, Verb, WakeTuning, Worn, arrival_damage, body_pitch,
+    disc_offset, equipment_contributions, leaned_parts, load, load_contributions, load_state,
+    resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -495,7 +496,7 @@ struct Enemy {
 }
 
 /// The only player the sim has; the groups keep room for four.
-const PLAYER_SLOT: PlayerSlot = PlayerSlot(0);
+const PLAYER_SLOT: PlayerSlot = PlayerSlot::FIRST;
 
 /// The engine stream enemy aim error draws from; later draws add streams of their own.
 const SPREAD_STREAM: StreamId = StreamId::named("searchlight.enemy_spread");
@@ -1256,7 +1257,7 @@ impl SearchlightSim {
     /// Merges what reached the groups during the last tick, drawing wake delays from the group
     /// stream, and logs each group that has just begun to wake.
     fn merge_groups(&mut self) {
-        let tuning = GroupTuning {
+        let tuning = WakeTuning {
             hearing_range: self.enemy.hearing_range,
             wake_min_ticks: self.enemy.wake_min_ticks,
             wake_max_ticks: self.enemy.wake_max_ticks,
@@ -1282,7 +1283,7 @@ impl SearchlightSim {
             let known = self
                 .groups
                 .get(group)
-                .and_then(|group| group.knowledge[usize::from(PLAYER_SLOT.0)]);
+                .and_then(|group| group.knowledge[PLAYER_SLOT.index()]);
             if let Some(known) = known {
                 tracing::debug!(
                     group = group.0,

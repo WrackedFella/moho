@@ -32,8 +32,8 @@ pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
 pub use grade::{Grade, GradeDials, UnknownGrade};
 pub use group::{
-    Group, GroupEvent, GroupId, GroupTuning, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS,
-    PlayerSlot, Wake, group_sizes,
+    Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS, PlayerSlot,
+    Wake, WakeTuning, group_sizes,
 };
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
 pub use inventory::{Item, MoveRefused, Place, Remains, RoundStack, Source, WearRefused};
