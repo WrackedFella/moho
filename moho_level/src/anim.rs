@@ -619,11 +619,16 @@ impl Animator {
         }
     }
 
+    /// The turn about the side axis for a pitch `share`; one term both pose paths use.
+    fn pitch_angle(&self, share: f32) -> f32 {
+        -self.pitch * share
+    }
+
     /// One `(node, turn)` per aim link whose angle is not exactly 0.
     fn aim_turns(&self) -> Vec<(usize, Quat)> {
         let mut turns = Vec::new();
         for link in &self.aim {
-            let angle = -self.pitch * link.pitch_share;
+            let angle = self.pitch_angle(link.pitch_share);
             if angle != 0.0 {
                 turns.push((link.node, Quat::from_rotation_x(angle)));
             }
@@ -636,7 +641,8 @@ impl Animator {
     /// [`Animator::pose`].
     fn yawed(&self, model: &Model, locals: Vec<Affine3A>) -> Pose {
         let count = model.nodes().len();
-        let mut own = vec![(0.0_f32, 0.0_f32); count];
+        // Per node: `None` when it has no link, else its (yaw, pitch) shares summed over duplicates.
+        let mut own: Vec<Option<Vec2>> = vec![None; count];
         let mut last = 0;
         for link in &self.aim {
             assert!(
@@ -644,8 +650,8 @@ impl Animator {
                 "aim link node {} is not a node of the model (count {count})",
                 link.node
             );
-            own[link.node].0 += link.yaw_share;
-            own[link.node].1 += link.pitch_share;
+            let shares = Vec2::new(link.yaw_share, link.pitch_share);
+            own[link.node] = Some(own[link.node].map_or(shares, |sum| sum + shares));
             last = last.max(link.node);
         }
         let clip = model.compose(locals.clone(), &[]);
@@ -653,19 +659,18 @@ impl Animator {
             Quat::from_mat3a(&clip.nodes()[last].matrix3).normalize(),
             Quat::from_mat3a(&model.nodes()[last].rest.matrix3).normalize(),
         );
-        let cumulative_turn = |(yaw_sum, pitch_sum): (f32, f32)| {
-            let pitch_angle = -pitch_sum * self.pitch;
-            Quat::from_rotation_y(yaw_sum * self.yaw)
-                * Quat::from_rotation_x(pitch_angle)
-                * Quat::from_rotation_y(-yaw_sum * hold)
+        // `sum` is (yaw, pitch) shares summed over the chain links at or above a node.
+        let cumulative_turn = |sum: Vec2| {
+            Quat::from_rotation_y(sum.x * self.yaw)
+                * Quat::from_rotation_x(self.pitch_angle(sum.y))
+                * Quat::from_rotation_y(-sum.x * hold)
         };
-        let mut sums = vec![(0.0_f32, 0.0_f32); count];
+        let mut sums = vec![Vec2::ZERO; count];
         let mut turns = Vec::new();
         for (index, node) in model.nodes().iter().enumerate() {
-            let inherited = node.parent.map_or((0.0, 0.0), |parent| sums[parent]);
-            let (yaw_share, pitch_share) = own[index];
-            sums[index] = (inherited.0 + yaw_share, inherited.1 + pitch_share);
-            if self.aim.iter().any(|link| link.node == index) {
+            let inherited = node.parent.map_or(Vec2::ZERO, |parent| sums[parent]);
+            sums[index] = inherited + own[index].unwrap_or(Vec2::ZERO);
+            if own[index].is_some() {
                 let turn = cumulative_turn(sums[index]) * cumulative_turn(inherited).conjugate();
                 turns.push((index, turn));
             }
