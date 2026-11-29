@@ -5583,9 +5583,31 @@ mod tests {
         assert_eq!(sim.load_state(), LoadState::Slowed);
     }
 
-    /// Remains of 4.7 kg: a 0.5 kg backpack, a 4 kg `loot` item and 10 rounds of 0.02 kg.
+    /// A magazine of the `body_mag` item holding `rounds` of `bullet`.
+    fn body_mag(rounds: u32) -> Magazine {
+        let spec = searchlight_rules::MagazineSpec {
+            well: searchlight_rules::MagazineWell::new("test"),
+            caliber: searchlight_rules::Caliber::new("test"),
+            slot: searchlight_rules::SlotKind::new("test"),
+            capacity: 30,
+        };
+        Magazine::filled(
+            ItemId::new("body_mag"),
+            &spec,
+            &ItemId::new("bullet"),
+            rounds,
+        )
+        .expect("the rounds fit the magazine")
+    }
+
+    /// Remains of 9.6 kg: a 0.5 kg backpack, a 4 kg `loot` item, 10 loose rounds of 0.02 kg
+    /// (0.2), a 1 kg rig holding a 0.3 kg magazine of 10 rounds (1.5 in all) and a 3 kg rifle
+    /// whose 0.3 kg magazine holds 5 rounds, one chambered (3.4 in all).
     fn weighed_remains_config() -> SimConfig {
+        let mut rig = Rig::new(ItemId::new("body_rig"), &crate::test_support::rig_spec(1));
+        rig.stow(body_mag(10)).expect("the rig has a slot");
         let mut config = loot_config(Remains {
+            rig: Some(rig),
             backpack: Some(ItemId::new("backpack_small")),
             carried: vec![
                 Item::Other(ItemId::new("loot")),
@@ -5593,13 +5615,16 @@ mod tests {
                     round: ItemId::new("bullet"),
                     count: 10,
                 }),
+                Item::Weapon(crate::test_support::rifle_from(body_mag(5))),
             ],
-            ..Remains::default()
         });
         let items = &mut config.carry.items;
         items.insert(ItemId::new("loot"), weighing(4.0));
         items.insert(ItemId::new("backpack_small"), weighing(0.5));
         items.insert(ItemId::new("bullet"), weighing(0.02));
+        items.insert(ItemId::new("body_mag"), weighing(0.3));
+        items.insert(ItemId::new("body_rig"), weighing(1.0));
+        items.insert(ItemId::new("test_rifle"), weighing(3.0));
         config
     }
 
@@ -5608,19 +5633,19 @@ mod tests {
         let mut sim = looting_sim(weighed_remains_config());
         sim.tick(&idle(), DT);
         let before = sim.looted_weight().expect("a body is open");
+        let load_before = sim.load_kg();
 
         sim.tick(&taking_the_first_item(), DT);
         sim.tick(&idle(), DT);
 
         let after = sim.looted_weight().expect("the body is still open");
-        assert!((before - 4.7).abs() < 1e-4, "{before} kg");
+        assert!((before - 9.6).abs() < 1e-4, "{before} kg");
         assert!(
-            (after - 0.7).abs() < 1e-4,
+            (after - 5.6).abs() < 1e-4,
             "{after} kg after taking the 4 kg item"
         );
-        assert_eq!(
-            sim.load_kg(),
-            4.0,
+        assert!(
+            (sim.load_kg() - load_before - 4.0).abs() < 1e-4,
             "the player's load rose by what the body lost"
         );
     }
@@ -5656,6 +5681,27 @@ mod tests {
         let grade_of = |number: u16| sim.bodies().get(&number).map(|body| body.grade);
         assert_eq!(grade_of(0), Some(Some(Grade::Veteran)));
         assert_eq!(grade_of(1), Some(Some(Grade::Novice)));
+    }
+
+    #[test]
+    fn a_dead_target_that_was_no_enemy_leaves_a_body_with_no_grade() {
+        let markers = [Vec3::new(5.0, 0.0, 5.0), Vec3::new(-5.0, 0.0, 5.0)];
+        let mut sim = SearchlightSim::with_start(
+            arena_with(&[], Vec3::ZERO, &markers, &[Vec3::new(0.0, 0.0, 40.0)]),
+            test_config(rifle_with(10), vec![]),
+            Start::Empty,
+        );
+        sim.spawn_enemy(0, Grade::Veteran).expect("a free marker");
+        sim.spawn_enemy(1, Grade::Veteran).expect("a free marker");
+        sim.targets[sim.dummy_count + 1].enemy = None;
+
+        sim.kill_enemy(0);
+        sim.kill_enemy(1);
+        sim.tick(&idle(), DT);
+
+        let grade_of = |number: u16| sim.bodies().get(&number).map(|body| body.grade);
+        assert_eq!(grade_of(0), Some(Some(Grade::Veteran)));
+        assert_eq!(grade_of(1), Some(None));
     }
 
     #[test]

@@ -529,48 +529,28 @@ name = "Crowbar"
     fn every_shipped_item_has_a_name() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
         let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
-        let ids = [
-            "rifle",
-            "mag_rifle",
-            "round_rifle_ball",
-            "rig_chest",
-            "rig_assault",
-            "backpack_small",
-            "backpack_large",
-            "backpack_frame",
-            "bandage",
-            "crowbar",
+        let expected = [
+            ("rifle", "Rifle"),
+            ("mag_rifle", "Rifle magazine"),
+            ("round_rifle_ball", "5.56 ball round"),
+            ("rig_chest", "Chest rig"),
+            ("rig_assault", "Assault rig"),
+            ("backpack_small", "Small backpack"),
+            ("backpack_large", "Large backpack"),
+            ("backpack_frame", "Frame backpack"),
+            ("bandage", "Bandage"),
+            ("crowbar", "Crowbar"),
         ];
 
-        let names: Vec<&str> = ids
+        let names: Vec<(&str, &str)> = expected
             .iter()
-            .map(|id| {
-                items
-                    .require(id)
-                    .expect("the item is defined")
-                    .name
-                    .as_str()
+            .map(|(id, _)| {
+                let def = items.require(id).expect("the item is defined");
+                (*id, def.name.as_str())
             })
             .collect();
 
-        for (id, name) in ids.iter().zip(&names) {
-            assert!(!name.is_empty(), "{id} has no name");
-            assert_ne!(name, id, "{id} is named by its id");
-            assert_eq!(*name, name.trim(), "{id}: {name:?}");
-        }
-        let distinct: std::collections::BTreeSet<_> = names.iter().collect();
-        assert_eq!(distinct.len(), ids.len(), "names repeat: {names:?}");
-        assert_eq!(
-            names[..6],
-            [
-                "Rifle",
-                "Rifle magazine",
-                "5.56 ball round",
-                "Chest rig",
-                "Assault rig",
-                "Small backpack"
-            ]
-        );
+        assert_eq!(names, expected);
     }
 
     #[test]

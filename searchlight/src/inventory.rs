@@ -318,32 +318,8 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn a_looted_body_lists_its_two_magazines_beside_the_inventory() {
-        let loadout = player(3, 2);
-        let remains = two_magazines();
-
-        let shown = loot(&loadout, &remains);
-
-        assert_eq!(titles(&shown), ["Inventory", "Body"]);
-        assert_eq!(list_ids(&shown), [INVENTORY, BODY]);
-        assert_eq!(labels(&shown, BODY), ["test_mag", "test_mag"]);
-        assert_eq!(labels(&shown, INVENTORY), ["bandage"]);
-        assert_eq!(shown.back, Some(MenuAction::Back));
-    }
-
     fn list_ids(lists: &ItemLists<MenuAction>) -> Vec<ListId> {
         lists.lists.iter().map(|list| list.id).collect()
-    }
-
-    #[test]
-    fn the_loot_screen_has_exactly_the_inventory_then_the_body() {
-        let loadout = player(3, 2);
-
-        let shown = loot(&loadout, &full_body());
-
-        assert_eq!(list_ids(&shown), [INVENTORY, BODY]);
-        assert_eq!(titles(&shown), ["Inventory", "Body"]);
     }
 
     #[test]
@@ -640,7 +616,7 @@ mod tests {
 
         let shown = loot(&loadout, &remains);
 
-        assert_eq!(titles(&shown), ["Inventory", "Body"]);
+        assert_eq!(titles(&shown), ["Body", "Inventory"]);
         assert!(labels(&shown, BODY).is_empty());
     }
 

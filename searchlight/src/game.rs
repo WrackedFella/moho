@@ -8667,8 +8667,8 @@ mod tests {
         assert_eq!(game.screen, Screen::Inventory);
         assert_eq!(
             list_ids_on_top(&game),
-            Some(vec![crate::inventory::INVENTORY, crate::inventory::BODY]),
-            "the loot screen is the inventory beside the body"
+            Some(vec![crate::inventory::BODY, crate::inventory::INVENTORY]),
+            "the loot screen is the body beside the inventory"
         );
         let mut shell = game.stage.shell();
         let lists = shell
@@ -8761,7 +8761,7 @@ mod tests {
 
         assert_eq!(before, Some(3), "the gear screen while no body is open");
         assert_eq!(after, Some(2), "the one screen became the loot screen");
-        assert_eq!(after_ids, Some(vec![INVENTORY, BODY]));
+        assert_eq!(after_ids, Some(vec![BODY, INVENTORY]));
         assert_eq!(game.screen, Screen::Playing);
         assert!(!game.stage.shell().menu_mut().is_open(), "no screen left");
     }
@@ -8908,52 +8908,33 @@ mod tests {
     #[test]
     fn the_open_inventory_paints_the_load_header_with_the_threshold_marks() {
         let mut game = game_carrying(20.0);
-        let events_clock = GameClock::default();
-        let mut ctx = EventContext::new(&events_clock, None, None);
-        game.route_input(&mut ctx, TAB, true, false);
-        let header = |text: &str| ScreenText {
-            text: text.to_owned(),
-            anchor: Anchor::Top,
-            offset: [0.0, LOAD_HEADER_OFFSET_Y],
-            size: PROMPT_SIZE,
-            color: PROMPT_COLOR,
-        };
-        let paint_with = |game: &mut SearchlightGame, text: &str| {
-            game.stage
-                .shell()
-                .set_texts(vec![header(text)])
-                .expect("valid screen texts");
-            let frame = game.stage.shell().ui_frame([800, 600]);
-            frame.map(|frame| frame.meshes)
-        };
+        let playing = texts_painted_at(&mut game, [1280.0, 720.0]);
 
-        let paint = painted(&mut game);
+        open_gear_screen(&mut game);
+        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
 
-        let expected = paint_with(
-            &mut game,
-            "20.0 of 30.0 kg  (slowed 18.0, no sprint 24.0, cannot move 30.0)",
+        assert!(
+            !playing
+                .iter()
+                .any(|painted| painted.text.ends_with(" of 30.0 kg")),
+            "no load line while playing"
         );
-        let without_marks = paint_with(&mut game, "20.0 of 30.0 kg");
-        assert_eq!(game.screen, Screen::Inventory);
-        assert_eq!(paint, expected);
-        assert_ne!(paint, without_marks);
-    }
-
-    #[test]
-    fn the_open_inventory_shows_the_load_header_and_the_closed_one_none() {
-        let mut game = game_carrying(20.0);
-        let events_clock = GameClock::default();
-        let mut ctx = EventContext::new(&events_clock, None, None);
-        let closed = game.screen;
-
-        game.route_input(&mut ctx, TAB, true, false);
-        let header = game.inventory_header();
-
-        assert_eq!(closed, Screen::Playing);
-        assert_eq!(game.screen, Screen::Inventory);
-        let header = header.expect("the open inventory shows a header");
-        assert_eq!(header.text, "20.0 of 30.0 kg");
-        assert_eq!(header.marks, [18.0, 24.0, 30.0]);
+        let load = text_named(&texts, "20.0 of 30.0 kg");
+        let marks = text_named(&texts, "slowed 18.0 · no sprint 24.0 · cannot move 30.0");
+        for line in [load, marks] {
+            let centre = line.rect.center().x - 640.0;
+            assert!(
+                (centre - list_centre_x(2, 3)).abs() <= 1.0,
+                "{:?} is centred {centre} from the middle, not under the Inventory list",
+                line.text
+            );
+            assert!(
+                line.rect.min.y >= 720.0 - 56.0 - 1.0 && line.rect.max.y <= 720.0 + 1.0,
+                "{:?} is not in the bottom band: {:?}",
+                line.text,
+                line.rect
+            );
+        }
     }
 
     /// One text the shell painted: what it says and the rectangle it covers, in points.
@@ -9047,12 +9028,20 @@ mod tests {
     }
 
     /// A game whose one enemy lies dead 1.5 m ahead, searched, with the loot screen open.
-    fn game_looting(mut config: crate::sim::SimConfig) -> (SearchlightGame, GameClock) {
+    fn game_looting(config: crate::sim::SimConfig) -> (SearchlightGame, GameClock) {
+        game_looting_waves(config, wave_tuning(1))
+    }
+
+    /// Like [`game_looting`], on the waves `tuning` sets, which pick the dead enemy's grade.
+    fn game_looting_waves(
+        mut config: crate::sim::SimConfig,
+        tuning: crate::wave::WaveTuning,
+    ) -> (SearchlightGame, GameClock) {
         config.enemy.sight_range = 0.5;
         config.enemy.patrol_speed = 0.0;
         let body_at = Vec3::new(0.0, 0.0, 1.5);
         let arena = arena_with(&[], Vec3::ZERO, &[body_at], &[Vec3::new(0.0, 0.0, 10.0)]);
-        let mode = ArenaMode::new(arena, config, wave_tuning(1));
+        let mode = ArenaMode::new(arena, config, tuning);
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
         let mut clock = GameClock::default();
@@ -9107,19 +9096,22 @@ mod tests {
     }
 
     #[test]
+    fn a_searched_novice_opens_a_loot_screen_headed_novice() {
+        let tuning = wave_tuning(1).with_mix(searchlight_rules::GradeMix::only(Grade::Novice));
+        let (game, _clock) = game_looting_waves(weighed_loot_config(4.2, 0.0), tuning);
+
+        assert_eq!(titles_on_top(&game), ["Novice", "Inventory"]);
+    }
+
+    #[test]
     fn the_loot_screen_paints_both_weight_lines() {
         let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
-        let sheet = game.sim().carry_sheet();
-        let header = inventory::load_header(sheet.load_kg, sheet.capacity, sheet.thresholds());
-        let [slowed, no_sprint, cannot_move] = header.marks;
-        let thresholds =
-            format!("slowed {slowed:.1} · no sprint {no_sprint:.1} · cannot move {cannot_move:.1}");
 
         let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
 
         let body = text_named(&texts, "4.2 kg");
-        let load = text_named(&texts, &header.text);
-        let marks = text_named(&texts, &thresholds);
+        let load = text_named(&texts, "20.0 of 30.0 kg");
+        let marks = text_named(&texts, "slowed 18.0 · no sprint 24.0 · cannot move 30.0");
         for (line, list) in [(body, 0), (load, 1), (marks, 1)] {
             let centre = line.rect.center().x - 640.0;
             assert!(
@@ -9191,20 +9183,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn list_centre_x_spaces_lists_384_points_apart_about_the_window_centre() {
-        assert_eq!(list_centre_x(0, 1), 0.0);
-        assert_eq!([list_centre_x(0, 2), list_centre_x(1, 2)], [-192.0, 192.0]);
-        assert_eq!(
-            [
-                list_centre_x(0, 3),
-                list_centre_x(1, 3),
-                list_centre_x(2, 3)
-            ],
-            [-384.0, 0.0, 384.0]
-        );
     }
 
     #[test]

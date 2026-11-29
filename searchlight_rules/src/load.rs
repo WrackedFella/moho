@@ -486,8 +486,13 @@ mod tests {
             items.get(item)
         });
 
-        assert_eq!(weighed, Ok(carried(&items, &loadout)));
-        assert!(carried(&items, &loadout) > 4.0, "a non-trivial total");
+        // rifle 3.4; its magazine 0.25 and 10 rounds (9 in it, 1 chambered) 0.12; rig 1.2;
+        // bandage 0.05; 5 loose rounds 0.06.
+        let by_hand = 5.08;
+        let weighed = weighed.expect("every item is defined");
+        assert!((weighed - by_hand).abs() < 1e-4, "weigh gave {weighed} kg");
+        let loaded = carried(&items, &loadout);
+        assert!((loaded - by_hand).abs() < 1e-4, "load gave {loaded} kg");
     }
 
     #[test]

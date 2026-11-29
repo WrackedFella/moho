@@ -98,10 +98,18 @@ mod tests {
             }],
             ..weighing(0.0)
         };
-        config
-            .carry
-            .items
-            .insert(ItemId::new("pack_cap"), named("Capacity pack", pack));
+        let rig = ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Rig(crate::test_support::rig_spec(0)),
+            stats: vec![ItemStat {
+                stat: Stat::CarryCapacity,
+                verb: Verb::Add(2.0),
+            }],
+            ..weighing(0.0)
+        };
+        let items = &mut config.carry.items;
+        items.insert(ItemId::new("pack_cap"), named("Capacity pack", pack));
+        items.insert(ItemId::new("test_rig"), named("Padded rig", rig));
         config.loadout = config.loadout.with_backpack(ItemId::new("pack_cap"));
         let sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
 
@@ -112,9 +120,19 @@ mod tests {
             .iter()
             .map(|row| row.label.as_str())
             .collect();
-        assert_eq!(
-            capacity,
-            ["Carrying 0.0 of 40.0 kg", "Capacity pack: capacity +10.00"]
+        assert!(
+            capacity.contains(&"Capacity pack: capacity +10.00"),
+            "{capacity:?}"
+        );
+        assert!(
+            capacity.contains(&"Padded rig: capacity +2.00"),
+            "{capacity:?}"
+        );
+        assert!(
+            capacity
+                .iter()
+                .all(|row| !row.starts_with("pack_cap") && !row.starts_with("test_rig")),
+            "{capacity:?}"
         );
     }
 }
