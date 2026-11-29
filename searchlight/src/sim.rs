@@ -159,6 +159,9 @@ pub enum SpawnError {
 #[derive(Clone, Debug)]
 pub struct SimConfig {
     pub move_settings: MoveSettings,
+    /// The player's sprinting speed in m/s, before load and lean scale it, as
+    /// `move_settings.max_speed` is the walking speed.
+    pub sprint_speed: f32,
     /// Downward acceleration of the world, m/s², positive down: it pulls the player (whose
     /// `move_settings.gravity` is `None`) and every rigid body.
     pub gravity: f32,
@@ -1671,6 +1674,12 @@ impl SearchlightSim {
     /// The player's walking speed in m/s, before a lean or load slows it.
     pub fn max_speed(&self) -> f32 {
         self.move_settings.max_speed
+    }
+
+    /// Seconds of sprint the player has left: sim state, which a full pool starts at and a tick
+    /// drains or recovers.
+    pub fn stamina(&self) -> f32 {
+        todo!("hold the player's stamina as sim state")
     }
 
     /// What the player carries, can carry and is slowed by, worked out from the loadout and the
@@ -5481,6 +5490,228 @@ mod tests {
         sim.tick(&walking(Some(LeanSide::Left)), DT);
 
         assert!((sim.stat(Stat::MovementSpeed) - 0.35).abs() < 1e-5);
+    }
+
+    /// A sim on a long floor whose player carries `kg` against 30 kg of capacity, with room to
+    /// run for several seconds.
+    fn stamina_sim(kg: f32) -> SearchlightSim {
+        let config = carrying(test_config(rifle_with(5), vec![]), kg);
+        SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
+    }
+
+    /// Holding `forward` and `right` input, with `sprint` held or not and `lean` held.
+    fn moving(
+        forward: f32,
+        right: f32,
+        lean: Option<LeanSide>,
+        sprint: bool,
+    ) -> SearchlightCommand {
+        SearchlightCommand {
+            movement: CharacterCommand {
+                forward,
+                right,
+                ..CharacterCommand::default()
+            },
+            lean,
+            sprint,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// How far `sim`'s player gets over `ticks` ticks of `command`.
+    fn covered(sim: &mut SearchlightSim, command: &SearchlightCommand, ticks: usize) -> f32 {
+        let start = sim.player().position;
+        hold(sim, command, ticks);
+        let end = sim.player().position;
+        Vec3::new(end.x - start.x, 0.0, end.z - start.z).length()
+    }
+
+    fn ground_speed(sim: &SearchlightSim) -> f32 {
+        let velocity = sim.player().velocity;
+        Vec2::new(velocity.x, velocity.z).length()
+    }
+
+    #[test]
+    fn sprinting_forward_outruns_walking() {
+        let mut walker = stamina_sim(0.0);
+        let mut runner = stamina_sim(0.0);
+
+        let walked = covered(&mut walker, &moving(1.0, 0.0, None, false), 60);
+        let sprinted = covered(&mut runner, &moving(1.0, 0.0, None, true), 60);
+
+        assert!(walked > 1.0, "the walker barely moved: {walked}");
+        assert!(
+            sprinted > walked * 1.5,
+            "{sprinted} m vs {walked} m walking"
+        );
+        assert!(
+            (ground_speed(&walker) - 4.0).abs() < 0.1,
+            "walking is the 4 m/s walk speed, got {}",
+            ground_speed(&walker)
+        );
+        assert!(
+            (ground_speed(&runner) - 7.0).abs() < 0.1,
+            "sprinting is the 7 m/s sprint speed, got {}",
+            ground_speed(&runner)
+        );
+        assert!(
+            (runner.stamina() - 4.0).abs() < 0.05,
+            "a second of sprint costs a second of the 5 s pool, got {}",
+            runner.stamina()
+        );
+        assert_eq!(walker.stamina(), 5.0, "walking drains nothing");
+    }
+
+    #[test]
+    fn sprint_sideways_walks_and_does_not_drain() {
+        for (forward, right) in [
+            (0.0, 1.0),
+            (0.0, -1.0),
+            (-1.0, 0.0),
+            (1.0, 1.0),
+            (1.0, -1.0),
+        ] {
+            let mut walker = stamina_sim(0.0);
+            let mut runner = stamina_sim(0.0);
+
+            let walked = covered(&mut walker, &moving(forward, right, None, false), 60);
+            let sprinted = covered(&mut runner, &moving(forward, right, None, true), 60);
+
+            assert!(walked > 1.0, "({forward}, {right}): barely moved: {walked}");
+            assert!(
+                (sprinted - walked).abs() < 1e-3,
+                "({forward}, {right}): {sprinted} m sprinting vs {walked} m walking"
+            );
+            assert_eq!(
+                runner.stamina(),
+                5.0,
+                "({forward}, {right}): stamina drained"
+            );
+        }
+    }
+
+    #[test]
+    fn no_sprint_load_keeps_the_slowed_speed() {
+        let mut slowed_walker = stamina_sim(25.0);
+        let mut slowed_runner = stamina_sim(25.0);
+        let mut free_walker = stamina_sim(0.0);
+
+        let walked = covered(&mut slowed_walker, &moving(1.0, 0.0, None, false), 60);
+        let sprinted = covered(&mut slowed_runner, &moving(1.0, 0.0, None, true), 60);
+        let free = covered(&mut free_walker, &moving(1.0, 0.0, None, false), 60);
+
+        assert_eq!(slowed_runner.load_state(), LoadState::NoSprint);
+        assert!(
+            (sprinted - walked).abs() < 1e-3,
+            "{sprinted} m sprinting vs {walked} m walking at 25 kg"
+        );
+        assert!(sprinted < free * 0.8, "{sprinted} m vs {free} m unloaded");
+        assert!(
+            (ground_speed(&slowed_runner) - 2.8).abs() < 0.1,
+            "the slowed speed is 0.7 of the 4 m/s walk, got {}",
+            ground_speed(&slowed_runner)
+        );
+        assert_eq!(
+            slowed_runner.stamina(),
+            0.0,
+            "the load capped the pool at 0"
+        );
+        let stamina = explain(Stat::Stamina, &slowed_runner.stat_contributions());
+        assert!(
+            stamina.contains(&Contribution {
+                source: SourceLabel::Load,
+                stat: Stat::Stamina,
+                verb: Verb::Cap(0.0),
+            }),
+            "{stamina:?}"
+        );
+    }
+
+    #[test]
+    fn sprint_while_leaning_keeps_lean_speed_and_stamina() {
+        let mut walker = stamina_sim(0.0);
+        let mut runner = stamina_sim(0.0);
+
+        let walked = covered(
+            &mut walker,
+            &moving(1.0, 0.0, Some(LeanSide::Left), false),
+            60,
+        );
+        let sprinted = covered(
+            &mut runner,
+            &moving(1.0, 0.0, Some(LeanSide::Left), true),
+            60,
+        );
+
+        assert!(walked > 0.5, "a lean slows, it does not stop: {walked}");
+        assert!(
+            (sprinted - walked).abs() < 1e-3,
+            "{sprinted} m sprinting vs {walked} m walking, both leaning"
+        );
+        assert!(
+            (ground_speed(&runner) - 2.0).abs() < 0.1,
+            "the lean speed is half the 4 m/s walk, got {}",
+            ground_speed(&runner)
+        );
+        assert_eq!(runner.stamina(), 5.0, "a refused sprint drains nothing");
+    }
+
+    #[test]
+    fn sprint_ends_when_stamina_runs_out_and_waits_for_the_restart_fraction() {
+        let mut sim = stamina_sim(0.0);
+        let sprint = moving(1.0, 0.0, None, true);
+
+        hold(&mut sim, &sprint, 330);
+        let emptied_speed = ground_speed(&sim);
+        let emptied_stamina = sim.stamina();
+        hold(&mut sim, &sprint, 30);
+        let under_restart_speed = ground_speed(&sim);
+        let under_restart_stamina = sim.stamina();
+        hold(&mut sim, &sprint, 30);
+        let restarted_speed = ground_speed(&sim);
+
+        assert!(
+            (emptied_speed - 4.0).abs() < 0.1,
+            "the pool ran dry after 5 s and the player walks, got {emptied_speed}"
+        );
+        assert!(
+            emptied_stamina > 0.3 && emptied_stamina < 0.7,
+            "stamina recovers while sprint is held and refused, got {emptied_stamina}"
+        );
+        assert!(
+            (under_restart_speed - 4.0).abs() < 0.1,
+            "at {under_restart_stamina} of a 5 s pool, under the 1.25 s restart, the player walks, \
+             got {under_restart_speed}"
+        );
+        assert!(
+            under_restart_stamina > 0.8 && under_restart_stamina < 1.25,
+            "got {under_restart_stamina}"
+        );
+        assert!(
+            restarted_speed > 6.0,
+            "past the restart fraction the held key sprints again, got {restarted_speed}"
+        );
+    }
+
+    #[test]
+    fn a_released_sprint_key_stops_the_drain_and_recovers() {
+        let mut sim = stamina_sim(0.0);
+
+        hold(&mut sim, &moving(1.0, 0.0, None, true), 120);
+        let spent = sim.stamina();
+        hold(&mut sim, &moving(1.0, 0.0, None, false), 60);
+
+        assert!((spent - 3.0).abs() < 0.05, "two seconds of sprint: {spent}");
+        assert!(
+            (sim.stamina() - 4.0).abs() < 0.05,
+            "a second of walking recovers a second: {}",
+            sim.stamina()
+        );
+        assert!(
+            (ground_speed(&sim) - 4.0).abs() < 0.1,
+            "released, the player walks, got {}",
+            ground_speed(&sim)
+        );
     }
 
     #[test]

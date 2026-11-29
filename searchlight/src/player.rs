@@ -39,6 +39,8 @@ strength = 8.0
 carry_capacity_per_strength = 2.5
 movement_speed = 1.2
 stamina_pool = 7.0
+recovery_per_second = 1.4
+restart_fraction = 0.3
 slowed_scale = 0.55
 [player.thresholds]
 slowed = 0.5
@@ -68,6 +70,8 @@ cannot_move = 0.9
                 carry_capacity_per_strength: 2.5,
                 movement_speed: 1.2,
                 stamina_pool: 7.0,
+                recovery_per_second: 1.4,
+                restart_fraction: 0.3,
                 slowed_scale: 0.55,
                 thresholds: LoadThresholds {
                     slowed: 0.5,

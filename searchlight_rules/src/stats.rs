@@ -72,6 +72,11 @@ pub struct PlayerDef {
     pub movement_speed: f32,
     /// The sprint pool, in seconds.
     pub stamina_pool: f32,
+    /// Seconds of sprint the stamina gets back per second not sprinting; above 0.
+    pub recovery_per_second: f32,
+    /// The fraction of the pool stamina must recover to, from empty, before sprint starts again;
+    /// from 0 to 1.
+    pub restart_fraction: f32,
     /// The movement speed factor load applies once it passes the slowed threshold.
     pub slowed_scale: f32,
     /// Where load, as a fraction of carry capacity, changes the player's state.
@@ -103,6 +108,8 @@ struct RawPlayerDef {
     carry_capacity_per_strength: f32,
     movement_speed: f32,
     stamina_pool: f32,
+    recovery_per_second: f32,
+    restart_fraction: f32,
     slowed_scale: f32,
     thresholds: LoadThresholds,
 }
@@ -134,6 +141,8 @@ impl TryFrom<RawPlayerDef> for PlayerDef {
             carry_capacity_per_strength: raw.carry_capacity_per_strength,
             movement_speed: raw.movement_speed,
             stamina_pool: raw.stamina_pool,
+            recovery_per_second: raw.recovery_per_second,
+            restart_fraction: raw.restart_fraction,
             slowed_scale: raw.slowed_scale,
             thresholds: raw.thresholds,
         })
@@ -255,6 +264,8 @@ mod tests {
             carry_capacity_per_strength: 3.0,
             movement_speed: 1.0,
             stamina_pool: 5.0,
+            recovery_per_second: 1.0,
+            restart_fraction: 0.25,
             slowed_scale: 0.7,
             thresholds: LoadThresholds {
                 slowed: 0.6,
@@ -270,6 +281,8 @@ mod tests {
             "carry_capacity_per_strength": 3.0,
             "movement_speed": 1.0,
             "stamina_pool": 5.0,
+            "recovery_per_second": 1.0,
+            "restart_fraction": 0.25,
             "slowed_scale": 0.7,
             "thresholds": {"slowed": 0.6, "no_sprint": 0.8, "cannot_move": 1.0},
         });
@@ -315,6 +328,8 @@ mod tests {
             carry_capacity_per_strength: 3.0,
             movement_speed: 1.0,
             stamina_pool: 5.0,
+            recovery_per_second: 1.0,
+            restart_fraction: 0.25,
             slowed_scale: 0.7,
             thresholds: player().thresholds,
         };
@@ -331,6 +346,85 @@ mod tests {
             ),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn a_recovery_that_is_zero_or_negative_is_refused_naming_its_field() {
+        for recovery in [0.0, -1.0] {
+            let error = sheet("recovery_per_second", serde_json::json!(recovery))
+                .expect_err("a pool that never recovers is refused");
+
+            assert!(error.contains("recovery_per_second"), "{recovery}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_non_finite_recovery_is_refused_naming_its_field() {
+        for recovery in [f32::NAN, f32::INFINITY] {
+            let raw = RawPlayerDef {
+                strength: 10.0,
+                carry_capacity_per_strength: 3.0,
+                movement_speed: 1.0,
+                stamina_pool: 5.0,
+                recovery_per_second: recovery,
+                restart_fraction: 0.25,
+                slowed_scale: 0.7,
+                thresholds: player().thresholds,
+            };
+
+            let error = PlayerDef::try_from(raw).expect_err("a non-finite recovery is refused");
+
+            assert!(
+                error.to_string().contains("recovery_per_second"),
+                "{recovery}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_small_positive_recovery_is_kept() {
+        let loaded = sheet("recovery_per_second", serde_json::json!(0.5))
+            .expect("a positive recovery is valid");
+
+        assert_eq!(loaded.recovery_per_second, 0.5);
+    }
+
+    #[test]
+    fn a_restart_fraction_outside_0_to_1_is_refused_naming_its_field() {
+        for fraction in [-0.1, 1.5] {
+            let error = sheet("restart_fraction", serde_json::json!(fraction))
+                .expect_err("a fraction outside 0 to 1 is refused");
+
+            assert!(error.contains("restart_fraction"), "{fraction}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_non_finite_restart_fraction_is_refused_naming_its_field() {
+        let raw = RawPlayerDef {
+            strength: 10.0,
+            carry_capacity_per_strength: 3.0,
+            movement_speed: 1.0,
+            stamina_pool: 5.0,
+            recovery_per_second: 1.0,
+            restart_fraction: f32::NAN,
+            slowed_scale: 0.7,
+            thresholds: player().thresholds,
+        };
+
+        let error = PlayerDef::try_from(raw).expect_err("NaN is refused");
+
+        assert!(error.to_string().contains("restart_fraction"), "{error}");
+    }
+
+    #[test]
+    fn a_restart_fraction_of_exactly_0_or_1_is_kept() {
+        for fraction in [0.0, 1.0] {
+            let loaded = sheet("restart_fraction", serde_json::json!(fraction))
+                .expect("0 and 1 are the ends of the range");
+
+            assert_eq!(loaded.restart_fraction, fraction as f32);
+        }
     }
 
     #[test]

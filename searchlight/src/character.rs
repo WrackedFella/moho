@@ -77,3 +77,38 @@ fn contribution_line(noun: &str, contribution: &Contribution) -> String {
     };
     format!("{source}: {noun} {change}")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{carrying, flat_floor, mag, rifle_from, test_config};
+    use glam::Vec3;
+
+    fn stamina_rows(kg: f32) -> Vec<String> {
+        let config = carrying(test_config(rifle_from(mag(30, 5)), vec![]), kg);
+        let sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+
+        let screen = character_lists(&sim);
+
+        let list = screen
+            .lists
+            .iter()
+            .find(|list| list.title == "Stamina")
+            .expect("the screen lists stamina");
+        list.rows.iter().map(|row| row.label.clone()).collect()
+    }
+
+    #[test]
+    fn a_no_sprint_load_is_listed_as_capping_stamina_at_zero() {
+        let rows = stamina_rows(25.0);
+
+        assert_eq!(rows, ["Now 0.0 s", "Load: stamina capped at 0.00"]);
+    }
+
+    #[test]
+    fn a_fine_load_does_not_cap_stamina() {
+        let rows = stamina_rows(15.0);
+
+        assert_eq!(rows, ["Now 5.0 s"]);
+    }
+}
