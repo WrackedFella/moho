@@ -591,11 +591,12 @@ mod tests {
     fn the_shipped_arena_has_enough_enemy_spawns_for_the_first_wave() {
         let (_, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 
-        let first_wave = crate::wave::WaveTuning::default().first_size() as usize;
+        let first_wave = crate::wave::WaveTuning::default().first_size();
+        let groups = searchlight_rules::group_sizes(first_wave).len();
 
         assert!(
-            markers.enemy_spawns.len() >= first_wave,
-            "{} enemy spawns for a first wave of {first_wave}",
+            markers.enemy_spawns.len() >= groups,
+            "{} enemy spawns for a first wave of {first_wave} in {groups} groups",
             markers.enemy_spawns.len()
         );
     }

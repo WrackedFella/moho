@@ -26,7 +26,7 @@ use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
 use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::{CarryConfig, Feedback, SearchlightSim, SimConfig};
+use crate::sim::{CarryConfig, Feedback, SearchlightSim, SimConfig, Start};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -334,6 +334,9 @@ pub(crate) fn enemy_tuning() -> EnemyTuning {
         chase_ticks: 600,
         cover_hide_height: 0.9,
         near_miss_radius: 1.5,
+        hearing_range: 20.0,
+        wake_min_ticks: 6,
+        wake_max_ticks: 30,
         seed: 7,
     }
 }
@@ -418,6 +421,24 @@ fn build_arena(
         covers: Vec::new(),
         menu_cameras: Vec::new(),
     })
+}
+
+/// A sim over `arena` that starts with no enemy and then stands one group for each
+/// `(marker, grades)` pair, in order, as the waves do.
+///
+/// # Panics
+/// If a group has no room at its marker.
+pub(crate) fn sim_with_groups(
+    arena: Arc<Arena>,
+    config: SimConfig,
+    groups: &[(usize, &[Grade])],
+) -> SearchlightSim {
+    let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+    for &(marker, grades) in groups {
+        sim.spawn_group(marker, grades)
+            .unwrap_or_else(|error| panic!("the group at marker {marker} has room: {error}"));
+    }
+    sim
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100
