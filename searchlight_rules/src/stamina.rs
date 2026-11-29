@@ -24,7 +24,7 @@ pub struct SprintIntent {
 }
 
 /// How much sprint the player has left, in seconds, and whether an empty pool still holds sprint
-/// back. Sim state, never derived; it joins the save with the rest of the sim (M6).
+/// back. Sim state, never derived: saved with the rest of the sim.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stamina {
     current: f32,
@@ -59,8 +59,7 @@ impl Stamina {
         !self.winded && self.current > 0.0
     }
 
-    /// Whether the player sprints this tick: the one predicate over every sprint condition, which
-    /// later stance rules extend. The key is held, the move is straight forward, the player is
+    /// Whether the player sprints this tick: the one predicate over every sprint condition. The key is held, the move is straight forward, the player is
     /// not leaning, `pool` (the resolved pool) is above 0, and stamina allows it.
     #[must_use]
     pub fn may_sprint(&self, pool: f32, intent: &SprintIntent) -> bool {

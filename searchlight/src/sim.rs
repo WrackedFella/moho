@@ -650,7 +650,7 @@ pub struct SearchlightSim {
     /// Whether the world holds the hip piece after `leaned_volumes`.
     hip_piece_held: bool,
     /// The stance the player wants and the key state that turns presses into it. Simulation
-    /// state; it joins the save with the rest of the sim (M6).
+    /// state, saved with the rest of the sim.
     stance_input: StanceInput,
     stance_tuning: StanceTuning,
     aim_part: BodyPart,

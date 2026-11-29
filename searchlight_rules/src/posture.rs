@@ -166,8 +166,8 @@ pub enum StanceKey {
     Sprint,
 }
 
-/// The stance the player wants, which the body works toward. Sim state, never derived; it joins
-/// the save with the rest of the sim (M6).
+/// The stance the player wants, which the body works toward. Sim state, never derived: it is
+/// saved with the rest of the sim.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StanceIntent {
     wants: Stance,
@@ -234,8 +234,8 @@ pub struct PartPose {
     pub half_extents: Vec3,
 }
 
-/// The six part boxes of `stance`, in [`BodyPart::ALL`] order. The prone row arrives with #982;
-/// no key asks for [`Stance::Prone`] before then, so it reads as the crouched row.
+/// The six part boxes of `stance`, in [`BodyPart::ALL`] order. [`Stance::Prone`] reads as the
+/// crouched row: no key asks for it yet.
 #[must_use]
 pub fn pose(stance: Stance) -> [PartPose; 6] {
     let part = |x: f32, y: f32, half: [f32; 3]| PartPose {
