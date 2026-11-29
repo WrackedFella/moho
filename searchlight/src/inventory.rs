@@ -123,7 +123,7 @@ fn mark_magazines(list: &mut ItemList<MenuAction>, loadout: &Loadout, loading: O
 ///
 /// # Errors
 ///
-/// The status text: "Pick a magazine", "Pick an ammo box" or "Wrong caliber".
+/// The status text: "Pick a magazine", "Pick an ammo box", "Wrong caliber" or "Magazine full".
 pub fn load_command<'a>(
     loadout: &Loadout,
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
@@ -151,12 +151,16 @@ pub fn load_command<'a>(
         return Err("Pick an ammo box");
     };
     match lookup(held.round()).map(|def| &def.kind) {
-        Some(ItemKind::Round(spec)) if magazine.accepts(spec) => Ok(InventoryCommand::Load {
-            magazine: target,
-            from,
-        }),
-        _ => Err("Wrong caliber"),
+        Some(ItemKind::Round(spec)) if magazine.accepts(spec) => {}
+        _ => return Err("Wrong caliber"),
     }
+    if magazine.rounds() >= magazine.capacity() {
+        return Err("Magazine full");
+    }
+    Ok(InventoryCommand::Load {
+        magazine: target,
+        from,
+    })
 }
 
 /// The loot screen, left to right: the player's flat inventory and one container's flat
@@ -1074,6 +1078,136 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
                 "{list:?}: no loading on the loot screen, got {rows:?}"
             );
         }
+    }
+
+    fn round_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
+        use crate::test_support::round_def;
+
+        [
+            ("test_round", round_def("test", 30)),
+            ("test_round_other", round_def("other", 30)),
+        ]
+        .into_iter()
+        .map(|(id, def)| (ItemId::new(id), def))
+        .collect()
+    }
+
+    /// A rig of three slots with `slotted` in slot 1, and the inventory
+    /// [bandage, 17-round magazine, `boxed`].
+    fn player_loading_from(slotted: Magazine, boxed: Item) -> Loadout {
+        let rig = Rig::from_slots(
+            ItemId::new("test_rig"),
+            &rig_spec(3),
+            vec![None, Some(slotted), None],
+        )
+        .expect("three slots for a three-slot spec");
+        Loadout::new(rifle_from(mag(30, 30)), rig).with_inventory(vec![
+            bandage(),
+            Item::Magazine(mag(30, 17)),
+            boxed,
+        ])
+    }
+
+    #[test]
+    fn loading_a_rig_slot_magazine_from_an_inventory_box_names_the_slot_and_the_index() {
+        let defs = round_defs();
+        let loadout =
+            player_loading_from(mag(30, 17), crate::test_support::ammo_box("test_round", 10));
+
+        let command = load_command(
+            &loadout,
+            |id| defs.get(id),
+            (MAGAZINE_SLOTS, 1),
+            (INVENTORY, 2),
+        );
+
+        assert_eq!(
+            command,
+            Ok(InventoryCommand::Load {
+                magazine: Source::MagazineSlot(1),
+                from: 2
+            })
+        );
+    }
+
+    #[test]
+    fn loading_from_a_box_of_another_caliber_says_wrong_caliber() {
+        let defs = round_defs();
+        let loadout = player_loading_from(
+            mag(30, 17),
+            crate::test_support::ammo_box("test_round_other", 10),
+        );
+
+        let command = load_command(
+            &loadout,
+            |id| defs.get(id),
+            (MAGAZINE_SLOTS, 1),
+            (INVENTORY, 2),
+        );
+
+        assert_eq!(command, Err("Wrong caliber"));
+    }
+
+    #[test]
+    fn picking_a_row_that_is_not_an_ammo_box_says_pick_an_ammo_box() {
+        let defs = round_defs();
+        let loadout =
+            player_loading_from(mag(30, 17), crate::test_support::ammo_box("test_round", 10));
+
+        let bandage_row = load_command(
+            &loadout,
+            |id| defs.get(id),
+            (MAGAZINE_SLOTS, 1),
+            (INVENTORY, 0),
+        );
+        let magazine_row = load_command(
+            &loadout,
+            |id| defs.get(id),
+            (MAGAZINE_SLOTS, 1),
+            (INVENTORY, 1),
+        );
+        let slot_row = load_command(
+            &loadout,
+            |id| defs.get(id),
+            (MAGAZINE_SLOTS, 1),
+            (MAGAZINE_SLOTS, 1),
+        );
+
+        assert_eq!(bandage_row, Err("Pick an ammo box"));
+        assert_eq!(magazine_row, Err("Pick an ammo box"));
+        assert_eq!(slot_row, Err("Pick an ammo box"));
+    }
+
+    #[test]
+    fn loading_a_free_slot_row_says_pick_a_magazine() {
+        let defs = round_defs();
+        let loadout =
+            player_loading_from(mag(30, 17), crate::test_support::ammo_box("test_round", 10));
+
+        let command = load_command(
+            &loadout,
+            |id| defs.get(id),
+            (MAGAZINE_SLOTS, 0),
+            (INVENTORY, 2),
+        );
+
+        assert_eq!(command, Err("Pick a magazine"));
+    }
+
+    #[test]
+    fn loading_a_full_magazine_says_magazine_full_and_sends_nothing() {
+        let defs = round_defs();
+        let loadout =
+            player_loading_from(mag(30, 30), crate::test_support::ammo_box("test_round", 10));
+
+        let command = load_command(
+            &loadout,
+            |id| defs.get(id),
+            (MAGAZINE_SLOTS, 1),
+            (INVENTORY, 2),
+        );
+
+        assert_eq!(command, Err("Magazine full"));
     }
 
     #[test]

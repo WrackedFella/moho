@@ -7466,6 +7466,25 @@ mod tests {
     }
 
     #[test]
+    fn a_load_from_a_box_of_another_caliber_loads_nothing_and_ends() {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round_other", 5)],
+        );
+        let before = sim.loadout().clone();
+
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, L);
+        let ended = sim.loading();
+        idle_for(&mut sim, 2 * L);
+
+        assert_eq!(ended, None, "the first step refused and ended the load");
+        assert_eq!(sim.loading(), None);
+        assert_eq!(sim.loadout(), &before);
+    }
+
+    #[test]
     fn a_reload_that_swaps_the_loading_slot_magazine_ends_the_load() {
         let mut sim = loading_sim(
             rifle_with(5),

@@ -1798,6 +1798,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn load_one_from_a_box_before_the_magazine_empties_it_and_keeps_the_magazine_indexed() {
+        let defs = ammo_defs();
+        let other = Item::Other(id("other"));
+        let mut loadout = player(
+            &[None],
+            vec![box_item("ap", 2), other.clone(), partial("m", 1)],
+        );
+
+        let first = loadout.load_one(Source::Inventory(2), 0, |item| defs.get(item));
+        let second = loadout.load_one(Source::Inventory(2), 0, |item| defs.get(item));
+
+        assert_eq!(first, Ok(LoadStep::Loaded));
+        assert_eq!(second, Ok(LoadStep::BoxEmptied));
+        assert_eq!(
+            loadout.inventory(),
+            [other, partial_loaded("m", 1, "ap", 2)],
+            "the box left, the rounds went on top in order"
+        );
+    }
+
     /// A 30-round magazine item `item` holding `rounds` of `ball`, with `added` rounds of
     /// `round` loaded on top.
     fn partial_loaded(item: &str, rounds: u32, round: &str, added: u32) -> Item {

@@ -1426,6 +1426,18 @@ mod tests {
     }
 
     #[test]
+    fn a_carried_round_count_of_zero_is_refused_and_never_makes_an_empty_box() {
+        let items = boxed_items();
+        let def = carrying_rounds(0);
+
+        let resolved = def.resolve(|item| items.get(item));
+        let remains = def.resolve_remains(|item| items.get(item));
+
+        assert!(resolved.is_err(), "{resolved:?}");
+        assert!(remains.is_err(), "{remains:?}");
+    }
+
+    #[test]
     fn a_carried_round_count_above_box_size_is_refused() {
         let items = boxed_items();
 
