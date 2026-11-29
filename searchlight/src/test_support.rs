@@ -313,6 +313,13 @@ pub(crate) fn set_eye_above_centre(config: &mut SimConfig, height: f32) {
     standing.eye_height = height + standing.hull.length / 2.0;
 }
 
+/// Puts `config`'s muzzle on the eye's axis, 0.87 m ahead, for tests of something other than
+/// where the gun sits: a level shot stays level and a round's speed and damage do not depend on a
+/// climb to the crosshair.
+pub(crate) fn muzzle_on_the_eye_axis(config: &mut SimConfig) {
+    config.muzzle = MuzzleOffset::new(0.0, 0.0, 0.87).expect("a muzzle on the axis is in range");
+}
+
 pub(crate) fn set_round_damage(config: &mut SimConfig, damage: u32) {
     config
         .rounds

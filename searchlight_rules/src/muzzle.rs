@@ -24,6 +24,9 @@ pub enum MuzzleError {
     },
 }
 
+/// The farthest the muzzle may sit from the eye along any one axis, in metres.
+const MAX_DISTANCE: f32 = 1.5;
+
 /// Where a weapon's muzzle sits from the eye, in the view frame, in metres.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(try_from = "RawMuzzle")]
@@ -56,6 +59,14 @@ impl MuzzleOffset {
     /// [`MuzzleError`] naming the first field that is not finite or not in `[0, 1.5]`, or
     /// `forward` when it is zero.
     pub fn new(side: f32, down: f32, forward: f32) -> Result<Self, MuzzleError> {
+        for (field, value) in [("side", side), ("down", down), ("forward", forward)] {
+            if !(0.0..=MAX_DISTANCE).contains(&value) {
+                return Err(MuzzleError::OutOfRange { field, value });
+            }
+        }
+        if forward == 0.0 {
+            return Err(MuzzleError::NotAhead { value: forward });
+        }
         Ok(Self {
             side,
             down,
@@ -84,8 +95,8 @@ impl MuzzleOffset {
     /// The muzzle for an eye at `eye` whose view has the unit axes `right`, `up` and `forward`:
     /// `eye + right * side - up * down + forward * forward`.
     #[must_use]
-    pub fn place(self, _eye: Vec3, _right: Vec3, _up: Vec3, _forward: Vec3) -> Vec3 {
-        todo!("MuzzleOffset::place")
+    pub fn place(self, eye: Vec3, right: Vec3, up: Vec3, forward: Vec3) -> Vec3 {
+        eye + right * self.side - up * self.down + forward * self.forward
     }
 }
 
@@ -101,8 +112,9 @@ pub struct Convergence {
 /// The point a round is aimed at: along the crosshair ray from `eye` along `forward`, at the first
 /// hit's distance `hit` but never nearer than `convergence.min`, else at `convergence.fallback`.
 #[must_use]
-pub fn aim_point(_eye: Vec3, _forward: Vec3, _hit: Option<f32>, _convergence: Convergence) -> Vec3 {
-    todo!("aim_point")
+pub fn aim_point(eye: Vec3, forward: Vec3, hit: Option<f32>, convergence: Convergence) -> Vec3 {
+    let distance = hit.map_or(convergence.fallback, |hit| hit.max(convergence.min));
+    eye + forward * distance
 }
 
 #[cfg(test)]

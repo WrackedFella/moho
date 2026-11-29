@@ -14,12 +14,12 @@ use moho_physics::{
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
-    Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Convergence, Flight,
-    FlightBounds, Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach,
-    LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, MuzzleOffset, Place,
-    PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor,
-    Verb, Worn, arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts,
-    load, load_contributions, load_state, resolve,
+    Accuracy, AccuracyTuning, Ballistics, Body, BodyPart, BodyProfile, Contribution, Convergence,
+    Flight, FlightBounds, Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean,
+    LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel,
+    MuzzleOffset, Place, PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel,
+    Stat, VelocityFactor, Verb, Worn, aim_point, arrival_damage, body_pitch, disc_offset,
+    equipment_contributions, leaned_parts, load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -1299,18 +1299,90 @@ impl SearchlightSim {
     fn release_round(&mut self, round: &ItemId, simple: bool) {
         let state = self.player();
         let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
-        let origin = self.leaned_eye(&state);
-        let direction = self.scattered(view.forward);
+        let eye = self.leaned_eye(&state);
         let Some(&RoundStats { ballistics, damage }) = self.round_stats.get(round) else {
             tracing::warn!(%round, "the round has no stats, nothing is fired");
             return;
         };
         let launch = ballistics.through_barrel(self.muzzle_velocity_factor);
-        if simple {
-            let dealt = arrival_damage(damage, ballistics.muzzle_velocity, launch.muzzle_velocity);
-            self.hitscan(origin, direction, state.position, dealt);
+        let dealt = arrival_damage(damage, ballistics.muzzle_velocity, launch.muzzle_velocity);
+
+        let muzzle = self.muzzle_position(eye, view.forward);
+        // A wall between the eye and the muzzle takes the round: the gun is in it or past it.
+        if let Some(strike) = self.shot_along(eye, muzzle - eye, (muzzle - eye).length()) {
+            if simple {
+                self.land_player_shot(
+                    eye,
+                    strike.point,
+                    Some(strike),
+                    state.position,
+                    dealt,
+                    &mut Vec::new(),
+                );
+            } else {
+                // Nothing is hit on the firing tick: the round leaves the eye for the muzzle
+                // and meets the wall on its first step.
+                let direction = (muzzle - eye).normalize_or(view.forward);
+                self.fly_round(eye, direction, &launch, ballistics, damage, state.position);
+            }
             return;
         }
+
+        let aim_hit = self.shot_along(eye, view.forward, self.bounds.reach());
+        let aim = aim_point(
+            eye,
+            view.forward,
+            aim_hit.map(|strike| strike.distance),
+            self.config().convergence,
+        );
+        let direction = self.scattered((aim - muzzle).normalize_or(view.forward));
+        if simple {
+            self.hitscan(muzzle, direction, state.position, dealt);
+        } else {
+            self.fly_round(
+                muzzle,
+                direction,
+                &launch,
+                ballistics,
+                damage,
+                state.position,
+            );
+        }
+    }
+
+    /// Where the player's muzzle is: the configured offset from `eye` in the view looking along
+    /// `forward`, rolled with the lean.
+    fn muzzle_position(&self, eye: Vec3, forward: Vec3) -> Vec3 {
+        let (right, up) = aim_basis(forward);
+        let (sin, cos) = sin_cos(self.lean.roll(&self.lean_tuning));
+        self.config()
+            .muzzle
+            .place(eye, right * cos - up * sin, up * cos + right * sin, forward)
+    }
+
+    /// What the world strikes within `range` of `origin` along `direction`, ignoring the player.
+    fn shot_along(&self, origin: Vec3, direction: Vec3, range: f32) -> Option<Strike> {
+        resolve_shot(
+            &self.world,
+            ShotRay {
+                origin,
+                direction,
+                range,
+                ignore: Some(self.player),
+            },
+        )
+    }
+
+    /// Puts a round in the air at `origin` along `direction`, fired from `from`.
+    fn fly_round(
+        &mut self,
+        origin: Vec3,
+        direction: Vec3,
+        launch: &Ballistics,
+        ballistics: Ballistics,
+        damage: u32,
+        from: Vec3,
+    ) {
         let id = self.next_round_id;
         self.next_round_id = id.wrapping_add(1);
         self.traces.push(RoundTrace {
@@ -1322,11 +1394,11 @@ impl SearchlightSim {
         });
         self.rounds.push(RoundInFlight {
             id,
-            flight: Flight::fired(origin, direction, &launch),
+            flight: Flight::fired(origin, direction, launch),
             ballistics,
             damage,
             shooter: Some(self.player),
-            from: state.position,
+            from,
             near_missed: Vec::new(),
         });
     }
@@ -2624,6 +2696,7 @@ mod tests {
                 .find(|v| v.tag == tag.into())
                 .expect("a volume per part");
             let mut config = test_config(rifle_with(5), vec![]);
+            crate::test_support::muzzle_on_the_eye_axis(&mut config);
             crate::test_support::set_eye_above_centre(&mut config, volume.offset.y);
             let mut sim = SearchlightSim::new(
                 flat_floor(),
@@ -4458,8 +4531,10 @@ mod tests {
             ..idle()
         };
 
-        let health =
-            dummy_health_after_a_shot(2.0, BodyPart::Head, with_round(slow, 30), heavy_gravity);
+        let mut config = with_round(slow, 30);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
+
+        let health = dummy_health_after_a_shot(2.0, BodyPart::Head, config, heavy_gravity);
 
         assert_eq!(
             health, 70,
@@ -4589,13 +4664,21 @@ mod tests {
         }
     }
 
+    /// Where the player's muzzle is now, as a shot fired this tick leaves it.
+    fn muzzle_of(sim: &SearchlightSim) -> Vec3 {
+        let state = sim.player();
+        let forward = first_person_view(&state, &state, 1.0, (0.0, 0.0)).forward;
+        sim.muzzle_position(sim.player_eye(), forward)
+    }
+
     #[test]
     fn a_round_fired_this_tick_is_traced_at_the_muzzle() {
         let mut sim = dummy_ahead(300.0, BodyPart::Torso, with_ball(BALL));
 
         sim.tick(&pull(), DT);
 
-        let muzzle = sim.player_eye();
+        let muzzle = muzzle_of(&sim);
+        let toward_the_dummy = (sim.player_eye() + Vec3::Z * 300.0 - muzzle).normalize();
         let &[trace] = sim.round_traces() else {
             panic!("expected one trace: {:?}", sim.round_traces());
         };
@@ -4603,7 +4686,7 @@ mod tests {
         assert_eq!(trace.to, muzzle);
         assert!(!trace.ended);
         assert!(
-            trace.heading.normalize().distance(Vec3::Z) < 1e-3,
+            trace.heading.normalize().distance(toward_the_dummy) < 1e-3,
             "{:?}",
             trace.heading
         );
@@ -4665,7 +4748,8 @@ mod tests {
         let mut sim =
             SearchlightSim::new(world_with(&[floor, wall]), Vec3::ZERO, &[], with_ball(BALL));
         sim.tick(&pull(), DT);
-        let muzzle = sim.player_eye();
+        let muzzle = muzzle_of(&sim);
+        let crosshair_point = Vec3::new(sim.player_eye().x, sim.player_eye().y, 3.0);
 
         sim.tick(&idle(), DT);
 
@@ -4679,7 +4763,13 @@ mod tests {
             "ended at {:?}, not on the wall's face",
             trace.to
         );
-        assert!(trace.heading.normalize().distance(Vec3::Z) < 1e-2);
+        assert!(
+            trace
+                .heading
+                .normalize()
+                .distance((crosshair_point - muzzle).normalize())
+                < 1e-2
+        );
         sim.tick(&idle(), DT);
         assert_eq!(sim.round_traces(), [], "the trace outlived its tick");
     }
@@ -4851,6 +4941,7 @@ mod tests {
                 &[Vec3::new(-40.0, 0.0, 20.0)],
             );
             let mut config = standing_config();
+            crate::test_support::muzzle_on_the_eye_axis(&mut config);
             config.enemy.patrol_speed = 4.0;
             crate::test_support::set_eye_above_centre(
                 &mut config,
@@ -5171,6 +5262,7 @@ mod tests {
         let enemy = Vec3::new(0.9, 0.0, 0.0);
         let arena = arena_on(100.0, &[], Vec3::ZERO, &[enemy], &[enemy]);
         let mut config = standing_config();
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         config.enemy.near_miss_radius = 1.0;
         let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
         sim.spawn_enemy(0, Grade::Novice)
@@ -7080,6 +7172,7 @@ mod dummy_pose_tests {
             .find(|v| v.tag == torso.into())
             .expect("a torso volume");
         let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         crate::test_support::set_eye_above_centre(&mut config, volume.offset.y);
         let mut sim = SearchlightSim::new(
             flat_floor(),
@@ -7157,6 +7250,7 @@ mod adversarial_tests {
     fn a_shot_at_the_second_dummys_head_damages_only_that_dummy() {
         let head = volume_of(1, BodyPart::Head);
         let mut config = test_config(rifle_with(5), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         crate::test_support::set_eye_above_centre(&mut config, head.offset.y);
         let mut sim = SearchlightSim::new(
             flat_floor(),
@@ -7513,6 +7607,7 @@ mod hit_volume_and_cooldown_tests {
     /// offset `x`, reports a hit.
     fn level_shot_hits(eye_height: f32, x: f32, distance: f32) -> bool {
         let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         crate::test_support::set_eye_above_centre(&mut config, eye_height);
         let mut sim = SearchlightSim::new(
             flat_floor(),
@@ -9067,6 +9162,7 @@ mod enemy_tests {
 
     fn head_aiming_cover_config() -> SimConfig {
         let mut config = cover_config();
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         config.enemy_aim_at = BodyPart::Head;
         config
     }
@@ -10186,6 +10282,7 @@ mod player_spread_tests {
 
     fn config() -> SimConfig {
         let mut config = test_config(rifle_from(mag(400, 400)), vec![]);
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
         config.move_settings.max_speed = WALK_SPEED;
         config.move_settings.friction = 100.0;
         // Enough to reach full speed in one tick, so a ratio is the one asked for from tick 1.
@@ -10877,8 +10974,8 @@ mod muzzle_tests {
         assert_eq!(struck.len(), 1, "{feedback:?}");
         // The test round leaves at 940 m/s and the 1/s drag sheds under 5% over 20 m, so it
         // never travels slower than this on the way; the longest flight gives the largest drop.
-        const SLOWEST_SPEED: f32 = 900.0;
-        let drop = 0.5 * 18.0 * (distance / SLOWEST_SPEED).powi(2);
+        let slowest_speed = 900.0_f32;
+        let drop = 0.5 * 18.0 * (distance / slowest_speed).powi(2);
         assert!(
             (struck[0].x - eye.x).abs() < 0.01,
             "off the crosshair sideways: {:?}",
@@ -11038,11 +11135,11 @@ mod muzzle_tests {
 
         sim.tick(&pull(false), DT);
 
-        // Hand-computed: at yaw 90 degrees the view faces +X, so right (forward x Y) is -Z; the
+        // Hand-computed: at yaw 90 degrees the view faces +X, so right (forward x Y) is +Z; the
         // pitch tips forward up and the view's up back toward -X.
         let (sin, cos) = (pitch.sin(), pitch.cos());
         let forward = Vec3::new(cos, sin, 0.0);
-        let right = Vec3::new(0.0, 0.0, -1.0);
+        let right = Vec3::new(0.0, 0.0, 1.0);
         let up = Vec3::new(-sin, cos, 0.0);
         let expected =
             eye + right * offset.side() - up * offset.down() + forward * offset.forward();

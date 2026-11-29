@@ -75,13 +75,7 @@ pub struct RifleDef {
     #[serde(default)]
     pub muzzle_velocity_factor: VelocityFactor,
     /// Where the muzzle sits from the eye.
-    #[serde(default = "unspecified_muzzle")]
     pub muzzle: MuzzleOffset,
-}
-
-/// What a definition that names no muzzle gets, until the field is required.
-fn unspecified_muzzle() -> MuzzleOffset {
-    MuzzleOffset::new(0.10, 0.29, 0.87).expect("the placeholder offset is in range")
 }
 
 #[cfg(test)]
@@ -96,6 +90,7 @@ mod tests {
             "fire": "semi_auto",
             "cooldown_ticks": 6,
             "reload_ticks": 120,
+            "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
             "charge_ticks": 30
         })
     }
