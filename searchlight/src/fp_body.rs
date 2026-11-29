@@ -9,7 +9,7 @@ use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
 use moho_level::humanoid::Bone;
 use searchlight_rules::{
     BodyPart, HeldBodyTuning, HeldClip, Lean, LeanReach, LeanSide, LeanTuning, PartOffset,
-    body_pitch, held_clip, leaned_parts, pin_offset,
+    body_pitch, head_spot, held_clip, leaned_parts, pin_offset,
 };
 use thiserror::Error;
 
@@ -20,7 +20,7 @@ use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_WALK_SPEED};
 
 /// How near the eye any bone but the head may come, in metres: more than twice the near plane.
-pub const CLEARANCE: f32 = 0.11;
+pub const CLEARANCE: f32 = 0.12;
 
 /// The spine bones the aim pitch is shared over, those a model has, bottom first.
 const AIM_BONES: [&str; 3] = ["spine_01", "spine_02", "spine_03"];
@@ -186,7 +186,7 @@ impl FramePose {
 
 /// The pose a frame draws: a clone of the sim's `animator` at `drawn.pitch` through the body's
 /// pitch limit, the upper body leaned like the hit volumes, and the whole body moved so its head
-/// bone sits under `drawn.eye`. `animator` is not changed.
+/// bone sits just behind `drawn.eye` ([`head_spot`]). `animator` is not changed.
 ///
 /// # Panics
 /// When `model` lacks `pelvis`, `spine_01` or `head`; [`crate::body::check`] refuses such a body.
@@ -206,8 +206,14 @@ pub fn frame_pose(
     let standing =
         Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
     let head = standing.transform_point3(nodes[head].translation.into());
-    let root = Affine3A::from_translation(pin_offset(head, drawn.eye)) * standing;
+    let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), held);
+    let root = Affine3A::from_translation(pin_offset(head, spot)) * standing;
     FramePose { root, nodes }
+}
+
+/// The unit view direction at `yaw` and `pitch` (positive up); the body faces +Z at yaw 0.
+fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
+    Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch) * Vec3::Z
 }
 
 /// Lays `lean` over `nodes`, the posed nodes of `model` whose head bone is node `head`:
@@ -330,7 +336,7 @@ const BOB_RUN: [Stretch; 7] = [
 /// How far a bone may move from its rest length to its parent, in metres.
 const STRETCH_TOLERANCE: f32 = 1e-3;
 
-/// How far the head bone may sit from under the eye, in metres.
+/// How far the head bone may sit from its spot just behind the eye, in metres.
 const HEAD_TOLERANCE: f32 = 1e-3;
 
 /// What the head bob check found wrong with a body.
@@ -359,8 +365,8 @@ pub enum BobFault {
         /// Its length in the pose, in metres.
         posed: f32,
     },
-    /// The head bone is not under the eye.
-    #[error("tick {tick}: {bone} is {gap:.4} m from under the eye")]
+    /// The head bone is not at its spot just behind the eye.
+    #[error("tick {tick}: {bone} is {gap:.4} m from its spot behind the eye")]
     HeadOffEye {
         /// The tick of the run.
         tick: u32,
@@ -374,7 +380,7 @@ pub enum BobFault {
 /// Replays `run` on `model` (walk, lean left and right, pitch at 0, the up limit and the down
 /// limit, head bob at 100 %) and checks every tick's frame pose against the drawn eye: no bone
 /// stretches, no bone but `head` is within [`CLEARANCE`] of the eye, and the head bone is within
-/// 1 mm of the eye horizontally. The player walks at the shipped speed, slowed by a held lean as
+/// 1 mm of its spot just behind the eye horizontally. The player walks at the shipped speed, slowed by a held lean as
 /// in the sim, and the body plays the clip the sim would pick for it.
 ///
 /// # Errors
@@ -415,7 +421,8 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
                     lean,
                 };
                 let pose = frame_pose(model, &animator, &drawn, &run.held, &run.lean);
-                check_tick(model, &pose, drawn.eye, tick)?;
+                let spot = head_spot(drawn.eye, view_forward(0.0, pitch), &run.held);
+                check_tick(model, &pose, drawn.eye, spot, tick)?;
                 tick += 1;
             }
         }
@@ -446,7 +453,13 @@ pub(crate) fn play_for_speed(
 
 /// Checks one tick's `pose` against `eye`. Lengths are checked from the pelvis down, below the
 /// clip's root motion; clearance covers every node but the head.
-fn check_tick(model: &Model, pose: &FramePose, eye: Vec3, tick: u32) -> Result<(), BobFault> {
+fn check_tick(
+    model: &Model,
+    pose: &FramePose,
+    eye: Vec3,
+    spot: Vec3,
+    tick: u32,
+) -> Result<(), BobFault> {
     let nodes = model.nodes();
     let pelvis = bone(model, Bone::Pelvis);
     // The one joint the stretch rule lets open: the lean slides the upper body rigidly off the
@@ -485,7 +498,7 @@ fn check_tick(model: &Model, pose: &FramePose, eye: Vec3, tick: u32) -> Result<(
         }
     }
     let at = Vec3::from(pose.world(head).translation);
-    let gap = (at - eye).with_y(0.0).length();
+    let gap = (at - spot).with_y(0.0).length();
     if gap > HEAD_TOLERANCE {
         return Err(BobFault::HeadOffEye {
             tick,
@@ -810,9 +823,10 @@ mod tests {
         let pose = posed(&model, &animator, &drawn);
 
         let head = pose.world(node(&model, "head")).translation;
-        // Facing yaw 0.7 the body's forward is (sin 0.7, 0, cos 0.7); the head sits EYE_AHEAD
-        // behind the eye along it.
-        let spot = drawn.eye - Vec3::new(0.7_f32.sin(), 0.0, 0.7_f32.cos()) * EYE_AHEAD;
+        // At yaw 0.7 and pitch 0.3 the view's level part is cos 0.3 * (sin 0.7, 0, cos 0.7); the
+        // head sits EYE_AHEAD back along it.
+        let spot =
+            drawn.eye - Vec3::new(0.7_f32.sin(), 0.0, 0.7_f32.cos()) * 0.3_f32.cos() * EYE_AHEAD;
         assert!((head.x - spot.x).abs() < 1e-3, "{head:?} vs {spot:?}");
         assert!((head.z - spot.z).abs() < 1e-3, "{head:?} vs {spot:?}");
         let rest_y = |name: &str| model.node(name).expect("a bone").rest.translation.y;

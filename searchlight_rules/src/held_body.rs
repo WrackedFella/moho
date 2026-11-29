@@ -43,13 +43,13 @@ pub fn body_pitch(view_pitch: f32, tuning: &HeldBodyTuning) -> f32 {
     view_pitch.clamp(-tuning.down_limit, tuning.up_limit)
 }
 
-/// Where the head bone sits for an eye at `eye` looking along `forward`: `tuning.eye_ahead` behind
-/// the eye along the level part of `forward`, at the eye's height. A `forward` with no level part
-/// (straight up or down) leaves the spot at the eye.
+/// Where the head bone sits, horizontally, for an eye at `eye` looking along the unit `forward`:
+/// the eye sits `tuning.eye_ahead` ahead of the skull's centre along the view, so the spot is that
+/// far back along the view's level part. Looking level it is the whole distance; looking straight
+/// up or down the eye is over the head bone. The spot is at the eye's height.
 #[must_use]
 pub fn head_spot(eye: Vec3, forward: Vec3, tuning: &HeldBodyTuning) -> Vec3 {
-    let level = Vec3::new(forward.x, 0.0, forward.z).normalize_or_zero();
-    eye - level * tuning.eye_ahead
+    eye - Vec3::new(forward.x, 0.0, forward.z) * tuning.eye_ahead
 }
 
 /// The horizontal vector that moves a body whose posed head bone is at `head` so the bone sits
@@ -145,7 +145,7 @@ mod tests {
         }
 
         #[test]
-        fn head_spot_is_eye_ahead_behind_the_eye_along_the_level_forward(
+        fn head_spot_is_eye_ahead_back_along_the_view_level_part(
             eye in (-50.0f32..50.0, -5.0f32..5.0, -50.0f32..50.0),
             yaw in -3.1f32..3.1,
             pitch in -1.5f32..1.5,
@@ -160,7 +160,8 @@ mod tests {
 
             prop_assert!((spot.y - eye.y).abs() < 1e-5, "{spot:?} vs {eye:?}");
             let back = eye - spot;
-            prop_assert!((back - level * ahead).length() < 1e-4, "{back:?} vs {:?}", level * ahead);
+            let expected = level * pitch.cos() * ahead;
+            prop_assert!((back - expected).length() < 1e-4, "{back:?} vs {expected:?}");
         }
     }
 }

@@ -10227,8 +10227,8 @@ mod tests {
             }
             let (view, _, eye) = renderer.camera.expect("a frame began");
             let forward = view.inverse().transform_vector3(Vec3::NEG_Z);
-            let flat = Vec3::new(forward.x, 0.0, forward.z).normalize();
-            let spot = eye - flat * crate::tuning::SHIPPED_HELD_BODY.eye_ahead;
+            let level = Vec3::new(forward.x, 0.0, forward.z);
+            let spot = eye - level * crate::tuning::SHIPPED_HELD_BODY.eye_ahead;
             let head = bone_in_world(&models, &renderer, "head").translation;
             assert!(
                 (head.x - spot.x).abs() < 1e-3 && (head.z - spot.z).abs() < 1e-3,
