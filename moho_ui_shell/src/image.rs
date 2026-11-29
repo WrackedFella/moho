@@ -72,8 +72,8 @@ impl ScreenImages {
         self.placed.retain(|placed| placed.image != id);
     }
 
-    /// Replaces the placed images, refusing an unknown id or a size that is not finite and
-    /// positive; a refused list leaves none placed.
+    /// Replaces the placed images, refusing an unknown id, a size that is not finite and
+    /// positive, or an alpha outside `0..=1`; a refused list leaves none placed.
     pub(crate) fn set(&mut self, images: Vec<ScreenImage>) -> Result<(), ScreenImageError> {
         self.placed.clear();
         for (index, placed) in images.iter().enumerate() {
@@ -87,6 +87,12 @@ impl ScreenImages {
                 return Err(ScreenImageError::BadSize {
                     index,
                     size: placed.size,
+                });
+            }
+            if !(0.0..=1.0).contains(&placed.alpha) {
+                return Err(ScreenImageError::BadAlpha {
+                    index,
+                    alpha: placed.alpha,
                 });
             }
         }
@@ -104,7 +110,7 @@ impl ScreenImages {
         let painter = ctx.layer_painter(text::screen_layer());
         let screen = ctx.content_rect();
         let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-        for placed in &self.placed {
+        for placed in self.placed.iter().filter(|placed| placed.alpha > 0.0) {
             let texture = self
                 .textures
                 .get(&placed.image)
@@ -114,7 +120,8 @@ impl ScreenImages {
                 align.pos_in_rect(&screen) + egui::Vec2::from(placed.offset),
                 egui::Vec2::from(placed.size),
             );
-            painter.image(texture.id(), rect, full, egui::Color32::WHITE);
+            let tint = egui::Color32::WHITE.gamma_multiply(placed.alpha);
+            painter.image(texture.id(), rect, full, tint);
         }
     }
 

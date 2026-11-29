@@ -79,7 +79,7 @@ impl<G, A> UiShell<G, A> {
     pub fn cursor_moved(&mut self, physical: [f64; 2], scale: f64) {
         self.cursor = [(physical[0] / scale) as f32, (physical[1] / scale) as f32];
         if !self.console.is_open() {
-            let size = self.window_points();
+            let size = self.screen_points();
             if self.menu.is_dragging() {
                 self.menu.drag(self.cursor, size);
             } else {
@@ -91,11 +91,6 @@ impl<G, A> UiShell<G, A> {
     /// The window's size in logical points, so a game projects into and places on the same
     /// screen the shell paints; 1280 by 720 when no window is attached.
     pub fn screen_points(&self) -> [f32; 2] {
-        self.window_points()
-    }
-
-    /// The window's size in logical points; 1280 by 720 when no window is attached.
-    fn window_points(&self) -> [f32; 2] {
         match &self.window {
             Some(window) => {
                 let size = window.inner_size().to_logical::<f32>(window.scale_factor());
@@ -187,14 +182,14 @@ impl<G, A> UiShell<G, A> {
         Ok(())
     }
 
-    /// Paints the queued images, screen text, menu and console into `ctx`, which the caller owns
+    /// Paints the queued shapes, images, screen text, menu and console into `ctx`, which the caller owns
     /// because a test or probe harness has its own egui context.
     ///
     /// Queued images are uploaded to the shell's own context, so only a call with that context
     /// draws them. A call with any other context must leave the image queue empty. The queued
     /// text and images stay queued: only `ui_frame` clears them.
     pub fn paint(&mut self, ctx: &egui::Context) {
-        // Game images, then game text, then the menu, so the console paints over all.
+        // Game shapes, then images, then text, then the menu, so the console paints over all.
         shape::paint(ctx, &self.shapes);
         self.images.paint(ctx);
         text::paint(ctx, &self.texts);
@@ -257,7 +252,7 @@ impl<G, A: Clone> UiShell<G, A> {
             return routing;
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
-            let size = self.window_points();
+            let size = self.screen_points();
             let under = self.menu.lists_row_at(self.cursor, size);
             // The first press's hold must still exist: a double click is its second press.
             let double = match (self.last_press, under) {
@@ -275,7 +270,7 @@ impl<G, A: Clone> UiShell<G, A> {
                 .filter(|_| !double && self.menu.lists_holding())
                 .map(|row| (at, row));
         } else if input == Input::Mouse(MouseButton::Left) && !pressed {
-            let size = self.window_points();
+            let size = self.screen_points();
             let before = self.menu.pending_events();
             self.menu.left_release(self.cursor, size);
             if self.menu.pending_events() > before {
@@ -283,7 +278,7 @@ impl<G, A: Clone> UiShell<G, A> {
                 self.last_press = None;
             }
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
-            let size = self.window_points();
+            let size = self.screen_points();
             self.menu.right_click(self.cursor, size);
         } else {
             self.menu.on_key(input, pressed, repeat);
@@ -321,7 +316,7 @@ impl<G, A: Clone> UiShell<G, A> {
                 MouseScrollDelta::LineDelta(_, y) => -y * WHEEL_LINE_ROWS,
                 MouseScrollDelta::PixelDelta(position) => -(position.y as f32) / WHEEL_ROW_POINTS,
             });
-            let size = self.window_points();
+            let size = self.screen_points();
             self.menu.hover(self.cursor, size);
             return Routing::Menu;
         }
@@ -406,6 +401,7 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
         let input = self.take_input(size_in_pixels);
         if !self.console.is_open()
             && self.texts.is_empty()
+            && self.shapes.is_empty()
             && !self.images.has_work()
             && !self.menu.is_open()
         {
@@ -414,6 +410,7 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
         let context = self.context.clone();
         let output = context.run_ui(input, |ui| self.paint(ui.ctx()));
         self.texts.clear();
+        self.shapes.clear();
         self.images.end_frame();
         // Platform output is dropped: handing it to egui-winit would show the cursor the game
         // grabbed. Copy, IME and cursor icons in the console go with it.
