@@ -81,6 +81,12 @@ has_clone() {
     [ -e "$DEST/.git" ]
 }
 
+# clone_head: the clone's HEAD commit, or nothing when there is no clone.
+clone_head() {
+    has_clone || return 0
+    git -C "$DEST" rev-parse HEAD 2>/dev/null || true
+}
+
 cmd_fetch() {
     parse_options "$@"
     setup_credentials
@@ -92,7 +98,7 @@ cmd_fetch() {
     trap 'rm -f "$ERRF"' EXIT
 
     if has_clone; then
-        head=$(git -C "$DEST" rev-parse HEAD 2>/dev/null)
+        head=$(clone_head)
         changes=$(git -C "$DEST" status --porcelain --untracked-files=all 2>/dev/null)
         if [ -n "$changes" ]; then
             echo "assets-fetch: $DEST has local changes; not touching them:" >&2
@@ -142,10 +148,7 @@ cmd_play_args() {
         echo "no art fetched, playing on placeholders; run \`just assets-fetch\`" >&2
         exit 0
     fi
-    head=""
-    if has_clone; then
-        head=$(git -C "$DEST" rev-parse HEAD 2>/dev/null)
-    fi
+    head=$(clone_head)
     if [ "$head" != "$COMMIT" ]; then
         echo "art in $DEST is not at the pinned commit (has ${head:-unknown}, lock says $COMMIT); run \`just assets-fetch\`" >&2
     fi
@@ -190,7 +193,7 @@ st_expect_rc() {
     fi
 }
 
-# st_expect_text FILE... -- NEEDLE: the needle must appear in at least one file.
+# st_expect_in_output NEEDLE: the needle must appear in stdout or stderr of the last run.
 st_expect_in_output() {
     needle=$1
     if ! cat "$OUT" "$ERR" | grep -F -q -- "$needle"; then
