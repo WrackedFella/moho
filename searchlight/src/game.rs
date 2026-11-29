@@ -10400,9 +10400,14 @@ mod tests {
 
     #[test]
     fn a_shot_raises_the_drawn_rifle_and_it_settles_back() {
+        // The body's idle animation moves the rifle with time, so the shot rifle is compared with
+        // a control that takes the same ticks and never fires.
         let (mut game, models) = held_game();
         let mut renderer = HeldRenderer::default();
         let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let (mut control, control_models) = held_game();
+        let mut control_renderer = HeldRenderer::default();
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
         let idle = SearchlightCommand::default();
         let fire = SearchlightCommand {
             fire: true,
@@ -10410,18 +10415,20 @@ mod tests {
         };
         for _ in 0..5 {
             tick_with(&mut game, &mut clock, &idle);
+            tick_with(&mut control, &mut control_clock, &idle);
         }
-        held_frame(&mut game, &mut renderer, 1.0);
-        let level = muzzle_in_world(&models, &renderer);
 
         tick_with(&mut game, &mut clock, &fire);
+        tick_with(&mut control, &mut control_clock, &idle);
         held_frame(&mut game, &mut renderer, 1.0);
+        held_frame(&mut control, &mut control_renderer, 1.0);
         let kicked = muzzle_in_world(&models, &renderer);
+        let level = muzzle_in_world(&control_models, &control_renderer);
 
         assert!(game.sim().player_kick() > 0.0, "the shot kicked the view");
         assert!(
             kicked.y > level.y + 1e-3,
-            "the rifle did not rise with the view: {level:?} then {kicked:?}"
+            "the rifle did not rise with the view: {level:?} without a shot, {kicked:?} after one"
         );
         let settle = (test_config(rifle_from(mag(30, 5)), vec![])
             .accuracy
@@ -10431,18 +10438,11 @@ mod tests {
             + 2;
         for _ in 0..settle {
             tick_with(&mut game, &mut clock, &idle);
-        }
-        held_frame(&mut game, &mut renderer, 1.0);
-        let settled = muzzle_in_world(&models, &renderer);
-        // The body's idle animation moves the rifle with time, so the settled rifle is compared
-        // with one that took the same ticks and never fired.
-        let (mut control, control_models) = held_game();
-        let mut control_renderer = HeldRenderer::default();
-        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
-        for _ in 0..5 + 1 + settle {
             tick_with(&mut control, &mut control_clock, &idle);
         }
+        held_frame(&mut game, &mut renderer, 1.0);
         held_frame(&mut control, &mut control_renderer, 1.0);
+        let settled = muzzle_in_world(&models, &renderer);
         let unshot = muzzle_in_world(&control_models, &control_renderer);
         assert!(
             settled.distance(unshot) < 1e-4,
