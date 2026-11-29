@@ -383,6 +383,9 @@ fn lean_volumes(upright: &[HitVolume; 6], lean: Lean, tuning: &LeanTuning) -> [H
 /// shot from the front or back meets any of those parts before the piece.
 const HIP_PIECE_DEPTH_MARGIN: f32 = 0.01;
 
+/// The smallest half extent a hip piece may have, in metres, to be worth holding.
+const MIN_HIP_PIECE_HALF: f32 = 1e-3;
+
 /// The seventh hit volume of a player who is not upright, reported as torso, spanning the hip
 /// band that `volumes` (the six posed volumes in [`BodyPart::ALL`] order) leave open: across
 /// from the outer edge of one leg to the other, up from the lower of the legs' tops and the
@@ -448,7 +451,11 @@ fn hip_piece(volumes: &[HitVolume; 6]) -> HitVolume {
 fn player_world_volumes(leaned: &[HitVolume; 6], lean: Lean, posed: bool) -> Vec<HitVolume> {
     let mut volumes = leaned.to_vec();
     if lean.amount() != 0.0 || posed {
-        volumes.push(hip_piece(leaned));
+        let piece = hip_piece(leaned);
+        // A body lying along the facing leaves no hip band: the piece would be flat or inverted.
+        if piece.half_extents.min_element() > MIN_HIP_PIECE_HALF {
+            volumes.push(piece);
+        }
     }
     volumes
 }
@@ -495,6 +502,9 @@ impl StanceInput {
         let mut intent = self.intent;
         if command.crouch {
             intent = intent.press(StanceKey::Crouch);
+        }
+        if command.prone {
+            intent = intent.press(StanceKey::Prone);
         }
         if command.movement.jump && !self.jump_held {
             intent = intent.press(StanceKey::Jump);
@@ -894,7 +904,10 @@ impl SearchlightSim {
                 spawn,
                 enemy,
                 config.body,
-                config.character_body,
+                CharacterBody {
+                    prone: None,
+                    ..config.character_body
+                },
             ));
         }
         // Index the new hit volumes so the first tick's rays can strike them.
@@ -1035,7 +1048,11 @@ impl SearchlightSim {
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
         let movement = self.stance_input.command(command, self.is_standing());
-        let before = self.player().stance;
+        let before_state = self.player();
+        let before = before_state.stance;
+        // A leg running toward a stance two steps from the wish is waited out, not refused.
+        let waiting = before_state.from != before_state.stance
+            && self.stance_input.intent.wants() != posture(before_state.from);
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command, pool);
@@ -1053,8 +1070,10 @@ impl SearchlightSim {
         self.world
             .move_character(self.player, &movement, &settings, dt)
             .expect("the sim never removes the player");
-        self.stance_input
-            .refuse(posture(before), posture(self.player().stance));
+        if !waiting {
+            self.stance_input
+                .refuse(posture(before), posture(self.player().stance));
+        }
         // Before the world steps, which is when volumes take effect, so the volumes follow the
         // body through its stance legs.
         self.apply_player_volumes();
@@ -2340,6 +2359,13 @@ impl SearchlightSim {
                 source: SourceLabel::Stance,
                 stat: Stat::MovementSpeed,
                 verb: Verb::Scale(self.stance_tuning.crouch_speed_factor),
+            });
+        }
+        if self.player().stance == moho_physics::Stance::Prone {
+            contributions.push(Contribution {
+                source: SourceLabel::Stance,
+                stat: Stat::MovementSpeed,
+                verb: Verb::Scale(self.stance_tuning.crawl_speed_factor),
             });
         }
         CarrySheet {
@@ -10050,10 +10076,13 @@ mod tests {
             (state.stance, state.from),
             (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch)
         );
+        // Measured from the body's own feet (the hull centre less its height), since a long crawl
+        // leaves the hull resting a skin above the floor.
+        let feet = state.position.y - sim.hull_centre_height(state.stance);
+        let eye_over_the_feet = sim.player_eye().y - feet;
         assert!(
-            (sim.player_eye().y - CROUCHED_EYE).abs() < EYE_TOLERANCE,
-            "the eye is at crouched height, got {}",
-            sim.player_eye().y
+            (eye_over_the_feet - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at crouched height over the feet, got {eye_over_the_feet}"
         );
     }
 
@@ -10538,6 +10567,8 @@ mod tests {
 
     #[test]
     fn a_ray_at_the_head_of_the_blended_pose_hits_it_on_every_tick_of_a_leg() {
+        type Beginning = Option<fn() -> SearchlightSim>;
+
         /// A prone-tuned player at rest crouched.
         fn crouched_for_prone() -> SearchlightSim {
             let mut sim = settled_for_prone_on(flat_floor());
@@ -10549,7 +10580,7 @@ mod tests {
         let mut sim = settled_on(flat_floor());
         // (a player to start the row from, or `None` to go on with the last row's, the press, the
         // stance the leg goes to, the ticks of the leg)
-        let rows: [(Option<fn() -> SearchlightSim>, _, _, _); 4] = [
+        let rows: [(Beginning, _, _, _); 4] = [
             (
                 None,
                 crouch_press(),

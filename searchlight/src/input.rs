@@ -98,7 +98,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Character => const { &[Binding::key(Key::K)] },
             SearchlightAction::Sprint => const { &[Binding::key(Key::Shift)] },
             SearchlightAction::Crouch => const { &[Binding::key(Key::C)] },
-            SearchlightAction::Prone => const { &[Binding::key(Key::F9)] },
+            SearchlightAction::Prone => const { &[Binding::key(Key::Z)] },
             SearchlightAction::Aim => const { &[Binding::mouse(MouseButton::Right)] },
         }
     }

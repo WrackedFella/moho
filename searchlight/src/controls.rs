@@ -415,13 +415,13 @@ mod tests {
         let outcome = draft.capture(
             SearchlightAction::CheckMagazine,
             Slot::Primary,
-            Input::Key(Key::Z),
+            Input::Key(Key::V),
         );
 
         assert_eq!(outcome, Capture::Set);
         assert_eq!(
             draft.bindings().get(SearchlightAction::CheckMagazine),
-            [Binding::key(Key::Z)]
+            [Binding::key(Key::V)]
         );
     }
 
@@ -448,14 +448,14 @@ mod tests {
         let mut draft = ControlsDraft::new(&bindings);
 
         let untouched = draft.bindings();
-        let outcome = draft.capture(SearchlightAction::Jump, Slot::Primary, Input::Key(Key::Z));
+        let outcome = draft.capture(SearchlightAction::Jump, Slot::Primary, Input::Key(Key::V));
 
         assert_eq!(untouched, bindings);
         assert_eq!(outcome, Capture::Set);
         assert_eq!(
             draft.bindings().get(SearchlightAction::Jump),
             [
-                Binding::key(Key::Z),
+                Binding::key(Key::V),
                 Binding::key(Key::X),
                 Binding::key(Key::Y)
             ]
@@ -652,7 +652,7 @@ mod tests {
         let mut draft = draft();
         draft.capture(SearchlightAction::Reload, Slot::Primary, Input::Key(Key::Q));
 
-        let free = draft.capture(SearchlightAction::Jump, Slot::Primary, Input::Key(Key::Z));
+        let free = draft.capture(SearchlightAction::Jump, Slot::Primary, Input::Key(Key::V));
         draft.replace();
 
         assert_eq!(free, Capture::Set);
@@ -740,16 +740,16 @@ mod tests {
         bindings.set(SearchlightAction::Jump, vec![]);
         let mut draft = ControlsDraft::new(&bindings);
 
-        let secondary = draft.capture(SearchlightAction::Jump, Slot::Secondary, Input::Key(Key::Z));
+        let secondary = draft.capture(SearchlightAction::Jump, Slot::Secondary, Input::Key(Key::V));
 
         assert_eq!(secondary, Capture::Set);
         assert_eq!(
             draft.slots(SearchlightAction::Jump),
-            [None, Some(Binding::key(Key::Z))]
+            [None, Some(Binding::key(Key::V))]
         );
         assert_eq!(
             draft.bindings().get(SearchlightAction::Jump),
-            [Binding::key(Key::Z)]
+            [Binding::key(Key::V)]
         );
         assert!(!draft.is_unbound(SearchlightAction::Jump));
     }
@@ -761,13 +761,13 @@ mod tests {
         let outcome = draft.capture(
             SearchlightAction::CheckMagazine,
             Slot::Secondary,
-            Input::Key(Key::Z),
+            Input::Key(Key::V),
         );
 
         assert_eq!(outcome, Capture::Set);
         assert_eq!(
             draft.bindings().get(SearchlightAction::CheckMagazine),
-            [Binding::key(Key::R).held(), Binding::key(Key::Z)]
+            [Binding::key(Key::R).held(), Binding::key(Key::V)]
         );
     }
 
@@ -784,14 +784,14 @@ mod tests {
         );
         let mut draft = ControlsDraft::new(&bindings);
 
-        let outcome = draft.capture(SearchlightAction::Jump, Slot::Secondary, Input::Key(Key::Z));
+        let outcome = draft.capture(SearchlightAction::Jump, Slot::Secondary, Input::Key(Key::V));
 
         assert_eq!(outcome, Capture::Set);
         assert_eq!(
             draft.bindings().get(SearchlightAction::Jump),
             [
                 Binding::key(Key::Space),
-                Binding::key(Key::Z),
+                Binding::key(Key::V),
                 Binding::key(Key::Y)
             ]
         );
@@ -955,7 +955,7 @@ mod tests {
         draft.capture(
             SearchlightAction::CheckMagazine,
             Slot::Primary,
-            Input::Key(Key::Z),
+            Input::Key(Key::V),
         );
         draft.capture(SearchlightAction::Reload, Slot::Primary, Input::Key(Key::T));
         draft.clear(SearchlightAction::Jump, Slot::Primary);
@@ -1174,7 +1174,7 @@ mod tests {
         draft.capture(
             SearchlightAction::CheckMagazine,
             Slot::Primary,
-            Input::Key(Key::Z),
+            Input::Key(Key::V),
         );
         draft.pick(
             SearchlightAction::CheckMagazine,
@@ -1218,7 +1218,7 @@ mod tests {
         draft.capture(
             SearchlightAction::LeanLeft,
             Slot::Primary,
-            Input::Key(Key::Z),
+            Input::Key(Key::V),
         );
         draft.set_mode(SearchlightAction::LeanLeft, ActionMode::Toggle);
 
@@ -1237,7 +1237,7 @@ mod tests {
         );
         assert_eq!(
             after_reload.get(SearchlightAction::LeanLeft),
-            [Binding::key(Key::Z)],
+            [Binding::key(Key::V)],
             "another action's rebinding stays"
         );
         assert_eq!(

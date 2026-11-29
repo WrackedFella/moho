@@ -233,7 +233,8 @@ impl StanceIntent {
     #[must_use]
     pub fn press(self, key: StanceKey) -> StanceIntent {
         let wants = match (self.wants, key) {
-            (unchanged, StanceKey::Prone) => unchanged,
+            (Stance::Prone, StanceKey::Prone) => Stance::Standing,
+            (Stance::Standing | Stance::Crouched, StanceKey::Prone) => Stance::Prone,
             (Stance::Standing | Stance::Prone, StanceKey::Crouch) => Stance::Crouched,
             (Stance::Crouched, StanceKey::Crouch) | (_, StanceKey::Jump | StanceKey::Sprint) => {
                 Stance::Standing
@@ -277,12 +278,18 @@ pub struct PartPose {
     pub half_extents: Vec3,
 }
 
-/// The six part boxes of `stance`, in [`BodyPart::ALL`] order. [`Stance::Prone`] reads as the
-/// crouched row: no key asks for it yet.
+/// The six part boxes of `stance`, in [`BodyPart::ALL`] order. The prone row lies along the
+/// facing in the 1.8 m lying hull: head ahead (the 0.35 m eye is inside it), torso behind the
+/// head, arms beside the torso and legs trailing behind, no two boxes overlapping in plan.
 #[must_use]
 pub fn pose(stance: Stance) -> [PartPose; 6] {
     let part = |x: f32, y: f32, half: [f32; 3]| PartPose {
         offset: Vec3::new(x, y, 0.0),
+        rotation: Quat::IDENTITY,
+        half_extents: Vec3::from(half),
+    };
+    let lying = |x: f32, y: f32, z: f32, half: [f32; 3]| PartPose {
+        offset: Vec3::new(x, y, z),
         rotation: Quat::IDENTITY,
         half_extents: Vec3::from(half),
     };
@@ -297,13 +304,23 @@ pub fn pose(stance: Stance) -> [PartPose; 6] {
             part(-0.12, 0.4075, [0.1, 0.4075, 0.1]),
         ],
         // Inside the 1.15 m hull, the head around the 1.05 m eye, the parts stacked with no gap.
-        Stance::Crouched | Stance::Prone => [
+        Stance::Crouched => [
             part(0.0, 1.025, [0.12, 0.12, 0.12]),
             part(0.0, 0.655, [0.2, 0.25, 0.12]),
             part(0.3, 0.655, [0.1, 0.2, 0.1]),
             part(-0.3, 0.655, [0.1, 0.2, 0.1]),
             part(0.12, 0.2025, [0.1, 0.2025, 0.1]),
             part(-0.12, 0.2025, [0.1, 0.2025, 0.1]),
+        ],
+        // Inside the 0.5 m tall, 0.5 m wide, 1.8 m long hull centred on the origin.
+        Stance::Prone => [
+            lying(0.0, 0.3, 0.65, [0.12, 0.12, 0.12]),
+            lying(0.0, 0.25, 0.24, [0.12, 0.12, 0.29]),
+            // Low at the torso's sides, so the torso centre is not shielded from a shot from the side.
+            lying(0.19, 0.17, 0.24, [0.06, 0.04, 0.27]),
+            lying(-0.19, 0.17, 0.24, [0.06, 0.04, 0.27]),
+            lying(0.1, 0.15, -0.475, [0.08, 0.12, 0.425]),
+            lying(-0.1, 0.15, -0.475, [0.08, 0.12, 0.425]),
         ],
     }
 }

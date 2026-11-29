@@ -696,6 +696,7 @@ mod tests {
             "K",
             "Shift",
             "C",
+            "Z",
             "Mouse Right",
         ]
         .map(|text| Some(text.to_owned()))

@@ -134,6 +134,11 @@ OVERHANG_X = (-14.0, -8.0)
 OVERHANG_Z = (5.0, 9.0)
 OVERHANG_UNDERSIDE = 1.2
 OVERHANG_TOP = 1.5
+# A slab with its underside 0.6 m up: a prone player crawls under it, a crouched one does not.
+CRAWL_GAP_X = (-6.0, -1.0)
+CRAWL_GAP_Z = (5.0, 9.0)
+CRAWL_GAP_UNDERSIDE = 0.6
+CRAWL_GAP_TOP = 0.9
 
 # Seven-segment digits laid flat on the floor, readable from the firing line.
 DIGIT_WIDTH = 1.2
@@ -344,6 +349,8 @@ def proving_ground_solids():
     out.append(block("drop_area", "mark", DROP_AREA_X, (0.0, MARK_HEIGHT), DROP_AREA_Z))
     out.append(block("overhang", "cover", OVERHANG_X, (OVERHANG_UNDERSIDE, OVERHANG_TOP),
                      OVERHANG_Z))
+    out.append(block("crawl_gap", "cover", CRAWL_GAP_X, (CRAWL_GAP_UNDERSIDE, CRAWL_GAP_TOP),
+                     CRAWL_GAP_Z))
     for distance in DUMMY_DISTANCES:
         out.append(block(f"strip_{distance}", "mark", (-half, half), (0.0, MARK_HEIGHT),
                          (distance - STRIP_DEPTH / 2, distance + STRIP_DEPTH / 2)))

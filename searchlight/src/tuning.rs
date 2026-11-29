@@ -34,7 +34,15 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
         },
         eye_height: 1.05,
     }),
-    prone: None,
+    // Lying: the hull's length is along the facing, so it is 0.5 m tall and the eye is 0.35 m up.
+    prone: Some(Stature {
+        hull: Hull {
+            shape: HullShape::Capsule,
+            radius: 0.25,
+            length: 1.8,
+        },
+        eye_height: 0.35,
+    }),
     lean: moho_physics::Lean {
         upright: moho_physics::LeanReach {
             distance: 0.0,
@@ -529,7 +537,7 @@ mod tests {
                     eye_height: 1.63,
                 },
                 crouched: config.character_body.crouched,
-                prone: None,
+                prone: config.character_body.prone,
                 lean: moho_physics::Lean::default(),
             }
         );
