@@ -1044,44 +1044,28 @@ mod tests {
     const LYING_HALF_LENGTH: f32 = 0.9;
     const LYING_RADIUS: f32 = 0.25;
 
-    /// A point of `part`'s box, from the feet, at `fraction` of the way from its centre to a face
-    /// along each local axis (each in `[-1, 1]`).
-    fn point_in(part: &PartPose, fraction: Vec3) -> Vec3 {
-        part.offset + part.rotation * (part.half_extents * fraction)
-    }
+    #[test]
+    fn lying_parts_fit_the_prone_hull() {
+        const TOLERANCE: f32 = 1e-4;
 
-    fn any_fraction() -> impl Strategy<Value = f32> {
-        prop_oneof![Just(-1.0f32), Just(1.0f32), -1.0f32..=1.0]
-    }
-
-    proptest! {
-        #[test]
-        fn lying_parts_fit_the_prone_hull(
-            slot in 0usize..6,
-            x in any_fraction(),
-            y in any_fraction(),
-            z in any_fraction(),
-        ) {
-            const TOLERANCE: f32 = 1e-4;
-            let part = pose(Stance::Prone)[slot];
-
-            let point = point_in(&part, Vec3::new(x, y, z));
-
-            prop_assert!(
-                point.z.abs() <= LYING_HALF_LENGTH + TOLERANCE,
-                "{:?}: {point:?} is past the {LYING_HALF_LENGTH} m half length",
-                BodyPart::ALL[slot]
-            );
-            prop_assert!(
-                point.y >= -TOLERANCE && point.y <= 2.0 * LYING_RADIUS + TOLERANCE,
-                "{:?}: {point:?} is outside the 0.5 m height",
-                BodyPart::ALL[slot]
-            );
-            prop_assert!(
-                point.x.abs() <= LYING_RADIUS + TOLERANCE,
-                "{:?}: {point:?} is wider than the 0.25 m radius",
-                BodyPart::ALL[slot]
-            );
+        for (slot, part) in pose(Stance::Prone).iter().enumerate() {
+            for point in corners(part) {
+                assert!(
+                    point.z.abs() <= LYING_HALF_LENGTH + TOLERANCE,
+                    "{:?}: {point:?} is past the {LYING_HALF_LENGTH} m half length",
+                    BodyPart::ALL[slot]
+                );
+                assert!(
+                    point.y >= -TOLERANCE && point.y <= 2.0 * LYING_RADIUS + TOLERANCE,
+                    "{:?}: {point:?} is outside the 0.5 m height",
+                    BodyPart::ALL[slot]
+                );
+                assert!(
+                    point.x.abs() <= LYING_RADIUS + TOLERANCE,
+                    "{:?}: {point:?} is wider than the 0.25 m radius",
+                    BodyPart::ALL[slot]
+                );
+            }
         }
     }
 
