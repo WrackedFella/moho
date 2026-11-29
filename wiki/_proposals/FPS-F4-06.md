@@ -1,8 +1,18 @@
 ## wiki/searchlight/architecture.md
 
-Section: page header (replace the matching line)
+Section: Searchlight
+
+# Searchlight
 
 **Source:** `searchlight/src/`, `searchlight_rules/src/posture.rs`, `searchlight_rules/src/stamina.rs`, `searchlight_rules/src/accuracy.rs`, `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight_rules/src/held_body.rs`, `searchlight_rules/src/group.rs`, `searchlight_rules/src/carried.rs`, `moho_level/src/nav.rs`, `searchlight/assets/`, `searchlight/content/`, `moho_ui_shell/src/`.
+**Decisions:** [ADR-0015](../../_todo/adr/0015-fps-rules-are-a-platform-free-crate.md),
+[ADR-0017](../../_todo/adr/0017-ui-shell-and-debug-values-are-engine-seams.md),
+[ADR-0019](../../_todo/adr/0019-navigation-is-an-engine-seam.md).
+
+`searchlight` is the FPS line's engine adapter: a library and the `searchlight` binary. Rules
+(`Rifle`, `Magazine`, `Rig`, `Loadout`, `Item`, `Remains`, `Body`, `BodyProfile`, `Grade`, `Lean`, `LeanTuning`, `PartOffset`, `Accuracy`, `AccuracyTuning`, `Stat`, `PlayerDef`, `LoadState`) and item and kit definitions come from `searchlight_rules` (which takes only `moho_core::sim_math` from the engine, [ADR-0045](../../_todo/adr/0045-fps-rules-take-transcendentals-from-sim-math.md)); windowing, loop,
+physics, level loading, input, audio and rendering come from engine crates. It depends on no
+strategy crate ([overview](../architecture/overview.md#2-lines-and-rules)).
 
 Section: 1 Layers
 

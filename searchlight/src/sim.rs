@@ -21,7 +21,7 @@ use searchlight_rules::{
     Rig, RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina, Stance as Posture,
     StanceIntent, StanceKey, StanceTuning, Stat, VelocityFactor, Verb, WakeTuning, Worn, aim_point,
     arrival_damage, blended_pose, body_pitch, disc_offset, equipment_contributions, leaned_parts,
-    load, load_contributions, load_state, refused, remains_items, resolve, weigh,
+    load, load_contributions, load_state, pose, refused, remains_items, resolve, weigh,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -1204,13 +1204,11 @@ impl SearchlightSim {
         state.stance == moho_physics::Stance::Stand && state.from == moho_physics::Stance::Stand
     }
 
-    /// The height of the centre of the hull `stance` uses above the feet. Mirrors the engine: a
-    /// body without a prone stature crouches in it, one without a crouched stature stands in
-    /// both, and a lying hull is centred at its radius.
-    fn hull_centre_height(&self, stance: moho_physics::Stance) -> f32 {
+    /// The stature of `stance`. Mirrors the engine: a body without a prone stature crouches in
+    /// it, and one without a crouched stature stands in both.
+    fn stature(&self, stance: moho_physics::Stance) -> &moho_physics::Stature {
         let body = &self.body;
-        let lying = stance == moho_physics::Stance::Prone && body.prone.is_some();
-        let stature = match stance {
+        match stance {
             moho_physics::Stance::Stand => &body.standing,
             moho_physics::Stance::Crouch => body.crouched.as_ref().unwrap_or(&body.standing),
             moho_physics::Stance::Prone => body
@@ -1218,11 +1216,18 @@ impl SearchlightSim {
                 .as_ref()
                 .or(body.crouched.as_ref())
                 .unwrap_or(&body.standing),
-        };
+        }
+    }
+
+    /// The height of the centre of the hull `stance` uses above the feet. Mirrors the engine: a
+    /// lying hull is centred at its radius, any other at half its length.
+    fn hull_centre_height(&self, stance: moho_physics::Stance) -> f32 {
+        let lying = stance == moho_physics::Stance::Prone && self.body.prone.is_some();
+        let hull = self.stature(stance).hull;
         if lying {
-            stature.hull.radius
+            hull.radius
         } else {
-            stature.hull.length / 2.0
+            hull.length / 2.0
         }
     }
 
@@ -1245,21 +1250,36 @@ impl SearchlightSim {
     }
 
     /// The player's six volumes as the body is posed now, in the body frame around the capsule
-    /// centre: the stance blended by the leg fraction.
+    /// centre: the stance blended by the leg fraction. A feet-anchored leg measures each part up
+    /// from the feet; a head-anchored one (an airborne leg) down from the top of the hull, as the
+    /// engine measures the eye, so the volumes stay with the view.
     fn posed_volumes(&self) -> [HitVolume; 6] {
         let state = self.player();
         if self.is_standing() {
             return self.upright_volumes;
         }
         let fraction = self.leg_fraction();
-        let from_centre = Vec3::Y * self.hull_centre_height(state.stance);
-        let posed = blended_pose(posture(state.from), posture(state.stance), fraction);
+        let (from, to) = (posture(state.from), posture(state.stance));
+        let posed = blended_pose(from, to, fraction);
+        let (from_pose, to_pose) = (pose(from), pose(to));
+        let hull_top = |stance| self.stature(stance).hull.length;
         let mut volumes = self.upright_volumes;
-        for ((volume, part), pose) in volumes.iter_mut().zip(BodyPart::ALL).zip(posed) {
+        for (slot, (volume, part)) in volumes.iter_mut().zip(BodyPart::ALL).enumerate() {
+            let blended = posed[slot];
+            let y = match state.anchor {
+                moho_physics::Anchor::Feet => {
+                    blended.offset.y - self.hull_centre_height(state.stance)
+                }
+                moho_physics::Anchor::Head => {
+                    let depth_from = hull_top(state.from) - from_pose[slot].offset.y;
+                    let depth_to = hull_top(state.stance) - to_pose[slot].offset.y;
+                    hull_top(state.stance) / 2.0 - (depth_from + (depth_to - depth_from) * fraction)
+                }
+            };
             *volume = HitVolume {
-                offset: pose.offset - from_centre,
-                rotation: pose.rotation,
-                half_extents: pose.half_extents,
+                offset: Vec3::new(blended.offset.x, y, blended.offset.z),
+                rotation: blended.rotation,
+                half_extents: blended.half_extents,
                 tag: SurfaceTag::Player(part).into(),
             };
         }
@@ -9155,18 +9175,16 @@ mod tests {
         );
     }
 
-    /// What a ray from 3 m ahead of the player, straight at `above_feet` measured from the feet
-    /// of the hull the body is in (the player may be in the air), strikes first.
-    fn struck_from_the_hull_feet(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
+    /// What a ray from 3 m ahead of the player, straight at `from_eye` measured from the eye the
+    /// engine reports (the player may be in the air), strikes first.
+    fn struck_from_the_eye(sim: &SearchlightSim, from_eye: Vec3) -> Option<SurfaceTag> {
         let state = sim.player();
         let facing = Quat::from_rotation_y(state.yaw);
-        let centre_height = sim.hull_centre_height(state.stance);
-        let feet = state.position - Vec3::Y * centre_height;
         let forward = facing * Vec3::Z;
         resolve_shot(
             &sim.world,
             ShotRay {
-                origin: feet + facing * above_feet + forward * 3.0,
+                origin: sim.player_eye() + facing * from_eye + forward * 3.0,
                 direction: -forward,
                 range: 10.0,
                 ignore: None,
@@ -9193,13 +9211,20 @@ mod tests {
             } else {
                 f32::from(state.progress) / CROUCH_TICKS as f32
             };
-            let head = searchlight_rules::blended_pose(
-                rules_stance(state.from),
-                rules_stance(state.stance),
-                fraction,
-            )[0]
-            .offset;
-            heads.push((tick, state.grounded, struck_from_the_hull_feet(&sim, head)));
+            // The head's height above the eye, blended by the leg like the eye is: from the
+            // standing head 0.005 m above the standing eye to the crouched head 0.025 m below
+            // the crouched eye.
+            let head_above_eye = |stance: moho_physics::Stance, eye: f32| {
+                searchlight_rules::pose(rules_stance(stance))[0].offset.y - eye
+            };
+            let eye_of = |stance| match stance {
+                moho_physics::Stance::Stand => STANDING_EYE,
+                _ => CROUCHED_EYE,
+            };
+            let from = head_above_eye(state.from, eye_of(state.from));
+            let to = head_above_eye(state.stance, eye_of(state.stance));
+            let head = Vec3::Y * (from + (to - from) * fraction);
+            heads.push((tick, state.grounded, struck_from_the_eye(&sim, head)));
             sim.tick(&idle(), DT);
         }
 
@@ -9405,6 +9430,49 @@ mod tests {
         assert_eq!(
             sim.hull_centre_height(moho_physics::Stance::Stand),
             sim.body.standing.hull.length / 2.0
+        );
+    }
+
+    #[test]
+    fn crouching_in_the_air_keeps_the_head_volume_at_the_eye_on_every_tick_of_the_leg() {
+        let mut sim = settled_on(flat_floor());
+        sim.tick(&jump_held(), DT);
+        hold(&mut sim, &idle(), 5);
+        assert!(!sim.player().grounded, "the player never left the ground");
+        let mut checked = 0;
+        let mut misses = Vec::new();
+
+        sim.tick(&crouch_press(), DT);
+        for tick in 1..=CROUCH_TICKS {
+            let state = sim.player();
+            if state.grounded || state.from == state.stance {
+                break;
+            }
+            checked += 1;
+            let eye = sim.player_eye();
+            let head = sim.leaned_centre(BodyPart::Head);
+            let facing = Quat::from_rotation_y(state.yaw);
+            let forward = facing * Vec3::Z;
+            let struck = resolve_shot(
+                &sim.world,
+                ShotRay {
+                    origin: eye + forward * 3.0,
+                    direction: -forward,
+                    range: 10.0,
+                    ignore: None,
+                },
+            )
+            .map(|strike| strike.tag);
+            if (head.y - eye.y).abs() > 0.15 || struck != Some(SurfaceTag::Player(BodyPart::Head)) {
+                misses.push((tick, head.y - eye.y, struck));
+            }
+            sim.tick(&idle(), DT);
+        }
+
+        assert!(checked >= 5, "too few airborne ticks of the leg: {checked}");
+        assert!(
+            misses.is_empty(),
+            "the head left the eye on (tick, head minus eye, ray at the eye): {misses:?}"
         );
     }
 }
