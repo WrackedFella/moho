@@ -204,6 +204,8 @@ pub enum StanceKey {
     Jump,
     /// The sprint key went down: held this tick and not the last.
     Sprint,
+    /// The prone key went down.
+    Prone,
 }
 
 /// The stance the player wants, which the body works toward. Sim state, never derived: it is
@@ -231,12 +233,38 @@ impl StanceIntent {
     #[must_use]
     pub fn press(self, key: StanceKey) -> StanceIntent {
         let wants = match (self.wants, key) {
+            (Stance::Prone, StanceKey::Prone) => Stance::Standing,
+            (Stance::Standing | Stance::Crouched, StanceKey::Prone) => Stance::Prone,
             (Stance::Standing | Stance::Prone, StanceKey::Crouch) => Stance::Crouched,
             (Stance::Crouched, StanceKey::Crouch) | (_, StanceKey::Jump | StanceKey::Sprint) => {
                 Stance::Standing
             }
         };
         StanceIntent { wants }
+    }
+
+    /// Whether a leg from `from` to `stance` still running is waited out rather than judged for
+    /// refusal: the engine starts no new leg until the running one settles, and it only reverses
+    /// a running leg back toward where it started. The intent is judged only when it wishes for
+    /// `from`, the one reversal that always fits (the body was just there). The engine reverses
+    /// a few other legs too (a crouched-to-prone leg wished standing), which fit for the same
+    /// reason, so waiting those out loses nothing.
+    #[must_use]
+    pub fn awaits_leg(self, from: Stance, stance: Stance) -> bool {
+        from != stance && self.wants != from
+    }
+
+    /// Whether the next leg toward this intent is deferred only because the body is in the air,
+    /// and so is retried by the engine each tick rather than refused: a leg into or out of prone
+    /// starts on the ground only.
+    #[must_use]
+    pub fn awaits_ground(self, stance: Stance, grounded: bool) -> bool {
+        let next = if stance == Stance::Crouched {
+            self.wants
+        } else {
+            Stance::Crouched
+        };
+        !grounded && self.wants != stance && (next == Stance::Prone || stance == Stance::Prone)
     }
 }
 
@@ -265,6 +293,18 @@ pub struct StanceTuning {
     pub crawl_speed_factor: f32,
 }
 
+impl StanceTuning {
+    /// The fraction of walking speed `stance` slows to, or `None` when it does not slow walking.
+    #[must_use]
+    pub fn speed_factor(&self, stance: Stance) -> Option<f32> {
+        match stance {
+            Stance::Standing => None,
+            Stance::Crouched => Some(self.crouch_speed_factor),
+            Stance::Prone => Some(self.crawl_speed_factor),
+        }
+    }
+}
+
 /// One body part's box in the body's facing frame (faces +Z at yaw 0, left is +X), its centre
 /// measured from the feet.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -274,33 +314,46 @@ pub struct PartPose {
     pub half_extents: Vec3,
 }
 
-/// The six part boxes of `stance`, in [`BodyPart::ALL`] order. [`Stance::Prone`] reads as the
-/// crouched row: no key asks for it yet.
+/// The six part boxes of `stance`, in [`BodyPart::ALL`] order. The prone row lies along the
+/// facing in the 1.8 m lying hull: head ahead (the 0.35 m eye is inside it), torso behind the
+/// head, arms beside the torso and legs trailing behind, no two boxes overlapping in plan beyond
+/// touching (the torso meets the head and the legs along a face).
 #[must_use]
 pub fn pose(stance: Stance) -> [PartPose; 6] {
-    let part = |x: f32, y: f32, half: [f32; 3]| PartPose {
-        offset: Vec3::new(x, y, 0.0),
+    // A box centred at (x, y, z) from the feet, z along the facing.
+    let part = |x: f32, y: f32, z: f32, half: [f32; 3]| PartPose {
+        offset: Vec3::new(x, y, z),
         rotation: Quat::IDENTITY,
         half_extents: Vec3::from(half),
     };
     match stance {
         // The dummy body: the hull is 1.83 m tall and its legs reach the feet.
         Stance::Standing => [
-            part(0.0, 1.635, [0.12, 0.12, 0.12]),
-            part(0.0, 1.165, [0.2, 0.35, 0.12]),
-            part(0.3, 1.165, [0.1, 0.3, 0.1]),
-            part(-0.3, 1.165, [0.1, 0.3, 0.1]),
-            part(0.12, 0.4075, [0.1, 0.4075, 0.1]),
-            part(-0.12, 0.4075, [0.1, 0.4075, 0.1]),
+            part(0.0, 1.635, 0.0, [0.12, 0.12, 0.12]),
+            part(0.0, 1.165, 0.0, [0.2, 0.35, 0.12]),
+            part(0.3, 1.165, 0.0, [0.1, 0.3, 0.1]),
+            part(-0.3, 1.165, 0.0, [0.1, 0.3, 0.1]),
+            part(0.12, 0.4075, 0.0, [0.1, 0.4075, 0.1]),
+            part(-0.12, 0.4075, 0.0, [0.1, 0.4075, 0.1]),
         ],
         // Inside the 1.15 m hull, the head around the 1.05 m eye, the parts stacked with no gap.
-        Stance::Crouched | Stance::Prone => [
-            part(0.0, 1.025, [0.12, 0.12, 0.12]),
-            part(0.0, 0.655, [0.2, 0.25, 0.12]),
-            part(0.3, 0.655, [0.1, 0.2, 0.1]),
-            part(-0.3, 0.655, [0.1, 0.2, 0.1]),
-            part(0.12, 0.2025, [0.1, 0.2025, 0.1]),
-            part(-0.12, 0.2025, [0.1, 0.2025, 0.1]),
+        Stance::Crouched => [
+            part(0.0, 1.025, 0.0, [0.12, 0.12, 0.12]),
+            part(0.0, 0.655, 0.0, [0.2, 0.25, 0.12]),
+            part(0.3, 0.655, 0.0, [0.1, 0.2, 0.1]),
+            part(-0.3, 0.655, 0.0, [0.1, 0.2, 0.1]),
+            part(0.12, 0.2025, 0.0, [0.1, 0.2025, 0.1]),
+            part(-0.12, 0.2025, 0.0, [0.1, 0.2025, 0.1]),
+        ],
+        // Inside the 0.5 m tall, 0.5 m wide, 1.8 m long hull centred on the origin.
+        Stance::Prone => [
+            part(0.0, 0.3, 0.65, [0.12, 0.12, 0.12]),
+            part(0.0, 0.25, 0.24, [0.12, 0.12, 0.29]),
+            // Low at the torso's sides, so the torso centre is not shielded from a shot from the side.
+            part(0.19, 0.17, 0.24, [0.06, 0.04, 0.27]),
+            part(-0.19, 0.17, 0.24, [0.06, 0.04, 0.27]),
+            part(0.1, 0.15, -0.475, [0.08, 0.12, 0.425]),
+            part(-0.1, 0.15, -0.475, [0.08, 0.12, 0.425]),
         ],
     }
 }
@@ -824,6 +877,9 @@ mod tests {
             (Standing, Sprint, Standing),
             (Crouched, Sprint, Standing),
             (Prone, Sprint, Standing),
+            (Standing, StanceKey::Prone, Prone),
+            (Crouched, StanceKey::Prone, Prone),
+            (Prone, StanceKey::Prone, Standing),
         ];
 
         for (from, key, expected) in table {
@@ -888,6 +944,82 @@ mod tests {
 
             assert_eq!(intent.wants(), expected, "{row}");
         }
+    }
+
+    #[test]
+    fn a_running_leg_is_awaited_unless_the_wish_turns_it_back() {
+        use Stance::{Crouched, Prone, Standing};
+        // (the leg's start, the stance it heads to, the stance wanted, whether the leg is awaited)
+        let rows = [
+            (Standing, Standing, Crouched, false),
+            (Crouched, Crouched, Standing, false),
+            (Crouched, Crouched, Crouched, false),
+            (Prone, Prone, Prone, false),
+            (Prone, Prone, Standing, false),
+            (Standing, Crouched, Standing, false),
+            (Prone, Crouched, Prone, false),
+            (Crouched, Prone, Crouched, false),
+            (Standing, Crouched, Prone, true),
+            (Standing, Crouched, Crouched, true),
+            (Prone, Crouched, Standing, true),
+            (Prone, Crouched, Crouched, true),
+            (Crouched, Prone, Standing, true),
+            (Crouched, Prone, Prone, true),
+            (Crouched, Standing, Prone, true),
+        ];
+
+        for (from, stance, wants, expected) in rows {
+            let awaited = StanceIntent::new(wants).awaits_leg(from, stance);
+
+            assert_eq!(
+                awaited, expected,
+                "leg {from:?} to {stance:?}, wanting {wants:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_prone_leg_is_deferred_only_in_the_air() {
+        use Stance::{Crouched, Prone, Standing};
+        // (the stance the body is in, the stance wanted, grounded, whether the next leg awaits
+        // the ground)
+        let rows = [
+            (Crouched, Prone, false, true),
+            (Crouched, Prone, true, false),
+            (Standing, Prone, false, false),
+            (Standing, Prone, true, false),
+            (Prone, Standing, false, true),
+            (Prone, Crouched, false, true),
+            (Prone, Standing, true, false),
+            (Prone, Prone, false, false),
+            (Crouched, Standing, false, false),
+            (Crouched, Crouched, false, false),
+            (Standing, Crouched, false, false),
+            (Standing, Standing, false, false),
+        ];
+
+        for (stance, wants, grounded, expected) in rows {
+            let awaited = StanceIntent::new(wants).awaits_ground(stance, grounded);
+
+            assert_eq!(
+                awaited, expected,
+                "in {stance:?}, wanting {wants:?}, grounded {grounded}"
+            );
+        }
+    }
+
+    #[test]
+    fn each_stance_slows_walking_by_its_own_factor_and_standing_not_at_all() {
+        let tuning = StanceTuning {
+            crouch_seconds: 0.3,
+            prone_seconds: 0.7,
+            crouch_speed_factor: 0.5,
+            crawl_speed_factor: 0.2,
+        };
+
+        assert_eq!(tuning.speed_factor(Stance::Standing), None);
+        assert_eq!(tuning.speed_factor(Stance::Crouched), Some(0.5));
+        assert_eq!(tuning.speed_factor(Stance::Prone), Some(0.2));
     }
 
     fn any_posed_stance() -> impl Strategy<Value = Stance> {
@@ -1031,6 +1163,79 @@ mod tests {
         assert!(
             bottom <= CROUCHED_EYE && CROUCHED_EYE <= top,
             "the head spans {bottom} to {top} m, the eye is at {CROUCHED_EYE} m"
+        );
+    }
+
+    /// The lying hull: 1.8 m long about its centre, 0.25 m radius, so 0.5 m across and tall.
+    const LYING_HALF_LENGTH: f32 = 0.9;
+    const LYING_RADIUS: f32 = 0.25;
+
+    #[test]
+    fn lying_parts_fit_the_prone_hull() {
+        const TOLERANCE: f32 = 1e-4;
+
+        for (slot, part) in pose(Stance::Prone).iter().enumerate() {
+            for point in corners(part) {
+                assert!(
+                    point.z.abs() <= LYING_HALF_LENGTH + TOLERANCE,
+                    "{:?}: {point:?} is past the {LYING_HALF_LENGTH} m half length",
+                    BodyPart::ALL[slot]
+                );
+                assert!(
+                    point.y >= -TOLERANCE && point.y <= 2.0 * LYING_RADIUS + TOLERANCE,
+                    "{:?}: {point:?} is outside the 0.5 m height",
+                    BodyPart::ALL[slot]
+                );
+                assert!(
+                    point.x.abs() <= LYING_RADIUS + TOLERANCE,
+                    "{:?}: {point:?} is wider than the 0.25 m radius",
+                    BodyPart::ALL[slot]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_prone_pose_lies_head_ahead_torso_between_legs_behind_and_is_not_the_crouched_one() {
+        let [head, torso, left_arm, right_arm, left_leg, right_leg] = pose(Stance::Prone);
+
+        assert!(
+            (head.offset.z - 0.65).abs() < 0.05,
+            "the head sits about 0.65 m ahead of the centre, got {:?}",
+            head.offset
+        );
+        assert!(
+            head.offset.z > torso.offset.z && torso.offset.z > left_leg.offset.z,
+            "head {:?}, torso {:?}, legs {:?}",
+            head.offset,
+            torso.offset,
+            left_leg.offset
+        );
+        assert_eq!(left_leg.offset.z, right_leg.offset.z);
+        assert!(left_leg.offset.z < 0.0, "the legs trail behind the centre");
+        assert!(
+            left_arm.offset.x > 0.0 && right_arm.offset.x < 0.0,
+            "left is +X and right is -X"
+        );
+        assert!(
+            left_leg.offset.x > 0.0 && right_leg.offset.x < 0.0,
+            "left is +X and right is -X"
+        );
+        assert_ne!(pose(Stance::Prone), pose(Stance::Crouched));
+    }
+
+    #[test]
+    fn the_prone_eye_is_inside_the_prone_head() {
+        const PRONE_EYE: f32 = 0.35;
+        let head = pose(Stance::Prone)[0];
+
+        let heights: Vec<f32> = corners(&head).iter().map(|corner| corner.y).collect();
+
+        let bottom = heights.iter().copied().fold(f32::INFINITY, f32::min);
+        let top = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            bottom <= PRONE_EYE && PRONE_EYE <= top,
+            "the head spans {bottom} to {top} m, the eye is at {PRONE_EYE} m"
         );
     }
 

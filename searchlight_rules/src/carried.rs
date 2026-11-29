@@ -45,7 +45,8 @@ fn item_items(item: &Item, weapon: &ItemId, out: &mut Vec<Carried>) {
 
 /// Everything `loadout` carries, in the order it is worn and held: the held rifle (item
 /// `weapon`, also the item of any rifle in the inventory) with its magazine, rounds and
-/// chambered round, the worn rig with its magazines, the backpack, then the inventory.
+/// chambered round, the worn rig with its magazines, the backpack, the inventory, then any
+/// magazine in hand during a hand reload.
 /// A magazine's rounds are listed one by one; loose rounds come as one entry with their count.
 #[must_use]
 pub fn loadout_items(loadout: &Loadout, weapon: &ItemId) -> Vec<Carried> {
@@ -55,6 +56,9 @@ pub fn loadout_items(loadout: &Loadout, weapon: &ItemId) -> Vec<Carried> {
     out.extend(loadout.backpack().map(|backpack| (backpack.clone(), 1)));
     for item in loadout.inventory() {
         item_items(item, weapon, &mut out);
+    }
+    if let Some(staged) = loadout.staged() {
+        magazine_items(staged, &mut out);
     }
     out
 }
@@ -101,6 +105,31 @@ mod tests {
         let items = remains_items(&remains, &id("rifle"));
 
         assert_eq!(items, [(id("pack"), 1), (id("rag"), 1), (id("round"), 7)]);
+    }
+
+    #[test]
+    fn a_magazine_in_hand_during_a_hand_reload_is_still_carried() {
+        use crate::test_support::{mag_of, rifle_well, rig_spec};
+
+        let rifle = Rifle::loaded(rifle_well(), mag_of("held", "rifle", 30, 10))
+            .expect("the held magazine fits");
+        let rig = Rig::new(id("rig"), &rig_spec(&[("rifle", 1)]));
+        let mut loadout = Loadout::new(rifle, rig)
+            .with_inventory(vec![Item::Magazine(mag_of("fresh", "rifle", 30, 30))]);
+        let sorted = |loadout: &Loadout| {
+            let mut items = loadout_items(loadout, &id("rifle_item"));
+            items.sort();
+            items
+        };
+        let before = sorted(&loadout);
+
+        loadout.begin_hand_reload(0).expect("the magazine fits");
+        let mid = sorted(&loadout);
+        loadout.finish_hand_reload();
+        let after = sorted(&loadout);
+
+        assert_eq!(mid, before, "the staged magazine is still on the player");
+        assert_eq!(after, before, "the swap conserves everything carried");
     }
 
     #[test]
