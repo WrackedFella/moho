@@ -2497,7 +2497,7 @@ impl SearchlightSim {
     /// The stance the player's stance keys ask for, as of the last tick: the target, not the
     /// body's current stance.
     pub fn player_stance(&self) -> Posture {
-        Posture::Standing
+        self.stance_input.intent.wants()
     }
 
     /// How far the player leans after the last tick.

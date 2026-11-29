@@ -227,8 +227,12 @@ pub fn load_icon(state: LoadState) -> LoadIcon {
 }
 
 /// The word the HUD shows for `stance`.
-pub fn stance_text(_stance: Stance) -> &'static str {
-    ""
+pub fn stance_text(stance: Stance) -> &'static str {
+    match stance {
+        Stance::Standing => "STAND",
+        Stance::Crouched => "CROUCH",
+        Stance::Prone => "PRONE",
+    }
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.

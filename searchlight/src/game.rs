@@ -109,6 +109,9 @@ const STRIP_COLOR: [u8; 4] = [220, 220, 220, 230];
 /// The load icon's distance from the bottom left corner, in logical points. It is drawn at the
 /// strip's size.
 const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
+/// The stance marker's distance from the bottom left corner, in logical points: level with the
+/// load icon and clear of its text. It is drawn at the strip's size.
+const STANCE_MARKER_OFFSET: [f32; 2] = [110.0, -24.0];
 /// The size of a weight line under a list, in logical points.
 const WEIGHT_SIZE: f32 = 18.0;
 /// The distance from the bottom edge to the bottom of the lowest weight line, and between
@@ -122,6 +125,17 @@ fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
         hud::LoadIcon::White => [255, 255, 255, 230],
         hud::LoadIcon::Yellow => [255, 214, 51, 230],
         hud::LoadIcon::Red => [230, 51, 51, 230],
+    }
+}
+
+/// The HUD marker naming `stance`, beside the load icon.
+fn stance_marker(stance: Stance) -> ScreenText {
+    ScreenText {
+        text: hud::stance_text(stance).to_owned(),
+        anchor: Anchor::BottomLeft,
+        offset: STANCE_MARKER_OFFSET,
+        size: STRIP_SIZE,
+        color: STRIP_COLOR,
     }
 }
 
@@ -2131,6 +2145,9 @@ impl SearchlightGame {
                 size: STRIP_SIZE,
                 color: load_icon_color(hud::load_icon(sheet.state)),
             });
+        }
+        if live {
+            texts.push(stance_marker(sim.player_stance()));
         }
         if let Some(sheet) = sheet
             .as_ref()
@@ -4342,7 +4359,16 @@ mod tests {
 
     /// What a fresh shell paints for `texts`, drawn on a twin game's shell so the glyph atlas
     /// history matches a game that painted nothing before.
-    fn painted_texts(texts: Vec<ScreenText>) -> Option<Vec<UiMesh>> {
+    ///
+    /// A living player in play always has a stance marker right after the load icon. When
+    /// `texts` holds the load icon but no stance marker, the standing one is added after it.
+    fn painted_texts(mut texts: Vec<ScreenText>) -> Option<Vec<UiMesh>> {
+        let has_marker = texts.iter().any(|t| t.offset == STANCE_MARKER_OFFSET);
+        if let Some(load) = texts.iter().position(|t| t.offset == LOAD_ICON_OFFSET)
+            && !has_marker
+        {
+            texts.insert(load + 1, stance_marker(Stance::Standing));
+        }
         let twin = game_with_controls(&[]);
         twin.stage
             .shell()
@@ -4352,16 +4378,17 @@ mod tests {
         frame.map(|frame| frame.meshes)
     }
 
-    /// Whether one more frame of `game` paints anything beyond the load icon a living player
-    /// in play always has.
+    /// Whether one more frame of `game` paints anything beyond the load icon and stance marker a
+    /// living player in play always has.
     fn prompt_shows(game: &mut SearchlightGame) -> bool {
         let live = game.screen == Screen::Playing && !game.sim().player_body().is_dead();
         let icon = game.load_icon();
         let paint = painted(game);
         if live {
+            let marker = stance_marker(game.sim().player_stance());
             game.stage
                 .shell()
-                .set_texts(vec![load_text(icon)])
+                .set_texts(vec![load_text(icon), marker])
                 .expect("a valid load icon");
             let load_only = game.stage.shell().ui_frame([800, 600]);
             paint != load_only.map(|frame| frame.meshes)
@@ -9203,6 +9230,57 @@ mod tests {
 
         assert_eq!(game.sim().load_kg(), 0.0);
         assert_eq!(paint, painted_texts(vec![load_text(hud::LoadIcon::White)]));
+    }
+
+    #[test]
+    fn the_hud_paints_the_stance_marker_for_the_sims_stance() {
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let prone = SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+        let expected = [
+            (SearchlightCommand::default(), Stance::Standing),
+            (crouch, Stance::Crouched),
+            (prone, Stance::Prone),
+        ];
+        let mut paints = Vec::new();
+
+        for (command, stance) in expected {
+            let mut game = game_carrying(0.0);
+            let mut clock = GameClock::default();
+            tick_with(&mut game, &mut clock, &command);
+
+            let paint = painted(&mut game);
+
+            assert_eq!(game.sim().player_stance(), stance);
+            assert_eq!(
+                paint,
+                painted_texts(vec![load_text(hud::LoadIcon::White), stance_marker(stance)]),
+                "{stance:?}"
+            );
+            paints.push(paint);
+        }
+        assert_ne!(paints[0], paints[1], "standing and crouched paint alike");
+        assert_ne!(paints[1], paints[2], "crouched and prone paint alike");
+        assert_ne!(paints[0], paints[2], "standing and prone paint alike");
+    }
+
+    #[test]
+    fn the_stance_marker_sits_beside_the_load_icon_and_clear_of_the_crosshair() {
+        let [load_x, load_y] = LOAD_ICON_OFFSET;
+        let [stance_x, stance_y] = STANCE_MARKER_OFFSET;
+
+        let load_width = "LOAD".len() as f32 * STRIP_SIZE;
+
+        assert_eq!(stance_y, load_y, "level with the load icon");
+        assert!(
+            stance_x >= load_x + load_width,
+            "the marker starts past the load text"
+        );
     }
 
     #[test]
