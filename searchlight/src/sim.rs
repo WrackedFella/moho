@@ -1570,6 +1570,7 @@ impl SearchlightSim {
         self.config().carry.items.get(id)
     }
 
+    /// The item id of the rifle in hand, which names and weighs every weapon on a screen.
     pub fn weapon_item(&self) -> &ItemId {
         &self.config().carry.weapon
     }

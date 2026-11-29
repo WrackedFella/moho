@@ -2035,7 +2035,7 @@ impl SearchlightGame {
         }
         if let Some(sheet) = sheet
             .as_ref()
-            .filter(|_| self.screen == Screen::Inventory && !dead)
+            .filter(|_| self.screen == Screen::Inventory && !dead && lists > 0)
         {
             if let Some(kg) = sim.looted_weight() {
                 texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 1));
