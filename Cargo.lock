@@ -3487,6 +3487,7 @@ name = "searchlight_rules"
 version = "0.1.0"
 dependencies = [
  "glam 0.33.12",
+ "libm",
  "proptest",
  "serde",
  "serde_json",

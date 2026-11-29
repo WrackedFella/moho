@@ -208,6 +208,40 @@ mod tests {
         );
     }
 
+    fn libm_offset(u: f32, v: f32, spread: f32) -> (f32, f32) {
+        let radius = libm::tanf(spread) * u.sqrt();
+        let angle = std::f32::consts::TAU * v;
+        (radius * libm::cosf(angle), radius * libm::sinf(angle))
+    }
+
+    #[test]
+    fn disc_offset_matches_libm_at_a_spread_where_the_platform_differs() {
+        let spread = 0.300_000_25_f32;
+
+        let (a, b) = disc_offset(0.5, 0.125, spread);
+
+        let (expected_a, expected_b) = libm_offset(0.5, 0.125, spread);
+        assert_eq!(a.to_bits(), expected_a.to_bits());
+        assert_eq!(b.to_bits(), expected_b.to_bits());
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2_000))]
+
+        #[test]
+        fn disc_offset_equals_libm_bit_for_bit(
+            u in 0.0f32..1.0,
+            v in 0.0f32..1.0,
+            spread in 0.0f32..1.0,
+        ) {
+            let (a, b) = disc_offset(u, v, spread);
+
+            let (expected_a, expected_b) = libm_offset(u, v, spread);
+            prop_assert_eq!(a.to_bits(), expected_a.to_bits());
+            prop_assert_eq!(b.to_bits(), expected_b.to_bits());
+        }
+    }
+
     proptest! {
         #[test]
         fn every_draw_lies_inside_the_cone(
