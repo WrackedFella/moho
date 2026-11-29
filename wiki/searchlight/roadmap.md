@@ -45,6 +45,7 @@ Order is the GDD's: systems arrive in the order they create costs, so the ledger
 | P.11 | FPS-F21 difficulty page and presets (draft; after the prototype gate, [section 12.1](#121-difficulty-settings-gdd-415)) | none |
 | P.12 | [FPS-F23](https://github.com/WrackedFella/moho/issues/1036) loot pips, look-at panel and hold-to-use (beside FPS-M3); hold-to-equip moved to FPS-F7 as FPS-F7-11 #1041 | ENG-F55 [#1047](https://github.com/WrackedFella/moho/issues/1047) world-anchored HUD shapes (row 3.4m, not fast-tracked): -01 #1048, -02 #1049 |
 | P.13 | FPS-F26 grounded feet (beside FPS-M3, after FPS-F12-02; not a gate item) | engine request [#1130](https://github.com/WrackedFella/moho/issues/1130) |
+| P.14 | [FPS-F27](https://github.com/WrackedFella/moho/issues/1220) art-skinned UI (later: after the basic layout of FPS-F19 and FPS-F25 is playtested; not a gate item; [section 11.2](#112-later-art-skinned-ui)) | engine requests to be filed: skin roles, 9-slice frames, fonts, images in cells, keycaps, bars (none yet) |
 
 Beside every milestone, not a gate item: [FPS-F22](https://github.com/WrackedFella/moho/issues/1021) sim math, moving the Searchlight sim's call sites onto the engine's deterministic math one file per card (#1024 shot spread, #1025 enemy brain, #1026 sim, #1027 lean), so co-op prediction and scripted runs match on every OS. Engine side ENG-F45-04 [#1028](https://github.com/WrackedFella/moho/issues/1028) (`sim_math::tan`), which #1024 waits on.
 
@@ -197,6 +198,14 @@ Which feature owns each inventory, rig and equipment concern (Justin, 2026-11-26
 - **Entry gate:** FPS-M6 played with the hand-made pool. Before cards, a spike assembles a few hundred metres of modules, builds navigation, times the load and lists seam failures.
 - **Engine:** assemble a level from pieces (GDD §10 item 13), filed as an engine request when this is drafted.
 - **Cut lines:** generated terrain, free-form layout outside the kit's connection points.
+
+## 11.2 Later: art-skinned UI
+
+- **Outcome:** inventory, loot, equipment and tooltip screens draw from artist-made art (framed panels, item icons, stat bars, keycaps, fonts) in `searchlight-assets`; a missing skin file falls back to the flat look (FPS-F27 [#1220](https://github.com/WrackedFella/moho/issues/1220), Justin, 2026-11-29).
+- **Entry gate:** the basic UI layout (FPS-F19 #930, FPS-F25 #1124) built and playtested flat. Until then the paper-doll, tooltip and key-bar engine requests draw by role and colour token, not literals.
+- **Engine:** skin roles and tokens, 9-slice frames, fonts from assets, images in cells, keycaps, bars and pips, a skin check; filed as engine requests when this is drafted.
+- **Art:** skin first, then icons (rendered from the glb models where one exists, drawn otherwise); the artist spec sheet and `ui/` conventions can be written any time.
+- **Cut lines:** gamepad glyphs, animated UI, HUD and menu reskin until the inventory skin is proven.
 
 ## 12 Engine requests from this line
 
