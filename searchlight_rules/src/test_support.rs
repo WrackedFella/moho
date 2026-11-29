@@ -1,7 +1,35 @@
 //! Shared builders for the crate's unit tests.
 
-use crate::item::{Caliber, ItemId, MagazineSpec, MagazineWell, SlotKind};
+use crate::inventory::AmmoBox;
+use crate::item::{Caliber, ItemDef, ItemId, MagazineSpec, MagazineWell, RoundSpec, SlotKind};
 use crate::magazine::Magazine;
+
+/// A round section of `caliber` with a full box of `box_size` rounds, written as data is.
+pub(crate) fn round_spec(caliber: &str, box_size: u32) -> RoundSpec {
+    serde_json::from_value(serde_json::json!({
+        "caliber": caliber, "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
+        "box_size": box_size
+    }))
+    .expect("a round section names its box size")
+}
+
+/// A consumable item definition holding a round of `caliber` with boxes of `box_size`, weighing
+/// `weight` kg.
+pub(crate) fn round_def(caliber: &str, box_size: u32, weight: f32) -> ItemDef {
+    serde_json::from_value(serde_json::json!({
+        "class": "consumable", "size": [1, 1], "weight": weight,
+        "round": {
+            "caliber": caliber, "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
+            "box_size": box_size
+        }
+    }))
+    .expect("a round item names its box size")
+}
+
+/// A box of `count` rounds of the 5.56x45 item `round`, whose full box holds 20.
+pub(crate) fn ammo_box(round: &str, count: u32) -> AmmoBox {
+    AmmoBox::new(id(round), count, &round_spec("5.56x45", 20)).expect("the test box is not empty")
+}
 
 pub(crate) fn id(text: &str) -> ItemId {
     ItemId::new(text)

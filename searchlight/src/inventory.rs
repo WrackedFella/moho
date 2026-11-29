@@ -66,6 +66,19 @@ pub fn gear_lists<'a>(
     }
 }
 
+/// [`gear_lists`] while the sim is loading the magazine at `loading`, if it is: that magazine's
+/// row reads its rounds against its capacity and "Loading", and offers no [`ItemAction::Load`].
+/// Every other magazine row, in the inventory and in the rig's slots, offers `Load` with
+/// [`ActionTarget::AnotherRow`].
+pub fn gear_lists_loading<'a>(
+    loadout: &Loadout,
+    lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    loading: Option<Source>,
+) -> ItemLists<MenuAction> {
+    let _ = (loadout, lookup, loading);
+    todo!("gear_lists_loading")
+}
+
 /// The loot screen, left to right: the player's flat inventory and one container's flat
 /// contents. This is the shape every container takes; today the only one is a dead enemy's
 /// body, whose list shows its rig, the magazines in the rig (not its free slots), its backpack,
@@ -131,6 +144,8 @@ pub fn load_header(load_kg: f32, capacity_kg: f32, thresholds: &LoadThresholds) 
 pub enum ItemAction {
     /// Wears the rig or backpack the row shows.
     Wear,
+    /// Loads the magazine the row shows from an ammo box, picked as a second row.
+    Load,
 }
 
 /// One row before it is drawn: what it shows and what moving it means.
@@ -154,6 +169,7 @@ impl Entry {
             Item::Weapon(_) => Self::new("Rifle", None, Some(source)),
             Item::Magazine(magazine) => Self::of_magazine(magazine, source),
             Item::Rounds(stack) => Self::new(&stack.round, Some(stack.count), Some(source)),
+            Item::AmmoBox(_) => todo!("an ammo box row reads its round and count"),
             Item::Rig(rig) => Self::new(rig, None, Some(source)),
             Item::Other(id) => Self::new(id, None, Some(source)),
         }
@@ -868,5 +884,133 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
 
         assert_eq!(header.text, "20.0 of 40.0 kg");
         assert_eq!(header.marks, [24.0, 32.0, 40.0]);
+    }
+
+    fn load_action() -> moho_ui_shell::RowAction<MenuAction> {
+        moho_ui_shell::RowAction {
+            label: "Load".to_owned(),
+            action: MenuAction::ItemAction(ItemAction::Load),
+            target: moho_ui_shell::ActionTarget::AnotherRow,
+        }
+    }
+
+    /// A player with a 17-round magazine in the first of two rig slots, and in the inventory a
+    /// 17-round magazine, a bandage and a box of 10 `test_round`.
+    fn player_with_a_box() -> Loadout {
+        let rig = Rig::from_slots(
+            ItemId::new("test_rig"),
+            &rig_spec(2),
+            vec![Some(mag(30, 17)), None],
+        )
+        .expect("two slots for a two-slot spec");
+        Loadout::new(rifle_from(mag(30, 30)), rig).with_inventory(vec![
+            Item::Magazine(mag(30, 17)),
+            bandage(),
+            crate::test_support::ammo_box("test_round", 10),
+        ])
+    }
+
+    #[test]
+    fn a_magazine_row_reads_seventeen_of_thirty_and_loading() {
+        let loadout = player_with_a_box();
+
+        let in_the_pack = gear_lists_loading(&loadout, |_| None, Some(Source::Inventory(0)));
+        let in_a_slot = gear_lists_loading(&loadout, |_| None, Some(Source::MagazineSlot(0)));
+        let idle = gear_lists_loading(&loadout, |_| None, None);
+
+        assert_eq!(
+            labels(&in_the_pack, INVENTORY),
+            ["test_mag 17/30 · Loading", "bandage", "test_round box"]
+        );
+        assert_eq!(
+            labels(&in_the_pack, MAGAZINE_SLOTS),
+            ["test_mag", "Test slot · Empty"]
+        );
+        assert_eq!(
+            labels(&in_a_slot, MAGAZINE_SLOTS),
+            ["test_mag 17/30 · Loading", "Test slot · Empty"]
+        );
+        assert_eq!(
+            labels(&in_a_slot, INVENTORY),
+            ["test_mag", "bandage", "test_round box"]
+        );
+        assert_eq!(
+            labels(&idle, INVENTORY),
+            ["test_mag", "bandage", "test_round box"]
+        );
+    }
+
+    #[test]
+    fn a_loading_magazine_offers_no_load_action() {
+        let loadout = player_with_a_box();
+
+        let in_the_pack = gear_lists_loading(&loadout, |_| None, Some(Source::Inventory(0)));
+        let in_a_slot = gear_lists_loading(&loadout, |_| None, Some(Source::MagazineSlot(0)));
+
+        assert_eq!(
+            actions_of(&in_the_pack, INVENTORY),
+            [vec![], vec![], vec![]],
+            "the loading magazine drops Load, and a bandage and a box never had it"
+        );
+        assert_eq!(
+            actions_of(&in_the_pack, MAGAZINE_SLOTS),
+            [vec![load_action()], vec![]],
+            "the other magazine, in a slot, still offers Load; a free slot offers nothing"
+        );
+        assert_eq!(
+            actions_of(&in_a_slot, MAGAZINE_SLOTS),
+            [vec![], vec![]],
+            "a loading rig-slot magazine drops Load too"
+        );
+        assert_eq!(
+            actions_of(&in_a_slot, INVENTORY),
+            [vec![load_action()], vec![], vec![]]
+        );
+    }
+
+    #[test]
+    fn the_gear_screens_magazine_rows_offer_load_picking_another_row_and_the_loot_screens_do_not() {
+        let loadout = player_with_a_box();
+        let remains = two_magazines();
+
+        let gear = gear_lists(&loadout, |_| None);
+        let loot = loot_lists(&loadout, &remains);
+
+        assert_eq!(
+            actions_of(&gear, INVENTORY),
+            [vec![load_action()], vec![], vec![]]
+        );
+        assert_eq!(
+            actions_of(&gear, MAGAZINE_SLOTS),
+            [vec![load_action()], vec![]]
+        );
+        for list in [INVENTORY, BODY] {
+            let rows = actions_of(&loot, list);
+            assert!(
+                rows.iter().all(Vec::is_empty),
+                "{list:?}: no loading on the loot screen, got {rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_box_row_reads_its_round_and_its_count() {
+        let loadout = player_with_a_box();
+
+        let shown = gear_lists(&loadout, |_| None);
+
+        let row = &shown
+            .lists
+            .iter()
+            .find(|list| list.id == INVENTORY)
+            .expect("the gear screen has the inventory")
+            .rows[2];
+        assert_eq!(row.label, "test_round box");
+        assert_eq!(row.count, Some(10));
+        assert_eq!(
+            source_of(INVENTORY, 2, &loadout, None),
+            Some(Source::Inventory(2)),
+            "a box moves like any item"
+        );
     }
 }

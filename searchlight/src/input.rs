@@ -163,6 +163,10 @@ pub enum InventoryCommand {
     Move { from: Source, to: Place },
     /// Wears the rig or backpack at index `from` of the inventory.
     Wear { from: usize },
+    /// Loads the magazine at `magazine` (the inventory or a rig slot) from the ammo box at
+    /// index `from` of the inventory, one round per load time, until the magazine is full, the
+    /// box is empty or another command ends it.
+    Load { magazine: Source, from: usize },
     /// Ends the looting and closes the screen.
     Close,
 }

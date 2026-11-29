@@ -426,6 +426,19 @@ mod tests {
     }
 
     #[test]
+    fn a_box_weighs_its_rounds() {
+        let items = items(&[("ball", weighing(0.012))]);
+        let loadout = loadout(
+            0,
+            vec![Item::AmmoBox(crate::test_support::ammo_box("ball", 10))],
+        );
+
+        let total = carried(&items, &loadout);
+
+        assert!((total - 0.12).abs() < 1e-4, "carried {total} kg");
+    }
+
+    #[test]
     fn an_item_with_no_definition_is_an_error_naming_it() {
         let items = items(&[]);
         let cases = [

@@ -147,6 +147,16 @@ pub enum KitError {
         /// The round item.
         round: ItemId,
     },
+    /// A carried round entry holds more rounds than a full box of that round.
+    #[error("{count} rounds of \"{id}\" exceed the box size of {box_size}")]
+    OverBox {
+        /// The round item.
+        id: ItemId,
+        /// Rounds listed.
+        count: u32,
+        /// Rounds in a full box of the round.
+        box_size: u32,
+    },
     /// A carried entry names fields its item does not take, or lacks one it needs.
     #[error("the entry for item \"{id}\" has fields that do not fit its item")]
     EntryFields {
@@ -1352,5 +1362,63 @@ mod tests {
             "pistol slots sort before the rifle slot"
         );
         assert_eq!(kit.loadout.rig().free_slots(), 0);
+    }
+
+    /// The loot fixtures with the ball round given boxes of 20.
+    fn boxed_items() -> HashMap<ItemId, ItemDef> {
+        let mut items = loot_items();
+        let ball = json!({
+            "class": "consumable", "size": [1, 1], "weight": 1.0,
+            "round": {
+                "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
+                "box_size": 20
+            }
+        });
+        items.insert(
+            id("round_ball"),
+            serde_json::from_value(ball).expect("the fixture round loads"),
+        );
+        items
+    }
+
+    fn carrying_rounds(count: u32) -> KitDef {
+        with_loot(
+            json!("backpack_small"),
+            json!([{"item": "round_ball", "count": count}]),
+        )
+    }
+
+    #[test]
+    fn a_carried_round_entry_resolves_to_one_box_holding_that_many_rounds() {
+        let items = boxed_items();
+        let def = carrying_rounds(15);
+
+        let kit = def
+            .resolve(|item| items.get(item))
+            .expect("a box of 15 fits 20");
+
+        let [Item::AmmoBox(held)] = kit.loadout.inventory() else {
+            panic!("expected one box, got {:?}", kit.loadout.inventory());
+        };
+        assert_eq!(held.round(), &id("round_ball"));
+        assert_eq!(held.count(), 15);
+    }
+
+    #[test]
+    fn a_carried_round_count_above_box_size_is_refused() {
+        let items = boxed_items();
+
+        let full = carrying_rounds(20).resolve(|item| items.get(item));
+        let over = carrying_rounds(21).resolve(|item| items.get(item));
+        let over_remains = carrying_rounds(21).resolve_remains(|item| items.get(item));
+
+        assert!(full.is_ok(), "{full:?}");
+        for error in [
+            over.expect_err("21 rounds do not fit a box of 20"),
+            over_remains.expect_err("21 rounds do not fit a box of 20"),
+        ] {
+            assert!(matches!(error, KitError::OverBox { .. }), "{error:?}");
+            assert!(error.to_string().contains("round_ball"), "{error}");
+        }
     }
 }

@@ -1,10 +1,58 @@
 //! What is carried: instances of items, a dead enemy's remains, and the places a move names.
 
-use crate::item::ItemId;
+use crate::item::{ItemId, RoundSpec};
 use crate::magazine::Magazine;
 use crate::rifle::Rifle;
 use crate::rig::Rig;
 use thiserror::Error;
+
+/// Rounds of one type in a box, never empty and never more than the type's box size.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AmmoBox {
+    round: ItemId,
+    count: u32,
+}
+
+/// Why an [`AmmoBox`] could not be built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum AmmoBoxError {
+    /// A box holds at least 1 round.
+    #[error("a box holds at least 1 round")]
+    Empty,
+    /// More rounds than a full box of the type.
+    #[error("{count} rounds exceed the box size of {box_size}")]
+    OverBox {
+        /// Rounds asked for.
+        count: u32,
+        /// Rounds in a full box of the type.
+        box_size: u32,
+    },
+}
+
+impl AmmoBox {
+    /// A box of `count` rounds of the item `round`, as defined by `spec`.
+    ///
+    /// # Errors
+    ///
+    /// [`AmmoBoxError::Empty`] for 0 rounds, [`AmmoBoxError::OverBox`] above `spec.box_size`.
+    pub fn new(round: ItemId, count: u32, spec: &RoundSpec) -> Result<Self, AmmoBoxError> {
+        let _ = (round, count, spec);
+        todo!("AmmoBox::new")
+    }
+
+    /// The round item in the box.
+    #[must_use]
+    pub fn round(&self) -> &ItemId {
+        todo!("AmmoBox::round")
+    }
+
+    /// How many rounds the box holds.
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        todo!("AmmoBox::count")
+    }
+}
 
 /// A stack of loose rounds of one kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +72,8 @@ pub enum Item {
     Magazine(Magazine),
     /// Loose rounds.
     Rounds(RoundStack),
+    /// Rounds of one type in a box.
+    AmmoBox(AmmoBox),
     /// A rig by item id. Carried, it is a plain item holding no magazines; only a worn rig
     /// has slots.
     Rig(ItemId),
@@ -109,4 +159,64 @@ pub enum MoveRefused {
     /// Every magazine slot is taken.
     #[error("no free magazine slot")]
     NoFreeSlot,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{id, round_spec};
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn a_box_of_zero_or_above_box_size_is_refused(
+            box_size in 1u32..=500,
+            pick in 0u32..10_000,
+            over in 1u32..=500,
+        ) {
+            let spec = round_spec("5.56x45", box_size);
+            let count = 1 + pick % box_size;
+
+            let accepted = AmmoBox::new(id("ball"), count, &spec);
+            let empty = AmmoBox::new(id("ball"), 0, &spec);
+            let overfull = AmmoBox::new(id("ball"), box_size + over, &spec);
+
+            let held = accepted.expect("1 to box_size rounds make a box");
+            prop_assert_eq!(held.round(), &id("ball"));
+            prop_assert_eq!(held.count(), count);
+            prop_assert_eq!(empty, Err(AmmoBoxError::Empty));
+            prop_assert!(
+                matches!(overfull, Err(AmmoBoxError::OverBox { .. })),
+                "{overfull:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_box_of_one_round_or_a_full_box_is_accepted_and_one_more_is_refused() {
+        let spec = round_spec("5.56x45", 20);
+
+        let one = AmmoBox::new(id("ball"), 1, &spec);
+        let full = AmmoBox::new(id("ball"), 20, &spec);
+        let over = AmmoBox::new(id("ball"), 21, &spec);
+
+        assert_eq!(one.expect("one round is a box").count(), 1);
+        assert_eq!(full.expect("a full box is a box").count(), 20);
+        assert!(
+            matches!(over, Err(AmmoBoxError::OverBox { .. })),
+            "{over:?}"
+        );
+    }
+
+    #[test]
+    fn a_box_of_one_round_type_has_the_box_size_of_its_own_spec() {
+        let small = round_spec("5.56x45", 5);
+        let large = round_spec("5.56x45", 50);
+
+        let small_over = AmmoBox::new(id("ball"), 6, &small);
+        let large_ok = AmmoBox::new(id("ball"), 6, &large);
+
+        assert!(small_over.is_err(), "{small_over:?}");
+        assert_eq!(large_ok.expect("6 fit a box of 50").count(), 6);
+    }
 }

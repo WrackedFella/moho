@@ -112,6 +112,8 @@ pub struct RoundSpec {
     pub drag: f32,
     /// Damage of a hit arriving at the muzzle velocity; at least 1.
     pub damage: u32,
+    /// Rounds in a full box of this round; at least 1.
+    pub box_size: u32,
 }
 
 /// Why a round section was refused.
@@ -127,6 +129,9 @@ pub enum RoundSpecError {
     /// The damage is 0.
     #[error("damage must be at least 1, got {0}")]
     Damage(u32),
+    /// The box size is 0.
+    #[error("box_size must be at least 1, got {0}")]
+    BoxSize(u32),
 }
 
 /// Unvalidated wire form of a [`RoundSpec`].
@@ -137,6 +142,8 @@ struct RawRoundSpec {
     muzzle_velocity: f32,
     drag: f32,
     damage: u32,
+    #[serde(default)]
+    box_size: u32,
 }
 
 impl TryFrom<RawRoundSpec> for RoundSpec {
@@ -157,6 +164,7 @@ impl TryFrom<RawRoundSpec> for RoundSpec {
             muzzle_velocity: raw.muzzle_velocity,
             drag: raw.drag,
             damage: raw.damage,
+            box_size: raw.box_size,
         })
     }
 }
@@ -1133,5 +1141,39 @@ mod tests {
 
         assert!(stat.contains("luck"), "{stat}");
         assert!(key.contains("mul"), "{key}");
+    }
+
+    #[test]
+    fn a_round_without_box_size_or_with_0_is_refused_naming_the_field() {
+        let missing = round_error(json!({
+            "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30
+        }));
+        let zero = round_error(json!({
+            "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
+            "box_size": 0
+        }));
+
+        assert!(missing.contains("box_size"), "{missing}");
+        assert!(zero.contains("box_size"), "{zero}");
+        assert!(zero.contains("at least 1"), "{zero}");
+    }
+
+    #[test]
+    fn a_round_section_loads_its_box_size() {
+        for box_size in [1, 20] {
+            let item = parse(json!({
+                "class": "consumable", "size": [1, 1],
+                "round": {
+                    "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
+                    "box_size": box_size
+                }
+            }))
+            .unwrap_or_else(|e| panic!("a round with box_size {box_size} loads: {e}"));
+
+            let ItemKind::Round(spec) = item.kind else {
+                panic!("expected a round kind, got {:?}", item.kind);
+            };
+            assert_eq!(spec.box_size, box_size);
+        }
     }
 }

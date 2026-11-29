@@ -39,6 +39,7 @@ fn item_items(item: &Item, weapon: &ItemId, out: &mut Vec<Carried>) {
         Item::Weapon(rifle) => rifle_items(rifle, weapon, out),
         Item::Magazine(magazine) => magazine_items(magazine, out),
         Item::Rounds(stack) => out.push((stack.round.clone(), stack.count)),
+        Item::AmmoBox(_) => todo!("an ammo box lists its round and count"),
         Item::Rig(id) | Item::Other(id) => out.push((id.clone(), 1)),
     }
 }

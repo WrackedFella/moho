@@ -79,6 +79,9 @@ pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {
 /// Ticks the rig strip stays up after a reload or switch.
 pub const STRIP_FADE_TICKS: u32 = 180;
 
+/// Ticks one round takes to load from an ammo box: 0.75 s.
+pub const LOAD_TICKS: u32 = 45;
+
 /// Ticks a search of a dead enemy takes: 1.5 s.
 pub const SEARCH_TICKS: u32 = 90;
 
@@ -153,6 +156,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             walk_spread: 0.03,
             settle_seconds: 0.35,
         },
+        load_ticks: LOAD_TICKS,
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
         body_radius: BODY_RADIUS,
