@@ -97,7 +97,15 @@ fixed sizes; each new size grows the font atlas.
 Images work the same way (`moho_ui_shell/src/image.rs`): `UiShell::add_image(ScreenImageId, &Rgba8Image)`
 uploads once (replacing any image under that id), `remove_image` frees it, and
 `set_images(Vec<ScreenImage>)` replaces the anchored, sized images the next `ui_frame` paints. A
-`ScreenImage` naming an unknown id or a non-finite or non-positive size is a `ScreenImageError`.
+`ScreenImage` naming an unknown id, a non-finite or non-positive size or an `alpha` outside `0..=1` (an
+opacity multiplier) is a `ScreenImageError`.
+
+Shapes follow the same per-frame pattern (`moho_ui_shell/src/shape.rs`): `set_shapes(Vec<ScreenShape>)`
+replaces the list. A `ScreenShape` is a `ShapeKind` (a `Dot`: radius up to `MAX_DOT_RADIUS`, soft `rim`, fill
+and optional `Border`, in logical points), an anchor, an offset and an `alpha` in `0..=1`. A bad alpha or a
+dot that cannot be drawn with its rim at full width is a `ScreenShapeError` and leaves no shapes.
+`UiShell::screen_points` gives the window size in logical points, the viewport a game projects into so a mark
+lands where the shell paints it.
 
 The binary starts on the main menu (`SearchlightGame::with_main_menu`); a game built without it starts
 in play. `SearchlightGame` holds a `Screen` (`MainMenu`, `Playing` or `Paused`). On either menu screen the loop is paused
