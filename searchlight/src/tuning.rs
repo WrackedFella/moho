@@ -50,6 +50,9 @@ pub const SHIPPED_CONVERGENCE: Convergence = Convergence {
 /// The player's walking speed in metres per second, before load and lean slow it.
 pub const SHIPPED_WALK_SPEED: f32 = 6.0;
 
+/// The player's sprinting speed in metres per second, before load and lean slow it.
+pub const SHIPPED_SPRINT_SPEED: f32 = 9.0;
+
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees, blends in over
 /// 0.25 s, and halves walking speed while held.
 pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
@@ -75,6 +78,8 @@ pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {
     carry_capacity_per_strength: 3.0,
     movement_speed: 1.0,
     stamina_pool: 5.0,
+    recovery_per_second: 1.0,
+    restart_fraction: 0.25,
     slowed_scale: 0.7,
     thresholds: LoadThresholds {
         slowed: 0.6,
@@ -138,6 +143,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             prone_ticks: 0,
             lean_ticks: 0,
         },
+        sprint_speed: SHIPPED_SPRINT_SPEED,
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds,
