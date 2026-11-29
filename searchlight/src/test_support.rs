@@ -221,6 +221,9 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
             settle_seconds: 0.35,
+            per_shot: 0.015,
+            fire_cap: 0.03,
+            total_cap: 0.05,
         },
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,

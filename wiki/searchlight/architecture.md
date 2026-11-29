@@ -235,11 +235,15 @@ impact into an engine `mark` effect ([section 10 of the rendering page](../archi
 roll by the golden angle so a row of them does not line up. An effects quality of off places no mark.
 
 The player's shot leaves in a cone, not exactly along the view. `searchlight_rules::accuracy` owns the rules:
-`AccuracyTuning` (`walk_spread` radians at walking speed, `settle_seconds`; set in `tuning::tuning`) and
-`Accuracy`, stepped once per tick by `SearchlightSim::step_accuracy` from the ground speed over `max_speed`
-(capped at 1.5; an airborne player reads at least 1.0). The spread is `walk_spread * ratio`, rising at once and
-falling linearly, so it closes from `walk_spread` to nothing in `settle_seconds`. `SearchlightSim::player_spread`
-gives the half-angle. On a pull, `SearchlightSim::scattered` draws two values from the `searchlight.player_spread`
+`AccuracyTuning` (`walk_spread` radians at walking speed, `settle_seconds`, `per_shot`, `fire_cap`, `total_cap`;
+set in `tuning::tuning`) and `Accuracy`, stepped once per tick by `SearchlightSim::step_accuracy` from the ground
+speed over `max_speed` (capped at 1.5; an airborne player reads at least 1.0). The movement spread is
+`walk_spread * ratio`, rising at once and falling linearly, so it closes from `walk_spread` to nothing in
+`settle_seconds`. Each round that leaves adds `per_shot` of fire spread (`Accuracy::fired`, called from
+`release_round` after the direction is drawn, so a burst's first shot is unaffected), up to `fire_cap`; it falls
+at `fire_cap / settle_seconds`, separately from the movement term. Shipped, a shot adds more than the rifle's
+6-tick cooldown sheds, so a rapid burst widens. `SearchlightSim::player_spread` gives the half-angle,
+`min(movement + fire, total_cap)`. On a pull, `SearchlightSim::scattered` draws two values from the `searchlight.player_spread`
 `SimRng` stream and `disc_offset` turns them into a point uniform in a disc of radius `tan(spread)`, applied along
 the right and up of `aim_basis` (shared with enemy aim error); a spread of zero leaves along the view and draws
 nothing. Both the round and the `simple` ray use the scattered direction.
