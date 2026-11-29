@@ -10461,7 +10461,10 @@ mod tests {
         held_frame(&mut game, &mut renderer, 1.0);
 
         assert_eq!(hidden_crouched, 0, "the crouched body is not drawn");
-        assert!(game.sim().is_standing(), "the restarted player is crouched");
+        assert!(
+            game.sim().is_standing(),
+            "the restarted player should stand"
+        );
         assert_eq!(
             renderer.skinned.len(),
             skinned_meshes,

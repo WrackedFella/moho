@@ -943,8 +943,14 @@ impl SearchlightSim {
         self.advance_player_body(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
-        let movement = self.stance_input.command(command, self.is_standing());
+        let mut movement = self.stance_input.command(command, self.is_standing());
         let before = self.player().stance;
+        // A stance change waits for the ground: the engine would anchor an airborne leg at the
+        // head (a duck-jump). The intent keeps the change, so it starts on landing.
+        let airborne = !self.player().grounded;
+        if airborne {
+            movement.stance = before;
+        }
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command, pool);
@@ -962,8 +968,10 @@ impl SearchlightSim {
         self.world
             .move_character(self.player, &movement, &settings, dt)
             .expect("the sim never removes the player");
-        self.stance_input
-            .refuse(posture(before), posture(self.player().stance));
+        if !airborne {
+            self.stance_input
+                .refuse(posture(before), posture(self.player().stance));
+        }
         // Before the world steps, which is when volumes take effect, so the volumes follow the
         // body through its stance legs.
         self.apply_player_volumes();
@@ -1133,11 +1141,12 @@ impl SearchlightSim {
         state.stance == moho_physics::Stance::Stand && state.from == moho_physics::Stance::Stand
     }
 
-    /// The height of the centre of the hull `stance` uses above the feet. Mirrors the engine's
-    /// stature lookup: a body without a prone stature crouches in it, and one without a crouched
-    /// stature stands in both.
+    /// The height of the centre of the hull `stance` uses above the feet. Mirrors the engine: a
+    /// body without a prone stature crouches in it, one without a crouched stature stands in
+    /// both, and a lying hull is centred at its radius.
     fn hull_centre_height(&self, stance: moho_physics::Stance) -> f32 {
         let body = &self.body;
+        let lying = stance == moho_physics::Stance::Prone && body.prone.is_some();
         let stature = match stance {
             moho_physics::Stance::Stand => &body.standing,
             moho_physics::Stance::Crouch => body.crouched.as_ref().unwrap_or(&body.standing),
@@ -1147,7 +1156,11 @@ impl SearchlightSim {
                 .or(body.crouched.as_ref())
                 .unwrap_or(&body.standing),
         };
-        stature.hull.length / 2.0
+        if lying {
+            stature.hull.radius
+        } else {
+            stature.hull.length / 2.0
+        }
     }
 
     /// How far along its leg the player's stance is, in `[0, 1]`. Mirrors the engine's eye blend:
@@ -8961,6 +8974,87 @@ mod tests {
             struck_from_the_feet(&sim, Vec3::new(0.0, 1.635, 0.0)),
             Some(SurfaceTag::Player(BodyPart::Head)),
             "the restarted player's head is not at standing height"
+        );
+    }
+
+    #[test]
+    fn a_crouch_pressed_at_the_apex_waits_for_the_ground_and_the_jump_is_unchanged() {
+        let mut plain = settled_on(flat_floor());
+        let mut ducking = settled_on(flat_floor());
+        plain.tick(&jump_held(), DT);
+        ducking.tick(&jump_held(), DT);
+        for _ in 0..120 {
+            if ducking.player().velocity.y <= 0.0 {
+                break;
+            }
+            plain.tick(&idle(), DT);
+            ducking.tick(&idle(), DT);
+        }
+        assert!(!ducking.player().grounded, "the jump never left the ground");
+        let mut airborne_ticks = 0;
+        let mut worst_gap = 0.0_f32;
+        let mut stances = Vec::new();
+
+        ducking.tick(&crouch_press(), DT);
+        plain.tick(&idle(), DT);
+        for _ in 0..120 {
+            if ducking.player().grounded {
+                break;
+            }
+            airborne_ticks += 1;
+            stances.push(ducking.player().stance);
+            worst_gap =
+                worst_gap.max((ducking.player().position.y - plain.player().position.y).abs());
+            ducking.tick(&idle(), DT);
+            plain.tick(&idle(), DT);
+        }
+        hold(&mut ducking, &idle(), SETTLE_TICKS);
+
+        assert!(airborne_ticks > 5, "the player landed at once");
+        assert!(
+            stances.iter().all(|&s| s == moho_physics::Stance::Stand),
+            "the stance changed in the air: {stances:?}"
+        );
+        assert!(
+            worst_gap < 1e-4,
+            "the feet left the no-crouch path by {worst_gap} m"
+        );
+        assert_eq!(
+            ducking.player().stance,
+            moho_physics::Stance::Crouch,
+            "the player did not crouch after landing"
+        );
+        assert!((ducking.player_eye().y - CROUCHED_EYE).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_lying_hull_is_centred_at_its_radius_and_an_upright_one_at_half_its_length() {
+        let mut config = crouching_config();
+        let lying = moho_physics::Stature {
+            hull: moho_physics::Hull {
+                shape: moho_physics::HullShape::Capsule,
+                radius: 0.3,
+                length: 1.6,
+            },
+            eye_height: 0.3,
+        };
+        config.character_body.prone = Some(lying);
+        let sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        let crouched = sim
+            .body
+            .crouched
+            .expect("the shipped body crouches")
+            .hull
+            .length;
+
+        assert_eq!(sim.hull_centre_height(moho_physics::Stance::Prone), 0.3);
+        assert_eq!(
+            sim.hull_centre_height(moho_physics::Stance::Crouch),
+            crouched / 2.0
+        );
+        assert_eq!(
+            sim.hull_centre_height(moho_physics::Stance::Stand),
+            sim.body.standing.hull.length / 2.0
         );
     }
 }

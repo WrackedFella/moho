@@ -304,7 +304,8 @@ Flow per tick:
    head centre sits `lean * shift` to the player's right (`BODY_RIGHT`, `-X` in the body frame, which faces
    +Z at yaw 0); the legs stay. The sim keeps the upright volumes and a leaned copy, and when the lean
    changes lays the offsets over the upright set (`lean_volumes`) and replaces the player's hit volumes in
-   the physics world, so shots from enemies hit the leaned body. While the lean is not upright a seventh
+   the physics world, so shots from enemies hit the leaned body. While the lean is not upright, or the
+   body is posed (crouched or mid-leg, [§14](#14-stance) item 7), a seventh
    volume (`hip_piece`), tagged torso, spans the hip band that the shifted torso and arms leave open above
    the legs, so a shot cannot pass through the gap.
 5. Enemy aim and sight use the leaned body: the aim point is the centre of the configured aim part
@@ -364,7 +365,7 @@ The player sees a rigged, headless humanoid (`body::PLAYER_BODY`) holding the ri
 The sprint rule is in `searchlight_rules::stamina`; the sim feeds it the command and applies the result.
 
 1. `SearchlightAction::Sprint` (`sprint`, plain `Shift`) is read as a level: `SearchlightCommand::sprint` is whether it is held this tick.
-2. `SearchlightSim::sprint_permitted` builds a `SprintIntent` (held, forward and right input, whether a lean is held or still blending out) and asks `Stamina::may_sprint`, the one predicate over every sprint condition: key held, straight forward (no strafe), not leaning, a resolved `Stat::Stamina` pool above 0 (load at `NoSprint` caps it to 0, [load and stats](#11-load-and-stats)) and `Stamina::can_sprint`.
+2. `SearchlightSim::sprint_permitted` builds a `SprintIntent` (held, forward and right input, whether a lean is held or still blending out) and asks `Stamina::may_sprint`, which covers the stamina and load conditions: key held, straight forward (no strafe), not leaning, a resolved `Stat::Stamina` pool above 0 (load at `NoSprint` caps it to 0, [load and stats](#11-load-and-stats)) and `Stamina::can_sprint`. The sim adds the stance condition itself: the player wants to stand and is settled standing.
 3. A sprinting tick walks at `SimConfig::sprint_speed` (`tuning::SHIPPED_SPRINT_SPEED`) instead of `MoveSettings::max_speed`; the resolved `MovementSpeed` scales either.
 4. `Stamina::step` drains one second of pool per second sprinting and recovers `PlayerDef::recovery_per_second` per second otherwise, held within 0 and the pool. Reaching 0 sets a winded latch that clears once the pool is at or above `restart_fraction` of the pool, so sprint stays refused until then. `PlayerDef::stamina_tuning` carries both numbers as `StaminaTuning`.
 5. `Stamina` is sim state (`SearchlightSim::stamina`), not derived like the carry sheet.
@@ -376,7 +377,7 @@ Stance is standing or crouched; `Stance::Prone` exists in the rules but no key a
 1. `SearchlightAction::Crouch` (`crouch`, `C`) is a press edge: `SearchlightCommand::crouch` is true only on the tick the key goes down. Sprint is a held level ([sprint](#13-sprint)).
 2. `StanceIntent` is the stance the player wants, sim state (`SearchlightSim::stance_input`). `StanceIntent::press` turns a `StanceKey` into a new intent: crouch toggles between standing and crouched, and jump or the sprint press edge (held this tick, not the last) stand the player up. The table reads from the stance wanted, so a key pressed mid-leg heads for its new target from where the body is.
 3. A jump from a crouch is withheld and stands the player up instead; it stays withheld until the key is released, so a jump held through a stand-up does not fire once standing.
-4. `StanceInput::command` hands the engine `CharacterCommand::stance`. A leg the engine does not start (no headroom to stand) leaves the intent at the stance the body is in (`refused`), so the refusal is not retried every tick.
+4. `StanceInput::command` hands the engine `CharacterCommand::stance`. A leg the engine does not start (no headroom to stand) leaves the intent at the stance the body is in (`refused`), so the refusal is not retried every tick. While the player is airborne the engine keeps the stance it has and the intent waits, so a crouch pressed mid-air starts on landing and never tucks the feet up.
 5. Leg lengths are `MoveSettings::crouch_ticks` and `prone_ticks`, derived from `StanceTuning` seconds by `tuning::leg_ticks`; the eye and hull blend over the leg. `SimConfig::character_body` carries the standing and crouched `Stature`; a body without a crouched stature stands in both.
 6. Crouched walking scales `Stat::MovementSpeed` by `StanceTuning::crouch_speed_factor` (a `Stance` contribution in `carry_sheet`). Sprint is refused unless the player is settled standing (`SearchlightSim::is_standing`) and wants to be.
 7. The hit volumes follow the body: `posture::pose` gives the six part boxes per stance and `blended_pose` interpolates by the leg fraction (`SearchlightSim::posed_volumes`); the lean is laid over the posed set (`lean_volumes`). The physics world holds the hip piece while the body is posed or leaned. `apply_player_volumes` runs before the world steps, so enemy shots and sight meet the body as it is this tick.

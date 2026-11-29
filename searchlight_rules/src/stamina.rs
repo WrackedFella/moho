@@ -59,8 +59,9 @@ impl Stamina {
         !self.winded && self.current > 0.0
     }
 
-    /// Whether the player sprints this tick: the one predicate over every sprint condition. The key is held, the move is straight forward, the player is
-    /// not leaning, `pool` (the resolved pool) is above 0, and stamina allows it.
+    /// Whether the stamina and load rules let the player sprint this tick: the key is held, the
+    /// move is straight forward, the player is not leaning, `pool` (the resolved pool) is above 0,
+    /// and stamina allows it. The sim adds the stance condition.
     #[must_use]
     pub fn may_sprint(&self, pool: f32, intent: &SprintIntent) -> bool {
         intent.held
