@@ -12851,14 +12851,12 @@ mod tests {
         for volume in sim.player_hit_volumes() {
             let in_the_post = volume_corners(volume).into_iter().any(|corner| {
                 let at = state.position + corner;
-                at.x < -FACE + 1e-3
-                    && at.x > -FACE - 0.05
-                    && (0.3..0.5).contains(&at.z)
-                    && at.y < 0.25
+                // In the post or pushed through it below its top.
+                at.x < -FACE + 1e-3 && (0.3..0.5).contains(&at.z) && at.y < 0.25
             });
             assert!(
                 !in_the_post,
-                "a corner of {:?} is inside the post at a lean of {amount}",
+                "a corner of {:?} is in or through the post at a lean of {amount}",
                 volume.tag
             );
         }
@@ -12909,11 +12907,42 @@ mod tests {
         for volume in sim.player_hit_volumes() {
             let in_the_partition = volume_corners(volume).into_iter().any(|corner| {
                 let at = state.position + corner;
-                at.x < -FACE + 1e-3 && at.x > -FACE - 0.05 && at.y < TOP
+                // In the partition or pushed through it below its top.
+                at.x < -FACE + 1e-3 && at.y < TOP
             });
             assert!(
                 !in_the_partition,
-                "a corner of {:?} is inside the partition at a lean of {amount}",
+                "a corner of {:?} is in or through the partition at a lean of {amount}",
+                volume.tag
+            );
+        }
+    }
+
+    #[test]
+    fn a_low_thin_partition_level_with_the_crouched_arm_holds_the_lean_short_of_it() {
+        const FACE: f32 = 0.5;
+        const TOP: f32 = 0.4;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // 5 cm thin, level with the crouched arm's lower end and far below the eye, so only the
+        // posed arm's room stops the lean; right is -X at yaw 0.
+        let partition = (
+            Vec3::new(-FACE - 0.05, 0.0, -5.0),
+            Vec3::new(-FACE, TOP, 5.0),
+        );
+        let mut sim = crouched_on(world_with(&[floor, partition]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        let state = sim.player();
+        for volume in sim.player_hit_volumes() {
+            let in_the_partition = volume_corners(volume).into_iter().any(|corner| {
+                let at = state.position + corner;
+                at.x < -FACE + 1e-3 && at.y < TOP
+            });
+            assert!(
+                !in_the_partition,
+                "a corner of {:?} is in or through the low partition at a lean of {amount}",
                 volume.tag
             );
         }
