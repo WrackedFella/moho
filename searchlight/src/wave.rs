@@ -93,7 +93,6 @@ impl Default for WaveTuning {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WaveState {
     wave: u32,
-    to_spawn: u32,
     score: u32,
     grades: WaveGrades,
     /// Groups of the running wave handed out so far.
@@ -106,7 +105,6 @@ impl WaveState {
         let size = tuning.size(1);
         Self {
             wave: 1,
-            to_spawn: size,
             score: 0,
             grades: tuning.mix().grades(1, size, None),
             groups_out: 0,
@@ -155,7 +153,10 @@ impl WaveState {
 
     /// Enemies of the running wave handed out so far.
     pub fn spawned(&self) -> u32 {
-        self.grades.size() - self.to_spawn
+        self.group_sizes()
+            .iter()
+            .take(self.groups_out as usize)
+            .sum()
     }
 
     /// The running wave, counting from 1.
@@ -169,7 +170,7 @@ impl WaveState {
 
     /// Enemies of the running wave that have not appeared yet.
     pub fn to_spawn(&self) -> u32 {
-        self.to_spawn
+        self.grades.size() - self.spawned()
     }
 
     /// Scores `kills` and returns how many enemies to spawn now: the next groups of the wave,
@@ -195,32 +196,27 @@ impl WaveState {
             spawn += size;
             self.groups_out += 1;
         }
-        self.to_spawn -= spawn;
         spawn
     }
 
     /// Starts the next wave if the running one is cleared (nothing left to spawn and none of
     /// `alive`), returning whether it did; otherwise changes nothing.
     pub fn call_next(&mut self, tuning: &WaveTuning, alive: usize) -> bool {
-        if self.to_spawn != 0 || alive != 0 {
+        if self.to_spawn() != 0 || alive != 0 {
             return false;
         }
         self.wave = self.wave.saturating_add(1);
         self.groups_out = 0;
-        self.to_spawn = tuning.size(self.wave);
         self.grades = tuning
             .mix()
-            .grades(self.wave, self.to_spawn, Some(self.grades));
+            .grades(self.wave, tuning.size(self.wave), Some(self.grades));
         true
     }
 
     /// Gives back the last `count` groups that [`step`](Self::step) handed out but that could
     /// not be spawned, so they stay to come, in their order.
     pub fn unspawned(&mut self, count: u32) {
-        let sizes = self.group_sizes();
         self.groups_out = self.groups_out.saturating_sub(count);
-        let out: u32 = sizes.iter().take(self.groups_out as usize).sum();
-        self.to_spawn = self.grades.size() - out;
     }
 }
 

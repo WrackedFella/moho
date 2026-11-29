@@ -15,12 +15,11 @@ use moho_physics::{
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, Group, GroupEvent, GroupId, GroupTuning, Groups, HeldBodyTuning, HeldClip, HitReport,
-    ItemDef, ItemId, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds,
-    Loadout, MagazineLevel, MemberId, Place, PlayerDef, PlayerSlot, Remains, Rifle, Rig,
-    RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage,
-    body_pitch, disc_offset, equipment_contributions, leaned_parts, load, load_contributions,
-    load_state, resolve,
+    Grade, GroupEvent, GroupId, GroupTuning, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef,
+    ItemId, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout,
+    MagazineLevel, MemberId, Place, PlayerDef, PlayerSlot, Remains, Rifle, Rig, RoundStats, Shot,
+    Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage, body_pitch, disc_offset,
+    equipment_contributions, leaned_parts, load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -1137,7 +1136,6 @@ impl SearchlightSim {
     /// those that want to fire.
     fn move_enemies(&mut self, dt: f32) -> Vec<usize> {
         self.merge_groups();
-        let mut events = Vec::new();
         let aim = self.player_aim_point();
         let threat = Threat {
             eye: self.player_eye(),
@@ -1186,7 +1184,7 @@ impl SearchlightSim {
             let under_fire = target.under_fire.take();
             let member = MemberId(target_number(index));
             if let Some(from) = under_fire {
-                events.push(GroupEvent {
+                self.group_events.push(GroupEvent {
                     member: Some(member),
                     slot: PLAYER_SLOT,
                     position: from,
@@ -1223,7 +1221,7 @@ impl SearchlightSim {
             };
             let engaged = matches!(enemy.brain, Brain::Engage { .. });
             if sees_player && (engaged || notices(&percept, aim, &tuning)) {
-                events.push(GroupEvent {
+                self.group_events.push(GroupEvent {
                     member: Some(member),
                     slot: PLAYER_SLOT,
                     position: aim,
@@ -1252,17 +1250,12 @@ impl SearchlightSim {
                 firing.push(index);
             }
         }
-        self.group_events.extend(events);
         firing
     }
 
     /// Merges what reached the groups during the last tick, drawing wake delays from the group
     /// stream, and logs each group that has just begun to wake.
     fn merge_groups(&mut self) {
-        let events = std::mem::take(&mut self.group_events);
-        let before: Vec<bool> = (0..self.groups.len())
-            .map(|at| self.groups.get(GroupId(at)).is_some_and(Group::is_stirring))
-            .collect();
         let tuning = GroupTuning {
             hearing_range: self.enemy.hearing_range,
             wake_min_ticks: self.enemy.wake_min_ticks,
@@ -1271,8 +1264,8 @@ impl SearchlightSim {
         let world = &self.world;
         let targets = &self.targets;
         let rng = &mut self.group_rng;
-        self.groups.merge(
-            &events,
+        let stirred = self.groups.merge(
+            &self.group_events,
             &|member| {
                 targets
                     .get(usize::from(member.0))
@@ -1284,15 +1277,15 @@ impl SearchlightSim {
             &mut || rng.next_f32(),
             &tuning,
         );
-        for (at, was_stirring) in before.into_iter().enumerate() {
+        self.group_events.clear();
+        for group in stirred {
             let known = self
                 .groups
-                .get(GroupId(at))
-                .filter(|group| !was_stirring && group.is_stirring())
+                .get(group)
                 .and_then(|group| group.knowledge[usize::from(PLAYER_SLOT.0)]);
             if let Some(known) = known {
                 tracing::debug!(
-                    group = at,
+                    group = group.0,
                     source = ?known.source,
                     position = ?known.position,
                     "a group wakes"
@@ -1937,30 +1930,7 @@ impl SearchlightSim {
     /// If there is no such marker, a character stands on it, or the new enemy's target number
     /// does not fit a `u16`.
     pub fn spawn_enemy(&mut self, marker: usize, grade: Grade) -> Result<(), SpawnError> {
-        let spawn = *self
-            .origin
-            .0
-            .markers
-            .get(marker)
-            .ok_or(SpawnError::UnknownMarker { marker })?;
-        if !self.marker_is_free(spawn, &self.occupant_positions()) {
-            return Err(SpawnError::OccupiedMarker { marker });
-        }
-        let index = self.targets.len();
-        u16::try_from(index).map_err(|_| SpawnError::TooManyTargets)?;
-        let group = self.groups.add(vec![MemberId(target_number(index))]);
-        let target = new_target(
-            &mut self.world,
-            index,
-            spawn,
-            Some((&self.route, grade, group)),
-            self.origin.1.body,
-            self.body,
-        );
-        self.targets.push(target);
-        // Index the new hit volumes so the next tick's rays can strike them.
-        self.world.step(SETTLE_DT);
-        Ok(())
+        self.spawn_group(marker, &[grade])
     }
 
     /// Adds one group of enemies, one per entry of `grades`, standing at enemy spawn marker

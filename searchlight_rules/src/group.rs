@@ -19,8 +19,8 @@ pub struct MemberId(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GroupId(pub usize);
 
-/// How a group came to know where a player is, best first.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How a group came to know where a player is; declared best first, so the smaller is the better.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KnownSource {
     Seen,
     Hit,
@@ -64,6 +64,8 @@ pub struct GroupTuning {
 /// One group: its members, what it knows of each player and how awake each member is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
+    /// In ascending id order: a group is made from ascending ids and a removal keeps the order,
+    /// so a merge that draws for members in turn draws in id order.
     pub members: Vec<MemberId>,
     pub knowledge: [Option<Known>; PLAYER_SLOTS],
     /// One entry per member, in member order.
@@ -72,15 +74,6 @@ pub struct Group {
     pub fresh: [bool; PLAYER_SLOTS],
     /// Whether each member became awake in this tick's merge, in member order.
     woke: Vec<bool>,
-}
-
-/// How good an event's source is; lower is better.
-fn rank(source: KnownSource) -> u8 {
-    match source {
-        KnownSource::Seen => 0,
-        KnownSource::Hit => 1,
-        KnownSource::Heard => 2,
-    }
 }
 
 impl Group {
@@ -125,11 +118,14 @@ impl Group {
     ) {
         self.fresh = [false; PLAYER_SLOTS];
         self.woke.fill(false);
+        if self.members.is_empty() {
+            return;
+        }
         let nobody_awake = !self.wake.contains(&Wake::Awake);
         let range_squared = tuning.hearing_range * tuning.hearing_range;
-        let mut reaching: Vec<(usize, &GroupEvent)> = Vec::new();
-        for (order, event) in events.iter().enumerate() {
-            let reaches = match event.member {
+        let reaching: Vec<&GroupEvent> = events
+            .iter()
+            .filter(|event| match event.member {
                 Some(member) => self.index_of(member).is_some(),
                 None => {
                     nobody_awake
@@ -137,28 +133,21 @@ impl Group {
                             position_of(member).distance_squared(event.position) <= range_squared
                         })
                 }
-            };
-            if reaches && usize::from(event.slot.0) < PLAYER_SLOTS {
-                reaching.push((order, event));
-            }
-        }
+            })
+            .filter(|event| usize::from(event.slot.0) < PLAYER_SLOTS)
+            .collect();
         if reaching.is_empty() {
             self.count_down();
             return;
         }
 
         for slot in 0..PLAYER_SLOTS {
+            // Of equal events `min_by_key` keeps the earlier.
             let best = reaching
                 .iter()
-                .filter(|(_, event)| usize::from(event.slot.0) == slot)
-                .min_by_key(|(order, event)| {
-                    (
-                        rank(event.source),
-                        event.member.map_or(u16::MAX, |member| member.0),
-                        *order,
-                    )
-                });
-            if let Some((_, event)) = best {
+                .filter(|event| usize::from(event.slot.0) == slot)
+                .min_by_key(|event| (event.source, event.member.map_or(u16::MAX, |m| m.0)));
+            if let Some(event) = best {
                 self.knowledge[slot] = Some(Known {
                     position: event.position,
                     source: event.source,
@@ -168,21 +157,20 @@ impl Group {
         }
 
         let mut woken_at_once = vec![false; self.members.len()];
-        for (_, event) in &reaching {
+        for event in &reaching {
             if let Some(at) = event.member.and_then(|member| self.index_of(member)) {
                 woken_at_once[at] = true;
             }
         }
-        let mut by_id: Vec<usize> = (0..self.members.len()).collect();
-        by_id.sort_by_key(|&at| self.members[at]);
-        for at in by_id {
-            if woken_at_once[at] {
-                self.wake[at] = Wake::Awake;
-                self.woke[at] = true;
-            } else if self.wake[at] == Wake::Asleep {
+        for ((wake, woke), &at_once) in self.wake.iter_mut().zip(&mut self.woke).zip(&woken_at_once)
+        {
+            if at_once {
+                *wake = Wake::Awake;
+                *woke = true;
+            } else if *wake == Wake::Asleep {
                 let spread = tuning.wake_max_ticks.saturating_sub(tuning.wake_min_ticks) + 1;
                 let step = (draw() * spread as f32).floor() as u32;
-                self.wake[at] = Wake::WakingIn(tuning.wake_min_ticks + step.min(spread - 1));
+                *wake = Wake::WakingIn(tuning.wake_min_ticks + step.min(spread - 1));
             }
         }
         self.count_down();
@@ -248,16 +236,24 @@ impl Groups {
     /// `position_of` gives where a living member stands; `draw` gives the next number in
     /// `[0, 1)` of the group stream, called once per member scheduled to wake, in member-id
     /// order.
+    ///
+    /// Returns the groups that went from nobody stirring to someone stirring in this merge.
     pub fn merge(
         &mut self,
         events: &[GroupEvent],
         position_of: &dyn Fn(MemberId) -> Vec3,
         draw: &mut dyn FnMut() -> f32,
         tuning: &GroupTuning,
-    ) {
-        for group in &mut self.groups {
+    ) -> Vec<GroupId> {
+        let mut stirred = Vec::new();
+        for (at, group) in self.groups.iter_mut().enumerate() {
+            let was_stirring = group.is_stirring();
             group.merge(events, position_of, draw, tuning);
+            if !was_stirring && group.is_stirring() {
+                stirred.push(GroupId(at));
+            }
         }
+        stirred
     }
 }
 
