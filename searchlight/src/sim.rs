@@ -13814,4 +13814,72 @@ mod leader_lift_tests {
         assert_eq!(lifted.group_rng, unlifted.group_rng);
         assert_eq!(lifted.player_rng, unlifted.player_rng);
     }
+
+    #[test]
+    fn a_member_regains_the_lift_on_the_first_tick_it_is_back_in_range() {
+        // The two novices converge on the waypoint, so the west one starts 2.4 m from the
+        // leader east of the marker, out of a 2 m lift range, and closes to within it.
+        let mut config = lifting_to(2.0);
+        config.enemy.patrol_speed = 0.5;
+        let mut sim = group_sim(config, &[], &[Novice, Veteran, Novice]);
+        let eyes = |sim: &SearchlightSim| [eye_of(sim, 1), eye_of(sim, 2)];
+        let mut before = eyes(&sim);
+        let mut seen = Vec::new();
+
+        for tick in 0..100 {
+            sim.tick(&idle(), DT);
+
+            // The lift pass measures where they stood when the tick began.
+            let near = before[0].distance(before[1]);
+            let expected = if near <= 2.0 { Experienced } else { Novice };
+            if (near - 2.0).abs() > 1e-3 {
+                assert_eq!(
+                    sim.enemy_effective(2),
+                    Some(expected),
+                    "tick {tick}, {near} m from the leader"
+                );
+                seen.push(expected);
+            }
+            before = eyes(&sim);
+        }
+
+        assert_eq!(seen.first(), Some(&Novice), "out of range at the start");
+        assert_eq!(seen.last(), Some(&Experienced), "back in range at the end");
+    }
+
+    #[test]
+    fn a_forced_professional_group_lifts_nobody_and_is_led_by_its_lowest_id() {
+        let mut sim = group_sim(config(), &[], &[Professional; 3]);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(effective(&sim), [Some(Professional); 3]);
+        assert_eq!(
+            sim.groups
+                .get(GroupId(0))
+                .map(searchlight_rules::Group::leader),
+            Some(MemberId(0))
+        );
+        assert_eq!(sim.enemy_lift(0), None);
+    }
+
+    #[test]
+    fn the_leader_down_callout_is_made_once_as_the_rest_of_the_group_dies() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced, Novice]);
+        sim.kill_enemy(0);
+        sim.kill_enemy(1);
+        let first = tick_idle(&mut sim, 1);
+        sim.kill_enemy(2);
+        let second = tick_idle(&mut sim, 1);
+        let rest = tick_idle(&mut sim, 5);
+
+        assert_eq!(callouts(&first).len(), 1, "{first:?}");
+        assert!(second.contains(&Feedback::EnemyDied { target: 2 }));
+        assert_eq!(
+            callouts(&second),
+            [],
+            "the caller's own death calls nothing"
+        );
+        assert_eq!(callouts(&rest), []);
+    }
 }
