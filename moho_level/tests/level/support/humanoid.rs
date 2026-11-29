@@ -98,6 +98,31 @@ pub struct HumanoidSpec {
     /// rotation of `-STEP_TURN` about +Y, since positive turns toward +X, the model's left)
     /// linearly over `STEP_DURATION` seconds, and nothing else moves.
     pub step: bool,
+    /// Adds the `spine_twist` clip last (needs `extra_spine` of 2 or more): `spine_01` is held
+    /// turned `SPINE_01_TWIST` and `spine_03` `SPINE_03_TWIST` about +Y, each by its own amount,
+    /// so the chest's twist from rest is their sum.
+    pub spine_twist: bool,
+    /// Adds the `flip` clip last: `spine_01` is held turned a half turn about +X, so the chest
+    /// hangs 180 degrees from its rest.
+    pub flip: bool,
+    /// Writes `spine_01` and `spine_02` with rest rotations (see `rested_rotation`): a turn
+    /// about +Y mixed with a tilt, so the chest's rest rotation is not the identity.
+    pub tilted_rest: bool,
+}
+
+/// How far the `spine_twist` clip turns `spine_01` about +Y, in radians.
+pub const SPINE_01_TWIST: f32 = 0.2;
+
+/// How far the `spine_twist` clip turns `spine_03` about +Y, in radians.
+pub const SPINE_03_TWIST: f32 = 0.5;
+
+/// The rest rotation `tilted_rest` gives the spine node called `name`, if any.
+fn rested_rotation(name: &str) -> Option<Quat> {
+    match name {
+        "spine_01" => Some(Quat::from_rotation_x(0.25) * Quat::from_rotation_y(0.3)),
+        "spine_02" => Some(Quat::from_rotation_z(0.15) * Quat::from_rotation_y(-0.2)),
+        _ => None,
+    }
 }
 
 /// How far the `step` clip turns the pelvis right, in radians.
@@ -467,10 +492,51 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
         }));
     }
 
+    let held = |q: Quat| [q.to_array(), q.to_array()].concat();
+    if spec.spine_twist {
+        assert!(spec.extra_spine >= 2, "spine_twist needs spine_03");
+        let first_extra = NODES.len();
+        let mut samplers = Vec::new();
+        let mut channels = Vec::new();
+        for (walk_index, angle) in [
+            (position_of("spine_01"), SPINE_01_TWIST),
+            (first_extra + 1, SPINE_03_TWIST),
+        ] {
+            let values = held(Quat::from_rotation_y(angle));
+            let (input, output) = blob.keys(&[0.0, 1.0], &values, "VEC4", 4);
+            channels.push(json!({
+                "sampler": samplers.len(),
+                "target": { "node": file(walk_index), "path": "rotation" },
+            }));
+            samplers.push(json!({ "input": input, "output": output, "interpolation": "LINEAR" }));
+        }
+        animations.push(json!({
+            "name": "spine_twist",
+            "samplers": samplers,
+            "channels": channels,
+        }));
+    }
+    if spec.flip {
+        let values = held(Quat::from_rotation_x(std::f32::consts::PI));
+        let (input, output) = blob.keys(&[0.0, 1.0], &values, "VEC4", 4);
+        animations.push(json!({
+            "name": "flip",
+            "samplers": [{ "input": input, "output": output, "interpolation": "LINEAR" }],
+            "channels": [
+                { "sampler": 0, "target": { "node": file(position_of("spine_01")), "path": "rotation" } },
+            ],
+        }));
+    }
+
     let mut nodes = Vec::new();
     for walk_index in (0..count).rev() {
         let def = &defs[walk_index];
         let mut node = json!({ "name": def.name, "translation": def.translation });
+        if spec.tilted_rest
+            && let Some(rotation) = rested_rotation(&def.name)
+        {
+            node["rotation"] = json!(rotation.to_array());
+        }
         let children: Vec<usize> = defs
             .iter()
             .enumerate()

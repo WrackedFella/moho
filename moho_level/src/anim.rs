@@ -1364,6 +1364,14 @@ mod tests {
         assert_eq!(player.time(), 0.0);
     }
 
+    #[test]
+    fn hold_angle_of_a_half_turn_about_x_is_zero_and_finite() {
+        let angle = hold_angle(Quat::from_rotation_x(std::f32::consts::PI), Quat::IDENTITY);
+
+        assert!(angle.is_finite(), "{angle}");
+        assert_eq!(angle, 0.0);
+    }
+
     proptest! {
         #[test]
         fn hold_angle_is_the_twist_about_y_and_zero_for_a_half_turn_swing(
@@ -1382,18 +1390,23 @@ mod tests {
                 rest_angle,
             );
             let clip = swing * Quat::from_rotation_y(twist) * rest;
-            let half_turn = Quat::from_axis_angle(
-                Vec3::new(swing_axis.cos(), 0.0, swing_axis.sin()),
-                std::f32::consts::PI,
-            );
 
             let angle = hold_angle(clip, rest);
-            let undefined = hold_angle(half_turn, Quat::IDENTITY);
-            let about_x = hold_angle(Quat::from_rotation_x(std::f32::consts::PI), Quat::IDENTITY);
 
             prop_assert!((angle - twist).abs() <= 1e-5, "{angle} != {twist}");
-            prop_assert!(undefined.is_finite() && undefined == 0.0, "{undefined}");
-            prop_assert!(about_x.is_finite() && about_x == 0.0, "{about_x}");
+        }
+
+        #[test]
+        fn hold_angle_of_a_half_turn_swing_about_any_horizontal_axis_is_zero_and_finite(
+            swing_axis in 0.0_f32..std::f32::consts::TAU,
+        ) {
+            let axis = Vec3::new(swing_axis.cos(), 0.0, swing_axis.sin());
+            let half_turn = Quat::from_axis_angle(axis, std::f32::consts::PI);
+
+            let angle = hold_angle(half_turn, Quat::IDENTITY);
+
+            prop_assert!(angle.is_finite(), "{angle}");
+            prop_assert_eq!(angle, 0.0);
         }
 
         #[test]
