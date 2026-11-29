@@ -6,6 +6,7 @@ mod ballistics;
 mod body;
 mod carried;
 mod grade;
+mod grid;
 mod group;
 mod held_body;
 mod inventory;
@@ -33,6 +34,7 @@ pub use ballistics::{
 pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
 pub use grade::{Grade, GradeDials, UnknownGrade};
+pub use grid::{GridItem, Placed, arrange};
 pub use group::{
     Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS, PlayerSlot,
     Wake, WakeTuning, group_sizes,

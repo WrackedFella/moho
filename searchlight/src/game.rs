@@ -1467,8 +1467,14 @@ impl SearchlightGame {
     fn queue_move(&mut self, row: u32, from: ListId, to: ListId) {
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
-        let Some(source) = inventory::source_of(from, row, sim.loadout(), sim.looted_remains())
-        else {
+        let Some(source) = inventory::source_of(
+            from,
+            row,
+            sim.loadout(),
+            sim.looted_remains(),
+            sim.weapon_item(),
+            |id| sim.item_def(id),
+        ) else {
             tracing::debug!(
                 list = from.0,
                 row,
@@ -1534,6 +1540,7 @@ impl SearchlightGame {
         let row = |row: u32| usize::try_from(row).expect("a row index fits usize");
         match inventory::load_command(
             sim.loadout(),
+            sim.weapon_item(),
             |id| sim.item_def(id),
             (magazine.0, row(magazine.1)),
             (target.list, row(boxed)),
