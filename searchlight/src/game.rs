@@ -9269,6 +9269,42 @@ mod tests {
         assert_ne!(paints[0], paints[2], "standing and prone paint alike");
     }
 
+    fn stance_markers_painted(texts: &[PaintedText]) -> Vec<&str> {
+        [Stance::Standing, Stance::Crouched, Stance::Prone]
+            .map(hud::stance_text)
+            .into_iter()
+            .filter(|word| is_painted(texts, word))
+            .collect()
+    }
+
+    #[test]
+    fn the_hud_paints_no_stance_marker_for_a_dead_player() {
+        let (mut dead, _) = game_with_a_player_dead_away_from_the_spawn();
+        let mut living = game_carrying(0.0);
+
+        let dead_texts = texts_painted_at(&mut dead, [800.0, 600.0]);
+        let living_texts = texts_painted_at(&mut living, [800.0, 600.0]);
+
+        assert_eq!(dead.screen, Screen::Playing);
+        assert_eq!(stance_markers_painted(&living_texts), ["STAND"]);
+        assert_eq!(stance_markers_painted(&dead_texts), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn the_hud_paints_no_stance_marker_on_the_gear_or_pause_screens() {
+        let mut gear = game_carrying(0.0);
+        open_gear_screen(&mut gear);
+        let mut paused = game_carrying(0.0);
+        paused.pause();
+
+        let gear_texts = texts_painted_at(&mut gear, [800.0, 600.0]);
+        let paused_texts = texts_painted_at(&mut paused, [800.0, 600.0]);
+
+        assert_eq!(paused.screen, Screen::Paused);
+        assert_eq!(stance_markers_painted(&gear_texts), Vec::<&str>::new());
+        assert_eq!(stance_markers_painted(&paused_texts), Vec::<&str>::new());
+    }
+
     #[test]
     fn the_stance_marker_sits_beside_the_load_icon_and_clear_of_the_crosshair() {
         let [load_x, load_y] = LOAD_ICON_OFFSET;

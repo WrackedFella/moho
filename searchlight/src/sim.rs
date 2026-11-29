@@ -9708,6 +9708,31 @@ mod tests {
     }
 
     #[test]
+    fn player_stance_follows_the_body_once_a_rise_is_refused() {
+        let under_overhang = refused_under_the_overhang();
+        let under_gap_after_crouch = refused_under_the_gap(&crouch_press());
+        let under_gap_after_prone = refused_under_the_gap(&prone_press());
+
+        assert_eq!(under_overhang.player_stance(), Posture::Crouched);
+        assert_eq!(under_gap_after_crouch.player_stance(), Posture::Prone);
+        assert_eq!(under_gap_after_prone.player_stance(), Posture::Prone);
+    }
+
+    #[test]
+    fn crouch_and_prone_pressed_together_want_prone_on_that_tick() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let both = SearchlightCommand {
+            crouch: true,
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&both, DT);
+
+        assert_eq!(sim.player_stance(), Posture::Prone);
+    }
+
+    #[test]
     fn crouching_again_once_clear_of_the_overhang_stands_up() {
         let mut sim = refused_under_the_overhang();
         walk_to(&mut sim, 5.8);
