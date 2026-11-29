@@ -8,16 +8,18 @@ use glam::{Quat, Vec2, Vec3};
 use moho_core::rng::{SimRng, StreamId};
 use moho_core::sim_math::{atan2, sin_cos};
 use moho_level::NavMesh;
+use moho_level::anim::{Animator, ClipPlayer, Playback, Pose};
 use moho_physics::{
     CharacterBody, CharacterCommand, CharacterHandle, CharacterSpawn, CharacterState, HitVolume,
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide, LeanTuning, LoadState,
-    LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains, Rifle, Rig, RoundStats,
-    Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage, disc_offset,
-    equipment_contributions, leaned_parts, load, load_contributions, load_state, resolve,
+    Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
+    LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
+    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
+    arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts, load,
+    load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -29,6 +31,14 @@ use crate::round::{RoundInFlight, step_round};
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
+
+/// The body the player holds the rifle with: its model and the clip playback the sim advances.
+/// Simulation state (ADR-0039); a frame poses a clone of the animator and never writes back.
+#[derive(Clone, Debug)]
+struct PlayerBody {
+    model: Arc<moho_level::Model>,
+    animator: Animator,
+}
 
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
 /// off a wall.
@@ -46,7 +56,7 @@ fn standing_centre(body: &CharacterBody, floor: Vec3) -> Vec3 {
 }
 
 /// The floor point `body` stands on with its capsule centred at `centre`.
-fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
+pub(crate) fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
     centre - Vec3::Y * (body.standing.hull.length / 2.0)
 }
 
@@ -177,6 +187,8 @@ pub struct SimConfig {
     pub enemy_aim_at: BodyPart,
     /// How far and how fast the player leans, and how much it slows walking.
     pub lean: LeanTuning,
+    /// When the player's held body walks and how far it pitches with the view.
+    pub held_body: HeldBodyTuning,
     /// How wide the player's shots scatter while moving and how quickly that settles.
     pub accuracy: AccuracyTuning,
     /// Ticks a search of a dead enemy takes.
@@ -553,6 +565,7 @@ pub struct SearchlightSim {
     weapon: Weapon,
     lean: Lean,
     lean_tuning: LeanTuning,
+    held_body_tuning: HeldBodyTuning,
     /// Whether the last tick's command held a lean, which the stance source reads. Simulation
     /// state; every stat contribution is derived from it and the loadout.
     leaning_held: bool,
@@ -572,6 +585,8 @@ pub struct SearchlightSim {
     loot: LootState,
     /// What a restart rebuilds the characters from, in the same world.
     origin: (Spawns, SimConfig),
+    /// The body the player holds the rifle with, if the sim was given one.
+    held_body: Option<PlayerBody>,
 }
 
 /// Where a sim's characters start.
@@ -587,6 +602,24 @@ struct Spawns {
     covers: Vec<Vec3>,
     nav: Arc<NavMesh>,
     bounds: FlightBounds,
+    /// The body the player holds the rifle with, which starts its idle clip on every assemble.
+    player_model: Option<Arc<moho_level::Model>>,
+}
+
+impl PlayerBody {
+    /// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it
+    /// has.
+    ///
+    /// # Panics
+    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+    fn new(model: Arc<moho_level::Model>) -> Self {
+        let idle = crate::fp_body::clip_name(HeldClip::Idle);
+        let base = ClipPlayer::new(&model, idle, Playback::Loop)
+            .unwrap_or_else(|error| panic!("the player body was checked for {idle}: {error}"));
+        let mut animator = Animator::new(base);
+        animator.set_aim_chain(crate::fp_body::aim_chain(&model));
+        Self { model, animator }
+    }
 }
 
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
@@ -655,6 +688,7 @@ impl SearchlightSim {
                 std::iter::once(player_spawn).chain(dummy_spawns.iter().copied()),
                 FLIGHT_MARGIN,
             ),
+            player_model: None,
         };
         Self::assemble(world, spawns, config)
     }
@@ -684,6 +718,7 @@ impl SearchlightSim {
         }
         // Index the new hit volumes so the first tick's rays can strike them.
         world.step(SETTLE_DT);
+        let held_body = spawns.player_model.clone().map(PlayerBody::new);
         Self {
             world,
             player,
@@ -714,6 +749,7 @@ impl SearchlightSim {
             weapon: Weapon::Ready,
             lean: Lean::default(),
             lean_tuning: config.lean,
+            held_body_tuning: config.held_body,
             leaning_held: false,
             accuracy: Accuracy::default(),
             landed: false,
@@ -724,15 +760,67 @@ impl SearchlightSim {
             bodies: BTreeMap::new(),
             loot: LootState::Idle,
             origin: (spawns, config),
+            held_body,
         }
+    }
+
+    /// This sim with the player holding the rifle in `model`, a rigged humanoid with the clips
+    /// `rifle_idle` and `rifle_walk`. Without one the sim has no player pose. A restart keeps it.
+    ///
+    /// The body starts `rifle_idle` looping, its aim chain on the spine bones it has.
+    ///
+    /// # Panics
+    /// When `model` lacks `rifle_idle`, or lacks `rifle_walk` on the first tick that walks;
+    /// [`crate::body::check`] refuses such a body at launch.
+    #[must_use]
+    pub fn with_player_body(mut self, model: Arc<moho_level::Model>) -> Self {
+        self.origin.0.player_model = Some(Arc::clone(&model));
+        self.held_body = Some(PlayerBody::new(model));
+        self
+    }
+
+    /// The player's body posed as of the last tick; `None` for a sim with no player body.
+    pub fn player_pose(&self) -> Option<Pose> {
+        self.held_body
+            .as_ref()
+            .map(|body| body.animator.pose(&body.model))
+    }
+
+    /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
+    /// no player body.
+    pub fn player_animator(&self) -> Option<&Animator> {
+        self.held_body.as_ref().map(|body| &body.animator)
+    }
+
+    /// Advances the player body's clips by `dt`, before the tick's commands (the [`Animator`]
+    /// tick order).
+    fn advance_player_body(&mut self, dt: f32) {
+        if let Some(body) = &mut self.held_body {
+            body.animator.advance(&body.model, dt);
+        }
+    }
+
+    /// Plays the clip the player's ground speed calls for, switching only when it changes, and
+    /// pitches the body with the view within its limit.
+    fn pose_player_body(&mut self) {
+        let state = self.player();
+        let tuning = self.held_body_tuning;
+        let Some(body) = &mut self.held_body else {
+            return;
+        };
+        let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
+        crate::fp_body::play_for_speed(&body.model, &mut body.animator, speed, &tuning);
+        body.animator
+            .set_aim_pitch(body_pitch(state.pitch, &tuning));
     }
 
     /// Runs one tick of `dt` seconds.
     ///
     /// While the player is dead only `command.restart` is read, and it puts every character
     /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the
-    /// enemies perceive and move, the player moves (slower while a lean is held), the world
-    /// steps, the player's lean blends within the room beside it, the player's rounds in flight
+    /// player body's clips advance, the enemies perceive and move, the player moves (slower while
+    /// a lean is held), the world steps, the player body takes the clip and pitch of the moved
+    /// player, the player's lean blends within the room beside it, the player's rounds in flight
     /// step, the player's weapon actions apply (a pull sends a round that first steps next tick,
     /// or under `command.simple` hits at once), then the enemies that decided to fire do, and
     /// enemies that died leave the world.
@@ -745,6 +833,7 @@ impl SearchlightSim {
             }
             return;
         }
+        self.advance_player_body(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
         let settings = MoveSettings {
@@ -755,6 +844,7 @@ impl SearchlightSim {
             .move_character(self.player, &command.movement, &settings, dt)
             .expect("the sim never removes the player");
         self.world.step(dt);
+        self.pose_player_body();
         self.step_lean(command.lean, dt);
         self.step_rounds(command.round_gravity.gravity(), dt);
 
@@ -1666,6 +1756,11 @@ impl SearchlightSim {
         &self.lean_tuning
     }
 
+    /// When the player's held body walks and how far it pitches with the view.
+    pub fn held_body_tuning(&self) -> &HeldBodyTuning {
+        &self.held_body_tuning
+    }
+
     pub fn rifle(&self) -> &Rifle {
         self.loadout.rifle()
     }
@@ -1697,6 +1792,7 @@ impl SearchlightSim {
             covers: arena.covers.clone(),
             nav: Arc::clone(&arena.nav),
             bounds: arena.flight_bounds(),
+            player_model: None,
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -6740,6 +6836,225 @@ mod tests {
         sim.tick(&wearing(0), DT);
 
         assert_eq!(sim.carry_sheet().capacity, 35.0);
+    }
+
+    fn held_model() -> Arc<moho_level::Model> {
+        let path = crate::assets_root().join(crate::body::PLAYER_BODY);
+        Arc::new(moho_level::load_model(&path).expect("the placeholder player body loads"))
+    }
+
+    fn held_sim() -> (SearchlightSim, Arc<moho_level::Model>) {
+        let model = held_model();
+        let sim = arena_sim(rifle_with(5), vec![]).with_player_body(Arc::clone(&model));
+        (sim, model)
+    }
+
+    fn base_clip(sim: &SearchlightSim, model: &moho_level::Model) -> String {
+        let animator = sim.player_animator().expect("the sim has a player body");
+        model.clips()[animator.base().clip()]
+            .name()
+            .expect("the clip is named")
+            .to_owned()
+    }
+
+    fn base_time(sim: &SearchlightSim) -> f32 {
+        sim.player_animator()
+            .expect("the sim has a player body")
+            .base()
+            .time()
+    }
+
+    fn walk_forward() -> SearchlightCommand {
+        SearchlightCommand {
+            movement: CharacterCommand {
+                forward: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        }
+    }
+
+    #[test]
+    fn walking_switches_the_base_to_rifle_walk_and_stopping_back_to_idle() {
+        let (mut sim, model) = held_sim();
+
+        sim.tick(&idle(), DT);
+
+        let animator = sim.player_animator().expect("the sim has a player body");
+        assert_eq!(base_clip(&sim, &model), "rifle_idle");
+        assert_eq!(animator.base().playback(), moho_level::anim::Playback::Loop);
+
+        let mut switched = false;
+        for _ in 0..60 {
+            sim.tick(&walk_forward(), DT);
+            if base_clip(&sim, &model) == "rifle_walk" {
+                switched = true;
+                break;
+            }
+        }
+        assert!(switched, "the base never switched to rifle_walk");
+        hold(&mut sim, &walk_forward(), 30);
+        assert_eq!(base_clip(&sim, &model), "rifle_walk");
+        assert!(
+            base_time(&sim) > 0.3,
+            "the walk keeps playing and is not restarted every tick: {}",
+            base_time(&sim)
+        );
+
+        hold(&mut sim, &idle(), 180);
+
+        assert_eq!(base_clip(&sim, &model), "rifle_idle");
+        let animator = sim.player_animator().expect("the sim has a player body");
+        assert_eq!(animator.base().playback(), moho_level::anim::Playback::Loop);
+    }
+
+    #[test]
+    fn a_clip_switched_on_a_tick_shows_its_first_pose_that_tick() {
+        let (mut sim, model) = held_sim();
+        sim.tick(&idle(), DT);
+
+        let mut switch_time = None;
+        for _ in 0..60 {
+            sim.tick(&walk_forward(), DT);
+            if base_clip(&sim, &model) == "rifle_walk" {
+                switch_time = Some(base_time(&sim));
+                break;
+            }
+        }
+
+        assert_eq!(switch_time, Some(0.0));
+    }
+
+    #[test]
+    fn a_dead_player_keeps_the_last_pose() {
+        let (mut sim, _) = held_sim();
+        hold(&mut sim, &walk_forward(), 20);
+        let last = sim.player_pose().expect("a living player has a pose");
+        sim.kill_player();
+        assert!(sim.player_body().is_dead());
+
+        for _ in 0..30 {
+            sim.tick(&walk_forward(), DT);
+
+            assert_eq!(sim.player_pose().as_ref(), Some(&last));
+        }
+    }
+
+    #[test]
+    fn looking_up_and_down_sets_the_aim_pitch_within_the_limit() {
+        let limit = 45.0_f32.to_radians();
+        let (mut sim, _) = held_sim();
+        let looks = [
+            (0.3, 0.3, 0.3),
+            (0.3, 0.6, 0.6),
+            (0.6, 1.2, limit),
+            (-2.4, -1.2, -limit),
+            (0.9, -0.3, -0.3),
+        ];
+
+        for (delta, view, body) in looks {
+            sim.tick(&turning(0.0, delta), DT);
+
+            let pitch = sim.player().pitch;
+            let aim = sim
+                .player_animator()
+                .expect("the sim has a player body")
+                .aim_pitch();
+            assert!(
+                (pitch - view).abs() < 1e-4,
+                "the view is at {pitch}, not {view}"
+            );
+            assert!(
+                (aim - body).abs() < 1e-4,
+                "the view at {view} aims the body at {aim}, not {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_runs_of_the_same_inputs_give_equal_player_poses_every_tick() {
+        let (mut first, _) = held_sim();
+        let (mut second, _) = held_sim();
+        let script: Vec<SearchlightCommand> = (0..240)
+            .map(|tick| match tick / 60 {
+                0 => walk_forward(),
+                1 => SearchlightCommand {
+                    lean: Some(LeanSide::Left),
+                    ..turning(0.01, 0.01)
+                },
+                2 => SearchlightCommand {
+                    lean: Some(LeanSide::Right),
+                    ..walking(None)
+                },
+                _ => turning(-0.005, -0.012),
+            })
+            .collect();
+        let mut poses = Vec::new();
+
+        for command in &script {
+            first.tick(command, DT);
+            second.tick(command, DT);
+
+            let a = first.player_pose().expect("the first sim has a body");
+            let b = second.player_pose().expect("the second sim has a body");
+            assert_eq!(a, b);
+            poses.push(a);
+        }
+
+        assert!(
+            poses.windows(2).any(|pair| pair[0] != pair[1]),
+            "the pose never changed over the run"
+        );
+        assert_ne!(
+            poses[0], poses[239],
+            "walking, leaning and looking moves the body"
+        );
+    }
+
+    #[test]
+    fn a_sim_without_a_player_body_has_no_pose() {
+        let mut sim = arena_sim(rifle_with(5), vec![]);
+
+        sim.tick(&idle(), DT);
+        hold(&mut sim, &walk_forward(), 10);
+
+        assert!(sim.player_pose().is_none());
+        assert!(sim.player_animator().is_none());
+    }
+
+    #[test]
+    fn a_restarted_sim_poses_the_player_like_a_fresh_one() {
+        let (mut restarted, _) = held_sim();
+        let (mut fresh, _) = held_sim();
+        hold(&mut restarted, &walk_forward(), 40);
+        hold(&mut restarted, &turning(0.3, 0.4), 5);
+        restarted.kill_player();
+        let restart = SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        };
+        restarted.tick(&restart, DT);
+        assert!(!restarted.player_body().is_dead());
+        assert_eq!(restarted.player_pose(), fresh.player_pose());
+        let script: Vec<SearchlightCommand> = (0..90)
+            .map(|tick| match tick / 30 {
+                0 => walk_forward(),
+                1 => turning(0.01, 0.02),
+                _ => idle(),
+            })
+            .collect();
+
+        for (tick, command) in script.iter().enumerate() {
+            restarted.tick(command, DT);
+            fresh.tick(command, DT);
+
+            assert_eq!(
+                restarted.player_pose(),
+                fresh.player_pose(),
+                "tick {tick} after the restart"
+            );
+        }
+        assert_eq!(restarted.player_animator(), fresh.player_animator());
     }
 }
 

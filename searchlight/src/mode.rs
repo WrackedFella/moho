@@ -158,6 +158,16 @@ impl ArenaMode {
         })
     }
 
+    /// This mode with the player holding the rifle in `model`; see
+    /// [`SearchlightSim::with_player_body`].
+    #[must_use]
+    pub fn with_player_body(self, model: Arc<moho_level::Model>) -> Self {
+        Self {
+            sim: self.sim.with_player_body(model),
+            ..self
+        }
+    }
+
     /// A mode over `arena` with no waves: nothing spawns and nothing is scored.
     pub fn without_waves(arena: Arc<Arena>, config: SimConfig) -> Self {
         Self {

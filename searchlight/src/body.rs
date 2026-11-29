@@ -24,6 +24,13 @@ pub const PLAYER_BODY: &str = "characters/mannequin/mannequin_fp.glb";
 /// The head, as an asset name.
 pub const HEAD: &str = "characters/mannequin/head.glb";
 
+/// The rifle the player holds, as an asset name: points `grip_r`, `grip_l`, `muzzle`, `sight` and
+/// `magazine`.
+pub const RIFLE: &str = "weapons/rifle/rifle.glb";
+
+/// The rifle's magazine, as an asset name: a point `attach` that sits on the rifle's `magazine`.
+pub const MAGAZINE: &str = "weapons/rifle/magazine.glb";
+
 /// The clips every body carries.
 pub const CLIPS: [&str; 10] = [
     "idle",
@@ -46,6 +53,15 @@ pub struct BodyReport {
     head: PathBuf,
     head_height: f32,
     eye_height: f32,
+    /// The checked first-person body, so the game need not load it again.
+    player_model: Model,
+}
+
+impl BodyReport {
+    /// The checked first-person body, [`PLAYER_BODY`].
+    pub fn into_player_body(self) -> Model {
+        self.player_model
+    }
 }
 
 impl fmt::Display for BodyReport {
@@ -137,6 +153,14 @@ pub enum BodyError {
         /// The asset name.
         file: &'static str,
     },
+    /// A model lacks a point another part is placed by.
+    #[error("{file}: no point named {point}")]
+    NoPoint {
+        /// The asset name.
+        file: &'static str,
+        /// The point's node name.
+        point: &'static str,
+    },
     /// The standing head is not under the standing eye.
     #[error(
         "{file}: the head height {height:.2} m is not within {HEAD_TOLERANCE} m of the eye {eye:.2} m"
@@ -184,7 +208,17 @@ pub fn check(assets: &AssetRoots, eye_height: f32) -> Result<BodyReport, BodyErr
         head,
         head_height,
         eye_height,
+        player_model,
     })
+}
+
+/// The model `file` from the highest folder of `assets` holding it.
+///
+/// # Errors
+/// [`BodyError::Resolve`] or [`BodyError::Load`] naming `file`.
+pub fn load(assets: &AssetRoots, file: &'static str) -> Result<Model, BodyError> {
+    let path = resolve(assets, file)?;
+    load_model(&path).map_err(|source| BodyError::Load { file, source })
 }
 
 fn resolve(assets: &AssetRoots, file: &'static str) -> Result<PathBuf, BodyError> {
@@ -255,7 +289,7 @@ fn play_clip(file: &'static str, model: &Model, clip: &'static str) -> Result<()
 }
 
 /// Whether `node` is `ancestor` or sits below it.
-fn is_under(model: &Model, node: usize, ancestor: usize) -> bool {
+pub(crate) fn is_under(model: &Model, node: usize, ancestor: usize) -> bool {
     let mut at = Some(node);
     while let Some(current) = at {
         if current == ancestor {
@@ -275,14 +309,19 @@ fn check_no_detached_mesh(
     let pelvis = humanoid.node(Bone::Pelvis);
     for mesh in model.meshes() {
         if mesh.skin.is_none() && !is_under(model, mesh.node, pelvis) {
-            let node = model.nodes()[mesh.node]
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("#{}", mesh.node));
+            let node = node_name(model, mesh.node);
             return Err(BodyError::DetachedMesh { file, node });
         }
     }
     Ok(())
+}
+
+/// `model`'s node `index` by name, or as `#index` when it has none.
+pub(crate) fn node_name(model: &Model, index: usize) -> String {
+    model.nodes()[index]
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("#{index}"))
 }
 
 /// The bones the first-person body must not show.

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use moho_physics::{CharacterBody, Hull, HullShape, MoveSettings, Stature};
 use searchlight_rules::{
-    AccuracyTuning, BodyPart, BodyProfile, Carried, Grade, ItemId, Kit, LeanTuning, LoadThresholds,
-    PlayerDef, Remains, RoundStats, loadout_items, remains_items,
+    AccuracyTuning, BodyPart, BodyProfile, Carried, Grade, HeldBodyTuning, ItemId, Kit, LeanTuning,
+    LoadThresholds, PlayerDef, Remains, RoundStats, loadout_items, remains_items,
 };
 
 use moho_core::content::ContentRoots;
@@ -38,6 +38,27 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
         },
         head_radius: 0.0,
     },
+};
+
+/// The player's walking speed in metres per second, before load and lean slow it.
+pub const SHIPPED_WALK_SPEED: f32 = 6.0;
+
+/// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees, blends in over
+/// 0.25 s, and halves walking speed while held.
+pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
+    shift: 0.35,
+    roll: 12.0_f32.to_radians(),
+    blend_seconds: 0.25,
+    speed_factor: 0.5,
+};
+
+/// The body the player sees: it walks from 0.3 m/s, pitches with the view up to 45 degrees
+/// either way, and stands with its head bone 0.10 m behind the eye.
+pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
+    walk_from: 0.3,
+    up_limit: 45.0_f32.to_radians(),
+    down_limit: 45.0_f32.to_radians(),
+    eye_ahead: 0.10,
 };
 
 /// The player's attribute sheet as `content/player.toml` ships it, for a config built with no
@@ -96,7 +117,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
     } = kit;
     SimConfig {
         move_settings: MoveSettings {
-            max_speed: 6.0,
+            max_speed: SHIPPED_WALK_SPEED,
             ground_accel: 80.0,
             friction: 10.0,
             stop_speed: 1.0,
@@ -126,12 +147,8 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         loadout,
         enemy: EnemyTuning::default(),
         enemy_aim_at: BodyPart::Torso,
-        lean: LeanTuning {
-            shift: 0.35,
-            roll: 12.0_f32.to_radians(),
-            blend_seconds: 0.25,
-            speed_factor: 0.5,
-        },
+        lean: SHIPPED_LEAN,
+        held_body: SHIPPED_HELD_BODY,
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
             settle_seconds: 0.35,
