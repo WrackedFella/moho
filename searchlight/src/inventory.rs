@@ -472,7 +472,6 @@ struct Entry<'a> {
     shown: Shown<'a>,
     count: Option<u32>,
     source: Option<Source>,
-    /// Whether the row shows a magazine.
     magazine: bool,
 }
 
