@@ -1,6 +1,6 @@
 //! Load: what the player carries, set against what they can carry.
 
-use crate::carried::loadout_items;
+use crate::carried::{Carried, loadout_items};
 use crate::item::{ItemDef, ItemId};
 use crate::loadout::Loadout;
 use crate::stats::{Contribution, SourceLabel, Stat, UnknownItem, Verb};
@@ -107,6 +107,19 @@ pub fn load<'a>(
     Ok(total)
 }
 
+/// The kilograms of `carried`: each id's weight times its count.
+///
+/// # Errors
+///
+/// [`UnknownItem`] when an id has no definition through `lookup`.
+pub fn weigh<'a>(
+    carried: impl IntoIterator<Item = Carried>,
+    lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+) -> Result<f32, UnknownItem> {
+    let _ = (carried, lookup);
+    todo!("weigh sums weight times count over carried")
+}
+
 /// The state `load_kg` puts the player in against `capacity_kg`: each threshold is a
 /// fraction of capacity and is reached at exactly that load.
 #[must_use]
@@ -177,7 +190,8 @@ mod tests {
         }
     }
 
-    fn def(value: Value) -> ItemDef {
+    fn def(mut value: Value) -> ItemDef {
+        value["name"] = json!("Thing");
         serde_json::from_value(value).expect("the test definition is valid")
     }
 
@@ -423,6 +437,57 @@ mod tests {
         // 0.25 and 30 rounds 0.36; pack 0.9; bandage 0.05; 10 loose rounds 0.12; inventory mag
         // 0.25 and 4 rounds 0.048; spare rig 1.2.
         assert!((total - 8.148).abs() < 1e-3, "carried {total} kg");
+    }
+
+    #[test]
+    fn weigh_sums_each_carried_id_by_its_count() {
+        let items = items(&[("plate", weighing(2.0)), ("round", weighing(0.25))]);
+        let carried = vec![(id("plate"), 1), (id("round"), 3), (id("plate"), 2)];
+
+        let total = weigh(carried, |item| items.get(item));
+
+        assert_eq!(total, Ok(2.0 + 0.75 + 4.0));
+    }
+
+    #[test]
+    fn weigh_of_nothing_is_zero_and_of_an_undefined_id_is_an_error_naming_it() {
+        let items = items(&[("plate", weighing(2.0))]);
+
+        let nothing = weigh(Vec::new(), |item| items.get(item));
+        let missing = weigh(vec![(id("plate"), 1), (id("ghost"), 2)], |item| {
+            items.get(item)
+        });
+
+        assert_eq!(nothing, Ok(0.0));
+        assert_eq!(missing, Err(UnknownItem { id: id("ghost") }));
+    }
+
+    #[test]
+    fn load_is_weigh_of_the_loadout_items() {
+        let items = items(&[
+            ("rifle", weighing(3.4)),
+            ("mag", weighing(0.25)),
+            ("ball", weighing(0.012)),
+            ("rig", weighing(1.2)),
+            ("bandage", weighing(0.05)),
+        ]);
+        let loadout = loadout(
+            10,
+            vec![
+                ballast("bandage"),
+                Item::Rounds(RoundStack {
+                    round: id("ball"),
+                    count: 5,
+                }),
+            ],
+        );
+
+        let weighed = weigh(loadout_items(&loadout, &id("rifle")), |item| {
+            items.get(item)
+        });
+
+        assert_eq!(weighed, Ok(carried(&items, &loadout)));
+        assert!(carried(&items, &loadout) > 4.0, "a non-trivial total");
     }
 
     #[test]

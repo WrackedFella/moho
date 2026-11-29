@@ -295,6 +295,8 @@ impl TryFrom<RawItemStat> for ItemStat {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawItemDef")]
 pub struct ItemDef {
+    /// The name screens show for the item; trimmed and not empty.
+    pub name: String,
     /// What the item is for.
     pub class: ItemClass,
     /// Inventory footprint.
@@ -356,6 +358,8 @@ pub enum ItemDefError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawItemDef {
+    #[serde(default)]
+    name: String,
     class: ItemClass,
     size: [u8; 2],
     condition: Option<u8>,
@@ -421,6 +425,7 @@ impl TryFrom<RawItemDef> for ItemDef {
             return Err(ItemDefError::SectionForClass { section, class });
         }
         Ok(Self {
+            name: raw.name,
             class,
             size: Size { width, height },
             lifecycle,
@@ -441,6 +446,7 @@ mod tests {
     fn parse(mut value: Value) -> Result<ItemDef, serde_json::Error> {
         if let Some(fields) = value.as_object_mut() {
             fields.entry("weight").or_insert(json!(1.0));
+            fields.entry("name").or_insert(json!("Thing"));
         }
         serde_json::from_value(value)
     }
@@ -521,6 +527,7 @@ mod tests {
     /// The error text of a tool definition weighing `weight` kg, which JSON cannot always say.
     fn weight_error_text(weight: f32) -> String {
         let fields = [
+            ("name", Field::Text("Thing")),
             ("class", Field::Text("tool")),
             ("size", Field::Size([1, 1])),
             ("weight", Field::Float(weight)),
@@ -539,6 +546,7 @@ mod tests {
     /// on `stat`, which JSON cannot always say.
     fn stat_error_text(stat: &'static str, key: &'static str, value: f32) -> String {
         let fields = [
+            ("name", Field::Text("Thing")),
             ("class", Field::Text("gear")),
             ("size", Field::Size([1, 1])),
             ("weight", Field::Float(1.0)),
@@ -893,7 +901,9 @@ mod tests {
 
     #[test]
     fn an_item_without_weight_is_refused() {
-        let result = serde_json::from_value::<ItemDef>(json!({"class": "tool", "size": [1, 1]}));
+        let result = serde_json::from_value::<ItemDef>(
+            json!({"name": "Thing", "class": "tool", "size": [1, 1]}),
+        );
 
         let text = result
             .expect_err("an item with no weight is refused")
@@ -1133,5 +1143,38 @@ mod tests {
 
         assert!(stat.contains("luck"), "{stat}");
         assert!(key.contains("mul"), "{key}");
+    }
+
+    #[test]
+    fn an_item_without_a_name_is_refused() {
+        let result = serde_json::from_value::<ItemDef>(
+            json!({"class": "tool", "size": [1, 1], "weight": 1.0}),
+        );
+
+        let text = result
+            .expect_err("an item with no name is refused")
+            .to_string();
+        assert!(text.contains("name"), "{text}");
+    }
+
+    #[test]
+    fn a_blank_name_is_refused() {
+        for name in ["", "   ", "\t"] {
+            let result = parse(json!({"name": name, "class": "tool", "size": [1, 1]}));
+
+            let text = result
+                .expect_err("a blank name is refused")
+                .to_string()
+                .to_lowercase();
+            assert!(text.contains("name"), "{name:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_kept_trimmed() {
+        let item = parse(json!({"name": "  Chest rig ", "class": "tool", "size": [1, 1]}))
+            .expect("a padded name is valid");
+
+        assert_eq!(item.name, "Chest rig");
     }
 }

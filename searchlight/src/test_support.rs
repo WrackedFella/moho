@@ -249,6 +249,7 @@ pub(crate) fn test_player() -> PlayerDef {
 /// A plain item weighing `kg`.
 pub(crate) fn weighing(kg: f32) -> ItemDef {
     ItemDef {
+        name: "Test item".to_owned(),
         class: ItemClass::Tool,
         size: Size {
             width: 1,
@@ -277,8 +278,16 @@ pub(crate) fn test_items() -> BTreeMap<ItemId, ItemDef> {
         "ballast",
     ]
     .into_iter()
-    .map(|name| (ItemId::new(name), weighing(0.0)))
+    .map(|name| (ItemId::new(name), named(name, weighing(0.0))))
     .collect()
+}
+
+/// `def` shown under `name`.
+pub(crate) fn named(name: &str, def: ItemDef) -> ItemDef {
+    ItemDef {
+        name: name.to_owned(),
+        ..def
+    }
 }
 
 /// `config` with the player carrying `kg` of ballast in the inventory, against 30 kg of capacity.
@@ -286,7 +295,7 @@ pub(crate) fn carrying(mut config: SimConfig, kg: f32) -> SimConfig {
     config
         .carry
         .items
-        .insert(ItemId::new("ballast"), weighing(kg));
+        .insert(ItemId::new("ballast"), named("ballast", weighing(kg)));
     config.loadout = config
         .loadout
         .with_inventory(vec![Item::Other(ItemId::new("ballast"))]);

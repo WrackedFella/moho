@@ -77,3 +77,44 @@ fn contribution_line(noun: &str, contribution: &Contribution) -> String {
     };
     format!("{source}: {noun} {change}")
 }
+
+#[cfg(test)]
+mod tests {
+    use glam::Vec3;
+    use searchlight_rules::{BackpackSpec, ItemClass, ItemDef, ItemId, ItemKind, ItemStat};
+
+    use super::*;
+    use crate::test_support::{flat_floor, mag, named, rifle_from, test_config, weighing};
+
+    #[test]
+    fn equipment_contributions_read_display_names() {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        let pack = ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Backpack(BackpackSpec {}),
+            stats: vec![ItemStat {
+                stat: Stat::CarryCapacity,
+                verb: Verb::Add(10.0),
+            }],
+            ..weighing(0.0)
+        };
+        config
+            .carry
+            .items
+            .insert(ItemId::new("pack_cap"), named("Capacity pack", pack));
+        config.loadout = config.loadout.with_backpack(ItemId::new("pack_cap"));
+        let sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+
+        let shown = character_lists(&sim);
+
+        let capacity: Vec<&str> = shown.lists[0]
+            .rows
+            .iter()
+            .map(|row| row.label.as_str())
+            .collect();
+        assert_eq!(
+            capacity,
+            ["Carrying 0.0 of 40.0 kg", "Capacity pack: capacity +10.00"]
+        );
+    }
+}

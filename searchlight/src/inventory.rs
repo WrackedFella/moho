@@ -3,8 +3,8 @@
 
 use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, RowAction};
 use searchlight_rules::{
-    Item, ItemDef, ItemId, LoadThresholds, Loadout, Magazine, Place, Remains, SlotKind, Source,
-    Worn,
+    Grade, Item, ItemDef, ItemId, LoadThresholds, Loadout, Magazine, Place, Remains, SlotKind,
+    Source, Worn,
 };
 
 use crate::menu::{MenuAction, item_row};
@@ -38,6 +38,7 @@ pub const BODY: ListId = ListId(3);
 /// backpack from other items, and the slot list's title names the worn rig and its slot count.
 pub fn gear_lists<'a>(
     loadout: &Loadout,
+    _weapon: &ItemId,
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
 ) -> ItemLists<MenuAction> {
     let rig = loadout.rig();
@@ -70,7 +71,13 @@ pub fn gear_lists<'a>(
 /// contents. This is the shape every container takes; today the only one is a dead enemy's
 /// body, whose list shows its rig, the magazines in the rig (not its free slots), its backpack,
 /// then its carried items.
-pub fn loot_lists(loadout: &Loadout, container: &Remains) -> ItemLists<MenuAction> {
+pub fn loot_lists<'a>(
+    loadout: &Loadout,
+    container: &Remains,
+    _grade: Option<Grade>,
+    _weapon: &ItemId,
+    _lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+) -> ItemLists<MenuAction> {
     ItemLists {
         lists: vec![
             list(INVENTORY, "Inventory", loadout, Some(container)),
@@ -247,13 +254,29 @@ fn list(
 
 #[cfg(test)]
 mod tests {
-    use searchlight_rules::{Item, ItemId, Place, Rig, Source};
+    use searchlight_rules::{Item, ItemId, Place, Rig, RoundStack, Source};
 
     use super::*;
-    use crate::test_support::{mag, rifle_from, rig_spec};
+    use crate::test_support::{mag, rifle_from, rig_spec, test_items};
 
     fn bandage() -> Item {
         Item::Other(ItemId::new("bandage"))
+    }
+
+    fn weapon() -> ItemId {
+        ItemId::new("test_rifle")
+    }
+
+    /// The gear screen over `loadout`, every id defined and named after itself.
+    fn gear(loadout: &Loadout) -> ItemLists<MenuAction> {
+        let defs = test_items();
+        gear_lists(loadout, &weapon(), |id| defs.get(id))
+    }
+
+    /// The loot screen over `container`, every id defined and named after itself.
+    fn loot(loadout: &Loadout, container: &Remains) -> ItemLists<MenuAction> {
+        let defs = test_items();
+        loot_lists(loadout, container, None, &weapon(), |id| defs.get(id))
     }
 
     fn rig_with(slots: u32, held: usize) -> Rig {
@@ -300,7 +323,7 @@ mod tests {
         let loadout = player(3, 2);
         let remains = two_magazines();
 
-        let shown = loot_lists(&loadout, &remains);
+        let shown = loot(&loadout, &remains);
 
         assert_eq!(titles(&shown), ["Inventory", "Body"]);
         assert_eq!(list_ids(&shown), [INVENTORY, BODY]);
@@ -317,7 +340,7 @@ mod tests {
     fn the_loot_screen_has_exactly_the_inventory_then_the_body() {
         let loadout = player(3, 2);
 
-        let shown = loot_lists(&loadout, &full_body());
+        let shown = loot(&loadout, &full_body());
 
         assert_eq!(list_ids(&shown), [INVENTORY, BODY]);
         assert_eq!(titles(&shown), ["Inventory", "Body"]);
@@ -327,7 +350,7 @@ mod tests {
     fn the_gear_screen_still_has_equipment_magazine_slots_and_inventory() {
         let loadout = player(3, 2);
 
-        let shown = gear_lists(&loadout, |_| None);
+        let shown = gear(&loadout);
 
         assert_eq!(list_ids(&shown), [EQUIPMENT, MAGAZINE_SLOTS, INVENTORY]);
         let shown_titles = titles(&shown);
@@ -344,8 +367,8 @@ mod tests {
     fn the_loot_screens_inventory_list_is_the_one_the_gear_screen_shows() {
         let loadout = sparse_player();
 
-        let gear = gear_lists(&loadout, |_| None);
-        let loot = loot_lists(&loadout, &full_body());
+        let gear = gear(&loadout);
+        let loot = loot(&loadout, &full_body());
 
         assert_eq!(labels(&loot, INVENTORY), labels(&gear, INVENTORY));
         assert_eq!(labels(&loot, INVENTORY), ["bandage", "rag"]);
@@ -356,7 +379,7 @@ mod tests {
         let loadout = sparse_player();
         let remains = full_body();
 
-        let shown = loot_lists(&loadout, &remains);
+        let shown = loot(&loadout, &remains);
 
         assert_eq!(
             sources(&shown, INVENTORY, &loadout, Some(&remains)),
@@ -387,8 +410,8 @@ mod tests {
             ..Remains::default()
         };
 
-        let loot = loot_lists(&loadout, &remains);
-        let gear = gear_lists(&loadout, |_| None);
+        let loot = loot(&loadout, &remains);
+        let gear = gear(&loadout);
 
         let count_of = |shown: &ItemLists<MenuAction>, list: ListId| {
             shown
@@ -410,7 +433,7 @@ mod tests {
     fn without_a_body_the_screen_lists_only_the_players_side() {
         let loadout = player(3, 1);
 
-        let shown = gear_lists(&loadout, |_| None);
+        let shown = gear(&loadout);
 
         let shown_titles = titles(&shown);
         assert_eq!(shown_titles[0], "Equipment");
@@ -426,7 +449,7 @@ mod tests {
     fn the_equipment_list_shows_the_worn_rig_and_backpack() {
         let loadout = player(3, 0);
 
-        let shown = gear_lists(&loadout, |_| None);
+        let shown = gear(&loadout);
 
         assert_eq!(labels(&shown, EQUIPMENT), ["test_rig", "backpack_small"]);
     }
@@ -435,7 +458,7 @@ mod tests {
     fn free_magazine_slots_show_as_empty_rows() {
         let loadout = player(4, 1);
 
-        let shown = gear_lists(&loadout, |_| None);
+        let shown = gear(&loadout);
 
         assert_eq!(
             labels(&shown, MAGAZINE_SLOTS),
@@ -498,8 +521,8 @@ mod tests {
         let loadout = sparse_player();
         let remains = full_body();
 
-        let shown = gear_lists(&loadout, |_| None);
-        let loot = loot_lists(&loadout, &remains);
+        let shown = gear(&loadout);
+        let loot = loot(&loadout, &remains);
 
         assert_eq!(
             sources(&shown, EQUIPMENT, &loadout, Some(&remains)),
@@ -602,7 +625,7 @@ mod tests {
             carried: vec![bandage()],
         };
 
-        let shown = loot_lists(&loadout, &remains);
+        let shown = loot(&loadout, &remains);
 
         assert_eq!(
             labels(&shown, BODY),
@@ -615,7 +638,7 @@ mod tests {
         let loadout = player(3, 0);
         let remains = Remains::default();
 
-        let shown = loot_lists(&loadout, &remains);
+        let shown = loot(&loadout, &remains);
 
         assert_eq!(titles(&shown), ["Inventory", "Body"]);
         assert!(labels(&shown, BODY).is_empty());
@@ -638,6 +661,7 @@ mod tests {
 class = "weapon"
 size = [2, 5]
 weight = 3.4
+name = "Rifle"
 condition = 100
 weapon = { well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30 }
 
@@ -645,18 +669,21 @@ weapon = { well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks 
 class = "gear"
 size = [1, 2]
 weight = 0.25
+name = "Rifle magazine"
 magazine = { well = "rifle", caliber = "5.56x45", capacity = 30, slot = "rifle" }
 
 [round_ball]
 class = "consumable"
 size = [1, 1]
 weight = 0.01
+name = "Ball round"
 round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30 }
 
 [rig_mixed]
 class = "gear"
 size = [3, 2]
 weight = 1.0
+name = "Mixed rig"
 rig = { magazine_slots = { rifle = 1, pistol = 1 } }
 "#;
         let kits = "[start]\nrig = \"rig_mixed\"\nweapon = \"rifle\"\n\
@@ -669,8 +696,13 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         let loadout = crate::kit::load(&roots, crate::kit::START_KIT_ID)
             .expect("a kit with a free pistol slot and a free rifle slot loads")
             .loadout;
+        let mut defs = test_items();
+        defs.insert(
+            ItemId::new("rig_mixed"),
+            crate::test_support::named("rig_mixed", crate::test_support::weighing(1.0)),
+        );
 
-        let shown = gear_lists(&loadout, |_| None);
+        let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));
 
         assert_eq!(
             labels(&shown, MAGAZINE_SLOTS),
@@ -694,7 +726,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     fn gear_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
-        use crate::test_support::weighing;
+        use crate::test_support::{named, weighing};
         use searchlight_rules::{BackpackSpec, ItemClass, ItemKind};
 
         let rig = |slots| ItemDef {
@@ -707,17 +739,22 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             kind: ItemKind::Backpack(BackpackSpec {}),
             ..weighing(1.0)
         };
-        [
-            ("test_rig", rig(3)),
-            ("rig_assault", rig(5)),
-            ("backpack_small", pack.clone()),
-            ("backpack_large", pack),
-            ("bandage", weighing(0.05)),
-            ("rag", weighing(0.1)),
-        ]
-        .into_iter()
-        .map(|(id, def)| (ItemId::new(id), def))
-        .collect()
+        let mut defs = test_items();
+        defs.extend(
+            [
+                ("test_rig", rig(3)),
+                ("rig_assault", rig(5)),
+                ("backpack_small", pack.clone()),
+                ("backpack_large", pack),
+                ("bandage", weighing(0.05)),
+                ("rag", weighing(0.1)),
+                ("rig_unknown", weighing(1.0)),
+                ("backpack_unknown", weighing(1.0)),
+            ]
+            .into_iter()
+            .map(|(id, def)| (ItemId::new(id), named(id, def))),
+        );
+        defs
     }
 
     fn wear_action() -> moho_ui_shell::RowAction<MenuAction> {
@@ -766,7 +803,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         let defs = gear_defs();
         let loadout = player_with_spare_gear();
 
-        let shown = gear_lists(&loadout, |id| defs.get(id));
+        let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));
 
         assert_eq!(offering_wear(&shown, INVENTORY), [false, true, true, false]);
         assert_eq!(
@@ -792,7 +829,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             Item::Other(ItemId::new("backpack_large")),
         ]);
 
-        let shown = gear_lists(&loadout, |id| defs.get(id));
+        let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));
 
         assert_eq!(
             actions_of(&shown, INVENTORY),
@@ -806,7 +843,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         let loadout = player_with_spare_gear();
         let remains = full_body();
 
-        let shown = loot_lists(&loadout, &remains);
+        let shown = loot(&loadout, &remains);
 
         for list in [INVENTORY, BODY] {
             let offers = offering_wear(&shown, list);
@@ -825,8 +862,8 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         rig.stow(mag(30, 30)).expect("the rig has a free slot");
         let five = Loadout::new(rifle_from(mag(30, 30)), rig);
 
-        let before = gear_lists(&three, |id| defs.get(id));
-        let after = gear_lists(&five, |id| defs.get(id));
+        let before = gear_lists(&three, &weapon(), |id| defs.get(id));
+        let after = gear_lists(&five, &weapon(), |id| defs.get(id));
 
         let title = |shown: &ItemLists<MenuAction>| {
             shown
@@ -860,6 +897,180 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             "free count: {after}"
         );
         assert!(!after.contains("test_rig"), "{after}");
+    }
+
+    /// Definitions for every id the display-name tests show, each named unlike its id.
+    fn display_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
+        use crate::test_support::{named, weighing};
+
+        [
+            ("test_rifle", "Service rifle"),
+            ("test_mag", "Rifle magazine"),
+            ("test_round", "Ball round"),
+            ("test_rig", "Chest rig"),
+            ("body_rig", "Assault rig"),
+            ("rig_assault", "Assault rig"),
+            ("backpack_small", "Small backpack"),
+            ("bandage", "Field bandage"),
+            ("rag", "Oily rag"),
+        ]
+        .into_iter()
+        .map(|(id, name)| (ItemId::new(id), named(name, weighing(0.0))))
+        .collect()
+    }
+
+    /// One of every kind of item.
+    fn every_kind_of_item() -> Vec<Item> {
+        vec![
+            Item::Weapon(rifle_from(mag(30, 30))),
+            Item::Magazine(mag(30, 12)),
+            Item::Rounds(RoundStack {
+                round: ItemId::new("test_round"),
+                count: 40,
+            }),
+            Item::Rig(ItemId::new("body_rig")),
+            bandage(),
+        ]
+    }
+
+    #[test]
+    fn the_loot_screen_lists_the_body_then_the_inventory() {
+        let defs = display_defs();
+        let loadout = player(3, 1);
+
+        let shown = loot_lists(&loadout, &full_body(), None, &weapon(), |id| defs.get(id));
+
+        assert_eq!(list_ids(&shown), [BODY, INVENTORY]);
+        assert_eq!(shown.back, Some(MenuAction::Back));
+    }
+
+    #[test]
+    fn a_novice_body_is_headed_novice() {
+        let defs = display_defs();
+        let loadout = player(3, 1);
+        let grades = [
+            (Grade::Rookie, "Rookie"),
+            (Grade::Novice, "Novice"),
+            (Grade::Experienced, "Experienced"),
+            (Grade::Veteran, "Veteran"),
+            (Grade::Professional, "Professional"),
+        ];
+
+        for (grade, header) in grades {
+            let shown = loot_lists(&loadout, &full_body(), Some(grade), &weapon(), |id| {
+                defs.get(id)
+            });
+
+            assert_eq!(titles(&shown), [header, "Inventory"], "{grade:?}");
+        }
+    }
+
+    #[test]
+    fn a_body_without_a_grade_is_headed_body() {
+        let defs = display_defs();
+        let loadout = player(3, 1);
+
+        let shown = loot_lists(&loadout, &full_body(), None, &weapon(), |id| defs.get(id));
+
+        assert_eq!(titles(&shown), ["Body", "Inventory"]);
+    }
+
+    #[test]
+    fn rows_read_display_names_not_ids() {
+        let defs = display_defs();
+        let loadout = player(3, 1).with_inventory(every_kind_of_item());
+        let remains = Remains {
+            carried: every_kind_of_item(),
+            ..full_body()
+        };
+
+        let gear = gear_lists(&loadout, &weapon(), |id| defs.get(id));
+        let loot = loot_lists(&loadout, &remains, None, &weapon(), |id| defs.get(id));
+
+        assert_eq!(
+            labels(&gear, EQUIPMENT),
+            ["Chest rig", "Small backpack"],
+            "worn rig and backpack"
+        );
+        assert_eq!(
+            labels(&gear, MAGAZINE_SLOTS),
+            ["Rifle magazine", "Test slot · Empty", "Test slot · Empty"],
+            "a slot's magazine"
+        );
+        let carried = [
+            "Service rifle",
+            "Rifle magazine",
+            "Ball round",
+            "Assault rig",
+            "Field bandage",
+        ];
+        assert_eq!(labels(&gear, INVENTORY), carried, "every Item variant");
+        assert_eq!(
+            labels(&loot, INVENTORY),
+            carried,
+            "the loot screen's inventory"
+        );
+        assert_eq!(
+            labels(&loot, BODY),
+            [
+                "Assault rig",
+                "Rifle magazine",
+                "Rifle magazine",
+                "Small backpack",
+                "Service rifle",
+                "Rifle magazine",
+                "Ball round",
+                "Assault rig",
+                "Field bandage",
+            ],
+            "the body's rig, slot magazines, backpack, then everything it carried"
+        );
+    }
+
+    #[test]
+    fn the_slot_title_names_the_worn_rig() {
+        let defs = display_defs();
+        let three = player(3, 2);
+        let five = Loadout::new(
+            rifle_from(mag(30, 30)),
+            Rig::new(ItemId::new("rig_assault"), &rig_spec(5)),
+        );
+
+        let before = gear_lists(&three, &weapon(), |id| defs.get(id));
+        let after = gear_lists(&five, &weapon(), |id| defs.get(id));
+
+        assert_eq!(
+            titles(&before)[1],
+            "Magazine slots: Chest rig (3 slots)",
+            "named, not test_rig"
+        );
+        assert_eq!(
+            titles(&after)[1],
+            "Magazine slots: Assault rig (5 slots)",
+            "named, not rig_assault"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "is defined in the carry config")]
+    fn an_undefined_id_is_a_broken_invariant() {
+        let defs = display_defs();
+        let loadout = player(3, 1);
+        let remains = Remains {
+            carried: vec![Item::Other(ItemId::new("mystery"))],
+            ..Remains::default()
+        };
+
+        let _ = loot_lists(&loadout, &remains, None, &weapon(), |id| defs.get(id));
+    }
+
+    #[test]
+    #[should_panic(expected = "is defined in the carry config")]
+    fn an_undefined_weapon_id_is_a_broken_invariant() {
+        let defs = display_defs();
+        let loadout = player(3, 1).with_inventory(vec![Item::Weapon(rifle_from(mag(30, 30)))]);
+
+        let _ = gear_lists(&loadout, &ItemId::new("no_such_rifle"), |id| defs.get(id));
     }
 
     #[test]
