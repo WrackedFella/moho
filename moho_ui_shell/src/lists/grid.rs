@@ -128,12 +128,14 @@ mod tests {
     use proptest::prelude::{prop_assert, prop_assert_eq, proptest};
 
     use super::*;
+    use crate::lists::Corners;
 
     fn cell(column: u16, row: u16, width: u16, height: u16) -> GridCell {
         GridCell {
             at: GridPos { column, row },
             width,
             height,
+            corners: Corners::default(),
         }
     }
 
