@@ -480,7 +480,7 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
     if spec.step {
         let turns: Vec<f32> = [Quat::IDENTITY, Quat::from_rotation_y(-STEP_TURN)]
             .iter()
-            .flat_map(|q| q.to_array())
+            .flat_map(Quat::to_array)
             .collect();
         let (input, output) = blob.keys(&[0.0, STEP_DURATION], &turns, "VEC4", 4);
         animations.push(json!({
