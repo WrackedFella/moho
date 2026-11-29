@@ -129,6 +129,11 @@ DROP_AREA_X = (-14.0, -6.0)
 DROP_AREA_Z = (-8.0, -3.0)
 MARK_HEIGHT = 0.01
 STRIP_DEPTH = 0.5
+# A slab with its underside 1.2 m up: a crouched player fits under it, a standing one does not.
+OVERHANG_X = (-14.0, -8.0)
+OVERHANG_Z = (5.0, 9.0)
+OVERHANG_UNDERSIDE = 1.2
+OVERHANG_TOP = 1.5
 
 # Seven-segment digits laid flat on the floor, readable from the firing line.
 DIGIT_WIDTH = 1.2
@@ -337,6 +342,8 @@ def proving_ground_solids():
     profile = [(x_top, 0.0), (x_top + run, 0.0), (x_top, PLATFORM_HEIGHT)]
     out.append(("slope", "cover", prism(profile, *SLOPE_Z)))
     out.append(block("drop_area", "mark", DROP_AREA_X, (0.0, MARK_HEIGHT), DROP_AREA_Z))
+    out.append(block("overhang", "cover", OVERHANG_X, (OVERHANG_UNDERSIDE, OVERHANG_TOP),
+                     OVERHANG_Z))
     for distance in DUMMY_DISTANCES:
         out.append(block(f"strip_{distance}", "mark", (-half, half), (0.0, MARK_HEIGHT),
                          (distance - STRIP_DEPTH / 2, distance + STRIP_DEPTH / 2)))

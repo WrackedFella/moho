@@ -28,6 +28,7 @@ pub enum SearchlightAction {
     Inventory,
     Character,
     Sprint,
+    Crouch,
     Aim,
 }
 
@@ -48,6 +49,7 @@ impl Action for SearchlightAction {
         SearchlightAction::Inventory,
         SearchlightAction::Character,
         SearchlightAction::Sprint,
+        SearchlightAction::Crouch,
         SearchlightAction::Aim,
     ];
 
@@ -68,6 +70,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Inventory => "inventory",
             SearchlightAction::Character => "character",
             SearchlightAction::Sprint => "sprint",
+            SearchlightAction::Crouch => "crouch",
             SearchlightAction::Aim => "aim",
         }
     }
@@ -91,6 +94,7 @@ impl Action for SearchlightAction {
             }
             SearchlightAction::Character => const { &[Binding::key(Key::K)] },
             SearchlightAction::Sprint => const { &[Binding::key(Key::Shift)] },
+            SearchlightAction::Crouch => const { &[Binding::key(Key::C)] },
             SearchlightAction::Aim => const { &[Binding::mouse(MouseButton::Right)] },
         }
     }
@@ -198,6 +202,9 @@ pub struct SearchlightCommand {
     pub lean: Option<LeanSide>,
     /// The sprint input is held: a level, read every tick, not a press edge.
     pub sprint: bool,
+    /// The crouch input went down this tick: a press edge, which the sim turns into the stance
+    /// the player wants.
+    pub crouch: bool,
     /// The use input went down this tick.
     pub use_pressed: bool,
     /// What the inventory screen asks of the sim this tick, at most one.
@@ -268,6 +275,7 @@ impl SearchlightCommand {
             round_gravity: GravityScale::default(),
             lean: None,
             sprint: frame.held(SearchlightAction::Sprint),
+            crouch: frame.pressed(SearchlightAction::Crouch),
             use_pressed: frame.pressed(SearchlightAction::Use),
             inventory: None,
         }
@@ -475,14 +483,18 @@ mod tests {
     }
 
     #[test]
-    fn no_default_binds_c() {
+    fn only_crouch_binds_c_by_default() {
         for action in SearchlightAction::ALL {
             let binds_c = action
                 .default_bindings()
                 .iter()
                 .any(|b| b.input == Input::Key(Key::C));
 
-            assert!(!binds_c, "{action:?} binds C by default");
+            assert_eq!(
+                binds_c,
+                *action == SearchlightAction::Crouch,
+                "{action:?} on C by default"
+            );
         }
     }
 
@@ -908,6 +920,37 @@ mod tests {
         assert_eq!(command.movement.forward, 1.0);
         assert!(command.sprint);
         assert!(!command.fire && !command.reload && !command.check);
+    }
+
+    #[test]
+    fn c_crouches_by_default() {
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&BTreeMap::new());
+        let mut map = fresh_map();
+        map.key(Key::C, true);
+
+        let down = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(SearchlightAction::Crouch.name(), "crouch");
+        assert_eq!(warnings, vec![]);
+        assert_eq!(
+            bindings.get(SearchlightAction::Crouch),
+            [Binding::key(Key::C)]
+        );
+        assert!(down.crouch, "pressing C crouches");
+        assert!(!down.check && !down.reload, "C does not touch the magazine");
+    }
+
+    #[test]
+    fn crouch_is_a_press_edge_on_the_command_not_a_level() {
+        let mut map = fresh_map();
+        map.key(Key::C, true);
+
+        let down = SearchlightCommand::from_frame(&map.end_tick());
+        let held = SearchlightCommand::from_frame(&map.end_tick());
+        map.key(Key::C, false);
+        let up = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!([down.crouch, held.crouch, up.crouch], [true, false, false]);
     }
 }
 
