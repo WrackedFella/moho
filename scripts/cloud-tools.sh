@@ -25,7 +25,7 @@ step() { # step <name> <fn>: run in the background and record its duration
 }
 
 apt_deps() {
-  local pkgs=(pkg-config libudev-dev libasound2-dev libssl-dev)
+  local pkgs=(pkg-config libudev-dev libasound2-dev libssl-dev git-lfs)
   dpkg -s "${pkgs[@]}" >/dev/null 2>&1 && return 0
   sudo apt-get update -qq
   sudo apt-get install -y --no-install-recommends "${pkgs[@]}"

@@ -1,5 +1,6 @@
 //! The look behind an open menu screen: the scene dimmed, and a panel under the rows.
 
+use crate::lists::{CellPaint, CornerText};
 use crate::menu::Rect;
 use crate::text::ScreenText;
 
@@ -10,11 +11,22 @@ pub(crate) const PANEL: egui::Color32 = egui::Color32::from_rgba_premultiplied(1
 /// Space between the outermost row or text and the panel's edge, in points.
 const PANEL_MARGIN: f32 = 16.0;
 const PANEL_ROUNDING: f32 = 8.0;
+/// Font size of a grid cell's label, in points.
+const LABEL_SIZE: f32 = 14.0;
+/// Font size of a grid cell's corner texts, in points.
+const CORNER_SIZE: f32 = 12.0;
+/// Space between a corner text and the box's edges, in points.
+const CORNER_INSET: f32 = 3.0;
 
-/// Paints the dim over the whole window, then the panel, then `texts` on it. The panel is the
-/// union of `rows` and the painted texts' rects, grown by a margin and kept on screen; no rows
-/// and no texts paint no panel.
-pub(crate) fn paint_menu(ctx: &egui::Context, texts: &[ScreenText], rows: &[Rect]) {
+/// Paints the dim over the whole window, then the panel, then `texts` and the boxes of `cells`
+/// on it. The panel is the union of `rows` and the painted texts' rects, grown by a margin and
+/// kept on screen; no rows and no texts paint no panel.
+pub(crate) fn paint_menu(
+    ctx: &egui::Context,
+    texts: &[ScreenText],
+    rows: &[Rect],
+    cells: &[CellPaint],
+) {
     let painter = ctx.layer_painter(crate::text::screen_layer());
     let window = ctx.content_rect();
     painter.rect_filled(window, 0.0, DIM);
@@ -33,6 +45,94 @@ pub(crate) fn paint_menu(ctx: &egui::Context, texts: &[ScreenText], rows: &[Rect
     if let Some(panel) = panel.filter(egui::Rect::is_positive) {
         painter.set(slot, egui::Shape::rect_filled(panel, PANEL_ROUNDING, PANEL));
     }
+    for cell in cells {
+        paint_cell(&painter, cell);
+    }
+}
+
+/// Strokes the box of `cell` and centres its label in it, all clipped to the cell's band. The
+/// label is cut short with an ellipsis where it would not fit inside the stroke.
+fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
+    let clip = egui::Rect::from_min_max(cell.clip.min.into(), cell.clip.max.into());
+    let painter = painter.with_clip_rect(clip);
+    let rect = egui::Rect::from_min_max(cell.rect.min.into(), cell.rect.max.into());
+    let [r, g, b, a] = cell.color;
+    let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+    painter.rect_stroke(
+        rect,
+        0.0,
+        egui::Stroke::new(cell.width, color),
+        egui::StrokeKind::Inside,
+    );
+    if let Some(label) = &cell.label {
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            label.clone(),
+            egui::FontId::proportional(LABEL_SIZE),
+            color,
+        );
+        job.wrap =
+            egui::text::TextWrapping::truncate_at_width((rect.width() - 2.0 * cell.width).max(0.0));
+        let galley = painter.layout_job(job);
+        let at = rect.center() - galley.size() / 2.0;
+        painter.galley(at, galley, color);
+    }
+    paint_corners(&painter, rect, cell);
+}
+
+/// Draws each of `cell`'s corner texts in its corner of `rect`, inset by `CORNER_INSET`. A text
+/// is cut short with an ellipsis to the box's inner width, or to half of it when the other
+/// corner on the same edge has text too.
+fn paint_corners(painter: &egui::Painter, rect: egui::Rect, cell: &CellPaint) {
+    let corners = &cell.corners;
+    let inner = (rect.width() - 2.0 * CORNER_INSET).max(0.0);
+    let share = |other: &Option<CornerText>| {
+        if other.as_ref().is_some_and(|other| !other.text.is_empty()) {
+            inner / 2.0
+        } else {
+            inner
+        }
+    };
+    let placed = [
+        (&corners.top_left, share(&corners.top_right), false, false),
+        (&corners.top_right, share(&corners.top_left), true, false),
+        (
+            &corners.bottom_left,
+            share(&corners.bottom_right),
+            false,
+            true,
+        ),
+        (
+            &corners.bottom_right,
+            share(&corners.bottom_left),
+            true,
+            true,
+        ),
+    ];
+    for (corner, width, right, bottom) in placed {
+        let Some(CornerText { text, color }) = corner else {
+            continue;
+        };
+        let [red, green, blue, alpha] = *color;
+        let color = egui::Color32::from_rgba_unmultiplied(red, green, blue, alpha);
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            text.clone(),
+            egui::FontId::proportional(CORNER_SIZE),
+            color,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+        let galley = painter.layout_job(job);
+        let left = if right {
+            rect.max.x - CORNER_INSET - galley.size().x
+        } else {
+            rect.min.x + CORNER_INSET
+        };
+        let top = if bottom {
+            rect.max.y - CORNER_INSET - galley.size().y
+        } else {
+            rect.min.y + CORNER_INSET
+        };
+        painter.galley(egui::pos2(left, top), galley, color);
+    }
 }
 
 #[cfg(test)]
@@ -40,6 +140,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+    use crate::lists::{CornerText, Corners};
     use crate::menu::{MenuItem, MenuScreen, MenuStack, TEXT_COLORS};
     use crate::settings::{EngineSetting, EngineSettings};
     use crate::text::Anchor;
@@ -109,7 +210,7 @@ mod tests {
             max: [760.0, 356.0],
         }];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
 
         assert_eq!(shapes.len(), 4, "dim, panel and two texts: {shapes:?}");
         let (dim_rect, dim_fill) = filled(&shapes[0]).expect("the dim is a filled rect first");
@@ -140,7 +241,7 @@ mod tests {
     fn a_screen_with_no_rows_or_title_draws_the_dim_and_no_panel() {
         let window = screen(1280.0, 720.0);
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &[]));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &[], &[]));
 
         assert_eq!(shapes.len(), 1, "only the dim: {shapes:?}");
         let (rect, fill) = filled(&shapes[0]).expect("the dim is a filled rect");
@@ -283,8 +384,8 @@ mod tests {
         let rows = [row([5000.0, 100.0], [5240.0, 156.0])];
         let texts = [label("Far", [6000.0, 0.0])];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows));
-        let (row_only, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
+        let (row_only, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
 
         for shapes in [shapes, row_only] {
             let fills = rects_of(&shapes);
@@ -301,7 +402,7 @@ mod tests {
             row([520.0, 356.0], [760.0, 412.0]),
         ];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -323,7 +424,7 @@ mod tests {
             .reduce(egui::Rect::union)
             .expect("two texts");
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &[]));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &[], &[]));
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -336,7 +437,7 @@ mod tests {
         let rows = [row([520.0, 300.0], [760.0, 356.0])];
         let texts = [label("Play", [0.0, 0.0])];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
 
         let panels = rects_of(&shapes)
             .into_iter()
@@ -353,7 +454,7 @@ mod tests {
             row([0.0, 664.0], [1280.0, 720.0]),
         ];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -379,7 +480,7 @@ mod tests {
         let rows = stack.visible_rows(size);
 
         let (shapes, _) = shapes_of(screen(size[0], size[1]), |ctx| {
-            paint_menu(ctx, &texts, &rows);
+            paint_menu(ctx, &texts, &rows, &[]);
         });
 
         let panel = rects_of(&shapes).get(1).expect("a panel").0;
@@ -414,7 +515,7 @@ mod tests {
                 .expand(16.0)
                 .intersect(window);
 
-            let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows));
+            let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
 
             let panel = rects_of(&shapes).get(1).expect("a panel").0;
             // A row band reaches a few points past its text, so allow that much slack.
@@ -451,7 +552,7 @@ mod tests {
                     let case = format!("{name} on {size:?}, scrolled to end {scrolled_to_end}");
 
                     let (shapes, _) = shapes_of(screen(size[0], size[1]), |ctx| {
-                        paint_menu(ctx, &texts, &rows);
+                        paint_menu(ctx, &texts, &rows, &[]);
                     });
 
                     let panel = shapes
@@ -475,5 +576,639 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn color32(color: [u8; 4]) -> egui::Color32 {
+        egui::Color32::from_rgba_unmultiplied(color[0], color[1], color[2], color[3])
+    }
+
+    fn egui_rect(rect: Rect) -> egui::Rect {
+        egui::Rect::from_min_max(rect.min.into(), rect.max.into())
+    }
+
+    fn cell(rect: Rect, clip: Rect, color: [u8; 4], width: f32, label: Option<&str>) -> CellPaint {
+        CellPaint {
+            rect,
+            clip,
+            color,
+            width,
+            label: label.map(str::to_owned),
+            corners: Corners::default(),
+        }
+    }
+
+    /// The shapes in paint order, each with the clip rectangle it is painted under.
+    fn clipped_shapes_of(
+        size: egui::Rect,
+        mut paint: impl FnMut(&egui::Context),
+    ) -> Vec<(egui::Rect, egui::Shape)> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(size),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| paint(ui.ctx()));
+        output.textures_delta.clear();
+        let mut shapes = Vec::new();
+        for clipped in &output.shapes {
+            let mut flat = Vec::new();
+            flatten(&clipped.shape, &mut flat);
+            shapes.extend(flat.into_iter().map(|s| (clipped.clip_rect, s.clone())));
+        }
+        shapes
+    }
+
+    /// A rect shape with no fill that has a stroke: its rect, stroke colour and stroke width.
+    fn stroked(shape: &egui::Shape) -> Option<(egui::Rect, egui::Color32, f32)> {
+        match shape {
+            egui::Shape::Rect(rect) if rect.fill == egui::Color32::TRANSPARENT => {
+                Some((rect.rect, rect.stroke.color, rect.stroke.width))
+            }
+            _ => None,
+        }
+    }
+
+    fn galley_of(shape: &egui::Shape) -> Option<&egui::epaint::Galley> {
+        match shape {
+            egui::Shape::Text(text) => Some(&text.galley),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn paint_menu_strokes_each_cell_and_truncates_its_label_to_the_box() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let long = cell(
+            row([100.0, 100.0], [148.0, 148.0]),
+            band,
+            TEXT_COLORS[1],
+            2.0,
+            Some("Combat rifle with a long barrel"),
+        );
+        let short = cell(
+            row([200.0, 100.0], [248.0, 148.0]),
+            band,
+            TEXT_COLORS[0],
+            1.0,
+            Some("Ok"),
+        );
+        let marker = cell(
+            row([300.0, 100.0], [348.0, 148.0]),
+            band,
+            TEXT_COLORS[1],
+            2.0,
+            None,
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(
+                ctx,
+                &[],
+                &[],
+                &[long.clone(), short.clone(), marker.clone()],
+            );
+        });
+
+        let strokes: Vec<_> = shapes.iter().filter_map(stroked).collect();
+        assert_eq!(
+            strokes,
+            [
+                (egui_rect(long.rect), color32(TEXT_COLORS[1]), 2.0),
+                (egui_rect(short.rect), color32(TEXT_COLORS[0]), 1.0),
+                (egui_rect(marker.rect), color32(TEXT_COLORS[1]), 2.0),
+            ],
+            "each box is stroked in its colour and width, with no fill: {shapes:?}"
+        );
+        let labels: Vec<_> = shapes.iter().filter_map(galley_of).collect();
+        assert_eq!(labels.len(), 2, "the marker has no label: {shapes:?}");
+        let (long_label, short_label) = (labels[0], labels[1]);
+        assert!(long_label.elided, "a label wider than its box is cut short");
+        assert!(
+            long_label.size().x <= 48.0,
+            "the cut label is {} wide in a 48-point box",
+            long_label.size().x
+        );
+        assert!(!short_label.elided, "a label that fits is whole");
+        for (galley, color) in [(long_label, TEXT_COLORS[1]), (short_label, TEXT_COLORS[0])] {
+            let format = &galley.job.sections[0].format;
+            assert_eq!(format.font_id.size, 14.0, "labels are 14 points");
+            assert_eq!(
+                format.color,
+                color32(color),
+                "the label has the box's colour"
+            );
+        }
+        let short_text = shapes
+            .iter()
+            .find(|shape| text_string(shape) == Some("Ok"))
+            .expect("the short label is painted")
+            .visual_bounding_rect();
+        let box_centre = egui::pos2(224.0, 124.0);
+        assert!(
+            (short_text.center() - box_centre).length() <= 1.5,
+            "the label is centred in its box: {short_text:?}"
+        );
+    }
+
+    #[test]
+    fn a_cell_crossing_the_visible_band_is_clipped_to_it() {
+        let window = screen(1280.0, 720.0);
+        let first_band = row([60.0, 56.0], [460.0, 664.0]);
+        let second_band = row([640.0, 56.0], [1000.0, 300.0]);
+        let crossing_the_top = cell(
+            row([100.0, 40.0], [148.0, 88.0]),
+            first_band,
+            TEXT_COLORS[0],
+            1.0,
+            Some("Top"),
+        );
+        let in_the_second = cell(
+            row([700.0, 100.0], [748.0, 148.0]),
+            second_band,
+            TEXT_COLORS[1],
+            2.0,
+            Some("Beside"),
+        );
+
+        let shapes = clipped_shapes_of(window, |ctx| {
+            paint_menu(
+                ctx,
+                &[],
+                &[],
+                &[crossing_the_top.clone(), in_the_second.clone()],
+            );
+        });
+
+        let clip_of = |wanted: egui::Rect| {
+            shapes
+                .iter()
+                .filter(|(_, shape)| stroked(shape).is_some_and(|(rect, ..)| rect == wanted))
+                .map(|(clip, _)| *clip)
+                .collect::<Vec<_>>()
+        };
+        let clip_of_text = |wanted: &str| {
+            shapes
+                .iter()
+                .filter(|(_, shape)| text_string(shape) == Some(wanted))
+                .map(|(clip, _)| *clip)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            clip_of(egui_rect(crossing_the_top.rect)),
+            [egui_rect(first_band)],
+            "its stroke is clipped to its grid's band: {shapes:?}"
+        );
+        assert_eq!(clip_of_text("Top"), [egui_rect(first_band)]);
+        assert_eq!(
+            clip_of(egui_rect(in_the_second.rect)),
+            [egui_rect(second_band)],
+            "each box is clipped to its own band"
+        );
+        assert_eq!(clip_of_text("Beside"), [egui_rect(second_band)]);
+        assert_eq!(
+            shapes.first().map(|(clip, _)| *clip),
+            Some(window),
+            "the dim is not clipped to a band"
+        );
+    }
+
+    const YELLOW: [u8; 4] = [255, 220, 0, 255];
+    const PALE: [u8; 4] = [255, 255, 255, 255];
+    const ORANGE: [u8; 4] = [255, 140, 0, 255];
+
+    fn corner(text: &str, color: [u8; 4]) -> Option<CornerText> {
+        Some(CornerText {
+            text: text.to_owned(),
+            color,
+        })
+    }
+
+    fn cell_with_corners(rect: Rect, clip: Rect, corners: Corners) -> CellPaint {
+        CellPaint {
+            corners,
+            ..cell(rect, clip, TEXT_COLORS[0], 1.0, None)
+        }
+    }
+
+    /// The painted text `wanted`: its bounds, its colour and its font size.
+    fn painted(shapes: &[egui::Shape], wanted: &str) -> (egui::Rect, egui::Color32, f32) {
+        let shape = shapes
+            .iter()
+            .find(|shape| text_string(shape) == Some(wanted))
+            .unwrap_or_else(|| panic!("{wanted:?} is not painted: {shapes:?}"));
+        let format = &galley_of(shape).expect("a text").job.sections[0].format;
+        (
+            shape.visual_bounding_rect(),
+            format.color,
+            format.font_id.size,
+        )
+    }
+
+    #[test]
+    fn each_corner_text_draws_in_its_corner_in_the_games_colour() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let rect = row([100.0, 100.0], [196.0, 196.0]);
+        let centre = egui_rect(rect).center();
+        // (text, colour, in the right half, in the bottom half, the corners to draw it with)
+        let examples: [(&str, [u8; 4], bool, bool, Corners); 4] = [
+            (
+                "85%",
+                YELLOW,
+                true,
+                false,
+                Corners {
+                    top_right: corner("85%", YELLOW),
+                    ..Corners::default()
+                },
+            ),
+            (
+                "3",
+                PALE,
+                true,
+                true,
+                Corners {
+                    bottom_right: corner("3", PALE),
+                    ..Corners::default()
+                },
+            ),
+            (
+                "17/30",
+                ORANGE,
+                false,
+                true,
+                Corners {
+                    bottom_left: corner("17/30", ORANGE),
+                    ..Corners::default()
+                },
+            ),
+            (
+                "A",
+                PALE,
+                false,
+                false,
+                Corners {
+                    top_left: corner("A", PALE),
+                    ..Corners::default()
+                },
+            ),
+        ];
+
+        for (text, color, right, bottom, corners) in examples {
+            let (shapes, _) = shapes_of(window, |ctx| {
+                paint_menu(
+                    ctx,
+                    &[],
+                    &[],
+                    &[cell_with_corners(rect, band, corners.clone())],
+                );
+            });
+
+            let (bounds, painted_color, size) = painted(&shapes, text);
+
+            assert_eq!(painted_color, color32(color), "{text}: the game's colour");
+            assert_eq!(size, 12.0, "{text}: corner texts are 12 points");
+            assert!(egui_rect(rect).contains_rect(bounds), "{text}: {bounds:?}");
+            assert_eq!(bounds.center().x > centre.x, right, "{text}: {bounds:?}");
+            assert_eq!(bounds.center().y > centre.y, bottom, "{text}: {bounds:?}");
+        }
+    }
+
+    #[test]
+    fn a_stack_cell_draws_two_corner_texts_without_overlap() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let rect = row([100.0, 100.0], [136.0, 136.0]);
+        let stack = cell_with_corners(
+            rect,
+            band,
+            Corners {
+                top_right: corner("94%", YELLOW),
+                bottom_right: corner("x14", PALE),
+                ..Corners::default()
+            },
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&stack));
+        });
+
+        let (count, count_color, _) = painted(&shapes, "x14");
+        let (condition, condition_color, _) = painted(&shapes, "94%");
+        assert_eq!(count_color, color32(PALE));
+        assert_eq!(condition_color, color32(YELLOW));
+        assert!(
+            count.center().y > condition.center().y,
+            "{count:?} {condition:?}"
+        );
+        assert!(
+            !count.intersects(condition),
+            "{count:?} overlaps {condition:?}"
+        );
+        for bounds in [count, condition] {
+            assert!(egui_rect(rect).contains_rect(bounds), "{bounds:?}");
+            assert!(bounds.center().x > egui_rect(rect).center().x, "{bounds:?}");
+        }
+    }
+
+    #[test]
+    fn a_cell_without_corners_draws_no_corner_text() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let with = CellPaint {
+            corners: Corners {
+                bottom_right: corner("x2", PALE),
+                ..Corners::default()
+            },
+            ..cell(
+                row([100.0, 100.0], [196.0, 196.0]),
+                band,
+                TEXT_COLORS[0],
+                1.0,
+                Some("Ok"),
+            )
+        };
+        let without = cell(
+            row([200.0, 100.0], [296.0, 196.0]),
+            band,
+            TEXT_COLORS[0],
+            1.0,
+            Some("Ok"),
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], &[with.clone(), without.clone()]);
+        });
+
+        painted(&shapes, "x2");
+        let in_without: Vec<_> = shapes
+            .iter()
+            .filter(|shape| galley_of(shape).is_some())
+            .filter(|shape| egui_rect(without.rect).intersects(shape.visual_bounding_rect()))
+            .collect();
+        assert_eq!(in_without.len(), 1, "only the label: {in_without:?}");
+    }
+
+    #[test]
+    fn a_long_corner_text_is_truncated_to_its_share_of_the_edge() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let rect = row([100.0, 100.0], [196.0, 196.0]);
+        let long = "12345678901234567890";
+        let alone = cell_with_corners(
+            rect,
+            band,
+            Corners {
+                bottom_left: corner(long, PALE),
+                ..Corners::default()
+            },
+        );
+        let shared = cell_with_corners(
+            rect,
+            band,
+            Corners {
+                bottom_left: corner(long, PALE),
+                bottom_right: corner(long, PALE),
+                ..Corners::default()
+            },
+        );
+
+        let (alone_shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&alone));
+        });
+        let (shared_shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&shared));
+        });
+
+        let alone_galleys: Vec<_> = alone_shapes.iter().filter_map(galley_of).collect();
+        assert_eq!(alone_galleys.len(), 1, "{alone_shapes:?}");
+        assert!(alone_galleys[0].elided, "cut short with an ellipsis");
+        assert!(
+            alone_galleys[0].size().x <= 94.0,
+            "{}",
+            alone_galleys[0].size().x
+        );
+        assert!(
+            alone_galleys[0].size().x > 47.0,
+            "alone it gets the whole edge"
+        );
+        let shared_shapes: Vec<_> = shared_shapes
+            .iter()
+            .filter(|shape| galley_of(shape).is_some())
+            .collect();
+        assert_eq!(shared_shapes.len(), 2, "{shared_shapes:?}");
+        for shape in &shared_shapes {
+            let galley = galley_of(shape).expect("a text");
+            assert!(galley.elided);
+            assert!(galley.size().x <= 47.0, "{}", galley.size().x);
+        }
+        assert!(
+            !shared_shapes[0]
+                .visual_bounding_rect()
+                .intersects(shared_shapes[1].visual_bounding_rect()),
+            "the two halves of the edge do not overlap"
+        );
+    }
+
+    #[test]
+    fn an_empty_corner_text_does_not_halve_the_other_corner_on_its_edge() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let tiny = cell_with_corners(
+            row([100.0, 100.0], [136.0, 136.0]),
+            band,
+            Corners {
+                bottom_left: corner("", PALE),
+                bottom_right: corner("12345678901234567890", PALE),
+                ..Corners::default()
+            },
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&tiny));
+        });
+
+        let long = shapes
+            .iter()
+            .filter_map(galley_of)
+            .find(|galley| galley.job.text.starts_with('1'))
+            .expect("the long text is painted");
+        assert!(long.elided);
+        assert!(long.size().x <= 34.0, "{}", long.size().x);
+        assert!(
+            long.size().x > 17.0,
+            "an empty text takes no share of the edge"
+        );
+    }
+
+    #[test]
+    fn two_top_corner_texts_on_a_small_cell_share_the_top_edge_without_overlap() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let rect = row([100.0, 100.0], [136.0, 136.0]);
+        let both = cell_with_corners(
+            rect,
+            band,
+            Corners {
+                top_left: corner("A", PALE),
+                top_right: corner("85%", YELLOW),
+                ..Corners::default()
+            },
+        );
+        let left_only = cell_with_corners(
+            rect,
+            band,
+            Corners {
+                top_left: corner("12345678901234567890", PALE),
+                ..Corners::default()
+            },
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&both));
+        });
+        let (alone_shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&left_only));
+        });
+
+        let letter = shapes
+            .iter()
+            .find(|shape| text_string(shape) == Some("A"))
+            .expect("A is painted")
+            .visual_bounding_rect();
+        let percent = shapes
+            .iter()
+            .filter(|shape| galley_of(shape).is_some_and(|galley| galley.job.text.starts_with('8')))
+            .map(egui::Shape::visual_bounding_rect)
+            .next()
+            .expect("the percentage is painted");
+        assert!(
+            !letter.intersects(percent),
+            "{letter:?} overlaps {percent:?}"
+        );
+        for bounds in [letter, percent] {
+            assert!(egui_rect(rect).contains_rect(bounds), "{bounds:?}");
+            assert!(bounds.center().y < egui_rect(rect).center().y, "{bounds:?}");
+        }
+        assert!(letter.center().x < percent.center().x);
+        let alone = alone_shapes
+            .iter()
+            .find_map(galley_of)
+            .expect("the long text is painted");
+        assert!(alone.elided);
+        assert!(alone.size().x <= 34.0, "{}", alone.size().x);
+        assert!(alone.size().x > 17.0, "alone it gets the whole edge");
+    }
+
+    fn long_strings() -> Vec<String> {
+        let mut strings: Vec<String> = (1..=12).map(|n| "W".repeat(n)).collect();
+        strings.extend((1..=20).map(|n| "1234567890".repeat(2)[..n].to_owned()));
+        strings.extend((1..=20).map(|n| "iW".repeat(10)[..n].to_owned()));
+        strings
+    }
+
+    fn painted_bounds(window: egui::Rect, cell: &CellPaint) -> Vec<egui::Rect> {
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(cell));
+        });
+        shapes
+            .iter()
+            .filter(|shape| galley_of(shape).is_some())
+            .map(egui::Shape::visual_bounding_rect)
+            .collect()
+    }
+
+    #[test]
+    fn a_lone_long_corner_text_stays_inside_the_box() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        for size in [96.0, 36.0] {
+            let rect = row([100.0, 100.0], [100.0 + size, 100.0 + size]);
+            for text in long_strings() {
+                for right in [false, true] {
+                    let only = corner(&text, PALE);
+                    let corners = if right {
+                        Corners {
+                            bottom_right: only,
+                            ..Corners::default()
+                        }
+                    } else {
+                        Corners {
+                            bottom_left: only,
+                            ..Corners::default()
+                        }
+                    };
+                    let boxed = cell_with_corners(rect, band, corners);
+
+                    let bounds = painted_bounds(window, &boxed);
+
+                    assert_eq!(bounds.len(), 1, "{text:?}");
+                    assert!(
+                        egui_rect(rect).contains_rect(bounds[0]),
+                        "{size}pt {text:?} right={right}: {:?} outside {rect:?}",
+                        bounds[0]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_long_corner_texts_on_one_edge_of_a_small_cell_do_not_overlap() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let rect = row([100.0, 100.0], [136.0, 136.0]);
+        for text in long_strings() {
+            let boxed = cell_with_corners(
+                rect,
+                band,
+                Corners {
+                    bottom_left: corner(&text, PALE),
+                    bottom_right: corner(&text, YELLOW),
+                    ..Corners::default()
+                },
+            );
+
+            let bounds = painted_bounds(window, &boxed);
+
+            assert_eq!(bounds.len(), 2, "{text:?}");
+            assert!(
+                !bounds[0].intersects(bounds[1]),
+                "{text:?}: {:?} overlaps {:?}",
+                bounds[0],
+                bounds[1]
+            );
+            for bound in bounds {
+                assert!(
+                    egui_rect(rect).contains_rect(bound),
+                    "{text:?}: {bound:?} outside the box"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_corner_colour_with_alpha_is_painted_straight_alpha() {
+        let window = screen(1280.0, 720.0);
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let faint = cell_with_corners(
+            row([100.0, 100.0], [196.0, 196.0]),
+            band,
+            Corners {
+                top_left: corner("A", [200, 100, 50, 128]),
+                ..Corners::default()
+            },
+        );
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &[], &[], std::slice::from_ref(&faint));
+        });
+
+        let (_, color, _) = painted(&shapes, "A");
+        assert_eq!(
+            color,
+            egui::Color32::from_rgba_unmultiplied(200, 100, 50, 128)
+        );
     }
 }

@@ -11,6 +11,7 @@ pub mod control;
 pub mod controls;
 pub mod cover;
 pub mod debug_settings;
+pub mod fp_body;
 pub mod game;
 pub mod head_bob;
 pub mod hud;
@@ -30,6 +31,7 @@ pub mod sim;
 pub mod tag;
 pub mod tuning;
 pub mod wave;
+pub mod weapon_model;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

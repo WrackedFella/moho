@@ -24,6 +24,13 @@ pub const PLAYER_BODY: &str = "characters/mannequin/mannequin_fp.glb";
 /// The head, as an asset name.
 pub const HEAD: &str = "characters/mannequin/head.glb";
 
+/// The rifle the player holds, as an asset name: points `grip_r`, `grip_l`, `muzzle`, `sight` and
+/// `magazine`.
+pub const RIFLE: &str = "weapons/rifle/rifle.glb";
+
+/// The rifle's magazine, as an asset name: a point `attach` that sits on the rifle's `magazine`.
+pub const MAGAZINE: &str = "weapons/rifle/magazine.glb";
+
 /// The clips every body carries.
 pub const CLIPS: [&str; 10] = [
     "idle",
@@ -46,6 +53,15 @@ pub struct BodyReport {
     head: PathBuf,
     head_height: f32,
     eye_height: f32,
+    /// The checked first-person body, so the game need not load it again.
+    player_model: Model,
+}
+
+impl BodyReport {
+    /// The checked first-person body, [`PLAYER_BODY`].
+    pub fn into_player_body(self) -> Model {
+        self.player_model
+    }
 }
 
 impl fmt::Display for BodyReport {
@@ -137,6 +153,14 @@ pub enum BodyError {
         /// The asset name.
         file: &'static str,
     },
+    /// A model lacks a point another part is placed by.
+    #[error("{file}: no point named {point}")]
+    NoPoint {
+        /// The asset name.
+        file: &'static str,
+        /// The point's node name.
+        point: &'static str,
+    },
     /// The standing head is not under the standing eye.
     #[error(
         "{file}: the head height {height:.2} m is not within {HEAD_TOLERANCE} m of the eye {eye:.2} m"
@@ -184,7 +208,17 @@ pub fn check(assets: &AssetRoots, eye_height: f32) -> Result<BodyReport, BodyErr
         head,
         head_height,
         eye_height,
+        player_model,
     })
+}
+
+/// The model `file` from the highest folder of `assets` holding it.
+///
+/// # Errors
+/// [`BodyError::Resolve`] or [`BodyError::Load`] naming `file`.
+pub fn load(assets: &AssetRoots, file: &'static str) -> Result<Model, BodyError> {
+    let path = resolve(assets, file)?;
+    load_model(&path).map_err(|source| BodyError::Load { file, source })
 }
 
 fn resolve(assets: &AssetRoots, file: &'static str) -> Result<PathBuf, BodyError> {
@@ -255,7 +289,7 @@ fn play_clip(file: &'static str, model: &Model, clip: &'static str) -> Result<()
 }
 
 /// Whether `node` is `ancestor` or sits below it.
-fn is_under(model: &Model, node: usize, ancestor: usize) -> bool {
+pub(crate) fn is_under(model: &Model, node: usize, ancestor: usize) -> bool {
     let mut at = Some(node);
     while let Some(current) = at {
         if current == ancestor {
@@ -275,14 +309,19 @@ fn check_no_detached_mesh(
     let pelvis = humanoid.node(Bone::Pelvis);
     for mesh in model.meshes() {
         if mesh.skin.is_none() && !is_under(model, mesh.node, pelvis) {
-            let node = model.nodes()[mesh.node]
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("#{}", mesh.node));
+            let node = node_name(model, mesh.node);
             return Err(BodyError::DetachedMesh { file, node });
         }
     }
     Ok(())
+}
+
+/// `model`'s node `index` by name, or as `#index` when it has none.
+pub(crate) fn node_name(model: &Model, index: usize) -> String {
+    model.nodes()[index]
+        .name
+        .clone()
+        .unwrap_or_else(|| format!("#{index}"))
 }
 
 /// The bones the first-person body must not show.
@@ -345,65 +384,10 @@ mod tests {
 
     use super::*;
     use crate::assets_root;
+    use crate::test_support::Gltf;
     use crate::tuning::SHIPPED_BODY;
 
-    /// A glTF binary split into its JSON and BIN chunks, so a test can edit either.
-    struct Gltf {
-        json: Value,
-        bin: Vec<u8>,
-    }
-
-    fn word(bytes: &[u8], at: usize) -> usize {
-        let word: [u8; 4] = bytes[at..at + 4].try_into().expect("four bytes");
-        u32::from_le_bytes(word) as usize
-    }
-
     impl Gltf {
-        fn parse(bytes: &[u8]) -> Self {
-            let json_len = word(bytes, 12);
-            let json = serde_json::from_slice(&bytes[20..20 + json_len]).expect("JSON chunk");
-            let bin_at = 20 + json_len;
-            let bin_len = word(bytes, bin_at);
-            let bin = bytes[bin_at + 8..bin_at + 8 + bin_len].to_vec();
-            Self { json, bin }
-        }
-
-        fn pack(&self) -> Vec<u8> {
-            let mut json = serde_json::to_vec(&self.json).expect("JSON serializes");
-            while !json.len().is_multiple_of(4) {
-                json.push(b' ');
-            }
-            let total = 12 + 8 + json.len() + 8 + self.bin.len();
-            let mut out = b"glTF".to_vec();
-            out.extend(2u32.to_le_bytes());
-            out.extend(u32::try_from(total).expect("small file").to_le_bytes());
-            out.extend(u32::try_from(json.len()).expect("small file").to_le_bytes());
-            out.extend(b"JSON");
-            out.extend(json);
-            out.extend(
-                u32::try_from(self.bin.len())
-                    .expect("small file")
-                    .to_le_bytes(),
-            );
-            out.extend(b"BIN\0");
-            out.extend(&self.bin);
-            out
-        }
-
-        fn node(&self, name: &str) -> usize {
-            self.json["nodes"]
-                .as_array()
-                .expect("nodes")
-                .iter()
-                .position(|node| node["name"] == name)
-                .unwrap_or_else(|| panic!("fixture has no node {name}"))
-        }
-
-        fn rename_node(&mut self, from: &str, to: &str) {
-            let node = self.node(from);
-            self.json["nodes"][node]["name"] = json!(to);
-        }
-
         fn rename_clip(&mut self, from: &str, to: &str) {
             let clip = self.json["animations"]
                 .as_array_mut()
@@ -412,17 +396,6 @@ mod tests {
                 .find(|clip| clip["name"] == from)
                 .unwrap_or_else(|| panic!("fixture has no clip {from}"));
             clip["name"] = json!(to);
-        }
-
-        fn push_child(&mut self, parent: usize, child: usize) {
-            let node = self.json["nodes"][parent]
-                .as_object_mut()
-                .expect("node object");
-            node.entry("children")
-                .or_insert_with(|| json!([]))
-                .as_array_mut()
-                .expect("children")
-                .push(json!(child));
         }
 
         /// Inserts `node` at index `at`, renumbering every reference, and makes it the

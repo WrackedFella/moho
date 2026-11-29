@@ -1,12 +1,12 @@
 # Searchlight
 
-**Source:** `searchlight/src/`, `searchlight_rules/src/posture.rs`, `searchlight_rules/src/accuracy.rs`, `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight_rules/src/carried.rs`, `moho_level/src/nav.rs`, `searchlight/assets/`, `searchlight/content/`, `moho_ui_shell/src/`.
+**Source:** `searchlight/src/`, `searchlight_rules/src/posture.rs`, `searchlight_rules/src/accuracy.rs`, `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight_rules/src/held_body.rs`, `searchlight_rules/src/carried.rs`, `moho_level/src/nav.rs`, `searchlight/assets/`, `searchlight/content/`, `moho_ui_shell/src/`.
 **Decisions:** [ADR-0015](../../_todo/adr/0015-fps-rules-are-a-platform-free-crate.md),
 [ADR-0017](../../_todo/adr/0017-ui-shell-and-debug-values-are-engine-seams.md),
 [ADR-0019](../../_todo/adr/0019-navigation-is-an-engine-seam.md).
 
 `searchlight` is the FPS line's engine adapter: a library and the `searchlight` binary. Rules
-(`Rifle`, `Magazine`, `Rig`, `Loadout`, `Item`, `Remains`, `Body`, `BodyProfile`, `Grade`, `Lean`, `LeanTuning`, `PartOffset`, `Accuracy`, `AccuracyTuning`, `Stat`, `PlayerDef`, `LoadState`) and item and kit definitions come from `searchlight_rules`; windowing, loop,
+(`Rifle`, `Magazine`, `Rig`, `Loadout`, `Item`, `Remains`, `Body`, `BodyProfile`, `Grade`, `Lean`, `LeanTuning`, `PartOffset`, `Accuracy`, `AccuracyTuning`, `Stat`, `PlayerDef`, `LoadState`) and item and kit definitions come from `searchlight_rules` (which takes only `moho_core::sim_math` from the engine, [ADR-0045](../../_todo/adr/0045-fps-rules-take-transcendentals-from-sim-math.md)); windowing, loop,
 physics, level loading, input, audio and rendering come from engine crates. It depends on no
 strategy crate ([overview](../architecture/overview.md#2-lines-and-rules)).
 
@@ -53,7 +53,9 @@ flowchart LR
 | `shot` | `resolve_shot`: first tagged surface along a `ShotRay` in the `PhysicsWorld`; `passes_within`: whether a shot segment comes within a radius of a point |
 | `brain` | `Brain`: the enemy state machine (`Patrol`, `Engage`, `Cover`, `Chase`), pure over `glam` types; `Percept` and a `steer` function in, `Intent` out; `EnemyTuning` holds its numbers; `EnemyTuning::graded` scales reaction, cooldown and aim error by a `Grade` ([enemies](#5-enemies)) |
 | `cover` | `pick` and `offer`: choose the nearest free cover point an enemy under fire should run to, using world-only rays (level geometry and placed controls count as world) against the player (`Threat`) |
-| `body` | `check(assets, eye_height)`: validates the three character files (`BODY`, `PLAYER_BODY`, `HEAD` under `characters/mannequin/`), returning a `BodyReport` or a `BodyError` naming the file. Each full body must load as a humanoid (all `Bone::ALL` joints, every clip in `CLIPS`, finite poses, no mesh on no bone); the player body carries no mesh on `head` or `neck_01`; the head model has an `attach` node; the full body's standing head sits within 0.05 m of `eye_height`. Run it with `cargo run -p searchlight --example check_body -- <art folder>` (no folder checks the shipped placeholders); the files come from `just assets` ([assets README](../../searchlight/assets/README.md)) |
+| `body` | `check(assets, eye_height)`: validates the three character files (`BODY`, `PLAYER_BODY`, `HEAD` under `characters/mannequin/`), returning a `BodyReport` or a `BodyError` naming the file. Each full body must load as a humanoid (all `Bone::ALL` joints, every clip in `CLIPS`, finite poses, no mesh on no bone); the player body carries no mesh on `head` or `neck_01`; the head model has an `attach` node; the full body's standing head sits within 0.05 m of `eye_height`. Run it with `cargo run -p searchlight --example check_body -- <art folder>` (no folder checks the shipped placeholders), which then runs the head bob check on the player body ([held body](#12-held-body)); the files come from `just assets` ([assets README](../../searchlight/assets/README.md)) |
+| `fp_body` | The body the player sees ([held body](#12-held-body)): `HeldModels` (body, rifle, magazine), `frame_pose`, `play_for_speed`, `aim_chain`, the head bob check |
+| `weapon_model` | `check(assets)`: validates the gun and magazine of each of the three `WEAPONS` (rifle, smg, pistol under `weapons/<name>/`), returning a `WeaponReport` or a `WeaponModelError` naming the file. A gun has the points `grip_r`, `grip_l`, `muzzle`, `sight`, `magazine`, a muzzle ahead of the grip within 10 degrees of +Z, a longest side of 0.1 to 2 m (magazine 0.02 to 0.6 m), one collision node and no mirrored node; a magazine has `attach`. The report shows each file's source, the points, the length and where the magazine seats. Run it with `cargo run -p searchlight --example check_weapons -- <art folder>` (no folder checks the placeholders); the files come from `just assets` |
 | `sim` | `SearchlightSim`: player character and body, `Loadout` (rifle, `Rig` of spare magazines, backpack and inventory), dummies and enemies; a dead enemy leaves a body holding `SimConfig::remains_for` its grade, which the player searches and loots ([looting](#10-looting)); emits `Feedback`; counts player kills |
 | `wave` | `WaveTuning` (first wave size, growth per wave, points per kill, grade mix; zero size or growth is refused) and `WaveState` (running wave, enemies still to spawn, the wave's grades, score) as plain numbers, no physics; `step` scores and spawns, `call_next` begins the next wave |
 | `mode` | `ArenaMode`: the wave layer over a loaded level. Owns a `SearchlightSim` started empty; on a level that places an enemy spawn it scores kills, applies the use of a control and spawns each wave's enemies, graded by the wave's mix, at free enemy markers; on any other level (`ArenaMode::without_waves`) it has no waves, a use does nothing and `tally()` is `None`. `ArenaMode::for_level` picks by whether the arena has enemy spawns; `has_waves` reports which |
@@ -127,8 +129,8 @@ The title status line appends `GOD MODE` (`hud::god_mode_text`).
 
 ## 3 Tick
 
-`SearchlightSim::tick(command, dt)` lets the enemies perceive and move, moves the player character
-(slower while a lean is held), steps the physics world, blends the player's lean ([posture](#8-posture)),
+`SearchlightSim::tick(command, dt)` advances the player body's clips ([held body](#12-held-body)), lets the enemies perceive and move, moves the player character
+(slower while a lean is held), steps the physics world, gives the player body the clip and pitch of the moved player, blends the player's lean ([posture](#8-posture)),
 steps the player's rounds in flight ([shot path](#6-shot-path)), applies weapon actions (a pull adds a round that first steps next
 tick), then resolves the shots the enemies decided on and removes enemies that died. The rifle is in one state at a time (ready, cooling down
 after a shot, reloading); cooldown and reload are tick counts. A reload takes `reload_ticks`, plus
@@ -170,7 +172,7 @@ bearing and off cooldown. Aim error comes from the `searchlight.enemy_spread` `S
 An enemy is put under fire by a non-lethal hit, or by near misses. Every player round that
 passes within `EnemyTuning::near_miss_radius` of a living enemy's capsule centre
 (`shot::passes_within`, on the segment a step of the round covers, from where it was to the strike point or where it got)
-counts a near miss on that enemy on the tick it passes, once per round, except the enemy the step hit. Under Simple the segment runs from the eye to the strike point or the edge of the flight bounds. When the count reaches
+counts a near miss on that enemy on the tick it passes, once per round, except the enemy the step hit. Under Simple the segment runs from the muzzle to the strike point or the edge of the flight bounds. When the count reaches
 `Grade::near_misses_to_cover` (`None` for a rookie, so only a hit moves it) the count resets and
 the enemy is under fire. The sim then records the player's position on
 that enemy (`Target::under_fire`) and, from the `Arena` cover points, asks `cover::offer` for a
@@ -194,7 +196,7 @@ Each enemy has a `searchlight_rules::Grade` (`Rookie`, `Novice`, `Experienced`, 
 
 A player's shot is a round in flight ([ADR-0033](../../_todo/adr/0033-rounds-fly-as-stepped-segments.md)).
 Pulling the trigger on `Shot::Fired(round)` pushes a `round::RoundInFlight` (a `searchlight_rules::Flight`
-from the leaned eye along the view, the round's `Ballistics` and `damage`, the shooter and where it stood). Each later tick
+from the muzzle along the line to the aim point, the round's `Ballistics` and `damage`, the shooter and where it stood). Each later tick
 `round::step_round` steps it once (`Flight::step`: semi-implicit Euler, linear drag, gravity from
 `GravityScale::gravity`, only correctly rounded IEEE operations) and casts the segment from the old
 position to the new one through the route below. A round ends on a strike, at or below `MIN_SPEED`, or
@@ -203,6 +205,15 @@ outside the `FlightBounds` (the arena's mesh box plus `FLIGHT_MARGIN`). Nothing 
 the edge of the bounds; `round_gravity` (console, session only, 1 at launch) scales round gravity and
 never the world's. Rounds in flight are not saved, and a restart clears them. Enemy shots stay one ray on
 the firing tick until FPS-F15-03.
+
+The muzzle is `SimConfig::muzzle` (a `searchlight_rules::MuzzleOffset`, from the rifle's `muzzle` in the content file)
+placed from the leaned eye in the view basis rolled with the lean (`SearchlightSim::muzzle_position`). The aim point
+(`searchlight_rules::aim_point`, `SimConfig::convergence`) is where the crosshair ray from the eye first strikes,
+no nearer than `Convergence::min`, else `Convergence::fallback` out; the round leaves the muzzle toward it, with
+spread applied about that line, so a settled shot lands on the crosshair point (less drop in flight). When a
+wall lies between the eye and the muzzle, the round leaves the eye for the muzzle with no spread and meets the wall:
+at once under Simple, on its first step (the next tick) in flight. The same origin and direction serve the simple ray. Use and search still reach from the eye. The shipped
+offset puts the muzzle on the drawn rifle's `muzzle` point ([held body](#12-held-body)).
 
 Each round is drawn as a tracer, a streak from the engine's effects ([section 10 of the rendering
 page](../architecture/rendering.md)). `SearchlightSim` rebuilds `round_traces` every tick, one
@@ -224,11 +235,15 @@ impact into an engine `mark` effect ([section 10 of the rendering page](../archi
 roll by the golden angle so a row of them does not line up. An effects quality of off places no mark.
 
 The player's shot leaves in a cone, not exactly along the view. `searchlight_rules::accuracy` owns the rules:
-`AccuracyTuning` (`walk_spread` radians at walking speed, `settle_seconds`; set in `tuning::tuning`) and
-`Accuracy`, stepped once per tick by `SearchlightSim::step_accuracy` from the ground speed over `max_speed`
-(capped at 1.5; an airborne player reads at least 1.0). The spread is `walk_spread * ratio`, rising at once and
-falling linearly, so it closes from `walk_spread` to nothing in `settle_seconds`. `SearchlightSim::player_spread`
-gives the half-angle. On a pull, `SearchlightSim::scattered` draws two values from the `searchlight.player_spread`
+`AccuracyTuning` (`walk_spread` radians at walking speed, `settle_seconds`, `per_shot`, `fire_cap`, `total_cap`;
+set in `tuning::tuning`) and `Accuracy`, stepped once per tick by `SearchlightSim::step_accuracy` from the ground
+speed over `max_speed` (capped at 1.5; an airborne player reads at least 1.0). The movement spread is
+`walk_spread * ratio`, rising at once and falling linearly, so it closes from `walk_spread` to nothing in
+`settle_seconds`. Each round that leaves adds `per_shot` of fire spread (`Accuracy::fired`, called from
+`release_round` after the direction is drawn, so a burst's first shot is unaffected), up to `fire_cap`; it falls
+at `fire_cap / settle_seconds`, separately from the movement term. Shipped, a shot adds more than the rifle's
+6-tick cooldown sheds, so a rapid burst widens. `SearchlightSim::player_spread` gives the half-angle,
+`min(movement + fire, total_cap)`. On a pull, `SearchlightSim::scattered` draws two values from the `searchlight.player_spread`
 `SimRng` stream and `disc_offset` turns them into a point uniform in a disc of radius `tan(spread)`, applied along
 the right and up of `aim_basis` (shared with enemy aim error); a spread of zero leaves along the view and draws
 nothing. Both the round and the `simple` ray use the scattered direction.
@@ -262,6 +277,10 @@ the patrol route follows the waypoint numbers, not file order. A waypoint that n
 `assets/arena.glb`, `assets/proving_ground.glb` (a test range with no enemy spawn), `assets/parkour.glb` (a ladder of ten gaps and a course of steps, slopes and ledges, no enemy spawn; its `gap_NN` and `course_NN` markers carry extras the headless jump and climb tests read) and `assets/rifle_shot.wav` are generated by
 `assets/tools/make_arena.py`; see [`assets/README.md`](../../searchlight/assets/README.md) for
 licence; `just assets` regenerates them and `just check` fails when they are stale. A replacement arena must keep the marker names. The binary takes an optional level name or path (`cargo run -p searchlight -- proving_ground`); borrowed maps go in the git-ignored `assets/local/`.
+
+The artists' files live in the git-ignored `assets/searchlight/` clone under the repo root (fetched, never committed), and borrowed maps in `searchlight/assets/local/`; both belong to their owners (borrowed maps may be all rights reserved). The shared `.claude/settings.json` denies agents `Read` and `Edit` on both, so a session cannot read, edit or upload them; the placeholders in `searchlight/assets/` and `flagstone/assets/` stay readable. The deny rule is a guard, not a guarantee: a script or an unrecognised shell command can still reach the files, and the sandbox is the hard boundary. Cloud threads do not fetch the art by default: a fetch there needs `SEARCHLIGHT_ASSETS_TOKEN` as an environment secret and `--require-token`.
+
+`searchlight/assets.lock` pins the art: the `searchlight-assets` repo URL, a tag and the commit the tag points at. `just assets-fetch` (`scripts/assets-fetch.sh fetch`) clones that commit's `export/` folder, and the root files such as `manifest.toml`, into `assets/searchlight/`; `source/` is never checked out, so the artists' working files cost no LFS bandwidth. A copy already at the pinned commit with a clean tree prints "art is up to date" and makes no network call. Local changes in the clone stop the fetch and are named. A tag that no longer points at the locked commit is refused. The repo is private: a developer's own git sign-in works, and `SEARCHLIGHT_ASSETS_TOKEN` (read-only; sent as an HTTPS header through git's environment config, never in a URL or a file). The manual `Assets fetch` workflow (`.github/workflows/assets-fetch.yml`, `workflow_dispatch` only) runs the fetch with the secret to prove the pin end to end; PR and push CI never fetch. `just play` starts searchlight with `--assets assets/searchlight/export` when that folder exists, and on placeholders with a note on stderr when it does not. Bumping the pin is a reviewed PR that edits `assets.lock`. `just check` runs only `scripts/assets-fetch.sh --self-test` against a local fixture repo, so the gate neither needs nor fetches the art.
 
 Shipped files resolve one at a time through `moho_core::assets::AssetRoots` (`moho_core/src/assets.rs`): the placeholders folder (`assets/`) is the lowest layer, and `--assets <folder>` (parsed by `launch::parse`, turned into roots by `launch::asset_roots`) adds a layer above it. The highest layer holding a file supplies it, so a folder can replace `arena.glb` or `rifle_shot.wav` alone. A missing folder, a repeated `--assets` or a file no layer holds stops the start with an error; a level given as a path is loaded as given. Content definitions are not layered. Rationale: [ADR-0042](../../_todo/adr/0042-shipped-assets-resolve-per-file-through-named-folders.md).
 
@@ -336,3 +355,12 @@ A dead enemy leaves a body in `SearchlightSim` (one per target number, at the fl
 7. The game shows the state as the HUD load icon (`hud::load_icon`, colour per `LoadState`, drawn in play while the player is alive, white at 0 kg), a load header on the inventory screen and the character screen (`Screen::Character`, `SearchlightAction::Character`, `K` by default). Like the inventory, the character screen takes input and leaves the world running.
 
 Item and player files: [content format](../reference/content-format.md).
+
+## 12 Held body
+
+The player sees a rigged, headless humanoid (`body::PLAYER_BODY`) holding the rifle (`body::RIFLE`) with its magazine (`body::MAGAZINE`). Which clip plays and how far the body pitches are rules in `searchlight_rules::held_body`: `held_clip` (walk at or above `HeldBodyTuning::walk_from` m/s of horizontal speed, else idle), `body_pitch` (the view pitch clamped to `up_limit` and `down_limit`) and `pin_offset` (the horizontal move that puts the head bone under the eye, never vertical). The numbers are `tuning::SHIPPED_HELD_BODY`, carried as `SimConfig::held_body`.
+
+1. `launch::load_held_models` loads the three models once at start, runs `body::check` on the body and `HeldModels::check` for the points the rifle is placed by (body `hold_r`, rifle `grip_r` and `magazine`, magazine `attach`), and refuses the start naming the file. `main` hands the body to the mode (`ArenaMode::with_player_body`, then `SearchlightSim::with_player_body`) and the models to the game (`SearchlightGame::with_held_body`). A sim without a body has no pose and a game without models draws none.
+2. The clip playback (`Animator`) is simulation state ([ADR-0039](../../_todo/adr/0039-clip-playback-is-simulation-state.md)). Each tick the sim advances it before the commands, then `pose_player_body` plays the clip for the moved player's ground speed (`fp_body::play_for_speed`, `rifle_idle` or `rifle_walk`, switching only on a change) and sets the aim pitch, shared over the spine bones the body has (`fp_body::aim_chain`). A restart keeps the body and starts it idle.
+3. A frame never writes back: `fp_body::frame_pose` poses a clone of the sim's animator at the drawn pitch through the body's limit, lays the drawn lean over the upper body like the hit volumes ([posture](#8-posture)), and pins the body so its head bone sits `HeldBodyTuning::eye_ahead` back from the drawn eye along the view's level part (`head_spot`; the eye is ahead of the skull, which keeps the shoulders out of the view) (`Drawn`: yaw, pitch, eye, feet, lean). `SearchlightGame` uploads the models under mesh ids from `HELD_MESH_BASE`, and each frame places the skinned body with its joint palette and the rifle in the hand with the magazine in it.
+4. `fp_body::bob_check` runs a body through a scripted walk, lean and head bob and reports a `BobFault` when drawn skin the widest view (90 degrees vertical at 21:9, rolled like the drawn view) can see comes nearer the eye than `fp_body::SKIN_CLEARANCE` (a little past the near plane, so the view never cuts the body open; a triangle counts by a vertex on screen or by crossing that depth on screen), a bone stretches from its rest length to its parent (`spine_01`, the seam the lean slides off the pelvis, may open by at most the lean's shift), or the head leaves its spot just behind the eye.
