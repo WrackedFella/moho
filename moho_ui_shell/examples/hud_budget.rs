@@ -60,7 +60,6 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// Queues the HUD under test for one frame.
 fn queue(shell: &mut UiShell<(), ()>) -> Result<()> {
     let mut shapes: Vec<ScreenShape> = (0..DOTS)
         .map(|i| ScreenShape {

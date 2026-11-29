@@ -1381,7 +1381,7 @@ mod tests {
         }
     }
 
-    /// Whether `inner` lies inside `outer`, within a hundredth of a point.
+    /// Containment within a hundredth of a point.
     fn lies_inside(inner: moho_render_api::UiRect, outer: crate::text::ScreenRect) -> bool {
         const SLACK: f32 = 0.01;
         inner.min[0] >= outer.min[0] - SLACK
