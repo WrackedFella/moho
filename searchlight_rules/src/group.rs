@@ -104,9 +104,16 @@ impl Group {
     /// tick. A member is never told the same news twice.
     pub fn alert_for(&self, member: MemberId, slot: PlayerSlot) -> Option<Vec3> {
         let at = self.index_of(member)?;
-        let known = self.knowledge.get(usize::from(slot.0))?.as_ref()?;
-        let told_now = self.fresh[usize::from(slot.0)] || self.woke[at];
-        (self.wake[at] == Wake::Awake && told_now).then_some(known.position)
+        let slot = usize::from(slot.0);
+        let known = self.knowledge.get(slot)?.as_ref()?;
+        let fresh = *self.fresh.get(slot)?;
+        let woke = *self.woke.get(at)?;
+        (*self.wake.get(at)? == Wake::Awake && (fresh || woke)).then_some(known.position)
+    }
+
+    /// Whether any member has begun to wake or is awake.
+    pub fn is_stirring(&self) -> bool {
+        self.wake.iter().any(|&wake| wake != Wake::Asleep)
     }
 
     fn merge(

@@ -15,12 +15,12 @@ use moho_physics::{
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, GroupEvent, GroupId, GroupTuning, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef,
-    ItemId, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds, Loadout,
-    MagazineLevel, MemberId, Place, PlayerDef, PlayerSlot, Remains, Rifle, Rig, RoundStats, Shot,
-    Source, SourceLabel, Stat, VelocityFactor, Verb, Wake, Worn, arrival_damage, body_pitch,
-    disc_offset, equipment_contributions, leaned_parts, load, load_contributions, load_state,
-    resolve,
+    Grade, Group, GroupEvent, GroupId, GroupTuning, Groups, HeldBodyTuning, HeldClip, HitReport,
+    ItemDef, ItemId, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds,
+    Loadout, MagazineLevel, MemberId, Place, PlayerDef, PlayerSlot, Remains, Rifle, Rig,
+    RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn, arrival_damage,
+    body_pitch, disc_offset, equipment_contributions, leaned_parts, load, load_contributions,
+    load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -1260,16 +1260,9 @@ impl SearchlightSim {
     /// stream, and logs each group that has just begun to wake.
     fn merge_groups(&mut self) {
         let events = std::mem::take(&mut self.group_events);
-        let stirring = |groups: &Groups| -> Vec<bool> {
-            (0..groups.len())
-                .map(|at| {
-                    groups
-                        .get(GroupId(at))
-                        .is_some_and(|group| group.wake.iter().any(|&wake| wake != Wake::Asleep))
-                })
-                .collect()
-        };
-        let before = stirring(&self.groups);
+        let before: Vec<bool> = (0..self.groups.len())
+            .map(|at| self.groups.get(GroupId(at)).is_some_and(Group::is_stirring))
+            .collect();
         let tuning = GroupTuning {
             hearing_range: self.enemy.hearing_range,
             wake_min_ticks: self.enemy.wake_min_ticks,
@@ -1295,9 +1288,7 @@ impl SearchlightSim {
             let known = self
                 .groups
                 .get(GroupId(at))
-                .filter(|group| {
-                    !was_stirring && group.wake.iter().any(|&wake| wake != Wake::Asleep)
-                })
+                .filter(|group| !was_stirring && group.is_stirring())
                 .and_then(|group| group.knowledge[usize::from(PLAYER_SLOT.0)]);
             if let Some(known) = known {
                 tracing::debug!(
