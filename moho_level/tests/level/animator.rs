@@ -7,7 +7,9 @@ use glam::Affine3A;
 use glam::{Mat3A, Quat, Vec3};
 use moho_level::Assembly;
 use moho_level::anim::AimLink;
-use moho_level::anim::{Animator, ClipError, ClipPlayer, Playback, Pose, Region};
+use moho_level::anim::{
+    Animator, ClipError, ClipPlayer, Feet, FootTarget, Leg, Playback, Pose, Region,
+};
 use moho_level::humanoid::{Bone, Humanoid};
 use moho_level::{Model, load_model};
 use moho_physics::{HitTag, HitVolume};
@@ -1826,4 +1828,151 @@ fn the_chest_lands_at_the_aim_yaw_on_a_rig_whose_spine_rests_rotated() {
         let motion = shared_motion(&yawed, &held, &above);
         assert_rotation(motion, Quat::from_rotation_y(-degrees(40.0)));
     }
+}
+
+/// An animator on `base` advanced `count` ticks.
+fn advanced(model: &Model, base: &str, count: usize) -> Animator {
+    let mut animator = looping(model, base);
+    for _ in 0..count {
+        animator.advance(model, TICK);
+    }
+    animator
+}
+
+#[test]
+fn yaw_and_pitch_over_a_reload_on_a_mid_turn_step_keep_the_legs_and_the_chest_at_the_aim() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        step: true,
+        reload: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    });
+    let step = model.clip("step").expect("step exists");
+    let mut animator = advanced(&model, "step", 30);
+    animator
+        .play_action(&model, "reload", Playback::Loop, upper_body())
+        .expect("reload exists");
+    animator.advance(&model, TICK);
+    let aimed = turning(
+        &animator,
+        spine_chain(&model, 1.0 / 3.0, 1.0 / 3.0),
+        -degrees(40.0),
+        degrees(20.0),
+    );
+
+    let pose = aimed.pose(&model);
+
+    let step_alone = model.pose(step, animator.base().time());
+    assert_nodes_bit_equal(&pose, &step_alone, &lower_body(&model), "legs follow step");
+    assert!(twist_of(&model, &pose, "pelvis") < -degrees(10.0));
+    assert_finite(&pose, "aimed");
+    assert_angle(
+        twist_of(&model, &pose, "spine_03"),
+        -degrees(40.0),
+        "chest twist",
+    );
+}
+
+#[test]
+fn pitch_changes_nothing_on_a_yaw_only_chain_even_with_a_hold() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        step: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    });
+    let stepping = advanced(&model, "step", 30);
+    let chain = shared_links(&model, &[("spine_03", 0.0, 1.0)]);
+
+    let level = turning(&stepping, chain.clone(), -degrees(30.0), 0.0);
+    let pitched = turning(&stepping, chain, -degrees(30.0), degrees(25.0));
+
+    assert_eq!(bits_of(&level, &model), bits_of(&pitched, &model));
+    let unaimed = bits_of(&stepping, &model);
+    assert_ne!(bits_of(&level, &model), unaimed, "the yaw turns the chest");
+}
+
+#[test]
+fn planted_feet_land_on_their_targets_after_a_yaw_and_pitch_with_a_hold() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        step: true,
+        soles: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    });
+    let humanoid = Humanoid::of(&model).expect("the fixture has every bone");
+    let leg = |thigh, calf, foot, sole: &str| Leg {
+        thigh: humanoid.node(thigh),
+        calf: humanoid.node(calf),
+        foot: humanoid.node(foot),
+        sole: node_named(&model, sole),
+    };
+    let feet = Feet {
+        pelvis: humanoid.node(Bone::Pelvis),
+        left: leg(Bone::ThighL, Bone::CalfL, Bone::FootL, "sole_l"),
+        right: leg(Bone::ThighR, Bone::CalfR, Bone::FootR, "sole_r"),
+        max_drop: 0.3,
+    };
+    let stepping = advanced(&model, "step", 30);
+    let clip = stepping.pose(&model);
+    let origin = |pose: &Pose, node: usize| Vec3::from(pose.nodes()[node].translation);
+    let left = origin(&clip, feet.left.sole) + Vec3::new(0.0, 0.05, 0.0);
+    let right = origin(&clip, feet.right.sole) + Vec3::new(0.0, 0.02, 0.0);
+    let mut planting = turning(
+        &stepping,
+        spine_chain(&model, 1.0 / 3.0, 1.0 / 3.0),
+        -degrees(45.0),
+        degrees(30.0),
+    );
+    planting.set_feet(Some(feet));
+    planting.set_foot_targets(
+        Some(FootTarget {
+            point: left,
+            up: Vec3::Y,
+        }),
+        Some(FootTarget {
+            point: right,
+            up: Vec3::Y,
+        }),
+    );
+    planting.set_foot_weight(1.0);
+
+    let pose = planting.pose(&model);
+
+    assert!(twist_of(&model, &pose, "pelvis") < -degrees(10.0));
+    assert_near_vec_to(origin(&pose, feet.left.sole), left, 1e-4);
+    assert_near_vec_to(origin(&pose, feet.right.sole), right, 1e-4);
+    assert_angle(
+        twist_of(&model, &pose, "spine_03"),
+        -degrees(45.0),
+        "chest twist",
+    );
+}
+
+fn assert_near_vec_to(actual: Vec3, expected: Vec3, tolerance: f32) {
+    assert!(
+        actual.abs_diff_eq(expected, tolerance),
+        "{actual:?} != {expected:?}"
+    );
+}
+
+#[test]
+fn a_zero_yaw_with_yaw_shares_on_walk_is_the_plain_pose_within_1e_5() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 45);
+    let held = turning(&walking, spine_chain(&model, 0.0, 1.0 / 3.0), 0.0, 0.0);
+
+    let (held, plain) = (held.pose(&model), walking.pose(&model));
+
+    for (node, (a, b)) in held.nodes().iter().zip(plain.nodes()).enumerate() {
+        assert!(a.abs_diff_eq(*b, 1e-5), "node {node}: {a:?} != {b:?}");
+    }
+}
+
+#[test]
+fn a_zero_yaw_with_yaw_shares_on_idle_is_bit_equal_to_the_plain_pose() {
+    let (_dir, model) = load_aimer();
+    let idling = advanced(&model, "idle", 20);
+    let held = turning(&idling, spine_chain(&model, 0.0, 1.0 / 3.0), 0.0, 0.0);
+
+    assert_eq!(bits_of(&held, &model), bits_of(&idling, &model));
 }
