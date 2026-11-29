@@ -91,6 +91,13 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::FAILURE);
         }
     };
+    let callout_sounds = match launch::resolve_callouts(&assets) {
+        Ok(files) => files,
+        Err(error) => {
+            tracing::error!(%error, "Asset not found");
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let held = match launch::load_held_models(&assets, config.character_body.standing.eye_height) {
         Ok(held) => held,
         Err(error) => {
@@ -131,6 +138,9 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         .with_shot_sound(&shot_sound)
         .with_held_body(held)
         .with_main_menu();
+    let game = callout_sounds.iter().fold(game, |game, (kind, path)| {
+        game.with_callout_sound(*kind, path)
+    });
 
     moho_app::run(
         game,

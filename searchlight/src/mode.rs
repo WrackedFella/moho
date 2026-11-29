@@ -876,6 +876,61 @@ mod tests {
         assert_eq!(grades_from(&mode, 0), [Some(Grade::Rookie); 2]);
     }
 
+    fn effective_grades(mode: &ArenaMode) -> Vec<Option<Grade>> {
+        (0..mode.sim().enemy_count())
+            .map(|index| mode.sim().enemy_effective(index))
+            .collect()
+    }
+
+    #[test]
+    fn a_restart_leaves_no_member_lifted_until_the_first_tick() {
+        let mut mode = calm_mode(4, mixed_tuning(2, 2, 100));
+        mode.tick(&idle(), DT);
+        let lifted_before = effective_grades(&mode) != grades_from(&mode, 0);
+        mode.sim_mut().kill_player();
+        mode.tick(&idle(), DT);
+
+        mode.tick(&restart(), DT);
+        let right_after = effective_grades(&mode);
+        let lifts_after: Vec<Option<Grade>> = (0..mode.sim().enemy_count())
+            .map(|index| mode.sim().enemy_lift(index))
+            .collect();
+        mode.tick(&idle(), DT);
+
+        assert!(
+            lifted_before,
+            "a novice and a rookie: the rookie was lifted"
+        );
+        assert_eq!(right_after, grades_from(&mode, 0));
+        assert_eq!(lifts_after, vec![None; mode.sim().enemy_count()]);
+        assert_ne!(
+            effective_grades(&mode),
+            grades_from(&mode, 0),
+            "the lift is back after the first tick"
+        );
+    }
+
+    #[test]
+    fn a_forced_professional_wave_lifts_nobody() {
+        let mut mode = calm_mode(4, mixed_tuning(2, 2, 100));
+        mode.sim_mut().kill_player();
+        mode.tick(&idle(), DT);
+        mode.tick(
+            &SearchlightCommand {
+                restart: true,
+                forced_grade: Some(Grade::Professional),
+                ..SearchlightCommand::default()
+            },
+            DT,
+        );
+
+        mode.tick(&forcing(Some(Grade::Professional)), DT);
+
+        assert_eq!(mode.sim().enemy_count(), 2);
+        assert_eq!(effective_grades(&mode), [Some(Grade::Professional); 2]);
+        assert_eq!(grades_from(&mode, 0), [Some(Grade::Professional); 2]);
+    }
+
     #[test]
     fn a_forced_professional_fills_the_wave_a_restart_brings() {
         let mut mode = calm_mode(4, mixed_tuning(2, 2, 100));
