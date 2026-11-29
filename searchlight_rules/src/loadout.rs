@@ -243,6 +243,41 @@ impl Loadout {
         from: usize,
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     ) -> Result<LoadStep, LoadRefused> {
+        self.check_load(magazine, from, lookup)?;
+
+        // Everything that can refuse has been checked, so the lookups below find what the
+        // checks found and the load has room.
+        let (round, more) = self
+            .box_mut(from)
+            .ok_or(LoadRefused::NoSuchItem)?
+            .take_one();
+        let target = self.magazine_mut(magazine).ok_or(LoadRefused::NoSuchItem)?;
+        target.load(round).map_err(|_| LoadRefused::Full)?;
+        let full = target.is_full();
+        if !more {
+            self.inventory.remove(from);
+            return Ok(LoadStep::BoxEmptied);
+        }
+        Ok(if full {
+            LoadStep::MagazineFull
+        } else {
+            LoadStep::Loaded
+        })
+    }
+
+    /// Whether [`Self::load_one`] would move a round from the box at inventory index `from` onto
+    /// the magazine at `magazine`, changing nothing.
+    ///
+    /// # Errors
+    ///
+    /// The [`LoadRefused`] that `load_one` would give, checked in this order: the box's place,
+    /// the magazine's place and kind, the box's kind, the caliber, then room.
+    pub fn check_load<'a>(
+        &self,
+        magazine: Source,
+        from: usize,
+        lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    ) -> Result<(), LoadRefused> {
         let held = self.inventory.get(from).ok_or(LoadRefused::NoSuchItem)?;
         let target = self
             .magazine(magazine)
@@ -254,28 +289,10 @@ impl Loadout {
             Some(ItemKind::Round(spec)) if target.accepts(spec) => {}
             _ => return Err(LoadRefused::WrongCaliber),
         }
-        if target.rounds() >= target.capacity() {
+        if target.is_full() {
             return Err(LoadRefused::Full);
         }
-
-        // Everything that can refuse has been checked, so the lookups below find what the
-        // checks found and the load has room.
-        let (round, more) = self
-            .box_mut(from)
-            .ok_or(LoadRefused::NoSuchItem)?
-            .take_one();
-        let target = self.magazine_mut(magazine).ok_or(LoadRefused::NoSuchItem)?;
-        target.load(round).map_err(|_| LoadRefused::Full)?;
-        let full = target.rounds() >= target.capacity();
-        if !more {
-            self.inventory.remove(from);
-            return Ok(LoadStep::BoxEmptied);
-        }
-        Ok(if full {
-            LoadStep::MagazineFull
-        } else {
-            LoadStep::Loaded
-        })
+        Ok(())
     }
 
     /// The magazine in the inventory or a rig slot that `source` names; `None` for a place that
@@ -397,15 +414,19 @@ impl Loadout {
     /// Takes the next fitting magazine from the rig and puts the ejected one in the slot
     /// that frees. Returns `false`, changing nothing, when no magazine fits.
     pub fn reload(&mut self) -> bool {
+        self.reload_into_slot().is_some()
+    }
+
+    /// [`Self::reload`], giving the rig slot the ejected magazine went into, or `None`, changing
+    /// nothing, when no magazine fits.
+    pub fn reload_into_slot(&mut self) -> Option<usize> {
         let rifle = &mut self.rifle;
-        let Some((slot, spare)) = self.rig.take_next(|m| rifle.fits(m)) else {
-            return false;
-        };
+        let (slot, spare) = self.rig.take_next(|m| rifle.fits(m))?;
         let Ok(ejected) = rifle.reload(spare) else {
             unreachable!("take_next only yields magazines that fit the rifle");
         };
         self.rig.put(slot, ejected);
-        true
+        Some(slot)
     }
 }
 

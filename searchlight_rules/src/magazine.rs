@@ -129,7 +129,7 @@ impl Magazine {
     ///
     /// [`MagazineError::Full`] when the magazine is at capacity.
     pub fn load(&mut self, round: ItemId) -> Result<(), MagazineError> {
-        if self.rounds() >= self.capacity {
+        if self.is_full() {
             return Err(MagazineError::Full {
                 capacity: self.capacity,
             });
@@ -183,6 +183,12 @@ impl Magazine {
     #[must_use]
     pub fn rounds(&self) -> u32 {
         round_count(&self.rounds)
+    }
+
+    /// Whether the magazine holds as many rounds as it can.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.rounds() >= self.capacity
     }
 
     /// The round item of each round held, last loaded last.

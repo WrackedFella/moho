@@ -15,11 +15,11 @@ use moho_physics::{
 };
 use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
-    Grade, HeldBodyTuning, HeldClip, HitReport, Item, ItemDef, ItemId, Lean, LeanReach, LeanSide,
-    LeanTuning, LoadState, LoadStep, LoadThresholds, Loadout, Magazine, MagazineLevel, Place,
-    PlayerDef, Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor,
-    Verb, Worn, arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts,
-    load, load_contributions, load_state, resolve,
+    Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
+    LeanTuning, LoadState, LoadStep, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef,
+    Remains, Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
+    arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts, load,
+    load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -600,9 +600,6 @@ struct Loading {
     magazine: Source,
     /// The inventory index of the box.
     from: usize,
-    /// The magazine as the load left it: another magazine at `magazine` (a reload put one
-    /// there) ends the load.
-    expected: Magazine,
     /// Ticks until the next round goes in.
     ticks_left: u32,
 }
@@ -971,35 +968,34 @@ impl SearchlightSim {
     }
 
     /// Starts loading the magazine at `magazine` from the box at inventory index `from`, on the
-    /// gear screen only: a search or an open body ignores it. A load of something that is not a
-    /// magazine and a box changes nothing.
+    /// gear screen only: a search or an open body ignores it. A load the loadout would refuse
+    /// (not a magazine and a box, another caliber, a full magazine) changes nothing and starts
+    /// no load.
     fn begin_load(&mut self, magazine: Source, from: usize) {
         if !matches!(self.loot, LootState::Idle) {
             tracing::debug!(?magazine, from, "load ignored while looting");
             return;
         }
-        let boxed = matches!(self.loadout.inventory().get(from), Some(Item::AmmoBox(_)));
-        let Some(expected) = self.loadout.magazine(magazine).filter(|_| boxed).cloned() else {
-            tracing::debug!(?magazine, from, "load refused: not a magazine and a box");
+        let items = &self.config().carry.items;
+        if let Err(refused) = self.loadout.check_load(magazine, from, |id| items.get(id)) {
+            tracing::debug!(%refused, ?magazine, from, "load refused");
             return;
-        };
+        }
         self.loading = Some(Loading {
             magazine,
             from,
-            expected,
             ticks_left: self.load_time(),
         });
     }
 
     /// Counts the load down and puts a round in when its time is up. The load ends on a full
-    /// magazine, an empty box, a refusal, a search or loot screen, or another magazine at its
-    /// place (a reload swapped it).
+    /// magazine, an empty box, a refusal, a search or loot screen, or a reload that put the
+    /// rifle's old magazine into its slot.
     fn step_loading(&mut self) {
         let Some(mut load) = self.loading.take() else {
             return;
         };
-        let same = self.loadout.magazine(load.magazine) == Some(&load.expected);
-        if !same || !matches!(self.loot, LootState::Idle) {
+        if !matches!(self.loot, LootState::Idle) {
             return;
         }
         if load.ticks_left > 1 {
@@ -1013,11 +1009,8 @@ impl SearchlightSim {
             .load_one(load.magazine, load.from, |id| items.get(id))
         {
             Ok(LoadStep::Loaded) => {
-                if let Some(now) = self.loadout.magazine(load.magazine).cloned() {
-                    load.expected = now;
-                    load.ticks_left = self.load_time();
-                    self.loading = Some(load);
-                }
+                load.ticks_left = self.load_time();
+                self.loading = Some(load);
             }
             Ok(LoadStep::MagazineFull | LoadStep::BoxEmptied) => {}
             Err(refused) => tracing::debug!(%refused, "load refused"),
@@ -1607,8 +1600,11 @@ impl SearchlightSim {
 
     /// Swaps in the next magazine from the rig; the ejected one takes its slot.
     fn finish_reload(&mut self) {
-        if self.loadout.reload() {
+        if let Some(slot) = self.loadout.reload_into_slot() {
             self.outbox.push(Feedback::ReloadDone);
+            if self.loading() == Some(Source::MagazineSlot(slot)) {
+                self.loading = None;
+            }
         }
     }
 

@@ -331,7 +331,7 @@ impl KitDef {
                                     count,
                                     box_size,
                                 },
-                                _ => fields(),
+                                AmmoBoxError::Empty => fields(),
                             }
                         })?;
                     Item::AmmoBox(held)

@@ -3,8 +3,8 @@
 
 use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, RowAction};
 use searchlight_rules::{
-    Item, ItemDef, ItemId, ItemKind, LoadThresholds, Loadout, Magazine, Place, Remains, SlotKind,
-    Source, Worn,
+    Item, ItemDef, ItemId, LoadRefused, LoadThresholds, Loadout, Magazine, Place, Remains,
+    SlotKind, Source, Worn,
 };
 
 use crate::input::InventoryCommand;
@@ -85,8 +85,9 @@ pub fn gear_lists_loading<'a>(
 /// Gives each magazine row of `list` a `Load` action, or, for the magazine at `loading`, the
 /// "Loading" label in its place.
 fn mark_magazines(list: &mut ItemList<MenuAction>, loadout: &Loadout, loading: Option<Source>) {
-    for (row, shown) in list.rows.iter_mut().enumerate() {
-        let source = source_of(list.id, row, loadout, None);
+    let sources = entries(list.id, loadout, None);
+    for (shown, entry) in list.rows.iter_mut().zip(sources) {
+        let source = entry.source;
         let Some(magazine) = source.and_then(|source| loadout.magazine(source)) else {
             continue;
         };
@@ -120,24 +121,23 @@ pub fn load_command<'a>(
     magazine: (ListId, usize),
     boxed: (ListId, usize),
 ) -> Result<InventoryCommand, &'static str> {
-    let target = source_of(magazine.0, magazine.1, loadout, None);
-    let held = target.and_then(|source| loadout.magazine(source));
-    let (Some(magazine), Some(target)) = (held, target) else {
+    let Some(target) = source_of(magazine.0, magazine.1, loadout, None)
+        .filter(|source| loadout.magazine(*source).is_some())
+    else {
         return Err("Pick a magazine");
     };
     let Some(Source::Inventory(from)) = source_of(boxed.0, boxed.1, loadout, None) else {
         return Err("Pick an ammo box");
     };
-    let Some(Item::AmmoBox(held)) = loadout.inventory().get(from) else {
-        return Err("Pick an ammo box");
-    };
-    match lookup(held.round()).map(|def| &def.kind) {
-        Some(ItemKind::Round(spec)) if magazine.accepts(spec) => {}
-        _ => return Err("Wrong caliber"),
-    }
-    if magazine.rounds() >= magazine.capacity() {
-        return Err("Magazine full");
-    }
+    loadout
+        .check_load(target, from, lookup)
+        .map_err(|refused| match refused {
+            LoadRefused::NoSuchItem | LoadRefused::NotABox => "Pick an ammo box",
+            LoadRefused::NotAMagazine => "Pick a magazine",
+            LoadRefused::WrongCaliber => "Wrong caliber",
+            LoadRefused::Full => "Magazine full",
+            _ => "Cannot load",
+        })?;
     Ok(InventoryCommand::Load {
         magazine: target,
         from,
