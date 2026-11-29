@@ -243,11 +243,15 @@ impact into an engine `mark` effect ([section 10 of the rendering page](../archi
 roll by the golden angle so a row of them does not line up. An effects quality of off places no mark.
 
 The player's shot leaves in a cone, not exactly along the view. `searchlight_rules::accuracy` owns the rules:
-`AccuracyTuning` (`walk_spread` radians at walking speed, `settle_seconds`; set in `tuning::tuning`) and
-`Accuracy`, stepped once per tick by `SearchlightSim::step_accuracy` from the ground speed over `max_speed`
-(capped at 1.5; an airborne player reads at least 1.0). The spread is `walk_spread * ratio`, rising at once and
-falling linearly, so it closes from `walk_spread` to nothing in `settle_seconds`. `SearchlightSim::player_spread`
-gives the half-angle. On a pull, `SearchlightSim::scattered` draws two values from the `searchlight.player_spread`
+`AccuracyTuning` (`walk_spread` radians at walking speed, `settle_seconds`, `per_shot`, `fire_cap`, `total_cap`;
+set in `tuning::tuning`) and `Accuracy`, stepped once per tick by `SearchlightSim::step_accuracy` from the ground
+speed over `max_speed` (capped at 1.5; an airborne player reads at least 1.0). The movement spread is
+`walk_spread * ratio`, rising at once and falling linearly, so it closes from `walk_spread` to nothing in
+`settle_seconds`. Each round that leaves adds `per_shot` of fire spread (`Accuracy::fired`, called from
+`release_round` after the direction is drawn, so a burst's first shot is unaffected), up to `fire_cap`; it falls
+at `fire_cap / settle_seconds`, separately from the movement term. Shipped, a shot adds more than the rifle's
+6-tick cooldown sheds, so a rapid burst widens. `SearchlightSim::player_spread` gives the half-angle,
+`min(movement + fire, total_cap)`. On a pull, `SearchlightSim::scattered` draws two values from the `searchlight.player_spread`
 `SimRng` stream and `disc_offset` turns them into a point uniform in a disc of radius `tan(spread)`, applied along
 the right and up of `aim_basis` (shared with enemy aim error); a spread of zero leaves along the view and draws
 nothing. Both the round and the `simple` ray use the scattered direction.
@@ -282,7 +286,9 @@ the patrol route follows the waypoint numbers, not file order. A waypoint that n
 `assets/tools/make_arena.py`; see [`assets/README.md`](../../searchlight/assets/README.md) for
 licence; `just assets` regenerates them and `just check` fails when they are stale. A replacement arena must keep the marker names. The binary takes an optional level name or path (`cargo run -p searchlight -- proving_ground`); borrowed maps go in the git-ignored `assets/local/`.
 
-The artists' files live in the git-ignored `assets/` clone at the repo root (fetched, never committed), and borrowed maps in `searchlight/assets/local/`; both belong to their owners (borrowed maps may be all rights reserved). The shared `.claude/settings.json` denies agents `Read` and `Edit` on both, so a session cannot read, edit or upload them; the placeholders in `searchlight/assets/` and `flagstone/assets/` stay readable. The deny rule is a guard, not a guarantee: a script or an unrecognised shell command can still reach the files, and the sandbox is the hard boundary. Cloud threads never have the art, since they never run the fetch.
+The artists' files live in the git-ignored `assets/searchlight/` clone under the repo root (fetched, never committed), and borrowed maps in `searchlight/assets/local/`; both belong to their owners (borrowed maps may be all rights reserved). The shared `.claude/settings.json` denies agents `Read` and `Edit` on both, so a session cannot read, edit or upload them; the placeholders in `searchlight/assets/` and `flagstone/assets/` stay readable. The deny rule is a guard, not a guarantee: a script or an unrecognised shell command can still reach the files, and the sandbox is the hard boundary. Cloud threads do not fetch the art by default: a fetch there needs `SEARCHLIGHT_ASSETS_TOKEN` as an environment secret and `--require-token`.
+
+`searchlight/assets.lock` pins the art: the `searchlight-assets` repo URL, a tag and the commit the tag points at. `just assets-fetch` (`scripts/assets-fetch.sh fetch`) clones that commit's `export/` folder, and the root files such as `manifest.toml`, into `assets/searchlight/`; `source/` is never checked out, so the artists' working files cost no LFS bandwidth. A copy already at the pinned commit with a clean tree prints "art is up to date" and makes no network call. Local changes in the clone stop the fetch and are named. A tag that no longer points at the locked commit is refused. The repo is private: a developer's own git sign-in works, and `SEARCHLIGHT_ASSETS_TOKEN` (read-only; sent as an HTTPS header through git's environment config, never in a URL or a file). The manual `Assets fetch` workflow (`.github/workflows/assets-fetch.yml`, `workflow_dispatch` only) runs the fetch with the secret to prove the pin end to end; PR and push CI never fetch. `just play` starts searchlight with `--assets assets/searchlight/export` when that folder exists, and on placeholders with a note on stderr when it does not. Bumping the pin is a reviewed PR that edits `assets.lock`. `just check` runs only `scripts/assets-fetch.sh --self-test` against a local fixture repo, so the gate neither needs nor fetches the art.
 
 Shipped files resolve one at a time through `moho_core::assets::AssetRoots` (`moho_core/src/assets.rs`): the placeholders folder (`assets/`) is the lowest layer, and `--assets <folder>` (parsed by `launch::parse`, turned into roots by `launch::asset_roots`) adds a layer above it. The highest layer holding a file supplies it, so a folder can replace `arena.glb` or `rifle_shot.wav` alone. A missing folder, a repeated `--assets` or a file no layer holds stops the start with an error; a level given as a path is loaded as given. Content definitions are not layered. Rationale: [ADR-0042](../../_todo/adr/0042-shipped-assets-resolve-per-file-through-named-folders.md).
 

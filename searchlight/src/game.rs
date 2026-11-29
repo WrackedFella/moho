@@ -13325,4 +13325,60 @@ mod crosshair_spread_tests {
         );
         assert_eq!(stopped, 400.0 + Crosshair::GAP);
     }
+
+    #[test]
+    fn rapid_fire_opens_the_crosshair_gap_and_a_pause_closes_it() {
+        let mut config = crate::test_support::test_config(
+            crate::test_support::rifle_from(crate::test_support::mag(400, 400)),
+            vec![],
+        );
+        config.cooldown_ticks = 6;
+        let settle_ticks = (config.accuracy.settle_seconds * 60.0).ceil() as usize;
+        let mode = ArenaMode::new(
+            crate::test_support::arena_with(&[], Vec3::ZERO, &[], &[]),
+            config,
+            crate::test_support::wave_tuning(1),
+        );
+        let (bindings, _) = moho_input::bindings::ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = moho_app::GameClock::new(0.0, 1.0, 1.0);
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let mut step = |game: &mut SearchlightGame, command: &SearchlightCommand, ticks: usize| {
+            for _ in 0..ticks {
+                let mut ctx = TickContext {
+                    tick: 0,
+                    tick_length: std::time::Duration::from_secs_f32(1.0 / 60.0),
+                    clock: &mut clock,
+                };
+                game.tick(&mut ctx, command);
+            }
+            let frame_clock = moho_app::GameClock::default();
+            let mut ctx = FrameContext::new(
+                std::time::Duration::from_millis(16),
+                &frame_clock,
+                None,
+                None,
+            );
+            game.frame(&mut ctx, 0.5);
+            right_bar_inner(game)
+        };
+
+        let settled = step(&mut game, &SearchlightCommand::default(), 2);
+        let first = step(&mut game, &fire, 1);
+        let third = step(&mut game, &fire, 12);
+        let fifth = step(&mut game, &fire, 12);
+        let paused = step(&mut game, &SearchlightCommand::default(), settle_ticks + 3);
+
+        assert_eq!(settled, 400.0 + Crosshair::GAP);
+        assert!(
+            first > settled + 1.0,
+            "one shot left the gap at {first}, settled {settled}"
+        );
+        assert!(third > first + 1.0, "{third} is not wider than {first}");
+        assert!(fifth > third, "{fifth} is not wider than {third}");
+        assert_eq!(paused, 400.0 + Crosshair::GAP);
+    }
 }
