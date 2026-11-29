@@ -15,6 +15,7 @@ one definition and its name is the id.
 ```toml
 # searchlight/content/items.toml
 [rifle]
+name = "Rifle"
 class = "weapon"
 size = [2, 5]
 weight = 3.4
@@ -29,11 +30,13 @@ charge_ticks = 30
 muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 
 [mag_rifle]
+name = "Rifle magazine"
 class = "gear"
 size = [1, 2]
 magazine = { well = "rifle", caliber = "5.56x45", capacity = 30, slot = "rifle" }
 
 [round_rifle_ball]
+name = "5.56 ball round"
 class = "consumable"
 size = [1, 1]
 round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30 }
@@ -76,7 +79,7 @@ are the file's contract.
 
 | Kind | Id | Type | Fields |
 |---|---|---|---|
-| `items` | any item id | `searchlight_rules::ItemDef` | `class` (`weapon`, `consumable`, `tool`, `gear`), `size` (`[width, height]`, each at least 1), `weight` (kg, finite and 0 or more, required), `condition` (0 to 100) or `uses`, never both, and at most one section: `weapon`, `magazine`, `round`, `rig` or `backpack`, and optional `stats` (list of `{ stat, add }`, `{ stat, scale }` or `{ stat, cap }`, exactly one verb each; `stat` is `carry_capacity`, `movement_speed` or `stamina`), which a worn rig or backpack contributes to that stat; `searchlight_rules::ItemStat` |
+| `items` | any item id | `searchlight_rules::ItemDef` | `name` (the display name screens show; required, not blank, trimmed), `class` (`weapon`, `consumable`, `tool`, `gear`), `size` (`[width, height]`, each at least 1), `weight` (kg, finite and 0 or more, required), `condition` (0 to 100) or `uses`, never both, and at most one section: `weapon`, `magazine`, `round`, `rig` or `backpack`, and optional `stats` (list of `{ stat, add }`, `{ stat, scale }` or `{ stat, cap }`, exactly one verb each; `stat` is `carry_capacity`, `movement_speed` or `stamina`), which a worn rig or backpack contributes to that stat; `searchlight_rules::ItemStat` |
 | `player` | `player` | `searchlight_rules::PlayerDef` | `strength`, `carry_capacity_per_strength`, `movement_speed`, `stamina_pool` (all finite, 0 or more), `slowed_scale` (0 to 1) and `thresholds` (`slowed`, `no_sprint`, `cannot_move`: finite and strictly increasing from above 0, as fractions of carry capacity); see [load and stats](../searchlight/architecture.md#11-load-and-stats) |
 | `kits` | `start` (`START_KIT_ID`), `enemy` (`ENEMY_KIT_ID`), optional `enemy_<grade>` (`rookie`, `novice`, `experienced`, `veteran`, `professional`) | `searchlight_rules::KitDef` | `rig` and `weapon` (item ids), `loaded`, `magazines` (magazine entries, below), optional `backpack` (item id) and `carried` (`KitItem` entries, below) |
 
