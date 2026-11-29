@@ -1,7 +1,9 @@
 use super::{CharacterHandle, LooseId, PhysicsWorld};
 use crate::ColliderId;
 use glam::Vec3;
-use rapier3d::prelude::{Collider, ColliderHandle, QueryFilter, Ray};
+use rapier3d::parry::query::ShapeCastOptions;
+use rapier3d::parry::shape::Ball;
+use rapier3d::prelude::{Collider, ColliderHandle, Pose, QueryFilter, Ray};
 
 /// The game's meaning for a surface (material, team, body part); the engine never interprets it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -135,8 +137,33 @@ impl PhysicsWorld {
     /// non-finite direction and a `max_distance` that is not positive. Reads the world as the
     /// last `step` left it.
     pub fn ball_reach(&self, from: Vec3, direction: Vec3, max_distance: f32, radius: f32) -> f32 {
-        let _ = (from, direction, max_distance, radius);
-        f32::NAN
+        let Some(direction) = direction.try_normalize() else {
+            return 0.0;
+        };
+        if max_distance.is_nan() || max_distance <= 0.0 {
+            return 0.0;
+        }
+        let queries = self.broad_phase.as_query_pipeline(
+            self.narrow_phase.query_dispatcher(),
+            &self.rigid_body_set,
+            &self.collider_set,
+            QueryFilter::only_fixed().exclude_sensors(),
+        );
+        let options = ShapeCastOptions {
+            max_time_of_impact: max_distance,
+            target_distance: 0.0,
+            stop_at_penetration: true,
+            compute_impact_geometry_on_penetration: false,
+        };
+
+        queries
+            .cast_shape(
+                &Pose::from_translation(from),
+                direction,
+                &Ball::new(radius),
+                options,
+            )
+            .map_or(max_distance, |(_, hit)| hit.time_of_impact)
     }
 
     /// The tag of `collider`; `None` for an untagged or removed collider.

@@ -65,10 +65,14 @@ pub struct OrbitEye {
 /// along `-forward` and pulled in to the free reach of a ball of `orbit.radius`, never nearer than
 /// `orbit.min_distance`.
 pub fn orbit_eye(world: &PhysicsWorld, pivot: Vec3, forward: Vec3, orbit: &Orbit) -> OrbitEye {
-    let _ = (world, forward, orbit);
+    debug_assert!(
+        orbit.distance >= orbit.min_distance && orbit.min_distance >= 0.0 && orbit.radius >= 0.0,
+        "an orbit needs distance >= min_distance >= 0 and radius >= 0: {orbit:?}"
+    );
+    let reach = world.ball_reach(pivot, -forward, orbit.distance, orbit.radius);
     OrbitEye {
-        eye: pivot,
-        held_at_min: false,
+        eye: pivot - forward * reach.max(orbit.min_distance),
+        held_at_min: reach < orbit.min_distance,
     }
 }
 
