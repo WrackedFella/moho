@@ -13,7 +13,11 @@ SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 LOCK=$ROOT/searchlight/assets.lock
-DEST=assets/searchlight
+DEST=$ROOT/assets/searchlight
+SHOWN_DEST=assets/searchlight
+# Inside .git, so it is never a local change. It holds the commit of the last fetch that
+# finished; without it a clone may be half made and is never reported as up to date.
+MARKER=assets-fetch-complete
 REQUIRE_TOKEN=0
 ERRF=""
 
@@ -26,7 +30,7 @@ parse_options() {
     while [ $# -gt 0 ]; do
         case "$1" in
             --lock) [ $# -ge 2 ] || die "--lock needs a file"; LOCK=$2; shift 2 ;;
-            --dest) [ $# -ge 2 ] || die "--dest needs a folder"; DEST=$2; shift 2 ;;
+            --dest) [ $# -ge 2 ] || die "--dest needs a folder"; DEST=$2; SHOWN_DEST=$2; shift 2 ;;
             --require-token) REQUIRE_TOKEN=1; shift ;;
             *) die "unknown option $1" ;;
         esac
@@ -97,13 +101,22 @@ cmd_fetch() {
 
     if has_clone; then
         head=$(clone_head)
-        changes=$(git -C "$DEST" status --porcelain --untracked-files=all 2>/dev/null)
+        changes=$(git -C "$DEST" status --porcelain --untracked-files=all 2>"$ERRF") \
+            || die "git status failed in $DEST: $(cat "$ERRF")"
+        complete=0
+        if [ -n "$head" ] && [ "$(cat "$DEST/.git/$MARKER" 2>/dev/null)" = "$head" ]; then
+            complete=1
+        fi
+        if [ "$complete" -eq 0 ]; then
+            # A fetch that never finished may have left no index, so every file reads as deleted.
+            changes=$(printf '%s\n' "$changes" | grep -v -E '^( D|D |DD) ' || true)
+        fi
         if [ -n "$changes" ]; then
             echo "assets-fetch: $DEST has local changes; not touching them:" >&2
             printf '%s\n' "$changes" >&2
             exit 1
         fi
-        if [ "$head" = "$COMMIT" ]; then
+        if [ "$complete" -eq 1 ] && [ "$head" = "$COMMIT" ]; then
             echo "art is up to date at $TAG"
             exit 0
         fi
@@ -132,10 +145,12 @@ cmd_fetch() {
     if ! git -C "$DEST" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
         git -C "$DEST" fetch -q origin tag "$TAG" 2>"$ERRF" || net_failure
     fi
+    rm -f "$DEST/.git/$MARKER"
     git -C "$DEST" lfs install --local >/dev/null 2>"$ERRF" || die "git lfs install failed: $(cat "$ERRF")"
     git -C "$DEST" sparse-checkout set export 2>"$ERRF" || die "sparse checkout failed: $(cat "$ERRF")"
     GIT_LFS_SKIP_SMUDGE=1 git -C "$DEST" checkout -q "$COMMIT" 2>"$ERRF" || net_failure
     git -C "$DEST" lfs pull --include "export/**" >/dev/null 2>"$ERRF" || net_failure
+    printf '%s\n' "$COMMIT" >"$DEST/.git/$MARKER"
     echo "art fetched at $TAG ($COMMIT) into $DEST"
 }
 
@@ -150,7 +165,7 @@ cmd_play_args() {
     if [ "$head" != "$COMMIT" ]; then
         echo "art in $DEST is not at the pinned commit (has ${head:-unknown}, lock says $COMMIT); run \`just assets-fetch\`" >&2
     fi
-    echo "--assets $DEST/export"
+    echo "--assets $SHOWN_DEST/export"
 }
 
 ST_FAILS=0
@@ -625,6 +640,67 @@ case_crlf_lock_is_read() {
     st_end
 }
 
+case_failed_lfs_pull_is_not_up_to_date() {
+    st_begin failed_lfs_pull_is_not_up_to_date
+    st_workdir lfs_pull_fails
+    st_lock "$LOCK" "file://$R" v0.1.0 "$SHA1"
+    mkdir -p "$D/shim"
+    cat >"$D/shim/git" <<EOF
+#!/bin/bash
+case "\$*" in
+    *"lfs pull"*) echo "error: lfs pull interrupted" >&2; exit 1 ;;
+esac
+exec "$REAL_GIT" "\$@"
+EOF
+    chmod +x "$D/shim/git"
+
+    PATH="$D/shim:$PATH" st_run fetch --lock "$LOCK" --dest "$DEST"
+
+    st_expect_rc 1
+
+    st_run fetch --lock "$LOCK" --dest "$DEST"
+
+    st_expect_rc 0
+    st_expect_in_output "art fetched at v0.1.0"
+    if cat "$OUT" "$ERR" | grep -F -q "up to date"; then
+        st_fail "an unfinished fetch was reported as up to date"
+    fi
+    st_expect_head "$DEST" "$SHA1"
+    st_end
+}
+
+case_half_made_clone_completes_on_next_fetch() {
+    st_begin half_made_clone_completes_on_next_fetch
+    st_workdir half_made
+    st_lock "$LOCK" "file://$R" v0.1.0 "$SHA1"
+    GIT_LFS_SKIP_SMUDGE=1 git clone -q --filter=blob:none --no-checkout --sparse "file://$R" "$DEST" 2>/dev/null
+
+    st_run fetch --lock "$LOCK" --dest "$DEST"
+
+    st_expect_rc 0
+    st_expect_head "$DEST" "$SHA1"
+    [ -f "$DEST/export/arena.glb" ] || st_fail "export/arena.glb missing"
+    st_end
+}
+
+case_broken_status_is_not_up_to_date() {
+    st_begin broken_status_is_not_up_to_date
+    st_workdir broken_status
+    st_lock "$LOCK" "file://$R" v0.1.0 "$SHA1"
+    st_run fetch --lock "$LOCK" --dest "$DEST"
+    st_expect_rc 0
+    printf 'garbage' >"$DEST/.git/index"
+
+    st_run fetch --lock "$LOCK" --dest "$DEST"
+
+    st_expect_rc 1
+    st_expect_in_output "git status failed"
+    if cat "$OUT" "$ERR" | grep -F -q "up to date"; then
+        st_fail "a clone whose status cannot be read was reported as up to date"
+    fi
+    st_end
+}
+
 self_test() {
     REAL_GIT=$(command -v git)
     T=$(mktemp -d "${TMPDIR:-/tmp}/assets-fetch-test.XXXXXX") || exit 2
@@ -659,6 +735,9 @@ self_test() {
     case_non_clone_destination_is_refused
     case_missing_tag_is_reported
     case_crlf_lock_is_read
+    case_failed_lfs_pull_is_not_up_to_date
+    case_half_made_clone_completes_on_next_fetch
+    case_broken_status_is_not_up_to_date
 
     if [ "$ST_FAILS" -ne 0 ]; then
         echo "assets-fetch self-test: $ST_FAILS case(s) failed"
