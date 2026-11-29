@@ -190,6 +190,9 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
             settle_seconds: 0.35,
+            per_shot: 0.015,
+            fire_cap: 0.03,
+            total_cap: 0.05,
         },
         search_ticks: SEARCH_TICKS,
         search_reach: SEARCH_REACH,
@@ -416,6 +419,23 @@ mod tests {
         assert_eq!(config.muzzle, muzzle);
         assert_eq!(config.loadout, loadout);
         assert_eq!(config.rounds, rounds);
+    }
+
+    #[test]
+    fn a_shipped_shot_adds_more_spread_than_one_shipped_cooldown_sheds_so_a_burst_widens() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+        let accuracy = config.accuracy;
+
+        let shed = accuracy.fire_cap / accuracy.settle_seconds
+            * config.cooldown_ticks as f32
+            * crate::test_support::DT;
+
+        assert!(
+            accuracy.per_shot > shed,
+            "a shot adds {} and a cooldown sheds {shed}",
+            accuracy.per_shot
+        );
     }
 
     fn config_with_barrel(factor: f32) -> SimConfig {

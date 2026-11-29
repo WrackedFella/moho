@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test chain-test replay-hashes-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test chain-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -164,6 +164,23 @@ chain-test:
 replay-hashes-test:
     scripts/compare-replay-hashes.sh --self-test
 
+# Fetches the searchlight art at the version pinned in searchlight/assets.lock into the
+# git-ignored assets/searchlight/. An unchanged pin makes no network call.
+assets-fetch:
+    scripts/assets-fetch.sh fetch
+
+# Starts searchlight on the fetched art, or on placeholders when nothing is fetched.
+[positional-arguments]
+play *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    art=$(scripts/assets-fetch.sh play-args)
+    cargo run -p searchlight -- $art "$@"
+
+# Self-test of the pinned art fetch against a local fixture repo (no network, no art).
+assets-fetch-test:
+    scripts/assets-fetch.sh --self-test
+
 # Self-test of the orchestrate eval scoring against fixtures: review cause classes (a
 # needs-decision outside the Blockers section doesn't count), main-loop context per call,
 # and the report.
@@ -176,6 +193,14 @@ eval-score-test:
     diff "$f/context.json" <(scripts/eval-score.sh context "$f/execution.json")
     diff "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
     echo "eval-score: OK"
+
+# Self-test of the eval branch sweep's selection rules against a fixture.
+eval-sweep-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/eval-sweep
+    diff "$f/expected.txt" <(scripts/sweep-eval-branches.sh select 7 "$(date -u -d 2026-11-29 +%s)" < "$f/input.json")
+    echo "eval-sweep: OK"
 
 # Self-test of the production run record against fixtures: per-step tokens and yield,
 # mutation counts, the job-summary table and the digest.
