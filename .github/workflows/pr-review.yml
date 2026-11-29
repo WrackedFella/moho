@@ -12,12 +12,17 @@ name: PR review
 #
 # Starts: a PR opened ready or marked ready; a dispatch with a PR number (orchestrate in
 # claude.yml dispatches round 1, since its PRs start no workflow, and this workflow
-# dispatches each later round); and a green CI run on a PR head that ci-fix.yml fixed since
-# the last review. Red CI is ci-fix.yml's job: the review skips a head whose CI failed, so
-# the fix step never runs for the same failure twice.
+# dispatches each later round); and a green CI run on a head with no review yet. A start
+# while CI is still running ends at once, holding no runner, and the green CI run resumes it.
+# A green run resumes the review of any unreviewed head, a person's push included: the
+# `Review gate` status (review-gate.yml) stays pending until the head has a verdict.
+# Red CI is ci-fix.yml's job: the review skips a head whose CI failed, so the fix step never
+# runs for the same failure twice.
 #
 # A dispatch with a dry-run range reviews two commits against an issue, posts nothing and
-# runs whether or not the review is enabled; the stage 1 back-test uses it.
+# runs whether or not the review is enabled; the stage 1 back-test uses it. Each dry run
+# holds a runner for up to 90 minutes and a concurrency group would drop queued ones, so
+# dispatch them a few at a time (about 3) or off-hours instead of all at once.
 #
 # Usage: after each review and fix step, scripts/review-usage.sh records tokens per model
 # (input, output, cache read, cache write, never summed) and the API-rate cost to the Step
@@ -50,6 +55,11 @@ on:
       devflow_ref:
         description: "Dry run: claude-skills branch or SHA to load devflow from (empty for main)"
         required: false
+      dry_run_sharded:
+        description: "Dry run: review a diff past the size limit in shards (claude-skills D0094), whatever CLAUDE.md's `Sharded review` says"
+        type: choice
+        options: [default, 'on', 'off']
+        default: default
 
 permissions:
   contents: write
@@ -57,11 +67,12 @@ permissions:
   issues: write
   actions: write
   id-token: write
+  statuses: write
 
-# Resume runs (workflow_run) get their own group: a queued one must not replace a pending
-# review in the PR's group, and it skips unless ci-fix ran since the last review.
+# One group per PR: every start reviews the PR's current head, so a pending start replaced
+# by a newer one loses nothing, and a start that finds its head reviewed skips.
 concurrency:
-  group: pr-review-${{ github.event_name == 'workflow_run' && 'resume-' || '' }}${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr || github.run_id }}
+  group: pr-review-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -92,21 +103,37 @@ jobs:
       # review is posted by that App, a second identity that GitHub lets approve or request
       # changes on a PR an agent opened. A bad key must not stop reviews: the output stays
       # empty and the review posts with the default token.
-      - name: Reviewer App token
+      # This early token only supplies the App's slug; an installation token lives an hour, so
+      # the steps that use one create it just before (`rtoken` before the review, `ptoken`
+      # before the post and the merge).
+      - name: Reviewer App identity
         id: app
         if: vars.REVIEWER_APP_ID != ''
         continue-on-error: true
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
         with:
           app-id: ${{ vars.REVIEWER_APP_ID }}
           private-key: ${{ secrets.REVIEWER_APP_KEY }}
+      # The scripts come from the default branch, never from the PR head they judge.
+      - name: Fetch the review scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: |
+            scripts/carry-verdict.sh
+            scripts/gh-shim.sh
+            scripts/review-decision.sh
+            scripts/review-gate.sh
+          sparse-checkout-cone-mode: false
+          path: trusted
       # Skips a PR that is closed, has lost its head branch, links no work item (no
       # `Closes #N`: the skill would stop there, after the toolchain install and a model
       # start), changes no code, or whose head already has a review. Non-code is docs (Markdown, wiki/, _todo/, as in ci.yml's plan
       # job) plus agent, CI and gate config (.github/, .claude/, .vscode/, .mcp.json,
       # .gitignore, scripts/, justfile): a person reviews and merges those. Build, lint and
       # toolchain config (Cargo.toml, Cargo.lock, *.toml, .cargo/, .config/) is reviewed,
-      # since it changes what ships. A green CI run resumes the loop only when ci-fix.yml commented since
+      # since it changes what ships. A reviewed head is reviewed again only when a person's
+      # `Decision` comment answers its review (scripts/review-decision.sh). A green CI run resumes the loop only when ci-fix.yml commented since
       # the last review. Reviews count only from the identities this workflow posts with (the
       # reviewer App, or the Claude app without it): the repo is public, and anyone can post a
       # review that starts with `Verdict:`.
@@ -118,13 +145,18 @@ jobs:
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
           NON_CODE: '\.md$|^wiki/|^_todo/|^\.github/|^\.claude/|^\.vscode/|^\.mcp\.json$|^\.gitignore$|^scripts/|^justfile$'
         run: |
-          read -r state repo ref head_sha author issue < <(gh api "repos/$GH_REPO/pulls/$PR" \
-            --jq '[.state, (.head.repo.full_name // "-"), .head.ref, .head.sha, .user.login,
+          read -r state draft mergeable repo ref head_sha author issue < <(gh api "repos/$GH_REPO/pulls/$PR" \
+            --jq '[.state, .draft, .mergeable_state, (.head.repo.full_name // "-"), .head.ref, .head.sha, .user.login,
               ([.body // "" | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #([0-9]+)") | .[0]] | first // "-")] | @tsv')
           reviews=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate \
             --jq ".[] | select(.user.login as \$u | $REVIEWERS | index(\$u)) | select(.body | startswith(\"Verdict:\"))" | jq -sc .)
           files=$(gh api "repos/$GH_REPO/pulls/$PR/files" --paginate --jq '.[].filename')
           reviewed=$(jq --arg sha "$head_sha" '[.[] | select(.commit_id == $sha)] | length' <<<"$reviews")
+          since=$(jq -r --arg sha "$head_sha" '[.[] | select(.commit_id == $sha) | .submitted_at] | max // ""' <<<"$reviews")
+          decided=false
+          if [ "$issue" != "-" ] && [ "$reviews" != "[]" ]; then
+            decided=$(trusted/scripts/review-decision.sh check "$PR" "$issue" <<<"$reviews")
+          fi
           reason=""
           if [ "$state" != "open" ]; then
             reason="PR #$PR is $state."
@@ -134,20 +166,18 @@ jobs:
             reason="PR #$PR links no work item (no \`Closes #N\` in its body)."
           elif ! grep -Evq "$NON_CODE" <<<"$files"; then
             reason="PR #$PR changes only docs, agent, CI or gate config; a person reviews it."
-          elif [ "$reviewed" -gt 0 ]; then
-            reason="PR #$PR head $head_sha already has a review."
-          elif [ "$EVENT" = "workflow_run" ]; then
-            last_review=$(jq -r 'map(.submitted_at) | max // ""' <<<"$reviews")
-            last_fix=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("CI fix round"))) | .created_at' | sort | tail -n1)
-            if [ "$RUN_HEAD" != "$head_sha" ]; then
-              reason="CI finished on $RUN_HEAD, but PR #$PR has moved to $head_sha."
-            elif [ -z "$last_fix" ] || [[ "$last_fix" < "$last_review" ]]; then
-              reason="No CI fix on PR #$PR since its last review; nothing to resume."
-            fi
+          elif [ "$draft" = "true" ] && [ "$EVENT" != "workflow_dispatch" ]; then
+            reason="PR #$PR is a draft."
+          elif [ "$reviewed" -gt 0 ] && [ "$decided" != "true" ]; then
+            reason="PR #$PR head $head_sha already has a review; to answer it, comment starting with \`Decision\`, then re-run."
+          elif [ "$mergeable" = "dirty" ]; then
+            reason="PR #$PR conflicts with dev; conflicts.yml resolves an agent PR's conflict and dispatches the review of the new head, and a person merges dev into any other."
+          elif [ "$EVENT" = "workflow_run" ] && [ "$RUN_HEAD" != "$head_sha" ]; then
+            reason="CI finished on $RUN_HEAD, but PR #$PR has moved to $head_sha."
           fi
           if [ -n "$reason" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "note=$reason" >> "$GITHUB_OUTPUT"
             echo "Skipped: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -156,18 +186,23 @@ jobs:
             *) echo "agent=false" >> "$GITHUB_OUTPUT" ;;
           esac
           echo "reviewers=$REVIEWERS" >> "$GITHUB_OUTPUT"
+          echo "decided=$decided" >> "$GITHUB_OUTPUT"
+          echo "since=$since" >> "$GITHUB_OUTPUT"
           [ "$repo" = "$GH_REPO" ] && echo "same_repo=true" >> "$GITHUB_OUTPUT"
           echo "HEAD_SHA=$head_sha" >> "$GITHUB_ENV"
-      # The review reads CI as evidence, and a pending check ends it without a verdict, so
-      # wait until every check on the head has finished (this job's own excepted). A head
-      # with no CI run (a push by the default token starts none) is reviewed after five
-      # minutes. A push while waiting moves the wait to the new head: its CI cancels the old
-      # head's, and the resume path skips a PR that was never reviewed. Polling costs no tokens.
+      # The review reads CI as evidence, and a pending check ends it without a verdict. A start
+      # that finds CI queued or running ends here without holding a runner: the green CI run
+      # restarts the review (the workflow_run trigger), and a red or cancelled one is
+      # ci-fix.yml's or the next push's. What remains is a short wait for other checks of a
+      # finished CI (this job's own excepted), or, for a head with no CI run (a push by the
+      # default token starts none), five minutes before the review goes ahead. A push while
+      # waiting moves the wait to the new head. Polling costs no tokens.
       - name: Wait for checks
         id: ci
         if: steps.pr.outputs.skip != 'true'
         env:
           AGENT: ${{ steps.pr.outputs.agent }}
+          EVENT: ${{ github.event_name }}
         run: |
           deadline=$((SECONDS + 2700))
           while [ "$SECONDS" -lt "$deadline" ]; do
@@ -182,9 +217,16 @@ jobs:
             pending=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate \
               --jq '[.check_runs[] | select(.status != "completed" and .name != "Review and fix")] | length' |
               awk '{ n += $1 } END { print n + 0 }')
+            if [ "$EVENT" != "workflow_run" ] && [[ "$status" =~ ^(queued|in_progress|waiting|pending|requested)$ ]]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "note=waiting for CI; the review starts when it completes green." >> "$GITHUB_OUTPUT"
+              echo "Skipped: CI is $status on $HEAD_SHA. The review starts when CI completes green." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             if [ "$pending" -eq 0 ] && { [ "$status" = "completed" ] || { [ "$status" = "none" ] && [ "$SECONDS" -gt 300 ]; }; }; then
               if [ "$status" = "completed" ] && [ "$conclusion" != "success" ]; then
                 echo "skip=true" >> "$GITHUB_OUTPUT"
+                echo "note=CI is $conclusion; fix it, then re-run the review (just review $PR)." >> "$GITHUB_OUTPUT"
                 if [ "$AGENT" = "true" ]; then
                   echo "Skipped: CI is $conclusion on $HEAD_SHA. CI fix fixes it, and its green run restarts this review." | tee -a "$GITHUB_STEP_SUMMARY"
                 else
@@ -199,24 +241,65 @@ jobs:
           done
           echo "::error::Checks on $HEAD_SHA did not finish in 45 minutes."
           exit 1
+      # An installation token lives an hour, and the toolchain install and the review can run
+      # past it, so the review itself only writes a file; the post below uses a token of its own.
+      - name: Reviewer App token for the review
+        id: rtoken
+        if: vars.REVIEWER_APP_ID != '' && steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_KEY }}
+      # A head whose own change equals the last reviewed head's (a clean merge of dev) takes
+      # that review's approve without a model run, so the steps below skip (claude-skills D0053).
+      # Not when a `Decision` comment is unanswered: only a model review reads it.
+      - name: Carry an approving review
+        id: carry
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.pr.outputs.decided != 'true'
+        env:
+          GH_TOKEN: ${{ steps.rtoken.outputs.token || github.token }}
+          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
+        run: |
+          trusted/scripts/carry-verdict.sh run "$PR" | tee -a "$GITHUB_OUTPUT"
+          if grep -q '^carried=true' "$GITHUB_OUTPUT"; then
+            echo "Carried the approving review to $HEAD_SHA; no model review ran." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      # The status still carries the reason an earlier start skipped, for as long as the
+      # review runs.
+      - name: Report the review as running
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
+        env:
+          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
+          PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
+          GATE_NOTE: the review is running.
+        run: trusted/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
+      # A review can outlast its token's hour. The `gh` stand-in serves the work item read
+      # earlier in the run to an agent that reads it again (scripts/gh-shim.sh). Installed from
+      # the default branch, before the PR head replaces the workspace.
+      - name: Keep work-item reads past the token's hour
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
+        run: |
+          install -D trusted/scripts/gh-shim.sh "$RUNNER_TEMP/gh-shim/gh"
+          echo "$RUNNER_TEMP/gh-shim" >> "$GITHUB_PATH"
       - name: Check out the PR head
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
-        uses: actions/checkout@v4
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Switch to the PR branch
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         run: |
           gh pr checkout "$PR"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       # Installs the pinned Rust toolchain and the gate's tools (just, nextest, ...).
       - name: Install toolchain
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         run: |
           bash scripts/cloud-tools.sh --force
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+      - if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         env:
           CARGO_TERM_COLOR: always
@@ -231,31 +314,34 @@ jobs:
       # included, is denied); the head check after it proves nothing was pushed.
       - name: Review
         id: review
-        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true' && steps.carry.outputs.carried != 'true'
         uses: anthropics/claude-code-action@v1
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           PR_REVIEW_MAX_ROUNDS: ${{ env.MAX_ROUNDS }}
+          GH_SPOOL: ${{ runner.temp }}/gh-spool
         with:
-          # The action hands this token to gh, so the review posts as the reviewer App.
-          # Empty (no App) falls back to the Claude app.
-          github_token: ${{ steps.app.outputs.token }}
+          # The action hands this token to gh for the review's reads, thread resolves and
+          # follow-ups. Empty (no App) falls back to the Claude app. The review itself is
+          # written to a file and posted by the Post review step with a fresh token.
+          github_token: ${{ steps.rtoken.outputs.token }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           plugin_marketplaces: https://github.com/WrackedFella/claude-skills.git
           plugins: devflow@claude-skills
           # Re-dispatched runs are started by the default token (actor github-actions[bot]);
-          # a green CI run after a ci-fix push by the Claude app has actor claude[bot]. The
-          # repo is public, so no wildcard.
-          allowed_bots: claude,github-actions
+          # a green CI run after a ci-fix push by the Claude app has actor claude[bot], and after
+          # a long orchestrate run's final push, moho-reviewer[bot]. The repo is public, so no
+          # wildcard.
+          allowed_bots: claude,github-actions,moho-reviewer
           # The action denies commands that run checkout code (cargo, just) on a PR whose author
           # it cannot confirm has write access, and claude[bot] is a CONTRIBUTOR. A head branch
           # in this repository was pushed by a writer, so only a fork head stays restricted.
           restrict_untrusted_prs: ${{ steps.pr.outputs.same_repo != 'true' }}
           display_report: true
-          prompt: /devflow:pr-review ${{ env.PR }}
+          prompt: /devflow:pr-review ${{ env.PR }} --out /tmp/pr-review.json --write-only
           claude_args: |
-            --model claude-opus-5-5
+            --model opus
             --max-turns 150
             --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. Never push or merge."
             --add-dir /home/runner/.claude/plugins/cache /tmp
@@ -286,25 +372,70 @@ jobs:
             gh workflow run pr-review.yml --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"
             exit 1
           fi
+      # The review was written to a file; this posts it with a token created now, so a review
+      # that ran past the first token's hour still lands (claude-skills D0061). pr-post refuses
+      # a head that moved, falls back from a refused event to a comment, and labels
+      # `needs-human` for Route human. No file means the skill stopped before a verdict.
+      - name: Reviewer App token for the post
+        id: ptoken
+        if: vars.REVIEWER_APP_ID != '' && (steps.review.outcome == 'success' || steps.carry.outputs.carried == 'true')
+        continue-on-error: true
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_KEY }}
+      - name: Post review
+        id: post
+        if: steps.review.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.ptoken.outputs.token || github.token }}
+        run: |
+          if [ ! -f /tmp/pr-review.json ]; then
+            echo "No review file; the skill stopped before a verdict." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          post=$(ls -d /home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-post | sort -V | tail -n1)
+          "$post" "$PR" /tmp/pr-review.json
+      # A forge outage that outlasts pr-post's retries would otherwise lose a finished review.
+      - name: Keep the unposted review
+        if: always() && steps.post.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pr-review-unposted-${{ github.run_id }}
+          path: /tmp/pr-review.json
+          if-no-files-found: ignore
+          retention-days: 7
+      # The PR head's checkout deletes `trusted/`, so the gate script is fetched again for the
+      # steps after it.
+      - name: Fetch the gate script
+        if: always() && steps.pr.outcome != 'skipped'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/review-gate.sh
+          path: gate
       # The verdict lines open the review the skill posted for this head. No review means the
-      # skill stopped before a verdict: a skip or a wait is reported, anything else fails.
+      # skill stopped before a verdict: a skip or a wait is reported, anything else fails. A
+      # head reviewed again keeps its earlier review, so only one newer than that counts.
       - name: Read verdict
         id: verdict
-        if: steps.review.outcome == 'success'
+        if: steps.review.outcome == 'success' || steps.carry.outputs.carried == 'true'
         env:
           REVIEWERS: ${{ steps.pr.outputs.reviewers }}
           EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          SINCE: ${{ steps.pr.outputs.since }}
         run: |
           body=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate \
             --jq ".[] | select(.user.login as \$u | $REVIEWERS | index(\$u)) | select(.commit_id == \"$HEAD_SHA\" and (.body | startswith(\"Verdict:\"))) | {submitted_at, body}" |
-            jq -sr 'sort_by(.submitted_at) | last | .body // ""')
-          # The four verdict lines open the body; nothing below them is parsed.
-          field() { printf '%s\n' "$body" | head -n4 | sed -nE "s/.*\\b$1: *([a-z0-9]+).*/\\1/p" | head -n1; }
+            jq -sr --arg since "$SINCE" 'map(select(.submitted_at > $since)) | sort_by(.submitted_at) | last | .body // ""')
+          # Only the verdict lines and the `Head:` line are parsed (scripts/review-gate.sh field).
+          field() { printf '%s\n' "$body" | gate/scripts/review-gate.sh field "$1"; }
           verdict=$(field Verdict)
           if [ -z "$verdict" ]; then
             said=$(jq -r '[(if type == "array" then .[] else . end) | select(.type == "result") | .result // ""] | last // ""' "$EXECUTION_FILE")
             if printf '%s' "$said" | grep -qiE '\b(skip|wait)'; then
               printf 'No review posted. The skill reported:\n\n%s\n' "$said" >> "$GITHUB_STEP_SUMMARY"
+              echo "note=$(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "::error::No review with a verdict was posted for $HEAD_SHA. See the permission denials in the Step Summary."
@@ -318,6 +449,37 @@ jobs:
             echo "round=$(field Round)"
           } >> "$GITHUB_OUTPUT"
           printf '### Verdict\n\n```\n%s\n```\n' "$(printf '%s\n' "$body" | head -n4)" >> "$GITHUB_STEP_SUMMARY"
+      # An approve carries `Route: none`, which pr-post does not label. `Sign-off: human` is an
+      # approve that waits for a person, so it gets `awaiting-sign-off`. The label is not
+      # `needs-human`: conflicts.yml skips that one, and a PR that only waits for a sign-off
+      # keeps its automatic conflict resolution.
+      - name: Label an approve that needs a person
+        if: steps.verdict.outputs.verdict != ''
+        continue-on-error: true
+        env:
+          VERDICT: ${{ steps.verdict.outputs.verdict }}
+          SIGNOFF: ${{ steps.verdict.outputs.signoff }}
+        run: scripts/sign-off-label.sh apply "$PR" "$VERDICT" "$SIGNOFF" | tee -a "$GITHUB_STEP_SUMMARY"
+      # pr-post adds `needs-human` on `Route: human` and nothing removes it, so a review that a
+      # decision settled would still be held from the merge and from conflicts.yml.
+      - name: Clear needs-human once a decision settled it
+        if: >-
+          steps.pr.outputs.decided == 'true'
+          && steps.verdict.outputs.verdict != ''
+          && steps.verdict.outputs.route != 'human'
+        continue-on-error: true
+        run: gh api -X DELETE "repos/$GH_REPO/issues/$PR/labels/needs-human" --silent || true
+      # Reports the `Review gate` status the ruleset requires, after the review lands and before
+      # the Merge step, and on a skip too (a skipped job still reports; review-gate.yml covers a
+      # job that never starts).
+      - name: Report review gate
+        if: always() && steps.pr.outcome != 'skipped'
+        env:
+          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
+          PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
+          GATE_NOTE: ${{ steps.verdict.outputs.note || steps.pr.outputs.note || steps.ci.outputs.note }}
+          GATE_POST_FAILED: ${{ steps.post.outcome == 'failure' }}
+        run: gate/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
       # Usage is measurement: a failure to record it never stops the loop.
       - name: Record review usage
         if: always() && steps.review.outputs.execution_file != ''
@@ -341,7 +503,7 @@ jobs:
           SIGNOFF: ${{ steps.verdict.outputs.signoff }}
           AGENT: ${{ steps.pr.outputs.agent }}
           PR_AUTOMERGE: ${{ vars.PR_AUTOMERGE }}
-          HAS_TOKEN: ${{ steps.app.outputs.token != '' }}
+          HAS_TOKEN: ${{ steps.ptoken.outputs.token != '' }}
         run: |
           echo "merge gate: sign-off=$SIGNOFF agent-pr=$AGENT PR_AUTOMERGE=${PR_AUTOMERGE:-unset} app-token=$HAS_TOKEN"
       # Merges with the reviewer App token, since a merge by the default token starts no push
@@ -355,11 +517,11 @@ jobs:
           && steps.verdict.outputs.signoff == 'agent'
           && steps.pr.outputs.agent == 'true'
           && (vars.PR_AUTOMERGE == 'glue' || vars.PR_AUTOMERGE == 'all')
-          && steps.app.outputs.token != ''
+          && steps.ptoken.outputs.token != ''
         env:
           PR_AUTOMERGE: ${{ vars.PR_AUTOMERGE }}
           REVIEWER: ${{ steps.app.outputs.app-slug }}[bot]
-          MERGE_TOKEN: ${{ steps.app.outputs.token }}
+          MERGE_TOKEN: ${{ steps.ptoken.outputs.token }}
         run: |
           just merge-eligibility-test
           scripts/merge-eligibility.sh gather "$PR" > "$RUNNER_TEMP/merge-facts.json"
@@ -405,7 +567,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           plugin_marketplaces: https://github.com/WrackedFella/claude-skills.git
           plugins: devflow@claude-skills
-          allowed_bots: claude,github-actions
+          allowed_bots: claude,github-actions,moho-reviewer
           # The action denies commands that run checkout code (cargo, just) on a PR whose author
           # it cannot confirm has write access, and claude[bot] is a CONTRIBUTOR. A head branch
           # in this repository was pushed by a writer, so only a fork head stays restricted.
@@ -474,9 +636,11 @@ jobs:
       CRITIC: ${{ inputs.dry_run_critic_model }}
       PRIOR: ${{ inputs.dry_run_prior }}
       DEVFLOW_REF: ${{ inputs.devflow_ref }}
+      # Empty (default) leaves the setting in CLAUDE.md in force.
+      DEVFLOW_SHARDED_REVIEW: ${{ inputs.dry_run_sharded == 'default' && '' || inputs.dry_run_sharded }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: Check inputs
@@ -542,7 +706,7 @@ jobs:
           allowed_bots: github-actions
           prompt: /devflow:pr-review --dry-run ${{ env.RANGE }} ${{ env.ISSUE }} ${{ runner.temp }}/pr-review-dry-run.md ${{ env.PRIOR_ARGS }}
           claude_args: |
-            --model claude-opus-5-5
+            --model opus
             ${{ env.PLUGIN_ARG }}
             --max-turns 150
             --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. Never push, comment, label or file an issue. ${{ env.CRITIC_NOTE }}"
@@ -558,7 +722,7 @@ jobs:
           OUT: ${{ runner.temp }}/pr-review-dry-run.md
           STEP: review
         run: |
-          field() { head -n4 "$OUT" 2>/dev/null | sed -nE "s/.*\\b$1: *([a-z0-9]+).*/\\1/p" | head -n1; }
+          field() { if [ -f "$OUT" ]; then scripts/review-gate.sh field "$1" < "$OUT"; fi; }
           HEAD_SHA=${RANGE#*..} TIER=$(field Tier) ROUND=$(field Round) VERDICT=$(field Verdict) ROUTE=$(field Route) \
             scripts/review-usage.sh record "$EXECUTION_FILE" > "$RUNNER_TEMP/usage.jsonl"
           {
@@ -576,8 +740,9 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Keep the review and usage record
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          retention-days: 14
           name: pr-review-dry-run-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/pr-review-dry-run.md

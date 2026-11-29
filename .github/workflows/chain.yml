@@ -7,17 +7,23 @@ name: Chain
 # when a person's PR for it merges and closes it. No model call; scripts/chain.sh decides.
 #
 # Events: an issue closing (the usual next step), the queue label being added (starting a
-# chain), a Claude run finishing (a run slot frees up), a schedule as a backstop for a
-# missed event, and by hand.
+# chain), a Claude or eval replay run finishing (a run slot frees up), a schedule as a
+# backstop for a missed event, and by hand. A run dispatched with the default token raises
+# no completion event, so claude.yml dispatches the chain itself and names that run in
+# `ended`, which is still in progress then and must not count.
 on:
   issues:
     types: [closed, labeled]
   workflow_run:
-    workflows: [Claude]
+    workflows: [Claude, Orchestrate eval]
     types: [completed]
   schedule:
     - cron: "17 */2 * * *"
   workflow_dispatch:
+    inputs:
+      ended:
+        description: Id of the Claude run that is finishing (set by claude.yml)
+        required: false
 
 permissions:
   contents: read
@@ -43,8 +49,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       AGENT_MAX_RUNS: ${{ vars.AGENT_MAX_RUNS }}
+      CHAIN_ENDED: ${{ inputs.ended }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Ensure queue label
         run: gh label create agent-queued --color 0E8A16 --description "Approved; starts unattended once every blocking issue is closed" || true
       - name: Decide

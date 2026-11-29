@@ -1,0 +1,35 @@
+name: CI fix restart
+
+# Re-runs a CI fix run whose runner died (the job ends with no final step): it pushed nothing,
+# so no new CI run would restart the loop. ci-fix.yml does not count it as a round and stops
+# after MAX_LOST dead runs on a PR. A separate file because a workflow cannot trigger on itself.
+on:
+  workflow_run:
+    workflows: [CI fix]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  restart:
+    name: Restart a dead CI fix
+    # Attempt MAX_LOST + 1 is the one that posts ci-fix.yml's stop comment.
+    if: >-
+      contains(fromJSON('["failure","cancelled"]'), github.event.workflow_run.conclusion)
+      && github.event.workflow_run.run_attempt <= 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - run: |
+          dead=$(gh api "$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select(.status == "completed") | .steps[-1].conclusion == null] | any')
+          if [ "$dead" = "true" ]; then
+            gh api -X POST "$RUN/rerun-failed-jobs"
+          else
+            echo "The run ended without losing its runner." >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -1,0 +1,121 @@
+name: Eval queue
+
+# Nightly change-gated evals of devflow releases and hotfixes (claude-skills D0010, D0069,
+# D0070, D0079): only PRs into claude-skills main, never into dev. The plan job
+# reads open claude-skills PRs, their `eval:` tier labels and `Eval intent:` lines, and the
+# eval sets already run, and picks tonight's paired sets (scripts/eval-queue.sh). With
+# nothing new it ends without a model call. It dispatches only while the repository
+# variable EVAL_QUEUE is `on`; otherwise the plan is printed and nothing runs.
+#
+# The score job reports every queued set whose replays have all finished: both arms'
+# `eval-score.sh report` in the job summary, and, when the EVAL_QUEUE_TOKEN secret can
+# comment on claude-skills, once on the PR. A person reads the pair and decides (D0011).
+on:
+  schedule:
+    - cron: '7 7 * * *'
+  workflow_dispatch:
+    inputs:
+      dispatch:
+        description: Dispatch tonight's plan even when EVAL_QUEUE is not on
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: eval-queue
+  cancel-in-progress: false
+
+env:
+  SKILLS: WrackedFella/claude-skills
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Plan
+        id: plan
+        run: |
+          gh api "repos/$SKILLS/pulls?state=open&base=main&per_page=100" \
+            --jq '[.[] | {number, head: .head.sha, base: .base.sha, draft, labels: [.labels[].name], body}]' > "$RUNNER_TEMP/prs.json"
+          gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?per_page=100" \
+            --jq '.workflow_runs[].display_title | ltrimstr("Orchestrate eval ")' > "$RUNNER_TEMP/labels.txt"
+          # Models: the latest production record, and every replay of the recent eval runs.
+          # One card's replays need not call every model, so a single run is not enough.
+          prod=$(RUN_RECORD_SINCE=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ) scripts/run-record.sh collect | head -n 1 | jq -c '.models // {} | keys')
+          gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?status=success&per_page=10" \
+            --jq '.workflow_runs[].id' > "$RUNNER_TEMP/eval-runs.txt"
+          evalm=$(while read -r run; do
+              gh api "repos/$GH_REPO/actions/runs/$run/jobs?per_page=100" \
+                --jq '.jobs[] | select(.conclusion != "skipped" and (.name | test(" r[0-9]+$"))) | .id' |
+                while read -r job; do scripts/gh-job-log.sh "$GH_REPO" "$job"; done
+            done < "$RUNNER_TEMP/eval-runs.txt" |
+            sed -n 's/^.*EVAL-RECORD \({\)/\1/p' | jq -sc 'map(.usage.models // {} | keys) | add // [] | unique')
+          jq -n --argjson p "${prod:-[]}" --argjson e "${evalm:-[]}" '{production: $p, eval: $e}' > "$RUNNER_TEMP/models.json"
+          [ "$(jq '.production | length' "$RUNNER_TEMP/models.json")" -gt 0 ] && [ "$(jq '.eval | length' "$RUNNER_TEMP/models.json")" -gt 0 ] \
+            || echo '{"production":[],"eval":[]}' > "$RUNNER_TEMP/models.json"
+          scripts/eval-queue.sh plan "$RUNNER_TEMP/prs.json" "$RUNNER_TEMP/labels.txt" "$RUNNER_TEMP/models.json" > "$RUNNER_TEMP/plan.jsonl"
+          {
+            echo "### Eval queue: $(wc -l < "$RUNNER_TEMP/plan.jsonl") sets tonight"
+            echo
+            echo "| Label | Cards | Runs | devflow | Intake only | Why |"
+            echo "|---|---|--:|---|---|---|"
+            jq -r '"| \(.label) | \(.cards) | \(.runs) | `\(.devflow_ref[0:7])` | \(.intake_only) | \(.why) |"' "$RUNNER_TEMP/plan.jsonl"
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/plan.jsonl" plan.jsonl
+      - name: Dispatch
+        if: vars.EVAL_QUEUE == 'on' || inputs.dispatch
+        run: |
+          while read -r set; do
+            gh workflow run orchestrate-eval.yml --ref "${{ github.event.repository.default_branch }}" \
+              -f label="$(jq -r .label <<<"$set")" -f cards="$(jq -r .cards <<<"$set")" \
+              -f runs="$(jq -r .runs <<<"$set")" -f devflow_ref="$(jq -r .devflow_ref <<<"$set")" \
+              -f intake_only="$(jq -r .intake_only <<<"$set")"
+          done < plan.jsonl
+
+  score:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      COMMENT_TOKEN: ${{ secrets.EVAL_QUEUE_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Score finished sets
+        run: |
+          # Queued treatment labels started in the last three days whose own runs and control
+          # runs have all finished. Older sets were reported on an earlier night.
+          gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?per_page=100" \
+            --jq '.workflow_runs[] | [(.display_title | ltrimstr("Orchestrate eval ")), .status, .created_at] | @tsv' > "$RUNNER_TEMP/runs.tsv"
+          since=$(date -u -d '3 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          awk -F'\t' -v since="$since" '$1 ~ /^q[0-9]+-[0-9a-f]{7}$/ && $3 >= since {print $1}' "$RUNNER_TEMP/runs.tsv" | sort -u | while read -r label; do
+            awk -F'\t' -v l="$label" '($1 == l || $1 == l "-ctl") && $2 != "completed" {busy = 1} END {exit busy ? 0 : 1}' "$RUNNER_TEMP/runs.tsv" && continue
+            pr=${label#q}; pr=${pr%%-*}
+            # A replay's review dry run finishes after its run; wait for those too.
+            [ "$(gh api "repos/$GH_REPO/actions/workflows/pr-review.yml/runs?status=in_progress&per_page=1" --jq .total_count)" = 0 ] || { echo "$label: reviews still running"; continue; }
+            report=$(
+              echo "### Eval set for claude-skills #$pr ($label)"
+              echo
+              echo "#### Treatment: the PR head"
+              EVAL_SCORE_RUNS=100 scripts/eval-score.sh collect "$label" | scripts/eval-score.sh report
+              echo
+              echo "#### Control: its base"
+              EVAL_SCORE_RUNS=100 scripts/eval-score.sh collect "$label-ctl" | scripts/eval-score.sh report
+            )
+            echo "$report" >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$COMMENT_TOKEN" ]; then
+              GH_TOKEN=$COMMENT_TOKEN scripts/eval-queue.sh post "$pr" "$label" <<<"$report"
+            fi
+          done
