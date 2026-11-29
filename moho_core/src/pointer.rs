@@ -1,4 +1,4 @@
-//! Turns a screen point into a world ray.
+//! Turns a screen point into a world ray, and a world point into a screen point.
 
 use glam::{Mat4, UVec2, Vec2, Vec3};
 
@@ -37,29 +37,55 @@ pub fn screen_ray(view: Mat4, proj: Mat4, viewport: UVec2, point: Vec2) -> Optio
     })
 }
 
-/// Where a world point lands in a viewport, in the viewport's own units, from its top
-/// left, y down.
+/// Where a world point lands in a viewport, in the viewport's own units (logical
+/// points for a HUD), from its top left, y down.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum ScreenPoint {
     /// In front of the camera, inside the view and between the near and far planes.
     OnScreen(Vec2),
-    /// In front of the camera's plane but outside the view. The point is where it
-    /// would land; it may lie off the viewport.
+    /// In front of the camera's plane but outside the view: beside it, nearer than
+    /// near or beyond far. The point is where it would land; it may lie off the
+    /// viewport.
     OffScreen(Vec2),
     /// On or behind the camera's plane: no screen point.
     Behind,
 }
 
-/// Where `world` lands in a `viewport` (not yet implemented).
+/// Where `world` lands in a `viewport`, the inverse of the mapping in [`screen_ray`].
 ///
-/// `None` for a viewport side that is not finite and positive, or non-finite input.
-pub fn world_to_screen(
-    _view: Mat4,
-    _proj: Mat4,
-    _viewport: Vec2,
-    _world: Vec3,
-) -> Option<ScreenPoint> {
-    todo!("world_to_screen")
+/// `proj` must map depth to `0..1` (`glam::camera::rh::proj::directx`). `viewport`
+/// is in the units the result is wanted in (logical points for a HUD) and may be
+/// fractional.
+///
+/// Pass the camera that is drawn, not the simulated one: an interpolated camera
+/// differs from the last simulated one, and a mark projected with the latter lags
+/// the scene it marks.
+///
+/// Returns `None` for a viewport side that is not finite and positive, or for
+/// non-finite input.
+pub fn world_to_screen(view: Mat4, proj: Mat4, viewport: Vec2, world: Vec3) -> Option<ScreenPoint> {
+    let viewport_valid = viewport.is_finite() && viewport.cmpgt(Vec2::ZERO).all();
+    if !viewport_valid || !world.is_finite() || !view.is_finite() || !proj.is_finite() {
+        return None;
+    }
+    let clip = proj * view * world.extend(1.0);
+    if !clip.is_finite() {
+        return None;
+    }
+    if clip.w <= 0.0 {
+        return Some(ScreenPoint::Behind);
+    }
+    let ndc = clip.truncate() / clip.w;
+    let point = Vec2::new(
+        (ndc.x + 1.0) * 0.5 * viewport.x,
+        (1.0 - ndc.y) * 0.5 * viewport.y,
+    );
+    let in_view = ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0 && (0.0..=1.0).contains(&ndc.z);
+    Some(if in_view {
+        ScreenPoint::OnScreen(point)
+    } else {
+        ScreenPoint::OffScreen(point)
+    })
 }
 
 #[cfg(test)]

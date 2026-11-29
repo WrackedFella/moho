@@ -98,23 +98,33 @@ pub(crate) fn validate(shapes: &[ScreenShape]) -> Result<(), ScreenShapeError> {
 /// nothing.
 pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
     let painter = ctx.layer_painter(text::screen_layer());
-    let screen = ctx.content_rect();
+    // The screen the game was told (`UiShell::screen_points`), not `content_rect`, which egui
+    // quantises and so would shift a dot placed by `Anchor::offset_to`.
+    let screen = ctx
+        .input(|input| input.raw.screen_rect)
+        .unwrap_or_else(|| ctx.content_rect());
+    let feather = 1.0 / ctx.pixels_per_point();
     for placed in shapes.iter().filter(|placed| placed.alpha > 0.0) {
         let align = text::align(placed.anchor);
         let at = align.pos_in_rect(&screen) + egui::Vec2::from(placed.offset);
         match &placed.shape {
-            ShapeKind::Dot(dot) => painter.add(dot_shape(dot, placed.alpha, align, at)),
+            ShapeKind::Dot(dot) => painter.add(dot_shape(dot, placed.alpha, align, at, feather)),
         };
     }
 }
 
 /// One rounded rect over the dot's square, whose blur feathers the edge in points at the
-/// pass's scale.
+/// pass's scale; `feather` is one physical pixel in points, the least epaint feathers by.
+///
+/// epaint feathers a stroke thinner than the feathering past the rect's edge, by the feathering
+/// less the stroke's width, which would push the dot's outer fade out past `radius + rim / 2`;
+/// the rect is shrunk by that much so the outer fade ends there with or without a border.
 fn dot_shape(
     dot: &Dot,
     alpha: f32,
     align: egui::Align2,
     at: egui::Pos2,
+    feather: f32,
 ) -> egui::epaint::RectShape {
     let colour = |[r, g, b, a]: [u8; 4]| {
         egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
@@ -122,7 +132,13 @@ fn dot_shape(
     let stroke = dot.border.map_or(egui::Stroke::NONE, |border| {
         egui::Stroke::new(border.width, colour(border.color))
     });
-    let rect = align.anchor_size(at, egui::Vec2::splat(2.0 * dot.radius));
+    let feathering = dot.rim.max(feather);
+    let overshoot = dot.border.map_or(0.0, |border| {
+        (feathering - border.width).clamp(0.0, dot.radius)
+    });
+    let rect = align
+        .anchor_size(at, egui::Vec2::splat(2.0 * dot.radius))
+        .shrink(overshoot);
     // A corner radius of `u8::MAX` is clamped by epaint to half the side: a true circle.
     let mut shape = egui::epaint::RectShape::new(
         rect,
@@ -646,7 +662,9 @@ mod tests {
             );
         }
         assert!(
-            ring_vertices.iter().any(|d| *d >= 8.5),
+            // The border's outer edge is radius 8.5; epaint's polygon circle sits a few
+            // thousandths inside it (8.4976).
+            ring_vertices.iter().any(|d| *d >= 8.49),
             "the ring does not reach its radius: {ring_vertices:?}"
         );
         let outside_the_dot: Vec<[u8; 4]> = vertices(&frame)
@@ -665,7 +683,7 @@ mod tests {
             "no ring vertex has the full border colour: {outside_the_dot:?}"
         );
         for mesh in &frame.meshes {
-            for triangle in mesh.indices.chunks_exact(3) {
+            for triangle in mesh.indices.as_chunks::<3>().0 {
                 let corners =
                     [triangle[0], triangle[1], triangle[2]].map(|i| &mesh.vertices[i as usize]);
                 if corners.iter().all(|v| v.color[3] == 0) {
