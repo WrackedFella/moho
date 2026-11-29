@@ -2,7 +2,7 @@
 
 use crate::ballistics::{Ballistics, MIN_SPEED, RoundStats};
 use crate::stats::{Stat, Verb};
-use crate::weapon::RifleDef;
+use crate::weapon::FirearmDef;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -220,7 +220,7 @@ pub struct BackpackSpec {}
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemKind {
     /// A weapon.
-    Weapon(RifleDef),
+    Weapon(FirearmDef),
     /// A magazine.
     Magazine(MagazineSpec),
     /// A round.
@@ -377,7 +377,7 @@ struct RawItemDef {
     condition: Option<u8>,
     uses: Option<NonZeroU32>,
     weight: f32,
-    weapon: Option<RifleDef>,
+    weapon: Option<FirearmDef>,
     magazine: Option<MagazineSpec>,
     round: Option<RoundSpec>,
     rig: Option<RigSpec>,
@@ -455,7 +455,7 @@ impl TryFrom<RawItemDef> for ItemDef {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::weapon::{FireBehaviour, RifleDef};
+    use crate::weapon::{FireBehaviour, FirearmDef};
     use serde_json::{Value, json};
     use std::num::NonZeroU32;
 
@@ -704,7 +704,7 @@ mod tests {
         };
         assert_eq!(
             rifle,
-            RifleDef {
+            FirearmDef {
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,

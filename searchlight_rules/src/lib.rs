@@ -5,6 +5,7 @@ mod accuracy;
 mod ballistics;
 mod body;
 mod carried;
+mod firearm;
 mod grade;
 mod group;
 mod held_body;
@@ -17,7 +18,6 @@ mod magazine;
 mod mix;
 mod muzzle;
 mod posture;
-mod rifle;
 mod rig;
 mod stamina;
 mod stats;
@@ -40,6 +40,7 @@ pub use ballistics::{
 };
 pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
+pub use firearm::{Firearm, FirearmError, Shot};
 pub use grade::{Grade, GradeDials, UnknownGrade};
 pub use group::{
     CalloutKind, Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS,
@@ -67,11 +68,10 @@ pub use posture::{
     BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, PartPose, RoomCorner, Stance,
     StanceIntent, StanceKey, StanceTuning, blended_pose, lean_room, leaned_parts, pose, refused,
 };
-pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;
 pub use stamina::{SprintIntent, Stamina, StaminaTuning};
 pub use stats::{
     Contribution, PlayerDef, PlayerDefError, SourceLabel, Stat, UnknownItem, Verb,
     equipment_contributions, explain, resolve,
 };
-pub use weapon::{FireBehaviour, RifleDef, VelocityFactor, VelocityFactorError};
+pub use weapon::{FireBehaviour, FirearmDef, VelocityFactor, VelocityFactorError};

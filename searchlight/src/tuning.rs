@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn every_rifle_number_comes_from_the_kits_weapon() {
         let muzzle = searchlight_rules::MuzzleOffset::new(0.2, 0.15, 0.5).unwrap();
-        let weapon = RifleDef {
+        let weapon = FirearmDef {
             well: MagazineWell::new("test"),
             fire: FireBehaviour::SemiAuto,
             cooldown_ticks: 9,
@@ -471,7 +471,7 @@ mod tests {
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
         rig.stow(mag(17, 17)).unwrap();
         tuning(Kit {
-            weapon: RifleDef {
+            weapon: FirearmDef {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -498,7 +498,7 @@ mod tests {
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
         rig.stow(mag(17, 17)).unwrap();
         tuning(Kit {
-            weapon: RifleDef {
+            weapon: FirearmDef {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -614,7 +614,7 @@ mod tests {
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
         rig.stow(mag(17, 17)).unwrap();
         let kit = Kit {
-            weapon: RifleDef {
+            weapon: FirearmDef {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,

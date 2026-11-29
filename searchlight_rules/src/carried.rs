@@ -1,11 +1,11 @@
 //! Every item a loadout or a body's remains holds, by id: the one walk over their shape that
 //! load and the content setup share.
 
+use crate::firearm::Firearm;
 use crate::inventory::{Item, Remains};
 use crate::item::ItemId;
 use crate::loadout::Loadout;
 use crate::magazine::Magazine;
-use crate::rifle::Rifle;
 use crate::rig::Rig;
 
 /// An item id and how many of it are carried.
@@ -21,7 +21,7 @@ fn magazine_items(magazine: &Magazine, out: &mut Vec<Carried>) {
     );
 }
 
-fn rifle_items(rifle: &Rifle, weapon: &ItemId, out: &mut Vec<Carried>) {
+fn rifle_items(rifle: &Firearm, weapon: &ItemId, out: &mut Vec<Carried>) {
     out.push((weapon.clone(), 1));
     magazine_items(rifle.magazine(), out);
     out.extend(rifle.chamber().map(|round| (round.clone(), 1)));
@@ -111,7 +111,7 @@ mod tests {
     fn a_magazine_in_hand_during_a_hand_reload_is_still_carried() {
         use crate::test_support::{mag_of, rifle_well, rig_spec};
 
-        let rifle = Rifle::loaded(rifle_well(), mag_of("held", "rifle", 30, 10))
+        let rifle = Firearm::loaded(rifle_well(), mag_of("held", "rifle", 30, 10))
             .expect("the held magazine fits");
         let rig = Rig::new(id("rig"), &rig_spec(&[("rifle", 1)]));
         let mut loadout = Loadout::new(rifle, rig)

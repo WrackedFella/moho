@@ -1,13 +1,13 @@
 //! Starting kits: a rig, a rifle and magazines named by item id, resolved against item data.
 
 use crate::ballistics::{MIN_SPEED, RoundStats};
+use crate::firearm::Firearm;
 use crate::inventory::{AmmoBox, AmmoBoxError, Item, Remains};
 use crate::item::{ItemDef, ItemId, ItemKind, SlotKind};
 use crate::loadout::Loadout;
 use crate::magazine::Magazine;
-use crate::rifle::Rifle;
 use crate::rig::Rig;
-use crate::weapon::RifleDef;
+use crate::weapon::FirearmDef;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -68,7 +68,7 @@ pub struct KitDef {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kit {
     /// The weapon's definition.
-    pub weapon: RifleDef,
+    pub weapon: FirearmDef,
     /// The rifle and rig, ready to play.
     pub loadout: Loadout,
     /// The ballistics and damage of every round the kit names.
@@ -274,7 +274,7 @@ impl KitDef {
 
         let loaded = &self.loaded;
         let in_hand = build(&mut rounds, &loaded.magazine, &loaded.round, loaded.rounds)?;
-        let rifle = Rifle::loaded(weapon.well.clone(), in_hand).map_err(|_| {
+        let rifle = Firearm::loaded(weapon.well.clone(), in_hand).map_err(|_| {
             KitError::MagazineDoesNotFit {
                 magazine: loaded.magazine.clone(),
                 weapon: self.weapon.clone(),
@@ -364,7 +364,7 @@ impl KitDef {
 /// [`KitError::TooSlowFromWeapon`] when it is at or below [`MIN_SPEED`].
 pub fn check_launch(
     weapon_id: &ItemId,
-    weapon: &RifleDef,
+    weapon: &FirearmDef,
     round_id: &ItemId,
     stats: &RoundStats,
 ) -> Result<(), KitError> {
@@ -389,8 +389,8 @@ pub fn check_launch(
 
 /// What a kit resolves to before it is a player's loadout or an enemy's remains.
 struct Parts {
-    weapon: RifleDef,
-    rifle: Rifle,
+    weapon: FirearmDef,
+    rifle: Firearm,
     rig: Rig,
     carried: Vec<Item>,
     rounds: BTreeMap<ItemId, RoundStats>,
@@ -403,7 +403,7 @@ mod tests {
     use crate::inventory::Item;
     use crate::item::{ItemDef, ItemId, MagazineWell};
     use crate::test_support::id;
-    use crate::weapon::{FireBehaviour, RifleDef, VelocityFactor};
+    use crate::weapon::{FireBehaviour, FirearmDef, VelocityFactor};
     use serde_json::{Value, json};
     use std::collections::{BTreeMap, HashMap};
 
@@ -517,7 +517,7 @@ mod tests {
 
         assert_eq!(
             kit.weapon,
-            RifleDef {
+            FirearmDef {
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,

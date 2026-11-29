@@ -2576,7 +2576,7 @@ impl SearchlightSim {
         &self.held_body_tuning
     }
 
-    pub fn rifle(&self) -> &Rifle {
+    pub fn rifle(&self) -> &Firearm {
         self.loadout.rifle()
     }
 
@@ -2860,7 +2860,7 @@ mod tests {
         rifle_from, room, run_until_hit, run_until_settled, set_round_damage, test_config,
     };
 
-    fn rifle_with(rounds: u32) -> Rifle {
+    fn rifle_with(rounds: u32) -> Firearm {
         rifle_from(mag(30, rounds))
     }
 
@@ -2961,7 +2961,7 @@ mod tests {
         }
     }
 
-    fn arena_sim(rifle: Rifle, spares: Vec<Magazine>) -> SearchlightSim {
+    fn arena_sim(rifle: Firearm, spares: Vec<Magazine>) -> SearchlightSim {
         SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], test_config(rifle, spares))
     }
 
@@ -3263,7 +3263,7 @@ mod tests {
     }
 
     fn charging_sim(
-        rifle: Rifle,
+        rifle: Firearm,
         spares: Vec<Magazine>,
         reload_ticks: u32,
         charge_ticks: u32,
@@ -9099,7 +9099,7 @@ mod tests {
     }
 
     /// A sim on a flat floor knowing the test rounds, carrying `inventory`.
-    fn loading_sim(rifle: Rifle, spares: Vec<Magazine>, inventory: Vec<Item>) -> SearchlightSim {
+    fn loading_sim(rifle: Firearm, spares: Vec<Magazine>, inventory: Vec<Item>) -> SearchlightSim {
         let mut config = with_round_defs(test_config(rifle, spares));
         config.loadout = config.loadout.with_inventory(inventory);
         SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
@@ -9530,7 +9530,7 @@ mod tests {
     /// A sim on open ground whose rig holds `spares` and whose inventory holds `inventory`, with
     /// the given reload and charge times.
     fn hand_reload_sim(
-        rifle: Rifle,
+        rifle: Firearm,
         spares: Vec<Magazine>,
         inventory: Vec<Item>,
         times: (u32, u32),
@@ -12258,7 +12258,7 @@ mod adversarial_tests {
         DT, flat_floor, mag, rifle_from, run_until_hit, run_until_settled, test_config,
     };
 
-    fn rifle_with(rounds: u32) -> Rifle {
+    fn rifle_with(rounds: u32) -> Firearm {
         rifle_from(mag(30, rounds))
     }
 

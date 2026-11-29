@@ -1,8 +1,8 @@
 //! What is carried: instances of items, a dead enemy's remains, and the places a move names.
 
+use crate::firearm::Firearm;
 use crate::item::{ItemId, RoundSpec};
 use crate::magazine::Magazine;
-use crate::rifle::Rifle;
 use crate::rig::Rig;
 use thiserror::Error;
 
@@ -73,7 +73,7 @@ impl AmmoBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     /// A rifle with the magazine in it.
-    Weapon(Rifle),
+    Weapon(Firearm),
     /// A magazine and the rounds in it.
     Magazine(Magazine),
     /// Rounds of one type in a box.

@@ -1,12 +1,12 @@
 //! One player's carried state: the rifle in hand, the rig that feeds it, the backpack worn and
 //! the inventory of everything else.
 
+use crate::firearm::{Firearm, Shot};
 use crate::inventory::{
     AmmoBox, HandReloadRefused, Item, MoveRefused, Place, Remains, Source, WearRefused,
 };
 use crate::item::{ItemDef, ItemId, ItemKind, RigSpec, SlotKind};
 use crate::magazine::Magazine;
-use crate::rifle::{Rifle, Shot};
 use crate::rig::Rig;
 use thiserror::Error;
 
@@ -95,7 +95,7 @@ enum Held {
 /// A rifle, the rig it reloads from, the backpack worn and the inventory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loadout {
-    rifle: Rifle,
+    rifle: Firearm,
     rig: Rig,
     backpack: Option<ItemId>,
     inventory: Vec<Item>,
@@ -106,7 +106,7 @@ pub struct Loadout {
 impl Loadout {
     /// A loadout of `rifle` and `rig`, with no backpack and an empty inventory.
     #[must_use]
-    pub fn new(rifle: Rifle, rig: Rig) -> Self {
+    pub fn new(rifle: Firearm, rig: Rig) -> Self {
         Self {
             rifle,
             rig,
@@ -415,7 +415,7 @@ impl Loadout {
 
     /// The rifle in hand.
     #[must_use]
-    pub fn rifle(&self) -> &Rifle {
+    pub fn rifle(&self) -> &Firearm {
         &self.rifle
     }
 
@@ -524,16 +524,16 @@ impl Loadout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::firearm::{Firearm, Shot};
     use crate::item::ItemId;
     use crate::magazine::Magazine;
-    use crate::rifle::{Rifle, Shot};
     use crate::rig::Rig;
     use crate::stats::{Stat, equipment_contributions, resolve};
     use crate::test_support::{id, mag_of, rifle_well};
     use proptest::prelude::*;
 
-    fn rifle_with(magazine: Magazine) -> Rifle {
-        Rifle::loaded(rifle_well(), magazine).expect("the test magazine fits the rifle")
+    fn rifle_with(magazine: Magazine) -> Firearm {
+        Firearm::loaded(rifle_well(), magazine).expect("the test magazine fits the rifle")
     }
 
     /// A loadout with `magazine` in the rifle and one rig slot per `layout` entry.
