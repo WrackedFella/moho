@@ -1696,9 +1696,15 @@ mod tests {
     #[test]
     fn load_one_of_the_last_round_removes_the_box_from_the_inventory() {
         let defs = ammo_defs();
+        let other = Item::Other(id("other"));
         let mut loadout = player(
             &[None],
-            vec![partial("m", 10), box_item("ball", 2), bandage()],
+            vec![
+                partial("m", 10),
+                box_item("ball", 2),
+                bandage(),
+                other.clone(),
+            ],
         );
 
         let first = loadout.load_one(Source::Inventory(0), 1, |item| defs.get(item));
@@ -1708,12 +1714,31 @@ mod tests {
         assert_eq!(second, Ok(LoadStep::BoxEmptied));
         assert_eq!(
             loadout.inventory(),
-            [partial_loaded("m", 10, "ball", 2), bandage()]
+            [partial_loaded("m", 10, "ball", 2), bandage(), other],
+            "the items after the box keep their order"
         );
     }
 
-    /// A 30-round magazine item `item` holding `rounds` of `base` with `added` rounds of `round`
-    /// loaded on top.
+    #[test]
+    fn load_one_of_the_last_round_into_the_last_free_place_reports_box_emptied_and_removes_the_box()
+    {
+        let defs = ammo_defs();
+        let mut loadout = player(
+            &[None],
+            vec![partial("m", 29), box_item("ball", 1), bandage()],
+        );
+
+        let step = loadout.load_one(Source::Inventory(0), 1, |item| defs.get(item));
+
+        assert_eq!(step, Ok(LoadStep::BoxEmptied));
+        assert_eq!(
+            loadout.inventory(),
+            [partial_loaded("m", 29, "ball", 1), bandage()]
+        );
+    }
+
+    /// A 30-round magazine item `item` holding `rounds` of `ball`, with `added` rounds of
+    /// `round` loaded on top.
     fn partial_loaded(item: &str, rounds: u32, round: &str, added: u32) -> Item {
         let mut magazine = mag_of(item, "rifle", 30, rounds);
         for _ in 0..added {
@@ -1729,7 +1754,6 @@ mod tests {
             boxed in 1u32..=20,
         ) {
             let free = 30 - held;
-            prop_assume!(boxed != free);
             let defs = ammo_defs();
             let mut loadout = player(&[None], vec![partial("m", held), box_item("ball", boxed)]);
 
@@ -1750,7 +1774,7 @@ mod tests {
                 panic!("the magazine stays first: {:?}", loadout.inventory());
             };
             prop_assert_eq!(magazine.rounds(), held + moved);
-            if boxed < free {
+            if boxed <= free {
                 prop_assert_eq!(last, LoadStep::BoxEmptied);
                 prop_assert_eq!(loadout.inventory().len(), 1);
             } else {

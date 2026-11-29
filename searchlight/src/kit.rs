@@ -1065,6 +1065,36 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20 
     }
 
     #[test]
+    fn the_shipped_items_define_ball_and_armor_piercing_rounds_with_boxes_of_twenty() {
+        use searchlight_rules::Caliber;
+
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+        let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
+        let round = |id: &str| match &items
+            .require(id)
+            .unwrap_or_else(|e| panic!("the shipped items lack {id}: {e}"))
+            .kind
+        {
+            ItemKind::Round(spec) => spec.clone(),
+            other => panic!("{id} is not a round: {other:?}"),
+        };
+
+        let ball = round("round_rifle_ball");
+        let armor_piercing = round("round_rifle_ap");
+
+        assert_eq!(ball.box_size, 20);
+        assert_eq!(armor_piercing.box_size, 20);
+        assert_eq!(armor_piercing.caliber, Caliber::new("5.56x45"));
+        assert_eq!(armor_piercing.caliber, ball.caliber);
+        assert!(
+            armor_piercing.damage > ball.damage,
+            "{} against {}",
+            armor_piercing.damage,
+            ball.damage
+        );
+    }
+
+    #[test]
     fn a_mod_round_in_a_carried_box_loads_and_hits_for_its_damage() {
         use crate::input::{InventoryCommand, SearchlightCommand};
         use crate::sim::{Feedback, SearchlightSim, dummy_hit_volumes};
@@ -1073,7 +1103,15 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20 
         use glam::Vec3;
         use searchlight_rules::{BodyPart, GravityScale, Source};
 
-        let items = items_toml().replace("damage = 30 }", "damage = 30, box_size = 20 }");
+        let items = format!(
+            "{RIFLE}\n\
+            [mag_rifle]\nclass = \"gear\"\nsize = [1, 2]\nweight = 0.25\n\
+            magazine = {{ well = \"rifle\", caliber = \"5.56x45\", capacity = 30, slot = \"rifle\" }}\n\
+            [round_ball]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\n\
+            round = {{ caliber = \"5.56x45\", muzzle_velocity = 940.0, drag = 1.0, damage = 30, box_size = 20 }}\n\
+            [rig_chest]\nclass = \"gear\"\nsize = [3, 2]\nweight = 1.0\n\
+            rig = {{ magazine_slots = {{ rifle = 3 }} }}\n"
+        );
         let mod_items = "[round_mod]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.02\n\
             round = { caliber = \"5.56x45\", muzzle_velocity = 800.0, drag = 0.0, damage = 77, box_size = 10 }\n";
         let mod_kit = "[start]\nrig = \"rig_chest\"\nweapon = \"rifle\"\n\

@@ -1402,6 +1402,14 @@ mod tests {
         };
         assert_eq!(held.round(), &id("round_ball"));
         assert_eq!(held.count(), 15);
+        let (remains, _) = def
+            .resolve_remains(|item| items.get(item))
+            .expect("an enemy kit with a box of 15 resolves");
+        let [Item::Weapon(_), Item::AmmoBox(enemy_box)] = remains.carried.as_slice() else {
+            panic!("expected the rifle then one box, got {:?}", remains.carried);
+        };
+        assert_eq!(enemy_box.round(), &id("round_ball"));
+        assert_eq!(enemy_box.count(), 15);
     }
 
     #[test]

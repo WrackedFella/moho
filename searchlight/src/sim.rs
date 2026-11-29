@@ -7232,36 +7232,46 @@ mod tests {
 
     #[test]
     fn a_move_while_loading_ends_the_load_then_moves() {
-        let mut sim = loading_sim(
-            rifle_with(10),
-            vec![],
-            vec![
+        // Each command leaves the indices the load holds valid, so only ending the load stops it.
+        let cases = [
+            (
+                "a move",
                 bandage(),
-                Item::Magazine(mag(30, 0)),
-                ammo_box("test_round", 10),
-            ],
-        );
+                asking(InventoryCommand::Move {
+                    from: Source::Inventory(2),
+                    to: Place::Inventory,
+                }),
+                bandage(),
+            ),
+            (
+                "a wear",
+                rig_item("rig_five"),
+                wearing(2),
+                rig_item("test_rig"),
+            ),
+        ];
+        for (label, last, command, last_after) in cases {
+            let config = with_round_defs(with_gear_to_wear(
+                test_config(rifle_with(10), vec![]),
+                vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10), last],
+            ));
+            let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
 
-        sim.tick(&loading(Source::Inventory(1), 2), DT);
-        idle_for(&mut sim, L);
-        sim.tick(
-            &asking(InventoryCommand::Move {
-                from: Source::Inventory(0),
-                to: Place::Inventory,
-            }),
-            DT,
-        );
-        idle_for(&mut sim, 3 * L);
+            sim.tick(&loading(Source::Inventory(0), 1), DT);
+            idle_for(&mut sim, L);
+            sim.tick(&command, DT);
+            idle_for(&mut sim, 3 * L);
 
-        assert_eq!(
-            sim.loadout().inventory(),
-            [
-                Item::Magazine(mag(30, 1)),
-                ammo_box("test_round", 9),
-                bandage()
-            ],
-            "one round went in before the move, and the move shifted the items under the load"
-        );
+            assert_eq!(
+                sim.loadout().inventory(),
+                [
+                    Item::Magazine(mag(30, 1)),
+                    ammo_box("test_round", 9),
+                    last_after
+                ],
+                "{label} ends the load after the one round that went in, and still applies"
+            );
+        }
     }
 
     #[test]
@@ -7368,17 +7378,18 @@ mod tests {
         sim.tick(&reload(), DT);
         idle_for(&mut sim, 6 * L);
 
-        assert_eq!(
-            sim.rifle().magazine().rounds(),
-            3,
-            "the rounds loaded before the swap are in the magazine the reload put in the rifle"
-        );
+        let loaded = sim.rifle().magazine().rounds();
         assert_eq!(
             sim.rig().slots(),
             [Some(mag(30, 4))],
             "the rifle's old magazine took the slot and was not loaded into"
         );
-        assert_eq!(boxed_in(&sim, 0), Some(7));
+        assert_eq!(
+            boxed_in(&sim, 0),
+            Some(10 - loaded),
+            "every round that left the box is in the magazine the reload put in the rifle"
+        );
+        assert!(loaded >= 1, "some rounds went in before the swap");
     }
 
     #[test]

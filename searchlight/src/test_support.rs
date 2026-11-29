@@ -309,11 +309,15 @@ pub(crate) fn round_spec(caliber: &str, box_size: u32) -> RoundSpec {
     .expect("a round section names its box size")
 }
 
-/// A round item definition of `caliber`, weightless, with boxes of [`TEST_BOX_SIZE`].
-pub(crate) fn round_def(caliber: &str) -> ItemDef {
+/// A round item definition of `caliber` doing `damage`, weightless, with boxes of
+/// [`TEST_BOX_SIZE`].
+pub(crate) fn round_def(caliber: &str, damage: u32) -> ItemDef {
     ItemDef {
         class: ItemClass::Consumable,
-        kind: ItemKind::Round(round_spec(caliber, TEST_BOX_SIZE)),
+        kind: ItemKind::Round(RoundSpec {
+            damage,
+            ..round_spec(caliber, TEST_BOX_SIZE)
+        }),
         ..weighing(0.0)
     }
 }
@@ -345,15 +349,15 @@ pub(crate) fn with_round_defs(mut config: SimConfig) -> SimConfig {
     config
         .rounds
         .insert(ItemId::new("test_round_ap"), stats(55));
-    for (name, caliber) in [
-        ("test_round", "test"),
-        ("test_round_ap", "test"),
-        ("test_round_other", "other"),
+    for (name, caliber, damage) in [
+        ("test_round", "test", 30),
+        ("test_round_ap", "test", 55),
+        ("test_round_other", "other", 30),
     ] {
         config
             .carry
             .items
-            .insert(ItemId::new(name), round_def(caliber));
+            .insert(ItemId::new(name), round_def(caliber, damage));
     }
     config
 }

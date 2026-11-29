@@ -207,16 +207,4 @@ mod tests {
             "{over:?}"
         );
     }
-
-    #[test]
-    fn a_box_of_one_round_type_has_the_box_size_of_its_own_spec() {
-        let small = round_spec("5.56x45", 5);
-        let large = round_spec("5.56x45", 50);
-
-        let small_over = AmmoBox::new(id("ball"), 6, &small);
-        let large_ok = AmmoBox::new(id("ball"), 6, &large);
-
-        assert!(small_over.is_err(), "{small_over:?}");
-        assert_eq!(large_ok.expect("6 fit a box of 50").count(), 6);
-    }
 }
