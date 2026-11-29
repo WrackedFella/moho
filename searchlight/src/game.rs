@@ -1488,6 +1488,11 @@ impl SearchlightGame {
             return;
         }
         let sim = self.mode.sim();
+        // A tick between the last frame and this pick may have emptied a box and shifted the rows.
+        if sim.loadout().inventory().len() != self.shown_inventory_len {
+            tracing::debug!("load dropped: the inventory changed since its rows were shown");
+            return;
+        }
         let row = |row: u32| usize::try_from(row).expect("a row index fits usize");
         match inventory::load_command(
             sim.loadout(),
@@ -10046,6 +10051,45 @@ mod tests {
             })
             .collect();
         assert_eq!(rounds, [1, 0, 0], "no other magazine was loaded");
+    }
+
+    #[test]
+    fn a_held_load_ends_when_the_box_empties_on_a_tick_with_no_frame_after_it() {
+        use crate::test_support::{LOAD_TICKS, ammo_box};
+
+        let (mut game, mut clock) = gear_screen_carrying(vec![
+            Item::Magazine(mag(30, 0)),
+            ammo_box("test_round", 1),
+            Item::Magazine(mag(30, 0)),
+            Item::Magazine(mag(30, 5)),
+            ammo_box("test_round", 5),
+        ]);
+        pick_load_on_the_focused_row(&mut game);
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        tick_and_frame(&mut game, &mut clock);
+        gear_keys(&mut game, &[Key::ArrowDown]);
+        pick_load_on_the_focused_row(&mut game);
+        for _ in 0..LOAD_TICKS - 1 {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        // The emptying tick, with input answered before the next frame refreshes the rows.
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        assert_eq!(game.sim().loadout().inventory().len(), 4, "the box emptied");
+
+        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+
+        assert!(
+            matches!(
+                command.inventory,
+                None | Some(InventoryCommand::Load {
+                    magazine: Source::Inventory(1),
+                    from: 3
+                })
+            ),
+            "the pick on the moved magazine never loads another: got {:?}",
+            command.inventory
+        );
     }
 
     #[test]
