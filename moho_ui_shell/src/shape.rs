@@ -111,14 +111,148 @@ pub(crate) fn validate(shapes: &[ScreenShape]) -> Result<(), ScreenShapeError> {
                 alpha: shape.alpha,
             });
         }
+        if !shape.clip.is_none_or(ScreenRect::is_finite) {
+            return Err(ScreenShapeError::BadClip { index });
+        }
         match &shape.shape {
             ShapeKind::Dot(dot) if !dot.is_drawable() => {
                 return Err(ScreenShapeError::BadDot { index });
             }
-            ShapeKind::Dot(_) | ShapeKind::Polygon(_) => {}
+            ShapeKind::Dot(_) => {}
+            ShapeKind::Polygon(polygon) => {
+                Outline::new(polygon).map_err(|fault| match fault {
+                    Fault::NotConvex => ScreenShapeError::NotConvex { index },
+                    Fault::BorderTooDeep => ScreenShapeError::BorderTooDeep { index },
+                })?;
+            }
         }
     }
     Ok(())
+}
+
+/// Why a polygon cannot be drawn.
+#[derive(Debug)]
+enum Fault {
+    NotConvex,
+    BorderTooDeep,
+}
+
+/// A polygon's drawn geometry, relative to its origin: the outline wound clockwise on screen and
+/// the path the inset border strokes.
+struct Outline {
+    points: Vec<egui::Pos2>,
+    border: Option<Vec<egui::Pos2>>,
+}
+
+impl Outline {
+    /// Turns the polygon into its drawn geometry, or says why it has none.
+    ///
+    /// The outline needs 3 or more finite points with no zero-length edge, every turn the same
+    /// way (a straight continuation is allowed, a reversal is not) and the turns summing to one
+    /// full turn, which a star's do not. The border needs its offset edges to keep their
+    /// direction.
+    fn new(polygon: &Polygon) -> Result<Self, Fault> {
+        let wound = Self::wound(&polygon.points)?;
+        let border = polygon
+            .border
+            .map(|border| Self::inset_path(&wound, border))
+            .transpose()?;
+        Ok(Self {
+            points: wound
+                .iter()
+                .map(|p| egui::pos2(p[0] as f32, p[1] as f32))
+                .collect(),
+            border: border.map(|path| {
+                path.iter()
+                    .map(|p| egui::pos2(p[0] as f32, p[1] as f32))
+                    .collect()
+            }),
+        })
+    }
+
+    /// The points as `f64`, wound so every turn is positive (clockwise with y down), once
+    /// checked to be a convex outline.
+    fn wound(points: &[[f32; 2]]) -> Result<Vec<[f64; 2]>, Fault> {
+        let count = points.len();
+        if count < 3 || !points.iter().flatten().all(|c| c.is_finite()) {
+            return Err(Fault::NotConvex);
+        }
+        let mut wide: Vec<[f64; 2]> = points
+            .iter()
+            .map(|p| [f64::from(p[0]), f64::from(p[1])])
+            .collect();
+        let edge = |i: usize| {
+            let (a, b) = (wide[i], wide[(i + 1) % count]);
+            [b[0] - a[0], b[1] - a[1]]
+        };
+        let mut total = 0.0;
+        let mut turns = Vec::with_capacity(count);
+        for i in 0..count {
+            let (e, next) = (edge(i), edge((i + 1) % count));
+            if e == [0.0, 0.0] {
+                return Err(Fault::NotConvex);
+            }
+            let (cross, dot) = (
+                e[0] * next[1] - e[1] * next[0],
+                e[0] * next[0] + e[1] * next[1],
+            );
+            // A reversal on itself has no side to turn to.
+            if cross == 0.0 && dot < 0.0 {
+                return Err(Fault::NotConvex);
+            }
+            let turn = cross.atan2(dot);
+            total += turn;
+            turns.push(turn);
+        }
+        let side = total.signum();
+        let full_turn = (total.abs() - std::f64::consts::TAU).abs() <= 1e-6;
+        if !full_turn || turns.iter().any(|turn| turn * side < 0.0) {
+            return Err(Fault::NotConvex);
+        }
+        if total < 0.0 {
+            wide.reverse();
+        }
+        Ok(wide)
+    }
+
+    /// The closed path `width` thick strokes so its outer edge runs `inset` inside `outline`:
+    /// each edge offset inward by `inset + width / 2`, neighbours joined at their intersection.
+    fn inset_path(outline: &[[f64; 2]], border: InsetBorder) -> Result<Vec<[f64; 2]>, Fault> {
+        // A border that is not a finite, non-negative width at a finite, non-negative inset has
+        // no path to stroke; the only error that names a border is the depth one.
+        let finite_non_negative = |value: f32| value.is_finite() && value >= 0.0;
+        if !(finite_non_negative(border.width) && finite_non_negative(border.inset)) {
+            return Err(Fault::BorderTooDeep);
+        }
+        let depth = f64::from(border.inset) + f64::from(border.width) / 2.0;
+        let count = outline.len();
+        // The inward normal of edge `i`: the interior lies to the left of a positive turn.
+        let normal = |i: usize| {
+            let (a, b) = (outline[i], outline[(i + 1) % count]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let length = dx.hypot(dy);
+            [-dy / length, dx / length]
+        };
+        let path: Vec<[f64; 2]> = (0..count)
+            .map(|i| {
+                let (before, after) = (normal((i + count - 1) % count), normal(i));
+                let scale = depth / (1.0 + before[0] * after[0] + before[1] * after[1]);
+                [
+                    outline[i][0] + (before[0] + after[0]) * scale,
+                    outline[i][1] + (before[1] + after[1]) * scale,
+                ]
+            })
+            .collect();
+        for i in 0..count {
+            let (a, b) = (outline[i], outline[(i + 1) % count]);
+            let (p, q) = (path[i], path[(i + 1) % count]);
+            let along = (b[0] - a[0]) * (q[0] - p[0]) + (b[1] - a[1]) * (q[1] - p[1]);
+            if along <= 0.0 {
+                return Err(Fault::BorderTooDeep);
+            }
+        }
+        Ok(path)
+    }
 }
 
 /// Paints `shapes`, which passed `validate`, on the background layer; a shape at alpha 0 paints
@@ -132,6 +266,9 @@ pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
         .unwrap_or_else(|| ctx.content_rect());
     let feather = 1.0 / ctx.pixels_per_point();
     for placed in shapes.iter().filter(|placed| placed.alpha > 0.0) {
+        let Some(painter) = text::clipped(&painter, screen, placed.clip) else {
+            continue;
+        };
         let align = text::align(placed.anchor);
         let at = align.pos_in_rect(&screen) + egui::Vec2::from(placed.offset);
         match &placed.shape {
@@ -142,8 +279,43 @@ pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
                     painter.add(border);
                 }
             }
-            ShapeKind::Polygon(_) => {}
+            ShapeKind::Polygon(polygon) => {
+                let outline =
+                    Outline::new(polygon).expect("validate admits only drawable polygons");
+                paint_polygon(&painter, polygon, &outline, placed.alpha, align, at);
+            }
         }
+    }
+}
+
+/// The convex fill, and the border stroked over it when the polygon has one, with the outline's
+/// bounding box placed at `at` by `align`.
+fn paint_polygon(
+    painter: &egui::Painter,
+    polygon: &Polygon,
+    outline: &Outline,
+    alpha: f32,
+    align: egui::Align2,
+    at: egui::Pos2,
+) {
+    let colour = |[r, g, b, a]: [u8; 4]| {
+        egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
+    };
+    let bounds = egui::Rect::from_points(&outline.points);
+    let shift = align.anchor_size(at, bounds.size()).min - bounds.min;
+    let moved = |points: &[egui::Pos2]| points.iter().map(|p| *p + shift).collect::<Vec<_>>();
+    painter.add(egui::epaint::PathShape::convex_polygon(
+        moved(&outline.points),
+        colour(polygon.fill),
+        egui::Stroke::NONE,
+    ));
+    if let (Some(border), Some(path)) = (polygon.border, &outline.border)
+        && border.width > 0.0
+    {
+        painter.add(egui::epaint::PathShape::closed_line(
+            moved(path),
+            egui::Stroke::new(border.width, colour(border.color)),
+        ));
     }
 }
 

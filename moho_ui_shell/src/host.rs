@@ -41,6 +41,11 @@ pub struct UiShell<G, A> {
     texts: Vec<ScreenText>,
     images: ScreenImages,
     shapes: Vec<ScreenShape>,
+    /// Texture uploads and frees from a pass `text_width` ran ahead of any frame, for the next
+    /// `ui_frame` to deliver first. Held as plain lists because dropping an unapplied egui
+    /// `TexturesDelta` panics.
+    kept_set: Vec<(egui::TextureId, egui::epaint::ImageDelta)>,
+    kept_free: Vec<egui::TextureId>,
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -64,6 +69,8 @@ impl<G, A> UiShell<G, A> {
             texts: Vec::new(),
             images: ScreenImages::default(),
             shapes: Vec::new(),
+            kept_set: Vec::new(),
+            kept_free: Vec::new(),
         }
     }
 
@@ -188,8 +195,57 @@ impl<G, A> UiShell<G, A> {
     /// # Errors
     ///
     /// [`TextWidthError::BadSize`] when `size` is not finite and positive.
-    pub fn text_width(&mut self, _text: &str, _size: f32) -> Result<f32, TextWidthError> {
-        Ok(0.0)
+    ///
+    /// egui caches each laid-out line, so measuring the same line every frame is cheap; many
+    /// distinct strings measured per frame grow that cache.
+    pub fn text_width(&mut self, text: &str, size: f32) -> Result<f32, TextWidthError> {
+        if !(size.is_finite() && size > 0.0) {
+            return Err(TextWidthError::BadSize { size });
+        }
+        self.warm_up_fonts();
+        let galley = self.context.fonts_mut(|fonts| {
+            fonts.layout_no_wrap(
+                text.to_owned(),
+                egui::FontId::proportional(size),
+                egui::Color32::WHITE,
+            )
+        });
+        Ok(galley.size().x)
+    }
+
+    /// egui has no fonts until a pass has run, and `ui_frame` runs none while nothing is queued,
+    /// so the first measurement runs one empty pass at the screen's size and scale and keeps its
+    /// texture uploads for the next frame.
+    fn warm_up_fonts(&mut self) {
+        if self.context.cumulative_pass_nr() > 0 {
+            return;
+        }
+        let [width, height] = self.screen_points();
+        let scale = self
+            .window
+            .as_ref()
+            .map_or(1.0, |w| w.scale_factor() as f32);
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, height),
+            )),
+            viewports: std::iter::once((
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    native_pixels_per_point: Some(scale),
+                    ..egui::ViewportInfo::default()
+                },
+            ))
+            .collect(),
+            ..egui::RawInput::default()
+        };
+        let mut output = self.context.run_ui(input, |_| {});
+        for (id, deltas) in output.textures_delta.set.drain() {
+            self.kept_set
+                .extend(deltas.into_iter().map(|delta| (id, delta)));
+        }
+        self.kept_free.extend(output.textures_delta.free.drain());
     }
 
     /// Paints the queued shapes, images, screen text, menu and console into `ctx`, which the
@@ -425,11 +481,17 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
         // Platform output is dropped: handing it to egui-winit would show the cursor the game
         // grabbed. Copy, IME and cursor icons in the console go with it.
         let primitives = context.tessellate(output.shapes, output.pixels_per_point);
-        Some(to_ui_frame(
-            &primitives,
-            output.textures_delta,
-            output.pixels_per_point,
-        ))
+        let mut textures = output.textures_delta;
+        // The kept uploads go ahead of this pass's, per texture.
+        let mut placed: std::collections::HashMap<egui::TextureId, usize> =
+            std::collections::HashMap::new();
+        for (id, delta) in std::mem::take(&mut self.kept_set) {
+            let position = placed.entry(id).or_default();
+            textures.set.entry(id).or_default().insert(*position, delta);
+            *position += 1;
+        }
+        textures.free.extend(std::mem::take(&mut self.kept_free));
+        Some(to_ui_frame(&primitives, textures, output.pixels_per_point))
     }
 }
 
@@ -1475,7 +1537,8 @@ mod tests {
         };
 
         let mut rects = Vec::new();
-        let output = ctx.run_ui(input, |ui| rects = text::paint(ui.ctx(), &texts));
+        let mut output = ctx.run_ui(input, |ui| rects = text::paint(ui.ctx(), &texts));
+        output.textures_delta.clear();
 
         assert!(!output.shapes.is_empty(), "the pass painted nothing");
         rects.pop().expect("one text, one rect")

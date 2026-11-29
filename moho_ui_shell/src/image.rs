@@ -99,6 +99,9 @@ impl ScreenImages {
                     alpha: placed.alpha,
                 });
             }
+            if !placed.clip.is_none_or(ScreenRect::is_finite) {
+                return Err(ScreenImageError::BadClip { index });
+            }
         }
         self.placed = images;
         Ok(())
@@ -125,7 +128,9 @@ impl ScreenImages {
                 egui::Vec2::from(placed.size),
             );
             let tint = egui::Color32::WHITE.gamma_multiply(placed.alpha);
-            painter.image(texture.id(), rect, full, tint);
+            if let Some(clipped) = text::clipped(&painter, screen, placed.clip) {
+                clipped.image(texture.id(), rect, full, tint);
+            }
         }
     }
 

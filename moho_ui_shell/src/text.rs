@@ -91,16 +91,42 @@ pub enum ScreenTextError {
 /// Checks the invariant `paint` relies on: egui asserts on a font size that is not finite and
 /// positive.
 pub(crate) fn validate(texts: &[ScreenText]) -> Result<(), ScreenTextError> {
-    match texts
-        .iter()
-        .position(|t| !(t.size.is_finite() && t.size > 0.0))
-    {
-        Some(index) => Err(ScreenTextError::BadSize {
-            index,
-            size: texts[index].size,
-        }),
-        None => Ok(()),
+    for (index, t) in texts.iter().enumerate() {
+        if !(t.size.is_finite() && t.size > 0.0) {
+            return Err(ScreenTextError::BadSize {
+                index,
+                size: t.size,
+            });
+        }
+        if !t.clip.is_none_or(ScreenRect::is_finite) {
+            return Err(ScreenTextError::BadClip { index });
+        }
     }
+    Ok(())
+}
+
+impl ScreenRect {
+    /// Whether every side is finite, which `clipped` relies on.
+    pub(crate) fn is_finite(self) -> bool {
+        self.min
+            .iter()
+            .chain(&self.max)
+            .all(|side| side.is_finite())
+    }
+}
+
+/// `painter` limited to `clip` within `screen`; `None` when that leaves no area, so the element
+/// draws nothing. A missing clip leaves `painter` as it is.
+pub(crate) fn clipped(
+    painter: &egui::Painter,
+    screen: egui::Rect,
+    clip: Option<ScreenRect>,
+) -> Option<egui::Painter> {
+    let Some(clip) = clip else {
+        return Some(painter.clone());
+    };
+    let rect = egui::Rect::from_min_max(clip.min.into(), clip.max.into()).intersect(screen);
+    (rect.width() > 0.0 && rect.height() > 0.0).then(|| painter.with_clip_rect(rect))
 }
 
 /// The background layer game text and images paint on, under the console; within it, shapes
@@ -122,13 +148,18 @@ pub(crate) fn paint(ctx: &egui::Context, texts: &[ScreenText]) -> Vec<egui::Rect
         .map(|t| {
             let [r, g, b, a] = t.color;
             let align = align(t.anchor);
-            painter.text(
+            let colour = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+            let galley =
+                painter.layout_no_wrap(t.text.clone(), egui::FontId::proportional(t.size), colour);
+            let rect = align.anchor_size(
                 align.pos_in_rect(&screen) + egui::Vec2::from(t.offset),
-                align,
-                &t.text,
-                egui::FontId::proportional(t.size),
-                egui::Color32::from_rgba_unmultiplied(r, g, b, a),
-            )
+                galley.size(),
+            );
+            // A clipped-out text still occupies its rect, which callers lay out by.
+            if let Some(clipped) = clipped(&painter, screen, t.clip) {
+                clipped.galley(rect.min, galley, colour);
+            }
+            rect
         })
         .collect()
 }
