@@ -11242,6 +11242,182 @@ mod muzzle_tests {
         }
     }
 
+    /// A sim whose eye is level with the centre of dummy 0's torso, the player at the origin
+    /// facing +Z and the dummy standing on `z`, with a wall 3 m out behind it.
+    fn torso_level_sim_with_dummy_at(z: f32) -> SearchlightSim {
+        let mut config = config();
+        crate::test_support::set_eye_above_centre(&mut config, 0.25);
+        let behind = (Vec3::new(-5.0, 0.0, 3.0), Vec3::new(5.0, 4.0, 3.5));
+        settled(
+            world_with(&[FLOOR, behind]),
+            &[Vec3::new(0.0, 0.0, z)],
+            config,
+        )
+    }
+
+    #[test]
+    fn a_muzzle_inside_a_body_at_point_blank_hits_that_body_once_and_nothing_behind_it() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            // The torso's front face is 0.12 m short of the dummy's centre: 0.6 m from the eye.
+            let mut sim = torso_level_sim_with_dummy_at(0.72);
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(
+                hits(&feedback),
+                [(0, BodyPart::Torso)],
+                "{mode}: {feedback:?}"
+            );
+            assert_eq!(impacts(&feedback), [], "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_body_nearer_than_the_floor_but_beyond_the_muzzle_is_hit() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            // The torso's front face is 0.95 m out: past the muzzle (0.87 m), short of the 1 m
+            // floor, so the aim point is clamped to 1 m, inside the body.
+            let mut sim = torso_level_sim_with_dummy_at(1.07);
+
+            let feedback = shoot(&mut sim, simple);
+
+            assert_eq!(
+                hits(&feedback),
+                [(0, BodyPart::Torso)],
+                "{mode}: {feedback:?}"
+            );
+            assert_eq!(impacts(&feedback), [], "{mode}");
+        }
+    }
+
+    /// Fires from a view pitched by `pitch_delta` (clamped by the sim) standing in the open and
+    /// returns the first trace of the round when it flies, with all feedback until it landed.
+    fn fire_pitched(pitch_delta: f32, simple: bool) -> (Option<RoundTrace>, Vec<Feedback>) {
+        let mut sim = settled(world_with(&[FLOOR]), &[], config());
+        let look = SearchlightCommand {
+            movement: CharacterCommand {
+                pitch_delta,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&look, DT);
+        sim.drain_feedback();
+        sim.tick(&pull(simple), DT);
+        let first = sim.round_traces().first().copied();
+        let mut feedback = sim.drain_feedback();
+        for _ in 0..600 {
+            if sim.rounds_in_flight().is_empty() {
+                break;
+            }
+            sim.tick(&SearchlightCommand::default(), DT);
+            feedback.extend(sim.drain_feedback());
+        }
+        (first, feedback)
+    }
+
+    #[test]
+    fn looking_straight_down_the_round_strikes_the_floor_not_the_player() {
+        for (mode, simple) in [("simple", true), ("flight", false)] {
+            let (first, feedback) = fire_pitched(-10.0, simple);
+
+            if let Some(trace) = first {
+                assert!(
+                    trace.from.is_finite() && trace.heading.is_finite(),
+                    "{mode}: {trace:?}"
+                );
+            } else {
+                assert!(simple, "{mode}: no round flew");
+            }
+            let struck = impacts(&feedback);
+            assert_eq!(struck.len(), 1, "{mode}: {feedback:?}");
+            assert!(struck[0].is_finite(), "{mode}: {:?}", struck[0]);
+            assert!(
+                struck[0].y.abs() < 0.05,
+                "{mode}: not on the floor: {:?}",
+                struck[0]
+            );
+            assert!(
+                struck[0].x.abs() < 2.0 && struck[0].z.abs() < 2.0,
+                "{mode}: not below the player: {:?}",
+                struck[0]
+            );
+            assert_eq!(hits(&feedback), [], "{mode}");
+        }
+    }
+
+    #[test]
+    fn looking_straight_up_the_round_flies_with_a_finite_heading() {
+        let (first, _) = fire_pitched(10.0, false);
+
+        let trace = first.expect("a round flew");
+        assert!(trace.from.is_finite(), "{trace:?}");
+        assert!(
+            trace.heading.is_finite() && trace.heading.length() > 0.0,
+            "{trace:?}"
+        );
+        assert!(trace.heading.normalize().y > 0.99, "{trace:?}");
+    }
+
+    #[test]
+    fn looking_straight_up_a_simple_shot_is_finite_and_strikes_nothing() {
+        let (_, feedback) = fire_pitched(10.0, true);
+
+        assert!(feedback.contains(&Feedback::Fired), "{feedback:?}");
+        assert_eq!(impacts(&feedback), []);
+        assert_eq!(hits(&feedback), []);
+    }
+
+    #[test]
+    fn a_turned_and_fully_leaned_simple_shot_strikes_the_crosshair_point() {
+        let mut sim = settled(
+            world_with(&[
+                FLOOR,
+                (Vec3::new(10.0, 0.0, -10.0), Vec3::new(10.5, 4.0, 10.0)),
+            ]),
+            &[],
+            config(),
+        );
+        let turn_and_lean = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: std::f32::consts::FRAC_PI_2,
+                ..CharacterCommand::default()
+            },
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&turn_and_lean, DT);
+        let leaning = SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..40 {
+            sim.tick(&leaning, DT);
+        }
+        sim.drain_feedback();
+        assert_eq!(sim.player_lean().amount(), 1.0, "a full lean");
+        let eye = sim.player_eye();
+
+        sim.tick(
+            &SearchlightCommand {
+                fire: true,
+                simple: true,
+                ..leaning
+            },
+            DT,
+        );
+
+        let feedback = sim.drain_feedback();
+        let struck = impacts(&feedback);
+        assert_eq!(struck.len(), 1, "{feedback:?}");
+        let crosshair_point = Vec3::new(10.0, eye.y, eye.z);
+        assert!(
+            near(struck[0], crosshair_point, 0.01),
+            "struck {:?}, the crosshair is on {crosshair_point:?}",
+            struck[0]
+        );
+    }
+
     #[test]
     fn a_moving_shot_scatters_around_the_muzzle_to_crosshair_line() {
         let mut config = config();
