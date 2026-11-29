@@ -262,11 +262,13 @@ class = "weapon"
 size = [2, 5]
 condition = 100
 weight = 3.0
+name = "Rifle"
 [rifle.weapon]
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
 reload_ticks = 120
+muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 charge_ticks = 30
 "#;
 
@@ -276,24 +278,28 @@ class = "gear"
 size = [1, 2]
 magazine = { well = "rifle", caliber = "5.56x45", capacity = 30, slot = "rifle" }
 weight = 0.25
+name = "Rifle magazine"
 
 [round_ball]
 class = "consumable"
 size = [1, 1]
 round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30, box_size = 20 }
 weight = 0.01
+name = "Ball round"
 
 [rig_chest]
 class = "gear"
 size = [3, 2]
 rig = { magazine_slots = { rifle = 3 } }
 weight = 1.0
+name = "Chest rig"
 
 [crowbar]
 class = "tool"
 size = [1, 3]
 condition = 100
 weight = 2.0
+name = "Crowbar"
 "#;
 
     fn items_toml() -> String {
@@ -521,6 +527,51 @@ weight = 2.0
     }
 
     #[test]
+    fn every_shipped_item_has_a_name() {
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+        let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
+        let expected = [
+            ("rifle", "Rifle"),
+            ("mag_rifle", "Rifle magazine"),
+            ("round_rifle_ball", "5.56 ball round"),
+            ("rig_chest", "Chest rig"),
+            ("rig_assault", "Assault rig"),
+            ("backpack_small", "Small backpack"),
+            ("backpack_large", "Large backpack"),
+            ("backpack_frame", "Frame backpack"),
+            ("bandage", "Bandage"),
+            ("crowbar", "Crowbar"),
+        ];
+
+        let names: Vec<(&str, &str)> = expected
+            .iter()
+            .map(|(id, _)| {
+                let def = items.require(id).expect("the item is defined");
+                (*id, def.name.as_str())
+            })
+            .collect();
+
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn a_nameless_item_is_refused_naming_its_file_and_id() {
+        let nameless = items_toml().replace("name = \"Ball round\"\n", "");
+        let (dir, roots) = base_with(&nameless, &start_kit(2));
+
+        let Err(error) = load(&roots, START_KIT_ID) else {
+            panic!("an item without a name loaded");
+        };
+
+        let KitLoadError::Content(ContentError::Invalid { file, id, reason }) = &error else {
+            panic!("expected Invalid content, got {error:?}");
+        };
+        assert_eq!(file, &dir.path().join("items.toml"));
+        assert_eq!(id, "round_ball");
+        assert!(reason.contains("name"), "{reason}");
+    }
+
+    #[test]
     fn an_overfilled_start_kit_fails_naming_the_kit() {
         let (_dir, roots) = base_with(&items_toml(), &start_kit(4));
 
@@ -611,6 +662,7 @@ class = "gear"
 size = [1, 2]
 magazine = { well = "rifle", caliber = "5.56x45", capacity = 20, slot = "rifle" }
 weight = 0.2
+name = "Short rifle magazine"
 "#;
 
     #[test]
@@ -643,18 +695,21 @@ weight = 0.2
 class = "consumable"
 size = [1, 1]
 weight = 0.02
+name = "Heavy round"
 round = { caliber = "5.56x45", muzzle_velocity = 800.0, drag = 2.5, damage = 55, box_size = 20 }
 
 [bandage]
 class = "consumable"
 size = [1, 1]
 weight = 0.05
+name = "Bandage"
 uses = 1
 
 [backpack_small]
 class = "gear"
 size = [4, 4]
 weight = 0.9
+name = "Small backpack"
 backpack = {}
 "#;
 
@@ -709,6 +764,7 @@ class = "gear"
 size = [3, 3]
 rig = { magazine_slots = { rifle = 5 } }
 weight = 2.0
+name = "Assault rig"
 "#;
 
     #[test]
@@ -838,17 +894,20 @@ class = "weapon"
 size = [2, 4]
 condition = 100
 weight = 2.5
+name = "Carbine"
 [carbine.weapon]
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
 reload_ticks = 120
+muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 charge_ticks = 30
 
 [round_slow]
 class = "consumable"
 size = [1, 1]
 weight = 0.01
+name = "Slow round"
 round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }
 "#;
 
@@ -924,7 +983,7 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
             "charge_ticks = 30",
             "charge_ticks = 30\nmuzzle_velocity_factor = 1e10",
         );
-        let huge = "\n[round_huge]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 1e30, drag = 1.0, damage = 20, box_size = 20 }\n";
+        let huge = "\n[round_huge]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nname = \"Huge round\"\nround = { caliber = \"5.56x45\", muzzle_velocity = 1e30, drag = 1.0, damage = 20, box_size = 20 }\n";
         let enemy = "[enemy]\nrig = \"rig_chest\"\nweapon = \"carbine\"\nloaded = { magazine = \"mag_rifle\", round = \"round_huge\" }\n";
         let (_dir, roots) = base_with(
             &format!("{items}{CARBINE_AND_SLOW_ROUND}{huge}"),
@@ -1105,14 +1164,14 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
 
         let items = format!(
             "{RIFLE}\n\
-            [mag_rifle]\nclass = \"gear\"\nsize = [1, 2]\nweight = 0.25\n\
+            [mag_rifle]\nclass = \"gear\"\nsize = [1, 2]\nweight = 0.25\nname = \"Rifle magazine\"\n\
             magazine = {{ well = \"rifle\", caliber = \"5.56x45\", capacity = 30, slot = \"rifle\" }}\n\
-            [round_ball]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\n\
+            [round_ball]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nname = \"Ball round\"\n\
             round = {{ caliber = \"5.56x45\", muzzle_velocity = 940.0, drag = 1.0, damage = 30, box_size = 20 }}\n\
-            [rig_chest]\nclass = \"gear\"\nsize = [3, 2]\nweight = 1.0\n\
+            [rig_chest]\nclass = \"gear\"\nsize = [3, 2]\nweight = 1.0\nname = \"Chest rig\"\n\
             rig = {{ magazine_slots = {{ rifle = 3 }} }}\n"
         );
-        let mod_items = "[round_mod]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.02\n\
+        let mod_items = "[round_mod]\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.02\nname = \"Mod round\"\n\
             round = { caliber = \"5.56x45\", muzzle_velocity = 800.0, drag = 0.0, damage = 77, box_size = 10 }\n";
         let mod_kit = "[start]\nrig = \"rig_chest\"\nweapon = \"rifle\"\n\
             loaded = { magazine = \"mag_rifle\", round = \"round_ball\", rounds = 0 }\n\

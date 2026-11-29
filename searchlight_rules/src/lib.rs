@@ -1,11 +1,12 @@
 //! Platform-free rules for the FPS line: items, magazine, rifle, loadout, body damage, lean, accuracy,
-//! enemy grades and the grade mix of each wave.
+//! enemy grades, the grade mix of each wave and the groups enemies wake in.
 
 mod accuracy;
 mod ballistics;
 mod body;
 mod carried;
 mod grade;
+mod group;
 mod held_body;
 mod inventory;
 mod item;
@@ -14,6 +15,7 @@ mod load;
 mod loadout;
 mod magazine;
 mod mix;
+mod muzzle;
 mod posture;
 mod rifle;
 mod rig;
@@ -30,6 +32,10 @@ pub use ballistics::{
 pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
 pub use grade::{Grade, GradeDials, UnknownGrade};
+pub use group::{
+    Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS, PlayerSlot,
+    Wake, WakeTuning, group_sizes,
+};
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
 pub use inventory::{
     AmmoBox, AmmoBoxError, Item, MoveRefused, Place, Remains, Source, WearRefused,
@@ -41,11 +47,12 @@ pub use item::{
 pub use kit::check_launch;
 pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine};
 pub use load::{
-    LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state,
+    LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state, weigh,
 };
 pub use loadout::{LoadRefused, LoadStep, Loadout, Worn};
 pub use magazine::{Magazine, MagazineError, MagazineLevel};
 pub use mix::{GradeMix, GradeMixError, WaveGrades};
+pub use muzzle::{Convergence, MuzzleError, MuzzleOffset, aim_point};
 pub use posture::{BODY_RIGHT, Lean, LeanReach, LeanSide, LeanTuning, PartOffset, leaned_parts};
 pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;

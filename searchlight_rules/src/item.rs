@@ -305,6 +305,8 @@ impl TryFrom<RawItemStat> for ItemStat {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawItemDef")]
 pub struct ItemDef {
+    /// The name screens show for the item; trimmed and not empty.
+    pub name: String,
     /// What the item is for.
     pub class: ItemClass,
     /// Inventory footprint.
@@ -328,6 +330,9 @@ pub(crate) fn finite_non_negative(value: f32) -> bool {
 #[derive(Debug, Clone, PartialEq, Error)]
 #[non_exhaustive]
 pub enum ItemDefError {
+    /// The name is empty or only whitespace.
+    #[error("name must not be blank")]
+    EmptyName,
     /// The weight is negative or not finite.
     #[error("weight must be 0 kg or more, got {0}")]
     Weight(f32),
@@ -366,6 +371,7 @@ pub enum ItemDefError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawItemDef {
+    name: String,
     class: ItemClass,
     size: [u8; 2],
     condition: Option<u8>,
@@ -398,6 +404,10 @@ impl TryFrom<RawItemDef> for ItemDef {
     type Error = ItemDefError;
 
     fn try_from(raw: RawItemDef) -> Result<Self, Self::Error> {
+        let name = raw.name.trim().to_owned();
+        if name.is_empty() {
+            return Err(ItemDefError::EmptyName);
+        }
         let lifecycle = raw.lifecycle()?;
         if !finite_non_negative(raw.weight) {
             return Err(ItemDefError::Weight(raw.weight));
@@ -431,6 +441,7 @@ impl TryFrom<RawItemDef> for ItemDef {
             return Err(ItemDefError::SectionForClass { section, class });
         }
         Ok(Self {
+            name,
             class,
             size: Size { width, height },
             lifecycle,
@@ -451,6 +462,7 @@ mod tests {
     fn parse(mut value: Value) -> Result<ItemDef, serde_json::Error> {
         if let Some(fields) = value.as_object_mut() {
             fields.entry("weight").or_insert(json!(1.0));
+            fields.entry("name").or_insert(json!("Thing"));
         }
         serde_json::from_value(value)
     }
@@ -531,6 +543,7 @@ mod tests {
     /// The error text of a tool definition weighing `weight` kg, which JSON cannot always say.
     fn weight_error_text(weight: f32) -> String {
         let fields = [
+            ("name", Field::Text("Thing")),
             ("class", Field::Text("tool")),
             ("size", Field::Size([1, 1])),
             ("weight", Field::Float(weight)),
@@ -549,6 +562,7 @@ mod tests {
     /// on `stat`, which JSON cannot always say.
     fn stat_error_text(stat: &'static str, key: &'static str, value: f32) -> String {
         let fields = [
+            ("name", Field::Text("Thing")),
             ("class", Field::Text("gear")),
             ("size", Field::Size([1, 1])),
             ("weight", Field::Float(1.0)),
@@ -570,6 +584,7 @@ mod tests {
             "fire": "semi_auto",
             "cooldown_ticks": 6,
             "reload_ticks": 120,
+            "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
             "charge_ticks": 30
         })
     }
@@ -696,6 +711,7 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: crate::weapon::VelocityFactor::default(),
+                muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
         );
     }
@@ -906,7 +922,9 @@ mod tests {
 
     #[test]
     fn an_item_without_weight_is_refused() {
-        let result = serde_json::from_value::<ItemDef>(json!({"class": "tool", "size": [1, 1]}));
+        let result = serde_json::from_value::<ItemDef>(
+            json!({"name": "Thing", "class": "tool", "size": [1, 1]}),
+        );
 
         let text = result
             .expect_err("an item with no weight is refused")
@@ -1180,5 +1198,59 @@ mod tests {
             };
             assert_eq!(spec.box_size, box_size);
         }
+    }
+
+    #[test]
+    fn an_item_without_a_name_is_refused() {
+        let result = serde_json::from_value::<ItemDef>(
+            json!({"class": "tool", "size": [1, 1], "weight": 1.0}),
+        );
+
+        let text = result
+            .expect_err("an item with no name is refused")
+            .to_string();
+        assert!(text.contains("name"), "{text}");
+    }
+
+    #[test]
+    fn a_blank_name_is_refused() {
+        for name in ["", "   ", "\t"] {
+            let result = parse(json!({"name": name, "class": "tool", "size": [1, 1]}));
+
+            let text = result
+                .expect_err("a blank name is refused")
+                .to_string()
+                .to_lowercase();
+            assert!(text.contains("name"), "{name:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_name_keeps_its_inner_spacing() {
+        let item = parse(json!({"name": " Small  backpack ", "class": "tool", "size": [1, 1]}))
+            .expect("a name with inner spaces is valid");
+
+        assert_eq!(item.name, "Small  backpack");
+    }
+
+    #[test]
+    fn a_name_of_only_unicode_whitespace_is_refused_as_blank() {
+        for name in ["\u{00A0}", "\u{2003}\u{3000}", "\u{00A0} \t"] {
+            let result = parse(json!({"name": name, "class": "tool", "size": [1, 1]}));
+
+            let text = result
+                .expect_err("a blank name is refused")
+                .to_string()
+                .to_lowercase();
+            assert!(text.contains("name"), "{name:?}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_name_is_kept_trimmed() {
+        let item = parse(json!({"name": "  Chest rig ", "class": "tool", "size": [1, 1]}))
+            .expect("a padded name is valid");
+
+        assert_eq!(item.name, "Chest rig");
     }
 }

@@ -13,10 +13,10 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    AccuracyTuning, AmmoBox, Ballistics, BodyPart, BodyProfile, Caliber, Grade, GradeMix, Item,
-    ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds, Loadout, Magazine,
-    MagazineSpec, MagazineWell, PlayerDef, Remains, Rifle, Rig, RigSpec, RoundSpec, RoundStats,
-    Size, SlotKind, VelocityFactor,
+    AccuracyTuning, AmmoBox, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade,
+    GradeMix, Item, ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds,
+    Loadout, Magazine, MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig,
+    RigSpec, RoundSpec, RoundStats, Size, SlotKind, VelocityFactor,
 };
 use serde_json::{Value, json};
 
@@ -26,7 +26,7 @@ use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
 use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::{CarryConfig, Feedback, SearchlightSim, SimConfig};
+use crate::sim::{CarryConfig, Feedback, SearchlightSim, SimConfig, Start};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -201,6 +201,12 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         reload_ticks: 10,
         charge_ticks: 0,
         muzzle_velocity_factor: VelocityFactor::default(),
+        muzzle: MuzzleOffset::new(0.10, 0.29, 0.87)
+            .expect("the shipped placeholder offset is in range"),
+        convergence: Convergence {
+            min: 1.0,
+            fallback: 100.0,
+        },
         body: test_profile(),
         loadout: Loadout::new(rifle, rig),
         enemy: enemy_tuning(),
@@ -215,6 +221,9 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         accuracy: AccuracyTuning {
             walk_spread: 0.03,
             settle_seconds: 0.35,
+            per_shot: 0.015,
+            fire_cap: 0.03,
+            total_cap: 0.05,
         },
         load_ticks: LOAD_TICKS,
         search_ticks: SEARCH_TICKS,
@@ -250,6 +259,7 @@ pub(crate) fn test_player() -> PlayerDef {
 /// A plain item weighing `kg`.
 pub(crate) fn weighing(kg: f32) -> ItemDef {
     ItemDef {
+        name: "Test item".to_owned(),
         class: ItemClass::Tool,
         size: Size {
             width: 1,
@@ -273,13 +283,23 @@ pub(crate) fn test_items() -> BTreeMap<ItemId, ItemDef> {
         "test_rig",
         "body_rig",
         "backpack_small",
+        "backpack_large",
+        "rig_assault",
         "bandage",
         "rag",
         "ballast",
     ]
     .into_iter()
-    .map(|name| (ItemId::new(name), weighing(0.0)))
+    .map(|name| (ItemId::new(name), named(name, weighing(0.0))))
     .collect()
+}
+
+/// `def` shown under `name`.
+pub(crate) fn named(name: &str, def: ItemDef) -> ItemDef {
+    ItemDef {
+        name: name.to_owned(),
+        ..def
+    }
 }
 
 /// `config` with the player carrying `kg` of ballast in the inventory, against 30 kg of capacity.
@@ -287,7 +307,7 @@ pub(crate) fn carrying(mut config: SimConfig, kg: f32) -> SimConfig {
     config
         .carry
         .items
-        .insert(ItemId::new("ballast"), weighing(kg));
+        .insert(ItemId::new("ballast"), named("ballast", weighing(kg)));
     config.loadout = config
         .loadout
         .with_inventory(vec![Item::Other(ItemId::new("ballast"))]);
@@ -376,6 +396,13 @@ pub(crate) fn set_eye_above_centre(config: &mut SimConfig, height: f32) {
     standing.eye_height = height + standing.hull.length / 2.0;
 }
 
+/// Puts `config`'s muzzle on the eye's axis, 0.87 m ahead, for tests of something other than
+/// where the gun sits: a level shot stays level and a round's speed and damage do not depend on a
+/// climb to the crosshair.
+pub(crate) fn muzzle_on_the_eye_axis(config: &mut SimConfig) {
+    config.muzzle = MuzzleOffset::new(0.0, 0.0, 0.87).expect("a muzzle on the axis is in range");
+}
+
 pub(crate) fn set_round_damage(config: &mut SimConfig, damage: u32) {
     config
         .rounds
@@ -403,6 +430,9 @@ pub(crate) fn enemy_tuning() -> EnemyTuning {
         chase_ticks: 600,
         cover_hide_height: 0.9,
         near_miss_radius: 1.5,
+        hearing_range: 20.0,
+        wake_min_ticks: 6,
+        wake_max_ticks: 30,
         seed: 7,
     }
 }
@@ -487,6 +517,24 @@ fn build_arena(
         covers: Vec::new(),
         menu_cameras: Vec::new(),
     })
+}
+
+/// A sim over `arena` that starts with no enemy and then stands one group for each
+/// `(marker, grades)` pair, in order, as the waves do.
+///
+/// # Panics
+/// If a group has no room at its marker.
+pub(crate) fn sim_with_groups(
+    arena: Arc<Arena>,
+    config: SimConfig,
+    groups: &[(usize, &[Grade])],
+) -> SearchlightSim {
+    let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+    for &(marker, grades) in groups {
+        sim.spawn_group(marker, grades)
+            .unwrap_or_else(|error| panic!("the group at marker {marker} has room: {error}"));
+    }
+    sim
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100

@@ -17,7 +17,7 @@ pub(crate) fn round_spec(caliber: &str, box_size: u32) -> RoundSpec {
 /// `weight` kg.
 pub(crate) fn round_def(caliber: &str, box_size: u32, weight: f32) -> ItemDef {
     serde_json::from_value(serde_json::json!({
-        "class": "consumable", "size": [1, 1], "weight": weight,
+        "name": "Test round", "class": "consumable", "size": [1, 1], "weight": weight,
         "round": {
             "caliber": caliber, "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
             "box_size": box_size

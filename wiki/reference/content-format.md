@@ -15,6 +15,7 @@ one definition and its name is the id.
 ```toml
 # searchlight/content/items.toml
 [rifle]
+name = "Rifle"
 class = "weapon"
 size = [2, 5]
 weight = 3.4
@@ -26,13 +27,16 @@ fire = "semi_auto"
 cooldown_ticks = 6
 reload_ticks = 120
 charge_ticks = 30
+muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 
 [mag_rifle]
+name = "Rifle magazine"
 class = "gear"
 size = [1, 2]
 magazine = { well = "rifle", caliber = "5.56x45", capacity = 30, slot = "rifle" }
 
 [round_rifle_ball]
+name = "5.56 ball round"
 class = "consumable"
 size = [1, 1]
 round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0, damage = 30, box_size = 20 }
@@ -75,7 +79,7 @@ are the file's contract.
 
 | Kind | Id | Type | Fields |
 |---|---|---|---|
-| `items` | any item id | `searchlight_rules::ItemDef` | `class` (`weapon`, `consumable`, `tool`, `gear`), `size` (`[width, height]`, each at least 1), `weight` (kg, finite and 0 or more, required), `condition` (0 to 100) or `uses`, never both, and at most one section: `weapon`, `magazine`, `round`, `rig` or `backpack`, and optional `stats` (list of `{ stat, add }`, `{ stat, scale }` or `{ stat, cap }`, exactly one verb each; `stat` is `carry_capacity`, `movement_speed` or `stamina`), which a worn rig or backpack contributes to that stat; `searchlight_rules::ItemStat` |
+| `items` | any item id | `searchlight_rules::ItemDef` | `name` (the display name screens show; required, not blank, trimmed), `class` (`weapon`, `consumable`, `tool`, `gear`), `size` (`[width, height]`, each at least 1), `weight` (kg, finite and 0 or more, required), `condition` (0 to 100) or `uses`, never both, and at most one section: `weapon`, `magazine`, `round`, `rig` or `backpack`, and optional `stats` (list of `{ stat, add }`, `{ stat, scale }` or `{ stat, cap }`, exactly one verb each; `stat` is `carry_capacity`, `movement_speed` or `stamina`), which a worn rig or backpack contributes to that stat; `searchlight_rules::ItemStat` |
 | `player` | `player` | `searchlight_rules::PlayerDef` | `strength`, `carry_capacity_per_strength`, `movement_speed`, `stamina_pool` (all finite, 0 or more), `slowed_scale` (0 to 1) and `thresholds` (`slowed`, `no_sprint`, `cannot_move`: finite and strictly increasing from above 0, as fractions of carry capacity); see [load and stats](../searchlight/architecture.md#11-load-and-stats) |
 | `kits` | `start` (`START_KIT_ID`), `enemy` (`ENEMY_KIT_ID`), optional `enemy_<grade>` (`rookie`, `novice`, `experienced`, `veteran`, `professional`) | `searchlight_rules::KitDef` | `rig` and `weapon` (item ids), `loaded`, `magazines` (magazine entries, below), optional `backpack` (item id) and `carried` (`KitItem` entries, below) |
 
@@ -83,7 +87,7 @@ Item sections (`ItemKind`), each valid only on its class:
 
 | Section | Class | Fields |
 |---|---|---|
-| `weapon` | `weapon` | `well`, `fire` (`semi_auto`), `cooldown_ticks`, `reload_ticks`, `charge_ticks` (ticks added to a reload when the chamber is empty), optional `muzzle_velocity_factor` (the barrel's scale on the speed its rounds leave at; finite and above 0, 1.0 when absent; a bad value is refused as `VelocityFactorError`); `searchlight_rules::RifleDef`. A weapon that still names a `range` or a `damage` is refused: a round's reach comes from its flight and its damage from the round |
+| `weapon` | `weapon` | `well`, `fire` (`semi_auto`), `cooldown_ticks`, `reload_ticks`, `charge_ticks` (ticks added to a reload when the chamber is empty), `muzzle = { side, down, forward }` (metres from the eye in the view frame: `side` toward the shooting hand, `down` below the eye, `forward` ahead of it; each finite and within 0 to 1.5, `forward` above 0; a bad value is refused as `MuzzleError`; the player's rounds and tracers start there), optional `muzzle_velocity_factor` (the barrel's scale on the speed its rounds leave at; finite and above 0, 1.0 when absent; a bad value is refused as `VelocityFactorError`); `searchlight_rules::RifleDef`. A weapon that still names a `range` or a `damage` is refused: a round's reach comes from its flight and its damage from the round |
 | `magazine` | `gear` | `well` (the weapon's `well` it fits), `caliber`, `capacity`, `slot` (the `SlotKind` of rig slot it takes, such as `rifle` or `pistol`; a kind no rig defines is allowed and fits no slot) |
 | `round` | `consumable` | `caliber`, `muzzle_velocity` (m/s, above `MIN_SPEED` = 100), `drag` (1/s, 0 or more), `damage` (at least 1: the hit's damage at muzzle velocity, scaled down in proportion to the speed the round arrives at, never below 1), `box_size` (at least 1: rounds in a full ammo box of the round); all required, a bad value fails the load naming the round and the field; `searchlight_rules::RoundSpec` |
 | `rig` | `gear` | `magazine_slots`: slot count by `SlotKind`, such as `{ rifle = 3 }`; a kind left out has no slots, and slots run in sorted kind order |

@@ -413,6 +413,7 @@ mod tests {
                 "class": "weapon", "size": [2, 5], "condition": 100,
                 "weapon": {
                     "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
+                    "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
                     "reload_ticks": 120, "charge_ticks": 30
                 }
             },
@@ -454,6 +455,7 @@ mod tests {
         defs.into_iter()
             .map(|(name, mut def)| {
                 def["weight"] = json!(1.0);
+                def["name"] = json!(name.as_str());
                 let def = serde_json::from_value(def)
                     .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
                 (ItemId::new(name), def)
@@ -522,6 +524,7 @@ mod tests {
                 reload_ticks: 120,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
+                muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
         );
     }
@@ -537,6 +540,7 @@ mod tests {
                     "class": "weapon", "size": [2, 5], "condition": 100, "weight": 1.0,
                     "weapon": {
                         "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
+                        "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
                         "reload_ticks": 120, "charge_ticks": 30,
                         "muzzle_velocity_factor": factor
                     }
@@ -553,6 +557,8 @@ mod tests {
                 }),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -663,6 +669,7 @@ mod tests {
         items.insert(
             id("round_slow_9mm"),
             serde_json::from_value(json!({
+                "name": "Slow 9mm round",
                 "class": "consumable", "size": [1, 1], "weight": 1.0,
                 "round": {
                     "caliber": "9mm", "muzzle_velocity": 150.0, "drag": 1.0, "damage": 20,
@@ -983,6 +990,8 @@ mod tests {
                 json!({"class": "consumable", "size": [1, 1], "weight": 0.1, "uses": 1}),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -1255,6 +1264,8 @@ mod tests {
                         "slot": "pistol"}}),
             ),
         ] {
+            let mut def = def;
+            def["name"] = json!(name);
             let def = serde_json::from_value(def)
                 .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
             items.insert(ItemId::new(name), def);
@@ -1310,7 +1321,7 @@ mod tests {
     #[test]
     fn a_magazine_kind_the_rig_lacks_reports_zero_slots() {
         let mut items = kinded_items();
-        let rifle_only = json!({"class": "gear", "size": [3, 2], "weight": 1.0,
+        let rifle_only = json!({"name": "Rig", "class": "gear", "size": [3, 2], "weight": 1.0,
             "rig": {"magazine_slots": {"rifle": 1}}});
         items.insert(
             id("rig_chest"),
@@ -1381,7 +1392,7 @@ mod tests {
     fn boxed_items() -> HashMap<ItemId, ItemDef> {
         let mut items = loot_items();
         let ball = json!({
-            "class": "consumable", "size": [1, 1], "weight": 1.0,
+            "name": "Ball round", "class": "consumable", "size": [1, 1], "weight": 1.0,
             "round": {
                 "caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0, "damage": 30,
                 "box_size": 20

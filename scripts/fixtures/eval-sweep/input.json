@@ -1,0 +1,11 @@
+{"branches":[
+ {"name":"eval/a/X-1-r1","date":"2026-11-01T00:00:00Z"},
+ {"name":"eval/a/X-1-r2","date":"2026-11-28T00:00:00Z"},
+ {"name":"eval/a/Y-2-r1","date":"2026-11-01T00:00:00Z"},
+ {"name":"eval/a/Z-3-r1","date":"2026-11-01T00:00:00Z"},
+ {"name":"eval-base/X-1","date":"2026-10-01T00:00:00Z"},
+ {"name":"eval-base/Y-2","date":"2026-10-01T00:00:00Z"},
+ {"name":"eval-base/Z-3","date":"2026-10-01T00:00:00Z"},
+ {"name":"eval-base/W-4","date":"2026-10-01T00:00:00Z"},
+ {"name":"feat/keep","date":"2026-01-01T00:00:00Z"}],
+ "open":["eval/a/Z-3-r1"]}

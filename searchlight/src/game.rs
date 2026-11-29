@@ -109,8 +109,12 @@ const STRIP_COLOR: [u8; 4] = [220, 220, 220, 230];
 /// The load icon's distance from the bottom left corner, in logical points. It is drawn at the
 /// strip's size.
 const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
-/// The inventory's load header's distance below the top edge, in logical points.
-const LOAD_HEADER_OFFSET_Y: f32 = 32.0;
+/// The size of a weight line under a list, in logical points.
+const WEIGHT_SIZE: f32 = 18.0;
+/// The distance from the bottom edge to the bottom of the lowest weight line, and between
+/// weight lines, in logical points: two lines fit the free band under the lists.
+const WEIGHT_BOTTOM: f32 = 6.0;
+const WEIGHT_PITCH: f32 = 22.0;
 
 /// The colour the load icon is drawn in.
 fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
@@ -124,6 +128,29 @@ fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
 /// The load line the inventory screen shows for `sheet`.
 fn header_of(sheet: &CarrySheet) -> inventory::LoadHeader {
     inventory::load_header(sheet.load_kg, sheet.capacity, sheet.thresholds())
+}
+
+/// The horizontal centre of list `index` of `count` rows lists, in points from the window's
+/// centre, mirroring the row-list layout of `moho_ui_shell::lists`.
+fn list_centre_x(index: usize, count: usize) -> f32 {
+    const LIST_WIDTH: f32 = 320.0;
+    const LIST_GAP: f32 = 64.0;
+    (index as f32 - (count as f32 - 1.0) / 2.0) * (LIST_WIDTH + LIST_GAP)
+}
+
+/// `text` centred under list `index` of `count`, in the band under the lists, with
+/// `lines_below` more lines under it.
+fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> ScreenText {
+    ScreenText {
+        text,
+        anchor: Anchor::Bottom,
+        offset: [
+            list_centre_x(index, count),
+            -(WEIGHT_BOTTOM + WEIGHT_PITCH * lines_below as f32),
+        ],
+        size: WEIGHT_SIZE,
+        color: PROMPT_COLOR,
+    }
 }
 
 /// Width over height, treating a zero height as one so a minimised window cannot divide by zero.
@@ -1358,22 +1385,25 @@ impl SearchlightGame {
     /// the gear screen.
     fn inventory_lists(&self) -> ItemLists<MenuAction> {
         let sim = self.mode.sim();
+        let weapon = sim.weapon_item();
         match sim.looted_remains() {
-            Some(remains) => inventory::loot_lists(sim.loadout(), remains),
-            None => {
-                inventory::gear_lists_loading(sim.loadout(), |id| sim.item_def(id), sim.loading())
+            Some(remains) => {
+                inventory::loot_lists(sim.loadout(), remains, sim.looted_grade(), weapon, |id| {
+                    sim.item_def(id)
+                })
             }
+            None => inventory::gear_lists_loading(
+                sim.loadout(),
+                weapon,
+                |id| sim.item_def(id),
+                sim.loading(),
+            ),
         }
     }
 
     /// The colour of the HUD's load icon, from the sim's load state.
     pub fn load_icon(&self) -> hud::LoadIcon {
         hud::load_icon(self.mode.sim().carry_sheet().state)
-    }
-
-    /// The load line the open inventory screen shows; `None` while it is closed.
-    pub fn inventory_header(&self) -> Option<inventory::LoadHeader> {
-        (self.screen == Screen::Inventory).then(|| header_of(&self.mode.sim().carry_sheet()))
     }
 
     /// Opens the character screen over play, the world still running behind it.
@@ -1995,8 +2025,10 @@ impl SearchlightGame {
     }
 
     /// Shows the game's screen text: the prompt of the control in reach below the crosshair, and
-    /// the rig strip while it is up. Only while playing and alive; otherwise shows none.
-    fn refresh_screen_texts(&mut self, dead: bool) {
+    /// the rig strip while it is up. Only while playing and alive; otherwise shows none. `lists`
+    /// is how many lists the inventory screen was just built with, which the weight lines sit
+    /// under.
+    fn refresh_screen_texts(&mut self, dead: bool, lists: usize) {
         /// The use prompt that shows below the crosshair.
         enum Prompt {
             Use(ControlAction),
@@ -2046,22 +2078,16 @@ impl SearchlightGame {
                 color: load_icon_color(hud::load_icon(sheet.state)),
             });
         }
-        let header = sheet
+        if let Some(sheet) = sheet
             .as_ref()
-            .filter(|_| self.screen == Screen::Inventory && !dead)
-            .map(header_of);
-        if let Some(header) = header {
-            let [slowed, no_sprint, cannot_move] = header.marks;
-            texts.push(ScreenText {
-                text: format!(
-                    "{}  (slowed {slowed:.1}, no sprint {no_sprint:.1}, cannot move {cannot_move:.1})",
-                    header.text
-                ),
-                anchor: Anchor::Top,
-                offset: [0.0, LOAD_HEADER_OFFSET_Y],
-                size: PROMPT_SIZE,
-                color: PROMPT_COLOR,
-            });
+            .filter(|_| self.screen == Screen::Inventory && !dead && lists > 0)
+        {
+            if let Some(kg) = sim.looted_weight() {
+                texts.push(weight_line(format!("{kg:.1} kg"), 0, lists, 1));
+            }
+            let header = header_of(sheet);
+            texts.push(weight_line(header.text, lists - 1, lists, 1));
+            texts.push(weight_line(header.marks_text, lists - 1, lists, 0));
         }
         if let Some(marks) = self.strip_marks().filter(|_| !dead) {
             texts.push(ScreenText {
@@ -2444,6 +2470,7 @@ impl Game for SearchlightGame {
             return;
         }
         let dead = self.mode.sim().player_body().is_dead();
+        let mut inventory_list_count = 0;
         if self.screen == Screen::Inventory {
             let mut lists = self.inventory_lists();
             let len = self.mode.sim().loadout().inventory().len();
@@ -2452,6 +2479,7 @@ impl Game for SearchlightGame {
                 inventory::remove_load_actions(&mut lists);
             }
             self.shown_inventory_len = len;
+            inventory_list_count = lists.lists.len();
             self.stage.shell().menu_mut().set_lists(lists);
         }
         if self.screen == Screen::Character {
@@ -2465,7 +2493,7 @@ impl Game for SearchlightGame {
         if self.screen == Screen::Paused {
             self.stage.hide_hud();
         }
-        self.refresh_screen_texts(dead);
+        self.refresh_screen_texts(dead, inventory_list_count);
         self.stage.sync_enemies(self.mode.sim());
         self.stage.sync_bodies(self.mode.sim());
         self.stage
@@ -3102,6 +3130,13 @@ mod tests {
         column(instance, 3) + column(instance, 0)
     }
 
+    /// Where the configured muzzle sits from the eye of a player looking level along +Z, where
+    /// right is -X.
+    fn level_muzzle_offset() -> Vec3 {
+        let muzzle = tracer_config().muzzle;
+        Vec3::new(-muzzle.side(), -muzzle.down(), muzzle.forward())
+    }
+
     #[test]
     fn a_round_in_flight_has_one_tracer_at_its_interpolated_position() {
         let mut game = tracer_game(&[], tracer_config());
@@ -3111,7 +3146,7 @@ mod tests {
 
         tracer_frame(&mut game, &mut renderer, 0.5);
 
-        let muzzle = game.sim().player_eye();
+        let muzzle = game.sim().player_eye() + level_muzzle_offset();
         let [at_muzzle] = renderer.tracers.as_slice() else {
             panic!("{} tracers after the shot", renderer.tracers.len());
         };
@@ -3347,7 +3382,7 @@ mod tests {
         tick_with(&mut game, &mut clock, &pull_command());
         tracer_frame(&mut game, &mut renderer, 0.5);
 
-        let muzzle = game.sim().player_eye();
+        let muzzle = game.sim().player_eye() + level_muzzle_offset();
         let fresh: Vec<&InstanceGpu> = renderer
             .tracers
             .iter()
@@ -8705,8 +8740,8 @@ mod tests {
         assert_eq!(game.screen, Screen::Inventory);
         assert_eq!(
             list_ids_on_top(&game),
-            Some(vec![crate::inventory::INVENTORY, crate::inventory::BODY]),
-            "the loot screen is the inventory beside the body"
+            Some(vec![crate::inventory::BODY, crate::inventory::INVENTORY]),
+            "the loot screen is the body beside the inventory"
         );
         let mut shell = game.stage.shell();
         let lists = shell
@@ -8799,7 +8834,7 @@ mod tests {
 
         assert_eq!(before, Some(3), "the gear screen while no body is open");
         assert_eq!(after, Some(2), "the one screen became the loot screen");
-        assert_eq!(after_ids, Some(vec![INVENTORY, BODY]));
+        assert_eq!(after_ids, Some(vec![BODY, INVENTORY]));
         assert_eq!(game.screen, Screen::Playing);
         assert!(!game.stage.shell().menu_mut().is_open(), "no screen left");
     }
@@ -8946,52 +8981,373 @@ mod tests {
     #[test]
     fn the_open_inventory_paints_the_load_header_with_the_threshold_marks() {
         let mut game = game_carrying(20.0);
+        let playing = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        open_gear_screen(&mut game);
+        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        assert!(
+            !playing
+                .iter()
+                .any(|painted| painted.text.ends_with(" of 30.0 kg")),
+            "no load line while playing"
+        );
+        let load = text_named(&texts, "20.0 of 30.0 kg");
+        let marks = text_named(&texts, "slowed 18.0 · no sprint 24.0 · cannot move 30.0");
+        for line in [load, marks] {
+            let centre = line.rect.center().x - 640.0;
+            assert!(
+                (centre - list_centre_x(2, 3)).abs() <= 1.0,
+                "{:?} is centred {centre} from the middle, not under the Inventory list",
+                line.text
+            );
+            assert!(
+                line.rect.min.y >= 720.0 - 56.0 - 1.0 && line.rect.max.y <= 720.0 + 1.0,
+                "{:?} is not in the bottom band: {:?}",
+                line.text,
+                line.rect
+            );
+        }
+    }
+
+    /// One text the shell painted: what it says and the rectangle it covers, in points.
+    struct PaintedText {
+        text: String,
+        rect: egui::Rect,
+    }
+
+    fn collect_text(shape: &egui::Shape, out: &mut Vec<PaintedText>) {
+        match shape {
+            egui::Shape::Text(text) => out.push(PaintedText {
+                text: text.galley.job.text.clone(),
+                rect: text.galley.rect.translate(text.pos.to_vec2()),
+            }),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect_text(shape, out)),
+            _ => {}
+        }
+    }
+
+    /// Draws a frame of `game`, paints the shell on a window `size` points across and returns
+    /// every text on it.
+    fn texts_painted_at(game: &mut SearchlightGame, size: [f32; 2]) -> Vec<PaintedText> {
+        let mut renderer = SettingsRenderer::default();
+        draw_frame(game, &mut renderer);
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(size[0], size[1]),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| game.stage.shell().paint(ui.ctx()));
+        let mut texts = Vec::new();
+        for clipped in &output.shapes {
+            collect_text(&clipped.shape, &mut texts);
+        }
+        output.textures_delta.clear();
+        texts
+    }
+
+    fn text_named<'a>(texts: &'a [PaintedText], text: &str) -> &'a PaintedText {
+        texts
+            .iter()
+            .find(|painted| painted.text == text)
+            .unwrap_or_else(|| {
+                let shown: Vec<&str> = texts.iter().map(|t| t.text.as_str()).collect();
+                panic!("no painted text {text:?} among {shown:?}")
+            })
+    }
+
+    fn is_painted(texts: &[PaintedText], text: &str) -> bool {
+        texts.iter().any(|painted| painted.text == text)
+    }
+
+    /// The titles of the lists on the screen on top, left to right.
+    fn titles_on_top(game: &SearchlightGame) -> Vec<String> {
+        let mut shell = game.stage.shell();
+        let lists = shell
+            .menu_mut()
+            .top_lists()
+            .expect("a lists screen is open");
+        lists.lists.iter().map(|list| list.title.clone()).collect()
+    }
+
+    fn open_gear_screen(game: &mut SearchlightGame) {
         let events_clock = GameClock::default();
         let mut ctx = EventContext::new(&events_clock, None, None);
         game.route_input(&mut ctx, TAB, true, false);
-        let header = |text: &str| ScreenText {
-            text: text.to_owned(),
-            anchor: Anchor::Top,
-            offset: [0.0, LOAD_HEADER_OFFSET_Y],
-            size: PROMPT_SIZE,
-            color: PROMPT_COLOR,
-        };
-        let paint_with = |game: &mut SearchlightGame, text: &str| {
-            game.stage
-                .shell()
-                .set_texts(vec![header(text)])
-                .expect("valid screen texts");
-            let frame = game.stage.shell().ui_frame([800, 600]);
-            frame.map(|frame| frame.meshes)
-        };
-
-        let paint = painted(&mut game);
-
-        let expected = paint_with(
-            &mut game,
-            "20.0 of 30.0 kg  (slowed 18.0, no sprint 24.0, cannot move 30.0)",
-        );
-        let without_marks = paint_with(&mut game, "20.0 of 30.0 kg");
+        game.route_input(&mut ctx, TAB, false, false);
         assert_eq!(game.screen, Screen::Inventory);
-        assert_eq!(paint, expected);
-        assert_ne!(paint, without_marks);
+    }
+
+    /// Tuning where the dead enemy carries one `loot` item of `body_kg`, and the player carries
+    /// `carried_kg` of ballast against 30 kg of capacity.
+    fn weighed_loot_config(body_kg: f32, carried_kg: f32) -> crate::sim::SimConfig {
+        use crate::test_support::{named, weighing};
+        use searchlight_rules::ItemId;
+
+        let mut config =
+            crate::test_support::carrying(test_config(rifle_from(mag(30, 30)), vec![]), carried_kg);
+        config.enemy_remains = Remains {
+            carried: vec![Item::Other(ItemId::new("loot"))],
+            ..Remains::default()
+        };
+        config
+            .carry
+            .items
+            .insert(ItemId::new("loot"), named("loot", weighing(body_kg)));
+        config
+    }
+
+    /// A game whose one enemy lies dead 1.5 m ahead, searched, with the loot screen open.
+    fn game_looting(config: crate::sim::SimConfig) -> (SearchlightGame, GameClock) {
+        game_looting_waves(config, wave_tuning(1))
+    }
+
+    /// Like [`game_looting`], on the waves `tuning` sets, which pick the dead enemy's grade.
+    fn game_looting_waves(
+        mut config: crate::sim::SimConfig,
+        tuning: crate::wave::WaveTuning,
+    ) -> (SearchlightGame, GameClock) {
+        config.enemy.sight_range = 0.5;
+        config.enemy.patrol_speed = 0.0;
+        let body_at = Vec3::new(0.0, 0.0, 1.5);
+        let arena = arena_with(&[], Vec3::ZERO, &[body_at], &[Vec3::new(0.0, 0.0, 10.0)]);
+        let mode = ArenaMode::new(arena, config, tuning);
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::default();
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        game.mode.sim_mut().kill_enemy(0);
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        let pitch = (game.sim().eye_height() - 0.3).atan2(body_at.z);
+        let look = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                pitch_delta: -pitch,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &look);
+        search_the_body(&mut game, &mut clock);
+        HeadlessLoop::new(LoopConfig::new(60)).advance(&mut game, Duration::ZERO);
+        assert_eq!(game.screen, Screen::Inventory);
+        (game, clock)
     }
 
     #[test]
-    fn the_open_inventory_shows_the_load_header_and_the_closed_one_none() {
-        let mut game = game_carrying(20.0);
+    fn a_searched_body_opens_with_its_list_left_of_the_inventory() {
+        use crate::inventory::{BODY, INVENTORY};
+
+        let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 0.0));
+        let title_of = |list: ListId| {
+            let mut shell = game.stage.shell();
+            let lists = shell
+                .menu_mut()
+                .top_lists()
+                .expect("the loot screen is open");
+            lists
+                .lists
+                .iter()
+                .find(|candidate| candidate.id == list)
+                .expect("the list is on the screen")
+                .title
+                .clone()
+        };
+        let (body_title, inventory_title) = (title_of(BODY), title_of(INVENTORY));
+
+        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        let body = text_named(&texts, &body_title).rect.center().x;
+        let inventory = text_named(&texts, &inventory_title).rect.center().x;
+        assert!(body < 640.0, "the body's title is left of centre at {body}");
+        assert!(
+            inventory > 640.0,
+            "the inventory's title is right of centre at {inventory}"
+        );
+    }
+
+    #[test]
+    fn a_searched_novice_opens_a_loot_screen_headed_novice() {
+        let tuning = wave_tuning(1).with_mix(searchlight_rules::GradeMix::only(Grade::Novice));
+        let (game, _clock) = game_looting_waves(weighed_loot_config(4.2, 0.0), tuning);
+
+        assert_eq!(titles_on_top(&game), ["Novice", "Inventory"]);
+    }
+
+    #[test]
+    fn the_loot_screen_paints_both_weight_lines() {
+        let (mut game, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
+
+        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        let body = text_named(&texts, "4.2 kg");
+        let load = text_named(&texts, "20.0 of 30.0 kg");
+        let marks = text_named(&texts, "slowed 18.0 · no sprint 24.0 · cannot move 30.0");
+        for (line, list) in [(body, 0), (load, 1), (marks, 1)] {
+            let centre = line.rect.center().x - 640.0;
+            assert!(
+                (centre - list_centre_x(list, 2)).abs() <= 1.0,
+                "{:?} is centred {centre} from the middle, not under list {list}",
+                line.text
+            );
+            assert!(
+                line.rect.min.y >= 720.0 - 56.0 - 1.0 && line.rect.max.y <= 720.0 + 1.0,
+                "{:?} is not in the bottom band: {:?}",
+                line.text,
+                line.rect
+            );
+        }
+        assert!(
+            load.rect.max.y <= marks.rect.min.y + 1.0,
+            "the load line sits over the thresholds line"
+        );
+    }
+
+    #[test]
+    fn taking_a_one_kilo_item_moves_both_weight_lines() {
+        use crate::inventory::{BODY, INVENTORY};
+
+        let (mut game, mut clock) = game_looting(weighed_loot_config(1.0, 10.0));
         let events_clock = GameClock::default();
         let mut ctx = EventContext::new(&events_clock, None, None);
-        let closed = game.screen;
+        let before = texts_painted_at(&mut game, [1280.0, 720.0]);
 
-        game.route_input(&mut ctx, TAB, true, false);
-        let header = game.inventory_header();
+        move_first_row(&mut game, &mut ctx, 0, BODY, INVENTORY);
+        tick_and_frame(&mut game, &mut clock);
+        let after = texts_painted_at(&mut game, [1280.0, 720.0]);
 
-        assert_eq!(closed, Screen::Playing);
-        assert_eq!(game.screen, Screen::Inventory);
-        let header = header.expect("the open inventory shows a header");
-        assert_eq!(header.text, "20.0 of 30.0 kg");
-        assert_eq!(header.marks, [18.0, 24.0, 30.0]);
+        assert!(is_painted(&before, "1.0 kg"), "the body weighs 1.0 kg");
+        assert!(
+            is_painted(&before, "10.0 of 30.0 kg"),
+            "the player carries 10.0"
+        );
+        assert!(is_painted(&after, "0.0 kg"), "the body lost the kilo");
+        assert!(
+            is_painted(&after, "11.0 of 30.0 kg"),
+            "the player gained it"
+        );
+        assert!(!is_painted(&after, "1.0 kg"));
+        assert!(!is_painted(&after, "10.0 of 30.0 kg"));
+    }
+
+    #[test]
+    fn a_body_that_carried_nothing_still_paints_its_weight_line() {
+        let mut config = weighed_loot_config(1.0, 10.0);
+        config.enemy_remains = Remains::default();
+        let (mut game, _clock) = game_looting(config);
+
+        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        let body = text_named(&texts, "0.0 kg");
+        let centre = body.rect.center().x - 640.0;
+        assert!(
+            (centre - list_centre_x(0, 2)).abs() <= 1.0,
+            "the line is centred {centre} from the middle, not under the body list"
+        );
+        assert!(is_painted(&texts, "10.0 of 30.0 kg"));
+    }
+
+    #[test]
+    fn taking_every_item_leaves_the_body_at_zero_and_raises_the_load_by_the_remains_weight() {
+        use crate::inventory::{BODY, INVENTORY};
+        use crate::test_support::{named, weighing};
+        use searchlight_rules::ItemId;
+
+        let mut config = weighed_loot_config(1.5, 10.0);
+        config.enemy_remains = Remains {
+            carried: vec![
+                Item::Other(ItemId::new("loot")),
+                Item::Other(ItemId::new("more_loot")),
+            ],
+            ..Remains::default()
+        };
+        config
+            .carry
+            .items
+            .insert(ItemId::new("more_loot"), named("more loot", weighing(2.7)));
+        let (mut game, mut clock) = game_looting(config);
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        let before = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        let mut focus = 0;
+        for _ in 0..2 {
+            focus = move_first_row(&mut game, &mut ctx, focus, BODY, INVENTORY);
+            tick_and_frame(&mut game, &mut clock);
+        }
+        let after = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        assert!(is_painted(&before, "4.2 kg"), "the body weighs 4.2 kg");
+        assert!(is_painted(&before, "10.0 of 30.0 kg"));
+        assert!(is_painted(&after, "0.0 kg"), "the body is empty");
+        assert!(
+            is_painted(&after, "14.2 of 30.0 kg"),
+            "the load rose by the full 4.2 kg"
+        );
+    }
+
+    #[test]
+    fn a_player_over_capacity_sees_the_real_load_on_both_screens() {
+        let (mut loot, _clock) = game_looting(weighed_loot_config(1.0, 33.0));
+        let mut gear = game_carrying(33.0);
+        open_gear_screen(&mut gear);
+
+        let on_loot = texts_painted_at(&mut loot, [1280.0, 720.0]);
+        let on_gear = texts_painted_at(&mut gear, [1280.0, 720.0]);
+
+        assert!(is_painted(&on_loot, "33.0 of 30.0 kg"));
+        assert!(is_painted(&on_gear, "33.0 of 30.0 kg"));
+    }
+
+    #[test]
+    fn no_loot_or_gear_screen_text_overlaps_at_720p_and_1080p() {
+        for size in [[1280.0, 720.0], [1920.0, 1080.0]] {
+            let (mut loot, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
+            let mut gear = game_carrying(20.0);
+            open_gear_screen(&mut gear);
+
+            for (screen, game) in [("loot", &mut loot), ("gear", &mut gear)] {
+                let texts = texts_painted_at(game, size);
+
+                for (at, first) in texts.iter().enumerate() {
+                    for second in &texts[at + 1..] {
+                        assert!(
+                            !first.rect.intersects(second.rect),
+                            "{screen} screen at {size:?}: {:?} {:?} overlaps {:?} {:?}",
+                            first.text,
+                            first.rect,
+                            second.text,
+                            second.rect
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn list_centre_x_matches_the_painted_titles() {
+        let (mut loot, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
+        let mut gear = game_carrying(20.0);
+        open_gear_screen(&mut gear);
+
+        for size in [[1280.0, 720.0], [1920.0, 1080.0]] {
+            for (screen, game) in [("loot", &mut loot), ("gear", &mut gear)] {
+                let titles = titles_on_top(game);
+                let texts = texts_painted_at(game, size);
+
+                for (index, title) in titles.iter().enumerate() {
+                    let centre = text_named(&texts, title).rect.center().x - size[0] / 2.0;
+                    let expected = list_centre_x(index, titles.len());
+                    assert!(
+                        (centre - expected).abs() <= 1.0,
+                        "{screen} at {size:?}: {title:?} is centred {centre}, list_centre_x says {expected}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -9805,10 +10161,15 @@ mod tests {
         for _ in 0..3 {
             tick_and_frame(&mut game, &mut clock);
         }
+        let towards_inventory = if inventory_at > body_at {
+            Key::ArrowRight
+        } else {
+            Key::ArrowLeft
+        };
         tap_keys(
             &mut game,
             &mut ctx,
-            &vec![Key::ArrowLeft; body_at - inventory_at],
+            &vec![towards_inventory; body_at.abs_diff(inventory_at)],
         );
         tap_keys(&mut game, &mut ctx, &[Key::Enter]);
         let command = game.command();
@@ -13522,5 +13883,61 @@ mod crosshair_spread_tests {
             "the bar is at {walking} while walking"
         );
         assert_eq!(stopped, 400.0 + Crosshair::GAP);
+    }
+
+    #[test]
+    fn rapid_fire_opens_the_crosshair_gap_and_a_pause_closes_it() {
+        let mut config = crate::test_support::test_config(
+            crate::test_support::rifle_from(crate::test_support::mag(400, 400)),
+            vec![],
+        );
+        config.cooldown_ticks = 6;
+        let settle_ticks = (config.accuracy.settle_seconds * 60.0).ceil() as usize;
+        let mode = ArenaMode::new(
+            crate::test_support::arena_with(&[], Vec3::ZERO, &[], &[]),
+            config,
+            crate::test_support::wave_tuning(1),
+        );
+        let (bindings, _) = moho_input::bindings::ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = moho_app::GameClock::new(0.0, 1.0, 1.0);
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let mut step = |game: &mut SearchlightGame, command: &SearchlightCommand, ticks: usize| {
+            for _ in 0..ticks {
+                let mut ctx = TickContext {
+                    tick: 0,
+                    tick_length: std::time::Duration::from_secs_f32(1.0 / 60.0),
+                    clock: &mut clock,
+                };
+                game.tick(&mut ctx, command);
+            }
+            let frame_clock = moho_app::GameClock::default();
+            let mut ctx = FrameContext::new(
+                std::time::Duration::from_millis(16),
+                &frame_clock,
+                None,
+                None,
+            );
+            game.frame(&mut ctx, 0.5);
+            right_bar_inner(game)
+        };
+
+        let settled = step(&mut game, &SearchlightCommand::default(), 2);
+        let first = step(&mut game, &fire, 1);
+        let third = step(&mut game, &fire, 12);
+        let fifth = step(&mut game, &fire, 12);
+        let paused = step(&mut game, &SearchlightCommand::default(), settle_ticks + 3);
+
+        assert_eq!(settled, 400.0 + Crosshair::GAP);
+        assert!(
+            first > settled + 1.0,
+            "one shot left the gap at {first}, settled {settled}"
+        );
+        assert!(third > first + 1.0, "{third} is not wider than {first}");
+        assert!(fifth > third, "{fifth} is not wider than {third}");
+        assert_eq!(paused, 400.0 + Crosshair::GAP);
     }
 }
