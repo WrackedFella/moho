@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generates the FPS prototype's greybox levels (arena.glb, proving_ground.glb, parkour.glb)
-and rifle shot (rifle_shot.wav).
+"""Generates the FPS prototype's greybox levels (arena.glb, proving_ground.glb, parkour.glb),
+rifle shot (rifle_shot.wav) and leader-down callout (callout_leader_down.wav).
 
 Standard library only. Output is deterministic, so rerunning the script leaves the
 committed files unchanged unless the layout below changes.
@@ -589,8 +589,29 @@ def build_shot(path):
         out.writeframes(struct.pack(f"<{len(samples)}h", *samples))
 
 
+def build_callout(path, pattern):
+    """A callout: a sequence of (frequency in Hz, seconds) tones with a fast attack and a decay.
+
+    No voice. Each callout kind has its own pattern so the kinds are easy to tell apart."""
+    rate = 22050
+    samples = []
+    for frequency, seconds in pattern:
+        count = int(rate * seconds)
+        for n in range(count):
+            t = n / rate
+            attack = min(1.0, t / 0.01)
+            decay = math.exp(-t * 6.0)
+            value = math.sin(2.0 * math.pi * frequency * t) * attack * decay
+            samples.append(int(value * 32767 * 0.6))
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+
+
 def main():
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+    target =Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     target.mkdir(parents=True, exist_ok=True)
     arena = [(name, material, box(centre, half)) for name, material, centre, half in solids()]
     (target / "arena.glb").write_bytes(build_glb(arena, markers(), MATERIALS))
@@ -599,6 +620,7 @@ def main():
     (target / "parkour.glb").write_bytes(
         build_glb(parkour_solids(), parkour_markers(), PARKOUR_MATERIALS))
     build_shot(target / "rifle_shot.wav")
+    build_callout(target / "callout_leader_down.wav", [(660.0, 0.3), (440.0, 0.3)])
 
 
 if __name__ == "__main__":

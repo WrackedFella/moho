@@ -83,8 +83,11 @@ pub fn resolve_shipped(
 ///
 /// # Errors
 /// [`AssetError`] naming the file when one is in no asset folder.
-pub fn resolve_callouts(_assets: &AssetRoots) -> Result<Vec<(CalloutKind, PathBuf)>, AssetError> {
-    todo!("FPS-F11-03: resolve callout_leader_down.wav as rifle_shot.wav is")
+pub fn resolve_callouts(assets: &AssetRoots) -> Result<Vec<(CalloutKind, PathBuf)>, AssetError> {
+    Ok(vec![(
+        CalloutKind::LeaderDown,
+        assets.resolve(Path::new("callout_leader_down.wav"))?,
+    )])
 }
 
 /// The sim tuning built from the starting kit and the enemy kit, both loaded from the

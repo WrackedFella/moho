@@ -60,8 +60,14 @@ impl Grade {
 
     /// This grade as it fights beside a leader of grade `leader`: one step up the ladder when
     /// below the leader, so never above it; otherwise unchanged.
-    pub fn lifted(self, _leader: Grade) -> Grade {
-        todo!("FPS-F11-03: one step up the ladder, capped at the leader")
+    pub fn lifted(self, leader: Grade) -> Grade {
+        if self >= leader {
+            return self;
+        }
+        Grade::LADDER
+            .into_iter()
+            .find(|&grade| grade > self)
+            .unwrap_or(self)
     }
 
     /// The grade's scales; experienced is 1.0 on all three, so it is the base tuning.

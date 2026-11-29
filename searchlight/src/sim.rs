@@ -19,8 +19,8 @@ use searchlight_rules::{
     ItemDef, ItemId, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadThresholds,
     Loadout, MagazineLevel, MemberId, MuzzleOffset, Place, PlayerDef, PlayerSlot, Remains, Rifle,
     Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, WakeTuning, Worn,
-    aim_point, arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts,
-    load, load_contributions, load_state, remains_items, resolve, weigh,
+    aim_point, arrival_damage, body_pitch, disc_offset, effective_grade, equipment_contributions,
+    leaned_parts, load, load_contributions, load_state, remains_items, resolve, weigh,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -1152,6 +1152,7 @@ impl SearchlightSim {
     /// those that want to fire.
     fn move_enemies(&mut self, dt: f32) -> Vec<usize> {
         self.merge_groups();
+        self.apply_lifts();
         let aim = self.player_aim_point();
         let threat = Threat {
             eye: self.player_eye(),
@@ -1179,7 +1180,7 @@ impl SearchlightSim {
             let (Some(handle), Some(enemy)) = (target.handle, target.enemy.as_mut()) else {
                 continue;
             };
-            let tuning = self.enemy.graded(enemy.grade);
+            let tuning = self.enemy.graded(enemy.effective);
             let state = self
                 .world
                 .character(handle)
@@ -1326,7 +1327,7 @@ impl SearchlightSim {
                 continue;
             };
             let enemy = target.enemy.expect("only enemies fire");
-            let tuning = self.enemy.graded(enemy.grade);
+            let tuning = self.enemy.graded(enemy.effective);
             let state = self
                 .world
                 .character(handle)
@@ -1371,6 +1372,7 @@ impl SearchlightSim {
 
     /// Takes enemies whose body died out of the world, so shots pass through.
     fn remove_dead_enemies(&mut self) {
+        let mut leaderless = Vec::new();
         for (index, target) in self.targets.iter_mut().enumerate().skip(self.dummy_count) {
             if !target.body.is_dead() {
                 continue;
@@ -1395,8 +1397,87 @@ impl SearchlightSim {
                 self.world
                     .remove_character(handle)
                     .expect("a living enemy is in the world");
+                let led = target.enemy.map(|enemy| enemy.group).filter(|&group| {
+                    self.groups
+                        .get(group)
+                        .is_some_and(|group| group.leader() == MemberId(number))
+                });
                 self.groups.remove_member(MemberId(number));
                 self.outbox.push(Feedback::EnemyDied { target: number });
+                leaderless.extend(led);
+            }
+        }
+        for group in leaderless {
+            self.call_leader_down(group);
+        }
+    }
+
+    /// Has a surviving member of `group` call out that its leader is down: the caller is picked
+    /// once every death of the tick is applied, so a member that died this tick never calls.
+    fn call_leader_down(&mut self, group: GroupId) {
+        let Some(group) = self.groups.get(group) else {
+            return;
+        };
+        let targets = &self.targets;
+        let caller = group.caller(|member| {
+            targets
+                .get(usize::from(member.0))
+                .and_then(|target| target.enemy)
+                .map_or(Grade::default(), |enemy| enemy.grade)
+        });
+        let Some(from) = caller
+            .and_then(|member| targets.get(usize::from(member.0)))
+            .and_then(|target| target.handle)
+            .and_then(|handle| self.world.character(handle))
+            .map(|state| state.eye_position())
+        else {
+            return;
+        };
+        self.outbox.push(Feedback::Callout {
+            kind: CalloutKind::LeaderDown,
+            from,
+        });
+    }
+
+    /// Sets what each living group member fights as this tick: its grade lifted one step under
+    /// its leader's grade when the leader is alive, within `lift_range` eye to eye and not behind
+    /// level geometry. Characters do not block the line. Nothing is stored beyond this tick's
+    /// result, so the lift ends the tick its cause does.
+    fn apply_lifts(&mut self) {
+        let eye_of = |target: &Target| {
+            target
+                .handle
+                .and_then(|handle| self.world.character(handle))
+                .map(|state| state.eye_position())
+        };
+        let mut lifts = Vec::new();
+        for (index, target) in self.targets.iter().enumerate().skip(self.dummy_count) {
+            let Some(enemy) = target.enemy.filter(|_| target.handle.is_some()) else {
+                continue;
+            };
+            let lift = self
+                .groups
+                .get(enemy.group)
+                .filter(|group| group.leader_alive())
+                .map(|group| usize::from(group.leader().0))
+                .filter(|&leader| leader != index)
+                .and_then(|leader| self.targets.get(leader))
+                .and_then(|leader| {
+                    let (from, to) = (eye_of(target)?, eye_of(leader)?);
+                    let near = from.distance(to) <= self.enemy.lift_range;
+                    (near && !cover::world_blocks(&self.world, from, to))
+                        .then(|| leader.enemy.map(|enemy| enemy.grade))
+                        .flatten()
+                });
+            lifts.push((index, lift));
+        }
+        for (index, lift) in lifts {
+            if let Some(enemy) = self.targets[index].enemy.as_mut() {
+                if enemy.lift.is_some() != lift.is_some() {
+                    tracing::debug!(enemy = index, lifted = lift.is_some(), "the lift changed");
+                }
+                enemy.lift = lift;
+                enemy.effective = effective_grade(enemy.grade, lift);
             }
         }
     }
@@ -1634,7 +1715,7 @@ impl SearchlightSim {
             if struck == Some(index) || near_missed.contains(&number) {
                 continue;
             }
-            let Some(needed) = enemy.grade.near_misses_to_cover() else {
+            let Some(needed) = enemy.effective.near_misses_to_cover() else {
                 continue;
             };
             let centre = self

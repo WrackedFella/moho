@@ -84,6 +84,8 @@ pub struct Group {
     /// In ascending id order: a group is made from ascending ids and a removal keeps the order,
     /// so a merge that draws for members in turn draws in id order.
     pub members: Vec<MemberId>,
+    /// Fixed when the group is made and never reassigned, dead or alive.
+    leader: MemberId,
     pub knowledge: [Option<Known>; PLAYER_SLOTS],
     /// One entry per member, in member order.
     pub wake: Vec<Wake>,
@@ -102,34 +104,47 @@ pub enum CalloutKind {
 
 /// The grade a member fights as: `grade` lifted one step under `lift`, the grade of its living
 /// leader when that leader is near and in sight, or `grade` itself with no lift.
-pub fn effective_grade(_grade: Grade, _lift: Option<Grade>) -> Grade {
-    todo!("FPS-F11-03: grade.lifted(lift) with a lift, grade without")
+pub fn effective_grade(grade: Grade, lift: Option<Grade>) -> Grade {
+    lift.map_or(grade, |leader| grade.lifted(leader))
 }
 
 impl Group {
     /// The member that leads the group: its highest grade at creation, the lower id among equals.
     /// Never reassigned, so after the leader dies it names the dead leader.
     pub fn leader(&self) -> MemberId {
-        todo!("FPS-F11-03: the leader fixed at creation")
+        self.leader
     }
 
     /// Whether the leader is still a member (dead members leave the group).
     pub fn leader_alive(&self) -> bool {
-        todo!("FPS-F11-03: the leader is still among the members")
+        self.index_of(self.leader).is_some()
     }
 
     /// The member that calls out for the group: the leader while it lives, else the member of
     /// the highest living grade by `grade_of`, the lower id among equals; `None` for a group
     /// with no member.
-    pub fn caller(&self, _grade_of: impl Fn(MemberId) -> Grade) -> Option<MemberId> {
-        todo!("FPS-F11-03: leader, else best living grade")
+    pub fn caller(&self, grade_of: impl Fn(MemberId) -> Grade) -> Option<MemberId> {
+        if self.leader_alive() {
+            return Some(self.leader);
+        }
+        self.members
+            .iter()
+            .copied()
+            .min_by_key(|&member| (std::cmp::Reverse(grade_of(member)), member))
     }
 
+    /// A group of `members`; `leader` is the one of the highest grade, the lower id among equals.
     fn new(members: Vec<(MemberId, Grade)>) -> Self {
+        let leader = members
+            .iter()
+            .min_by_key(|&&(member, grade)| (std::cmp::Reverse(grade), member))
+            .map(|&(member, _)| member)
+            .expect("a group needs at least one member");
         let members: Vec<MemberId> = members.into_iter().map(|(member, _)| member).collect();
         let count = members.len();
         Self {
             members,
+            leader,
             knowledge: [None; PLAYER_SLOTS],
             wake: vec![Wake::Asleep; count],
             fresh: [false; PLAYER_SLOTS],

@@ -949,6 +949,7 @@ impl Stage {
                     );
                 }
             }
+            Feedback::Callout { .. } => self.play_callout(feedback, audio),
             Feedback::Impact { point, normal } => {
                 let style = impact_style(self.impact_material);
                 self.scene
@@ -1124,9 +1125,25 @@ impl Stage {
 
     /// The sound for a callout, positioned at the caller; `None` for any other feedback or when
     /// no file is set for its kind.
-    fn callout_sound(&self, _feedback: &Feedback) -> Option<moho_audio::AudioSource> {
-        let _ = self.callout_sounds.path(CalloutKind::LeaderDown);
-        todo!("FPS-F11-03: a positioned AudioSource at the callout's `from`")
+    fn callout_sound(&self, feedback: &Feedback) -> Option<moho_audio::AudioSource> {
+        let Feedback::Callout { kind, from } = feedback else {
+            return None;
+        };
+        let path = self.callout_sounds.path(*kind)?;
+        Some(
+            moho_audio::AudioSource::new(path)
+                .with_volume(SHOT_VOLUME)
+                .with_position(from.to_array()),
+        )
+    }
+
+    fn play_callout(&self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
+        let (Some(audio), Some(source)) = (audio, self.callout_sound(feedback)) else {
+            return;
+        };
+        if let Err(error) = audio.play_audio_source(&source) {
+            tracing::warn!(%error, path = source.path(), "callout could not be played");
+        }
     }
 
     fn play_shot(&self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
