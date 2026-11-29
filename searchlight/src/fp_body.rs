@@ -379,7 +379,7 @@ pub enum BobFault {
 
 /// Replays `run` on `model` (walk, lean left and right, pitch at 0, the up limit and the down
 /// limit, head bob at 100 %) and checks every tick's frame pose against the drawn eye: no bone
-/// stretches, no bone but `head` is within [`CLEARANCE`] of the eye, and the head bone is within
+/// stretches (the lean seam may open by the lean's shift), no bone but `head` is within [`CLEARANCE`] of the eye, and the head bone is within
 /// 1 mm of its spot just behind the eye horizontally. The player walks at the shipped speed, slowed by a held lean as
 /// in the sim, and the body plays the clip the sim would pick for it.
 ///
@@ -422,7 +422,7 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
                 };
                 let pose = frame_pose(model, &animator, &drawn, &run.held, &run.lean);
                 let spot = head_spot(drawn.eye, view_forward(0.0, pitch), &run.held);
-                check_tick(model, &pose, drawn.eye, spot, tick)?;
+                check_tick(model, &pose, drawn.eye, spot, run.lean.shift, tick)?;
                 tick += 1;
             }
         }
@@ -451,33 +451,40 @@ pub(crate) fn play_for_speed(
     }
 }
 
-/// Checks one tick's `pose` against `eye`. Lengths are checked from the pelvis down, below the
-/// clip's root motion; clearance covers every node but the head.
+/// Checks one tick's `pose` against `eye` and the head's `spot`. Lengths are checked from the
+/// pelvis down, below the clip's root motion, with the lean seam allowed to open by
+/// `seam_opening`; clearance covers every node but the head.
 fn check_tick(
     model: &Model,
     pose: &FramePose,
     eye: Vec3,
     spot: Vec3,
+    seam_opening: f32,
     tick: u32,
 ) -> Result<(), BobFault> {
     let nodes = model.nodes();
     let pelvis = bone(model, Bone::Pelvis);
-    // The one joint the stretch rule lets open: the lean slides the upper body rigidly off the
-    // pelvis, so the root of the leaned upper body moves from its parent. Every other bone keeps
-    // its rest length to its parent.
+    // The one joint the stretch rule lets open, by at most the lean's shift: the lean slides the
+    // upper body rigidly off the pelvis, so the root of the leaned upper body moves from its
+    // parent. Every other bone keeps its rest length to its parent.
     let lean_seam = bone(model, Bone::Spine);
     for (index, node) in nodes.iter().enumerate() {
         let Some(parent) = node.parent else {
             continue;
         };
-        if !is_under(model, parent, pelvis) || index == lean_seam {
+        if !is_under(model, parent, pelvis) {
             continue;
         }
+        let tolerance = if index == lean_seam {
+            seam_opening
+        } else {
+            STRETCH_TOLERANCE
+        };
         let rest =
             Vec3::from(node.rest.translation).distance(nodes[parent].rest.translation.into());
         let posed = Vec3::from(pose.nodes[index].translation)
             .distance(pose.nodes[parent].translation.into());
-        if (posed - rest).abs() > STRETCH_TOLERANCE {
+        if (posed - rest).abs() > tolerance {
             return Err(BobFault::Stretched {
                 tick,
                 bone: node_name(model, index),
@@ -1108,6 +1115,29 @@ mod tests {
     fn bob_check_reports_a_stretched_upper_body_joint_other_than_the_lean_seam() {
         assert_stretch_names("neck_01");
         assert_stretch_names("hand_r");
+    }
+
+    #[test]
+    fn bob_check_reports_the_lean_seam_opened_past_the_lean() {
+        // The lean may open the pelvis to spine_01 joint by at most the lean's shift; a clip that
+        // pulls spine_01 most of a metre from the pelvis is a stretch.
+        assert_stretch_names("spine_01");
+    }
+
+    #[test]
+    fn bob_check_reports_a_bone_inside_the_twelve_centimetre_clearance() {
+        // Standing, the eye is 1.63 m up and the head bone 0.10 m behind it. A bone 0.565 m above
+        // the pelvis (0.95 m) and 0.10 m ahead of it sits 0.115 m straight below the eye: inside
+        // 0.12 m, outside 0.11 m.
+        let model = body_with_probe("probe_low", [0.0, 0.565, 0.10]);
+
+        let result = bob_check(&model, &BobRun::shipped());
+
+        let Err(BobFault::TooClose { bone, distance, .. }) = result else {
+            panic!("expected probe_low to come too close, got {result:?}");
+        };
+        assert_eq!(bone, "probe_low");
+        assert!(distance > 0.11 && distance < 0.12, "{distance}");
     }
 
     #[test]
