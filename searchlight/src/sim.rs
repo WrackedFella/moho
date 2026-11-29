@@ -881,6 +881,7 @@ impl SearchlightSim {
         self.traces.clear();
         if self.player_body.is_dead() {
             self.loot = LootState::Idle;
+            self.sprint_held = command.sprint;
             if command.restart {
                 self.restart();
             }
@@ -1228,7 +1229,10 @@ impl SearchlightSim {
                 .expect("the sim removes each of its characters once");
         }
         let (spawns, config) = self.origin.clone();
+        // A sprint key held through the restart is not a new press.
+        let sprint_held = self.sprint_held;
         *self = Self::assemble(world, spawns, config);
+        self.sprint_held = sprint_held;
     }
 
     /// Where the centre of the player's `part` is in the world, with the lean as it stands now.
@@ -8459,6 +8463,264 @@ mod tests {
             (ground_speed(&sim) - 7.0).abs() < 0.1,
             "standing, the player sprints, got {}",
             ground_speed(&sim)
+        );
+    }
+
+    fn jump_held() -> SearchlightCommand {
+        SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        }
+    }
+
+    #[test]
+    fn a_jump_held_through_the_stand_up_does_not_jump_when_the_player_stands() {
+        let mut sim = crouched_on(flat_floor());
+        let mut airborne = Vec::new();
+
+        for tick in 1..=40 {
+            sim.tick(&jump_held(), DT);
+            let state = sim.player();
+            if !state.grounded || state.velocity.y.abs() > 0.5 {
+                airborne.push((tick, state.velocity.y));
+            }
+        }
+        let standing = sim.is_standing();
+        hold(&mut sim, &idle(), 2);
+        sim.tick(&jump_held(), DT);
+        let rise = sim.player().velocity.y;
+
+        assert!(
+            airborne.is_empty(),
+            "the player left the ground: {airborne:?}"
+        );
+        assert!(standing, "the player never stood");
+        assert!(rise > 1.0, "a fresh jump press did not jump, got {rise}");
+    }
+
+    #[test]
+    fn restarting_while_crouched_stands_the_player_with_no_stale_sprint_press() {
+        let mut sim = crouched_on(flat_floor());
+        sim.kill_player();
+        let restart_holding_shift = SearchlightCommand {
+            restart: true,
+            sprint: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&restart_holding_shift, DT);
+
+        assert!(sim.is_standing(), "the restarted player is not standing");
+        assert_eq!(
+            struck_from_the_feet(&sim, Vec3::new(0.0, 1.635, 0.0)),
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "the restarted player's head is not at standing height"
+        );
+        let crouch_holding_shift = SearchlightCommand {
+            crouch: true,
+            sprint: true,
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&crouch_holding_shift, DT);
+        hold(
+            &mut sim,
+            &SearchlightCommand {
+                sprint: true,
+                ..SearchlightCommand::default()
+            },
+            40,
+        );
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "a Shift held across the restart counted as a press"
+        );
+    }
+
+    #[test]
+    fn sprint_pressed_under_the_overhang_is_refused_and_not_retried() {
+        let mut sim = refused_under_the_overhang();
+        let mut speeds = Vec::new();
+
+        for _ in 0..30 {
+            sim.tick(&moving(1.0, 0.0, None, true), DT);
+            speeds.push(ground_speed(&sim));
+        }
+        let stamina = sim.stamina();
+        let stance = sim.player().stance;
+        walk_to(&mut sim, 5.8);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+
+        assert_eq!(stance, moho_physics::Stance::Crouch);
+        assert!(
+            speeds.last().is_some_and(|speed| (speed - 2.0).abs() < 0.1),
+            "the player walks at crouch speed, got {speeds:?}"
+        );
+        assert!(
+            speeds.iter().all(|&speed| speed < 2.1),
+            "the player sped past crouch speed: {speeds:?}"
+        );
+        assert_eq!(stamina, 5.0, "the refused stand-up drained stamina");
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "once clear the player stood up by itself"
+        );
+    }
+
+    #[test]
+    fn sprint_pressed_mid_leg_turns_the_rise_back_and_sprints_only_once_standing() {
+        let mut sim = settled_on(long_floor());
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), 8);
+        let lowest = sim.player_eye().y;
+        let sprint = moving(1.0, 0.0, None, true);
+        let mut ticks = Vec::new();
+
+        for _ in 0..40 {
+            sim.tick(&sprint, DT);
+            ticks.push((
+                sim.is_standing(),
+                ground_speed(&sim),
+                sim.stamina(),
+                sim.player_eye().y,
+            ));
+        }
+
+        assert!(
+            ticks[0].3 > lowest,
+            "the eye did not turn back up: {lowest} then {}",
+            ticks[0].3
+        );
+        assert!(
+            ticks.windows(2).all(|pair| pair[1].3 >= pair[0].3),
+            "the eye dipped on the way up: {ticks:?}"
+        );
+        for (tick, (standing, speed, stamina, _)) in ticks.iter().enumerate() {
+            if !standing {
+                assert!(
+                    *speed < 4.1 && *stamina == 5.0,
+                    "tick {}: sprinting before standing, speed {speed}, stamina {stamina}",
+                    tick + 1
+                );
+            }
+        }
+        assert!(ticks.iter().any(|t| !t.0), "the player was never rising");
+        let last = ticks.last().expect("forty ticks");
+        assert!(last.0, "the player never stood");
+        assert!((last.1 - 7.0).abs() < 0.1, "sprint speed, got {}", last.1);
+    }
+
+    #[test]
+    fn crouching_while_sprinting_ends_the_sprint_on_the_press_tick_and_stamina_recovers() {
+        let mut sim = settled_on(long_floor());
+        hold(&mut sim, &moving(1.0, 0.0, None, true), 30);
+        let sprint_speed = ground_speed(&sim);
+        let drained = sim.stamina();
+        let mut speeds = Vec::new();
+
+        sim.tick(&sprinting(true), DT);
+        let after_press = sim.stamina();
+        speeds.push(ground_speed(&sim));
+        for _ in 0..90 {
+            sim.tick(&sprinting(false), DT);
+            speeds.push(ground_speed(&sim));
+        }
+
+        assert!(
+            (sprint_speed - 7.0).abs() < 0.5,
+            "sprinting, got {sprint_speed}"
+        );
+        assert!(
+            after_press > drained,
+            "the press tick still drained stamina: {drained} then {after_press}"
+        );
+        assert!(
+            speeds.windows(2).all(|pair| pair[1] <= pair[0] + 1e-3),
+            "the player sped up after crouching: {speeds:?}"
+        );
+        assert!(speeds[0] < sprint_speed, "no slowing on the press tick");
+        assert!(
+            (speeds[90] - 2.0).abs() < 0.1,
+            "crouched with sprint held walks at half pace, got {}",
+            speeds[90]
+        );
+        assert!(
+            sim.stamina() > drained + 0.5,
+            "stamina did not recover while crouched: {drained} then {}",
+            sim.stamina()
+        );
+    }
+
+    /// What a ray from 3 m ahead of the player, straight at `above_feet` measured from the feet
+    /// of the hull the body is in (the player may be in the air), strikes first.
+    fn struck_from_the_hull_feet(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
+        let state = sim.player();
+        let facing = Quat::from_rotation_y(state.yaw);
+        let centre_height = sim.hull_centre_height(state.stance);
+        let feet = state.position - Vec3::Y * centre_height;
+        let forward = facing * Vec3::Z;
+        resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: feet + facing * above_feet + forward * 3.0,
+                direction: -forward,
+                range: 10.0,
+                ignore: None,
+            },
+        )
+        .map(|strike| strike.tag)
+    }
+
+    #[test]
+    fn crouching_in_the_air_keeps_the_volumes_on_the_eye_and_lands_crouched() {
+        let mut sim = settled_on(flat_floor());
+        sim.tick(&jump_held(), DT);
+        hold(&mut sim, &idle(), 5);
+        assert!(!sim.player().grounded, "the player never left the ground");
+        let mut heads = Vec::new();
+        let mut landed = false;
+
+        sim.tick(&crouch_press(), DT);
+        for tick in 1..=120 {
+            let state = sim.player();
+            landed |= state.grounded;
+            let fraction = if state.from == state.stance {
+                1.0
+            } else {
+                f32::from(state.progress) / CROUCH_TICKS as f32
+            };
+            let head = searchlight_rules::blended_pose(
+                rules_stance(state.from),
+                rules_stance(state.stance),
+                fraction,
+            )[0]
+            .offset;
+            heads.push((tick, state.grounded, struck_from_the_hull_feet(&sim, head)));
+            sim.tick(&idle(), DT);
+        }
+
+        assert!(
+            heads
+                .iter()
+                .all(|(_, _, struck)| *struck == Some(SurfaceTag::Player(BodyPart::Head))),
+            "a ray at the blended head missed on: {:?}",
+            heads
+                .iter()
+                .filter(|(_, _, s)| *s != Some(SurfaceTag::Player(BodyPart::Head)))
+                .collect::<Vec<_>>()
+        );
+        assert!(landed, "the player never landed");
+        assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
+        assert!(sim.player().grounded);
+        // The engine rests a landed capsule about 1.2 cm above the floor.
+        assert!(
+            (sim.player_eye().y - CROUCHED_EYE).abs() < 0.02,
+            "the eye rests at crouched height, got {}",
+            sim.player_eye().y
         );
     }
 }

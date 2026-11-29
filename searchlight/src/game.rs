@@ -10423,6 +10423,44 @@ mod tests {
             "the first tick of the crouch is not standing and the script ends standing"
         );
     }
+
+    #[test]
+    fn restarting_while_crouched_draws_the_first_person_body_again() {
+        let (mut game, models) = crouching_held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let skinned_meshes = models
+            .body
+            .meshes()
+            .iter()
+            .filter(|mesh| mesh.skin.is_some())
+            .count();
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        tick_with(&mut game, &mut clock, &crouch);
+        for _ in 0..40 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let hidden_crouched = renderer.skinned.len();
+        game.mode.sim_mut().kill_player();
+
+        tick_with(&mut game, &mut clock, &restart_command());
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        assert_eq!(hidden_crouched, 0, "the crouched body is not drawn");
+        assert!(game.sim().is_standing(), "the restarted player is crouched");
+        assert_eq!(
+            renderer.skinned.len(),
+            skinned_meshes,
+            "the restarted standing player's body is drawn"
+        );
+    }
 }
 
 /// The menus, observed through the shell's screen stack and the game's outward behavior.

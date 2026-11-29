@@ -234,7 +234,8 @@ pub struct PartPose {
     pub half_extents: Vec3,
 }
 
-/// The six part boxes of `stance`, in [`BodyPart::ALL`] order.
+/// The six part boxes of `stance`, in [`BodyPart::ALL`] order. The prone row arrives with #982;
+/// no key asks for [`Stance::Prone`] before then, so it reads as the crouched row.
 #[must_use]
 pub fn pose(stance: Stance) -> [PartPose; 6] {
     let part = |x: f32, y: f32, half: [f32; 3]| PartPose {
@@ -252,7 +253,6 @@ pub fn pose(stance: Stance) -> [PartPose; 6] {
             part(0.12, 0.4075, [0.1, 0.4075, 0.1]),
             part(-0.12, 0.4075, [0.1, 0.4075, 0.1]),
         ],
-        // TODO: the prone row; until a body can go prone it reads as crouched.
         // Inside the 1.15 m hull, the head around the 1.05 m eye, the parts stacked with no gap.
         Stance::Crouched | Stance::Prone => [
             part(0.0, 1.025, [0.12, 0.12, 0.12]),
