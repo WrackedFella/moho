@@ -21,7 +21,8 @@ pub struct LeanTuning {
     pub roll: f32,
     /// Sideways shift of a full lean while prone, in metres.
     pub prone_shift: f32,
-    /// Roll of a full lean while prone, in radians.
+    /// Roll of the view in a full lean while prone, in radians. The lying body's volumes slide
+    /// without rolling.
     pub prone_roll: f32,
     /// Seconds from upright to a full lean; not above zero snaps.
     pub blend_seconds: f32,

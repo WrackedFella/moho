@@ -1392,8 +1392,7 @@ impl SearchlightSim {
         if self.is_standing() {
             return self.upright_volumes;
         }
-        let fraction = self.leg_fraction();
-        let (from, to) = (posture(state.from), posture(state.stance));
+        let (from, to, fraction) = self.stance_leg();
         let posed = blended_pose(from, to, fraction);
         let (from_pose, to_pose) = (pose(from), pose(to));
         let hull_top = |stance| self.stature(stance).hull.length;
