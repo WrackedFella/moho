@@ -64,10 +64,11 @@ pub enum ScreenPoint {
 /// Returns `None` for a viewport side that is not finite and positive, or for
 /// non-finite input.
 pub fn world_to_screen(view: Mat4, proj: Mat4, viewport: Vec2, world: Vec3) -> Option<ScreenPoint> {
-    let viewport_valid = viewport.is_finite() && viewport.cmpgt(Vec2::ZERO).all();
-    if !viewport_valid || !world.is_finite() || !view.is_finite() || !proj.is_finite() {
+    if !viewport.is_finite() || viewport.cmple(Vec2::ZERO).any() {
         return None;
     }
+    // A non-finite `view`, `proj` or `world` makes `clip` non-finite: NaN and infinity
+    // survive the products and sums, even against a zero.
     let clip = proj * view * world.extend(1.0);
     if !clip.is_finite() {
         return None;
