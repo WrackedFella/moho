@@ -184,6 +184,8 @@ mod tests {
             carry_capacity_per_strength: 3.0,
             movement_speed: 1.0,
             stamina_pool: 5.0,
+            recovery_per_second: 1.0,
+            restart_fraction: 0.25,
             slowed_scale: 0.7,
             thresholds: THRESHOLDS,
         }

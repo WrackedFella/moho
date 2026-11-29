@@ -130,7 +130,7 @@ The title status line appends `GOD MODE` (`hud::god_mode_text`).
 ## 3 Tick
 
 `SearchlightSim::tick(command, dt)` advances the player body's clips ([held body](#12-held-body)), lets the enemies perceive and move, moves the player character
-(slower while a lean is held), steps the physics world, gives the player body the clip and pitch of the moved player, blends the player's lean ([posture](#8-posture)),
+(slower while a lean is held, faster while sprinting; [sprint](#13-sprint)), steps the physics world, gives the player body the clip and pitch of the moved player, blends the player's lean ([posture](#8-posture)),
 steps the player's rounds in flight ([shot path](#6-shot-path)), applies weapon actions (a pull adds a round that first steps next
 tick), then resolves the shots the enemies decided on and removes enemies that died. The rifle is in one state at a time (ready, cooling down
 after a shot, reloading); cooldown and reload are tick counts. A reload takes `reload_ticks`, plus
@@ -384,3 +384,13 @@ The player sees a rigged, headless humanoid (`body::PLAYER_BODY`) holding the ri
 2. The clip playback (`Animator`) is simulation state ([ADR-0039](../../_todo/adr/0039-clip-playback-is-simulation-state.md)). Each tick the sim advances it before the commands, then `pose_player_body` plays the clip for the moved player's ground speed (`fp_body::play_for_speed`, `rifle_idle` or `rifle_walk`, switching only on a change) and sets the aim pitch, shared over the spine bones the body has (`fp_body::aim_chain`). A restart keeps the body and starts it idle.
 3. A frame never writes back: `fp_body::frame_pose` poses a clone of the sim's animator at the drawn pitch through the body's limit, lays the drawn lean over the upper body like the hit volumes ([posture](#8-posture)), and pins the body so its head bone sits `HeldBodyTuning::eye_ahead` back from the drawn eye along the view's level part (`head_spot`; the eye is ahead of the skull, which keeps the shoulders out of the view) (`Drawn`: yaw, pitch, eye, feet, lean). `SearchlightGame` uploads the models under mesh ids from `HELD_MESH_BASE`, and each frame places the skinned body with its joint palette and the rifle in the hand with the magazine in it.
 4. `fp_body::bob_check` runs a body through a scripted walk, lean and head bob and reports a `BobFault` when drawn skin the widest view (90 degrees vertical at 21:9, rolled like the drawn view) can see comes nearer the eye than `fp_body::SKIN_CLEARANCE` (a little past the near plane, so the view never cuts the body open; a triangle counts by a vertex on screen or by crossing that depth on screen), a bone stretches from its rest length to its parent (`spine_01`, the seam the lean slides off the pelvis, may open by at most the lean's shift), or the head leaves its spot just behind the eye.
+
+## 13 Sprint
+
+The sprint rule is in `searchlight_rules::stamina`; the sim feeds it the command and applies the result.
+
+1. `SearchlightAction::Sprint` (`sprint`, plain `Shift`) is read as a level: `SearchlightCommand::sprint` is whether it is held this tick.
+2. `SearchlightSim::sprint_permitted` builds a `SprintIntent` (held, forward and right input, whether a lean is held or still blending out) and asks `Stamina::may_sprint`, the one predicate over every sprint condition: key held, straight forward (no strafe), not leaning, a resolved `Stat::Stamina` pool above 0 (load at `NoSprint` caps it to 0, [load and stats](#11-load-and-stats)) and `Stamina::can_sprint`.
+3. A sprinting tick walks at `SimConfig::sprint_speed` (`tuning::SHIPPED_SPRINT_SPEED`) instead of `MoveSettings::max_speed`; the resolved `MovementSpeed` scales either.
+4. `Stamina::step` drains one second of pool per second sprinting and recovers `PlayerDef::recovery_per_second` per second otherwise, held within 0 and the pool. Reaching 0 sets a winded latch that clears once the pool is at or above `restart_fraction` of the pool, so sprint stays refused until then. `PlayerDef::stamina_tuning` carries both numbers as `StaminaTuning`.
+5. `Stamina` is sim state (`SearchlightSim::stamina`), not derived like the carry sheet.
