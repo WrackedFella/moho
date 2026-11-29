@@ -41,4 +41,4 @@ changes every caller, against ADR-0015 Decision 3's single path).
   invited: a rule that wants an engine type is still an adapter concern.
 - `wiki/architecture/overview.md` (mermaid edge `fps --> core`, "with no engine dependency")
   and `wiki/searchlight/architecture.md` change with #1024. The ADR index lists 0015 as
-  "Accepted; amended by 0033, 0045".
+  "Accepted; amended by 0033 and 0045".

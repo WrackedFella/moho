@@ -5,9 +5,6 @@ moho_physics/src/world/character.rs
 moho_physics/src/world/query.rs
 moho_physics/src/world/loose.rs
 searchlight_rules/src/accuracy.rs
-searchlight_rules/src/ballistics.rs
-searchlight_rules/src/held_body.rs
-searchlight_rules/src/posture.rs
 searchlight/src/sim.rs
 searchlight/src/brain.rs
 searchlight/src/lean.rs
