@@ -17,9 +17,9 @@ use searchlight_rules::{
     Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Flight, FlightBounds,
     Grade, HeldBodyTuning, HeldClip, HitReport, ItemDef, ItemId, Lean, LeanReach, LeanSide,
     LeanTuning, LoadState, LoadThresholds, Loadout, MagazineLevel, Place, PlayerDef, Remains,
-    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stat, VelocityFactor, Verb, Worn,
-    arrival_damage, body_pitch, disc_offset, equipment_contributions, leaned_parts, load,
-    load_contributions, load_state, resolve,
+    Rifle, Rig, RoundStats, Shot, Source, SourceLabel, Stamina, StaminaTuning, Stat,
+    VelocityFactor, Verb, Worn, arrival_damage, body_pitch, disc_offset, equipment_contributions,
+    leaned_parts, load, load_contributions, load_state, resolve,
 };
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
@@ -531,6 +531,10 @@ pub struct SearchlightSim {
     world: PhysicsWorld,
     player: CharacterHandle,
     move_settings: MoveSettings,
+    /// The sprinting speed in m/s, before load and lean scale it.
+    sprint_speed: f32,
+    /// How much sprint the player has left and whether they are winded. Simulation state.
+    stamina: Stamina,
     /// The hull and eye of the player and every target.
     body: CharacterBody,
     /// The ballistics and damage of every round the player can fire.
@@ -726,6 +730,8 @@ impl SearchlightSim {
             world,
             player,
             move_settings: config.move_settings,
+            sprint_speed: config.sprint_speed,
+            stamina: Stamina::full(config.carry.player.baseline(Stat::Stamina)),
             body: config.character_body,
             round_stats: config.rounds.clone(),
             bounds: spawns.bounds,
@@ -839,10 +845,23 @@ impl SearchlightSim {
         self.advance_player_body(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
+        let sheet = self.carry_sheet();
+        let pool = sheet.stat(Stat::Stamina);
+        let sprinting = self.sprint_permitted(command, pool);
+        let gait = if sprinting {
+            self.sprint_speed
+        } else {
+            self.move_settings.max_speed
+        };
         let settings = MoveSettings {
-            max_speed: self.move_settings.max_speed * self.carry_sheet().stat(Stat::MovementSpeed),
+            max_speed: gait * sheet.stat(Stat::MovementSpeed),
             ..self.move_settings
         };
+        let tuning = StaminaTuning {
+            recovery_per_second: sheet.player.recovery_per_second,
+            restart_fraction: sheet.player.restart_fraction,
+        };
+        self.stamina.step(sprinting, pool, dt, &tuning);
         self.world
             .move_character(self.player, &command.movement, &settings, dt)
             .expect("the sim never removes the player");
@@ -1679,7 +1698,18 @@ impl SearchlightSim {
     /// Seconds of sprint the player has left: sim state, which a full pool starts at and a tick
     /// drains or recovers.
     pub fn stamina(&self) -> f32 {
-        todo!("hold the player's stamina as sim state")
+        self.stamina.current()
+    }
+
+    /// Whether this tick's `command` sprints: the key is held, the move is straight forward, no
+    /// lean is held, there is a pool to draw on and the player is not winded.
+    fn sprint_permitted(&self, command: &SearchlightCommand, pool: f32) -> bool {
+        command.sprint
+            && command.movement.forward > 0.0
+            && command.movement.right == 0.0
+            && !self.leaning_held
+            && pool > 0.0
+            && self.stamina.can_sprint()
     }
 
     /// What the player carries, can carry and is slowed by, worked out from the loadout and the

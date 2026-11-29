@@ -267,8 +267,7 @@ impl SearchlightCommand {
             simple: false,
             round_gravity: GravityScale::default(),
             lean: None,
-            // TODO: read `frame.held(SearchlightAction::Sprint)`.
-            sprint: false,
+            sprint: frame.held(SearchlightAction::Sprint),
             use_pressed: frame.pressed(SearchlightAction::Use),
             inventory: None,
         }

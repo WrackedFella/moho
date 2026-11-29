@@ -98,6 +98,12 @@ pub enum PlayerDefError {
     /// The slowed scale is above 1, which would speed the player up.
     #[error("slowed_scale must be at most 1, got {0}")]
     SlowedScale(f32),
+    /// The recovery rate is not a finite number above 0, so a spent pool would never refill.
+    #[error("recovery_per_second must be a finite number above 0, got {0}")]
+    Recovery(f32),
+    /// The restart fraction is outside (0, 1]; 0 would never latch.
+    #[error("restart_fraction must be above 0 and at most 1, got {0}")]
+    RestartFraction(f32),
 }
 
 /// Unvalidated wire form of a [`PlayerDef`].
@@ -135,6 +141,12 @@ impl TryFrom<RawPlayerDef> for PlayerDef {
         }
         if raw.slowed_scale > 1.0 {
             return Err(PlayerDefError::SlowedScale(raw.slowed_scale));
+        }
+        if !(raw.recovery_per_second.is_finite() && raw.recovery_per_second > 0.0) {
+            return Err(PlayerDefError::Recovery(raw.recovery_per_second));
+        }
+        if !(raw.restart_fraction > 0.0 && raw.restart_fraction <= 1.0) {
+            return Err(PlayerDefError::RestartFraction(raw.restart_fraction));
         }
         Ok(Self {
             strength: raw.strength,

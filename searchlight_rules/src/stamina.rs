@@ -43,15 +43,24 @@ impl Stamina {
     /// Whether stamina alone allows a sprint: not winded and something left.
     #[must_use]
     pub fn can_sprint(&self) -> bool {
-        todo!("sprint needs stamina above 0 and no winded latch")
+        !self.winded && self.current > 0.0
     }
 
     /// This pool after `dt` seconds: it drains one second per second while `sprinting`, recovers
     /// at the tuned rate otherwise, and is held between 0 and `pool`. Reaching 0 sets the winded
     /// latch; it clears once the pool is at or above the restart fraction of `pool`.
     pub fn step(&mut self, sprinting: bool, pool: f32, dt: f32, tuning: &StaminaTuning) {
-        let _ = (sprinting, pool, dt, tuning);
-        todo!("drain, recover, clamp to the pool and latch")
+        let change = if sprinting {
+            -dt
+        } else {
+            tuning.recovery_per_second * dt
+        };
+        self.current = (self.current + change).clamp(0.0, pool.max(0.0));
+        if sprinting && self.current <= 0.0 {
+            self.winded = true;
+        } else if self.winded && self.current >= tuning.restart_fraction * pool {
+            self.winded = false;
+        }
     }
 }
 
