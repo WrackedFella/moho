@@ -10348,6 +10348,77 @@ mod tests {
         );
         assert_eq!(game.sim().player(), player, "no tick ran");
     }
+
+    /// [`held_game`] with the shipped 18-tick crouch leg.
+    fn crouching_held_game() -> (SearchlightGame, crate::fp_body::HeldModels) {
+        let models = held_models();
+        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        config.move_settings.crouch_ticks = 18;
+        let mode = ArenaMode::without_waves(arena_with(&[], Vec3::ZERO, &[], &[]), config)
+            .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        (game, models)
+    }
+
+    #[test]
+    fn the_first_person_body_is_hidden_while_the_player_is_not_standing() {
+        let (mut game, models) = crouching_held_game();
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let idle = SearchlightCommand::default();
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let skinned_meshes = models
+            .body
+            .meshes()
+            .iter()
+            .filter(|mesh| mesh.skin.is_some())
+            .count();
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &idle);
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let drawn_standing = renderer.skinned.len();
+        // (the command, ticks of it) for a crouch, a rest, a stand and a rest.
+        let script = [(&crouch, 1), (&idle, 40), (&crouch, 1), (&idle, 40)];
+        let mut seen = Vec::new();
+
+        for (command, ticks) in script {
+            for _ in 0..ticks {
+                tick_with(&mut game, &mut clock, command);
+                held_frame(&mut game, &mut renderer, 1.0);
+                let state = game.sim().player();
+                let standing = state.stance == moho_physics::Stance::Stand
+                    && state.from == moho_physics::Stance::Stand;
+                seen.push((standing, renderer.skinned.len(), state.stance));
+            }
+        }
+
+        assert_eq!(
+            drawn_standing, skinned_meshes,
+            "the standing player's body is drawn"
+        );
+        assert!(skinned_meshes > 0, "the body has skinned meshes");
+        for (tick, (standing, drawn, stance)) in seen.iter().enumerate() {
+            let expected = if *standing { skinned_meshes } else { 0 };
+            assert_eq!(
+                *drawn, expected,
+                "tick {tick}: {drawn} skinned draws with the player {stance:?}, standing {standing}"
+            );
+        }
+        assert!(
+            seen.iter().any(|(standing, _, _)| !standing),
+            "the player never left standing"
+        );
+        assert!(
+            !seen[0].0 && seen.last().is_some_and(|(standing, _, _)| *standing),
+            "the first tick of the crouch is not standing and the script ends standing"
+        );
+    }
 }
 
 /// The menus, observed through the shell's screen stack and the game's outward behavior.

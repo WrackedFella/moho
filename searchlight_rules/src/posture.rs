@@ -146,6 +146,84 @@ pub fn leaned_parts(lean: Lean, tuning: &LeanTuning, head_rise: f32) -> [PartOff
     })
 }
 
+/// What the body is doing: standing, crouched or lying prone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stance {
+    #[default]
+    Standing,
+    Crouched,
+    Prone,
+}
+
+/// A key that changes the stance the player wants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StanceKey {
+    /// The crouch key went down.
+    Crouch,
+    /// Jump went down.
+    Jump,
+    /// Sprint is held.
+    Sprint,
+}
+
+/// The stance the player wants, which the body works toward. Sim state, never derived; it joins
+/// the save with the rest of the sim (M6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StanceIntent {
+    wants: Stance,
+}
+
+impl StanceIntent {
+    /// An intent for `wants`.
+    #[must_use]
+    pub fn new(wants: Stance) -> Self {
+        Self { wants }
+    }
+
+    /// The stance wanted.
+    #[must_use]
+    pub fn wants(self) -> Stance {
+        self.wants
+    }
+
+    /// This intent after `key`: the stance table, read from the stance wanted, so a key pressed
+    /// mid-change heads for its new target from where the body is.
+    #[must_use]
+    pub fn press(self, _key: StanceKey) -> StanceIntent {
+        panic!("not implemented: StanceIntent::press")
+    }
+}
+
+/// `intent` after the engine was asked for it from `before` and the body ended the tick in
+/// `after`: a leg the engine did not start leaves the intent at the stance the body is in, so a
+/// refused leg is not retried; every other intent stands.
+#[must_use]
+pub fn refused(_intent: StanceIntent, _before: Stance, _after: Stance) -> StanceIntent {
+    panic!("not implemented: refused")
+}
+
+/// One body part's box in the body's facing frame (faces +Z at yaw 0, left is +X), its centre
+/// measured from the feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PartPose {
+    pub offset: Vec3,
+    pub rotation: Quat,
+    pub half_extents: Vec3,
+}
+
+/// The six part boxes of `stance`, in [`BodyPart::ALL`] order.
+#[must_use]
+pub fn pose(_stance: Stance) -> [PartPose; 6] {
+    panic!("not implemented: pose")
+}
+
+/// The part boxes `fraction` of the way from the pose of `from` to the pose of `to`: offsets and
+/// sizes blend linearly and rotations by slerp.
+#[must_use]
+pub fn blended_pose(_from: Stance, _to: Stance, _fraction: f32) -> [PartPose; 6] {
+    panic!("not implemented: blended_pose")
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
@@ -579,6 +657,262 @@ mod tests {
             );
             prop_assert_eq!(offsets[LEFT_LEG], PartOffset::NONE);
             prop_assert_eq!(offsets[RIGHT_LEG], PartOffset::NONE);
+        }
+    }
+
+    #[test]
+    fn press_follows_the_stance_table() {
+        use Stance::{Crouched, Prone, Standing};
+        use StanceKey::{Crouch, Jump, Sprint};
+        let table = [
+            (Standing, Crouch, Crouched),
+            (Crouched, Crouch, Standing),
+            (Prone, Crouch, Crouched),
+            (Standing, Jump, Standing),
+            (Crouched, Jump, Standing),
+            (Prone, Jump, Standing),
+            (Standing, Sprint, Standing),
+            (Crouched, Sprint, Standing),
+            (Prone, Sprint, Standing),
+        ];
+
+        for (from, key, expected) in table {
+            let intent = StanceIntent::new(from).press(key);
+
+            assert_eq!(intent.wants(), expected, "{key:?} from {from:?}");
+        }
+    }
+
+    #[test]
+    fn a_refused_leg_leaves_the_intent_at_the_body() {
+        use Stance::{Crouched, Prone, Standing};
+        // (what the row is, the stance wanted, the body before the tick, the body after it, the
+        // intent that follows)
+        let rows = [
+            (
+                "a ceiling refuses standing up",
+                Standing,
+                Crouched,
+                Crouched,
+                Crouched,
+            ),
+            (
+                "a leg that started keeps the wish",
+                Standing,
+                Crouched,
+                Standing,
+                Standing,
+            ),
+            (
+                "nothing is asked of a body already there",
+                Crouched,
+                Crouched,
+                Crouched,
+                Crouched,
+            ),
+            (
+                "a first leg toward a stance two away keeps the wish",
+                Prone,
+                Standing,
+                Crouched,
+                Prone,
+            ),
+            (
+                "a refused leg to prone stays where the body is",
+                Prone,
+                Crouched,
+                Crouched,
+                Crouched,
+            ),
+            (
+                "a refused first leg toward a stance two away stays where the body is",
+                Prone,
+                Standing,
+                Standing,
+                Standing,
+            ),
+        ];
+
+        for (row, wanted, before, after, expected) in rows {
+            let intent = refused(StanceIntent::new(wanted), before, after);
+
+            assert_eq!(intent.wants(), expected, "{row}");
+        }
+    }
+
+    fn any_posed_stance() -> impl Strategy<Value = Stance> {
+        prop_oneof![Just(Stance::Standing), Just(Stance::Crouched)]
+    }
+
+    proptest! {
+        #[test]
+        fn a_blended_part_lies_between_its_two_stances(
+            from in any_posed_stance(),
+            to in any_posed_stance(),
+            fraction in 0.0f32..=1.0,
+        ) {
+            let (start, end) = (pose(from), pose(to));
+
+            let blended = blended_pose(from, to, fraction);
+
+            for (i, ((a, b), got)) in start.iter().zip(&end).zip(&blended).enumerate() {
+                let offset = a.offset.lerp(b.offset, fraction);
+                let half = a.half_extents.lerp(b.half_extents, fraction);
+                prop_assert!(
+                    got.offset.abs_diff_eq(offset, 1e-4),
+                    "part {i}: offset {:?}, expected {offset:?}", got.offset
+                );
+                prop_assert!(
+                    got.half_extents.abs_diff_eq(half, 1e-4),
+                    "part {i}: size {:?}, expected {half:?}", got.half_extents
+                );
+                let whole = a.rotation.angle_between(b.rotation);
+                let turned = got.rotation.angle_between(a.rotation);
+                let left = got.rotation.angle_between(b.rotation);
+                prop_assert!(
+                    (turned - fraction * whole).abs() < 5e-3,
+                    "part {i}: turned {turned} of {whole} at {fraction}"
+                );
+                prop_assert!(
+                    (turned + left - whole).abs() < 5e-3,
+                    "part {i}: left the geodesic: {turned} + {left} vs {whole}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_blend_starts_at_the_first_stance_and_ends_at_the_second() {
+        let (standing, crouched) = (pose(Stance::Standing), pose(Stance::Crouched));
+
+        let at_start = blended_pose(Stance::Standing, Stance::Crouched, 0.0);
+        let at_end = blended_pose(Stance::Standing, Stance::Crouched, 1.0);
+
+        for (i, (got, want)) in at_start.iter().zip(&standing).enumerate() {
+            assert!(got.offset.abs_diff_eq(want.offset, 1e-5), "start {i}");
+            assert!(
+                got.half_extents.abs_diff_eq(want.half_extents, 1e-5),
+                "start {i}"
+            );
+            assert!(got.rotation.abs_diff_eq(want.rotation, 1e-5), "start {i}");
+        }
+        for (i, (got, want)) in at_end.iter().zip(&crouched).enumerate() {
+            assert!(got.offset.abs_diff_eq(want.offset, 1e-5), "end {i}");
+            assert!(
+                got.half_extents.abs_diff_eq(want.half_extents, 1e-5),
+                "end {i}"
+            );
+            assert!(got.rotation.abs_diff_eq(want.rotation, 1e-5), "end {i}");
+        }
+    }
+
+    #[test]
+    fn the_standing_pose_is_the_dummy_body() {
+        // Today's dummy boxes, which sit around the capsule centre 0.915 m above the feet, moved
+        // to be measured from the feet.
+        let part = |x: f32, y: f32, half: [f32; 3]| (Vec3::new(x, y, 0.0), Vec3::from(half));
+        let expected = [
+            part(0.0, 1.635, [0.12, 0.12, 0.12]),
+            part(0.0, 1.165, [0.2, 0.35, 0.12]),
+            part(0.3, 1.165, [0.1, 0.3, 0.1]),
+            part(-0.3, 1.165, [0.1, 0.3, 0.1]),
+            part(0.12, 0.4075, [0.1, 0.4075, 0.1]),
+            part(-0.12, 0.4075, [0.1, 0.4075, 0.1]),
+        ];
+
+        let standing = pose(Stance::Standing);
+
+        for (i, (got, (offset, half))) in standing.iter().zip(expected).enumerate() {
+            assert!(
+                got.offset.abs_diff_eq(offset, 1e-4),
+                "{:?}: centre {:?}, expected {offset:?}",
+                BodyPart::ALL[i],
+                got.offset
+            );
+            assert!(
+                got.half_extents.abs_diff_eq(half, 1e-4),
+                "{:?}: half sizes {:?}, expected {half:?}",
+                BodyPart::ALL[i],
+                got.half_extents
+            );
+            assert!(
+                got.rotation.abs_diff_eq(Quat::IDENTITY, 1e-5),
+                "{:?}: turned {:?}",
+                BodyPart::ALL[i],
+                got.rotation
+            );
+        }
+    }
+
+    /// The eight corners of `part`'s box, from the feet.
+    fn corners(part: &PartPose) -> Vec<Vec3> {
+        let half = part.half_extents;
+        let mut corners = Vec::new();
+        for x in [-1.0, 1.0] {
+            for y in [-1.0, 1.0] {
+                for z in [-1.0, 1.0] {
+                    let local = Vec3::new(x * half.x, y * half.y, z * half.z);
+                    corners.push(part.offset + part.rotation * local);
+                }
+            }
+        }
+        corners
+    }
+
+    #[test]
+    fn the_crouched_pose_fits_inside_the_crouched_hull() {
+        const HULL_LENGTH: f32 = 1.15;
+        const RADIUS: f32 = 0.405;
+        const TOLERANCE: f32 = 1e-4;
+
+        for (i, part) in pose(Stance::Crouched).iter().enumerate() {
+            for corner in corners(part) {
+                let which = BodyPart::ALL[i];
+                assert!(
+                    corner.y >= -TOLERANCE && corner.y <= HULL_LENGTH + TOLERANCE,
+                    "{which:?}: a corner at {corner:?} is outside the 1.15 m hull"
+                );
+                assert!(
+                    corner.x.abs() <= RADIUS + TOLERANCE && corner.z.abs() <= RADIUS + TOLERANCE,
+                    "{which:?}: a corner at {corner:?} sticks out of the 0.405 m radius"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_crouched_eye_is_inside_the_crouched_head() {
+        const CROUCHED_EYE: f32 = 1.05;
+        let head = pose(Stance::Crouched)[0];
+
+        let heights: Vec<f32> = corners(&head).iter().map(|corner| corner.y).collect();
+
+        let bottom = heights.iter().copied().fold(f32::INFINITY, f32::min);
+        let top = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            bottom <= CROUCHED_EYE && CROUCHED_EYE <= top,
+            "the head spans {bottom} to {top} m, the eye is at {CROUCHED_EYE} m"
+        );
+    }
+
+    #[test]
+    fn no_part_centre_lies_inside_another_part() {
+        for stance in [Stance::Standing, Stance::Crouched] {
+            let parts = pose(stance);
+
+            for (i, centre) in parts.iter().map(|part| part.offset).enumerate() {
+                for (j, other) in parts.iter().enumerate().filter(|&(j, _)| j != i) {
+                    let local = other.rotation.inverse() * (centre - other.offset);
+                    let inside = local.abs().cmple(other.half_extents).all();
+
+                    assert!(
+                        !inside,
+                        "{stance:?}: the centre of {:?} is inside {:?}",
+                        BodyPart::ALL[i],
+                        BodyPart::ALL[j]
+                    );
+                }
+            }
         }
     }
 }

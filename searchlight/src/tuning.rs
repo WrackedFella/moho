@@ -408,7 +408,8 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_body_is_sources_0_81_m_wide_1_83_m_tall_capsule_with_its_eye_at_1_63_m() {
+    fn the_shipped_standing_body_is_sources_0_81_m_wide_1_83_m_tall_capsule_with_its_eye_at_1_63_m()
+    {
         let config = shipped_config();
 
         assert_eq!(
@@ -422,7 +423,7 @@ mod tests {
                     },
                     eye_height: 1.63,
                 },
-                crouched: None,
+                crouched: config.character_body.crouched,
                 prone: None,
                 lean: moho_physics::Lean::default(),
             }
@@ -527,5 +528,29 @@ mod tests {
         assert!((config.lean.roll - 12.0_f32.to_radians()).abs() < 1e-6);
         assert_eq!(config.lean.blend_seconds, 0.25);
         assert_eq!(config.lean.speed_factor, 0.5);
+    }
+
+    #[test]
+    fn the_shipped_body_crouches_to_a_1_15_m_capsule_with_its_eye_at_1_05_m() {
+        let config = shipped_config();
+
+        assert_eq!(
+            config.character_body.crouched,
+            Some(Stature {
+                hull: Hull {
+                    shape: HullShape::Capsule,
+                    radius: 0.405,
+                    length: 1.15,
+                },
+                eye_height: 1.05,
+            })
+        );
+    }
+
+    #[test]
+    fn the_shipped_crouch_leg_takes_18_ticks() {
+        let config = shipped_config();
+
+        assert_eq!(config.move_settings.crouch_ticks, 18);
     }
 }

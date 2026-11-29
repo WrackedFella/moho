@@ -7578,6 +7578,578 @@ mod tests {
         }
         assert_eq!(restarted.player_animator(), fresh.player_animator());
     }
+
+    /// Ticks of a stand-or-crouch leg: 0.3 s at 60 Hz, as shipped.
+    const CROUCH_TICKS: usize = 18;
+
+    /// Height of the standing eye above the floor, in metres.
+    const STANDING_EYE: f32 = 1.63;
+
+    /// Height of the crouched eye above the floor, in metres.
+    const CROUCHED_EYE: f32 = 1.05;
+
+    /// How far the eye may sit from a stated height and still be there, in metres.
+    const EYE_TOLERANCE: f32 = 0.01;
+
+    /// The test tuning with the shipped crouch leg.
+    fn crouching_config() -> SimConfig {
+        let mut config = test_config(rifle_with(30), vec![]);
+        config.move_settings.crouch_ticks = u16::try_from(CROUCH_TICKS).expect("a short leg");
+        config
+    }
+
+    fn crouch_press() -> SearchlightCommand {
+        SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// A standing player on `world` who has landed and come to rest.
+    fn settled_on(world: PhysicsWorld) -> SearchlightSim {
+        let mut sim = SearchlightSim::new(world, Vec3::ZERO, &[], crouching_config());
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim
+    }
+
+    /// A player on `world` who has pressed crouch and come to rest crouched.
+    fn crouched_on(world: PhysicsWorld) -> SearchlightSim {
+        let mut sim = settled_on(world);
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "pressing crouch never crouched the player"
+        );
+        sim
+    }
+
+    #[test]
+    fn crouching_lowers_the_eye_every_tick_then_rests_at_crouched_height() {
+        let mut sim = settled_on(flat_floor());
+        let mut eyes = vec![sim.player_eye().y];
+
+        sim.tick(&crouch_press(), DT);
+        eyes.push(sim.player_eye().y);
+        for _ in 1..CROUCH_TICKS {
+            sim.tick(&idle(), DT);
+            eyes.push(sim.player_eye().y);
+        }
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+
+        assert!(
+            (eyes[0] - STANDING_EYE).abs() < EYE_TOLERANCE,
+            "the eye starts at standing height, got {}",
+            eyes[0]
+        );
+        for (tick, pair) in eyes.windows(2).enumerate() {
+            assert!(
+                pair[1] < pair[0] - 1e-4,
+                "tick {}: the eye went from {} to {}",
+                tick + 1,
+                pair[0],
+                pair[1]
+            );
+        }
+        assert!(
+            (eyes[CROUCH_TICKS] - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at crouched height as the leg ends, got {}",
+            eyes[CROUCH_TICKS]
+        );
+        assert!(
+            (sim.player_eye().y - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            "the eye rests at crouched height, got {}",
+            sim.player_eye().y
+        );
+        assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
+    }
+
+    #[test]
+    fn a_second_crouch_press_stands_the_player_up() {
+        let mut sim = crouched_on(flat_floor());
+        let mut eyes = vec![sim.player_eye().y];
+
+        sim.tick(&crouch_press(), DT);
+        eyes.push(sim.player_eye().y);
+        for _ in 1..CROUCH_TICKS {
+            sim.tick(&idle(), DT);
+            eyes.push(sim.player_eye().y);
+        }
+
+        for (tick, pair) in eyes.windows(2).enumerate() {
+            assert!(
+                pair[1] > pair[0] + 1e-4,
+                "tick {}: the eye went from {} to {}",
+                tick + 1,
+                pair[0],
+                pair[1]
+            );
+        }
+        assert!(
+            (eyes[CROUCH_TICKS] - STANDING_EYE).abs() < EYE_TOLERANCE,
+            "after the crouch time the eye is at standing height, got {}",
+            eyes[CROUCH_TICKS]
+        );
+        assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
+    }
+
+    #[test]
+    fn pressing_crouch_mid_leg_turns_the_eye_back_toward_standing() {
+        let mut sim = settled_on(flat_floor());
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), 8);
+        let lowest = sim.player_eye().y;
+        let mut eyes = Vec::new();
+
+        sim.tick(&crouch_press(), DT);
+        eyes.push(sim.player_eye().y);
+        for _ in 1..CROUCH_TICKS {
+            sim.tick(&idle(), DT);
+            eyes.push(sim.player_eye().y);
+        }
+
+        assert!(
+            lowest < STANDING_EYE - 0.1 && lowest > CROUCHED_EYE + 0.1,
+            "the first leg is part-way down, got {lowest}"
+        );
+        assert!(
+            eyes[0] > lowest,
+            "the eye rises on the tick of the second press: {lowest} then {}",
+            eyes[0]
+        );
+        assert!(
+            eyes.windows(2).all(|pair| pair[1] >= pair[0]),
+            "the eye never dips again: {eyes:?}"
+        );
+        assert!(
+            (sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE,
+            "the player is standing again, got {}",
+            sim.player_eye().y
+        );
+        assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
+    }
+
+    #[test]
+    fn walking_crouched_covers_less_ground_than_walking_standing() {
+        let mut standing = settled_on(long_floor());
+        let mut crouched = crouched_on(long_floor());
+
+        let upright = covered(&mut standing, &walking(None), 60);
+        let low = covered(&mut crouched, &walking(None), 60);
+
+        assert!(upright > 3.0, "the standing player barely moved: {upright}");
+        assert!(
+            low > upright * 0.45 && low < upright * 0.55,
+            "crouched {low} m vs standing {upright} m: half the pace"
+        );
+    }
+
+    #[test]
+    fn a_crouched_player_has_a_stance_scale_of_half_on_movement_speed() {
+        let mut crouched = crouched_on(flat_floor());
+        let mut standing = settled_on(flat_floor());
+        crouched.tick(&walking(None), DT);
+        standing.tick(&walking(None), DT);
+
+        assert_eq!(
+            movement_speed(&crouched, SourceLabel::Stance),
+            [Verb::Scale(0.5)]
+        );
+        assert_eq!(movement_speed(&standing, SourceLabel::Stance), []);
+        assert!((crouched.stat(Stat::MovementSpeed) - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_crouched_leaning_player_moves_at_both_scales_multiplied() {
+        let mut sim = crouched_on(flat_floor());
+
+        sim.tick(&walking(Some(LeanSide::Left)), DT);
+
+        assert!((sim.stat(Stat::MovementSpeed) - 0.25).abs() < 1e-5);
+    }
+
+    /// A floor and a slab 1.2 m above it, over the ground from 2 to 5 m ahead of the spawn.
+    fn overhang_world() -> PhysicsWorld {
+        world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0)),
+            (Vec3::new(-3.0, 1.2, 2.0), Vec3::new(3.0, 2.5, 5.0)),
+        ])
+    }
+
+    /// Walks `sim`'s player forward until it stands at least as far as `z` along the floor.
+    fn walk_to(sim: &mut SearchlightSim, z: f32) {
+        for _ in 0..600 {
+            if sim.player().position.z >= z {
+                return;
+            }
+            sim.tick(&walking(None), DT);
+        }
+        panic!(
+            "the player never reached z = {z}, it is at {:?}",
+            sim.player().position
+        );
+    }
+
+    #[test]
+    fn a_crouched_player_walks_under_a_1_2_m_overhang() {
+        let mut standing = settled_on(overhang_world());
+        let mut crouched = crouched_on(overhang_world());
+
+        hold(&mut standing, &walking(None), 120);
+        walk_to(&mut crouched, 5.6);
+
+        assert!(
+            standing.player().position.z < 2.0,
+            "a standing player walked into the overhang, it is at {:?}",
+            standing.player().position
+        );
+        assert_eq!(crouched.player().stance, moho_physics::Stance::Crouch);
+    }
+
+    /// A crouched player under the middle of the overhang, who has pressed crouch there and been
+    /// refused.
+    fn refused_under_the_overhang() -> SearchlightSim {
+        const UNDERSIDE: f32 = 1.2;
+        let mut sim = crouched_on(overhang_world());
+        walk_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+
+        sim.tick(&crouch_press(), DT);
+        let mut highest = sim.player_eye().y;
+        for _ in 0..(CROUCH_TICKS + 60) {
+            sim.tick(&idle(), DT);
+            highest = highest.max(sim.player_eye().y);
+        }
+
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "the player stood up into the overhang"
+        );
+        assert!(
+            highest < UNDERSIDE,
+            "the eye rose to {highest} m, into the 1.2 m overhang"
+        );
+        sim
+    }
+
+    #[test]
+    fn standing_under_an_overhang_is_refused_and_not_retried() {
+        let mut sim = refused_under_the_overhang();
+
+        walk_to(&mut sim, 5.8);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "once clear of the ceiling the player stood up by itself"
+        );
+        assert!(
+            (sim.player_eye().y - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at crouched height, got {}",
+            sim.player_eye().y
+        );
+    }
+
+    #[test]
+    fn crouching_again_once_clear_of_the_overhang_stands_up() {
+        let mut sim = refused_under_the_overhang();
+        walk_to(&mut sim, 5.8);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS);
+
+        assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
+        assert!(
+            (sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at standing height, got {}",
+            sim.player_eye().y
+        );
+    }
+
+    #[test]
+    fn jump_while_crouched_stands_up_without_leaving_the_ground() {
+        let mut sim = crouched_on(flat_floor());
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut states = Vec::new();
+
+        for _ in 0..3 {
+            sim.tick(&jump, DT);
+            states.push(sim.player());
+        }
+        for _ in 3..(CROUCH_TICKS + 12) {
+            sim.tick(&idle(), DT);
+            states.push(sim.player());
+        }
+
+        for (tick, state) in states.iter().enumerate() {
+            assert!(
+                state.grounded && state.velocity.y.abs() < 0.5,
+                "tick {}: the player left the ground, {state:?}",
+                tick + 1
+            );
+        }
+        assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
+        assert!(
+            (sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE,
+            "after the crouch time the eye is at standing height, got {}",
+            sim.player_eye().y
+        );
+    }
+
+    #[test]
+    fn sprint_while_crouched_stands_up_then_sprints() {
+        let mut sim = crouched_on(long_floor());
+        hold(&mut sim, &moving(1.0, 0.0, None, false), 30);
+        let crouch_walk = ground_speed(&sim);
+        let sprint = moving(1.0, 0.0, None, true);
+        let mut rising = Vec::new();
+
+        for _ in 1..CROUCH_TICKS {
+            sim.tick(&sprint, DT);
+            rising.push(ground_speed(&sim));
+        }
+        let stamina_while_rising = sim.stamina();
+        sim.tick(&sprint, DT);
+        let stance_after_leg = sim.player().stance;
+        hold(&mut sim, &sprint, 30);
+
+        assert!(
+            (crouch_walk - 2.0).abs() < 0.1,
+            "a crouched walk is half the 4 m/s walk, got {crouch_walk}"
+        );
+        assert!(
+            rising.iter().all(|&speed| speed < 4.1),
+            "the player sprinted while still rising: {rising:?}"
+        );
+        assert_eq!(
+            stamina_while_rising, 5.0,
+            "the rise drained stamina as if sprinting"
+        );
+        assert_eq!(stance_after_leg, moho_physics::Stance::Stand);
+        assert!(
+            (ground_speed(&sim) - 7.0).abs() < 0.1,
+            "once standing the player sprints at 7 m/s, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    /// The player at the origin behind a 1.4 m crate across z from 2 to 3 m, and an enemy 8 m
+    /// ahead of the player facing the crate, not yet spawned.
+    fn crate_scene() -> SearchlightSim {
+        let crate_box = (Vec3::new(-1.5, 0.0, 2.0), Vec3::new(1.5, 1.4, 3.0));
+        let enemy = Vec3::new(0.0, 0.0, 8.0);
+        let toward_crate = enemy + Vec3::new(0.0, 0.0, -0.3);
+        let arena = arena_with(&[crate_box], Vec3::ZERO, &[enemy], &[toward_crate]);
+        let mut config = crouching_config();
+        config.enemy.patrol_speed = 0.0;
+        config.enemy_aim_at = BodyPart::Torso;
+        SearchlightSim::with_start(arena, config, Start::Empty)
+    }
+
+    #[test]
+    fn a_crouched_player_behind_a_1_4_m_crate_is_unseen() {
+        let mut sim = crate_scene();
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "pressing crouch never crouched the player"
+        );
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+
+        let feedback = run_leaning(&mut sim, None, 90);
+
+        assert_eq!(enemy_fired_count(&feedback), 0, "{feedback:?}");
+        assert!(parts_hit(&feedback).is_empty(), "{feedback:?}");
+    }
+
+    #[test]
+    fn a_standing_player_behind_a_1_4_m_crate_is_seen() {
+        let mut sim = crate_scene();
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+
+        let feedback = run_leaning(&mut sim, None, 90);
+
+        assert!(
+            enemy_fired_count(&feedback) >= 1,
+            "the enemy never saw the standing player: {feedback:?}"
+        );
+    }
+
+    /// What a ray from 3 m ahead of the player, straight at `above_feet` (in the body's facing
+    /// frame, measured from the feet on a floor at y = 0), strikes first.
+    fn struck_from_the_feet(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
+        let state = sim.player();
+        let facing = Quat::from_rotation_y(state.yaw);
+        let feet = Vec3::new(state.position.x, 0.0, state.position.z);
+        let forward = facing * Vec3::Z;
+        resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: feet + facing * above_feet + forward * 3.0,
+                direction: -forward,
+                range: 10.0,
+                ignore: None,
+            },
+        )
+        .map(|strike| strike.tag)
+    }
+
+    /// `sim`'s player turned `yaw` radians and left to settle.
+    fn turned(mut sim: SearchlightSim, yaw: f32) -> SearchlightSim {
+        let turn = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: yaw,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&turn, DT);
+        hold(&mut sim, &idle(), 2);
+        sim
+    }
+
+    #[test]
+    fn a_ray_at_a_crouched_part_hits_it() {
+        let crouched = searchlight_rules::pose(searchlight_rules::Stance::Crouched);
+        let parts = [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::LeftLeg,
+            BodyPart::RightLeg,
+        ];
+        for yaw in [0.0, FRAC_PI_2] {
+            let sim = turned(crouched_on(flat_floor()), yaw);
+
+            for part in parts {
+                let slot = BodyPart::ALL
+                    .iter()
+                    .position(|&p| p == part)
+                    .expect("BodyPart::ALL lists every part");
+
+                let struck = struck_from_the_feet(&sim, crouched[slot].offset);
+
+                assert_eq!(
+                    struck,
+                    Some(SurfaceTag::Player(part)),
+                    "yaw {yaw}: a ray at the crouched {part:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_ray_at_the_standing_head_misses_a_crouched_player() {
+        let crouched = crouched_on(flat_floor());
+        let standing = settled_on(flat_floor());
+        let head = Vec3::new(0.0, 1.635, 0.0);
+
+        let over_the_crouched = struck_from_the_feet(&crouched, head);
+        let over_the_standing = struck_from_the_feet(&standing, head);
+
+        assert_eq!(
+            over_the_standing,
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "a standing player's head is there"
+        );
+        assert_eq!(over_the_crouched, None);
+        for height in [1.3, 1.5] {
+            let struck = struck_from_the_feet(&crouched, Vec3::new(0.0, height, 0.0));
+
+            assert_eq!(struck, None, "a ray {height} m above the feet");
+        }
+    }
+
+    #[test]
+    fn the_dummy_hit_volumes_are_the_standing_pose() {
+        let standing = searchlight_rules::pose(searchlight_rules::Stance::Standing);
+
+        let dummy = dummy_hit_volumes(0);
+
+        for (i, (volume, posed)) in dummy.iter().zip(&standing).enumerate() {
+            let from_the_feet = volume.offset + Vec3::Y * STAND_HEIGHT;
+            assert_eq!(part_of(volume), BodyPart::ALL[i]);
+            assert!(
+                from_the_feet.abs_diff_eq(posed.offset, 1e-4),
+                "{:?}: {from_the_feet:?} vs {:?}",
+                BodyPart::ALL[i],
+                posed.offset
+            );
+            assert!(
+                volume.half_extents.abs_diff_eq(posed.half_extents, 1e-4),
+                "{:?}: {:?} vs {:?}",
+                BodyPart::ALL[i],
+                volume.half_extents,
+                posed.half_extents
+            );
+            assert!(
+                volume.rotation.abs_diff_eq(posed.rotation, 1e-5),
+                "{:?}",
+                BodyPart::ALL[i]
+            );
+        }
+    }
+
+    #[test]
+    fn level_shots_across_a_crouched_players_hips_all_hit_a_part() {
+        let sim = crouched_on(flat_floor());
+        let volumes: [HitVolume; 6] = sim
+            .player_hit_volumes()
+            .try_into()
+            .expect("the six posed volumes");
+        let (low, high) = hip_band(&volumes);
+        let side_reach = |part| {
+            let volume = volume_of(&volumes, part);
+            let axes = glam::Mat3::from_quat(volume.rotation);
+            let half = volume.half_extents;
+            (axes.x_axis.abs() * half.x + axes.y_axis.abs() * half.y + axes.z_axis.abs() * half.z).x
+        };
+        let legs = [BodyPart::LeftLeg, BodyPart::RightLeg];
+        let left = legs
+            .iter()
+            .map(|&leg| volume_of(&volumes, leg).offset.x - side_reach(leg))
+            .fold(f32::INFINITY, f32::min);
+        let right = legs
+            .iter()
+            .map(|&leg| volume_of(&volumes, leg).offset.x + side_reach(leg))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let mut misses = Vec::new();
+
+        let mut x = left + 0.005;
+        while x < right - 0.005 {
+            let mut y = low + 0.005;
+            while y < high - 0.005 {
+                let struck = struck_at(&sim, Vec3::new(x, y, 0.0));
+                if !matches!(struck, Some(SurfaceTag::Player(_))) {
+                    misses.push((x, y, struck));
+                }
+                y += 0.01;
+            }
+            x += 0.01;
+        }
+
+        assert!(
+            misses.is_empty(),
+            "{} shots passed through the crouched hips, first {:?}",
+            misses.len(),
+            misses.first()
+        );
+    }
 }
 
 #[cfg(test)]
