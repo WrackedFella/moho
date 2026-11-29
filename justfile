@@ -164,6 +164,19 @@ chain-test:
 replay-hashes-test:
     scripts/compare-replay-hashes.sh --self-test
 
+# Fetches the searchlight art at the version pinned in searchlight/assets.lock into the
+# git-ignored assets/searchlight/. An unchanged pin makes no network call.
+assets-fetch:
+    scripts/assets-fetch.sh fetch
+
+# Starts searchlight on the fetched art, or on placeholders when nothing is fetched.
+[positional-arguments]
+play *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    art=$(scripts/assets-fetch.sh play-args)
+    cargo run -p searchlight -- $art "$@"
+
 # Self-test of the pinned art fetch against a local fixture repo (no network, no art).
 assets-fetch-test:
     scripts/assets-fetch.sh --self-test

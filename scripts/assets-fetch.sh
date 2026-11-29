@@ -11,16 +11,139 @@ set -u
 
 SELF=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
-# ---------------------------------------------------------------- commands (skeleton)
+# ---------------------------------------------------------------- commands
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+LOCK=$ROOT/searchlight/assets.lock
+DEST=assets/searchlight
+REQUIRE_TOKEN=0
+ERRF=""
+
+die() {
+    echo "assets-fetch: $1" >&2
+    exit 1
+}
+
+parse_options() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --lock) [ $# -ge 2 ] || die "--lock needs a file"; LOCK=$2; shift 2 ;;
+            --dest) [ $# -ge 2 ] || die "--dest needs a folder"; DEST=$2; shift 2 ;;
+            --require-token) REQUIRE_TOKEN=1; shift ;;
+            *) die "unknown option $1" ;;
+        esac
+    done
+}
+
+# lock_value KEY: the quoted value of a `key = "value"` line in the lock.
+lock_value() {
+    [ -f "$LOCK" ] || die "no lock file at $LOCK"
+    value=$(sed -n "s/^$1 *= *\"\(.*\)\"[[:space:]]*\$/\1/p" "$LOCK" | head -n 1)
+    [ -n "$value" ] || die "$LOCK has no $1"
+    printf '%s' "$value"
+}
+
+load_lock() {
+    REPO=$(lock_value repo) || exit 1
+    TAG=$(lock_value tag) || exit 1
+    COMMIT=$(lock_value commit) || exit 1
+}
+
+# Passes the token to git and git-lfs as an HTTPS header through git's environment config, so
+# it is never in a URL, a command line, .git/config or the output.
+setup_credentials() {
+    token=${SEARCHLIGHT_ASSETS_TOKEN:-}
+    if [ -z "$token" ] && { [ -n "${CI:-}" ] || [ "$REQUIRE_TOKEN" -eq 1 ]; }; then
+        die "SEARCHLIGHT_ASSETS_TOKEN is not set; the asset repo is private"
+    fi
+    export GIT_TERMINAL_PROMPT=0
+    if [ -n "$token" ]; then
+        encoded=$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')
+        export GIT_CONFIG_COUNT=1
+        export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+        export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $encoded"
+    fi
+}
+
+# net_failure: explains the failed git call whose stderr is in $ERRF, then exits 1.
+net_failure() {
+    detail=$(cat "$ERRF")
+    if printf '%s' "$detail" | grep -E -q 'error: (401|403)|returned error: 40[13]|Authentication failed|terminal prompts disabled'; then
+        if [ -n "${SEARCHLIGHT_ASSETS_TOKEN:-}" ]; then
+            die "the asset repo refused the credential; if SEARCHLIGHT_ASSETS_TOKEN is set it may have expired (renew it under Settings, Developer settings, Fine-grained tokens, then update the Actions secret): $detail"
+        fi
+        die "the asset repo refused the credential; sign in to git or set SEARCHLIGHT_ASSETS_TOKEN: $detail"
+    fi
+    die "could not reach the asset repo $REPO: $detail"
+}
+
+has_clone() {
+    [ -e "$DEST/.git" ]
+}
 
 cmd_fetch() {
-    echo "assets-fetch: fetch not implemented" >&2
-    exit 3
+    parse_options "$@"
+    setup_credentials
+    load_lock
+    if ! git lfs version >/dev/null 2>&1; then
+        die "Git LFS is not installed; install it (https://git-lfs.com) and run again"
+    fi
+    ERRF=$(mktemp "${TMPDIR:-/tmp}/assets-fetch-err.XXXXXX") || exit 1
+    trap 'rm -f "$ERRF"' EXIT
+
+    if has_clone; then
+        head=$(git -C "$DEST" rev-parse HEAD 2>/dev/null)
+        changes=$(git -C "$DEST" status --porcelain --untracked-files=all 2>/dev/null)
+        if [ -n "$changes" ]; then
+            echo "assets-fetch: $DEST has local changes; not touching them:" >&2
+            printf '%s\n' "$changes" >&2
+            exit 1
+        fi
+        if [ "$head" = "$COMMIT" ]; then
+            echo "art is up to date at $TAG"
+            exit 0
+        fi
+    fi
+
+    refs=$(git ls-remote "$REPO" "refs/tags/$TAG" "refs/tags/$TAG^{}" 2>"$ERRF") || net_failure
+    remote_commit=$(printf '%s\n' "$refs" | grep -F "refs/tags/$TAG^{}" | cut -f 1)
+    if [ -z "$remote_commit" ]; then
+        remote_commit=$(printf '%s\n' "$refs" | grep -F "refs/tags/$TAG" | cut -f 1)
+    fi
+    [ -n "$remote_commit" ] || die "tag $TAG not found in the asset repo $REPO"
+    if [ "$remote_commit" != "$COMMIT" ]; then
+        die "tag $TAG moved: lock says $COMMIT, repo says $remote_commit"
+    fi
+
+    if ! has_clone; then
+        mkdir -p "$(dirname "$DEST")"
+        GIT_LFS_SKIP_SMUDGE=1 git clone -q --filter=blob:none --no-checkout --sparse "$REPO" "$DEST" 2>"$ERRF" || net_failure
+    fi
+    if ! git -C "$DEST" cat-file -e "$COMMIT^{commit}" 2>/dev/null; then
+        git -C "$DEST" fetch -q origin tag "$TAG" 2>"$ERRF" || net_failure
+    fi
+    git -C "$DEST" lfs install --local >/dev/null 2>"$ERRF" || die "git lfs install failed: $(cat "$ERRF")"
+    git -C "$DEST" sparse-checkout set export 2>"$ERRF" || die "sparse checkout failed: $(cat "$ERRF")"
+    GIT_LFS_SKIP_SMUDGE=1 git -C "$DEST" checkout -q "$COMMIT" 2>"$ERRF" || net_failure
+    git -C "$DEST" lfs pull --include "export/**" >/dev/null 2>"$ERRF" || net_failure
+    echo "art fetched at $TAG ($COMMIT) into $DEST"
 }
 
 cmd_play_args() {
-    echo "assets-fetch: play-args not implemented" >&2
-    exit 3
+    parse_options "$@"
+    load_lock
+    if [ ! -d "$DEST/export" ]; then
+        echo "no art fetched, playing on placeholders; run \`just assets-fetch\`" >&2
+        exit 0
+    fi
+    head=""
+    if has_clone; then
+        head=$(git -C "$DEST" rev-parse HEAD 2>/dev/null)
+    fi
+    if [ "$head" != "$COMMIT" ]; then
+        echo "art in $DEST is not at the pinned commit (has ${head:-unknown}, lock says $COMMIT); run \`just assets-fetch\`" >&2
+    fi
+    echo "--assets $DEST/export"
 }
 
 # ---------------------------------------------------------------- self-test
