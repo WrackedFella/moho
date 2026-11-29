@@ -11,6 +11,7 @@ use moho_ui_shell::{CONSOLE_BINDING, EngineSettings};
 use crate::aim::Magnification;
 use crate::head_bob::HeadBobLevel;
 use crate::input::SearchlightAction;
+use crate::load_time::LoadTime;
 
 const GOD_MODE: &str = "god_mode";
 const SIMPLE: &str = "simple";
@@ -133,6 +134,20 @@ impl DebugSettings {
             .set_game_value(HeadBobLevel::KEY, &level.percent().to_string())
             .expect("\"head_bob\" with a number is a name and value prefs always accepts");
         self.prefs.save_to(&self.path)
+    }
+
+    /// The load time per round the prefs hold under `[game]`: 750 ms when absent or unparsable.
+    pub fn load_time(&self) -> LoadTime {
+        LoadTime::DEFAULT
+    }
+
+    /// Stores the load time under `[game]` and saves the prefs file; the value is kept if the
+    /// save fails.
+    ///
+    /// # Errors
+    /// The I/O error if the file cannot be written.
+    pub fn set_load_time(&mut self, _load_time: LoadTime) -> io::Result<()> {
+        Ok(())
     }
 
     /// The game rows the prefs hold under `[game]`: an absent or unparsable value reads as its
@@ -583,6 +598,48 @@ mod tests {
 
         assert!(saved.is_err());
         assert_eq!(settings.head_bob(), level(15));
+    }
+
+    #[test]
+    fn a_load_time_of_500_ms_is_saved_and_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/searchlight.ini");
+        let mut settings = settings_at(&path);
+        settings.set_god_mode(true).unwrap();
+        let fresh = settings.load_time();
+
+        settings.set_load_time(LoadTime::clamped(500)).unwrap();
+        let restarted = settings_at(&path);
+
+        assert_eq!(fresh, LoadTime::DEFAULT);
+        assert_eq!(restarted.load_time(), LoadTime::clamped(500));
+        assert_eq!(restarted.prefs().game_value("load_time"), Some("500"));
+        assert_eq!(restarted.prefs().debug_value("load_time"), None);
+        assert_eq!(settings.load_time(), LoadTime::clamped(500));
+        assert!(restarted.god_mode(), "saving load time keeps other values");
+    }
+
+    #[test]
+    fn a_load_time_reads_750_when_absent_or_unparsable_and_clamps_when_out_of_range() {
+        let cases = [
+            (None, 750),
+            (Some("fast"), 750),
+            (Some("1.5"), 750),
+            (Some("100"), 250),
+            (Some("5000"), 2000),
+            (Some("1500"), 1500),
+        ];
+
+        for (stored, expected) in cases {
+            let mut prefs = Prefs::default();
+            if let Some(value) = stored {
+                prefs.set_game_value("load_time", value).unwrap();
+            }
+
+            let read = DebugSettings::new(prefs, PathBuf::from("unused.ini")).load_time();
+
+            assert_eq!(read.ms(), expected, "{stored:?}");
+        }
     }
 
     #[test]

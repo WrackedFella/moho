@@ -6351,6 +6351,32 @@ mod tests {
         assert!(most < 1e-4, "the view bobbed {most} m at 0 %");
     }
 
+    #[test]
+    fn a_load_time_set_on_the_page_reaches_the_next_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, _) = settings_in(&dir);
+        let mut game = quiet_menu_game().with_debug_settings(settings);
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        open_settings(&mut game, &mut ctx);
+        choose_page(&mut game, &mut ctx, "Game");
+        focus_row(
+            &game,
+            "Load time per round",
+            |item| matches!(item, MenuItem::GameSlider(slider) if slider.key == crate::load_time::LoadTime::KEY),
+        );
+
+        // The slider starts at 750 ms and steps by 50, so 15 steps right reach 1500 ms.
+        press_keys(&mut game, &mut ctx, &[Key::ArrowRight; 15]);
+        focus_apply(&game);
+        press_keys(&mut game, &mut ctx, &[Key::Enter]);
+        game.enter_play();
+        let command = game.command();
+
+        // 1500 ms at 60 ticks a second.
+        assert_eq!(command.load_ticks, 90);
+    }
+
     /// A game with a dummy 20 m down the +Z range, at `percent` head bob.
     fn range_game(percent: i32) -> SearchlightGame {
         let mut arena = (*arena_with(&[], Vec3::ZERO, &[], &[])).clone();

@@ -8977,6 +8977,38 @@ mod tests {
     }
 
     #[test]
+    fn at_1500_ms_four_rounds_take_six_seconds() {
+        // 1500 ms a round is 90 ticks at 60 Hz, so four rounds are 360 ticks.
+        let slow = |command: SearchlightCommand| SearchlightCommand {
+            load_ticks: 90,
+            ..command
+        };
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&slow(loading(Source::Inventory(0), 1)), DT);
+        for _ in 0..359 {
+            sim.tick(&slow(idle()), DT);
+        }
+        let just_before = magazine_at(&sim, 0).rounds();
+        sim.tick(&slow(idle()), DT);
+        let at_six_seconds = magazine_at(&sim, 0).rounds();
+        for _ in 0..89 {
+            sim.tick(&slow(idle()), DT);
+        }
+        let before_the_fifth = magazine_at(&sim, 0).rounds();
+        sim.tick(&slow(idle()), DT);
+
+        assert_eq!(just_before, 3, "three rounds in just short of six seconds");
+        assert_eq!(at_six_seconds, 4, "the fourth round at six seconds");
+        assert_eq!(before_the_fifth, 4);
+        assert_eq!(magazine_at(&sim, 0).rounds(), 5);
+    }
+
+    #[test]
     fn closing_the_screen_after_four_load_steps_keeps_four_loaded_and_six_boxed() {
         let mut sim = loading_sim(
             rifle_with(10),

@@ -11,6 +11,7 @@ use crate::debug_settings::GameRows;
 use crate::head_bob::HeadBobLevel;
 use crate::input::SearchlightAction;
 use crate::inventory::ItemAction;
+use crate::load_time::LoadTime;
 
 /// What choosing a menu item asks the game to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +175,17 @@ pub fn head_bob_row(level: HeadBobLevel) -> MenuItem<MenuAction> {
         (HeadBobLevel::MIN, HeadBobLevel::MAX, HeadBobLevel::STEP),
         "%",
         level.percent(),
+    )
+}
+
+/// The Load time per round slider row, starting at `load_time`.
+pub fn load_time_row(load_time: LoadTime) -> MenuItem<MenuAction> {
+    game_slider(
+        LoadTime::KEY,
+        "Load time per round",
+        (LoadTime::MIN, LoadTime::MAX, LoadTime::STEP),
+        "ms",
+        load_time.ms(),
     )
 }
 
@@ -584,6 +596,31 @@ mod tests {
         );
         assert_eq!(screen.title.as_deref(), Some("Game"));
         assert_eq!(screen.back, Some(MenuAction::Back));
+    }
+
+    #[test]
+    fn the_game_page_shows_a_load_time_of_750_ms_by_default() {
+        let game = page(SettingsPage::Game);
+        let others = [
+            SettingsPage::Mouse,
+            SettingsPage::Audio,
+            SettingsPage::Graphics,
+            SettingsPage::Display,
+        ]
+        .map(|at| page(at).items.contains(&load_time_row(LoadTime::DEFAULT)));
+
+        assert!(
+            game.items.contains(&slider(
+                "load_time",
+                "Load time per round",
+                (250, 2000, 50),
+                "ms",
+                750
+            )),
+            "{:?}",
+            game.items
+        );
+        assert_eq!(others, [false; 4], "the row is on the Game page only");
     }
 
     #[test]
