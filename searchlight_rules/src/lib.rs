@@ -39,7 +39,8 @@ pub use group::{
 };
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
 pub use inventory::{
-    AmmoBox, AmmoBoxError, Item, MoveRefused, Place, Remains, Source, WearRefused,
+    AmmoBox, AmmoBoxError, HandReloadRefused, Item, MoveRefused, Place, Remains, Source,
+    WearRefused,
 };
 pub use item::{
     BackpackSpec, Caliber, ItemClass, ItemDef, ItemDefError, ItemId, ItemKind, ItemStat, Lifecycle,

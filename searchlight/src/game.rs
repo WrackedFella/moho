@@ -4396,7 +4396,8 @@ mod tests {
     }
 
     /// Ticks `game` through a whole reload, then draws the frame that sees it finish. The
-    /// rig is left holding the ejected empty magazine in slot 0 and two full ones.
+    /// rig is left with slot 0 free and two full magazines; the ejected empty one is in the
+    /// inventory.
     fn finish_a_reload(game: &mut SearchlightGame, clock: &mut GameClock) {
         let reload = SearchlightCommand {
             reload: true,
@@ -8950,7 +8951,7 @@ mod tests {
         let after_ids = list_ids_on_top(&game);
         game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
 
-        assert_eq!(before, Some(3), "the gear screen while no body is open");
+        assert_eq!(before, Some(4), "the gear screen while no body is open");
         assert_eq!(after, Some(2), "the one screen became the loot screen");
         assert_eq!(after_ids, Some(vec![BODY, INVENTORY]));
         assert_eq!(game.screen, Screen::Playing);
@@ -8974,7 +8975,7 @@ mod tests {
 
     #[test]
     fn the_inventory_key_opens_the_gear_screen_even_beside_a_body() {
-        use crate::inventory::{EQUIPMENT, INVENTORY, MAGAZINE_SLOTS};
+        use crate::inventory::{EQUIPMENT, HANDS, INVENTORY, MAGAZINE_SLOTS};
 
         let (mut game, _clock) = game_beside_a_body();
         let events_clock = GameClock::default();
@@ -8988,7 +8989,7 @@ mod tests {
         assert_eq!(game.screen, Screen::Inventory);
         assert_eq!(
             list_ids_on_top(&game),
-            Some(vec![EQUIPMENT, MAGAZINE_SLOTS, INVENTORY])
+            Some(vec![HANDS, EQUIPMENT, MAGAZINE_SLOTS, INVENTORY])
         );
     }
 

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 838949b003f5839becafb717269a2eed840048865de04b43bfb2fe9e0f75b4f6 # shrinks to kinds = [], rifle_rounds = 0

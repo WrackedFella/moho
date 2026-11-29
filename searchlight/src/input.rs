@@ -175,6 +175,9 @@ pub enum InventoryCommand {
     /// index `from` of the inventory, one round per load time, until the magazine is full, the
     /// box is empty or another command ends it.
     Load { magazine: Source, from: usize },
+    /// Reloads the held rifle with the magazine at `from` (only an inventory source is
+    /// accepted), in the normal reload time.
+    HandReload { from: Source },
     /// Ends the looting and closes the screen.
     Close,
 }
