@@ -570,7 +570,16 @@ enum Weapon {
     /// A shot was just fired; ready again when the count of ticks left runs out.
     Cooling(u32),
     /// A reload is under way; done when the count of ticks left runs out.
-    Reloading(u32),
+    Reloading(u32, ReloadKind),
+}
+
+/// Which reload is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReloadKind {
+    /// The reload key: takes the next magazine from the rig when it finishes.
+    Key,
+    /// A magazine moved onto the weapon: already in hand.
+    Hand,
 }
 
 /// A dummy or an enemy: a character with hit volumes and a body. Enemies also think.
@@ -1104,9 +1113,7 @@ impl SearchlightSim {
             Some(InventoryCommand::Move { from, to }) => self.move_item(from, to),
             Some(InventoryCommand::Wear { from }) => self.wear(from),
             Some(InventoryCommand::Load { magazine, from }) => self.begin_load(magazine, from),
-            Some(InventoryCommand::HandReload { from }) => {
-                tracing::debug!(?from, "hand reload not started");
-            }
+            Some(InventoryCommand::HandReload { from }) => self.begin_hand_reload(from),
             None => self.step_loading(),
         }
         match self.loot {
@@ -1144,8 +1151,9 @@ impl SearchlightSim {
     }
 
     /// Wears the rig or backpack at inventory index `from`, on the gear screen only: a search or
-    /// an open body ignores it. A new rig stops a reload under way, which has not yet taken its
-    /// magazine, so the rifle keeps the one it has. A refused wear changes nothing.
+    /// an open body ignores it. A new rig stops a reload under way, so the rifle keeps the
+    /// magazine it has; a hand reload's staged magazine goes back to the inventory. A refused
+    /// wear changes nothing.
     fn wear(&mut self, from: usize) {
         if !matches!(self.loot, LootState::Idle) {
             tracing::debug!(from, "wear ignored while looting");
@@ -1154,13 +1162,39 @@ impl SearchlightSim {
         let items = &self.origin.1.carry.items;
         match self.loadout.wear(|id| items.get(id), from) {
             Ok(Worn::Rig) => {
-                if matches!(self.weapon, Weapon::Reloading(_)) {
+                if let Weapon::Reloading(_, kind) = self.weapon {
+                    if kind == ReloadKind::Hand {
+                        self.loadout.cancel_hand_reload();
+                    }
                     self.weapon = Weapon::Ready;
                 }
             }
             Ok(Worn::Backpack) => {}
             Err(refused) => tracing::debug!(%refused, from, "wear refused"),
         }
+    }
+
+    /// Starts reloading the rifle with the magazine at `from`, on the gear screen only: a search
+    /// or an open body ignores it. Only an inventory source is accepted, and nothing starts
+    /// while a reload runs or when the loadout refuses the magazine.
+    fn begin_hand_reload(&mut self, from: Source) {
+        if !matches!(self.loot, LootState::Idle) {
+            tracing::debug!(?from, "hand reload ignored while looting");
+            return;
+        }
+        let Source::Inventory(index) = from else {
+            tracing::debug!(?from, "hand reload refused: not an inventory source");
+            return;
+        };
+        if matches!(self.weapon, Weapon::Reloading(..)) {
+            tracing::debug!(index, "hand reload refused: a reload is running");
+            return;
+        }
+        if let Err(refused) = self.loadout.begin_hand_reload(index) {
+            tracing::debug!(%refused, index, "hand reload refused");
+            return;
+        }
+        self.start_reload(ReloadKind::Hand);
     }
 
     fn load_time(&self) -> u32 {
@@ -1189,8 +1223,8 @@ impl SearchlightSim {
     }
 
     /// Counts the load down and puts a round in when its time is up. The load ends on a full
-    /// magazine, an empty box, a refusal, a search or loot screen, or a reload that put the
-    /// rifle's old magazine into its slot.
+    /// magazine, an empty box, a refusal, a search or loot screen, or a reload that took the
+    /// magazine being loaded into the rifle.
     fn step_loading(&mut self) {
         let Some(mut load) = self.loading.take() else {
             return;
@@ -1813,9 +1847,9 @@ impl SearchlightSim {
             Weapon::Ready => Weapon::Ready,
             Weapon::Cooling(left) if left > 1 => Weapon::Cooling(left - 1),
             Weapon::Cooling(_) => Weapon::Ready,
-            Weapon::Reloading(left) if left > 1 => Weapon::Reloading(left - 1),
-            Weapon::Reloading(_) => {
-                self.finish_reload();
+            Weapon::Reloading(left, kind) if left > 1 => Weapon::Reloading(left - 1, kind),
+            Weapon::Reloading(_, kind) => {
+                self.finish_reload(kind);
                 Weapon::Ready
             }
         };
@@ -2097,29 +2131,49 @@ impl SearchlightSim {
     }
 
     fn begin_reload(&mut self) {
-        if matches!(self.weapon, Weapon::Reloading(_)) || !self.loadout.can_reload() {
+        if matches!(self.weapon, Weapon::Reloading(..)) || !self.loadout.can_reload() {
             return;
         }
+        self.start_reload(ReloadKind::Key);
+    }
+
+    /// Starts a reload of `kind` for the normal time, plus the charge on an empty chamber.
+    fn start_reload(&mut self, kind: ReloadKind) {
         let total = if self.loadout.rifle().is_chambered() {
             self.reload_ticks
         } else {
             self.reload_ticks.saturating_add(self.charge_ticks)
         };
         if total == 0 {
-            self.finish_reload();
+            self.finish_reload(kind);
         } else {
-            self.weapon = Weapon::Reloading(total);
+            self.weapon = Weapon::Reloading(total, kind);
         }
     }
 
-    /// Swaps in the next magazine from the rig; the ejected one takes its slot.
-    fn finish_reload(&mut self) {
-        if let Some(slot) = self.loadout.reload_into_slot() {
-            self.outbox.push(Feedback::ReloadDone);
-            if self.loading() == Some(Source::MagazineSlot(slot)) {
-                self.loading = None;
+    /// Swaps in the next magazine from the rig, or the one in hand; the ejected one goes to the
+    /// end of the inventory.
+    fn finish_reload(&mut self, kind: ReloadKind) {
+        match kind {
+            ReloadKind::Key => {
+                if let Some(slot) = self.loadout.reload_into_slot() {
+                    self.outbox.push(Feedback::ReloadDone);
+                    if self.loading() == Some(Source::MagazineSlot(slot)) {
+                        self.loading = None;
+                    }
+                }
+            }
+            ReloadKind::Hand => {
+                if self.loadout.finish_hand_reload() {
+                    self.outbox.push(Feedback::ReloadDone);
+                }
             }
         }
+    }
+
+    /// Whether a reload of either kind is running.
+    pub fn is_reloading(&self) -> bool {
+        matches!(self.weapon, Weapon::Reloading(..))
     }
 
     /// The player's state after the last tick.
@@ -9031,7 +9085,11 @@ mod tests {
         sim.tick(&reload(), DT);
         idle_for(&mut sim, 12);
 
-        assert_eq!(sim.loadout().inventory(), [], "both boxes were emptied");
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(mag(30, 0))],
+            "both boxes were emptied, and the reload stowed the rifle's spent magazine"
+        );
         let mut chambered = Vec::new();
         let mut fired = 0;
         for _ in 0..10 {

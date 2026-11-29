@@ -1400,11 +1400,12 @@ impl SearchlightGame {
                     sim.item_def(id)
                 })
             }
-            None => inventory::gear_lists_loading(
+            None => inventory::gear_lists_in_hand(
                 sim.loadout(),
                 weapon,
                 |id| sim.item_def(id),
                 sim.loading(),
+                sim.is_reloading(),
             ),
         }
     }
@@ -1467,6 +1468,10 @@ impl SearchlightGame {
     fn queue_move(&mut self, row: u32, from: ListId, to: ListId) {
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
+        if to == inventory::HANDS {
+            self.queue_hand_reload(from, row);
+            return;
+        }
         let Some(source) = inventory::source_of(from, row, sim.loadout(), sim.looted_remains())
         else {
             tracing::debug!(
@@ -1496,6 +1501,40 @@ impl SearchlightGame {
             from: source,
             to: place,
         });
+    }
+
+    /// Queues the reload of the rifle with the magazine on row `row` of list `from`, dropped on
+    /// the Hands list, or says on the status line why it cannot be. One command is sent per tick
+    /// and a second request before it is sent is dropped.
+    fn queue_hand_reload(&mut self, from: ListId, row: usize) {
+        if let Some(pending) = self.queued_inventory {
+            tracing::debug!(?pending, "hand reload dropped: one is already queued");
+            return;
+        }
+        match inventory::hand_reload_command(self.mode.sim().loadout(), (from, row)) {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => self.stage.status = status.to_owned(),
+        }
+    }
+
+    /// Queues the move of the magazine on row `row` of list `list` to a free slot, or says on the
+    /// status line why it cannot be. One command is sent per tick and a second request before it
+    /// is sent is dropped.
+    fn queue_put_in_slot(&mut self, row: u32, list: ListId) {
+        if let Some(pending) = self.queued_inventory {
+            tracing::debug!(
+                ?pending,
+                row,
+                "put in a slot dropped: one is already queued"
+            );
+            return;
+        }
+        let sim = self.mode.sim();
+        let row = usize::try_from(row).expect("a row index fits usize");
+        match inventory::put_in_slot_command(sim.loadout(), sim.looted_remains(), (list, row)) {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => self.stage.status = status.to_owned(),
+        }
     }
 
     /// Queues the wearing of row `row` of the inventory list for the next tick. Like a move, one
@@ -1651,6 +1690,12 @@ impl SearchlightGame {
                     list,
                     ..
                 } => self.queue_wear(row, list),
+                MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(inventory::ItemAction::PutInSlot),
+                    item: MenuAction::Item(row),
+                    list,
+                    ..
+                } => self.queue_put_in_slot(row, list),
                 MenuEvent::ActionPicked {
                     action: MenuAction::ItemAction(inventory::ItemAction::Load),
                     item: MenuAction::Item(row),
@@ -9116,7 +9161,7 @@ mod tests {
         for line in [load, marks] {
             let centre = line.rect.center().x - 640.0;
             assert!(
-                (centre - list_centre_x(2, 3)).abs() <= 1.0,
+                (centre - list_centre_x(3, 4)).abs() <= 1.0,
                 "{:?} is centred {centre} from the middle, not under the Inventory list",
                 line.text
             );

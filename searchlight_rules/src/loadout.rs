@@ -438,7 +438,7 @@ impl Loadout {
         let Ok(ejected) = rifle.reload(spare) else {
             unreachable!("take_next only yields magazines that fit the rifle");
         };
-        self.rig.put(slot, ejected);
+        self.inventory.push(Item::Magazine(ejected));
         Some(slot)
     }
 
@@ -457,20 +457,43 @@ impl Loadout {
     /// magazine, holds one that does not fit the rifle's well, or a magazine is already
     /// staged. A refused begin changes nothing.
     pub fn begin_hand_reload(&mut self, index: usize) -> Result<(), HandReloadRefused> {
-        self.inventory
-            .get(index)
-            .ok_or(HandReloadRefused::NoSuchItem)?;
-        Err(HandReloadRefused::Busy)
+        match self.inventory.get(index) {
+            None => return Err(HandReloadRefused::NoSuchItem),
+            Some(Item::Magazine(magazine)) if !self.rifle.fits(magazine) => {
+                return Err(HandReloadRefused::DoesNotFit);
+            }
+            Some(Item::Magazine(_)) => {}
+            Some(_) => return Err(HandReloadRefused::NotAMagazine),
+        }
+        if self.staged.is_some() {
+            return Err(HandReloadRefused::Busy);
+        }
+        let Item::Magazine(magazine) = self.inventory.remove(index) else {
+            unreachable!("the index was checked to hold a magazine");
+        };
+        self.staged = Some(magazine);
+        Ok(())
     }
 
     /// Seats the staged magazine in the rifle and puts the ejected one at the end of the
     /// inventory. Returns `false`, changing nothing, when no magazine is staged.
     pub fn finish_hand_reload(&mut self) -> bool {
-        false
+        let Some(staged) = self.staged.take() else {
+            return false;
+        };
+        let Ok(ejected) = self.rifle.reload(staged) else {
+            unreachable!("begin_hand_reload only stages magazines that fit the rifle");
+        };
+        self.inventory.push(Item::Magazine(ejected));
+        true
     }
 
     /// Returns the staged magazine, if any, to the end of the inventory.
-    pub fn cancel_hand_reload(&mut self) {}
+    pub fn cancel_hand_reload(&mut self) {
+        if let Some(staged) = self.staged.take() {
+            self.inventory.push(Item::Magazine(staged));
+        }
+    }
 }
 
 #[cfg(test)]

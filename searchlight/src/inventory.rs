@@ -3,8 +3,8 @@
 
 use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, RowAction};
 use searchlight_rules::{
-    Grade, Item, ItemDef, ItemId, LoadRefused, LoadThresholds, Loadout, Magazine, Place, Remains,
-    SlotKind, Source, Worn,
+    Grade, Item, ItemDef, ItemId, LoadRefused, LoadThresholds, Loadout, Magazine, MoveRefused,
+    Place, Remains, SlotKind, Source, Worn,
 };
 
 use crate::input::InventoryCommand;
@@ -128,9 +128,23 @@ pub fn gear_lists_in_hand<'a>(
     weapon: &ItemId,
     lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     loading: Option<Source>,
-    _reloading: bool,
+    reloading: bool,
 ) -> ItemLists<MenuAction> {
     let names = Names::new(weapon, &lookup);
+    let held = loadout.rifle().magazine();
+    let hands_label = format!(
+        "{} · Magazine {}/{}{}",
+        names.label(&Shown::Weapon),
+        held.rounds(),
+        held.capacity(),
+        if reloading { " · Reloading" } else { "" }
+    );
+    let hands = ItemList {
+        id: HANDS,
+        title: "Hands".to_owned(),
+        layout: ListLayout::Rows,
+        rows: vec![item_row(0, hands_label, None)],
+    };
     let rig = loadout.rig();
     let slots_title = format!(
         "Magazine slots: {} ({} slots)",
@@ -150,13 +164,29 @@ pub fn gear_lists_in_hand<'a>(
     }
     mark_magazines(&mut slots, loadout, loading, &names);
     mark_magazines(&mut inventory, loadout, loading, &names);
+    mark_put_in_slot(&mut inventory, loadout, None);
     ItemLists {
         lists: vec![
+            hands,
             list(EQUIPMENT, "Equipment", loadout, None, &names),
             slots,
             inventory,
         ],
         back: Some(MenuAction::Back),
+    }
+}
+
+/// Gives each magazine row of `list` a Put in a slot action.
+fn mark_put_in_slot(list: &mut ItemList<MenuAction>, loadout: &Loadout, body: Option<&Remains>) {
+    let rows = entries(list.id, loadout, body);
+    for (shown, entry) in list.rows.iter_mut().zip(rows) {
+        if entry.magazine {
+            shown.actions.push(RowAction {
+                label: "Put in a slot".to_owned(),
+                action: MenuAction::ItemAction(ItemAction::PutInSlot),
+                target: ActionTarget::Itself,
+            });
+        }
     }
 }
 
@@ -244,10 +274,17 @@ pub fn load_command<'a>(
 /// [`NOT_A_MAGAZINE_FOR_THIS_WEAPON`] unless the row is a magazine of the inventory that fits
 /// the held rifle's well.
 pub fn hand_reload_command(
-    _loadout: &Loadout,
-    _from: (ListId, usize),
+    loadout: &Loadout,
+    from: (ListId, usize),
 ) -> Result<InventoryCommand, &'static str> {
-    Err(NOT_A_MAGAZINE_FOR_THIS_WEAPON)
+    let (list, row) = from;
+    let source = Source::Inventory(row);
+    match loadout.magazine(source) {
+        Some(magazine) if list == INVENTORY && loadout.rifle().fits(magazine) => {
+            Ok(InventoryCommand::HandReload { from: source })
+        }
+        _ => Err(NOT_A_MAGAZINE_FOR_THIS_WEAPON),
+    }
 }
 
 /// The move command for Put in a slot picked on row `from` of its list (the inventory or the
@@ -257,11 +294,26 @@ pub fn hand_reload_command(
 ///
 /// [`NO_FREE_SLOT`] when no rig slot of the magazine's kind is free.
 pub fn put_in_slot_command(
-    _loadout: &Loadout,
-    _body: Option<&Remains>,
-    _from: (ListId, usize),
+    loadout: &Loadout,
+    body: Option<&Remains>,
+    from: (ListId, usize),
 ) -> Result<InventoryCommand, &'static str> {
-    Err(NO_FREE_SLOT)
+    let Some(source) =
+        source_of(from.0, from.1, loadout, body).filter(|_| matches!(from.0, INVENTORY | BODY))
+    else {
+        return Err("Pick a magazine");
+    };
+    // The loadout's own move rule decides, on copies, so the screen never restates it.
+    let mut trial = loadout.clone();
+    let mut trial_body = body.cloned();
+    match trial.move_item(trial_body.as_mut(), source, Place::MagazineSlots) {
+        Ok(()) => Ok(InventoryCommand::Move {
+            from: source,
+            to: Place::MagazineSlots,
+        }),
+        Err(MoveRefused::NoFreeSlot) => Err(NO_FREE_SLOT),
+        Err(_) => Err("Pick a magazine"),
+    }
 }
 
 /// The loot screen, left to right: one container's flat contents under its header, then the
@@ -281,11 +333,12 @@ pub fn loot_lists<'a>(
 ) -> ItemLists<MenuAction> {
     let names = Names::new(weapon, &lookup);
     let header = grade.map_or_else(|| "Body".to_owned(), |grade| capitalised(grade.name()));
+    let mut body = list(BODY, &header, loadout, Some(container), &names);
+    let mut inventory = list(INVENTORY, "Inventory", loadout, Some(container), &names);
+    mark_put_in_slot(&mut body, loadout, Some(container));
+    mark_put_in_slot(&mut inventory, loadout, Some(container));
     ItemLists {
-        lists: vec![
-            list(BODY, &header, loadout, Some(container), &names),
-            list(INVENTORY, "Inventory", loadout, Some(container), &names),
-        ],
+        lists: vec![body, inventory],
         back: Some(MenuAction::Back),
     }
 }
@@ -359,6 +412,8 @@ struct Entry<'a> {
     shown: Shown<'a>,
     count: Option<u32>,
     source: Option<Source>,
+    /// Whether the row shows a magazine.
+    magazine: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -367,6 +422,7 @@ impl<'a> Entry<'a> {
             shown,
             count,
             source,
+            magazine: false,
         }
     }
 
@@ -381,11 +437,14 @@ impl<'a> Entry<'a> {
     }
 
     fn of_magazine(magazine: &'a Magazine, source: Source) -> Self {
-        Self::new(
-            Shown::Item(magazine.item()),
-            Some(magazine.rounds()),
-            Some(source),
-        )
+        Self {
+            magazine: true,
+            ..Self::new(
+                Shown::Item(magazine.item()),
+                Some(magazine.rounds()),
+                Some(source),
+            )
+        }
     }
 }
 
@@ -1617,9 +1676,10 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         Loadout::new(rifle_from(mag(30, 18)), rig_with(2, 0))
     }
 
-    fn hands_of(
-        shown: &ItemLists<MenuAction>,
-    ) -> Option<(ListId, String, Vec<String>, Vec<Option<u32>>)> {
+    /// The Hands list as `(id, title, row labels, row counts)`.
+    type HandsList = (ListId, String, Vec<String>, Vec<Option<u32>>);
+
+    fn hands_of(shown: &ItemLists<MenuAction>) -> Option<HandsList> {
         shown
             .lists
             .first()
