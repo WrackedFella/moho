@@ -1360,6 +1360,27 @@ impl SearchlightSim {
         }
     }
 
+    /// The lean tuning the view reads now: the shift and roll of the stance the body is in,
+    /// blended by the leg fraction through a stance leg.
+    pub fn lean_view_tuning(&self) -> LeanTuning {
+        let state = self.player();
+        self.lean_tuning.view_in(
+            posture(state.from),
+            posture(state.stance),
+            self.leg_fraction(),
+        )
+    }
+
+    /// The lean tuning the player's volumes read now, blended like [`Self::lean_view_tuning`].
+    fn lean_body_tuning(&self) -> LeanTuning {
+        let state = self.player();
+        self.lean_tuning.body_in(
+            posture(state.from),
+            posture(state.stance),
+            self.leg_fraction(),
+        )
+    }
+
     /// The player's six volumes as the body is posed now, in the body frame around the capsule
     /// centre: the stance blended by the leg fraction. A feet-anchored leg measures each part up
     /// from the feet; a head-anchored one (an airborne leg) down from the top of the hull, as the
@@ -1404,7 +1425,7 @@ impl SearchlightSim {
         let leaning = self.lean.amount() != 0.0;
         let not_standing = !self.is_standing();
         let leaned = if leaning {
-            lean_volumes(&posed, self.lean, &self.lean_tuning)
+            lean_volumes(&posed, self.lean, &self.lean_body_tuning())
         } else {
             posed
         };
@@ -1427,7 +1448,7 @@ impl SearchlightSim {
     fn lean_reach(&self, want: Option<LeanSide>) -> LeanReach {
         let state = self.player();
         let eye = state.eye_position();
-        let shift = self.lean_tuning.shift;
+        let shift = self.lean_view_tuning().shift;
         let room = |direction: Vec3| {
             let strike = resolve_shot(
                 &self.world,
@@ -1478,7 +1499,8 @@ impl SearchlightSim {
         let forward = Vec3::Y.cross(right);
         let hip = Vec3::new(0.0, HIP_Y, 0.0);
         let head_rise = HEAD_CENTRE_Y - HIP_Y;
-        let upper = leaned_parts(Lean::full(side), &self.lean_tuning, head_rise)[0];
+        let body_tuning = self.lean_body_tuning();
+        let upper = leaned_parts(Lean::full(side), &body_tuning, head_rise)[0];
         let parts = [BodyPart::Head, BodyPart::Torso, arm];
 
         // Points per axis across a face edge `length` long, ends included.
@@ -1505,7 +1527,7 @@ impl SearchlightSim {
                 }
             }
         }
-        lean_room(side, &samples, &self.lean_tuning, head_rise)
+        lean_room(side, &samples, &body_tuning, head_rise)
     }
 
     /// How far toward `toward` from `origin` (on the centre line, at a sample's height and
@@ -1990,7 +2012,7 @@ impl SearchlightSim {
     /// `forward`, rolled with the lean.
     fn muzzle_position(&self, eye: Vec3, forward: Vec3) -> Vec3 {
         let (right, up) = aim_basis(forward);
-        let (sin, cos) = sin_cos(self.lean.roll(&self.lean_tuning));
+        let (sin, cos) = sin_cos(self.lean.roll(&self.lean_view_tuning()));
         self.config()
             .muzzle
             .place(eye, right * cos - up * sin, up * cos + right * sin, forward)
@@ -2242,7 +2264,7 @@ impl SearchlightSim {
     }
 
     fn leaned_eye(&self, state: &CharacterState) -> Vec3 {
-        state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_tuning))
+        state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_view_tuning()))
     }
 
     /// The control the player is looking at within [`USE_REACH`], or `None` when none is, a wall

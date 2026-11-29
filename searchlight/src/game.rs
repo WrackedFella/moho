@@ -2217,7 +2217,7 @@ impl SearchlightGame {
             alpha,
             (turn_yaw, turn_pitch + kick),
         );
-        let tuning = sim.lean_tuning();
+        let tuning = sim.lean_view_tuning();
         let from = self.previous_lean.amount();
         let amount = from + alpha * (sim.player_lean().amount() - from);
         let yaw = view.forward.x.atan2(view.forward.z);

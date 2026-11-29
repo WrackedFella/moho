@@ -141,18 +141,64 @@ impl Lean {
         self.amount * tuning.roll
     }
 
-    /// The sideways shift in metres of this lean in `stance`, positive right.
-    ///
-    /// Stub: ignores `stance` until the stance-aware shift is implemented.
-    pub fn shift_in(self, _stance: Stance, tuning: &LeanTuning) -> f32 {
-        self.shift(tuning)
+    /// The sideways shift in metres of this lean of a body settled in `stance`, positive right.
+    pub fn shift_in(self, stance: Stance, tuning: &LeanTuning) -> f32 {
+        self.shift(&tuning.view_in(stance, stance, 1.0))
     }
 
-    /// The roll in radians of this lean in `stance`, positive right.
-    ///
-    /// Stub: ignores `stance` until the stance-aware roll is implemented.
-    pub fn roll_in(self, _stance: Stance, tuning: &LeanTuning) -> f32 {
-        self.roll(tuning)
+    /// The roll in radians of this lean of a body settled in `stance`, positive right.
+    pub fn roll_in(self, stance: Stance, tuning: &LeanTuning) -> f32 {
+        self.roll(&tuning.view_in(stance, stance, 1.0))
+    }
+}
+
+/// `from` to `to` by `fraction`; exactly `from` or `to` at the ends.
+fn blend(from: f32, to: f32, fraction: f32) -> f32 {
+    from + (to - from) * fraction
+}
+
+impl LeanTuning {
+    /// The shift and roll of a full lean of the view in `stance`: the prone pair while prone, the
+    /// standing pair otherwise (a crouched lean reaches as far as a standing one).
+    fn view_pair(&self, stance: Stance) -> (f32, f32) {
+        match stance {
+            Stance::Prone => (self.prone_shift, self.prone_roll),
+            Stance::Standing | Stance::Crouched => (self.shift, self.roll),
+        }
+    }
+
+    /// The shift and roll of a full lean of the body's volumes in `stance`. A lying body slides
+    /// sideways without rolling about the hips.
+    fn body_pair(&self, stance: Stance) -> (f32, f32) {
+        match stance {
+            Stance::Prone => (self.prone_shift, 0.0),
+            Stance::Standing | Stance::Crouched => (self.shift, self.roll),
+        }
+    }
+
+    /// This tuning with `shift` and `roll` those of the view `fraction` of the way through a leg
+    /// from `from` to `to`, so [`Lean::shift`] and [`Lean::roll`] read the blended view. A body
+    /// settled in `stance` is `view_in(stance, stance, 1.0)`.
+    #[must_use]
+    pub fn view_in(&self, from: Stance, to: Stance, fraction: f32) -> LeanTuning {
+        let (a, b) = (self.view_pair(from), self.view_pair(to));
+        LeanTuning {
+            shift: blend(a.0, b.0, fraction),
+            roll: blend(a.1, b.1, fraction),
+            ..*self
+        }
+    }
+
+    /// Like [`LeanTuning::view_in`] for the body's volumes, which [`leaned_parts`] and
+    /// [`lean_room`] read.
+    #[must_use]
+    pub fn body_in(&self, from: Stance, to: Stance, fraction: f32) -> LeanTuning {
+        let (a, b) = (self.body_pair(from), self.body_pair(to));
+        LeanTuning {
+            shift: blend(a.0, b.0, fraction),
+            roll: blend(a.1, b.1, fraction),
+            ..*self
+        }
     }
 }
 
@@ -204,17 +250,16 @@ pub fn leaned_parts(lean: Lean, tuning: &LeanTuning, head_rise: f32) -> [PartOff
     })
 }
 
-/// [`leaned_parts`] for a body in `stance`.
-///
-/// Stub: ignores `stance` until the stance-aware offsets are implemented.
+/// [`leaned_parts`] for a body settled in `stance`: a crouched body leans as a standing one does;
+/// a prone body slides head, torso and arms sideways by the prone shift, without turning.
 #[must_use]
 pub fn leaned_parts_in(
     lean: Lean,
-    _stance: Stance,
+    stance: Stance,
     tuning: &LeanTuning,
     head_rise: f32,
 ) -> [PartOffset; 6] {
-    leaned_parts(lean, tuning, head_rise)
+    leaned_parts(lean, &tuning.body_in(stance, stance, 1.0), head_rise)
 }
 
 /// What the body is doing: standing, crouched or lying prone.
