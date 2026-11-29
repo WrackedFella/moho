@@ -24,7 +24,7 @@ pub struct SprintIntent {
 }
 
 /// How much sprint the player has left, in seconds, and whether an empty pool still holds sprint
-/// back. Sim state, never derived; it joins the save with the rest of the sim (M6).
+/// back. Sim state, never derived: saved with the rest of the sim.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Stamina {
     current: f32,
