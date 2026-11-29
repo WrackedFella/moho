@@ -3325,6 +3325,104 @@ mod tests {
         }
     }
 
+    /// The box from `near` to `near + depth` out toward `side`, spanning `ys` and `zs`.
+    fn box_toward(
+        side: LeanSide,
+        near: f32,
+        depth: f32,
+        ys: (f32, f32),
+        zs: (f32, f32),
+    ) -> (Vec3, Vec3) {
+        match side {
+            LeanSide::Left => (
+                Vec3::new(near, ys.0, zs.0),
+                Vec3::new(near + depth, ys.1, zs.1),
+            ),
+            LeanSide::Right => (
+                Vec3::new(-near - depth, ys.0, zs.0),
+                Vec3::new(-near, ys.1, zs.1),
+            ),
+        }
+    }
+
+    #[test]
+    fn a_lean_toward_a_20_cm_wall_stops_short_of_its_near_face() {
+        // Thinner than THIN_WALL_MAX, so the arm ending inside it must read it as thin.
+        const NEAR: f32 = 0.5;
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let wall = box_toward(side, NEAR, 0.2, (0.0, 4.0), (-5.0, 5.0));
+            let mut sim = sim_with_wall(wall, 0.0);
+
+            hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+
+            let toward = side_direction(side, 0.0);
+            for corner in leaned_corners(&sim) {
+                let out = corner.dot(toward);
+                assert!(
+                    out <= NEAR + 1e-3,
+                    "{side:?}: a corner at {corner:?} is {out} m out, past the near face at {NEAR}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_lean_toward_a_5_cm_post_off_the_arms_centre_depth_stops_short_and_blocks_a_shot() {
+        // The post sits between z = 0 and the arm's corners at z = 0.1, where only samples
+        // spaced 4 cm or closer land on it.
+        const NEAR: f32 = 0.52;
+        const SHOT_Z: f32 = 0.07;
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let post = box_toward(side, NEAR, 0.05, (0.0, 4.0), (0.045, 0.095));
+            let mut sim = sim_with_wall(post, 0.0);
+            hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+            let arm = match side {
+                LeanSide::Left => BodyPart::LeftArm,
+                LeanSide::Right => BodyPart::RightArm,
+            };
+            let toward = side_direction(side, 0.0);
+            let mut aim =
+                sim.player().position + volume_of_slice(sim.player_hit_volumes(), arm).offset;
+            aim.z = sim.player().position.z + SHOT_Z;
+
+            let strike = resolve_shot(
+                &sim.world,
+                ShotRay {
+                    origin: aim + toward * 1.0,
+                    direction: -toward,
+                    range: 5.0,
+                    ignore: None,
+                },
+            )
+            .expect("the shot meets the post or the arm");
+
+            assert_eq!(
+                strike.tag,
+                SurfaceTag::World,
+                "{side:?}: a shot from behind the post at the leaned arm"
+            );
+            let amount = sim.player_lean().amount().abs();
+            assert!(amount < 0.9, "{side:?}: the lean ran to {amount}");
+        }
+    }
+
+    #[test]
+    fn a_lean_toward_a_5_cm_bar_between_sample_rows_stops_short() {
+        // A bar 5 cm tall across the arm's height, off the arm's centre row, which only
+        // samples spaced 4 cm or closer land on.
+        const NEAR: f32 = 0.52;
+        let bottom = STAND_HEIGHT + 0.08;
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let bar = box_toward(side, NEAR, 0.05, (bottom, bottom + 0.05), (-5.0, 5.0));
+            let mut sim = sim_with_wall(bar, 0.0);
+
+            hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+
+            let amount = sim.player_lean().amount().abs();
+            assert!(amount < 0.9, "{side:?}: the lean ran to {amount}");
+        }
+    }
+
     #[test]
     fn a_thin_wall_on_the_right_does_not_shorten_a_lean_to_the_left() {
         let mut sim = sim_beside_thin_wall(LeanSide::Right, 0.0);
