@@ -1,10 +1,13 @@
 //! The inventory screen's data: the lists the shell draws, built from what the sim holds. The
 //! screen only shows and asks; the sim owns the items and applies every move.
 
-use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, RowAction};
+use moho_ui_shell::{
+    ActionTarget, CornerText, Corners, GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout,
+    ListRow, RowAction,
+};
 use searchlight_rules::{
-    Grade, Item, ItemDef, ItemId, LoadRefused, LoadThresholds, Loadout, Magazine, Place, Remains,
-    SlotKind, Source, Worn,
+    Grade, GridItem, Item, ItemDef, ItemId, LoadRefused, LoadThresholds, Loadout, Magazine, Place,
+    Remains, SlotKind, Source, Worn, arrange,
 };
 
 use crate::input::InventoryCommand;
@@ -29,13 +32,24 @@ fn free_slot_label(kind: &SlotKind) -> String {
 /// # Panics
 /// If `lookup` has no definition of `id`: the loader defines every item a screen can show.
 pub(crate) fn label_of<'a>(lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>, id: &ItemId) -> String {
-    lookup(id)
-        .unwrap_or_else(|| {
-            panic!("every item on a screen is defined in the carry config; {id} is not")
-        })
-        .name
-        .clone()
+    defined(lookup, id).name.clone()
 }
+
+/// The definition of item `id`.
+///
+/// # Panics
+/// If `lookup` has no definition of `id`: the loader defines every item a screen can show.
+fn defined<'a>(lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>, id: &ItemId) -> &'a ItemDef {
+    lookup(id).unwrap_or_else(|| {
+        panic!("every item on a screen is defined in the carry config; {id} is not")
+    })
+}
+
+/// Cells across the inventory and a container on every screen.
+pub(crate) const GRID_WIDTH: u16 = 8;
+
+/// The colour of the count in a cell's corner.
+const COUNT_COLOR: [u8; 4] = [255, 255, 255, 255];
 
 /// What a row shows, before a name is looked up for it.
 enum Shown<'a> {
@@ -69,6 +83,24 @@ impl<'n, 'd> Names<'n, 'd> {
 
     fn item(&self, id: &ItemId) -> String {
         self.label(&Shown::Item(id))
+    }
+
+    /// What the arrangement reads of `shown`: its definition's size and class, its label as name.
+    ///
+    /// # Panics
+    /// If `shown` is a free slot, which no grid holds, or its item has no definition.
+    fn grid_item(&self, shown: &Shown<'_>) -> GridItem {
+        let id = match shown {
+            Shown::Item(id) | Shown::Box(id) => id,
+            Shown::Weapon => self.weapon,
+            Shown::FreeSlot(_) => unreachable!("a free slot is never on a grid"),
+        };
+        let def = defined(self.lookup, id);
+        GridItem {
+            size: def.size,
+            class: def.class,
+            name: self.label(shown),
+        }
     }
 }
 
@@ -120,7 +152,12 @@ pub fn gear_lists_loading<'a>(
     );
     let mut slots = list(MAGAZINE_SLOTS, &slots_title, loadout, None, &names);
     let mut inventory = list(INVENTORY, "Inventory", loadout, None, &names);
-    for (row, item) in inventory.rows.iter_mut().zip(loadout.inventory()) {
+    let shown = entries(INVENTORY, loadout, None, &names);
+    for (row, entry) in inventory.rows.iter_mut().zip(shown) {
+        let Some(Source::Inventory(index)) = entry.source else {
+            continue;
+        };
+        let item = &loadout.inventory()[index];
         if Worn::of(item, &lookup).is_some() {
             row.actions.push(RowAction {
                 label: "Wear".to_owned(),
@@ -149,7 +186,7 @@ fn mark_magazines(
     loading: Option<Source>,
     names: &Names<'_, '_>,
 ) {
-    let sources = entries(list.id, loadout, None);
+    let sources = entries(list.id, loadout, None, names);
     for (shown, entry) in list.rows.iter_mut().zip(sources) {
         let source = entry.source;
         let Some(magazine) = source.and_then(|source| loadout.magazine(source)) else {
@@ -188,6 +225,9 @@ pub fn remove_load_actions(lists: &mut ItemLists<MenuAction>) {
 /// # Errors
 ///
 /// The status text: "Pick a magazine", "Pick an ammo box", "Wrong caliber" or "Magazine full".
+///
+/// # Panics
+/// If `lookup` has no definition of an item on a picked list; `weapon` is the item of the rifle.
 pub fn load_command<'a>(
     loadout: &Loadout,
     weapon: &ItemId,
@@ -247,15 +287,18 @@ pub fn loot_lists<'a>(
 
 /// What row `row` of list `list` is a move of, given what the lists were built from, or `None`
 /// for worn equipment, a row past the end, an unknown list, or the body list without a body.
+///
+/// # Panics
+/// If `lookup` has no definition of an item on the list; `weapon` is the item of the rifle.
 pub fn source_of<'a>(
     list: ListId,
     row: usize,
     loadout: &Loadout,
     body: Option<&Remains>,
-    _weapon: &ItemId,
-    _lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    weapon: &ItemId,
+    lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
 ) -> Option<Source> {
-    entries(list, loadout, body)
+    entries(list, loadout, body, &Names::new(weapon, &lookup))
         .into_iter()
         .nth(row)
         .and_then(|entry| entry.source)
@@ -314,6 +357,8 @@ struct Entry<'a> {
     shown: Shown<'a>,
     count: Option<u32>,
     source: Option<Source>,
+    /// Where the row sits on a grid; `None` on a row list.
+    cell: Option<GridCell>,
 }
 
 impl<'a> Entry<'a> {
@@ -322,6 +367,7 @@ impl<'a> Entry<'a> {
             shown,
             count,
             source,
+            cell: None,
         }
     }
 
@@ -344,8 +390,55 @@ impl<'a> Entry<'a> {
     }
 }
 
-/// The rows of list `list` in order; none for an unknown list or the body's without a body.
-fn entries<'a>(list: ListId, loadout: &'a Loadout, body: Option<&'a Remains>) -> Vec<Entry<'a>> {
+/// `rows` in the order [`arrange`] reads them on a grid [`GRID_WIDTH`] wide, each with its cell
+/// and its count in the cell's bottom-right corner.
+///
+/// # Panics
+/// If `names` has no definition of an item in `rows`.
+fn arranged<'a>(rows: Vec<Entry<'a>>, names: &Names<'_, '_>) -> Vec<Entry<'a>> {
+    let items: Vec<GridItem> = rows
+        .iter()
+        .map(|entry| names.grid_item(&entry.shown))
+        .collect();
+    let mut rows: Vec<Option<Entry<'a>>> = rows.into_iter().map(Some).collect();
+    arrange(&items, GRID_WIDTH)
+        .into_iter()
+        .map(|placed| {
+            let mut entry = rows[placed.index]
+                .take()
+                .expect("arrange places each item once");
+            let size = items[placed.index].size;
+            entry.cell = Some(GridCell {
+                at: GridPos {
+                    column: placed.column,
+                    row: placed.row,
+                },
+                width: u16::from(size.width).min(GRID_WIDTH),
+                height: u16::from(size.height),
+                corners: Corners {
+                    bottom_right: entry.count.map(|count| CornerText {
+                        text: count.to_string(),
+                        color: COUNT_COLOR,
+                    }),
+                    ..Corners::default()
+                },
+            });
+            entry
+        })
+        .collect()
+}
+
+/// The rows of list `list` in order, the grids' arranged; none for an unknown list or the
+/// body's without a body.
+///
+/// # Panics
+/// If `names` has no definition of an item on a grid.
+fn entries<'a>(
+    list: ListId,
+    loadout: &'a Loadout,
+    body: Option<&'a Remains>,
+    names: &Names<'_, '_>,
+) -> Vec<Entry<'a>> {
     match list {
         EQUIPMENT => std::iter::once(Entry::new(Shown::Item(loadout.rig().item()), None, None))
             .chain(
@@ -373,13 +466,16 @@ fn entries<'a>(list: ListId, loadout: &'a Loadout, body: Option<&'a Remains>) ->
                 ),
             })
             .collect(),
-        INVENTORY => loadout
-            .inventory()
-            .iter()
-            .enumerate()
-            .map(|(index, item)| Entry::of_item(item, Source::Inventory(index)))
-            .collect(),
-        BODY => body.map(body_entries).unwrap_or_default(),
+        INVENTORY => arranged(
+            loadout
+                .inventory()
+                .iter()
+                .enumerate()
+                .map(|(index, item)| Entry::of_item(item, Source::Inventory(index)))
+                .collect(),
+            names,
+        ),
+        BODY => arranged(body.map(body_entries).unwrap_or_default(), names),
         _ => Vec::new(),
     }
 }
@@ -421,15 +517,22 @@ fn list(
     body: Option<&Remains>,
     names: &Names<'_, '_>,
 ) -> ItemList<MenuAction> {
-    let rows = entries(id, loadout, body)
+    let rows = entries(id, loadout, body, names)
         .into_iter()
         .enumerate()
-        .map(|(row, entry)| item_row(row, names.label(&entry.shown), entry.count))
+        .map(|(row, entry)| ListRow {
+            cell: entry.cell,
+            ..item_row(row, names.label(&entry.shown), entry.count)
+        })
         .collect();
+    let layout = match id {
+        INVENTORY | BODY => ListLayout::Grid { width: GRID_WIDTH },
+        _ => ListLayout::Rows,
+    };
     ItemList {
         id,
         title: title.to_owned(),
-        layout: ListLayout::Rows,
+        layout,
         rows,
     }
 }
@@ -1558,7 +1661,7 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
         def.class = class;
     }
 
-    fn list_of<'a>(lists: &'a ItemLists<MenuAction>, list: ListId) -> &'a ItemList<MenuAction> {
+    fn list_of(lists: &ItemLists<MenuAction>, list: ListId) -> &ItemList<MenuAction> {
         lists
             .lists
             .iter()
@@ -1584,10 +1687,10 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             .rows
             .iter()
             .map(|row| {
-                row.cell
-                    .as_ref()
-                    .map(|cell| cell.corners.clone())
-                    .unwrap_or_else(|| panic!("row {:?} has no cell", row.label))
+                row.cell.as_ref().map_or_else(
+                    || panic!("row {:?} has no cell", row.label),
+                    |cell| cell.corners.clone(),
+                )
             })
             .collect()
     }

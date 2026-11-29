@@ -19,16 +19,100 @@ pub struct Placed {
     pub row: u16,
 }
 
-/// Places every item of `items` on a grid `width` cells wide.
+/// The rank of `class` in the arrangement: weapons first, then gear, consumables and tools.
+const fn class_rank(class: ItemClass) -> u8 {
+    match class {
+        ItemClass::Weapon => 0,
+        ItemClass::Gear => 1,
+        ItemClass::Consumable => 2,
+        ItemClass::Tool => 3,
+    }
+}
+
+/// Whether the `cells_wide` by `cells_high` box with its top left at (`column`, `row`) is free
+/// on `taken`, whose rows below its end are all free.
+fn is_free(
+    taken: &[Vec<bool>],
+    column: usize,
+    row: usize,
+    cells_wide: usize,
+    cells_high: usize,
+) -> bool {
+    (row..row + cells_high).all(|y| {
+        taken
+            .get(y)
+            .is_none_or(|cells| cells[column..column + cells_wide].iter().all(|used| !used))
+    })
+}
+
+/// The first free spot, as (column, row), for a box of `cells_wide` by `cells_high` on a grid
+/// `columns` wide, scanning rows top to bottom and columns left to right. A row past the end of
+/// `taken` is free, so a spot is always found.
+fn first_fit(
+    taken: &[Vec<bool>],
+    columns: usize,
+    cells_wide: usize,
+    cells_high: usize,
+) -> (usize, usize) {
+    let mut row = 0;
+    loop {
+        let free = (0..=columns - cells_wide)
+            .find(|&column| is_free(taken, column, row, cells_wide, cells_high));
+        if let Some(column) = free {
+            return (column, row);
+        }
+        row += 1;
+    }
+}
+
+/// Places every item of `items` on a grid `width` cells wide, biggest first, and returns one
+/// [`Placed`] per item in reading order: by row, then column.
+///
+/// Items are taken by cells (`width` times `height`) descending, then class (weapon, gear,
+/// consumable, tool), then name, then position in `items`. Each takes the first free spot that
+/// fits, scanning rows top to bottom and columns left to right, so the grid grows a row whenever
+/// one is needed and nothing is refused. An item wider than the grid is placed at, and ranked
+/// by, the grid's width; a `width` of 0 is treated as 1.
+///
+/// Pure and total: the same input always gives the same placements.
 #[must_use]
-pub fn arrange(items: &[GridItem], _width: u16) -> Vec<Placed> {
-    (0..items.len())
-        .map(|index| Placed {
+pub fn arrange(items: &[GridItem], width: u16) -> Vec<Placed> {
+    let columns = usize::from(width.max(1));
+    let span = |item: &GridItem| {
+        (
+            usize::from(item.size.width).min(columns),
+            usize::from(item.size.height),
+        )
+    };
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (cells_a, cells_b) = (span(&items[a]), span(&items[b]));
+        (cells_b.0 * cells_b.1)
+            .cmp(&(cells_a.0 * cells_a.1))
+            .then_with(|| class_rank(items[a].class).cmp(&class_rank(items[b].class)))
+            .then_with(|| items[a].name.cmp(&items[b].name))
+            .then_with(|| a.cmp(&b))
+    });
+
+    let mut taken: Vec<Vec<bool>> = Vec::new();
+    let mut placed = Vec::with_capacity(items.len());
+    for index in order {
+        let (cells_wide, cells_high) = span(&items[index]);
+        let (column, row) = first_fit(&taken, columns, cells_wide, cells_high);
+        if taken.len() < row + cells_high {
+            taken.resize(row + cells_high, vec![false; columns]);
+        }
+        for cells in &mut taken[row..row + cells_high] {
+            cells[column..column + cells_wide].fill(true);
+        }
+        placed.push(Placed {
             index,
-            column: 0,
-            row: 0,
-        })
-        .collect()
+            column: u16::try_from(column).unwrap_or(u16::MAX),
+            row: u16::try_from(row).unwrap_or(u16::MAX),
+        });
+    }
+    placed.sort_by_key(|spot| (spot.row, spot.column));
+    placed
 }
 
 #[cfg(test)]
