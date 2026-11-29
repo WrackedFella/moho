@@ -8723,6 +8723,159 @@ mod tests {
             sim.player_eye().y
         );
     }
+
+    /// Where the crouched player's `part` centre sits when fully leaning `side`, in the body
+    /// frame (right is -X) measured up from the feet: head, torso and arms roll 12 degrees about
+    /// the hips (0.405 m up, the crouched torso's bottom) and slide so the head centre is 0.35 m
+    /// toward `side`; the legs stay.
+    fn crouched_leaned_centre(part: BodyPart, side: LeanSide) -> Vec3 {
+        let sign = match side {
+            LeanSide::Right => 1.0,
+            LeanSide::Left => -1.0,
+        };
+        let slot = BodyPart::ALL
+            .iter()
+            .position(|&p| p == part)
+            .expect("BodyPart::ALL lists every part");
+        let crouched = searchlight_rules::pose(searchlight_rules::Stance::Crouched);
+        let hip = Vec3::new(0.0, 0.405, 0.0);
+        let roll = Quat::from_rotation_z(sign * 12.0_f32.to_radians());
+        let rolled = |point: Vec3| hip + roll * (point - hip);
+        if matches!(part, BodyPart::LeftLeg | BodyPart::RightLeg) {
+            return crouched[slot].offset;
+        }
+        let slide = -sign * 0.35 - rolled(crouched[0].offset).x;
+        rolled(crouched[slot].offset) + Vec3::new(slide, 0.0, 0.0)
+    }
+
+    #[test]
+    fn a_crouched_player_leaning_is_struck_at_the_leaned_head_and_arm_and_not_where_they_were() {
+        let arm_of = |side: LeanSide| match side {
+            LeanSide::Left => BodyPart::LeftArm,
+            LeanSide::Right => BodyPart::RightArm,
+        };
+        let crouched = searchlight_rules::pose(searchlight_rules::Stance::Crouched);
+        let head_slot = 0;
+        let arm_slot = |part: BodyPart| {
+            BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part")
+        };
+        for yaw in [0.0, FRAC_PI_2] {
+            for side in [LeanSide::Left, LeanSide::Right] {
+                let mut sim = turned(crouched_on(flat_floor()), yaw);
+                hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+                assert!(
+                    (sim.player_lean().amount().abs() - 1.0).abs() < 1e-4,
+                    "the lean never settled"
+                );
+                let arm = arm_of(side);
+
+                let at_leaned_head =
+                    struck_from_the_feet(&sim, crouched_leaned_centre(BodyPart::Head, side));
+                let at_unleaned_head = struck_from_the_feet(&sim, crouched[head_slot].offset);
+                let at_leaned_arm = struck_from_the_feet(&sim, crouched_leaned_centre(arm, side));
+                let at_unleaned_arm = struck_from_the_feet(&sim, crouched[arm_slot(arm)].offset);
+
+                let who = format!("crouched, leaning {side:?} at yaw {yaw}");
+                assert_eq!(
+                    at_leaned_head,
+                    Some(SurfaceTag::Player(BodyPart::Head)),
+                    "{who}: a ray at the leaned head"
+                );
+                assert_ne!(
+                    at_unleaned_head,
+                    Some(SurfaceTag::Player(BodyPart::Head)),
+                    "{who}: the head was still where the body is not leaned"
+                );
+                assert_eq!(
+                    at_leaned_arm,
+                    Some(SurfaceTag::Player(arm)),
+                    "{who}: a ray at the leaned arm"
+                );
+                assert_ne!(
+                    at_unleaned_arm,
+                    Some(SurfaceTag::Player(arm)),
+                    "{who}: the arm was still where the body is not leaned"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_crouch_press_on_the_tick_the_lean_is_released_does_both() {
+        let mut sim = settled_on(flat_floor());
+        hold(&mut sim, &leaning(Some(LeanSide::Left)), SETTLE_TICKS);
+        assert!((sim.player_lean().amount() + 1.0).abs() < 1e-4);
+        let both = SearchlightCommand {
+            crouch: true,
+            lean: None,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&both, DT);
+        let lean_after_one = sim.player_lean().amount().abs();
+        let stance_after_one = sim.player().stance;
+        let eye_after_one = sim.player_eye().y;
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+
+        assert_eq!(
+            stance_after_one,
+            moho_physics::Stance::Crouch,
+            "the crouch press was lost"
+        );
+        assert!(
+            eye_after_one < STANDING_EYE - 1e-3,
+            "the eye did not start down on the press tick, got {eye_after_one}"
+        );
+        assert!(
+            lean_after_one < 1.0 - 1e-3,
+            "the lean release was lost, still {lean_after_one}"
+        );
+        assert_eq!(sim.player_lean().amount(), 0.0, "the lean never came back");
+        assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
+        assert!((sim.player_eye().y - CROUCHED_EYE).abs() < EYE_TOLERANCE);
+        assert_eq!(
+            struck_from_the_feet(&sim, Vec3::new(0.0, 1.025, 0.0)),
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "the head is not over the crouched body"
+        );
+    }
+
+    #[test]
+    fn crouch_presses_while_dead_are_ignored_and_the_restarted_player_stands() {
+        let mut sim = settled_on(flat_floor());
+        sim.kill_player();
+
+        for _ in 0..3 {
+            sim.tick(&crouch_press(), DT);
+            sim.tick(&idle(), DT);
+        }
+        let dead_stance = sim.player().stance;
+        sim.tick(
+            &SearchlightCommand {
+                restart: true,
+                ..SearchlightCommand::default()
+            },
+            DT,
+        );
+        hold(&mut sim, &idle(), 40);
+
+        assert_eq!(
+            dead_stance,
+            moho_physics::Stance::Stand,
+            "a crouch press while dead changed the stance"
+        );
+        assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
+        assert!(sim.is_standing(), "the restarted player is not standing");
+        assert!((sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE);
+        assert_eq!(
+            struck_from_the_feet(&sim, Vec3::new(0.0, 1.635, 0.0)),
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "the restarted player's head is not at standing height"
+        );
+    }
 }
 
 #[cfg(test)]

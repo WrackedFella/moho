@@ -10461,6 +10461,36 @@ mod tests {
             "the restarted standing player's body is drawn"
         );
     }
+
+    #[test]
+    fn closing_the_inventory_with_shift_held_through_it_does_not_stand_a_crouched_player_up() {
+        let mut game = game();
+        let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+        headless.step(&mut game, 5);
+        press(game.input_mut(), SearchlightAction::Sprint);
+        headless.step(&mut game, 5);
+        press(game.input_mut(), SearchlightAction::Crouch);
+        headless.step(&mut game, 5);
+        let crouched = game.sim().player().stance;
+
+        game.open_inventory();
+        headless.step(&mut game, 5);
+        press(game.input_mut(), SearchlightAction::Sprint);
+        headless.step(&mut game, 5);
+        game.close_inventory();
+        headless.step(&mut game, 20);
+
+        assert_eq!(
+            crouched,
+            moho_physics::Stance::Crouch,
+            "the setup never crouched"
+        );
+        assert_eq!(
+            game.sim().player().stance,
+            moho_physics::Stance::Crouch,
+            "closing the inventory with Shift down stood the player up"
+        );
+    }
 }
 
 /// The menus, observed through the shell's screen stack and the game's outward behavior.
