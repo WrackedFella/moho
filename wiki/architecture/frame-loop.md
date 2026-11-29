@@ -131,6 +131,14 @@ resets it on spawn and `reset`. A queued teleport or look is applied by the next
 turned by the pending look (`PlayerController::turned`), with no eye blend; in isometric the tick camera is drawn
 unchanged. Frames sample look only while Playing, focused and in first person; otherwise the pending look stays frozen and still drawn.
 
+A third-person view is read the same way, from a pivot point and a unit `forward`:
+`moho_physics::orbit_eye(world, pivot, forward, &Orbit)` stands the eye `Orbit::distance` back
+along `-forward`, pulled in by `PhysicsWorld::ball_reach` (a ball of `Orbit::radius` cast
+against fixed geometry only: world meshes, never characters, hit volumes or loose objects) and
+never nearer than `Orbit::min_distance`. `OrbitEye::held_at_min` says the minimum held the eye,
+which may then be inside a wall; the game decides what to draw. It reads the world and moves no
+sim fact, so shots still resolve from the sim's eye.
+
 The isometric (strategy) camera is a free pan over the terrain, separate from the pawn.
 Pan input is the move axes plus an edge-pan term (`flagstone_game::controller::edge_pan_axes`,
 band `EDGE_PAN_MARGIN_PX`) added only while Playing, focused and isometric, then clamped to
