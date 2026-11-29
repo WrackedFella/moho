@@ -1,6 +1,6 @@
 //! Game-drawn screen shapes: immediate-mode dots a game queues each frame and the shell paints.
 
-use crate::text::Anchor;
+use crate::text::{self, Anchor};
 
 /// The widest dot radius, in logical points.
 pub const MAX_DOT_RADIUS: f32 = 64.0;
@@ -52,13 +52,90 @@ pub enum ScreenShapeError {
     BadDot { index: usize },
 }
 
-/// Checks the invariants `paint` relies on.
-pub(crate) fn validate(_shapes: &[ScreenShape]) -> Result<(), ScreenShapeError> {
-    todo!("shape::validate")
+/// epaint's own margin: it narrows a blur wider than the rect's shortest side less twice the
+/// border by more than this.
+const BLUR_MARGIN: f32 = 0.1;
+
+/// Slack on the rim limit, so a rim written as the limit itself (`7.9` for radius 5 and border
+/// 1) is accepted although `0.1` is not exact in `f32`; far below any width a screen can show.
+const RIM_EPSILON: f32 = 1e-4;
+
+impl Dot {
+    /// Whether `paint` draws this dot as described, with the rim at its full width.
+    fn is_drawable(&self) -> bool {
+        let border_width = self.border.map_or(0.0, |border| border.width);
+        let finite_non_negative = |value: f32| value.is_finite() && value >= 0.0;
+        self.radius.is_finite()
+            && self.radius > 0.0
+            && self.radius <= MAX_DOT_RADIUS
+            && finite_non_negative(self.rim)
+            && finite_non_negative(border_width)
+            && self.rim <= 2.0 * (self.radius - border_width) - BLUR_MARGIN + RIM_EPSILON
+    }
 }
 
-/// Paints `shapes`, which passed `validate`, on the background layer.
-pub(crate) fn paint(_ctx: &egui::Context, _shapes: &[ScreenShape]) {}
+/// Checks the invariants `paint` relies on: each alpha finite in `0..=1` and each dot drawable
+/// with its rim at full width.
+pub(crate) fn validate(shapes: &[ScreenShape]) -> Result<(), ScreenShapeError> {
+    for (index, shape) in shapes.iter().enumerate() {
+        if !(0.0..=1.0).contains(&shape.alpha) {
+            return Err(ScreenShapeError::BadAlpha {
+                index,
+                alpha: shape.alpha,
+            });
+        }
+        match &shape.shape {
+            ShapeKind::Dot(dot) if !dot.is_drawable() => {
+                return Err(ScreenShapeError::BadDot { index });
+            }
+            ShapeKind::Dot(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Paints `shapes`, which passed `validate`, on the background layer; a shape at alpha 0 paints
+/// nothing.
+pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
+    let painter = ctx.layer_painter(text::screen_layer());
+    let screen = ctx.content_rect();
+    for placed in shapes.iter().filter(|placed| placed.alpha > 0.0) {
+        let align = text::align(placed.anchor);
+        let at = align.pos_in_rect(&screen) + egui::Vec2::from(placed.offset);
+        match &placed.shape {
+            ShapeKind::Dot(dot) => painter.add(dot_shape(dot, placed.alpha, align, at)),
+        };
+    }
+}
+
+/// One rounded rect over the dot's square, whose blur feathers the edge in points at the
+/// pass's scale.
+fn dot_shape(
+    dot: &Dot,
+    alpha: f32,
+    align: egui::Align2,
+    at: egui::Pos2,
+) -> egui::epaint::RectShape {
+    let colour = |[r, g, b, a]: [u8; 4]| {
+        egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
+    };
+    let stroke = dot.border.map_or(egui::Stroke::NONE, |border| {
+        egui::Stroke::new(border.width, colour(border.color))
+    });
+    let rect = align.anchor_size(at, egui::Vec2::splat(2.0 * dot.radius));
+    // A corner radius of `u8::MAX` is clamped by epaint to half the side: a true circle.
+    let mut shape = egui::epaint::RectShape::new(
+        rect,
+        egui::CornerRadius::same(u8::MAX),
+        colour(dot.fill),
+        stroke,
+        egui::StrokeKind::Inside,
+    );
+    shape.blur_width = dot.rim;
+    // A moving dot glides rather than snapping a pixel at a time.
+    shape.round_to_pixels = Some(false);
+    shape
+}
 
 #[cfg(test)]
 mod tests {
