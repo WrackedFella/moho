@@ -1190,16 +1190,13 @@ impl<A: Clone> MenuStack<A> {
     /// columns (stopping at the ends) or step a settings row; a non-repeat Enter press acts on
     /// the focused column (toggle details, start a capture, step a picker, report the other
     /// mode) or chooses the focused item (flipping or cycling a settings row);
-    /// a non-repeat Escape press chooses the top screen's back action, if any. Releasing the
-    /// left mouse button ends a slider drag; other releases and inputs do nothing.
+    /// a non-repeat Escape press chooses the top screen's back action, if any. Releases and
+    /// other inputs do nothing; [`MenuStack::left_release`] ends a slider drag.
     pub fn on_key(&mut self, input: Input, pressed: bool, repeat: bool) {
         let Some(layer) = self.screens.last_mut() else {
             return;
         };
         if !pressed {
-            if input == Input::Mouse(MouseButton::Left) {
-                self.dragging = None;
-            }
             return;
         }
         let open = match layer {
@@ -2549,7 +2546,7 @@ mod tests {
         dragged.click([592.0, slider_y], SIZE, false);
         let dragging = dragged.is_dragging();
         dragged.drag([712.0, slider_y], SIZE);
-        dragged.on_key(Input::Mouse(MouseButton::Left), false, false);
+        dragged.left_release([712.0, slider_y], SIZE);
         dragged.click(apply_at, SIZE, false);
 
         let applied = |sound_effect_volume| {
@@ -4451,7 +4448,7 @@ mod tests {
         }
 
         fn release(stack: &mut MenuStack<Act>) {
-            stack.on_key(Input::Mouse(MouseButton::Left), false, false);
+            stack.left_release([0.0, 0.0], SIZE);
         }
 
         fn apply_events(stack: &mut MenuStack<Act>) -> Vec<MenuEvent<Act>> {
