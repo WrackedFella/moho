@@ -60,6 +60,14 @@ mod tests {
     }
 
     #[test]
+    fn the_default_load_time_is_the_production_configs_load_ticks() {
+        assert_eq!(
+            LoadTime::DEFAULT.ticks(crate::TICK_HZ),
+            crate::tuning::LOAD_TICKS
+        );
+    }
+
+    #[test]
     fn a_load_time_that_is_not_a_whole_number_of_ticks_rounds_to_the_nearest_tick() {
         // 60 Hz ticks are 16.67 ms: 260 ms is 15.6 ticks and 250 ms is 15.0.
         assert_eq!(LoadTime::clamped(260).ticks(60), 16);
