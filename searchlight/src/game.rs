@@ -6390,6 +6390,22 @@ mod tests {
         assert_eq!(command.load_ticks, 90);
     }
 
+    #[test]
+    fn a_saved_load_time_is_on_the_first_command_without_opening_the_settings_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut settings, path) = settings_in(&dir);
+        settings
+            .set_load_time(crate::load_time::LoadTime::clamped(500))
+            .unwrap();
+        let mut game = relaunched(&path);
+        game.enter_play();
+
+        let command = game.command();
+
+        // 500 ms at 60 ticks a second.
+        assert_eq!(command.load_ticks, 30);
+    }
+
     /// A game with a dummy 20 m down the +Z range, at `percent` head bob.
     fn range_game(percent: i32) -> SearchlightGame {
         let mut arena = (*arena_with(&[], Vec3::ZERO, &[], &[])).clone();

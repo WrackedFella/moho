@@ -9015,6 +9015,61 @@ mod tests {
         assert_eq!(magazine_at(&sim, 0).rounds(), 5);
     }
 
+    /// The rounds in the magazine after a load started under `start_ticks` has run `after` more
+    /// ticks, each under `ticks_at(index)` from index 1.
+    fn rounds_after(start_ticks: u32, after: usize, ticks_at: impl Fn(usize) -> u32) -> u32 {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)],
+        );
+        sim.tick(
+            &SearchlightCommand {
+                load_ticks: start_ticks,
+                ..loading(Source::Inventory(0), 1)
+            },
+            DT,
+        );
+        for index in 1..=after {
+            let command = SearchlightCommand {
+                load_ticks: ticks_at(index),
+                ..idle()
+            };
+            sim.tick(&command, DT);
+        }
+        magazine_at(&sim, 0).rounds()
+    }
+
+    #[test]
+    fn a_load_time_changed_mid_load_leaves_the_round_in_flight_and_times_the_next() {
+        // The load starts under 90 ticks; every tick after it carries 30.
+        let slow_then_quick = |_index: usize| 30;
+
+        let checkpoints =
+            [89, 90, 119, 120, 150].map(|idle| rounds_after(90, idle, slow_then_quick));
+
+        assert_eq!(
+            checkpoints,
+            [0, 1, 1, 2, 3],
+            "the first round lands on its 90-tick schedule, then 30 ticks a round"
+        );
+    }
+
+    #[test]
+    fn the_longest_and_shortest_load_times_set_the_pace() {
+        let at = |ticks: u32, idle: usize| rounds_after(ticks, idle, |_| ticks);
+
+        assert_eq!([at(120, 239), at(120, 240)], [1, 2], "2000 ms a round");
+        assert_eq!([at(15, 59), at(15, 60)], [3, 4], "250 ms a round");
+    }
+
+    #[test]
+    fn a_command_carrying_no_load_ticks_loads_at_the_configs_pace() {
+        let at = |idle: usize| rounds_after(0, idle, |_| 0);
+
+        assert_eq!([at(L - 1), at(L)], [0, 1]);
+    }
+
     #[test]
     fn closing_the_screen_after_four_load_steps_keeps_four_loaded_and_six_boxed() {
         let mut sim = loading_sim(
