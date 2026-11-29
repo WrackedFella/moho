@@ -657,8 +657,8 @@ impl Animator {
         }
         let clip = model.compose(locals.clone(), &[]);
         let hold = hold_angle(
-            Quat::from_mat3a(&clip.nodes()[last].matrix3).normalize(),
-            Quat::from_mat3a(&model.nodes()[last].rest.matrix3).normalize(),
+            clip.nodes()[last].to_scale_rotation_translation().1,
+            model.nodes()[last].rest.to_scale_rotation_translation().1,
         );
         let cumulative_turn = |sum: Vec2| {
             Quat::from_rotation_y(sum.x * self.yaw)
