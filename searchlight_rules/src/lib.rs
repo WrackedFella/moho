@@ -1,11 +1,12 @@
 //! Platform-free rules for the FPS line: items, magazine, rifle, loadout, body damage, lean, accuracy,
-//! enemy grades and the grade mix of each wave.
+//! enemy grades, the grade mix of each wave and the groups enemies wake in.
 
 mod accuracy;
 mod ballistics;
 mod body;
 mod carried;
 mod grade;
+mod group;
 mod held_body;
 mod inventory;
 mod item;
@@ -31,6 +32,10 @@ pub use ballistics::{
 pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
 pub use grade::{Grade, GradeDials, UnknownGrade};
+pub use group::{
+    Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS, PlayerSlot,
+    Wake, WakeTuning, group_sizes,
+};
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
 pub use inventory::{Item, MoveRefused, Place, Remains, RoundStack, Source, WearRefused};
 pub use item::{

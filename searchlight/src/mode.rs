@@ -8,7 +8,7 @@ use searchlight_rules::Grade;
 use crate::arena::Arena;
 use crate::control::ControlAction;
 use crate::input::SearchlightCommand;
-use crate::sim::{Feedback, SearchlightSim, SimConfig, Start};
+use crate::sim::{Feedback, SearchlightSim, SimConfig, SpawnError, Start};
 use crate::wave::{WaveState, WaveTuning};
 
 /// The player slot of the only player until slots exist; it is the host.
@@ -57,9 +57,9 @@ impl ArenaMode {
         mode
     }
 
-    /// Scores the sim's new kills and spawns the wave's enemies at the first free markers, each
-    /// of `forced` or else the grade the wave's mix gives its place in the wave; none while the
-    /// player is dead. Does nothing on a level without waves.
+    /// Scores the sim's new kills and spawns the wave's groups at the first free markers, one
+    /// group to a marker, each member of `forced` or else the grade the wave deals its group;
+    /// none while the player is dead. Does nothing on a level without waves.
     fn step_waves(&mut self, forced: Option<Grade>) {
         let Some(waves) = self.waves.as_mut() else {
             return;
@@ -72,27 +72,42 @@ impl ArenaMode {
         } else {
             Vec::new()
         };
-        let spawn = waves.state.step(
+        let first = waves.state.groups_out();
+        waves.state.step(
             &waves.tuning,
             kills - waves.seen_kills,
             self.sim.enemies_alive(),
             free.len(),
         );
         waves.seen_kills = kills;
-        let grades = waves.state.grades();
-        let first = waves.state.spawned() - spawn;
-        let mut spawned = 0;
-        for (&marker, index) in free.iter().zip(first..first + spawn) {
-            let grade = forced
-                .or_else(|| grades.grade_of(index))
-                .unwrap_or_default();
-            if let Err(error) = self.sim.spawn_enemy(marker, grade) {
-                tracing::warn!(%error, marker, "wave enemy not spawned");
-                break;
+        let handed_out = waves.state.groups_out() - first;
+        let mut placed = 0;
+        let mut markers = free.iter();
+        'groups: for group in first..first + handed_out {
+            let mut grades = waves.state.group_grades(group);
+            if let Some(forced) = forced {
+                grades.fill(forced);
             }
-            spawned += 1;
+            // A marker with too little room is passed over for this tick; each marker is tried
+            // once, and a group that finds none stays to come.
+            for &marker in markers.by_ref() {
+                match self.sim.spawn_group(marker, &grades) {
+                    Ok(()) => {
+                        placed += 1;
+                        continue 'groups;
+                    }
+                    Err(error @ SpawnError::NoRoomForGroup { .. }) => {
+                        tracing::warn!(%error, marker, "wave group has no room at this marker");
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, marker, "wave group not spawned");
+                        break 'groups;
+                    }
+                }
+            }
+            break;
         }
-        waves.state.unspawned(spawn - spawned);
+        waves.state.unspawned(handed_out - placed);
     }
 
     /// Runs one tick of `dt` seconds: the sim, then the score of its kills and the wave's
@@ -200,7 +215,7 @@ impl ArenaMode {
 
 #[cfg(test)]
 mod tests {
-    use glam::Vec3;
+    use glam::{Vec2, Vec3};
     use searchlight_rules::GradeMix;
 
     use super::*;
@@ -301,6 +316,23 @@ mod tests {
         );
     }
 
+    /// Metres from its marker a member of a group other than the first stands.
+    const FORMATION_RING: f32 = 1.2;
+
+    /// Asserts enemy `index` stands on the formation ring of `marker`, not on the marker.
+    fn assert_enemy_in_formation_of(mode: &ArenaMode, index: usize, marker: Vec3) {
+        let state = mode
+            .sim()
+            .enemy_state(index)
+            .unwrap_or_else(|| panic!("enemy {index} is not in the world"));
+        let apart = Vec2::new(state.position.x - marker.x, state.position.z - marker.z).length();
+        assert!(
+            (apart - FORMATION_RING).abs() < 1e-3 && (state.position.y - STAND_HEIGHT).abs() < 1e-3,
+            "enemy {index} at {:?}, {apart} m from marker {marker:?}",
+            state.position
+        );
+    }
+
     #[test]
     fn the_first_wave_spawns_at_enemy_markers() {
         let markers = markers(3);
@@ -312,8 +344,8 @@ mod tests {
         assert_eq!(mode.sim().enemy_count(), 2);
         assert_eq!(mode.sim().enemies_alive(), 2);
         assert_enemy_at(&mode, 0, markers[0]);
-        assert_enemy_at(&mode, 1, markers[1]);
-        assert_eq!(mode.sim().free_enemy_spawns(), [2]);
+        assert_enemy_in_formation_of(&mode, 1, markers[0]);
+        assert_eq!(mode.sim().free_enemy_spawns(), [1, 2]);
     }
 
     #[test]
@@ -332,8 +364,85 @@ mod tests {
         assert_eq!(mode.sim().enemies_alive(), 3);
         assert_eq!(mode.sim().enemy_count(), 4);
         assert_enemy_at(&mode, 1, markers[0]);
-        assert_enemy_at(&mode, 2, markers[1]);
-        assert_enemy_at(&mode, 3, markers[2]);
+        assert_enemy_in_formation_of(&mode, 2, markers[0]);
+        assert_enemy_in_formation_of(&mode, 3, markers[0]);
+    }
+
+    #[test]
+    fn a_wave_of_five_stands_as_three_and_two_at_two_markers() {
+        let markers = markers(3);
+
+        let mode = calm_mode(3, tuning(5, 1, 100));
+
+        assert_eq!(mode.sim().enemy_count(), 5);
+        assert_enemy_at(&mode, 0, markers[0]);
+        assert_enemy_in_formation_of(&mode, 1, markers[0]);
+        assert_enemy_in_formation_of(&mode, 2, markers[0]);
+        assert_enemy_at(&mode, 3, markers[1]);
+        assert_enemy_in_formation_of(&mode, 4, markers[1]);
+        assert_eq!(mode.sim().free_enemy_spawns(), [2]);
+        for a in 0..5 {
+            for b in a + 1..5 {
+                let (a_at, b_at) = (position_of(&mode, a), position_of(&mode, b));
+                let apart = Vec2::new(a_at.x - b_at.x, a_at.z - b_at.z).length();
+                assert!(apart >= 0.81, "enemies {a} and {b} stand {apart} m apart");
+            }
+        }
+    }
+
+    fn position_of(mode: &ArenaMode, index: usize) -> Vec3 {
+        mode.sim()
+            .enemy_state(index)
+            .unwrap_or_else(|| panic!("enemy {index} is not in the world"))
+            .position
+    }
+
+    /// Four walls round `marker` that leave 1.6 m between them, too little for a group to stand.
+    fn closet_round(marker: Vec3) -> Vec<(Vec3, Vec3)> {
+        let corner = |x: f32, z: f32, to_x: f32, to_z: f32| {
+            (
+                Vec3::new(marker.x + x, 0.0, marker.z + z),
+                Vec3::new(marker.x + to_x, 3.0, marker.z + to_z),
+            )
+        };
+        vec![
+            corner(-1.2, -1.2, -0.8, 1.2),
+            corner(0.8, -1.2, 1.2, 1.2),
+            corner(-1.2, -1.2, 1.2, -0.8),
+            corner(-1.2, 0.8, 1.2, 1.2),
+        ]
+    }
+
+    #[test]
+    fn a_group_with_no_room_at_one_marker_stands_at_the_next_free_one() {
+        let markers = markers(2);
+        let closet = closet_round(markers[0]);
+
+        let mut mode = calm_mode_with_walls(2, tuning(4, 1, 100), &closet);
+        mode.tick(&idle(), DT);
+
+        assert_eq!(mode.sim().enemy_count(), 4, "the group of four stands");
+        assert_enemy_at(&mode, 0, markers[1]);
+        for member in 1..4 {
+            assert_enemy_in_formation_of(&mode, member, markers[1]);
+        }
+        assert_eq!(mode.wave(), 1);
+    }
+
+    #[test]
+    fn a_group_that_cannot_stand_stays_to_come() {
+        let closet = closet_round(markers(1)[0]);
+        let mut mode = calm_mode_with_walls(1, tuning(3, 1, 100), &closet);
+
+        for _ in 0..60 {
+            mode.tick(&idle(), DT);
+        }
+
+        mode.tick(&using(), DT);
+
+        assert_eq!(mode.sim().enemy_count(), 0, "nobody stood in the closet");
+        assert_eq!(mode.sim().enemies_alive(), 0);
+        assert_eq!((mode.wave(), mode.score()), (1, 0));
     }
 
     #[test]
@@ -372,7 +481,7 @@ mod tests {
     fn using_the_button_with_enemies_left_changes_nothing() {
         let mut with_enemies = calm_mode(4, tuning(2, 2, 100));
         with_enemies.sim_mut().kill_enemy(0);
-        let mut yet_to_appear = calm_mode(1, tuning(3, 2, 100));
+        let mut yet_to_appear = calm_mode(1, tuning(5, 2, 100));
         yet_to_appear.sim_mut().kill_enemy(0);
 
         with_enemies.tick(&using(), DT);
@@ -384,10 +493,10 @@ mod tests {
         assert_eq!(yet_to_appear.wave(), 1);
         assert_eq!(
             yet_to_appear.sim().enemy_count(),
-            2,
-            "only the next of the wave's three came, as its marker freed"
+            5,
+            "the wave's group of two came after its group of three, as the marker freed"
         );
-        assert_eq!(yet_to_appear.sim().enemies_alive(), 1);
+        assert_eq!(yet_to_appear.sim().enemies_alive(), 4);
     }
 
     #[test]
@@ -520,10 +629,12 @@ mod tests {
         assert_eq!(mode.sim().enemies_alive(), 2);
     }
 
-    /// The arena where two enemies face the player and one shot of theirs kills.
+    /// The arena where the group at the second marker faces the player and one shot of theirs
+    /// kills, and a wall hides the group at the first marker from him.
     fn firing_squad() -> (Arc<Arena>, SimConfig) {
+        let wall = (Vec3::new(-10.0, 0.0, 4.9), Vec3::new(-0.5, 4.0, 5.1));
         let arena = arena_with(
-            &[],
+            &[wall],
             Vec3::ZERO,
             &[Vec3::new(-3.0, 0.0, 10.0), Vec3::new(3.0, 0.0, 10.0)],
             &[Vec3::new(0.0, 0.0, 6.0)],
@@ -534,13 +645,13 @@ mod tests {
         (arena, config)
     }
 
-    /// The tick on which an unattended player dies in `arena`.
+    /// The tick on which an unattended player dies in a wave of nine over `arena`.
     fn tick_of_death(arena: &Arc<Arena>, config: &SimConfig) -> usize {
-        let mut sim = SearchlightSim::start(arena.clone(), config.clone());
+        let mut mode = ArenaMode::new(arena.clone(), config.clone(), tuning(9, 1, 100));
         (0..300)
             .find(|_| {
-                sim.tick(&idle(), DT);
-                sim.player_body().is_dead()
+                mode.tick(&idle(), DT);
+                mode.sim().player_body().is_dead()
             })
             .expect("the enemies kill the player")
     }
@@ -549,8 +660,8 @@ mod tests {
     fn no_enemies_spawn_while_the_player_is_dead() {
         let (arena, config) = firing_squad();
         let death = tick_of_death(&arena, &config);
-        let mut mode = ArenaMode::new(arena, config, tuning(3, 1, 100));
-        assert_eq!(mode.sim().enemy_count(), 2);
+        let mut mode = ArenaMode::new(arena, config, tuning(9, 1, 100));
+        assert_eq!(mode.sim().enemy_count(), 6);
         for _ in 0..death {
             mode.tick(&idle(), DT);
         }
@@ -567,16 +678,16 @@ mod tests {
         let after_restart = (mode.score(), mode.wave(), mode.sim().enemy_count());
         mode.tick(&idle(), DT);
 
-        assert_eq!(on_death, (100, 1, 2));
-        assert_eq!(after_restart, (0, 1, 2));
+        assert_eq!(on_death, (100, 1, 6));
+        assert_eq!(after_restart, (0, 1, 6));
         assert_eq!((mode.score(), mode.wave()), (0, 1));
         assert!(!mode.sim().player_body().is_dead());
     }
 
     #[test]
     fn a_wave_larger_than_the_markers_spawns_as_they_free_up() {
-        let markers = markers(2);
-        let mut mode = calm_mode(2, tuning(3, 1, 100));
+        let markers = markers(1);
+        let mut mode = calm_mode(1, tuning(5, 1, 100));
         for _ in 0..3 {
             mode.tick(&idle(), DT);
         }
@@ -590,37 +701,46 @@ mod tests {
             mode.wave(),
             mode.score(),
         );
-        mode.sim_mut().kill_enemy(1);
-        mode.sim_mut().kill_enemy(2);
+        for index in 1..5 {
+            mode.sim_mut().kill_enemy(index);
+        }
         mode.tick(&idle(), DT);
         mode.tick(&using(), DT);
 
-        assert_eq!(waiting, 2);
-        assert_eq!(freed, (3, 2, 1, 100));
-        assert_enemy_at(&mode, 3, markers[0]);
-        assert_enemy_at(&mode, 4, markers[1]);
+        assert_eq!(
+            waiting, 3,
+            "the group of three stands, the group of two waits"
+        );
+        assert_eq!(freed, (5, 4, 1, 100));
+        assert_enemy_at(&mode, 5, markers[0]);
+        assert_enemy_in_formation_of(&mode, 6, markers[0]);
+        assert_enemy_in_formation_of(&mode, 7, markers[0]);
         assert_eq!(mode.wave(), 2);
-        assert_eq!(mode.score(), 300);
-        assert_eq!(mode.sim().enemies_alive(), 2);
-        assert_eq!(mode.sim().enemy_count(), 5);
+        assert_eq!(mode.score(), 500);
+        assert_eq!(mode.sim().enemies_alive(), 3);
+        assert_eq!(mode.sim().enemy_count(), 8);
     }
 
     #[test]
     fn a_marker_that_turns_out_blocked_does_not_shorten_the_wave() {
         let close = [Vec3::new(0.0, 0.0, 12.0), Vec3::new(0.4, 0.0, 12.0)];
         let arena = arena_with(&[], Vec3::ZERO, &close, &[Vec3::new(0.0, 0.0, 25.0)]);
-        let mut mode = ArenaMode::new(arena, calm_config(), tuning(2, 2, 100));
+        let mut mode = ArenaMode::new(arena, calm_config(), tuning(5, 2, 100));
         let standing = (mode.sim().enemy_count(), mode.sim().enemies_alive());
         let wave_at_start = mode.wave();
         mode.sim_mut().kill_enemy(0);
 
         mode.tick(&idle(), DT);
 
-        assert_eq!(standing, (1, 1));
+        assert_eq!(
+            standing,
+            (3, 3),
+            "the group of two found its marker blocked"
+        );
         assert_eq!(wave_at_start, 1);
         assert_eq!(mode.wave(), 1);
-        assert_eq!(mode.sim().enemy_count(), 2);
-        assert_eq!(mode.sim().enemies_alive(), 1);
+        assert_eq!(mode.sim().enemy_count(), 5);
+        assert_eq!(mode.sim().enemies_alive(), 4);
     }
 
     fn forcing(grade: Option<Grade>) -> SearchlightCommand {
@@ -662,17 +782,19 @@ mod tests {
         clear_wave_with(mode, &idle());
     }
 
+    /// Five rookies, four novices and an experienced enemy, dealt round three groups of four,
+    /// three and three, highest grade first.
     const WAVE_ONE_OF_TEN: [Grade; 10] = [
-        Grade::Rookie,
-        Grade::Rookie,
-        Grade::Rookie,
-        Grade::Rookie,
-        Grade::Rookie,
-        Grade::Novice,
-        Grade::Novice,
-        Grade::Novice,
-        Grade::Novice,
         Grade::Experienced,
+        Grade::Novice,
+        Grade::Rookie,
+        Grade::Rookie,
+        Grade::Novice,
+        Grade::Novice,
+        Grade::Rookie,
+        Grade::Novice,
+        Grade::Rookie,
+        Grade::Rookie,
     ];
 
     #[test]
@@ -696,20 +818,20 @@ mod tests {
 
         assert_eq!(mode.wave(), 5);
         assert_eq!(mode.sim().enemy_count(), 30);
-        assert_eq!(wave_one, [Some(Grade::Rookie), Some(Grade::Novice)]);
+        assert_eq!(wave_one, [Some(Grade::Novice), Some(Grade::Rookie)]);
         assert_eq!(
             wave_five,
             [
-                Grade::Rookie,
-                Grade::Novice,
-                Grade::Novice,
-                Grade::Experienced,
-                Grade::Experienced,
-                Grade::Experienced,
-                Grade::Experienced,
-                Grade::Veteran,
-                Grade::Veteran,
                 Grade::Professional,
+                Grade::Experienced,
+                Grade::Experienced,
+                Grade::Rookie,
+                Grade::Veteran,
+                Grade::Experienced,
+                Grade::Novice,
+                Grade::Veteran,
+                Grade::Experienced,
+                Grade::Novice,
             ]
             .map(Some)
         );
@@ -771,7 +893,7 @@ mod tests {
             DT,
         );
 
-        assert_eq!(before, [Some(Grade::Rookie), Some(Grade::Novice)]);
+        assert_eq!(before, [Some(Grade::Novice), Some(Grade::Rookie)]);
         assert_eq!(mode.wave(), 1);
         assert_eq!(mode.sim().enemy_count(), 2);
         assert_eq!(grades_from(&mode, 0), [Some(Grade::Professional); 2]);
@@ -779,48 +901,51 @@ mod tests {
 
     #[test]
     fn clearing_the_force_spawns_the_mix_again() {
-        let mut mode = calm_mode(2, mixed_tuning(2, 2, 100));
+        let mut mode = calm_mode(1, mixed_tuning(3, 2, 100));
         clear_wave_with(&mut mode, &forcing(Some(Grade::Veteran)));
-        let forced = grades_from(&mode, 2);
-        for index in 2..4 {
+        let forced = grades_from(&mode, 3);
+        for index in 3..6 {
             mode.sim_mut().kill_enemy(index);
         }
 
         mode.tick(&forcing(None), DT);
 
         assert_eq!(mode.wave(), 2);
-        assert_eq!(mode.sim().enemy_count(), 6);
-        assert_eq!(forced, [Some(Grade::Veteran); 2]);
+        assert_eq!(mode.sim().enemy_count(), 8);
+        assert_eq!(forced, [Some(Grade::Veteran); 3]);
         assert_eq!(
-            grades_from(&mode, 4),
-            [Some(Grade::Novice), Some(Grade::Experienced)],
-            "the third and fourth of a wave of rookie, rookie, novice, experienced"
+            grades_from(&mode, 6),
+            [Some(Grade::Novice), Some(Grade::Rookie)],
+            "the second group of a wave of rookie, rookie, novice, novice, experienced"
         );
     }
 
     #[test]
     fn a_wave_held_back_by_busy_markers_keeps_its_grades_in_order() {
-        let mut mode = calm_mode(1, mixed_tuning(2, 2, 100));
+        let mut mode = calm_mode(1, mixed_tuning(5, 2, 100));
 
-        for round in 0..5 {
-            let newest = mode.sim().enemy_count() - 1;
-            mode.sim_mut().kill_enemy(newest);
-            mode.tick(&idle(), DT);
-            if round == 1 {
-                mode.tick(&using(), DT);
-            }
-        }
+        mode.sim_mut().kill_enemy(0);
+        mode.tick(&idle(), DT);
+        clear_wave(&mut mode);
+        mode.sim_mut().kill_enemy(5);
+        mode.tick(&idle(), DT);
 
         assert_eq!(mode.wave(), 2);
         assert_eq!(
             grades_from(&mode, 0),
             [
-                Grade::Rookie,
-                Grade::Novice,
-                Grade::Rookie,
-                Grade::Rookie,
-                Grade::Novice,
                 Grade::Experienced,
+                Grade::Novice,
+                Grade::Rookie,
+                Grade::Novice,
+                Grade::Rookie,
+                Grade::Experienced,
+                Grade::Novice,
+                Grade::Rookie,
+                Grade::Rookie,
+                Grade::Experienced,
+                Grade::Novice,
+                Grade::Rookie,
             ]
             .map(Some)
         );
@@ -840,7 +965,7 @@ mod tests {
         assert_eq!(mode.sim().enemy_count(), 2);
         assert_eq!(
             grades_from(&mode, 0),
-            [Some(Grade::Rookie), Some(Grade::Novice)]
+            [Some(Grade::Novice), Some(Grade::Rookie)]
         );
     }
 
@@ -858,12 +983,12 @@ mod tests {
         assert_eq!(
             grades_from(&mode, 6),
             [
-                Grade::Rookie,
-                Grade::Rookie,
-                Grade::Novice,
-                Grade::Novice,
                 Grade::Experienced,
+                Grade::Novice,
+                Grade::Rookie,
                 Grade::Experienced,
+                Grade::Novice,
+                Grade::Rookie,
             ]
             .map(Some)
         );
@@ -873,7 +998,7 @@ mod tests {
     fn an_enemy_whose_marker_turns_out_blocked_keeps_its_grade() {
         let close = [Vec3::new(0.0, 0.0, 12.0), Vec3::new(0.4, 0.0, 12.0)];
         let arena = arena_with(&[], Vec3::ZERO, &close, &[Vec3::new(0.0, 0.0, 25.0)]);
-        let mut mode = ArenaMode::new(arena, calm_config(), mixed_tuning(2, 2, 100));
+        let mut mode = ArenaMode::new(arena, calm_config(), mixed_tuning(5, 2, 100));
         mode.sim_mut().kill_enemy(0);
 
         mode.tick(&idle(), DT);
@@ -881,7 +1006,15 @@ mod tests {
         assert_eq!(mode.wave(), 1);
         assert_eq!(
             grades_from(&mode, 0),
-            [Some(Grade::Rookie), Some(Grade::Novice)]
+            [
+                Grade::Experienced,
+                Grade::Novice,
+                Grade::Rookie,
+                Grade::Novice,
+                Grade::Rookie,
+            ]
+            .map(Some),
+            "the group of two that found its marker blocked came later with its own grades"
         );
     }
 

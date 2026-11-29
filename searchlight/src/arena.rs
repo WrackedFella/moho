@@ -591,12 +591,40 @@ mod tests {
     fn the_shipped_arena_has_enough_enemy_spawns_for_the_first_wave() {
         let (_, markers) = load(&shipped_arena()).expect("the shipped arena loads");
 
-        let first_wave = crate::wave::WaveTuning::default().first_size() as usize;
+        let first_wave = crate::wave::WaveTuning::default().first_size();
+        let groups = searchlight_rules::group_sizes(first_wave).len();
 
         assert!(
-            markers.enemy_spawns.len() >= first_wave,
-            "{} enemy spawns for a first wave of {first_wave}",
+            markers.enemy_spawns.len() >= groups,
+            "{} enemy spawns for a first wave of {first_wave} in {groups} groups",
             markers.enemy_spawns.len()
+        );
+    }
+
+    #[test]
+    fn every_enemy_marker_of_the_shipped_arena_has_room_for_a_group_of_four() {
+        use crate::sim::{SearchlightSim, Start};
+        use crate::test_support::{mag, rifle_from, test_config};
+        use searchlight_rules::Grade;
+
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+        let arena = std::sync::Arc::new(
+            Arena::from_level(&level, &markers).expect("the shipped arena builds"),
+        );
+
+        let without_room: Vec<usize> = (0..arena.enemy_spawns.len())
+            .filter(|&marker| {
+                let config = test_config(rifle_from(mag(30, 30)), vec![]);
+                let mut sim =
+                    SearchlightSim::with_start(std::sync::Arc::clone(&arena), config, Start::Empty);
+                sim.spawn_group(marker, &[Grade::Experienced; 4]).is_err()
+            })
+            .collect();
+
+        assert_eq!(
+            without_room,
+            Vec::<usize>::new(),
+            "markers too tight for four"
         );
     }
 

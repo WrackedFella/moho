@@ -22,6 +22,9 @@ pub struct Percept {
     pub under_fire: Option<Vec3>,
     /// A cover point to run to; set by the sim only when `under_fire`.
     pub offer: Option<CoverOffer>,
+    /// Where its group says the player is: set by the sim when the group news reaches this
+    /// enemy, on waking and on each new piece of news.
+    pub alert: Option<Vec3>,
 }
 
 /// A cover point the sim offers to an enemy under fire.
@@ -71,6 +74,12 @@ pub struct EnemyTuning {
     pub cover_hide_height: f32,
     /// Metres from an enemy's capsule centre within which a player's shot is a near miss.
     pub near_miss_radius: f32,
+    /// Metres within which a gunshot wakes a group that has nobody awake.
+    pub hearing_range: f32,
+    /// Fewest ticks a group member takes to wake after the first news reaches its group.
+    pub wake_min_ticks: u32,
+    /// Most ticks a group member takes to wake after the first news reaches its group.
+    pub wake_max_ticks: u32,
     pub seed: u64,
 }
 
@@ -92,6 +101,9 @@ impl Default for EnemyTuning {
             chase_ticks: 600,
             cover_hide_height: 0.9,
             near_miss_radius: 1.5,
+            hearing_range: 20.0,
+            wake_min_ticks: 6,
+            wake_max_ticks: 30,
             seed: 0,
         }
     }
@@ -347,6 +359,19 @@ impl Brain {
         if let Some(shooter) = percept.under_fire {
             self.react_to_fire(shooter, percept.offer);
         }
+        if let Some(alert) = percept.alert {
+            match self {
+                Self::Patrol { next } => {
+                    *self = Self::Chase {
+                        next: *next,
+                        last_seen: alert,
+                        ticks: 0,
+                    };
+                }
+                Self::Chase { last_seen, .. } => *last_seen = alert,
+                Self::Engage { .. } | Self::Cover { .. } => {}
+            }
+        }
         let engaged = matches!(self, Self::Engage { .. });
         let seen = percept
             .target
@@ -419,7 +444,7 @@ fn turn_towards(percept: &Percept, point: Vec3, max_turn: f32) -> (f32, f32) {
 }
 
 /// Whether `target` is within sight range and the view cone.
-fn notices(percept: &Percept, target: Vec3, tuning: &EnemyTuning) -> bool {
+pub(crate) fn notices(percept: &Percept, target: Vec3, tuning: &EnemyTuning) -> bool {
     let (_, gap) = turn_towards(percept, target, 0.0);
     percept.position.distance(target) <= tuning.sight_range && gap.abs() <= tuning.view_half_angle
 }
@@ -449,8 +474,36 @@ mod tests {
             chase_ticks: 7,
             cover_hide_height: 0.9,
             near_miss_radius: 1.5,
+            hearing_range: 20.0,
+            wake_min_ticks: 6,
+            wake_max_ticks: 30,
             seed: 7,
         }
+    }
+
+    #[test]
+    fn the_default_tuning_hears_less_than_the_arena_is_wide_and_wakes_a_group_within_a_second() {
+        let default = EnemyTuning::default();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
+        let (_, markers) = crate::arena::load(&path).expect("the shipped arena loads");
+        let spawns: Vec<Vec3> = markers.enemy_spawns.iter().map(|m| m.position).collect();
+        let widest = spawns
+            .iter()
+            .flat_map(|&a| spawns.iter().map(move |&b| a.distance(b)))
+            .fold(0.0_f32, f32::max);
+
+        assert!(default.hearing_range > 0.0, "{}", default.hearing_range);
+        assert!(
+            default.hearing_range < widest,
+            "a shot at one side spawn must not reach the other, {widest} m away: {}",
+            default.hearing_range
+        );
+        assert!(default.wake_min_ticks <= default.wake_max_ticks);
+        assert!(
+            default.wake_max_ticks < 60,
+            "the last member wakes at {} ticks, with one tick of lag, past a second",
+            default.wake_max_ticks
+        );
     }
 
     #[test]
@@ -508,6 +561,7 @@ mod tests {
             target,
             under_fire: None,
             offer: None,
+            alert: None,
         }
     }
 
@@ -547,6 +601,7 @@ mod tests {
             target: None,
             under_fire: None,
             offer: None,
+            alert: None,
         };
 
         let mut inside = Brain::Patrol { next: 1 };
@@ -1230,6 +1285,166 @@ mod tests {
                 ticks: 1
             }
         );
+        assert_eq!(intent.forward, tuning.patrol_speed);
+    }
+
+    /// A percept in which the enemy's group says the player is at `spot`.
+    fn alerted(spot: Vec3) -> Percept {
+        Percept {
+            alert: Some(spot),
+            ..at_origin(0.0, None)
+        }
+    }
+
+    #[test]
+    fn an_alert_sends_a_patrolling_enemy_to_chase_it() {
+        let spot = bearing(0.5, 12.0);
+        let mut brain = Brain::Patrol { next: 2 };
+
+        let intent = think_n(&mut brain, &alerted(spot), 1)[0];
+
+        assert!(
+            matches!(brain, Brain::Chase { next: 2, last_seen, .. } if last_seen == spot),
+            "{brain:?}"
+        );
+        assert!(intent.forward > 0.0, "{intent:?}");
+        assert!(
+            intent.yaw_delta > 0.0,
+            "it turns toward the spot: {intent:?}"
+        );
+        assert!(!intent.fire);
+    }
+
+    #[test]
+    fn a_new_alert_moves_a_chase_to_the_new_position() {
+        let old = bearing(-0.5, 12.0);
+        let new = bearing(0.5, 12.0);
+        let mut brain = chasing(old, 3);
+
+        let intent = think_n(&mut brain, &alerted(new), 1)[0];
+
+        assert_eq!(
+            brain,
+            Brain::Chase {
+                next: 2,
+                last_seen: new,
+                ticks: 4
+            },
+            "the new position, and the chase's own count runs on"
+        );
+        assert!(
+            intent.yaw_delta > 0.0,
+            "it turns toward the new spot: {intent:?}"
+        );
+    }
+
+    #[test]
+    fn an_alert_does_not_restart_the_tick_limit_of_a_chase() {
+        let at_the_limit = chasing(bearing(-0.5, 12.0), tuning().chase_ticks);
+        let mut brain = at_the_limit;
+
+        think_n(&mut brain, &alerted(bearing(0.5, 12.0)), 1);
+
+        assert_eq!(brain, Brain::Patrol { next: 2 });
+    }
+
+    #[test]
+    fn an_engaged_enemy_ignores_an_alert() {
+        let own = bearing(0.3, 10.0);
+        let elsewhere = bearing(-1.0, 15.0);
+        let engaged_on_own = Brain::Engage {
+            next: 2,
+            seen_ticks: 100,
+            cooldown: 0,
+            held: Some(1),
+            last_seen: own,
+        };
+        let mut seeing = engaged_on_own;
+        let mut losing_sight = engaged_on_own;
+
+        think_n(
+            &mut seeing,
+            &Percept {
+                alert: Some(elsewhere),
+                ..at_origin(0.0, Some(own))
+            },
+            1,
+        );
+        think_n(&mut losing_sight, &alerted(elsewhere), 1);
+
+        assert!(
+            matches!(seeing, Brain::Engage { held: Some(1), last_seen, .. } if last_seen == own),
+            "{seeing:?}"
+        );
+        assert!(
+            matches!(losing_sight, Brain::Chase { last_seen, .. } if last_seen == own),
+            "it goes where it last saw the player, not where it was told: {losing_sight:?}"
+        );
+    }
+
+    #[test]
+    fn a_running_enemy_ignores_an_alert() {
+        let mut brain = running_to(far_offer());
+
+        think_n(&mut brain, &alerted(bearing(1.0, 9.0)), 1);
+
+        assert!(
+            matches!(brain, Brain::Cover { offer, last_seen, .. } if offer == far_offer() && last_seen == Vec3::ZERO),
+            "{brain:?}"
+        );
+    }
+
+    #[test]
+    fn a_patrolling_enemy_that_sees_the_player_engages_rather_than_chase_an_alert() {
+        let target = bearing(0.0, 10.0);
+        let percept = Percept {
+            alert: Some(bearing(2.0, 15.0)),
+            ..at_origin(0.0, Some(target))
+        };
+        let mut brain = Brain::Patrol { next: 2 };
+
+        think_n(&mut brain, &percept, 1);
+
+        assert!(
+            matches!(brain, Brain::Engage { last_seen, .. } if last_seen == target),
+            "{brain:?}"
+        );
+    }
+
+    #[test]
+    fn being_under_fire_beats_an_alert() {
+        let shooter = bearing(0.0, 10.0);
+        let elsewhere = bearing(2.0, 15.0);
+        let hurt = |offer| Percept {
+            alert: Some(elsewhere),
+            ..hurt_by(shooter, offer, None)
+        };
+        let mut standing = Brain::Patrol { next: 2 };
+        let mut running = Brain::Patrol { next: 2 };
+
+        think_n(&mut standing, &hurt(None), 1);
+        think_n(&mut running, &hurt(Some(far_offer())), 1);
+
+        assert!(
+            matches!(standing, Brain::Chase { last_seen, .. } if last_seen == shooter),
+            "it engaged the shooter, lost sight and goes where it was shot from: {standing:?}"
+        );
+        assert!(
+            matches!(running, Brain::Cover { last_seen, .. } if last_seen == shooter),
+            "{running:?}"
+        );
+    }
+
+    #[test]
+    fn an_alert_with_no_way_to_it_leaves_the_enemy_on_its_patrol() {
+        let route = square();
+        let tuning = tuning();
+        let nowhere = |_: Vec3| None;
+        let mut brain = Brain::Patrol { next: 2 };
+
+        let intent = brain.think(&route, &alerted(bearing(0.5, 12.0)), &tuning, &nowhere, DT);
+
+        assert_eq!(brain, Brain::Patrol { next: 2 });
         assert_eq!(intent.forward, tuning.patrol_speed);
     }
 }
