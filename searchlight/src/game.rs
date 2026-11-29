@@ -21,7 +21,7 @@ use moho_render_api::{
 use moho_renderer::{
     EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
 };
-use searchlight_rules::{Grade, GravityScale, Lean, LeanSide};
+use searchlight_rules::{CalloutKind, Grade, GravityScale, Lean, LeanSide};
 use winit::event::WindowEvent;
 use winit::window::{CursorGrabMode, Window};
 
@@ -562,6 +562,26 @@ struct HeldStage {
     palette: Vec<Affine3A>,
 }
 
+/// The sound file each kind of callout plays, where one is set.
+#[derive(Debug, Default)]
+struct CalloutSounds {
+    leader_down: Option<PathBuf>,
+}
+
+impl CalloutSounds {
+    fn set(&mut self, kind: CalloutKind, path: &Path) {
+        match kind {
+            CalloutKind::LeaderDown => self.leader_down = Some(path.to_owned()),
+        }
+    }
+
+    fn path(&self, kind: CalloutKind) -> Option<&Path> {
+        match kind {
+            CalloutKind::LeaderDown => self.leader_down.as_deref(),
+        }
+    }
+}
+
 /// Everything drawn or heard; the sim knows nothing of it.
 #[derive(Debug)]
 struct Stage {
@@ -593,6 +613,7 @@ struct Stage {
     /// Vertical field of view in degrees of every scene drawn.
     fov_degrees: f32,
     shot_sound: Option<PathBuf>,
+    callout_sounds: CalloutSounds,
     window: Option<Arc<Window>>,
     status: String,
     title: String,
@@ -713,6 +734,7 @@ impl Stage {
             crosshair: Arc::new(Mutex::new(Crosshair::default())),
             fov_degrees: FOV_DEGREES,
             shot_sound: None,
+            callout_sounds: CalloutSounds::default(),
             window: None,
             status: String::new(),
             title: String::new(),
@@ -1098,6 +1120,13 @@ impl Stage {
             Feedback::EnemyFired { from, .. } => Some(source.with_position(from.to_array())),
             _ => None,
         }
+    }
+
+    /// The sound for a callout, positioned at the caller; `None` for any other feedback or when
+    /// no file is set for its kind.
+    fn callout_sound(&self, _feedback: &Feedback) -> Option<moho_audio::AudioSource> {
+        let _ = self.callout_sounds.path(CalloutKind::LeaderDown);
+        todo!("FPS-F11-03: a positioned AudioSource at the callout's `from`")
     }
 
     fn play_shot(&self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
@@ -2072,6 +2101,13 @@ impl SearchlightGame {
         self
     }
 
+    /// Plays the sound file at `path` for every callout of `kind`, from the caller's position.
+    #[must_use]
+    pub fn with_callout_sound(mut self, kind: CalloutKind, path: &Path) -> Self {
+        self.stage.callout_sounds.set(kind, path);
+        self
+    }
+
     /// Draws the player's body holding the rifle from `held`. The sim's mode needs the same body
     /// ([`ArenaMode::with_player_body`]) for the pose to exist.
     #[must_use]
@@ -2630,6 +2666,79 @@ mod tests {
 
         assert!(own.is_none(), "{own:?}");
         assert!(enemy.is_none(), "{enemy:?}");
+    }
+
+    fn leader_down_at(from: Vec3) -> Feedback {
+        Feedback::Callout {
+            kind: CalloutKind::LeaderDown,
+            from,
+        }
+    }
+
+    #[test]
+    fn a_callout_plays_positioned_at_its_caller() {
+        let game = game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+        let from = Vec3::new(3.0, 1.6, -7.5);
+
+        let source = game
+            .stage
+            .callout_sound(&leader_down_at(from))
+            .expect("a callout with a file set has a sound");
+
+        assert_eq!(source.position(), Some(from.to_array()));
+        assert_eq!(source.path(), "leader_down.wav");
+        assert_eq!(*source.category(), moho_audio::AudioCategory::SoundEffect);
+        assert!(source.volume() > 0.0, "{}", source.volume());
+    }
+
+    #[test]
+    fn a_far_callout_plays_quieter_than_a_near_one() {
+        let game = game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+        let listener = moho_audio::Listener::default();
+        let heard = |at: Vec3| {
+            let source = game
+                .stage
+                .callout_sound(&leader_down_at(at))
+                .expect("a callout with a file set has a sound");
+            let at = Vec3::from(source.position().expect("a callout is positioned"));
+            let gain = moho_audio::spatial::distance_gain(listener.position.distance(at))
+                .expect("within audible range");
+            source.volume() * gain
+        };
+
+        let near = heard(Vec3::new(0.0, 0.0, -5.0));
+        let far = heard(Vec3::new(0.0, 0.0, -40.0));
+
+        assert!(far < near, "far {far}, near {near}");
+        assert!(far > 0.0, "far {far}");
+    }
+
+    #[test]
+    fn no_callout_file_plays_no_callout_sound() {
+        let stage = Stage::new();
+
+        let sound = stage.callout_sound(&leader_down_at(Vec3::ZERO));
+
+        assert!(sound.is_none(), "{sound:?}");
+    }
+
+    #[test]
+    fn only_callouts_have_a_callout_sound_and_a_callout_is_not_a_shot() {
+        let mut game =
+            game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+        game.stage.shot_sound = Some(shot_file().to_owned());
+
+        for feedback in [
+            Feedback::Fired,
+            Feedback::Dry,
+            enemy_shot_from(Vec3::new(0.0, 0.0, 10.0)),
+        ] {
+            let sound = game.stage.callout_sound(&feedback);
+
+            assert!(sound.is_none(), "{feedback:?}: {sound:?}");
+        }
+        let as_a_shot = game.stage.shot_sound(&leader_down_at(Vec3::ZERO));
+        assert!(as_a_shot.is_none(), "{as_a_shot:?}");
     }
 
     #[test]

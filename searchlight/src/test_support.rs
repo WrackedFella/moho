@@ -361,6 +361,7 @@ pub(crate) fn enemy_tuning() -> EnemyTuning {
         chase_ticks: 600,
         cover_hide_height: 0.9,
         near_miss_radius: 1.5,
+        lift_range: 10.0,
         hearing_range: 20.0,
         wake_min_ticks: 6,
         wake_max_ticks: 30,

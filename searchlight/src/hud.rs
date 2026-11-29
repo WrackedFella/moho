@@ -50,6 +50,7 @@ pub fn status_text(feedback: &Feedback) -> Option<String> {
         | Feedback::EnemyDied { .. }
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
+        | Feedback::Callout { .. }
         | Feedback::PlayerDied => None,
     }
 }
@@ -190,6 +191,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::EnemyDied { .. }
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
+        | Feedback::Callout { .. }
         | Feedback::PlayerDied => false,
     }
 }

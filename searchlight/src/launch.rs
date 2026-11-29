@@ -9,6 +9,7 @@ use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
 use moho_core::content::ContentRoots;
 use moho_core::install::{Install, InstallError};
+use searchlight_rules::CalloutKind;
 
 use crate::kit::{ENEMY_KIT_ID, START_KIT_ID};
 use crate::levels::LevelChoice;
@@ -76,6 +77,14 @@ pub fn resolve_shipped(
         choice.path(assets)?,
         assets.resolve(Path::new("rifle_shot.wav"))?,
     ))
+}
+
+/// The sound file of each kind of callout, each from the highest asset folder holding it.
+///
+/// # Errors
+/// [`AssetError`] naming the file when one is in no asset folder.
+pub fn resolve_callouts(_assets: &AssetRoots) -> Result<Vec<(CalloutKind, PathBuf)>, AssetError> {
+    todo!("FPS-F11-03: resolve callout_leader_down.wav as rifle_shot.wav is")
 }
 
 /// The sim tuning built from the starting kit and the enemy kit, both loaded from the
@@ -236,6 +245,54 @@ mod tests {
         assert!(matches!(choice, LevelChoice::Named(_)));
         assert_eq!(level, dir.path().join("arena.glb"));
         assert_eq!(shot, assets_root().join("rifle_shot.wav"));
+    }
+
+    #[test]
+    fn the_leader_down_callout_resolves_from_the_placeholders() {
+        let roots = asset_roots(&Launch::default(), &assets_root()).unwrap();
+
+        let callouts = resolve_callouts(&roots).unwrap();
+
+        assert_eq!(
+            callouts,
+            [(
+                CalloutKind::LeaderDown,
+                assets_root().join("callout_leader_down.wav")
+            )]
+        );
+        assert!(callouts[0].1.is_file(), "the shipped callout file exists");
+    }
+
+    #[test]
+    fn an_assets_folder_overrides_the_leader_down_callout() {
+        let dir = folder_with(&["arena.glb", "callout_leader_down.wav"]);
+        let roots = asset_roots(&launch_naming(dir.path()), &assets_root()).unwrap();
+
+        let callouts = resolve_callouts(&roots).unwrap();
+
+        assert_eq!(
+            callouts,
+            [(
+                CalloutKind::LeaderDown,
+                dir.path().join("callout_leader_down.wav")
+            )]
+        );
+    }
+
+    #[test]
+    fn a_missing_callout_file_is_a_launch_error_naming_it() {
+        let empty = tempfile::tempdir().unwrap();
+        let roots = AssetRoots::placeholders(empty.path()).unwrap();
+
+        let error = resolve_callouts(&roots).unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                AssetError::NotFound { name, .. } if name == Path::new("callout_leader_down.wav")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]

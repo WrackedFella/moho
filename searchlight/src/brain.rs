@@ -74,6 +74,8 @@ pub struct EnemyTuning {
     pub cover_hide_height: f32,
     /// Metres from an enemy's capsule centre within which a player's shot is a near miss.
     pub near_miss_radius: f32,
+    /// Metres between eyes within which a group member in its leader's sight fights a grade up.
+    pub lift_range: f32,
     /// Metres within which a gunshot wakes a group that has nobody awake.
     pub hearing_range: f32,
     /// Fewest ticks a group member takes to wake after the first news reaches its group.
@@ -101,6 +103,7 @@ impl Default for EnemyTuning {
             chase_ticks: 600,
             cover_hide_height: 0.9,
             near_miss_radius: 1.5,
+            lift_range: 10.0,
             hearing_range: 20.0,
             wake_min_ticks: 6,
             wake_max_ticks: 30,
@@ -474,11 +477,25 @@ mod tests {
             chase_ticks: 7,
             cover_hide_height: 0.9,
             near_miss_radius: 1.5,
+            lift_range: 10.0,
             hearing_range: 20.0,
             wake_min_ticks: 6,
             wake_max_ticks: 30,
             seed: 7,
         }
+    }
+
+    #[test]
+    fn the_default_lift_range_is_ten_metres_and_grading_leaves_it_alone() {
+        let base = EnemyTuning::default();
+
+        let graded: Vec<f32> = Grade::LADDER
+            .into_iter()
+            .map(|grade| base.graded(grade).lift_range)
+            .collect();
+
+        assert_eq!(base.lift_range, 10.0);
+        assert!(graded.iter().all(|&range| range == 10.0), "{graded:?}");
     }
 
     #[test]
