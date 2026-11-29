@@ -44,6 +44,7 @@ flowchart TD
     physics --> rapi & core
     level --> rapi
     shell --> rapi & input & app & audio & core & renderer
+    fps --> core
     fpsgame --> fps & app & core & physics & level & input & audio & renderer & rapi & shell
 
     classDef engine fill:#dbeafe,stroke:#2563eb,color:#111
@@ -53,7 +54,7 @@ flowchart TD
 
 Blue is the engine line, green is the flagstone line, orange is the searchlight line.
 `searchlight_rules` holds plain serialisable item, weapon, body and enemy-grade rules (`ItemDef`, `Rifle`, `Magazine`, `Rig`, `Loadout`, `Kit`, `Body`, `Grade`)
-with no engine dependency. `searchlight` is the only searchlight-line crate that reaches the engine: a library
+and depends on `moho_core` alone among engine crates, for `sim_math` ([ADR-0045](../../_todo/adr/0045-fps-rules-take-transcendentals-from-sim-math.md)). `searchlight` is the only searchlight-line crate that reaches the engine: a library
 plus the `searchlight` binary, described in [Searchlight](../searchlight/architecture.md). Every shot resolves
 through one path (ray, surface tag, part, rule call) for player and enemy alike
 ([ADR-0015](../../_todo/adr/0015-fps-rules-are-a-platform-free-crate.md)).
