@@ -1,6 +1,6 @@
 # Searchlight
 
-**Source:** `searchlight/src/`, `searchlight_rules/src/posture.rs`, `searchlight_rules/src/accuracy.rs`, `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight_rules/src/held_body.rs`, `searchlight_rules/src/carried.rs`, `moho_level/src/nav.rs`, `searchlight/assets/`, `searchlight/content/`, `moho_ui_shell/src/`.
+**Source:** `searchlight/src/`, `searchlight_rules/src/posture.rs`, `searchlight_rules/src/stamina.rs`, `searchlight_rules/src/accuracy.rs`, `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight_rules/src/held_body.rs`, `searchlight_rules/src/carried.rs`, `moho_level/src/nav.rs`, `searchlight/assets/`, `searchlight/content/`, `moho_ui_shell/src/`.
 **Decisions:** [ADR-0015](../../_todo/adr/0015-fps-rules-are-a-platform-free-crate.md),
 [ADR-0017](../../_todo/adr/0017-ui-shell-and-debug-values-are-engine-seams.md),
 [ADR-0019](../../_todo/adr/0019-navigation-is-an-engine-seam.md).
@@ -130,7 +130,7 @@ The title status line appends `GOD MODE` (`hud::god_mode_text`).
 ## 3 Tick
 
 `SearchlightSim::tick(command, dt)` advances the player body's clips ([held body](#12-held-body)), lets the enemies perceive and move, moves the player character
-(slower while a lean is held, faster while sprinting; [sprint](#13-sprint)), steps the physics world, gives the player body the clip and pitch of the moved player, blends the player's lean ([posture](#8-posture)),
+(slower while a lean is held or crouched, faster while sprinting; [stance](#14-stance), [sprint](#13-sprint)), steps the physics world, gives the player body the clip and pitch of the moved player, blends the player's lean ([posture](#8-posture)),
 steps the player's rounds in flight ([shot path](#6-shot-path)), applies weapon actions (a pull adds a round that first steps next
 tick), then resolves the shots the enemies decided on and removes enemies that died. The rifle is in one state at a time (ready, cooling down
 after a shot, reloading); cooldown and reload are tick counts. A reload takes `reload_ticks`, plus
@@ -282,7 +282,7 @@ The folder that holds `assets` and `content` is found by `moho_core::install::In
 
 ## 8 Posture
 
-Lean is the one posture so far. `searchlight_rules::posture` owns the rules: `LeanSide`, `LeanTuning`
+Lean and stance are the postures. Stance has [its own section](#14-stance). `searchlight_rules::posture` owns the lean rules: `LeanSide`, `LeanTuning`
 (`shift` metres, `roll` radians, `blend_seconds`, `speed_factor`; set in `tuning::tuning`), `LeanReach`
 (room for a full lean on each side, each in `[0, 1]`) and `Lean`, the signed amount in `[-1, 1]` (negative
 left). `Lean::step` blends the amount toward the wanted side by `dt / blend_seconds`, held within the reach;
@@ -341,7 +341,7 @@ A dead enemy leaves a body in `SearchlightSim` (one per target number, at the fl
 `searchlight_rules` resolves the player's capability through one stat layer (`stats.rs`); `searchlight` only supplies the data and shows the result.
 
 1. A `Stat` (`CarryCapacity`, `MovementSpeed`, `Stamina`) starts from `PlayerDef::baseline` (`content/player.toml`: capacity is `strength` times `carry_capacity_per_strength`).
-2. Sources declare `Contribution`s (`SourceLabel` and `Verb`: `Add`, `Scale` or `Cap`): `equipment_contributions` from the `stats` of the worn rig and backpack, `load_contributions` from the `LoadState`, and a `Stance` scale while a lean is held (`SearchlightSim::carry_sheet`).
+2. Sources declare `Contribution`s (`SourceLabel` and `Verb`: `Add`, `Scale` or `Cap`): `equipment_contributions` from the `stats` of the worn rig and backpack, `load_contributions` from the `LoadState`, and a `Stance` scale while a lean is held or the player is crouched (`SearchlightSim::carry_sheet`).
 3. `resolve` applies every add, then every scale, then the lowest cap, then the floor; input order never changes the result. `explain` lists one stat's contributions in that order; the character screen shows them.
 4. `load` sums the `weight` of everything carried (rifle, chambered round, magazines and their rounds, rig, backpack, inventory), walked once by `loadout_items` and `remains_items` (`carried.rs`). `load_state` compares it with the resolved capacity against `LoadThresholds` (fractions of capacity, reached at exactly that load): `Slowed` scales movement speed by `slowed_scale`, `NoSprint` also caps stamina at 0, `CannotMove` also caps movement speed at 0.
 5. `SearchlightSim::carry_sheet` returns a `CarrySheet` (load, capacity, state, contributions) from the loadout and `SimConfig::carry` (`CarryConfig`: the `PlayerDef`, the item definitions by id, the rifle's item id). The sim scales its walking speed by the resolved `MovementSpeed` each tick.
@@ -368,3 +368,16 @@ The sprint rule is in `searchlight_rules::stamina`; the sim feeds it the command
 3. A sprinting tick walks at `SimConfig::sprint_speed` (`tuning::SHIPPED_SPRINT_SPEED`) instead of `MoveSettings::max_speed`; the resolved `MovementSpeed` scales either.
 4. `Stamina::step` drains one second of pool per second sprinting and recovers `PlayerDef::recovery_per_second` per second otherwise, held within 0 and the pool. Reaching 0 sets a winded latch that clears once the pool is at or above `restart_fraction` of the pool, so sprint stays refused until then. `PlayerDef::stamina_tuning` carries both numbers as `StaminaTuning`.
 5. `Stamina` is sim state (`SearchlightSim::stamina`), not derived like the carry sheet.
+
+## 14 Stance
+
+Stance is standing or crouched; `Stance::Prone` exists in the rules but no key asks for it. The rules are in `searchlight_rules::posture`; the engine's legs and statures are in `moho_physics` ([`CharacterBody`](../../moho_physics/src/)).
+
+1. `SearchlightAction::Crouch` (`crouch`, `C`) is a press edge: `SearchlightCommand::crouch` is true only on the tick the key goes down. Sprint is a held level ([sprint](#13-sprint)).
+2. `StanceIntent` is the stance the player wants, sim state (`SearchlightSim::stance_input`). `StanceIntent::press` turns a `StanceKey` into a new intent: crouch toggles between standing and crouched, and jump or the sprint press edge (held this tick, not the last) stand the player up. The table reads from the stance wanted, so a key pressed mid-leg heads for its new target from where the body is.
+3. A jump from a crouch is withheld and stands the player up instead; it stays withheld until the key is released, so a jump held through a stand-up does not fire once standing.
+4. `StanceInput::command` hands the engine `CharacterCommand::stance`. A leg the engine does not start (no headroom to stand) leaves the intent at the stance the body is in (`refused`), so the refusal is not retried every tick.
+5. Leg lengths are `MoveSettings::crouch_ticks` and `prone_ticks`, derived from `StanceTuning` seconds by `tuning::leg_ticks`; the eye and hull blend over the leg. `SimConfig::character_body` carries the standing and crouched `Stature`; a body without a crouched stature stands in both.
+6. Crouched walking scales `Stat::MovementSpeed` by `StanceTuning::crouch_speed_factor` (a `Stance` contribution in `carry_sheet`). Sprint is refused unless the player is settled standing (`SearchlightSim::is_standing`) and wants to be.
+7. The hit volumes follow the body: `posture::pose` gives the six part boxes per stance and `blended_pose` interpolates by the leg fraction (`SearchlightSim::posed_volumes`); the lean is laid over the posed set (`lean_volumes`). The physics world holds the hip piece while the body is posed or leaned. `apply_player_volumes` runs before the world steps, so enemy shots and sight meet the body as it is this tick.
+8. The first-person body is drawn only while `is_standing`: the crouched body is not drawn, and the standing mesh would show its inside.
