@@ -1177,6 +1177,27 @@ mod tests {
     }
 
     #[test]
+    fn a_name_keeps_its_inner_spacing() {
+        let item = parse(json!({"name": " Small  backpack ", "class": "tool", "size": [1, 1]}))
+            .expect("a name with inner spaces is valid");
+
+        assert_eq!(item.name, "Small  backpack");
+    }
+
+    #[test]
+    fn a_name_of_only_unicode_whitespace_is_refused_as_blank() {
+        for name in ["\u{00A0}", "\u{2003}\u{3000}", "\u{00A0} \t"] {
+            let result = parse(json!({"name": name, "class": "tool", "size": [1, 1]}));
+
+            let text = result
+                .expect_err("a blank name is refused")
+                .to_string()
+                .to_lowercase();
+            assert!(text.contains("name"), "{name:?}: {text}");
+        }
+    }
+
+    #[test]
     fn a_name_is_kept_trimmed() {
         let item = parse(json!({"name": "  Chest rig ", "class": "tool", "size": [1, 1]}))
             .expect("a padded name is valid");

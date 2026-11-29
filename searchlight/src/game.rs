@@ -9180,6 +9180,75 @@ mod tests {
     }
 
     #[test]
+    fn a_body_that_carried_nothing_still_paints_its_weight_line() {
+        let mut config = weighed_loot_config(1.0, 10.0);
+        config.enemy_remains = Remains::default();
+        let (mut game, _clock) = game_looting(config);
+
+        let texts = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        let body = text_named(&texts, "0.0 kg");
+        let centre = body.rect.center().x - 640.0;
+        assert!(
+            (centre - list_centre_x(0, 2)).abs() <= 1.0,
+            "the line is centred {centre} from the middle, not under the body list"
+        );
+        assert!(is_painted(&texts, "10.0 of 30.0 kg"));
+    }
+
+    #[test]
+    fn taking_every_item_leaves_the_body_at_zero_and_raises_the_load_by_the_remains_weight() {
+        use crate::inventory::{BODY, INVENTORY};
+        use crate::test_support::{named, weighing};
+        use searchlight_rules::ItemId;
+
+        let mut config = weighed_loot_config(1.5, 10.0);
+        config.enemy_remains = Remains {
+            carried: vec![
+                Item::Other(ItemId::new("loot")),
+                Item::Other(ItemId::new("more_loot")),
+            ],
+            ..Remains::default()
+        };
+        config
+            .carry
+            .items
+            .insert(ItemId::new("more_loot"), named("more loot", weighing(2.7)));
+        let (mut game, mut clock) = game_looting(config);
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        let before = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        let mut focus = 0;
+        for _ in 0..2 {
+            focus = move_first_row(&mut game, &mut ctx, focus, BODY, INVENTORY);
+            tick_and_frame(&mut game, &mut clock);
+        }
+        let after = texts_painted_at(&mut game, [1280.0, 720.0]);
+
+        assert!(is_painted(&before, "4.2 kg"), "the body weighs 4.2 kg");
+        assert!(is_painted(&before, "10.0 of 30.0 kg"));
+        assert!(is_painted(&after, "0.0 kg"), "the body is empty");
+        assert!(
+            is_painted(&after, "14.2 of 30.0 kg"),
+            "the load rose by the full 4.2 kg"
+        );
+    }
+
+    #[test]
+    fn a_player_over_capacity_sees_the_real_load_on_both_screens() {
+        let (mut loot, _clock) = game_looting(weighed_loot_config(1.0, 33.0));
+        let mut gear = game_carrying(33.0);
+        open_gear_screen(&mut gear);
+
+        let on_loot = texts_painted_at(&mut loot, [1280.0, 720.0]);
+        let on_gear = texts_painted_at(&mut gear, [1280.0, 720.0]);
+
+        assert!(is_painted(&on_loot, "33.0 of 30.0 kg"));
+        assert!(is_painted(&on_gear, "33.0 of 30.0 kg"));
+    }
+
+    #[test]
     fn no_loot_or_gear_screen_text_overlaps_at_720p_and_1080p() {
         for size in [[1280.0, 720.0], [1920.0, 1080.0]] {
             let (mut loot, _clock) = game_looting(weighed_loot_config(4.2, 20.0));
