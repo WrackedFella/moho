@@ -101,7 +101,6 @@ mod tests {
         restart_fraction: 0.5,
     };
 
-    /// `stamina` after `steps` steps of `dt` seconds.
     fn run(stamina: &mut Stamina, sprinting: bool, pool: f32, dt: f32, steps: u32) {
         for _ in 0..steps {
             stamina.step(sprinting, pool, dt, &TUNING);

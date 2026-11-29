@@ -531,9 +531,8 @@ pub struct SearchlightSim {
     world: PhysicsWorld,
     player: CharacterHandle,
     move_settings: MoveSettings,
-    /// The sprinting speed in m/s, before load and lean scale it.
     sprint_speed: f32,
-    /// How much sprint the player has left and whether they are winded. Simulation state.
+    /// Simulation state.
     stamina: Stamina,
     /// The hull and eye of the player and every target.
     body: CharacterBody,
@@ -1692,8 +1691,7 @@ impl SearchlightSim {
         self.move_settings.max_speed
     }
 
-    /// Seconds of sprint the player has left: sim state, which a full pool starts at and a tick
-    /// drains or recovers.
+    /// Seconds of sprint the player has left.
     pub fn stamina(&self) -> f32 {
         self.stamina.current()
     }
