@@ -37,6 +37,31 @@ pub fn screen_ray(view: Mat4, proj: Mat4, viewport: UVec2, point: Vec2) -> Optio
     })
 }
 
+/// Where a world point lands in a viewport, in the viewport's own units, from its top
+/// left, y down.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum ScreenPoint {
+    /// In front of the camera, inside the view and between the near and far planes.
+    OnScreen(Vec2),
+    /// In front of the camera's plane but outside the view. The point is where it
+    /// would land; it may lie off the viewport.
+    OffScreen(Vec2),
+    /// On or behind the camera's plane: no screen point.
+    Behind,
+}
+
+/// Where `world` lands in a `viewport` (not yet implemented).
+///
+/// `None` for a viewport side that is not finite and positive, or non-finite input.
+pub fn world_to_screen(
+    _view: Mat4,
+    _proj: Mat4,
+    _viewport: Vec2,
+    _world: Vec3,
+) -> Option<ScreenPoint> {
+    todo!("world_to_screen")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,6 +267,198 @@ mod tests {
 
         for (name, view, proj, point) in cases {
             assert_eq!(screen_ray(view, proj, viewport, point), None, "{name}");
+        }
+    }
+
+    const VIEWPORT: UVec2 = UVec2::new(1280, 720);
+
+    fn along_z() -> (Mat4, Mat4) {
+        camera(Vec3::ZERO, Vec3::Z, VIEWPORT)
+    }
+
+    fn viewport_vec() -> Vec2 {
+        Vec2::new(1280.0, 720.0)
+    }
+
+    fn near(a: Vec2, b: Vec2) -> bool {
+        a.distance(b) < 1e-2
+    }
+
+    proptest! {
+        #[test]
+        fn a_projected_point_lies_on_the_ray_through_it(
+            eye in prop::array::uniform3(-100.0f32..100.0),
+            yaw in -3.1f32..3.1,
+            pitch in -1.2f32..1.2,
+            ndc_x in -0.9f32..0.9,
+            ndc_y in -0.9f32..0.9,
+            depth in 1.0f32..100.0,
+        ) {
+            let eye = Vec3::from_array(eye);
+            let forward = Vec3::new(
+                yaw.sin() * pitch.cos(),
+                pitch.sin(),
+                -yaw.cos() * pitch.cos(),
+            );
+            let (view, proj) = camera(eye, forward, VIEWPORT);
+            let half_height = (FOV_Y * 0.5).tan() * depth;
+            let half_width = half_height * 1280.0 / 720.0;
+            let world = view
+                .inverse()
+                .transform_point3(Vec3::new(ndc_x * half_width, ndc_y * half_height, -depth));
+
+            let projected = world_to_screen(view, proj, viewport_vec(), world);
+
+            let Some(ScreenPoint::OnScreen(point)) = projected else {
+                return Err(TestCaseError::fail(format!("not on screen: {projected:?}")));
+            };
+            let ray = screen_ray(view, proj, VIEWPORT, point).expect("ray");
+            let miss = distance_to_line(ray, world) / world.distance(eye);
+            prop_assert!(miss < 1e-3, "missed by {miss} relative");
+        }
+    }
+
+    #[test]
+    fn a_point_ahead_inside_the_view_is_on_screen() {
+        let (view, proj) = along_z();
+        let world = Vec3::new(1.0, 1.0, 10.0);
+        let expected = pixel_of(world, view, proj, VIEWPORT);
+
+        let projected = world_to_screen(view, proj, viewport_vec(), world);
+
+        match projected {
+            Some(ScreenPoint::OnScreen(point)) => {
+                assert!(near(point, expected), "{point:?} vs {expected:?}");
+            }
+            other => panic!("expected OnScreen, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_point_ahead_outside_the_view_is_off_screen() {
+        let (view, proj) = along_z();
+        let beside = Vec3::new(100.0, 0.0, 10.0);
+        let above = Vec3::new(0.0, 100.0, 10.0);
+        let beyond_far = Vec3::new(0.0, 0.0, FAR + 100.0);
+        let nearer_than_near = Vec3::new(0.0, 0.0, NEAR * 0.5);
+
+        for (name, world) in [
+            ("beside", beside),
+            ("above", above),
+            ("beyond far", beyond_far),
+            ("nearer than near", nearer_than_near),
+        ] {
+            let expected = pixel_of(world, view, proj, VIEWPORT);
+
+            let projected = world_to_screen(view, proj, viewport_vec(), world);
+
+            match projected {
+                Some(ScreenPoint::OffScreen(point)) => {
+                    assert!(near(point, expected), "{name}: {point:?} vs {expected:?}");
+                }
+                other => panic!("{name}: expected OffScreen, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_behind_the_camera_is_behind() {
+        let (view, proj) = along_z();
+
+        for (name, world) in [
+            ("behind", Vec3::new(0.0, 0.0, -5.0)),
+            ("behind and aside", Vec3::new(3.0, -2.0, -0.5)),
+            ("on the eye's plane", Vec3::new(3.0, 2.0, 0.0)),
+            ("at the eye", Vec3::ZERO),
+        ] {
+            assert_eq!(
+                world_to_screen(view, proj, viewport_vec(), world),
+                Some(ScreenPoint::Behind),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bad_viewport_or_non_finite_input_projects_to_none() {
+        let (view, proj) = along_z();
+        let world = Vec3::new(0.0, 0.0, 10.0);
+        let mut nan_view = view;
+        nan_view.w_axis.x = f32::NAN;
+        let mut nan_proj = proj;
+        nan_proj.x_axis.x = f32::NAN;
+        let good = viewport_vec();
+        let cases = [
+            ("zero width", view, proj, Vec2::new(0.0, 720.0), world),
+            ("zero height", view, proj, Vec2::new(1280.0, 0.0), world),
+            (
+                "negative width",
+                view,
+                proj,
+                Vec2::new(-1280.0, 720.0),
+                world,
+            ),
+            (
+                "negative height",
+                view,
+                proj,
+                Vec2::new(1280.0, -720.0),
+                world,
+            ),
+            ("NaN width", view, proj, Vec2::new(f32::NAN, 720.0), world),
+            ("NaN height", view, proj, Vec2::new(1280.0, f32::NAN), world),
+            (
+                "infinite width",
+                view,
+                proj,
+                Vec2::new(f32::INFINITY, 720.0),
+                world,
+            ),
+            (
+                "infinite height",
+                view,
+                proj,
+                Vec2::new(1280.0, f32::INFINITY),
+                world,
+            ),
+            (
+                "NaN world",
+                view,
+                proj,
+                good,
+                Vec3::new(f32::NAN, 0.0, 10.0),
+            ),
+            (
+                "infinite world",
+                view,
+                proj,
+                good,
+                Vec3::new(0.0, f32::INFINITY, 10.0),
+            ),
+            ("NaN view", nan_view, proj, good, world),
+            ("NaN projection", view, nan_proj, good, world),
+        ];
+
+        for (name, view, proj, viewport, world) in cases {
+            assert_eq!(world_to_screen(view, proj, viewport, world), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_point_on_the_view_axis_lands_on_the_viewport_centre() {
+        let eye = Vec3::new(4.0, -2.0, 7.0);
+        let forward = Vec3::new(0.3, 0.2, -1.0).normalize();
+        let (view, proj) = camera(eye, forward, VIEWPORT);
+
+        for depth in [1.0, 20.0, 300.0] {
+            let projected = world_to_screen(view, proj, viewport_vec(), eye + forward * depth);
+
+            match projected {
+                Some(ScreenPoint::OnScreen(point)) => {
+                    assert!(near(point, Vec2::new(640.0, 360.0)), "{depth}: {point:?}");
+                }
+                other => panic!("{depth}: expected OnScreen, got {other:?}"),
+            }
         }
     }
 }

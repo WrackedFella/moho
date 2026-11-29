@@ -16,6 +16,7 @@ use crate::image::{ScreenImage, ScreenImageError, ScreenImageId, ScreenImages};
 use crate::lists::ListId;
 use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
+use crate::shape::{self, ScreenShape, ScreenShapeError};
 use crate::text::{self, ScreenText, ScreenTextError};
 
 /// Rows one notch of a line-delta wheel scrolls.
@@ -39,6 +40,7 @@ pub struct UiShell<G, A> {
     last_press: Option<(Instant, (ListId, usize))>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
+    shapes: Vec<ScreenShape>,
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -61,6 +63,7 @@ impl<G, A> UiShell<G, A> {
             last_press: None,
             texts: Vec::new(),
             images: ScreenImages::default(),
+            shapes: Vec::new(),
         }
     }
 
@@ -83,6 +86,12 @@ impl<G, A> UiShell<G, A> {
                 self.menu.hover(self.cursor, size);
             }
         }
+    }
+
+    /// The window's size in logical points, so a game projects into and places on the same
+    /// screen the shell paints; 1280 by 720 when no window is attached.
+    pub fn screen_points(&self) -> [f32; 2] {
+        self.window_points()
     }
 
     /// The window's size in logical points; 1280 by 720 when no window is attached.
@@ -164,6 +173,20 @@ impl<G, A> UiShell<G, A> {
         self.images.set(images)
     }
 
+    /// Replaces the shapes the next `ui_frame` paints, like [`set_texts`](Self::set_texts); a
+    /// refused list leaves none.
+    ///
+    /// # Errors
+    ///
+    /// [`ScreenShapeError::BadAlpha`] or [`ScreenShapeError::BadDot`] naming the first offending
+    /// shape.
+    pub fn set_shapes(&mut self, shapes: Vec<ScreenShape>) -> Result<(), ScreenShapeError> {
+        self.shapes.clear();
+        shape::validate(&shapes)?;
+        self.shapes = shapes;
+        Ok(())
+    }
+
     /// Paints the queued images, screen text, menu and console into `ctx`, which the caller owns
     /// because a test or probe harness has its own egui context.
     ///
@@ -172,6 +195,7 @@ impl<G, A> UiShell<G, A> {
     /// text and images stay queued: only `ui_frame` clears them.
     pub fn paint(&mut self, ctx: &egui::Context) {
         // Game images, then game text, then the menu, so the console paints over all.
+        shape::paint(ctx, &self.shapes);
         self.images.paint(ctx);
         text::paint(ctx, &self.texts);
         if self.menu.is_open() {
@@ -1114,6 +1138,118 @@ mod tests {
 
         let frame = frame.expect("a set text still runs the frame");
         assert!(frame.meshes.is_empty());
+    }
+
+    fn dot_of(fill: [u8; 4]) -> ScreenShape {
+        ScreenShape {
+            shape: crate::shape::ShapeKind::Dot(crate::shape::Dot {
+                radius: 6.0,
+                rim: 0.0,
+                fill,
+                border: None,
+            }),
+            anchor: crate::text::Anchor::Center,
+            offset: [0.0, 0.0],
+            alpha: 1.0,
+        }
+    }
+
+    const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+    const CYAN: [u8; 4] = [0, 255, 255, 255];
+
+    fn has_colour(mesh: &moho_render_api::UiMesh, colour: [u8; 4]) -> bool {
+        mesh.vertices.iter().any(|v| v.color == colour)
+    }
+
+    #[test]
+    fn shapes_paint_under_images_under_text() {
+        let mut shell = shell();
+        let icon = ScreenImageId(3);
+        shell.add_image(
+            icon,
+            &Rgba8Image::new([2, 2], vec![[0, 0, 255, 255]; 4]).expect("four pixels"),
+        );
+        shell
+            .set_shapes(vec![dot_of(MAGENTA)])
+            .expect("valid shape");
+        shell
+            .set_images(vec![ScreenImage {
+                image: icon,
+                anchor: crate::text::Anchor::Center,
+                offset: [0.0, 0.0],
+                size: [32.0, 32.0],
+                alpha: 1.0,
+            }])
+            .expect("valid image");
+        shell.set_texts(vec![ammo()]).expect("valid texts");
+
+        let frame = shell.ui_frame([800, 600]).expect("a frame");
+
+        let image_texture = frame
+            .textures_set
+            .iter()
+            .find(|set| set.image.size == [2, 2])
+            .map(|set| set.id)
+            .expect("the image is uploaded");
+        let image_at = frame
+            .meshes
+            .iter()
+            .position(|m| m.texture == image_texture)
+            .expect("the image paints a mesh");
+        let (below, above) = frame.meshes.split_at(image_at);
+        assert!(
+            below.iter().any(|m| has_colour(m, MAGENTA)),
+            "the shape does not paint before the image"
+        );
+        assert!(
+            above.iter().all(|m| !has_colour(m, MAGENTA)),
+            "the shape paints over the image or text"
+        );
+        assert!(
+            above[1..]
+                .iter()
+                .any(|m| has_colour(m, [255, 255, 255, 255])),
+            "the text does not paint after the image"
+        );
+        assert!(
+            below.iter().all(|m| !has_colour(m, [255, 255, 255, 255])),
+            "text paints under the image"
+        );
+    }
+
+    #[test]
+    fn only_this_frames_shapes_are_drawn() {
+        let mut shell = shell();
+        shell
+            .set_shapes(vec![dot_of(MAGENTA)])
+            .expect("valid shape");
+        shell.set_shapes(vec![dot_of(CYAN)]).expect("valid shape");
+
+        let frame = shell.ui_frame([800, 600]).expect("the shape draws a frame");
+
+        assert!(frame.meshes.iter().any(|m| has_colour(m, CYAN)));
+        assert!(
+            frame.meshes.iter().all(|m| !has_colour(m, MAGENTA)),
+            "a replaced shape was drawn"
+        );
+        assert_eq!(
+            shell.ui_frame([800, 600]),
+            None,
+            "shapes are cleared by the frame"
+        );
+    }
+
+    #[test]
+    fn queued_shapes_alone_produce_a_frame() {
+        let mut shell = shell();
+        shell
+            .set_shapes(vec![dot_of(MAGENTA)])
+            .expect("valid shape");
+
+        let frame = shell.ui_frame([800, 600]);
+
+        let frame = frame.expect("a shape alone draws a frame with the console closed");
+        assert!(frame.meshes.iter().any(|m| has_colour(m, MAGENTA)));
     }
 
     fn drag_settings() -> EngineSettings {

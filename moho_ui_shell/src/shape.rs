@@ -1,0 +1,503 @@
+//! Game-drawn screen shapes: immediate-mode dots a game queues each frame and the shell paints.
+
+use crate::text::Anchor;
+
+/// The widest dot radius, in logical points.
+pub const MAX_DOT_RADIUS: f32 = 64.0;
+
+/// One shape drawn over the game for a single frame; its bounding box is placed like a
+/// [`ScreenImage`](crate::image::ScreenImage) (the anchor names the screen point and the box's
+/// matching point).
+///
+/// `alpha` is an opacity multiplier, finite in `0..=1`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScreenShape {
+    pub shape: ShapeKind,
+    pub anchor: Anchor,
+    pub offset: [f32; 2],
+    pub alpha: f32,
+}
+
+/// What a [`ScreenShape`] draws.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ShapeKind {
+    Dot(Dot),
+}
+
+/// A filled circle; `rim` softens its edge, border included. Logical points; `radius` is to the
+/// middle of the rim. Colours are straight-alpha sRGBA.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Dot {
+    pub radius: f32,
+    pub rim: f32,
+    pub fill: [u8; 4],
+    pub border: Option<Border>,
+}
+
+/// A thin line drawn inside a dot's edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Border {
+    pub width: f32,
+    pub color: [u8; 4],
+}
+
+/// Why `UiShell::set_shapes` refused a list.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ScreenShapeError {
+    #[error("screen shape {index} has alpha {alpha}; alpha must be finite in 0 to 1")]
+    BadAlpha { index: usize, alpha: f32 },
+    #[error("screen shape {index} is not a drawable dot")]
+    BadDot { index: usize },
+}
+
+/// Checks the invariants `paint` relies on.
+pub(crate) fn validate(_shapes: &[ScreenShape]) -> Result<(), ScreenShapeError> {
+    todo!("shape::validate")
+}
+
+/// Paints `shapes`, which passed `validate`, on the background layer.
+pub(crate) fn paint(_ctx: &egui::Context, _shapes: &[ScreenShape]) {}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    use moho_render_api::{UiFrame, UiFrameSource, UiSource, UiVertex};
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::console::Console;
+    use crate::console::tests::Cmd;
+    use crate::host::UiShell;
+    use crate::layers::UiLayers;
+    use crate::paint_map::to_ui_frame;
+
+    const MAGENTA: [u8; 4] = [255, 0, 255, 255];
+
+    fn dot(radius: f32, rim: f32, fill: [u8; 4], border: Option<Border>) -> Dot {
+        Dot {
+            radius,
+            rim,
+            fill,
+            border,
+        }
+    }
+
+    fn placed(dot: Dot) -> ScreenShape {
+        ScreenShape {
+            shape: ShapeKind::Dot(dot),
+            anchor: Anchor::Center,
+            offset: [0.0, 0.0],
+            alpha: 1.0,
+        }
+    }
+
+    fn simple() -> ScreenShape {
+        placed(dot(5.0, 0.0, MAGENTA, None))
+    }
+
+    fn shell() -> UiShell<Cmd, ()> {
+        let (console, _) = Console::new(&BTreeMap::new());
+        UiShell::new(console)
+    }
+
+    /// Paints `shapes` on a screen of `points` at `ppp` and tessellates them; positions in the
+    /// frame are in points.
+    fn frame_of(shapes: &[ScreenShape], points: [f32; 2], ppp: f32) -> UiFrame {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(points[0], points[1]),
+            )),
+            viewports: std::iter::once((
+                egui::ViewportId::ROOT,
+                egui::ViewportInfo {
+                    native_pixels_per_point: Some(ppp),
+                    ..egui::ViewportInfo::default()
+                },
+            ))
+            .collect(),
+            ..egui::RawInput::default()
+        };
+
+        let output = ctx.run_ui(input, |ui| paint(ui.ctx(), shapes));
+
+        assert_eq!(output.pixels_per_point, ppp, "the pass runs at the scale");
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        to_ui_frame(&primitives, output.textures_delta, output.pixels_per_point)
+    }
+
+    fn vertices(frame: &UiFrame) -> Vec<UiVertex> {
+        frame
+            .meshes
+            .iter()
+            .flat_map(|m| m.vertices.iter().copied())
+            .collect()
+    }
+
+    fn bounds(vertices: &[UiVertex]) -> ([f32; 2], [f32; 2]) {
+        assert!(!vertices.is_empty(), "nothing was painted");
+        let min = vertices.iter().fold([f32::MAX; 2], |acc, v| {
+            [acc[0].min(v.pos[0]), acc[1].min(v.pos[1])]
+        });
+        let max = vertices.iter().fold([f32::MIN; 2], |acc, v| {
+            [acc[0].max(v.pos[0]), acc[1].max(v.pos[1])]
+        });
+        (min, max)
+    }
+
+    fn distance_from(vertex: &UiVertex, centre: [f32; 2]) -> f32 {
+        (vertex.pos[0] - centre[0]).hypot(vertex.pos[1] - centre[1])
+    }
+
+    struct Once(Option<UiFrame>);
+
+    impl UiFrameSource for Once {
+        fn ui_frame(&mut self, _size_in_pixels: [u32; 2]) -> Option<UiFrame> {
+            self.0.take()
+        }
+    }
+
+    /// `frame` merged through `UiLayers`, so positions are in physical pixels.
+    fn in_pixels(frame: UiFrame, size: [u32; 2]) -> UiFrame {
+        let source: UiSource = Arc::new(Mutex::new(Once(Some(frame))));
+        UiLayers::new(vec![source])
+            .ui_frame(size)
+            .expect("the layer drew")
+    }
+
+    proptest! {
+        #[test]
+        fn a_dot_centres_on_the_point_it_is_placed_at(
+            width in 400.0f32..2000.0,
+            height in 300.0f32..1200.0,
+            fx in 0.05f32..0.95,
+            fy in 0.05f32..0.95,
+        ) {
+            let screen = [width, height];
+            let point = [width * fx, height * fy];
+            let shape = ScreenShape {
+                offset: Anchor::Center.offset_to(point, screen),
+                ..placed(dot(
+                    5.0,
+                    2.0,
+                    MAGENTA,
+                    Some(Border { width: 1.0, color: [0, 0, 0, 255] }),
+                ))
+            };
+
+            let frame = frame_of(&[shape], screen, 1.0);
+
+            let (min, max) = bounds(&vertices(&frame));
+            let centre = [f32::midpoint(min[0], max[0]), f32::midpoint(min[1], max[1])];
+            prop_assert!((centre[0] - point[0]).abs() <= 0.01, "{centre:?} vs {point:?}");
+            prop_assert!((centre[1] - point[1]).abs() <= 0.01, "{centre:?} vs {point:?}");
+        }
+    }
+
+    #[test]
+    fn a_dot_draws_at_its_alpha() {
+        let fill_alpha = 200u8;
+        for alpha in [1.0f32, 0.5, 0.0] {
+            let shape = ScreenShape {
+                alpha,
+                ..placed(dot(6.0, 2.0, [255, 0, 255, fill_alpha], None))
+            };
+
+            let frame = frame_of(&[shape], [200.0, 200.0], 1.0);
+
+            let drawn = vertices(&frame);
+            if alpha == 0.0 {
+                assert!(drawn.is_empty(), "alpha 0 painted {} vertices", drawn.len());
+                assert!(frame.meshes.is_empty(), "alpha 0 painted a mesh");
+            } else {
+                let expected = f32::from(fill_alpha) * alpha;
+                let brightest = drawn.iter().map(|v| v.color[3]).max().expect("a vertex");
+                assert!(
+                    (f32::from(brightest) - expected).abs() <= 1.0,
+                    "alpha {alpha}: brightest vertex {brightest}, expected {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_alpha_also_fades_the_border() {
+        let border = Border {
+            width: 2.0,
+            color: [0, 0, 0, 255],
+        };
+        let shape = ScreenShape {
+            alpha: 0.5,
+            ..placed(dot(8.0, 0.0, [0, 0, 0, 0], Some(border)))
+        };
+
+        let frame = frame_of(&[shape], [200.0, 200.0], 1.0);
+
+        let brightest = vertices(&frame)
+            .iter()
+            .map(|v| v.color[3])
+            .max()
+            .expect("the border painted");
+        assert!(brightest.abs_diff(128) <= 1, "border alpha {brightest}");
+    }
+
+    #[test]
+    fn an_alpha_outside_zero_to_one_is_refused_by_index() {
+        for alpha in [-0.1, 1.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut shell = shell();
+            let bad = ScreenShape { alpha, ..simple() };
+
+            let refused = shell.set_shapes(vec![simple(), bad]);
+
+            assert!(
+                matches!(
+                    refused,
+                    Err(ScreenShapeError::BadAlpha { index: 1, alpha: a })
+                        if a.to_bits() == alpha.to_bits()
+                ),
+                "alpha {alpha}: {refused:?}"
+            );
+            assert_eq!(
+                shell.ui_frame([800, 600]),
+                None,
+                "alpha {alpha}: list left empty"
+            );
+        }
+    }
+
+    #[test]
+    fn the_alpha_limits_zero_and_one_are_accepted() {
+        for alpha in [0.0, 1.0] {
+            let mut shell = shell();
+
+            let accepted = shell.set_shapes(vec![ScreenShape { alpha, ..simple() }]);
+
+            assert!(accepted.is_ok(), "alpha {alpha}: {accepted:?}");
+        }
+    }
+
+    #[test]
+    fn a_radius_not_finite_positive_or_over_the_limit_is_refused() {
+        let radii = [
+            0.0,
+            -1.0,
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            MAX_DOT_RADIUS + 0.01,
+            1000.0,
+        ];
+        for radius in radii {
+            let mut shell = shell();
+            let bad = placed(dot(radius, 0.0, MAGENTA, None));
+
+            let refused = shell.set_shapes(vec![simple(), bad]);
+
+            assert!(
+                matches!(refused, Err(ScreenShapeError::BadDot { index: 1 })),
+                "radius {radius}: {refused:?}"
+            );
+            assert_eq!(
+                shell.ui_frame([800, 600]),
+                None,
+                "radius {radius}: list left empty"
+            );
+        }
+    }
+
+    #[test]
+    fn the_largest_radius_and_a_tiny_one_are_accepted() {
+        for radius in [MAX_DOT_RADIUS, f32::MIN_POSITIVE.max(0.1)] {
+            let mut shell = shell();
+
+            let accepted = shell.set_shapes(vec![placed(dot(radius, 0.0, MAGENTA, None))]);
+
+            assert!(accepted.is_ok(), "radius {radius}: {accepted:?}");
+        }
+    }
+
+    #[test]
+    fn a_rim_or_border_width_not_finite_and_non_negative_is_refused() {
+        let border = |width| {
+            Some(Border {
+                width,
+                color: [0, 0, 0, 255],
+            })
+        };
+        let bad_values = [-0.5, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        for value in bad_values {
+            let cases = [
+                ("rim", dot(5.0, value, MAGENTA, None)),
+                ("border width", dot(5.0, 0.0, MAGENTA, border(value))),
+            ];
+            for (what, bad) in cases {
+                let mut shell = shell();
+
+                let refused = shell.set_shapes(vec![simple(), placed(bad)]);
+
+                assert!(
+                    matches!(refused, Err(ScreenShapeError::BadDot { index: 1 })),
+                    "{what} {value}: {refused:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_rim_wider_than_the_dot_allows_is_refused() {
+        let border = Some(Border {
+            width: 1.0,
+            color: [0, 0, 0, 255],
+        });
+        let cases = [
+            ("border, at the limit", dot(5.0, 7.9, MAGENTA, border), true),
+            (
+                "border, past the limit",
+                dot(5.0, 7.91, MAGENTA, border),
+                false,
+            ),
+            ("border, far past", dot(5.0, 20.0, MAGENTA, border), false),
+            ("no border, inside", dot(5.0, 9.8, MAGENTA, None), true),
+            (
+                "no border, past the limit",
+                dot(5.0, 9.91, MAGENTA, None),
+                false,
+            ),
+        ];
+        for (name, wide, accepted) in cases {
+            let mut shell = shell();
+
+            let result = shell.set_shapes(vec![simple(), placed(wide)]);
+
+            if accepted {
+                assert!(result.is_ok(), "{name}: {result:?}");
+            } else {
+                assert!(
+                    matches!(result, Err(ScreenShapeError::BadDot { index: 1 })),
+                    "{name}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dot_covers_the_same_share_at_any_scale() {
+        let points = [1920.0, 1080.0];
+        let shape = placed(dot(
+            5.0,
+            2.0,
+            MAGENTA,
+            Some(Border {
+                width: 1.0,
+                color: [20, 20, 20, 255],
+            }),
+        ));
+        let at_1080p = in_pixels(
+            frame_of(std::slice::from_ref(&shape), points, 1.0),
+            [1920, 1080],
+        );
+        let at_4k = in_pixels(
+            frame_of(std::slice::from_ref(&shape), points, 2.0),
+            [3840, 2160],
+        );
+
+        let (min_1, max_1) = bounds(&vertices(&at_1080p));
+        let (min_2, max_2) = bounds(&vertices(&at_4k));
+
+        let share = |value: f32, pixels: f32| value / pixels;
+        let pairs = [
+            (share(min_1[0], 1920.0), share(min_2[0], 3840.0)),
+            (share(min_1[1], 1080.0), share(min_2[1], 2160.0)),
+            (share(max_1[0], 1920.0), share(max_2[0], 3840.0)),
+            (share(max_1[1], 1080.0), share(max_2[1], 2160.0)),
+        ];
+        for (at_1x, at_2x) in pairs {
+            assert!((at_1x - at_2x).abs() <= 1e-3, "{pairs:?}");
+        }
+        assert!(
+            (max_1[0] - min_1[0]) / 1920.0 > 0.004,
+            "the dot covers a visible share: {min_1:?} {max_1:?}"
+        );
+    }
+
+    #[test]
+    fn a_dot_with_a_rim_fades_to_nothing_at_its_edge() {
+        let (radius, rim) = (10.0, 4.0);
+        let shape = placed(dot(radius, rim, [255, 0, 0, 255], None));
+        let centre = [100.0, 100.0];
+
+        let frame = frame_of(&[shape], [200.0, 200.0], 1.0);
+
+        let drawn = vertices(&frame);
+        let outermost = drawn
+            .iter()
+            .map(|v| distance_from(v, centre))
+            .fold(0.0, f32::max);
+        assert!(
+            (outermost - (radius + rim / 2.0)).abs() <= 1.0,
+            "the rim ends at {outermost}, expected about {}",
+            radius + rim / 2.0
+        );
+        for v in drawn
+            .iter()
+            .filter(|v| distance_from(v, centre) >= outermost - 0.01)
+        {
+            assert_eq!(
+                v.color[3], 0,
+                "an outermost vertex at {:?} is visible",
+                v.pos
+            );
+        }
+        let full: Vec<_> = drawn.iter().filter(|v| v.color[3] == 255).collect();
+        assert!(!full.is_empty(), "no vertex is fully opaque");
+        for v in full {
+            assert!(
+                distance_from(v, centre) <= radius - rim / 2.0 + 1.0,
+                "an opaque vertex at {:?} is out in the rim",
+                v.pos
+            );
+        }
+    }
+
+    #[test]
+    fn a_dot_with_no_fill_and_a_border_is_a_ring() {
+        let centre = [100.0, 100.0];
+        let inner = placed(dot(5.0, 0.0, [255, 0, 0, 255], None));
+        let ring = placed(dot(
+            9.0,
+            0.0,
+            [0, 0, 0, 0],
+            Some(Border {
+                width: 1.5,
+                color: [0, 255, 0, 255],
+            }),
+        ));
+
+        let frame = frame_of(&[inner, ring], [200.0, 200.0], 1.0);
+
+        let visible: Vec<f32> = vertices(&frame)
+            .iter()
+            .filter(|v| v.color[3] > 0)
+            .map(|v| distance_from(v, centre))
+            .collect();
+        let dots = visible.iter().filter(|d| **d <= 6.0).count();
+        let ring_vertices: Vec<f32> = visible.iter().copied().filter(|d| *d > 6.0).collect();
+        assert!(dots > 0, "the inner dot painted nothing: {visible:?}");
+        assert!(!ring_vertices.is_empty(), "the ring painted nothing");
+        for d in &ring_vertices {
+            assert!(
+                (6.5..=10.0).contains(d),
+                "a ring vertex at {d} is outside 7.5 to 9 plus feathering: {ring_vertices:?}"
+            );
+        }
+        assert!(
+            ring_vertices.iter().any(|d| *d >= 8.5),
+            "the ring does not reach its radius: {ring_vertices:?}"
+        );
+    }
+}
