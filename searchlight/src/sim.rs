@@ -5881,6 +5881,95 @@ mod tests {
     }
 
     #[test]
+    fn dropping_a_no_sprint_load_regrows_stamina_from_zero_and_waits_for_the_restart_fraction() {
+        let mut config = loot_config(Remains {
+            carried: vec![Item::Other(ItemId::new("loot"))],
+            ..Remains::default()
+        });
+        config
+            .carry
+            .items
+            .insert(ItemId::new("loot"), weighing(25.0));
+        let mut sim = looting_sim(config);
+        sim.tick(&taking_the_first_item(), DT);
+        sim.tick(&idle(), DT);
+        let loaded_stamina = sim.stamina();
+        sim.tick(
+            &asking(InventoryCommand::Move {
+                from: Source::Inventory(0),
+                to: Place::Body,
+            }),
+            DT,
+        );
+        sim.tick(&idle(), DT);
+        let fine_again = sim.load_state();
+        let sprint = moving(1.0, 0.0, None, true);
+
+        let mut fastest_early: f32 = 0.0;
+        let mut drained = false;
+        for _ in 0..30 {
+            let before = sim.stamina();
+            sim.tick(&sprint, DT);
+            drained |= sim.stamina() < before;
+            fastest_early = fastest_early.max(ground_speed(&sim));
+        }
+        let early_speed = ground_speed(&sim);
+        let early_stamina = sim.stamina();
+        hold(&mut sim, &sprint, 60);
+        let late_speed = ground_speed(&sim);
+
+        assert_eq!(loaded_stamina, 0.0);
+        assert!(!drained, "stamina drained: sprint began under the restart");
+        assert!(
+            fastest_early < 4.05,
+            "sprint started before the restart fraction: {fastest_early} m/s"
+        );
+        assert_eq!(fine_again, LoadState::Fine);
+        assert!(
+            early_stamina > 0.3 && early_stamina < 0.7,
+            "half a second of recovery from 0, not a full pool: {early_stamina}"
+        );
+        assert!(
+            (early_speed - 4.0).abs() < 0.1,
+            "under the 1.25 s restart the player walks, got {early_speed}"
+        );
+        assert!(
+            late_speed > 6.0,
+            "past the restart fraction the key sprints, got {late_speed}"
+        );
+    }
+
+    #[test]
+    fn sprint_held_with_no_move_input_neither_drains_nor_changes_the_gait() {
+        let mut sim = stamina_sim(0.0);
+
+        hold(&mut sim, &moving(0.0, 0.0, None, true), 60);
+        let idle_stamina = sim.stamina();
+        let idle_speed = ground_speed(&sim);
+        hold(&mut sim, &moving(1.0, 0.0, None, false), 60);
+        let walking_speed = ground_speed(&sim);
+
+        assert_eq!(idle_stamina, 5.0);
+        assert_eq!(idle_speed, 0.0);
+        assert!((walking_speed - 4.0).abs() < 0.1, "{walking_speed}");
+        assert_eq!(sim.stamina(), 5.0);
+    }
+
+    #[test]
+    fn a_red_player_holding_sprint_and_forward_keeps_a_finite_zero_stamina() {
+        let mut sim = load_sim(30.0);
+
+        for _ in 0..120 {
+            sim.tick(&moving(1.0, 0.0, None, true), DT);
+            assert!(sim.stamina().is_finite(), "{}", sim.stamina());
+            assert_eq!(sim.stamina(), 0.0);
+        }
+
+        assert_eq!(sim.stat(Stat::Stamina), 0.0);
+        assert!(ground_speed(&sim) < 0.01, "{}", ground_speed(&sim));
+    }
+
+    #[test]
     fn a_red_player_has_zero_movement_speed_and_no_stamina() {
         let mut sim = load_sim(30.0);
         sim.tick(&idle(), DT);

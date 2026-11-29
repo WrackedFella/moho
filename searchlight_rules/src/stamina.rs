@@ -55,10 +55,12 @@ impl Stamina {
         } else {
             tuning.recovery_per_second * dt
         };
+        let before = self.current;
         self.current = (self.current + change).clamp(0.0, pool.max(0.0));
-        if sprinting && self.current <= 0.0 {
+        let emptied = before > 0.0 && self.current <= 0.0;
+        if emptied {
             self.winded = true;
-        } else if self.winded && self.current >= tuning.restart_fraction * pool {
+        } else if self.winded && pool > 0.0 && self.current >= tuning.restart_fraction * pool {
             self.winded = false;
         }
     }
