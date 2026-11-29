@@ -1702,12 +1702,13 @@ impl SearchlightSim {
     }
 
     /// Whether this tick's `command` sprints: the key is held, the move is straight forward, no
-    /// lean is held, there is a pool to draw on and the player is not winded.
+    /// lean is held or still blending out, there is a pool to draw on and the player is not winded.
     fn sprint_permitted(&self, command: &SearchlightCommand, pool: f32) -> bool {
         command.sprint
             && command.movement.forward > 0.0
             && command.movement.right == 0.0
             && !self.leaning_held
+            && self.lean.amount() == 0.0
             && pool > 0.0
             && self.stamina.can_sprint()
     }
@@ -5790,6 +5791,92 @@ mod tests {
             (ground_speed(&runner) - 2.8).abs() < 0.1,
             "the slowed speed is 0.7 of the 4 m/s walk, got {}",
             ground_speed(&runner)
+        );
+    }
+
+    #[test]
+    fn sprint_stays_refused_while_the_lean_blends_back_and_starts_once_upright() {
+        let mut sim = stamina_sim(0.0);
+        hold(
+            &mut sim,
+            &moving(1.0, 0.0, Some(LeanSide::Right), false),
+            30,
+        );
+        assert!(sim.player_lean().amount().abs() > 0.99, "the lean settled");
+        let sprint = moving(1.0, 0.0, None, true);
+
+        let mut blending_ticks = 0;
+        let mut ticks = 0;
+        while sim.player_lean().amount() != 0.0 && ticks < 60 {
+            sim.tick(&sprint, DT);
+            blending_ticks += 1;
+            ticks += 1;
+            if sim.player_lean().amount() != 0.0 {
+                assert!(
+                    ground_speed(&sim) < 4.1,
+                    "tick {ticks}: sprinting while still leaned, at {} m/s",
+                    ground_speed(&sim)
+                );
+            }
+            assert_eq!(sim.stamina(), 5.0, "tick {ticks}: stamina drained leaned");
+        }
+        hold(&mut sim, &sprint, 30);
+
+        assert!(blending_ticks > 3, "the lean took {blending_ticks} ticks");
+        assert_eq!(sim.player_lean().amount(), 0.0);
+        assert!(
+            ground_speed(&sim) > 6.0,
+            "upright again, the held key sprints, got {}",
+            ground_speed(&sim)
+        );
+        assert!(sim.stamina() < 5.0);
+    }
+
+    #[test]
+    fn sprinting_forward_holds_spread_at_the_capped_speed_ratio() {
+        let mut sim = stamina_sim(0.0);
+        let walk_spread = test_config(rifle_with(5), vec![]).accuracy.walk_spread;
+
+        hold(&mut sim, &moving(1.0, 0.0, None, true), 60);
+
+        assert!(
+            (ground_speed(&sim) - 7.0).abs() < 0.1,
+            "the player is at sprint speed: {}",
+            ground_speed(&sim)
+        );
+        let spread = sim.player_spread();
+        assert!(spread.is_finite(), "{spread}");
+        assert!(
+            (spread - walk_spread * 1.5).abs() < 1e-6,
+            "{spread} is not the spread at a 1.5 speed ratio"
+        );
+    }
+
+    #[test]
+    fn a_winded_latch_survives_releasing_and_pressing_sprint_again() {
+        let mut sim = stamina_sim_tuned(1.0, 0.5);
+
+        hold(&mut sim, &moving(1.0, 0.0, None, true), 305);
+        hold(&mut sim, &moving(1.0, 0.0, None, false), 60);
+        let released_stamina = sim.stamina();
+        hold(&mut sim, &moving(1.0, 0.0, None, true), 30);
+        let repressed_speed = ground_speed(&sim);
+        let repressed_stamina = sim.stamina();
+        hold(&mut sim, &moving(1.0, 0.0, None, true), 90);
+        let restarted_speed = ground_speed(&sim);
+
+        assert!(
+            released_stamina < 2.5,
+            "still under the 2.5 s restart: {released_stamina}"
+        );
+        assert!(
+            (repressed_speed - 4.0).abs() < 0.1,
+            "at {repressed_stamina} the latch holds sprint back, got {repressed_speed}"
+        );
+        assert!(repressed_stamina < 2.5, "{repressed_stamina}");
+        assert!(
+            restarted_speed > 6.0,
+            "past the restart fraction the key sprints, got {restarted_speed}"
         );
     }
 
