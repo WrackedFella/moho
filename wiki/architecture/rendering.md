@@ -664,7 +664,14 @@ snapping.
 `shaders/shadow_filter.wgsl` does the lookup: a tent-weighted (2r+1)² grid of hardware
 2×2 comparisons at whole-texel offsets, the same pattern for every pixel so edges do not
 crawl, with each tap's reference depth moved along the receiver plane's depth gradient to
-avoid acne. There is no penumbra search.
+avoid acne. High and Ultra instead run `shadow_pcss`: a blocker search over a Vogel disc
+of the tier's widest penumbra radius (`ShadowTier::pcss_params`: 16 blocker and 32 filter
+taps at radius 6 on High, 24 and 48 at 7 on Ultra) finds the mean blocker depth, an
+orthographic depth is linear so `ShadowGpu.depth_range` turns the blocker-to-receiver gap
+into metres, and the penumbra radius `gap * tan(light angular radius) / texel_world` is
+clamped between the tier's fixed radius and its widest. The same Vogel pattern is used for
+every pixel. The widest radius plus the bilinear footprint and normal offset must fit
+`FILTER_MARGIN_TEXELS`; a test keeps them in step. Low and Medium keep the fixed grid.
 A light below `MIN_SHADOW_LIGHT_INTENSITY` skips its cascades. The fits are plain
 functions over `glam` types and run without a GPU.
 

@@ -75,7 +75,7 @@ pub struct ShadowGpu {
     pub camera_forward: [f32; 4],
     /// Light intensities (x=Sun, y=Moon)
     pub light_intensities: [f32; 4],
-    /// Metadata: x=shadow distance (0 = shadows off), y=unused (0), z=filter radius in texels,
+    /// Metadata: x=shadow distance (0 = shadows off), y=tan of the lights' angular radius, z=filter radius in texels,
     /// w=view-height cut
     pub metadata: [f32; 4],
     /// Metres the orthographic depth 0..1 spans per cascade, packed like `split_far`
