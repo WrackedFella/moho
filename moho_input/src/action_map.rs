@@ -310,17 +310,88 @@ impl<A: Action> ActionMap<A> {
     }
 
     /// The frame `end_tick` would return now; consumes nothing.
+    ///
+    /// Runs the real `end_tick` on a copy of this map held in `preview`. The first call
+    /// allocates that copy; later calls refill it in place, so a warm `preview` allocates
+    /// nothing, including with another map's storage (its tables are refilled to match).
     pub fn peek_tick(&self, preview: &mut TickPreview<A>) -> ActionFrame<A> {
-        let _ = preview;
-        ActionFrame {
-            held: 0,
-            pressed: 0,
-            released: 0,
-            look: (0.0, 0.0),
-            pointer: None,
-            press_pointer: None,
-            actions: PhantomData,
+        let copy = match &mut preview.copy {
+            Some(copy) => {
+                self.copy_into(copy);
+                copy
+            }
+            empty => empty.insert(self.fork()),
+        };
+        copy.end_tick()
+    }
+
+    /// An independent copy of every field.
+    fn fork(&self) -> Self {
+        Self {
+            bindings: self.bindings.clone(),
+            down: self.down.clone(),
+            holds: self.holds.clone(),
+            doubles: self.doubles.clone(),
+            awaiting: self.awaiting.clone(),
+            toggled: self.toggled,
+            raw_held: self.raw_held,
+            latched: self.latched,
+            held: self.held,
+            pressed: self.pressed,
+            released: self.released,
+            look_accumulator: self.look_accumulator,
+            pending: self.pending,
+            sticks: self.sticks,
+            look: self.look,
+            smoothing: self.smoothing.clone(),
+            pointer: self.pointer,
+            press_pointer: self.press_pointer,
         }
+    }
+
+    /// Makes `copy` equal to this map, reusing its tables. The destructure is exhaustive so
+    /// a new field cannot be forgotten.
+    fn copy_into(&self, copy: &mut Self) {
+        let Self {
+            bindings,
+            down,
+            holds,
+            doubles,
+            awaiting,
+            toggled,
+            raw_held,
+            latched,
+            held,
+            pressed,
+            released,
+            look_accumulator,
+            pending,
+            sticks,
+            look,
+            smoothing,
+            pointer,
+            press_pointer,
+        } = self;
+        if copy.bindings != *bindings {
+            copy.bindings.clone_from(bindings);
+        }
+        copy.down.clone_from(down);
+        copy.holds.clone_from(holds);
+        copy.doubles.clone_from(doubles);
+        copy.awaiting.clone_from(awaiting);
+        copy.toggled = *toggled;
+        copy.raw_held = *raw_held;
+        copy.latched = *latched;
+        copy.held = *held;
+        copy.pressed = *pressed;
+        copy.released = *released;
+        copy.look_accumulator = *look_accumulator;
+        copy.pending = *pending;
+        copy.sticks = *sticks;
+        copy.look = *look;
+        copy.smoothing.clone_from(smoothing);
+        copy.pointer = *pointer;
+        copy.press_pointer = *press_pointer;
     }
 
     /// Forgets this tick's presses and releases; held actions and the pending look stay.
@@ -338,17 +409,17 @@ impl<A: Action> ActionMap<A> {
         for waiting in self.awaiting.values_mut() {
             waiting.age = waiting.age.saturating_add(1);
         }
-        let closed: Vec<(Input, Modifiers)> = self
-            .awaiting
-            .iter()
-            .filter(|(_, waiting)| waiting.age >= A::DOUBLE_TICKS)
-            .map(|(&input, waiting)| (input, waiting.modifiers))
-            .collect();
+        let bindings = &self.bindings;
         let mut taps = 0;
-        for (input, modifiers) in closed {
-            self.awaiting.remove(&input);
-            taps |= self.actions_for(input, modifiers, Trigger::Press);
-        }
+        self.awaiting.retain(|&input, waiting| {
+            if waiting.age < A::DOUBLE_TICKS {
+                return true;
+            }
+            taps |= Self::actions_in(bindings, |b| {
+                b.input == input && b.modifiers == waiting.modifiers && b.trigger == Trigger::Press
+            });
+            false
+        });
         self.refresh_held(taps);
         let frame = ActionFrame {
             held: self.held,
@@ -453,10 +524,15 @@ impl<A: Action> ActionMap<A> {
     }
 
     fn actions_where(&self, matches: impl Fn(&Binding) -> bool) -> u64 {
+        Self::actions_in(&self.bindings, matches)
+    }
+
+    /// Mask of the actions with a binding in `bindings` that `matches`.
+    fn actions_in(bindings: &ActionBindings<A>, matches: impl Fn(&Binding) -> bool) -> u64 {
         A::ALL
             .iter()
             .enumerate()
-            .filter(|&(_, &action)| self.bindings.get(action).iter().any(&matches))
+            .filter(|&(_, &action)| bindings.get(action).iter().any(&matches))
             .fold(0, |mask, (index, _)| mask | 1 << index)
     }
 
