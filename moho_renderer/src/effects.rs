@@ -1583,6 +1583,96 @@ mod tests {
     }
 
     #[test]
+    fn each_effect_mesh_lives_under_its_own_reserved_id() {
+        // (id offset, how to tell that kind's instance apart by where it was spawned)
+        type Kind = (u64, fn(Vec3) -> bool);
+        let kinds: [Kind; 3] = [(0, |t| t.x > 5.0), (1, |t| t.y > 4.0), (2, |t| t.z < -4.0)];
+        for (offset, is_kind) in kinds {
+            let mut rig = Rig::new();
+            let streak = rig.effects.begin_streak(style(2.0, 0.1));
+            rig.effects
+                .flash(Vec3::new(0.0, 5.0, 0.0), 0.0, flash_style(0.4, ms(5_000)));
+            rig.effects.mark(
+                Vec3::new(0.0, 0.0, -5.0),
+                Vec3::Y,
+                0.0,
+                mark_style(0.2, ms(10_000), ms(1_000)),
+            );
+            rig.effects
+                .place_streak(streak, Vec3::new(10.0, 0.0, 0.0), Vec3::X);
+            assert_eq!(rig.frame(EYE).len(), 3);
+            assert_eq!(rig.meshes.live_len(), 3);
+
+            rig.meshes
+                .remove(WorldMeshId(EFFECT_MESH_IDS_FROM + offset));
+            rig.effects
+                .place_streak(streak, Vec3::new(10.0, 0.0, 0.0), Vec3::X);
+            let drawn = rig.frame(EYE);
+
+            assert_eq!(rig.meshes.live_len(), 2, "offset {offset}");
+            assert_eq!(drawn.len(), 2, "offset {offset}");
+            assert!(
+                drawn.iter().all(|i| !is_kind(translation(i))),
+                "removing id +{offset} takes out exactly its own kind"
+            );
+        }
+    }
+
+    #[test]
+    fn facing_transform_accepts_valid_input_and_offsets_along_the_facing() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+
+        let transform = facing_transform(at, Vec3::new(0.0, 4.0, 0.0), 0.5, 0.3, 2.0)
+            .expect("finite input with a positive size");
+
+        assert_near(Vec3::from(transform.translation), at + Vec3::Y * 0.5);
+        assert_near_len(Vec3::from(transform.matrix3.x_axis).length(), 2.0);
+        assert_near(Vec3::from(transform.matrix3.z_axis), Vec3::Y);
+    }
+
+    #[test]
+    fn facing_transform_rejects_each_non_finite_input_on_its_own() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let facing = Vec3::Y;
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(
+                facing_transform(Vec3::new(bad, 2.0, 3.0), facing, 0.0, 0.3, 1.0).is_none(),
+                "at {bad}"
+            );
+            assert!(
+                facing_transform(at, Vec3::new(0.0, bad, 0.0), 0.0, 0.3, 1.0).is_none(),
+                "facing {bad}"
+            );
+            assert!(
+                facing_transform(at, facing, 0.0, bad, 1.0).is_none(),
+                "roll {bad}"
+            );
+            assert!(
+                facing_transform(at, facing, 0.0, 0.3, bad).is_none(),
+                "size {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn facing_transform_rejects_a_zero_negative_or_directionless_input() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+
+        assert!(
+            facing_transform(at, Vec3::Y, 0.0, 0.3, 0.0).is_none(),
+            "zero size"
+        );
+        assert!(
+            facing_transform(at, Vec3::Y, 0.0, 0.3, -1.0).is_none(),
+            "negative size"
+        );
+        assert!(
+            facing_transform(at, Vec3::ZERO, 0.0, 0.3, 1.0).is_none(),
+            "no facing"
+        );
+    }
+
+    #[test]
     fn a_fade_longer_than_the_lifetime_starts_below_full_size_and_never_exceeds_it() {
         let mut rig = Rig::new();
         rig.effects.mark(
