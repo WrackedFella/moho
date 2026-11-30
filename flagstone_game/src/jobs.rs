@@ -99,7 +99,7 @@ pub fn step(
             start_job(pawn, id, pose, marks, grid);
             JobAction::Wait
         }
-        mining @ Job::Mine { .. } => step_mine(pawn, pose, marks, grid, mining),
+        mining @ Job::Mine { .. } => step_mine(pawn, pose, marks, grid, id, mining),
     }
 }
 
@@ -157,6 +157,7 @@ fn step_mine(
     pose: Pose,
     marks: &mut MineMarks,
     grid: &VoxelGrid,
+    id: PawnId,
     job: Job,
 ) -> JobAction {
     let Job::Mine {
@@ -168,7 +169,12 @@ fn step_mine(
     else {
         return JobAction::Wait;
     };
-    if !marks.contains(mark.to_array()) {
+    // A mark that is gone, or now held by nobody or by another pawn (cancelled and marked
+    // again, say), is not this pawn's any more; its claim is not this pawn's to release.
+    let held = marks
+        .iter()
+        .any(|(pos, held)| pos == mark.to_array() && held.claimed_by == Some(id));
+    if !held {
         return JobAction::Wait;
     }
     let give_up = |marks: &mut MineMarks| {
@@ -777,6 +783,41 @@ mod tests {
             !marks.contains(block.to_array()),
             "the mark stays cancelled"
         );
+    }
+
+    #[test]
+    fn a_mark_cancelled_and_marked_again_is_claimed_afresh() {
+        let (grid, mut marks, mut pawn, block, pose) = walking_pawn();
+        marks.toggle(block.to_array());
+        marks.toggle(block.to_array());
+        assert_eq!(claimed_by(&marks, block), None, "setup: a fresh mark");
+
+        let action = step(&mut pawn, ID, pose, &mut marks, &grid);
+
+        assert_eq!(action, JobAction::Wait, "the old job is over");
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(claimed_by(&marks, block), None);
+        step(&mut pawn, ID, pose, &mut marks, &grid);
+        assert_eq!(
+            claimed_by(&marks, block),
+            Some(ID),
+            "claimed again next tick"
+        );
+        assert!(matches!(&pawn.job, Job::Mine { mark, .. } if *mark == block));
+    }
+
+    #[test]
+    fn a_mark_claimed_by_another_pawn_ends_this_pawns_job_and_keeps_that_claim() {
+        let (grid, mut marks, mut pawn, block, pose) = walking_pawn();
+        let other = PawnId(1);
+        marks.release(block.to_array());
+        assert!(marks.claim(block.to_array(), other), "setup: taken over");
+
+        let action = step(&mut pawn, ID, pose, &mut marks, &grid);
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(claimed_by(&marks, block), Some(other));
     }
 
     #[test]
