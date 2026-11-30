@@ -215,16 +215,24 @@ mod tests {
     }
 
     #[test]
-    fn a_start_a_block_off_the_ground_is_routed_from_the_cell_below() {
+    fn a_start_a_block_off_the_ground_is_routed_from_the_neighbouring_cell() {
         let grid = platform();
-        let hovering = at(2, 5, 5);
         let goal = at(8, 4, 5);
+        let cases = [
+            ("a block above the ground", at(2, 5, 5)),
+            ("a block inside the ground", at(2, 3, 5)),
+        ];
 
-        let route = route_to(&grid, hovering, goal, ROUTE_NODE_BUDGET)
-            .expect("a pawn a block high is on the slope below");
+        for (case, start) in cases {
+            let route = route_to(&grid, start, goal, ROUTE_NODE_BUDGET)
+                .unwrap_or_else(|| panic!("{case}: a pawn on a slope is routed"));
 
-        assert_eq!(route.last(), Some(&goal));
-        assert!(route.iter().all(|&cell| standable(&grid, cell)));
+            assert_eq!(route.last(), Some(&goal), "{case}");
+            assert!(
+                route.iter().all(|&cell| standable(&grid, cell)),
+                "{case}: {route:?}"
+            );
+        }
     }
 
     #[test]
@@ -264,14 +272,24 @@ mod tests {
         #[test]
         fn every_route_cell_is_standable_and_adjacent_to_the_previous(
             heights in proptest::collection::vec(0..=2i32, 100),
+            gentle in any::<bool>(),
             (sx, sz, gx, gz) in (0..10i32, 0..10i32, 0..10i32, 0..10i32),
         ) {
+            let heights: Vec<i32> = if gentle {
+                heights.iter().map(|h| (*h).min(1)).collect()
+            } else {
+                heights
+            };
             let grid = bumpy(&heights);
             let start = column_top(&heights, sx, sz);
             let goal = column_top(&heights, gx, gz);
 
             let found = route_to(&grid, start, goal, ROUTE_NODE_BUDGET);
 
+            prop_assert!(
+                !gentle || found.is_some(),
+                "one-block steps everywhere always connect {start:?} to {goal:?}"
+            );
             if let Some(route) = found {
                 let cells = walked(start, &route);
                 prop_assert_eq!(cells.last(), Some(&goal));

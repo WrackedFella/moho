@@ -232,17 +232,20 @@ mod tests {
 
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
-        let mut world = World::new(platform());
-        world.mark(at(5, 1, 5));
+        let mut grid = platform();
+        let capped = at(5, 3, 5);
+        fill(&mut grid, at(5, 4, 5), at(5, 4, 5));
+        let mut world = World::new(grid);
+        world.mark(capped);
 
         let actions: Vec<JobAction> = (0..3)
-            .map(|_| world.step(standing_in(at(5, 4, 8))))
+            .map(|_| world.step(standing_in(at(4, 4, 5))))
             .collect();
 
         assert!(actions.iter().all(|a| *a == JobAction::Wait), "{actions:?}");
         assert!(!world.is_mining());
-        assert_eq!(world.claimed_by(at(5, 1, 5)), None);
-        assert!(world.marks.contains([5, 1, 5]), "the mark stays");
+        assert_eq!(world.claimed_by(capped), None);
+        assert!(world.marks.contains(capped.to_array()), "the mark stays");
     }
 
     #[test]
@@ -290,33 +293,48 @@ mod tests {
 
     #[test]
     fn at_most_four_routes_are_tried_a_tick_and_the_search_resumes_past_them() {
-        let mut grid = platform();
-        let mut enclosed = Vec::new();
-        for cx in [2, 6, 10, 14, 18] {
-            fill(&mut grid, at(cx - 1, 4, 5), at(cx + 1, 5, 5));
-            fill(&mut grid, at(cx - 1, 4, 7), at(cx + 1, 5, 7));
-            fill(&mut grid, at(cx - 1, 4, 6), at(cx - 1, 5, 6));
-            fill(&mut grid, at(cx + 1, 4, 6), at(cx + 1, 5, 6));
-            enclosed.push(at(cx, 3, 6));
-        }
-        let reachable = at(10, 3, 18);
-        let mut world = World::new(grid);
-        for pos in enclosed.iter().copied().chain([reachable]) {
-            world.mark(pos);
-        }
-        let pose = standing_in(at(10, 4, 2));
+        for (dead_ends, claimed_on_first_tick) in [(3, true), (4, false)] {
+            let mut grid = platform();
+            let mut enclosed = Vec::new();
+            for cx in [2, 6, 10, 14].into_iter().take(dead_ends) {
+                fill(&mut grid, at(cx - 1, 4, 5), at(cx + 1, 5, 5));
+                fill(&mut grid, at(cx - 1, 4, 7), at(cx + 1, 5, 7));
+                fill(&mut grid, at(cx - 1, 4, 6), at(cx - 1, 5, 6));
+                fill(&mut grid, at(cx + 1, 4, 6), at(cx + 1, 5, 6));
+                enclosed.push(at(cx, 3, 6));
+            }
+            let reachable = at(10, 3, 18);
+            let mut world = World::new(grid);
+            for pos in enclosed.iter().copied().chain([reachable]) {
+                world.mark(pos);
+            }
+            let pose = standing_in(at(10, 4, 2));
 
-        world.step(pose);
-        let after_one_tick = world.is_mining();
-        for _ in 0..2 {
             world.step(pose);
-        }
+            let after_one_tick = world.claimed_by(reachable);
+            world.step(pose);
+            let after_two_ticks = world.claimed_by(reachable);
 
-        assert!(
-            !after_one_tick,
-            "five dead ends are more than one tick's attempts"
-        );
-        assert_eq!(world.claimed_by(reachable), Some(PAWN));
+            let first = claimed_on_first_tick.then_some(PAWN);
+            assert_eq!(after_one_tick, first, "{dead_ends} dead ends, tick 1");
+            assert_eq!(after_two_ticks, Some(PAWN), "{dead_ends} dead ends, tick 2");
+        }
+    }
+
+    #[test]
+    fn two_equidistant_reachable_marks_go_to_the_lower_key() {
+        let (low, high) = (at(9, 3, 8), at(9, 3, 12));
+        let mut world = World::new(platform());
+        world.mark(high);
+        world.mark(low);
+
+        world.step(standing_in(at(5, 4, 10)));
+
+        match &world.job {
+            Job::Mine { mark, .. } => assert_eq!(*mark, low),
+            other => panic!("not mining: {other:?}"),
+        }
+        assert_eq!(world.claimed_by(high), None);
     }
 
     #[test]
@@ -402,39 +420,33 @@ mod tests {
 
     #[test]
     fn a_cancelled_mark_releases_the_pawn_mid_walk() {
-        let mut world = World::new(platform());
-        let block = at(14, 3, 10);
-        world.mark(block);
-        let pose = standing_in(at(5, 4, 10));
-        let first = world.step(pose);
-        assert!(
-            world.is_mining(),
-            "setup: the pawn took the mark, {first:?}"
-        );
-        world.marks.toggle(block.to_array());
+        for dug_by_another in [false, true] {
+            let mut world = World::new(platform());
+            let block = at(14, 3, 10);
+            world.mark(block);
+            let pose = standing_in(at(5, 4, 10));
+            let first = world.step(pose);
+            assert!(
+                world.is_mining(),
+                "setup: the pawn took the mark, {first:?}"
+            );
+            if dug_by_another {
+                world.grid.mutator().remove(block);
+                world.marks.block_removed(block.to_array());
+            } else {
+                world.marks.toggle(block.to_array());
+            }
 
-        let action = world.step(pose);
+            let action = world.step(pose);
 
-        assert_eq!(action, JobAction::Wait, "nothing to walk to");
-        assert!(!world.is_mining());
-        assert!(!world.marks.contains(block.to_array()));
-    }
-
-    #[test]
-    fn a_mark_dug_by_another_pawn_releases_the_claim() {
-        let mut world = World::new(platform());
-        let block = at(14, 3, 10);
-        world.mark(block);
-        let pose = standing_in(at(5, 4, 10));
-        world.step(pose);
-        assert!(world.is_mining(), "setup: the pawn took the mark");
-        world.grid.mutator().remove(block);
-        world.marks.block_removed(block.to_array());
-
-        let action = world.step(pose);
-
-        assert_eq!(action, JobAction::Wait, "no block left to dig");
-        assert!(!world.is_mining());
+            assert_eq!(
+                action,
+                JobAction::Wait,
+                "dug by another: {dug_by_another}, nothing to walk to"
+            );
+            assert!(!world.is_mining(), "dug by another: {dug_by_another}");
+            assert!(!world.marks.contains(block.to_array()));
+        }
     }
 
     #[test]

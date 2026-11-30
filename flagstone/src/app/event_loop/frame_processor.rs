@@ -1269,9 +1269,10 @@ mod tests {
         block.as_vec3() + Vec3::splat(0.5)
     }
 
-    #[test]
-    fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
-        let mut app = world_with(NEAR, Some(1));
+    /// The Scenario Outline: an idle pawn digs a marked block and the colony's stock of
+    /// resource 1 changes by `change`.
+    fn assert_pawn_digs_marked_block(resource: Option<u32>, change: u32) {
+        let mut app = world_with(NEAR, resource);
         let start = pawn_state(&app).position;
 
         let ticks = run_until(&mut app, PATIENCE, dug(NEAR));
@@ -1285,7 +1286,12 @@ mod tests {
             !app.colony.marks.contains(NEAR.to_array()),
             "the marker is gone"
         );
-        assert_eq!(app.colony.stock.count(1), 1);
+        assert_eq!(app.colony.stock.count(1), change);
+        assert_eq!(
+            app.colony.stock.iter().map(|(_, n)| n).sum::<u32>(),
+            change,
+            "no other resource appears"
+        );
         assert!(
             app.pawn.inventory.is_empty(),
             "the yield joins the colony's total, not the pawn's inventory"
@@ -1293,15 +1299,13 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
+        assert_pawn_digs_marked_block(Some(1), 1);
+    }
+
+    #[test]
     fn a_plain_block_is_dug_and_the_stock_is_unchanged() {
-        let mut app = world_with(NEAR, None);
-
-        let ticks = run_until(&mut app, PATIENCE, dug(NEAR));
-
-        assert!(ticks.is_some(), "the pawn never dug the block");
-        assert!(!app.colony.marks.contains(NEAR.to_array()));
-        assert!(app.colony.stock.is_empty(), "plain blocks yield nothing");
-        assert!(app.pawn.inventory.is_empty());
+        assert_pawn_digs_marked_block(None, 0);
     }
 
     #[test]
@@ -1424,14 +1428,32 @@ mod tests {
             }
             app
         };
-        let mut app = stocked(&[(7, 2), (1, 3)]);
+        let mut app = stocked(&[
+            (9, 1),
+            (8, 2),
+            (7, 3),
+            (6, 4),
+            (5, 5),
+            (4, 6),
+            (3, 7),
+            (1, 8),
+        ]);
         let mut empty = stocked(&[]);
 
         let produced = produced_strategy_hud(&mut app);
 
         let expected = painted_strategy_hud(flagstone_ui::overlays::HudData {
             equipped_tool_label: Some("Pickaxe".to_string()),
-            colony_stock: vec![(1, 3), (7, 2)],
+            colony_stock: vec![
+                (1, 8),
+                (3, 7),
+                (4, 6),
+                (5, 5),
+                (6, 4),
+                (7, 3),
+                (8, 2),
+                (9, 1),
+            ],
             ..strategy_hud_data(&app)
         });
         assert!(produced == expected, "not the totals sorted by id");
