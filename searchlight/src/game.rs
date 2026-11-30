@@ -14453,7 +14453,7 @@ mod enemy_body_tests {
     use super::*;
     use crate::test_support::{arena_with, mag, rifle_from, test_config};
 
-    /// Half extents of the box a dead enemy was once drawn as; tests check no body is drawn as it.
+    /// Half extents of the retired placeholder box; tests check no body is drawn as it.
     const BODY_BOX_HALF: Vec3 = Vec3::new(0.9, 0.15, 0.3);
 
     /// One skinned draw a frame made: its joint palette and where the body stands.
@@ -14471,7 +14471,6 @@ mod enemy_body_tests {
         uploads: HashMap<u32, Vec<[f32; 3]>>,
         skinned: Vec<BodyDraw>,
         placed: Vec<InstanceGpu>,
-        /// The mesh handle of each entry of `placed`.
         placed_meshes: Vec<u32>,
         plain: Vec<(u32, InstanceGpu)>,
     }
@@ -14764,7 +14763,6 @@ mod enemy_body_tests {
                 })
     }
 
-    /// The draws standing at `root`.
     fn draws_at(renderer: &BodyRenderer, root: Affine3A) -> Vec<&BodyDraw> {
         renderer
             .skinned
