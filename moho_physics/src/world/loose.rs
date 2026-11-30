@@ -662,8 +662,8 @@ mod tests {
 
     #[test]
     fn a_spawn_reads_back_as_given_before_any_step() {
-        // The shape's half extents in the body frame: a capsule reaches its half height plus
-        // its radius along Y, a cylinder only its half height, and neither is the other swapped.
+        // Half extents in the body frame: a capsule reaches half height plus radius along Y,
+        // a cylinder only half height.
         let shapes = [
             ("box", cuboid(Vec3::new(0.1, 0.2, 0.3)), [0.1, 0.2, 0.3]),
             ("capsule", CAPSULE, [0.04, 0.14, 0.04]),
