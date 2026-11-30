@@ -12,7 +12,7 @@ crates=(rapier3d parry3d)
 if [[ -n "${MOHO_PHYSICS_METADATA:-}" ]]; then
     metadata="$(cat "$MOHO_PHYSICS_METADATA")"
 else
-    metadata="$(cargo metadata --format-version 1)"
+    metadata="$(cargo metadata --format-version 1 --locked)"
 fi
 
 failed=""

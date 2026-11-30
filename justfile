@@ -37,36 +37,22 @@ comment-refs base=base:
 deny:
     cargo deny check
     bash scripts/check-physics-features.sh
-    @just _physics-features-rejects physics-metadata-missing rapier3d
-    @just _physics-features-accepts physics-metadata-ok
+    @just _physics-features-selftest physics-metadata-missing fail rapier3d
+    @just _physics-features-selftest physics-metadata-ok pass 'physics-features: OK'
 
-# Fails unless the physics feature check exits non-zero on the fixture and names the crate.
+# Fails unless the physics feature check on the fixture exits as `want` (pass or fail) and prints the line.
 [private]
-_physics-features-rejects fixture crate:
+_physics-features-selftest fixture want line:
     #!/usr/bin/env bash
     set -uo pipefail
     out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json bash scripts/check-physics-features.sh 2>&1)
     status=$?
-    if [ "$status" -ne 0 ] && grep -qF -- '{{crate}}' <<<"$out"; then
+    if [ '{{want}}' = pass ]; then ok=$((status == 0)); else ok=$((status != 0)); fi
+    if [ "$ok" -eq 1 ] && grep -qF -- '{{line}}' <<<"$out"; then
         exit 0
     fi
     echo "physics-features self-test failed: {{fixture}}" >&2
-    echo "  expected: non-zero exit naming {{crate}}" >&2
-    echo "  got: exit $status, output:" >&2
-    sed 's/^/    /' <<<"$out" >&2
-    exit 1
-
-# Fails unless the physics feature check passes on the fixture.
-[private]
-_physics-features-accepts fixture:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json bash scripts/check-physics-features.sh 2>&1)
-    status=$?
-    if [ "$status" -eq 0 ] && grep -qF -- 'physics-features: OK' <<<"$out"; then
-        exit 0
-    fi
-    echo "physics-features self-test failed: {{fixture}}" >&2
+    echo "  expected: {{want}} with line: {{line}}" >&2
     echo "  got: exit $status, output:" >&2
     sed 's/^/    /' <<<"$out" >&2
     exit 1
