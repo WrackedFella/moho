@@ -362,6 +362,9 @@ impl Effects {
     }
 }
 
+/// Closer than this to its flash the eye has no usable facing direction.
+const MIN_EYE_DISTANCE: f32 = 1e-6;
+
 /// `x` and `y` turned by `roll` radians about their common normal.
 fn rolled(x: Vec3, y: Vec3, roll: f32) -> (Vec3, Vec3) {
     let (sin, cos) = roll.sin_cos();
@@ -374,7 +377,11 @@ fn flash_transform(at: Vec3, roll: f32, size: f32, eye: Vec3) -> Option<Affine3A
     if !eye.is_finite() || size <= 0.0 {
         return None;
     }
-    let z = (eye - at).try_normalize()?;
+    let to_eye = eye - at;
+    if to_eye.length() < MIN_EYE_DISTANCE {
+        return None;
+    }
+    let z = to_eye.try_normalize()?;
     let x = z.any_orthonormal_vector();
     let (x, y) = rolled(x, z.cross(x), roll);
     Some(Affine3A::from_cols(
@@ -1788,6 +1795,148 @@ mod tests {
         let quad = &rig.backend.registered[drawn[2].0 as usize - 1].0;
         assert!(kite.contains(&[1.0, 0.0, 0.0]), "the streak uses the kite");
         assert!(!quad.contains(&[1.0, 0.0, 0.0]), "the mark uses the quad");
+    }
+
+    #[test]
+    fn a_flash_with_the_eye_on_it_draws_nothing_until_the_eye_moves() {
+        let at = Vec3::new(2.0, 3.0, 4.0);
+        let mut rig = Rig::new();
+        rig.effects.flash(at, 0.0, flash_style(0.4, ms(50)));
+
+        let on_it = rig.frame(at);
+        let near_it = rig.frame(at + Vec3::new(5e-7, 0.0, 0.0));
+        let still_live = rig.effects.live();
+        let moved = rig.frame(EYE);
+
+        assert!(on_it.is_empty());
+        assert!(near_it.is_empty(), "an eye within 1e-6 has no direction");
+        assert_eq!(still_live, 1, "stays live until its lifetime");
+        assert_eq!(moved.len(), 1);
+        assert!(all_finite(&moved[0]));
+        assert_near(translation(&moved[0]), at);
+    }
+
+    #[test]
+    fn a_spawn_at_a_lowered_cap_drops_exactly_the_oldest_effect_each_time() {
+        let mut rig = Rig::new();
+        for i in 0..40 {
+            rig.effects
+                .flash(Vec3::X * (10.0 * i as f32), 0.0, flash_style(0.4, LONG));
+        }
+        rig.effects.set_quality(1);
+        let flash_xs = |drawn: &[InstanceGpu]| -> Vec<f32> {
+            drawn
+                .iter()
+                .filter(|i| i.material == 3)
+                .map(|i| translation(i).x)
+                .collect()
+        };
+
+        rig.effects.mark(
+            Vec3::Y * 500.0,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, LONG, ms(500)),
+        );
+        let first = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 40, "one out, one in");
+        let xs = flash_xs(&first);
+        assert_eq!(xs.len(), 39);
+        assert!(xs.iter().all(|x| *x > 5.0), "the flash at x = 0 is gone");
+        assert!(xs.iter().any(|x| (*x - 10.0).abs() < EPS), "and only it");
+        assert_eq!(first.iter().filter(|i| i.material == 9).count(), 1);
+
+        rig.effects.mark(
+            Vec3::Y * 600.0,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, LONG, ms(500)),
+        );
+        let second = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 40);
+        let xs = flash_xs(&second);
+        assert_eq!(xs.len(), 38);
+        assert!(xs.iter().all(|x| *x > 15.0), "then the flash at x = 10");
+        assert!(xs.iter().any(|x| (*x - 20.0).abs() < EPS));
+    }
+
+    #[test]
+    fn an_unnormalised_mark_normal_draws_like_the_unit_normal() {
+        let style = mark_style(0.2, LONG, ms(500));
+        let mut scaled = Rig::new();
+        scaled
+            .effects
+            .mark(Vec3::ONE, Vec3::new(0.0, 0.0, 5.0), 0.3, style);
+        let mut unit = Rig::new();
+        unit.effects.mark(Vec3::ONE, Vec3::Z, 0.3, style);
+
+        let from_scaled = scaled.frame(EYE);
+        let from_unit = unit.frame(EYE);
+
+        assert_eq!(from_scaled.len(), 1);
+        assert_eq!(from_unit.len(), 1);
+        for (a, b) in from_scaled[0].model.iter().zip(&from_unit[0].model) {
+            for (x, y) in a.iter().zip(b) {
+                assert!(
+                    (x - y).abs() < EPS,
+                    "{:?} vs {:?}",
+                    from_scaled[0].model,
+                    from_unit[0].model
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_mark_normal_stores_nothing_and_takes_no_cap_slot() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        for i in 0..31 {
+            rig.effects
+                .flash(Vec3::X * (10.0 * i as f32), 0.0, flash_style(0.4, LONG));
+        }
+        let style = mark_style(0.2, LONG, ms(500));
+
+        rig.effects.mark(Vec3::X, Vec3::ZERO, 0.0, style);
+        rig.effects.mark(Vec3::X, Vec3::splat(f32::NAN), 0.0, style);
+        rig.effects
+            .mark(Vec3::X, Vec3::new(0.0, f32::NAN, 1.0), 0.0, style);
+
+        assert_eq!(rig.effects.live(), 31);
+        rig.effects
+            .flash(Vec3::X * 400.0, 0.0, flash_style(0.4, LONG));
+        assert_eq!(rig.effects.live(), 32);
+        let drawn = rig.frame(EYE);
+        assert_eq!(drawn.len(), 32, "no flash was evicted for a refused mark");
+        assert!(drawn.iter().any(|i| translation(i).x.abs() < EPS));
+    }
+
+    #[test]
+    fn small_advances_summing_to_the_lifetime_expire_a_flash_and_a_mark() {
+        let spawn = |rig: &mut Rig| {
+            rig.effects.flash(Vec3::X, 0.0, flash_style(0.4, ms(50)));
+            rig.effects
+                .mark(Vec3::Z, Vec3::Y, 0.0, mark_style(0.2, ms(50), ms(10)));
+        };
+        let mut at_the_sum = Rig::new();
+        spawn(&mut at_the_sum);
+        let mut just_short = Rig::new();
+        spawn(&mut just_short);
+
+        for _ in 0..5 {
+            at_the_sum.effects.advance(ms(10));
+        }
+        for _ in 0..4 {
+            just_short.effects.advance(ms(10));
+        }
+        just_short.effects.advance(ms(9));
+
+        assert_eq!(at_the_sum.effects.live(), 0);
+        assert!(at_the_sum.frame(EYE).is_empty());
+        assert_eq!(just_short.effects.live(), 2);
+        assert_eq!(just_short.frame(EYE).len(), 2);
     }
 
     fn unit_normal() -> impl Strategy<Value = Vec3> {
