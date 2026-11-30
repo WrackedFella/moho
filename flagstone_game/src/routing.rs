@@ -4,6 +4,9 @@
 //! A cell names where the pawn's feet are. The ground is the block below it, and the capsule's
 //! height of air stands above it.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -13,14 +16,40 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 /// Whether a pawn can stand with its feet in `cell`: solid ground below and three cells of air
 /// from the feet up.
 pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
-    let _ = (grid, cell);
-    false
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..CLEARANCE).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell holding `feet`.
 pub fn feet_cell(feet: Vec3) -> BlockPos {
-    let _ = feet;
-    BlockPos::ZERO
+    feet.floor().as_ivec3()
+}
+
+/// Cells of air from the feet up that a standing pawn needs: the capsule is 2.3 m tall.
+const CLEARANCE: i32 = 3;
+
+const HORIZONTAL: [BlockPos; 4] = [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z];
+
+/// Search frontier entry, ordered by cost estimate, then cost so far, then insertion order.
+type Frontier = BinaryHeap<Reverse<(i32, i32, usize, [i32; 3])>>;
+
+/// The standable cells a pawn in `cell` can step to: level, one up (with a fourth cell of air
+/// above its feet) or one down.
+fn steps(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    let can_climb = !grid.is_solid_at(cell + BlockPos::Y * CLEARANCE);
+    HORIZONTAL.into_iter().flat_map(move |dir| {
+        let level = cell + dir;
+        [level, level + BlockPos::Y, level - BlockPos::Y]
+            .into_iter()
+            .enumerate()
+            .filter(move |&(i, _)| i != 1 || can_climb)
+            .map(|(_, next)| next)
+            .filter(|&next| standable(grid, next))
+    })
+}
+
+fn heuristic(from: BlockPos, toward: BlockPos) -> i32 {
+    (from.x - toward.x).abs() + (from.z - toward.z).abs()
 }
 
 /// The cheapest walk from `start` to a cell satisfying `is_goal`, `toward` steering the search.
@@ -35,7 +64,59 @@ pub fn route(
     toward: BlockPos,
     budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    let _ = (grid, start, &is_goal, toward, budget);
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    let mut frontier = Frontier::new();
+    let mut best_cost: HashMap<[i32; 3], i32> = HashMap::from([(start.to_array(), 0)]);
+    let mut came_from: HashMap<[i32; 3], [i32; 3]> = HashMap::new();
+    let mut closed: HashSet<[i32; 3]> = HashSet::new();
+    let mut inserted = 0;
+    frontier.push(Reverse((
+        heuristic(start, toward),
+        0,
+        inserted,
+        start.to_array(),
+    )));
+    let mut expansions = 0;
+    while let Some(Reverse((_, cost, _, key))) = frontier.pop() {
+        if !closed.insert(key) {
+            continue;
+        }
+        let cell = BlockPos::from_array(key);
+        if is_goal(cell) {
+            let mut walk = vec![cell];
+            let mut at = key;
+            while let Some(&previous) = came_from.get(&at) {
+                walk.push(BlockPos::from_array(previous));
+                at = previous;
+            }
+            walk.reverse();
+            return Some(walk);
+        }
+        if expansions >= budget {
+            return None;
+        }
+        expansions += 1;
+        for next in steps(grid, cell) {
+            let next_cost = cost + 1;
+            let next_key = next.to_array();
+            if closed.contains(&next_key)
+                || best_cost.get(&next_key).is_some_and(|&c| c <= next_cost)
+            {
+                continue;
+            }
+            best_cost.insert(next_key, next_cost);
+            came_from.insert(next_key, key);
+            inserted += 1;
+            frontier.push(Reverse((
+                next_cost + heuristic(next, toward),
+                next_cost,
+                inserted,
+                next_key,
+            )));
+        }
+    }
     None
 }
 

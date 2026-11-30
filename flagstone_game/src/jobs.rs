@@ -5,10 +5,12 @@
 //! result back in on the next tick.
 
 use flagstone_voxel::{BlockPos, VoxelGrid};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
+use crate::TICK_HZ;
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId};
+use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::routing::{ROUTE_NODE_BUDGET, feet_cell, route, standable};
 use crate::selection::PAWN_HALF_EXTENTS;
 
 /// How close, horizontally, the feet must come to a waypoint's centre to have reached it.
@@ -48,8 +50,28 @@ impl Pose {
 /// Watches a walk for lack of progress.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct StallGuard {
-    best_distance: f32,
+    best_distance: Option<f32>,
     ticks: u32,
+}
+
+/// A walk must close in on its waypoint by at least this much to count as progress.
+const PROGRESS: f32 = 1e-3;
+
+impl StallGuard {
+    /// Records the distance left to the waypoint; true once `STALL_TICKS` ticks have passed
+    /// without it shrinking.
+    fn observe(&mut self, distance: f32) -> bool {
+        if self
+            .best_distance
+            .is_none_or(|best| distance < best - PROGRESS)
+        {
+            self.best_distance = Some(distance);
+            self.ticks = 0;
+        } else {
+            self.ticks += 1;
+        }
+        self.ticks >= STALL_TICKS
+    }
 }
 
 /// A pawn's current occupation.
@@ -104,16 +126,145 @@ pub fn step(
     marks: &mut MineMarks,
     grid: &VoxelGrid,
 ) -> JobAction {
-    let _ = (id, pawn, pose, marks, grid);
+    if pawn.job == Job::Idle {
+        claim_a_mark(id, pawn, pose, marks, grid);
+    }
+    let Job::Mine {
+        mark,
+        route,
+        next,
+        stall,
+    } = &mut pawn.job
+    else {
+        return JobAction::Wait;
+    };
+    let mark = *mark;
+
+    if !marks.contains(mark.to_array()) {
+        pawn.job = Job::Idle;
+        return JobAction::Wait;
+    }
+    let feet = pose.feet();
+    if *next < route.len() && horizontal_distance(feet, waypoint(route[*next])) <= ARRIVE_RADIUS {
+        *next += 1;
+        *stall = StallGuard::default();
+    }
+    if let Some(&cell) = route.get(*next) {
+        let broken = !standable(grid, cell);
+        let stalled = stall.observe(horizontal_distance(feet, waypoint(cell)));
+        if broken || stalled {
+            marks.release(mark.to_array());
+            pawn.job = Job::Idle;
+            return JobAction::Wait;
+        }
+        return JobAction::Walk { to: waypoint(cell) };
+    }
+    if let Some(aim) = nearest_exposed_face(grid, mark, pose.eye()) {
+        return JobAction::Dig { block: mark, aim };
+    }
+    marks.release(mark.to_array());
+    pawn.job = Job::Idle;
     JobAction::Wait
+}
+
+/// Where the feet are when standing in `cell`: its centre, at its floor.
+fn waypoint(cell: BlockPos) -> Vec3 {
+    Vec3::new(cell.x as f32 + 0.5, cell.y as f32, cell.z as f32 + 0.5)
+}
+
+fn horizontal_distance(a: Vec3, b: Vec3) -> f32 {
+    Vec2::new(a.x - b.x, a.z - b.z).length()
+}
+
+/// Whether a pawn standing in `cell` can dig `block`: within one column of it in x and z, with
+/// the feet from one below it to two above, so the dig is inside `MINE_REACH`.
+fn is_stand_cell(grid: &VoxelGrid, cell: BlockPos, block: BlockPos) -> bool {
+    (cell.x - block.x).abs() <= 1
+        && (cell.z - block.z).abs() <= 1
+        && (block.y - 1..=block.y + 2).contains(&cell.y)
+        && standable(grid, cell)
+}
+
+const FACES: [BlockPos; 6] = [
+    BlockPos::X,
+    BlockPos::NEG_X,
+    BlockPos::Y,
+    BlockPos::NEG_Y,
+    BlockPos::Z,
+    BlockPos::NEG_Z,
+];
+
+fn is_exposed(grid: &VoxelGrid, block: BlockPos) -> bool {
+    FACES.iter().any(|&face| !grid.is_solid_at(block + face))
+}
+
+/// The centre of the face of `block` that borders air and lies nearest `eye`.
+fn nearest_exposed_face(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
+    let centre = block.as_vec3() + Vec3::splat(0.5);
+    FACES
+        .iter()
+        .filter(|&&face| !grid.is_solid_at(block + face))
+        .map(|&face| centre + face.as_vec3() * 0.5)
+        .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+}
+
+/// Claims the nearest routable unclaimed mark, if any, trying at most `MAX_ROUTE_ATTEMPTS`
+/// of them and picking up next tick after the ones tried.
+fn claim_a_mark(id: PawnId, pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) {
+    let start = feet_cell(pose.feet());
+    let mut candidates: Vec<BlockPos> = marks
+        .unclaimed()
+        .map(BlockPos::from_array)
+        .filter(|&block| is_exposed(grid, block))
+        .collect();
+    candidates.sort_by_key(|block| (block - start).length_squared());
+
+    let tried = pawn.search_cursor.min(candidates.len());
+    let attempts = &candidates[tried..];
+    for (offset, &block) in attempts.iter().take(MAX_ROUTE_ATTEMPTS).enumerate() {
+        let walk = route(
+            grid,
+            start,
+            |cell| is_stand_cell(grid, cell, block),
+            block,
+            ROUTE_NODE_BUDGET,
+        );
+        if let Some(route) = walk
+            && marks.claim(block.to_array(), id)
+        {
+            pawn.select_slot(TOOL_SLOT);
+            pawn.job = Job::Mine {
+                mark: block,
+                route,
+                next: 0,
+                stall: StallGuard::default(),
+            };
+            pawn.search_cursor = 0;
+            return;
+        }
+        pawn.search_cursor = tried + offset + 1;
+    }
+    if pawn.search_cursor >= candidates.len() {
+        pawn.search_cursor = 0;
+    }
 }
 
 /// How to turn and walk from `pose` toward `to`.
 pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
-    let _ = (pose, to);
+    let offset = to - pose.feet();
+    if Vec2::new(offset.x, offset.z).length() < 1e-4 {
+        return WalkStep {
+            yaw_delta: 0.0,
+            forward: 0.0,
+        };
+    }
+    let wanted = offset.x.atan2(offset.z);
+    let error = (wanted - pose.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    let most = TURN_RATE / TICK_HZ as f32;
     WalkStep {
-        yaw_delta: 0.0,
-        forward: 0.0,
+        yaw_delta: error.clamp(-most, most),
+        forward: if error.abs() <= WALK_CONE { 1.0 } else { 0.0 },
     }
 }
 
@@ -393,10 +544,10 @@ mod tests {
         );
         let (dug, _) = run.dig.expect("the pawn digs once it has arrived");
         assert_eq!(dug, block(6, 1, 3));
-        assert_eq!(
-            run.pose.feet(),
-            centre(block(5, 1, 3)),
-            "from the stand cell"
+        assert!(
+            run.pose.feet().distance(centre(block(5, 1, 3))) < 1e-4,
+            "from the stand cell, not {}",
+            run.pose.feet()
         );
     }
 
