@@ -1,4 +1,20 @@
 {
+  "automation": [
+    {
+      "html_url": "a/1",
+      "pr": 30,
+      "run_started_at": "2026-11-30T17:50:00Z",
+      "status": "in_progress",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "a/2",
+      "pr": null,
+      "run_started_at": "2026-11-30T17:55:00Z",
+      "status": "queued",
+      "workflow": "conflicts"
+    }
+  ],
   "counts": {
     "done": 1,
     "in_review": 1,
@@ -42,6 +58,9 @@
       "number": 3,
       "prs": [
         {
+          "automation": [
+            "pr-review"
+          ],
           "ci": "pending",
           "closes": [
             3
@@ -74,6 +93,7 @@
       "number": 5,
       "prs": [
         {
+          "automation": [],
           "ci": "failing",
           "closes": [
             5
@@ -143,6 +163,7 @@
   ],
   "open_prs_without_issue": [
     {
+      "automation": [],
       "ci": "none",
       "closes": [],
       "draft": true,
