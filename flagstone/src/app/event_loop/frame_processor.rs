@@ -144,7 +144,7 @@ impl FrameProcessor {
                         .set_position_yaw_pitch(state.position, state.yaw, state.pitch);
                 }
             }
-            JobAction::Dig { aim, .. } => {
+            JobAction::Dig { block, aim } => {
                 let dir = (aim - pose.eye).normalize_or_zero();
                 let outcome = app.pawn.dig(
                     light_system.grid_mut(),
@@ -158,6 +158,9 @@ impl FrameProcessor {
                         app.colony.stock.add(yield_.resource_id, yield_.amount);
                     }
                     crate::app::event_loop::event_processor::publish_pawn_dig(app, &outcome);
+                } else {
+                    // The mark stays, so the pawn takes it up again next tick.
+                    tracing::debug!(?block, ?aim, "Pawn dig hit nothing; the job ends");
                 }
             }
         }

@@ -583,11 +583,10 @@ mod tests {
 
         step(&mut pawn, ME, pose, &mut marks, &grid);
 
-        if mining(&pawn) == Some(block) {
-            assert_eq!(claimant(&marks, block), Some(ME), "worked without a claim");
-        }
+        assert_eq!(mining(&pawn), Some(block), "the pawn lets the mark go");
+        assert_eq!(claimant(&marks, block), Some(ME), "worked without a claim");
         assert!(
-            !marks.claim(block.to_array(), PawnId(1)) || mining(&pawn) != Some(block),
+            !marks.claim(block.to_array(), PawnId(1)),
             "a second pawn took the mark the first still works"
         );
     }
@@ -683,7 +682,9 @@ mod tests {
 
             let action = step(&mut pawn, ME, pose_in(route[0]), &mut marks, &grid);
 
-            let _ = sender.send((action, route));
+            sender
+                .send((action, route))
+                .expect("the test is waiting for the step");
         });
 
         let (action, route) = receiver
