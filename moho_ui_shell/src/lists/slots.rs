@@ -1,12 +1,23 @@
 //! The geometry of slots panels: pure functions over cells, no egui. Sizes are in cells.
 
-use super::GridCell;
+use super::{GridCell, grid};
 
 /// The size in cells of a panel holding `cells`: the largest `at + size` on each axis, at least
 /// 1 by 1. A size of 0 counts as 1.
 pub(crate) fn extent<'a>(cells: impl IntoIterator<Item = &'a GridCell>) -> (u32, u32) {
-    let _ = cells;
-    (1, 1)
+    let (columns, rows) = cells
+        .into_iter()
+        .map(|cell| {
+            let (width, height) = grid::size_of(cell);
+            (
+                u32::from(cell.at.column) + width,
+                u32::from(cell.at.row) + height,
+            )
+        })
+        .fold((0, 0), |(columns, rows), (right, bottom)| {
+            (columns.max(right), rows.max(bottom))
+        });
+    (columns.max(1), rows.max(1))
 }
 
 #[cfg(test)]
