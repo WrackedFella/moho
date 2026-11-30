@@ -148,3 +148,5 @@ How cloud threads and Actions runs differ from a local session is in the devflow
   card into running unattended once those close (`.github/workflows/chain.yml`), which
   then swaps it for `agent-ready`, the run trigger. Apply `agent-queued`, not `agent-ready`,
   by hand; `agent-ready` skips the blocker wait, the `eligible=no` stop and the run cap.
+  The cap counts one slot per item with a run in flight; an item that is paused or already
+  has an open PR holds none. Free slots go to the highest board priority first.
