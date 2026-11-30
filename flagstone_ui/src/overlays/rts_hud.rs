@@ -628,15 +628,24 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_colony_stock_draws_no_totals() {
-        let with_stock = drawn_texts(&stock_data(vec![(1, 5)]));
-        let without = drawn_texts(&stock_data(Vec::new()));
+    fn no_totals_in_first_person() {
+        let strategy = stock_data(vec![(1, 5)]);
+        let first_person = HudData {
+            is_fps_mode: true,
+            ..stock_data(vec![(1, 5)])
+        };
+
+        let in_strategy = drawn_texts(&strategy);
+        let in_first_person = drawn_texts(&first_person);
 
         assert!(
-            with_stock.iter().any(|t| t.contains('×')),
-            "the totals show when there is stock: {with_stock:?}"
+            in_strategy.iter().any(|t| t.contains('×')),
+            "the totals show in strategy: {in_strategy:?}"
         );
-        assert!(!without.iter().any(|t| t.contains('×')), "{without:?}");
+        assert!(
+            !in_first_person.iter().any(|t| t.contains('×')),
+            "{in_first_person:?}"
+        );
     }
 
     #[test]

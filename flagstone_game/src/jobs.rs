@@ -59,10 +59,15 @@ pub struct StallGuard {
 }
 
 /// What a pawn is doing.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Job {
-    #[default]
-    Idle,
+    /// Looking for a mark to take.
+    Idle {
+        /// How many of the nearest-first candidates earlier ticks tried without finding a
+        /// route; the next tick resumes after them, wrapping to the nearest once past the
+        /// last. `0` after a job ends.
+        tried: usize,
+    },
     /// Walking to a claimed mark, then digging it.
     Mine {
         /// The marked block.
@@ -73,6 +78,12 @@ pub enum Job {
         next: usize,
         stall: StallGuard,
     },
+}
+
+impl Default for Job {
+    fn default() -> Self {
+        Self::Idle { tried: 0 }
+    }
 }
 
 /// What the caller does for the pawn this tick.
@@ -91,12 +102,14 @@ pub enum JobAction {
 /// Idle: the marks are taken in order of distance from the pawn's feet cell (ties by key
 /// order), skipping claimed marks and marks with no air next to them. The first that routes
 /// to a stand cell is claimed under `id`, the tool is equipped and the job starts; at most
-/// [`ROUTE_ATTEMPTS_PER_TICK`] marks are routed per tick. A stand cell is a standable cell
+/// [`ROUTE_ATTEMPTS_PER_TICK`] marks are routed per tick, and the next tick resumes after the
+/// ones already tried (`Job::Idle::tried`). A stand cell is a standable cell
 /// within one column of the block in x and z with feet between one below and two above it.
 ///
 /// Mine: when the mark is gone the job ends. Otherwise the pawn walks the waypoints, then
-/// digs. A waypoint that stopped being standable, or [`STALL_TICKS`] ticks without getting
-/// closer to the current one, releases the claim and ends the job; the mark stays.
+/// digs; the dig ends the job and releases the claim. A waypoint that stopped being
+/// standable, or [`STALL_TICKS`] ticks without getting closer to the current one, releases
+/// the claim and ends the job; the mark stays.
 pub fn step(
     _job: &mut Job,
     _pawn: &mut Pawn,
@@ -166,7 +179,7 @@ mod tests {
                 grid,
                 marks,
                 pawn: Pawn::default(),
-                job: Job::Idle,
+                job: Job::default(),
                 id: ID,
                 pose: Pose {
                     feet: centre(at(0, 1, 0)),
@@ -187,7 +200,7 @@ mod tests {
         }
 
         fn is_idle(&self) -> bool {
-            matches!(self.job, Job::Idle)
+            matches!(self.job, Job::Idle { .. })
         }
 
         fn claimed_by(&self, pos: [i32; 3]) -> Option<PawnId> {
@@ -261,7 +274,7 @@ mod tests {
 
     #[test]
     fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
-        let mut rig = Rig::with_marks(&[[12, 1, 0], [6, 1, 0], [20, 1, 0]]);
+        let mut rig = Rig::with_marks(&[[12, 1, 0], [6, 1, 0], [20, 1, 0], [-12, 1, 0]]);
         rig.pawn.select_slot(3);
         assert_eq!(rig.pawn.equipped_tool, None, "setup: the tool is put away");
 
@@ -275,6 +288,11 @@ mod tests {
         assert_eq!(rig.claimed_by([6, 1, 0]), Some(ID));
         assert_eq!(rig.claimed_by([12, 1, 0]), None);
         assert_eq!(rig.claimed_by([20, 1, 0]), None);
+        assert_eq!(
+            rig.claimed_by([-12, 1, 0]),
+            None,
+            "first by key, not nearest"
+        );
         assert_eq!(rig.pawn.equipped_tool, Some(STARTING_TOOL));
         assert_eq!(rig.pawn.selected_slot, crate::pawn::TOOL_SLOT);
     }
@@ -494,22 +512,22 @@ mod tests {
     #[test]
     fn a_waypoint_that_stops_being_standable_releases_the_claim() {
         let mut rig = Rig::with_marks(&[[12, 1, 0]]);
-        let mut heading_for = None;
-        while heading_for.is_none() {
+        let mut first = None;
+        for _ in 0..5 {
             if let JobAction::Walk { to } = rig.tick() {
-                heading_for = Some(to);
+                first = Some(to);
+                break;
             }
         }
-        let waypoint = heading_for.expect("the loop ends with a waypoint");
-        place(
-            &mut rig.grid,
-            at(
-                waypoint.x.floor() as i32,
-                waypoint.y.floor() as i32,
-                waypoint.z.floor() as i32,
-            ),
+        let first = first.expect("the pawn sets off within a few ticks");
+        rig.pose.feet = first;
+        assert!(
+            matches!(rig.tick(), JobAction::Walk { .. }),
+            "setup: still walking after the first waypoint"
         );
+        assert!(!rig.is_idle(), "setup: the pawn is on its way");
 
+        place(&mut rig.grid, at(4, 1, 0));
         let action = rig.tick();
 
         assert_eq!(action, JobAction::Wait);
@@ -532,6 +550,59 @@ mod tests {
         assert_eq!(action, JobAction::Wait);
         assert!(rig.is_idle(), "four unreachable marks use up the tick");
         assert_eq!(rig.claimed_by([12, 1, 0]), None);
+
+        rig.tick();
+
+        assert!(
+            matches!(rig.job, Job::Mine { mark, .. } if mark == at(12, 1, 0)),
+            "the next tick resumes after the four already tried: {:?}",
+            rig.job
+        );
+    }
+
+    #[test]
+    fn the_pawn_arrives_within_the_radius_horizontally_whatever_the_height() {
+        let mut rig = Rig::with_marks(&[[12, 1, 0]]);
+        let mut first = None;
+        for _ in 0..5 {
+            if let JobAction::Walk { to } = rig.tick() {
+                first = Some(to);
+                break;
+            }
+        }
+        let to = first.expect("the pawn sets off within a few ticks");
+
+        rig.pose.feet = to - Vec3::X * 0.4;
+        let outside = rig.tick();
+        rig.pose.feet = to - Vec3::X * 0.3 + Vec3::Y * 0.4;
+        let inside = rig.tick();
+
+        assert!(ARRIVE_RADIUS > 0.3 && ARRIVE_RADIUS < 0.4, "setup");
+        assert_eq!(
+            outside,
+            JobAction::Walk { to },
+            "0.4 m short has not arrived"
+        );
+        assert_eq!(
+            inside,
+            JobAction::Walk { to: to + Vec3::X },
+            "0.3 m short, 0.4 m high, has arrived: on to the next waypoint"
+        );
+    }
+
+    #[test]
+    fn the_dig_ends_the_job_releases_the_claim_and_keeps_the_mark() {
+        let mut rig = Rig::with_marks(&[[6, 1, 0]]);
+
+        let (_, dig) = rig.walk_to_the_dig();
+
+        assert!(matches!(dig, JobAction::Dig { .. }), "{dig:?}");
+        assert!(rig.is_idle(), "{:?}", rig.job);
+        assert_eq!(rig.claimed_by([6, 1, 0]), None);
+        assert!(
+            rig.marks.contains([6, 1, 0]),
+            "the mark goes when the block does"
+        );
     }
 
     #[test]

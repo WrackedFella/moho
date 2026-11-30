@@ -245,47 +245,42 @@ mod tests {
     proptest! {
         #[test]
         fn every_route_cell_is_standable_and_adjacent_to_the_previous(
-            heights in proptest::collection::vec(1i32..=3, 64),
+            mut heights in proptest::collection::vec(1i32..=2, 64),
+            flat in any::<bool>(),
             (sx, sz, gx, gz) in (0i32..8, 0i32..8, 0i32..8, 0i32..8),
         ) {
+            if flat {
+                heights = vec![heights[0]; 64];
+            }
             let grid = rolling_ground(&heights);
             let top = |x: i32, z: i32| heights[(z * 8 + x) as usize];
             let start = at(sx, top(sx, sz), sz);
             let goal = at(gx, top(gx, gz), gz);
 
-            let found = to(&grid, start, goal);
+            // Neighbouring columns differ by at most one block and nothing is overhead, so
+            // every goal is reachable.
+            let cells = to(&grid, start, goal).expect("a route exists over gentle ground");
 
-            if let Some(cells) = found {
-                prop_assert_eq!(cells.first().copied(), Some(start));
-                prop_assert_eq!(cells.last().copied(), Some(goal));
-                for cell in &cells {
-                    prop_assert!(standable(&grid, *cell), "{cell} is not standable");
-                }
-                for pair in cells.windows(2) {
-                    let step = pair[1] - pair[0];
-                    prop_assert_eq!(step.x.abs() + step.z.abs(), 1, "{:?}", pair);
-                    prop_assert!(step.y.abs() <= 1, "{:?}", pair);
-                }
+            prop_assert_eq!(cells.first().copied(), Some(start));
+            prop_assert_eq!(cells.last().copied(), Some(goal));
+            for cell in &cells {
+                prop_assert!(standable(&grid, *cell), "{cell} is not standable");
             }
-        }
-
-        #[test]
-        fn the_same_grid_gives_the_same_route(
-            heights in proptest::collection::vec(1i32..=3, 64),
-            (sx, sz, gx, gz) in (0i32..8, 0i32..8, 0i32..8, 0i32..8),
-        ) {
-            let first = rolling_ground(&heights);
-            let second = rolling_ground(&heights);
-            let top = |x: i32, z: i32| heights[(z * 8 + x) as usize];
-            let start = at(sx, top(sx, sz), sz);
-            let goal = at(gx, top(gx, gz), gz);
-
-            let a = to(&first, start, goal);
-            let b = to(&second, start, goal);
-            let again = to(&first, start, goal);
-
-            prop_assert_eq!(&a, &b);
-            prop_assert_eq!(&a, &again);
+            for pair in cells.windows(2) {
+                let step = pair[1] - pair[0];
+                prop_assert_eq!(step.x.abs() + step.z.abs(), 1, "{:?}", pair);
+                prop_assert!(step.y.abs() <= 1, "{:?}", pair);
+            }
+            let manhattan = ((gx - sx).abs() + (gz - sz).abs()) as usize;
+            prop_assert!(cells.len() > manhattan, "shorter than the straight-line distance");
+            if flat {
+                prop_assert_eq!(cells.len(), manhattan + 1, "flat ground has a shortest route");
+            }
+            let same_grid = rolling_ground(&heights);
+            let from_same_grid = to(&same_grid, start, goal);
+            let again = to(&grid, start, goal);
+            prop_assert_eq!(from_same_grid.as_ref(), Some(&cells));
+            prop_assert_eq!(again.as_ref(), Some(&cells));
         }
     }
 }

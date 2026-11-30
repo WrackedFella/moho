@@ -1267,10 +1267,31 @@ mod tests {
         fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
             let (mut app, block) = dig_world(false, Some(RESOURCE));
             app.colony.marks.toggle(block.to_array());
+            let removals = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let cues = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let removal_sink = std::sync::Arc::clone(&removals);
+            app.event_bus.subscribe(move |event: &WorldEvent| {
+                if let WorldEvent::BlockRemoved { position, .. } = event {
+                    removal_sink.lock().unwrap().push(*position);
+                }
+            });
+            let cue_sink = std::sync::Arc::clone(&cues);
+            app.event_bus
+                .subscribe(move |event: &moho_core::events::AudioEvent| {
+                    if let moho_core::events::AudioEvent::PlaySoundAt { position, .. } = event {
+                        cue_sink.lock().unwrap().push(*position);
+                    }
+                });
 
             let dug = run_until(&mut app, WALK_AND_DIG_TICKS, |app| !is_solid(app, block));
 
             assert!(dug.is_some(), "the block was never dug");
+            assert_eq!(*removals.lock().unwrap(), [block], "one removal event");
+            assert_eq!(
+                *cues.lock().unwrap(),
+                [block.as_vec3() + glam::Vec3::splat(0.5)],
+                "one dig cue at the block"
+            );
             assert!(moved_from_start(&app) > 2.0, "the pawn walked to the block");
             assert_eq!(app.colony.stock.count(RESOURCE), 1);
             assert!(
@@ -1330,12 +1351,16 @@ mod tests {
         fn the_pawn_digs_within_the_mining_reach() {
             let (mut app, block) = dig_world(true, Some(RESOURCE));
             app.colony.marks.toggle(block.to_array());
+            let target = block.as_vec3() + glam::Vec3::splat(0.5);
+            assert!(
+                pawn_state(&app).position.distance(target) > MINE_REACH,
+                "setup: the block starts out of reach, so the pawn must walk"
+            );
 
             let dug = run_until(&mut app, WALK_AND_DIG_TICKS, |app| !is_solid(app, block));
 
             assert!(dug.is_some(), "the block was never dug");
             let eye = pawn_state(&app).position;
-            let target = block.as_vec3() + glam::Vec3::splat(0.5);
             assert!(
                 eye.distance(target) <= MINE_REACH,
                 "dug from {} m, reach is {MINE_REACH}",
@@ -1378,7 +1403,11 @@ mod tests {
             );
             assert!(is_solid(&app, block), "the block stays");
             assert!(app.colony.stock.is_empty());
-            assert!(matches!(app.pawn.job, Job::Idle), "{:?}", app.pawn.job);
+            assert!(
+                matches!(app.pawn.job, Job::Idle { .. }),
+                "{:?}",
+                app.pawn.job
+            );
         }
 
         #[test]
@@ -1397,7 +1426,11 @@ mod tests {
             );
             assert!(is_solid(&app, block), "the block stays");
             assert!(app.colony.stock.is_empty());
-            assert!(matches!(app.pawn.job, Job::Idle), "{:?}", app.pawn.job);
+            assert!(
+                matches!(app.pawn.job, Job::Idle { .. }),
+                "{:?}",
+                app.pawn.job
+            );
             assert!(
                 app.colony
                     .marks

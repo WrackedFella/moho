@@ -20,13 +20,13 @@ pub(crate) const PAWN_FEET: Vec3 = Vec3::new(8.5, GROUND_TOP as f32 + 1.0, 8.5);
 /// Smooth ground over blocks x `0..32`, y `0..=19`, z `0..16`, meshed into the physics
 /// world, with the pawn standing at [`PAWN_FEET`] in a playing strategy view, and the
 /// block to dig, which carries `resource`: 4 m east of the pawn on the flat ground, or
-/// 7 m east behind a one-block rise (blocks x `10..=12`, all z) when `rise` is set. Nothing
+/// 10 m east, out of the mining reach from the start, behind a one-block rise (blocks x `10..=12`, all z) when `rise` is set. Nothing
 /// is marked.
 pub(crate) fn dig_world(rise: bool, resource: Option<u32>) -> (App, BlockPos) {
     let mut app = App::headless();
     app.game_state = GameState::Playing;
     app.simulation.set_camera_mode(CameraMode::Isometric);
-    let block = BlockPos::new(if rise { 15 } else { 12 }, GROUND_TOP, 8);
+    let block = BlockPos::new(if rise { 18 } else { 12 }, GROUND_TOP, 8);
     let grid = app
         .light_system
         .as_mut()

@@ -41,7 +41,7 @@ pub struct Pawn {
     pub selected_slot: usize,
     /// Recent pickups, for the HUD's popups.
     pub pickups: PickupFeed,
-    /// What the pawn is doing on its own; `Job::Idle` while the player controls it.
+    /// What the pawn is doing on its own; `Job::default()` (idle) while the player controls it.
     pub job: Job,
 }
 
@@ -52,7 +52,7 @@ impl Default for Pawn {
             equipped_tool: Some(STARTING_TOOL),
             selected_slot: TOOL_SLOT,
             pickups: PickupFeed::default(),
-            job: Job::Idle,
+            job: Job::default(),
         }
     }
 }
