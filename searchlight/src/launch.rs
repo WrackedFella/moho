@@ -112,9 +112,10 @@ pub fn load_held_models(
     assets: &AssetRoots,
     eye_height: f32,
 ) -> Result<crate::fp_body::HeldModels, Box<dyn StdError>> {
-    let body = crate::body::check(assets, eye_height)?.into_player_body();
+    let (body, full_body) = crate::body::check(assets, eye_height)?.into_bodies();
     let held = crate::fp_body::HeldModels {
         body: Arc::new(body),
+        full_body: Arc::new(full_body),
         rifle: Arc::new(crate::body::load(assets, crate::body::RIFLE)?),
         magazine: Arc::new(crate::body::load(assets, crate::body::MAGAZINE)?),
     };

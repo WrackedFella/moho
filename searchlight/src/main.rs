@@ -109,7 +109,8 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let arena = Arc::new(Arena::from_level(&level, &markers)?);
     let notices = levels::load_notices(&arena);
     let mode = ArenaMode::for_level(arena.clone(), config, WaveTuning::default())
-        .with_player_body(Arc::clone(&held.body));
+        .with_player_body(Arc::clone(&held.body))
+        .with_enemy_body(Arc::clone(&held.full_body));
     let (toggle_keys, bindings_section) = split_fullscreen_binding(prefs.bindings());
     let (console_section, game_section) = split_console_binding(&bindings_section);
     let bindings = load_bindings(&game_section, prefs.action_modes());

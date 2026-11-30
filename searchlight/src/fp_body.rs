@@ -4,14 +4,14 @@
 use std::sync::Arc;
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
-use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
+use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback, Pose};
 use moho_level::humanoid::Bone;
 use moho_level::{Model, ModelMesh};
 use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use crate::TICK_HZ;
-use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
+use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_WALK_SPEED};
@@ -70,6 +70,8 @@ fn bone(model: &Model, bone: Bone) -> usize {
 pub struct HeldModels {
     /// The headless body, `body::PLAYER_BODY`.
     pub body: Arc<Model>,
+    /// The full body with its head that enemies are drawn as, `body::BODY`.
+    pub full_body: Arc<Model>,
     /// The rifle, `body::RIFLE`.
     pub rifle: Arc<Model>,
     /// The rifle's magazine, `body::MAGAZINE`.
@@ -85,6 +87,7 @@ impl HeldModels {
     pub fn check(&self) -> Result<(), BodyError> {
         let required = [
             (PLAYER_BODY, &self.body, RIFLE_HAND.hold),
+            (BODY, &self.full_body, RIFLE_HAND.hold),
             (RIFLE, &self.rifle, RIFLE_HAND.grip),
             (RIFLE, &self.rifle, MAGAZINE_SOCKET),
             (MAGAZINE, &self.magazine, MAGAZINE_ATTACH),
@@ -113,6 +116,23 @@ pub fn clip_name(clip: HeldClip) -> &'static str {
         HeldClip::Idle => "rifle_idle",
         HeldClip::Walk => "rifle_walk",
     }
+}
+
+/// The clip an enemy's body plays once as it falls: the asset contract with the art.
+pub const DEATH_CLIP: &str = "death";
+
+/// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it has.
+///
+/// # Panics
+/// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+#[must_use]
+pub fn idle_animator(model: &Model) -> Animator {
+    let idle = clip_name(HeldClip::Idle);
+    let base = ClipPlayer::new(model, idle, Playback::Loop)
+        .unwrap_or_else(|error| panic!("the body was checked for {idle}: {error}"));
+    let mut animator = Animator::new(base);
+    animator.set_aim_chain(aim_chain(model));
+    animator
 }
 
 /// The aim chain of `model`: those of `spine_01`, `spine_02` and `spine_03` it has, in that
@@ -172,6 +192,14 @@ impl FramePose {
     /// Node `node` in the world.
     pub fn world(&self, node: usize) -> Affine3A {
         self.root * self.nodes[node]
+    }
+
+    /// `pose`'s nodes of a body that stands at `root` in the world, not pinned under a camera.
+    pub(crate) fn standing(root: Affine3A, pose: &Pose) -> Self {
+        Self {
+            root,
+            nodes: pose.nodes().to_vec(),
+        }
     }
 
     /// Writes the joint palette of skin `skin` of `model`, in the body's own frame, into
@@ -403,10 +431,7 @@ pub enum BobFault {
 pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
     let dt = 1.0 / TICK_HZ as f32;
     let full_bob = HeadBobLevel::new(HeadBobLevel::MAX).expect("100 % is a head bob level");
-    let idle = ClipPlayer::new(model, clip_name(HeldClip::Idle), Playback::Loop)
-        .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
-    let mut animator = Animator::new(idle);
-    animator.set_aim_chain(aim_chain(model));
+    let mut animator = idle_animator(model);
     let mut bob = Bob::REST;
     let mut lean = Lean::default();
     let mut palette = Vec::new();
@@ -614,6 +639,22 @@ pub(crate) fn play_for_speed(
             .play(model, name, Playback::Loop)
             .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
     }
+}
+
+/// Poses `animator` for a character in `state`: the clip its ground speed calls for
+/// ([`play_for_speed`]) and the body pitched with its view within the held body's limits.
+///
+/// # Panics
+/// When `model` lacks the clip; [`crate::body::check`] refuses such a body.
+pub(crate) fn pose_from_state(
+    model: &Model,
+    animator: &mut Animator,
+    state: &moho_physics::CharacterState,
+    tuning: &HeldBodyTuning,
+) {
+    let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
+    play_for_speed(model, animator, speed, tuning);
+    animator.set_aim_pitch(body_pitch(state.pitch, tuning));
 }
 
 /// Checks one tick's lengths from the pelvis down, below the clip's root motion, with the lean
@@ -1271,6 +1312,7 @@ mod tests {
     fn held_models() -> HeldModels {
         HeldModels {
             body: Arc::new(load(PLAYER_BODY)),
+            full_body: Arc::new(load(crate::body::BODY)),
             rifle: Arc::new(load(RIFLE)),
             magazine: Arc::new(load(MAGAZINE)),
         }
@@ -1660,5 +1702,44 @@ mod tests {
         for (i, (a, b)) in level.nodes().iter().zip(up.nodes()).enumerate() {
             assert!(a.abs_diff_eq(*b, 1e-6), "pitch moved node {i}");
         }
+    }
+
+    #[test]
+    fn held_models_check_refuses_a_full_body_without_hold_r() {
+        let bytes = std::fs::read(assets_root().join(crate::body::BODY)).expect("the full body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let hold = json["nodes"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|node| node["name"] == "hold_r")
+                .expect("the full body has hold_r");
+            hold["name"] = serde_json::json!("hold_elsewhere");
+        });
+        let dir = tempfile::tempdir().expect("temp folder");
+        let path = dir.path().join("body.glb");
+        std::fs::write(&path, edited).expect("temp body");
+        let intact = HeldModels {
+            body: Arc::new(load(PLAYER_BODY)),
+            full_body: Arc::new(load(crate::body::BODY)),
+            rifle: Arc::new(rifle()),
+            magazine: Arc::new(magazine()),
+        };
+        let without = HeldModels {
+            full_body: Arc::new(load_model(&path).expect("the edited body loads")),
+            ..intact.clone()
+        };
+
+        let accepted = intact.check();
+        let refused = without.check();
+
+        assert!(accepted.is_ok(), "{accepted:?}");
+        assert!(
+            matches!(
+                refused,
+                Err(BodyError::NoPoint { file, point: "hold_r" }) if file == crate::body::BODY
+            ),
+            "{refused:?}"
+        );
     }
 }

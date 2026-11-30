@@ -607,6 +607,13 @@ pub(crate) fn run_until_settled(
     panic!("a round was still in flight after {FLIGHT_TICK_CAP} ticks");
 }
 
+/// The full body, with its head, that enemies are drawn as: `body::BODY` from the committed
+/// assets.
+pub(crate) fn enemy_body_model() -> Arc<moho_level::Model> {
+    let path = assets_root().join(crate::body::BODY);
+    Arc::new(moho_level::load_model(&path).expect("the placeholder full body loads"))
+}
+
 /// The asset roots every test uses: the committed placeholders alone, never a named folder.
 pub(crate) fn placeholder_assets() -> AssetRoots {
     AssetRoots::placeholders(&assets_root()).expect("the committed placeholder folder exists")
