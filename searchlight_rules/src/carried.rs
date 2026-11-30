@@ -1,11 +1,11 @@
 //! Every item a loadout or a body's remains holds, by id: the one walk over their shape that
 //! load and the content setup share.
 
+use crate::firearm::Firearm;
 use crate::inventory::{Item, Remains};
 use crate::item::ItemId;
-use crate::loadout::Loadout;
+use crate::loadout::{Loadout, WeaponSlot};
 use crate::magazine::Magazine;
-use crate::rifle::Rifle;
 use crate::rig::Rig;
 
 /// An item id and how many of it are carried.
@@ -21,8 +21,9 @@ fn magazine_items(magazine: &Magazine, out: &mut Vec<Carried>) {
     );
 }
 
-fn rifle_items(rifle: &Rifle, weapon: &ItemId, out: &mut Vec<Carried>) {
-    out.push((weapon.clone(), 1));
+/// A weapon's own item, or `weapon` for one that has none.
+fn rifle_items(rifle: &Firearm, weapon: &ItemId, out: &mut Vec<Carried>) {
+    out.push((rifle.item().unwrap_or(weapon).clone(), 1));
     magazine_items(rifle.magazine(), out);
     out.extend(rifle.chamber().map(|round| (round.clone(), 1)));
 }
@@ -43,15 +44,19 @@ fn item_items(item: &Item, weapon: &ItemId, out: &mut Vec<Carried>) {
     }
 }
 
-/// Everything `loadout` carries, in the order it is worn and held: the held rifle (item
-/// `weapon`, also the item of any rifle in the inventory) with its magazine, rounds and
-/// chambered round, the worn rig with its magazines, the backpack, the inventory, then any
+/// Everything `loadout` carries, in the order it is worn and held: each worn weapon in slot
+/// order (listed under its own item, or `weapon` when it has none, as for any in the
+/// inventory) with its magazine, rounds and chambered round, the worn rig with its magazines, the backpack, the inventory, then any
 /// magazine in hand during a hand reload.
 /// A magazine's rounds are listed one by one; loose rounds come as one entry with their count.
 #[must_use]
 pub fn loadout_items(loadout: &Loadout, weapon: &ItemId) -> Vec<Carried> {
     let mut out = Vec::new();
-    rifle_items(loadout.rifle(), weapon, &mut out);
+    for slot in WeaponSlot::ALL {
+        if let Some(worn) = loadout.weapon(slot) {
+            rifle_items(worn, weapon, &mut out);
+        }
+    }
     rig_items(loadout.rig(), &mut out);
     out.extend(loadout.backpack().map(|backpack| (backpack.clone(), 1)));
     for item in loadout.inventory() {
@@ -111,7 +116,7 @@ mod tests {
     fn a_magazine_in_hand_during_a_hand_reload_is_still_carried() {
         use crate::test_support::{mag_of, rifle_well, rig_spec};
 
-        let rifle = Rifle::loaded(rifle_well(), mag_of("held", "rifle", 30, 10))
+        let rifle = Firearm::loaded(rifle_well(), mag_of("held", "rifle", 30, 10))
             .expect("the held magazine fits");
         let rig = Rig::new(id("rig"), &rig_spec(&[("rifle", 1)]));
         let mut loadout = Loadout::new(rifle, rig)
@@ -130,6 +135,52 @@ mod tests {
 
         assert_eq!(mid, before, "the staged magazine is still on the player");
         assert_eq!(after, before, "the swap conserves everything carried");
+    }
+
+    #[test]
+    fn every_weapon_carried_is_listed_under_its_own_item() {
+        use crate::test_support::{firearm, mag_of, rig_spec};
+
+        let rig = Rig::new(id("rig"), &rig_spec(&[("rifle", 1)]));
+        let loadout = Loadout::new(
+            firearm("rifle_item", "rifle", mag_of("rifle_mag", "rifle", 30, 2)),
+            rig,
+        )
+        .with_sidearm(firearm(
+            "pistol_item",
+            "pistol",
+            mag_of("pistol_mag", "pistol", 15, 1),
+        ))
+        .with_inventory(vec![Item::Weapon(firearm(
+            "smg_item",
+            "smg",
+            mag_of("smg_mag", "smg", 30, 0),
+        ))]);
+        let body = Remains {
+            carried: vec![Item::Weapon(firearm(
+                "smg_item",
+                "smg",
+                mag_of("body_mag", "smg", 30, 0),
+            ))],
+            ..Remains::default()
+        };
+
+        let worn = loadout_items(&loadout, &id("rifle_item"));
+        let looted = remains_items(&body, &id("rifle_item"));
+
+        let count = |items: &[Carried], item: &str| {
+            items
+                .iter()
+                .filter(|(listed, _)| *listed == id(item))
+                .map(|(_, count)| count)
+                .sum::<u32>()
+        };
+        assert_eq!(count(&worn, "rifle_item"), 1, "{worn:?}");
+        assert_eq!(count(&worn, "pistol_item"), 1, "{worn:?}");
+        assert_eq!(count(&worn, "smg_item"), 1, "{worn:?}");
+        assert_eq!(count(&worn, "pistol_mag"), 1, "the sidearm's magazine too");
+        assert_eq!(count(&looted, "smg_item"), 1, "{looted:?}");
+        assert_eq!(count(&looted, "rifle_item"), 0, "{looted:?}");
     }
 
     #[test]

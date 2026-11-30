@@ -65,6 +65,27 @@ pub(crate) fn rifle_well() -> MagazineWell {
     MagazineWell::new("rifle")
 }
 
+/// A weapon item definition worn in a `slot` ("long_gun" or "sidearm") slot, taking `well`, written
+/// as data is.
+pub(crate) fn weapon_def(slot: &str, well: &str) -> ItemDef {
+    serde_json::from_value(serde_json::json!({
+        "name": "Test weapon", "class": "weapon", "size": [2, 4], "weight": 2.0,
+        "weapon": {
+            "well": well, "fire": "semi_auto", "cooldown_ticks": 6, "reload_ticks": 100,
+            "charge_ticks": 10, "slot": slot, "draw_ticks": 12,
+            "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
+        }
+    }))
+    .expect("a weapon item names its slot and well")
+}
+
+/// A weapon of the item `item` for `well`, loaded from `magazine`.
+pub(crate) fn firearm(item: &str, well: &str, magazine: Magazine) -> crate::firearm::Firearm {
+    crate::firearm::Firearm::loaded(MagazineWell::new(well), magazine)
+        .expect("the test magazine fits the test well")
+        .with_item(id(item))
+}
+
 /// A rig section with `count` magazine slots of each `(kind, count)`, written as data is.
 pub(crate) fn rig_spec(slots: &[(&str, u32)]) -> crate::item::RigSpec {
     let table: serde_json::Map<String, serde_json::Value> = slots

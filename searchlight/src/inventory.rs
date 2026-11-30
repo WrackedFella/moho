@@ -39,7 +39,8 @@ enum Shown<'a> {
     Item(&'a ItemId),
     /// An ammo box of the round.
     Box(&'a ItemId),
-    Weapon,
+    /// A weapon, by its own item when it has one.
+    Weapon(Option<&'a ItemId>),
     FreeSlot(&'a SlotKind),
 }
 
@@ -59,7 +60,11 @@ impl<'n, 'd> Names<'n, 'd> {
         match shown {
             Shown::Item(id) => label_of(self.lookup, id),
             Shown::Box(round) => format!("{} box", label_of(self.lookup, round)),
-            Shown::Weapon => label_of(self.lookup, self.weapon),
+            // A weapon whose own item has no definition reads as the screen's weapon item.
+            Shown::Weapon(item) => match item.filter(|item| (self.lookup)(item).is_some()) {
+                Some(own) => label_of(self.lookup, own),
+                None => label_of(self.lookup, self.weapon),
+            },
             Shown::FreeSlot(kind) => free_slot_label(kind),
         }
     }
@@ -77,15 +82,22 @@ pub const MAGAZINE_SLOTS: ListId = ListId(1);
 pub const INVENTORY: ListId = ListId(2);
 /// The body being looted.
 pub const BODY: ListId = ListId(3);
-/// The held rifle and its magazine; a magazine dropped on it reloads the rifle.
-pub const HANDS: ListId = ListId(4);
+/// The weapons worn in the primary, secondary and sidearm slots, the held one marked; a
+/// magazine dropped on any row reloads the held weapon.
+pub const WEAPONS: ListId = ListId(4);
+/// Alias of [`WEAPONS`] for tests.
+#[cfg(test)]
+pub const HANDS: ListId = WEAPONS;
 
-/// The status line for a move onto the hands of anything but a magazine that fits the rifle.
+/// The status line for a move onto the hands of anything but a magazine that fits the weapon in hand.
 pub const NOT_A_MAGAZINE_FOR_THIS_WEAPON: &str = "Not a magazine for this weapon";
 /// The status line for a pick on a row that is not a magazine.
 pub const PICK_A_MAGAZINE: &str = "Pick a magazine";
-/// The status line for a Put in a slot with no free slot of the magazine's kind.
+/// The status line for a Put in a slot with no free slot of the magazine's kind, and for an
+/// Equip with no free slot of the weapon's kind.
 pub const NO_FREE_SLOT: &str = "No free slot";
+/// The status line for an Equip on a row that is not a weapon.
+pub const PICK_A_WEAPON: &str = "Pick a weapon";
 
 /// The gear screen, left to right: equipment, magazine slots and inventory. Escape is back.
 ///
@@ -120,8 +132,8 @@ pub fn gear_lists_loading<'a>(
     gear_lists_in_hand(loadout, weapon, lookup, loading, false)
 }
 
-/// [`gear_lists_loading`] while a reload of the held rifle is running, if `reloading`: the
-/// Hands list's row then ends in "Reloading".
+/// [`gear_lists_loading`] while a reload of the held weapon is running, if `reloading`: the
+/// Weapons list's row of the weapon in hand then ends in "Reloading".
 pub fn gear_lists_in_hand<'a>(
     loadout: &Loadout,
     weapon: &ItemId,
@@ -130,20 +142,7 @@ pub fn gear_lists_in_hand<'a>(
     reloading: bool,
 ) -> ItemLists<MenuAction> {
     let names = Names::new(weapon, &lookup);
-    let held = loadout.rifle().magazine();
-    let hands_label = format!(
-        "{} · Magazine {}/{}{}",
-        names.label(&Shown::Weapon),
-        held.rounds(),
-        held.capacity(),
-        if reloading { " · Reloading" } else { "" }
-    );
-    let hands = ItemList {
-        id: HANDS,
-        title: "Hands".to_owned(),
-        layout: ListLayout::Rows,
-        rows: vec![item_row(0, hands_label, None)],
-    };
+    let weapons = weapons_list(loadout, &names, reloading);
     let rig = loadout.rig();
     let slots_title = format!(
         "Magazine slots: {} ({} slots)",
@@ -161,6 +160,7 @@ pub fn gear_lists_in_hand<'a>(
             });
         }
     }
+    mark_weapons(&mut inventory, &inventory_entries);
     let offers_load = Offers {
         load: true,
         put: false,
@@ -187,12 +187,66 @@ pub fn gear_lists_in_hand<'a>(
     );
     ItemLists {
         lists: vec![
-            hands,
+            weapons,
             list(EQUIPMENT, "Equipment", loadout, None, &names).0,
             slots,
             inventory,
         ],
         back: Some(MenuAction::Back),
+    }
+}
+
+/// The Weapons list: a row per slot, the weapon worn there by its own item and magazine, or the
+/// empty slot; the one in hand is marked "In hand", and "Reloading" while `reloading`.
+fn weapons_list(loadout: &Loadout, names: &Names<'_, '_>, reloading: bool) -> ItemList<MenuAction> {
+    let rows = WeaponSlot::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(row, slot)| {
+            let title = match slot {
+                WeaponSlot::Primary => "Primary",
+                WeaponSlot::Secondary => "Secondary",
+                WeaponSlot::Sidearm => "Sidearm",
+            };
+            let label = match loadout.weapon(slot) {
+                None => format!("{title} · Empty"),
+                Some(gun) => {
+                    let held = slot == loadout.held_slot();
+                    format!(
+                        "{title} · {} · Magazine {}/{}{}{}",
+                        names.label(&Shown::Weapon(gun.item())),
+                        gun.magazine().rounds(),
+                        gun.magazine().capacity(),
+                        if held { " · In hand" } else { "" },
+                        if held && reloading {
+                            " · Reloading"
+                        } else {
+                            ""
+                        }
+                    )
+                }
+            };
+            item_row(row, label, None)
+        })
+        .collect();
+    ItemList {
+        id: WEAPONS,
+        title: "Weapons".to_owned(),
+        layout: ListLayout::Rows,
+        rows,
+    }
+}
+
+/// Gives each weapon row of `list`, whose rows `rows` were built from, [`ItemAction::Equip`].
+fn mark_weapons(list: &mut ItemList<MenuAction>, rows: &[Entry<'_>]) {
+    for (shown, entry) in list.rows.iter_mut().zip(rows) {
+        if entry.weapon {
+            shown.actions.push(RowAction {
+                label: "Equip".to_owned(),
+                action: MenuAction::ItemAction(ItemAction::Equip),
+                target: ActionTarget::Itself,
+            });
+        }
     }
 }
 
@@ -295,11 +349,11 @@ pub fn load_command<'a>(
 }
 
 /// The command for dropping row `from` of its list onto list `to`: a [`InventoryCommand::Move`]
-/// onto a list that takes items, a hand reload onto [`HANDS`].
+/// onto a list that takes items, a hand reload onto [`WEAPONS`].
 ///
 /// # Errors
 ///
-/// `Some` status line when a drop on the Hands cannot be sent (see [`hand_reload_command`]);
+/// `Some` status line when a drop on the Weapons cannot be sent (see [`hand_reload_command`]);
 /// `None` when nothing is dropped: the row holds nothing that moves, or nothing drops on `to`.
 pub fn drop_command(
     loadout: &Loadout,
@@ -307,7 +361,7 @@ pub fn drop_command(
     from: (ListId, usize),
     to: ListId,
 ) -> Result<InventoryCommand, Option<&'static str>> {
-    if to == HANDS {
+    if to == WEAPONS {
         return hand_reload_command(loadout, from).map_err(Some);
     }
     let source = source_of(from.0, from.1, loadout, body).ok_or(None)?;
@@ -318,13 +372,13 @@ pub fn drop_command(
     })
 }
 
-/// The hand-reload command for a magazine dropped on the Hands list from row `from` of its
+/// The hand-reload command for a magazine dropped on the Weapons list from row `from` of its
 /// list, or the status line saying why it cannot be sent.
 ///
 /// # Errors
 ///
 /// [`NOT_A_MAGAZINE_FOR_THIS_WEAPON`] unless the row is a magazine of the inventory that fits
-/// the held rifle's well.
+/// the held weapon's well.
 pub fn hand_reload_command(
     loadout: &Loadout,
     from: (ListId, usize),
@@ -364,6 +418,33 @@ pub fn put_in_slot_command(
     }
 }
 
+/// The equip command for Equip picked on row `from` of its list (the inventory or the body,
+/// `body` being the one open), or the status line saying why it cannot be sent. `lookup` gives
+/// the weapon's definition, which says which slot kind it fits.
+///
+/// # Errors
+///
+/// [`PICK_A_WEAPON`] for a row that is not a weapon; [`NO_FREE_SLOT`] when no slot of the
+/// weapon's kind is free.
+pub fn equip_command<'a>(
+    loadout: &Loadout,
+    body: Option<&Remains>,
+    from: (ListId, usize),
+    lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+) -> Result<InventoryCommand, &'static str> {
+    let Some(source) =
+        source_of(from.0, from.1, loadout, body).filter(|_| matches!(from.0, INVENTORY | BODY))
+    else {
+        return Err(PICK_A_WEAPON);
+    };
+    // The loadout's own equip rule decides, so the screen never restates it.
+    match loadout.check_equip(body, source, lookup) {
+        Ok(_) => Ok(InventoryCommand::Equip { from: source }),
+        Err(EquipRefused::NoFreeSlot) => Err(NO_FREE_SLOT),
+        Err(_) => Err(PICK_A_WEAPON),
+    }
+}
+
 /// The loot screen, left to right: one container's flat contents under its header, then the
 /// player's flat inventory. This is the shape every container takes; today the only one is a
 /// dead enemy's body, whose list shows its rig, the magazines in the rig (not its free slots),
@@ -392,6 +473,7 @@ pub fn loot_lists<'a>(
         (&mut body, &body_entries),
         (&mut inventory, &inventory_entries),
     ] {
+        mark_weapons(shown, entries);
         mark_magazines(shown, entries, loadout, None, &names, offers_put);
     }
     ItemLists {
@@ -462,6 +544,8 @@ pub enum ItemAction {
     Load,
     /// Moves the magazine the row shows to a free slot of its kind.
     PutInSlot,
+    /// Wears the weapon the row shows in the first free slot of its kind.
+    Equip,
 }
 
 /// One row before it is drawn: what it shows and what moving it means.
@@ -470,6 +554,8 @@ struct Entry<'a> {
     count: Option<u32>,
     source: Option<Source>,
     magazine: bool,
+    /// Whether the row is a weapon, which Equip puts in a slot.
+    weapon: bool,
 }
 
 impl<'a> Entry<'a> {
@@ -479,13 +565,17 @@ impl<'a> Entry<'a> {
             count,
             source,
             magazine: false,
+            weapon: false,
         }
     }
 
     fn of_item(item: &'a Item, source: Source) -> Self {
         let shown = |shown, count| Self::new(shown, count, Some(source));
         match item {
-            Item::Weapon(_) => shown(Shown::Weapon, None),
+            Item::Weapon(gun) => Self {
+                weapon: true,
+                ..shown(Shown::Weapon(gun.item()), None)
+            },
             Item::Magazine(magazine) => Self::of_magazine(magazine, source),
             Item::AmmoBox(held) => shown(Shown::Box(held.round()), Some(held.count())),
             Item::Rig(id) | Item::Other(id) => shown(Shown::Item(id), None),
@@ -683,7 +773,7 @@ mod tests {
             [HANDS, EQUIPMENT, MAGAZINE_SLOTS, INVENTORY]
         );
         let shown_titles = titles(&shown);
-        assert_eq!(shown_titles[0], "Hands");
+        assert_eq!(shown_titles[0], "Weapons");
         assert_eq!(shown_titles[1], "Equipment");
         assert!(
             shown_titles[2].starts_with("Magazine slots"),
@@ -766,7 +856,7 @@ mod tests {
         let shown = gear(&loadout);
 
         let shown_titles = titles(&shown);
-        assert_eq!(shown_titles[0], "Hands");
+        assert_eq!(shown_titles[0], "Weapons");
         assert_eq!(shown_titles[1], "Equipment");
         assert!(
             shown_titles[2].starts_with("Magazine slots"),
@@ -994,7 +1084,7 @@ size = [2, 5]
 weight = 3.4
 name = "Rifle"
 condition = 100
-weapon = { well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30, muzzle = { side = 0.10, down = 0.29, forward = 0.87 } }
+weapon = { slot = "long_gun", draw_ticks = 0, well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30, muzzle = { side = 0.10, down = 0.29, forward = 0.87 } }
 
 [mag_rifle]
 class = "gear"
@@ -1017,8 +1107,8 @@ weight = 1.0
 name = "Mixed rig"
 rig = { magazine_slots = { rifle = 1, pistol = 1 } }
 "#;
-        let kits = "[start]\nrig = \"rig_mixed\"\nweapon = \"rifle\"\n\
-                    loaded = { magazine = \"mag_rifle\", round = \"round_ball\" }\n";
+        let kits = "[start]\nrig = \"rig_mixed\"\n\
+                    weapons = { primary = { weapon = \"rifle\", magazine = \"mag_rifle\", round = \"round_ball\" } }\n";
         let dir = tempfile::tempdir().expect("a scratch folder");
         std::fs::write(dir.path().join("items.toml"), items).expect("items written");
         std::fs::write(dir.path().join("kits.toml"), kits).expect("kits written");
@@ -1752,53 +1842,356 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
-    fn the_hands_row_reads_the_rifle_and_its_magazine() {
-        let defs = display_defs();
+    fn nothing_moves_out_of_the_weapons_and_a_drop_on_them_is_not_a_place() {
         let loadout = player_with_a_loaded_rifle();
 
+        assert_eq!(source_of(WEAPONS, 0, &loadout, None), None);
+        assert_eq!(place_of(WEAPONS), None);
+        assert_eq!(
+            sources(&gear(&loadout), WEAPONS, &loadout, None),
+            [None, None, None],
+            "one row per slot, none of which moves"
+        );
+    }
+
+    /// A weapon of item `item` for the `well` well, its magazine holding `rounds` of 30.
+    fn gun(item: &str, well: &str, rounds: u32) -> Firearm {
+        let spec = MagazineSpec {
+            well: MagazineWell::new(well),
+            caliber: Caliber::new("test"),
+            slot: SlotKind::new("test"),
+            capacity: 30,
+        };
+        let magazine = Magazine::filled(
+            ItemId::new(format!("{well}_mag")),
+            &spec,
+            &ItemId::new("test_round"),
+            rounds,
+        )
+        .expect("the rounds fit the magazine");
+        Firearm::loaded(MagazineWell::new(well), magazine)
+            .expect("the magazine is of the weapon's well")
+            .with_item(ItemId::new(item))
+    }
+
+    /// A magazine of the `well` well holding `rounds` of 30.
+    fn magazine_of(well: &str, rounds: u32) -> Magazine {
+        gun("unused", well, rounds).magazine().clone()
+    }
+
+    fn weapon_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
+        use crate::test_support::{named, weighing};
+
+        let firearm = |name: &str, slot, well: &str| ItemDef {
+            class: ItemClass::Weapon,
+            kind: ItemKind::Weapon(FirearmDef {
+                slot,
+                draw_ticks: 5,
+                one_handed: false,
+                well: MagazineWell::new(well),
+                fire: FireBehaviour::SemiAuto,
+                cooldown_ticks: 2,
+                reload_ticks: 8,
+                charge_ticks: 0,
+                muzzle_velocity_factor: VelocityFactor::default(),
+                muzzle: MuzzleOffset::new(0.0, 0.0, 0.5).expect("a muzzle in range"),
+            }),
+            ..named(name, weighing(0.0))
+        };
+        let mut defs = display_defs();
+        defs.extend(
+            [
+                ("pistol_mag", "Pistol magazine"),
+                ("smg_mag", "SMG magazine"),
+            ]
+            .into_iter()
+            .map(|(id, name)| (ItemId::new(id), named(name, weighing(0.0)))),
+        );
+        defs.extend([
+            (
+                ItemId::new("test_rifle"),
+                firearm("Service rifle", WeaponSlotKind::LongGun, "test"),
+            ),
+            (
+                ItemId::new("test_pistol"),
+                firearm("Service pistol", WeaponSlotKind::Sidearm, "pistol"),
+            ),
+            (
+                ItemId::new("test_smg"),
+                firearm("Submachine gun", WeaponSlotKind::LongGun, "smg"),
+            ),
+        ]);
+        defs
+    }
+
+    /// The rifle in primary and the pistol (6 rounds) in the sidearm slot, the rifle in hand.
+    fn rifle_and_pistol() -> Loadout {
+        Loadout::new(gun("test_rifle", "test", 18), rig_with(2, 0)).with_sidearm(gun(
+            "test_pistol",
+            "pistol",
+            6,
+        ))
+    }
+
+    fn weapon_labels(shown: &ItemLists<MenuAction>) -> Vec<String> {
+        hands_of(shown)
+            .map(|weapons| weapons.2)
+            .expect("the weapons list is first on the screen")
+    }
+
+    #[test]
+    fn the_weapons_list_has_a_row_per_slot_each_named_by_its_own_item_the_held_one_marked() {
+        let defs = weapon_defs();
+        let loadout = rifle_and_pistol();
+        let unnamed = player_with_a_loaded_rifle();
+
         let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));
+        let fallback = gear_lists(&unnamed, &weapon(), |id| defs.get(id));
 
         assert_eq!(
             hands_of(&shown),
             Some((
-                HANDS,
-                "Hands".to_owned(),
-                vec!["Service rifle · Magazine 17/30".to_owned()],
-                vec![None]
+                WEAPONS,
+                "Weapons".to_owned(),
+                vec![
+                    "Primary · Service rifle · Magazine 17/30 · In hand".to_owned(),
+                    "Secondary · Empty".to_owned(),
+                    "Sidearm · Service pistol · Magazine 5/30".to_owned()
+                ],
+                vec![None, None, None]
             ))
         );
+        assert_eq!(
+            weapon_labels(&fallback),
+            [
+                "Primary · Service rifle · Magazine 17/30 · In hand",
+                "Secondary · Empty",
+                "Sidearm · Empty"
+            ],
+            "a weapon with no item of its own reads the screen's weapon item"
+        );
     }
 
     #[test]
-    fn the_hands_row_says_reloading_while_a_reload_runs() {
-        let defs = display_defs();
-        let loadout = player_with_a_loaded_rifle();
+    fn switching_the_held_weapon_moves_the_in_hand_mark_and_the_reloading_note() {
+        let defs = weapon_defs();
+        let mut loadout = rifle_and_pistol().with_secondary(gun("test_smg", "smg", 30));
+        assert!(loadout.switch_to(WeaponSlot::Sidearm));
 
+        let shown = gear_lists_in_hand(&loadout, &weapon(), |id| defs.get(id), None, true);
         let idle = gear_lists_in_hand(&loadout, &weapon(), |id| defs.get(id), None, false);
-        let reloading = gear_lists_in_hand(&loadout, &weapon(), |id| defs.get(id), None, true);
 
         assert_eq!(
-            hands_of(&idle).map(|hands| hands.2),
-            Some(vec!["Service rifle · Magazine 17/30".to_owned()])
+            weapon_labels(&shown),
+            [
+                "Primary · Service rifle · Magazine 17/30",
+                "Secondary · Submachine gun · Magazine 29/30",
+                "Sidearm · Service pistol · Magazine 5/30 · In hand · Reloading"
+            ]
         );
         assert_eq!(
-            hands_of(&reloading).map(|hands| hands.2),
-            Some(vec![
-                "Service rifle · Magazine 17/30 · Reloading".to_owned()
-            ])
+            weapon_labels(&idle)[2],
+            "Sidearm · Service pistol · Magazine 5/30 · In hand",
+            "no Reloading note while idle"
         );
     }
 
     #[test]
-    fn nothing_moves_out_of_the_hands_and_a_drop_on_them_is_not_a_place() {
-        let loadout = player_with_a_loaded_rifle();
+    fn a_weapon_row_in_the_pack_or_a_body_is_named_by_its_own_item() {
+        let defs = weapon_defs();
+        let loadout = rifle_and_pistol()
+            .with_inventory(vec![bandage(), Item::Weapon(gun("test_smg", "smg", 30))]);
+        let remains = Remains {
+            carried: vec![Item::Weapon(gun("test_pistol", "pistol", 6)), bandage()],
+            ..Remains::default()
+        };
 
-        assert_eq!(source_of(HANDS, 0, &loadout, None), None);
-        assert_eq!(place_of(HANDS), None);
+        let gear = gear_lists(&loadout, &weapon(), |id| defs.get(id));
+        let loot = loot_lists(&loadout, &remains, None, &weapon(), |id| defs.get(id));
+
         assert_eq!(
-            sources(&gear(&loadout), HANDS, &loadout, None),
-            [None],
-            "one row, which does not move"
+            labels(&gear, INVENTORY),
+            ["Field bandage", "Submachine gun"]
+        );
+        assert_eq!(
+            labels(&loot, INVENTORY),
+            ["Field bandage", "Submachine gun"]
+        );
+        assert_eq!(labels(&loot, BODY), ["Service pistol", "Field bandage"]);
+    }
+
+    fn equip_action() -> moho_ui_shell::RowAction<MenuAction> {
+        moho_ui_shell::RowAction {
+            label: "Equip".to_owned(),
+            action: MenuAction::ItemAction(ItemAction::Equip),
+            target: moho_ui_shell::ActionTarget::Itself,
+        }
+    }
+
+    #[test]
+    fn weapon_rows_of_the_pack_and_the_body_offer_equip_and_nothing_else_does() {
+        let defs = weapon_defs();
+        let loadout = rifle_and_pistol()
+            .with_backpack(ItemId::new("backpack_small"))
+            .with_inventory(vec![
+                bandage(),
+                Item::Weapon(gun("test_smg", "smg", 30)),
+                Item::Magazine(magazine_of("smg", 20)),
+            ]);
+        let remains = Remains {
+            carried: vec![bandage(), Item::Weapon(gun("test_pistol", "pistol", 6))],
+            ..Remains::default()
+        };
+
+        let gear = gear_lists(&loadout, &weapon(), |id| defs.get(id));
+        let loot = loot_lists(&loadout, &remains, None, &weapon(), |id| defs.get(id));
+
+        let offers_equip = |shown: &ItemLists<MenuAction>, list| {
+            actions_of(shown, list)
+                .iter()
+                .map(|actions| actions.contains(&equip_action()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(offers_equip(&gear, INVENTORY), [false, true, false]);
+        assert_eq!(offers_equip(&loot, INVENTORY), [false, true, false]);
+        assert_eq!(offers_equip(&loot, BODY), [false, true]);
+        assert_eq!(offers_equip(&gear, WEAPONS), [false, false, false]);
+        assert_eq!(offers_equip(&gear, EQUIPMENT), [false, false]);
+        assert_eq!(
+            actions_of(&gear, INVENTORY)[1],
+            [equip_action()],
+            "a weapon row offers Equip alone, picked on itself"
+        );
+    }
+
+    #[test]
+    fn equip_queues_the_weapon_of_a_pack_or_body_row() {
+        let loadout = rifle_and_pistol()
+            .with_inventory(vec![bandage(), Item::Weapon(gun("test_smg", "smg", 30))]);
+        let remains = Remains {
+            carried: vec![bandage(), Item::Weapon(gun("test_smg", "smg", 30))],
+            ..Remains::default()
+        };
+
+        let defs = weapon_defs();
+
+        let from_the_pack = equip_command(&loadout, None, (INVENTORY, 1), |id| defs.get(id));
+        let from_the_body = equip_command(&loadout, Some(&remains), (BODY, 1), |id| defs.get(id));
+
+        assert_eq!(
+            from_the_pack,
+            Ok(InventoryCommand::Equip {
+                from: Source::Inventory(1)
+            })
+        );
+        assert_eq!(
+            from_the_body,
+            Ok(InventoryCommand::Equip {
+                from: Source::BodyCarried(1)
+            })
+        );
+    }
+
+    #[test]
+    fn equip_on_anything_but_a_weapon_row_says_pick_a_weapon() {
+        let loadout = rifle_and_pistol()
+            .with_inventory(vec![bandage(), Item::Weapon(gun("test_smg", "smg", 30))]);
+        let remains = Remains {
+            carried: vec![bandage()],
+            ..Remains::default()
+        };
+        let refused = [
+            (None, (INVENTORY, 0), "a bandage"),
+            (None, (INVENTORY, 9), "a row past the end"),
+            (None, (EQUIPMENT, 0), "worn equipment"),
+            (None, (WEAPONS, 0), "an already worn weapon"),
+            (None, (BODY, 0), "a body row with no body open"),
+            (Some(&remains), (BODY, 0), "a body's bandage"),
+        ];
+
+        let defs = weapon_defs();
+
+        let accepted = equip_command(&loadout, None, (INVENTORY, 1), |id| defs.get(id));
+
+        assert!(
+            accepted.is_ok(),
+            "the pack's SMG is the control: {accepted:?}"
+        );
+        for (body, from, what) in refused {
+            let command = equip_command(&loadout, body, from, |id| defs.get(id));
+
+            assert_eq!(command, Err("Pick a weapon"), "{what}");
+        }
+    }
+
+    #[test]
+    fn equip_with_no_free_slot_of_the_weapons_kind_says_no_free_slot() {
+        let full = Loadout::new(gun("test_rifle", "test", 18), rig_with(2, 0))
+            .with_secondary(gun("test_smg", "smg", 30))
+            .with_inventory(vec![
+                Item::Weapon(gun("test_smg", "smg", 30)),
+                Item::Weapon(gun("test_pistol", "pistol", 6)),
+            ]);
+
+        let defs = weapon_defs();
+
+        let long_gun = equip_command(&full, None, (INVENTORY, 0), |id| defs.get(id));
+        let sidearm = equip_command(&full, None, (INVENTORY, 1), |id| defs.get(id));
+
+        assert_eq!(
+            long_gun,
+            Err("No free slot"),
+            "primary and secondary are full; the free sidearm slot is not for a long gun"
+        );
+        assert_eq!(
+            sidearm,
+            Ok(InventoryCommand::Equip {
+                from: Source::Inventory(1)
+            }),
+            "the pistol fits the free sidearm slot"
+        );
+    }
+
+    #[test]
+    fn a_magazine_dropped_on_the_weapons_list_reloads_the_held_weapon_whichever_it_is() {
+        let held_smg = Loadout::holding(
+            WeaponSlot::Primary,
+            gun("test_smg", "smg", 30),
+            rig_with(2, 0),
+        )
+        .with_sidearm(gun("test_pistol", "pistol", 6))
+        .with_inventory(vec![
+            bandage(),
+            Item::Magazine(magazine_of("smg", 17)),
+            Item::Magazine(magazine_of("pistol", 9)),
+        ]);
+        let mut held_pistol = held_smg.clone();
+        assert!(held_pistol.switch_to(WeaponSlot::Sidearm));
+
+        let smg_with_its_magazine = drop_command(&held_smg, None, (INVENTORY, 1), WEAPONS);
+        let smg_with_the_pistols = drop_command(&held_smg, None, (INVENTORY, 2), WEAPONS);
+        let pistol_with_its_magazine = drop_command(&held_pistol, None, (INVENTORY, 2), WEAPONS);
+        let pistol_with_the_smgs = drop_command(&held_pistol, None, (INVENTORY, 1), WEAPONS);
+
+        assert_eq!(
+            smg_with_its_magazine,
+            Ok(InventoryCommand::HandReload {
+                from: Source::Inventory(1)
+            })
+        );
+        assert_eq!(
+            pistol_with_its_magazine,
+            Ok(InventoryCommand::HandReload {
+                from: Source::Inventory(2)
+            })
+        );
+        assert_eq!(
+            smg_with_the_pistols,
+            Err(Some(NOT_A_MAGAZINE_FOR_THIS_WEAPON))
+        );
+        assert_eq!(
+            pistol_with_the_smgs,
+            Err(Some(NOT_A_MAGAZINE_FOR_THIS_WEAPON))
         );
     }
 

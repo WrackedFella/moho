@@ -163,9 +163,9 @@ pub fn load_contributions(state: LoadState, slowed_scale: f32) -> Vec<Contributi
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::firearm::Firearm;
     use crate::inventory::Item;
     use crate::item::ItemDef;
-    use crate::rifle::Rifle;
     use crate::rig::Rig;
     use crate::stats::{PlayerDef, SourceLabel, Stat, Verb, equipment_contributions, resolve};
     use crate::test_support::{id, mag_of, rifle_well};
@@ -217,7 +217,7 @@ mod tests {
     }
 
     fn loadout(held_rounds: u32, inventory: Vec<Item>) -> Loadout {
-        let rifle = Rifle::loaded(rifle_well(), mag_of("mag", "rifle", 30, held_rounds))
+        let rifle = Firearm::loaded(rifle_well(), mag_of("mag", "rifle", 30, held_rounds))
             .expect("the magazine fits the rifle");
         let rig = Rig::new(id("rig"), &crate::test_support::rig_spec(&[("rifle", 3)]));
         Loadout::new(rifle, rig).with_inventory(inventory)
@@ -415,7 +415,7 @@ mod tests {
             ("pack", weighing(0.9)),
             ("bandage", weighing(0.05)),
         ]);
-        let rifle = Rifle::loaded(rifle_well(), mag_of("mag", "rifle", 30, 10))
+        let rifle = Firearm::loaded(rifle_well(), mag_of("mag", "rifle", 30, 10))
             .expect("the magazine fits the rifle");
         let mut rig = Rig::new(id("rig"), &crate::test_support::rig_spec(&[("rifle", 3)]));
         rig.stow(mag_of("mag3", "rifle", 30, 30))
