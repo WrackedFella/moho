@@ -291,6 +291,27 @@ mod tests {
         assert_eq!(funded.last(), Some(&goal));
     }
 
+    /// Ground whose x `0..6` is raised two blocks, so its edge drops two blocks.
+    fn plateau() -> Vec<BlockPos> {
+        let raised = (0..6).flat_map(|x| {
+            (0..8).flat_map(move |z| [cell(x, GROUND + 1, z), cell(x, GROUND + 2, z)])
+        });
+        plane(12, 8).into_iter().chain(raised).collect()
+    }
+
+    #[test]
+    fn a_two_block_drop_blocks_the_route() {
+        let grid = grid_of(plateau());
+        let on_the_plateau = cell(3, FEET + 2, 3);
+        let below = cell(8, FEET, 3);
+
+        let down = route_to(&grid, on_the_plateau, below);
+        let along = route_to(&grid, on_the_plateau, cell(5, FEET + 2, 3));
+
+        assert!(along.is_some(), "setup: the plateau itself is walkable");
+        assert_eq!(down, None, "a step down is one block at most");
+    }
+
     #[test]
     fn a_start_on_a_slope_tries_the_cells_above_and_below() {
         let grid = grid_of(plane(10, 6));

@@ -113,8 +113,10 @@ fn start_job(pawn: &mut Pawn, id: PawnId, pose: Pose, marks: &mut MineMarks, gri
         .collect();
     candidates.sort_by_key(|&block| (block - here).as_i64vec3().length_squared());
     for block in candidates.into_iter().take(MAX_ROUTE_ATTEMPTS) {
+        // Never the cell above the block: digging it would remove the pawn's own footing.
         let is_stand_cell = |cell: BlockPos| {
-            (cell.x - block.x).abs() <= 1
+            cell != block + BlockPos::Y
+                && (cell.x - block.x).abs() <= 1
                 && (cell.z - block.z).abs() <= 1
                 && (block.y - 1..=block.y + 2).contains(&cell.y)
                 && standable(grid, cell)
@@ -539,6 +541,55 @@ mod tests {
             "only the top face is exposed: {aim}"
         );
         assert!(at.center.distance(aim) <= MINE_REACH);
+    }
+
+    #[test]
+    fn a_pawn_standing_on_the_marked_block_walks_off_it_before_digging() {
+        let grid = ground(12, 12);
+        let block = cell(6, GROUND, 6);
+        let on_top = block + BlockPos::Y;
+        let mut marks = marks_on(&[block]);
+        let mut pawn = Pawn::default();
+        let start = standing(on_top);
+
+        step(&mut pawn, ID, start, &mut marks, &grid);
+
+        let Job::Mine { route, .. } = &pawn.job else {
+            panic!("the pawn took the job: {:?}", pawn.job);
+        };
+        assert!(!route.is_empty(), "it must walk off its footing");
+        assert_ne!(route.last(), Some(&on_top));
+        let (_, dug) = drive(&mut pawn, &mut marks, &grid, start, 200);
+        let (dug_block, _, at) = dug.expect("the pawn digs");
+        assert_eq!(dug_block, block);
+        assert_ne!(feet_cell(at.feet()), on_top, "dug from its own footing");
+    }
+
+    #[test]
+    fn a_mark_only_reachable_down_a_two_block_drop_is_not_claimed() {
+        let mut grid = ground(12, 8);
+        for x in 0..6 {
+            for z in 0..8 {
+                put(&mut grid, cell(x, GROUND + 1, z));
+                put(&mut grid, cell(x, GROUND + 2, z));
+            }
+        }
+        let block = cell(8, FEET, 3);
+        put(&mut grid, block);
+        let mut marks = marks_on(&[block]);
+        let mut pawn = Pawn::default();
+
+        let action = step(
+            &mut pawn,
+            ID,
+            standing(cell(3, FEET + 2, 3)),
+            &mut marks,
+            &grid,
+        );
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(claimed_by(&marks, block), None);
     }
 
     #[test]
