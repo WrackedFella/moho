@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 1e3aa7f911b3413330d04513129883c46390222bf59bbb2b588f10d02710bc4f # shrinks to ctrl = false, shift = false, alt = false
+cc 91a77d6fe0a0983bbed56f989dcb64835e3ad8647e84dc39ecbf5db432162a2b # shrinks to width = 0.0, height = 0.0, count = 1

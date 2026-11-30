@@ -5931,4 +5931,21 @@ mod tests {
         );
         assert_eq!(enabled, [bar_chosen(CLOSE, Some((10, 1)))]);
     }
+
+    #[test]
+    fn a_middle_mouse_binding_chooses_its_entry_once_on_a_lists_screen() {
+        let middle = Input::Mouse(MouseButton::Middle);
+        let bar = vec![bar_entry(
+            "Sort",
+            vec![Binding::mouse(MouseButton::Middle)],
+            DETAILS,
+        )];
+        let mut stack = barred_stack(two_lists(), bar);
+
+        stack.on_key(middle, true, false);
+        stack.on_key(middle, true, true);
+        stack.on_key(middle, false, false);
+
+        assert_eq!(stack.take_events(), [bar_chosen(DETAILS, Some((10, 1)))]);
+    }
 }

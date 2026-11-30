@@ -6403,4 +6403,55 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn a_held_modifier_survives_push_and_pop_of_screens_with_bars() {
+        let chord = |action| {
+            bar_screen(vec![bar_entry(
+                "Sort",
+                vec![Binding::key(Key::T).with(Modifiers::CTRL)],
+                action,
+            )])
+        };
+        let mut stack = stack_of(chord(Act::Play));
+
+        press(&mut stack, Key::Ctrl);
+        stack.push(chord(Act::Quit));
+        press(&mut stack, Key::T);
+        let second = stack.take_events();
+        stack.pop();
+        press(&mut stack, Key::T);
+        let first = stack.take_events();
+
+        assert_eq!(second, [bar_chosen(Act::Quit)]);
+        assert_eq!(first, [bar_chosen(Act::Play)]);
+    }
+
+    #[test]
+    fn a_middle_mouse_binding_chooses_its_entry_once_on_a_menu_screen() {
+        let middle = Input::Mouse(MouseButton::Middle);
+        let entry = bar_entry("Sort", vec![Binding::mouse(MouseButton::Middle)], Act::Play);
+        let mut stack = stack_of(bar_screen(vec![entry]));
+
+        stack.on_key(middle, true, false);
+        stack.on_key(middle, true, true);
+        stack.on_key(middle, false, false);
+
+        assert_eq!(stack.take_events(), [bar_chosen(Act::Play)]);
+    }
+
+    #[test]
+    fn the_bar_survives_windows_too_small_for_it() {
+        let mut stack = stack_of(bar_screen(sort_and_close()));
+        for size in [[20.0, 720.0], [1280.0, 30.0], [0.0, 0.0]] {
+            let cells = stack.bar_cells(size);
+            let nodes = stack.row_nodes(size);
+            stack.click([5.0, 5.0], size, false);
+            stack.click([size[0] / 2.0, size[1] - 10.0], size, false);
+
+            assert_eq!(cells.len(), 2, "{size:?}");
+            assert_eq!(&nodes[nodes.len() - 2..].len(), &2, "{size:?}");
+            assert_eq!(nodes[nodes.len() - 1].label, "Close [Tab]", "{size:?}");
+        }
+    }
 }

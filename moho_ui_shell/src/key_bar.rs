@@ -42,7 +42,9 @@ pub(crate) fn entry_rects(count: usize, size: [f32; 2]) -> Vec<Rect> {
     if count == 0 {
         return Vec::new();
     }
-    let width = ENTRY_WIDTH.min((size[0] - BAR_MARGIN) / count as f32);
+    let width = ENTRY_WIDTH
+        .min((size[0] - BAR_MARGIN) / count as f32)
+        .max(0.0);
     let left = (size[0] - width * count as f32) / 2.0;
     let top = size[1] - BAND + (BAND - CONTROL_HEIGHT) / 2.0;
     (0..count)
@@ -495,5 +497,43 @@ mod tests {
 
             proptest::prop_assert_eq!(chosen(&entries, key(Key::T), held), Some(expected));
         }
+
+        #[test]
+        fn entry_rects_never_invert_or_go_not_a_number_at_any_window_size(
+            width in 0.0f32..2000.0,
+            height in 0.0f32..2000.0,
+            count in 0usize..12,
+        ) {
+            let rects = entry_rects(count, [width, height]);
+
+            proptest::prop_assert_eq!(rects.len(), count);
+            for rect in rects {
+                proptest::prop_assert!(rect.min.iter().chain(&rect.max).all(|v| v.is_finite()));
+                proptest::prop_assert!(rect.min[0] <= rect.max[0], "{rect:?}");
+                proptest::prop_assert!(rect.min[1] <= rect.max[1], "{rect:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_narrower_than_the_margin_gives_zero_width_boxes() {
+        let rects = entry_rects(3, [20.0, 720.0]);
+
+        assert_eq!(rects.len(), 3);
+        assert!(
+            rects.iter().all(|rect| rect.min[0] <= rect.max[0]),
+            "{rects:?}"
+        );
+    }
+
+    #[test]
+    fn a_window_shorter_than_the_band_never_inverts_a_box() {
+        let rects = entry_rects(2, [1280.0, 30.0]);
+
+        assert_eq!(rects.len(), 2);
+        assert!(
+            rects.iter().all(|rect| rect.min[1] <= rect.max[1]),
+            "{rects:?}"
+        );
     }
 }
