@@ -1562,6 +1562,52 @@ mod tests {
     }
 
     #[test]
+    fn a_capsule_spawned_before_the_box_under_it_is_braked_to_rest() {
+        let top = 0.2;
+        let capsule_then_box = |rest_slope: f32| {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            world.set_rest_slope(rest_slope);
+            let capsule = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, top + CAPSULE_RADIUS + 0.0005, 0.0),
+                rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                linear_velocity: Vec3::new(0.0, 0.0, 0.3),
+                angular_velocity: Vec3::new(0.3 / CAPSULE_RADIUS, 0.0, 0.0),
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            });
+            let heavy_box = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.1, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(0.3, 0.1, 0.3)), 5.0)
+            });
+            run(&mut world, 5);
+            let colliders = [capsule, heavy_box]
+                .map(|id| world.rigid_body_set[world.loose[&id].body].colliders()[0]);
+            let capsule_is_first = world
+                .narrow_phase
+                .contact_pair(colliders[0], colliders[1])
+                .map(|pair| pair.collider1 == colliders[0]);
+            run(&mut world, 295);
+            (read(&world, capsule), capsule_is_first)
+        };
+
+        let (braked, capsule_is_first) = capsule_then_box(DEFAULT_REST_SLOPE);
+        let (free, _) = capsule_then_box(0.0);
+
+        assert_eq!(
+            capsule_is_first,
+            Some(true),
+            "the capsule is collider1 of its pair with the box"
+        );
+        assert!(
+            braked.asleep && (braked.position.y - (top + CAPSULE_RADIUS)).abs() <= 0.002,
+            "the capsule rests on the box top, {braked:?}"
+        );
+        assert!(
+            free.position.y < top || free.position.z.abs() > 0.3,
+            "without the brake it rolls off, {free:?}"
+        );
+    }
+
+    #[test]
     fn a_tilted_cylinder_tips_over_instead_of_freezing_on_its_rim() {
         let LooseShape::Cylinder {
             half_height,
