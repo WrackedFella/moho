@@ -27,6 +27,8 @@ enum Slot {
 pub(crate) struct ReadbackRing {
     slots: [Slot; READBACK_SLOTS],
     next_sequence: u64,
+    /// Sequence of the histogram last handed back; older ones that become ready later are stale.
+    last_taken: Option<u64>,
 }
 
 impl ReadbackRing {
@@ -35,6 +37,7 @@ impl ReadbackRing {
         Self {
             slots: [Slot::Free; READBACK_SLOTS],
             next_sequence: 0,
+            last_taken: None,
         }
     }
 
@@ -66,21 +69,26 @@ impl ReadbackRing {
     }
 
     /// Hands back the ready slot acquired most recently, and frees it along with every
-    /// older ready slot; `None` when none is ready.
+    /// older ready slot; `None` when none is ready or every ready one is older than the
+    /// histogram already handed back (a map callback can land out of order).
     pub(crate) fn take_newest(&mut self) -> Option<usize> {
         let newest = (0..READBACK_SLOTS)
             .filter_map(|slot| match self.slots[slot] {
                 Slot::Ready(sequence) => Some((sequence, slot)),
                 _ => None,
             })
-            .max()
-            .map(|(_, slot)| slot)?;
+            .max();
         for slot in &mut self.slots {
             if let Slot::Ready(_) = slot {
                 *slot = Slot::Free;
             }
         }
-        Some(newest)
+        let (sequence, slot) = newest?;
+        if self.last_taken.is_some_and(|taken| sequence < taken) {
+            return None;
+        }
+        self.last_taken = Some(sequence);
+        Some(slot)
     }
 }
 
@@ -268,14 +276,15 @@ impl ExposurePass {
                 _ => {}
             }
         }
-        let newest = self.ring.take_newest()?;
-        let histogram = match self.staging[newest].slice(..).get_mapped_range() {
-            Ok(view) => Some(bytemuck::pod_read_unaligned(&view)),
-            Err(error) => {
-                tracing::warn!(%error, slot = newest, "histogram readback was not readable");
-                None
+        let histogram = self.ring.take_newest().and_then(|newest| {
+            match self.staging[newest].slice(..).get_mapped_range() {
+                Ok(view) => Some(bytemuck::pod_read_unaligned(&view)),
+                Err(error) => {
+                    tracing::warn!(%error, slot = newest, "histogram readback was not readable");
+                    None
+                }
             }
-        };
+        });
         for (slot, buffer) in self.staging.iter().enumerate() {
             if mapped[slot] {
                 buffer.unmap();
@@ -330,5 +339,24 @@ mod tests {
         assert_eq!(freed.len(), 2, "both ready slots are free again");
         assert!(!freed.contains(&in_flight), "the in-flight slot stays busy");
         assert_eq!(ring.acquire(), None);
+    }
+
+    #[test]
+    fn ring_discards_a_histogram_older_than_the_one_already_taken() {
+        let mut ring = ReadbackRing::new();
+        let older = ring.acquire().expect("free slot");
+        let newer = ring.acquire().expect("free slot");
+        ring.mark_ready(newer);
+        assert_eq!(ring.take_newest(), Some(newer));
+
+        ring.mark_ready(older);
+
+        assert_eq!(
+            ring.take_newest(),
+            None,
+            "a stale histogram is not handed back"
+        );
+        let freed: Vec<_> = (0..READBACK_SLOTS).filter_map(|_| ring.acquire()).collect();
+        assert_eq!(freed.len(), READBACK_SLOTS, "the stale slot is free again");
     }
 }
