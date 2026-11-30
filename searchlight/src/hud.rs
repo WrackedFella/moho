@@ -105,7 +105,7 @@ fn band_colour(band: Option<MagazineLevel>) -> AmmoColour {
 fn pips_text(reading: &MagazineReading) -> String {
     let mut text = if reading.band().is_some() {
         let lit = usize::from(reading.pips());
-        format!("{}{}", "●".repeat(lit), "○".repeat(usize::from(PIPS) - lit))
+        format!("{}{}", "•".repeat(lit), "○".repeat(usize::from(PIPS) - lit))
     } else {
         "X".to_owned()
     };
@@ -449,7 +449,7 @@ mod tests {
         let counter = text_of(&check, AmmoReadout::Counter, true);
 
         assert_eq!(words.as_deref(), Some("About half + 1"));
-        assert_eq!(pips.as_deref(), Some("●●●○○○ +"));
+        assert_eq!(pips.as_deref(), Some("•••○○○ +"));
         assert_eq!(none, None);
         assert_eq!(counter, None, "the counter replaces the check");
     }
@@ -457,12 +457,12 @@ mod tests {
     #[test]
     fn each_band_reads_its_own_words_and_pips() {
         let bands = [
-            (MagazineLevel::Full, 6, 30, "Full", "●●●●●●"),
-            (MagazineLevel::MostlyFull, 5, 25, "Mostly full", "●●●●●○"),
-            (MagazineLevel::AboutHalf, 3, 14, "About half", "●●●○○○"),
-            (MagazineLevel::AboutHalf, 4, 16, "About half", "●●●●○○"),
-            (MagazineLevel::AlmostEmpty, 1, 4, "Almost empty", "●○○○○○"),
-            (MagazineLevel::AlmostEmpty, 2, 7, "Almost empty", "●●○○○○"),
+            (MagazineLevel::Full, 6, 30, "Full", "••••••"),
+            (MagazineLevel::MostlyFull, 5, 25, "Mostly full", "•••••○"),
+            (MagazineLevel::AboutHalf, 3, 14, "About half", "•••○○○"),
+            (MagazineLevel::AboutHalf, 4, 16, "About half", "••••○○"),
+            (MagazineLevel::AlmostEmpty, 1, 4, "Almost empty", "•○○○○○"),
+            (MagazineLevel::AlmostEmpty, 2, 7, "Almost empty", "••○○○○"),
             (MagazineLevel::Empty, 0, 0, "Empty", "○○○○○○"),
         ];
 
@@ -533,7 +533,7 @@ mod tests {
         glyphs.sort_unstable();
         glyphs.dedup();
         let ctx = egui::Context::default();
-        let mut frame = ctx.run_ui(Default::default(), |_| {});
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |_| {});
         frame.textures_delta.clear();
 
         let missing: Vec<char> = ctx.fonts_mut(|fonts| {

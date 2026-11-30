@@ -4934,10 +4934,10 @@ mod tests {
         let long_after = game.ammo_text();
 
         assert_eq!(before, None, "nothing shows before a check");
-        assert_eq!(shown.as_deref(), Some("●●●○○○ +"));
+        assert_eq!(shown.as_deref(), Some("•••○○○ +"));
         assert_eq!(
             just_before.as_deref(),
-            Some("●●●○○○ +"),
+            Some("•••○○○ +"),
             "hidden one tick early"
         );
         assert_eq!(at_the_end, None, "still showing at the time");
@@ -5164,7 +5164,7 @@ mod tests {
             paint,
             painted_texts(vec![
                 load_text(hud::LoadIcon::White),
-                ammo_screen_text("●○○○○○ +", RED),
+                ammo_screen_text("•○○○○○ +", RED),
             ])
         );
     }
