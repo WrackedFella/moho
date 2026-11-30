@@ -34,6 +34,13 @@ pub(crate) fn clamp_shadow_distance(metres: f32) -> f32 {
     todo!("clamp_shadow_distance")
 }
 
+/// Format of the shadow maps.
+pub(crate) const SHADOW_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Value the shadow maps are cleared to.
+pub(crate) const SHADOW_DEPTH_CLEAR: f32 = 1.0;
+/// Depth test of the shadow pass.
+pub(crate) const SHADOW_DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::Less;
+
 const CSM_VERBOSE_LOGGING: bool = false;
 
 // ── Shadow geometry ────────────────────────────────────────────────────
@@ -159,7 +166,7 @@ impl ShadowSystem {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
+            format: SHADOW_DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -187,7 +194,7 @@ impl ShadowSystem {
             .map(|i| {
                 csm_texture.create_view(&wgpu::TextureViewDescriptor {
                     label: Some(&format!("shadow-layer-{i}-view")),
-                    format: Some(wgpu::TextureFormat::Depth32Float),
+                    format: Some(SHADOW_DEPTH_FORMAT),
                     dimension: Some(wgpu::TextureViewDimension::D2),
                     aspect: wgpu::TextureAspect::DepthOnly,
                     base_mip_level: 0,
@@ -205,7 +212,7 @@ impl ShadowSystem {
         // Full-array view consumed by the fragment shader sampler
         let csm_array_view = csm_texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("cascade-shadow-array-view"),
-            format: Some(wgpu::TextureFormat::Depth32Float),
+            format: Some(SHADOW_DEPTH_FORMAT),
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             aspect: wgpu::TextureAspect::All,
             base_mip_level: 0,
@@ -403,9 +410,9 @@ impl ShadowSystem {
                 conservative: false,
             },
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
+                format: SHADOW_DEPTH_FORMAT,
                 depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
+                depth_compare: Some(SHADOW_DEPTH_COMPARE),
                 stencil: wgpu::StencilState::default(),
                 // Enable Hardware Depth Bias (Exp 17)
                 bias: wgpu::DepthBiasState {

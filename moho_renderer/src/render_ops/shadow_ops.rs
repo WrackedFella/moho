@@ -85,7 +85,7 @@ pub fn render_shadow_passes(
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &shadow_system.csm_cascade_views[layer as usize],
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
+                    load: wgpu::LoadOp::Clear(crate::shadow::SHADOW_DEPTH_CLEAR),
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,

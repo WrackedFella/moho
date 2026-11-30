@@ -1009,11 +1009,35 @@ pub(crate) fn world_mesh_channels<'a>(
     }
 }
 
+/// Width over height of a surface, with a zero side counted as one pixel.
+pub(crate) fn surface_aspect(width: u32, height: u32) -> f32 {
+    let _ = (width, height);
+    todo!("surface_aspect")
+}
+
 #[cfg(test)]
 mod tests {
     use crate::gpu_types::LightingGpu;
 
     use super::*;
+
+    #[test]
+    fn a_surface_has_its_width_over_height_as_aspect() {
+        assert!((surface_aspect(1920, 1080) - 16.0 / 9.0).abs() < 1e-6);
+        assert_eq!(surface_aspect(1000, 1000), 1.0);
+    }
+
+    #[test]
+    fn a_zero_sided_surface_still_has_a_finite_positive_aspect() {
+        for (width, height) in [(0, 0), (1920, 0), (0, 1080)] {
+            let aspect = surface_aspect(width, height);
+
+            assert!(
+                aspect.is_finite() && aspect > 0.0,
+                "{width}x{height}: {aspect}"
+            );
+        }
+    }
 
     fn game_lighting() -> LightingGpu {
         LightingGpu {

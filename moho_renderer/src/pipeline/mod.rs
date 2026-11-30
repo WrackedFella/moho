@@ -415,5 +415,18 @@ mod tests {
                 wgpu::CompareFunction::GreaterEqual,
             )
         );
+        assert_eq!(
+            (
+                crate::shadow::SHADOW_DEPTH_FORMAT,
+                crate::shadow::SHADOW_DEPTH_CLEAR,
+                crate::shadow::SHADOW_DEPTH_COMPARE,
+            ),
+            (
+                wgpu::TextureFormat::Depth32Float,
+                1.0,
+                wgpu::CompareFunction::Less,
+            ),
+            "the shadow pass keeps forward depth"
+        );
     }
 }

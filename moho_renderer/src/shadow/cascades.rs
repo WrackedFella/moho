@@ -6,7 +6,8 @@ use glam::{Mat4, Vec3};
 
 use super::light_matrix::light_up;
 use super::{
-    CASCADE_BLEND, CASTER_REACH, FILTER_MARGIN_TEXELS, SHADOW_DISTANCE, SPLIT_LAMBDA, SPLIT_NEAR,
+    CASCADE_BLEND, CASTER_REACH, FILTER_MARGIN_TEXELS, MOON_CASCADES, SHADOW_DISTANCE,
+    SPLIT_LAMBDA, SPLIT_NEAR, SUN_CASCADES,
 };
 
 /// Perspective camera shape the cascades are cut from.
@@ -50,6 +51,16 @@ impl CameraFrustum {
                 .fold(0.0, f32::max),
         })
     }
+}
+
+/// The sun's and the moon's cascade splits for `frustum`, ending at `shadow_distance` or the
+/// frustum's far plane, whichever is nearer.
+pub(super) fn cascade_splits(
+    frustum: CameraFrustum,
+    shadow_distance: f32,
+) -> ([f32; SUN_CASCADES], [f32; MOON_CASCADES]) {
+    let _ = (frustum, shadow_distance);
+    todo!("cascade_splits")
 }
 
 /// Far end of each of `N` slices over `near..min(far, SHADOW_DISTANCE)`.
@@ -410,12 +421,19 @@ mod tests {
                 let new = CameraFrustum::from_lens(lens(fov, near), aspect);
 
                 let old_splits = practical_splits::<4>(old.near, old.far);
-                let new_splits = practical_splits::<4>(new.near, shadow_distance);
+                let old_moon_splits = practical_splits::<2>(old.near, old.far);
+                let (new_splits, new_moon_splits) = cascade_splits(new, shadow_distance);
 
                 for (o, n) in old_splits.iter().zip(&new_splits) {
                     assert!(
                         close(*o, *n, 1e-4),
                         "{fov} {aspect}: {old_splits:?} vs {new_splits:?}"
+                    );
+                }
+                for (o, n) in old_moon_splits.iter().zip(&new_moon_splits) {
+                    assert!(
+                        close(*o, *n, 1e-4),
+                        "{fov} {aspect}: moon {old_moon_splits:?} vs {new_moon_splits:?}"
                     );
                 }
                 assert!(

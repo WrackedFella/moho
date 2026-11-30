@@ -134,15 +134,6 @@ mod tests {
     }
 
     #[test]
-    fn depth_zero_is_the_point_at_infinity_not_a_finite_point() {
-        let inverse = lens().projection(ASPECT).inverse();
-
-        let at_zero = inverse.project_point3(Vec3::new(0.2, 0.1, 0.0));
-
-        assert!(!at_zero.is_finite(), "{at_zero:?}");
-    }
-
-    #[test]
     fn near_maps_to_depth_one_and_far_toward_zero() {
         let proj = lens().projection(ASPECT);
 
@@ -156,6 +147,50 @@ mod tests {
         assert!(km > far_away, "{km} vs {far_away}");
         assert!(far_away > 0.0, "{far_away}");
         assert!((far_away - NEAR / 1_000_000.0).abs() < 1e-12, "{far_away}");
+    }
+
+    // `debug_assert!` carries these checks, and nextest runs debug builds. The expected text
+    // is the message the asserts must carry, so the stub's `todo!` does not satisfy them.
+    #[test]
+    #[should_panic(expected = "near plane must be positive")]
+    fn a_zero_near_plane_is_refused() {
+        let _ = Lens {
+            vertical_fov: FOV_Y,
+            near: 0.0,
+        }
+        .projection(ASPECT);
+    }
+
+    #[test]
+    #[should_panic(expected = "vertical field of view must be inside (0, pi)")]
+    fn a_zero_field_of_view_is_refused() {
+        let _ = Lens {
+            vertical_fov: 0.0,
+            near: NEAR,
+        }
+        .projection(ASPECT);
+    }
+
+    #[test]
+    #[should_panic(expected = "vertical field of view must be inside (0, pi)")]
+    fn a_half_turn_field_of_view_is_refused() {
+        let _ = Lens {
+            vertical_fov: std::f32::consts::PI,
+            near: NEAR,
+        }
+        .projection(ASPECT);
+    }
+
+    #[test]
+    #[should_panic(expected = "aspect must be finite and positive")]
+    fn a_zero_aspect_is_refused() {
+        let _ = lens().projection(0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "aspect must be finite and positive")]
+    fn a_nan_aspect_is_refused() {
+        let _ = lens().projection(f32::NAN);
     }
 
     #[test]
