@@ -4,7 +4,7 @@
 use std::num::NonZeroU32;
 use std::ops::{Add, Mul};
 
-use glam::{Affine3A, Quat, Vec2, Vec3};
+use glam::{Affine3A, Quat, Vec2, Vec3, Vec4};
 
 use crate::{Model, ModelNode};
 
@@ -58,24 +58,91 @@ pub(crate) struct Channel {
 impl Channel {
     /// Replace this channel's property of a decomposed `(scale, rotation, translation)`
     /// with its value at `time`.
-    fn apply(&self, time: f32, (scale, rotation, translation): &mut (Vec3, Quat, Vec3)) {
+    fn apply(&self, time: f32, srt: &mut (Vec3, Quat, Vec3)) {
+        self.value_at(time).write(srt);
+    }
+
+    /// This channel's property at `time`.
+    fn value_at(&self, time: f32) -> Property {
         let interpolation = self.interpolation;
         match &self.track {
             Track::Translation { times, values } => {
-                *translation = sample(interpolation, times, values, time, Vec3::lerp);
+                Property::Translation(sample(interpolation, times, values, time, Vec3::lerp))
             }
             Track::Scale { times, values } => {
-                *scale = sample(interpolation, times, values, time, Vec3::lerp);
+                Property::Scale(sample(interpolation, times, values, time, Vec3::lerp))
             }
             Track::Rotation { times, values } => {
                 let sampled = sample(interpolation, times, values, time, Quat::slerp);
                 // glTF rotations are unit quaternions; a Hermite blend of them is not.
-                *rotation = if interpolation == Interpolation::CubicSpline {
+                Property::Rotation(if interpolation == Interpolation::CubicSpline {
                     sampled.normalize()
                 } else {
                     sampled
-                };
+                })
             }
+        }
+    }
+
+    /// This channel's property averaged over `MEAN_SAMPLES` samples at `duration * i / 64`
+    /// (the loop's half-open cycle); a clip of no duration averages its one value.
+    ///
+    /// Translations and scales are summed and divided. Rotations flip each sample onto the
+    /// first's side, sum and normalise; a sum shorter than 1e-6 keeps the first sample.
+    fn mean(&self, duration: f32) -> Property {
+        let first = self.value_at(0.0);
+        if duration <= 0.0 {
+            return first;
+        }
+        let at = |i: usize| self.value_at(duration * i as f32 / MEAN_SAMPLES as f32);
+        match first {
+            Property::Translation(_) | Property::Scale(_) => {
+                let sum = (0..MEAN_SAMPLES).fold(Vec3::ZERO, |sum, i| match at(i) {
+                    Property::Translation(v) | Property::Scale(v) => sum + v,
+                    Property::Rotation(_) => sum,
+                });
+                let mean = sum / MEAN_SAMPLES as f32;
+                if matches!(first, Property::Scale(_)) {
+                    Property::Scale(mean)
+                } else {
+                    Property::Translation(mean)
+                }
+            }
+            Property::Rotation(first) => {
+                let sum = (0..MEAN_SAMPLES).fold(Vec4::ZERO, |sum, i| match at(i) {
+                    Property::Rotation(q) if q.dot(first) < 0.0 => sum - Vec4::from(q),
+                    Property::Rotation(q) => sum + Vec4::from(q),
+                    _ => sum,
+                });
+                let length = sum.length();
+                Property::Rotation(if length < 1e-6 {
+                    first
+                } else {
+                    Quat::from_vec4(sum / length)
+                })
+            }
+        }
+    }
+}
+
+/// How many samples a channel's average takes over its clip's loop.
+const MEAN_SAMPLES: usize = 64;
+
+/// One animated node property's value.
+#[derive(Clone, Copy, Debug)]
+enum Property {
+    Translation(Vec3),
+    Rotation(Quat),
+    Scale(Vec3),
+}
+
+impl Property {
+    /// Replace this property in a decomposed `(scale, rotation, translation)`.
+    fn write(self, (scale, rotation, translation): &mut (Vec3, Quat, Vec3)) {
+        match self {
+            Property::Translation(v) => *translation = v,
+            Property::Rotation(q) => *rotation = q,
+            Property::Scale(v) => *scale = v,
         }
     }
 }
@@ -132,6 +199,8 @@ pub struct Clip {
     name: Option<String>,
     channels: Vec<Channel>,
     duration: f32,
+    /// Each channel's average over the loop, in channel order.
+    means: Vec<Property>,
 }
 
 impl Clip {
@@ -140,10 +209,12 @@ impl Clip {
             .iter()
             .filter_map(|c| c.track.times().last().copied())
             .fold(0.0, f32::max);
+        let means = channels.iter().map(|c| c.mean(duration)).collect();
         Self {
             name,
             channels,
             duration,
+            means,
         }
     }
 
@@ -177,7 +248,13 @@ impl Clip {
     /// As [`Clip::locals_at`], with each channel's average over the loop in place of its
     /// sample.
     pub(crate) fn mean_locals(&self, nodes: &[ModelNode]) -> Vec<Option<(Vec3, Quat, Vec3)>> {
-        vec![None; nodes.len()]
+        let mut parts: Vec<Option<(Vec3, Quat, Vec3)>> = vec![None; nodes.len()];
+        for (channel, mean) in self.channels.iter().zip(&self.means) {
+            let srt = parts[channel.node]
+                .get_or_insert_with(|| nodes[channel.node].local.to_scale_rotation_translation());
+            mean.write(srt);
+        }
+        parts
     }
 }
 
@@ -648,25 +725,74 @@ impl Animator {
     /// node of `model` (with yaw shares set every link is checked; otherwise only a link whose
     /// pitch turn is not exactly 0).
     pub fn pose(&self, model: &Model) -> Pose {
-        let action = self
-            .action
-            .as_ref()
-            .map(|action| ((action.player.clip(), action.player.time()), action.region));
-        let locals = model.locals((self.base.clip(), self.base.time()), action);
-        let pose = if self.aim.iter().any(|link| link.yaw_share != 0.0) {
-            self.yawed(model, locals)
-        } else {
-            model.compose(locals, &self.aim_turns())
-        };
+        let pose = self.turned(model, self.locals(model));
         match &self.feet {
             Some(feet) => feet::plant(model, pose, feet, self.targets, self.weight),
             None => pose,
         }
     }
 
-    /// The steady pose: the pose with each looping base clip replaced by its average.
+    /// The steady pose: [`Animator::pose`] with a looping base clip replaced by its average over
+    /// one loop, and nothing else changed. An eye read from it has none of the clip's head
+    /// motion (a walk's bob), at any aim pitch, look pitch and aim yaw, yet follows what is not
+    /// bob: a `Once` or `Ticks` base clip (a crouch) plays as sampled, a running action keeps its
+    /// motion in its region, the aim, look and yaw turn the body as in `pose`, and the feet's
+    /// pelvis drop is applied.
+    ///
+    /// With legs, a target and a weight above 0 the pelvis and everything below it move by the
+    /// same drop `pose` computes; the legs are not planted. The legs are averaged too, so this
+    /// is not a pose to draw or to ride hit volumes on: it is for reading the steady eye and
+    /// anything else that must not bob.
+    ///
+    /// The sim reads its eye from the steady pose and presentation draws a share of the clip's
+    /// head motion on top, a per-player setting the sim never reads:
+    ///
+    /// ```
+    /// # use glam::{Affine3A, Quat};
+    /// # use moho_level::Model;
+    /// # use moho_level::anim::{Animator, Eye};
+    /// # fn read(animator: &Animator, model: &Model, eye: Eye, root: Affine3A, view: Quat, share: f32) {
+    /// let steady = eye.point(animator.steady_pose(model).nodes(), root, view);
+    /// let posed = eye.point(animator.pose(model).nodes(), root, view);
+    /// let drawn = Eye::bobbed(steady, posed, share);
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    /// As [`Animator::pose`].
     pub fn steady_pose(&self, model: &Model) -> Pose {
-        self.base.pose(model)
+        let locals = match self.base.playback() {
+            Playback::Loop => model.steady_locals(self.base.clip(), self.action_source()),
+            Playback::Once | Playback::Ticks(_) => self.locals(model),
+        };
+        let steady = self.turned(model, locals);
+        let Some(feet) = &self.feet else {
+            return steady;
+        };
+        let posed = self.turned(model, self.locals(model));
+        let drop = feet::pelvis_drop(&posed, feet, self.targets, self.weight);
+        feet::lower(model, steady, feet.pelvis, drop)
+    }
+
+    /// The running action's (clip, time) and region, as the model's locals take them.
+    fn action_source(&self) -> Option<((usize, f32), Region)> {
+        self.action
+            .as_ref()
+            .map(|action| ((action.player.clip(), action.player.time()), action.region))
+    }
+
+    /// The base and action locals at this tick's clip times.
+    fn locals(&self, model: &Model) -> Vec<Affine3A> {
+        model.locals((self.base.clip(), self.base.time()), self.action_source())
+    }
+
+    /// `locals` composed with the aim, look and yaw turns.
+    fn turned(&self, model: &Model, locals: Vec<Affine3A>) -> Pose {
+        if self.aim.iter().any(|link| link.yaw_share != 0.0) {
+            self.yawed(model, locals)
+        } else {
+            model.compose(locals, &self.aim_turns())
+        }
     }
 
     /// The turn about the side axis for the shares; both pose paths use it. The look term is

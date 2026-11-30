@@ -30,10 +30,27 @@ impl Eye {
         root.transform_point3(Vec3::from(nodes[self.pivot].translation)) + view * self.offset
     }
 
-    /// The drawn eye: `steady` plus `share` of the way to `posed`; see the tech spec.
-    pub fn bobbed(steady: Vec3, posed: Vec3, _share: f32) -> Vec3 {
-        let _ = steady;
-        posed
+    /// The drawn eye: `steady` plus `share` of the way to `posed`, where `steady` is read from
+    /// [`crate::anim::Animator::steady_pose`] and `posed` from its `pose`, both on the frame's
+    /// view. `share` is clamped to `[0, 1]`: exactly `steady` at 0, exactly `posed` at 1.
+    ///
+    /// Presentation calls this; the sim reads the steady eye and never a share.
+    ///
+    /// # Panics
+    /// In debug builds, when `share` or a component of `steady` or `posed` is not finite.
+    pub fn bobbed(steady: Vec3, posed: Vec3, share: f32) -> Vec3 {
+        debug_assert!(
+            share.is_finite() && steady.is_finite() && posed.is_finite(),
+            "bobbed inputs must be finite, got steady {steady}, posed {posed}, share {share}"
+        );
+        let share = share.clamp(0.0, 1.0);
+        if share == 0.0 {
+            steady
+        } else if share == 1.0 {
+            posed
+        } else {
+            steady + (posed - steady) * share
+        }
     }
 }
 

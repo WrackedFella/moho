@@ -76,6 +76,50 @@ fn turn_about(pivot: Vec3, turn: Quat) -> Affine3A {
         * Affine3A::from_translation(-pivot)
 }
 
+/// How far the pelvis moves along Y when `pose`'s feet are planted: `weight` times the lowest
+/// target's offset below its clip sole, at most `feet.max_drop` down, and never up. 0 with no
+/// target or a `weight` of exactly 0.
+///
+/// # Panics
+/// When a leg's node index is not a node of `pose`.
+pub(crate) fn pelvis_drop(
+    pose: &Pose,
+    feet: &Feet,
+    targets: [Option<FootTarget>; 2],
+    weight: f32,
+) -> f32 {
+    if weight == 0.0 || targets.iter().all(Option::is_none) {
+        return 0.0;
+    }
+    let lowest = [feet.left, feet.right]
+        .iter()
+        .zip(&targets)
+        .filter_map(|(leg, target)| Some(target.as_ref()?.point.y - at(&pose.nodes, leg.sole).y))
+        .fold(0.0_f32, f32::min);
+    weight * lowest.max(-feet.max_drop).min(0.0)
+}
+
+/// `pose` with the pelvis node and everything below it moved by `drop` along Y.
+pub(crate) fn lower(model: &Model, pose: Pose, pelvis: usize, drop: f32) -> Pose {
+    let mut nodes = pose.nodes;
+    let mut mask = vec![false; nodes.len()];
+    drop_pelvis(model, &mut nodes, &mut mask, pelvis, drop);
+    Pose::new(nodes)
+}
+
+/// Move the pelvis node and everything below it by `drop` along Y, using `mask` as scratch.
+/// A `drop` of exactly 0 changes nothing.
+fn drop_pelvis(model: &Model, nodes: &mut [Affine3A], mask: &mut [bool], pelvis: usize, drop: f32) {
+    if drop != 0.0 {
+        mark_subtree(model, pelvis, mask);
+        move_marked(
+            nodes,
+            mask,
+            Affine3A::from_translation(Vec3::new(0.0, drop, 0.0)),
+        );
+    }
+}
+
 /// `pose` with each targeted foot planted, in the model's frame; see [`crate::anim::Animator::pose`]
 /// for the contract.
 ///
@@ -93,26 +137,12 @@ pub(crate) fn plant(
     if weight == 0.0 || targets.iter().all(Option::is_none) {
         return pose;
     }
+    let drop = pelvis_drop(&pose, feet, targets, weight);
     let mut nodes = pose.nodes;
     let mut mask = vec![false; nodes.len()];
-    let legs = [feet.left, feet.right];
+    drop_pelvis(model, &mut nodes, &mut mask, feet.pelvis, drop);
 
-    let lowest = legs
-        .iter()
-        .zip(&targets)
-        .filter_map(|(leg, target)| Some(target.as_ref()?.point.y - at(&nodes, leg.sole).y))
-        .fold(0.0_f32, f32::min);
-    let drop = weight * lowest.max(-feet.max_drop).min(0.0);
-    if drop != 0.0 {
-        mark_subtree(model, feet.pelvis, &mut mask);
-        move_marked(
-            &mut nodes,
-            &mask,
-            Affine3A::from_translation(Vec3::new(0.0, drop, 0.0)),
-        );
-    }
-
-    for (leg, target) in legs.iter().zip(&targets) {
+    for (leg, target) in [feet.left, feet.right].iter().zip(&targets) {
         if let Some(target) = target {
             plant_leg(model, &mut nodes, &mut mask, leg, target, weight);
         }
