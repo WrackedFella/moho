@@ -518,6 +518,40 @@ mod tests {
     }
 
     #[test]
+    fn every_check_pips_glyph_exists_in_the_default_egui_font() {
+        let mut checks: Vec<MagazineReading> = vec![no_magazine(true), no_magazine(false)];
+        for rounds in 0..=30 {
+            for chambered in [false, true] {
+                checks.push(reading(rounds, chambered));
+            }
+        }
+        let mut glyphs: Vec<char> = checks
+            .iter()
+            .filter_map(|check| text_of(check, AmmoReadout::CheckPips, true))
+            .flat_map(|text| text.chars().collect::<Vec<_>>())
+            .collect();
+        glyphs.sort_unstable();
+        glyphs.dedup();
+        let ctx = egui::Context::default();
+        let mut frame = ctx.run_ui(Default::default(), |_| {});
+        frame.textures_delta.clear();
+
+        let missing: Vec<char> = ctx.fonts_mut(|fonts| {
+            glyphs
+                .iter()
+                .copied()
+                .filter(|&c| !fonts.has_glyph(&egui::FontId::proportional(24.0), c))
+                .collect()
+        });
+
+        assert!(
+            missing.is_empty(),
+            "glyphs missing from the default egui font: {missing:?} (U+{:04X})",
+            missing.first().map_or(0, |&c| c as u32)
+        );
+    }
+
+    #[test]
     fn band_colours_are_white_white_yellow_red_red() {
         let expected = [
             AmmoColour::White,
