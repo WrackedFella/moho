@@ -1403,16 +1403,18 @@ impl SearchlightSim {
     }
 
     /// The yaw turn in radians the player's body takes in a tick of `dt` seconds out of
-    /// `yaw_delta`: capped at the prone turn rate while prone or in a prone leg.
+    /// `yaw_delta`: capped at the prone turn rate while prone, in a prone leg, or settled crouched
+    /// and wanting prone (the prone leg starts on this tick, before the body shows it).
     pub fn capped_turn(&self, yaw_delta: f32, dt: f32) -> f32 {
         let state = self.player();
-        cap_turn(
-            yaw_delta,
-            posture(state.from),
-            posture(state.stance),
-            dt,
-            &self.stance_tuning,
-        )
+        let (from, mut to) = (posture(state.from), posture(state.stance));
+        if from == Posture::Crouched
+            && to == Posture::Crouched
+            && self.stance_input.intent.wants() == Posture::Prone
+        {
+            to = Posture::Prone;
+        }
+        cap_turn(yaw_delta, from, to, dt, &self.stance_tuning)
     }
 
     /// The lean tuning the view reads now: the shift and roll of the stance the body is in,
@@ -11345,6 +11347,167 @@ mod tests {
             feedback.is_empty(),
             "a refused pull gives no feedback: {feedback:?}"
         );
+    }
+
+    #[test]
+    fn pressing_prone_crouched_while_swinging_turns_at_most_the_prone_rate() {
+        let mut sim = crouched_for_prone_with_a_rifle();
+        let before = sim.player().yaw;
+        let press_and_swing = SearchlightCommand {
+            prone: true,
+            ..swing(1.5)
+        };
+
+        sim.tick(&press_and_swing, DT);
+
+        let turn = turned_by(before, sim.player().yaw);
+        let cap = prone_turn_per_tick();
+        assert!(
+            (turn - cap).abs() < 1e-4,
+            "the tick that starts the prone leg turned {turn}, the cap is {cap}"
+        );
+    }
+
+    #[test]
+    fn pressing_prone_standing_while_swinging_turns_freely_as_only_a_crouch_leg_starts() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let before = sim.player().yaw;
+        let press_and_swing = SearchlightCommand {
+            prone: true,
+            ..swing(1.5)
+        };
+
+        sim.tick(&press_and_swing, DT);
+
+        let turn = turned_by(before, sim.player().yaw);
+        assert!(
+            (turn - 1.5).abs() < 1e-3,
+            "a standing player starting the crouch leg turns freely, turned {turn}"
+        );
+    }
+
+    /// What one tick of a swing-and-fire did to a body, with the leg as the tick found it and
+    /// left it.
+    #[derive(Debug)]
+    struct LegTick {
+        settled_before: bool,
+        settled_after: bool,
+        turn: f32,
+        fired: bool,
+    }
+
+    /// Ticks `sim` `count` times, `first` on the first and a plain swing-and-fire after, and
+    /// records each.
+    fn swing_and_fire(
+        sim: &mut SearchlightSim,
+        first: SearchlightCommand,
+        count: usize,
+    ) -> Vec<LegTick> {
+        let held = SearchlightCommand {
+            fire: true,
+            ..swing(1.5)
+        };
+        (0..count)
+            .map(|tick| {
+                let command = if tick == 0 {
+                    SearchlightCommand {
+                        fire: true,
+                        movement: CharacterCommand {
+                            yaw_delta: 1.5,
+                            ..first.movement
+                        },
+                        ..first
+                    }
+                } else {
+                    held
+                };
+                let before = sim.player();
+                let rounds = sim.rifle().magazine().rounds();
+
+                sim.tick(&command, DT);
+
+                let after = sim.player();
+                sim.drain_feedback();
+                LegTick {
+                    settled_before: before.from == before.stance,
+                    settled_after: after.from == after.stance,
+                    turn: turned_by(before.yaw, after.yaw),
+                    fired: sim.rifle().magazine().rounds() < rounds,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_tick_a_prone_leg_ends_turns_capped_and_fires_only_once_settled() {
+        let cap = prone_turn_per_tick();
+        let cases = [
+            ("rising from prone", crouch_press(), true),
+            ("lying down from crouched", prone_press(), false),
+        ];
+
+        for (what, press, rising) in cases {
+            let mut sim = if rising {
+                prone_on(flat_floor())
+            } else {
+                crouched_for_prone_with_a_rifle()
+            };
+            sim.drain_feedback();
+
+            let ticks = swing_and_fire(&mut sim, press, 90);
+
+            let first_settled = ticks
+                .iter()
+                .position(|tick| tick.settled_after)
+                .expect("the leg ends");
+            let first_fired = ticks.iter().position(|tick| tick.fired);
+            assert_eq!(
+                first_fired,
+                Some(first_settled),
+                "{what}: the first shot is on the tick the leg ends: {ticks:?}"
+            );
+            for (i, tick) in ticks.iter().enumerate() {
+                assert!(
+                    !tick.fired || tick.settled_after,
+                    "{what}: tick {i} fired mid-leg: {tick:?}"
+                );
+                let capped = !rising || !tick.settled_before || i == 0;
+                let expected = if capped { cap } else { 1.5 };
+                assert!(
+                    (tick.turn - expected).abs() < 1e-3,
+                    "{what}: tick {i} turned {} not {expected}: {tick:?}",
+                    tick.turn
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reversing_a_prone_leg_mid_way_keeps_the_turn_capped_and_the_hands_busy() {
+        let cap = prone_turn_per_tick();
+        let mut sim = rising_from_prone();
+        let mut ticks = swing_and_fire(&mut sim, SearchlightCommand::default(), 10);
+
+        ticks.extend(swing_and_fire(&mut sim, prone_press(), 90));
+
+        let first_settled = ticks
+            .iter()
+            .skip(10)
+            .position(|tick| tick.settled_after)
+            .map(|i| i + 10)
+            .expect("the reversed leg ends");
+        for (i, tick) in ticks.iter().enumerate() {
+            assert!(
+                (tick.turn - cap).abs() < 1e-3,
+                "tick {i} turned {} not the cap {cap}: {tick:?}",
+                tick.turn
+            );
+            assert!(
+                !tick.fired || i >= first_settled,
+                "tick {i} fired before the reversed leg ended at {first_settled}: {tick:?}"
+            );
+        }
+        assert_eq!(sim.player().stance, moho_physics::Stance::Prone);
     }
 
     #[test]
