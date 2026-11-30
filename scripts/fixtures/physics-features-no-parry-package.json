@@ -1,0 +1,1 @@
+{"packages":[{"id":"registry+https://github.com/rust-lang/crates.io-index#rapier3d@0.22.0","name":"rapier3d"}],"resolve":{"nodes":[{"id":"registry+https://github.com/rust-lang/crates.io-index#rapier3d@0.22.0","features":["default","enhanced-determinism","std"]}]}}

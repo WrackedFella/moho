@@ -14,7 +14,7 @@ if [[ -n "${MOHO_PHYSICS_METADATA:-}" ]]; then
     fi
     metadata="$(cat "$MOHO_PHYSICS_METADATA")"
 else
-    metadata="$(cargo metadata --format-version 1 --all-features)"
+    metadata="$(cargo metadata --format-version 1)"
 fi
 
 failed=0

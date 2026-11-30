@@ -43,19 +43,20 @@ deny:
     selftest physics-features-ok 0 'physics-features: OK'
     selftest physics-features-no-rapier 1 'physics-features: rapier3d lacks enhanced-determinism'
     selftest physics-features-no-parry 1 'physics-features: parry3d lacks enhanced-determinism'
+    selftest physics-features-no-parry-package 1 'physics-features: parry3d missing from the resolved metadata'
 
-# Fails unless the physics feature check exits with `status` on the fixture and prints the expected line.
+# Fails unless the physics feature check exits with `status` on the fixture and prints exactly the expected output.
 [private]
 _physics-features-selftest fixture status expected:
     #!/usr/bin/env bash
     set -uo pipefail
     out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json scripts/check-physics-features.sh 2>&1)
     status=$?
-    if [ "$status" -eq {{status}} ] && grep -qF -- '{{expected}}' <<<"$out"; then
+    if [ "$status" -eq {{status}} ] && [ "$out" = '{{expected}}' ]; then
         exit 0
     fi
     echo "physics-features self-test failed: {{fixture}}" >&2
-    echo "  expected: exit {{status}} and line: {{expected}}" >&2
+    echo "  expected: exit {{status}} and exactly: {{expected}}" >&2
     echo "  got: exit $status, output:" >&2
     sed 's/^/    /' <<<"$out" >&2
     exit 1
