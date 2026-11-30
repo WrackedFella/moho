@@ -1,7 +1,7 @@
 # Rendering
 
 **Source:** `moho_render_api/src/` (`world_geometry.rs`, `texture.rs`), `moho_renderer/src/` (`scene.rs`, `sky.rs`,
-`world_meshes.rs`, `effects.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
+`world_meshes.rs`, `effects.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `exposure.rs`, `exposure_pass.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
 `shaders/`, `moho_level/src/`.
 **Decisions:** [ADR-0001](../../_todo/adr/0001-render-api-boundary.md),
 [ADR-0013](../../_todo/adr/0013-ui-reaches-the-renderer-as-paint-data.md),
@@ -465,7 +465,8 @@ flowchart LR
     A["flatten instances<br/>upload to instance buffer"] --> S["skinning compute<br/>skipped when none (5.2)"]
     S --> B["shadow passes<br/>shadow_ops"]
     B --> C["main pass into HDR target<br/>skybox, then geometry<br/>main_pass_ops"]
-    C --> L["bloom chain<br/>prefilter, downsample, upsample<br/>skipped when Off"]
+    C --> H["luminance histogram compute<br/>skipped when auto-exposure or tone map is off"]
+    H --> L["bloom chain<br/>prefilter, downsample, upsample<br/>skipped when Off"]
     L --> T["tone-map pass<br/>HDR target + bloom to swapchain"]
     T --> K["marker pass<br/>marker_pass_ops<br/>only when markers exist"]
     K --> D["SSAO compute<br/>from depth"]
@@ -475,7 +476,7 @@ flowchart LR
 
 The egui UI is drawn by the UI pass from paint data (below); `finish_frame` only submits
 and presents. Shader sources are `shaders/*.wgsl` (`common`, `sky`, `vertex`,
-`normal`, `skin`, `fragment`, `shadow`, `skybox`, `gtao`, `shadow_filter`, `ssao_blur`, `instance`, `ui`, `marker`, `bloom`, `tonemap`).
+`normal`, `skin`, `fragment`, `shadow`, `skybox`, `gtao`, `shadow_filter`, `ssao_blur`, `instance`, `ui`, `marker`, `bloom`, `luminance_histogram`, `tonemap`).
 
 The skybox and main pipelines render into an `Rgba16Float` HDR target (`tone_map::HdrTarget`,
 recreated on resize), not the swapchain. `bloom::BloomChain` (`shaders/bloom.wgsl`, after
@@ -493,6 +494,24 @@ High are equally strong), exposure multiplier, then a hue-preserving highlight r
 black texture, so the frame matches no bloom exactly. With the curve off the bloomed HDR
 scene is copied unchanged. Markers and the UI draw after it, straight onto the swapchain,
 so none of them is tone-mapped or bloomed.
+
+Auto-exposure meters on the GPU and adapts on the CPU. `exposure_pass::ExposurePass`
+(`shaders/luminance_histogram.wgsl`, `cs_histogram`, 16×16 workgroups) bins each HDR texel's
+Rec. 709 luminance by `log2` into a 64-bin histogram: bin 0 below `2^-10` (black
+included), bins 1–63 evenly over `[-10, 6]`. The bin count and range are pipeline overrides
+(`histogram_bins`, `histogram_min_log2`, `histogram_max_log2`) set from the constants in
+`exposure.rs`. The 256-byte result is copied into one of 3 `MAP_READ` staging buffers
+mapped with `map_buffer_on_submit`; when all 3 are in flight the copy is skipped
+(`ReadbackRing`). `submit_frame` polls the device without waiting
+(`PollType::Poll`), takes the newest mapped histogram and meters it (`exposure::meter`: mean
+`log2` luminance between the 10th and 90th percentile). `exposure::AutoExposure` moves the EV
+toward `log2(target) − metered`, clamped to the game's range, by `1 − exp(−dt / τ)` with
+`τ = adaptation_time / 3`; `dt` comes from `Instant` between frames, capped at 250 ms, and the
+first observation snaps. The tone-map exposure is rewritten every frame as
+`adapted × brightness_exposure(brightness)` while auto is on and `brightness_exposure`
+alone while off. Turning auto on starts from 1.0 (the fixed exposure) and adapts gradually.
+Games bound and bias it with `RendererBackend::set_exposure_settings(ExposureSettings)`
+(defaults: target 0.18, range 0.125–8, 1 s) and switch it with `set_auto_exposure`.
 
 Present mode: the surface starts on `Fifo` and the renderer keeps the present modes the
 surface supports. `RendererBackend::set_vsync(on)` picks the mode with
@@ -602,9 +621,10 @@ blending, sRGB vertex colours, no custom paint callbacks.
 |---|---|---|
 | Shadow quality 0–4 | `graphics.shadow_quality`, `r_shadow_quality`, Video tab combo | Off/Low/Med/High/Ultra; picks a `ShadowTier` ([§9](#9-cascaded-shadows)); applied at start and on settings save via `RenderRequest::ShadowQuality` |
 | SSAO quality 0–4 | `graphics.ssao_quality`, `r_ssao_quality` | Samples 0/4/8/16/32 |
-| Brightness 0.5–2.0 | `graphics.brightness`, Video tab slider | Linear exposure multiplier into the tone-map pass (`RendererBackend::set_brightness`, `brightness_exposure`); clamped, NaN gives 1.0; applied at start by `apply_saved_render_settings` |
+| Brightness 0.5–2.0 | `graphics.brightness`, Video tab slider | Linear exposure multiplier into the tone-map pass; a bias on the adapted exposure while auto-exposure is on (`RendererBackend::set_brightness`, `brightness_exposure`); clamped, NaN gives 1.0; applied at start by `apply_saved_render_settings` |
 | Bloom 0–2 | `graphics.bloom`, `r_bloom <0-2>`, Video tab combo | Off/Low/High; applied at start by `apply_saved_render_settings` |
 | Tone map 0/1 | `r_tonemap <0\|1>` | `RendererBackend::set_tone_map`; session-only, on at start, not saved |
+| Auto-exposure on/off | `graphics.auto_exposure`, console `r_auto_exposure <0-1>`, Video tab checkbox (`RendererBackend::set_auto_exposure`) | On at start; adapts exposure to the scene, Brightness biases it ([§5](#5-pass-order)) |
 | Debug view | `r_debug_view <mode>` | `Lighting.params.y` |
 | View-height cut | `r_view_height <metres\|off>` | `Renderer::set_view_height`; sticky; cuts world, markers and shadows; the binary caps the cut ([below](#3-cut-face-caps)) |
 | Cascade map size | 1024 / 2048 / 4096 / 8192 by tier | `ShadowTier::map_size` (`shadow/tier.rs`), clamped to the device's `max_texture_dimension_2d`; per layer, 6 layers |

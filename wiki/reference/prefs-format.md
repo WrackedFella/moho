@@ -77,6 +77,7 @@ opened there still saves to the default path).
 | | `effects_quality` | unsigned integer, clamped to 0 (off) to 4 (ultra); the Settings screen stores it; each game hands it to `Effects::set_quality` on its `Scene` (Searchlight and Flagstone at start, Searchlight when Apply is pressed, Flagstone when the Settings screen saves) | `3` |
 | | `bloom` | unsigned integer, clamped to 0 (Off) to 2 (High); 1 is Low | `2` |
 | | `brightness` | finite float, clamped to 0.5 to 2.0, written with 2 decimals; NaN, infinity or text is malformed and gives the default | `1.00` |
+| | `auto_exposure` | `true` \| `false`; whether exposure adapts to the scene's brightness, with Brightness as a bias on top; a missing key reads as `true` | `true` |
 | `[video]` | `window_mode` | `Windowed` \| `Fullscreen` \| `Borderless`, exact case | `Windowed` |
 | | `window_width` `window_height` | unsigned integer pixels | `1920` `1080` |
 | | `vsync` | `true` \| `false`; whether presented frames wait for the display refresh | `true` |
@@ -189,6 +190,7 @@ ssao_quality=3
 effects_quality=3
 bloom=2
 brightness=1.00
+auto_exposure=true
 
 [video]
 window_mode=Windowed
