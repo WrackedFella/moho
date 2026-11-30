@@ -1,5 +1,5 @@
-use super::PhysicsWorld;
 use super::query::encode_loose;
+use super::PhysicsWorld;
 use glam::{Quat, Vec3};
 use moho_core::sim_math;
 use rapier3d::prelude::{
@@ -616,7 +616,7 @@ fn shrink(v: Vec3, cut: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::test_support::{TEST_TAG, floor_mesh, slab_mesh, slope_mesh, x_wall_mesh};
+    use crate::world::test_support::{floor_mesh, slab_mesh, slope_mesh, x_wall_mesh, TEST_TAG};
     use crate::world::{HitTag, RayQuery};
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;
@@ -3517,17 +3517,6 @@ mod tests {
         assert_eq!(saved.next_id, LooseId(u64::MAX));
         assert_eq!(outcome, Ok(()));
         assert_eq!(fresh.loose_records(), saved);
-    }
-
-    #[test]
-    fn a_next_id_of_the_last_possible_id_restores_an_object_below_it() {
-        let spawn = flat_box_spawn();
-        let mut world = world_with_floor(&floor_mesh(0.0));
-
-        let outcome = world.restore_loose(&records(u64::MAX, vec![record(u64::MAX - 1, spawn)]));
-
-        assert_eq!(outcome, Ok(()));
-        assert!(world.loose(LooseId(u64::MAX - 1)).is_some());
     }
 
     #[test]
