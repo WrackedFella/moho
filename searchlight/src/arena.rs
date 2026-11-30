@@ -1332,6 +1332,26 @@ mod tests {
     }
 
     #[test]
+    fn a_give_control_with_a_padded_item_or_a_signed_count_is_refused() {
+        let bad: [&[(&str, &str)]; 3] = [
+            &[("action", "give"), ("item", "   ")],
+            &[("action", "give"), ("item", " mag_rifle")],
+            &[("action", "give"), ("item", "mag_rifle"), ("count", "+2")],
+        ];
+
+        for properties in bad {
+            let level = property_level(&[("control_01", properties, Vec3::new(3.0, 0.0, 3.0))]);
+
+            let error = refusal(&level);
+
+            assert!(
+                matches!(&error, ArenaError::BadControl { marker } if marker == "control_01"),
+                "{properties:?}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_level_lists_the_distinct_items_its_controls_give_in_id_order() {
         let level = property_level(&[
             (

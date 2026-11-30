@@ -22,9 +22,14 @@ impl ControlAction {
         if name != "give" {
             return Self::parse(name);
         }
-        let item = properties.get("item").filter(|item| !item.is_empty())?;
+        let item = properties
+            .get("item")
+            .filter(|item| !item.is_empty() && item.trim() == item.as_str())?;
         let count = match properties.get("count") {
-            Some(text) => text.parse::<NonZeroU32>().ok()?,
+            Some(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
+                text.parse::<NonZeroU32>().ok()?
+            }
+            Some(_) => return None,
             None => NonZeroU32::MIN,
         };
         Some(Self::Give {
@@ -163,6 +168,44 @@ mod tests {
 
         let parsed: Vec<Option<ControlAction>> =
             cases.iter().map(ControlAction::from_properties).collect();
+
+        assert_eq!(parsed, vec![None; cases.len()]);
+    }
+
+    #[test]
+    fn from_properties_refuses_an_item_with_surrounding_whitespace() {
+        let cases = [
+            "   ",
+            " mag_rifle",
+            "mag_rifle ",
+            "\tmag_rifle",
+            "mag_rifle\n",
+        ];
+
+        let parsed: Vec<Option<ControlAction>> = cases
+            .iter()
+            .map(|item| {
+                ControlAction::from_properties(&properties(&[("action", "give"), ("item", item)]))
+            })
+            .collect();
+
+        assert_eq!(parsed, vec![None; cases.len()]);
+    }
+
+    #[test]
+    fn from_properties_refuses_a_count_that_is_not_plain_digits() {
+        let cases = ["+2", " 2", "2 ", "0x2", "1_0", "٢"];
+
+        let parsed: Vec<Option<ControlAction>> = cases
+            .iter()
+            .map(|count| {
+                ControlAction::from_properties(&properties(&[
+                    ("action", "give"),
+                    ("item", "mag_rifle"),
+                    ("count", count),
+                ]))
+            })
+            .collect();
 
         assert_eq!(parsed, vec![None; cases.len()]);
     }
