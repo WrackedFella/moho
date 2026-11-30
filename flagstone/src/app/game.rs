@@ -4269,4 +4269,32 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::event_loop::colony_world::{START, SURFACE, colony_world};
+        let block = [START[0] + 4, SURFACE, START[1]];
+        let mut world = colony_world(&[(block, None)]);
+        world.mark(block);
+        let started_at = world.app.simulation.position();
+        let dug = world.run_until(|w| !w.is_solid(block));
+        world.tick_for(5);
+        let walked_to = world.pawn().position;
+
+        tap_possess(&mut world.app);
+        world.tick();
+
+        assert!(dug.is_some(), "the pawn never dug the block");
+        assert!(
+            walked_to.distance(started_at) > 2.0,
+            "the pawn stayed at {walked_to}, from {started_at}"
+        );
+        assert_eq!(world.app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let resumed = world.app.simulation.position();
+        assert!(
+            resumed.distance(walked_to) < 0.05,
+            "possession resumed at {resumed}, the pawn stood at {walked_to}"
+        );
+        assert!(world.pawn().position.distance(resumed) < 0.05);
+    }
 }

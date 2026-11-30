@@ -469,6 +469,27 @@ mod tests {
         assert!(!drawn.contains(&"Strategy".to_string()), "{drawn:?}");
     }
 
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let with_stock = HudData {
+            colony_stock: vec![(1, 3), (7, 12)],
+            ..strategy_data(TOP)
+        };
+
+        let drawn = drawn_texts(&with_stock);
+        let empty = drawn_texts(&strategy_data(TOP));
+
+        let position = |label: &str| drawn.iter().position(|t| t == label);
+        let (first, second) = (position("R1 ×3"), position("R7 ×12"));
+        assert!(first.is_some(), "no line for resource 1: {drawn:?}");
+        assert!(second.is_some(), "no line for resource 7: {drawn:?}");
+        assert!(first < second, "listed in the order given: {drawn:?}");
+        assert!(
+            !empty.iter().any(|t| t.starts_with('R') && t.contains('×')),
+            "a colony with nothing gathered lists no totals: {empty:?}"
+        );
+    }
+
     fn pawn_panel(tool: Option<&str>, carried: &[(&str, u32)]) -> Option<SelectionHud> {
         Some(SelectionHud {
             title: "Pawn".to_owned(),

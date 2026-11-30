@@ -1721,4 +1721,75 @@ mod tests {
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        use crate::app::event_loop::colony_world::{START, SURFACE, colony_world};
+        use moho_core::events::AudioEvent;
+        use std::sync::mpsc::channel;
+        let block = [START[0] + 4, SURFACE, START[1]];
+        let mut world = colony_world(&[(block, None)]);
+        world.mark(block);
+        let (removed_tx, removed) = channel();
+        let (dirty_tx, dirty) = channel();
+        let (cue_tx, cues) = channel();
+        world
+            .app
+            .event_bus
+            .subscribe(move |event: &flagstone_voxel::WorldEvent| match event {
+                flagstone_voxel::WorldEvent::BlockRemoved { position, .. } => {
+                    let _ = removed_tx.send(*position);
+                }
+                flagstone_voxel::WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                    let _ = dirty_tx.send(*chunk_pos);
+                }
+                _ => {}
+            });
+        world.app.event_bus.subscribe(move |event: &AudioEvent| {
+            if let AudioEvent::PlaySoundAt {
+                path,
+                volume,
+                position,
+            } = event
+            {
+                let _ = cue_tx.send((path.clone(), *volume, *position));
+            }
+        });
+
+        let took = world.run_until(|w| !w.is_solid(block));
+        world.tick_for(2);
+        world.app.event_bus.process_deferred();
+
+        assert!(took.is_some(), "the pawn never dug the block");
+        let at = flagstone_voxel::BlockPos::from_array(block);
+        let removals: Vec<_> = removed.try_iter().collect();
+        assert_eq!(removals, [at], "one removal, of the marked block");
+        let dirtied: std::collections::HashSet<_> = dirty.try_iter().collect();
+        for chunk in flagstone_voxel::chunks_meshed_from(at, 16) {
+            assert!(dirtied.contains(&chunk), "chunk {chunk} was not remeshed");
+        }
+        let cues: Vec<_> = cues.try_iter().collect();
+        let [(path, volume, position)] = cues.as_slice() else {
+            panic!("expected one positional cue, got {cues:?}");
+        };
+        assert_eq!(std::path::Path::new(path), dig_asset_path().as_path());
+        assert!(*volume > 0.0, "audible: {volume}");
+        assert!(
+            position.distance(at.as_vec3() + glam::Vec3::splat(0.5)) < 1e-4,
+            "the cue sounds at the block's centre, not {position}"
+        );
+    }
 }

@@ -2,10 +2,15 @@
 
 use std::collections::BTreeSet;
 
-/// The orders a colony holds.
+use crate::inventory::Inventory;
+use crate::pawn::PawnId;
+
+/// The orders a colony holds and the resources it has gathered.
 #[derive(Debug, Default)]
 pub struct Colony {
     pub marks: MineMarks,
+    /// The colony's total of each resource.
+    pub stock: Inventory,
 }
 
 /// What a mark order does to a block that is, or is not, marked.
@@ -51,6 +56,22 @@ impl MineMarks {
     /// Drops the mark on a block that no longer exists; does nothing for an unmarked one.
     pub fn block_removed(&mut self, pos: [i32; 3]) {
         self.marks.remove(&pos);
+    }
+
+    /// Gives the mark on `pos` to `pawn`. `false`, changing nothing, when the block is not
+    /// marked or another pawn holds the mark.
+    pub fn claim(&mut self, _pos: [i32; 3], _pawn: PawnId) -> bool {
+        todo!("SG-F4-03: claim")
+    }
+
+    /// Frees the mark on `pos` for any pawn; does nothing for an unmarked or free one.
+    pub fn release(&mut self, _pos: [i32; 3]) {
+        todo!("SG-F4-03: release")
+    }
+
+    /// The marks no pawn holds, in key order.
+    pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
+        std::iter::from_fn(|| todo!("SG-F4-03: unclaimed"))
     }
 }
 
@@ -124,6 +145,95 @@ mod tests {
             order,
             [[-1, 9, 9], [0, 0, 0], [5, -3, 2], [5, 0, -1], [5, 0, 0]]
         );
+    }
+
+    fn free(marks: &MineMarks) -> Vec<[i32; 3]> {
+        marks.unclaimed().collect()
+    }
+
+    #[test]
+    fn stock_grows_by_the_yield() {
+        let mut colony = Colony::default();
+
+        colony.stock.add(7, 1);
+        colony.stock.add(7, 2);
+        colony.stock.add(3, 1);
+
+        assert_eq!(colony.stock.count(7), 3);
+        assert_eq!(colony.stock.count(3), 1);
+        assert_eq!(colony.stock.count(9), 0);
+        assert!(colony.marks.iter().next().is_none(), "stock is not marks");
+    }
+
+    #[test]
+    fn claim_and_release_round_trip() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.toggle([4, 5, 6]);
+
+        let claimed = marks.claim([1, 2, 3], PawnId(0));
+        let while_claimed = free(&marks);
+        marks.release([1, 2, 3]);
+        let after_release = free(&marks);
+
+        assert!(claimed);
+        assert_eq!(while_claimed, [[4, 5, 6]]);
+        assert_eq!(after_release, [[1, 2, 3], [4, 5, 6]]);
+        assert!(marks.contains([1, 2, 3]), "a claim never removes the mark");
+    }
+
+    #[test]
+    fn a_mark_held_by_one_pawn_cannot_be_claimed_by_another() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.claim([1, 2, 3], PawnId(0));
+
+        let taken = marks.claim([1, 2, 3], PawnId(1));
+
+        assert!(!taken);
+        assert!(free(&marks).is_empty());
+    }
+
+    #[test]
+    fn claiming_an_unmarked_block_does_nothing() {
+        let mut marks = MineMarks::default();
+
+        let claimed = marks.claim([1, 2, 3], PawnId(0));
+
+        assert!(!claimed);
+        assert!(!marks.contains([1, 2, 3]));
+        assert!(free(&marks).is_empty());
+    }
+
+    #[test]
+    fn cancelling_or_removing_a_claimed_mark_drops_the_claim_with_it() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.toggle([4, 5, 6]);
+        marks.claim([1, 2, 3], PawnId(0));
+        marks.claim([4, 5, 6], PawnId(0));
+
+        marks.toggle([1, 2, 3]);
+        marks.block_removed([4, 5, 6]);
+        marks.toggle([1, 2, 3]);
+        marks.toggle([4, 5, 6]);
+
+        assert_eq!(
+            free(&marks),
+            [[1, 2, 3], [4, 5, 6]],
+            "re-marked blocks start free"
+        );
+    }
+
+    #[test]
+    fn unclaimed_marks_are_listed_in_key_order() {
+        let mut marks = MineMarks::default();
+        for pos in [[5, 0, 0], [-1, 9, 9], [0, 0, 0]] {
+            marks.toggle(pos);
+        }
+        marks.claim([0, 0, 0], PawnId(0));
+
+        assert_eq!(free(&marks), [[-1, 9, 9], [5, 0, 0]]);
     }
 
     proptest! {
