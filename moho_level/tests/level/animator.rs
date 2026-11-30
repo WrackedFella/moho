@@ -2308,3 +2308,58 @@ fn non_finite_look_pitch_trips_the_debug_assert() {
 
     animator.set_look_pitch(f32::NAN);
 }
+
+#[test]
+fn a_negative_pitch_share_with_zero_pitches_keeps_the_unlooked_pose_bit_for_bit() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        step: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    });
+    let stepping = advanced(&model, "step", 30);
+    let link = |look_share: f32, yaw_share: f32| {
+        looking_links(
+            &model,
+            &[
+                ("spine_01", -0.5, yaw_share, look_share),
+                ("spine_02", -0.5, yaw_share, look_share),
+                ("spine_03", -0.5, yaw_share, look_share),
+                ("neck_01", -0.5, 0.0, look_share),
+                ("head", -0.5, 0.0, look_share),
+            ],
+        )
+    };
+
+    for yaw_share in [0.0, 1.0 / 3.0] {
+        for yaw in [0.0, -degrees(40.0)] {
+            let unlooked = turning(&stepping, link(0.0, yaw_share), yaw, 0.0);
+            let mut looked = turning(&stepping, link(0.5, yaw_share), yaw, 0.0);
+            looked.set_look_pitch(0.0);
+
+            assert_eq!(
+                bits_of(&looked, &model),
+                bits_of(&unlooked, &model),
+                "yaw share {yaw_share}, yaw {yaw}"
+            );
+        }
+    }
+}
+
+#[test]
+fn animators_differing_only_in_look_pitch_are_not_equal_and_a_clone_keeps_it() {
+    let (_dir, model) = load_aimer();
+    let plain = aiming(&walker(&model), looking_chain(&model, 0.0), 0.2);
+    let mut looked = plain.clone();
+
+    looked.set_look_pitch(0.3);
+
+    assert_eq!(plain.look_pitch(), 0.0);
+    assert_ne!(plain, looked);
+    let copy = looked.clone();
+    assert_eq!(copy, looked);
+    assert_eq!(copy.look_pitch(), 0.3);
+    assert_eq!(looked.look_pitch(), 0.3);
+    let mut reset = looked.clone();
+    reset.set_look_pitch(0.0);
+    assert_eq!(reset, plain);
+}
