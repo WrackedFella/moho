@@ -1465,11 +1465,22 @@ impl SearchlightSim {
     /// The yaw turn in radians the player's body takes in a tick of `dt` seconds out of
     /// `yaw_delta`: capped at the prone turn rate while prone, in a prone leg, or settled crouched
     /// and wanting prone (the prone leg starts on this tick, before the body shows it).
-    pub fn capped_turn(&self, yaw_delta: f32, dt: f32) -> f32 {
+    fn capped_turn(&self, yaw_delta: f32, dt: f32) -> f32 {
+        self.capped_by(self.stance_input.intent, yaw_delta, dt)
+    }
+
+    /// [`Self::capped_turn`] as the next tick will have it once `next`, the command not yet
+    /// ticked, has been read: its stance presses count.
+    pub fn previewed_turn(&self, yaw_delta: f32, dt: f32, next: &SearchlightCommand) -> f32 {
+        let mut input = self.stance_input;
+        input.command(next, self.is_standing());
+        self.capped_by(input.intent, yaw_delta, dt)
+    }
+
+    fn capped_by(&self, intent: StanceIntent, yaw_delta: f32, dt: f32) -> f32 {
         let state = self.player();
         let (from, stance) = (posture(state.from), posture(state.stance));
         let settled_crouched = from == Posture::Crouched && stance == Posture::Crouched;
-        let intent = self.stance_input.intent;
         let to = if settled_crouched
             && intent.wants() == Posture::Prone
             && !intent.awaits_ground(stance, state.grounded)
@@ -2076,7 +2087,14 @@ impl SearchlightSim {
             return;
         }
         let (from, to, fraction) = self.stance_leg();
-        if hands_busy(from, to, fraction >= 1.0) {
+        // Between the two legs of standing <-> prone the body is settled crouched for a tick, but
+        // the next leg is already wanted and starts on the next tick.
+        let intent = self.stance_input.intent;
+        let between_legs = from == Posture::Crouched
+            && to == Posture::Crouched
+            && intent.wants() != Posture::Crouched
+            && !intent.awaits_ground(to, self.player().grounded);
+        if hands_busy(from, to, fraction >= 1.0) || between_legs {
             return;
         }
         match self.loadout.fire() {
@@ -11631,6 +11649,56 @@ mod tests {
             (turn - 1.5).abs() < 1e-3,
             "a standing player starting the crouch leg turns freely, turned {turn}"
         );
+    }
+
+    #[test]
+    fn firing_held_through_a_whole_stance_change_fires_only_once_settled_at_the_target() {
+        // (what, the body at the start, the key that changes it, the stance it ends in)
+        let cases = [
+            (
+                "down to prone",
+                settled_for_prone_on(flat_floor()),
+                prone_press(),
+                moho_physics::Stance::Prone,
+            ),
+            (
+                "up from prone",
+                prone_on(flat_floor()),
+                prone_press(),
+                moho_physics::Stance::Stand,
+            ),
+        ];
+
+        for (what, mut sim, press, target) in cases {
+            sim.drain_feedback();
+            let mut settled_at = None;
+            let mut first_shot = None;
+
+            for tick in 0..150 {
+                let command = SearchlightCommand {
+                    fire: true,
+                    ..if tick == 0 { press } else { idle() }
+                };
+                let rounds = sim.rifle().magazine().rounds();
+
+                sim.tick(&command, DT);
+
+                let state = sim.player();
+                if settled_at.is_none() && (state.from, state.stance) == (target, target) {
+                    settled_at = Some(tick);
+                }
+                if first_shot.is_none() && sim.rifle().magazine().rounds() < rounds {
+                    first_shot = Some(tick);
+                }
+                sim.drain_feedback();
+            }
+
+            assert!(settled_at.is_some(), "{what}: the body never settled");
+            assert_eq!(
+                first_shot, settled_at,
+                "{what}: the first shot is on the tick the body settles"
+            );
+        }
     }
 
     #[test]

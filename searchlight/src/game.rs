@@ -2298,7 +2298,18 @@ impl SearchlightGame {
         let current = sim.player();
         let (turn_yaw, turn_pitch) =
             look_to_turn(scale_look(self.input.pending_look(), self.aim_look_scale()));
-        let turn_yaw = sim.capped_turn(turn_yaw, 1.0 / crate::TICK_HZ as f32);
+        let next = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                jump: self.input.pending_held(SearchlightAction::Jump)
+                    || self.input.pending_pressed(SearchlightAction::Jump),
+                ..Default::default()
+            },
+            sprint: self.input.pending_held(SearchlightAction::Sprint),
+            crouch: self.input.pending_pressed(SearchlightAction::Crouch),
+            prone: self.input.pending_pressed(SearchlightAction::Prone),
+            ..SearchlightCommand::default()
+        };
+        let turn_yaw = sim.previewed_turn(turn_yaw, 1.0 / crate::TICK_HZ as f32, &next);
         // The shots' kick lifts the drawn view and the body and rifle drawn from it.
         let kick = self.previous_kick + alpha * (sim.player_kick() - self.previous_kick);
         let view = first_person_view(
@@ -5052,6 +5063,43 @@ mod tests {
         assert!(
             standing_turn.abs() > 2.9,
             "a standing view turns freely, drew {standing_turn}"
+        );
+    }
+
+    #[test]
+    fn the_drawn_view_before_a_routed_prone_press_turns_no_more_than_the_tick_will() {
+        let cap = crate::tuning::SHIPPED_STANCE.prone_turn_rate / crate::TICK_HZ as f32;
+        let mut game = settled_turning_game(false);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &crouch);
+        for _ in 0..60 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        let state = game.sim().player();
+        assert_eq!(state.stance, moho_physics::Stance::Crouch);
+        assert_eq!(state.from, state.stance, "the crouch has not settled");
+        let start = state.yaw;
+        let mut renderer = SettingsRenderer::default();
+
+        game.input_mut().key(Key::Z, true);
+        game.input_mut().key(Key::Z, false);
+        mouse(&mut game, 750.0, 0.0);
+        let drawn = forward_of(draw_frame(&mut game, &mut renderer));
+        tick_once(&mut game);
+
+        let drawn_turn = yaw_turned(start, drawn.x.atan2(drawn.z));
+        let landed_turn = yaw_turned(start, game.sim().player().yaw);
+        assert!(
+            landed_turn.abs() <= cap + 1e-4,
+            "the tick landed {landed_turn}, the cap is {cap}"
+        );
+        assert!(
+            (drawn_turn - landed_turn).abs() < 1e-4,
+            "drawn {drawn_turn} rad, the tick landed {landed_turn}"
         );
     }
 
