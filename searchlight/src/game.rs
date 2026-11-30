@@ -62,7 +62,7 @@ use crate::sim::{
     standing_floor,
 };
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, STRIP_FADE_TICKS};
+use crate::tuning::{CHECK_SHOW_TICKS, SHIPPED_BODY, STRIP_FADE_TICKS};
 use crate::{TICK_HZ, hud};
 
 /// The note on a Controls row whose edit was refused as reserved.
@@ -95,6 +95,9 @@ const PROMPT_COLOR: [u8; 4] = [255, 255, 255, 230];
 const STRIP_OFFSET_Y: f32 = -96.0;
 const STRIP_SIZE: f32 = 20.0;
 const STRIP_COLOR: [u8; 4] = [220, 220, 220, 230];
+/// The ammunition line's distance from the bottom right corner, in logical points, and its size.
+const AMMO_OFFSET: [f32; 2] = [-24.0, -24.0];
+const AMMO_SIZE: f32 = 24.0;
 /// The load icon's distance from the bottom left corner, in logical points. It is drawn at the
 /// strip's size.
 const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
@@ -114,6 +117,15 @@ fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
         hud::LoadIcon::White => [255, 255, 255, 230],
         hud::LoadIcon::Yellow => [255, 214, 51, 230],
         hud::LoadIcon::Red => [230, 51, 51, 230],
+    }
+}
+
+/// The colour the ammunition line is drawn in.
+fn ammo_color(colour: hud::AmmoColour) -> [u8; 4] {
+    match colour {
+        hud::AmmoColour::White => [255, 255, 255, 230],
+        hud::AmmoColour::Yellow => [255, 214, 51, 230],
+        hud::AmmoColour::Red => [230, 51, 51, 230],
     }
 }
 
@@ -1388,6 +1400,14 @@ pub struct SearchlightGame {
     strip_ticks_left: u32,
     /// Outlines of every character's hit volumes are drawn; session state, off at every launch.
     hit_volumes: bool,
+    /// How the player reads their ammunition.
+    ammo_readout: hud::AmmoReadout,
+    /// Whether a reading takes its band's colour.
+    colour_coding: bool,
+    /// The last magazine check, shown while `check_ticks_left` runs.
+    check_reading: Option<MagazineReading>,
+    /// Ticks the last check's reading stays up.
+    check_ticks_left: u32,
 }
 
 impl SearchlightGame {
@@ -1429,7 +1449,27 @@ impl SearchlightGame {
             refused: None,
             strip_ticks_left: 0,
             hit_volumes: false,
+            ammo_readout: hud::AmmoReadout::CheckPips,
+            colour_coding: true,
+            check_reading: None,
+            check_ticks_left: 0,
         }
+    }
+
+    /// The ammunition line the HUD shows now: the constant counter while it is the readout, or a
+    /// check's reading for the ticks it stays up; `None` when nothing shows.
+    fn ammo_text(&self) -> Option<hud::AmmoText> {
+        if self.screen != Screen::Playing {
+            return None;
+        }
+        if self.ammo_readout == hud::AmmoReadout::Counter {
+            return Some(hud::AmmoText {
+                text: hud::counter_text(&self.mode.sim().magazine_reading()),
+                colour: hud::AmmoColour::White,
+            });
+        }
+        let reading = self.check_reading.filter(|_| self.check_ticks_left > 0)?;
+        hud::check_text(&reading, self.ammo_readout, self.colour_coding)
     }
 
     #[must_use]
@@ -1946,11 +1986,15 @@ impl SearchlightGame {
             crosshair_opacity: opacity,
             head_bob: self.head_bob,
             load_time: self.load_time.unwrap_or(LoadTime::DEFAULT),
+            ammo_readout: self.ammo_readout,
+            colour_coding: self.colour_coding,
         }
     }
 
     /// Makes `rows` live.
     fn apply_game_rows(&mut self, rows: GameRows) {
+        self.ammo_readout = rows.ammo_readout;
+        self.colour_coding = rows.colour_coding;
         self.head_bob = rows.head_bob;
         self.load_time = Some(rows.load_time);
         self.stage.set_view_rows(rows.fov, rows.crosshair_opacity);
@@ -1974,6 +2018,18 @@ impl SearchlightGame {
         }
         if let Some(&ms) = values.get(LoadTime::KEY) {
             rows.load_time = LoadTime::clamped(ms);
+        }
+        if let Some(readout) = values
+            .get(hud::AmmoReadout::KEY)
+            .and_then(|&position| hud::AmmoReadout::from_position(position))
+        {
+            rows.ammo_readout = readout;
+        }
+        if let Some(on) = values
+            .get(GameRows::COLOUR_CODING_KEY)
+            .and_then(|&position| GameRows::colour_coding_from_position(position))
+        {
+            rows.colour_coding = on;
         }
         self.apply_game_rows(rows);
         if let Some(saved) = &mut self.debug_settings
@@ -2279,6 +2335,16 @@ impl SearchlightGame {
         }
         if live {
             texts.push(stance_marker(sim.player_stance()));
+            if let Some(ammo) = self.ammo_text() {
+                texts.push(ScreenText {
+                    text: ammo.text,
+                    anchor: Anchor::BottomRight,
+                    offset: AMMO_OFFSET,
+                    size: AMMO_SIZE,
+                    color: ammo_color(ammo.colour),
+                    clip: None,
+                });
+            }
         }
         if let Some(sheet) = sheet
             .as_ref()
@@ -2564,6 +2630,7 @@ impl Game for SearchlightGame {
         self.previous_kick = self.mode.sim().player_kick();
         let was_dead = self.mode.sim().player_body().is_dead();
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
+        self.check_ticks_left = self.check_ticks_left.saturating_sub(1);
         let dt = ctx.tick_length.as_secs_f32();
         self.mode.tick(command, dt);
         self.previous_bob = self.bob;
@@ -2588,6 +2655,7 @@ impl Game for SearchlightGame {
             self.bob = Bob::REST;
             self.stage.status.clear();
             self.strip_ticks_left = 0;
+            self.check_ticks_left = 0;
         }
         // A dead player's rounds are frozen and a restart numbers rounds from 0 again, so the
         // tracers of either end rather than keep a trace to place.
@@ -2680,6 +2748,9 @@ impl Game for SearchlightGame {
             self.window_mode_applied(mode);
         }
         self.stage.weapon_name = self.mode.sim().held_weapon_name().to_owned();
+        if self.screen != Screen::Playing {
+            self.check_ticks_left = 0;
+        }
         for feedback in feedback {
             if let Feedback::PlayerHit { from, .. } = feedback {
                 let player = self.mode.sim().player();
@@ -2688,6 +2759,16 @@ impl Game for SearchlightGame {
             }
             if hud::shows_strip(&feedback) {
                 self.strip_ticks_left = STRIP_FADE_TICKS;
+            }
+            if let Feedback::MagazineCheck(reading) = &feedback {
+                // Only a check under a Check style is shown; switching style must not reveal
+                // one made under the counter or None.
+                let shown = matches!(
+                    self.ammo_readout,
+                    hud::AmmoReadout::CheckPips | hud::AmmoReadout::CheckWords
+                );
+                self.check_reading = shown.then_some(*reading);
+                self.check_ticks_left = if shown { CHECK_SHOW_TICKS } else { 0 };
             }
             self.stage.react(&feedback, ctx.audio());
         }
@@ -4805,6 +4886,365 @@ mod tests {
         assert!(just_before.is_some(), "hidden one tick early");
         assert_eq!(at_the_fade, None, "still showing at the fade time");
         assert_eq!(long_after, None);
+    }
+
+    /// A game whose rifle holds a magazine of 14 of 30 rounds and a chambered round, reading
+    /// `readout` with colour coding `colour_coding`.
+    fn game_reading(readout: hud::AmmoReadout, colour_coding: bool) -> SearchlightGame {
+        game_reading_with(15, readout, colour_coding)
+    }
+
+    /// [`game_reading`] with a 30-round magazine of `loaded` rounds, one of which is chambered.
+    fn game_reading_with(
+        loaded: u32,
+        readout: hud::AmmoReadout,
+        colour_coding: bool,
+    ) -> SearchlightGame {
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, loaded)), vec![]),
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let rows = GameRows {
+            ammo_readout: readout,
+            colour_coding,
+            ..game.game_rows()
+        };
+        game.apply_game_rows(rows);
+        game
+    }
+
+    /// Ticks `game` through one magazine check and draws the frame that sees it.
+    fn check_the_magazine(game: &mut SearchlightGame, clock: &mut GameClock) {
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(game, clock, &check);
+        draw_frame(game, &mut SettingsRenderer::default());
+    }
+
+    fn ammo_words(game: &SearchlightGame) -> Option<String> {
+        game.ammo_text().map(|shown| shown.text)
+    }
+
+    #[test]
+    fn the_counter_reads_13_plus_1_after_a_shot_and_a_check_adds_nothing() {
+        let mut game = game_reading(hud::AmmoReadout::Counter, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &fire);
+        idle_ticks(&mut game, &mut clock, 3);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        let after_the_shot = game.ammo_text();
+
+        check_the_magazine(&mut game, &mut clock);
+        let after_the_check = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS + 10);
+        let long_after = game.ammo_text();
+
+        assert_eq!(
+            after_the_shot.as_ref().map(|shown| shown.text.as_str()),
+            Some("13 + 1")
+        );
+        assert_eq!(after_the_check, after_the_shot, "a check adds nothing");
+        assert_eq!(long_after, after_the_shot, "the counter stays on screen");
+    }
+
+    #[test]
+    fn a_check_reading_clears_after_check_show_ticks() {
+        let mut game = game_reading(hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let before = game.ammo_text();
+
+        check_the_magazine(&mut game, &mut clock);
+        let shown = ammo_words(&game);
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 1);
+        let just_before = ammo_words(&game);
+        idle_ticks(&mut game, &mut clock, 1);
+        let at_the_end = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, 30);
+        let long_after = game.ammo_text();
+
+        assert_eq!(before, None, "nothing shows before a check");
+        assert_eq!(shown.as_deref(), Some("•••○○○ +"));
+        assert_eq!(
+            just_before.as_deref(),
+            Some("•••○○○ +"),
+            "hidden one tick early"
+        );
+        assert_eq!(at_the_end, None, "still showing at the time");
+        assert_eq!(long_after, None);
+    }
+
+    #[test]
+    fn a_second_check_renews_the_reading_time_in_full() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 40);
+
+        check_the_magazine(&mut game, &mut clock);
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 1);
+        let just_before = ammo_words(&game);
+        idle_ticks(&mut game, &mut clock, 1);
+        let at_the_end = game.ammo_text();
+
+        assert_eq!(just_before.as_deref(), Some("About half + 1"));
+        assert_eq!(at_the_end, None, "the times added up");
+    }
+
+    #[test]
+    fn a_words_check_reads_yellow_with_colour_coding_and_white_without() {
+        let mut coded = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut plain = game_reading(hud::AmmoReadout::CheckWords, false);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+
+        check_the_magazine(&mut coded, &mut clock);
+        check_the_magazine(&mut plain, &mut clock);
+
+        assert_eq!(
+            coded.ammo_text(),
+            Some(hud::AmmoText {
+                text: "About half + 1".to_owned(),
+                colour: hud::AmmoColour::Yellow,
+            })
+        );
+        assert_eq!(
+            plain.ammo_text(),
+            Some(hud::AmmoText {
+                text: "About half + 1".to_owned(),
+                colour: hud::AmmoColour::White,
+            })
+        );
+    }
+
+    #[test]
+    fn a_check_under_none_shows_nothing() {
+        let mut game = game_reading(hud::AmmoReadout::None, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+
+        check_the_magazine(&mut game, &mut clock);
+        let under_none = game.ammo_text();
+        let rows = GameRows {
+            ammo_readout: hud::AmmoReadout::CheckWords,
+            ..game.game_rows()
+        };
+        game.apply_game_rows(rows);
+        check_the_magazine(&mut game, &mut clock);
+
+        assert_eq!(under_none, None);
+        assert_eq!(ammo_words(&game).as_deref(), Some("About half + 1"));
+    }
+
+    #[test]
+    fn game_settings_applied_with_ammo_readout_1_and_colour_coding_1_reads_words_in_white() {
+        let mut game = game_reading(hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let values = BTreeMap::from([
+            ("ammo_readout".to_owned(), 1),
+            ("colour_coding".to_owned(), 1),
+        ]);
+
+        game.game_settings_applied(&values);
+        check_the_magazine(&mut game, &mut clock);
+
+        assert_eq!(
+            game.ammo_text(),
+            Some(hud::AmmoText {
+                text: "About half + 1".to_owned(),
+                colour: hud::AmmoColour::White,
+            })
+        );
+        assert_eq!(game.game_rows().ammo_readout, hud::AmmoReadout::CheckWords);
+        assert!(!game.game_rows().colour_coding);
+    }
+
+    #[test]
+    fn a_check_made_under_the_counter_is_not_shown_by_switching_to_a_check_style() {
+        let mut game = game_reading(hud::AmmoReadout::Counter, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        game.game_settings_applied(&BTreeMap::from([("ammo_readout".to_owned(), 0)]));
+        idle_ticks(&mut game, &mut clock, 1);
+
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_check_made_under_none_is_not_shown_by_switching_to_words() {
+        let mut game = game_reading(hud::AmmoReadout::None, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        game.game_settings_applied(&BTreeMap::from([("ammo_readout".to_owned(), 1)]));
+
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_colour_coding_position_no_option_has_leaves_the_setting_alone() {
+        for before in [true, false] {
+            let mut game = game_reading(hud::AmmoReadout::CheckWords, before);
+
+            game.game_settings_applied(&BTreeMap::from([("colour_coding".to_owned(), 2)]));
+            game.game_settings_applied(&BTreeMap::from([("colour_coding".to_owned(), -1)]));
+
+            assert_eq!(game.game_rows().colour_coding, before, "before {before}");
+        }
+    }
+
+    #[test]
+    fn a_restart_hides_a_check_reading_the_last_life_left_up() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+        let showing = game.ammo_text().is_some();
+        game.mode.sim_mut().kill_player();
+        idle_ticks(&mut game, &mut clock, 1);
+        let restart = SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        };
+
+        tick_with(&mut game, &mut clock, &restart);
+
+        assert!(showing, "no reading to take away");
+        assert!(
+            !game.sim().player_body().is_dead(),
+            "the restart did not run"
+        );
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_check_reading_does_not_come_back_after_leaving_play_within_the_window() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+        let showing = game.ammo_text().is_some();
+
+        game.screen = Screen::Paused;
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        game.screen = Screen::Playing;
+
+        assert!(showing, "no reading to take away");
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn game_settings_applied_without_the_ammo_rows_keeps_them() {
+        let mut game = game_reading(hud::AmmoReadout::Counter, false);
+
+        game.game_settings_applied(&BTreeMap::from([("fov".to_owned(), 60)]));
+
+        assert_eq!(game.game_rows().ammo_readout, hud::AmmoReadout::Counter);
+        assert!(!game.game_rows().colour_coding);
+    }
+
+    /// The ammunition screen text bottom right in `colour`.
+    fn ammo_screen_text(text: &str, colour: [u8; 4]) -> ScreenText {
+        ScreenText {
+            text: text.to_owned(),
+            anchor: Anchor::BottomRight,
+            offset: AMMO_OFFSET,
+            size: AMMO_SIZE,
+            color: colour,
+            clip: None,
+        }
+    }
+
+    const WHITE: [u8; 4] = [255, 255, 255, 230];
+    const YELLOW: [u8; 4] = [255, 214, 51, 230];
+    const RED: [u8; 4] = [230, 51, 51, 230];
+
+    #[test]
+    fn a_words_check_is_painted_bottom_right_in_its_band_colour() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let before = painted(&mut game);
+        check_the_magazine(&mut game, &mut clock);
+
+        let paint = painted(&mut game);
+
+        let expected = painted_texts(vec![
+            load_text(hud::LoadIcon::White),
+            ammo_screen_text("About half + 1", YELLOW),
+        ]);
+        assert!(expected.as_ref().is_some_and(|meshes| !meshes.is_empty()));
+        assert_eq!(paint, expected);
+        assert_ne!(paint, before, "the check painted nothing");
+        assert_ne!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("About half + 1", WHITE),
+            ]),
+            "the reading is not yellow"
+        );
+    }
+
+    #[test]
+    fn a_pips_check_is_painted_in_red_when_almost_empty() {
+        let mut game = game_reading_with(5, hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        let paint = painted(&mut game);
+
+        assert_eq!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("•○○○○○ +", RED),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_counter_is_painted_bottom_right_in_white_whatever_the_band() {
+        let mut game = game_reading_with(5, hud::AmmoReadout::Counter, true);
+
+        let paint = painted(&mut game);
+
+        assert_eq!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("4 + 1", WHITE),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_inventory_magazine_row_reads_14_of_30_with_the_readout_none() {
+        let game = game_reading(hud::AmmoReadout::None, true);
+
+        let lists = game.inventory_lists();
+
+        let weapons = lists
+            .lists
+            .iter()
+            .find(|list| list.id == inventory::WEAPONS)
+            .expect("the weapons list is on the inventory screen");
+        assert!(
+            weapons
+                .rows
+                .iter()
+                .any(|row| row.label.contains("Magazine 14/30")),
+            "{:?}",
+            weapons
+                .rows
+                .iter()
+                .map(|row| &row.label)
+                .collect::<Vec<_>>()
+        );
     }
 
     /// What a fresh shell paints for the rig strip reading `text`, on a twin game's shell.

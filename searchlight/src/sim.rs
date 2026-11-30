@@ -290,7 +290,7 @@ pub enum Feedback {
         point: Vec3,
     },
     /// The player checked the magazine.
-    MagazineLevel(MagazineLevel),
+    MagazineCheck(MagazineReading),
     /// A reload finished.
     ReloadDone,
     /// The enemy numbered `target` fired a shot.
@@ -1291,9 +1291,8 @@ impl SearchlightSim {
         // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
         self.step_accuracy(dt);
         if command.check {
-            self.outbox.push(Feedback::MagazineLevel(
-                self.loadout.held_weapon().magazine().level(),
-            ));
+            self.outbox
+                .push(Feedback::MagazineCheck(self.magazine_reading()));
         }
 
         self.fire_enemies(&firing, command.god_mode);
@@ -2942,6 +2941,13 @@ impl SearchlightSim {
         self.loadout.rifle()
     }
 
+    /// What a check of the weapon in hand reads now: its magazine's band, pips and rounds, and
+    /// whether a round is chambered.
+    pub fn magazine_reading(&self) -> MagazineReading {
+        let held = self.loadout.held_weapon();
+        MagazineReading::of(Some(held.magazine()), held.is_chambered())
+    }
+
     /// The rig the player reloads from.
     pub fn rig(&self) -> &Rig {
         self.loadout.rig()
@@ -3612,10 +3618,19 @@ mod tests {
         let full = run(&mut sim, &[check()]);
         let after_shot = run(&mut sim, &[pull(), idle(), idle(), check()]);
 
-        assert_eq!(full, [vec![Feedback::MagazineLevel(MagazineLevel::Full)]]);
+        assert_eq!(
+            full,
+            [vec![Feedback::MagazineCheck(MagazineReading::of(
+                Some(&mag(30, 30)),
+                true
+            ))]]
+        );
         assert_eq!(
             after_shot.last().expect("four ticks ran"),
-            &[Feedback::MagazineLevel(MagazineLevel::MostlyFull)]
+            &[Feedback::MagazineCheck(MagazineReading::of(
+                Some(&mag(30, 29)),
+                true
+            ))]
         );
     }
 
@@ -3625,8 +3640,30 @@ mod tests {
 
         let ticks = run(&mut sim, &[check()]);
 
-        assert_eq!(ticks, [vec![Feedback::MagazineLevel(MagazineLevel::Empty)]]);
+        assert_eq!(
+            ticks,
+            [vec![Feedback::MagazineCheck(MagazineReading::of(
+                Some(&mag(30, 0)),
+                true
+            ))]]
+        );
         assert!(sim.rifle().is_chambered());
+    }
+
+    #[test]
+    fn checking_a_magazine_fired_dry_reports_an_empty_chamber() {
+        let mut sim = arena_sim(rifle_with(1), vec![]);
+
+        let ticks = run(&mut sim, &[pull(), idle(), check()]);
+
+        assert!(!sim.rifle().is_chambered());
+        assert_eq!(
+            ticks.last().expect("three ticks ran"),
+            &[Feedback::MagazineCheck(MagazineReading::of(
+                Some(&mag(30, 0)),
+                false
+            ))]
+        );
     }
 
     fn charging_sim(
@@ -15454,12 +15491,12 @@ mod adversarial_tests {
             },
             DT,
         );
-        let Some(Feedback::MagazineLevel(before)) = reference.drain_feedback().pop() else {
+        let Some(Feedback::MagazineCheck(before)) = reference.drain_feedback().pop() else {
             panic!("the reference check reported no level");
         };
         assert_ne!(
-            before,
-            MagazineLevel::Full,
+            before.band(),
+            Some(MagazineLevel::Full),
             "the test needs a non-full pre-reload magazine"
         );
         let mut sim = SearchlightSim::new(
@@ -15492,7 +15529,7 @@ mod adversarial_tests {
             ],
         );
 
-        assert_eq!(ticks[0], [Feedback::Fired, Feedback::MagazineLevel(before)]);
+        assert_eq!(ticks[0], [Feedback::Fired, Feedback::MagazineCheck(before)]);
         assert!(ticks[1..10].iter().all(Vec::is_empty), "{ticks:?}");
         assert_eq!(ticks[10], [Feedback::ReloadDone]);
         assert_eq!(sim.rifle().magazine(), &mag(30, 30));
@@ -15517,7 +15554,7 @@ mod adversarial_tests {
             vec![
                 Feedback::Fired,
                 Feedback::ReloadDone,
-                Feedback::MagazineLevel(MagazineLevel::Full),
+                Feedback::MagazineCheck(MagazineReading::of(Some(&mag(30, 30)), true)),
             ]
         );
     }

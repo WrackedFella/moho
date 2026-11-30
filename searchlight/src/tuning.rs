@@ -120,6 +120,9 @@ pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {
 /// Ticks the rig strip stays up after a reload or switch.
 pub const STRIP_FADE_TICKS: u32 = 180;
 
+/// Ticks a magazine check's reading stays up: 2 s.
+pub const CHECK_SHOW_TICKS: u32 = 120;
+
 /// Ticks one round takes to load from an ammo box: 0.75 s.
 pub const LOAD_TICKS: u32 = 45;
 
