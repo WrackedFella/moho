@@ -21,6 +21,9 @@ on:
         required: false
         default: "1"
 
+# The chain reads the issue number from the run name to count slots (scripts/chain.sh).
+run-name: Claude #${{ github.event.issue.number || inputs.issue }}
+
 permissions:
   contents: write
   pull-requests: write
@@ -60,6 +63,9 @@ jobs:
         id: claude
         env:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          # devflow's hooks (step-check, bash-guard) append each decision here; the step below
+          # prints it, because the job summary is lost once the action's report fills 1 MiB.
+          DEVFLOW_HOOK_LOG: ${{ runner.temp }}/devflow-hooks.log
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -74,6 +80,13 @@ jobs:
             --allowedTools "Bash(gh issue:*),Bash(gh api:*),Bash(git log:*),Bash(git show:*),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/card *),Edit,Write,Task,Skill"
       # The action hides the run's output, so a denial shows only as a count. List what was
       # denied, so the allow-list can be tuned from evidence.
+      - name: Print hook decisions
+        if: always()
+        env:
+          DEVFLOW_HOOK_LOG: ${{ runner.temp }}/devflow-hooks.log
+        run: |
+          echo "### Hook decisions"
+          if [ -s "$DEVFLOW_HOOK_LOG" ]; then cat "$DEVFLOW_HOOK_LOG"; else echo "- none: no devflow hook wrote a line"; fi
       - name: List denied commands
         if: always()
         env:
@@ -147,6 +160,9 @@ jobs:
           # The run ends when the main agent stops, so a background subagent is killed
           # mid-task. Subagents must run in the foreground.
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          # devflow's hooks (step-check, bash-guard) append each decision here; the step below
+          # prints it, because the job summary is lost once the action's report fills 1 MiB.
+          DEVFLOW_HOOK_LOG: ${{ runner.temp }}/devflow-hooks.log
           # Telemetry pilot. Metrics and API events only; the content gates
           # (OTEL_LOG_USER_PROMPTS, OTEL_LOG_TOOL_DETAILS, ...) stay unset because the repository
           # is public. Short runs flush on a short interval; cumulative suits Prometheus backends.
@@ -181,10 +197,17 @@ jobs:
             --max-turns 200
             --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. Never end your turn with a status message: after a skill or subagent returns, continue with the next step. Stop only after the final report, or after pausing with a comment and the agent-paused label."
             --add-dir /home/runner/.claude/plugins/cache /tmp
-            --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh issue:*),Bash(gh pr:*),Bash(gh api:*),Bash(gh run list:*),Bash(gh run view:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(rg:*),Bash(grep:*),Bash(jq:*),Bash(mkdir:*),Bash(rm:*),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/board *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-facts *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/intake-agree *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/test-guard *),Edit,Write,Task,SendMessage,Skill"
+            --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh issue:*),Bash(gh pr:*),Bash(gh api:*),Bash(gh run list:*),Bash(gh run view:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(rg:*),Bash(grep:*),Bash(jq:*),Bash(mkdir:*),Bash(rm:*),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/board *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-facts *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/intake-agree *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/test-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs *),Edit,Write,Task,SendMessage,Skill"
             --disallowedTools "Bash(rm -r:*),Bash(rm -R:*),Bash(rm -rf:*),Bash(rm -fr:*),Bash(rm -Rf:*),Bash(rm -fR:*),Bash(rm --recursive:*),Bash(git push --force:*),Bash(git push -f:*),Bash(git push --force-with-lease:*),Bash(git push --delete:*),Bash(git push -d:*),Bash(git push origin --force:*),Bash(git push origin -f:*),Bash(git push origin --force-with-lease:*),Bash(git push origin --delete:*),Bash(git push origin -d:*),Bash(git push -u origin --force:*),Bash(git push -u origin -f:*),Bash(gh pr merge:*)"
       # The action hides the run's output, so a denial shows only as a count. List what was
       # denied, so the allow-list can be tuned from evidence.
+      - name: Print hook decisions
+        if: always()
+        env:
+          DEVFLOW_HOOK_LOG: ${{ runner.temp }}/devflow-hooks.log
+        run: |
+          echo "### Hook decisions"
+          if [ -s "$DEVFLOW_HOOK_LOG" ]; then cat "$DEVFLOW_HOOK_LOG"; else echo "- none: no devflow hook wrote a line"; fi
       - name: List denied commands
         if: always()
         env:
