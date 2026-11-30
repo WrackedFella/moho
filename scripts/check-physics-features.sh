@@ -19,7 +19,6 @@ fi
 
 failed=0
 for crate in rapier3d parry3d; do
-    # One line per resolved node of the crate: "true" when it has the feature, else "false".
     results="$(jq -r --arg name "$crate" '
         [.packages[] | select(.name == $name) | .id] as $ids
         | .resolve.nodes[]
