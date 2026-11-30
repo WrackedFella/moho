@@ -586,6 +586,110 @@ fn egui_lone_modifier_while_listening_binds_the_row() {
     assert!(!menu.is_listening());
 }
 
+const SPRINT_THUMB: Binding = Binding::pad(PadInput::Button(PadButton::LeftThumb));
+
+fn modifier_frame(menu: &mut SettingsMenu, ctx: &egui::Context, modifiers: egui::Modifiers) {
+    let input = egui::RawInput {
+        events: vec![egui::Event::ModifiersChanged(modifiers)],
+        ..Default::default()
+    };
+    run_ui(ctx, input, |ui| {
+        menu.render(ui);
+    });
+}
+
+/// Move Forward rebinding, Shift pressed (Sprint holds it), released, then Alt pressed.
+fn shift_then_stray_alt() -> SettingsMenu {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let ctx = egui::Context::default();
+    menu.start_listening(0);
+
+    modifier_frame(&mut menu, &ctx, egui::Modifiers::SHIFT);
+    modifier_frame(&mut menu, &ctx, egui::Modifiers::NONE);
+    modifier_frame(&mut menu, &ctx, egui::Modifiers::ALT);
+
+    menu
+}
+
+fn assert_bindings_unchanged(menu: &SettingsMenu) {
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::key(Key::Shift), SPRINT_THUMB]
+    );
+}
+
+fn nothing_bound_to_alt(menu: &SettingsMenu) -> bool {
+    (0..ROW_ACTIONS.len()).all(|i| !menu.get_staged_binding(i).contains(&Binding::key(Key::Alt)))
+}
+
+/// A conflicting key names itself and its holder, and ends listening, for a modifier and a plain key.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let mut shift = SettingsMenu::with_prefs(Prefs::default());
+    let ctx = egui::Context::default();
+    shift.start_listening(0);
+    modifier_frame(&mut shift, &ctx, egui::Modifiers::SHIFT);
+
+    let mut s = SettingsMenu::with_prefs(Prefs::default());
+    s.start_listening(0);
+    render_frame(&mut s, vec![key_event(egui::Key::S, true)]);
+
+    assert_eq!(shift.conflict_modal().conflict_key_name(), "Sprint");
+    assert_eq!(shift.conflict_modal().conflict_binding_desc(), "Shift");
+    assert!(!shift.is_listening());
+    assert_eq!(s.conflict_modal().conflict_key_name(), "Move Back");
+    assert_eq!(s.conflict_modal().conflict_binding_desc(), "S");
+    assert!(!s.is_listening());
+}
+
+/// A key pressed while the conflict prompt is open binds nothing.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let menu = shift_then_stray_alt();
+
+    assert_bindings_unchanged(&menu);
+    assert!(nothing_bound_to_alt(&menu));
+    assert!(!menu.is_listening());
+}
+
+/// Confirming applies the prompted key only, not the stray one.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = shift_then_stray_alt();
+
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    assert_bindings_unchanged(&menu);
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(menu.get_staged_binding(6), [SPRINT_THUMB]);
+    assert!(nothing_bound_to_alt(&menu));
+}
+
+/// Cancelling after a stray key leaves every binding as it was and nothing listening.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = shift_then_stray_alt();
+
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_bindings_unchanged(&menu);
+    assert!(nothing_bound_to_alt(&menu));
+    assert!(!menu.is_listening());
+}
+
 /// Rebinding a row replaces its plain key and keeps its hold bindings, in the settings text too.
 #[test]
 fn rebinding_sprint_keeps_its_hold_bindings() {
