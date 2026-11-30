@@ -47,6 +47,11 @@ impl MineMarks {
         self.marks.contains_key(&pos)
     }
 
+    /// The pawn holding the mark on `pos`; `None` when the block is unmarked or the mark is free.
+    pub fn claimed_by(&self, pos: [i32; 3]) -> Option<PawnId> {
+        self.marks.get(&pos)?.claimed_by
+    }
+
     /// The marked blocks in key order.
     pub fn iter(&self) -> impl Iterator<Item = ([i32; 3], &MineMark)> {
         self.marks.iter().map(|(pos, mark)| (*pos, mark))
@@ -187,6 +192,22 @@ mod tests {
 
         assert!(!taken);
         assert!(free(&marks).is_empty());
+    }
+
+    #[test]
+    fn claimed_by_names_the_holder_and_a_re_marked_block_has_none() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.claim([1, 2, 3], PawnId(4));
+        let held = marks.claimed_by([1, 2, 3]);
+        marks.toggle([1, 2, 3]);
+        let after_cancel = marks.claimed_by([1, 2, 3]);
+        marks.toggle([1, 2, 3]);
+
+        assert_eq!(held, Some(PawnId(4)));
+        assert_eq!(after_cancel, None);
+        assert_eq!(marks.claimed_by([1, 2, 3]), None, "a fresh mark is free");
+        assert_eq!(marks.claimed_by([9, 9, 9]), None);
     }
 
     #[test]

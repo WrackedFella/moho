@@ -104,7 +104,11 @@ pub fn step(
         return JobAction::Wait;
     };
     let key = mark.to_array();
-    if !marks.contains(key) || !exposed(grid, mark) {
+    // A mark cancelled and set again is a new order that this pawn does not hold.
+    if marks.claimed_by(key) != Some(id) {
+        return JobAction::Wait;
+    }
+    if !exposed(grid, mark) {
         marks.release(key);
         return JobAction::Wait;
     }
@@ -829,5 +833,90 @@ mod tests {
             "the reachable mark starved behind the unreachable ones: {:?} after {later:?}",
             pawn.job
         );
+    }
+
+    #[test]
+    fn a_mark_cancelled_and_set_again_is_no_longer_the_pawns() {
+        let mut grid = flat();
+        let mut pawn = Pawn::default();
+        let mut marks = MineMarks::default();
+        marked(&mut grid, &mut marks, 9, 1, 0);
+        let walking = step(&mut pawn, ME, standing_in(0, 1, 0), &mut marks, &grid);
+        marks.toggle([9, 1, 0]);
+        marks.toggle([9, 1, 0]);
+
+        let after = step(&mut pawn, ME, standing_in(1, 1, 0), &mut marks, &grid);
+        let fresh = (pawn.job.clone(), unclaimed(&marks));
+        let again = step(&mut pawn, ME, standing_in(1, 1, 0), &mut marks, &grid);
+
+        assert!(matches!(walking, JobAction::Walk { .. }), "{walking:?}");
+        assert_eq!(
+            after,
+            JobAction::Wait,
+            "the claim was lost with the old mark"
+        );
+        assert_eq!(fresh.0, Job::Idle);
+        assert_eq!(fresh.1, [[9, 1, 0]], "the new mark is left free");
+        assert!(matches!(again, JobAction::Walk { .. }), "{again:?}");
+        assert_eq!(marks.claimed_by([9, 1, 0]), Some(ME), "claimed afresh");
+    }
+
+    #[test]
+    fn steer_turns_the_short_way_across_the_seam() {
+        let table = [
+            ("yaw 3.0 to bearing -3.0", 3.0, -3.0, 1.0),
+            ("yaw -3.0 to bearing 3.0", -3.0, 3.0, -1.0),
+        ];
+
+        for (case, yaw, bearing, sign) in table {
+            let walk = steer(facing(yaw), heading(bearing, 5.0));
+
+            assert!(walk.yaw_delta * sign > 0.0, "{case}: {}", walk.yaw_delta);
+            assert!(
+                walk.yaw_delta.abs() <= PER_TICK + 1e-6,
+                "{case}: {}",
+                walk.yaw_delta
+            );
+        }
+    }
+
+    #[test]
+    fn steer_toward_a_target_exactly_behind_turns_a_clamped_amount_and_does_not_walk() {
+        let walk = steer(facing(0.0), Vec3::new(0.0, 0.0, -5.0));
+
+        assert!(walk.yaw_delta.is_finite());
+        assert!(
+            (walk.yaw_delta.abs() - PER_TICK).abs() < 1e-5,
+            "{}",
+            walk.yaw_delta
+        );
+        assert_eq!(walk.forward, 0.0);
+    }
+
+    #[test]
+    fn a_dig_releases_the_claim_and_the_next_step_takes_the_mark_again() {
+        let mut grid = flat();
+        let mut pawn = Pawn::default();
+        let mut marks = MineMarks::default();
+        marked(&mut grid, &mut marks, 3, 1, 0);
+        let pose = standing_in(2, 1, 0);
+
+        let first = step(&mut pawn, ME, pose, &mut marks, &grid);
+        let after_first = (pawn.job.clone(), marks.claimed_by([3, 1, 0]));
+        let second = step(&mut pawn, ME, pose, &mut marks, &grid);
+
+        let block = BlockPos::new(3, 1, 0);
+        assert!(
+            matches!(first, JobAction::Dig { block: b, .. } if b == block),
+            "{first:?}"
+        );
+        assert_eq!(after_first, (Job::Idle, None));
+        assert!(
+            matches!(second, JobAction::Dig { block: b, .. } if b == block),
+            "{second:?}"
+        );
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(marks.claimed_by([3, 1, 0]), None, "no claim leaked");
+        assert!(marks.contains([3, 1, 0]), "no mark lost");
     }
 }
