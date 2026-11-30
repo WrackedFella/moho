@@ -836,6 +836,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_shipped_lean_refuses_the_sprint_so_a_held_sprint_moves_at_the_halved_jog() {
+        let sim = steady_sim(&forward(Some(LeanSide::Left), true));
+
+        let speed = ground_speed(&sim);
+
+        assert!(
+            (speed - 6.0 * 0.5).abs() < 0.01,
+            "sprint held while leaning moved at {speed} m/s, not the halved jog 3.0"
+        );
+    }
+
+    #[test]
+    fn the_shipped_sprint_ratio_stays_under_the_accuracy_cap_of_1_5() {
+        let config = shipped_config();
+
+        let ratio = config.sprint_speed / config.move_settings.max_speed;
+
+        assert!(
+            ratio < 1.5,
+            "sprint is {ratio} times the jog, past the accuracy cap of 1.5"
+        );
+    }
+
     fn start_and_enemy(gives: &[&str]) -> Result<SimConfig, KitLoadError> {
         let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
         let gives: Vec<ItemId> = gives.iter().map(|id| ItemId::new(*id)).collect();
