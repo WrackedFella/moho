@@ -71,13 +71,16 @@ impl MineMarks {
         let Some(mark) = self.marks.get_mut(&pos) else {
             return false;
         };
-        match mark.claimed_by {
-            Some(holder) if holder != pawn => false,
-            _ => {
-                mark.claimed_by = Some(pawn);
-                true
-            }
+        let available = mark.claimed_by.is_none_or(|holder| holder == pawn);
+        if available {
+            mark.claimed_by = Some(pawn);
         }
+        available
+    }
+
+    /// The pawn holding the claim on `pos`; `None` when the block is unmarked or unclaimed.
+    pub fn claimed_by(&self, pos: [i32; 3]) -> Option<PawnId> {
+        self.marks.get(&pos)?.claimed_by
     }
 
     /// Frees the claim on `pos`; the mark stays. Does nothing for an unmarked block.

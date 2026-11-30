@@ -64,10 +64,10 @@ pub fn route(
         .into_iter()
         .find(|&cell| standable(grid, cell))?;
     let mut open = BinaryHeap::new();
-    let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::new();
-    let mut cost: HashMap<BlockPos, i32> = HashMap::new();
+    // Each reached cell with its cost so far and the cell it was reached from.
+    let mut reached: HashMap<BlockPos, (i32, BlockPos)> = HashMap::new();
     let mut seq = 0_u32;
-    cost.insert(start, 0);
+    reached.insert(start, (0, start));
     open.push(Reverse((
         0,
         manhattan(start, toward),
@@ -77,7 +77,7 @@ pub fn route(
     let mut expanded = 0;
     while let Some(Reverse((g, _, _, at))) = open.pop() {
         let at = BlockPos::from_array(at);
-        if cost.get(&at).is_some_and(|&best| best < g) {
+        if reached.get(&at).is_some_and(|&(best, _)| best < g) {
             continue;
         }
         if is_goal(at) {
@@ -85,7 +85,7 @@ pub fn route(
             let mut cursor = at;
             while cursor != start {
                 path.push(cursor);
-                cursor = came_from[&cursor];
+                cursor = reached[&cursor].1;
             }
             path.reverse();
             return Some(path);
@@ -96,9 +96,8 @@ pub fn route(
         expanded += 1;
         for next in neighbours(grid, at) {
             let next_cost = g + 1;
-            if cost.get(&next).is_none_or(|&best| next_cost < best) {
-                cost.insert(next, next_cost);
-                came_from.insert(next, at);
+            if reached.get(&next).is_none_or(|&(best, _)| next_cost < best) {
+                reached.insert(next, (next_cost, at));
                 seq += 1;
                 open.push(Reverse((
                     next_cost,

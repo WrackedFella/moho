@@ -3,8 +3,14 @@
 //! Handles per-tick game state updates and per-frame lighting and HUD data.
 
 use crate::App;
-use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk};
+use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk, publish_removal};
 use crate::app::input_state::Designation;
+use flagstone_game::controller::CameraMode;
+use flagstone_game::jobs::{JobAction, Pose, steer, step};
+use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::selection::PLAYER_PAWN;
+use glam::{IVec3, Vec3};
+use moho_core::events::AudioEvent;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -81,7 +87,7 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
-            if app.simulation.camera_mode() != flagstone_game::controller::CameraMode::FirstPerson {
+            if app.simulation.camera_mode() != CameraMode::FirstPerson {
                 self.run_pawn_job(app, dt);
             }
         }
@@ -106,65 +112,24 @@ impl FrameProcessor {
         else {
             return;
         };
-        let Some(light_system) = app.light_system.as_mut() else {
+        let Some(light_system) = app.light_system.as_ref() else {
             return;
         };
-        let pose = flagstone_game::jobs::Pose {
+        let pose = Pose {
             center: state.position,
             yaw: state.yaw,
         };
 
-        match flagstone_game::jobs::step(
+        match step(
             &mut app.pawn,
-            flagstone_game::selection::PLAYER_PAWN,
+            PLAYER_PAWN,
             pose,
             &mut app.colony.marks,
             light_system.grid(),
         ) {
-            flagstone_game::jobs::JobAction::Wait => {}
-            flagstone_game::jobs::JobAction::Walk { to } => {
-                let walk = flagstone_game::jobs::steer(pose, to);
-                let command = moho_physics::CharacterCommand {
-                    forward: walk.forward,
-                    yaw_delta: walk.yaw_delta,
-                    ..moho_physics::CharacterCommand::default()
-                };
-                if let Some(moved) =
-                    app.physics
-                        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
-                {
-                    app.simulation
-                        .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
-                }
-            }
-            flagstone_game::jobs::JobAction::Dig { block, aim } => {
-                let grid = light_system.grid_mut();
-                let direction = (aim - pose.center).normalize_or_zero();
-                let Some(outcome) = app.pawn.dig(
-                    grid,
-                    pose.center,
-                    direction,
-                    flagstone_game::pawn::MINE_REACH,
-                ) else {
-                    tracing::debug!(block = ?block, "Pawn dig found nothing to remove");
-                    return;
-                };
-                let chunk_size = grid.chunk_size();
-                if let Some(yield_) = outcome.yield_ {
-                    app.colony.deposit(yield_);
-                }
-                crate::app::event_loop::event_processor::publish_removal(
-                    &app.event_bus,
-                    chunk_size,
-                    &outcome,
-                );
-                app.event_bus
-                    .publish(moho_core::events::AudioEvent::PlaySoundAt {
-                        path: DIG_SOUND.to_string(),
-                        volume: DIG_VOLUME,
-                        position: outcome.block_pos.as_vec3() + glam::Vec3::splat(0.5),
-                    });
-            }
+            JobAction::Wait => {}
+            JobAction::Walk { to } => walk_pawn(app, pose, to, dt),
+            JobAction::Dig { block, aim } => dig_block(app, pose, block, aim),
         }
     }
 
@@ -452,7 +417,7 @@ impl FrameProcessor {
         let chunk_pos = [cp.x, cp.y, cp.z];
 
         let mode = app.simulation.camera_mode();
-        let is_fps = mode == flagstone_game::controller::CameraMode::FirstPerson;
+        let is_fps = mode == CameraMode::FirstPerson;
 
         let (yaw, _pitch) = app.simulation.yaw_pitch();
 
@@ -470,8 +435,7 @@ impl FrameProcessor {
             })
             .unwrap_or_default();
 
-        let mut hotbar: Vec<(u32, u32)> = app.pawn.inventory.iter().collect();
-        hotbar.sort_by_key(|(resource_id, _)| *resource_id);
+        let hotbar = app.pawn.inventory.sorted();
 
         // Only one tool exists today (`flagstone_game::tools::STARTING_TOOL`); the
         // label is a fixed string until a real tool-name lookup exists.
@@ -516,17 +480,55 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: {
-                let mut stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
-                stock.sort_by_key(|(resource_id, _)| *resource_id);
-                stock
-            },
+            colony_stock: app.colony.stock.sorted(),
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
             adapter.update_hud_data(data);
         }
     }
+}
+
+/// Moves the pawn's character one tick toward `to` at walking speed, and carries its new pose
+/// into the simulation so possession later resumes where it stands.
+fn walk_pawn(app: &mut App, pose: Pose, to: Vec3, dt: f32) {
+    let walk = steer(pose, to);
+    let command = moho_physics::CharacterCommand {
+        forward: walk.forward,
+        yaw_delta: walk.yaw_delta,
+        ..moho_physics::CharacterCommand::default()
+    };
+    if let Some(moved) = app
+        .physics
+        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+    {
+        app.simulation
+            .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+    }
+}
+
+/// Digs from the pawn's eye toward `aim` with the same mining action a possessed pawn uses:
+/// the yield joins the colony total, the removal is published like the player's, and the
+/// dig cue plays at the block.
+fn dig_block(app: &mut App, pose: Pose, block: IVec3, aim: Vec3) {
+    let Some(light_system) = app.light_system.as_mut() else {
+        return;
+    };
+    let grid = light_system.grid_mut();
+    let direction = (aim - pose.center).normalize_or_zero();
+    let Some(outcome) = app.pawn.dig(grid, pose.center, direction, MINE_REACH) else {
+        tracing::debug!(block = ?block, "Pawn dig found nothing to remove");
+        return;
+    };
+    if let Some(yield_) = outcome.yield_ {
+        app.colony.deposit(yield_);
+    }
+    publish_removal(&app.event_bus, grid.chunk_size(), &outcome);
+    app.event_bus.publish(AudioEvent::PlaySoundAt {
+        path: DIG_SOUND.to_string(),
+        volume: DIG_VOLUME,
+        position: outcome.block_pos.as_vec3() + Vec3::splat(0.5),
+    });
 }
 
 impl Default for FrameProcessor {
