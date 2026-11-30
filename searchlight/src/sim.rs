@@ -636,6 +636,9 @@ struct Target {
     under_fire: Option<Vec3>,
     /// Near misses taken since the last time this enemy was put under fire.
     near_misses: u32,
+    /// The clip playback of a living enemy in a sim with an enemy body. Simulation state
+    /// (ADR-0039); never a pose.
+    animator: Option<Animator>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -855,6 +858,8 @@ struct Spawns {
     bounds: FlightBounds,
     /// The body the player holds the rifle with, which starts its idle clip on every assemble.
     player_model: Option<Arc<moho_level::Model>>,
+    /// The body every enemy is drawn as, whose idle clip starts on every spawn.
+    enemy_model: Option<Arc<moho_level::Model>>,
 }
 
 impl PlayerBody {
@@ -928,7 +933,25 @@ fn new_target(
         enemy,
         under_fire: None,
         near_misses: 0,
+        animator: None,
     }
+}
+
+/// The playback of enemy `number` standing: `rifle_idle` looping, its aim chain on the spine
+/// bones `model` has, started `number` times 0.618 of the clip into it so enemies do not breathe
+/// in step.
+///
+/// # Panics
+/// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+fn new_enemy_animator(model: &moho_level::Model, number: u16) -> Animator {
+    let idle = crate::fp_body::clip_name(HeldClip::Idle);
+    let base = ClipPlayer::new(model, idle, Playback::Loop)
+        .unwrap_or_else(|error| panic!("the enemy body was checked for {idle}: {error}"));
+    let duration = model.clips()[base.clip()].duration();
+    let mut animator = Animator::new(base);
+    animator.set_aim_chain(crate::fp_body::aim_chain(model));
+    animator.advance(model, f32::from(number) * 0.618 * duration);
+    animator
 }
 
 impl SearchlightSim {
@@ -957,6 +980,7 @@ impl SearchlightSim {
                 FLIGHT_MARGIN,
             ),
             player_model: None,
+            enemy_model: None,
         };
         Self::assemble(world, spawns, config)
     }
@@ -979,14 +1003,22 @@ impl SearchlightSim {
                 let group = groups.add(vec![(MemberId(target_number(index)), grade)]);
                 (spawns.route.as_slice(), grade, group)
             });
-            targets.push(new_target(
+            let is_enemy = enemy.is_some();
+            let mut target = new_target(
                 &mut world,
                 index,
                 spawn,
                 enemy,
                 config.body,
                 standing_or_crouching_only(config.character_body),
-            ));
+            );
+            if is_enemy {
+                target.animator = spawns
+                    .enemy_model
+                    .as_deref()
+                    .map(|model| new_enemy_animator(model, target_number(index)));
+            }
+            targets.push(target);
         }
         // Index the new hit volumes so the first tick's rays can strike them.
         world.step(SETTLE_DT);
@@ -1067,15 +1099,70 @@ impl SearchlightSim {
 
     /// This sim with every enemy, now and from a spawn or restart on, drawn as `model`, a rigged
     /// humanoid with the clips `rifle_idle`, `rifle_walk` and `death`.
+    ///
+    /// # Panics
+    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
     #[must_use]
-    pub fn with_enemy_body(self, _model: Arc<moho_level::Model>) -> Self {
+    pub fn with_enemy_body(mut self, model: Arc<moho_level::Model>) -> Self {
+        self.origin.0.enemy_model = Some(Arc::clone(&model));
+        for (index, target) in self.targets.iter_mut().enumerate() {
+            if target.handle.is_some() && target.enemy.is_some() {
+                target.animator = Some(new_enemy_animator(&model, target_number(index)));
+            }
+        }
         self
     }
 
     /// The playback state of enemy `index` (enemy order); `None` for a sim with no enemy body, a
     /// dead enemy or no such enemy.
-    pub fn enemy_animator(&self, _index: usize) -> Option<&Animator> {
-        None
+    pub fn enemy_animator(&self, index: usize) -> Option<&Animator> {
+        self.targets
+            .get(self.dummy_count + index)?
+            .animator
+            .as_ref()
+    }
+
+    /// Advances every enemy's and every dead body's clips by `dt`, before the tick's commands
+    /// (the [`Animator`] tick order).
+    fn advance_enemy_bodies(&mut self, dt: f32) {
+        let Some(model) = self.origin.0.enemy_model.as_deref() else {
+            return;
+        };
+        for animator in self
+            .targets
+            .iter_mut()
+            .filter_map(|target| target.animator.as_mut())
+        {
+            animator.advance(model, dt);
+        }
+        for animator in self
+            .bodies
+            .values_mut()
+            .filter_map(|body| body.animator.as_mut())
+        {
+            animator.advance(model, dt);
+        }
+    }
+
+    /// Plays the clip each living enemy's ground speed calls for and pitches its body with its
+    /// aim, as the player's body is.
+    fn pose_enemy_bodies(&mut self) {
+        let Some(model) = self.origin.0.enemy_model.as_deref() else {
+            return;
+        };
+        let tuning = self.held_body_tuning;
+        for target in &mut self.targets {
+            let (Some(handle), Some(animator)) = (target.handle, target.animator.as_mut()) else {
+                continue;
+            };
+            let state = self
+                .world
+                .character(handle)
+                .expect("a living enemy is in the world");
+            let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
+            crate::fp_body::play_for_speed(model, animator, speed, &tuning);
+            animator.set_aim_pitch(body_pitch(state.pitch, &tuning));
+        }
     }
 
     /// The player's body posed as of the last tick; `None` for a sim with no player body.
@@ -1137,6 +1224,7 @@ impl SearchlightSim {
             return;
         }
         self.advance_player_body(dt);
+        self.advance_enemy_bodies(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
         let movement = self.stance_input.command(command, self.is_standing());
@@ -1165,6 +1253,7 @@ impl SearchlightSim {
         self.apply_player_volumes();
         self.world.step(dt);
         self.pose_player_body();
+        self.pose_enemy_bodies();
         self.step_lean(command.lean, dt);
         self.step_rounds(command.round_gravity.gravity(), dt);
 
@@ -1827,6 +1916,7 @@ impl SearchlightSim {
             let command = CharacterCommand {
                 forward: intent.forward,
                 yaw_delta: intent.yaw_delta,
+                pitch_delta: intent.pitch_delta,
                 ..CharacterCommand::default()
             };
             self.world
@@ -1949,17 +2039,24 @@ impl SearchlightSim {
             if let Some(handle) = target.handle.take() {
                 let number = u16::try_from(index).expect("target numbers fit a u16");
                 let grade = target.enemy.map(|enemy| enemy.grade);
-                let centre = self
+                let state = self
                     .world
                     .character(handle)
-                    .expect("a living enemy is in the world")
-                    .position;
+                    .expect("a living enemy is in the world");
+                let dying = target.animator.take().and_then(|_| {
+                    self.origin.0.enemy_model.as_deref().map(|model| {
+                        let base = ClipPlayer::new(model, "death", Playback::Once).unwrap_or_else(
+                            |error| panic!("the enemy body was checked for death: {error}"),
+                        );
+                        Animator::new(base)
+                    })
+                });
                 self.bodies.insert(
                     number,
                     DeadBody {
-                        point: standing_floor(&self.body, centre),
-                        yaw: 0.0,
-                        animator: None,
+                        point: standing_floor(&self.body, state.position),
+                        yaw: state.yaw,
+                        animator: dying,
                         remains: self.origin.1.remains_for(grade).clone(),
                         grade,
                         searched: false,
@@ -2816,6 +2913,7 @@ impl SearchlightSim {
             nav: Arc::clone(&arena.nav),
             bounds: arena.flight_bounds(),
             player_model: None,
+            enemy_model: None,
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -2879,7 +2977,7 @@ impl SearchlightSim {
             .collect();
         let group = self.groups.add(members);
         for (&grade, &place) in grades.iter().zip(&places) {
-            let target = new_target(
+            let mut target = new_target(
                 &mut self.world,
                 self.targets.len(),
                 place,
@@ -2887,6 +2985,12 @@ impl SearchlightSim {
                 self.origin.1.body,
                 self.body,
             );
+            target.animator = self
+                .origin
+                .0
+                .enemy_model
+                .as_deref()
+                .map(|model| new_enemy_animator(model, target_number(self.targets.len())));
             self.targets.push(target);
         }
         // Index the new hit volumes so the next tick's rays can strike them.

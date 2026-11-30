@@ -4,14 +4,14 @@
 use std::sync::Arc;
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
-use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
+use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback, Pose};
 use moho_level::humanoid::Bone;
 use moho_level::{Model, ModelMesh};
 use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use crate::TICK_HZ;
-use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
+use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_WALK_SPEED};
@@ -87,6 +87,7 @@ impl HeldModels {
     pub fn check(&self) -> Result<(), BodyError> {
         let required = [
             (PLAYER_BODY, &self.body, RIFLE_HAND.hold),
+            (BODY, &self.full_body, RIFLE_HAND.hold),
             (RIFLE, &self.rifle, RIFLE_HAND.grip),
             (RIFLE, &self.rifle, MAGAZINE_SOCKET),
             (MAGAZINE, &self.magazine, MAGAZINE_ATTACH),
@@ -173,6 +174,14 @@ impl FramePose {
     /// Node `node` in the world.
     pub fn world(&self, node: usize) -> Affine3A {
         self.root * self.nodes[node]
+    }
+
+    /// `pose`'s nodes of a body that stands at `root` in the world, not pinned under a camera.
+    pub(crate) fn standing(root: Affine3A, pose: &Pose) -> Self {
+        Self {
+            root,
+            nodes: pose.nodes().to_vec(),
+        }
     }
 
     /// Writes the joint palette of skin `skin` of `model`, in the body's own frame, into

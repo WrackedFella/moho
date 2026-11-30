@@ -196,9 +196,14 @@ impl Tick<'_> {
         Intent {
             forward,
             yaw_delta: turn_towards(self.percept, point, self.max_turn).0,
-            pitch_delta: 0.0,
+            pitch_delta: self.level_pitch(),
             fire: false,
         }
+    }
+
+    /// The pitch change this tick that brings the aim back to level, at the turn rate.
+    fn level_pitch(&self) -> f32 {
+        (-self.percept.pitch).clamp(-self.max_turn, self.max_turn)
     }
 
     fn patrol(&self, next: usize) -> (Brain, Intent) {
@@ -239,7 +244,7 @@ impl Tick<'_> {
                 Intent {
                     forward: 0.0,
                     yaw_delta: 0.0,
-                    pitch_delta: 0.0,
+                    pitch_delta: self.level_pitch(),
                     fire: false,
                 },
             );
@@ -266,7 +271,7 @@ impl Tick<'_> {
             Intent {
                 forward: 0.0,
                 yaw_delta,
-                pitch_delta: 0.0,
+                pitch_delta: pitch_towards(self.percept, target, self.max_turn),
                 fire,
             },
         )
@@ -453,6 +458,14 @@ fn turn_towards(percept: &Percept, point: Vec3, max_turn: f32) -> (f32, f32) {
     let offset = point - percept.position;
     let gap = wrap(sim_math::atan2(offset.x, offset.z) - percept.yaw);
     (gap.clamp(-max_turn, max_turn), gap)
+}
+
+/// The pitch change this tick towards `point` from the eye, at most `max_turn`: the same rate as
+/// the yaw, so the two cannot drift apart.
+fn pitch_towards(percept: &Percept, point: Vec3, max_turn: f32) -> f32 {
+    let rise = point.y - percept.eye.y;
+    let wanted = sim_math::atan2(rise, flat_distance(percept.eye, point));
+    (wanted - percept.pitch).clamp(-max_turn, max_turn)
 }
 
 /// Whether `target` is within sight range and the view cone.
