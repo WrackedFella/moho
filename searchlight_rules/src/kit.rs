@@ -402,7 +402,13 @@ impl KitDef {
                     else {
                         return Err(fields());
                     };
-                    rounds.insert(entry.item.clone(), spec_round.stats());
+                    let stats = spec_round.stats();
+                    for ((_, worn_entry, def), (_, gun)) in worn.iter().zip(&guns) {
+                        if gun.magazine().accepts(spec_round) {
+                            check_launch(&worn_entry.weapon, def, &entry.item, &stats)?;
+                        }
+                    }
+                    rounds.insert(entry.item.clone(), stats);
                     let held =
                         AmmoBox::new(entry.item.clone(), count, spec_round).map_err(|refused| {
                             match refused {
