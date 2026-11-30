@@ -7228,13 +7228,11 @@ mod tests {
             [(10, ListId(40), ListId(40), named)],
             "the item is still named, and the target is the slot clicked"
         );
-        let by_key = placements(&mut by_enter);
-        assert!(
-            by_key.iter().all(|(item, from, to, at)| {
-                (*item, *from, *to) == (10, ListId(40), ListId(40))
-                    && matches!(at, Some(Place::Slot(id)) if *id != SlotId(3))
-            }) && by_key.len() <= 1,
-            "Enter names the item and a slot that exists, or lets go: {by_key:?}"
+        // Armor's index now holds Long gun 2, so Enter places the vest there.
+        assert_eq!(
+            placements(&mut by_enter),
+            [(10, ListId(40), ListId(40), Some(Place::Slot(SlotId(4))))],
+            "Enter names the item and the slot the clamped focus is on"
         );
     }
 }
