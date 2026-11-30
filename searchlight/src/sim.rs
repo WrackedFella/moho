@@ -21640,4 +21640,32 @@ mod enemy_body_tests {
             );
         }
     }
+
+    #[test]
+    fn enemy_animator_indexes_enemies_after_the_dummies_and_stops_at_the_last_enemy() {
+        let mut arena = (*arena_with(
+            &[],
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 10.0), Vec3::new(2.0, 0.0, 10.0)],
+            &[Vec3::new(0.0, 0.0, 6.0)],
+        ))
+        .clone();
+        arena.dummy_spawns = vec![Vec3::new(-6.0, 0.0, 6.0), Vec3::new(-8.0, 0.0, 6.0)];
+        let (sim, model) = with_body(Arc::new(arena), config());
+        let duration = idle_duration(&model);
+
+        let first = animator_of(&sim, 0).base().time();
+        let second = animator_of(&sim, 1).base().time();
+
+        assert_eq!(sim.enemy_count(), 2);
+        assert!(
+            (first - phase(2, duration)).abs() < 1e-3,
+            "enemy 0 is target 2: {first}"
+        );
+        assert!(
+            (second - phase(3, duration)).abs() < 1e-3,
+            "enemy 1 is target 3: {second}"
+        );
+        assert!(sim.enemy_animator(2).is_none());
+    }
 }

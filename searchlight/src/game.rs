@@ -15088,6 +15088,102 @@ mod enemy_body_tests {
         );
     }
 
+    /// The enemy at `index`'s skinned draws, the materials of its rifle's textured placements and
+    /// of its magazine's.
+    fn rifle_and_magazine_materials(
+        game: &SearchlightGame,
+        models: &HeldModels,
+        renderer: &BodyRenderer,
+        index: usize,
+    ) -> (Vec<u32>, Vec<u32>) {
+        let state = game.sim().enemy_state(index).expect("the enemy lives");
+        let floor = standing_floor(game.sim().character_body(), state.position);
+        let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
+        let draws = draws_at(renderer, root);
+        let draw = draws.first().expect("the enemy is drawn skinned");
+        let rifle = rifle_placements_on(models, renderer, draw);
+        let magazine = magazine_placements(models, renderer, &rifle);
+        let materials = |placed: &[InstanceGpu]| placed.iter().map(|i| i.material).collect();
+        (materials(&rifle), materials(&magazine))
+    }
+
+    #[test]
+    fn a_shot_by_the_second_enemy_of_an_arena_with_dummies_flashes_only_its_rifle() {
+        let models = models();
+        let mut arena = (*arena_with(
+            &[],
+            Vec3::new(0.0, 0.0, -20.0),
+            &[Vec3::new(3.0, 0.0, 4.0), Vec3::new(-3.0, 0.0, 4.0)],
+            &[Vec3::new(13.0, 0.0, 4.0), Vec3::new(-13.0, 0.0, 4.0)],
+        ))
+        .clone();
+        arena.dummy_spawns = vec![Vec3::new(10.0, 0.0, -8.0), Vec3::new(12.0, 0.0, -8.0)];
+        let dummies = arena.dummy_spawns.clone();
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.enemy.sight_range = 0.5;
+        let mut game = game_on(&models, Arc::new(arena), config).with_arena(Vec::new(), &dummies);
+        tick(&mut game, 5);
+        let struck = game.stage.struck_material;
+        let mut renderer = BodyRenderer::default();
+
+        game.stage.react(
+            &Feedback::EnemyFired {
+                target: 3,
+                from: Vec3::ZERO,
+            },
+            None,
+        );
+        frame(&mut game, &mut renderer);
+
+        assert_eq!(game.sim().enemy_count(), 2);
+        let flashing: Vec<u16> = game
+            .stage
+            .enemies
+            .iter()
+            .filter(|rig| rig.gun_flash > 0)
+            .map(|rig| rig.target)
+            .collect();
+        assert_eq!(flashing, [3]);
+        let (first_rifle, first_magazine) =
+            rifle_and_magazine_materials(&game, &models, &renderer, 0);
+        let (second_rifle, second_magazine) =
+            rifle_and_magazine_materials(&game, &models, &renderer, 1);
+        assert!(!first_rifle.is_empty() && !first_magazine.is_empty());
+        assert!(
+            !first_rifle.contains(&struck) && !first_magazine.contains(&struck),
+            "enemy 0 is plain: {first_rifle:?} {first_magazine:?}"
+        );
+        assert!(!second_rifle.is_empty() && !second_magazine.is_empty());
+        assert!(
+            second_rifle
+                .iter()
+                .chain(&second_magazine)
+                .all(|&m| m == struck),
+            "enemy 1 is struck: {second_rifle:?} {second_magazine:?} for {struck}"
+        );
+    }
+
+    #[test]
+    fn a_paused_frame_still_draws_the_living_enemies_skinned() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 5);
+        game.screen = Screen::Paused;
+        let mut renderer = BodyRenderer::default();
+
+        frame(&mut game, &mut renderer);
+
+        let meshes = skinned_mesh_count(&models.full_body);
+        assert!(meshes > 0);
+        assert_eq!(renderer.skinned.len(), meshes);
+        let animator = game.sim().enemy_animator(0).expect("an enemy animator");
+        for draw in &renderer.skinned {
+            assert!(palette_is_pose_of(&models.full_body, draw, animator));
+        }
+        let rifle = rifle_placements(&models, &renderer);
+        assert!(!rifle.is_empty(), "the paused enemy still holds its rifle");
+    }
+
     #[test]
     fn control_mesh_ids_share_no_id_with_arena_or_dummy_meshes() {
         use crate::arena::{arena_mesh_id, control_mesh_id};
