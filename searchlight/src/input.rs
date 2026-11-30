@@ -304,7 +304,9 @@ impl SearchlightCommand {
                 ..CharacterCommand::default()
             },
             fire: frame.pressed(SearchlightAction::Fire),
-            fire_held: false,
+            // A tap shorter than one tick still fires.
+            fire_held: frame.held(SearchlightAction::Fire)
+                || frame.pressed(SearchlightAction::Fire),
             reload: frame.pressed(SearchlightAction::Reload),
             check: frame.pressed(SearchlightAction::CheckMagazine),
             restart: frame.pressed(SearchlightAction::Restart),

@@ -607,6 +607,7 @@ struct Handling {
     factor: VelocityFactor,
     muzzle: MuzzleOffset,
     draw: u32,
+    fire: FireBehaviour,
 }
 
 /// Which reload is running.
@@ -791,6 +792,9 @@ pub struct SearchlightSim {
     aim_part: BodyPart,
     rng: SimRng,
     weapon: Weapon,
+    /// Whether the trigger's current press already reported an empty chamber, so a held trigger
+    /// clicks once.
+    dry_clicked: bool,
     lean: Lean,
     lean_tuning: LeanTuning,
     held_body_tuning: HeldBodyTuning,
@@ -1020,6 +1024,7 @@ impl SearchlightSim {
             aim_part: config.enemy_aim_at,
             rng: SimRng::new(config.enemy.seed, SPREAD_STREAM),
             weapon: Weapon::Ready,
+            dry_clicked: false,
             lean: Lean::default(),
             lean_tuning: config.lean,
             held_body_tuning: config.held_body,
@@ -1155,6 +1160,9 @@ impl SearchlightSim {
             self.switch_weapon(slot);
         }
         if command.fire {
+            self.dry_clicked = false;
+            self.pull_trigger(command.simple);
+        } else if command.fire_held && self.handling().fire == FireBehaviour::FullAuto {
             self.pull_trigger(command.simple);
         }
         if command.reload {
@@ -2056,7 +2064,12 @@ impl SearchlightSim {
             return;
         }
         match self.loadout.fire() {
-            Shot::Dry => self.outbox.push(Feedback::Dry),
+            Shot::Dry => {
+                if !self.dry_clicked {
+                    self.dry_clicked = true;
+                    self.outbox.push(Feedback::Dry);
+                }
+            }
             Shot::Fired(round) => {
                 self.outbox.push(Feedback::Fired);
                 let handling = self.handling();
@@ -2410,6 +2423,7 @@ impl SearchlightSim {
                 factor: def.muzzle_velocity_factor,
                 muzzle: def.muzzle,
                 draw: def.draw_ticks,
+                fire: def.fire,
             },
             None => Handling {
                 cooldown: self.cooldown_ticks,
@@ -2418,6 +2432,7 @@ impl SearchlightSim {
                 factor: self.muzzle_velocity_factor,
                 muzzle: config.muzzle,
                 draw: 0,
+                fire: FireBehaviour::SemiAuto,
             },
         }
     }

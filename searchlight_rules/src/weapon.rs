@@ -55,7 +55,7 @@ impl TryFrom<f32> for VelocityFactor {
 pub enum FireBehaviour {
     /// One shot per pull.
     SemiAuto,
-    /// One shot per cooldown while the trigger is held.
+    /// Fires every time the cooldown allows while the trigger is held.
     FullAuto,
 }
 
