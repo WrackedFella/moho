@@ -39,38 +39,23 @@ deny:
     set -euo pipefail
     cargo deny check
     scripts/check-physics-features.sh
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-accepts physics-features-ok
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-features-no-rapier rapier3d
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-features-no-parry parry3d
+    selftest() { "{{replace(just_executable(), '\', '/')}}" _physics-features-selftest "$@"; }
+    selftest physics-features-ok 0 'physics-features: OK'
+    selftest physics-features-no-rapier 1 'physics-features: rapier3d lacks enhanced-determinism'
+    selftest physics-features-no-parry 1 'physics-features: parry3d lacks enhanced-determinism'
 
-# Fails unless the physics feature check exits non-zero on the fixture and names the crate.
+# Fails unless the physics feature check exits with `status` on the fixture and prints the expected line.
 [private]
-_physics-features-rejects fixture crate:
+_physics-features-selftest fixture status expected:
     #!/usr/bin/env bash
     set -uo pipefail
     out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json scripts/check-physics-features.sh 2>&1)
     status=$?
-    if [ "$status" -ne 0 ] && grep -qF -- '{{crate}}' <<<"$out"; then
+    if [ "$status" -eq {{status}} ] && grep -qF -- '{{expected}}' <<<"$out"; then
         exit 0
     fi
     echo "physics-features self-test failed: {{fixture}}" >&2
-    echo "  expected: non-zero exit and output naming {{crate}}" >&2
-    echo "  got: exit $status, output:" >&2
-    sed 's/^/    /' <<<"$out" >&2
-    exit 1
-
-# Fails unless the physics feature check passes on the fixture.
-[private]
-_physics-features-accepts fixture:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json scripts/check-physics-features.sh 2>&1)
-    status=$?
-    if [ "$status" -eq 0 ]; then
-        exit 0
-    fi
-    echo "physics-features self-test failed: {{fixture}}" >&2
-    echo "  expected: exit 0" >&2
+    echo "  expected: exit {{status}} and line: {{expected}}" >&2
     echo "  got: exit $status, output:" >&2
     sed 's/^/    /' <<<"$out" >&2
     exit 1
