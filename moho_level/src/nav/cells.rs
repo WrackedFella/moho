@@ -1,6 +1,7 @@
 //! A navmesh cut along the world grid lines into cells a game's rule can judge, and the
 //! cost-shaped route query over them.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -49,7 +50,10 @@ fn estimate(polygon: &Polygon, size: f32) -> u64 {
 /// The point where the edge `a`-`b` crosses `line` on `axis`. The ends are ordered by the
 /// axis first, so both polygons sharing the edge compute the same bits.
 fn cut_point(a: Vec3, b: Vec3, axis: usize, line: f32) -> Vec3 {
-    let (low, high) = if a[axis] < b[axis] { (a, b) } else { (b, a) };
+    let (low, high) = match a[axis].total_cmp(&b[axis]) {
+        Ordering::Greater => (b, a),
+        _ => (a, b),
+    };
     let t = (line - low[axis]) / (high[axis] - low[axis]);
     let mut point = low + (high - low) * t;
     point[axis] = line;
@@ -93,24 +97,17 @@ fn split(polygon: &[Vec3], axis: usize, line: f32) -> Option<(Vec<Vec3>, Vec<Vec
     Some((below, above))
 }
 
-/// Cuts `piece` at every grid line on `axis` strictly inside its bounds, lowest line first.
-fn sweep(piece: Vec<Vec3>, axis: usize, size: f32) -> Vec<Vec<Vec3>> {
-    let (low, high) = extent(&piece, axis);
+/// Cuts `piece` at every grid line on `axis` within `bounds`, lowest line first. The lines
+/// come from `bounds`, the whole polygon's extent, not from the piece, so a malformed piece
+/// cannot run the sweep past the polygon's own grid squares.
+fn sweep(piece: Vec<Vec3>, axis: usize, size: f32, bounds: (f32, f32)) -> Vec<Vec<Vec3>> {
     let mut pieces = Vec::new();
     let mut rest = piece;
-    let mut k = (low / size).floor() as i64;
-    loop {
-        let line = k as f32 * size;
-        if line >= high {
-            break;
-        }
-        if line > low
-            && let Some((below, above)) = split(&rest, axis, line)
-        {
+    for k in (bounds.0 / size).floor() as i64..=(bounds.1 / size).ceil() as i64 {
+        if let Some((below, above)) = split(&rest, axis, k as f32 * size) {
             pieces.push(below);
             rest = above;
         }
-        k += 1;
     }
     pieces.push(rest);
     pieces
@@ -130,12 +127,10 @@ fn doubled_area(corners: &[Vec3]) -> f64 {
 /// `corners` without consecutive repeats, or `None` when under three corners or no positive
 /// ground area are left.
 fn tidy(mut corners: Vec<Vec3>) -> Option<Vec<Vec3>> {
-    corners.dedup_by(|a, b| a.x == b.x && a.z == b.z);
-    while corners.len() > 1
-        && corners
-            .first()
-            .zip(corners.last())
-            .is_some_and(|(a, b)| a.x == b.x && a.z == b.z)
+    let same = |a: &Vec3, b: &Vec3| a.x == b.x && a.z == b.z;
+    corners.dedup_by(|a, b| same(a, b));
+    if let [first, .., last] = corners.as_slice()
+        && same(first, last)
     {
         corners.pop();
     }
@@ -144,10 +139,10 @@ fn tidy(mut corners: Vec<Vec3>) -> Option<Vec<Vec3>> {
 
 /// The cells of one navmesh polygon: cut at every x line, then every z line.
 fn tessellate(polygon: &Polygon, size: f32) -> Vec<Vec<Vec3>> {
-    let columns = sweep(polygon.vertices.clone(), X, size);
-    columns
+    let (x_bounds, z_bounds) = (extent(&polygon.vertices, X), extent(&polygon.vertices, Z));
+    sweep(polygon.vertices.clone(), X, size, x_bounds)
         .into_iter()
-        .flat_map(|column| sweep(column, Z, size))
+        .flat_map(|column| sweep(column, Z, size, z_bounds))
         .filter_map(tidy)
         .collect()
 }
@@ -674,6 +669,87 @@ mod tests {
             let (low, high) = extent(&cell.vertices, X);
             assert!(high - low >= 0.01, "strip cell {cell:?}");
         }
+    }
+
+    fn ground(points: &[[f32; 2]]) -> Vec<Vec3> {
+        points.iter().map(|p| Vec3::new(p[0], 0.0, p[1])).collect()
+    }
+
+    #[test]
+    fn the_estimate_counts_every_grid_square_the_bounds_touch() {
+        let off_origin = quad(1.0, 1.0, 3.0, 2.0, [None; 4]);
+        let empty = lone(&[]);
+
+        // x spans 2 m, touching 3 squares; z spans 1 m, touching 2.
+        assert_eq!(estimate(&off_origin, 1.0), 6);
+        assert_eq!(estimate(&empty, 1.0), 0);
+    }
+
+    #[test]
+    fn a_cut_point_lies_on_the_line_and_on_the_edge() {
+        let (a, b) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(5.0, 2.0, 2.0));
+
+        assert_eq!(cut_point(a, b, 0, 2.0), Vec3::new(2.0, 0.5, 0.5));
+        assert_eq!(cut_point(b, a, 0, 2.0), Vec3::new(2.0, 0.5, 0.5));
+    }
+
+    #[test]
+    fn a_cut_point_is_measured_from_the_edges_lower_end_whichever_way_the_edge_runs() {
+        // From the lower end z is 1 * (1/3); from the upper end it is 1 - 2/3, which rounds
+        // to different bits. Both polygons sharing the edge must get the same bits.
+        let (low, high) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 1.0));
+        let third = 1.0_f32 / 3.0;
+
+        for point in [cut_point(low, high, 0, 1.0), cut_point(high, low, 0, 1.0)] {
+            assert_eq!(point.z.to_bits(), third.to_bits(), "{point:?}");
+        }
+    }
+
+    #[test]
+    fn a_polygon_with_no_corner_clearly_on_one_side_is_not_split() {
+        let triangle = ground(&[[0.0, 0.0], [4.0, 0.0], [2.0, 3.0]]);
+
+        for line in [-1.0, 0.0, 4.0, 5.0] {
+            assert_eq!(split(&triangle, 0, line), None, "line x = {line}");
+        }
+    }
+
+    #[test]
+    fn a_split_through_a_corner_adds_only_the_one_crossing() {
+        let triangle = ground(&[[0.0, 0.0], [4.0, 0.0], [2.0, 3.0]]);
+
+        let (below, above) = split(&triangle, 0, 2.0).expect("x = 2 runs through the triangle");
+
+        assert_eq!(below, ground(&[[0.0, 0.0], [2.0, 0.0], [2.0, 3.0]]));
+        assert_eq!(above, ground(&[[2.0, 0.0], [4.0, 0.0], [2.0, 3.0]]));
+    }
+
+    #[test]
+    fn a_corner_within_the_tolerance_of_a_line_is_on_it() {
+        let apex = |x: f32| ground(&[[-2.0, 0.0], [2.0, 0.0], [x, 3.0]]);
+        let corners = |pieces: (Vec<Vec3>, Vec<Vec3>)| (pieces.0.len(), pieces.1.len());
+        let on_line = corners(split(&apex(0.0), 0, 0.0).expect("x = 0 splits the triangle"));
+
+        for x in [-ON_LINE, -ON_LINE / 2.0, ON_LINE / 2.0, ON_LINE] {
+            let near = corners(split(&apex(x), 0, 0.0).expect("x = 0 splits the triangle"));
+
+            assert_eq!(near, on_line, "apex at x = {x}");
+        }
+    }
+
+    #[test]
+    fn tidy_drops_repeats_and_pieces_with_no_area() {
+        let triangle = ground(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+        let closed = ground(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 0.0]]);
+        let repeated = ground(&[[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+        let collinear = ground(&[[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]]);
+        let clockwise = ground(&[[0.0, 0.0], [0.0, 1.0], [1.0, 0.0]]);
+
+        assert_eq!(tidy(triangle.clone()), Some(triangle.clone()));
+        assert_eq!(tidy(closed), Some(triangle.clone()));
+        assert_eq!(tidy(repeated), Some(triangle));
+        assert_eq!(tidy(collinear), None);
+        assert_eq!(tidy(clockwise), None);
     }
 
     #[test]
