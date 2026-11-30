@@ -97,7 +97,7 @@ pub const WINDOW_TITLE: &str = "Searchlight";
 /// The vertical field of view before a saved one is applied.
 const FOV_DEGREES: f32 = 75.0;
 const NEAR: f32 = 0.05;
-/// How far cascaded shadows reach, in metres: what the old far plane capped them at.
+/// How far cascaded shadows reach, in metres.
 const SHADOW_DISTANCE: f32 = 500.0;
 const SHOT_VOLUME: f32 = 0.8;
 /// The use prompt's distance below the crosshair, in logical points, and its size and colour.
@@ -2061,8 +2061,8 @@ impl SearchlightGame {
         }
     }
 
-    /// Reaches the cascaded shadows as far as the arena's old far plane did, so the near
-    /// cascades keep their resolution now that the view has no far plane.
+    /// Caps the cascaded shadows at `SHADOW_DISTANCE`: with no far plane they would otherwise
+    /// stretch to the engine maximum and thin out the near cascades.
     fn apply_shadow_distance(&self, renderer: &mut dyn RendererBackend) {
         renderer.set_shadow_distance(SHADOW_DISTANCE);
     }

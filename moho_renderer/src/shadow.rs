@@ -39,11 +39,8 @@ pub(crate) fn clamp_shadow_distance(metres: f32) -> f32 {
     metres.clamp(SPLIT_NEAR, SHADOW_DISTANCE)
 }
 
-/// Format of the shadow maps.
 pub(crate) const SHADOW_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// Value the shadow maps are cleared to.
 pub(crate) const SHADOW_DEPTH_CLEAR: f32 = 1.0;
-/// Depth test of the shadow pass.
 pub(crate) const SHADOW_DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::Less;
 
 const CSM_VERBOSE_LOGGING: bool = false;
