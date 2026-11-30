@@ -563,7 +563,8 @@ functions over `glam` types and run without a GPU.
 
 ## 10 Effects
 
-Effects are engine-owned presentation state a game starts, places and ends by handle
+Effects are engine-owned presentation state; a game follows some by handle (starts, places and
+ends them) and fires others and forgets them
 ([ADR-0031](../../_todo/adr/0031-effects-are-engine-presentation-state-placed-by-handle.md)).
 `moho_renderer::Effects` (`moho_renderer/src/effects.rs`, reached via `Scene::effects_mut`)
 issues an `EffectHandle`, monotonic and never reused; a stale, unknown or inert handle is ignored.
@@ -591,8 +592,9 @@ by `advance`:
   none to drop, with effects off, or with a zero lifetime, the spawn is refused.
 
 `Scene::render` calls `Effects::draw` first: each streak becomes one placement of a shared kite
-mesh, each flash of a star mesh and each mark of a quad mesh, uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep
-their ids below it), streaks and flashes turned to face the camera eye. Placements go through
+mesh, each flash of a star mesh and each mark of a quad mesh, uploaded on first use under
+`EFFECT_MESH_IDS_FROM`, `+1` and `+2` (from `u64::MAX - 63`, reserved; games keep their ids
+below it). Streaks and flashes turn to face the camera eye. Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak
