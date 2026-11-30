@@ -1302,10 +1302,12 @@ impl SearchlightSim {
             }
             Some(InventoryCommand::Move { from, to }) => self.move_item(from, to),
             Some(InventoryCommand::Wear { from }) => self.wear(from),
-            Some(InventoryCommand::Load { magazine, from }) => self.begin_load(magazine, from),
+            Some(InventoryCommand::Load { magazine, from }) => {
+                self.begin_load(magazine, from, self.load_time(command));
+            }
             Some(InventoryCommand::HandReload { from }) => self.begin_hand_reload(from),
             Some(InventoryCommand::Equip { from }) => self.equip(from),
-            None => self.step_loading(),
+            None => self.step_loading(self.load_time(command)),
         }
         match self.loot {
             LootState::Searching { body, left, total } => {
@@ -1385,15 +1387,17 @@ impl SearchlightSim {
         self.start_reload(ReloadKind::Hand);
     }
 
-    fn load_time(&self) -> u32 {
-        self.config().load_ticks
+    /// Ticks one round takes to load: the command's setting, or the config's when the command
+    /// carries none.
+    fn load_time(&self, command: &SearchlightCommand) -> u32 {
+        command.load_ticks.unwrap_or(self.config().load_ticks)
     }
 
     /// Starts loading the magazine at `magazine` from the box at inventory index `from`, on the
     /// gear screen only: a search or an open body ignores it. A load the loadout would refuse
     /// (not a magazine and a box, another caliber, a full magazine) changes nothing and starts
     /// no load.
-    fn begin_load(&mut self, magazine: Source, from: usize) {
+    fn begin_load(&mut self, magazine: Source, from: usize, load_ticks: u32) {
         if !matches!(self.loot, LootState::Idle) {
             tracing::debug!(?magazine, from, "load ignored while looting");
             return;
@@ -1406,14 +1410,14 @@ impl SearchlightSim {
         self.loading = Some(Loading {
             magazine,
             from,
-            ticks_left: self.load_time(),
+            ticks_left: load_ticks,
         });
     }
 
     /// Counts the load down and puts a round in when its time is up. The load ends on a full
     /// magazine, an empty box, a refusal, a search or loot screen, or a reload that took the
     /// magazine being loaded into the weapon in hand.
-    fn step_loading(&mut self) {
+    fn step_loading(&mut self, load_ticks: u32) {
         let Some(mut load) = self.loading.take() else {
             return;
         };
@@ -1431,7 +1435,7 @@ impl SearchlightSim {
             .load_one(load.magazine, load.from, |id| items.get(id))
         {
             Ok(LoadStep::Loaded) => {
-                load.ticks_left = self.load_time();
+                load.ticks_left = load_ticks;
                 self.loading = Some(load);
             }
             Ok(LoadStep::MagazineFull | LoadStep::BoxEmptied) => {}
@@ -9485,6 +9489,97 @@ mod tests {
                 "{load_ticks} ticks a round"
             );
         }
+    }
+
+    #[test]
+    fn at_1500_ms_four_rounds_take_six_seconds() {
+        // 1500 ms a round is 90 ticks at 60 Hz, so four rounds are 360 ticks.
+        let slow = |command: SearchlightCommand| SearchlightCommand {
+            load_ticks: Some(90),
+            ..command
+        };
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)],
+        );
+
+        sim.tick(&slow(loading(Source::Inventory(0), 1)), DT);
+        for _ in 0..359 {
+            sim.tick(&slow(idle()), DT);
+        }
+        let just_before = magazine_at(&sim, 0).rounds();
+        sim.tick(&slow(idle()), DT);
+        let at_six_seconds = magazine_at(&sim, 0).rounds();
+        for _ in 0..89 {
+            sim.tick(&slow(idle()), DT);
+        }
+        let before_the_fifth = magazine_at(&sim, 0).rounds();
+        sim.tick(&slow(idle()), DT);
+
+        assert_eq!(just_before, 3, "three rounds in just short of six seconds");
+        assert_eq!(at_six_seconds, 4, "the fourth round at six seconds");
+        assert_eq!(before_the_fifth, 4);
+        assert_eq!(magazine_at(&sim, 0).rounds(), 5);
+    }
+
+    /// The rounds in the magazine after a load started under `start_ticks` has run `after` more
+    /// ticks, each under `ticks_at(index)` from index 1.
+    fn rounds_after(
+        start_ticks: Option<u32>,
+        after: usize,
+        ticks_at: impl Fn(usize) -> Option<u32>,
+    ) -> u32 {
+        let mut sim = loading_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)],
+        );
+        sim.tick(
+            &SearchlightCommand {
+                load_ticks: start_ticks,
+                ..loading(Source::Inventory(0), 1)
+            },
+            DT,
+        );
+        for index in 1..=after {
+            let command = SearchlightCommand {
+                load_ticks: ticks_at(index),
+                ..idle()
+            };
+            sim.tick(&command, DT);
+        }
+        magazine_at(&sim, 0).rounds()
+    }
+
+    #[test]
+    fn a_load_time_changed_mid_load_leaves_the_round_in_flight_and_times_the_next() {
+        // The load starts under 90 ticks; every tick after it carries 30.
+        let slow_then_quick = |_index: usize| Some(30);
+
+        let checkpoints =
+            [89, 90, 119, 120, 150].map(|idle| rounds_after(Some(90), idle, slow_then_quick));
+
+        assert_eq!(
+            checkpoints,
+            [0, 1, 1, 2, 3],
+            "the first round lands on its 90-tick schedule, then 30 ticks a round"
+        );
+    }
+
+    #[test]
+    fn the_longest_and_shortest_load_times_set_the_pace() {
+        let at = |ticks: u32, idle: usize| rounds_after(Some(ticks), idle, |_| Some(ticks));
+
+        assert_eq!([at(120, 239), at(120, 240)], [1, 2], "2000 ms a round");
+        assert_eq!([at(15, 59), at(15, 60)], [3, 4], "250 ms a round");
+    }
+
+    #[test]
+    fn a_command_carrying_no_load_ticks_loads_at_the_configs_pace() {
+        let at = |idle: usize| rounds_after(None, idle, |_| None);
+
+        assert_eq!([at(L - 1), at(L)], [0, 1]);
     }
 
     #[test]

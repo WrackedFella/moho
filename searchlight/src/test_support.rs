@@ -557,6 +557,7 @@ fn follow_up(first: &SearchlightCommand) -> SearchlightCommand {
         forced_grade: first.forced_grade,
         simple: first.simple,
         round_gravity: first.round_gravity,
+        load_ticks: first.load_ticks,
         ..SearchlightCommand::default()
     }
 }
