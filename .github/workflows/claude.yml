@@ -240,6 +240,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           prs=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --paginate \
             --jq ".[] | select((.body // \"\") | test(\"Closes #$ISSUE([^0-9]|$)\")) | .number")
@@ -261,6 +262,16 @@ jobs:
             exit 0
           fi
           msg="Orchestrate #$ISSUE ended with no open PR and no agent-paused label"
+          # The run never ends silently: pause it, so a Resume comment continues from the pushed
+          # branch. The Stop hook does this too when it runs; this step holds when it did not.
+          gh label create agent-paused --repo "$GITHUB_REPOSITORY" --color FBCA04 \
+            --description "Run waiting for a human answer; comment starting with Resume to resume" || true
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "Paused: needs a human answer
+
+1. The run ended without a pull request ($RUN_URL). Its denied commands are listed in the run summary. Proposed default: continue from the work branch, which holds everything pushed so far.
+
+Post a comment starting with \`Resume\` to restart the run. Other comments don't restart it." || true
+          gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --add-label agent-paused || true
           echo "::error::$msg"
           echo "### Outcome" >> "$GITHUB_STEP_SUMMARY"
           echo "$msg. Resume with: gh workflow run claude.yml --ref dev -f issue=$ISSUE" >> "$GITHUB_STEP_SUMMARY"
