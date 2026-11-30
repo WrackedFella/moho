@@ -225,3 +225,41 @@ fn extract_frustum_planes(vp: &Mat4) -> [Vec4; 6] {
 
     planes
 }
+
+#[cfg(test)]
+mod tests {
+    use moho_render_api::Lens;
+
+    use super::*;
+
+    fn light_at(position: Vec3, range: f32) -> Light {
+        Light::new_point(position, Vec3::ONE, 1.0, range)
+    }
+
+    #[test]
+    fn an_infinite_reversed_frustum_culls_behind_and_beside_but_not_far() {
+        let lens = Lens {
+            vertical_fov: 75.0_f32.to_radians(),
+            near: 0.05,
+        };
+        let view_proj = lens.projection(16.0 / 9.0);
+        let visible =
+            |position: Vec3, range: f32| light_at(position, range).is_in_frustum(&view_proj);
+
+        assert!(visible(Vec3::new(0.0, 0.0, -50.0), 1.0), "ahead");
+        assert!(
+            visible(Vec3::new(0.0, 0.0, -1.0e6), 1.0),
+            "a million metres ahead"
+        );
+        assert!(
+            visible(Vec3::new(0.0, 0.0, 10.0), 100.0),
+            "behind but its range reaches in"
+        );
+        assert!(!visible(Vec3::new(0.0, 0.0, 50.0), 1.0), "behind");
+        assert!(!visible(Vec3::new(1000.0, 0.0, -10.0), 1.0), "beside");
+        assert!(
+            !visible(Vec3::new(0.0, 0.0, -0.01), 0.001),
+            "nearer than the near plane"
+        );
+    }
+}

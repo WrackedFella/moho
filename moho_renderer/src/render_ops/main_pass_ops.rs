@@ -63,7 +63,7 @@ pub fn render_main_pass(
         depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
             view: depth_view,
             depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.0),
+                load: wgpu::LoadOp::Clear(crate::pipeline::DEPTH_CLEAR),
                 store: wgpu::StoreOp::Store,
             }),
             stencil_ops: None,

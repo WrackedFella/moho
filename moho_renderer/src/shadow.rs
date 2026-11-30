@@ -28,6 +28,12 @@ pub(crate) const CASTER_REACH: f32 = 500.0;
 /// Furthest view depth, in metres, that casts or receives a cascaded shadow.
 pub const SHADOW_DISTANCE: f32 = 1000.0;
 
+/// `metres` limited to `(0, SHADOW_DISTANCE]`: the distance the cascades are fitted over.
+pub(crate) fn clamp_shadow_distance(metres: f32) -> f32 {
+    let _ = metres;
+    todo!("clamp_shadow_distance")
+}
+
 const CSM_VERBOSE_LOGGING: bool = false;
 
 // ── Shadow geometry ────────────────────────────────────────────────────
@@ -492,6 +498,20 @@ impl ShadowSystem {
 mod tests {
     /// The value `fragment.wgsl` declares for `NORMAL_OFFSET_TEXELS`.
     const NORMAL_OFFSET_TEXELS: f32 = 2.0;
+
+    #[test]
+    fn shadow_distance_clamps_to_the_engine_maximum() {
+        let max = super::SHADOW_DISTANCE;
+
+        assert_eq!(super::clamp_shadow_distance(500.0), 500.0);
+        assert_eq!(super::clamp_shadow_distance(max), max);
+        assert_eq!(super::clamp_shadow_distance(max * 5.0), max);
+        assert_eq!(super::clamp_shadow_distance(f32::INFINITY), max);
+        for unusable in [0.0, -25.0] {
+            let clamped = super::clamp_shadow_distance(unusable);
+            assert!(clamped > 0.0 && clamped <= max, "{unusable} gave {clamped}");
+        }
+    }
 
     #[test]
     fn main_shader_declares_the_normal_offset_the_card_chose() {

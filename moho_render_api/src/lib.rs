@@ -9,6 +9,7 @@ mod material;
 mod persistence;
 mod texture;
 mod ui_paint;
+mod view;
 mod world_geometry;
 
 pub use instance::{InstanceGpu, Renderable};
@@ -20,6 +21,7 @@ pub use ui_paint::{
     UiFilter, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource, UiTextureId,
     UiTextureSet, UiVertex, UiWrap,
 };
+pub use view::{Lens, ViewCamera};
 pub use world_geometry::{WorldMesh, WorldMeshError, WorldMeshId, WorldMeshRange};
 
 #[cfg(test)]

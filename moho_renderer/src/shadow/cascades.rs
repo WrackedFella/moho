@@ -20,6 +20,12 @@ pub(super) struct CameraFrustum {
 }
 
 impl CameraFrustum {
+    /// The frustum of `lens` at `aspect`: its near plane, no far plane.
+    pub(super) fn from_lens(lens: moho_render_api::Lens, aspect: f32) -> Self {
+        let _ = (lens, aspect);
+        todo!("CameraFrustum::from_lens")
+    }
+
     /// The frustum of a perspective `proj`, or `None` when `proj` is not a perspective projection.
     pub(super) fn from_projection(proj: Mat4) -> Option<Self> {
         if proj.w_axis.w != 0.0 {
@@ -382,6 +388,79 @@ mod tests {
         let proj = orthographic(-10.0, 10.0, -10.0, 10.0, 0.1, 100.0);
 
         assert_eq!(CameraFrustum::from_projection(proj), None);
+    }
+
+    fn lens(fov_degrees: f32, near: f32) -> moho_render_api::Lens {
+        moho_render_api::Lens {
+            vertical_fov: fov_degrees.to_radians(),
+            near,
+        }
+    }
+
+    #[test]
+    fn splits_from_a_lens_match_the_old_projections_up_to_the_shadow_distance() {
+        let world = camera_world(Vec3::new(3.0, 2.0, -5.0), 0.7, -0.2);
+        let light = Vec3::new(0.3, 0.9, 0.2).normalize();
+
+        for ((fov, near, old_far), shadow_distance) in
+            [(SEARCHLIGHT, 500.0f32), (FLAGSTONE, SHADOW_DISTANCE)]
+        {
+            for aspect in [SIXTEEN_NINE, TWENTY_ONE_NINE] {
+                let old = frustum(fov, aspect, near, old_far);
+                let new = CameraFrustum::from_lens(lens(fov, near), aspect);
+
+                let old_splits = practical_splits::<4>(old.near, old.far);
+                let new_splits = practical_splits::<4>(new.near, shadow_distance);
+
+                for (o, n) in old_splits.iter().zip(&new_splits) {
+                    assert!(
+                        close(*o, *n, 1e-4),
+                        "{fov} {aspect}: {old_splits:?} vs {new_splits:?}"
+                    );
+                }
+                assert!(
+                    close(old.corner_slope, new.corner_slope, 1e-4),
+                    "{fov} {aspect}: slope {} vs {}",
+                    old.corner_slope,
+                    new.corner_slope
+                );
+                let old_fits = fit_cascades::<4>(light, old, world, &old_splits, map_size());
+                let new_fits = fit_cascades::<4>(light, new, world, &new_splits, map_size());
+                for (o, n) in old_fits.iter().zip(&new_fits) {
+                    assert!(
+                        close(o.texel_world, n.texel_world, 1e-4),
+                        "{fov} {aspect}: texel {} vs {}",
+                        o.texel_world,
+                        n.texel_world
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_lens_frustum_has_its_near_an_infinite_far_and_the_corner_slope() {
+        for (fov, aspect, near) in [
+            (75.0f32, SIXTEEN_NINE, 0.05f32),
+            (45.0, TWENTY_ONE_NINE, 0.1),
+            (90.0, 1.0, 0.01),
+        ] {
+            let slope = (fov.to_radians() / 2.0).tan() * (1.0 + aspect * aspect).sqrt();
+
+            let frustum = CameraFrustum::from_lens(lens(fov, near), aspect);
+
+            assert!(close(frustum.near, near, 1e-6), "near {}", frustum.near);
+            assert!(
+                frustum.far.is_infinite() && frustum.far > 0.0,
+                "far {}",
+                frustum.far
+            );
+            assert!(
+                close(frustum.corner_slope, slope, 1e-4),
+                "slope {} vs {slope}",
+                frustum.corner_slope
+            );
+        }
     }
 
     #[test]

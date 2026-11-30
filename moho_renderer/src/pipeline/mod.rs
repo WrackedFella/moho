@@ -35,6 +35,15 @@ pub use shaders::{
 
 use crate::types::{GpuInstance, Vertex};
 
+/// Format of the main depth texture.
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+/// Value the main depth texture is cleared to each frame.
+pub(crate) const DEPTH_CLEAR: f32 = 1.0;
+/// Depth test of the main pass.
+pub(crate) const DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::Less;
+/// Depth test of the skybox and markers, which draw at the cleared depth.
+pub(crate) const DEPTH_COMPARE_INCLUSIVE: wgpu::CompareFunction = wgpu::CompareFunction::LessEqual;
+
 /// Per-vertex attributes of the main pipeline; order must match `types::Vertex`.
 pub const MAIN_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
     0 => Float32x3,
@@ -155,7 +164,7 @@ impl PipelineSetup {
         let skybox_pipeline_layout = layouts::create_skybox_pipeline_layout(device, &camera_bgl);
 
         // 4. Create render pipelines
-        let depth_format = wgpu::TextureFormat::Depth24Plus;
+        let depth_format = DEPTH_FORMAT;
         let main_pipeline = Self::create_main_render_pipeline(
             device,
             &main_shader,
@@ -273,7 +282,7 @@ impl PipelineSetup {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: depth_format,
                 depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
+                depth_compare: Some(DEPTH_COMPARE),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -332,7 +341,7 @@ impl PipelineSetup {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: depth_format,
                 depth_write_enabled: Some(false), // Don't write depth for skybox
-                depth_compare: Some(wgpu::CompareFunction::LessEqual), // Render at far plane
+                depth_compare: Some(DEPTH_COMPARE_INCLUSIVE),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -381,5 +390,30 @@ impl PipelineSetup {
     /// Get the depth texture format.
     pub fn depth_format(&self) -> wgpu::TextureFormat {
         self.depth_format
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn depth_state_is_reversed_as_a_set() {
+        let state = (
+            DEPTH_FORMAT,
+            DEPTH_CLEAR,
+            DEPTH_COMPARE,
+            DEPTH_COMPARE_INCLUSIVE,
+        );
+
+        assert_eq!(
+            state,
+            (
+                wgpu::TextureFormat::Depth32Float,
+                0.0,
+                wgpu::CompareFunction::Greater,
+                wgpu::CompareFunction::GreaterEqual,
+            )
+        );
     }
 }

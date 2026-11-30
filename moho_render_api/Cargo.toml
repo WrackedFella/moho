@@ -7,6 +7,10 @@ publish = false
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
 bytemuck = { workspace = true, features = ["derive"] }
+glam = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
 
 [lints]
 workspace = true
