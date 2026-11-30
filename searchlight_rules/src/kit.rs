@@ -1524,6 +1524,92 @@ mod tests {
         );
     }
 
+    /// A slow-barrel fixture whose rifle has a 0.5 barrel, plus a 150 m/s 9 mm round.
+    fn boxed_sidearm_items() -> HashMap<ItemId, ItemDef> {
+        let mut items = slow_barrel_items();
+        let slow_rifle = barrel_items(0.5, 940.0)
+            .remove(&id("rifle"))
+            .expect("the barrel fixture defines the rifle");
+        items.insert(id("rifle"), slow_rifle);
+        items.insert(
+            id("pistol_half"),
+            serde_json::from_value(json!({
+                "name": "pistol_half", "class": "weapon", "size": [1, 2], "condition": 100,
+                "weight": 1.0,
+                "weapon": {
+                    "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4,
+                    "reload_ticks": 60, "charge_ticks": 15, "slot": "sidearm",
+                    "draw_ticks": 0,
+                    "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
+                    "muzzle_velocity_factor": 0.5
+                }
+            }))
+            .expect("the fixture pistol loads"),
+        );
+        items.insert(
+            id("round_slow_9mm"),
+            serde_json::from_value(json!({
+                "name": "Slow 9mm round",
+                "class": "consumable", "size": [1, 1], "weight": 1.0,
+                "round": {
+                    "caliber": "9mm", "muzzle_velocity": 150.0, "drag": 1.0, "damage": 20,
+                    "box_size": 20
+                }
+            }))
+            .expect("the fixture round loads"),
+        );
+        items
+    }
+
+    fn boxed_sidearm_kit(sidearm: &str, boxed_round: &str) -> KitDef {
+        kit_def(json!({
+            "rig": "rig_chest",
+            "weapons": {
+                "primary": rifle_entry(),
+                "sidearm": {"weapon": sidearm, "magazine": "mag_pistol", "round": "round_9mm"}
+            },
+            "magazines": [],
+            "carried": [{"item": boxed_round, "count": 5}]
+        }))
+    }
+
+    #[test]
+    fn a_boxed_round_is_refused_by_the_slow_sidearm_that_fires_it_for_player_and_enemy() {
+        let items = boxed_sidearm_items();
+        let def = boxed_sidearm_kit("pistol_half", "round_slow_9mm");
+        let expected = KitError::TooSlowFromWeapon {
+            weapon: id("pistol_half"),
+            round: id("round_slow_9mm"),
+        };
+
+        let player = def.resolve(|item| items.get(item));
+        let enemy = def.resolve_remains(|item| items.get(item));
+
+        assert_eq!(
+            player.expect_err("the worn pistol's 0.5 barrel slows a boxed 150 m/s round to 75"),
+            expected
+        );
+        assert_eq!(
+            enemy.expect_err("the enemy path refuses it the same way"),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_boxed_round_the_sidearm_launches_fast_enough_loads_despite_a_slow_primary_barrel() {
+        let items = boxed_sidearm_items();
+        let def = boxed_sidearm_kit("pistol", "round_slow_9mm");
+
+        let player = def.resolve(|item| items.get(item));
+        let enemy = def.resolve_remains(|item| items.get(item));
+
+        assert!(
+            player.is_ok(),
+            "150 leaves the pistol's 1.0 barrel at 150; the rifle's 0.5 barrel does not fire it: {player:?}"
+        );
+        assert!(enemy.is_ok(), "{:?}", enemy.err());
+    }
+
     fn loot_items() -> HashMap<ItemId, ItemDef> {
         let mut items = items();
         for (name, def) in [
