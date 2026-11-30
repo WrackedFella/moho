@@ -547,6 +547,7 @@ mod tests {
             ],
             back: None,
             settings: None,
+            bar: Vec::new(),
         }
     }
 
@@ -581,6 +582,7 @@ mod tests {
                 | MenuEvent::DetailsToggled { .. }
                 | MenuEvent::Picked { .. }
                 | MenuEvent::ModeChosen { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Cleared { .. } => None,
                 MenuEvent::MoveRequested { .. } => None,
                 MenuEvent::ActionPicked { .. } => None,
@@ -634,6 +636,7 @@ mod tests {
                 list(2, vec![item("Stone", Choice::Quit, vec![])]),
             ],
             back: None,
+            bar: Vec::new(),
         });
         shell
     }
@@ -733,6 +736,7 @@ mod tests {
         ItemLists {
             lists: vec![list(1, first), list(2, second)],
             back: None,
+            bar: Vec::new(),
         }
     }
 
@@ -1888,6 +1892,7 @@ mod tests {
             items,
             back: None,
             settings: Some(drag_settings()),
+            bar: Vec::new(),
         }
     }
 
@@ -1970,6 +1975,7 @@ mod tests {
             items,
             back: None,
             settings: None,
+            bar: Vec::new(),
         });
         shell
     }
@@ -2145,6 +2151,7 @@ mod tests {
             ],
             back: None,
             settings: None,
+            bar: Vec::new(),
         });
 
         let frame = shell.ui_frame([1280, 720]).expect("an open menu draws");
@@ -2232,6 +2239,7 @@ mod tests {
                     }],
                 }],
                 back: None,
+                bar: Vec::new(),
             });
             shell
         };

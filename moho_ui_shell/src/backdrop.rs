@@ -349,6 +349,7 @@ mod tests {
             items,
             back: Some(()),
             settings: Some(settings_values()),
+            bar: Vec::new(),
         }
     }
 
@@ -368,6 +369,7 @@ mod tests {
             items,
             back: Some(()),
             settings: None,
+            bar: Vec::new(),
         }
     }
 
@@ -476,6 +478,7 @@ mod tests {
                 .to_vec(),
             back: None,
             settings: None,
+            bar: Vec::new(),
         });
         let texts = stack.texts(size);
         let rows = stack.visible_rows(size);
@@ -1211,5 +1214,61 @@ mod tests {
             color,
             egui::Color32::from_rgba_unmultiplied(200, 100, 50, 128)
         );
+    }
+
+    use crate::paint_role::{PaintRole, Palette};
+
+    #[test]
+    fn the_default_panel_premultiplies_to_todays_bytes() {
+        let palette = Palette::default();
+        let [r, g, b, a] = palette.color(PaintRole::Panel);
+        let [dim_r, dim_g, dim_b, dim_a] = palette.color(PaintRole::Dim);
+
+        let panel = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+        let dim = egui::Color32::from_rgba_unmultiplied(dim_r, dim_g, dim_b, dim_a);
+
+        assert_eq!(
+            panel,
+            egui::Color32::from_rgba_premultiplied(15, 15, 23, 240)
+        );
+        assert_eq!(panel, PANEL);
+        assert_eq!(dim, egui::Color32::from_rgba_premultiplied(0, 0, 0, 153));
+        assert_eq!(dim, DIM);
+    }
+
+    #[test]
+    fn the_key_bar_panel_defaults_to_the_menu_panel() {
+        let palette = Palette::default();
+
+        assert_eq!(palette.color(PaintRole::KeyBarPanel), [16, 16, 24, 240]);
+        assert_eq!(
+            palette.color(PaintRole::KeyBarPanel),
+            palette.color(PaintRole::Panel)
+        );
+    }
+
+    #[test]
+    fn every_text_role_default_has_at_least_4_5_to_1_over_any_background() {
+        let roles = [
+            PaintRole::Text,
+            PaintRole::TextFocused,
+            PaintRole::TextWarning,
+            PaintRole::Cell,
+            PaintRole::CellFocused,
+            PaintRole::KeyBarEntry,
+            PaintRole::KeyBarEntryGreyed,
+        ];
+        for role in roles {
+            for grey in [WHITE, BLACK, 0.5] {
+                for linear_blend in [true, false] {
+                    let ratio = contrast(role.default_color(), grey, linear_blend);
+
+                    assert!(
+                        ratio >= 4.5,
+                        "{role:?} over grey {grey} (linear blend {linear_blend}) is {ratio}:1"
+                    );
+                }
+            }
+        }
     }
 }

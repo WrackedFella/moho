@@ -8,7 +8,9 @@ use std::collections::BTreeMap;
 use moho_input::bindings::{ActionMode, Binding, Input, Modifiers, Trigger};
 use moho_input::key::{Key, MouseButton};
 
+use crate::key_bar::KeyBarEntry;
 use crate::lists::{CellPaint, GridPos, ItemLists, ListId, OpenLists, RowRef};
+use crate::paint_role::Palette;
 use crate::settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 use crate::text::{Anchor, ScreenText};
 
@@ -21,6 +23,21 @@ pub struct MenuScreen<A> {
     pub back: Option<A>,
     /// The values the screen's settings rows start from; `None` on a screen without them.
     pub settings: Option<EngineSettings>,
+    /// The key bar along the bottom of the screen, in order; empty draws nothing and takes no
+    /// input.
+    pub bar: Vec<KeyBarEntry<A>>,
+}
+
+impl<A> Default for MenuScreen<A> {
+    fn default() -> Self {
+        Self {
+            title: None,
+            items: Vec::new(),
+            back: None,
+            settings: None,
+            bar: Vec::new(),
+        }
+    }
 }
 
 /// One row of a screen.
@@ -114,6 +131,13 @@ pub enum MenuEvent<A> {
     },
     /// The player flipped the hold/toggle checkbox of `action` to `mode`.
     ModeChosen { action: A, mode: ActionMode },
+    /// The player chose the key bar entry of `action`, by its key or a click. `focused` is the
+    /// focused row of the focused list on a lists screen, `None` on an empty list and always
+    /// `None` on a menu screen. The screen is unchanged; the game answers as it sees fit.
+    BarChosen {
+        action: A,
+        focused: Option<RowRef<A>>,
+    },
 }
 
 /// An axis-aligned rectangle in logical points from the window's top left.
@@ -839,6 +863,10 @@ pub struct MenuStack<A> {
     events: Vec<MenuEvent<A>>,
     /// The slider row of the top screen a held mouse button is dragging.
     dragging: Option<usize>,
+    /// The colour of every part of the screens, kept for the stack's lifetime.
+    palette: Palette,
+    /// The Ctrl, Shift and Alt keys held, as far as the stack has seen.
+    modifiers: Modifiers,
 }
 
 impl<A> Default for MenuStack<A> {
@@ -853,7 +881,33 @@ impl<A> MenuStack<A> {
             screens: Vec::new(),
             events: Vec::new(),
             dragging: None,
+            palette: Palette::default(),
+            modifiers: Modifiers::NONE,
         }
+    }
+
+    /// The colour of every part of the screens.
+    pub fn palette(&self) -> &Palette {
+        &self.palette
+    }
+
+    /// The colour of every part of the screens, for the game to recolour; it survives push, pop
+    /// and clear.
+    pub fn palette_mut(&mut self) -> &mut Palette {
+        &mut self.palette
+    }
+
+    /// Replaces the key bar of the top screen, whichever kind it is; does nothing with no screen
+    /// open.
+    pub fn set_bar(&mut self, bar: Vec<KeyBarEntry<A>>) {
+        let _ = bar;
+    }
+
+    /// The boxes of the top screen's key bar entries on a window `size` points across and tall,
+    /// in bar order; empty with no bar.
+    pub(crate) fn bar_cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
+        let _ = size;
+        Vec::new()
     }
 
     /// Opens `screen` over the current one, focusing its first item and staging a copy of its
@@ -1135,6 +1189,7 @@ impl<A> MenuStack<A> {
                     rect: rects[row],
                     label,
                     role,
+                    enabled: true,
                 })
             })
             .collect()
@@ -1147,6 +1202,8 @@ pub(crate) struct RowNode {
     pub(crate) rect: Rect,
     pub(crate) label: String,
     pub(crate) role: RowRole,
+    /// False for a greyed key bar entry, which a reader announces as unavailable.
+    pub(crate) enabled: bool,
 }
 
 /// The kind of control a row reads as, with the state a reader needs.
@@ -1459,6 +1516,7 @@ mod tests {
             ],
             back: None,
             settings: None,
+            bar: Vec::new(),
         }
     }
 
@@ -1468,6 +1526,7 @@ mod tests {
             items: vec![button("Back", Act::Back)],
             back: Some(Act::Back),
             settings: None,
+            bar: Vec::new(),
         }
     }
 
@@ -1493,6 +1552,7 @@ mod tests {
                 | MenuEvent::DetailsToggled { .. }
                 | MenuEvent::Picked { .. }
                 | MenuEvent::ModeChosen { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Cleared { .. } => None,
                 MenuEvent::MoveRequested { .. } => None,
                 MenuEvent::ActionPicked { .. } => None,
@@ -1680,6 +1740,7 @@ mod tests {
             items: vec![button("A", Act::Play), button("B", Act::Quit)],
             back: None,
             settings: None,
+            bar: Vec::new(),
         };
 
         let pair: Vec<f32> = layout(&two, SIZE)
@@ -1767,6 +1828,7 @@ mod tests {
             items: vec![button("A", Act::Play), button("B", Act::Quit)],
             back: None,
             settings: None,
+            bar: Vec::new(),
         };
         let stack = stack_of(screen.clone());
 
@@ -1807,6 +1869,7 @@ mod tests {
             items: Vec::new(),
             back: None,
             settings: None,
+            bar: Vec::new(),
         };
 
         assert_eq!(layout(&empty, SIZE), []);
@@ -1869,6 +1932,7 @@ mod tests {
             items,
             back: Some(Bind::Back),
             settings: None,
+            bar: Vec::new(),
         }
     }
 
@@ -2458,6 +2522,7 @@ mod tests {
             items,
             back: Some(Act::Back),
             settings: None,
+            bar: Vec::new(),
         });
         let drawn =
             |stack: &MenuStack<Act>, text: &str| stack.texts(SIZE).iter().any(|t| t.text == text);
@@ -2523,6 +2588,7 @@ mod tests {
             items,
             back: Some(Act::Back),
             settings: Some(scrolled_base()),
+            bar: Vec::new(),
         });
         press(&mut stack, Key::ArrowUp);
         assert!(
@@ -3948,6 +4014,7 @@ mod tests {
                 items,
                 back: Some(Act::Back),
                 settings: Some(settings),
+                bar: Vec::new(),
             }
         }
 
@@ -4385,6 +4452,7 @@ mod tests {
                 items,
                 back: Some(Act::Back),
                 settings: engine,
+                bar: Vec::new(),
             }
         }
 
@@ -4829,6 +4897,7 @@ mod tests {
                 items,
                 back: Some(Act::Back),
                 settings: engine,
+                bar: Vec::new(),
             }
         }
 
@@ -5328,6 +5397,7 @@ mod tests {
                 list(20, "Container", rows[1], Act::Quit),
             ],
             back: Some(Act::Back),
+            bar: Vec::new(),
         }
     }
 
@@ -5474,6 +5544,7 @@ mod tests {
                 }],
             }],
             back: Some(Act::Back),
+            bar: Vec::new(),
         });
         let closed = stack.visible_rows(SIZE);
 
@@ -5555,6 +5626,7 @@ mod tests {
             rect,
             label: label.to_owned(),
             role,
+            enabled: true,
         }
     }
 
@@ -5610,6 +5682,7 @@ mod tests {
             items,
             back: Some(Act::Back),
             settings: Some(scrolled_base()),
+            bar: Vec::new(),
         });
         let labels = |stack: &MenuStack<Act>| -> Vec<String> {
             stack
@@ -5634,5 +5707,568 @@ mod tests {
         assert_eq!(top, expected_top, "ten of the fourteen rows fit");
         assert_eq!(end, expected_end, "scrolled to the end");
         assert_eq!(closed, []);
+    }
+
+    use crate::paint_role::PaintRole;
+
+    /// Where the middle of the first of two bar entries is on `SIZE`: 192 wide, from x 448, in the
+    /// 32-point strip centred in the bottom band.
+    const SORT_POINT: [f32; 2] = [544.0, 692.0];
+    /// The middle of the second of two bar entries on `SIZE`.
+    const CLOSE_POINT: [f32; 2] = [736.0, 692.0];
+    /// The middle of a lone bar entry on `SIZE`.
+    const LONE_POINT: [f32; 2] = [640.0, 692.0];
+    const DIM_GREY: [u8; 4] = [150, 150, 150, 255];
+    const RECOLOURED: [u8; 4] = [10, 200, 30, 255];
+
+    fn bar_entry<A>(label: &str, bindings: Vec<Binding>, action: A) -> KeyBarEntry<A> {
+        KeyBarEntry {
+            label: label.to_owned(),
+            bindings,
+            greyed: false,
+            action,
+        }
+    }
+
+    /// Sort on T, then Close on Tab.
+    fn sort_and_close() -> Vec<KeyBarEntry<Act>> {
+        vec![
+            bar_entry("Sort", vec![Binding::key(Key::T)], Act::Play),
+            bar_entry("Close", vec![Binding::key(Key::Tab)], Act::Back),
+        ]
+    }
+
+    fn bar_screen(bar: Vec<KeyBarEntry<Act>>) -> MenuScreen<Act> {
+        MenuScreen {
+            bar,
+            ..main_screen()
+        }
+    }
+
+    fn bar_chosen(action: Act) -> MenuEvent<Act> {
+        MenuEvent::BarChosen {
+            action,
+            focused: None,
+        }
+    }
+
+    /// The bar choices since the last call; every other event is dropped.
+    fn bar_choices(stack: &mut MenuStack<Act>) -> Vec<MenuEvent<Act>> {
+        stack
+            .take_events()
+            .into_iter()
+            .filter(|event| matches!(event, MenuEvent::BarChosen { .. }))
+            .collect()
+    }
+
+    fn bar_labels(stack: &MenuStack<Act>) -> Vec<Option<String>> {
+        stack
+            .bar_cells(SIZE)
+            .into_iter()
+            .map(|cell| cell.label)
+            .collect()
+    }
+
+    #[test]
+    fn a_menu_screen_draws_its_bar_entries_in_order_along_the_bottom() {
+        let stack = stack_of(bar_screen(sort_and_close()));
+
+        let cells = stack.bar_cells(SIZE);
+
+        assert_eq!(cells.len(), 2, "{cells:?}");
+        assert_eq!(cells[0].label.as_deref(), Some("Sort [T]"));
+        assert_eq!(cells[1].label.as_deref(), Some("Close [Tab]"));
+        assert_eq!(
+            cells[0].rect,
+            Rect {
+                min: [448.0, 676.0],
+                max: [640.0, 708.0],
+            }
+        );
+        assert_eq!(
+            cells[1].rect,
+            Rect {
+                min: [640.0, 676.0],
+                max: [832.0, 708.0],
+            }
+        );
+        for cell in &cells {
+            assert!(
+                cell.rect.min[1] >= SIZE[1] - BAND && cell.rect.max[1] <= SIZE[1],
+                "{:?} is inside the bottom band",
+                cell.rect
+            );
+            assert_eq!(cell.color, COLOR_OF_ENTRY, "an enabled entry's colour");
+            assert_eq!(cell.width, 1.0);
+            assert!(
+                cell.clip.min[0] <= cell.rect.min[0]
+                    && cell.clip.min[1] <= cell.rect.min[1]
+                    && cell.clip.max[0] >= cell.rect.max[0]
+                    && cell.clip.max[1] >= cell.rect.max[1],
+                "the clip {:?} holds the box {:?}",
+                cell.clip,
+                cell.rect
+            );
+        }
+    }
+
+    const COLOR_OF_ENTRY: [u8; 4] = [220, 220, 220, 255];
+
+    #[test]
+    fn a_screen_with_no_bar_draws_no_bar_cells_and_takes_no_bar_input() {
+        let mut stack = stack_of(main_screen());
+
+        press(&mut stack, Key::T);
+        stack.click(SORT_POINT, SIZE, false);
+
+        assert_eq!(stack.bar_cells(SIZE), []);
+        assert_eq!(stack.take_events(), []);
+    }
+
+    #[test]
+    fn pressing_a_bar_key_chooses_its_entry_once() {
+        let mut stack = stack_of(bar_screen(sort_and_close()));
+
+        stack.on_key(Input::Key(Key::T), true, false);
+        stack.on_key(Input::Key(Key::T), true, true);
+        stack.on_key(Input::Key(Key::T), false, false);
+        let sort = stack.take_events();
+        press(&mut stack, Key::Tab);
+        let close = stack.take_events();
+
+        assert_eq!(sort, [bar_chosen(Act::Play)]);
+        assert_eq!(close, [bar_chosen(Act::Back)]);
+    }
+
+    #[test]
+    fn clicking_a_bar_entry_chooses_it_once() {
+        let mut stack = stack_of(bar_screen(sort_and_close()));
+
+        stack.click(SORT_POINT, SIZE, false);
+        let sort = stack.take_events();
+        stack.click(CLOSE_POINT, SIZE, false);
+        let close = stack.take_events();
+
+        assert_eq!(sort, [bar_chosen(Act::Play)]);
+        assert_eq!(close, [bar_chosen(Act::Back)]);
+        assert!(stack.is_open(), "a bar action never closes the screen");
+        assert_eq!(stack.top(), Some(&bar_screen(sort_and_close())));
+    }
+
+    #[test]
+    fn a_greyed_entry_ignores_its_key_and_click_and_draws_greyed() {
+        let mut bar = sort_and_close();
+        bar[0].greyed = true;
+        let mut stack = stack_of(bar_screen(bar));
+
+        press(&mut stack, Key::T);
+        stack.click(SORT_POINT, SIZE, false);
+        let greyed = stack.take_events();
+        stack.click(CLOSE_POINT, SIZE, false);
+        let enabled = stack.take_events();
+        let cells = stack.bar_cells(SIZE);
+
+        assert_eq!(
+            greyed,
+            [],
+            "a greyed entry is not chosen and is not passed on"
+        );
+        assert_eq!(enabled, [bar_chosen(Act::Back)]);
+        assert_eq!(cells.len(), 2);
+        assert_eq!(cells[0].color, DIM_GREY, "greyed");
+        assert_eq!(cells[1].color, COLOR_OF_ENTRY, "enabled");
+    }
+
+    #[test]
+    fn a_hold_binding_shows_hold_and_runs_only_by_click() {
+        let held = bar_entry("Sort", vec![Binding::key(Key::T).held()], Act::Play);
+        let mut stack = stack_of(bar_screen(vec![held]));
+
+        stack.on_key(Input::Key(Key::T), true, false);
+        stack.on_key(Input::Key(Key::T), true, true);
+        stack.on_key(Input::Key(Key::T), false, false);
+        let by_key = stack.take_events();
+        stack.click(LONE_POINT, SIZE, false);
+        let by_click = stack.take_events();
+
+        assert_eq!(bar_labels(&stack), [Some("Sort [Hold T]".to_owned())]);
+        assert_eq!(by_key, []);
+        assert_eq!(by_click, [bar_chosen(Act::Play)]);
+    }
+
+    #[test]
+    fn clicking_an_unbound_entry_chooses_it() {
+        let unbound = bar_entry("Sort", vec![], Act::Play);
+        let mut stack = stack_of(bar_screen(vec![unbound]));
+
+        stack.click(LONE_POINT, SIZE, false);
+
+        assert_eq!(bar_labels(&stack), [Some("Sort".to_owned())]);
+        assert_eq!(stack.take_events(), [bar_chosen(Act::Play)]);
+    }
+
+    #[test]
+    fn set_bar_with_a_new_binding_relabels_and_rematches() {
+        let on_t = bar_entry("Sort", vec![Binding::key(Key::T)], Act::Play);
+        let on_y = bar_entry("Sort", vec![Binding::key(Key::Y)], Act::Play);
+        let mut stack = stack_of(bar_screen(vec![on_t]));
+
+        stack.set_bar(vec![on_y]);
+        let labels = bar_labels(&stack);
+        press(&mut stack, Key::T);
+        let old_key = stack.take_events();
+        press(&mut stack, Key::Y);
+        let new_key = stack.take_events();
+
+        assert_eq!(labels, [Some("Sort [Y]".to_owned())]);
+        assert_eq!(old_key, []);
+        assert_eq!(new_key, [bar_chosen(Act::Play)]);
+    }
+
+    #[test]
+    fn set_bar_replaces_the_whole_bar_and_keeps_the_screens_focus_and_items() {
+        let mut stack = stack_of(bar_screen(sort_and_close()));
+        press(&mut stack, Key::ArrowDown);
+
+        stack.set_bar(vec![bar_entry("Only", vec![], Act::Quit)]);
+        let after = bar_labels(&stack);
+        press(&mut stack, Key::Enter);
+        let focused_row = chosen(&mut stack);
+        stack.set_bar(Vec::new());
+
+        assert_eq!(after, [Some("Only".to_owned())]);
+        assert_eq!(
+            focused_row,
+            [Act::Settings],
+            "the focus stayed on the second row"
+        );
+        assert_eq!(stack.bar_cells(SIZE), [], "an empty bar draws nothing");
+    }
+
+    #[test]
+    fn the_bar_takes_no_key_while_capturing() {
+        let reset = bar_entry("Reset", vec![Binding::key(Key::T)], Bind::Reset);
+        let screen = || MenuScreen {
+            bar: vec![reset.clone()],
+            ..controls_screen(controls_of(2))
+        };
+        let mut by_key = MenuStack::new();
+        by_key.push(screen());
+        let mut by_click = MenuStack::new();
+        by_click.push(screen());
+
+        key_c(&mut by_key, Key::Enter);
+        key_c(&mut by_key, Key::T);
+        let during = by_key.take_events();
+        key_c(&mut by_key, Key::T);
+        let after = by_key.take_events();
+        key_c(&mut by_click, Key::Enter);
+        by_click.click(LONE_POINT, SIZE, false);
+        let clicked = by_click.take_events();
+
+        assert_eq!(
+            during,
+            [captured(Bind::Row(0), Slot::Primary, Input::Key(Key::T))],
+            "the key is the binding, not the bar's"
+        );
+        assert_eq!(
+            after,
+            [MenuEvent::BarChosen {
+                action: Bind::Reset,
+                focused: None,
+            }],
+            "the bar is live again once the capture ended"
+        );
+        assert_eq!(
+            clicked,
+            [captured(
+                Bind::Row(0),
+                Slot::Primary,
+                Input::Mouse(MouseButton::Left)
+            )],
+            "the click is the binding, not the bar's"
+        );
+    }
+
+    #[test]
+    fn a_modifier_released_while_closed_does_not_stick() {
+        let chord = || {
+            bar_screen(vec![bar_entry(
+                "Sort",
+                vec![Binding::key(Key::T).with(Modifiers::CTRL)],
+                Act::Play,
+            )])
+        };
+        let mut cleared = stack_of(chord());
+        let mut popped = stack_of(chord());
+
+        press(&mut cleared, Key::Ctrl);
+        cleared.clear();
+        cleared.push(chord());
+        press(&mut cleared, Key::T);
+        let cleared_stuck = cleared.take_events();
+        press(&mut cleared, Key::Ctrl);
+        press(&mut cleared, Key::T);
+        let cleared_again = cleared.take_events();
+        press(&mut popped, Key::Ctrl);
+        popped.pop();
+        popped.push(chord());
+        press(&mut popped, Key::T);
+        let popped_stuck = popped.take_events();
+        press(&mut popped, Key::Ctrl);
+        press(&mut popped, Key::T);
+        let popped_again = popped.take_events();
+
+        assert_eq!(cleared_stuck, [], "clear forgets a held Ctrl");
+        assert_eq!(cleared_again, [bar_chosen(Act::Play)]);
+        assert_eq!(
+            popped_stuck,
+            [],
+            "opening on an empty stack forgets a held Ctrl"
+        );
+        assert_eq!(popped_again, [bar_chosen(Act::Play)]);
+    }
+
+    #[test]
+    fn a_chord_runs_with_its_modifier_held_and_not_after_its_release() {
+        let chord = bar_entry(
+            "Sort",
+            vec![Binding::key(Key::T).with(Modifiers::CTRL)],
+            Act::Play,
+        );
+        let mut stack = stack_of(bar_screen(vec![chord]));
+
+        press(&mut stack, Key::T);
+        let alone = stack.take_events();
+        press(&mut stack, Key::Ctrl);
+        press(&mut stack, Key::T);
+        let held = stack.take_events();
+        stack.on_key(Input::Key(Key::Ctrl), false, false);
+        press(&mut stack, Key::T);
+        let released = stack.take_events();
+
+        assert_eq!(alone, []);
+        assert_eq!(held, [bar_chosen(Act::Play)]);
+        assert_eq!(released, []);
+    }
+
+    #[test]
+    fn the_screens_own_keys_win_over_the_bar_on_a_menu_screen() {
+        let reserved = [
+            Input::Key(Key::ArrowUp),
+            Input::Key(Key::ArrowDown),
+            Input::Key(Key::ArrowLeft),
+            Input::Key(Key::ArrowRight),
+            Input::Key(Key::Enter),
+            Input::Key(Key::Escape),
+            Input::Key(Key::Backspace),
+            Input::Mouse(MouseButton::Left),
+            Input::Mouse(MouseButton::Right),
+        ];
+        for input in reserved {
+            let bar = vec![
+                bar_entry("Sort", vec![Binding::from(input)], Act::Play),
+                bar_entry("Close", vec![Binding::key(Key::T)], Act::Back),
+            ];
+            let mut stack = stack_of(bar_screen(bar));
+
+            stack.on_key(input, true, false);
+            let reserved_press = bar_choices(&mut stack);
+            press(&mut stack, Key::T);
+            let control = bar_choices(&mut stack);
+
+            assert_eq!(reserved_press, [], "{input:?} belongs to the screen");
+            assert_eq!(control, [bar_chosen(Act::Back)], "the bar is live");
+        }
+    }
+
+    #[test]
+    fn space_is_not_reserved_on_a_menu_screen_so_a_bar_entry_can_take_it() {
+        let on_space = bar_entry("Sort", vec![Binding::key(Key::Space)], Act::Play);
+        let mut stack = stack_of(bar_screen(vec![on_space]));
+
+        press(&mut stack, Key::Space);
+
+        assert_eq!(stack.take_events(), [bar_chosen(Act::Play)]);
+    }
+
+    #[test]
+    fn a_bar_choice_on_a_menu_screen_names_no_row() {
+        let mut stack = stack_of(bar_screen(sort_and_close()));
+        press(&mut stack, Key::ArrowDown);
+
+        press(&mut stack, Key::T);
+
+        assert_eq!(
+            stack.take_events(),
+            [MenuEvent::BarChosen {
+                action: Act::Play,
+                focused: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_bar_on_a_menu_screen_does_not_move_its_rows_or_change_its_hit_tests() {
+        let with_bar = stack_of(bar_screen(sort_and_close()));
+        let without = stack_of(main_screen());
+
+        assert_eq!(with_bar.bar_cells(SIZE).len(), 2, "the bar is there");
+        assert_eq!(with_bar.visible_rows(SIZE), without.visible_rows(SIZE));
+        assert_eq!(
+            with_bar
+                .texts(SIZE)
+                .into_iter()
+                .map(|text| (text.text, text.offset))
+                .collect::<Vec<_>>(),
+            without
+                .texts(SIZE)
+                .into_iter()
+                .map(|text| (text.text, text.offset))
+                .collect::<Vec<_>>(),
+            "the bar adds no screen text of its own"
+        );
+    }
+
+    #[test]
+    fn setting_the_text_role_recolours_menu_rows_and_list_rows() {
+        let mut menu = stack_of(MenuScreen {
+            title: Some("Main".to_owned()),
+            ..main_screen()
+        });
+        let mut lists = MenuStack::new();
+        lists.push_lists(lists_of_acts([2, 1]));
+        menu.palette_mut().set(PaintRole::Text, RECOLOURED);
+        lists.palette_mut().set(PaintRole::Text, RECOLOURED);
+
+        let menu_texts = menu.texts(SIZE);
+        let list_texts = lists.texts(SIZE);
+
+        let recoloured = |texts: &[ScreenText], color: [u8; 4]| -> Vec<String> {
+            texts
+                .iter()
+                .filter(|text| text.color == color)
+                .map(|text| text.text.clone())
+                .collect()
+        };
+        assert_eq!(
+            recoloured(&menu_texts, RECOLOURED),
+            ["Main", "Settings", "Quit"]
+        );
+        assert_eq!(
+            recoloured(&menu_texts, FOCUS),
+            ["Play"],
+            "the focus colour stays"
+        );
+        assert_eq!(
+            recoloured(&list_texts, RECOLOURED),
+            ["Carried", "Carried 1", "1", "Container", "Container 0", "1"]
+        );
+        assert_eq!(
+            recoloured(&list_texts, FOCUS),
+            ["Carried 0", "1"],
+            "the focus colour stays"
+        );
+    }
+
+    #[test]
+    fn setting_the_focused_and_warning_roles_recolours_the_focused_row_and_the_note() {
+        let mut stack = controls_stack(vec![control(0, [R, None]), noted(1, NOTE)]);
+        stack.palette_mut().set(PaintRole::TextFocused, RECOLOURED);
+        stack
+            .palette_mut()
+            .set(PaintRole::TextWarning, [200, 10, 10, 255]);
+
+        let texts = stack.texts(SIZE);
+
+        let focused: Vec<&str> = texts
+            .iter()
+            .filter(|text| text.color == RECOLOURED)
+            .map(|text| text.text.as_str())
+            .collect();
+        assert!(
+            focused.iter().any(|text| text.starts_with("Action 00")),
+            "the focused row follows the TextFocused role: {focused:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.text == NOTE && text.color == [200, 10, 10, 255]),
+            "the note follows the TextWarning role: {texts:?}"
+        );
+        assert!(
+            texts.iter().all(|text| text.color != FOCUS),
+            "no text keeps the old focus colour"
+        );
+    }
+
+    #[test]
+    fn resetting_a_role_returns_menu_rows_to_the_flat_colour() {
+        let mut stack = stack_of(main_screen());
+        stack.palette_mut().set(PaintRole::Text, RECOLOURED);
+        let recoloured = stack.texts(SIZE);
+
+        stack.palette_mut().reset(PaintRole::Text);
+        let reset = stack.texts(SIZE);
+
+        assert_eq!(recoloured[1].color, RECOLOURED);
+        assert_eq!(reset[1].color, COLOR_OF_ENTRY);
+        assert_eq!(reset[0].color, FOCUS);
+    }
+
+    #[test]
+    fn the_palette_survives_push_pop_and_clear() {
+        let mut stack = stack_of(main_screen());
+        stack.palette_mut().set(PaintRole::Text, RECOLOURED);
+
+        stack.push(settings_screen());
+        stack.pop();
+        let after_pop = stack.palette().color(PaintRole::Text);
+        stack.clear();
+        stack.push(main_screen());
+        let after_clear = stack.palette().color(PaintRole::Text);
+
+        assert_eq!(after_pop, RECOLOURED);
+        assert_eq!(after_clear, RECOLOURED);
+        assert_eq!(
+            stack.palette().color(PaintRole::TextFocused),
+            FOCUS,
+            "a role nobody set keeps its default"
+        );
+    }
+
+    #[test]
+    fn row_nodes_append_one_button_per_bar_entry_labelled_with_its_key() {
+        let mut bar = sort_and_close();
+        bar[1].greyed = true;
+        let stack = stack_of(bar_screen(bar));
+
+        let nodes = stack.row_nodes(SIZE);
+
+        let bar_nodes = &nodes[nodes.len().saturating_sub(2)..];
+        assert_eq!(nodes.len(), 5, "three rows, two entries: {nodes:?}");
+        assert_eq!(
+            bar_nodes,
+            [
+                RowNode {
+                    rect: Rect {
+                        min: [448.0, 676.0],
+                        max: [640.0, 708.0],
+                    },
+                    label: "Sort [T]".to_owned(),
+                    role: RowRole::Button,
+                    enabled: true,
+                },
+                RowNode {
+                    rect: Rect {
+                        min: [640.0, 676.0],
+                        max: [832.0, 708.0],
+                    },
+                    label: "Close [Tab]".to_owned(),
+                    role: RowRole::Button,
+                    enabled: false,
+                },
+            ]
+        );
     }
 }

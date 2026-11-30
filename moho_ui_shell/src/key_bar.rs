@@ -1,0 +1,434 @@
+//! The key bar along the bottom of a shell screen: the entries a game gives, each with its label,
+//! the keys bound to it and the action the game is told when it is chosen. Everything here is
+//! plain data and geometry, so key and click hit tests need no egui.
+
+use moho_input::bindings::{Binding, Input, Modifiers};
+
+use crate::menu::Rect;
+
+/// One entry of a screen's key bar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyBarEntry<A> {
+    pub label: String,
+    /// Shown in order inside one bracket ("Sort [T / Y]"); press bindings also run the entry.
+    pub bindings: Vec<Binding>,
+    /// Drawn greyed; neither its keys nor a click choose it.
+    pub greyed: bool,
+    pub action: A,
+}
+
+/// The text of `entry` on the bar: its label, then its bindings as the Controls page labels them,
+/// joined by " / " inside one bracket; the label alone when it has none.
+pub(crate) fn entry_text<A>(entry: &KeyBarEntry<A>) -> String {
+    let _ = entry;
+    String::new()
+}
+
+/// The boxes of `count` entries on a window `size` points across and tall, left to right.
+pub(crate) fn entry_rects(count: usize, size: [f32; 2]) -> Vec<Rect> {
+    let _ = (count, size);
+    Vec::new()
+}
+
+/// The modifiers held after `input` is pressed (`pressed`) or released.
+pub(crate) fn modifiers_after(held: Modifiers, input: Input, pressed: bool) -> Modifiers {
+    let _ = (input, pressed);
+    held
+}
+
+/// The index of the entry `input` chooses while `held` modifiers are down, if any.
+pub(crate) fn chosen<A>(
+    entries: &[KeyBarEntry<A>],
+    input: Input,
+    held: Modifiers,
+) -> Option<usize> {
+    let _ = (entries, input, held);
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use moho_input::bindings::Trigger;
+    use moho_input::key::{Key, MouseButton};
+    use proptest::prelude::{any, proptest};
+
+    use super::*;
+    use crate::menu::BAND;
+
+    const SIZE: [f32; 2] = [1280.0, 720.0];
+
+    fn entry(label: &str, bindings: Vec<Binding>, action: u32) -> KeyBarEntry<u32> {
+        KeyBarEntry {
+            label: label.to_owned(),
+            bindings,
+            greyed: false,
+            action,
+        }
+    }
+
+    fn greyed(mut entry: KeyBarEntry<u32>) -> KeyBarEntry<u32> {
+        entry.greyed = true;
+        entry
+    }
+
+    fn t() -> Binding {
+        Binding::key(Key::T)
+    }
+
+    fn key(key: Key) -> Input {
+        Input::Key(key)
+    }
+
+    #[test]
+    fn an_unbound_entry_shows_its_label_alone() {
+        let entry = entry("Sort", vec![], 1);
+
+        assert_eq!(entry_text(&entry), "Sort");
+    }
+
+    #[test]
+    fn a_bound_entry_shows_its_key_in_brackets() {
+        assert_eq!(entry_text(&entry("Sort", vec![t()], 1)), "Sort [T]");
+        assert_eq!(
+            entry_text(&entry("Close", vec![Binding::key(Key::Tab)], 2)),
+            "Close [Tab]"
+        );
+        assert_eq!(
+            entry_text(&entry("Take all", vec![Binding::key(Key::Space)], 3)),
+            "Take all [Spacebar]",
+            "the label the Controls page shows, not the persisted name"
+        );
+    }
+
+    #[test]
+    fn a_hold_chord_or_mouse_binding_shows_as_the_controls_page_labels_it() {
+        let hold = entry("Sort", vec![t().held()], 1);
+        let chord = entry("Sort", vec![t().with(Modifiers::CTRL)], 1);
+        let double = entry("Sort", vec![t().doubled()], 1);
+        let mouse = entry("Sort", vec![Binding::mouse(MouseButton::Right)], 1);
+
+        assert_eq!(entry_text(&hold), "Sort [Hold T]");
+        assert_eq!(entry_text(&chord), "Sort [Ctrl+T]");
+        assert_eq!(entry_text(&double), "Sort [Double T]");
+        assert_eq!(entry_text(&mouse), "Sort [Mouse Right]");
+    }
+
+    #[test]
+    fn several_bindings_show_in_order_inside_one_bracket() {
+        let entry = entry("Sort", vec![t(), Binding::key(Key::Y), t().held()], 1);
+
+        assert_eq!(entry_text(&entry), "Sort [T / Y / Hold T]");
+    }
+
+    #[test]
+    fn two_entries_get_192_wide_boxes_touching_and_centred_in_the_bottom_band() {
+        let rects = entry_rects(2, SIZE);
+
+        assert_eq!(
+            rects,
+            [
+                Rect {
+                    min: [448.0, 676.0],
+                    max: [640.0, 708.0],
+                },
+                Rect {
+                    min: [640.0, 676.0],
+                    max: [832.0, 708.0],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn six_entries_fit_1280_by_720_side_by_side_below_every_row() {
+        let rects = entry_rects(6, SIZE);
+
+        assert_eq!(rects.len(), 6);
+        for (at, rect) in rects.iter().enumerate() {
+            assert!(
+                rect.min[0] >= 0.0 && rect.max[0] <= SIZE[0],
+                "{at}: {rect:?} is outside the window across"
+            );
+            assert!(
+                rect.min[1] >= SIZE[1] - BAND && rect.max[1] <= SIZE[1],
+                "{at}: {rect:?} is outside the bottom band"
+            );
+            assert!(rect.max[0] > rect.min[0], "{at}: {rect:?} has no width");
+        }
+        for pair in rects.windows(2) {
+            assert!(
+                pair[0].max[0] <= pair[1].min[0],
+                "{:?} overlaps {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn entries_are_32_tall_192_wide_at_most_and_centred_across_the_window() {
+        for count in 1..=6 {
+            let rects = entry_rects(count, SIZE);
+
+            assert_eq!(rects.len(), count);
+            let left = rects[0].min[0];
+            let right = rects[count - 1].max[0];
+            assert!(
+                ((left + right) / 2.0 - SIZE[0] / 2.0).abs() < 0.01,
+                "{count} entries are centred: {left}..{right}"
+            );
+            for rect in &rects {
+                assert_eq!(rect.max[1] - rect.min[1], 32.0, "{count}: {rect:?}");
+                assert_eq!(rect.max[0] - rect.min[0], 192.0, "{count}: {rect:?}");
+                assert_eq!(rect.min[1], 676.0, "{count}: centred in the band");
+            }
+        }
+    }
+
+    #[test]
+    fn more_entries_than_fit_shrink_to_the_width_less_32_points_shared() {
+        let rects = entry_rects(8, SIZE);
+
+        assert_eq!(rects.len(), 8);
+        for rect in &rects {
+            assert_eq!(rect.max[0] - rect.min[0], 156.0, "(1280 - 32) / 8");
+        }
+        assert_eq!(rects[0].min[0], 16.0);
+        assert_eq!(rects[7].max[0], 1264.0);
+    }
+
+    #[test]
+    fn the_bar_follows_the_window_size() {
+        let rects = entry_rects(2, [1920.0, 1080.0]);
+
+        assert_eq!(
+            rects,
+            [
+                Rect {
+                    min: [768.0, 1036.0],
+                    max: [960.0, 1068.0],
+                },
+                Rect {
+                    min: [960.0, 1036.0],
+                    max: [1152.0, 1068.0],
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn no_entries_have_no_boxes() {
+        assert_eq!(entry_rects(0, SIZE), []);
+    }
+
+    #[test]
+    fn pressing_and_releasing_a_modifier_key_sets_and_clears_only_that_modifier() {
+        let ctrl = modifiers_after(Modifiers::NONE, key(Key::Ctrl), true);
+        let ctrl_shift = modifiers_after(ctrl, key(Key::Shift), true);
+        let all = modifiers_after(ctrl_shift, key(Key::Alt), true);
+        let without_shift = modifiers_after(all, key(Key::Shift), false);
+        let none = modifiers_after(
+            modifiers_after(without_shift, key(Key::Ctrl), false),
+            key(Key::Alt),
+            false,
+        );
+
+        assert_eq!(ctrl, Modifiers::CTRL);
+        assert_eq!(ctrl_shift, Modifiers::CTRL.and(Modifiers::SHIFT));
+        assert_eq!(
+            all,
+            Modifiers::CTRL.and(Modifiers::SHIFT).and(Modifiers::ALT)
+        );
+        assert_eq!(without_shift, Modifiers::CTRL.and(Modifiers::ALT));
+        assert_eq!(none, Modifiers::NONE);
+    }
+
+    #[test]
+    fn other_keys_and_buttons_leave_the_held_modifiers_alone() {
+        let held = Modifiers::CTRL.and(Modifiers::ALT);
+
+        for input in [
+            key(Key::T),
+            key(Key::Space),
+            Input::Mouse(MouseButton::Left),
+        ] {
+            assert_eq!(modifiers_after(held, input, true), held, "{input:?} down");
+            assert_eq!(modifiers_after(held, input, false), held, "{input:?} up");
+        }
+    }
+
+    #[test]
+    fn ctrl_t_chooses_the_chord_and_t_alone_does_not() {
+        let entries = [entry("Sort", vec![t().with(Modifiers::CTRL)], 1)];
+
+        let ctrl_down = modifiers_after(Modifiers::NONE, key(Key::Ctrl), true);
+        let with_ctrl = chosen(&entries, key(Key::T), ctrl_down);
+        let alone = chosen(&entries, key(Key::T), Modifiers::NONE);
+        let ctrl_up = modifiers_after(ctrl_down, key(Key::Ctrl), false);
+        let after_release = chosen(&entries, key(Key::T), ctrl_up);
+
+        assert_eq!(with_ctrl, Some(0));
+        assert_eq!(alone, None);
+        assert_eq!(after_release, None, "Ctrl was released before T");
+    }
+
+    #[test]
+    fn a_chord_needs_every_one_of_its_modifiers_and_extra_ones_do_not_hurt() {
+        let entries = [entry(
+            "Sort",
+            vec![t().with(Modifiers::CTRL.and(Modifiers::SHIFT))],
+            1,
+        )];
+
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::CTRL), None);
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::SHIFT), None);
+        assert_eq!(
+            chosen(&entries, key(Key::T), Modifiers::CTRL.and(Modifiers::SHIFT)),
+            Some(0)
+        );
+        assert_eq!(
+            chosen(
+                &entries,
+                key(Key::T),
+                Modifiers::CTRL.and(Modifiers::SHIFT).and(Modifiers::ALT)
+            ),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn a_plain_binding_runs_while_a_modifier_is_held_when_no_chord_exists() {
+        let entries = [entry("Sort", vec![t()], 1)];
+
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::NONE), Some(0));
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::CTRL), Some(0));
+    }
+
+    #[test]
+    fn an_input_no_entry_is_bound_to_chooses_nothing() {
+        let entries = [entry("Sort", vec![t()], 1)];
+
+        assert_eq!(chosen(&entries, key(Key::Y), Modifiers::NONE), None);
+        assert_eq!(
+            chosen(&entries, Input::Mouse(MouseButton::Left), Modifiers::NONE),
+            None
+        );
+        assert_eq!(chosen::<u32>(&[], key(Key::T), Modifiers::NONE), None);
+    }
+
+    #[test]
+    fn any_of_an_entrys_bindings_chooses_it_and_the_index_is_its_place_in_the_bar() {
+        let entries = [
+            entry("Take all", vec![Binding::key(Key::A)], 1),
+            entry("Sort", vec![t(), Binding::key(Key::Y)], 2),
+            entry(
+                "Close",
+                vec![Binding::key(Key::Tab), Binding::mouse(MouseButton::Right)],
+                3,
+            ),
+        ];
+
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::NONE), Some(1));
+        assert_eq!(chosen(&entries, key(Key::Y), Modifiers::NONE), Some(1));
+        assert_eq!(chosen(&entries, key(Key::Tab), Modifiers::NONE), Some(2));
+        assert_eq!(
+            chosen(&entries, Input::Mouse(MouseButton::Right), Modifiers::NONE),
+            Some(2)
+        );
+        assert_eq!(chosen(&entries, key(Key::A), Modifiers::NONE), Some(0));
+    }
+
+    #[test]
+    fn hold_and_double_bindings_never_match() {
+        let entries = [
+            entry("Sort", vec![t().held()], 1),
+            entry("Close", vec![t().doubled()], 2),
+        ];
+
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::NONE), None);
+        assert_eq!(
+            entries[0].bindings[0].trigger,
+            Trigger::Hold,
+            "the fixture really is a hold binding"
+        );
+    }
+
+    #[test]
+    fn a_greyed_entry_never_matches() {
+        let entries = [greyed(entry("Sort", vec![t()], 1))];
+
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::NONE), None);
+    }
+
+    #[test]
+    fn the_first_enabled_entry_in_bar_order_wins_a_shared_key() {
+        let entries = [
+            greyed(entry("Sort", vec![t()], 1)),
+            entry("Take all", vec![t()], 2),
+            entry("Close", vec![t()], 3),
+        ];
+        let none_greyed = [entry("Sort", vec![t()], 1), entry("Take all", vec![t()], 2)];
+
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::NONE), Some(1));
+        assert_eq!(chosen(&none_greyed, key(Key::T), Modifiers::NONE), Some(0));
+    }
+
+    #[test]
+    fn among_equal_chords_bar_order_decides_not_the_modifier_rank() {
+        let entries = [
+            entry("Sort", vec![t().with(Modifiers::SHIFT)], 1),
+            entry("Close", vec![t().with(Modifiers::CTRL)], 2),
+        ];
+
+        let both = chosen(&entries, key(Key::T), Modifiers::CTRL.and(Modifiers::SHIFT));
+
+        assert_eq!(both, Some(0), "Ctrl+T does not outrank Shift+T");
+    }
+
+    #[test]
+    fn a_greyed_chord_gives_way_to_a_less_specific_enabled_entry() {
+        let entries = [
+            entry("Sort", vec![t()], 1),
+            greyed(entry("Close", vec![t().with(Modifiers::CTRL)], 2)),
+        ];
+
+        assert_eq!(chosen(&entries, key(Key::T), Modifiers::CTRL), Some(0));
+    }
+
+    proptest! {
+        #[test]
+        fn with_ctrl_held_ctrl_t_beats_t_and_t_runs_when_alone(
+            ctrl in any::<bool>(),
+            shift in any::<bool>(),
+            alt in any::<bool>(),
+        ) {
+            let entries = [
+                entry("Plain", vec![t()], 1),
+                entry("Ctrl", vec![t().with(Modifiers::CTRL)], 2),
+                entry(
+                    "Both",
+                    vec![t().with(Modifiers::CTRL.and(Modifiers::SHIFT))],
+                    3,
+                ),
+            ];
+            let mut held = Modifiers::NONE;
+            for (on, modifier) in [
+                (ctrl, Modifiers::CTRL),
+                (shift, Modifiers::SHIFT),
+                (alt, Modifiers::ALT),
+            ] {
+                if on {
+                    held = held.and(modifier);
+                }
+            }
+
+            let expected = match (ctrl, shift) {
+                (true, true) => 2,
+                (true, false) => 1,
+                _ => 0,
+            };
+
+            proptest::prop_assert_eq!(chosen(&entries, key(Key::T), held), Some(expected));
+        }
+    }
+}
