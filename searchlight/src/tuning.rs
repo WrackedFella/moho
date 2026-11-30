@@ -266,7 +266,9 @@ pub fn shipped_with_enemy(
 ///
 /// # Errors
 ///
-/// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming a give the catalogue lacks.
+/// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming a give the catalogue lacks;
+/// [`KitLoadError::Given`] naming a given round the player's barrel launches too slowly or at a
+/// speed that is not finite.
 pub fn shipped_with_gives(
     roots: &ContentRoots,
     kit: &str,
@@ -275,9 +277,6 @@ pub fn shipped_with_gives(
 ) -> Result<SimConfig, KitLoadError> {
     assemble(roots, kit, Some(enemy_kit), gives)
 }
-
-/// The name a give's launch failure reports in place of a kit.
-const GIVES_KIT: &str = "level gives";
 
 fn assemble(
     roots: &ContentRoots,
@@ -317,7 +316,7 @@ fn assemble(
             _ => None,
         })
         .collect();
-    crate::kit::check_enemy_launch(&catalogue, GIVES_KIT, &given_rounds)?;
+    crate::kit::check_given_launch(&catalogue, &given_rounds)?;
     let weapons = items
         .iter()
         .filter_map(|(id, def)| match &def.kind {
@@ -807,10 +806,12 @@ mod tests {
         assert!(
             matches!(
                 &error,
-                KitLoadError::Kit {
+                KitLoadError::Given {
+                    round: given,
                     source: KitError::TooSlowFromWeapon { weapon, round },
-                    ..
-                } if *weapon == ItemId::new("rifle") && *round == ItemId::new("round_rifle_slow")
+                } if *weapon == ItemId::new("rifle")
+                    && *round == ItemId::new("round_rifle_slow")
+                    && *given == ItemId::new("round_rifle_slow")
             ),
             "{error:?}"
         );
