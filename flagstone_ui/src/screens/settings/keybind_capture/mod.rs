@@ -320,6 +320,59 @@ mod tests {
     }
 
     #[test]
+    fn key_after_lone_modifier_conflict_is_ignored_and_keeps_the_prompted_key() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry();
+        let mut changed = vec![];
+        handler.start_listening(0);
+        handler.capture_modifier_if_listening(2, &bindings, |_, _| {});
+
+        let consumed = handler.apply_key_while_listening(Key::Alt, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+
+        assert!(!consumed);
+        assert!(changed.is_empty());
+        let pending = handler.conflict_modal.take_pending().expect("prompt open");
+        assert_eq!(pending.key, Key::Shift);
+        assert_eq!(pending.target, StrategyAction::MoveForward);
+        assert_eq!(pending.conflicting, Some(StrategyAction::Sprint));
+    }
+
+    #[test]
+    fn chord_is_ignored_then_released_lone_modifier_raises_the_conflict() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry();
+        let mut changed = vec![];
+        handler.start_listening(0);
+
+        let chord = handler.capture_modifier_if_listening(3, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+
+        assert!(!chord);
+        assert!(handler.is_listening());
+        assert!(!handler.has_pending_binding());
+        assert!(changed.is_empty());
+
+        let release = handler.capture_modifier_if_listening(0, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+        let shift = handler.capture_modifier_if_listening(2, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+
+        assert!(!release);
+        assert!(shift);
+        assert!(!handler.is_listening());
+        assert!(changed.is_empty());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Sprint".to_string(), "Shift".to_string()))
+        );
+    }
+
+    #[test]
     fn modifier_multiple_mods_ignored() {
         let mut handler = KeybindCaptureHandler::new();
         let bindings = registry();
