@@ -14,7 +14,7 @@ use crate::TICK_HZ;
 use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
-use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_LEAN, SHIPPED_WALK_SPEED};
+use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN};
 
 /// How near the eye, in metres of view depth, the body's skin may come where a view can see it:
 /// 5 mm past the game's 0.05 m near plane, so the view never cuts the body open.
@@ -414,12 +414,12 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
         for _ in 0..stretch.ticks {
             let speed = match (stretch.walking, stretch.lean) {
                 (false, _) => 0.0,
-                (true, None) => SHIPPED_WALK_SPEED,
-                (true, Some(_)) => SHIPPED_WALK_SPEED * run.lean.speed_factor,
+                (true, None) => SHIPPED_JOG_SPEED,
+                (true, Some(_)) => SHIPPED_JOG_SPEED * run.lean.speed_factor,
             };
             animator.advance(model, dt);
             play_for_speed(model, &mut animator, speed, &run.held);
-            bob = bob.step(true, speed, SHIPPED_WALK_SPEED, dt);
+            bob = bob.step(true, speed, SHIPPED_JOG_SPEED, dt);
             lean = lean.step(stretch.lean, LeanReach::FULL, dt, &run.lean);
             let drawn = Drawn {
                 yaw: 0.0,

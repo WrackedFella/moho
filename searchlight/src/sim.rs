@@ -15509,6 +15509,35 @@ mod enemy_tests {
     }
 
     #[test]
+    fn a_shipped_enemy_reaches_cover_at_the_edge_of_cover_range_before_it_gives_up() {
+        let mut config = cover_config();
+        config.enemy = crate::brain::EnemyTuning {
+            damage: 1,
+            ..crate::brain::EnemyTuning::default()
+        };
+        // The shipped jog: the enemy runs to cover at the player's full speed.
+        config.move_settings.max_speed = 3.75;
+        let edge = Vec3::new(ENEMY_SPAWN.x + config.enemy.cover_range, 0.0, ENEMY_SPAWN.z);
+        // Between the player and the cover point but clear of the enemy's straight run east.
+        let long_wall = (Vec3::new(0.5, 0.0, 6.0), Vec3::new(20.0, 1.4, 6.2));
+        let arena = with_covers(duel(&[long_wall]), &[edge]);
+        let running = config.enemy.cover_ticks as f32 * DT * config.move_settings.max_speed;
+        let mut sim = SearchlightSim::start(arena, config.clone());
+
+        run(&mut sim, &script(500, &[0]));
+
+        let at = enemy_at(&sim, 0);
+        assert!(
+            running >= config.enemy.cover_range * 1.5,
+            "{running} m of running before it gives up leaves under half again the cover range"
+        );
+        assert!(
+            horizontal(at, edge) < 0.7,
+            "the enemy gave up short of the cover point {edge:?}: {at:?}"
+        );
+    }
+
+    #[test]
     fn an_enemy_in_the_shipped_arena_takes_cover_when_shot() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
         let (level, markers) = arena::load(&path).expect("the shipped arena loads");

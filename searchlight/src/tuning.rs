@@ -60,7 +60,7 @@ pub const SHIPPED_CONVERGENCE: Convergence = Convergence {
 };
 
 /// The player's walking speed in metres per second, before load and lean slow it.
-pub const SHIPPED_WALK_SPEED: f32 = 6.0;
+pub const SHIPPED_JOG_SPEED: f32 = 6.0;
 
 /// The player's sprinting speed in metres per second, before load and lean slow it.
 pub const SHIPPED_SPRINT_SPEED: f32 = 9.0;
@@ -161,7 +161,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
     } = kit;
     SimConfig {
         move_settings: MoveSettings {
-            max_speed: SHIPPED_WALK_SPEED,
+            max_speed: SHIPPED_JOG_SPEED,
             ground_accel: 80.0,
             friction: 10.0,
             stop_speed: 1.0,
@@ -681,5 +681,102 @@ mod tests {
         let config = shipped_config();
 
         assert_eq!(config.move_settings.crouch_ticks, 18);
+    }
+
+    #[test]
+    fn the_shipped_config_jogs_at_3_75_and_sprints_at_6() {
+        let config = shipped_config();
+
+        assert_eq!(config.move_settings.max_speed, 3.75);
+        assert_eq!(config.sprint_speed, 6.0);
+    }
+
+    /// Ticks that settle both a lean blend and the climb to a steady speed.
+    const SETTLE_TICKS: usize = 120;
+
+    /// The shipped config on a long floor, the player holding `command` until its speed is steady.
+    fn steady_sim(command: &SearchlightCommand) -> SearchlightSim {
+        let mut sim = SearchlightSim::new(
+            crate::test_support::long_floor(),
+            Vec3::ZERO,
+            &[],
+            shipped_config(),
+        );
+        for _ in 0..SETTLE_TICKS {
+            sim.tick(command, DT);
+        }
+        sim
+    }
+
+    fn forward(lean: Option<LeanSide>, sprint: bool) -> SearchlightCommand {
+        SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            lean,
+            sprint,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    fn ground_speed(sim: &SearchlightSim) -> f32 {
+        let velocity = sim.player().velocity;
+        Vec3::new(velocity.x, 0.0, velocity.z).length()
+    }
+
+    #[test]
+    fn a_shipped_lean_halves_the_jog() {
+        let sim = steady_sim(&forward(Some(LeanSide::Left), false));
+
+        let speed = ground_speed(&sim);
+
+        assert!(
+            (speed - 3.75 * 0.5).abs() < 0.01,
+            "leaning moved at {speed} m/s, not half of 3.75"
+        );
+    }
+
+    #[test]
+    fn spread_at_full_jog_is_the_walk_spread() {
+        let sim = steady_sim(&forward(None, false));
+
+        let speed = ground_speed(&sim);
+        let spread = sim.player_spread();
+
+        assert!(
+            (speed - 3.75).abs() < 0.01,
+            "the player jogged at {speed} m/s, not 3.75"
+        );
+        let walk_spread = shipped_config().accuracy.walk_spread;
+        assert!(
+            (spread - walk_spread).abs() < walk_spread * 0.01,
+            "spread {spread} at full jog, expected {walk_spread}"
+        );
+    }
+
+    #[test]
+    fn shipped_sprint_reads_the_capped_speed_ratio() {
+        let config = shipped_config();
+        let sim = steady_sim(&forward(None, true));
+
+        let speed = ground_speed(&sim);
+        let spread = sim.player_spread();
+
+        let ratio = config.sprint_speed / config.move_settings.max_speed;
+        assert!(
+            (ratio - 1.6).abs() < 1e-4,
+            "sprint is {ratio} times the jog, not 1.6"
+        );
+        assert!(
+            (speed - config.sprint_speed).abs() < 0.01,
+            "the player sprinted at {speed} m/s, not {}",
+            config.sprint_speed
+        );
+        let capped = config.accuracy.walk_spread * 1.5;
+        assert!(
+            (spread - capped).abs() < capped * 0.01,
+            "sprint spread {spread}, expected the capped {capped}"
+        );
     }
 }
