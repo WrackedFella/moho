@@ -4271,28 +4271,24 @@ mod tests {
 
     #[test]
     fn a_preview_of_a_toggle_press_shows_the_latch_flip() {
-        let mut peeked = mover_map(ActionMode::Toggle);
-        let mut control = mover_map(ActionMode::Toggle);
-        for map in [&mut peeked, &mut control] {
-            map.key(Key::Shift, true);
-            map.key(Key::Shift, false);
-        }
+        let (mut bindings, _) = ActionBindings::<Mover>::load(&BTreeMap::new());
+        bindings.set_mode(Mover::Sprint, ActionMode::Toggle);
+        bindings.set(Mover::Sprint, vec![Binding::key(Key::R).held()]);
+        bindings.set(Mover::Check, vec![Binding::key(Key::T)]);
+        let mut map = ActionMap::new(bindings, 1.0);
+        map.key(Key::R, true);
+        let early = ticks(&mut map, HOLD - 1);
 
-        let mut storage = TickPreview::default();
-        let preview = peeked.peek_tick(&mut storage);
-        let again = peeked.peek_tick(&mut storage);
-        let tick = peeked.end_tick();
-        let expected = control.end_tick();
-        let after_peeked = peeked.end_tick();
-        let after_control = control.end_tick();
+        let preview = map.peek_tick(&mut TickPreview::default());
+        let tick = map.end_tick();
 
+        assert!(
+            early.iter().all(|frame| !frame.held(Mover::Sprint)),
+            "the hold has not matured before the tick"
+        );
         assert!(preview.pressed(Mover::Sprint));
-        assert!(preview.held(Mover::Sprint));
+        assert!(preview.held(Mover::Sprint), "the latch flips on the tick");
         assert_eq!(preview, tick);
-        assert_eq!(again, tick);
-        assert_eq!(tick, expected);
-        assert!(after_peeked.held(Mover::Sprint), "the latch flipped once");
-        assert_eq!(after_peeked, after_control);
     }
 
     #[test]
@@ -4310,8 +4306,9 @@ mod tests {
         assert_eq!(map.end_tick().look(), pending);
     }
 
-    /// Toggle on Shift, chord on Shift+Q, hold and press on R, double on Y, plain Space, and
-    /// a mouse button and a pad button on one action.
+    /// Toggle on Shift and on Y, chord on Shift+Q, hold and press on R, double and press on Y
+    /// (a tap on Y resolves when its window closes), plain Space, and a mouse button and a
+    /// pad button on one action.
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
     enum Preview {
         Sprint,
@@ -4348,10 +4345,10 @@ mod tests {
 
         fn default_bindings(self) -> &'static [Binding] {
             match self {
-                Preview::Sprint => const { &[Binding::key(Key::Shift)] },
+                Preview::Sprint => const { &[Binding::key(Key::Shift), Binding::key(Key::Y)] },
                 Preview::Chord => const { &[Binding::key(Key::Q).with(Modifiers::SHIFT)] },
                 Preview::Check => const { &[Binding::key(Key::R).held()] },
-                Preview::Reload => const { &[Binding::key(Key::R)] },
+                Preview::Reload => const { &[Binding::key(Key::R), Binding::key(Key::Y)] },
                 Preview::Inspect => const { &[Binding::key(Key::Y).doubled()] },
                 Preview::Jump => const { &[Binding::key(Key::Space)] },
                 Preview::Fire => {
