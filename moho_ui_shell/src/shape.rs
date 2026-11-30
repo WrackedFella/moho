@@ -104,33 +104,59 @@ impl Dot {
     }
 }
 
-/// Checks the invariants `paint` relies on: each alpha finite in `0..=1` and each dot drawable
-/// with its rim at full width.
-pub(crate) fn validate(shapes: &[ScreenShape]) -> Result<(), ScreenShapeError> {
-    for (index, shape) in shapes.iter().enumerate() {
-        if !(0.0..=1.0).contains(&shape.alpha) {
-            return Err(ScreenShapeError::BadAlpha {
-                index,
+/// A shape that passed [`validate`], with its polygon geometry already worked out so `paint`
+/// only places it.
+pub(crate) struct Checked {
+    anchor: Anchor,
+    offset: [f32; 2],
+    alpha: f32,
+    clip: Option<ScreenRect>,
+    drawn: Drawn,
+}
+
+enum Drawn {
+    Dot(Dot),
+    Polygon(Outline),
+}
+
+/// Checks the invariants `paint` relies on: each alpha finite in `0..=1`, each dot drawable
+/// with its rim at full width, and each polygon convex with a border that fits. Returns the
+/// shapes ready to paint.
+pub(crate) fn validate(shapes: Vec<ScreenShape>) -> Result<Vec<Checked>, ScreenShapeError> {
+    shapes
+        .into_iter()
+        .enumerate()
+        .map(|(index, shape)| {
+            if !(0.0..=1.0).contains(&shape.alpha) {
+                return Err(ScreenShapeError::BadAlpha {
+                    index,
+                    alpha: shape.alpha,
+                });
+            }
+            if !shape.clip.is_none_or(ScreenRect::is_finite) {
+                return Err(ScreenShapeError::BadClip { index });
+            }
+            let drawn = match shape.shape {
+                ShapeKind::Dot(dot) if !dot.is_drawable() => {
+                    return Err(ScreenShapeError::BadDot { index });
+                }
+                ShapeKind::Dot(dot) => Drawn::Dot(dot),
+                ShapeKind::Polygon(polygon) => {
+                    Drawn::Polygon(Outline::new(&polygon).map_err(|fault| match fault {
+                        Fault::NotConvex => ScreenShapeError::NotConvex { index },
+                        Fault::BorderTooDeep => ScreenShapeError::BorderTooDeep { index },
+                    })?)
+                }
+            };
+            Ok(Checked {
+                anchor: shape.anchor,
+                offset: shape.offset,
                 alpha: shape.alpha,
-            });
-        }
-        if !shape.clip.is_none_or(ScreenRect::is_finite) {
-            return Err(ScreenShapeError::BadClip { index });
-        }
-        match &shape.shape {
-            ShapeKind::Dot(dot) if !dot.is_drawable() => {
-                return Err(ScreenShapeError::BadDot { index });
-            }
-            ShapeKind::Dot(_) => {}
-            ShapeKind::Polygon(polygon) => {
-                Outline::new(polygon).map_err(|fault| match fault {
-                    Fault::NotConvex => ScreenShapeError::NotConvex { index },
-                    Fault::BorderTooDeep => ScreenShapeError::BorderTooDeep { index },
-                })?;
-            }
-        }
-    }
-    Ok(())
+                clip: shape.clip,
+                drawn,
+            })
+        })
+        .collect()
 }
 
 /// The shortest an inset border's edge may be, in points: below it the path has collapsed to
@@ -148,7 +174,16 @@ enum Fault {
 /// the path the inset border strokes.
 struct Outline {
     points: Vec<egui::Pos2>,
-    border: Option<Vec<egui::Pos2>>,
+    bounds: egui::Rect,
+    fill: [u8; 4],
+    border: Option<BorderPath>,
+}
+
+/// The path an inset border strokes, with the line it strokes it in.
+struct BorderPath {
+    path: Vec<egui::Pos2>,
+    width: f32,
+    color: [u8; 4],
 }
 
 impl Outline {
@@ -162,11 +197,20 @@ impl Outline {
         let wound = Self::wound(&polygon.points)?;
         let border = polygon
             .border
-            .map(|border| Self::inset_path(&wound, border))
+            .map(|border| {
+                Self::inset_path(&wound, border).map(|path| BorderPath {
+                    path: to_points(&path),
+                    width: border.width,
+                    color: border.color,
+                })
+            })
             .transpose()?;
+        let points = to_points(&wound);
         Ok(Self {
-            points: to_points(&wound),
-            border: border.map(|path| to_points(&path)),
+            bounds: egui::Rect::from_points(&points),
+            points,
+            fill: polygon.fill,
+            border,
         })
     }
 
@@ -257,9 +301,15 @@ impl Outline {
     }
 }
 
-/// Paints `shapes`, which passed `validate`, on the background layer; a shape at alpha 0 paints
-/// nothing.
-pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
+/// Validates `shapes` and paints them; the tests' way to draw a list that must be valid.
+#[cfg(test)]
+fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
+    let checked = validate(shapes.to_vec()).expect("the test's shapes are valid");
+    paint_checked(ctx, &checked);
+}
+
+/// Paints `shapes` on the background layer; a shape at alpha 0 paints nothing.
+pub(crate) fn paint_checked(ctx: &egui::Context, shapes: &[Checked]) {
     let painter = ctx.layer_painter(text::screen_layer());
     // The screen the game was told (`UiShell::screen_points`), not `content_rect`, which egui
     // quantises and so would shift a dot placed by `Anchor::offset_to`.
@@ -273,19 +323,15 @@ pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
         };
         let align = text::align(placed.anchor);
         let at = align.pos_in_rect(&screen) + egui::Vec2::from(placed.offset);
-        match &placed.shape {
-            ShapeKind::Dot(dot) => {
+        match &placed.drawn {
+            Drawn::Dot(dot) => {
                 let (fill, border) = dot_shapes(dot, placed.alpha, align, at, feather);
                 painter.add(fill);
                 if let Some(border) = border {
                     painter.add(border);
                 }
             }
-            ShapeKind::Polygon(polygon) => {
-                let outline =
-                    Outline::new(polygon).expect("validate admits only drawable polygons");
-                paint_polygon(&painter, polygon, &outline, placed.alpha, align, at);
-            }
+            Drawn::Polygon(outline) => paint_polygon(&painter, outline, placed.alpha, align, at),
         }
     }
 }
@@ -305,26 +351,24 @@ fn tint([r, g, b, a]: [u8; 4], alpha: f32) -> egui::Color32 {
 /// bounding box placed at `at` by `align`.
 fn paint_polygon(
     painter: &egui::Painter,
-    polygon: &Polygon,
     outline: &Outline,
     alpha: f32,
     align: egui::Align2,
     at: egui::Pos2,
 ) {
     let colour = |rgba| tint(rgba, alpha);
-    let bounds = egui::Rect::from_points(&outline.points);
-    let shift = align.anchor_size(at, bounds.size()).min - bounds.min;
+    let shift = align.anchor_size(at, outline.bounds.size()).min - outline.bounds.min;
     let moved = |points: &[egui::Pos2]| points.iter().map(|p| *p + shift).collect::<Vec<_>>();
     painter.add(egui::epaint::PathShape::convex_polygon(
         moved(&outline.points),
-        colour(polygon.fill),
+        colour(outline.fill),
         egui::Stroke::NONE,
     ));
-    if let (Some(border), Some(path)) = (polygon.border, &outline.border)
+    if let Some(border) = &outline.border
         && border.width > 0.0
     {
         painter.add(egui::epaint::PathShape::closed_line(
-            moved(path),
+            moved(&border.path),
             egui::Stroke::new(border.width, colour(border.color)),
         ));
     }
@@ -1363,6 +1407,33 @@ mod tests {
                     "{name}: {result:?}"
                 );
                 assert_eq!(shell.ui_frame([800, 600]), None, "{name}: list left empty");
+            }
+        }
+    }
+
+    #[test]
+    fn a_border_width_or_inset_negative_or_not_finite_is_refused() {
+        let bad_values = [-1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        for value in bad_values {
+            let cases = [
+                ("width", light_border(value, 2.0)),
+                ("inset", light_border(2.0, value)),
+            ];
+            for (what, border) in cases {
+                let mut shell = shell();
+                let bad = panel(square(), CYAN, border);
+
+                let refused = shell.set_shapes(vec![simple(), bad]);
+
+                assert!(
+                    matches!(refused, Err(ScreenShapeError::BorderTooDeep { index: 1 })),
+                    "{what} {value}: {refused:?}"
+                );
+                assert_eq!(
+                    shell.ui_frame([800, 600]),
+                    None,
+                    "{what} {value}: list left empty"
+                );
             }
         }
     }

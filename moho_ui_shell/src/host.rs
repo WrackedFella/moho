@@ -16,7 +16,7 @@ use crate::image::{ScreenImage, ScreenImageError, ScreenImageId, ScreenImages};
 use crate::lists::ListId;
 use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
-use crate::shape::{self, ScreenShape, ScreenShapeError};
+use crate::shape::{self, Checked, ScreenShape, ScreenShapeError};
 use crate::text::{self, ScreenText, ScreenTextError, TextWidthError};
 
 /// Rows one notch of a line-delta wheel scrolls.
@@ -40,7 +40,7 @@ pub struct UiShell<G, A> {
     last_press: Option<(Instant, (ListId, usize))>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
-    shapes: Vec<ScreenShape>,
+    shapes: Vec<Checked>,
     /// Texture uploads and frees from a pass `text_width` ran ahead of any frame, for the next
     /// `ui_frame` to deliver first. Held as plain lists because dropping an unapplied egui
     /// `TexturesDelta` panics.
@@ -185,8 +185,7 @@ impl<G, A> UiShell<G, A> {
     /// shape.
     pub fn set_shapes(&mut self, shapes: Vec<ScreenShape>) -> Result<(), ScreenShapeError> {
         self.shapes.clear();
-        shape::validate(&shapes)?;
-        self.shapes = shapes;
+        self.shapes = shape::validate(shapes)?;
         Ok(())
     }
 
@@ -256,7 +255,7 @@ impl<G, A> UiShell<G, A> {
     /// text, shapes and images stay queued: only `ui_frame` clears them.
     pub fn paint(&mut self, ctx: &egui::Context) {
         // Game shapes, then images, then text, then the menu, so the console paints over all.
-        shape::paint(ctx, &self.shapes);
+        shape::paint_checked(ctx, &self.shapes);
         self.images.paint(ctx);
         text::paint(ctx, &self.texts);
         if self.menu.is_open() {
