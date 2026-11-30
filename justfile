@@ -33,9 +33,21 @@ test-doc:
 comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
 
-# Licenses, advisories, banned and duplicate crates, crate sources.
+# Licenses, advisories, banned and duplicate crates, crate sources, and the physics
+# determinism features cargo-deny cannot require.
 deny:
-    cargo deny check
+    #!/usr/bin/env bash
+    set -uo pipefail
+    cargo deny check || exit 1
+    bash scripts/check-physics-features.sh || exit 1
+    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/physics-metadata-missing.json bash scripts/check-physics-features.sh 2>&1)
+    status=$?
+    if [ "$status" -ne 0 ] && grep -qF -- 'rapier3d lacks enhanced-determinism' <<<"$out"; then
+        exit 0
+    fi
+    echo "physics-features self-test failed: expected non-zero exit naming rapier3d" >&2
+    echo "  got: exit $status, output: $out" >&2
+    exit 1
 
 # LCOV coverage report at lcov.info.
 cov:
