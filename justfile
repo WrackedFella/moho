@@ -38,6 +38,8 @@ deny:
     cargo deny check
     bash scripts/check-physics-features.sh
     @just _physics-features-selftest physics-metadata-missing fail rapier3d
+    @just _physics-features-selftest physics-metadata-parry-missing fail 'parry3d'
+    @just _physics-features-selftest physics-metadata-parry-absent fail 'parry3d is not in the resolved graph'
     @just _physics-features-selftest physics-metadata-ok pass 'physics-features: OK'
 
 # Fails unless the physics feature check on the fixture exits as `want` (pass or fail) and prints the line.
