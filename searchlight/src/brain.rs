@@ -1620,4 +1620,24 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn a_target_straight_above_or_below_or_at_the_eye_gives_a_finite_pitch_within_the_rate() {
+        let eye = Vec3::new(0.0, EYE_HEIGHT, 0.0);
+        let step = tuning().turn_rate * DT;
+
+        for (rise, want) in [(3.0, step), (-3.0, -step), (0.0, 0.0)] {
+            let mut brain = engaged(None);
+            let target = eye + Vec3::Y * rise;
+
+            let intent = think_n(&mut brain, &aiming(0.0, Some(target)), 1)[0];
+
+            assert!(intent.pitch_delta.is_finite(), "rise {rise}: {intent:?}");
+            assert!(intent.pitch_delta.abs() <= step + 1e-6, "rise {rise}");
+            assert!(
+                (intent.pitch_delta - want).abs() < 1e-6,
+                "rise {rise}: {intent:?}"
+            );
+        }
+    }
 }

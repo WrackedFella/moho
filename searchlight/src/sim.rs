@@ -21485,4 +21485,163 @@ mod enemy_body_tests {
             assert_eq!(animator.aim_pitch(), 0.0, "enemy {index}");
         }
     }
+
+    #[test]
+    fn an_enemy_aiming_beyond_the_pitch_limit_holds_the_limit_without_oscillating() {
+        // The player falls from 80 m, which an enemy half a metre off its line aims almost
+        // straight up at.
+        let arena = arena_with(
+            &[],
+            Vec3::new(0.0, 80.0, 0.0),
+            &[Vec3::new(0.5, 0.0, 0.0)],
+            &[Vec3::new(-10.0, 0.0, 0.0)],
+        );
+        let mut config = config();
+        config.enemy.sight_range = 200.0;
+        let (mut sim, _) = with_body(arena, config);
+        let limit = moho_physics::PITCH_LIMIT;
+        let mut pitches = Vec::new();
+
+        for _ in 0..100 {
+            sim.tick(&god_mode(), DT);
+            let state = sim.enemy_state(0).expect("the enemy lives");
+            let chain = animator_of(&sim, 0).aim_pitch();
+            let expected = body_pitch(state.pitch, sim.held_body_tuning());
+            assert!((chain - expected).abs() < 1e-5, "{chain} for {expected}");
+            pitches.push(state.pitch);
+        }
+
+        let aim = sim.player_aim_point();
+        let eye = sim.enemy_state(0).expect("the enemy lives").eye_position();
+        assert!(
+            atan2(aim.y - eye.y, flat_distance(eye, aim)) > limit,
+            "the player is steeper than the limit"
+        );
+        assert!(
+            pitches.iter().all(|pitch| pitch.abs() <= limit + 1e-6),
+            "{pitches:?}"
+        );
+        for pitch in &pitches[30..] {
+            assert!((pitch - limit).abs() < 1e-5, "{pitch} is not the limit");
+        }
+    }
+
+    #[test]
+    fn a_second_body_starts_its_own_death_and_the_first_runs_to_its_end_and_holds() {
+        let arena = arena_with(
+            &[],
+            FAR_PLAYER,
+            &[WALKER, Vec3::new(-3.0, 0.0, 4.0)],
+            &[WALKER_GOAL],
+        );
+        let (mut sim, model) = with_body(arena, unaware());
+        tick_n(&mut sim, &idle(), 10);
+        sim.kill_enemy(0);
+        sim.tick(&idle(), DT);
+        let first_time =
+            |sim: &SearchlightSim| sim.bodies()[&0].animator.as_ref().unwrap().base().time();
+        assert_eq!(first_time(&sim), 0.0);
+
+        sim.kill_enemy(1);
+        sim.tick(&idle(), DT);
+
+        let second = sim.bodies()[&1].animator.as_ref().expect("a second body");
+        assert_eq!(clip_of(&model, second), "death");
+        assert_eq!(second.base().time(), 0.0, "the second death starts at 0");
+        assert!((first_time(&sim) - DT).abs() < 1e-6, "{}", first_time(&sim));
+        let duration = model.clips()[second.base().clip()].duration();
+        tick_n(&mut sim, &idle(), 600);
+        let end = sim.bodies()[&0]
+            .animator
+            .as_ref()
+            .expect("body 0")
+            .pose(&model);
+        tick_n(&mut sim, &idle(), 20);
+        for number in [0, 1] {
+            let animator = sim.bodies()[&number].animator.as_ref().expect("a body");
+            assert_eq!(
+                animator.base().time(),
+                duration,
+                "body {number} holds the end"
+            );
+        }
+        let held = sim.bodies()[&0]
+            .animator
+            .as_ref()
+            .expect("body 0")
+            .pose(&model);
+        assert_eq!(held, end);
+    }
+
+    #[test]
+    fn enemies_spawned_after_a_kill_resolve_by_their_own_index_and_a_dead_index_has_none() {
+        let model = enemy_body_model();
+        let mut sim = SearchlightSim::with_start(row_arena(), unaware(), Start::Empty)
+            .with_enemy_body(Arc::clone(&model));
+        let duration = idle_duration(&model);
+        sim.spawn_enemy(0, Grade::default())
+            .expect("marker 0 is free");
+        sim.spawn_enemy(1, Grade::default())
+            .expect("marker 1 is free");
+        sim.kill_enemy(0);
+        sim.tick(&idle(), DT);
+
+        sim.spawn_enemy(2, Grade::default())
+            .expect("marker 2 is free");
+        sim.spawn_enemy(3, Grade::default())
+            .expect("marker 3 is free");
+
+        assert!(
+            sim.enemy_animator(0).is_none(),
+            "the dead enemy plays nothing"
+        );
+        assert_eq!(sim.bodies().keys().copied().collect::<Vec<_>>(), [0]);
+        assert_eq!(
+            clip_of(&model, sim.bodies()[&0].animator.as_ref().expect("a body")),
+            "death"
+        );
+        for (index, number) in [(2, 2), (3, 3)] {
+            let animator = animator_of(&sim, index);
+            assert_eq!(clip_of(&model, animator), "rifle_idle", "enemy {index}");
+            assert!(
+                (animator.base().time() - phase(number, duration)).abs() < 1e-3,
+                "enemy {index}: {}",
+                animator.base().time()
+            );
+        }
+        assert!(sim.enemy_animator(1).is_some());
+        assert!(sim.enemy_animator(4).is_none());
+        assert_ne!(
+            animator_of(&sim, 2).base().time(),
+            animator_of(&sim, 3).base().time()
+        );
+    }
+
+    #[test]
+    fn a_standing_enemys_idle_advances_exactly_one_tick_of_time_per_tick() {
+        let arena = arena_with(
+            &[],
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 10.0), Vec3::new(2.0, 0.0, 10.0)],
+            &[Vec3::new(0.0, 0.0, 6.0)],
+        );
+        let (mut sim, model) = with_body(arena, config());
+        let duration = idle_duration(&model);
+        let ticks = 400;
+
+        tick_n(&mut sim, &god_mode(), ticks);
+
+        for (index, number) in [(0, 0), (1, 1)] {
+            assert!(flat_speed(&sim, index) < 0.1, "enemy {index} stands");
+            let animator = animator_of(&sim, index);
+            assert_eq!(clip_of(&model, animator), "rifle_idle", "enemy {index}");
+            let want = (phase(number, duration) + ticks as f32 * DT).rem_euclid(duration);
+            let gap = (animator.base().time() - want).abs();
+            assert!(
+                gap.min(duration - gap) < 1e-3,
+                "enemy {index}: {} for {want}",
+                animator.base().time()
+            );
+        }
+    }
 }
