@@ -868,3 +868,82 @@ fn cancel_after_stray_key_changes_nothing() {
     assert_eq!(all_rows(&menu), before);
     assert!(!menu.is_listening());
 }
+
+fn key_frame(ctx: &egui::Context, menu: &mut SettingsMenu, key: egui::Key) {
+    let input = egui::RawInput {
+        events: vec![key_event(key, true)],
+        ..Default::default()
+    };
+    run_ui(ctx, input, |ui| {
+        menu.render(ui);
+    });
+}
+
+/// An ordinary key pressed while the prompt is open binds nothing.
+#[test]
+fn ordinary_key_while_prompt_open_binds_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_rows(&menu);
+    let ctx = egui::Context::default();
+    menu.start_listening(0);
+    mods_frame(&ctx, &mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    mods_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+
+    key_frame(&ctx, &mut menu, egui::Key::D);
+
+    assert_eq!(all_rows(&menu), before);
+    assert!(!menu.is_listening());
+}
+
+/// After cancelling a prompt, listening again captures a fresh lone modifier.
+#[test]
+fn listening_again_after_cancelled_prompt_binds_a_lone_modifier() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let ctx = egui::Context::default();
+    menu.start_listening(0);
+    mods_frame(&ctx, &mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+    menu.start_listening(0);
+
+    mods_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+    mods_frame(&ctx, &mut menu, egui::Modifiers::ALT);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Alt), pad_stick(StickDir::Up)]
+    );
+    assert!(!menu.is_listening());
+    assert!(Screen::take_pending_modal(&mut menu).is_none());
+}
+
+/// Escape while the prompt is open leaves it pending; confirming still applies the prompted key.
+#[test]
+fn escape_while_prompt_open_keeps_prompt_pending() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_rows(&menu);
+    let ctx = egui::Context::default();
+    menu.start_listening(0);
+    mods_frame(&ctx, &mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    mods_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+
+    key_frame(&ctx, &mut menu, egui::Key::Escape);
+
+    assert_eq!(all_rows(&menu), before);
+    assert!(!menu.is_listening());
+
+    Screen::on_modal_confirm(&mut menu);
+
+    let mut expected = before;
+    expected[0] = vec![Binding::key(Key::Shift), pad_stick(StickDir::Up)];
+    expected[6] = vec![Binding::pad(PadInput::Button(PadButton::LeftThumb))];
+    assert_eq!(all_rows(&menu), expected);
+}
