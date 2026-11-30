@@ -208,8 +208,10 @@ pub enum InventoryCommand {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SearchlightCommand {
     pub movement: CharacterCommand,
-    /// The fire input went down this tick (semi-auto: holding does not repeat).
+    /// The fire input went down this tick (a semi-auto weapon fires on this alone).
     pub fire: bool,
+    /// The fire input is down this tick, pressed or held: a level a full-auto weapon repeats on.
+    pub fire_held: bool,
     /// Reload was pressed this tick; on a key that also carries a hold, that is a tap's release.
     pub reload: bool,
     /// Check magazine was pressed this tick; on a key that also carries a hold, that is a tap's release.
@@ -302,6 +304,7 @@ impl SearchlightCommand {
                 ..CharacterCommand::default()
             },
             fire: frame.pressed(SearchlightAction::Fire),
+            fire_held: false,
             reload: frame.pressed(SearchlightAction::Reload),
             check: frame.pressed(SearchlightAction::CheckMagazine),
             restart: frame.pressed(SearchlightAction::Restart),
@@ -412,6 +415,29 @@ mod tests {
         let held = SearchlightCommand::from_frame(&map.end_tick());
 
         assert!(held.movement.jump);
+    }
+
+    #[test]
+    fn a_held_fire_key_sets_fire_held_every_tick() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+
+        let pressed = SearchlightCommand::from_frame(&map.end_tick());
+        let held = SearchlightCommand::from_frame(&map.end_tick());
+        let still_held = SearchlightCommand::from_frame(&map.end_tick());
+        release(&mut map, SearchlightAction::Fire);
+        let released = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(
+            [
+                pressed.fire_held,
+                held.fire_held,
+                still_held.fire_held,
+                released.fire_held
+            ],
+            [true, true, true, false]
+        );
+        assert!(!held.fire && !still_held.fire, "fire stays the press edge");
     }
 
     #[test]

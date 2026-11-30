@@ -55,6 +55,8 @@ impl TryFrom<f32> for VelocityFactor {
 pub enum FireBehaviour {
     /// One shot per pull.
     SemiAuto,
+    /// One shot per cooldown while the trigger is held.
+    FullAuto,
 }
 
 /// The kind of weapon slot a weapon is worn in.
@@ -134,6 +136,16 @@ mod tests {
                 muzzle: MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
         );
+    }
+
+    #[test]
+    fn full_auto_deserializes() {
+        let mut value = valid();
+        value["fire"] = json!("full_auto");
+
+        let smg: FirearmDef = serde_json::from_value(value).unwrap();
+
+        assert_eq!(smg.fire, FireBehaviour::FullAuto);
     }
 
     fn with_muzzle(muzzle: serde_json::Value) -> serde_json::Value {
