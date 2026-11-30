@@ -101,6 +101,9 @@ pub(crate) fn pelvis_drop(
 
 /// `pose` with the pelvis node and everything below it moved by `drop` along Y.
 pub(crate) fn lower(model: &Model, pose: Pose, pelvis: usize, drop: f32) -> Pose {
+    if drop == 0.0 {
+        return pose;
+    }
     let mut nodes = pose.nodes;
     let mut mask = vec![false; nodes.len()];
     drop_pelvis(model, &mut nodes, &mut mask, pelvis, drop);

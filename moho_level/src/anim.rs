@@ -761,17 +761,20 @@ impl Animator {
     /// # Panics
     /// As [`Animator::pose`].
     pub fn steady_pose(&self, model: &Model) -> Pose {
-        let locals = match self.base.playback() {
-            Playback::Loop => model.steady_locals(self.base.clip(), self.action_source()),
-            Playback::Once | Playback::Ticks(_) => self.locals(model),
+        let averaged = matches!(self.base.playback(), Playback::Loop);
+        let steady = if averaged {
+            let locals = model.steady_locals(self.base.clip(), self.action_source());
+            Some(self.turned(model, locals))
+        } else {
+            None
         };
-        let steady = self.turned(model, locals);
         let Some(feet) = &self.feet else {
-            return steady;
+            return steady.unwrap_or_else(|| self.turned(model, self.locals(model)));
         };
+        // The posed pose is the steady one when the base clip is not averaged.
         let posed = self.turned(model, self.locals(model));
         let drop = feet::pelvis_drop(&posed, feet, self.targets, self.weight);
-        feet::lower(model, steady, feet.pelvis, drop)
+        feet::lower(model, steady.unwrap_or(posed), feet.pelvis, drop)
     }
 
     /// The running action's (clip, time) and region, as the model's locals take them.
