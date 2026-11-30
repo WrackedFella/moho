@@ -198,8 +198,11 @@ impl Effects {
 
     /// Spawn a camera-facing flash at `at`, rolled by `roll` radians about the line of
     /// sight. At the cap the oldest flash or mark is dropped to make room; with none to
-    /// drop, or with effects off, the spawn is refused.
+    /// drop, or with effects off, or with a zero lifetime, the spawn is refused.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
+        if style.lifetime.is_zero() {
+            return;
+        }
         self.spawn(Effect::Flash(Flash {
             style,
             at,
@@ -211,6 +214,9 @@ impl Effects {
     /// Spawn a flat mark at `at` facing along `normal`, rolled by `roll` radians about it.
     /// It is lifted `MARK_OFFSET` off the surface. Capped like `flash`.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
+        if style.lifetime.is_zero() {
+            return;
+        }
         self.spawn(Effect::Mark(Mark {
             style,
             at,
@@ -265,13 +271,13 @@ impl Effects {
         for effect in self.store.values_mut() {
             match effect {
                 Effect::Streak(streak) => {
-                    streak.age += dt;
+                    streak.age = streak.age.saturating_add(dt);
                     if streak.age >= streak.style.max_age {
                         streak.ended_at.get_or_insert(streak.style.max_age);
                     }
                 }
-                Effect::Flash(flash) => flash.age += dt,
-                Effect::Mark(mark) => mark.age += dt,
+                Effect::Flash(flash) => flash.age = flash.age.saturating_add(dt),
+                Effect::Mark(mark) => mark.age = mark.age.saturating_add(dt),
             }
         }
         self.store.retain(|_, effect| match effect {
@@ -1560,6 +1566,127 @@ mod tests {
         assert!(is_finite(&drawn[0]));
         rig.effects.advance(ms(1));
         assert_eq!(rig.effects.live(), 1, "the zero-lifetime mark expired");
+    }
+
+    #[test]
+    fn a_fade_longer_than_the_lifetime_starts_below_full_size_and_never_exceeds_it() {
+        let mut rig = Rig::new();
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, ms(1_000), ms(4_000)),
+        );
+
+        let start = rig.frame(EYE);
+        rig.effects.advance(ms(500));
+        let middle = rig.frame(EYE);
+        rig.effects.advance(ms(500));
+        let end = rig.frame(EYE);
+
+        assert_eq!(start.len(), 1);
+        assert!(is_finite(&start[0]));
+        assert_near_len(x_axis(&start[0]).length(), 0.05);
+        assert_eq!(middle.len(), 1);
+        assert_near_len(x_axis(&middle[0]).length(), 0.025);
+        assert!(end.is_empty(), "gone at its lifetime");
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn a_zero_lifetime_flash_does_not_evict_a_live_mark_at_a_full_cap() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let style = mark_style(0.2, ms(10_000), ms(1_000));
+        for i in 0..32u8 {
+            rig.effects
+                .mark(Vec3::new(f32::from(i), 0.0, 0.0), Vec3::Y, 0.0, style);
+        }
+
+        rig.effects
+            .flash(Vec3::ZERO, 0.0, flash_style(0.4, Duration::ZERO));
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::ZERO, Duration::ZERO),
+        );
+
+        assert_eq!(rig.effects.live(), 32);
+        let xs: Vec<f32> = rig.frame(EYE).iter().map(|i| translation(i).x).collect();
+        assert_eq!(xs.len(), 32);
+        assert!(
+            xs.iter().any(|x| x.abs() < 0.5),
+            "the oldest mark, x = 0, stays"
+        );
+    }
+
+    #[test]
+    fn a_mark_with_an_extreme_normal_draws_a_finite_basis_or_nothing() {
+        let normals = [
+            Vec3::Y * 1e-30,
+            Vec3::Y * 1e30,
+            Vec3::Y * 1e-45,
+            Vec3::new(f32::NAN, 1.0, 0.0),
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+        ];
+        for normal in normals {
+            let mut rig = Rig::new();
+            rig.effects.mark(
+                Vec3::ZERO,
+                normal,
+                0.5,
+                mark_style(0.2, ms(10_000), ms(1_000)),
+            );
+
+            let drawn = rig.frame(EYE);
+
+            assert!(drawn.len() <= 1, "normal {normal}");
+            for instance in &drawn {
+                assert!(is_finite(instance), "normal {normal}");
+                assert_near_len(x_axis(instance).length(), 0.2);
+                assert_near_len(z_axis(instance).length(), 1.0);
+            }
+            assert_eq!(rig.effects.live(), 1, "still live until it expires");
+        }
+    }
+
+    #[test]
+    fn a_flash_at_the_eye_draws_nothing_then_draws_once_the_eye_moves() {
+        let mut rig = Rig::new();
+        let at = Vec3::new(3.0, 1.0, -2.0);
+        rig.effects.flash(at, 0.0, flash_style(0.4, ms(5_000)));
+
+        let on_it = rig.frame(at);
+        let moved = rig.frame(EYE);
+
+        assert!(on_it.is_empty());
+        assert_eq!(moved.len(), 1);
+        assert!(is_finite(&moved[0]));
+        assert_near(z_axis(&moved[0]).normalize(), (EYE - at).normalize());
+        assert_eq!(rig.effects.live(), 1);
+    }
+
+    #[test]
+    fn a_huge_advance_removes_flash_and_mark_without_overflowing() {
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::X, 0.0, flash_style(0.4, ms(50)));
+        rig.effects.mark(
+            Vec3::Y,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, ms(10_000), ms(1_000)),
+        );
+        let streak = rig.effects.begin_streak(style(2.0, 0.1));
+        rig.effects.place_streak(streak, Vec3::X, Vec3::X);
+
+        rig.effects
+            .advance(Duration::from_secs(u64::from(u32::MAX) * 4));
+        rig.effects.advance(Duration::MAX);
+        rig.effects.advance(Duration::MAX);
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
     }
 
     #[test]
