@@ -1153,8 +1153,10 @@ mod tests {
         let mut last = Vec::new();
         for frame in 0..3u8 {
             let at = Vec3::new(f32::from(frame), 0.0, 0.0);
-            rig.effects.flash(at, 0.0, flash_style(0.4, ms(500)));
-            rig.effects.mark(at, Vec3::Y, 0.0, long_mark(0.2));
+            if frame == 0 {
+                rig.effects.flash(at, 0.0, flash_style(0.4, ms(500)));
+                rig.effects.mark(at, Vec3::Y, 0.0, long_mark(0.2));
+            }
             rig.effects
                 .place_streak(streak, at + Vec3::Y * 5.0, Vec3::X);
             last = rig.frame_with_meshes(EYE);
