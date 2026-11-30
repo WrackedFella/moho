@@ -167,8 +167,12 @@ impl Timed {
             .then_some((slot, transform))
     }
 
+    fn remaining(&self) -> Duration {
+        self.lifetime.saturating_sub(self.age)
+    }
+
     fn flash_scale(&self) -> f32 {
-        (1.0 - self.age.as_secs_f32() / self.lifetime.as_secs_f32()).clamp(0.0, 1.0)
+        (self.remaining().as_secs_f32() / self.lifetime.as_secs_f32()).clamp(0.0, 1.0)
     }
 
     /// 1 until `fade` before the end of the lifetime, then falling linearly to 0.
@@ -177,10 +181,13 @@ impl Timed {
         if fade.is_zero() {
             return 1.0;
         }
-        let fading_from = self.lifetime.saturating_sub(fade);
-        let into_fade = self.age.saturating_sub(fading_from);
-        (1.0 - into_fade.as_secs_f32() / fade.as_secs_f32()).clamp(0.0, 1.0)
+        (self.remaining().as_secs_f32() / fade.as_secs_f32()).clamp(0.0, 1.0)
     }
+}
+
+/// A flash or mark of this size can be seen; anything else is refused at spawn.
+fn is_drawable_size(size: f32) -> bool {
+    size.is_finite() && size > 0.0
 }
 
 #[derive(Debug)]
@@ -282,7 +289,7 @@ impl Effects {
     /// Spawn a flash at `at` that faces the eye, turned by `roll` radians. It is refused
     /// for a zero lifetime or a non-finite `at`, and under the cap rules of `mark`.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        if !at.is_finite() {
+        if !(at.is_finite() && roll.is_finite() && is_drawable_size(style.size)) {
             return;
         }
         self.spawn_timed(
@@ -301,7 +308,8 @@ impl Effects {
     /// non-finite `normal`. At the cap the oldest flashes and marks are dropped to make
     /// room; if streaks alone fill the cap the mark is refused.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
-        let (true, Some(normal)) = (at.is_finite(), normal.try_normalize()) else {
+        let valid = at.is_finite() && roll.is_finite() && is_drawable_size(style.size);
+        let (true, Some(normal)) = (valid, normal.try_normalize()) else {
             return;
         };
         self.spawn_timed(
@@ -1809,5 +1817,97 @@ mod tests {
             prop_assert!((x.cross(y).normalize() - normal).length() < 1e-3);
             prop_assert!((translation(&drawn[0]) - (at + normal * MARK_OFFSET)).length() < 1e-3);
         }
+    }
+
+    fn spawn_flash_and_mark(rig: &mut Rig, size: f32, roll: f32) {
+        rig.effects.flash(AT, roll, flash_of(size, ms(50)));
+        rig.effects
+            .mark(AT, Vec3::Y, roll, mark_of(size, secs(10), secs(1)));
+    }
+
+    #[test]
+    fn a_flash_or_mark_with_a_bad_size_is_refused() {
+        for size in [0.0, -0.4, f32::NAN, f32::INFINITY] {
+            let mut rig = Rig::new();
+
+            spawn_flash_and_mark(&mut rig, size, 0.0);
+
+            assert_eq!(rig.effects.live(), 0, "size {size}");
+            assert!(rig.frame(EYE).is_empty(), "size {size}");
+            spawn_flash_and_mark(&mut rig, 0.3, 0.0);
+            assert_eq!(rig.effects.live(), 2, "valid ones spawn after, size {size}");
+            assert_eq!(rig.frame(EYE).len(), 2, "and draw, size {size}");
+        }
+    }
+
+    #[test]
+    fn a_flash_or_mark_with_a_bad_roll_is_refused() {
+        for roll in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut rig = Rig::new();
+
+            spawn_flash_and_mark(&mut rig, 0.3, roll);
+
+            assert_eq!(rig.effects.live(), 0, "roll {roll}");
+            assert!(rig.frame(EYE).is_empty(), "roll {roll}");
+            spawn_flash_and_mark(&mut rig, 0.3, 0.0);
+            assert_eq!(rig.effects.live(), 2, "valid ones spawn after, roll {roll}");
+        }
+    }
+
+    #[test]
+    fn a_refused_spawn_at_a_full_cap_evicts_nothing() {
+        let bad = [(0.0, 0.0), (f32::NAN, 0.0), (0.3, f32::NAN)];
+        for (size, roll) in bad {
+            let mut rig = Rig::new();
+            rig.effects.set_quality(1);
+            marks_at_x(&mut rig, 0..32);
+            assert_eq!(rig.effects.live(), 32);
+
+            spawn_flash_and_mark(&mut rig, size, roll);
+
+            assert_eq!(rig.effects.live(), 32, "size {size}, roll {roll}");
+            let expected: Vec<f32> = (0u8..32).map(f32::from).collect();
+            assert_xs(&rig.frame(EYE), &expected);
+        }
+    }
+
+    #[test]
+    fn an_effect_consumed_in_one_advance_is_gone() {
+        let mut rig = Rig::new();
+        spawn_flash_and_mark(&mut rig, 0.3, 0.0);
+
+        rig.effects.advance(ms(50));
+        assert_eq!(rig.effects.live(), 1, "the flash is gone, the mark stays");
+
+        rig.effects.advance(secs(10).saturating_sub(ms(50)));
+        assert_eq!(rig.effects.live(), 0, "the mark is gone at its lifetime");
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn an_effect_a_nanosecond_short_of_its_lifetime_is_live_and_drawn() {
+        let nanosecond = Duration::from_nanos(1);
+        let mut rig = Rig::new();
+        rig.effects.flash(AT, 0.0, flash_of(0.4, ms(50)));
+        rig.effects.advance(ms(50).saturating_sub(nanosecond));
+
+        let flash = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 1);
+        assert_eq!(flash.len(), 1, "drawn");
+        assert!(x_axis(&flash[0]).length() > 0.0, "with a positive size");
+        assert!(x_axis(&flash[0]).length() < 1e-6, "but almost none");
+
+        let mut rig = Rig::new();
+        rig.effects
+            .mark(AT, Vec3::Y, 0.0, mark_of(0.2, secs(10), secs(1)));
+        rig.effects.advance(secs(10).saturating_sub(nanosecond));
+
+        let mark = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 1);
+        assert_eq!(mark.len(), 1, "drawn");
+        assert!(x_axis(&mark[0]).length() > 0.0, "with a positive size");
+        assert!(x_axis(&mark[0]).length() < 1e-6, "but almost none");
     }
 }
