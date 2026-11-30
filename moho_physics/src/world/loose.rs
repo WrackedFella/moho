@@ -347,8 +347,8 @@ impl PhysicsWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::test_support::{floor_mesh, slab_mesh, TEST_TAG};
     use crate::world::RayQuery;
-    use crate::world::test_support::{TEST_TAG, floor_mesh, slab_mesh};
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;
 
@@ -1808,6 +1808,28 @@ mod tests {
             let moved = (end.position - spawn.position).length();
             assert!(moved < 0.02, "it moved {moved} m, {end:?}");
             assert!(end.asleep, "it sleeps, {end:?}");
+        }
+
+        #[test]
+        fn a_capsule_spawned_before_the_box_it_lands_on_comes_to_rest_asleep() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let capsule = world.spawn_loose(&rolling_capsule(
+                Vec3::new(0.0, 0.2 + CAPSULE_RADIUS + 0.1, -0.5),
+                0.5,
+            ));
+            world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.1, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(1.0, 0.1, 1.0)), 50.0)
+            });
+
+            let state = state_after(&mut world, capsule, 600);
+
+            assert!(state.asleep, "the capsule rests on the box, {state:?}");
+            assert!(
+                (state.position.y - (0.2 + CAPSULE_RADIUS)).abs() <= 0.002
+                    && state.position.z.abs() <= 1.0,
+                "it stays on the box top, {state:?}"
+            );
         }
 
         #[test]
