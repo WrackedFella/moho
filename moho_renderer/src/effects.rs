@@ -1972,6 +1972,25 @@ mod tests {
     }
 
     #[test]
+    fn a_flash_and_a_mark_draw_nothing_for_a_non_finite_eye_and_draw_for_a_finite_one() {
+        let bad_eyes = [
+            Vec3::splat(f32::NAN),
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, f32::INFINITY, 0.0),
+            Vec3::new(0.0, 0.0, f32::NEG_INFINITY),
+        ];
+        let mut rig = Rig::new();
+        spawn_flash_and_mark(&mut rig, 0.3, 0.0);
+
+        for eye in bad_eyes {
+            assert!(rig.frame(eye).is_empty(), "eye {eye}");
+        }
+
+        assert_eq!(rig.effects.live(), 2, "still live");
+        assert_eq!(rig.frame(EYE).len(), 2, "and drawn for a finite eye");
+    }
+
+    #[test]
     fn an_effect_consumed_in_one_advance_is_gone() {
         let mut rig = Rig::new();
         spawn_flash_and_mark(&mut rig, 0.3, 0.0);
