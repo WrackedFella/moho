@@ -5,8 +5,6 @@
       "Bash(git diff *)",
       "Bash(git status *)",
       "Bash(git branch *)",
-      "mcp__gitnexus__impact",
-      "mcp__gitnexus__detect_changes",
       "Bash(just check)",
       "Bash(just test *)",
       "Bash(just lint)",
@@ -24,9 +22,7 @@
       "Bash(gh pr view *)",
       "Bash(gh pr list *)",
       "Bash(gh pr checks *)",
-      "Bash(*/devflow/*/scripts/card link *)",
-      "mcp__gitnexus__context",
-      "mcp__gitnexus__query"
+      "Bash(*/devflow/*/scripts/card link *)"
     ],
     "deny": [
       "Read(/assets/**)",
@@ -34,12 +30,6 @@
       "Read(/searchlight/assets/local/**)",
       "Edit(/searchlight/assets/local/**)"
     ]
-  },
-  "enabledMcpjsonServers": [
-    "gitnexus"
-  ],
-  "env": {
-    "MCP_TIMEOUT": "120000"
   },
   "extraKnownMarketplaces": {
     "claude-skills": {

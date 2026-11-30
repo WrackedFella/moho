@@ -9,12 +9,12 @@ use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
 use moho_core::content::ContentRoots;
 use moho_core::install::{Install, InstallError};
-use searchlight_rules::CalloutKind;
+use searchlight_rules::{CalloutKind, ItemId};
 
 use crate::kit::{ENEMY_KIT_ID, START_KIT_ID};
 use crate::levels::LevelChoice;
 use crate::sim::SimConfig;
-use crate::tuning::shipped_with_enemy;
+use crate::tuning::shipped_with_gives;
 use crate::{SHIPPED_FOLDERS, checkout_root, mods_dir};
 
 /// The launch arguments after the program name.
@@ -96,8 +96,27 @@ pub fn resolve_callouts(assets: &AssetRoots) -> Result<Vec<(CalloutKind, PathBuf
 /// # Errors
 /// The content or kit load failure.
 pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<dyn StdError>> {
+    load_start_kit_with_gives(content, mods, &[])
+}
+
+/// [`load_start_kit`] with the items `gives` (what the level's controls hand out) defined too,
+/// and the stats of the rounds among them checked and joined.
+///
+/// # Errors
+/// As [`load_start_kit`]; a give the content does not define, or a given round the player's
+/// barrel launches unfit.
+pub fn load_start_kit_with_gives(
+    content: &Path,
+    mods: &[String],
+    gives: &[ItemId],
+) -> Result<SimConfig, Box<dyn StdError>> {
     let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
-    Ok(shipped_with_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)?)
+    Ok(shipped_with_gives(
+        &roots,
+        START_KIT_ID,
+        ENEMY_KIT_ID,
+        gives,
+    )?)
 }
 
 /// The player's body, the rifle and its magazine, each from the highest asset folder holding it,
@@ -105,18 +124,26 @@ pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<
 ///
 /// # Errors
 /// The failure of the body check, naming the file; of resolving or loading the rifle or the
-/// magazine, naming theirs; or a point one of the three lacks ([`crate::fp_body::HeldModels::check`]).
+/// magazine, naming theirs; a point one of the three lacks ([`crate::fp_body::HeldModels::check`]);
+/// or a base rifle clip whose bore points off the view or whose muzzle sways
+/// ([`crate::fp_body::bore_check`]).
 pub fn load_held_models(
     assets: &AssetRoots,
     eye_height: f32,
 ) -> Result<crate::fp_body::HeldModels, Box<dyn StdError>> {
-    let body = crate::body::check(assets, eye_height)?.into_player_body();
+    let (body, full_body) = crate::body::check(assets, eye_height)?.into_bodies();
     let held = crate::fp_body::HeldModels {
         body: Arc::new(body),
+        full_body: Arc::new(full_body),
         rifle: Arc::new(crate::body::load(assets, crate::body::RIFLE)?),
         magazine: Arc::new(crate::body::load(assets, crate::body::MAGAZINE)?),
     };
     held.check()?;
+    let run = crate::fp_body::BobRun {
+        eye_height,
+        ..crate::fp_body::BobRun::shipped()
+    };
+    crate::fp_body::bore_check(&held, &run)?;
     Ok(held)
 }
 
@@ -545,5 +572,30 @@ mod tests {
             let text = error.to_string();
             assert!(text.contains(name), "{missing}: {text}");
         }
+    }
+
+    #[test]
+    fn a_rifle_whose_bore_points_off_the_view_stops_the_start_naming_the_clip() {
+        let copy = copied_install();
+        let path = copy.path().join("assets").join(crate::body::RIFLE);
+        let bytes = fs::read(&path).unwrap();
+        let turned = crate::test_support::edit_glb_json(&bytes, |json| {
+            let half = 5.0_f64.to_radians() / 2.0;
+            let muzzle = json["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|node| node["name"] == "muzzle")
+                .unwrap();
+            muzzle["rotation"] = serde_json::json!([0.0, half.sin(), 0.0, half.cos()]);
+        });
+        fs::write(&path, turned).unwrap();
+        let roots = asset_roots(&Launch::default(), &copy.path().join("assets")).unwrap();
+
+        let error = load_held_models(&roots, EYE).expect_err("the bore is refused");
+
+        let text = error.to_string();
+        assert!(text.contains("rifle_idle"), "{text}");
+        assert!(text.contains("off the view"), "{text}");
     }
 }

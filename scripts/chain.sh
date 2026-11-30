@@ -14,6 +14,11 @@
 # closes, so it starts on a `dev` that already carries the change (D0054). Paths under
 # `wiki/` and `_todo/` do not count: shared wiki pages change by proposal (D0055).
 #
+# Slots: `AGENT_MAX_RUNS` counts unattended runs, one per work item. A run of an item that
+# is `agent-paused` or already has an open PR into `dev` (`Closes #<n>`) holds no slot: it
+# is waiting for a person or only handing over to PR review. Items start by board
+# priority (`priority=P0` first; no priority last), then issue number.
+#
 # `decide` is pure, so the rules are tested against fixtures (`just chain-test`). A
 # `comment` line is printed only while the item has no comment carrying the key's marker
 # (`<!-- chain: <key> -->`), so each stop is reported once.
@@ -42,28 +47,38 @@ gather() {
                     elif .on then .p += [$l | capture("^[-*] +`(?<p>[^` ]+)`")? | .p] else . end)
                 | .p | map(rtrimstr("/") | select(test("[/.]")) | select(test("^(wiki|_todo)/") | not))),
             labels: [$i.labels[].name],
+            priority: ((($i.body // "") | capture("<!-- board:[^>]*\\bpriority=P(?<p>[0-9]+)") | .p | tonumber) // null),
             eligible: ((($i.body // "") | capture("<!-- board:[^>]*\\beligible=(?<e>[a-z]+)") | .e) // null),
             open_blockers: $i.issue_dependencies_summary.blocked_by,
             blockers: $b,
             markers: $m
         }]' <<<"$items")
     done
-    # Unattended runs in flight: card runs (a run sleeping for the usage-limit reset
-    # counts) and eval replays, which share the subscription's usage window.
-    active=0
-    for wf in claude.yml orchestrate-eval.yml; do
-        for status in queued in_progress; do
-            active=$((active + $(gh api "repos/$GH_REPO/actions/workflows/$wf/runs?status=$status&per_page=1" --jq .total_count)))
+    # Unattended runs in flight: card runs (named `Claude #<issue>` by claude.yml's run-name;
+    # a run sleeping for the usage-limit reset counts) and eval replays, which share the
+    # subscription's usage window. `active` holds the runs tied to no issue.
+    local active=0 runs='[]' status wf t r
+    for status in queued in_progress; do
+        for t in $(gh api "repos/$GH_REPO/actions/workflows/claude.yml/runs?status=$status&per_page=100" \
+            --jq '.workflow_runs[] | (.display_title | capture("^Claude #(?<n>[0-9]+)$").n) // "-"'); do
+            if [ "$t" = - ]; then
+                active=$((active + 1))
+            else
+                r=$(gh api "repos/$GH_REPO/issues/$t" --jq '{issue: .number, labels: [.labels[].name]}')
+                runs=$(jq --argjson r "$r" '. + [$r]' <<<"$runs")
+            fi
         done
+        active=$((active + $(gh api "repos/$GH_REPO/actions/workflows/orchestrate-eval.yml/runs?status=$status&per_page=1" --jq .total_count)))
     done
     # Open PRs into `dev` and the files each changes.
-    local prs='[]' f
+    local prs='[]' f c
     for n in $(gh api "repos/$GH_REPO/pulls?state=open&base=dev&per_page=100" --paginate --jq '.[].number'); do
         f=$(gh api "repos/$GH_REPO/pulls/$n/files" --paginate --jq '.[].filename' | jq -R . | jq -s .)
-        prs=$(jq --argjson n "$n" --argjson f "$f" '. + [{number: $n, files: $f}]' <<<"$prs")
+        c=$(gh api "repos/$GH_REPO/pulls/$n" --jq '[(.body // "") | scan("(?i)closes #([0-9]+)") | .[0] | tonumber]')
+        prs=$(jq --argjson n "$n" --argjson f "$f" --argjson c "$c" '. + [{number: $n, files: $f, closes: $c}]' <<<"$prs")
     done
-    jq -n --argjson items "$items" --argjson prs "$prs" --argjson active "$active" --arg cap "${AGENT_MAX_RUNS:-1}" \
-        '{cap: ($cap | tonumber? // 1), active: $active, prs: $prs, items: $items}'
+    jq -n --argjson items "$items" --argjson prs "$prs" --argjson active "$active" --argjson runs "$runs" --arg cap "${AGENT_MAX_RUNS:-1}" \
+        '{cap: ($cap | tonumber? // 1), active: $active, runs: $runs, prs: $prs, items: $items}'
 }
 
 decide() {
@@ -84,8 +99,11 @@ decide() {
              | select(($h | length) > 0) | {number, files: $h}];
         .cap as $cap
         | (.prs // []) as $prs
-        | ([$cap - .active, 0] | max) as $free
-        | reduce (.items | sort_by(.number))[] as $i ({out: [], free: $free};
+        # Runs of items that wait for a person or already have a PR hold no slot.
+        | ([(.runs // [])[] | . as $r | select(($r.labels | index("agent-paused") | not)
+            and ([$prs[].closes[]?] | index($r.issue) | not)) | $r.issue] | unique | length) as $held
+        | ([$cap - .active - $held, 0] | max) as $free
+        | reduce (.items | sort_by(.priority // 99, .number))[] as $i ({out: [], free: $free};
             ($i.blockers | map(select(.state == "closed" and .state_reason != "completed")) | map("#\(.number)")) as $dropped
             | ($i.blockers | map(select(.state == "open" and ((.labels // []) | index("agent-paused"))) | "#\(.number)")) as $paused
             | if ($i.labels | index("agent-paused")) then .out += [stop($i.number; $i.markers; "paused";

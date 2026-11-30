@@ -263,9 +263,11 @@ impl<G, A> UiShell<G, A> {
             let size = [screen.x, screen.y];
             backdrop::paint_menu(
                 ctx,
+                self.menu.palette(),
                 &self.menu.texts(size),
                 &self.menu.visible_rows(size),
                 &self.menu.cells(size),
+                &self.menu.bar_cells(size),
             );
             expose_rows(ctx, &self.menu.row_nodes(size));
         }
@@ -413,7 +415,7 @@ fn expose_rows(ctx: &egui::Context, nodes: &[RowNode]) {
 fn info_of(node: &RowNode) -> egui::WidgetInfo {
     let label = node.label.as_str();
     match &node.role {
-        RowRole::Button => egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label),
+        RowRole::Button => egui::WidgetInfo::labeled(egui::WidgetType::Button, node.enabled, label),
         RowRole::Checkbox { checked } => {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *checked, label)
         }
@@ -547,6 +549,7 @@ mod tests {
             ],
             back: None,
             settings: None,
+            bar: Vec::new(),
         }
     }
 
@@ -581,6 +584,7 @@ mod tests {
                 | MenuEvent::DetailsToggled { .. }
                 | MenuEvent::Picked { .. }
                 | MenuEvent::ModeChosen { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Cleared { .. } => None,
                 MenuEvent::MoveRequested { .. } => None,
                 MenuEvent::ActionPicked { .. } => None,
@@ -634,6 +638,7 @@ mod tests {
                 list(2, vec![item("Stone", Choice::Quit, vec![])]),
             ],
             back: None,
+            bar: Vec::new(),
         });
         shell
     }
@@ -733,6 +738,7 @@ mod tests {
         ItemLists {
             lists: vec![list(1, first), list(2, second)],
             back: None,
+            bar: Vec::new(),
         }
     }
 
@@ -1888,6 +1894,7 @@ mod tests {
             items,
             back: None,
             settings: Some(drag_settings()),
+            bar: Vec::new(),
         }
     }
 
@@ -1970,6 +1977,7 @@ mod tests {
             items,
             back: None,
             settings: None,
+            bar: Vec::new(),
         });
         shell
     }
@@ -2145,6 +2153,7 @@ mod tests {
             ],
             back: None,
             settings: None,
+            bar: Vec::new(),
         });
 
         let frame = shell.ui_frame([1280, 720]).expect("an open menu draws");
@@ -2232,6 +2241,7 @@ mod tests {
                     }],
                 }],
                 back: None,
+                bar: Vec::new(),
             });
             shell
         };

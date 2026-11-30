@@ -82,6 +82,10 @@ pub fn apply_engine_command(app: &mut App, command: &EngineCommand) {
                 quality: u32::from(*quality),
             });
         }
+        EngineCommand::AutoExposure(on) => {
+            app.event_bus
+                .publish(DebugEvent::SetAutoExposure { on: *on });
+        }
         EngineCommand::ToneMap(enabled) => {
             app.pending_render.push(RenderRequest::ToneMap(*enabled));
         }
@@ -359,6 +363,20 @@ mod tests {
 
         assert_eq!(app.prefs.bloom(), 1);
         assert_eq!(Prefs::load_from(&path).0.bloom(), 1);
+    }
+
+    #[test]
+    fn auto_exposure_command_saves_prefs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("prefs.ini");
+        let mut app = headless_saving_to(&path);
+        app.prefs.set_auto_exposure(true);
+        apply_engine_command(&mut app, &EngineCommand::AutoExposure(false));
+
+        tick(&mut app);
+
+        assert!(!app.prefs.auto_exposure());
+        assert!(!Prefs::load_from(&path).0.auto_exposure());
     }
 
     #[test]

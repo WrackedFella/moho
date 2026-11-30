@@ -720,6 +720,47 @@ fn bloom_shader_declares_threshold_and_knee_overrides() {
     }
 }
 
+#[test]
+fn histogram_shader_declares_bin_count_and_range_overrides() {
+    let source = read_shader("luminance_histogram.wgsl");
+
+    let module = validate("luminance_histogram.wgsl", &source, Capabilities::empty());
+
+    let entry = module
+        .entry_points
+        .iter()
+        .find(|e| e.name == "cs_histogram")
+        .expect("cs_histogram entry point");
+    assert_eq!(entry.stage, naga::ShaderStage::Compute);
+    assert_eq!(entry.workgroup_size, [16, 16, 1], "16x16 threads per group");
+    for (name, scalar) in [
+        ("histogram_bins", naga::Scalar::U32),
+        ("histogram_min_log2", naga::Scalar::F32),
+        ("histogram_max_log2", naga::Scalar::F32),
+    ] {
+        let (handle, declared) = module
+            .overrides
+            .iter()
+            .find(|(_, o)| o.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("luminance_histogram.wgsl declares `override {name}`"));
+        assert_eq!(
+            module.types[declared.ty].inner,
+            naga::TypeInner::Scalar(scalar),
+            "{name} type"
+        );
+        assert!(declared.init.is_none(), "the pipeline supplies {name}");
+        assert!(
+            std::iter::once(&entry.function)
+                .chain(module.functions.iter().map(|(_, f)| f))
+                .any(|f| f
+                    .expressions
+                    .iter()
+                    .any(|(_, e)| matches!(e, naga::Expression::Override(h) if *h == handle))),
+            "the shader reads {name}"
+        );
+    }
+}
+
 /// The WGSL type a shader input must have to read an attribute of `format`.
 fn wgsl_type_of(format: wgpu::VertexFormat) -> naga::TypeInner {
     use naga::{Scalar, TypeInner, VectorSize};

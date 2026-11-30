@@ -3,14 +3,17 @@
 
 use moho_input::Action;
 use moho_ui_shell::{
-    Chevron, EngineSetting, EngineSettings, GameSlider, ListRow, MenuItem, MenuScreen, Slot,
+    Chevron, EngineSetting, EngineSettings, GameChoice, GameSlider, ListRow, MenuItem, MenuScreen,
+    Slot,
 };
 
 use crate::controls::{ControlsDraft, label};
 use crate::debug_settings::GameRows;
 use crate::head_bob::HeadBobLevel;
+use crate::hud::AmmoReadout;
 use crate::input::SearchlightAction;
 use crate::inventory::ItemAction;
+use crate::load_time::LoadTime;
 
 /// What choosing a menu item asks the game to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +152,7 @@ pub fn main_screen() -> MenuScreen<MenuAction> {
         ],
         back: None,
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -163,6 +167,7 @@ pub fn pause_screen() -> MenuScreen<MenuAction> {
         ],
         back: Some(MenuAction::Resume),
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -175,6 +180,37 @@ pub fn head_bob_row(level: HeadBobLevel) -> MenuItem<MenuAction> {
         "%",
         level.percent(),
     )
+}
+
+/// The Load time per round slider row, starting at `load_time`.
+pub fn load_time_row(load_time: LoadTime) -> MenuItem<MenuAction> {
+    game_slider(
+        LoadTime::KEY,
+        "Load time per round",
+        (LoadTime::MIN, LoadTime::MAX, LoadTime::STEP),
+        "ms",
+        load_time.ms(),
+    )
+}
+
+/// The Ammo readout choice row, starting on `readout`.
+pub fn ammo_readout_row(readout: AmmoReadout) -> MenuItem<MenuAction> {
+    MenuItem::GameChoice(GameChoice {
+        key: AmmoReadout::KEY.to_owned(),
+        label: "Ammo readout".to_owned(),
+        options: AmmoReadout::labels(),
+        value: readout.position(),
+    })
+}
+
+/// The Colour coding choice row, On or Off.
+pub fn colour_coding_row(on: bool) -> MenuItem<MenuAction> {
+    MenuItem::GameChoice(GameChoice {
+        key: GameRows::COLOUR_CODING_KEY.to_owned(),
+        label: "Colour coding".to_owned(),
+        options: vec!["On".to_owned(), "Off".to_owned()],
+        value: GameRows::colour_coding_position(on),
+    })
 }
 
 /// A game slider row of whole numbers, starting at `value`.
@@ -238,6 +274,7 @@ pub fn settings_categories_screen() -> MenuScreen<MenuAction> {
         items,
         back: Some(MenuAction::Back),
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -259,6 +296,9 @@ pub fn settings_page(
         SettingsPage::Game => {
             items.push(crosshair_opacity_row(game.crosshair_opacity));
             items.push(head_bob_row(game.head_bob));
+            items.push(load_time_row(game.load_time));
+            items.push(ammo_readout_row(game.ammo_readout));
+            items.push(colour_coding_row(game.colour_coding));
         }
         SettingsPage::Controls
         | SettingsPage::Mouse
@@ -272,6 +312,7 @@ pub fn settings_page(
         items,
         back: Some(MenuAction::Back),
         settings: Some(engine),
+        bar: Vec::new(),
     }
 }
 
@@ -330,6 +371,7 @@ pub fn controls_screen_with(
         items: controls_rows_with(draft, open),
         back: Some(MenuAction::Back),
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -340,6 +382,7 @@ pub fn conflict_screen(input_label: &str, by_label: &str) -> MenuScreen<MenuActi
         items: vec![MenuAction::Replace.button(), MenuAction::Cancel.button()],
         back: Some(MenuAction::Cancel),
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -356,6 +399,7 @@ mod tests {
 
     use super::*;
     use crate::controls::label;
+    use crate::hud::AmmoReadout;
     use crate::input::SearchlightAction;
 
     fn level(percent: i32) -> HeadBobLevel {
@@ -406,6 +450,9 @@ mod tests {
         let expected = vec![
             crosshair_opacity_row(100),
             head_bob_row(level(30)),
+            load_time_row(LoadTime::DEFAULT),
+            ammo_readout_row(AmmoReadout::CheckPips),
+            colour_coding_row(true),
             MenuItem::Apply,
             MenuAction::Back.button(),
         ];
@@ -562,6 +609,8 @@ mod tests {
             fov: 60,
             crosshair_opacity: 30,
             head_bob: level(25),
+            load_time: LoadTime::clamped(1250),
+            ..GameRows::default()
         };
         let settings = EngineSettings::from_prefs(&Prefs::default());
 
@@ -578,12 +627,96 @@ mod tests {
                     30
                 ),
                 head_bob_row(level(25)),
+                load_time_row(LoadTime::clamped(1250)),
+                ammo_readout_row(AmmoReadout::CheckPips),
+                colour_coding_row(true),
                 MenuItem::Apply,
                 MenuAction::Back.button(),
             ]
         );
         assert_eq!(screen.title.as_deref(), Some("Game"));
         assert_eq!(screen.back, Some(MenuAction::Back));
+    }
+
+    fn choice(key: &str, label: &str, options: &[&str], value: i32) -> MenuItem<MenuAction> {
+        MenuItem::GameChoice(moho_ui_shell::GameChoice {
+            key: key.to_owned(),
+            label: label.to_owned(),
+            options: options.iter().map(|&option| option.to_owned()).collect(),
+            value,
+        })
+    }
+
+    #[test]
+    fn the_game_page_lists_ammo_readout_and_colour_coding() {
+        let ammo_options = ["Check: pips", "Check: words", "Constant counter", "None"];
+        let fresh = page(SettingsPage::Game);
+        let chosen = settings_page(
+            SettingsPage::Game,
+            EngineSettings::from_prefs(&Prefs::default()),
+            &GameRows {
+                ammo_readout: AmmoReadout::Counter,
+                colour_coding: false,
+                ..GameRows::default()
+            },
+        );
+
+        let at = |screen: &MenuScreen<MenuAction>, wanted: &MenuItem<MenuAction>| {
+            screen.items.iter().position(|item| item == wanted)
+        };
+
+        let fresh_ammo = at(
+            &fresh,
+            &choice("ammo_readout", "Ammo readout", &ammo_options, 0),
+        );
+        let fresh_colour = at(
+            &fresh,
+            &choice("colour_coding", "Colour coding", &["On", "Off"], 0),
+        );
+        let chosen_ammo = at(
+            &chosen,
+            &choice("ammo_readout", "Ammo readout", &ammo_options, 2),
+        );
+        let chosen_colour = at(
+            &chosen,
+            &choice("colour_coding", "Colour coding", &["On", "Off"], 1),
+        );
+        assert!(fresh_ammo.is_some(), "{:?}", fresh.items);
+        assert!(fresh_colour.is_some(), "{:?}", fresh.items);
+        assert!(chosen_ammo.is_some(), "{:?}", chosen.items);
+        assert!(chosen_colour.is_some(), "{:?}", chosen.items);
+        assert_eq!(
+            fresh_colour
+                .zip(fresh_ammo)
+                .map(|(colour, ammo)| colour > ammo),
+            Some(true),
+            "Colour coding follows Ammo readout"
+        );
+    }
+
+    #[test]
+    fn the_game_page_shows_a_load_time_of_750_ms_by_default() {
+        let game = page(SettingsPage::Game);
+        let others = [
+            SettingsPage::Mouse,
+            SettingsPage::Audio,
+            SettingsPage::Graphics,
+            SettingsPage::Display,
+        ]
+        .map(|at| page(at).items.contains(&load_time_row(LoadTime::DEFAULT)));
+
+        assert!(
+            game.items.contains(&slider(
+                "load_time",
+                "Load time per round",
+                (250, 2000, 50),
+                "ms",
+                750
+            )),
+            "{:?}",
+            game.items
+        );
+        assert_eq!(others, [false; 4], "the row is on the Game page only");
     }
 
     #[test]

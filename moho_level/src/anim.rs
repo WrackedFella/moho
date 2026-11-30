@@ -8,8 +8,10 @@ use glam::{Affine3A, Quat, Vec2, Vec3};
 
 use crate::{Model, ModelNode};
 
+mod eye;
 mod feet;
 
+pub use eye::Eye;
 pub use feet::{Feet, FootTarget, Leg};
 
 /// How a channel blends between neighbouring keys.
@@ -224,6 +226,9 @@ pub struct AimLink {
     pub pitch_share: f32,
     /// The fraction of the yaw this node turns by, relative to its parent.
     pub yaw_share: f32,
+    /// The fraction of the look pitch this node turns by, relative to its parent, like
+    /// `pitch_share`; see [`Animator::set_look_pitch`].
+    pub look_share: f32,
 }
 
 /// A running action: its player and the nodes it poses.
@@ -375,12 +380,13 @@ impl ClipPlayer {
 /// as `Playback::Ticks(156)` (2.6 s at 60 Hz) shows its last pose on tick 256, and the base
 /// returns on tick 257. Advancing after the commands makes a timed clip end one tick early.
 ///
-/// It also holds an aim chain, an aim pitch and an aim yaw the sim sets; [`Animator::advance`]
-/// leaves them alone, so set the pitch and yaw each tick from the eye, in that tick's commands.
+/// It also holds an aim chain, an aim pitch, a look pitch and an aim yaw the sim sets;
+/// [`Animator::advance`] leaves them alone, so set them each tick from the eye, in that tick's
+/// commands.
 ///
 /// It holds the legs, a target per foot and a weight too, set the same way each tick; see
-/// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch and yaw, then the
-/// feet.
+/// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch, look pitch and aim
+/// yaw, then the feet.
 /// Nothing interpolates between ticks: `pose` poses the held tick state only. Presentation
 /// interpolation, when it lands, blends the target points (lerp), the target ups (nlerp) and
 /// the weight beside clip time, never the posed bones, which would let a sole drift off the
@@ -392,6 +398,7 @@ pub struct Animator {
     aim: Vec<AimLink>,
     pitch: f32,
     yaw: f32,
+    look: f32,
     feet: Option<Feet>,
     targets: [Option<FootTarget>; 2],
     weight: f32,
@@ -407,6 +414,7 @@ impl Animator {
             aim: Vec::new(),
             pitch: 0.0,
             yaw: 0.0,
+            look: 0.0,
             feet: None,
             targets: [None; 2],
             weight: 0.0,
@@ -544,6 +552,28 @@ impl Animator {
         self.yaw
     }
 
+    /// Hold the look pitch, in radians, until it is set again: the pitch the neck and head take
+    /// past what the spine's aim pitch gives, through each link's `look_share`. See
+    /// [`Animator::pose`].
+    ///
+    /// Sign as the aim pitch: positive raises the front. [`Animator::advance`] leaves it alone, so
+    /// set it each tick from the commands, like the aim pitch.
+    ///
+    /// # Panics
+    /// In debug builds, when `radians` is not finite.
+    pub fn set_look_pitch(&mut self, radians: f32) {
+        debug_assert!(
+            radians.is_finite(),
+            "look pitch must be finite, got {radians}"
+        );
+        self.look = radians;
+    }
+
+    /// The held look pitch in radians; 0 until set.
+    pub fn look_pitch(&self) -> f32 {
+        self.look
+    }
+
     /// Drop the action; the pose is the base's from now on.
     pub fn cancel_action(&mut self) {
         self.action = None;
@@ -569,7 +599,15 @@ impl Animator {
     }
 
     /// The base's pose, with the action's clip posing its region if one is running (see
-    /// [`Model::layered_pose`]), then the aim pitch and yaw applied.
+    /// [`Model::layered_pose`]), then the aim pitch, look pitch and aim yaw applied. The order
+    /// is: clip, upper-body layer, aim pitch, look pitch and aim yaw, feet.
+    ///
+    /// The look pitch joins the aim pitch in one angle per link, `pitch × pitch_share + look ×
+    /// look_share`, the look term added only when the link's look share is non-zero. Everywhere
+    /// below, "the pitch turn" means that angle, and the cumulative `P · pitch` is
+    /// `pitch × Σ pitch_share + look × Σ look_share` over the links at or above the node. A link
+    /// whose combined angle is exactly 0 turns nothing, and a look share or look pitch of 0 gives
+    /// the pose without a look pitch, bit for bit.
     ///
     /// The pitch turns each aim-chain node's posed global by `pitch_share × pitch` about the
     /// model's X axis (the character's side axis, whatever the clip does to the pelvis),
@@ -620,16 +658,22 @@ impl Animator {
         }
     }
 
-    /// The turn about the side axis for a pitch `share`; one term both pose paths use.
-    fn pitch_angle(&self, share: f32) -> f32 {
-        -self.pitch * share
+    /// The turn about the side axis for the shares; both pose paths use it. The look term is
+    /// skipped for a zero look share so the angle stays bit-equal to the pitch-only one.
+    fn pitch_angle(&self, pitch_share: f32, look_share: f32) -> f32 {
+        let pitched = self.pitch * pitch_share;
+        if look_share == 0.0 {
+            -pitched
+        } else {
+            -(pitched + self.look * look_share)
+        }
     }
 
     /// One `(node, turn)` per aim link whose angle is not exactly 0.
     fn aim_turns(&self) -> Vec<(usize, Quat)> {
         let mut turns = Vec::new();
         for link in &self.aim {
-            let angle = self.pitch_angle(link.pitch_share);
+            let angle = self.pitch_angle(link.pitch_share, link.look_share);
             if angle != 0.0 {
                 turns.push((link.node, Quat::from_rotation_x(angle)));
             }
@@ -642,8 +686,9 @@ impl Animator {
     /// [`Animator::pose`].
     fn yawed(&self, model: &Model, locals: Vec<Affine3A>) -> Pose {
         let count = model.nodes().len();
-        // Per node: `None` when it has no link, else its (yaw, pitch) shares summed over duplicates.
-        let mut own: Vec<Option<Vec2>> = vec![None; count];
+        // Per node: `None` when it has no link, else its (yaw, pitch, look) shares summed over
+        // duplicates.
+        let mut own: Vec<Option<Vec3>> = vec![None; count];
         let mut last = 0;
         for link in &self.aim {
             assert!(
@@ -651,7 +696,7 @@ impl Animator {
                 "aim link node {} is not a node of the model (count {count})",
                 link.node
             );
-            let shares = Vec2::new(link.yaw_share, link.pitch_share);
+            let shares = Vec3::new(link.yaw_share, link.pitch_share, link.look_share);
             own[link.node] = Some(own[link.node].map_or(shares, |sum| sum + shares));
             last = last.max(link.node);
         }
@@ -660,16 +705,16 @@ impl Animator {
             clip.nodes()[last].to_scale_rotation_translation().1,
             model.nodes()[last].rest.to_scale_rotation_translation().1,
         );
-        let cumulative_turn = |sum: Vec2| {
+        let cumulative_turn = |sum: Vec3| {
             Quat::from_rotation_y(sum.x * self.yaw)
-                * Quat::from_rotation_x(self.pitch_angle(sum.y))
+                * Quat::from_rotation_x(self.pitch_angle(sum.y, sum.z))
                 * Quat::from_rotation_y(-sum.x * hold)
         };
-        let mut sums = vec![Vec2::ZERO; count];
+        let mut sums = vec![Vec3::ZERO; count];
         let mut turns = Vec::new();
         for (index, node) in model.nodes().iter().enumerate() {
-            let inherited = node.parent.map_or(Vec2::ZERO, |parent| sums[parent]);
-            sums[index] = inherited + own[index].unwrap_or(Vec2::ZERO);
+            let inherited = node.parent.map_or(Vec3::ZERO, |parent| sums[parent]);
+            sums[index] = inherited + own[index].unwrap_or(Vec3::ZERO);
             if own[index].is_some() {
                 let turn = cumulative_turn(sums[index]) * cumulative_turn(inherited).conjugate();
                 turns.push((index, turn));

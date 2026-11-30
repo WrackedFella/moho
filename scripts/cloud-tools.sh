@@ -58,17 +58,12 @@ cargo-deny $gh/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20
 TOOLS
 }
 
-node_deps() { # GitNexus is optional; the script reports its own failures and exits 0.
-  [ -f package-lock.json ] && bash scripts/gitnexus-mcp.sh --setup
-}
-
 # Runs first and alone: every cargo call below would otherwise start its own
 # toolchain download from rust-toolchain.toml and race this one over rustup's files.
 rust_toolchain >"$log/rust.log" 2>&1 || { echo "cloud-tools step 'rust' FAILED:"; cat "$log/rust.log"; exit 1; }
 
 step apt apt_deps
 step tools gate_tools
-step node node_deps
 
 fail=0
 for i in "${!pids[@]}"; do

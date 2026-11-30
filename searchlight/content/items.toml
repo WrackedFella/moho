@@ -13,7 +13,7 @@ cooldown_ticks = 6
 reload_ticks = 120
 charge_ticks = 30
 draw_ticks = 40
-muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
+muzzle = { side = 0.04, down = 0.10, forward = 0.657 }
 
 [pistol]
 name = "Pistol"
@@ -43,7 +43,7 @@ condition = 100
 [smg.weapon]
 well = "smg"
 slot = "long_gun"
-fire = "semi_auto"
+fire = "full_auto"
 cooldown_ticks = 6
 reload_ticks = 100
 charge_ticks = 25

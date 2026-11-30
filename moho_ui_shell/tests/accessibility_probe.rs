@@ -8,10 +8,10 @@ use egui::accesskit::{Role, Toggled};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
 use moho_core::prefs::Prefs;
-use moho_input::bindings::Input;
-use moho_input::key::MouseButton;
+use moho_input::bindings::{Binding, Input};
+use moho_input::key::{Key, MouseButton};
 use moho_ui_shell::{
-    Console, EngineSetting, EngineSettings, MenuEvent, MenuItem, MenuScreen, UiShell,
+    Console, EngineSetting, EngineSettings, KeyBarEntry, MenuEvent, MenuItem, MenuScreen, UiShell,
 };
 
 const SIZE: [f32; 2] = [1280.0, 720.0];
@@ -41,6 +41,7 @@ fn main_screen() -> MenuScreen<Choice> {
         ],
         back: None,
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -60,6 +61,7 @@ fn settings_screen() -> MenuScreen<Choice> {
         items,
         back: Some(Choice::Back),
         settings: Some(base_settings()),
+        bar: Vec::new(),
     }
 }
 
@@ -301,6 +303,61 @@ fn row_nodes_paint_nothing() {
 
     let (_, shapes) = harness.state();
     assert_eq!(*shapes, Some(0), "the layer holds no shapes");
+}
+
+#[test]
+fn bar_entries_are_buttons_with_their_key_and_greyed_ones_are_disabled() {
+    let mut screen = main_screen();
+    screen.bar = vec![
+        KeyBarEntry {
+            label: "Sort".to_owned(),
+            bindings: vec![Binding::key(Key::T)],
+            greyed: false,
+            action: Choice::Play,
+        },
+        KeyBarEntry {
+            label: "Close".to_owned(),
+            bindings: vec![Binding::key(Key::Tab)],
+            greyed: true,
+            action: Choice::Back,
+        },
+    ];
+
+    let harness = harness_of(shell_showing(screen));
+
+    let sort = harness.get_by_role_and_label(Role::Button, "Sort [T]");
+    let close = harness.get_by_role_and_label(Role::Button, "Close [Tab]");
+    let row = harness.get_by_role_and_label(Role::Button, "Play");
+    assert!(!sort.accesskit_node().is_disabled(), "Sort is available");
+    assert!(close.accesskit_node().is_disabled(), "Close is unavailable");
+    assert!(
+        !row.accesskit_node().is_disabled(),
+        "a menu row stays available"
+    );
+}
+
+#[test]
+fn a_bar_entry_found_by_role_and_label_is_chosen_by_a_click_through_route() {
+    let mut screen = main_screen();
+    screen.bar = vec![KeyBarEntry {
+        label: "Sort".to_owned(),
+        bindings: vec![Binding::key(Key::T)],
+        greyed: false,
+        action: Choice::Play,
+    }];
+    let mut harness = harness_of(shell_showing(screen));
+
+    click_found(&mut harness, Role::Button, "Sort [T]");
+
+    let events = harness.state_mut().menu_mut().take_events();
+    assert_eq!(
+        events,
+        [MenuEvent::BarChosen {
+            action: Choice::Play,
+            focused: None,
+        }],
+        "a click through the shell's own route chooses the entry once"
+    );
 }
 
 #[test]

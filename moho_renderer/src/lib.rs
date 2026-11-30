@@ -20,6 +20,9 @@ pub use moho_render_api::{InstanceGpu, MaterialGpu};
 use moho_render_api::{Rgba8Image, WorldMesh};
 mod block_on;
 mod bloom;
+mod exposure;
+mod exposure_pass;
+pub use exposure::ExposureSettings;
 mod markers;
 mod ui_pass;
 pub use markers::{MARKER_INFLATE, MarkerDraws, Markers};
@@ -223,6 +226,11 @@ pub trait RendererBackend {
     /// Set the bloom quality: 0 Off, 1 Low, 2 High; any other value gives High. Off adds
     /// no bloom at all. No-op by default.
     fn set_bloom_quality(&mut self, _quality: u8) {}
+    /// Turn auto-exposure on or off. On adapts the tone-map exposure to the scene's
+    /// brightness; off applies the fixed Brightness exposure. No-op by default.
+    fn set_auto_exposure(&mut self, _on: bool) {}
+    /// Set the game's bounds and target for auto-exposure. No-op by default.
+    fn set_exposure_settings(&mut self, _settings: ExposureSettings) {}
     /// Queue the frame's box markers to draw over the world: translucent
     /// `fills` and edge-only `outlines`, each sorted far to near. Called once
     /// per frame after the transparent draws and before `submit_frame`. No-op
@@ -339,6 +347,12 @@ impl RendererBackend for Renderer<'_> {
     }
     fn set_bloom_quality(&mut self, quality: u8) {
         self.set_bloom_quality(quality);
+    }
+    fn set_auto_exposure(&mut self, on: bool) {
+        self.set_auto_exposure(on);
+    }
+    fn set_exposure_settings(&mut self, settings: ExposureSettings) {
+        self.set_exposure_settings(settings);
     }
     fn enqueue_markers(
         &mut self,

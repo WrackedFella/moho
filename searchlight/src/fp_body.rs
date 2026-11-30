@@ -4,14 +4,14 @@
 use std::sync::Arc;
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
-use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
+use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback, Pose};
 use moho_level::humanoid::Bone;
 use moho_level::{Model, ModelMesh};
 use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use crate::TICK_HZ;
-use crate::body::{BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
+use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN};
@@ -70,6 +70,8 @@ fn bone(model: &Model, bone: Bone) -> usize {
 pub struct HeldModels {
     /// The headless body, `body::PLAYER_BODY`.
     pub body: Arc<Model>,
+    /// The full body with its head that enemies are drawn as, `body::BODY`.
+    pub full_body: Arc<Model>,
     /// The rifle, `body::RIFLE`.
     pub rifle: Arc<Model>,
     /// The rifle's magazine, `body::MAGAZINE`.
@@ -85,6 +87,7 @@ impl HeldModels {
     pub fn check(&self) -> Result<(), BodyError> {
         let required = [
             (PLAYER_BODY, &self.body, RIFLE_HAND.hold),
+            (BODY, &self.full_body, RIFLE_HAND.hold),
             (RIFLE, &self.rifle, RIFLE_HAND.grip),
             (RIFLE, &self.rifle, MAGAZINE_SOCKET),
             (MAGAZINE, &self.magazine, MAGAZINE_ATTACH),
@@ -115,6 +118,23 @@ pub fn clip_name(clip: HeldClip) -> &'static str {
     }
 }
 
+/// The clip an enemy's body plays once as it falls: the asset contract with the art.
+pub const DEATH_CLIP: &str = "death";
+
+/// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it has.
+///
+/// # Panics
+/// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+#[must_use]
+pub fn idle_animator(model: &Model) -> Animator {
+    let idle = clip_name(HeldClip::Idle);
+    let base = ClipPlayer::new(model, idle, Playback::Loop)
+        .unwrap_or_else(|error| panic!("the body was checked for {idle}: {error}"));
+    let mut animator = Animator::new(base);
+    animator.set_aim_chain(aim_chain(model));
+    animator
+}
+
 /// The aim chain of `model`: those of `spine_01`, `spine_02` and `spine_03` it has, in that
 /// order, sharing the pitch equally.
 #[must_use]
@@ -130,6 +150,7 @@ pub fn aim_chain(model: &Model) -> Vec<AimLink> {
             node,
             pitch_share,
             yaw_share: 0.0,
+            look_share: 0.0,
         })
         .collect()
 }
@@ -171,6 +192,14 @@ impl FramePose {
     /// Node `node` in the world.
     pub fn world(&self, node: usize) -> Affine3A {
         self.root * self.nodes[node]
+    }
+
+    /// `pose`'s nodes of a body that stands at `root` in the world, not pinned under a camera.
+    pub(crate) fn standing(root: Affine3A, pose: &Pose) -> Self {
+        Self {
+            root,
+            nodes: pose.nodes().to_vec(),
+        }
     }
 
     /// Writes the joint palette of skin `skin` of `model`, in the body's own frame, into
@@ -402,10 +431,7 @@ pub enum BobFault {
 pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
     let dt = 1.0 / TICK_HZ as f32;
     let full_bob = HeadBobLevel::new(HeadBobLevel::MAX).expect("100 % is a head bob level");
-    let idle = ClipPlayer::new(model, clip_name(HeldClip::Idle), Playback::Loop)
-        .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
-    let mut animator = Animator::new(idle);
-    animator.set_aim_chain(aim_chain(model));
+    let mut animator = idle_animator(model);
     let mut bob = Bob::REST;
     let mut lean = Lean::default();
     let mut palette = Vec::new();
@@ -449,6 +475,143 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
     Ok(())
 }
 
+/// How far the rifle's bore may point off the view, in degrees, at any moment of a base rifle
+/// clip.
+pub const BORE_TOLERANCE_DEGREES: f32 = 2.0;
+
+/// How far the muzzle may move, in metres, between any two moments of one base rifle clip: the
+/// sway the sim's fixed muzzle offset cannot follow.
+pub const MUZZLE_SWAY: f32 = 0.02;
+
+/// The base rifle clips the game plays: the shouldered, aimed pose that low-ready and every other
+/// held pose layers over. A gait joins this list when a [`HeldClip`] plays it.
+const BORE_CLIPS: [HeldClip; 2] = [HeldClip::Idle, HeldClip::Walk];
+
+/// What the bore check found wrong with the held rifle.
+#[derive(Debug, Error, PartialEq)]
+#[non_exhaustive]
+pub enum BoreFault {
+    /// The rifle has no `muzzle` point to measure.
+    #[error("{RIFLE}: no point named muzzle")]
+    NoMuzzle,
+    /// The bore points off the view by more than [`BORE_TOLERANCE_DEGREES`].
+    #[error(
+        "{clip} at {time:.2} s: the bore points {degrees:.1} degrees off the view, over {BORE_TOLERANCE_DEGREES}"
+    )]
+    OffView {
+        /// The clip's name.
+        clip: &'static str,
+        /// The time in the clip, in seconds.
+        time: f32,
+        /// The angle between the bore and the view, in degrees.
+        degrees: f32,
+    },
+    /// The muzzle moves by more than [`MUZZLE_SWAY`] within one clip.
+    #[error(
+        "{clip}: the muzzle moves {distance:.3} m between {from:.2} s and {to:.2} s, over {MUZZLE_SWAY} m"
+    )]
+    Sways {
+        /// The clip's name.
+        clip: &'static str,
+        /// The earlier of the two moments, in seconds.
+        from: f32,
+        /// The later of the two moments, in seconds.
+        to: f32,
+        /// How far apart the muzzle is at the two moments, in metres.
+        distance: f32,
+    },
+}
+
+/// Plays each base rifle clip of `held.body` through its loop at level pitch, standing, with no
+/// lean and no bob, and checks the rifle placed in the hand: the bore (the muzzle's +Z) never
+/// points more than [`BORE_TOLERANCE_DEGREES`] off the view, and the muzzle never moves more than
+/// [`MUZZLE_SWAY`] from where it was at another moment of the clip. The sim fires from one fixed
+/// muzzle offset, so a clip that breaks either draws rounds leaving somewhere other than the
+/// rifle.
+///
+/// # Errors
+/// The first [`BoreFault`], naming the clip and the time.
+///
+/// # Panics
+/// When the body lacks `rifle_idle`, `rifle_walk`, a humanoid bone or `hold_r`, or the rifle lacks
+/// `grip_r`; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
+pub fn bore_check(held: &HeldModels, run: &BobRun) -> Result<(), BoreFault> {
+    check_bore(held, run, BORE_TOLERANCE_DEGREES, MUZZLE_SWAY)
+}
+
+/// [`bore_check`] with the limits as arguments: the bore's angle in degrees, the sway in metres.
+fn check_bore(
+    held: &HeldModels,
+    run: &BobRun,
+    max_degrees: f32,
+    max_sway: f32,
+) -> Result<(), BoreFault> {
+    let body = &*held.body;
+    let muzzle = held.rifle.node("muzzle").ok_or(BoreFault::NoMuzzle)?.rest;
+    let level = Drawn {
+        yaw: 0.0,
+        pitch: 0.0,
+        eye: Vec3::Y * run.eye_height,
+        feet: Vec3::ZERO,
+        lean: Lean::default(),
+    };
+    let dt = 1.0 / TICK_HZ as f32;
+    for clip in BORE_CLIPS.map(clip_name) {
+        let index = body.clip(clip).expect("the body was checked for its clips");
+        let player = ClipPlayer::new(body, clip, Playback::Loop)
+            .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
+        let mut animator = Animator::new(player);
+        animator.set_aim_chain(aim_chain(body));
+        let ticks = (body.clips()[index].duration() / dt).ceil().max(1.0) as u32;
+        let mut spots = Vec::new();
+        for tick in 0..ticks {
+            let time = tick as f32 * dt;
+            let pose = frame_pose(body, &animator, &level, &run.held, &run.lean);
+            let placed = rifle_transform(body, &pose, &held.rifle).unwrap_or_else(|error| {
+                panic!("the models were checked for their points: {error}")
+            });
+            let at = placed * muzzle;
+            let bore = at.transform_vector3(Vec3::Z).normalize_or_zero();
+            let degrees = bore.dot(Vec3::Z).clamp(-1.0, 1.0).acos().to_degrees();
+            if degrees > max_degrees {
+                return Err(BoreFault::OffView {
+                    clip,
+                    time,
+                    degrees,
+                });
+            }
+            spots.push(Vec3::from(at.translation));
+            animator.advance(body, dt);
+        }
+        if let Some((from, to, distance)) =
+            widest_pair(&spots).filter(|&(_, _, far)| far > max_sway)
+        {
+            return Err(BoreFault::Sways {
+                clip,
+                from: from as f32 * dt,
+                to: to as f32 * dt,
+                distance,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The two indices of `spots`, earlier first, that are furthest apart, and that distance; none
+/// for fewer than two spots.
+fn widest_pair(spots: &[Vec3]) -> Option<(usize, usize, f32)> {
+    let mut widest: Option<(usize, usize, f32)> = None;
+    for (from, a) in spots.iter().enumerate() {
+        for (offset, b) in spots[from + 1..].iter().enumerate() {
+            let distance = a.distance(*b);
+            if widest.is_none_or(|(_, _, best)| distance > best) {
+                widest = Some((from, from + 1 + offset, distance));
+            }
+        }
+    }
+    widest
+}
+
 /// The bob check's run in order: every stretch of [`BOB_RUN`] at pitch 0, then at the up limit,
 /// then at the down limit.
 fn bob_stretches(run: &BobRun) -> impl Iterator<Item = (f32, Stretch)> {
@@ -476,6 +639,22 @@ pub(crate) fn play_for_speed(
             .play(model, name, Playback::Loop)
             .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
     }
+}
+
+/// Poses `animator` for a character in `state`: the clip its ground speed calls for
+/// ([`play_for_speed`]) and the body pitched with its view within the held body's limits.
+///
+/// # Panics
+/// When `model` lacks the clip; [`crate::body::check`] refuses such a body.
+pub(crate) fn pose_from_state(
+    model: &Model,
+    animator: &mut Animator,
+    state: &moho_physics::CharacterState,
+    tuning: &HeldBodyTuning,
+) {
+    let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
+    play_for_speed(model, animator, speed, tuning);
+    animator.set_aim_pitch(body_pitch(state.pitch, tuning));
 }
 
 /// Checks one tick's lengths from the pelvis down, below the clip's root motion, with the lean
@@ -1070,10 +1249,9 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_muzzle_offset_sits_on_the_drawn_rifles_muzzle() {
+    fn the_shipped_muzzle_offset_sits_on_the_drawn_rifles_muzzle_at_the_start_of_each_base_clip() {
         let body = load(PLAYER_BODY);
         let rifle = rifle();
-        let animator = animator(&body);
         let eye = Vec3::new(0.0, SHIPPED_BODY.standing.eye_height, 0.0);
         let level = Drawn {
             yaw: 0.0,
@@ -1082,22 +1260,28 @@ mod tests {
             feet: Vec3::ZERO,
             lean: Lean::default(),
         };
-        let pose = frame_pose(&body, &animator, &level, &SHIPPED_HELD_BODY, &SHIPPED_LEAN);
-        let placed = rifle_transform(&body, &pose, &rifle).expect("the rifle has grip_r");
-        let drawn_muzzle = Vec3::from(
-            (placed * rifle.node("muzzle").expect("the rifle has a muzzle").rest).translation,
-        );
         let roots = moho_core::content::ContentRoots::base(&crate::content_root())
             .expect("the shipped content");
         let config = crate::tuning::shipped(&roots, crate::kit::START_KIT_ID)
             .expect("the shipped tuning loads");
-
         let shipped_muzzle = config.muzzle.place(eye, -Vec3::X, Vec3::Y, Vec3::Z);
 
-        assert!(
-            drawn_muzzle.distance(shipped_muzzle) < 0.01,
-            "the drawn rifle's muzzle is at {drawn_muzzle:?}, the shipped offset puts it at {shipped_muzzle:?}"
-        );
+        for clip in [HeldClip::Idle, HeldClip::Walk] {
+            let player = ClipPlayer::new(&body, clip_name(clip), Playback::Loop).expect("the clip");
+            let mut animator = Animator::new(player);
+            animator.set_aim_chain(aim_chain(&body));
+            let pose = frame_pose(&body, &animator, &level, &SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+            let placed = rifle_transform(&body, &pose, &rifle).expect("the rifle has grip_r");
+            let drawn_muzzle = Vec3::from(
+                (placed * rifle.node("muzzle").expect("the rifle has a muzzle").rest).translation,
+            );
+
+            assert!(
+                drawn_muzzle.distance(shipped_muzzle) < 0.01,
+                "{}: the drawn muzzle is at {drawn_muzzle:?}, the shipped offset puts it at {shipped_muzzle:?}",
+                clip_name(clip)
+            );
+        }
     }
 
     #[test]
@@ -1123,6 +1307,112 @@ mod tests {
         let refused = magazine_transform(Affine3A::IDENTITY, &rifle, &rifle);
 
         assert_eq!(refused, Err(MissingPoint { node: "attach" }));
+    }
+
+    fn held_models() -> HeldModels {
+        HeldModels {
+            body: Arc::new(load(PLAYER_BODY)),
+            full_body: Arc::new(load(crate::body::BODY)),
+            rifle: Arc::new(load(RIFLE)),
+            magazine: Arc::new(load(MAGAZINE)),
+        }
+    }
+
+    fn rifle_with_muzzle_turned(degrees: f64) -> Model {
+        let bytes = std::fs::read(assets_root().join(RIFLE)).expect("the placeholder rifle");
+        let edited = edit_glb_json(&bytes, |json| {
+            let half = degrees.to_radians() / 2.0;
+            let muzzle = json["nodes"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|node| node["name"] == "muzzle")
+                .expect("the rifle has a muzzle");
+            muzzle["rotation"] = serde_json::json!([0.0, half.sin(), 0.0, half.cos()]);
+        });
+        let dir = tempfile::tempdir().expect("temp folder");
+        let path = dir.path().join("rifle.glb");
+        std::fs::write(&path, edited).expect("temp rifle");
+        load_model(&path).expect("the edited rifle loads")
+    }
+
+    #[test]
+    fn bore_check_passes_on_the_placeholder_rifle() {
+        let result = bore_check(&held_models(), &BobRun::shipped());
+
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn bore_check_passes_a_bore_one_and_a_half_degrees_off_the_view() {
+        let held = HeldModels {
+            rifle: Arc::new(rifle_with_muzzle_turned(1.5)),
+            ..held_models()
+        };
+
+        assert_eq!(bore_check(&held, &BobRun::shipped()), Ok(()));
+    }
+
+    #[test]
+    fn bore_check_names_the_clip_of_a_bore_two_and_a_half_degrees_off_the_view() {
+        let held = HeldModels {
+            rifle: Arc::new(rifle_with_muzzle_turned(2.5)),
+            ..held_models()
+        };
+
+        let result = bore_check(&held, &BobRun::shipped());
+
+        let Err(BoreFault::OffView {
+            clip,
+            time,
+            degrees,
+        }) = result
+        else {
+            panic!("expected a bore off the view, got {result:?}");
+        };
+        assert_eq!(clip, "rifle_idle");
+        assert_eq!(time, 0.0);
+        assert!((degrees - 2.5).abs() < 0.01, "{degrees}");
+    }
+
+    #[test]
+    fn a_walking_muzzle_that_moves_past_the_limit_is_named_with_its_clip_and_moments() {
+        let limit = 0.005;
+
+        let result = check_bore(&held_models(), &BobRun::shipped(), 2.0, limit);
+
+        let Err(BoreFault::Sways {
+            clip,
+            from,
+            to,
+            distance,
+        }) = result
+        else {
+            panic!("the placeholder walk moves its muzzle over 5 mm, got {result:?}");
+        };
+        assert!(["rifle_idle", "rifle_walk"].contains(&clip), "{clip}");
+        assert!(from < to, "{from} {to}");
+        assert!(distance > limit, "{distance}");
+    }
+
+    #[test]
+    fn bore_check_refuses_a_rifle_without_a_muzzle() {
+        let held = HeldModels {
+            rifle: Arc::new(load(MAGAZINE)),
+            ..held_models()
+        };
+
+        let result = bore_check(&held, &BobRun::shipped());
+
+        assert_eq!(result, Err(BoreFault::NoMuzzle));
+    }
+
+    #[test]
+    fn the_widest_pair_is_the_furthest_two_spots_earlier_first() {
+        let spots = [Vec3::ZERO, Vec3::X * 0.01, Vec3::X * 0.03, Vec3::X * 0.02];
+
+        assert_eq!(widest_pair(&spots), Some((0, 2, 0.03)));
+        assert_eq!(widest_pair(&spots[..1]), None);
     }
 
     #[test]
@@ -1412,5 +1702,44 @@ mod tests {
         for (i, (a, b)) in level.nodes().iter().zip(up.nodes()).enumerate() {
             assert!(a.abs_diff_eq(*b, 1e-6), "pitch moved node {i}");
         }
+    }
+
+    #[test]
+    fn held_models_check_refuses_a_full_body_without_hold_r() {
+        let bytes = std::fs::read(assets_root().join(crate::body::BODY)).expect("the full body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let hold = json["nodes"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|node| node["name"] == "hold_r")
+                .expect("the full body has hold_r");
+            hold["name"] = serde_json::json!("hold_elsewhere");
+        });
+        let dir = tempfile::tempdir().expect("temp folder");
+        let path = dir.path().join("body.glb");
+        std::fs::write(&path, edited).expect("temp body");
+        let intact = HeldModels {
+            body: Arc::new(load(PLAYER_BODY)),
+            full_body: Arc::new(load(crate::body::BODY)),
+            rifle: Arc::new(rifle()),
+            magazine: Arc::new(magazine()),
+        };
+        let without = HeldModels {
+            full_body: Arc::new(load_model(&path).expect("the edited body loads")),
+            ..intact.clone()
+        };
+
+        let accepted = intact.check();
+        let refused = without.check();
+
+        assert!(accepted.is_ok(), "{accepted:?}");
+        assert!(
+            matches!(
+                refused,
+                Err(BodyError::NoPoint { file, point: "hold_r" }) if file == crate::body::BODY
+            ),
+            "{refused:?}"
+        );
     }
 }

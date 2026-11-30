@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test chain-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test chain-test progress-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -171,6 +171,14 @@ chain-test:
     done < "$f/cases.txt"
     echo "chain: OK"
 
+# Self-test of the progress snapshot: facts fixture in, expected progress.json out.
+progress-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/progress
+    diff <(scripts/progress.sh build "$f/facts.json") "$f/expected.json" >&2
+    echo "progress: OK"
+
 # Self-test of the replay hash comparison against fixtures.
 replay-hashes-test:
     scripts/compare-replay-hashes.sh --self-test
@@ -194,7 +202,7 @@ assets-fetch-test:
 
 # Self-test of the orchestrate eval scoring against fixtures: review cause classes (a
 # needs-decision outside the Blockers section doesn't count), main-loop context per call,
-# and the report.
+# exposure to the merged answer, and the report.
 eval-score-test:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -202,6 +210,8 @@ eval-score-test:
     diff "$f/reviews.jsonl" <(for r in approve defect conflict follow-up-decision; do
         scripts/eval-score.sh review < "$f/review-$r.md"; done)
     diff "$f/context.json" <(scripts/eval-score.sh context "$f/execution.json")
+    diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    diff "$f/exposure.json" <(scripts/eval-score.sh exposure "$f/execution-exposed.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
     diff "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
     echo "eval-score: OK"
 

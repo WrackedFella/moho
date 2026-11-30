@@ -208,8 +208,10 @@ pub enum InventoryCommand {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SearchlightCommand {
     pub movement: CharacterCommand,
-    /// The fire input went down this tick (semi-auto: holding does not repeat).
+    /// The fire input went down this tick (a semi-auto weapon fires on this alone).
     pub fire: bool,
+    /// The fire input is down this tick, pressed or held: a level a full-auto weapon repeats on.
+    pub fire_held: bool,
     /// Reload was pressed this tick; on a key that also carries a hold, that is a tap's release.
     pub reload: bool,
     /// Check magazine was pressed this tick; on a key that also carries a hold, that is a tap's release.
@@ -227,6 +229,9 @@ pub struct SearchlightCommand {
     /// How hard gravity pulls on rounds, as a multiple of standard gravity. A host level like
     /// `god_mode`.
     pub round_gravity: GravityScale,
+    /// Ticks one round takes to load, from the load-time setting. A host level like
+    /// `round_gravity`. `None` means none is set and the sim's config applies.
+    pub load_ticks: Option<u32>,
     /// The side the player holds a lean toward, after key resolution.
     pub lean: Option<LeanSide>,
     /// The sprint input is held: a level, read every tick, not a press edge.
@@ -299,6 +304,9 @@ impl SearchlightCommand {
                 ..CharacterCommand::default()
             },
             fire: frame.pressed(SearchlightAction::Fire),
+            // A tap shorter than one tick still fires.
+            fire_held: frame.held(SearchlightAction::Fire)
+                || frame.pressed(SearchlightAction::Fire),
             reload: frame.pressed(SearchlightAction::Reload),
             check: frame.pressed(SearchlightAction::CheckMagazine),
             restart: frame.pressed(SearchlightAction::Restart),
@@ -306,6 +314,7 @@ impl SearchlightCommand {
             forced_grade: None,
             simple: false,
             round_gravity: GravityScale::default(),
+            load_ticks: None,
             lean: None,
             sprint: frame.held(SearchlightAction::Sprint),
             crouch: frame.pressed(SearchlightAction::Crouch),
@@ -408,6 +417,45 @@ mod tests {
         let held = SearchlightCommand::from_frame(&map.end_tick());
 
         assert!(held.movement.jump);
+    }
+
+    #[test]
+    fn a_held_fire_key_sets_fire_held_every_tick() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+
+        let pressed = SearchlightCommand::from_frame(&map.end_tick());
+        let held = SearchlightCommand::from_frame(&map.end_tick());
+        let still_held = SearchlightCommand::from_frame(&map.end_tick());
+        release(&mut map, SearchlightAction::Fire);
+        let released = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(
+            [
+                pressed.fire_held,
+                held.fire_held,
+                still_held.fire_held,
+                released.fire_held
+            ],
+            [true, true, true, false]
+        );
+    }
+
+    #[test]
+    fn a_fire_tap_released_within_one_tick_still_fires_and_sets_fire_held() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+        release(&mut map, SearchlightAction::Fire);
+
+        let frame = map.end_tick();
+        let command = SearchlightCommand::from_frame(&frame);
+
+        assert!(!frame.held(SearchlightAction::Fire), "the key is up again");
+        assert!(command.fire, "the press edge is kept");
+        assert!(
+            command.fire_held,
+            "a tap shorter than a tick counts as down"
+        );
     }
 
     #[test]

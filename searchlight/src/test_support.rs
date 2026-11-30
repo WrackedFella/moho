@@ -226,6 +226,9 @@ pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
             total_cap: 0.05,
             kick_per_shot: 0.02,
             kick_cap: 0.05,
+            standing_cone_scale: 1.0,
+            crouched_cone_scale: 0.7,
+            prone_cone_scale: 0.5,
         },
         load_ticks: LOAD_TICKS,
         search_ticks: SEARCH_TICKS,
@@ -384,6 +387,87 @@ pub(crate) fn with_round_defs(mut config: SimConfig) -> SimConfig {
             .insert(ItemId::new(name), round_def(caliber, damage));
     }
     config
+}
+
+/// The spec of the `test_mag` item: a 30-round magazine of the `test` well and caliber.
+pub(crate) fn test_mag_spec() -> MagazineSpec {
+    MagazineSpec {
+        well: MagazineWell::new("test"),
+        caliber: Caliber::new("test"),
+        slot: SlotKind::new("test"),
+        capacity: 30,
+    }
+}
+
+/// Rounds in a full box of `test_round_ap` once [`with_giveable_defs`] defines it: not the
+/// [`TEST_BOX_SIZE`] of the other test rounds.
+pub(crate) const AP_BOX_SIZE: u32 = 15;
+
+/// A full box of `test_round_ap` as a spawner gives it.
+pub(crate) fn full_ap_box() -> Item {
+    Item::AmmoBox(
+        AmmoBox::new(
+            ItemId::new("test_round_ap"),
+            AP_BOX_SIZE,
+            &round_spec("test", AP_BOX_SIZE),
+        )
+        .expect("a full box is neither empty nor over a full box"),
+    )
+}
+
+/// An empty magazine item as a spawner gives it.
+pub(crate) fn empty_mag() -> Magazine {
+    Magazine::empty(ItemId::new("test_mag"), &test_mag_spec())
+}
+
+/// `config` that defines what a spawner of the test items hands out: `test_mag` as a magazine,
+/// the rounds of [`with_round_defs`] and the plain `bandage`.
+pub(crate) fn with_giveable_defs(config: SimConfig) -> SimConfig {
+    let mut config = with_round_defs(config);
+    config.carry.items.insert(
+        ItemId::new("test_round_ap"),
+        ItemDef {
+            kind: ItemKind::Round(RoundSpec {
+                damage: 55,
+                ..round_spec("test", AP_BOX_SIZE)
+            }),
+            ..round_def("test", 55)
+        },
+    );
+    config.carry.items.insert(
+        ItemId::new("test_mag"),
+        ItemDef {
+            class: ItemClass::Tool,
+            kind: ItemKind::Magazine(test_mag_spec()),
+            ..weighing(0.0)
+        },
+    );
+    config
+}
+
+/// `arena` with the action of control `i` set to `actions[i]`.
+///
+/// # Panics
+/// If `actions` is not one per control.
+pub(crate) fn with_actions(arena: Arc<Arena>, actions: &[ControlAction]) -> Arc<Arena> {
+    let mut arena = Arc::unwrap_or_clone(arena);
+    assert_eq!(
+        arena.controls.len(),
+        actions.len(),
+        "one action per control"
+    );
+    for (control, action) in arena.controls.iter_mut().zip(actions) {
+        control.action = action.clone();
+    }
+    Arc::new(arena)
+}
+
+/// A control action giving `count` of `item`.
+pub(crate) fn giving(item: &str, count: u32) -> ControlAction {
+    ControlAction::Give {
+        item: ItemId::new(item),
+        count: std::num::NonZeroU32::new(count).expect("a test count is positive"),
+    }
 }
 
 /// Ticks a search takes in the test config.
@@ -557,6 +641,7 @@ fn follow_up(first: &SearchlightCommand) -> SearchlightCommand {
         forced_grade: first.forced_grade,
         simple: first.simple,
         round_gravity: first.round_gravity,
+        load_ticks: first.load_ticks,
         ..SearchlightCommand::default()
     }
 }
@@ -601,6 +686,13 @@ pub(crate) fn run_until_settled(
         command = &rest;
     }
     panic!("a round was still in flight after {FLIGHT_TICK_CAP} ticks");
+}
+
+/// The full body, with its head, that enemies are drawn as: `body::BODY` from the committed
+/// assets.
+pub(crate) fn enemy_body_model() -> Arc<moho_level::Model> {
+    let path = assets_root().join(crate::body::BODY);
+    Arc::new(moho_level::load_model(&path).expect("the placeholder full body loads"))
 }
 
 /// The asset roots every test uses: the committed placeholders alone, never a named folder.
