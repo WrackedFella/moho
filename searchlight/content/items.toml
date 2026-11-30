@@ -43,7 +43,7 @@ condition = 100
 [smg.weapon]
 well = "smg"
 slot = "long_gun"
-fire = "semi_auto"
+fire = "full_auto"
 cooldown_ticks = 6
 reload_ticks = 100
 charge_ticks = 25
