@@ -415,9 +415,7 @@ impl<A: Action> ActionMap<A> {
             if waiting.age < A::DOUBLE_TICKS {
                 return true;
             }
-            taps |= Self::actions_in(bindings, |b| {
-                b.input == input && b.modifiers == waiting.modifiers && b.trigger == Trigger::Press
-            });
+            taps |= Self::actions_for_in(bindings, input, waiting.modifiers, Trigger::Press);
             false
         });
         self.refresh_held(taps);
@@ -520,7 +518,19 @@ impl<A: Action> ActionMap<A> {
     }
 
     fn actions_for(&self, input: Input, modifiers: Modifiers, trigger: Trigger) -> u64 {
-        self.actions_where(|b| b.input == input && b.modifiers == modifiers && b.trigger == trigger)
+        Self::actions_for_in(&self.bindings, input, modifiers, trigger)
+    }
+
+    /// `actions_for` over `bindings` alone, for callers holding a borrow of another field.
+    fn actions_for_in(
+        bindings: &ActionBindings<A>,
+        input: Input,
+        modifiers: Modifiers,
+        trigger: Trigger,
+    ) -> u64 {
+        Self::actions_in(bindings, |b| {
+            b.input == input && b.modifiers == modifiers && b.trigger == trigger
+        })
     }
 
     fn actions_where(&self, matches: impl Fn(&Binding) -> bool) -> u64 {
