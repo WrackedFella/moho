@@ -305,7 +305,7 @@ mod tests {
             assert_eq!(gpu.metadata[0], high.metadata[0], "{tier:?}");
             assert_eq!(gpu.metadata[1], high.metadata[1], "{tier:?}");
             assert_eq!(gpu.metadata[3], high.metadata[3], "{tier:?}");
-            assert_eq!(gpu.metadata[2], 1.0, "{tier:?}: #761's fixed radius");
+            assert_eq!(gpu.metadata[2], 1.0, "{tier:?}: fixed filter radius");
             assert_eq!(gpu.pcss, [0.0; 4], "{tier:?}: no blocker search");
         }
     }
