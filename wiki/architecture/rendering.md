@@ -567,7 +567,8 @@ Effects are engine-owned presentation state a game starts, places and ends by ha
 ([ADR-0031](../../_todo/adr/0031-effects-are-engine-presentation-state-placed-by-handle.md)).
 `moho_renderer::Effects` (`moho_renderer/src/effects.rs`, reached via `Scene::effects_mut`)
 issues an `EffectHandle`, monotonic and never reused; a stale, unknown or inert handle is ignored.
-The one kind is the streak (a tracer):
+Two shapes: the streak (a tracer), which its game places and ends, and the fixed-lifetime
+flash and mark, which expire on their own (section 10.1).
 
 - `begin_streak(StreakStyle)` starts it; `place_streak(handle, head, heading)` sets its head
   every frame, already interpolated by the game; `end(handle)` starts the fade.
@@ -576,13 +577,30 @@ The one kind is the streak (a tracer):
 - Fade tapers the width linearly over `StreakStyle::fade`; draws are opaque.
 - `advance(dt)` ages effects by frame time, not sim time, so pause and time scale do not slow them.
 - `set_quality(0..=4)` sets the live cap (0/32/64/128/256); at the cap `begin_streak` returns an
-  inert handle, lowering keeps live effects, 0 clears them. A game hands the saved
+  inert handle, lowering keeps live effects, 0 clears them. Flashes and marks count against the
+  same cap. A game hands the saved
   `effects_quality` pref to it on start and on apply.
 
 `Scene::render` calls `Effects::draw` first: each streak becomes one placement of a shared kite
-mesh, uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep
+mesh (a flash uses a star mesh, a mark a square), uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep
 their ids below it), turned to face the camera eye. Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak
 turned toward the first eye.
+
+### 10.1 Flashes and marks
+
+`Effects::flash(at, roll, FlashStyle)` and `Effects::mark(at, normal, roll, MarkStyle)` spawn
+an effect with no handle; the game never places or ends it.
+
+- A flash is a star that faces the eye and shrinks linearly to nothing over
+  `FlashStyle::lifetime`.
+- A mark is a flat square lying along `normal` (any length), lifted `MARK_OFFSET` off the
+  surface against z-fighting. It holds full size, then shrinks over the last
+  `MarkStyle::fade` (clamped to the lifetime; zero holds full size to the end).
+- It draws for its whole lifetime, to the last nanosecond, then `advance` drops it.
+- A spawn is refused for a zero lifetime, a non-finite position or size, or (mark) a zero or
+  non-finite normal. A non-finite eye draws neither.
+- At the cap the oldest flashes and marks are dropped to make room; if streaks alone fill
+  the cap the spawn is refused.
