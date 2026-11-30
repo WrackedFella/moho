@@ -38,8 +38,9 @@ impl ControlAction {
         })
     }
 
-    /// The action a marker's `action` value names, or `None` when it names none on the list.
-    pub fn parse(name: &str) -> Option<Self> {
+    /// The action with no further properties that an `action` value names, or `None` when it
+    /// names none of those (`give` needs its item, so `from_properties` reads it).
+    fn parse(name: &str) -> Option<Self> {
         match name {
             "next_wave" => Some(Self::NextWave),
             _ => None,
