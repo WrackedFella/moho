@@ -14459,16 +14459,10 @@ mod tests {
                     cone * scale
                 );
                 if shot_ticks.contains(&tick) {
-                    let heading = |sim: &SearchlightSim| {
-                        let velocity = sim
-                            .rounds_in_flight()
-                            .last()
-                            .expect("a round fired this tick is in the air")
-                            .flight
-                            .velocity;
-                        (velocity.x / velocity.z).hypot(velocity.y / velocity.z)
-                    };
-                    let (moved, stayed) = (heading(&moving), heading(&staying));
+                    let (moved, stayed) = (
+                        newest_round_reach(&mut moving),
+                        newest_round_reach(&mut staying),
+                    );
                     assert!(
                         stayed > 0.0,
                         "{row}, tick {tick}: the control shot was exact"
@@ -14484,8 +14478,12 @@ mod tests {
         }
     }
 
-    /// How far the newest round in flight leaves the view direction, as a tangent.
-    fn newest_round_reach(sim: &SearchlightSim) -> f32 {
+    /// How far the round that left this tick leaves the view direction, as a tangent.
+    fn newest_round_reach(sim: &mut SearchlightSim) -> f32 {
+        assert!(
+            sim.drain_feedback().contains(&Feedback::Fired),
+            "no round left this tick"
+        );
         let velocity = sim
             .rounds_in_flight()
             .last()
@@ -14548,7 +14546,10 @@ mod tests {
                 cone * scale
             );
             if shots.contains(&tick) {
-                let (moved, stayed) = (newest_round_reach(&moving), newest_round_reach(&staying));
+                let (moved, stayed) = (
+                    newest_round_reach(&mut moving),
+                    newest_round_reach(&mut staying),
+                );
                 assert!(stayed > 0.0, "tick {tick}: the control shot was exact");
                 assert!(
                     (moved / stayed - scale).abs() < 0.02,
@@ -14602,7 +14603,10 @@ mod tests {
                 staying.player_spread()
             );
             if shots.contains(&tick) {
-                let (moved, stayed) = (newest_round_reach(&moving), newest_round_reach(&staying));
+                let (moved, stayed) = (
+                    newest_round_reach(&mut moving),
+                    newest_round_reach(&mut staying),
+                );
                 assert!(stayed > 0.0, "tick {tick}: the control shot was exact");
                 assert!(
                     (moved / stayed - 1.0).abs() < 0.02,

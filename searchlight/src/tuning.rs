@@ -485,6 +485,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_shipped_stances_tighten_the_cone_from_standing_to_crouched_to_prone() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+        let accuracy = config.accuracy;
+
+        assert!(
+            accuracy.standing_cone_scale > accuracy.crouched_cone_scale
+                && accuracy.crouched_cone_scale > accuracy.prone_cone_scale
+                && accuracy.prone_cone_scale > 0.0,
+            "standing {}, crouched {}, prone {}",
+            accuracy.standing_cone_scale,
+            accuracy.crouched_cone_scale,
+            accuracy.prone_cone_scale
+        );
+    }
+
     fn config_with_barrel(factor: f32) -> SimConfig {
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
         rig.stow(mag(17, 17)).unwrap();
