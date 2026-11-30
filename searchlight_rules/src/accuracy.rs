@@ -5,6 +5,8 @@
 use moho_core::sim_math;
 use serde::{Deserialize, Serialize};
 
+use crate::posture::Stance;
+
 /// Cone widths for movement and rapid fire, and how fast they close.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AccuracyTuning {
@@ -24,6 +26,12 @@ pub struct AccuracyTuning {
     /// The most the view is kicked up, in radians; it falls from here to nothing in
     /// `settle_seconds`.
     pub kick_cap: f32,
+    /// What the whole cone is multiplied by while standing.
+    pub standing_cone_scale: f32,
+    /// What the whole cone is multiplied by while crouched.
+    pub crouched_cone_scale: f32,
+    /// What the whole cone is multiplied by while lying prone.
+    pub prone_cone_scale: f32,
 }
 
 /// How far the player's view is kicked up by recent shots, in radians, on top of their own aim.
@@ -127,8 +135,8 @@ impl Accuracy {
     }
 
     /// The cone's half-angle for the next shot, in radians: movement and fire spread added, up to
-    /// `total_cap`.
-    pub fn spread(self, tuning: &AccuracyTuning) -> f32 {
+    /// `total_cap`, times the stance's cone scale.
+    pub fn spread(self, _stance: Stance, tuning: &AccuracyTuning) -> f32 {
         (self.movement + self.fire).min(tuning.total_cap)
     }
 }
@@ -157,6 +165,9 @@ mod tests {
             total_cap: 0.05,
             kick_per_shot: 0.02,
             kick_cap: 0.05,
+            standing_cone_scale: 1.0,
+            crouched_cone_scale: 0.7,
+            prone_cone_scale: 0.5,
         }
     }
 
@@ -168,7 +179,7 @@ mod tests {
         let mut accuracy = Accuracy::default();
         let mut before = Vec::new();
         for _ in 0..shots {
-            before.push(accuracy.spread(tuning));
+            before.push(accuracy.spread(Stance::Standing, tuning));
             accuracy = accuracy.fired(tuning).step(0.0, true, COOLDOWN, tuning);
         }
         before
@@ -187,14 +198,14 @@ mod tests {
         let table = [0.0, 0.25, 0.5, 1.0, 1.25];
 
         assert_eq!(
-            Accuracy::default().spread(&tuning),
+            Accuracy::default().spread(Stance::Standing, &tuning),
             0.0,
             "a settled player has no spread"
         );
         for ratio in table {
             let spread = Accuracy::default()
                 .step(ratio, true, 1.0 / 60.0, &tuning)
-                .spread(&tuning);
+                .spread(Stance::Standing, &tuning);
 
             assert_close(spread, tuning.walk_spread * ratio);
         }
@@ -209,7 +220,7 @@ mod tests {
         let mut spreads = Vec::new();
         for _ in 0..10 {
             accuracy = accuracy.step(0.0, true, dt, &tuning);
-            spreads.push(accuracy.spread(&tuning));
+            spreads.push(accuracy.spread(Stance::Standing, &tuning));
         }
 
         for (index, spread) in spreads.iter().enumerate() {
@@ -226,7 +237,7 @@ mod tests {
 
         let stopped = walking.step(0.0, true, tuning.settle_seconds * 5.0, &tuning);
 
-        assert_eq!(stopped.spread(&tuning), 0.0);
+        assert_eq!(stopped.spread(Stance::Standing, &tuning), 0.0);
     }
 
     #[test]
@@ -238,7 +249,7 @@ mod tests {
         let slowed = walking.step(0.5, true, dt, &tuning);
 
         let fall = tuning.walk_spread / tuning.settle_seconds * dt;
-        assert_close(slowed.spread(&tuning), tuning.walk_spread - fall);
+        assert_close(slowed.spread(Stance::Standing, &tuning), tuning.walk_spread - fall);
     }
 
     #[test]
@@ -248,7 +259,7 @@ mod tests {
         let spread = |ratio, grounded| {
             Accuracy::default()
                 .step(ratio, grounded, dt, &tuning)
-                .spread(&tuning)
+                .spread(Stance::Standing, &tuning)
         };
 
         assert_close(spread(3.0, true), tuning.walk_spread * 1.5);
@@ -282,7 +293,7 @@ mod tests {
         let from_settled = |ratio: f32, grounded: bool| {
             Accuracy::default()
                 .step(ratio, grounded, 1.0 / 60.0, &tuning)
-                .spread(&tuning)
+                .spread(Stance::Standing, &tuning)
         };
 
         assert_eq!(from_settled(f32::NAN, true), 0.0, "grounded");
@@ -297,7 +308,7 @@ mod tests {
 
         let stepped = walking.step(0.0, true, -1.0, &tuning);
 
-        let spread = stepped.spread(&tuning);
+        let spread = stepped.spread(Stance::Standing, &tuning);
         assert!(
             (0.0..=tuning.walk_spread).contains(&spread),
             "spread {spread} after a negative step"
@@ -344,7 +355,7 @@ mod tests {
         let mut spreads = Vec::new();
         for _ in 0..10 {
             accuracy = accuracy.step(0.0, true, dt, &tuning);
-            spreads.push(accuracy.spread(&tuning));
+            spreads.push(accuracy.spread(Stance::Standing, &tuning));
         }
 
         for (index, spread) in spreads.iter().enumerate() {
@@ -352,7 +363,7 @@ mod tests {
             assert_close(*spread, tuning.fire_cap * remaining);
         }
         let later = accuracy.step(0.0, true, dt, &tuning);
-        assert_eq!(later.spread(&tuning), 0.0, "never below nothing");
+        assert_eq!(later.spread(Stance::Standing, &tuning), 0.0, "never below nothing");
     }
 
     #[test]
@@ -368,7 +379,7 @@ mod tests {
         let fall = tuning.fire_cap / tuning.settle_seconds * dt;
         let movement_fall = tuning.walk_spread / tuning.settle_seconds * dt;
         assert_close(
-            stopped.spread(&tuning),
+            stopped.spread(Stance::Standing, &tuning),
             tuning.walk_spread - movement_fall + tuning.per_shot - fall,
         );
     }
@@ -380,7 +391,7 @@ mod tests {
         let mut walking_fire = Vec::new();
         for _ in 0..5 {
             accuracy = accuracy.step(1.5, true, COOLDOWN, &tuning);
-            walking_fire.push(accuracy.spread(&tuning));
+            walking_fire.push(accuracy.spread(Stance::Standing, &tuning));
             accuracy = accuracy.fired(&tuning);
         }
         let rapid_alone = rapid_burst(5, &tuning)[4];
@@ -422,9 +433,9 @@ mod tests {
                 let settled =
                     (0..ticks).fold(start, |accuracy, _| accuracy.step(0.0, true, tick, &tuning));
 
-                assert!(start.spread(&tuning) > 0.0, "{row}: nothing to settle");
+                assert!(start.spread(Stance::Standing, &tuning) > 0.0, "{row}: nothing to settle");
                 assert_eq!(
-                    settled.spread(&tuning),
+                    settled.spread(Stance::Standing, &tuning),
                     0.0,
                     "{row}: residue after {ticks} ticks of a {settle_seconds} s settle"
                 );
@@ -446,7 +457,7 @@ mod tests {
                 accuracy.step(ratio, true, tick, &tuning)
             });
 
-            assert_eq!(settled.spread(&tuning), floor, "ratio {ratio}");
+            assert_eq!(settled.spread(Stance::Standing, &tuning), floor, "ratio {ratio}");
         }
     }
 
@@ -471,8 +482,8 @@ mod tests {
                 .step(0.0, true, 0.0, &tuning);
 
             let expected = if kept { size } else { 0.0 };
-            assert_eq!(fire.spread(&tuning), expected, "fire {row}");
-            assert_eq!(movement.spread(&tuning), expected, "movement {row}");
+            assert_eq!(fire.spread(Stance::Standing, &tuning), expected, "fire {row}");
+            assert_eq!(movement.spread(Stance::Standing, &tuning), expected, "movement {row}");
         }
     }
 
@@ -547,7 +558,7 @@ mod tests {
 
         let stepped = fired.step(0.0, true, -1.0, &tuning);
 
-        assert_close(stepped.spread(&tuning), tuning.per_shot);
+        assert_close(stepped.spread(Stance::Standing, &tuning), tuning.per_shot);
     }
 
     #[test]
@@ -560,7 +571,7 @@ mod tests {
 
         let stepped = fired.step(0.0, true, 1.0 / 60.0, &tuning);
 
-        assert_eq!(stepped.spread(&tuning), 0.0);
+        assert_eq!(stepped.spread(Stance::Standing, &tuning), 0.0);
     }
 
     #[test]
@@ -656,12 +667,44 @@ mod tests {
 
             let movement = tuning.walk_spread * ratio.min(1.5);
             let fire = (shots as f32 * tuning.per_shot).min(tuning.fire_cap);
-            let spread = accuracy.spread(&tuning);
+            let spread = accuracy.spread(Stance::Standing, &tuning);
             prop_assert!(spread <= tuning.total_cap, "{spread} past the cap");
             prop_assert!(
                 (spread - (movement + fire).min(tuning.total_cap)).abs() < 1e-5,
                 "{spread} for movement {movement} and fire {fire}"
             );
+        }
+
+        #[test]
+        fn stance_scales_the_whole_cone(
+            ratio in 0.0f32..4.0,
+            shots in 0usize..12,
+            scales in (0.1f32..1.0, 0.1f32..1.0, 0.1f32..1.0),
+        ) {
+            let tuning = AccuracyTuning {
+                standing_cone_scale: scales.0,
+                crouched_cone_scale: scales.1,
+                prone_cone_scale: scales.2,
+                ..tuning()
+            };
+            let moving = Accuracy::default().step(ratio, true, 1.0 / 60.0, &tuning);
+            let accuracy = (0..shots).fold(moving, |accuracy, _| accuracy.fired(&tuning));
+            let movement = tuning.walk_spread * ratio.min(1.5);
+            let fire = (shots as f32 * tuning.per_shot).min(tuning.fire_cap);
+            let cone = (movement + fire).min(tuning.total_cap);
+
+            for (stance, scale) in [
+                (Stance::Standing, scales.0),
+                (Stance::Crouched, scales.1),
+                (Stance::Prone, scales.2),
+            ] {
+                let spread = accuracy.spread(stance, &tuning);
+
+                prop_assert!(
+                    (spread - cone * scale).abs() < 1e-5,
+                    "{stance:?}: {spread} is not {cone} times {scale}"
+                );
+            }
         }
 
         #[test]

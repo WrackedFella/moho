@@ -2727,7 +2727,7 @@ impl SearchlightSim {
 
     /// The half-angle in radians of the cone the player's next shot leaves in.
     pub fn player_spread(&self) -> f32 {
-        self.accuracy.spread(&self.accuracy_tuning)
+        self.accuracy.spread(Posture::Standing, &self.accuracy_tuning)
     }
 
     /// How far shots have kicked the player's view up after the last tick, in radians.
@@ -14058,6 +14058,254 @@ mod tests {
                 (rolled - degrees).abs() < 0.1,
                 "{stance}: the muzzle rolled {rolled} degrees, expected {degrees}"
             );
+        }
+    }
+
+    /// Shots in a rapid burst.
+    const BURST: usize = 5;
+
+    /// The test tuning with the rifle's 6-tick cooldown and shipped legs, and nothing but a
+    /// burst's own fire spread opening the cone: no kick lifts the view and the muzzle sits on
+    /// the eye axis, so a round's heading is the shot's scatter.
+    fn stance_config() -> SimConfig {
+        let mut config = prone_config();
+        crate::test_support::muzzle_on_the_eye_axis(&mut config);
+        config.cooldown_ticks = 6;
+        config.accuracy.kick_per_shot = 0.0;
+        config
+    }
+
+    /// A player on a flat floor who has come to rest in `stance`.
+    fn settled_in(stance: Posture, config: SimConfig) -> SearchlightSim {
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        match stance {
+            Posture::Standing => {}
+            Posture::Crouched => {
+                sim.tick(&crouch_press(), DT);
+                hold(&mut sim, &idle(), CROUCH_TICKS + SETTLE_TICKS);
+            }
+            Posture::Prone => {
+                sim.tick(&prone_press(), DT);
+                hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+            }
+        }
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (engine_stance(stance), engine_stance(stance)),
+            "the player never came to rest {stance:?}"
+        );
+        sim
+    }
+
+    /// One shot: the spread the crosshair showed as it left, and its heading as `(x, y)`
+    /// tangents off the view direction (+Z).
+    #[derive(Debug)]
+    struct StanceShot {
+        shown: f32,
+        offset: (f32, f32),
+    }
+
+    impl StanceShot {
+        fn reach(&self) -> f32 {
+            self.offset.0.hypot(self.offset.1)
+        }
+    }
+
+    /// Holds the trigger until `count` rounds have left.
+    fn stance_burst(sim: &mut SearchlightSim, count: usize) -> Vec<StanceShot> {
+        let held = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let mut shots = Vec::new();
+        for _ in 0..count * 10 {
+            let shown = sim.player_spread();
+            sim.tick(&held, DT);
+            if sim.drain_feedback().contains(&Feedback::Fired) {
+                let velocity = sim
+                    .rounds_in_flight()
+                    .last()
+                    .expect("a round fired this tick is in the air")
+                    .flight
+                    .velocity;
+                shots.push(StanceShot {
+                    shown,
+                    offset: (velocity.x / velocity.z, velocity.y / velocity.z),
+                });
+                if shots.len() == count {
+                    break;
+                }
+            }
+        }
+        assert_eq!(shots.len(), count, "the burst ran out of ticks");
+        shots
+    }
+
+    /// The rms distance of a group of shots from the crosshair.
+    fn group_rms(shots: &[StanceShot]) -> f32 {
+        let sum: f32 = shots.iter().map(|shot| shot.reach().powi(2)).sum();
+        (sum / shots.len() as f32).sqrt()
+    }
+
+    /// Asserts that `tighter` is a tighter group than `looser` for the same burst, shot by shot
+    /// and as a whole.
+    fn assert_groups_tighter(tighter: &[StanceShot], looser: &[StanceShot]) {
+        assert_eq!(tighter.len(), looser.len());
+        assert!(
+            group_rms(looser) > 0.0,
+            "the looser burst did not scatter: {looser:?}"
+        );
+        assert!(
+            group_rms(tighter) < group_rms(looser),
+            "rms {} is not under {}",
+            group_rms(tighter),
+            group_rms(looser)
+        );
+        assert_eq!(tighter[0].offset, (0.0, 0.0), "the first shot is exact");
+        for (index, (tight, loose)) in tighter.iter().zip(looser).enumerate().skip(1) {
+            assert!(
+                tight.reach() < loose.reach(),
+                "shot {index}: {} is not inside {}",
+                tight.reach(),
+                loose.reach()
+            );
+        }
+    }
+
+    #[test]
+    fn the_same_burst_groups_tighter_crouched_than_standing() {
+        let config = stance_config();
+        let scale = config.accuracy.crouched_cone_scale;
+        let mut standing = settled_in(Posture::Standing, config.clone());
+        let mut crouched = settled_in(Posture::Crouched, config);
+
+        let upright = stance_burst(&mut standing, BURST);
+        let low = stance_burst(&mut crouched, BURST);
+
+        assert_groups_tighter(&low, &upright);
+        let ratio = group_rms(&low) / group_rms(&upright);
+        assert!(
+            (ratio - scale).abs() < 0.05,
+            "the group is {ratio} of the standing one, not the {scale} scale"
+        );
+    }
+
+    #[test]
+    fn the_same_burst_groups_tighter_prone_than_crouched() {
+        let config = stance_config();
+        let scale = config.accuracy.prone_cone_scale / config.accuracy.crouched_cone_scale;
+        let mut crouched = settled_in(Posture::Crouched, config.clone());
+        let mut prone = settled_in(Posture::Prone, config);
+
+        let low = stance_burst(&mut crouched, BURST);
+        let lying = stance_burst(&mut prone, BURST);
+
+        assert_groups_tighter(&lying, &low);
+        let ratio = group_rms(&lying) / group_rms(&low);
+        assert!(
+            (ratio - scale).abs() < 0.05,
+            "the group is {ratio} of the crouched one, not the {scale} scale"
+        );
+    }
+
+    #[test]
+    fn a_crouched_burst_shows_a_smaller_crosshair_gap() {
+        let config = stance_config();
+        let scale = config.accuracy.crouched_cone_scale;
+        let mut standing = settled_in(Posture::Standing, config.clone());
+        let mut crouched = settled_in(Posture::Crouched, config);
+
+        let upright = stance_burst(&mut standing, BURST);
+        let low = stance_burst(&mut crouched, BURST);
+
+        let upright_gap = standing.player_spread();
+        let low_gap = crouched.player_spread();
+        assert!(upright_gap > 0.0, "the burst opened no gap");
+        assert!(
+            low_gap < upright_gap,
+            "crouched gap {low_gap} is not under standing {upright_gap}"
+        );
+        assert!(
+            (low_gap - upright_gap * scale).abs() < 1e-6,
+            "crouched gap {low_gap} is not {scale} of {upright_gap}"
+        );
+        for (index, (tight, loose)) in low.iter().zip(&upright).enumerate().skip(1) {
+            assert!(
+                tight.shown < loose.shown,
+                "shot {index}: showed {} not under {}",
+                tight.shown,
+                loose.shown
+            );
+        }
+    }
+
+    #[test]
+    fn a_settled_shot_is_exact_in_every_stance() {
+        for stance in [Posture::Standing, Posture::Crouched, Posture::Prone] {
+            let mut sim = settled_in(stance, stance_config());
+
+            let rested = sim.player_spread();
+            let shot = stance_burst(&mut sim, 1);
+
+            assert_eq!(rested, 0.0, "{stance:?}: a gap at rest");
+            assert_eq!(shot[0].shown, 0.0, "{stance:?}: a gap as the shot left");
+            assert_eq!(shot[0].offset, (0.0, 0.0), "{stance:?}: the shot strayed");
+        }
+    }
+
+    #[test]
+    fn the_cone_tightens_only_once_the_stance_has_settled() {
+        let mut config = stance_config();
+        // Nothing falls over the leg, so the cone only changes with the stance.
+        config.accuracy.settle_seconds = 1000.0;
+        let tuning = config.accuracy;
+        let rows = [
+            (
+                "crouching down",
+                Posture::Standing,
+                tuning.standing_cone_scale,
+                tuning.crouched_cone_scale,
+            ),
+            (
+                "standing up",
+                Posture::Crouched,
+                tuning.crouched_cone_scale,
+                tuning.standing_cone_scale,
+            ),
+        ];
+
+        for (row, start, from_scale, to_scale) in rows {
+            let mut moving = settled_in(start, config.clone());
+            let mut staying = settled_in(start, config.clone());
+            stance_burst(&mut moving, 3);
+            stance_burst(&mut staying, 3);
+            assert!(
+                staying.player_spread() > 0.0,
+                "{row}: the burst opened no cone"
+            );
+
+            for tick in 1..=CROUCH_TICKS + 3 {
+                moving.tick(
+                    &if tick == 1 { crouch_press() } else { idle() },
+                    DT,
+                );
+                staying.tick(&idle(), DT);
+
+                let cone = staying.player_spread() / from_scale;
+                let scale = if tick < CROUCH_TICKS {
+                    from_scale
+                } else {
+                    to_scale
+                };
+                assert!(
+                    (moving.player_spread() - cone * scale).abs() < 1e-6,
+                    "{row}, tick {tick}: the gap is {}, expected {}",
+                    moving.player_spread(),
+                    cone * scale
+                );
+            }
         }
     }
 }
