@@ -1409,7 +1409,11 @@ impl SearchlightSim {
         let state = self.player();
         let (from, stance) = (posture(state.from), posture(state.stance));
         let settled_crouched = from == Posture::Crouched && stance == Posture::Crouched;
-        let to = if settled_crouched && self.stance_input.intent.wants() == Posture::Prone {
+        let intent = self.stance_input.intent;
+        let to = if settled_crouched
+            && intent.wants() == Posture::Prone
+            && !intent.awaits_ground(stance, state.grounded)
+        {
             Posture::Prone
         } else {
             stance
@@ -11381,6 +11385,71 @@ mod tests {
         assert!(
             (turn - 1.5).abs() < 1e-3,
             "a standing player starting the crouch leg turns freely, turned {turn}"
+        );
+    }
+
+    #[test]
+    fn a_crouched_player_in_the_air_wanting_prone_turns_freely_until_the_prone_leg_can_start() {
+        // The floor ends at z = 0.5 and drops 3 m.
+        let world = world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 0.5)),
+            (Vec3::new(-30.0, -4.0, 0.5), Vec3::new(30.0, -3.0, 60.0)),
+        ]);
+        let mut sim = SearchlightSim::new(world, Vec3::new(0.0, 0.0, -3.0), &[], prone_config());
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        for _ in 0..300 {
+            if !sim.player().grounded {
+                break;
+            }
+            sim.tick(&walking(None), DT);
+        }
+        let state = sim.player();
+        assert!(!state.grounded, "the player never left the ledge");
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch)
+        );
+        let cap = prone_turn_per_tick();
+        let mut press = SearchlightCommand {
+            prone: true,
+            ..swing(1.5)
+        };
+        let mut airborne_ticks = 0;
+        let mut capped_on_the_ground = false;
+
+        for _ in 0..200 {
+            let before = sim.player();
+            let settled_crouch =
+                before.from == before.stance && before.stance == moho_physics::Stance::Crouch;
+            if !settled_crouch {
+                break;
+            }
+
+            sim.tick(&press, DT);
+            press.prone = false;
+
+            let turn = turned_by(before.yaw, sim.player().yaw);
+            if before.grounded {
+                assert!(
+                    (turn - cap).abs() < 1e-4,
+                    "the tick the prone leg can start turned {turn}, the cap is {cap}"
+                );
+                capped_on_the_ground = true;
+            } else {
+                airborne_ticks += 1;
+                assert!(
+                    (turn - 1.5).abs() < 1e-3,
+                    "airborne tick {airborne_ticks} turned {turn}: the body is not prone"
+                );
+            }
+        }
+
+        assert!(airborne_ticks > 5, "the fall was too short to pin anything");
+        assert!(
+            capped_on_the_ground,
+            "the player never landed to start the leg"
         );
     }
 
