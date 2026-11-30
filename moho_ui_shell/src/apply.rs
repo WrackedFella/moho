@@ -26,7 +26,9 @@ pub fn apply_engine_command(command: &EngineCommand, ctx: &mut FrameContext<'_>)
         EngineCommand::BloomQuality(quality) => {
             with_renderer(command, ctx, |r| r.set_bloom_quality(*quality));
         }
-        EngineCommand::AutoExposure(_) => {}
+        EngineCommand::AutoExposure(on) => {
+            with_renderer(command, ctx, |r| r.set_auto_exposure(*on));
+        }
         EngineCommand::ToneMap(enabled) => {
             with_renderer(command, ctx, |r| r.set_tone_map(*enabled));
         }

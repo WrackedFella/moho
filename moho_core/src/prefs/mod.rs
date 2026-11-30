@@ -400,7 +400,7 @@ impl Default for Prefs {
             graphics_effects_quality: 3,
             graphics_bloom: MAX_BLOOM_QUALITY,
             graphics_brightness: DEFAULT_BRIGHTNESS,
-            graphics_auto_exposure: false,
+            graphics_auto_exposure: true,
             // Default video settings
             window_mode: WindowMode::Windowed,
             window_resolution: (1920, 1080),
@@ -453,6 +453,7 @@ impl Prefs {
              effects_quality={effects}\n\
              bloom={bloom}\n\
              brightness={brightness:.2}\n\
+             auto_exposure={auto_exposure}\n\
              \n[video]\n\
              window_mode={window_mode}\n\
              window_width={width}\n\
@@ -478,6 +479,7 @@ impl Prefs {
             effects = self.graphics_effects_quality,
             bloom = self.graphics_bloom,
             brightness = self.graphics_brightness,
+            auto_exposure = self.graphics_auto_exposure,
             window_mode = self.window_mode.as_str(),
             width = self.window_resolution.0,
             height = self.window_resolution.1,

@@ -276,6 +276,10 @@ impl App {
             self.pending_render
                 .push(RenderRequest::BloomQuality(config.prefs.bloom() as u8));
         }
+        if config.prefs.auto_exposure() != self.prefs.auto_exposure() {
+            self.pending_render
+                .push(RenderRequest::AutoExposure(config.prefs.auto_exposure()));
+        }
         if config.prefs.shadow_quality() != self.prefs.shadow_quality() {
             self.pending_render.push(RenderRequest::ShadowQuality(
                 config.prefs.shadow_quality() as u8

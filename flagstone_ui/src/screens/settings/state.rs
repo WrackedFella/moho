@@ -205,7 +205,8 @@ impl SettingsState {
 
     /// Stage Auto-exposure on or off and mark it dirty.
     pub fn set_auto_exposure(&mut self, on: bool) {
-        let _ = on;
+        self.staged.set_auto_exposure(on);
+        self.mark_dirty(SettingsField::AutoExposure);
     }
 
     /// Stage a Bloom level (0=Off, 1=Low, 2=High) and mark it dirty.
