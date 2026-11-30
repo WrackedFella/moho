@@ -1464,13 +1464,8 @@ mod tests {
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
     const WIDE: [f32; 2] = [1600.0, 720.0];
-    const TEXT_COLORS: [[u8; 4]; 3] = [
-        [220, 220, 220, 255],
-        [255, 220, 80, 255],
-        [255, 120, 80, 255],
-    ];
-    const COLOR: [u8; 4] = TEXT_COLORS[0];
-    const FOCUS: [u8; 4] = TEXT_COLORS[1];
+    const COLOR: [u8; 4] = PaintRole::Text.default_color();
+    const FOCUS: [u8; 4] = PaintRole::TextFocused.default_color();
 
     /// A requested move as `(item, from, to)`.
     type Moved = (u32, ListId, ListId);
@@ -2184,7 +2179,18 @@ mod tests {
                 .texts(SIZE)
                 .into_iter()
                 .filter(|t| TIPS.contains(&t.text.as_str()))
-                .inspect(|t| assert!(TEXT_COLORS.contains(&t.color), "{t:?}"))
+                .inspect(|t| {
+                    assert!(
+                        [
+                            PaintRole::Text,
+                            PaintRole::TextFocused,
+                            PaintRole::TextWarning
+                        ]
+                        .map(PaintRole::default_color)
+                        .contains(&t.color),
+                        "{t:?}"
+                    );
+                })
                 .map(|t| (t.text, t.anchor, t.offset))
                 .collect()
         };

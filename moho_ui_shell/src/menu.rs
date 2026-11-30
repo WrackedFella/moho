@@ -1621,7 +1621,7 @@ mod tests {
     use super::*;
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
-    const COLOR: [u8; 4] = [220, 220, 220, 255];
+    const COLOR: [u8; 4] = PaintRole::Text.default_color();
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Act {

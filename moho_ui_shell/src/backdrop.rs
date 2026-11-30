@@ -165,18 +165,20 @@ mod tests {
     use crate::settings::{EngineSetting, EngineSettings};
     use crate::text::Anchor;
 
-    /// Every colour a menu text has: normal, focused, warning.
-    const TEXT_COLORS: [[u8; 4]; 3] = [
-        [220, 220, 220, 255],
-        [255, 220, 80, 255],
-        [255, 120, 80, 255],
+    /// Every role a text is drawn in.
+    const TEXT_ROLES: [PaintRole; 7] = [
+        PaintRole::Text,
+        PaintRole::TextFocused,
+        PaintRole::TextWarning,
+        PaintRole::Cell,
+        PaintRole::CellFocused,
+        PaintRole::KeyBarEntry,
+        PaintRole::KeyBarEntryGreyed,
     ];
-    const DIM: egui::Color32 = egui::Color32::from_rgba_premultiplied(0, 0, 0, 153);
-    const PANEL: egui::Color32 = egui::Color32::from_rgba_premultiplied(15, 15, 23, 240);
 
-    /// `super::paint_menu` with the default palette and no key bar.
-    fn paint_menu(ctx: &egui::Context, texts: &[ScreenText], rows: &[Rect], cells: &[CellPaint]) {
-        super::paint_menu(ctx, &Palette::default(), texts, rows, cells, &[]);
+    /// The default colour of `role` as egui holds it.
+    fn default_fill(role: PaintRole) -> egui::Color32 {
+        color_of(&Palette::default(), role)
     }
 
     fn screen(width: f32, height: f32) -> egui::Rect {
@@ -231,7 +233,7 @@ mod tests {
             anchor: Anchor::Center,
             offset,
             size: 36.0,
-            color: TEXT_COLORS[0],
+            color: PaintRole::Text.default_color(),
             clip: None,
         }
     }
@@ -245,7 +247,9 @@ mod tests {
             max: [760.0, 356.0],
         }];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &Palette::default(), &texts, &rows, &[], &[]);
+        });
 
         assert_eq!(shapes.len(), 4, "dim, panel and two texts: {shapes:?}");
         let (dim_rect, dim_fill) = filled(&shapes[0]).expect("the dim is a filled rect first");
@@ -276,7 +280,9 @@ mod tests {
     fn a_screen_with_no_rows_or_title_draws_the_dim_and_no_panel() {
         let window = screen(1280.0, 720.0);
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &[], &[]));
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &Palette::default(), &[], &[], &[], &[]);
+        });
 
         assert_eq!(shapes.len(), 1, "only the dim: {shapes:?}");
         let (rect, fill) = filled(&shapes[0]).expect("the dim is a filled rect");
@@ -306,8 +312,8 @@ mod tests {
     fn contrast(text: [u8; 4], grey: f32, linear_blend: bool) -> f32 {
         let space = |c: f32| if linear_blend { to_linear(c) } else { c };
         let mut shown = [space(grey); 3];
-        for layer in [DIM, PANEL] {
-            let [r, g, b, a] = layer.to_srgba_unmultiplied();
+        for layer in [PaintRole::Dim, PaintRole::Panel] {
+            let [r, g, b, a] = default_fill(layer).to_srgba_unmultiplied();
             let alpha = f32::from(a) / 255.0;
             for (acc, c) in shown.iter_mut().zip([r, g, b]) {
                 *acc = space(f32::from(c) / 255.0) * alpha + *acc * (1.0 - alpha);
@@ -325,12 +331,12 @@ mod tests {
     }
 
     fn assert_readable(grey: f32) -> Result<(), TestCaseError> {
-        for text in TEXT_COLORS {
+        for role in TEXT_ROLES {
             for linear_blend in [true, false] {
-                let ratio = contrast(text, grey, linear_blend);
+                let ratio = contrast(role.default_color(), grey, linear_blend);
                 prop_assert!(
                     ratio >= 4.5,
-                    "{text:?} over grey {grey} (linear blend {linear_blend}) is {ratio}:1"
+                    "{role:?} over grey {grey} (linear blend {linear_blend}) is {ratio}:1"
                 );
             }
         }
@@ -421,8 +427,12 @@ mod tests {
         let rows = [row([5000.0, 100.0], [5240.0, 156.0])];
         let texts = [label("Far", [6000.0, 0.0])];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
-        let (row_only, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &Palette::default(), &texts, &rows, &[], &[]);
+        });
+        let (row_only, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &Palette::default(), &[], &rows, &[], &[]);
+        });
 
         for shapes in [shapes, row_only] {
             let fills = rects_of(&shapes);
@@ -439,7 +449,9 @@ mod tests {
             row([520.0, 356.0], [760.0, 412.0]),
         ];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &Palette::default(), &[], &rows, &[], &[]);
+        });
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -461,7 +473,9 @@ mod tests {
             .reduce(egui::Rect::union)
             .expect("two texts");
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &[], &[]));
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &Palette::default(), &texts, &[], &[], &[]);
+        });
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -474,11 +488,13 @@ mod tests {
         let rows = [row([520.0, 300.0], [760.0, 356.0])];
         let texts = [label("Play", [0.0, 0.0])];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &Palette::default(), &texts, &rows, &[], &[]);
+        });
 
         let panels = rects_of(&shapes)
             .into_iter()
-            .filter(|(_, fill)| *fill == PANEL)
+            .filter(|(_, fill)| *fill == default_fill(PaintRole::Panel))
             .count();
         assert_eq!(panels, 0, "{shapes:?}");
     }
@@ -491,7 +507,9 @@ mod tests {
             row([0.0, 664.0], [1280.0, 720.0]),
         ];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(ctx, &Palette::default(), &[], &rows, &[], &[]);
+        });
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -518,7 +536,7 @@ mod tests {
         let rows = stack.visible_rows(size);
 
         let (shapes, _) = shapes_of(screen(size[0], size[1]), |ctx| {
-            paint_menu(ctx, &texts, &rows, &[]);
+            paint_menu(ctx, &Palette::default(), &texts, &rows, &[], &[]);
         });
 
         let panel = rects_of(&shapes).get(1).expect("a panel").0;
@@ -553,7 +571,9 @@ mod tests {
                 .expand(16.0)
                 .intersect(window);
 
-            let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
+            let (shapes, _) = shapes_of(window, |ctx| {
+                paint_menu(ctx, &Palette::default(), &texts, &rows, &[], &[]);
+            });
 
             let panel = rects_of(&shapes).get(1).expect("a panel").0;
             // A row band reaches a few points past its text, so allow that much slack.
@@ -590,7 +610,7 @@ mod tests {
                     let case = format!("{name} on {size:?}, scrolled to end {scrolled_to_end}");
 
                     let (shapes, _) = shapes_of(screen(size[0], size[1]), |ctx| {
-                        paint_menu(ctx, &texts, &rows, &[]);
+                        paint_menu(ctx, &Palette::default(), &texts, &rows, &[], &[]);
                     });
 
                     let panel = shapes
@@ -680,21 +700,21 @@ mod tests {
         let long = cell(
             row([100.0, 100.0], [148.0, 148.0]),
             band,
-            TEXT_COLORS[1],
+            PaintRole::TextFocused.default_color(),
             2.0,
             Some("Combat rifle with a long barrel"),
         );
         let short = cell(
             row([200.0, 100.0], [248.0, 148.0]),
             band,
-            TEXT_COLORS[0],
+            PaintRole::Text.default_color(),
             1.0,
             Some("Ok"),
         );
         let marker = cell(
             row([300.0, 100.0], [348.0, 148.0]),
             band,
-            TEXT_COLORS[1],
+            PaintRole::TextFocused.default_color(),
             2.0,
             None,
         );
@@ -702,9 +722,11 @@ mod tests {
         let (shapes, _) = shapes_of(window, |ctx| {
             paint_menu(
                 ctx,
+                &Palette::default(),
                 &[],
                 &[],
                 &[long.clone(), short.clone(), marker.clone()],
+                &[],
             );
         });
 
@@ -712,9 +734,21 @@ mod tests {
         assert_eq!(
             strokes,
             [
-                (egui_rect(long.rect), color32(TEXT_COLORS[1]), 2.0),
-                (egui_rect(short.rect), color32(TEXT_COLORS[0]), 1.0),
-                (egui_rect(marker.rect), color32(TEXT_COLORS[1]), 2.0),
+                (
+                    egui_rect(long.rect),
+                    color32(PaintRole::TextFocused.default_color()),
+                    2.0
+                ),
+                (
+                    egui_rect(short.rect),
+                    color32(PaintRole::Text.default_color()),
+                    1.0
+                ),
+                (
+                    egui_rect(marker.rect),
+                    color32(PaintRole::TextFocused.default_color()),
+                    2.0
+                ),
             ],
             "each box is stroked in its colour and width, with no fill: {shapes:?}"
         );
@@ -728,7 +762,10 @@ mod tests {
             long_label.size().x
         );
         assert!(!short_label.elided, "a label that fits is whole");
-        for (galley, color) in [(long_label, TEXT_COLORS[1]), (short_label, TEXT_COLORS[0])] {
+        for (galley, color) in [
+            (long_label, PaintRole::TextFocused.default_color()),
+            (short_label, PaintRole::Text.default_color()),
+        ] {
             let format = &galley.job.sections[0].format;
             assert_eq!(format.font_id.size, 14.0, "labels are 14 points");
             assert_eq!(
@@ -757,14 +794,14 @@ mod tests {
         let crossing_the_top = cell(
             row([100.0, 40.0], [148.0, 88.0]),
             first_band,
-            TEXT_COLORS[0],
+            PaintRole::Text.default_color(),
             1.0,
             Some("Top"),
         );
         let in_the_second = cell(
             row([700.0, 100.0], [748.0, 148.0]),
             second_band,
-            TEXT_COLORS[1],
+            PaintRole::TextFocused.default_color(),
             2.0,
             Some("Beside"),
         );
@@ -772,9 +809,11 @@ mod tests {
         let shapes = clipped_shapes_of(window, |ctx| {
             paint_menu(
                 ctx,
+                &Palette::default(),
                 &[],
                 &[],
                 &[crossing_the_top.clone(), in_the_second.clone()],
+                &[],
             );
         });
 
@@ -825,7 +864,7 @@ mod tests {
     fn cell_with_corners(rect: Rect, clip: Rect, corners: Corners) -> CellPaint {
         CellPaint {
             corners,
-            ..cell(rect, clip, TEXT_COLORS[0], 1.0, None)
+            ..cell(rect, clip, PaintRole::Text.default_color(), 1.0, None)
         }
     }
 
@@ -897,9 +936,11 @@ mod tests {
             let (shapes, _) = shapes_of(window, |ctx| {
                 paint_menu(
                     ctx,
+                    &Palette::default(),
                     &[],
                     &[],
                     &[cell_with_corners(rect, band, corners.clone())],
+                    &[],
                 );
             });
 
@@ -929,7 +970,14 @@ mod tests {
         );
 
         let (shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], std::slice::from_ref(&stack));
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(&stack),
+                &[],
+            );
         });
 
         let (count, count_color, _) = painted(&shapes, "x14");
@@ -962,7 +1010,7 @@ mod tests {
             ..cell(
                 row([100.0, 100.0], [196.0, 196.0]),
                 band,
-                TEXT_COLORS[0],
+                PaintRole::Text.default_color(),
                 1.0,
                 Some("Ok"),
             )
@@ -970,13 +1018,20 @@ mod tests {
         let without = cell(
             row([200.0, 100.0], [296.0, 196.0]),
             band,
-            TEXT_COLORS[0],
+            PaintRole::Text.default_color(),
             1.0,
             Some("Ok"),
         );
 
         let (shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], &[with.clone(), without.clone()]);
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                &[with.clone(), without.clone()],
+                &[],
+            );
         });
 
         painted(&shapes, "x2");
@@ -1013,10 +1068,24 @@ mod tests {
         );
 
         let (alone_shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], std::slice::from_ref(&alone));
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(&alone),
+                &[],
+            );
         });
         let (shared_shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], std::slice::from_ref(&shared));
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(&shared),
+                &[],
+            );
         });
 
         let alone_galleys: Vec<_> = alone_shapes.iter().filter_map(galley_of).collect();
@@ -1064,7 +1133,14 @@ mod tests {
         );
 
         let (shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], std::slice::from_ref(&tiny));
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(&tiny),
+                &[],
+            );
         });
 
         let long = shapes
@@ -1104,10 +1180,24 @@ mod tests {
         );
 
         let (shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], std::slice::from_ref(&both));
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(&both),
+                &[],
+            );
         });
         let (alone_shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], std::slice::from_ref(&left_only));
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(&left_only),
+                &[],
+            );
         });
 
         let letter = shapes
@@ -1148,7 +1238,14 @@ mod tests {
 
     fn painted_bounds(window: egui::Rect, cell: &CellPaint) -> Vec<egui::Rect> {
         let (shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], std::slice::from_ref(cell));
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(cell),
+                &[],
+            );
         });
         shapes
             .iter()
@@ -1240,7 +1337,14 @@ mod tests {
         );
 
         let (shapes, _) = shapes_of(window, |ctx| {
-            paint_menu(ctx, &[], &[], std::slice::from_ref(&faint));
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(&faint),
+                &[],
+            );
         });
 
         let (_, color, _) = painted(&shapes, "A");
@@ -1249,8 +1353,6 @@ mod tests {
             egui::Color32::from_rgba_unmultiplied(200, 100, 50, 128)
         );
     }
-
-    use crate::paint_role::{PaintRole, Palette};
 
     #[test]
     fn the_default_panel_premultiplies_to_todays_bytes() {
@@ -1265,9 +1367,7 @@ mod tests {
             panel,
             egui::Color32::from_rgba_premultiplied(15, 15, 23, 240)
         );
-        assert_eq!(panel, PANEL);
         assert_eq!(dim, egui::Color32::from_rgba_premultiplied(0, 0, 0, 153));
-        assert_eq!(dim, DIM);
     }
 
     #[test]
@@ -1279,30 +1379,5 @@ mod tests {
             palette.color(PaintRole::KeyBarPanel),
             palette.color(PaintRole::Panel)
         );
-    }
-
-    #[test]
-    fn every_text_role_default_has_at_least_4_5_to_1_over_any_background() {
-        let roles = [
-            PaintRole::Text,
-            PaintRole::TextFocused,
-            PaintRole::TextWarning,
-            PaintRole::Cell,
-            PaintRole::CellFocused,
-            PaintRole::KeyBarEntry,
-            PaintRole::KeyBarEntryGreyed,
-        ];
-        for role in roles {
-            for grey in [WHITE, BLACK, 0.5] {
-                for linear_blend in [true, false] {
-                    let ratio = contrast(role.default_color(), grey, linear_blend);
-
-                    assert!(
-                        ratio >= 4.5,
-                        "{role:?} over grey {grey} (linear blend {linear_blend}) is {ratio}:1"
-                    );
-                }
-            }
-        }
     }
 }
