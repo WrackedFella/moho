@@ -1164,6 +1164,8 @@ fn shadow_struct_matches_shadow_gpu_in_both_shaders() {
             offset_of!(ShadowGpu, light_intensities),
         ),
         ("metadata", offset_of!(ShadowGpu, metadata)),
+        ("depth_range", offset_of!(ShadowGpu, depth_range)),
+        ("pcss", offset_of!(ShadowGpu, pcss)),
     ];
 
     for (label, source, capabilities) in [

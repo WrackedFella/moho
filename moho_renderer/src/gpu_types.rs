@@ -78,6 +78,10 @@ pub struct ShadowGpu {
     /// Metadata: x=shadow distance (0 = shadows off), y=unused (0), z=filter radius in texels,
     /// w=view-height cut
     pub metadata: [f32; 4],
+    /// Metres the orthographic depth 0..1 spans per cascade, packed like `split_far`
+    pub depth_range: [[f32; 4]; 2],
+    /// Blocker-search taps (x), filter taps (y), widest penumbra radius in texels (z), padding (w)
+    pub pcss: [f32; 4],
 }
 
 /// Uniform value for the view-height cut: `None` and non-finite heights map to
@@ -162,12 +166,13 @@ mod tests {
         assert_eq!(std::mem::size_of::<CameraGpu>(), 80);
         assert_eq!(std::mem::size_of::<LightingGpu>(), 144); // 9 vec4s
         assert_eq!(std::mem::size_of::<ToneMapGpu>(), 16);
-        // ShadowGpu: 6 matrices (384 bytes) + 2 split vec4s + 2 texel vec4s + 3 vec4s = 496 bytes
-        assert_eq!(std::mem::size_of::<ShadowGpu>(), 496);
+        // ShadowGpu: 6 matrices (384 bytes) + 2 split vec4s + 2 texel vec4s + 3 vec4s
+        // + 2 depth-range vec4s + 1 pcss vec4 = 544 bytes
+        assert_eq!(std::mem::size_of::<ShadowGpu>(), 544);
         assert_eq!(
             std::mem::size_of::<ShadowGpu>(),
-            crate::shadow::CASCADE_LAYERS * 64 + 7 * 16,
-            "one matrix per cascade layer, plus seven vec4s"
+            crate::shadow::CASCADE_LAYERS * 64 + 10 * 16,
+            "one matrix per cascade layer, plus ten vec4s"
         );
     }
 
