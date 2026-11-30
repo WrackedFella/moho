@@ -136,6 +136,7 @@ fn stance_marker(stance: Stance) -> ScreenText {
         offset: STANCE_MARKER_OFFSET,
         size: STRIP_SIZE,
         color: STRIP_COLOR,
+        clip: None,
     }
 }
 
