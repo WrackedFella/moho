@@ -33,9 +33,23 @@ test-doc:
 comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
 
-# Licenses, advisories, banned and duplicate crates, crate sources.
+# Licenses, advisories, banned and duplicate crates, crate sources, and the features
+# `cargo deny` cannot require (rapier3d and parry3d keep enhanced-determinism), with the
+# check's self-test: a fixture without the feature must fail naming the crate.
 deny:
+    #!/usr/bin/env bash
+    set -euo pipefail
     cargo deny check
+    bash scripts/check-physics-features.sh
+    MOHO_PHYSICS_METADATA=scripts/fixtures/physics-metadata-ok.json bash scripts/check-physics-features.sh
+    rc=0
+    out="$(MOHO_PHYSICS_METADATA=scripts/fixtures/physics-metadata-missing.json bash scripts/check-physics-features.sh 2>&1)" || rc=$?
+    if [[ $rc -eq 0 ]] || ! grep -qF 'rapier3d lacks the enhanced-determinism feature' <<<"$out"; then
+        echo "physics-features self-test failed: expected non-zero exit naming rapier3d, got exit $rc, output:" >&2
+        sed 's/^/    /' <<<"$out" >&2
+        exit 1
+    fi
+    echo "physics-features self-test: OK"
 
 # LCOV coverage report at lcov.info.
 cov:
