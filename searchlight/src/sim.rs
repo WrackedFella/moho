@@ -319,6 +319,11 @@ pub enum Feedback {
 pub struct DeadBody {
     /// The floor point the enemy died at.
     pub point: Vec3,
+    /// The way the enemy faced when it died, in radians.
+    pub yaw: f32,
+    /// The body playing `death` once and then holding its last pose; `None` for a sim with no
+    /// enemy body.
+    pub animator: Option<Animator>,
     /// What it carried and wore, less what the player has taken.
     pub remains: Remains,
     /// The enemy's grade, or `None` for a target that had none.
@@ -1060,6 +1065,19 @@ impl SearchlightSim {
         self
     }
 
+    /// This sim with every enemy, now and from a spawn or restart on, drawn as `model`, a rigged
+    /// humanoid with the clips `rifle_idle`, `rifle_walk` and `death`.
+    #[must_use]
+    pub fn with_enemy_body(self, _model: Arc<moho_level::Model>) -> Self {
+        self
+    }
+
+    /// The playback state of enemy `index` (enemy order); `None` for a sim with no enemy body, a
+    /// dead enemy or no such enemy.
+    pub fn enemy_animator(&self, _index: usize) -> Option<&Animator> {
+        None
+    }
+
     /// The player's body posed as of the last tick; `None` for a sim with no player body.
     pub fn player_pose(&self) -> Option<Pose> {
         self.held_body
@@ -1777,6 +1795,8 @@ impl SearchlightSim {
             let percept = Percept {
                 position: state.position,
                 yaw: state.yaw,
+                eye,
+                pitch: state.pitch,
                 target: sees_player.then_some(aim),
                 under_fire,
                 offer,
@@ -1938,6 +1958,8 @@ impl SearchlightSim {
                     number,
                     DeadBody {
                         point: standing_floor(&self.body, centre),
+                        yaw: 0.0,
+                        animator: None,
                         remains: self.origin.1.remains_for(grade).clone(),
                         grade,
                         searched: false,
@@ -20957,5 +20979,430 @@ mod leader_lift_tests {
             "the caller's own death calls nothing"
         );
         assert_eq!(callouts(&rest), []);
+    }
+}
+
+#[cfg(test)]
+mod enemy_body_tests {
+    use std::f32::consts::FRAC_PI_2;
+
+    use super::*;
+    use crate::test_support::{DT, arena_with, enemy_body_model, mag, rifle_from, test_config};
+
+    /// The player's spot far from the walker, which is too far off its route to notice.
+    const FAR_PLAYER: Vec3 = Vec3::new(0.0, 0.0, -20.0);
+    /// An enemy whose only waypoint is ten metres to +X, so it walks that way, facing +X.
+    const WALKER: Vec3 = Vec3::new(3.0, 0.0, 4.0);
+    const WALKER_GOAL: Vec3 = Vec3::new(13.0, 0.0, 4.0);
+
+    fn config() -> SimConfig {
+        test_config(rifle_from(mag(30, 30)), vec![])
+    }
+
+    /// A config whose enemies are too short-sighted to ever notice the player.
+    fn unaware() -> SimConfig {
+        let mut config = config();
+        config.enemy.sight_range = 0.5;
+        config
+    }
+
+    fn idle() -> SearchlightCommand {
+        SearchlightCommand::default()
+    }
+
+    fn god_mode() -> SearchlightCommand {
+        SearchlightCommand {
+            god_mode: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    fn restart() -> SearchlightCommand {
+        SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    fn walker_arena() -> Arc<Arena> {
+        arena_with(&[], FAR_PLAYER, &[WALKER], &[WALKER_GOAL])
+    }
+
+    fn with_body(arena: Arc<Arena>, config: SimConfig) -> (SearchlightSim, Arc<moho_level::Model>) {
+        let model = enemy_body_model();
+        let sim = SearchlightSim::start(arena, config).with_enemy_body(Arc::clone(&model));
+        (sim, model)
+    }
+
+    fn tick_n(sim: &mut SearchlightSim, command: &SearchlightCommand, ticks: usize) {
+        for _ in 0..ticks {
+            sim.tick(command, DT);
+        }
+    }
+
+    fn animator_of(sim: &SearchlightSim, index: usize) -> &Animator {
+        sim.enemy_animator(index)
+            .unwrap_or_else(|| panic!("enemy {index} has an animator"))
+    }
+
+    fn clip_of(model: &moho_level::Model, animator: &Animator) -> String {
+        model.clips()[animator.base().clip()]
+            .name()
+            .expect("the clip is named")
+            .to_owned()
+    }
+
+    fn idle_duration(model: &moho_level::Model) -> f32 {
+        let clip = model.clip("rifle_idle").expect("the body has rifle_idle");
+        model.clips()[clip].duration()
+    }
+
+    /// Where enemy number `number` starts its idle: its number times 0.618 clips in, wrapped.
+    fn phase(number: u16, duration: f32) -> f32 {
+        (f32::from(number) * 0.618 * duration).rem_euclid(duration)
+    }
+
+    fn flat_speed(sim: &SearchlightSim, index: usize) -> f32 {
+        let velocity = sim.enemy_state(index).expect("the enemy lives").velocity;
+        Vec2::new(velocity.x, velocity.z).length()
+    }
+
+    #[test]
+    fn a_patrolling_enemy_plays_rifle_walk_and_a_still_one_rifle_idle() {
+        let (mut walker, model) = with_body(walker_arena(), unaware());
+        let duel = arena_with(
+            &[],
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 10.0)],
+            &[Vec3::new(0.0, 0.0, 6.0)],
+        );
+        let (mut standing, _) = with_body(duel, config());
+        assert_eq!(clip_of(&model, animator_of(&walker, 0)), "rifle_idle");
+        assert_eq!(clip_of(&model, animator_of(&standing, 0)), "rifle_idle");
+
+        let mut switched = false;
+        for _ in 0..60 {
+            walker.tick(&idle(), DT);
+            if clip_of(&model, animator_of(&walker, 0)) == "rifle_walk" {
+                switched = true;
+                break;
+            }
+        }
+        assert!(
+            switched,
+            "the patrolling enemy never switched to rifle_walk"
+        );
+        tick_n(&mut walker, &idle(), 30);
+        tick_n(&mut standing, &god_mode(), 30);
+
+        let walking = animator_of(&walker, 0);
+        assert_eq!(clip_of(&model, walking), "rifle_walk");
+        assert_eq!(walking.base().playback(), Playback::Loop);
+        assert!(
+            walking.base().time() > 0.3,
+            "the walk plays on and is not restarted every tick: {}",
+            walking.base().time()
+        );
+        assert!(flat_speed(&standing, 0) < 0.1, "the engaged enemy stands");
+        let still = animator_of(&standing, 0);
+        assert_eq!(clip_of(&model, still), "rifle_idle");
+        assert_eq!(still.base().playback(), Playback::Loop);
+    }
+
+    /// A player on a 4 m ledge, ten metres in front of an enemy that walks towards it.
+    fn ledge_arena() -> Arc<Arena> {
+        arena_with(
+            &[(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 4.0, 1.0))],
+            Vec3::new(0.0, 4.0, 0.0),
+            &[Vec3::new(0.0, 0.0, 10.0)],
+            &[Vec3::new(0.0, 0.0, -6.0)],
+        )
+    }
+
+    #[test]
+    fn an_enemy_that_sees_the_player_on_a_ledge_pitches_its_aim_chain_up() {
+        let (mut sim, _) = with_body(ledge_arena(), config());
+        let mut fired = false;
+
+        for _ in 0..40 {
+            sim.tick(&god_mode(), DT);
+            fired |= sim
+                .drain_feedback()
+                .iter()
+                .any(|feedback| matches!(feedback, Feedback::EnemyFired { .. }));
+        }
+
+        assert!(fired, "the enemy must see the player on the ledge");
+        let state = sim.enemy_state(0).expect("the enemy lives");
+        let aim = sim.player_aim_point();
+        let eye = state.eye_position();
+        let wanted = atan2(aim.y - eye.y, flat_distance(eye, aim));
+        assert!(wanted > 0.2, "the ledge is above the enemy: {wanted}");
+        assert!(
+            (state.pitch - wanted).abs() < 0.01,
+            "the enemy aims at the player: pitch {} for {wanted}",
+            state.pitch
+        );
+        let chain = animator_of(&sim, 0).aim_pitch();
+        let expected = body_pitch(state.pitch, sim.held_body_tuning());
+        assert!(chain > 0.2, "the aim chain tilts up: {chain}");
+        assert!(
+            (chain - expected).abs() < 1e-5,
+            "the chain follows the state's pitch: {chain} for {expected}"
+        );
+    }
+
+    #[test]
+    fn an_enemy_that_has_not_seen_the_player_keeps_its_aim_chain_level() {
+        let (mut sim, _) = with_body(walker_arena(), unaware());
+
+        tick_n(&mut sim, &idle(), 30);
+
+        assert_eq!(sim.enemy_state(0).expect("the enemy lives").pitch, 0.0);
+        assert_eq!(animator_of(&sim, 0).aim_pitch(), 0.0);
+    }
+
+    #[test]
+    fn a_killed_enemy_leaves_a_body_playing_death_once_at_its_yaw() {
+        let (mut sim, model) = with_body(walker_arena(), unaware());
+        tick_n(&mut sim, &idle(), 20);
+        let yaw = sim.enemy_state(0).expect("the enemy lives").yaw;
+        assert!((yaw - FRAC_PI_2).abs() < 0.01, "it walks towards +X: {yaw}");
+
+        sim.kill_enemy(0);
+        sim.tick(&idle(), DT);
+
+        let body = &sim.bodies()[&0];
+        assert!(
+            (body.yaw - yaw).abs() < 0.01,
+            "the body lies at {}",
+            body.yaw
+        );
+        let dying = body.animator.as_ref().expect("a body plays its death");
+        assert_eq!(clip_of(&model, dying), "death");
+        assert_eq!(dying.base().playback(), Playback::Once);
+        assert!(
+            dying.base().time() < 2.0 * DT,
+            "the death starts when the enemy dies: {}",
+            dying.base().time()
+        );
+        assert!(
+            sim.enemy_animator(0).is_none(),
+            "a dead enemy plays nothing"
+        );
+        let start = dying.pose(&model);
+        let duration = model.clips()[dying.base().clip()].duration();
+        assert!(duration > 0.2, "{duration}");
+
+        let mut ended = false;
+        for _ in 0..600 {
+            sim.tick(&idle(), DT);
+            let animator = sim.bodies()[&0].animator.as_ref().expect("still a body");
+            if animator.base().is_finished(&model) {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "the death never ended");
+        let last = sim.bodies()[&0]
+            .animator
+            .as_ref()
+            .expect("a body")
+            .pose(&model);
+        tick_n(&mut sim, &idle(), 30);
+
+        let held = sim.bodies()[&0].animator.as_ref().expect("a body");
+        assert_eq!(held.base().playback(), Playback::Once);
+        assert_eq!(held.base().time(), duration, "it holds the clip's end");
+        assert_eq!(held.pose(&model), last, "it holds its last pose");
+        assert_ne!(last, start, "the death moved the body");
+    }
+
+    #[test]
+    fn a_body_records_the_yaw_it_fell_at_without_an_enemy_body() {
+        let mut sim = SearchlightSim::start(walker_arena(), unaware());
+        tick_n(&mut sim, &idle(), 20);
+
+        sim.kill_enemy(0);
+        sim.tick(&idle(), DT);
+
+        let body = &sim.bodies()[&0];
+        assert!(
+            (body.yaw - FRAC_PI_2).abs() < 0.01,
+            "the body lies at {}",
+            body.yaw
+        );
+        assert!(body.animator.is_none(), "there is no body to play a death");
+        assert!(sim.enemy_animator(0).is_none());
+    }
+
+    /// Everything the sim keeps of the enemies' and the bodies' playback, in enemy order.
+    fn playback(
+        sim: &SearchlightSim,
+        enemies: usize,
+    ) -> (Vec<Option<Animator>>, Vec<Option<Animator>>) {
+        let living = (0..enemies)
+            .map(|index| sim.enemy_animator(index).cloned())
+            .collect();
+        let dead = (0..enemies)
+            .map(|index| {
+                u16::try_from(index)
+                    .ok()
+                    .and_then(|number| sim.bodies().get(&number))
+                    .and_then(|body| body.animator.clone())
+            })
+            .collect();
+        (living, dead)
+    }
+
+    #[test]
+    fn two_runs_of_the_same_commands_give_equal_enemy_and_body_animators_every_tick() {
+        let arena = || {
+            arena_with(
+                &[],
+                FAR_PLAYER,
+                &[WALKER, Vec3::new(-3.0, 0.0, 4.0), Vec3::new(-9.0, 0.0, 4.0)],
+                &[WALKER_GOAL],
+            )
+        };
+        let (mut first, _) = with_body(arena(), unaware());
+        let (mut second, _) = with_body(arena(), unaware());
+        let mut seen = Vec::new();
+
+        for tick in 0..150 {
+            if tick == 60 {
+                first.kill_enemy(0);
+                second.kill_enemy(0);
+            }
+            first.tick(&idle(), DT);
+            second.tick(&idle(), DT);
+
+            let a = playback(&first, 3);
+            let b = playback(&second, 3);
+            assert_eq!(a, b, "tick {tick}");
+            assert!(a.0[1].is_some() && a.0[2].is_some(), "tick {tick}");
+            seen.push(a);
+        }
+
+        let last = seen.last().expect("the run ticked");
+        assert!(last.0[0].is_none(), "enemy 0 died");
+        assert!(last.1[0].is_some(), "and left a body playing");
+        assert!(
+            seen.windows(2).any(|pair| pair[0].0[1] != pair[1].0[1]),
+            "the living enemies' playback never advanced"
+        );
+        assert!(
+            seen.windows(2).any(|pair| pair[0].1[0] != pair[1].1[0]),
+            "the body's playback never advanced"
+        );
+    }
+
+    fn row_arena() -> Arc<Arena> {
+        arena_with(
+            &[],
+            FAR_PLAYER,
+            &[
+                Vec3::new(-9.0, 0.0, 4.0),
+                Vec3::new(-3.0, 0.0, 4.0),
+                Vec3::new(3.0, 0.0, 4.0),
+                Vec3::new(9.0, 0.0, 4.0),
+            ],
+            &[WALKER_GOAL],
+        )
+    }
+
+    #[test]
+    fn enemies_start_their_idle_at_different_phases_that_repeat_run_to_run() {
+        let (first, model) = with_body(row_arena(), unaware());
+        let (second, _) = with_body(row_arena(), unaware());
+        let duration = idle_duration(&model);
+
+        let times: Vec<f32> = (0..4)
+            .map(|index| animator_of(&first, index).base().time())
+            .collect();
+
+        for (index, &time) in times.iter().enumerate() {
+            let animator = animator_of(&first, index);
+            assert_eq!(clip_of(&model, animator), "rifle_idle", "enemy {index}");
+            assert_eq!(animator.base().playback(), Playback::Loop, "enemy {index}");
+            let number = u16::try_from(index).expect("a few enemies");
+            assert!(
+                (time - phase(number, duration)).abs() < 1e-3,
+                "enemy {index} starts at {time}, not {}",
+                phase(number, duration)
+            );
+            assert_eq!(animator, animator_of(&second, index), "enemy {index}");
+            assert!((0.0..duration).contains(&time), "enemy {index}: {time}");
+        }
+        for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
+            assert!(
+                (times[a] - times[b]).abs() > 0.01 * duration,
+                "enemies {a} and {b} breathe in step: {times:?}"
+            );
+        }
+        assert!(sim_animator_out_of_range(&first).is_none());
+    }
+
+    fn sim_animator_out_of_range(sim: &SearchlightSim) -> Option<&Animator> {
+        sim.enemy_animator(sim.enemy_count())
+    }
+
+    #[test]
+    fn enemies_spawned_after_the_body_was_set_start_idle_at_their_phase() {
+        let model = enemy_body_model();
+        let arena = row_arena();
+        let mut sim = SearchlightSim::with_start(arena, unaware(), Start::Empty)
+            .with_enemy_body(Arc::clone(&model));
+        let duration = idle_duration(&model);
+
+        sim.spawn_enemy(1, Grade::default())
+            .expect("marker 1 is free");
+        sim.spawn_enemy(3, Grade::default())
+            .expect("marker 3 is free");
+
+        for (index, number) in [(0, 0), (1, 1)] {
+            let animator = animator_of(&sim, index);
+            assert_eq!(clip_of(&model, animator), "rifle_idle", "enemy {index}");
+            assert!(
+                (animator.base().time() - phase(number, duration)).abs() < 1e-3,
+                "enemy {index}: {}",
+                animator.base().time()
+            );
+        }
+    }
+
+    #[test]
+    fn a_restart_gives_respawned_enemies_fresh_idle_animators_and_clears_bodies() {
+        let arena = arena_with(
+            &[],
+            FAR_PLAYER,
+            &[WALKER, Vec3::new(-3.0, 0.0, 4.0)],
+            &[WALKER_GOAL],
+        );
+        let (mut sim, model) = with_body(arena, unaware());
+        let duration = idle_duration(&model);
+        tick_n(&mut sim, &idle(), 40);
+        assert_eq!(clip_of(&model, animator_of(&sim, 1)), "rifle_walk");
+        sim.kill_enemy(0);
+        sim.tick(&idle(), DT);
+        assert!(sim.bodies()[&0].animator.is_some(), "the death plays");
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+
+        sim.tick(&restart(), DT);
+
+        assert!(sim.bodies().is_empty());
+        assert_eq!(sim.enemy_count(), 2);
+        for (index, number) in [(0, 0), (1, 1)] {
+            let animator = animator_of(&sim, index);
+            assert_eq!(clip_of(&model, animator), "rifle_idle", "enemy {index}");
+            assert_eq!(animator.base().playback(), Playback::Loop, "enemy {index}");
+            assert!(
+                (animator.base().time() - phase(number, duration)).abs() < 1e-3,
+                "enemy {index} restarts at its phase: {}",
+                animator.base().time()
+            );
+            assert_eq!(animator.aim_pitch(), 0.0, "enemy {index}");
+        }
     }
 }

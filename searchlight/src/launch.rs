@@ -113,6 +113,7 @@ pub fn load_held_models(
     let body = crate::body::check(assets, eye_height)?.into_player_body();
     let held = crate::fp_body::HeldModels {
         body: Arc::new(body),
+        full_body: Arc::new(crate::body::load(assets, crate::body::BODY)?),
         rifle: Arc::new(crate::body::load(assets, crate::body::RIFLE)?),
         magazine: Arc::new(crate::body::load(assets, crate::body::MAGAZINE)?),
     };

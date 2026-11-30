@@ -15,6 +15,10 @@ pub struct Percept {
     pub position: Vec3,
     /// Radians; the enemy faces `(sin yaw, 0, cos yaw)`, so yaw 0 faces +Z.
     pub yaw: f32,
+    /// Where its eye is, which it aims from.
+    pub eye: Vec3,
+    /// Radians, positive up: how far its aim is pitched now.
+    pub pitch: f32,
     /// The player's aim point, set only when the sight ray reached a player part.
     pub target: Option<Vec3>,
     /// The player's position when it fired, set the tick after a non-lethal hit, or a near miss
@@ -41,6 +45,8 @@ pub struct Intent {
     pub forward: f32,
     /// Radians to turn this tick, positive towards +X at yaw 0.
     pub yaw_delta: f32,
+    /// Radians to pitch the aim this tick, positive up.
+    pub pitch_delta: f32,
     pub fire: bool,
 }
 
@@ -190,6 +196,7 @@ impl Tick<'_> {
         Intent {
             forward,
             yaw_delta: turn_towards(self.percept, point, self.max_turn).0,
+            pitch_delta: 0.0,
             fire: false,
         }
     }
@@ -232,6 +239,7 @@ impl Tick<'_> {
                 Intent {
                     forward: 0.0,
                     yaw_delta: 0.0,
+                    pitch_delta: 0.0,
                     fire: false,
                 },
             );
@@ -258,6 +266,7 @@ impl Tick<'_> {
             Intent {
                 forward: 0.0,
                 yaw_delta,
+                pitch_delta: 0.0,
                 fire,
             },
         )
@@ -460,6 +469,9 @@ mod tests {
 
     const DT: f32 = 0.1;
 
+    /// Metres from an enemy's feet to its eye in these tests.
+    const EYE_HEIGHT: f32 = 1.6;
+
     fn tuning() -> EnemyTuning {
         EnemyTuning {
             sight_range: 30.0,
@@ -579,6 +591,8 @@ mod tests {
         Percept {
             position: Vec3::ZERO,
             yaw,
+            eye: Vec3::new(0.0, EYE_HEIGHT, 0.0),
+            pitch: 0.0,
             target,
             under_fire: None,
             offer: None,
@@ -619,6 +633,8 @@ mod tests {
         let near = |waypoint: Vec3, gap: f32| Percept {
             position: waypoint + Vec3::new(0.0, 0.0, gap),
             yaw: 0.0,
+            eye: waypoint + Vec3::new(0.0, EYE_HEIGHT, gap),
+            pitch: 0.0,
             target: None,
             under_fire: None,
             offer: None,
@@ -1467,5 +1483,104 @@ mod tests {
 
         assert_eq!(brain, Brain::Patrol { next: 2 });
         assert_eq!(intent.forward, tuning.patrol_speed);
+    }
+
+    /// The pitch a brain at the eye of [`at_origin`] needs to look at `target`, positive up.
+    fn pitch_to(target: Vec3) -> f32 {
+        let eye = Vec3::new(0.0, EYE_HEIGHT, 0.0);
+        let rise = target.y - eye.y;
+        sim_math::atan2(rise, flat_distance(eye, target))
+    }
+
+    /// A percept of the enemy at the origin whose aim is pitched `pitch`, looking at `target`.
+    fn aiming(pitch: f32, target: Option<Vec3>) -> Percept {
+        Percept {
+            pitch,
+            ..at_origin(0.0, target)
+        }
+    }
+
+    #[test]
+    fn an_engaged_brain_pitches_towards_a_target_above_at_most_turn_rate() {
+        let above = Vec3::new(0.0, EYE_HEIGHT + 10.0, 10.0);
+        let wanted = pitch_to(above);
+        let step = tuning().turn_rate * DT;
+        assert!(
+            (wanted - std::f32::consts::FRAC_PI_4).abs() < 1e-5,
+            "{wanted}"
+        );
+
+        for start in [engaged(None), Brain::Patrol { next: 2 }] {
+            let mut brain = start;
+            let intent = think_n(&mut brain, &aiming(0.0, Some(above)), 1)[0];
+
+            assert!(
+                (intent.pitch_delta - step).abs() < 1e-6,
+                "a far target is approached at the yaw rate {step}: {intent:?}"
+            );
+        }
+
+        let mut brain = engaged(None);
+        let near = think_n(&mut brain, &aiming(wanted - 0.05, Some(above)), 1)[0];
+        assert!(
+            (near.pitch_delta - 0.05).abs() < 1e-5,
+            "it stops on the target rather than overshoot: {near:?}"
+        );
+
+        let mut brain = engaged(None);
+        let over = think_n(&mut brain, &aiming(wanted + 0.5, Some(above)), 1)[0];
+        assert!(
+            (over.pitch_delta + step).abs() < 1e-6,
+            "from above the target it pitches down at the rate: {over:?}"
+        );
+    }
+
+    #[test]
+    fn an_engaged_brain_pitches_down_to_a_target_below_and_settles_on_it() {
+        let below = Vec3::new(0.0, EYE_HEIGHT - 6.0, 8.0);
+        let wanted = pitch_to(below);
+        assert!(wanted < -0.5, "{wanted}");
+        let step = tuning().turn_rate * DT;
+        let mut brain = engaged(None);
+        let mut pitch = 0.0;
+
+        let first = think_n(&mut brain, &aiming(pitch, Some(below)), 1)[0];
+        for _ in 0..20 {
+            let intent = think_n(&mut brain, &aiming(pitch, Some(below)), 1)[0];
+            assert!(intent.pitch_delta.abs() <= step + 1e-6, "{intent:?}");
+            pitch += intent.pitch_delta;
+        }
+
+        assert!((first.pitch_delta + step).abs() < 1e-6, "{first:?}");
+        assert!((pitch - wanted).abs() < 1e-4, "{pitch} vs {wanted}");
+    }
+
+    #[test]
+    fn a_brain_with_no_target_pitches_back_to_level() {
+        let step = tuning().turn_rate * DT;
+        let starts = [
+            Brain::Patrol { next: 2 },
+            engaged(None),
+            chasing(bearing(0.0, 12.0), 3),
+        ];
+
+        for start in starts {
+            for (pitch, want) in [
+                (0.5, -step),
+                (-0.5, step),
+                (0.12, -0.12),
+                (-0.07, 0.07),
+                (0.0, 0.0),
+            ] {
+                let mut brain = start;
+
+                let intent = think_n(&mut brain, &aiming(pitch, None), 1)[0];
+
+                assert!(
+                    (intent.pitch_delta - want).abs() < 1e-5,
+                    "{start:?} at pitch {pitch}: {intent:?}, wanted {want}"
+                );
+            }
+        }
     }
 }

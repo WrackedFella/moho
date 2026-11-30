@@ -70,6 +70,8 @@ fn bone(model: &Model, bone: Bone) -> usize {
 pub struct HeldModels {
     /// The headless body, `body::PLAYER_BODY`.
     pub body: Arc<Model>,
+    /// The full body with its head that enemies are drawn as, `body::BODY`.
+    pub full_body: Arc<Model>,
     /// The rifle, `body::RIFLE`.
     pub rifle: Arc<Model>,
     /// The rifle's magazine, `body::MAGAZINE`.
@@ -1412,5 +1414,44 @@ mod tests {
         for (i, (a, b)) in level.nodes().iter().zip(up.nodes()).enumerate() {
             assert!(a.abs_diff_eq(*b, 1e-6), "pitch moved node {i}");
         }
+    }
+
+    #[test]
+    fn held_models_check_refuses_a_full_body_without_hold_r() {
+        let bytes = std::fs::read(assets_root().join(crate::body::BODY)).expect("the full body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let hold = json["nodes"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|node| node["name"] == "hold_r")
+                .expect("the full body has hold_r");
+            hold["name"] = serde_json::json!("hold_elsewhere");
+        });
+        let dir = tempfile::tempdir().expect("temp folder");
+        let path = dir.path().join("body.glb");
+        std::fs::write(&path, edited).expect("temp body");
+        let intact = HeldModels {
+            body: Arc::new(load(PLAYER_BODY)),
+            full_body: Arc::new(load(crate::body::BODY)),
+            rifle: Arc::new(rifle()),
+            magazine: Arc::new(magazine()),
+        };
+        let without = HeldModels {
+            full_body: Arc::new(load_model(&path).expect("the edited body loads")),
+            ..intact.clone()
+        };
+
+        let accepted = intact.check();
+        let refused = without.check();
+
+        assert!(accepted.is_ok(), "{accepted:?}");
+        assert!(
+            matches!(
+                refused,
+                Err(BodyError::NoPoint { file, point: "hold_r" }) if file == crate::body::BODY
+            ),
+            "{refused:?}"
+        );
     }
 }
