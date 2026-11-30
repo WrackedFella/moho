@@ -1780,4 +1780,81 @@ mod tests {
             assert_eq!(bits(&a), bits(&b), "tick {tick}: braked without gravity");
         }
     }
+
+    #[test]
+    fn a_standing_cylinder_loses_its_spin_and_comes_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.08, 0.0),
+            linear_velocity: Vec3::new(0.3, 0.0, 0.0),
+            angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+
+        run(&mut world, 60);
+        let spin = read(&world, id).angular_velocity.length();
+        run(&mut world, 240);
+
+        let state = read(&world, id);
+        assert!(spin < 1e-2, "the spin is gone after 1 s, spin={spin}");
+        assert!(
+            state.position.length() < 0.5,
+            "it slid {} m, {state:?}",
+            state.position.length()
+        );
+        assert!(state.asleep, "it rests, {state:?}");
+    }
+
+    #[test]
+    fn a_rest_slope_near_a_right_angle_stops_a_rolling_capsule_cleanly() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(1.5);
+        let id = rolling_capsule(&mut world, -5.0);
+        let mut speed = 2.0f32;
+
+        for tick in 1..=120 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(
+                bits(&state)
+                    .iter()
+                    .all(|&word| f32::from_bits(word).is_finite()),
+                "tick {tick}: the state is not finite, {state:?}"
+            );
+            let now = Vec3::new(state.linear_velocity.x, 0.0, state.linear_velocity.z).length();
+            assert!(
+                now <= speed + 1e-5,
+                "tick {tick}: speed rose from {speed} to {now}"
+            );
+            speed = now;
+        }
+
+        let state = read(&world, id);
+        assert!(
+            (state.position.x + 5.0).abs() < 0.2,
+            "it rolled on to {}, {state:?}",
+            state.position.x
+        );
+    }
+
+    #[test]
+    fn removing_a_braked_rolling_capsule_leaves_the_others_stopping() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let first = rolling_capsule_at(&mut world, Vec3::new(-5.0, 0.04, -2.0));
+        let second = rolling_capsule_at(&mut world, Vec3::new(-5.0, 0.04, 2.0));
+        run(&mut world, 30);
+
+        world
+            .remove_loose(first)
+            .expect("the first capsule is alive");
+        run(&mut world, 270);
+
+        let state = read(&world, second);
+        assert_eq!(world.loose_count(), 1);
+        assert!(
+            (state.position.x + 5.0).abs() < 1.5,
+            "the second capsule rolled on, {state:?}"
+        );
+        assert!(state.asleep, "the second capsule rests, {state:?}");
+    }
 }
