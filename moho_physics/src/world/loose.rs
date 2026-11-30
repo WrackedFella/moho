@@ -260,8 +260,6 @@ pub enum RestoreLooseError {
     BadId(LooseId),
     #[error("loose object {id:?}: {reason}")]
     BadSpawn { id: LooseId, reason: String },
-    #[error("the next loose id {0:?} leaves no id to issue")]
-    BadNextId(LooseId),
 }
 
 /// Where a loose object stood: the position and rotation a game draws it at.
@@ -323,7 +321,8 @@ impl PhysicsWorld {
     /// is not positive and finite, a friction, restitution or damping that is negative or not
     /// finite, a position or velocity that is not finite, or a rotation that is not finite or
     /// whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`). Also if
-    /// every id has been issued, so that no id is ever issued twice.
+    /// every id has been issued, so that no id is ever issued twice; a world restored from
+    /// records whose next id is `u64::MAX` panics the same way.
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
         let id = LooseId(self.next_loose);
@@ -459,8 +458,6 @@ impl PhysicsWorld {
     /// again; they are not in the records.
     ///
     /// # Errors
-    /// [`RestoreLooseError::BadNextId`] if the next id is `u64::MAX`, which no spawn could
-    /// issue from without reusing an id;
     /// [`RestoreLooseError::BadId`] if ids do not ascend strictly or reach the next id;
     /// [`RestoreLooseError::BadSpawn`] if a record fails the checks of
     /// [`PhysicsWorld::spawn_loose`]. Every record is checked before any is inserted, so on
@@ -473,9 +470,6 @@ impl PhysicsWorld {
             self.next_loose == 0,
             "restore_loose needs a world that has issued no id, but this one already has"
         );
-        if records.next_id.0 == u64::MAX {
-            return Err(RestoreLooseError::BadNextId(records.next_id));
-        }
         let mut previous: Option<LooseId> = None;
         for record in &records.objects {
             let ascends = previous.is_none_or(|last| record.id > last);
