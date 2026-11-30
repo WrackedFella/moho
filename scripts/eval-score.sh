@@ -191,23 +191,25 @@ collect() {
         | . + {reviews: ([$reviews[] | select(.verdict != null and .head == $rec.head)] | sort_by(.at))}'
 }
 
-# The commands are every tool call's input, subagents' included; what the agent read is
-# every tool result. The CLAUDE.md and skill text the agent reads names `origin/dev`, so a
-# `dev` ref counts only in a command, while the reference SHA and the PR's URL count
-# anywhere, since neither is in the work item or the base.
+# Commands are the Bash calls, subagents' included; what the agent wrote and read are every
+# tool call's input (briefs too) and every tool result. Skill text and briefs name
+# `origin/dev` and `git fetch`, so those count only in a Bash command, while the reference
+# SHA and the PR's URL count anywhere, since neither is in the work item or the base.
 exposure() {
     local file=$1 reference=$2 pr=${3:-}
     jq -c --arg ref "${reference:0:10}" --arg pr "$pr" '
         [ (if type == "array" then .[] else . end) ] as $all
         | [ $all[] | select(.type == "assistant") | .message.content[]?
-            | select(.type == "tool_use") | .input | tostring ] as $cmds
+            | select(.type == "tool_use") | .input | tostring ] as $inputs
+        | [ $all[] | select(.type == "assistant") | .message.content[]?
+            | select(.type == "tool_use" and .name == "Bash") | .input.command // "" ] as $cmds
         | [ $all[] | select(.type == "user") | .message.content[]?
             | select(type == "object" and .type == "tool_result") | .content | tostring ] as $read
         | def hit($texts; $re): any($texts[]; test($re));
           [ (if hit($cmds; "(origin/|refs/heads/)dev\\b") then "command: dev ref" else empty end),
             (if hit($cmds; "git (fetch|pull|ls-remote)") then "command: fetch" else empty end),
-            (if $ref != "" and hit($cmds + $read; $ref) then "reference sha" else empty end),
-            (if $pr != "" and hit($cmds + $read; "pulls?/" + $pr + "\\b") then "pr \($pr)" else empty end) ]
+            (if $ref != "" and hit($inputs + $read; $ref) then "reference sha" else empty end),
+            (if $pr != "" and hit($inputs + $read; "pulls?/" + $pr + "\\b") then "pr \($pr)" else empty end) ]
         | {exposed: (length > 0), markers: .}' "$file"
 }
 
