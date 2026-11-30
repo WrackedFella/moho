@@ -1677,6 +1677,107 @@ mod tests {
     }
 
     #[test]
+    fn a_standing_spinning_shape_comes_to_rest_asleep() {
+        let standing = [
+            ("capsule", CAPSULE, 0.1 + CAPSULE_RADIUS),
+            ("cylinder", CYLINDER, 0.08),
+        ];
+
+        // Sliding at 1 m/s can tip a shape over, so it may end lying or standing.
+        for (name, shape, rest_height) in standing {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, rest_height, 0.0),
+                linear_velocity: Vec3::new(1.0, 0.0, 0.0),
+                angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+                ..LooseSpawn::new(shape, 0.2)
+            });
+
+            run(&mut world, 600);
+
+            let state = read(&world, id);
+            assert!(state.asleep, "{name}: still awake, {state:?}");
+            assert!(
+                lowest_point(shape, &state).abs() <= 0.001,
+                "{name}: not resting on the floor, {state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nearly_upright_sliding_cylinder_stays_finite_and_stops() {
+        let LooseShape::Cylinder {
+            half_height,
+            radius,
+        } = CYLINDER
+        else {
+            unreachable!("CYLINDER is a cylinder");
+        };
+        let tilt = 0.01f32.to_radians();
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(
+                0.0,
+                half_height * tilt.cos() + radius * tilt.sin() + 0.0005,
+                0.0,
+            ),
+            rotation: Quat::from_rotation_z(tilt),
+            linear_velocity: Vec3::new(3.0, 0.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+        let ground_speed = |state: &LooseState| {
+            Vec3::new(state.linear_velocity.x, 0.0, state.linear_velocity.z).length()
+        };
+
+        for tick in 1..=600 {
+            world.step(DT);
+
+            let state = read(&world, id);
+            assert!(
+                state.linear_velocity.is_finite() && state.angular_velocity.is_finite(),
+                "tick {tick}: non-finite velocity, {state:?}"
+            );
+            // The cylinder topples while it slides and its spin turns back into travel as it
+            // lands on its side, so ground speed may rise; it must never exceed the launch speed.
+            let speed = ground_speed(&state);
+            assert!(
+                speed <= 3.0,
+                "tick {tick}: ground speed {speed} beyond the launch"
+            );
+        }
+
+        let state = read(&world, id);
+        assert!(state.asleep, "still awake, {state:?}");
+    }
+
+    #[test]
+    fn a_rolling_capsule_at_a_near_right_angle_rest_slope_stops_without_reversing() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(std::f32::consts::FRAC_PI_2 - 0.001);
+        let id = world.spawn_loose(&rolling_capsule(-5.0, 2.0));
+
+        for tick in 1..=120 {
+            world.step(DT);
+
+            let state = read(&world, id);
+            assert!(
+                state.linear_velocity.is_finite() && state.angular_velocity.is_finite(),
+                "tick {tick}: non-finite velocity, {state:?}"
+            );
+            assert!(
+                state.linear_velocity.z >= -1e-4,
+                "tick {tick}: the capsule reversed, {state:?}"
+            );
+        }
+
+        let state = read(&world, id);
+        assert!(
+            state.asleep || state.linear_velocity.length() < 1e-3,
+            "it did not stop, {state:?}"
+        );
+    }
+
+    #[test]
     fn spawn_rejects_a_bad_capsule_or_cylinder() {
         type Make = fn(f32, f32) -> LooseShape;
         let makers: [(&str, Make); 2] = [
