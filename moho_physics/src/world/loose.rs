@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -300,42 +300,74 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let mut on_flat_ground = false;
-            let mut separating = false;
-            for &collider in body.colliders() {
-                for pair in self.narrow_phase.contact_pairs_with(collider) {
-                    for manifold in pair.manifolds() {
-                        let into_body = if pair.collider2 == collider {
-                            manifold.data.normal
-                        } else {
-                            -manifold.data.normal
-                        };
-                        let touching = manifold.points.iter().any(|point| point.dist <= 0.0);
-                        on_flat_ground |= touching && into_body.dot(up) >= flat;
-                        separating |= manifold.points.iter().any(|p| p.dist < -DEEP_CONTACT);
-                    }
-                }
-            }
-            if !on_flat_ground || separating {
+            let contact = self.ground_contact(body, up, flat);
+            if !contact.on_flat_ground || contact.separating {
                 continue;
             }
 
             let axis = body.rotation() * Vec3::Y;
-            let (mut linear, mut angular) = (body.linvel(), body.angvel());
-            let spin = angular.dot(axis);
-            angular -= axis * spin.signum() * spin.abs().min(cut / radius);
-            let across = axis.cross(up);
-            if across.length() > 1e-3 {
-                let across = across.normalize();
-                let travel = linear.dot(across);
-                linear -= across * travel.signum() * travel.abs().min(cut);
-            }
+            let (linear, angular) = braked(body.linvel(), body.angvel(), axis, up, radius, cut);
             if let Some(body) = self.rigid_body_set.get_mut(loose.body) {
                 body.set_linvel(linear, false);
                 body.set_angvel(angular, false);
             }
         }
     }
+
+    /// What the step's contacts say about `body`: whether it rests on ground within `flat`
+    /// (the cosine of the rest slope) of `up`, and whether any contact is deeper than
+    /// [`DEEP_CONTACT`].
+    fn ground_contact(&self, body: &RigidBody, up: Vec3, flat: f32) -> GroundContact {
+        let mut contact = GroundContact {
+            on_flat_ground: false,
+            separating: false,
+        };
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                for manifold in pair.manifolds() {
+                    let into_body = if pair.collider2 == collider {
+                        manifold.data.normal
+                    } else {
+                        -manifold.data.normal
+                    };
+                    let touching = manifold.points.iter().any(|point| point.dist <= 0.0);
+                    contact.on_flat_ground |= touching && into_body.dot(up) >= flat;
+                    contact.separating |= manifold.points.iter().any(|p| p.dist < -DEEP_CONTACT);
+                }
+            }
+        }
+        contact
+    }
+}
+
+/// The part of a body's contacts the brake decides on.
+struct GroundContact {
+    /// A point at or inside the surface whose normal is within the rest slope of up.
+    on_flat_ground: bool,
+    /// A contact point deeper than [`DEEP_CONTACT`]: the solver is still pushing bodies apart.
+    separating: bool,
+}
+
+/// The velocities after cutting spin about `axis` by `cut / radius` and travel across `axis`
+/// and `up` by `cut`, each to zero if smaller. Travel along `up` is untouched, and a body
+/// standing along `up` has no across direction and keeps its travel.
+fn braked(
+    mut linear: Vec3,
+    mut angular: Vec3,
+    axis: Vec3,
+    up: Vec3,
+    radius: f32,
+    cut: f32,
+) -> (Vec3, Vec3) {
+    let spin = angular.dot(axis);
+    angular -= axis * spin.signum() * spin.abs().min(cut / radius);
+    let across = axis.cross(up);
+    if across.length() > 1e-3 {
+        let across = across.normalize();
+        let travel = linear.dot(across);
+        linear -= across * travel.signum() * travel.abs().min(cut);
+    }
+    (linear, angular)
 }
 
 #[cfg(test)]
