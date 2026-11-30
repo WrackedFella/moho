@@ -4518,6 +4518,63 @@ mod tests {
         assert_eq!(preview, tick);
     }
 
+    #[test]
+    fn a_preview_after_the_map_is_released_shows_nothing_of_the_warmed_state() {
+        let mut map = preview_map();
+        map.key(Key::Shift, true);
+        map.key(Key::R, true);
+        map.key(Key::Space, true);
+        tap(&mut map, Key::Y);
+        let settled = map.end_tick();
+        let mut storage = TickPreview::default();
+        let warm = map.peek_tick(&mut storage);
+        map.release_all();
+
+        let preview = map.peek_tick(&mut storage);
+        let tick = map.end_tick();
+
+        assert!(
+            settled.held(Preview::Sprint),
+            "the toggle was latched on before the release"
+        );
+        assert_ne!(warm, tick, "the warmed storage held other state");
+        for &action in Preview::ALL {
+            assert!(!preview.held(action), "{action:?} held");
+            assert!(!preview.pressed(action), "{action:?} pressed");
+        }
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_leaves_a_split_input_with_a_closing_window_unchanged() {
+        let build = || {
+            let (mut bindings, _) = ActionBindings::<Preview>::load(&BTreeMap::new());
+            bindings.set(Preview::Check, vec![Binding::key(Key::Y).held()]);
+            bindings.set(Preview::Reload, vec![Binding::key(Key::Y)]);
+            bindings.set(Preview::Inspect, vec![Binding::key(Key::Y).doubled()]);
+            bindings.set(Preview::Sprint, vec![]);
+            ActionMap::new(bindings, 1.0)
+        };
+        let mut map = build();
+        let mut control = build();
+        tap(&mut map, Key::Y);
+        tap(&mut control, Key::Y);
+        let mut storage = TickPreview::default();
+        let mut closed = false;
+
+        for tick in 0..=DOUBLE + 1 {
+            let preview = map.peek_tick(&mut storage);
+            let frame = map.end_tick();
+            let expected = control.end_tick();
+
+            closed |= frame.pressed(Preview::Reload);
+            assert_eq!(preview, frame, "preview at tick {tick}");
+            assert_eq!(frame, expected, "tick {tick} after previewing");
+        }
+
+        assert!(closed, "the tap's window closed and pressed Reload");
+    }
+
     proptest! {
         #[test]
         fn a_preview_equals_the_tick_it_previews(

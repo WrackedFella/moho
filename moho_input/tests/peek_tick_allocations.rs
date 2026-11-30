@@ -46,6 +46,55 @@ impl Action for Shooter {
 }
 
 #[test]
+fn a_preview_after_the_map_outgrew_its_storage_equals_the_tick_and_then_allocates_nothing() {
+    let (bindings, _) = ActionBindings::<Shooter>::load(&BTreeMap::new());
+    let mut map = ActionMap::new(bindings, 1.0);
+    let mut storage = TickPreview::default();
+    map.key(Key::W, true);
+    map.peek_tick(&mut storage);
+    for key in [
+        Key::A,
+        Key::B,
+        Key::C,
+        Key::D,
+        Key::E,
+        Key::F,
+        Key::G,
+        Key::H,
+        Key::I,
+        Key::J,
+        Key::K,
+        Key::L,
+        Key::M,
+        Key::N,
+        Key::O,
+        Key::P,
+        Key::Q,
+        Key::R,
+        Key::S,
+        Key::T,
+    ] {
+        map.key(key, true);
+    }
+
+    let grown = map.peek_tick(&mut storage);
+    let rewarmed = map.peek_tick(&mut storage);
+    let mut previews = Vec::with_capacity(4);
+    let allocations = measure(|| {
+        for _ in 0..4 {
+            previews.push(map.peek_tick(&mut storage));
+        }
+    })
+    .count_total;
+    let tick = map.end_tick();
+
+    assert_eq!(grown, tick);
+    assert_eq!(rewarmed, tick);
+    assert_eq!(previews, vec![tick; 4]);
+    assert_eq!(allocations, 0, "previews allocated after re-warming");
+}
+
+#[test]
 fn steady_state_preview_allocates_nothing() {
     let (bindings, _) = ActionBindings::<Shooter>::load(&BTreeMap::new());
     let mut map = ActionMap::new(bindings, 1.0);
