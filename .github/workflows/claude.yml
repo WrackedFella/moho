@@ -21,6 +21,9 @@ on:
         required: false
         default: "1"
 
+# The chain reads the issue number from the run name to count slots (scripts/chain.sh).
+run-name: Claude #${{ github.event.issue.number || inputs.issue }}
+
 permissions:
   contents: write
   pull-requests: write
