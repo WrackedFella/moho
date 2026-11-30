@@ -33,16 +33,12 @@ impl PaintRole {
     /// The flat look, straight-alpha sRGBA like `ScreenText::color`.
     pub const fn default_color(self) -> [u8; 4] {
         match self {
-            Self::Text
-            | Self::TextFocused
-            | Self::TextWarning
-            | Self::Dim
-            | Self::Panel
-            | Self::Cell
-            | Self::CellFocused
-            | Self::KeyBarPanel
-            | Self::KeyBarEntry
-            | Self::KeyBarEntryGreyed => [0, 0, 0, 0],
+            Self::Text | Self::Cell | Self::KeyBarEntry => [220, 220, 220, 255],
+            Self::TextFocused | Self::CellFocused => [255, 220, 80, 255],
+            Self::TextWarning => [255, 120, 80, 255],
+            Self::Dim => [0, 0, 0, 153],
+            Self::Panel | Self::KeyBarPanel => [16, 16, 24, 240],
+            Self::KeyBarEntryGreyed => [150, 150, 150, 255],
         }
     }
 }
@@ -64,12 +60,12 @@ impl Palette {
 
     /// Makes `role` draw in `color`, straight-alpha sRGBA.
     pub fn set(&mut self, role: PaintRole, color: [u8; 4]) {
-        let _ = (role, color);
+        self.overrides.insert(role, color);
     }
 
     /// Returns `role` to its default colour.
     pub fn reset(&mut self, role: PaintRole) {
-        let _ = role;
+        self.overrides.remove(&role);
     }
 }
 

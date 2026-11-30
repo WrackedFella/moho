@@ -263,9 +263,11 @@ impl<G, A> UiShell<G, A> {
             let size = [screen.x, screen.y];
             backdrop::paint_menu(
                 ctx,
+                self.menu.palette(),
                 &self.menu.texts(size),
                 &self.menu.visible_rows(size),
                 &self.menu.cells(size),
+                &self.menu.bar_cells(size),
             );
             expose_rows(ctx, &self.menu.row_nodes(size));
         }
@@ -413,7 +415,7 @@ fn expose_rows(ctx: &egui::Context, nodes: &[RowNode]) {
 fn info_of(node: &RowNode) -> egui::WidgetInfo {
     let label = node.label.as_str();
     match &node.role {
-        RowRole::Button => egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label),
+        RowRole::Button => egui::WidgetInfo::labeled(egui::WidgetType::Button, node.enabled, label),
         RowRole::Checkbox { checked } => {
             egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *checked, label)
         }

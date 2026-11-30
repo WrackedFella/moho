@@ -2,9 +2,10 @@
 //! the keys bound to it and the action the game is told when it is chosen. Everything here is
 //! plain data and geometry, so key and click hit tests need no egui.
 
-use moho_input::bindings::{Binding, Input, Modifiers};
+use moho_input::bindings::{Binding, Input, Modifiers, Trigger};
+use moho_input::key::Key;
 
-use crate::menu::Rect;
+use crate::menu::{BAND, CONTROL_HEIGHT, Rect};
 
 /// One entry of a screen's key bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,30 +21,94 @@ pub struct KeyBarEntry<A> {
 /// The text of `entry` on the bar: its label, then its bindings as the Controls page labels them,
 /// joined by " / " inside one bracket; the label alone when it has none.
 pub(crate) fn entry_text<A>(entry: &KeyBarEntry<A>) -> String {
-    let _ = entry;
-    String::new()
+    if entry.bindings.is_empty() {
+        return entry.label.clone();
+    }
+    let keys: Vec<String> = entry
+        .bindings
+        .iter()
+        .map(|binding| binding.label())
+        .collect();
+    format!("{} [{}]", entry.label, keys.join(" / "))
 }
+
+/// The widest an entry's box is, in points.
+const ENTRY_WIDTH: f32 = 192.0;
+/// Space kept free across the window, shared by the entries when they would not fit.
+const BAR_MARGIN: f32 = 32.0;
 
 /// The boxes of `count` entries on a window `size` points across and tall, left to right.
 pub(crate) fn entry_rects(count: usize, size: [f32; 2]) -> Vec<Rect> {
-    let _ = (count, size);
-    Vec::new()
+    if count == 0 {
+        return Vec::new();
+    }
+    let width = ENTRY_WIDTH.min((size[0] - BAR_MARGIN) / count as f32);
+    let left = (size[0] - width * count as f32) / 2.0;
+    let top = size[1] - BAND + (BAND - CONTROL_HEIGHT) / 2.0;
+    (0..count)
+        .map(|at| {
+            let x = left + width * at as f32;
+            Rect {
+                min: [x, top],
+                max: [x + width, top + CONTROL_HEIGHT],
+            }
+        })
+        .collect()
 }
+
+/// The modifier `input` is, or `NONE` for any other input.
+fn modifier_of(input: Input) -> Modifiers {
+    match input {
+        Input::Key(Key::Ctrl) => Modifiers::CTRL,
+        Input::Key(Key::Shift) => Modifiers::SHIFT,
+        Input::Key(Key::Alt) => Modifiers::ALT,
+        _ => Modifiers::NONE,
+    }
+}
+
+const MODIFIERS: [Modifiers; 3] = [Modifiers::CTRL, Modifiers::SHIFT, Modifiers::ALT];
 
 /// The modifiers held after `input` is pressed (`pressed`) or released.
 pub(crate) fn modifiers_after(held: Modifiers, input: Input, pressed: bool) -> Modifiers {
-    let _ = (input, pressed);
-    held
+    let changed = modifier_of(input);
+    if pressed {
+        return held.and(changed);
+    }
+    MODIFIERS
+        .into_iter()
+        .filter(|modifier| held.contains(*modifier) && *modifier != changed)
+        .fold(Modifiers::NONE, Modifiers::and)
 }
 
-/// The index of the entry `input` chooses while `held` modifiers are down, if any.
+/// The index of the entry `input` chooses while `held` modifiers are down, if any: among the
+/// enabled entries with a press binding on `input` whose modifiers are all held, the binding with
+/// the most modifiers, then the first in bar order.
 pub(crate) fn chosen<A>(
     entries: &[KeyBarEntry<A>],
     input: Input,
     held: Modifiers,
 ) -> Option<usize> {
-    let _ = (entries, input, held);
-    None
+    let mut best: Option<(usize, usize)> = None;
+    for (at, entry) in entries.iter().enumerate().filter(|(_, e)| !e.greyed) {
+        let most = entry
+            .bindings
+            .iter()
+            .filter(|b| b.trigger == Trigger::Press && b.input == input)
+            .filter(|b| held.contains(b.modifiers))
+            .map(|b| {
+                MODIFIERS
+                    .iter()
+                    .filter(|m| b.modifiers.contains(**m))
+                    .count()
+            })
+            .max();
+        if let Some(most) = most
+            && best.is_none_or(|(_, so_far)| most > so_far)
+        {
+            best = Some((at, most));
+        }
+    }
+    best.map(|(at, _)| at)
 }
 
 #[cfg(test)]

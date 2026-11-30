@@ -2,12 +2,9 @@
 
 use crate::lists::{CellPaint, CornerText};
 use crate::menu::Rect;
+use crate::paint_role::{PaintRole, Palette};
 use crate::text::ScreenText;
 
-/// Black over the whole window while a menu screen is open.
-pub(crate) const DIM: egui::Color32 = egui::Color32::from_rgba_premultiplied(0, 0, 0, 153);
-/// The panel behind a screen's rows: rgb(16, 16, 24) at alpha 240, premultiplied.
-pub(crate) const PANEL: egui::Color32 = egui::Color32::from_rgba_premultiplied(15, 15, 23, 240);
 /// Space between the outermost row or text and the panel's edge, in points.
 const PANEL_MARGIN: f32 = 16.0;
 const PANEL_ROUNDING: f32 = 8.0;
@@ -18,18 +15,28 @@ const CORNER_SIZE: f32 = 12.0;
 /// Space between a corner text and the box's edges, in points.
 const CORNER_INSET: f32 = 3.0;
 
+/// The colour of `role` as egui draws it.
+fn color_of(palette: &Palette, role: PaintRole) -> egui::Color32 {
+    let [r, g, b, a] = palette.color(role);
+    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+}
+
 /// Paints the dim over the whole window, then the panel, then `texts` and the boxes of `cells`
-/// on it. The panel is the union of `rows` and the painted texts' rects, grown by a margin and
-/// kept on screen; no rows and no texts paint no panel.
+/// on it, then the key bar: a panel behind the boxes of `bar`, and the boxes. The panel is the
+/// union of `rows` and the painted texts' rects, grown by a margin and kept on screen; no rows and
+/// no texts paint no panel. The bar's panel is the union of its boxes, grown and kept the same
+/// way; no bar paints no panel.
 pub(crate) fn paint_menu(
     ctx: &egui::Context,
+    palette: &Palette,
     texts: &[ScreenText],
     rows: &[Rect],
     cells: &[CellPaint],
+    bar: &[CellPaint],
 ) {
     let painter = ctx.layer_painter(crate::text::screen_layer());
     let window = ctx.content_rect();
-    painter.rect_filled(window, 0.0, DIM);
+    painter.rect_filled(window, 0.0, color_of(palette, PaintRole::Dim));
     // The panel's size depends on the texts' laid-out rects, which exist only once painted, so
     // its slot is reserved here to keep it under them.
     let slot = painter.add(egui::Shape::Noop);
@@ -43,9 +50,22 @@ pub(crate) fn paint_menu(
     // has no area.
     let panel = bounds.map(|b| b.expand(PANEL_MARGIN).intersect(window));
     if let Some(panel) = panel.filter(egui::Rect::is_positive) {
-        painter.set(slot, egui::Shape::rect_filled(panel, PANEL_ROUNDING, PANEL));
+        let fill = color_of(palette, PaintRole::Panel);
+        painter.set(slot, egui::Shape::rect_filled(panel, PANEL_ROUNDING, fill));
     }
     for cell in cells {
+        paint_cell(&painter, cell);
+    }
+    let bar_panel = bar
+        .iter()
+        .map(|cell| egui::Rect::from_min_max(cell.rect.min.into(), cell.rect.max.into()))
+        .reduce(egui::Rect::union)
+        .map(|b| b.expand(PANEL_MARGIN).intersect(window));
+    if let Some(panel) = bar_panel.filter(egui::Rect::is_positive) {
+        let fill = color_of(palette, PaintRole::KeyBarPanel);
+        painter.rect_filled(panel, PANEL_ROUNDING, fill);
+    }
+    for cell in bar {
         paint_cell(&painter, cell);
     }
 }
@@ -141,9 +161,23 @@ mod tests {
 
     use super::*;
     use crate::lists::{CornerText, Corners};
-    use crate::menu::{MenuItem, MenuScreen, MenuStack, TEXT_COLORS};
+    use crate::menu::{MenuItem, MenuScreen, MenuStack};
     use crate::settings::{EngineSetting, EngineSettings};
     use crate::text::Anchor;
+
+    /// Every colour a menu text has: normal, focused, warning.
+    const TEXT_COLORS: [[u8; 4]; 3] = [
+        [220, 220, 220, 255],
+        [255, 220, 80, 255],
+        [255, 120, 80, 255],
+    ];
+    const DIM: egui::Color32 = egui::Color32::from_rgba_premultiplied(0, 0, 0, 153);
+    const PANEL: egui::Color32 = egui::Color32::from_rgba_premultiplied(15, 15, 23, 240);
+
+    /// `super::paint_menu` with the default palette and no key bar.
+    fn paint_menu(ctx: &egui::Context, texts: &[ScreenText], rows: &[Rect], cells: &[CellPaint]) {
+        super::paint_menu(ctx, &Palette::default(), texts, rows, cells, &[]);
+    }
 
     fn screen(width: f32, height: f32) -> egui::Rect {
         egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height))

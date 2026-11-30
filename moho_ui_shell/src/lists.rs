@@ -10,9 +10,9 @@ use moho_input::key::{Key, MouseButton};
 
 use crate::key_bar::KeyBarEntry;
 use crate::menu::{
-    BAND, COLOR, CONTROL_HEIGHT, DEFAULT_SIZE, FOCUS_COLOR, MenuEvent, ROW_SIZE, Rect,
-    SETTING_SIZE, viewport, wheel,
+    BAND, CONTROL_HEIGHT, DEFAULT_SIZE, MenuEvent, ROW_SIZE, Rect, SETTING_SIZE, viewport, wheel,
 };
+use crate::paint_role::{PaintRole, Palette};
 use crate::text::{Anchor, ScreenText};
 
 mod grid;
@@ -411,6 +411,29 @@ impl<A> OpenLists<A> {
 
     pub(crate) fn data(&self) -> &ItemLists<A> {
         &self.data
+    }
+
+    /// Replaces the screen's key bar.
+    pub(crate) fn set_bar(&mut self, bar: Vec<KeyBarEntry<A>>) {
+        self.data.bar = bar;
+    }
+
+    /// Whether a row's action list is open.
+    pub(crate) fn actions_open(&self) -> bool {
+        self.actions.is_some()
+    }
+
+    /// The focused row of the focused list; `None` when that list is empty.
+    pub(crate) fn focused_row(&self) -> Option<RowRef<A>>
+    where
+        A: Clone,
+    {
+        let list = self.data.lists.get(self.focus)?;
+        let row = list.rows.get(self.views.get(self.focus)?.focus)?;
+        Some(RowRef {
+            item: row.item.clone(),
+            list: list.id,
+        })
     }
 
     /// Replaces the data. Each list keeps its focused row (clamped) and scroll by id, the focus
@@ -902,9 +925,11 @@ impl<A> OpenLists<A> {
 
     /// The text of every list on a window `size` points across: each title in the top band, the
     /// visible rows and the focused row's tooltip.
-    pub(crate) fn texts(&self, size: [f32; 2]) -> Vec<ScreenText> {
+    pub(crate) fn texts(&self, palette: &Palette, size: [f32; 2]) -> Vec<ScreenText> {
         self.settle_all(size);
         let columns = self.columns(size);
+        let normal = palette.color(PaintRole::Text);
+        let focus = palette.color(PaintRole::TextFocused);
         let text = |text: String, anchor, x: f32, y: f32, text_size, color| ScreenText {
             text,
             anchor,
@@ -925,7 +950,7 @@ impl<A> OpenLists<A> {
                 left + width / 2.0 - size[0] / 2.0,
                 BAND / 2.0,
                 ROW_SIZE,
-                COLOR,
+                normal,
             ));
             if list.layout.is_grid() {
                 if index == self.focus
@@ -945,7 +970,7 @@ impl<A> OpenLists<A> {
             for row in self.visible(index, size) {
                 let y = BAND + ROW_HEIGHT * (row - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0;
                 let focused = index == self.focus && row == view.focus;
-                let color = if focused { FOCUS_COLOR } else { COLOR };
+                let color = if focused { focus } else { normal };
                 let item = &list.rows[row];
                 let label = self.row_label(list, row);
                 texts.push(text(label, Anchor::Left, left, y, SETTING_SIZE, color));
@@ -973,7 +998,7 @@ impl<A> OpenLists<A> {
             } else {
                 (Anchor::Left, left + width + TOOLTIP_GAP)
             };
-            texts.push(text(tip, anchor, x, y, SETTING_SIZE, COLOR));
+            texts.push(text(tip, anchor, x, y, SETTING_SIZE, normal));
         }
         if let (Some(open), Some((x, top, _))) = (self.actions, self.action_layout(size))
             && let Some((index, list)) = list_by_id(&self.data.lists, open.list)
@@ -985,7 +1010,7 @@ impl<A> OpenLists<A> {
                 (Anchor::Left, x)
             };
             for (at, action) in row.actions.iter().enumerate() {
-                let color = if at == open.focus { FOCUS_COLOR } else { COLOR };
+                let color = if at == open.focus { focus } else { normal };
                 let y = top + ROW_HEIGHT * at as f32 + ROW_HEIGHT / 2.0;
                 texts.push(text(
                     action.label.clone(),
@@ -1002,7 +1027,7 @@ impl<A> OpenLists<A> {
 
     /// The boxes of every grid's visible items and the place marker, on a window `size` points
     /// across.
-    pub(crate) fn cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
+    pub(crate) fn cells(&self, palette: &Palette, size: [f32; 2]) -> Vec<CellPaint> {
         self.settle_all(size);
         let columns = self.columns(size);
         let mut cells = Vec::new();
@@ -1019,7 +1044,11 @@ impl<A> OpenLists<A> {
                 cells.push(CellPaint {
                     rect: self.cell_box(index, cell, &columns),
                     clip: band,
-                    color: if focused { FOCUS_COLOR } else { COLOR },
+                    color: palette.color(if focused {
+                        PaintRole::CellFocused
+                    } else {
+                        PaintRole::Cell
+                    }),
                     width: if focused { FOCUS_STROKE } else { STROKE },
                     label: Some(self.row_label(list, row)),
                     corners: cell.corners.clone(),
@@ -1036,7 +1065,7 @@ impl<A> OpenLists<A> {
                 cells.push(CellPaint {
                     rect: self.cell_box(index, &marker, &columns),
                     clip: band,
-                    color: FOCUS_COLOR,
+                    color: palette.color(PaintRole::CellFocused),
                     width: FOCUS_STROKE,
                     label: None,
                     corners: Corners::default(),
@@ -1430,11 +1459,16 @@ mod tests {
     use proptest::test_runner::TestCaseError;
 
     use super::*;
-    use crate::menu::{MenuEvent, MenuStack, TEXT_COLORS};
+    use crate::menu::{MenuEvent, MenuStack};
     use crate::text::{Anchor, ScreenText};
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
     const WIDE: [f32; 2] = [1600.0, 720.0];
+    const TEXT_COLORS: [[u8; 4]; 3] = [
+        [220, 220, 220, 255],
+        [255, 220, 80, 255],
+        [255, 120, 80, 255],
+    ];
     const COLOR: [u8; 4] = TEXT_COLORS[0];
     const FOCUS: [u8; 4] = TEXT_COLORS[1];
 

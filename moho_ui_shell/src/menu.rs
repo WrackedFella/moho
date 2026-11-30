@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use moho_input::bindings::{ActionMode, Binding, Input, Modifiers, Trigger};
 use moho_input::key::{Key, MouseButton};
 
-use crate::key_bar::KeyBarEntry;
-use crate::lists::{CellPaint, GridPos, ItemLists, ListId, OpenLists, RowRef};
-use crate::paint_role::Palette;
+use crate::key_bar::{KeyBarEntry, chosen, entry_rects, entry_text, modifiers_after};
+use crate::lists::{CellPaint, Corners, GridPos, ItemLists, ListId, OpenLists, RowRef};
+use crate::paint_role::{PaintRole, Palette};
 use crate::settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 use crate::text::{Anchor, ScreenText};
 
@@ -153,8 +153,9 @@ pub(crate) const ROW_SIZE: f32 = 36.0;
 const ROW_PITCH: f32 = 56.0;
 /// Width of a row's clickable band, centred on the window.
 const ROW_WIDTH: f32 = 240.0;
-pub(crate) const FOCUS_COLOR: [u8; 4] = TEXT_COLORS[1];
-pub(crate) const COLOR: [u8; 4] = TEXT_COLORS[0];
+
+/// Stroke width of a key bar entry's box, in points.
+const BAR_STROKE: f32 = 1.0;
 
 /// Font size of a settings row's label and value, which share a 240-point band.
 pub(crate) const SETTING_SIZE: f32 = 18.0;
@@ -167,14 +168,6 @@ const LABEL_WIDTH: f32 = 240.0;
 const CELL_WIDTH: f32 = (CONTROL_WIDTH - LABEL_WIDTH) / 2.0;
 /// Free space kept above and below the rows of a column that scrolls; the title sits in the top.
 pub(crate) const BAND: f32 = ROW_PITCH;
-const WARNING_COLOR: [u8; 4] = TEXT_COLORS[2];
-/// Every colour a menu text can have: normal, focused, warning. The backdrop's contrast test
-/// covers each, so a colour added later has to go through this list.
-pub(crate) const TEXT_COLORS: [[u8; 4]; 3] = [
-    [220, 220, 220, 255],
-    [255, 220, 80, 255],
-    [255, 120, 80, 255],
-];
 const PROTECTED_NOTE: &str = "That input can't be bound";
 /// Window size assumed until a screen has been laid out once.
 pub(crate) const DEFAULT_SIZE: [f32; 2] = [1280.0, 720.0];
@@ -667,11 +660,11 @@ impl<A> Open<A> {
     }
 
     /// The color of the cell in `column` of row `row`: focused when the focus is on it.
-    fn cell_color(&self, row: usize, column: Column) -> [u8; 4] {
+    fn cell_color(&self, palette: &Palette, row: usize, column: Column) -> [u8; 4] {
         if row == self.focus && column == self.column {
-            FOCUS_COLOR
+            palette.color(PaintRole::TextFocused)
         } else {
-            COLOR
+            palette.color(PaintRole::Text)
         }
     }
 
@@ -679,6 +672,7 @@ impl<A> Open<A> {
     /// checkbox, each only if the row has it.
     fn control_texts(
         &self,
+        palette: &Palette,
         row: usize,
         rect: Rect,
         color: [u8; 4],
@@ -705,7 +699,7 @@ impl<A> Open<A> {
         }
         .or_else(|| note.as_deref().filter(|_| !self.notes_hidden));
         let (label_text, label_color) = match shown_note {
-            Some(note) => (note.to_owned(), WARNING_COLOR),
+            Some(note) => (note.to_owned(), palette.color(PaintRole::TextWarning)),
             None if slots.iter().all(Option::is_none) => (format!("! {label}"), color),
             None if collapsed && slots.iter().flatten().any(|b| !b.is_plain()) => {
                 (format!("{label} +"), color)
@@ -719,7 +713,11 @@ impl<A> Open<A> {
                 Chevron::Closed => ">",
                 Chevron::Open => "v",
             };
-            texts.push(at(glyph, left, self.cell_color(row, Column::Chevron)));
+            texts.push(at(
+                glyph,
+                left,
+                self.cell_color(palette, row, Column::Chevron),
+            ));
             label_x += CHEVRON_WIDTH;
         }
         texts.push(at(&label_text, label_x, label_color));
@@ -732,7 +730,11 @@ impl<A> Open<A> {
                 Some(binding) if collapsed && !binding.is_plain() => "...".to_owned(),
                 Some(binding) => binding.label(),
             };
-            texts.push(at(&shown, left + cell_x, self.cell_color(row, column)));
+            texts.push(at(
+                &shown,
+                left + cell_x,
+                self.cell_color(palette, row, column),
+            ));
         }
         if let Some(mode) = mode {
             let box_text = if mode.is_toggle() {
@@ -740,7 +742,7 @@ impl<A> Open<A> {
             } else {
                 "[ ] Toggle"
             };
-            let color = self.cell_color(row, Column::Mode);
+            let color = self.cell_color(palette, row, Column::Mode);
             texts.push(at(box_text, left + CONTROL_WIDTH, color));
         }
         texts
@@ -750,6 +752,7 @@ impl<A> Open<A> {
     /// and modifier pickers.
     fn details_texts(
         &self,
+        palette: &Palette,
         row: usize,
         rect: Rect,
         color: [u8; 4],
@@ -775,14 +778,14 @@ impl<A> Open<A> {
                 &format!("Kind: {}", kind_text(*trigger)),
                 left + LABEL_WIDTH,
                 y,
-                self.cell_color(row, Column::First),
+                self.cell_color(palette, row, Column::First),
                 size,
             ),
             left_text(
                 &format!("Mod: {}", modifiers_text(*modifiers)),
                 left + LABEL_WIDTH + CELL_WIDTH,
                 y,
-                self.cell_color(row, Column::Second),
+                self.cell_color(palette, row, Column::Second),
                 size,
             ),
         ]
@@ -900,21 +903,82 @@ impl<A> MenuStack<A> {
     /// Replaces the key bar of the top screen, whichever kind it is; does nothing with no screen
     /// open.
     pub fn set_bar(&mut self, bar: Vec<KeyBarEntry<A>>) {
-        let _ = bar;
+        match self.screens.last_mut() {
+            Some(Layer::Menu(open)) => open.screen.bar = bar,
+            Some(Layer::Lists(open)) => open.set_bar(bar),
+            None => {}
+        }
+    }
+
+    /// The key bar of the top screen; empty with no screen open.
+    fn bar(&self) -> &[KeyBarEntry<A>] {
+        match self.screens.last() {
+            Some(Layer::Menu(open)) => &open.screen.bar,
+            Some(Layer::Lists(open)) => &open.data().bar,
+            None => &[],
+        }
+    }
+
+    /// Whether the key bar takes input: not while a capture is in progress or a row's action list
+    /// is open, which own every key and click.
+    fn bar_is_live(&self) -> bool {
+        match self.screens.last() {
+            Some(Layer::Menu(open)) => !open.capturing,
+            Some(Layer::Lists(open)) => !open.actions_open(),
+            None => false,
+        }
     }
 
     /// The boxes of the top screen's key bar entries on a window `size` points across and tall,
     /// in bar order; empty with no bar.
     pub(crate) fn bar_cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
-        let _ = size;
-        Vec::new()
+        let bar = self.bar();
+        entry_rects(bar.len(), size)
+            .into_iter()
+            .zip(bar)
+            .map(|(rect, entry)| CellPaint {
+                rect,
+                clip: rect,
+                color: self.palette.color(if entry.greyed {
+                    PaintRole::KeyBarEntryGreyed
+                } else {
+                    PaintRole::KeyBarEntry
+                }),
+                width: BAR_STROKE,
+                label: Some(entry_text(entry)),
+                corners: Corners::default(),
+            })
+            .collect()
+    }
+
+    /// The index of the key bar entry under `point` on a window `size` points across and tall,
+    /// while the bar takes input.
+    fn bar_entry_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<usize> {
+        if !self.bar_is_live() {
+            return None;
+        }
+        entry_rects(self.bar().len(), size).iter().position(|rect| {
+            point[0] >= rect.min[0]
+                && point[0] < rect.max[0]
+                && point[1] >= rect.min[1]
+                && point[1] < rect.max[1]
+        })
     }
 
     /// Opens `screen` over the current one, focusing its first item and staging a copy of its
     /// settings values.
     pub fn push(&mut self, screen: MenuScreen<A>) {
-        self.dragging = None;
+        self.opening();
         self.screens.push(Layer::Menu(Open::new(screen)));
+    }
+
+    /// Readies the stack for a screen to open over the current one: a modifier released while no
+    /// screen was open is forgotten.
+    fn opening(&mut self) {
+        self.dragging = None;
+        if self.screens.is_empty() {
+            self.modifiers = Modifiers::NONE;
+        }
     }
 
     /// Closes the top screen, discarding the values staged on it; the one below keeps the focus
@@ -927,12 +991,13 @@ impl<A> MenuStack<A> {
     /// Closes every screen.
     pub fn clear(&mut self) {
         self.dragging = None;
+        self.modifiers = Modifiers::NONE;
         self.screens.clear();
     }
 
     /// Opens `lists` over the current screen, the first list focused on its first row.
     pub fn push_lists(&mut self, lists: ItemLists<A>) {
-        self.dragging = None;
+        self.opening();
         self.screens.push(Layer::Lists(OpenLists::new(lists)));
     }
 
@@ -1045,9 +1110,11 @@ impl<A> MenuStack<A> {
     pub(crate) fn texts(&self, size: [f32; 2]) -> Vec<ScreenText> {
         let open = match self.screens.last() {
             Some(Layer::Menu(open)) => open,
-            Some(Layer::Lists(open)) => return open.texts(size),
+            Some(Layer::Lists(open)) => return open.texts(&self.palette, size),
             None => return Vec::new(),
         };
+        let normal = self.palette.color(PaintRole::Text);
+        let focused = self.palette.color(PaintRole::TextFocused);
         let rows = open.rects(size);
         let visible = open.visible(size);
         let text =
@@ -1090,23 +1157,19 @@ impl<A> MenuStack<A> {
                 // Control rows are short, so the title band above them is too thin to hold it.
                 title_centre = title_centre.max(ROW_SIZE / 2.0);
             }
-            texts.push(centred(title, title_centre, COLOR));
+            texts.push(centred(title, title_centre, normal));
         }
         for row in visible {
             let (item, rect) = (&open.screen.items[row], rows[row]);
-            let color = if row == open.focus {
-                FOCUS_COLOR
-            } else {
-                COLOR
-            };
+            let color = if row == open.focus { focused } else { normal };
             match item {
                 MenuItem::Button { label, .. } => texts.push(centred(label, centre_y(rect), color)),
                 MenuItem::Apply => texts.push(centred("Apply", centre_y(rect), color)),
                 MenuItem::Control { .. } => {
-                    texts.extend(open.control_texts(row, rect, color, size));
+                    texts.extend(open.control_texts(&self.palette, row, rect, color, size));
                 }
                 MenuItem::Details { .. } => {
-                    texts.extend(open.details_texts(row, rect, color, size));
+                    texts.extend(open.details_texts(&self.palette, row, rect, color, size));
                 }
                 MenuItem::GameSlider(slider) => {
                     let value = slider.value_text(open.game_value(slider));
@@ -1144,13 +1207,31 @@ impl<A> MenuStack<A> {
     /// across; empty on any other screen.
     pub(crate) fn cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
         match self.screens.last() {
-            Some(Layer::Lists(open)) => open.cells(size),
+            Some(Layer::Lists(open)) => open.cells(&self.palette, size),
             _ => Vec::new(),
         }
     }
 
-    /// What each row fully in view of the top menu screen is to a reader, in row order.
+    /// What each row fully in view of the top menu screen is to a reader, in row order, then
+    /// each key bar entry of the top screen as a button.
     pub(crate) fn row_nodes(&self, size: [f32; 2]) -> Vec<RowNode> {
+        let bar = self.bar();
+        let bar_nodes = entry_rects(bar.len(), size)
+            .into_iter()
+            .zip(bar)
+            .map(|(rect, entry)| RowNode {
+                rect,
+                label: entry_text(entry),
+                role: RowRole::Button,
+                enabled: !entry.greyed,
+            });
+        let mut nodes = self.menu_row_nodes(size);
+        nodes.extend(bar_nodes);
+        nodes
+    }
+
+    /// What each row fully in view of the top menu screen is to a reader, in row order.
+    fn menu_row_nodes(&self, size: [f32; 2]) -> Vec<RowNode> {
         let Some(Layer::Menu(open)) = self.screens.last() else {
             return Vec::new();
         };
@@ -1244,6 +1325,39 @@ impl<A: PartialEq> MenuStack<A> {
 }
 
 impl<A: Clone> MenuStack<A> {
+    /// The event of choosing entry `at` of the top screen's key bar; `None` for a greyed entry.
+    fn bar_event(&self, at: usize) -> Option<MenuEvent<A>> {
+        let entry = self.bar().get(at).filter(|entry| !entry.greyed)?;
+        let focused = match self.screens.last() {
+            Some(Layer::Lists(open)) => open.focused_row(),
+            _ => None,
+        };
+        Some(MenuEvent::BarChosen {
+            action: entry.action.clone(),
+            focused,
+        })
+    }
+
+    /// Whether the top screen reads `input` itself, whether or not it does anything with it just
+    /// now, so a bar entry bound to it never runs.
+    fn reserved_by_screen(&self, input: Input) -> bool {
+        let arrow = matches!(
+            input,
+            Input::Key(Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight)
+        );
+        let common = arrow
+            || matches!(
+                input,
+                Input::Key(Key::Enter | Key::Escape)
+                    | Input::Mouse(MouseButton::Left | MouseButton::Right)
+            );
+        match self.screens.last() {
+            Some(Layer::Menu(_)) => common || input == Input::Key(Key::Backspace),
+            Some(Layer::Lists(_)) => common || input == Input::Key(Key::Space),
+            None => false,
+        }
+    }
+
     /// Up and Down move the focus and wrap; Left and Right walk a `Control` or `Details` row's
     /// columns (stopping at the ends) or step a settings row; a non-repeat Enter press acts on
     /// the focused column (toggle details, start a capture, step a picker, report the other
@@ -1251,12 +1365,24 @@ impl<A: Clone> MenuStack<A> {
     /// a non-repeat Escape press chooses the top screen's back action, if any. Releases and
     /// other inputs do nothing; [`MenuStack::left_release`] ends a slider drag.
     pub fn on_key(&mut self, input: Input, pressed: bool, repeat: bool) {
-        let Some(layer) = self.screens.last_mut() else {
+        if self.screens.is_empty() {
             return;
-        };
+        }
+        self.modifiers = modifiers_after(self.modifiers, input, pressed);
         if !pressed {
             return;
         }
+        if !repeat
+            && self.bar_is_live()
+            && !self.reserved_by_screen(input)
+            && let Some(at) = chosen(self.bar(), input, self.modifiers)
+        {
+            self.events.extend(self.bar_event(at));
+            return;
+        }
+        let Some(layer) = self.screens.last_mut() else {
+            return;
+        };
         let open = match layer {
             Layer::Menu(open) => open,
             Layer::Lists(open) => {
@@ -1340,6 +1466,11 @@ impl<A: Clone> MenuStack<A> {
     /// On a lists screen a `double` press picks the row's first action; elsewhere `double` is
     /// ignored.
     pub fn click(&mut self, point: [f32; 2], size: [f32; 2], double: bool) {
+        if let Some(at) = self.bar_entry_at(point, size) {
+            self.dragging = None;
+            self.events.extend(self.bar_event(at));
+            return;
+        }
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
             Some(Layer::Lists(open)) => {
@@ -1490,6 +1621,7 @@ mod tests {
     use super::*;
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
+    const COLOR: [u8; 4] = [220, 220, 220, 255];
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Act {
