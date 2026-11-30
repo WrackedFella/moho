@@ -1857,4 +1857,18 @@ mod tests {
         );
         assert!(state.asleep, "the second capsule rests, {state:?}");
     }
+
+    #[test]
+    fn a_rolling_capsule_spawned_before_the_floor_still_comes_to_rest() {
+        let mut world = PhysicsWorld::new();
+        let id = rolling_capsule(&mut world, -5.0);
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        let travelled = (state.position.x + 5.0).abs();
+        assert!(travelled < 1.5, "it rolled {travelled} m, {state:?}");
+        assert!(state.asleep, "it came to rest, {state:?}");
+    }
 }
