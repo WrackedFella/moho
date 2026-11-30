@@ -1810,6 +1810,121 @@ mod tests {
     }
 
     #[test]
+    fn braking_cuts_spin_about_the_axis_by_the_cut_over_the_radius() {
+        let axis = Vec3::X;
+        let up = Vec3::Y;
+        let cases = [
+            ("positive spin", 3.0, 2.5),
+            ("negative spin", -3.0, -2.5),
+            ("spin below the cut stops", 0.2, 0.0),
+            ("negative spin below the cut stops", -0.2, 0.0),
+        ];
+
+        for (name, spin, expected) in cases {
+            let (linear, angular) = braked(
+                Vec3::new(0.0, -1.0, 0.0),
+                Vec3::new(spin, 0.7, -0.4),
+                axis,
+                up,
+                0.04,
+                0.02,
+            );
+
+            assert!(
+                angular.abs_diff_eq(Vec3::new(expected, 0.7, -0.4), 1e-5),
+                "{name}: angular {angular}"
+            );
+            assert_eq!(linear, Vec3::new(0.0, -1.0, 0.0), "{name}: linear changed");
+        }
+    }
+
+    #[test]
+    fn braking_cuts_travel_across_the_axis_and_up_by_the_cut() {
+        let axis = Vec3::X;
+        let up = Vec3::Y;
+        let cases = [
+            ("forward", 2.0, 1.98),
+            ("backward", -2.0, -1.98),
+            ("below the cut stops", 0.01, 0.0),
+            ("backward below the cut stops", -0.01, 0.0),
+        ];
+
+        for (name, travel, expected) in cases {
+            let (linear, angular) = braked(
+                Vec3::new(0.5, -0.3, travel),
+                Vec3::ZERO,
+                axis,
+                up,
+                0.04,
+                0.02,
+            );
+
+            assert!(
+                linear.abs_diff_eq(Vec3::new(0.5, -0.3, expected), 1e-5),
+                "{name}: linear {linear}"
+            );
+            assert_eq!(angular, Vec3::ZERO, "{name}: angular changed");
+        }
+    }
+
+    #[test]
+    fn a_shape_standing_along_up_keeps_its_travel() {
+        let (linear, angular) = braked(
+            Vec3::new(1.0, 0.0, 0.5),
+            Vec3::new(0.0, 3.0, 0.0),
+            Vec3::Y,
+            Vec3::Y,
+            0.04,
+            0.02,
+        );
+
+        assert_eq!(linear, Vec3::new(1.0, 0.0, 0.5));
+        assert!(
+            angular.abs_diff_eq(Vec3::new(0.0, 2.5, 0.0), 1e-5),
+            "angular {angular}"
+        );
+    }
+
+    #[test]
+    fn an_across_direction_exactly_at_the_guard_is_not_braked() {
+        let axis = Vec3::X;
+        let up = Vec3::new(0.0, 1e-3, 0.0);
+        assert_eq!(
+            axis.cross(up).length(),
+            1e-3,
+            "the across length sits on the guard"
+        );
+
+        let (linear, _) = braked(Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO, axis, up, 0.04, 0.02);
+
+        assert_eq!(linear, Vec3::new(0.0, 0.0, 2.0));
+    }
+
+    #[test]
+    fn a_rolling_capsule_stops_whichever_of_the_pair_it_is() {
+        let mut floor_first = world_with_floor(&floor_mesh(0.0));
+        let first = floor_first.spawn_loose(&rolling_capsule(-5.0, 2.0));
+        let mut capsule_first = PhysicsWorld::new();
+        let second = capsule_first.spawn_loose(&rolling_capsule(-5.0, 2.0));
+        capsule_first.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+
+        run(&mut floor_first, 600);
+        run(&mut capsule_first, 600);
+
+        for (name, world, id) in [
+            ("floor first", &floor_first, first),
+            ("capsule first", &capsule_first, second),
+        ] {
+            let state = read(world, id);
+            let travelled = state.position.z + 5.0;
+            assert!(
+                state.asleep && (0.3..=1.5).contains(&travelled),
+                "{name}: travelled {travelled}, {state:?}"
+            );
+        }
+    }
+
+    #[test]
     fn spawn_rejects_a_bad_capsule_or_cylinder() {
         type Make = fn(f32, f32) -> LooseShape;
         let makers: [(&str, Make); 2] = [
