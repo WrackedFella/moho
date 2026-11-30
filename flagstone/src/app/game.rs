@@ -1363,6 +1363,33 @@ mod tests {
         }
 
         #[test]
+        fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+            use crate::app::test_world::{mark, strategy_world};
+            let far = flagstone_voxel::BlockPos::new(16, 3, 8);
+            let mut app = strategy_world(|grid| grid.mutator().place(far, 0, Some(1)));
+            mark(&mut app, far);
+            let start = app.simulation.position();
+            for _ in 0..40 {
+                step(&mut app);
+            }
+            let walked_to = app.simulation.position();
+            assert!(
+                walked_to.distance(start) > 1.0,
+                "setup: the pawn walked from {start} to {walked_to}"
+            );
+
+            tap(&mut app);
+            step(&mut app);
+
+            assert_eq!(mode(&app), CameraMode::FirstPerson);
+            let begins_at = app.simulation.position();
+            assert!(
+                begins_at.distance(walked_to) < 0.1,
+                "possession began at {begins_at}, not where the pawn stood at {walked_to}"
+            );
+        }
+
+        #[test]
         fn pawn_does_not_move_while_in_strategy_mode() {
             let mut app = standing_app();
             let before = (pose(&app), walker_state(&app).position);

@@ -1721,4 +1721,87 @@ mod tests {
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        use crate::app::event_loop::frame_processor::FrameProcessor;
+        use crate::app::test_world::{is_solid, mark, strategy_world};
+        // Beside the pawn's own cell: it digs without walking.
+        let block = flagstone_voxel::BlockPos::new(7, 3, 8);
+        let mut app = strategy_world(|grid| grid.mutator().place(block, 0, None));
+        mark(&mut app, block);
+        let _ = app.world_event_rx.try_iter().count();
+        let _ = app.audio_event_rx.try_iter().count();
+
+        for _ in 0..30 {
+            FrameProcessor::new().update_game_state(&mut app, 1.0 / 60.0);
+            if !is_solid(&app, block) {
+                break;
+            }
+        }
+
+        assert!(!is_solid(&app, block), "the pawn never dug the block");
+        let events: Vec<WorldEvent> = app.world_event_rx.try_iter().collect();
+        let removed: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                WorldEvent::BlockRemoved {
+                    position,
+                    old_material_id,
+                    ..
+                } => Some((*position, *old_material_id)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(removed, [(block, 0)], "one removal, published once");
+        let grid = app.light_system.as_ref().expect("light system").grid();
+        let remeshed: HashSet<glam::IVec3> = events
+            .iter()
+            .filter_map(|event| match event {
+                WorldEvent::ChunkMeshDirty { chunk_pos, .. } => Some(*chunk_pos),
+                _ => None,
+            })
+            .collect();
+        let expected: HashSet<glam::IVec3> =
+            flagstone_voxel::chunks_meshed_from(block, grid.chunk_size()).collect();
+        assert_eq!(remeshed, expected, "the chunks the removal reaches");
+        app.event_bus.process_deferred();
+        let cues: Vec<(String, f32, glam::Vec3)> = app
+            .audio_event_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                AudioEvent::PlaySoundAt {
+                    path,
+                    volume,
+                    position,
+                } => Some((path, volume, position)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cues.len(), 1, "one cue for one dig: {cues:?}");
+        let (path, volume, position) = &cues[0];
+        assert_eq!(
+            std::path::Path::new(path),
+            dig_asset_path().as_path(),
+            "the dig clip"
+        );
+        assert!(*volume > 0.0, "audible: {volume}");
+        assert!(
+            position.distance(glam::Vec3::new(7.5, 3.5, 8.5)) < 1e-4,
+            "the cue sounds at the block's centre: {position}"
+        );
+    }
 }

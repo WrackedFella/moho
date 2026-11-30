@@ -1,0 +1,560 @@
+//! What an idle pawn does on its own: claim a marked block, walk to it over the ground and
+//! dig it, one tick at a time from sim state.
+
+use flagstone_voxel::{BlockPos, VoxelGrid};
+use glam::Vec3;
+
+use crate::colony::MineMarks;
+use crate::pawn::{Pawn, PawnId};
+
+/// How close, horizontally, the feet must come to a waypoint's centre to have reached it.
+pub const ARRIVE_RADIUS: f32 = 0.35;
+
+/// Ticks without progress toward a waypoint before the pawn gives the mark up.
+pub const STALL_TICKS: u32 = 120;
+
+/// The fastest turn, in radians per second: one full turn a second.
+pub const TURN_RATE: f32 = std::f32::consts::TAU;
+
+/// What a pawn is doing on its own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Job {
+    #[default]
+    Idle,
+    Mine {
+        mark: BlockPos,
+        route: Vec<BlockPos>,
+        next: usize,
+        stall: StallGuard,
+    },
+}
+
+/// Counts the ticks a walk has made no progress.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StallGuard {
+    best: f32,
+    ticks: u32,
+}
+
+/// Where a pawn is: its feet, its eye (the capsule centre) and its facing, 0 along +Z and
+/// positive toward +X.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub feet: Vec3,
+    pub eye: Vec3,
+    pub yaw: f32,
+}
+
+/// What the pawn does this tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum JobAction {
+    Wait,
+    Walk { to: Vec3 },
+    Dig { block: BlockPos, aim: Vec3 },
+}
+
+/// A tick's turn and walk, as plain numbers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WalkStep {
+    pub yaw_delta: f32,
+    pub forward: f32,
+}
+
+/// Runs one tick of `job` for `pawn`.
+pub fn step(
+    _job: &mut Job,
+    _pawn: &mut Pawn,
+    _id: PawnId,
+    _pose: Pose,
+    _marks: &mut MineMarks,
+    _grid: &VoxelGrid,
+) -> JobAction {
+    todo!("jobs::step")
+}
+
+/// The turn and walk that bring a pawn at `pose` toward `to`.
+pub fn steer(_pose: Pose, _to: Vec3) -> WalkStep {
+    todo!("jobs::steer")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TICK_HZ;
+    use crate::pawn::{MINE_REACH, TOOL_SLOT};
+    use crate::tools::STARTING_TOOL;
+    use proptest::prelude::*;
+
+    const SIDE: i32 = 20;
+    const PAWN: PawnId = PawnId(0);
+    /// The height of the capsule centre over the feet.
+    const EYE_HEIGHT: f32 = 1.15;
+
+    fn at(x: i32, y: i32, z: i32) -> BlockPos {
+        BlockPos::new(x, y, z)
+    }
+
+    /// Ground of four blocks over `SIDE` x `SIDE`: its walking surface is the cells at y = 4.
+    fn platform() -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        grid.mutator()
+            .fill_region(at(0, 0, 0), at(SIDE - 1, 3, SIDE - 1), 0);
+        grid
+    }
+
+    fn fill(grid: &mut VoxelGrid, min: BlockPos, max: BlockPos) {
+        grid.mutator().fill_region(min, max, 1);
+    }
+
+    /// Feet resting just above the floor of `cell`, facing +Z.
+    fn standing_in(cell: BlockPos) -> Pose {
+        pose_at(Vec3::new(
+            cell.x as f32 + 0.5,
+            cell.y as f32 + 0.01,
+            cell.z as f32 + 0.5,
+        ))
+    }
+
+    fn pose_at(feet: Vec3) -> Pose {
+        Pose {
+            feet,
+            eye: feet + Vec3::Y * EYE_HEIGHT,
+            yaw: 0.0,
+        }
+    }
+
+    struct World {
+        grid: VoxelGrid,
+        marks: MineMarks,
+        pawn: Pawn,
+        job: Job,
+    }
+
+    impl World {
+        fn new(grid: VoxelGrid) -> Self {
+            Self {
+                grid,
+                marks: MineMarks::default(),
+                pawn: Pawn::default(),
+                job: Job::default(),
+            }
+        }
+
+        fn mark(&mut self, pos: BlockPos) {
+            self.marks.toggle(pos.to_array());
+        }
+
+        fn step(&mut self, pose: Pose) -> JobAction {
+            step(
+                &mut self.job,
+                &mut self.pawn,
+                PAWN,
+                pose,
+                &mut self.marks,
+                &self.grid,
+            )
+        }
+
+        fn claimed_by(&self, pos: BlockPos) -> Option<PawnId> {
+            self.marks
+                .iter()
+                .find(|(marked, _)| *marked == pos.to_array())
+                .and_then(|(_, mark)| mark.claimed_by)
+        }
+
+        fn is_mining(&self) -> bool {
+            matches!(self.job, Job::Mine { .. })
+        }
+
+        fn route(&self) -> Vec<BlockPos> {
+            match &self.job {
+                Job::Mine { route, .. } => route.clone(),
+                other => panic!("not mining: {other:?}"),
+            }
+        }
+
+        /// Feet on the surface under the horizontal position of `to`.
+        fn feet_under(&self, to: Vec3) -> Vec3 {
+            let (x, z) = (to.x.floor() as i32, to.z.floor() as i32);
+            let top = (0..40)
+                .rev()
+                .find(|&y| self.grid.is_solid_at(at(x, y, z)))
+                .expect("ground under the waypoint");
+            Vec3::new(to.x, top as f32 + 1.01, to.z)
+        }
+    }
+
+    struct Driven {
+        targets: Vec<Vec3>,
+        block: BlockPos,
+        aim: Vec3,
+        pose: Pose,
+    }
+
+    /// Steps the job with the pawn teleporting onto every waypoint it is told to walk to,
+    /// until it digs.
+    fn drive(world: &mut World, start: BlockPos) -> Driven {
+        let mut pose = standing_in(start);
+        let mut targets = Vec::new();
+        for _ in 0..200 {
+            match world.step(pose) {
+                JobAction::Wait => {}
+                JobAction::Walk { to } => {
+                    targets.push(to);
+                    pose = pose_at(world.feet_under(to));
+                }
+                JobAction::Dig { block, aim } => {
+                    return Driven {
+                        targets,
+                        block,
+                        aim,
+                        pose,
+                    };
+                }
+            }
+        }
+        panic!("the pawn never dug; walked {targets:?}");
+    }
+
+    fn horizontal(v: Vec3) -> (f32, f32) {
+        (v.x, v.z)
+    }
+
+    #[test]
+    fn no_marks_leaves_the_pawn_waiting() {
+        let mut world = World::new(platform());
+
+        let action = world.step(standing_in(at(5, 4, 5)));
+
+        assert_eq!(action, JobAction::Wait);
+        assert!(!world.is_mining());
+    }
+
+    #[test]
+    fn a_mark_with_no_exposed_face_is_not_claimed() {
+        let mut world = World::new(platform());
+        world.mark(at(5, 1, 5));
+
+        let actions: Vec<JobAction> = (0..3)
+            .map(|_| world.step(standing_in(at(5, 4, 8))))
+            .collect();
+
+        assert!(actions.iter().all(|a| *a == JobAction::Wait), "{actions:?}");
+        assert!(!world.is_mining());
+        assert_eq!(world.claimed_by(at(5, 1, 5)), None);
+        assert!(world.marks.contains([5, 1, 5]), "the mark stays");
+    }
+
+    #[test]
+    fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
+        let mut grid = platform();
+        let enclosed = at(8, 3, 14);
+        fill(&mut grid, at(7, 4, 13), at(9, 5, 13));
+        fill(&mut grid, at(7, 4, 15), at(9, 5, 15));
+        fill(&mut grid, at(7, 4, 14), at(7, 5, 14));
+        fill(&mut grid, at(9, 4, 14), at(9, 5, 14));
+        let (near, far) = (at(14, 3, 14), at(3, 3, 2));
+        let mut world = World::new(grid);
+        for pos in [enclosed, near, far] {
+            world.mark(pos);
+        }
+        world.pawn.select_slot(3);
+        assert_eq!(world.pawn.equipped_tool, None, "setup: no tool in hand");
+
+        world.step(standing_in(at(3, 4, 14)));
+
+        match &world.job {
+            Job::Mine { mark, .. } => assert_eq!(*mark, near, "the nearest one it can reach"),
+            other => panic!("not mining: {other:?}"),
+        }
+        assert_eq!(world.claimed_by(near), Some(PAWN));
+        assert_eq!(world.claimed_by(enclosed), None);
+        assert_eq!(world.claimed_by(far), None);
+        assert_eq!(world.pawn.equipped_tool, Some(STARTING_TOOL));
+        assert_eq!(world.pawn.selected_slot, TOOL_SLOT);
+    }
+
+    #[test]
+    fn a_claimed_mark_is_not_offered_to_a_second_pawn() {
+        let mut world = World::new(platform());
+        let block = at(9, 3, 10);
+        world.mark(block);
+        world.marks.claim(block.to_array(), PawnId(1));
+
+        let action = world.step(standing_in(at(5, 4, 10)));
+
+        assert_eq!(action, JobAction::Wait);
+        assert!(!world.is_mining());
+        assert_eq!(world.claimed_by(block), Some(PawnId(1)), "still theirs");
+    }
+
+    #[test]
+    fn at_most_four_routes_are_tried_a_tick_and_the_search_resumes_past_them() {
+        let mut grid = platform();
+        let mut enclosed = Vec::new();
+        for cx in [2, 6, 10, 14, 18] {
+            fill(&mut grid, at(cx - 1, 4, 5), at(cx + 1, 5, 5));
+            fill(&mut grid, at(cx - 1, 4, 7), at(cx + 1, 5, 7));
+            fill(&mut grid, at(cx - 1, 4, 6), at(cx - 1, 5, 6));
+            fill(&mut grid, at(cx + 1, 4, 6), at(cx + 1, 5, 6));
+            enclosed.push(at(cx, 3, 6));
+        }
+        let reachable = at(10, 3, 18);
+        let mut world = World::new(grid);
+        for pos in enclosed.iter().copied().chain([reachable]) {
+            world.mark(pos);
+        }
+        let pose = standing_in(at(10, 4, 2));
+
+        world.step(pose);
+        let after_one_tick = world.is_mining();
+        for _ in 0..2 {
+            world.step(pose);
+        }
+
+        assert!(
+            !after_one_tick,
+            "five dead ends are more than one tick's attempts"
+        );
+        assert_eq!(world.claimed_by(reachable), Some(PAWN));
+    }
+
+    #[test]
+    fn the_pawn_walks_the_waypoints_then_digs_from_the_stand_cell() {
+        let mut world = World::new(platform());
+        let block = at(9, 3, 10);
+        world.mark(block);
+        let start = at(5, 4, 10);
+
+        let driven = drive(&mut world, start);
+
+        let start_centre = (5.5, 10.5);
+        let walked: Vec<(f32, f32)> = driven
+            .targets
+            .iter()
+            .map(|to| horizontal(*to))
+            .filter(|xz| *xz != start_centre)
+            .collect();
+        assert_eq!(walked, [(6.5, 10.5), (7.5, 10.5), (8.5, 10.5)]);
+        assert_eq!(driven.block, block);
+        let feet = driven.pose.feet;
+        assert_eq!(
+            (feet.x.floor(), feet.z.floor()),
+            (8.0, 10.0),
+            "digs from the nearest stand cell, {feet:?}"
+        );
+    }
+
+    #[test]
+    fn the_dig_aims_at_the_exposed_face_nearest_the_eye() {
+        let block = at(10, 4, 8);
+        let cases = [
+            ("beside it", at(9, 4, 8), Vec3::new(10.0, 4.5, 8.5)),
+            ("on top of it", at(10, 5, 8), Vec3::new(10.5, 5.0, 8.5)),
+        ];
+
+        for (case, stand, expected) in cases {
+            let mut grid = platform();
+            fill(&mut grid, block, block);
+            let mut world = World::new(grid);
+            world.mark(block);
+            world.marks.claim(block.to_array(), PAWN);
+            world.job = Job::Mine {
+                mark: block,
+                route: Vec::new(),
+                next: 0,
+                stall: StallGuard::default(),
+            };
+
+            let action = world.step(standing_in(stand));
+
+            match action {
+                JobAction::Dig { block: dug, aim } => {
+                    assert_eq!(dug, block, "{case}");
+                    assert!(aim.distance(expected) < 1e-4, "{case}: aims at {aim}");
+                }
+                other => panic!("{case}: {other:?}"),
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn every_stand_cell_is_within_the_mining_reach(
+            bx in 8..=18i32,
+            bz in 2..=17i32,
+            top in 3..=5i32,
+        ) {
+            let mut grid = platform();
+            fill(&mut grid, at(bx, 4, bz), at(bx, top, bz));
+            let block = at(bx, top, bz);
+            let mut world = World::new(grid);
+            world.mark(block);
+
+            let driven = drive(&mut world, at(3, 4, 10));
+
+            let centre = Vec3::new(bx as f32 + 0.5, top as f32 + 0.5, bz as f32 + 0.5);
+            prop_assert_eq!(driven.block, block);
+            prop_assert!(driven.pose.eye.distance(driven.aim) <= MINE_REACH);
+            prop_assert!(driven.pose.eye.distance(centre) <= MINE_REACH);
+        }
+    }
+
+    #[test]
+    fn a_cancelled_mark_releases_the_pawn_mid_walk() {
+        let mut world = World::new(platform());
+        let block = at(14, 3, 10);
+        world.mark(block);
+        let pose = standing_in(at(5, 4, 10));
+        let first = world.step(pose);
+        assert!(
+            world.is_mining(),
+            "setup: the pawn took the mark, {first:?}"
+        );
+        world.marks.toggle(block.to_array());
+
+        let action = world.step(pose);
+
+        assert_eq!(action, JobAction::Wait, "nothing to walk to");
+        assert!(!world.is_mining());
+        assert!(!world.marks.contains(block.to_array()));
+    }
+
+    #[test]
+    fn a_mark_dug_by_another_pawn_releases_the_claim() {
+        let mut world = World::new(platform());
+        let block = at(14, 3, 10);
+        world.mark(block);
+        let pose = standing_in(at(5, 4, 10));
+        world.step(pose);
+        assert!(world.is_mining(), "setup: the pawn took the mark");
+        world.grid.mutator().remove(block);
+        world.marks.block_removed(block.to_array());
+
+        let action = world.step(pose);
+
+        assert_eq!(action, JobAction::Wait, "no block left to dig");
+        assert!(!world.is_mining());
+    }
+
+    #[test]
+    fn a_stalled_walk_releases_the_claim_and_keeps_the_mark() {
+        let mut world = World::new(platform());
+        let block = at(14, 3, 10);
+        world.mark(block);
+        let pose = standing_in(at(5, 4, 10));
+        let mut released_at = None;
+
+        for tick in 1..=STALL_TICKS + 20 {
+            world.step(pose);
+            if !world.is_mining() {
+                released_at = Some(tick);
+                break;
+            }
+        }
+
+        let tick = released_at.expect("a pawn that never moves gives up");
+        assert!(
+            (STALL_TICKS - 2..=STALL_TICKS + 3).contains(&tick),
+            "gave up after {tick} ticks"
+        );
+        assert_eq!(world.claimed_by(block), None);
+        assert!(world.marks.contains(block.to_array()), "the mark stays");
+    }
+
+    #[test]
+    fn progress_toward_the_waypoint_restarts_the_stall_count() {
+        let mut world = World::new(platform());
+        let block = at(14, 3, 10);
+        world.mark(block);
+        let start = standing_in(at(5, 4, 10));
+        world.step(start);
+        let first = world.route()[0];
+        let waypoint = Vec3::new(first.x as f32 + 0.5, start.feet.y, first.z as f32 + 0.5);
+        let nearer = pose_at(start.feet.lerp(waypoint, 0.5));
+
+        for _ in 0..STALL_TICKS - 20 {
+            world.step(start);
+        }
+        for _ in 0..STALL_TICKS - 20 {
+            world.step(nearer);
+        }
+
+        assert!(
+            world.is_mining(),
+            "half a stall of waiting on each side of a step forward"
+        );
+    }
+
+    #[test]
+    fn a_waypoint_that_stops_being_standable_releases_the_claim() {
+        let mut world = World::new(platform());
+        let block = at(14, 3, 10);
+        world.mark(block);
+        let pose = standing_in(at(5, 4, 10));
+        world.step(pose);
+        let waypoint = world.route()[0];
+        fill(&mut world.grid, waypoint, waypoint);
+
+        let action = world.step(pose);
+
+        assert_eq!(action, JobAction::Wait);
+        assert!(!world.is_mining());
+        assert_eq!(world.claimed_by(block), None);
+        assert!(world.marks.contains(block.to_array()), "the mark stays");
+    }
+
+    fn pose_facing(yaw: f32) -> Pose {
+        Pose {
+            yaw,
+            ..standing_in(at(5, 4, 5))
+        }
+    }
+
+    /// A point five metres from the feet along heading `angle` (0 along +Z, positive toward +X).
+    fn toward(pose: Pose, angle: f32) -> Vec3 {
+        pose.feet + Vec3::new(angle.sin(), 0.0, angle.cos()) * 5.0
+    }
+
+    #[test]
+    fn steer_turns_toward_the_target_no_faster_than_the_turn_rate() {
+        let per_tick = TURN_RATE / TICK_HZ as f32;
+        let facing = pose_facing(0.0);
+        let tilted = pose_facing(1.0);
+        let behind_the_seam = pose_facing(3.0);
+
+        let right = steer(facing, toward(facing, 1.5));
+        let left = steer(facing, toward(facing, -1.5));
+        let nearly = steer(facing, toward(facing, 0.01));
+        let on_target = steer(tilted, toward(tilted, 1.0));
+        let across_pi = steer(behind_the_seam, toward(behind_the_seam, -3.0));
+
+        assert!((right.yaw_delta - per_tick).abs() < 1e-4, "{right:?}");
+        assert!((left.yaw_delta + per_tick).abs() < 1e-4, "{left:?}");
+        assert!((nearly.yaw_delta - 0.01).abs() < 1e-4, "no overshoot");
+        assert!(on_target.yaw_delta.abs() < 1e-4, "{on_target:?}");
+        assert!(
+            across_pi.yaw_delta > 0.0 && across_pi.yaw_delta <= per_tick + 1e-4,
+            "the short way round: {across_pi:?}"
+        );
+    }
+
+    #[test]
+    fn steer_walks_only_when_facing_the_target() {
+        let facing = pose_facing(0.0);
+        let angles = [
+            (0.0, 1.0),
+            (30f32.to_radians(), 1.0),
+            (-50f32.to_radians(), 1.0),
+            (70f32.to_radians(), 0.0),
+            (-100f32.to_radians(), 0.0),
+            (std::f32::consts::PI, 0.0),
+        ];
+
+        for (angle, expected) in angles {
+            let walk = steer(facing, toward(facing, angle));
+
+            assert_eq!(walk.forward, expected, "target at {angle} rad: {walk:?}");
+        }
+    }
+}
