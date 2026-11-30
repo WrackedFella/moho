@@ -221,13 +221,18 @@ impl ExposurePass {
             Self::create_bind_group(device, &self.bind_group_layout, hdr, &self.histogram);
     }
 
-    /// Records the histogram of a `width` x `height` HDR target and, when a staging slot
-    /// is free, its copy into that slot, mapped once the encoder's commands are submitted.
+    /// When a staging slot is free, records the histogram of a `width` x `height` HDR target
+    /// and its copy into that slot, mapped once the encoder's commands are submitted; with
+    /// every slot in flight the frame records nothing, since no result could be read.
     pub(crate) fn record(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         (width, height): (u32, u32),
     ) {
+        let Some(slot) = self.ring.acquire() else {
+            tracing::trace!("every histogram readback slot is in flight; skipping the pass");
+            return;
+        };
         encoder.clear_buffer(&self.histogram, 0, None);
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -242,10 +247,6 @@ impl ExposurePass {
                 1,
             );
         }
-        let Some(slot) = self.ring.acquire() else {
-            tracing::trace!("every histogram readback slot is in flight; skipping the copy");
-            return;
-        };
         let staging = &self.staging[slot];
         encoder.copy_buffer_to_buffer(&self.histogram, 0, staging, 0, HISTOGRAM_BYTES);
         let map_results = Arc::clone(&self.map_results);
