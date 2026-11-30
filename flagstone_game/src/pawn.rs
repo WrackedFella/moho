@@ -95,6 +95,10 @@ impl Pawn {
 
     /// The tool gate, surface raycast and removal of [`Pawn::mine`], with the yield computed
     /// and returned but deposited nowhere: the caller says whose stock it joins.
+    ///
+    /// Takes plain `glam` types rather than any player-input or camera type,
+    /// so AI-controlled pawns can call this identically with their own aim
+    /// (per the cross-cutting Controller/Pawn design goal).
     pub fn dig(
         &mut self,
         grid: &mut VoxelGrid,
@@ -130,10 +134,6 @@ impl Pawn {
     /// `max_distance`, and deposit its resource (if any) into this pawn's
     /// inventory. Returns `None` if nothing was in range, or if no tool is
     /// currently equipped (a no-op — the world is left unchanged).
-    ///
-    /// Takes plain `glam` types rather than any player-input or camera type,
-    /// so AI-controlled pawns can call this identically with their own aim
-    /// (per the cross-cutting Controller/Pawn design goal).
     pub fn mine(
         &mut self,
         grid: &mut VoxelGrid,

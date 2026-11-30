@@ -8,7 +8,7 @@
 
 use crate::input_event::InputEvent;
 use crate::{App, RenderRequest};
-use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::pawn::{MINE_REACH, MineOutcome};
 use flagstone_voxel::{BlockChangeReason, CRYSTAL_MATERIAL_ID, VoxelChunk, WorldEvent};
 use moho_core::events::{AudioEvent, GraphicsEvent, UiEvent};
 use moho_render_api::{Marker, MarkerId};
@@ -33,7 +33,7 @@ const MARKER_COLOR: [f32; 4] = [1.0, 0.55, 0.0, 0.35];
 
 /// Publishes what a pawn's finished dig changed: the block's removal, the chunks to remesh and
 /// the dig cue at the block's centre.
-pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
+pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &MineOutcome) {
     publish_removal(app, outcome);
     app.event_bus.publish(AudioEvent::PlaySoundAt {
         path: DIG_SOUND.to_string(),
@@ -44,7 +44,7 @@ pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::Mi
 
 /// Publishes that `outcome`'s block is gone and which chunks to remesh, so marks drop and
 /// meshes rebuild by one path whoever dug.
-fn publish_removal(app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
+fn publish_removal(app: &mut App, outcome: &MineOutcome) {
     let Some(light_system) = app.light_system.as_ref() else {
         return;
     };

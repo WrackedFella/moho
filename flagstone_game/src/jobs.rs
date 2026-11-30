@@ -21,10 +21,16 @@ pub const ARRIVE_RADIUS: f32 = 0.35;
 pub const STALL_TICKS: u32 = 120;
 
 /// Turning speed in radians per second: one turn a second.
-pub const TURN_RATE: f32 = std::f32::consts::TAU;
+pub const TURN_RATE: f32 = TAU;
 
 /// Marks an idle pawn tries to route to in one tick.
 pub const ROUTE_ATTEMPTS_PER_TICK: usize = 4;
+
+/// Least distance, in metres, that counts as progress toward a waypoint.
+const PROGRESS_EPSILON: f32 = 1e-4;
+
+/// How far off its target a pawn may face and still walk: 60 degrees.
+const FACING_LIMIT: f32 = PI / 3.0;
 
 /// What a pawn is doing on its own.
 #[derive(Clone, Debug, Default)]
@@ -47,6 +53,23 @@ pub enum Job {
 pub struct StallGuard {
     pub ticks: u32,
     pub closest: Option<f32>,
+}
+
+impl StallGuard {
+    /// Records the distance still to go; `true` once it has not shrunk for [`STALL_TICKS`].
+    pub fn observe(&mut self, gap: f32) -> bool {
+        if self
+            .closest
+            .is_none_or(|closest| gap < closest - PROGRESS_EPSILON)
+        {
+            self.closest = Some(gap);
+            self.ticks = 0;
+            false
+        } else {
+            self.ticks += 1;
+            self.ticks >= STALL_TICKS
+        }
+    }
 }
 
 /// Where a pawn is, as the job loop reads it.
@@ -102,12 +125,17 @@ const FACES: [BlockPos; 6] = [
     BlockPos::new(0, 0, -1),
 ];
 
+/// The offsets of the faces of `block` that `grid` leaves exposed.
+fn exposed_faces(grid: &VoxelGrid, block: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    FACES
+        .into_iter()
+        .filter(move |&face| !grid.is_solid_at(block + face))
+}
+
 /// The centre of the face of `block` that `grid` leaves exposed and that lies nearest `eye`.
 fn nearest_exposed_face(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
     let centre = block.as_vec3() + Vec3::splat(0.5);
-    FACES
-        .into_iter()
-        .filter(|&face| !grid.is_solid_at(block + face))
+    exposed_faces(grid, block)
         .map(|face| centre + face.as_vec3() * 0.5)
         .min_by(|a, b| {
             eye.distance_squared(*a)
@@ -129,7 +157,7 @@ fn claim_nearest(pawn: &mut Pawn, id: PawnId, pose: Pose, marks: &mut MineMarks,
     let mut candidates: Vec<BlockPos> = marks
         .unclaimed()
         .map(BlockPos::from_array)
-        .filter(|&block| FACES.iter().any(|&face| !grid.is_solid_at(block + face)))
+        .filter(|&block| exposed_faces(grid, block).next().is_some())
         .collect();
     candidates.sort_by_key(|&block| (block.distance_squared(here), block.to_array()));
 
@@ -182,22 +210,18 @@ pub fn step(
         return JobAction::Wait;
     };
 
+    // Frees the claim only when it is ours; the mark stays.
     let give_up = |pawn: &mut Pawn, marks: &mut MineMarks| {
-        marks.release(mark.to_array());
+        if marks.claimed_by(mark.to_array()) == Some(id) {
+            marks.release(mark.to_array());
+        }
         pawn.job = Job::Idle;
         JobAction::Wait
     };
-    if !marks.contains(mark.to_array()) {
-        pawn.job = Job::Idle;
-        return JobAction::Wait;
-    }
     // A mark cancelled and made again is a new, unclaimed one: take it back or let it go,
     // but never work one that another pawn could claim.
-    if marks.claimed_by(mark.to_array()) != Some(id) && !marks.claim(mark.to_array(), id) {
-        pawn.job = Job::Idle;
-        return JobAction::Wait;
-    }
-    if !grid.is_solid_at(mark) {
+    let ours = marks.claimed_by(mark.to_array()) == Some(id) || marks.claim(mark.to_array(), id);
+    if !ours || !grid.is_solid_at(mark) {
         return give_up(pawn, marks);
     }
 
@@ -218,17 +242,8 @@ pub fn step(
             stall = StallGuard::default();
             continue;
         }
-        if stall
-            .closest
-            .is_none_or(|closest| gap < closest - PROGRESS_EPSILON)
-        {
-            stall.closest = Some(gap);
-            stall.ticks = 0;
-        } else {
-            stall.ticks += 1;
-            if stall.ticks >= STALL_TICKS {
-                return give_up(pawn, marks);
-            }
+        if stall.observe(gap) {
+            return give_up(pawn, marks);
         }
         break JobAction::Walk { to: centre };
     };
@@ -241,9 +256,6 @@ pub fn step(
     };
     action
 }
-
-/// Least distance, in metres, that counts as progress toward a waypoint.
-const PROGRESS_EPSILON: f32 = 1e-4;
 
 /// The walking input that turns `pose` toward `to` and moves once it faces it.
 pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
@@ -261,9 +273,6 @@ pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
         forward: if gap.abs() < FACING_LIMIT { 1.0 } else { 0.0 },
     }
 }
-
-/// How far off its target a pawn may face and still walk: 60 degrees.
-const FACING_LIMIT: f32 = PI / 3.0;
 
 #[cfg(test)]
 mod tests {

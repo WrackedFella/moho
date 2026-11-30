@@ -34,6 +34,13 @@ const STRATEGY_MOVE_SETTINGS: moho_physics::MoveSettings = moho_physics::MoveSet
     lean_ticks: 0,
 };
 
+/// An inventory's `(resource_id, count)` pairs, ordered by id for the HUD.
+fn sorted_by_id(inventory: &flagstone_game::inventory::Inventory) -> Vec<(u32, u32)> {
+    let mut pairs: Vec<(u32, u32)> = inventory.iter().collect();
+    pairs.sort_by_key(|(resource_id, _)| *resource_id);
+    pairs
+}
+
 /// Handles frame timing and game state updates
 pub struct FrameProcessor;
 
@@ -104,7 +111,7 @@ impl FrameProcessor {
         else {
             return;
         };
-        let Some(light_system) = app.light_system.as_ref() else {
+        let Some(light_system) = app.light_system.as_mut() else {
             return;
         };
         let pose = Pose {
@@ -138,9 +145,6 @@ impl FrameProcessor {
                 }
             }
             JobAction::Dig { aim, .. } => {
-                let Some(light_system) = app.light_system.as_mut() else {
-                    return;
-                };
                 let dir = (aim - pose.eye).normalize_or_zero();
                 let outcome = app.pawn.dig(
                     light_system.grid_mut(),
@@ -461,8 +465,7 @@ impl FrameProcessor {
             })
             .unwrap_or_default();
 
-        let mut hotbar: Vec<(u32, u32)> = app.pawn.inventory.iter().collect();
-        hotbar.sort_by_key(|(resource_id, _)| *resource_id);
+        let hotbar = sorted_by_id(&app.pawn.inventory);
 
         // Only one tool exists today (`flagstone_game::tools::STARTING_TOOL`); the
         // label is a fixed string until a real tool-name lookup exists.
@@ -481,8 +484,7 @@ impl FrameProcessor {
                         .collect(),
                 });
 
-        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
-        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
+        let colony_stock = sorted_by_id(&app.colony.stock);
 
         let data = flagstone_ui::overlays::HudData {
             player_position: [pos.x, pos.y, pos.z],
