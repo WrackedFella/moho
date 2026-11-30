@@ -66,7 +66,7 @@ pub const SHIPPED_JOG_SPEED: f32 = 6.0;
 pub const SHIPPED_SPRINT_SPEED: f32 = 7.5;
 
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees (standing or
-/// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves walking speed
+/// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves the jog
 /// while held.
 pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
     shift: 0.35,
