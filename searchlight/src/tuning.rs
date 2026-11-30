@@ -303,10 +303,12 @@ fn assemble(
     for (remains, _) in graded.values() {
         carried.extend(remains_items(remains, &catalogue.weapon));
     }
-    let mut ids = distinct(carried);
-    ids.extend(gives.iter().cloned());
-    ids.sort();
-    ids.dedup();
+    let ids: Vec<ItemId> = distinct(carried)
+        .into_iter()
+        .chain(gives.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let items = catalogue.define(&ids)?;
     let given_rounds: BTreeMap<ItemId, RoundStats> = gives
         .iter()

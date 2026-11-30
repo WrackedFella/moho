@@ -2642,21 +2642,16 @@ impl SearchlightSim {
     /// Puts `count` of the item `item` in the inventory: empty magazines, full ammo boxes, or
     /// plain items by what the carry definitions say `item` is.
     pub fn give(&mut self, item: &ItemId, count: std::num::NonZeroU32) {
-        let kind = self.config().carry.items.get(item).map(|def| &def.kind);
-        let given: Vec<Item> = (0..count.get())
-            .map(|_| match kind {
-                Some(ItemKind::Magazine(spec)) => {
-                    Item::Magazine(Magazine::empty(item.clone(), spec))
-                }
-                Some(ItemKind::Round(spec)) => Item::AmmoBox(
-                    AmmoBox::new(item.clone(), spec.box_size, spec)
-                        .expect("a round section validated at load has a box size of one or more"),
-                ),
-                _ => Item::Other(item.clone()),
-            })
-            .collect();
-        for item in given {
-            self.loadout.take_in(item);
+        let given = match self.config().carry.items.get(item).map(|def| &def.kind) {
+            Some(ItemKind::Magazine(spec)) => Item::Magazine(Magazine::empty(item.clone(), spec)),
+            Some(ItemKind::Round(spec)) => Item::AmmoBox(
+                AmmoBox::new(item.clone(), spec.box_size, spec)
+                    .expect("a round section validated at load has a box size of one or more"),
+            ),
+            _ => Item::Other(item.clone()),
+        };
+        for _ in 0..count.get() {
+            self.loadout.take_in(given.clone());
         }
         self.outbox.push(Feedback::Given {
             item: item.clone(),
