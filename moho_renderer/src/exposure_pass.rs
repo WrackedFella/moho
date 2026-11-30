@@ -343,6 +343,33 @@ mod tests {
     }
 
     #[test]
+    fn ring_frees_a_slot_whose_mapping_failed() {
+        let mut ring = ReadbackRing::new();
+        let slots: Vec<_> = (0..READBACK_SLOTS).filter_map(|_| ring.acquire()).collect();
+        assert_eq!(ring.acquire(), None);
+
+        ring.release(slots[1]);
+
+        assert_eq!(
+            ring.acquire(),
+            Some(slots[1]),
+            "the failed slot is reusable"
+        );
+        assert_eq!(ring.acquire(), None, "the others stay in flight");
+    }
+
+    #[test]
+    fn ring_release_leaves_a_ready_slot_alone() {
+        let mut ring = ReadbackRing::new();
+        let slot = ring.acquire().expect("free slot");
+        ring.mark_ready(slot);
+
+        ring.release(slot);
+
+        assert_eq!(ring.take_newest(), Some(slot), "still ready after release");
+    }
+
+    #[test]
     fn ring_discards_a_histogram_older_than_the_one_already_taken() {
         let mut ring = ReadbackRing::new();
         let older = ring.acquire().expect("free slot");
