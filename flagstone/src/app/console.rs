@@ -82,6 +82,10 @@ pub fn apply_engine_command(app: &mut App, command: &EngineCommand) {
                 quality: u32::from(*quality),
             });
         }
+        EngineCommand::AutoExposure(on) => {
+            app.event_bus
+                .publish(DebugEvent::SetAutoExposure { on: *on });
+        }
         EngineCommand::ToneMap(enabled) => {
             app.pending_render.push(RenderRequest::ToneMap(*enabled));
         }

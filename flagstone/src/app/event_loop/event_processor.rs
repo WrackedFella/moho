@@ -359,6 +359,12 @@ impl EventProcessor {
                 app.pending_render
                     .push(RenderRequest::BloomQuality(app.prefs.bloom() as u8));
             }
+            DebugEvent::SetAutoExposure { on } => {
+                tracing::info!(on, "Setting auto-exposure");
+                app.prefs.set_auto_exposure(on);
+                app.save_prefs();
+                app.pending_render.push(RenderRequest::AutoExposure(on));
+            }
             DebugEvent::ShowMarker {
                 id,
                 min,
