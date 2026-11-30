@@ -55,7 +55,19 @@ impl ShadowTier {
 
     /// The blocker-search filter of this tier, or `None` when it uses the fixed filter.
     pub(crate) fn pcss_params(self) -> Option<PcssParams> {
-        None
+        match self {
+            Self::Off | Self::Low | Self::Medium => None,
+            Self::High => Some(PcssParams {
+                blocker_taps: 16,
+                filter_taps: 32,
+                max_radius_texels: 6,
+            }),
+            Self::Ultra => Some(PcssParams {
+                blocker_taps: 24,
+                filter_taps: 48,
+                max_radius_texels: 7,
+            }),
+        }
     }
 
     pub(crate) fn casts_shadows(self) -> bool {

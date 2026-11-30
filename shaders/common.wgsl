@@ -19,7 +19,7 @@ struct Lighting {
     sky_ground: vec4<f32>,     // xyz = colour, w = unused
 }
 
-// Cascaded shadow block (496 bytes): sun layers 0-3, moon layers 4-5. Mirrors `ShadowGpu`.
+// Cascaded shadow block (544 bytes): sun layers 0-3, moon layers 4-5. Mirrors `ShadowGpu`.
 struct Shadow {
     // Light view-projection per layer
     matrices: array<mat4x4<f32>, 6>,
@@ -31,8 +31,12 @@ struct Shadow {
     camera_forward: vec4<f32>,
     // x = sun, y = moon
     light_intensities: vec4<f32>,
-    // x = effective shadow distance (0 = shadows off), y = unused (0), z = filter radius in texels (0..3), w = view-height cut
+    // x = effective shadow distance (0 = shadows off), y = tan(light angular radius), z = filter radius in texels (0..3), w = view-height cut
     metadata: vec4<f32>,
+    // Metres the orthographic depth 0..1 spans per cascade, packed like split_far
+    depth_range: array<vec4<f32>, 2>,
+    // x = blocker-search taps, y = filter taps (both 0 = fixed filter), z = widest penumbra radius in texels, w = unused
+    pcss: vec4<f32>,
 }
 
 // Point light structure (32 bytes)

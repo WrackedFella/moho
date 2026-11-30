@@ -83,14 +83,8 @@ pub(super) fn fit_cascade(light_dir: Vec3, centre: Vec3, radius: f32, map_size: 
     let light_dir = light_dir.normalize();
     let light_pos = centre + light_dir * (radius + CASTER_REACH);
     let light_view = look_at_mat4(light_pos, centre, light_up(light_dir));
-    let light_proj = orthographic(
-        -radius,
-        radius,
-        -radius,
-        radius,
-        0.0,
-        2.0 * radius + CASTER_REACH,
-    );
+    let depth_range = 2.0 * radius + CASTER_REACH;
+    let light_proj = orthographic(-radius, radius, -radius, radius, 0.0, depth_range);
     let texel_world = 2.0 * radius / map_size as f32;
 
     // Snap the world origin to the texel grid so the map doesn't shimmer as the camera moves.
@@ -104,7 +98,7 @@ pub(super) fn fit_cascade(light_dir: Vec3, centre: Vec3, radius: f32, map_size: 
     CascadeFit {
         view_proj: light_proj * snap * light_view,
         texel_world,
-        depth_range: 0.0,
+        depth_range,
     }
 }
 

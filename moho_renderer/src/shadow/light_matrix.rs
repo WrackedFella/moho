@@ -6,8 +6,8 @@ use glam::Vec3;
 use super::cascades::CascadeFit;
 use super::tier::ShadowTier;
 use super::{
-    ActiveShadowLight, CASCADE_BLEND, CASCADE_LAYERS, MIN_SHADOW_LIGHT_INTENSITY, MOON_CASCADES,
-    SUN_CASCADES,
+    ActiveShadowLight, CASCADE_BLEND, CASCADE_LAYERS, DEFAULT_LIGHT_ANGULAR_RADIUS,
+    MIN_SHADOW_LIGHT_INTENSITY, MOON_CASCADES, SUN_CASCADES,
 };
 use crate::gpu_types::ShadowGpu;
 
@@ -74,6 +74,14 @@ pub(super) fn shadow_gpu(
         *slot = fit.texel_world;
     }
 
+    let mut depth_range = [[0.0; 4]; 2];
+    for (slot, fit) in depth_range[0].iter_mut().zip(sun) {
+        *slot = fit.depth_range;
+    }
+    for (slot, fit) in depth_range[1].iter_mut().zip(moon) {
+        *slot = fit.depth_range;
+    }
+
     let block = ShadowGpu {
         matrices,
         split_far,
@@ -85,8 +93,13 @@ pub(super) fn shadow_gpu(
             CASCADE_BLEND,
         ],
         light_intensities: [sun_intensity, moon_intensity, 0.0, 0.0],
-        metadata: [splits.0[SUN_CASCADES - 1], 0.0, 0.0, 0.0],
-        depth_range: [[0.0; 4]; 2],
+        metadata: [
+            splits.0[SUN_CASCADES - 1],
+            DEFAULT_LIGHT_ANGULAR_RADIUS.tan(),
+            0.0,
+            0.0,
+        ],
+        depth_range,
         pcss: [0.0; 4],
     };
     retier(block, tier)
@@ -99,6 +112,14 @@ pub(super) fn retier(mut block: ShadowGpu, tier: ShadowTier) -> ShadowGpu {
         block.metadata[0] = 0.0;
     }
     block.metadata[2] = tier.pcf_radius() as f32;
+    block.pcss = tier.pcss_params().map_or([0.0; 4], |p| {
+        [
+            p.blocker_taps as f32,
+            p.filter_taps as f32,
+            p.max_radius_texels as f32,
+            0.0,
+        ]
+    });
     block
 }
 
