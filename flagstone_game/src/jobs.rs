@@ -184,6 +184,16 @@ fn eye_of(pose: Pose) -> Vec3 {
     pose.feet + Vec3::Y * EYE_HEIGHT
 }
 
+/// Whether any face of `block` has air beyond it.
+fn is_exposed(grid: &VoxelGrid, block: BlockPos) -> bool {
+    FACES.iter().any(|dir| !grid.is_solid_at(block + *dir))
+}
+
+/// The horizontal (x, z) vector from `from` to `to`.
+fn flat_gap(from: Vec3, to: Vec3) -> glam::Vec2 {
+    glam::Vec2::new(to.x - from.x, to.z - from.z)
+}
+
 /// The centre of the face of `block` that has air beyond it and is nearest `eye`; `None`
 /// when the block is buried.
 fn nearest_exposed_face(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
@@ -221,11 +231,10 @@ fn take_a_mark(
     grid: &VoxelGrid,
 ) -> Job {
     let here = feet_cell(pose.feet);
-    let eye = eye_of(pose);
     let mut candidates: Vec<BlockPos> = marks
         .unclaimed()
         .map(BlockPos::from_array)
-        .filter(|block| nearest_exposed_face(grid, *block, eye).is_some())
+        .filter(|block| is_exposed(grid, *block))
         .collect();
     candidates.sort_by_key(|block| (*block - here).length_squared());
 
@@ -279,10 +288,7 @@ fn mine_step(
     if !route[*next..].iter().all(|cell| standable(grid, *cell)) {
         return JobAction::Wait;
     }
-    let apart = |cell: BlockPos| {
-        let gap = waypoint_centre(cell) - pose.feet;
-        glam::Vec2::new(gap.x, gap.z).length()
-    };
+    let apart = |cell: BlockPos| flat_gap(pose.feet, waypoint_centre(cell)).length();
     while route
         .get(*next)
         .is_some_and(|cell| apart(*cell) <= ARRIVE_RADIUS)
@@ -304,7 +310,7 @@ fn mine_step(
 /// How to turn and walk from `pose` toward `to`: turn at [`TURN_RATE`] (clamped per tick),
 /// walk at full speed once `to` is within [`WALK_CONE`] of the facing, else turn in place.
 pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
-    let flat = glam::Vec2::new(to.x - pose.feet.x, to.z - pose.feet.z);
+    let flat = flat_gap(pose.feet, to);
     if flat.length() < NO_DIRECTION {
         return WalkStep {
             yaw_delta: 0.0,

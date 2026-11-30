@@ -6,7 +6,7 @@
 //! [`VoxelGrid`] through `is_solid_at` and nothing else.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap};
 
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
@@ -33,12 +33,18 @@ const SIDES: [BlockPos; 4] = [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPo
 fn steps(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> {
     let headroom = !grid.is_solid_at(cell + BlockPos::Y * 3);
     SIDES.into_iter().filter_map(move |side| {
-        let beside = cell + side;
-        [beside, beside + BlockPos::Y, beside - BlockPos::Y]
-            .into_iter()
-            .enumerate()
-            .find(|(kind, target)| (*kind != 1 || headroom) && standable(grid, *target))
-            .map(|(_, target)| target)
+        let level = cell + side;
+        let up = level + BlockPos::Y;
+        let down = level - BlockPos::Y;
+        if standable(grid, level) {
+            Some(level)
+        } else if headroom && standable(grid, up) {
+            Some(up)
+        } else if standable(grid, down) {
+            Some(down)
+        } else {
+            None
+        }
     })
 }
 
@@ -74,12 +80,12 @@ pub fn route(
     open.push(Reverse((estimate(start), 0_u32, 0_usize)));
     let mut cost_so_far = HashMap::from([(start, 0_u32)]);
     let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::new();
-    let mut closed: HashSet<BlockPos> = HashSet::new();
     let mut expanded = 0;
 
     while let Some(Reverse((_, cost, index))) = open.pop() {
         let cell = cells[index];
-        if !closed.insert(cell) {
+        if cost > cost_so_far[&cell] {
+            // A cheaper way to this cell was found after this entry was queued.
             continue;
         }
         if is_goal(cell) {
