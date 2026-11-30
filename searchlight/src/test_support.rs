@@ -396,6 +396,22 @@ pub(crate) fn test_mag_spec() -> MagazineSpec {
     }
 }
 
+/// Rounds in a full box of `test_round_ap` once [`with_giveable_defs`] defines it: not the
+/// [`TEST_BOX_SIZE`] of the other test rounds.
+pub(crate) const AP_BOX_SIZE: u32 = 15;
+
+/// A full box of `test_round_ap` as a spawner gives it.
+pub(crate) fn full_ap_box() -> Item {
+    Item::AmmoBox(
+        AmmoBox::new(
+            ItemId::new("test_round_ap"),
+            AP_BOX_SIZE,
+            &round_spec("test", AP_BOX_SIZE),
+        )
+        .expect("a full box is neither empty nor over a full box"),
+    )
+}
+
 /// An empty magazine item as a spawner gives it.
 pub(crate) fn empty_mag() -> Magazine {
     Magazine::empty(ItemId::new("test_mag"), &test_mag_spec())
@@ -405,6 +421,16 @@ pub(crate) fn empty_mag() -> Magazine {
 /// the rounds of [`with_round_defs`] and the plain `bandage`.
 pub(crate) fn with_giveable_defs(config: SimConfig) -> SimConfig {
     let mut config = with_round_defs(config);
+    config.carry.items.insert(
+        ItemId::new("test_round_ap"),
+        ItemDef {
+            kind: ItemKind::Round(RoundSpec {
+                damage: 55,
+                ..round_spec("test", AP_BOX_SIZE)
+            }),
+            ..round_def("test", 55)
+        },
+    );
     config.carry.items.insert(
         ItemId::new("test_mag"),
         ItemDef {

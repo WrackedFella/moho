@@ -714,9 +714,16 @@ mod tests {
     fn a_given_round_joins_the_round_stats_and_carry_definitions() {
         let ap = ItemId::new("round_rifle_ap");
         let crowbar = ItemId::new("crowbar");
+        let without = start_and_enemy(&[]).expect("no gives load");
 
         let config = start_and_enemy(&["round_rifle_ap", "crowbar"]).expect("the gives load");
 
+        assert!(
+            !without.rounds.contains_key(&ap),
+            "the shipped kits carry no AP round"
+        );
+        assert!(!without.carry.items.contains_key(&ap));
+        assert!(!without.carry.items.contains_key(&crowbar));
         assert_eq!(
             config.rounds.get(&ap),
             Some(&RoundStats {
@@ -746,11 +753,48 @@ mod tests {
     }
 
     #[test]
-    fn without_gives_the_config_is_the_shipped_one_and_knows_no_ap_round() {
-        let config = start_and_enemy(&[]).expect("no gives load");
+    fn a_given_round_the_players_barrel_slows_too_far_fails_the_launch_naming_it() {
+        let shipped = crate::content_root();
+        let items = std::fs::read_to_string(shipped.join("items.toml")).expect("items.toml");
+        let items = items.replacen(
+            "charge_ticks = 30",
+            "charge_ticks = 30\nmuzzle_velocity_factor = 0.5",
+            1,
+        );
+        let slow = "\n[round_rifle_slow]\nname = \"Slow round\"\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }\n";
+        let dir = tempfile::tempdir().expect("a temporary content folder");
+        std::fs::write(dir.path().join("items.toml"), format!("{items}{slow}")).expect("items");
+        for file in ["kits.toml", "player.toml"] {
+            std::fs::copy(shipped.join(file), dir.path().join(file)).expect("the file copies");
+        }
+        let roots = ContentRoots::base(dir.path()).expect("the copied content");
+        let load = |gives: &[&str]| {
+            let gives: Vec<ItemId> = gives.iter().map(|id| ItemId::new(*id)).collect();
+            shipped_with_gives(
+                &roots,
+                crate::kit::START_KIT_ID,
+                crate::kit::ENEMY_KIT_ID,
+                &gives,
+            )
+        };
 
-        assert!(!config.rounds.contains_key(&ItemId::new("round_rifle_ap")));
-        assert!(!config.carry.items.contains_key(&ItemId::new("crowbar")));
+        let fast = load(&["round_rifle_ap"]);
+        let slowed = load(&["round_rifle_ap", "round_rifle_slow"]);
+
+        assert!(fast.is_ok(), "{:?}", fast.err());
+        let Err(error) = slowed else {
+            panic!("a round the barrel slows to 75 m/s loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Kit {
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                    ..
+                } if *weapon == ItemId::new("rifle") && *round == ItemId::new("round_rifle_slow")
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]

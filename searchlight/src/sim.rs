@@ -14205,9 +14205,9 @@ mod tests {
         let [Item::AmmoBox(full)] = inventory else {
             panic!("a round spawner gives one box: {inventory:?}");
         };
-        assert_eq!(full.count(), TEST_BOX_SIZE);
+        assert_eq!(full.count(), 15);
         assert_eq!(full.round(), &ItemId::new("test_round_ap"));
-        assert_eq!(inventory, [ammo_box("test_round_ap", TEST_BOX_SIZE)]);
+        assert_eq!(inventory, [crate::test_support::full_ap_box()]);
     }
 
     #[test]
@@ -14241,10 +14241,10 @@ mod tests {
         let mut sim = giving_sim(carried.clone());
         let rifle = sim.loadout().rifle().clone();
 
-        sim.give(&ItemId::new("test_mag"), count_of(1));
+        sim.give(&ItemId::new("test_round"), count_of(1));
 
         let mut expected = carried;
-        expected.push(Item::Magazine(empty_mag()));
+        expected.push(ammo_box("test_round", TEST_BOX_SIZE));
         assert_eq!(sim.loadout().inventory(), expected);
         assert_eq!(sim.loadout().rifle(), &rifle);
     }

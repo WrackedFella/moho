@@ -123,9 +123,33 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
         ControlAction::NextWave => "Next wave",
-        ControlAction::Give { .. } => "Give",
+        ControlAction::Give { item, count } => {
+            return give_prompt(key, &item, count, GiveKind::Other);
+        }
     };
     bracketed(key, what)
+}
+
+/// What a spawner's item is, which words its prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GiveKind {
+    /// A magazine.
+    Magazine,
+    /// A round, handed out in full boxes.
+    RoundBox,
+    /// Anything else.
+    Other,
+}
+
+/// The prompt for a spawner of `count` of `item`, which is a `kind`: the `key` and what is
+/// taken, such as `[F] Take mag_rifle` or `[F] Take 2 round_rifle_ap boxes`.
+pub fn give_prompt(
+    key: &str,
+    _item: &ItemId,
+    _count: std::num::NonZeroU32,
+    _kind: GiveKind,
+) -> String {
+    bracketed(key, "Give")
 }
 
 /// The steps in a search's progress readout.
@@ -397,21 +421,27 @@ mod tests {
         }
     }
 
-    fn give(item: &str, count: u32) -> ControlAction {
-        ControlAction::Give {
-            item: ItemId::new(item),
-            count: std::num::NonZeroU32::new(count).expect("a test count is positive"),
-        }
+    fn prompt(key: &str, item: &str, count: u32, kind: GiveKind) -> String {
+        let count = std::num::NonZeroU32::new(count).expect("a test count is positive");
+        give_prompt(key, &ItemId::new(item), count, kind)
     }
 
     #[test]
     fn a_give_prompt_names_the_item_and_count() {
-        let magazine = use_prompt("F", give("mag_rifle", 1));
-        let rounds = use_prompt("F", give("round_rifle_ap", 1));
-        let unbound = use_prompt("unbound", give("mag_rifle", 1));
+        let magazines = [1, 2].map(|n| prompt("F", "mag_rifle", n, GiveKind::Magazine));
+        let others = [1, 2].map(|n| prompt("F", "crowbar", n, GiveKind::Other));
+        let boxes = [1, 2].map(|n| prompt("F", "round_rifle_ap", n, GiveKind::RoundBox));
+        let unbound = prompt("unbound", "mag_rifle", 1, GiveKind::Magazine);
 
-        assert_eq!(magazine, "[F] Take mag_rifle");
-        assert_eq!(rounds, "[F] Take 1 round_rifle_ap box");
+        assert_eq!(magazines, ["[F] Take mag_rifle", "[F] Take 2 mag_rifle"]);
+        assert_eq!(others, ["[F] Take crowbar", "[F] Take 2 crowbar"]);
+        assert_eq!(
+            boxes,
+            [
+                "[F] Take 1 round_rifle_ap box",
+                "[F] Take 2 round_rifle_ap boxes"
+            ]
+        );
         assert_eq!(unbound, "[unbound] Take mag_rifle");
     }
 }

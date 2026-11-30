@@ -2766,7 +2766,10 @@ mod tests {
                 .enumerate()
                 .map(|(n, kind)| inventory_item(*kind, n))
                 .collect();
-            let mut loadout = loadout(full("rifle_mag"), &[None]).with_inventory(carried.clone());
+            let mut loadout = loadout(full("rifle_mag"), &[Some(full("slotted")), None])
+                .with_backpack(id("pack"))
+                .with_inventory(carried.clone());
+            let before = loadout.clone();
             let item = inventory_item(incoming, 99);
 
             loadout.take_in(item.clone());
@@ -2774,23 +2777,11 @@ mod tests {
             let mut expected = carried;
             expected.push(item);
             prop_assert_eq!(loadout.inventory(), expected.as_slice());
+            prop_assert_eq!(loadout.rifle(), before.rifle());
+            prop_assert_eq!(loadout.rig(), before.rig());
+            prop_assert_eq!(loadout.rig().free_slots(), 1);
+            prop_assert_eq!(loadout.backpack(), before.backpack());
         }
-    }
-
-    #[test]
-    fn take_in_changes_nothing_but_the_inventory() {
-        let mut loadout = loadout(full("in_rifle"), &[Some(full("slotted"))]);
-        let before = loadout.clone();
-
-        loadout.take_in(Item::Magazine(mag_of("new", "rifle", 30, 0)));
-
-        assert_eq!(loadout.rifle(), before.rifle());
-        assert_eq!(loadout.rig(), before.rig());
-        assert_eq!(loadout.backpack(), before.backpack());
-        assert_eq!(
-            loadout.inventory(),
-            [Item::Magazine(mag_of("new", "rifle", 30, 0))]
-        );
     }
 
     proptest! {

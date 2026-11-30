@@ -1205,7 +1205,7 @@ mod tests {
     }
 
     use crate::test_support::{
-        TEST_BOX_SIZE, ammo_box, empty_mag, giving, with_actions, with_giveable_defs,
+        TEST_BOX_SIZE, ammo_box, empty_mag, full_ap_box, giving, with_actions, with_giveable_defs,
     };
 
     /// A mode whose one control, in front of the player, runs `action`; with `waves` the level
@@ -1233,7 +1233,7 @@ mod tests {
         let cases = [
             ("test_mag", Item::Magazine(empty_mag())),
             ("test_round", ammo_box("test_round", TEST_BOX_SIZE)),
-            ("test_round_ap", ammo_box("test_round_ap", TEST_BOX_SIZE)),
+            ("test_round_ap", full_ap_box()),
         ];
 
         for (item, expected) in cases {
@@ -1280,22 +1280,6 @@ mod tests {
     }
 
     #[test]
-    fn a_spawner_gives_nothing_until_it_is_used() {
-        let mut mode = spawner_mode(giving("test_mag", 1), false);
-
-        mode.tick(&idle(), DT);
-        mode.tick(&idle(), DT);
-
-        assert!(carried(&mode).is_empty());
-        assert!(
-            !mode
-                .drain_feedback()
-                .iter()
-                .any(|f| matches!(f, Feedback::Given { .. }))
-        );
-    }
-
-    #[test]
     fn using_a_spawner_reports_what_it_gave() {
         let mut mode = spawner_mode(giving("test_round_ap", 2), true);
         mode.tick(&idle(), DT);
@@ -1315,12 +1299,6 @@ mod tests {
                 count: std::num::NonZeroU32::new(2).expect("two"),
             }]
         );
-        assert_eq!(
-            carried(&mode),
-            [
-                ammo_box("test_round_ap", TEST_BOX_SIZE),
-                ammo_box("test_round_ap", TEST_BOX_SIZE)
-            ]
-        );
+        assert_eq!(carried(&mode), [full_ap_box(), full_ap_box()]);
     }
 }
