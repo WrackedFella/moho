@@ -6,6 +6,8 @@
 #   progress.sh gather         prints the facts as JSON (needs gh, jq, GH_REPO)
 #   progress.sh build <facts>  prints progress.json from the facts; pure, tested by `just progress-test`
 #
+# `automation` lists live pr-review, conflicts and ci-fix runs (they need no person); a PR
+# they work on carries their names in `automation`. A PR that needs a person stays needs_human.
 # Schema 1 is the product; the page is a view of it. Item `state`, in precedence order:
 #   needs_human  `needs-human` on the issue or its PR
 #   paused       `agent-paused` on the issue
@@ -39,10 +41,16 @@ gather() {
     done
     gh api "repos/$GH_REPO/actions/workflows/claude.yml/runs?per_page=40" \
         --jq '[.workflow_runs[] | select(.conclusion != "skipped") | {display_title, status, conclusion, html_url, run_started_at}]' > "$t/runs.json"
+    : > "$t/auto.jsonl"
+    for w in pr-review conflicts ci-fix; do
+        gh api "repos/$GH_REPO/actions/workflows/$w.yml/runs?per_page=20" \
+            --jq "[.workflow_runs[] | select(.status != \"completed\") | {workflow: \"$w\", status, html_url, run_started_at, pr: (.pull_requests[0].number // null)}]" >> "$t/auto.jsonl"
+    done
     jq -n --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg repo "$GH_REPO" \
         --slurpfile issues "$t/issues.json" --slurpfile prs "$t/prs.json" \
         --slurpfile pr_extra "$t/extra.jsonl" --slurpfile runs "$t/runs.json" \
-        '{now: $now, repo: $repo, issues: $issues[0], prs: $prs[0], pr_extra: $pr_extra, runs: $runs[0]}'
+        --slurpfile auto "$t/auto.jsonl" \
+        '{now: $now, repo: $repo, issues: $issues[0], prs: $prs[0], pr_extra: $pr_extra, runs: $runs[0], automation: ($auto | add // [])}'
 }
 
 build() {
@@ -63,6 +71,7 @@ build() {
              | . as $p | ($extra[($p.number | tostring)] // {checks: [], reviews: []}) as $x
              | ($x.reviews | map(select(.commit_id == $p.sha)) | sort_by(.submitted_at) | last) as $rv
              | {number: $p.number, title: $p.title, url: $p.html_url, draft: $p.draft, closes: closes($p.body),
+                automation: [($f.automation // [])[] | select(.pr == $p.number) | .workflow],
                 needs_human: ($p.labels | index("needs-human") != null), ci: ci($x.checks),
                 review: (if $rv then {verdict: field($rv.body; "Verdict"), route: field($rv.body; "Route"), signoff: field($rv.body; "Sign-off")} else null end),
                 updated_at: $p.updated_at} ]) as $open_prs
@@ -90,6 +99,7 @@ build() {
         | {schema: 1, generated_at: $f.now, repo: $f.repo,
            counts: ($items | group_by(.state) | map({key: .[0].state, value: length}) | from_entries),
            items: ($items | sort_by(.state, -.number)),
+           automation: ($f.automation // []),
            open_prs_without_issue: [$open_prs[] | select(.closes | length == 0)]}
     ' "$1"
 }
