@@ -289,6 +289,7 @@ impl PhysicsWorld {
             return;
         }
 
+        let cut = pull * dt;
         for loose in self.loose.values() {
             let Some(radius) = loose.roll_radius else {
                 continue;
@@ -300,7 +301,6 @@ impl PhysicsWorld {
                 continue;
             }
 
-            let cut = pull * dt;
             let axis = body.rotation() * Vec3::Y;
             let spin = body.angvel().dot(axis);
             let spin_cut = spin.signum() * spin.abs().min(cut / radius);
@@ -347,8 +347,8 @@ impl PhysicsWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::test_support::{floor_mesh, slab_mesh, TEST_TAG};
     use crate::world::RayQuery;
+    use crate::world::test_support::{TEST_TAG, floor_mesh, slab_mesh};
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;
 
