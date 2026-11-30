@@ -29,9 +29,14 @@ pub(crate) const CASTER_REACH: f32 = 500.0;
 pub const SHADOW_DISTANCE: f32 = 1000.0;
 
 /// `metres` limited to `(0, SHADOW_DISTANCE]`: the distance the cascades are fitted over.
+///
+/// A distance below [`SPLIT_NEAR`], or zero or negative, gives `SPLIT_NEAR`, where the split scheme
+/// starts; NaN gives [`SHADOW_DISTANCE`].
 pub(crate) fn clamp_shadow_distance(metres: f32) -> f32 {
-    let _ = metres;
-    todo!("clamp_shadow_distance")
+    if metres.is_nan() {
+        return SHADOW_DISTANCE;
+    }
+    metres.clamp(SPLIT_NEAR, SHADOW_DISTANCE)
 }
 
 /// Format of the shadow maps.
@@ -83,7 +88,8 @@ pub struct ShadowSystem {
     csm_logged_once: bool,
     /// The block uploaded last frame, kept when a frame's projection has no cascades.
     last_block: ShadowGpu,
-    projection_warned: bool,
+    /// Furthest view depth, in metres, the cascades are fitted over.
+    shadow_distance: f32,
 }
 
 impl ShadowSystem {
@@ -125,7 +131,7 @@ impl ShadowSystem {
             shadow_sampler,
             csm_logged_once: false,
             last_block: ShadowGpu::default(),
-            projection_warned: false,
+            shadow_distance: SHADOW_DISTANCE,
         })
     }
 
@@ -429,20 +435,26 @@ impl ShadowSystem {
         Ok(pipeline)
     }
 
+    /// Reach the cascades over `metres` from the camera, limited to `(0, SHADOW_DISTANCE]`.
+    pub fn set_shadow_distance(&mut self, metres: f32) {
+        self.shadow_distance = clamp_shadow_distance(metres);
+    }
+
     /// The shadow-map layers to render this frame, from `active_lights`.
     pub fn layers_to_render(&self) -> Vec<u32> {
         light_matrix::shadow_passes(&self.active_lights, self.tier)
     }
 
     /// Fit the sun's and moon's cascades to the camera and return the block to upload.
-    /// Also refreshes `active_lights`. A projection with no cascades (not a perspective one)
-    /// keeps last frame's block.
+    /// Also refreshes `active_lights`. The cascades reach the shadow distance set by
+    /// [`Self::set_shadow_distance`].
     pub fn update_cascades(
         &mut self,
         sun_dir: glam::Vec3,
         moon_dir: glam::Vec3,
         view: glam::Mat4,
-        proj: glam::Mat4,
+        lens: moho_render_api::Lens,
+        aspect: f32,
     ) -> ShadowGpu {
         // Intensities come from current_lighting (set by update_lighting), which the frame
         // processor derives from the time of day.
@@ -450,19 +462,9 @@ impl ShadowSystem {
         let moon_intensity = self.current_lighting.moon_direction[3];
         self.active_lights = light_matrix::active_shadow_lights(sun_intensity, moon_intensity);
 
-        let Some(frustum) = cascades::CameraFrustum::from_projection(proj) else {
-            if !self.projection_warned {
-                tracing::warn!(
-                    "camera projection is not a perspective one; shadows keep last frame's cascades"
-                );
-                self.projection_warned = true;
-            }
-            return self.last_block;
-        };
-
+        let frustum = cascades::CameraFrustum::from_lens(lens, aspect);
         let camera_world = view.inverse();
-        let sun_splits = cascades::practical_splits::<SUN_CASCADES>(frustum.near, frustum.far);
-        let moon_splits = cascades::practical_splits::<MOON_CASCADES>(frustum.near, frustum.far);
+        let (sun_splits, moon_splits) = cascades::cascade_splits(frustum, self.shadow_distance);
         let sun =
             cascades::fit_cascades(sun_dir, frustum, camera_world, &sun_splits, self.map_size);
         let moon =

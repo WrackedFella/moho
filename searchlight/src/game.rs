@@ -14,9 +14,9 @@ use moho_input::bindings::{Input, Modifiers, Trigger};
 use moho_input::key::Key;
 use moho_physics::{CharacterBody, CharacterState, HitVolume, first_person_view};
 use moho_render_api::{
-    InstanceGpu, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, RenderMaterial,
+    InstanceGpu, Lens, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, RenderMaterial,
     Renderable, TextureId, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource,
-    UiTextureId, UiTextureSet, UiVertex, WorldMesh, WorldMeshId,
+    UiTextureId, UiTextureSet, UiVertex, ViewCamera, WorldMesh, WorldMeshId,
 };
 use moho_renderer::{
     EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
@@ -96,7 +96,8 @@ pub const WINDOW_TITLE: &str = "Searchlight";
 /// The vertical field of view before a saved one is applied.
 const FOV_DEGREES: f32 = 75.0;
 const NEAR: f32 = 0.05;
-const FAR: f32 = 500.0;
+/// How far cascaded shadows reach, in metres: what the old far plane capped them at.
+const SHADOW_DISTANCE: f32 = 500.0;
 const SHOT_VOLUME: f32 = 0.8;
 /// The use prompt's distance below the crosshair, in logical points, and its size and colour.
 const PROMPT_OFFSET_Y: f32 = 48.0;
@@ -168,6 +169,7 @@ fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> 
 }
 
 /// Width over height, treating a zero height as one so a minimised window cannot divide by zero.
+#[cfg(test)]
 fn aspect_ratio(width: u32, height: u32) -> f32 {
     width as f32 / height.max(1) as f32
 }
@@ -1211,6 +1213,7 @@ impl Stage {
         }
     }
 
+    #[cfg(test)]
     fn aspect(&self) -> f32 {
         self.window.as_ref().map_or(16.0 / 9.0, |window| {
             let size = window.inner_size();
@@ -1224,41 +1227,39 @@ impl Stage {
 
     /// Draws the arena from `eye` with a view `fov_degrees` tall.
     fn draw_at(&mut self, renderer: &mut dyn RendererBackend, eye: (Mat4, Vec3), fov_degrees: f32) {
-        let aspect = self.aspect();
-        draw_scene(&mut self.scene, renderer, eye, (fov_degrees, aspect));
+        draw_scene(&mut self.scene, renderer, eye, fov_degrees);
     }
 
     fn draw_backdrop(&mut self, renderer: &mut dyn RendererBackend) {
-        let aspect = self.aspect();
         draw_scene(
             &mut self.backdrop,
             renderer,
             (Mat4::IDENTITY, Vec3::ZERO),
-            (self.fov_degrees, aspect),
+            self.fov_degrees,
         );
     }
 }
 
-/// Draws `scene` from `eye` with a view `fov_degrees` tall and `aspect` wide per tall.
+/// Draws `scene` from `eye` with a view `fov_degrees` tall; the renderer gives it the aspect
+/// of its surface.
 fn draw_scene(
     scene: &mut Scene,
     renderer: &mut dyn RendererBackend,
     eye: (Mat4, Vec3),
-    (fov_degrees, aspect): (f32, f32),
+    fov_degrees: f32,
 ) {
     renderer.update_lighting(lighting());
     let (view, eye) = eye;
-    let projection =
-        glam::camera::rh::proj::directx::perspective(fov_degrees.to_radians(), aspect, NEAR, FAR);
+    let camera = ViewCamera {
+        view,
+        eye,
+        lens: Lens {
+            vertical_fov: fov_degrees.to_radians(),
+            near: NEAR,
+        },
+    };
     let no_actors: &[NoActor] = &[];
-    if let Err(error) = scene.render(
-        renderer,
-        no_actors,
-        no_actors,
-        NO_MESH,
-        NO_MESH,
-        (view, projection, eye),
-    ) {
+    if let Err(error) = scene.render(renderer, no_actors, no_actors, NO_MESH, NO_MESH, camera) {
         tracing::warn!(%error, "skipped frame");
     }
 }
@@ -1974,6 +1975,12 @@ impl SearchlightGame {
         }
     }
 
+    /// Reaches the cascaded shadows as far as the arena's old far plane did, so the near
+    /// cascades keep their resolution now that the view has no far plane.
+    fn apply_shadow_distance(&self, renderer: &mut dyn RendererBackend) {
+        renderer.set_shadow_distance(SHADOW_DISTANCE);
+    }
+
     fn apply_saved_bloom(&self, renderer: &mut dyn RendererBackend) {
         if let Some(settings) = &self.debug_settings {
             renderer.set_bloom_quality(settings.prefs().bloom() as u8);
@@ -2507,6 +2514,7 @@ impl Game for SearchlightGame {
         ctx.renderer.set_ui_source(Some(layers));
         self.apply_saved_brightness(&mut *ctx.renderer);
         self.apply_saved_bloom(&mut *ctx.renderer);
+        self.apply_shadow_distance(&mut *ctx.renderer);
     }
 
     fn window_mode_changed(&mut self, _ctx: &mut EventContext<'_>, mode: WindowMode) {
@@ -3253,10 +3261,7 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            _camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
+        fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
             self.tracers.clear();
             Ok(())
         }
@@ -4046,6 +4051,7 @@ mod tests {
         debug_view: Vec<Option<u32>>,
         brightness: Vec<f32>,
         bloom: Vec<u8>,
+        shadow_distance: Vec<f32>,
         /// The view matrix of every frame begun.
         views: Vec<Mat4>,
     }
@@ -4070,11 +4076,8 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
-            self.views.push(camera.0);
+        fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
+            self.views.push(camera.view);
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -4105,6 +4108,20 @@ mod tests {
         fn set_bloom_quality(&mut self, quality: u8) {
             self.bloom.push(quality);
         }
+        fn set_shadow_distance(&mut self, metres: f32) {
+            self.shadow_distance.push(metres);
+        }
+    }
+
+    /// `Game::init` needs a window, so this drives the shadow-distance step it runs.
+    #[test]
+    fn init_sets_the_shadow_distance_to_500_m() {
+        let game = game();
+        let mut renderer = SettingsRenderer::default();
+
+        game.apply_shadow_distance(&mut renderer);
+
+        assert_eq!(renderer.shadow_distance, vec![500.0]);
     }
 
     /// `Game::init` needs a window, so this drives the Bloom step it runs.
@@ -6879,7 +6896,7 @@ mod tests {
     /// Records the projection of every frame begun; the draw calls do nothing.
     #[derive(Default)]
     struct ProjectionRenderer {
-        projections: Vec<Mat4>,
+        lenses: Vec<Lens>,
     }
 
     impl RendererBackend for ProjectionRenderer {
@@ -6902,11 +6919,8 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
-            self.projections.push(camera.1);
+        fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
+            self.lenses.push(camera.lens);
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -6931,8 +6945,8 @@ mod tests {
     fn drawn_fov_degrees(game: &mut SearchlightGame) -> f32 {
         let mut renderer = ProjectionRenderer::default();
         game.stage.draw(&mut renderer, (Mat4::IDENTITY, Vec3::ZERO));
-        let projection = renderer.projections.pop().expect("a frame began");
-        (1.0 / projection.y_axis.y).atan().to_degrees() * 2.0
+        let lens = renderer.lenses.pop().expect("a frame began");
+        lens.vertical_fov.to_degrees()
     }
 
     #[test]
@@ -8727,8 +8741,8 @@ mod tests {
         let clock = GameClock::default();
         let mut ctx = FrameContext::new(TICK, &clock, Some(renderer), None);
         game.frame(&mut ctx, ALPHA);
-        let projection = *renderer.projections.last().expect("a frame began");
-        (1.0 / projection.y_axis.y).atan().to_degrees() * 2.0
+        let lens = *renderer.lenses.last().expect("a frame began");
+        lens.vertical_fov.to_degrees()
     }
 
     #[test]
@@ -11354,11 +11368,8 @@ mod tests {
             self.skins.insert(mesh);
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
-            self.camera = Some(camera);
+        fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
+            self.camera = Some((camera.view, camera.lens.projection(16.0 / 9.0), camera.eye));
             self.skinned.clear();
             self.placed.clear();
             Ok(())
@@ -12351,10 +12362,7 @@ mod settings_tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            _camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
+        fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -13079,8 +13087,8 @@ mod mutation_tests {
             self.next_handle
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(&mut self, camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
-            self.camera = Some(camera);
+        fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), FrameError> {
+            self.camera = Some((camera.view, camera.lens.projection(16.0 / 9.0), camera.eye));
             self.draws.clear();
             Ok(())
         }
@@ -13870,7 +13878,7 @@ mod enemy_and_hud_tests {
             self.next_handle
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(&mut self, _camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
+        fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), FrameError> {
             self.draws.clear();
             self.draw_calls = 0;
             self.instances = 0;

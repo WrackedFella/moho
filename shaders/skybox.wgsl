@@ -40,8 +40,9 @@ struct VertexOutput {
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     
-    // Render fullscreen quad directly in clip space at far plane depth
-    out.clip_position = vec4<f32>(in.position.xy, 0.999999, 1.0);
+    // Render fullscreen quad directly in clip space at the far depth: depth is reversed, so
+    // infinity is 0 and the depth buffer is cleared to it.
+    out.clip_position = vec4<f32>(in.position.xy, 0.0, 1.0);
     
     // Compute inverse view-projection to transform clip space to world direction
     // Build the view-projection matrix
@@ -57,9 +58,11 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     let inv_vp = inverse_mat4(vp);
     
     // Transform the clip position (at far plane) to world space
-    let world_pos_far = inv_vp * vec4<f32>(in.position.xy, 1.0, 1.0);
-    let world_pos_near = inv_vp * vec4<f32>(in.position.xy, 0.0, 1.0);
-    
+    // With no far plane, depth 0 unprojects to infinity: take the near plane (depth 1) and a
+    // finite point behind it (depth 0.5).
+    let world_pos_far = inv_vp * vec4<f32>(in.position.xy, 0.5, 1.0);
+    let world_pos_near = inv_vp * vec4<f32>(in.position.xy, 1.0, 1.0);
+
     // Compute view direction from near to far plane
     out.world_pos = normalize((world_pos_far.xyz / world_pos_far.w) - (world_pos_near.xyz / world_pos_near.w));
     

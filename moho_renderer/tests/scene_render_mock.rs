@@ -122,7 +122,7 @@ impl RendererBackend for MockRenderer {
     fn set_ssao_quality(&mut self, _quality: u8) {}
     fn begin_frame(
         &mut self,
-        _camera: (glam::Mat4, glam::Mat4, glam::Vec3),
+        _camera: moho_renderer::ViewCamera,
     ) -> Result<(), moho_renderer::FrameError> {
         Ok(())
     }
@@ -210,7 +210,7 @@ impl RendererBackend for DefaultShadowBackend {
     }
     fn begin_frame(
         &mut self,
-        camera: (glam::Mat4, glam::Mat4, Vec3),
+        camera: moho_renderer::ViewCamera,
     ) -> Result<(), moho_renderer::FrameError> {
         self.0.begin_frame(camera)
     }
@@ -225,12 +225,15 @@ impl RendererBackend for DefaultShadowBackend {
     }
 }
 
-fn camera() -> (glam::Mat4, glam::Mat4, Vec3) {
-    (
-        glam::Mat4::IDENTITY,
-        glam::Mat4::IDENTITY,
-        Vec3::new(0.0, 0.0, 5.0),
-    )
+fn camera() -> moho_renderer::ViewCamera {
+    moho_renderer::ViewCamera {
+        view: glam::Mat4::IDENTITY,
+        eye: Vec3::new(0.0, 0.0, 5.0),
+        lens: moho_renderer::Lens {
+            vertical_fov: 1.0,
+            near: 0.1,
+        },
+    }
 }
 
 #[test]

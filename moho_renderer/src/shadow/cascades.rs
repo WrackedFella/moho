@@ -23,10 +23,14 @@ pub(super) struct CameraFrustum {
 impl CameraFrustum {
     /// The frustum of `lens` at `aspect`: its near plane, no far plane.
     pub(super) fn from_lens(lens: moho_render_api::Lens, aspect: f32) -> Self {
-        let _ = (lens, aspect);
-        todo!("CameraFrustum::from_lens")
+        Self {
+            near: lens.near,
+            far: f32::INFINITY,
+            corner_slope: (lens.vertical_fov * 0.5).tan() * aspect.hypot(1.0),
+        }
     }
 
+    #[cfg(test)]
     /// The frustum of a perspective `proj`, or `None` when `proj` is not a perspective projection.
     pub(super) fn from_projection(proj: Mat4) -> Option<Self> {
         if proj.w_axis.w != 0.0 {
@@ -59,8 +63,11 @@ pub(super) fn cascade_splits(
     frustum: CameraFrustum,
     shadow_distance: f32,
 ) -> ([f32; SUN_CASCADES], [f32; MOON_CASCADES]) {
-    let _ = (frustum, shadow_distance);
-    todo!("cascade_splits")
+    let far = frustum.far.min(shadow_distance);
+    (
+        practical_splits(frustum.near, far),
+        practical_splits(frustum.near, far),
+    )
 }
 
 /// Far end of each of `N` slices over `near..min(far, SHADOW_DISTANCE)`.
@@ -420,8 +427,10 @@ mod tests {
                 let old = frustum(fov, aspect, near, old_far);
                 let new = CameraFrustum::from_lens(lens(fov, near), aspect);
 
-                let old_splits = practical_splits::<4>(old.near, old.far);
-                let old_moon_splits = practical_splits::<2>(old.near, old.far);
+                // The far recovered from an f32 matrix at 0.05 m / 500 m is off by up to 0.25 %
+                // (501.2 m at 21:9), so the reference splits use the far the matrix was built with.
+                let old_splits = practical_splits::<4>(old.near, old_far.min(shadow_distance));
+                let old_moon_splits = practical_splits::<2>(old.near, old_far.min(shadow_distance));
                 let (new_splits, new_moon_splits) = cascade_splits(new, shadow_distance);
 
                 for (o, n) in old_splits.iter().zip(&new_splits) {

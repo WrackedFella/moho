@@ -86,7 +86,7 @@ struct App {
     cut_face_material_idx: u32,
     cut_caps: app::cut_caps::CutCaps,
     view_level: app::view_level::ViewLevel,
-    camera: (glam::Mat4, glam::Mat4, glam::Vec3),
+    camera: moho_render_api::ViewCamera,
 
     // Light propagation system (owns the voxel grid internally)
     light_system: Option<flagstone_voxel::LightSystem>,

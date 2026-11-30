@@ -12,6 +12,7 @@ mod materials;
 pub use materials::MaterialTable;
 mod scene;
 pub use moho_render_api::LightDesc;
+pub use moho_render_api::{Lens, ViewCamera};
 pub use scene::Scene;
 mod gpu_types;
 mod sky;
@@ -154,10 +155,9 @@ pub trait RendererBackend {
     /// Begin a new frame: uploads the camera, culls/updates dynamic lights,
     /// updates shadow matrices, and acquires the swapchain surface texture.
     /// Must be called once before any `enqueue_draw` calls for the frame.
-    fn begin_frame(
-        &mut self,
-        camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-    ) -> Result<(), FrameError>;
+    ///
+    /// The renderer builds the projection from `camera.lens` and its own surface aspect.
+    fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), FrameError>;
     /// Queue a previously-registered mesh for drawing this frame with the
     /// given instances. Must be called after `begin_frame` and before
     /// `submit_frame`.
@@ -201,6 +201,10 @@ pub trait RendererBackend {
 
     /// Set SSAO quality level.
     fn set_ssao_quality(&mut self, quality: u8);
+
+    /// Set how far from the camera, in metres, cascaded shadows reach. The renderer limits it
+    /// to `(0, SHADOW_DISTANCE]`; it starts at `SHADOW_DISTANCE`. No-op by default.
+    fn set_shadow_distance(&mut self, _metres: f32) {}
 
     /// Set the provider of UI paint data, pulled in `submit_frame` and drawn
     /// over the scene; `None` clears it. No-op by default.
@@ -301,11 +305,11 @@ impl RendererBackend for Renderer<'_> {
     fn unregister_mesh(&mut self, mesh: u32) {
         self.unregister_mesh(mesh);
     }
-    fn begin_frame(
-        &mut self,
-        camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-    ) -> Result<(), FrameError> {
+    fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), FrameError> {
         self.begin_frame(camera)
+    }
+    fn set_shadow_distance(&mut self, metres: f32) {
+        self.set_shadow_distance(metres);
     }
     fn enqueue_draw(&mut self, mesh: u32, instances: &[moho_render_api::InstanceGpu]) {
         self.enqueue_draw(mesh, instances);

@@ -1,6 +1,7 @@
 //! Turns a screen point into a world ray, and a world point into a screen point.
 
 use glam::{Mat4, UVec2, Vec2, Vec3};
+use moho_render_api::ViewCamera;
 
 /// A half-line in world space.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -10,14 +11,35 @@ pub struct Ray {
     pub direction: Vec3,
 }
 
+/// The camera's projection for a viewport of the given `aspect`, or `None` when the lens
+/// cannot make one (a field of view outside `(0, pi)`, a near plane that is not positive, or
+/// a non-finite value).
+fn projection_of(camera: &ViewCamera, aspect: f32) -> Option<Mat4> {
+    let lens = camera.lens;
+    let usable = lens.vertical_fov > 0.0
+        && lens.vertical_fov < std::f32::consts::PI
+        && lens.near > 0.0
+        && lens.near.is_finite()
+        && aspect.is_finite()
+        && aspect > 0.0;
+    usable.then(|| lens.projection(aspect))
+}
+
 /// The world ray through `point`, in physical pixels from the top-left of a `viewport`.
 ///
-/// `proj` must map depth to `0..1` (`glam::camera::rh::proj::directx`).
+/// The ray starts on the near plane (depth 1) and runs along the view ray through `point`.
 /// Returns `None` for a zero-sized viewport or non-finite input.
-pub fn screen_ray(view: Mat4, proj: Mat4, viewport: UVec2, point: Vec2) -> Option<Ray> {
+pub fn screen_ray(camera: &ViewCamera, viewport: UVec2, point: Vec2) -> Option<Ray> {
     if viewport.cmpeq(UVec2::ZERO).any() {
         return None;
     }
+    let proj = projection_of(camera, viewport.x as f32 / viewport.y as f32)?;
+    ray_through(camera.view, proj, viewport, point)
+}
+
+/// [`screen_ray`] for explicit matrices, with `proj` mapping the near plane to depth 1 and
+/// infinity to 0.
+fn ray_through(view: Mat4, proj: Mat4, viewport: UVec2, point: Vec2) -> Option<Ray> {
     let view_proj = proj * view;
     if !view_proj.is_finite() {
         return None;
@@ -28,9 +50,9 @@ pub fn screen_ray(view: Mat4, proj: Mat4, viewport: UVec2, point: Vec2) -> Optio
     }
     let ndc_x = point.x / viewport.x as f32 * 2.0 - 1.0;
     let ndc_y = 1.0 - point.y / viewport.y as f32 * 2.0;
-    let near = inverse.project_point3(Vec3::new(ndc_x, ndc_y, 0.0));
-    let far = inverse.project_point3(Vec3::new(ndc_x, ndc_y, 1.0));
-    let direction = (far - near).try_normalize()?;
+    let near = inverse.project_point3(Vec3::new(ndc_x, ndc_y, 1.0));
+    let ahead = inverse.project_point3(Vec3::new(ndc_x, ndc_y, 0.5));
+    let direction = (ahead - near).try_normalize()?;
     Some(Ray {
         origin: near,
         direction,
@@ -41,11 +63,11 @@ pub fn screen_ray(view: Mat4, proj: Mat4, viewport: UVec2, point: Vec2) -> Optio
 /// points for a HUD), from its top left, y down.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum ScreenPoint {
-    /// In front of the camera, inside the view and between the near and far planes.
+    /// In front of the camera, inside the view and past the near plane.
     OnScreen(Vec2),
-    /// In front of the camera's plane but outside the view: beside it, nearer than
-    /// near or beyond far. The point is where it would land; it may lie off the
-    /// viewport.
+    /// In front of the camera's plane but outside the view: beside it or nearer than
+    /// near. There is no far plane, so no point is too far. The point is where it would
+    /// land; it may lie off the viewport.
     OffScreen(Vec2),
     /// On or behind the camera's plane: no screen point.
     Behind,
@@ -53,9 +75,8 @@ pub enum ScreenPoint {
 
 /// Where `world` lands in a `viewport`, the inverse of the mapping in [`screen_ray`].
 ///
-/// `proj` must map depth to `0..1` (`glam::camera::rh::proj::directx`). `viewport`
-/// is in the units the result is wanted in (logical points for a HUD) and may be
-/// fractional.
+/// `viewport` is in the units the result is wanted in (logical points for a HUD) and
+/// may be fractional.
 ///
 /// Pass the camera that is drawn, not the simulated one: an interpolated camera
 /// differs from the last simulated one, and a mark projected with the latter lags
@@ -63,10 +84,17 @@ pub enum ScreenPoint {
 ///
 /// Returns `None` for a viewport side that is not finite and positive, or for
 /// non-finite input.
-pub fn world_to_screen(view: Mat4, proj: Mat4, viewport: Vec2, world: Vec3) -> Option<ScreenPoint> {
+pub fn world_to_screen(camera: &ViewCamera, viewport: Vec2, world: Vec3) -> Option<ScreenPoint> {
     if !viewport.is_finite() || viewport.cmple(Vec2::ZERO).any() {
         return None;
     }
+    let proj = projection_of(camera, viewport.x / viewport.y)?;
+    screen_point(camera.view, proj, viewport, world)
+}
+
+/// [`world_to_screen`] for explicit matrices, with `proj` mapping the near plane to depth 1
+/// and infinity to 0.
+fn screen_point(view: Mat4, proj: Mat4, viewport: Vec2, world: Vec3) -> Option<ScreenPoint> {
     // A non-finite `view`, `proj` or `world` makes `clip` non-finite: NaN and infinity
     // survive the products and sums, even against a zero.
     let clip = proj * view * world.extend(1.0);
@@ -92,21 +120,28 @@ pub fn world_to_screen(view: Mat4, proj: Mat4, viewport: Vec2, world: Vec3) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
+    use glam::camera::rh::view::look_at_mat4;
+    use moho_render_api::Lens;
     use proptest::prelude::*;
 
     const NEAR: f32 = 0.1;
-    const FAR: f32 = 500.0;
     const FOV_Y: f32 = std::f32::consts::FRAC_PI_3;
+    const LENS: Lens = Lens {
+        vertical_fov: FOV_Y,
+        near: NEAR,
+    };
 
-    fn camera(eye: Vec3, forward: Vec3, viewport: UVec2) -> (Mat4, Mat4) {
-        let view = look_at_mat4(eye, eye + forward, Vec3::Y);
-        let aspect = viewport.x as f32 / viewport.y as f32;
-        (view, perspective(FOV_Y, aspect, NEAR, FAR))
+    fn camera(eye: Vec3, forward: Vec3) -> ViewCamera {
+        ViewCamera {
+            view: look_at_mat4(eye, eye + forward, Vec3::Y),
+            eye,
+            lens: LENS,
+        }
     }
 
-    fn pixel_of(world: Vec3, view: Mat4, proj: Mat4, viewport: UVec2) -> Vec2 {
-        let ndc = (proj * view).project_point3(world);
+    fn pixel_of(world: Vec3, camera: &ViewCamera, viewport: UVec2) -> Vec2 {
+        let aspect = viewport.x as f32 / viewport.y as f32;
+        let ndc = (camera.lens.projection(aspect) * camera.view).project_point3(world);
         Vec2::new(
             (ndc.x + 1.0) * 0.5 * viewport.x as f32,
             (1.0 - ndc.y) * 0.5 * viewport.y as f32,
@@ -122,9 +157,9 @@ mod tests {
         let viewport = UVec2::new(1280, 720);
         let eye = Vec3::new(1.0, 2.0, 3.0);
         let forward = Vec3::new(0.3, -0.2, -1.0).normalize();
-        let (view, proj) = camera(eye, forward, viewport);
+        let camera = camera(eye, forward);
 
-        let ray = screen_ray(view, proj, viewport, Vec2::new(640.0, 360.0)).expect("ray");
+        let ray = screen_ray(&camera, viewport, Vec2::new(640.0, 360.0)).expect("ray");
 
         assert!(
             ray.direction.distance(forward) < 1e-4,
@@ -138,7 +173,7 @@ mod tests {
         let viewport = UVec2::new(1280, 720);
         let eye = Vec3::new(-4.0, 1.5, 8.0);
         let forward = Vec3::new(-0.4, -0.1, -1.0).normalize();
-        let (view, proj) = camera(eye, forward, viewport);
+        let camera = camera(eye, forward);
         let half_height = (FOV_Y * 0.5).tan();
         let half_width = half_height * 1280.0 / 720.0;
         let corners = [
@@ -161,8 +196,9 @@ mod tests {
         ];
 
         for (point, view_space_edge) in corners {
-            let ray = screen_ray(view, proj, viewport, point).expect("ray");
-            let expected = view
+            let ray = screen_ray(&camera, viewport, point).expect("ray");
+            let expected = camera
+                .view
                 .inverse()
                 .transform_vector3(view_space_edge)
                 .normalize();
@@ -180,14 +216,14 @@ mod tests {
         let viewport = UVec2::new(1280, 720);
         let eye = Vec3::new(10.0, 20.0, -5.0);
         let forward = Vec3::new(1.0, -0.5, 0.2).normalize();
-        let (view, proj) = camera(eye, forward, viewport);
+        let camera = camera(eye, forward);
 
         for point in [
             Vec2::new(640.0, 360.0),
             Vec2::new(0.0, 0.0),
             Vec2::new(1280.0, 720.0),
         ] {
-            let ray = screen_ray(view, proj, viewport, point).expect("ray");
+            let ray = screen_ray(&camera, viewport, point).expect("ray");
             let offset = ray.origin - eye;
 
             assert!(
@@ -216,15 +252,16 @@ mod tests {
                 pitch.sin(),
                 -yaw.cos() * pitch.cos(),
             );
-            let (view, proj) = camera(eye, forward, viewport);
+            let camera = camera(eye, forward);
             let half_height = (FOV_Y * 0.5).tan() * depth;
             let half_width = half_height * 1280.0 / 720.0;
-            let world = view
+            let world = camera
+                .view
                 .inverse()
                 .transform_point3(Vec3::new(ndc_x * half_width, ndc_y * half_height, -depth));
-            let pixel = pixel_of(world, view, proj, viewport);
+            let pixel = pixel_of(world, &camera, viewport);
 
-            let ray = screen_ray(view, proj, viewport, pixel).expect("ray");
+            let ray = screen_ray(&camera, viewport, pixel).expect("ray");
 
             let miss = distance_to_line(ray, world) / world.distance(eye);
             prop_assert!(miss < 1e-3, "missed by {miss} relative");
@@ -237,18 +274,16 @@ mod tests {
         let eye = Vec3::new(2.0, 3.0, 4.0);
         let forward = Vec3::new(0.1, -0.3, -1.0).normalize();
         let world = eye + view_offset(forward, Vec3::new(0.5, 0.3, -10.0));
-        let sixteen_by_nine = UVec2::new(1280, 720);
+        let camera = camera(eye, forward);
 
-        for (viewport, projected_for) in [
-            (UVec2::new(1280, 720), UVec2::new(1280, 720)),
-            (UVec2::new(2560, 1440), UVec2::new(2560, 1440)),
-            (UVec2::new(1000, 1000), UVec2::new(1000, 1000)),
-            (UVec2::new(1000, 1000), sixteen_by_nine),
+        for viewport in [
+            UVec2::new(1280, 720),
+            UVec2::new(2560, 1440),
+            UVec2::new(1000, 1000),
         ] {
-            let (view, proj) = camera(eye, forward, projected_for);
-            let pixel = pixel_of(world, view, proj, viewport);
+            let pixel = pixel_of(world, &camera, viewport);
 
-            let ray = screen_ray(view, proj, viewport, pixel).expect("ray");
+            let ray = screen_ray(&camera, viewport, pixel).expect("ray");
 
             assert!((ray.direction.length() - 1.0).abs() < 1e-4, "{viewport:?}");
             let miss = distance_to_line(ray, world) / world.distance(eye);
@@ -264,11 +299,11 @@ mod tests {
 
     #[test]
     fn zero_viewport_has_no_ray() {
-        let (view, proj) = camera(Vec3::ZERO, Vec3::NEG_Z, UVec2::new(1280, 720));
+        let camera = camera(Vec3::ZERO, Vec3::NEG_Z);
 
         for viewport in [UVec2::new(0, 720), UVec2::new(1280, 0), UVec2::ZERO] {
             assert_eq!(
-                screen_ray(view, proj, viewport, Vec2::new(10.0, 10.0)),
+                screen_ray(&camera, viewport, Vec2::new(10.0, 10.0)),
                 None,
                 "{viewport:?}"
             );
@@ -278,29 +313,44 @@ mod tests {
     #[test]
     fn non_finite_point_has_no_ray() {
         let viewport = UVec2::new(1280, 720);
-        let (view, proj) = camera(Vec3::ZERO, Vec3::NEG_Z, viewport);
+        let good = camera(Vec3::ZERO, Vec3::NEG_Z);
         let inside = Vec2::new(10.0, 10.0);
-        let mut nan_view = view;
-        nan_view.w_axis.x = f32::NAN;
-        let mut nan_proj = proj;
-        nan_proj.x_axis.x = f32::NAN;
+        let mut nan_view = good;
+        nan_view.view.w_axis.x = f32::NAN;
+        let mut nan_near = good;
+        nan_near.lens.near = f32::NAN;
+        let mut flat_fov = good;
+        flat_fov.lens.vertical_fov = 0.0;
         let cases = [
-            ("NaN point", view, proj, Vec2::new(f32::NAN, 10.0)),
-            ("infinite point", view, proj, Vec2::new(10.0, f32::INFINITY)),
-            ("NaN view", nan_view, proj, inside),
-            ("NaN projection", view, nan_proj, inside),
-            ("singular projection", view, Mat4::ZERO, inside),
+            ("NaN point", good, Vec2::new(f32::NAN, 10.0)),
+            ("infinite point", good, Vec2::new(10.0, f32::INFINITY)),
+            ("NaN view", nan_view, inside),
+            ("NaN near plane", nan_near, inside),
+            ("zero field of view", flat_fov, inside),
         ];
 
-        for (name, view, proj, point) in cases {
-            assert_eq!(screen_ray(view, proj, viewport, point), None, "{name}");
+        for (name, camera, point) in cases {
+            assert_eq!(screen_ray(&camera, viewport, point), None, "{name}");
+        }
+        let proj = good.lens.projection(1280.0 / 720.0);
+        let mut nan_proj = proj;
+        nan_proj.x_axis.x = f32::NAN;
+        for (name, proj) in [
+            ("NaN projection", nan_proj),
+            ("singular projection", Mat4::ZERO),
+        ] {
+            assert_eq!(
+                ray_through(good.view, proj, viewport, inside),
+                None,
+                "{name}"
+            );
         }
     }
 
     const VIEWPORT: UVec2 = UVec2::new(1280, 720);
 
-    fn along_z() -> (Mat4, Mat4) {
-        camera(Vec3::ZERO, Vec3::Z, VIEWPORT)
+    fn along_z() -> ViewCamera {
+        camera(Vec3::ZERO, Vec3::Z)
     }
 
     fn viewport_vec() -> Vec2 {
@@ -327,19 +377,20 @@ mod tests {
                 pitch.sin(),
                 -yaw.cos() * pitch.cos(),
             );
-            let (view, proj) = camera(eye, forward, VIEWPORT);
+            let camera = camera(eye, forward);
             let half_height = (FOV_Y * 0.5).tan() * depth;
             let half_width = half_height * 1280.0 / 720.0;
-            let world = view
+            let world = camera
+                .view
                 .inverse()
                 .transform_point3(Vec3::new(ndc_x * half_width, ndc_y * half_height, -depth));
 
-            let projected = world_to_screen(view, proj, viewport_vec(), world);
+            let projected = world_to_screen(&camera, viewport_vec(), world);
 
             let Some(ScreenPoint::OnScreen(point)) = projected else {
                 return Err(TestCaseError::fail(format!("not on screen: {projected:?}")));
             };
-            let ray = screen_ray(view, proj, VIEWPORT, point).expect("ray");
+            let ray = screen_ray(&camera, VIEWPORT, point).expect("ray");
             let miss = distance_to_line(ray, world) / world.distance(eye);
             prop_assert!(miss < 1e-3, "missed by {miss} relative");
         }
@@ -347,11 +398,11 @@ mod tests {
 
     #[test]
     fn a_point_ahead_inside_the_view_is_on_screen() {
-        let (view, proj) = along_z();
+        let camera = along_z();
         let world = Vec3::new(1.0, 1.0, 10.0);
-        let expected = pixel_of(world, view, proj, VIEWPORT);
+        let expected = pixel_of(world, &camera, VIEWPORT);
 
-        let projected = world_to_screen(view, proj, viewport_vec(), world);
+        let projected = world_to_screen(&camera, viewport_vec(), world);
 
         match projected {
             Some(ScreenPoint::OnScreen(point)) => {
@@ -367,11 +418,10 @@ mod tests {
         // and the half width 10.264; the camera's right is -X looking along +Z. The point has
         // ndc (-0.5, 0.5), so it lands a quarter across and a quarter down: (160, 90).
         let viewport = Vec2::new(640.0, 360.0);
-        let view = look_at_mat4(Vec3::ZERO, Vec3::Z, Vec3::Y);
-        let proj = perspective(FOV_Y, 16.0 / 9.0, NEAR, FAR);
+        let camera = along_z();
         let world = Vec3::new(5.132, 2.887, 10.0);
 
-        let projected = world_to_screen(view, proj, viewport, world);
+        let projected = world_to_screen(&camera, viewport, world);
 
         match projected {
             Some(ScreenPoint::OnScreen(point)) => assert!(
@@ -384,21 +434,19 @@ mod tests {
 
     #[test]
     fn a_point_ahead_outside_the_view_is_off_screen() {
-        let (view, proj) = along_z();
+        let camera = along_z();
         let beside = Vec3::new(100.0, 0.0, 10.0);
         let above = Vec3::new(0.0, 100.0, 10.0);
-        let beyond_far = Vec3::new(0.0, 0.0, FAR + 100.0);
         let nearer_than_near = Vec3::new(0.0, 0.0, NEAR * 0.5);
 
         for (name, world) in [
             ("beside", beside),
             ("above", above),
-            ("beyond far", beyond_far),
             ("nearer than near", nearer_than_near),
         ] {
-            let expected = pixel_of(world, view, proj, VIEWPORT);
+            let expected = pixel_of(world, &camera, VIEWPORT);
 
-            let projected = world_to_screen(view, proj, viewport_vec(), world);
+            let projected = world_to_screen(&camera, viewport_vec(), world);
 
             match projected {
                 Some(ScreenPoint::OffScreen(point)) => {
@@ -411,7 +459,7 @@ mod tests {
 
     #[test]
     fn a_point_behind_the_camera_is_behind() {
-        let (view, proj) = along_z();
+        let camera = along_z();
 
         for (name, world) in [
             ("behind", Vec3::new(0.0, 0.0, -5.0)),
@@ -420,7 +468,7 @@ mod tests {
             ("at the eye", Vec3::ZERO),
         ] {
             assert_eq!(
-                world_to_screen(view, proj, viewport_vec(), world),
+                world_to_screen(&camera, viewport_vec(), world),
                 Some(ScreenPoint::Behind),
                 "{name}"
             );
@@ -429,74 +477,60 @@ mod tests {
 
     #[test]
     fn a_bad_viewport_or_non_finite_input_projects_to_none() {
-        let (view, proj) = along_z();
+        let camera = along_z();
         let world = Vec3::new(0.0, 0.0, 10.0);
-        let mut nan_view = view;
-        nan_view.w_axis.x = f32::NAN;
-        let mut nan_proj = proj;
-        nan_proj.x_axis.x = f32::NAN;
+        let mut nan_view = camera;
+        nan_view.view.w_axis.x = f32::NAN;
+        let mut nan_near = camera;
+        nan_near.lens.near = f32::NAN;
         let good = viewport_vec();
         let cases = [
-            ("zero width", view, proj, Vec2::new(0.0, 720.0), world),
-            ("zero height", view, proj, Vec2::new(1280.0, 0.0), world),
-            (
-                "negative width",
-                view,
-                proj,
-                Vec2::new(-1280.0, 720.0),
-                world,
-            ),
-            (
-                "negative height",
-                view,
-                proj,
-                Vec2::new(1280.0, -720.0),
-                world,
-            ),
-            ("NaN width", view, proj, Vec2::new(f32::NAN, 720.0), world),
-            ("NaN height", view, proj, Vec2::new(1280.0, f32::NAN), world),
+            ("zero width", camera, Vec2::new(0.0, 720.0), world),
+            ("zero height", camera, Vec2::new(1280.0, 0.0), world),
+            ("negative width", camera, Vec2::new(-1280.0, 720.0), world),
+            ("negative height", camera, Vec2::new(1280.0, -720.0), world),
+            ("NaN width", camera, Vec2::new(f32::NAN, 720.0), world),
+            ("NaN height", camera, Vec2::new(1280.0, f32::NAN), world),
             (
                 "infinite width",
-                view,
-                proj,
+                camera,
                 Vec2::new(f32::INFINITY, 720.0),
                 world,
             ),
             (
                 "infinite height",
-                view,
-                proj,
+                camera,
                 Vec2::new(1280.0, f32::INFINITY),
                 world,
             ),
-            (
-                "NaN world",
-                view,
-                proj,
-                good,
-                Vec3::new(f32::NAN, 0.0, 10.0),
-            ),
+            ("NaN world", camera, good, Vec3::new(f32::NAN, 0.0, 10.0)),
             (
                 "infinite world",
-                view,
-                proj,
+                camera,
                 good,
                 Vec3::new(0.0, f32::INFINITY, 10.0),
             ),
-            ("NaN view", nan_view, proj, good, world),
-            ("NaN projection", view, nan_proj, good, world),
+            ("NaN view", nan_view, good, world),
+            ("NaN near plane", nan_near, good, world),
         ];
 
-        for (name, view, proj, viewport, world) in cases {
-            assert_eq!(world_to_screen(view, proj, viewport, world), None, "{name}");
+        for (name, camera, viewport, world) in cases {
+            assert_eq!(world_to_screen(&camera, viewport, world), None, "{name}");
         }
+        let mut nan_proj = camera.lens.projection(16.0 / 9.0);
+        nan_proj.x_axis.x = f32::NAN;
+        assert_eq!(
+            screen_point(camera.view, nan_proj, good, world),
+            None,
+            "NaN projection"
+        );
     }
 
     #[test]
     fn the_view_volume_boundaries_are_on_screen_and_just_beyond_are_off() {
         // With identity matrices the world point is the ndc point (w stays 1).
         let on = |x: f32, y: f32, z: f32| {
-            world_to_screen(
+            screen_point(
                 Mat4::IDENTITY,
                 Mat4::IDENTITY,
                 viewport_vec(),
@@ -545,7 +579,7 @@ mod tests {
             glam::Vec4::ZERO,
         );
 
-        let projected = world_to_screen(Mat4::IDENTITY, proj, viewport_vec(), Vec3::splat(0.5));
+        let projected = screen_point(Mat4::IDENTITY, proj, viewport_vec(), Vec3::splat(0.5));
 
         match projected {
             None | Some(ScreenPoint::Behind) => {}
@@ -556,13 +590,27 @@ mod tests {
     }
 
     #[test]
+    fn a_far_point_at_5_km_is_on_screen() {
+        let camera = along_z();
+
+        let projected = world_to_screen(&camera, viewport_vec(), Vec3::new(0.0, 0.0, 5_000.0));
+
+        match projected {
+            Some(ScreenPoint::OnScreen(point)) => {
+                assert!(near(point, Vec2::new(640.0, 360.0)), "{point:?}");
+            }
+            other => panic!("expected OnScreen, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn a_point_on_the_view_axis_lands_on_the_viewport_centre() {
         let eye = Vec3::new(4.0, -2.0, 7.0);
         let forward = Vec3::new(0.3, 0.2, -1.0).normalize();
-        let (view, proj) = camera(eye, forward, VIEWPORT);
+        let camera = camera(eye, forward);
 
         for depth in [1.0, 20.0, 300.0] {
-            let projected = world_to_screen(view, proj, viewport_vec(), eye + forward * depth);
+            let projected = world_to_screen(&camera, viewport_vec(), eye + forward * depth);
 
             match projected {
                 Some(ScreenPoint::OnScreen(point)) => {

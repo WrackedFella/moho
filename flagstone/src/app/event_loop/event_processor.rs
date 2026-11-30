@@ -207,7 +207,7 @@ impl EventProcessor {
         let Some(possessed) = app.possessed.and_then(|id| app.crew.get_mut(id)) else {
             return;
         };
-        let (view_matrix, _, _) = app.camera;
+        let view_matrix = app.camera.view;
         let camera_pos = view_matrix.inverse().col(3).truncate();
         let forward = -view_matrix.inverse().col(2).truncate().normalize();
 
@@ -429,7 +429,7 @@ fn parse_light_color(args: Option<&str>) -> glam::Vec3 {
 /// Spawn `kind` where the camera is aimed. Does nothing without a light system,
 /// which owns the voxel grid the aim raycast needs.
 fn spawn_entity(app: &mut App, kind: &str, args: Option<&str>) {
-    let (origin, forward) = spawn_ray(&app.camera.0);
+    let (origin, forward) = spawn_ray(&app.camera.view);
     let Some(light_system) = app.light_system.as_mut() else {
         return;
     };
@@ -580,7 +580,7 @@ mod tests {
 
     /// Where a console spawn lands when the raycast hits nothing.
     fn fallback_spawn_pos(app: &App) -> glam::Vec3 {
-        let camera_to_world = app.camera.0.inverse();
+        let camera_to_world = app.camera.view.inverse();
         let camera_pos = camera_to_world.col(3).truncate();
         let forward = -camera_to_world.col(2).truncate().normalize();
         camera_pos + forward * SPAWN_FALLBACK_DISTANCE
@@ -725,7 +725,7 @@ mod tests {
         app.possessed_pawn_mut()
             .select_slot(flagstone_game::pawn::TOOL_SLOT);
         // Identity rotation: the camera looks down -Z from just in front of the wall.
-        app.camera.0 = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
+        app.camera.view = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
         let aimed = flagstone_voxel::BlockPos::new(4, 70, 3);
         let grid = app
             .light_system
@@ -774,7 +774,7 @@ mod tests {
         app.possessed_pawn_mut()
             .select_slot(flagstone_game::pawn::TOOL_SLOT);
         // The camera looks down -Z at block (16, 70, 3): local x 0 of chunk (1, 4, 0).
-        app.camera.0 = glam::Mat4::from_translation(glam::Vec3::new(16.5, 70.5, 6.5)).inverse();
+        app.camera.view = glam::Mat4::from_translation(glam::Vec3::new(16.5, 70.5, 6.5)).inverse();
         let grid = app
             .light_system
             .as_mut()
@@ -823,7 +823,7 @@ mod tests {
             .set_camera_mode(flagstone_game::controller::CameraMode::FirstPerson);
         app.possessed_pawn_mut()
             .select_slot(flagstone_game::pawn::TOOL_SLOT);
-        app.camera.0 = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
+        app.camera.view = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
         let grid = app
             .light_system
             .as_mut()
@@ -1045,7 +1045,7 @@ mod tests {
         app.possessed_pawn_mut()
             .select_slot(flagstone_game::pawn::TOOL_SLOT);
         // Identity rotation: the camera looks down -Z from just in front of the wall.
-        app.camera.0 = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
+        app.camera.view = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
         let aimed = flagstone_voxel::BlockPos::new(4, 70, 3);
         let grid = app
             .light_system
@@ -1637,7 +1637,7 @@ mod tests {
             .set_camera_mode(flagstone_game::controller::CameraMode::FirstPerson);
         app.possessed_pawn_mut()
             .select_slot(flagstone_game::pawn::TOOL_SLOT);
-        app.camera.0 = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
+        app.camera.view = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
         let grid = app
             .light_system
             .as_mut()

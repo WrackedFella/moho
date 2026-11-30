@@ -429,10 +429,7 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            _camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-        ) -> Result<(), FrameError> {
+        fn begin_frame(&mut self, _camera: moho_renderer::ViewCamera) -> Result<(), FrameError> {
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}

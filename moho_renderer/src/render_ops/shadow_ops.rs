@@ -15,13 +15,15 @@ use wgpu::{Buffer, CommandEncoder, Queue};
 /// * `shadow_system` - Shadow system containing buffers and state
 /// * `queue` - WGPU queue for buffer writes
 /// * `view_mat` - World-to-view matrix of the camera
-/// * `proj_mat` - Projection matrix of the camera
+/// * `lens` - Lens of the camera
+/// * `aspect` - Width over height of the surface
 /// * `cut` - View-height cut, from `view_height_uniform`
 pub fn update_shadow_matrices(
     shadow_system: &mut ShadowSystem,
     queue: &Queue,
     view_mat: Mat4,
-    proj_mat: Mat4,
+    lens: moho_render_api::Lens,
+    aspect: f32,
     cut: f32,
 ) {
     let lighting = &shadow_system.current_lighting;
@@ -39,7 +41,7 @@ pub fn update_shadow_matrices(
     );
 
     let shadow_gpu = with_view_height(
-        shadow_system.update_cascades(sun_dir, moon_dir, view_mat, proj_mat),
+        shadow_system.update_cascades(sun_dir, moon_dir, view_mat, lens, aspect),
         cut,
     );
 

@@ -14,9 +14,30 @@ pub struct Lens {
 
 impl Lens {
     /// The view projection for a viewport of the given `aspect` (width over height).
+    ///
+    /// # Panics
+    /// In debug builds, when the field of view is outside `(0, pi)`, the near plane is not
+    /// positive, or `aspect` is not finite and positive.
     pub fn projection(self, aspect: f32) -> Mat4 {
-        let _ = (self, aspect);
-        todo!("Lens::projection")
+        debug_assert!(
+            self.vertical_fov > 0.0 && self.vertical_fov < std::f32::consts::PI,
+            "vertical field of view must be inside (0, pi): {}",
+            self.vertical_fov
+        );
+        debug_assert!(
+            self.near > 0.0,
+            "near plane must be positive: {}",
+            self.near
+        );
+        debug_assert!(
+            aspect.is_finite() && aspect > 0.0,
+            "aspect must be finite and positive: {aspect}"
+        );
+        glam::camera::rh::proj::directx::perspective_infinite_reverse(
+            self.vertical_fov,
+            aspect,
+            self.near,
+        )
     }
 }
 
@@ -191,6 +212,28 @@ mod tests {
     #[should_panic(expected = "aspect must be finite and positive")]
     fn a_nan_aspect_is_refused() {
         let _ = lens().projection(f32::NAN);
+    }
+
+    #[test]
+    fn the_projection_matches_the_golden_infinite_reversed_matrix() {
+        // 45 degrees at 16:9 with a 0.1 m near plane, as the strategy camera draws.
+        let golden = Mat4::from_cols_array_2d(&[
+            [1.357_995, 0.0, 0.0, 0.0],
+            [0.0, 2.414_213_4, 0.0, 0.0],
+            [0.0, 0.0, 0.0, -1.0],
+            [0.0, 0.0, 0.1, 0.0],
+        ]);
+
+        let proj = Lens {
+            vertical_fov: 45.0_f32.to_radians(),
+            near: 0.1,
+        }
+        .projection(16.0 / 9.0);
+
+        assert!(
+            proj.abs_diff_eq(golden, 1e-5),
+            "actual {proj:?}\nexpected {golden:?}"
+        );
     }
 
     #[test]

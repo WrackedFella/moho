@@ -3,7 +3,7 @@ use crate::shadow::ShadowSystem;
 use crate::types::{
     DrawKey, GpuInstance, MeshEntry, NO_VERTEX_MATERIAL, Passes, Vertex, VertexSource,
 };
-use moho_render_api::WorldMesh;
+use moho_render_api::{ViewCamera, WorldMesh};
 use wgpu::util::DeviceExt;
 
 pub struct Renderer<'a> {
@@ -533,11 +533,11 @@ impl<'a> Renderer<'a> {
 
     /// Begin a new frame: uploads the camera, culls/updates dynamic lights,
     /// updates shadow matrices, and acquires the swapchain surface texture.
-    pub fn begin_frame(
-        &mut self,
-        camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-    ) -> Result<(), crate::FrameError> {
-        let (view_mat, proj_mat, cam_pos) = camera;
+    pub fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), crate::FrameError> {
+        let aspect = surface_aspect(self.config.width, self.config.height);
+        let view_mat = camera.view;
+        let proj_mat = camera.lens.projection(aspect);
+        let cam_pos = camera.eye;
         let cut = crate::gpu_types::view_height_uniform(self.view_height);
         crate::render_ops::camera_ops::update_camera_uniforms(
             &self.queue,
@@ -567,7 +567,8 @@ impl<'a> Renderer<'a> {
             &mut self.shadow,
             &self.queue,
             view_mat,
-            proj_mat,
+            camera.lens,
+            aspect,
             cut,
         );
 
@@ -745,6 +746,12 @@ impl<'a> Renderer<'a> {
             self.tone_map_enabled,
             self.bloom.intensity(),
         );
+    }
+
+    /// Reach the cascaded shadows over `metres` from the camera; see
+    /// [`ShadowSystem::set_shadow_distance`].
+    pub fn set_shadow_distance(&mut self, metres: f32) {
+        self.shadow.set_shadow_distance(metres);
     }
 
     pub fn set_ssao_quality(&mut self, quality: u8) {
@@ -1011,8 +1018,7 @@ pub(crate) fn world_mesh_channels<'a>(
 
 /// Width over height of a surface, with a zero side counted as one pixel.
 pub(crate) fn surface_aspect(width: u32, height: u32) -> f32 {
-    let _ = (width, height);
-    todo!("surface_aspect")
+    width.max(1) as f32 / height.max(1) as f32
 }
 
 #[cfg(test)]

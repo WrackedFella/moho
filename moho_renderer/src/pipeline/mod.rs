@@ -35,14 +35,15 @@ pub use shaders::{
 
 use crate::types::{GpuInstance, Vertex};
 
-/// Format of the main depth texture.
-pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
-/// Value the main depth texture is cleared to each frame.
-pub(crate) const DEPTH_CLEAR: f32 = 1.0;
+/// Format of the main depth texture: 32-bit float, reversed (near at 1, infinity at 0).
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Value the main depth texture is cleared to each frame: the far value.
+pub(crate) const DEPTH_CLEAR: f32 = 0.0;
 /// Depth test of the main pass.
-pub(crate) const DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::Less;
+pub(crate) const DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::Greater;
 /// Depth test of the skybox and markers, which draw at the cleared depth.
-pub(crate) const DEPTH_COMPARE_INCLUSIVE: wgpu::CompareFunction = wgpu::CompareFunction::LessEqual;
+pub(crate) const DEPTH_COMPARE_INCLUSIVE: wgpu::CompareFunction =
+    wgpu::CompareFunction::GreaterEqual;
 
 /// Per-vertex attributes of the main pipeline; order must match `types::Vertex`.
 pub const MAIN_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![

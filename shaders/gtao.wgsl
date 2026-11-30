@@ -82,8 +82,8 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     // Sample center depth using textureLoad (compute shader compatible)
     let center_depth = textureLoad(depth_texture, pixel_coord, 0);
     
-    // Skip skybox/far plane
-    if (center_depth >= 0.9999) {
+    // Skip skybox: depth is reversed, so the sky is at the cleared value 0
+    if (center_depth <= 0.0001) {
         textureStore(ao_output, pixel_coord, vec4<f32>(1.0));
         return;
     }
