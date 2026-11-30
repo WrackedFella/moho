@@ -1494,6 +1494,131 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_fade_longer_than_the_lifetime_shrinks_over_the_whole_lifetime() {
+        let mut rig = Rig::new();
+        let long_fade = mark_style(0.2, Duration::from_secs(10), Duration::from_secs(20));
+        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, long_fade);
+
+        let start = rig.frame(EYE);
+        rig.effects.advance(Duration::from_secs(5));
+        let middle = rig.frame(EYE);
+        rig.effects.advance(Duration::from_secs(5));
+        let gone = rig.frame(EYE);
+
+        assert_eq!(start.len(), 1);
+        assert!((x_axis(&start[0]).length() - 0.2).abs() < EPS);
+        assert_eq!(middle.len(), 1);
+        assert!((x_axis(&middle[0]).length() - 0.1).abs() < EPS);
+        assert!(gone.is_empty());
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn a_flash_at_the_eye_draws_finite_or_nothing_and_still_expires() {
+        let mut rig = Rig::new();
+        rig.effects.flash(EYE, 0.4, flash_style(0.4, ms(50)));
+
+        let drawn = rig.frame(EYE);
+
+        for instance in &drawn {
+            assert_finite(instance);
+        }
+        rig.effects.advance(ms(50));
+        assert!(rig.frame(EYE).is_empty());
+        assert_eq!(rig.effects.live(), 0, "it expires on schedule");
+    }
+
+    #[test]
+    fn lowering_quality_keeps_marks_and_a_new_one_replaces_the_oldest() {
+        let mut rig = Rig::new();
+        for i in 0..40u8 {
+            let at = Vec3::new(f32::from(i) * 10.0, 0.0, 0.0);
+            rig.effects.mark(at, Vec3::Y, 0.0, long_mark(0.2));
+        }
+        assert_eq!(rig.effects.live(), 40);
+
+        rig.effects.set_quality(1);
+        rig.effects
+            .mark(Vec3::new(1000.0, 0.0, 0.0), Vec3::Y, 0.0, long_mark(0.2));
+
+        assert_eq!(rig.effects.live(), 40, "does not grow");
+        let xs: Vec<f32> = rig
+            .frame(EYE)
+            .iter()
+            .map(|i| translation(i).x.round())
+            .collect();
+        assert!(!xs.contains(&0.0), "the oldest was dropped");
+        assert!(xs.contains(&1000.0));
+    }
+
+    #[test]
+    fn invalid_flashes_and_marks_are_refused() {
+        let mut rig = Rig::new();
+        let flash = flash_style(0.4, ms(50));
+        let mark = long_mark(0.2);
+
+        rig.effects.flash(Vec3::new(f32::NAN, 0.0, 0.0), 0.0, flash);
+        rig.effects.flash(Vec3::INFINITY, 0.0, flash);
+        rig.effects.flash(Vec3::ZERO, f32::NAN, flash);
+        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.0, ms(50)));
+        rig.effects
+            .flash(Vec3::ZERO, 0.0, flash_style(-1.0, ms(50)));
+        rig.effects
+            .flash(Vec3::ZERO, 0.0, flash_style(f32::NAN, ms(50)));
+        rig.effects
+            .flash(Vec3::ZERO, 0.0, flash_style(0.4, Duration::ZERO));
+        rig.effects.mark(Vec3::ZERO, Vec3::ZERO, 0.0, mark);
+        rig.effects
+            .mark(Vec3::ZERO, Vec3::new(f32::NAN, 1.0, 0.0), 0.0, mark);
+        rig.effects.mark(Vec3::NAN, Vec3::Y, 0.0, mark);
+        rig.effects.mark(Vec3::ZERO, Vec3::Y, f32::NAN, mark);
+        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, long_mark(0.0));
+        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, long_mark(-0.2));
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::ZERO, Duration::ZERO),
+        );
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn the_oldest_by_spawn_order_is_dropped_not_the_nearest_to_expiry() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(0);
+        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, long_mark(0.2));
+        rig.effects.set_quality(1);
+        rig.effects.flash(Vec3::NAN, 0.0, flash_style(0.4, ms(50)));
+        let long_lived = mark_style(0.2, Duration::from_secs(100), Duration::from_secs(1));
+        let short_lived = mark_style(0.2, Duration::from_secs(5), Duration::from_secs(1));
+        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, long_lived);
+        rig.effects
+            .mark(Vec3::new(10.0, 0.0, 0.0), Vec3::Y, 0.0, short_lived);
+        for i in 0..30u8 {
+            let at = Vec3::new(f32::from(i) * 10.0 + 100.0, 0.0, 0.0);
+            rig.effects.mark(at, Vec3::Y, 0.0, long_lived);
+        }
+        assert_eq!(rig.effects.live(), 32);
+        rig.effects.advance(Duration::from_secs(1));
+
+        rig.effects
+            .mark(Vec3::new(1000.0, 0.0, 0.0), Vec3::Y, 0.0, long_lived);
+
+        assert_eq!(rig.effects.live(), 32);
+        let xs: Vec<f32> = rig
+            .frame(EYE)
+            .iter()
+            .map(|i| translation(i).x.round())
+            .collect();
+        assert!(!xs.contains(&0.0), "the first spawned went");
+        assert!(xs.contains(&10.0), "the shorter-lived, later one stays");
+        assert!(xs.contains(&1000.0));
+    }
+
     fn unit_normal() -> impl Strategy<Value = Vec3> {
         prop_oneof![
             Just(Vec3::X),
