@@ -11196,6 +11196,241 @@ mod tests {
         );
     }
 
+    /// A command that turns the view by `yaw_delta` radians this tick.
+    fn swing(yaw_delta: f32) -> SearchlightCommand {
+        SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// The signed turn from yaw `before` to yaw `after`, in `(-PI, PI]`.
+    fn turned_by(before: f32, after: f32) -> f32 {
+        let wrapped = (after - before + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
+        wrapped - std::f32::consts::PI
+    }
+
+    /// The most the prone view turns in one tick, in radians.
+    fn prone_turn_per_tick() -> f32 {
+        crate::tuning::SHIPPED_STANCE.prone_turn_rate * DT
+    }
+
+    #[test]
+    fn a_fast_swing_prone_turns_at_most_the_prone_rate() {
+        let mut lying = prone_on(flat_floor());
+        let mut standing = settled_for_prone_on(flat_floor());
+        let (lying_before, standing_before) = (lying.player().yaw, standing.player().yaw);
+        let cap = prone_turn_per_tick();
+
+        lying.tick(&swing(1.5), DT);
+        standing.tick(&swing(1.5), DT);
+
+        let lying_turn = turned_by(lying_before, lying.player().yaw);
+        let standing_turn = turned_by(standing_before, standing.player().yaw);
+        assert!(
+            lying_turn > 0.0 && lying_turn <= cap + 1e-4,
+            "the lying view turned {lying_turn} rad, the cap is {cap}"
+        );
+        assert!(
+            (lying_turn - cap).abs() < 1e-4,
+            "a swing past the cap turns exactly the cap: {lying_turn} vs {cap}"
+        );
+        assert!(
+            (standing_turn - 1.5).abs() < 1e-3,
+            "a standing view turns freely, got {standing_turn}"
+        );
+    }
+
+    #[test]
+    fn a_near_half_turn_swing_prone_turns_the_prone_rate_to_the_left_and_right() {
+        let cap = prone_turn_per_tick();
+
+        for sign in [1.0, -1.0] {
+            let mut lying = prone_on(flat_floor());
+            let before = lying.player().yaw;
+
+            lying.tick(&swing(sign * 3.0), DT);
+
+            let turn = turned_by(before, lying.player().yaw);
+            assert!(
+                (turn - sign * cap).abs() < 1e-4,
+                "swing {sign}: turned {turn}, expected {}",
+                sign * cap
+            );
+        }
+    }
+
+    #[test]
+    fn a_slow_turn_prone_is_taken_whole() {
+        let mut lying = prone_on(flat_floor());
+        let before = lying.player().yaw;
+        let slow = prone_turn_per_tick() / 2.0;
+
+        lying.tick(&swing(slow), DT);
+
+        let turn = turned_by(before, lying.player().yaw);
+        assert!((turn - slow).abs() < 1e-5, "turned {turn}, asked {slow}");
+    }
+
+    #[test]
+    fn the_excess_of_a_prone_swing_is_dropped_not_carried() {
+        let mut lying = prone_on(flat_floor());
+        lying.tick(&swing(1.5), DT);
+        let after_swing = lying.player().yaw;
+
+        hold(&mut lying, &idle(), 30);
+
+        assert_eq!(lying.player().yaw, after_swing);
+    }
+
+    #[test]
+    fn a_fast_swing_during_the_prone_leg_turns_at_most_the_prone_rate() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.tick(&prone_press(), DT);
+        let cap = prone_turn_per_tick();
+
+        for _ in 0..10 {
+            let state = sim.player();
+            assert_ne!(state.from, state.stance, "the prone leg is not running");
+            let before = state.yaw;
+
+            sim.tick(&swing(1.5), DT);
+
+            let turn = turned_by(before, sim.player().yaw);
+            assert!(
+                (turn - cap).abs() < 1e-4,
+                "turned {turn} in the prone leg, the cap is {cap}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_fast_swing_prone_does_not_cap_the_pitch() {
+        let mut lying = prone_on(flat_floor());
+        let before = lying.player().pitch;
+        let command = SearchlightCommand {
+            movement: CharacterCommand {
+                pitch_delta: 0.3,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+
+        lying.tick(&command, DT);
+
+        let looked = (lying.player().pitch - before).abs();
+        assert!(
+            (looked - 0.3).abs() < 1e-4,
+            "the pitch moved {looked} of the 0.3 asked"
+        );
+    }
+
+    /// A crouched player on the prone tuning with a loaded rifle, at rest.
+    fn crouched_for_prone_with_a_rifle() -> SearchlightSim {
+        let mut sim = settled_for_prone_on(flat_floor());
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "pressing crouch never crouched the player"
+        );
+        sim.drain_feedback();
+        sim
+    }
+
+    fn fire_command() -> SearchlightCommand {
+        SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    #[test]
+    fn firing_during_the_prone_leg_spends_no_round() {
+        let mut sim = crouched_for_prone_with_a_rifle();
+        let rounds = sim.rifle().magazine().rounds();
+        let press_and_fire = SearchlightCommand {
+            prone: true,
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let mut feedback = Vec::new();
+
+        sim.tick(&press_and_fire, DT);
+        feedback.extend(sim.drain_feedback());
+        for _ in 0..30 {
+            sim.tick(&fire_command(), DT);
+            feedback.extend(sim.drain_feedback());
+        }
+
+        let state = sim.player();
+        assert_ne!(state.from, state.stance, "the prone leg had ended");
+        assert_eq!(state.stance, moho_physics::Stance::Prone);
+        assert_eq!(sim.rifle().magazine().rounds(), rounds);
+        assert!(
+            feedback.is_empty(),
+            "a refused pull gives no feedback: {feedback:?}"
+        );
+    }
+
+    #[test]
+    fn firing_during_the_crouch_leg_spends_no_round() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        sim.drain_feedback();
+        let rounds = sim.rifle().magazine().rounds();
+        let crouch_and_fire = SearchlightCommand {
+            crouch: true,
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let mut feedback = Vec::new();
+
+        sim.tick(&crouch_and_fire, DT);
+        feedback.extend(sim.drain_feedback());
+        for _ in 0..5 {
+            sim.tick(&fire_command(), DT);
+            feedback.extend(sim.drain_feedback());
+        }
+
+        let state = sim.player();
+        assert_ne!(state.from, state.stance, "the crouch leg had ended");
+        assert_eq!(sim.rifle().magazine().rounds(), rounds);
+        assert!(
+            feedback.is_empty(),
+            "a refused pull gives no feedback: {feedback:?}"
+        );
+    }
+
+    #[test]
+    fn firing_once_the_prone_leg_settles_fires() {
+        let mut sim = crouched_for_prone_with_a_rifle();
+        sim.tick(&prone_press(), DT);
+        hold(&mut sim, &idle(), PRONE_TICKS + SETTLE_TICKS);
+        sim.drain_feedback();
+
+        sim.tick(&fire_command(), DT);
+
+        assert_eq!(sim.drain_feedback(), [Feedback::Fired]);
+    }
+
+    #[test]
+    fn firing_once_prone_fires() {
+        let mut sim = prone_on(flat_floor());
+        sim.drain_feedback();
+        let rounds = sim.rifle().magazine().rounds();
+
+        sim.tick(&fire_command(), DT);
+
+        assert_eq!(sim.drain_feedback(), [Feedback::Fired]);
+        assert_eq!(sim.rifle().magazine().rounds(), rounds - 1);
+    }
+
     /// The player at the origin behind a 1.4 m crate across z from 2 to 3 m, and an enemy 8 m
     /// ahead of the player facing the crate, not yet spawned.
     fn crate_scene() -> SearchlightSim {

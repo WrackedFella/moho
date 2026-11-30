@@ -4927,6 +4927,83 @@ mod tests {
         }
     }
 
+    /// [`turning_game`] on the shipped crouch and prone legs, with the player lain down and at
+    /// rest, or standing at rest when `lie_down` is false.
+    fn settled_turning_game(lie_down: bool) -> SearchlightGame {
+        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        config.move_settings.crouch_ticks = 18;
+        config.move_settings.prone_ticks = 42;
+        let mode = ArenaMode::without_waves(arena_with(&[], Vec3::ZERO, &[], &[]), config);
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        game.input_mut()
+            .set_look(moho_input::action_map::LookSettings {
+                look_per_count: 0.002,
+                smoothing: false,
+                invert_y: false,
+                acceleration: 0.0,
+            });
+        let clock = GameClock::default();
+        let mut ctx = EventContext::new(&clock, None, None);
+        game.event(&mut ctx, Event::Window(WindowEvent::Focused(true)));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let press = SearchlightCommand {
+            prone: lie_down,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &press);
+        for _ in 0..120 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        let state = game.sim().player();
+        assert_eq!(state.stance == moho_physics::Stance::Prone, lie_down);
+        assert_eq!(state.from, state.stance, "the legs have not settled");
+        game
+    }
+
+    /// The signed turn from yaw `before` to yaw `after`, in `(-PI, PI]`.
+    fn yaw_turned(before: f32, after: f32) -> f32 {
+        let wrapped = (after - before + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU);
+        wrapped - std::f32::consts::PI
+    }
+
+    #[test]
+    fn the_drawn_prone_view_never_turns_past_the_capped_tick() {
+        let cap = crate::tuning::SHIPPED_STANCE.prone_turn_rate / crate::TICK_HZ as f32;
+        let mut lying = settled_turning_game(true);
+        let mut standing = settled_turning_game(false);
+        let mut renderer = SettingsRenderer::default();
+        let mut standing_renderer = SettingsRenderer::default();
+        let start = lying.sim().player().yaw;
+        let standing_start = standing.sim().player().yaw;
+
+        mouse(&mut lying, 1500.0, 0.0);
+        mouse(&mut standing, 1500.0, 0.0);
+        let drawn = forward_of(draw_frame(&mut lying, &mut renderer));
+        let standing_drawn = forward_of(draw_frame(&mut standing, &mut standing_renderer));
+        tick_once(&mut lying);
+
+        let drawn_turn = yaw_turned(start, drawn.x.atan2(drawn.z));
+        let standing_turn = yaw_turned(standing_start, standing_drawn.x.atan2(standing_drawn.z));
+        let landed_turn = yaw_turned(start, lying.sim().player().yaw);
+        assert!(
+            drawn_turn.abs() <= cap + 1e-4,
+            "the drawn view turned {drawn_turn} rad, the tick takes {cap}"
+        );
+        assert!(
+            (drawn_turn.abs() - cap).abs() < 1e-4,
+            "the drawn view turned {drawn_turn} rad, not the capped {cap}"
+        );
+        assert!(
+            (drawn_turn - landed_turn).abs() < 1e-4,
+            "drawn {drawn_turn} rad, the tick landed {landed_turn}"
+        );
+        assert!(
+            standing_turn.abs() > 2.9,
+            "a standing view turns freely, drew {standing_turn}"
+        );
+    }
+
     #[test]
     fn a_shot_raises_the_drawn_view() {
         /// The frame `alpha` that pins a blend from a non-zero previous kick.
