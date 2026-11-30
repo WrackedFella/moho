@@ -156,8 +156,8 @@ def arm_to(side, hand_target, pole, spine_rot=IDENTITY, root=(0.0, 0.0, 0.0), pe
 
 # Wrist positions holding the rifle at the ready, model space when standing. GRIP_L is the
 # rifle's grip_l point when its grip_r sits at GRIP_R (see rifle.py).
-GRIP_R = (-0.10, 1.28, 0.22)
-GRIP_L = (-0.10, 1.31, 0.44)
+GRIP_R = (-0.04, 1.47, 0.257)
+GRIP_L = (-0.04, 1.40, 0.47)
 
 
 def hold_rifle(spine_deg=0.0, root=(0.0, 0.0, 0.0)):
@@ -235,7 +235,7 @@ CLIPS = (
     ("prone_idle", 2.0, 3, lambda t: prone()),
     ("crawl", 1.6, 9, lambda t: prone(arm_phase=t)),
     ("rifle_idle", 2.0, 5, lambda t: hold_rifle(1.0 * math.sin(2 * math.pi * t))),
-    ("rifle_walk", 1.0, 9, lambda t: merge(legs_walk(t, 25.0, 40.0), hold_rifle())),
+    ("rifle_walk", 1.0, 9, lambda t: merge(legs_walk(t, 10.0, 0.0), hold_rifle())),
     ("death", 1.2, 13, death),
 )
 AIRBORNE_OK = {"run"}   # a run has both feet off the ground between strides

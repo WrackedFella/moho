@@ -21,6 +21,7 @@ pub mod kit;
 pub mod launch;
 pub mod lean;
 pub mod levels;
+pub mod load_time;
 pub mod menu;
 pub mod menu_feed;
 pub mod mode;
