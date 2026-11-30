@@ -54,15 +54,13 @@ fn first_fit(
     cells_wide: usize,
     cells_high: usize,
 ) -> (usize, usize) {
-    let mut row = 0;
-    loop {
-        let free = (0..=columns - cells_wide)
-            .find(|&column| is_free(taken, column, row, cells_wide, cells_high));
-        if let Some(column) = free {
-            return (column, row);
-        }
-        row += 1;
-    }
+    (0..taken.len())
+        .find_map(|row| {
+            (0..=columns - cells_wide)
+                .find(|&column| is_free(taken, column, row, cells_wide, cells_high))
+                .map(|column| (column, row))
+        })
+        .unwrap_or((0, taken.len()))
 }
 
 /// Places every item of `items` on a grid `width` cells wide, biggest first, and returns one
