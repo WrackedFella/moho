@@ -10,6 +10,7 @@ use crate::TICK_HZ;
 use crate::colony::MineMarks;
 use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
 use crate::routing::{ROUTE_NODE_BUDGET, feet_cell, route, standable};
+use crate::selection::PAWN_HALF_EXTENTS;
 
 /// How close, horizontally, the feet must come to a waypoint's centre to have reached it.
 pub const ARRIVE_RADIUS: f32 = 0.35;
@@ -21,7 +22,7 @@ pub const STALL_TICKS: u32 = 120;
 pub const TURN_RATE: f32 = std::f32::consts::TAU;
 
 /// Height of the eye above the feet: the capsule's centre.
-pub const EYE_HEIGHT: f32 = 1.15;
+pub const EYE_HEIGHT: f32 = PAWN_HALF_EXTENTS.y;
 
 /// Where a pawn is: its feet and which way it faces (yaw 0 faces +Z, positive turns toward +X).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,6 +170,9 @@ fn claim_nearest(
     marks: &mut MineMarks,
     grid: &VoxelGrid,
 ) -> bool {
+    if marks.unclaimed().next().is_none() {
+        return false;
+    }
     let feet = feet_cell(pose.feet);
     let mut candidates: Vec<[i32; 3]> = marks
         .unclaimed()

@@ -39,6 +39,13 @@ impl Inventory {
         self.counts.iter().map(|(&id, &amount)| (id, amount))
     }
 
+    /// The counts as `(resource id, amount)`, ordered by resource id.
+    pub fn sorted(&self) -> Vec<(u32, u32)> {
+        let mut counts: Vec<(u32, u32)> = self.iter().collect();
+        counts.sort_by_key(|&(resource_id, _)| resource_id);
+        counts
+    }
+
     pub fn is_empty(&self) -> bool {
         self.counts.is_empty()
     }

@@ -3,8 +3,14 @@
 //! Handles per-tick game state updates and per-frame lighting and HUD data.
 
 use crate::App;
-use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk};
+use crate::app::event_loop::event_processor::{
+    lod_for_chunk, lod_player_chunk, publish_block_removal, publish_dig_cue,
+};
 use crate::app::input_state::Designation;
+use flagstone_game::controller::CameraMode;
+use flagstone_game::jobs::{self, EYE_HEIGHT, JobAction, Pose};
+use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::selection::PLAYER_PAWN;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -33,9 +39,6 @@ const STRATEGY_MOVE_SETTINGS: moho_physics::MoveSettings = moho_physics::MoveSet
     prone_ticks: 0,
     lean_ticks: 0,
 };
-
-/// Speed at which a pawn walks its job's route, m/s.
-const JOB_WALK_SPEED: f32 = MOVE_SPEED;
 
 /// How far, in metres, the job loop lifts the feet read off the capsule so a body resting
 /// a hair under its ground still stands in the right cell.
@@ -84,7 +87,7 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
-            if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
+            if app.simulation.camera_mode() == CameraMode::Isometric {
                 self.run_pawn_job(app, dt);
             }
         }
@@ -117,47 +120,44 @@ impl FrameProcessor {
             return;
         };
         // The capsule rests a hair above the ground; the slack keeps the feet in their own cell.
-        let feet = state.position - glam::Vec3::Y * flagstone_game::jobs::EYE_HEIGHT
-            + glam::Vec3::Y * FEET_SLACK;
-        let pose = flagstone_game::jobs::Pose {
+        let feet = state.position - glam::Vec3::Y * EYE_HEIGHT + glam::Vec3::Y * FEET_SLACK;
+        let pose = Pose {
             feet,
             yaw: state.yaw,
         };
 
-        let action = flagstone_game::jobs::step(
+        let action = jobs::step(
             &mut app.pawn,
-            flagstone_game::selection::PLAYER_PAWN,
+            PLAYER_PAWN,
             pose,
             &mut app.colony.marks,
             light_system.grid(),
         );
 
         match action {
-            flagstone_game::jobs::JobAction::Wait => {}
-            flagstone_game::jobs::JobAction::Walk { to } => {
-                let walk = flagstone_game::jobs::steer(pose, to);
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = jobs::steer(pose, to);
                 let command = moho_physics::CharacterCommand {
                     forward: walk.forward,
                     yaw_delta: walk.yaw_delta,
                     ..moho_physics::CharacterCommand::default()
                 };
-                let settings = moho_physics::MoveSettings {
-                    max_speed: JOB_WALK_SPEED,
-                    air_speed_cap: JOB_WALK_SPEED,
-                    ..STRATEGY_MOVE_SETTINGS
-                };
-                if let Some(moved) = app.physics.move_character(&command, &settings, dt) {
+                if let Some(moved) =
+                    app.physics
+                        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                {
                     app.simulation
                         .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
                 }
             }
-            flagstone_game::jobs::JobAction::Dig { aim, .. } => {
+            JobAction::Dig { aim, .. } => {
                 let eye = state.position;
                 let Some(outcome) = app.pawn.dig(
                     light_system.grid_mut(),
                     eye,
                     (aim - eye).normalize_or_zero(),
-                    flagstone_game::pawn::MINE_REACH,
+                    MINE_REACH,
                 ) else {
                     tracing::debug!(?aim, "Pawn dig found nothing solid within reach");
                     return;
@@ -165,8 +165,8 @@ impl FrameProcessor {
                 if let Some(yielded) = outcome.yield_ {
                     app.colony.stock.add(yielded.resource_id, yielded.amount);
                 }
-                crate::app::event_loop::event_processor::publish_block_removal(app, &outcome);
-                crate::app::event_loop::event_processor::publish_dig_cue(app, outcome.block_pos);
+                publish_block_removal(app, &outcome);
+                publish_dig_cue(app, outcome.block_pos);
             }
         }
     }
@@ -473,8 +473,7 @@ impl FrameProcessor {
             })
             .unwrap_or_default();
 
-        let mut hotbar: Vec<(u32, u32)> = app.pawn.inventory.iter().collect();
-        hotbar.sort_by_key(|(resource_id, _)| *resource_id);
+        let hotbar = app.pawn.inventory.sorted();
 
         // Only one tool exists today (`flagstone_game::tools::STARTING_TOOL`); the
         // label is a fixed string until a real tool-name lookup exists.
@@ -519,11 +518,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: {
-                let mut stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
-                stock.sort_by_key(|(resource_id, _)| *resource_id);
-                stock
-            },
+            colony_stock: app.colony.stock.sorted(),
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {

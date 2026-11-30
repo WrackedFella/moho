@@ -19,11 +19,7 @@ pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
 
 /// The cell holding `feet`, each axis floored.
 pub fn feet_cell(feet: Vec3) -> BlockPos {
-    BlockPos::new(
-        feet.x.floor() as i32,
-        feet.y.floor() as i32,
-        feet.z.floor() as i32,
-    )
+    feet.floor().as_ivec3()
 }
 
 /// Cells of air a standing pawn needs, feet up: the capsule is 2.3 m tall.
@@ -52,8 +48,7 @@ fn step_to(grid: &VoxelGrid, cell: BlockPos, side: BlockPos) -> Option<BlockPos>
 }
 
 fn manhattan(a: BlockPos, b: BlockPos) -> i32 {
-    let d = (a - b).abs();
-    d.x + d.y + d.z
+    (a - b).abs().element_sum()
 }
 
 /// The cheapest walk over standable cells from `start` to the first cell `is_goal`
