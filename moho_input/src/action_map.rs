@@ -162,6 +162,19 @@ pub struct ActionMap<A: Action> {
     press_pointer: Option<(f32, f32)>,
 }
 
+/// Caller-owned storage that `ActionMap::peek_tick` reuses, so previewing allocates nothing
+/// once warm.
+#[derive(Debug)]
+pub struct TickPreview<A: Action> {
+    copy: Option<ActionMap<A>>,
+}
+
+impl<A: Action> Default for TickPreview<A> {
+    fn default() -> Self {
+        Self { copy: None }
+    }
+}
+
 impl<A: Action> ActionMap<A> {
     /// Raw look: no smoothing.
     pub fn new(bindings: ActionBindings<A>, look_per_count: f32) -> Self {
@@ -297,7 +310,8 @@ impl<A: Action> ActionMap<A> {
     }
 
     /// The frame `end_tick` would return now; consumes nothing.
-    pub fn peek_tick(&self) -> ActionFrame<A> {
+    pub fn peek_tick(&self, preview: &mut TickPreview<A>) -> ActionFrame<A> {
+        let _ = preview;
         ActionFrame {
             held: 0,
             pressed: 0,
@@ -4207,7 +4221,7 @@ mod tests {
         map.key(Key::Space, true);
         map.key(Key::Space, false);
 
-        let preview = map.peek_tick();
+        let preview = map.peek_tick(&mut TickPreview::default());
         let tick = map.end_tick();
 
         assert!(preview.held(TestAction::MoveForward));
@@ -4223,7 +4237,7 @@ mod tests {
         tap(&mut map, Key::Y);
         let early = ticks(&mut map, DOUBLE - 1);
 
-        let preview = map.peek_tick();
+        let preview = map.peek_tick(&mut TickPreview::default());
         let tick = map.end_tick();
 
         assert_eq!(
@@ -4242,7 +4256,7 @@ mod tests {
         map.key(Key::R, true);
         let early = ticks(&mut map, HOLD - 1);
 
-        let preview = map.peek_tick();
+        let preview = map.peek_tick(&mut TickPreview::default());
         let tick = map.end_tick();
 
         assert_eq!(
@@ -4264,8 +4278,9 @@ mod tests {
             map.key(Key::Shift, false);
         }
 
-        let preview = peeked.peek_tick();
-        let again = peeked.peek_tick();
+        let mut storage = TickPreview::default();
+        let preview = peeked.peek_tick(&mut storage);
+        let again = peeked.peek_tick(&mut storage);
         let tick = peeked.end_tick();
         let expected = control.end_tick();
         let after_peeked = peeked.end_tick();
@@ -4287,7 +4302,7 @@ mod tests {
         map.sample_frame(FRAME);
         let pending = map.pending_look();
 
-        let preview = map.peek_tick();
+        let preview = map.peek_tick(&mut TickPreview::default());
 
         assert_ne!(pending, (0.0, 0.0), "the arrange produced a look");
         assert_eq!(preview.look(), pending);
@@ -4376,6 +4391,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_preview_storage_reused_with_another_map_previews_that_map() {
+        let mut warmed_on = preview_map();
+        warmed_on.key(Key::Shift, true);
+        warmed_on.key(Key::R, true);
+        warmed_on.key(Key::Space, true);
+        warmed_on.key(Key::Y, true);
+        warmed_on.key(Key::Y, false);
+        warmed_on.mouse_motion(4.0, 2.0);
+        warmed_on.sample_frame(FRAME);
+        let mut storage = TickPreview::default();
+        let warm = warmed_on.peek_tick(&mut storage);
+        let (mut bindings, _) = ActionBindings::<Preview>::load(&BTreeMap::new());
+        bindings.set(Preview::Jump, vec![Binding::key(Key::Alt)]);
+        bindings.set(Preview::Fire, vec![Binding::key(Key::Space)]);
+        let mut other = ActionMap::new(bindings, 2.0);
+        other.key(Key::Alt, true);
+        other.key(Key::Space, true);
+        other.key(Key::Space, false);
+
+        let preview = other.peek_tick(&mut storage);
+        let tick = other.end_tick();
+
+        assert!(
+            warm.pressed(Preview::Jump),
+            "the storage was warmed on the other map"
+        );
+        assert!(
+            preview.pressed(Preview::Jump),
+            "the other map's Alt binding"
+        );
+        assert!(
+            preview.pressed(Preview::Fire),
+            "the other map's Space binding"
+        );
+        assert!(
+            !preview.held(Preview::Sprint),
+            "no state from the warmed map"
+        );
+        assert!(!preview.pressed(Preview::Check));
+        assert_eq!(preview, tick);
+    }
+
     proptest! {
         #[test]
         fn a_preview_equals_the_tick_it_previews(
@@ -4388,13 +4446,14 @@ mod tests {
             ),
         ) {
             let mut map = preview_map();
+            let mut storage = TickPreview::default();
 
             for (tick, events) in script.into_iter().enumerate() {
                 for event in events {
                     apply_preview_event(&mut map, event);
                 }
-                let first = map.peek_tick();
-                let second = map.peek_tick();
+                let first = map.peek_tick(&mut storage);
+                let second = map.peek_tick(&mut storage);
                 let frame = map.end_tick();
 
                 prop_assert_eq!(first, frame, "tick {}", tick);

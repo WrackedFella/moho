@@ -13,6 +13,7 @@ winit = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 moho_core = { path = "../moho_core" }
 proptest = { workspace = true }
 tempfile = { workspace = true }
