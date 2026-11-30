@@ -698,6 +698,9 @@ mod tests {
             "C",
             "Z",
             "Mouse Right",
+            "1",
+            "2",
+            "3",
         ]
         .map(|text| Some(text.to_owned()))
         .to_vec();

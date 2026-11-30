@@ -9,6 +9,7 @@ use crate::inventory::{
 use crate::item::{ItemDef, ItemId, ItemKind, RigSpec, SlotKind};
 use crate::magazine::Magazine;
 use crate::rig::Rig;
+use crate::weapon::WeaponSlotKind;
 use thiserror::Error;
 
 /// What a successful wear changed.
@@ -225,21 +226,63 @@ impl Loadout {
     /// An [`EquipRefused`] when `from` holds nothing, holds something that is not a weapon,
     /// names a body that was not given, or every slot its kind fits is taken. A refused equip
     /// changes nothing.
+    ///
+    /// # Panics
+    ///
+    /// If the weapon has no item, or its item has no weapon definition through `lookup`: the
+    /// loaders define every weapon they place.
     pub fn equip<'a>(
         &mut self,
         body: Option<&mut Remains>,
         from: Source,
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     ) -> Result<WeaponSlot, EquipRefused> {
-        let _ = (body, from, lookup);
-        Err(EquipRefused::NoFreeSlot)
+        if from.on_body() && body.is_none() {
+            return Err(EquipRefused::NoBody);
+        }
+        let held = match from {
+            Source::Inventory(index) => self.inventory.get(index),
+            Source::BodyCarried(index) => body.as_deref().and_then(|b| b.carried.get(index)),
+            _ => return Err(EquipRefused::NotAWeapon),
+        }
+        .ok_or(EquipRefused::NoSuchItem)?;
+        let Item::Weapon(weapon) = held else {
+            return Err(EquipRefused::NotAWeapon);
+        };
+        let item = weapon
+            .item()
+            .expect("a weapon in an inventory knows its item");
+        let ItemKind::Weapon(def) = &lookup(item)
+            .unwrap_or_else(|| panic!("every weapon carried is defined; {item} is not"))
+            .kind
+        else {
+            panic!("the item {item} of a weapon is not defined as a weapon");
+        };
+        let slot = match def.slot {
+            WeaponSlotKind::LongGun if self.weapons.primary.is_none() => WeaponSlot::Primary,
+            WeaponSlotKind::LongGun if self.weapons.secondary.is_none() => WeaponSlot::Secondary,
+            WeaponSlotKind::Sidearm if self.weapons.sidearm.is_none() => WeaponSlot::Sidearm,
+            _ => return Err(EquipRefused::NoFreeSlot),
+        };
+        let Some(Item::Weapon(weapon)) = self.take(body, from) else {
+            unreachable!("the source was checked to hold a weapon");
+        };
+        *match slot {
+            WeaponSlot::Primary => &mut self.weapons.primary,
+            WeaponSlot::Secondary => &mut self.weapons.secondary,
+            WeaponSlot::Sidearm => &mut self.weapons.sidearm,
+        } = Some(weapon);
+        Ok(slot)
     }
 
     /// Takes `slot` in hand. Returns `false`, changing nothing, for an empty slot or the slot
     /// already in hand.
     pub fn switch_to(&mut self, slot: WeaponSlot) -> bool {
-        let _ = slot;
-        false
+        if slot == self.held || self.weapons.get(slot).is_none() {
+            return false;
+        }
+        self.held = slot;
+        true
     }
 
     /// This loadout wearing the backpack item `backpack`.

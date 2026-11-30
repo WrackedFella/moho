@@ -4,10 +4,10 @@ use crate::ballistics::{MIN_SPEED, RoundStats};
 use crate::firearm::Firearm;
 use crate::inventory::{AmmoBox, AmmoBoxError, Item, Remains};
 use crate::item::{ItemDef, ItemId, ItemKind, SlotKind};
-use crate::loadout::Loadout;
+use crate::loadout::{Loadout, WeaponSlot};
 use crate::magazine::Magazine;
 use crate::rig::Rig;
-use crate::weapon::FirearmDef;
+use crate::weapon::{FirearmDef, WeaponSlotKind};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use thiserror::Error;
@@ -206,8 +206,8 @@ pub enum KitError {
 
 impl KitDef {
     /// Resolves the kit's ids through `lookup` as the gear of a dead enemy: its rig with the
-    /// magazines stowed, its backpack, and its carried items with its rifle, and the magazine
-    /// in it, first. Also returns the ballistics and damage of every round the kit names.
+    /// magazines stowed, its backpack, and its carried items with every weapon it wears, each
+    /// with its magazine, first, in slot order. Also returns the ballistics and damage of every round the kit names.
     ///
     /// # Errors
     ///
@@ -219,6 +219,7 @@ impl KitDef {
     ) -> Result<(Remains, BTreeMap<ItemId, RoundStats>), KitError> {
         let parts = self.resolve_parts(lookup)?;
         let mut carried = vec![Item::Weapon(parts.rifle)];
+        carried.extend(parts.others.into_iter().map(|(_, gun)| Item::Weapon(gun)));
         carried.extend(parts.carried);
         let remains = Remains {
             rig: Some(parts.rig),
@@ -243,6 +244,12 @@ impl KitDef {
     ) -> Result<Kit, KitError> {
         let parts = self.resolve_parts(lookup)?;
         let mut loadout = Loadout::new(parts.rifle, parts.rig).with_inventory(parts.carried);
+        for (slot, gun) in parts.others {
+            loadout = match slot {
+                WeaponSlot::Sidearm => loadout.with_sidearm(gun),
+                WeaponSlot::Primary | WeaponSlot::Secondary => loadout.with_secondary(gun),
+            };
+        }
         if let Some(backpack) = &self.backpack {
             loadout = loadout.with_backpack(backpack.clone());
         }
@@ -268,14 +275,42 @@ impl KitDef {
             return Err(wrong(&self.rig, "rig"));
         };
         let Some(primary) = &self.weapons.primary else {
-            return Err(KitError::UnknownItem {
-                id: ItemId::new(""),
-            });
+            return Err(KitError::NoPrimaryWeapon);
         };
-        let weapon_id = &primary.weapon;
-        let ItemKind::Weapon(weapon) = &find(weapon_id)?.kind else {
-            return Err(wrong(weapon_id, "weapon"));
-        };
+        let slots = [
+            (WeaponSlot::Primary, "primary", Some(primary)),
+            (
+                WeaponSlot::Secondary,
+                "secondary",
+                self.weapons.secondary.as_ref(),
+            ),
+            (
+                WeaponSlot::Sidearm,
+                "sidearm",
+                self.weapons.sidearm.as_ref(),
+            ),
+        ];
+        let mut worn = Vec::new();
+        for (slot, name, entry) in slots {
+            let Some(entry) = entry else { continue };
+            let ItemKind::Weapon(weapon) = &find(&entry.weapon)?.kind else {
+                return Err(wrong(&entry.weapon, "weapon"));
+            };
+            let fits = matches!(
+                (slot, weapon.slot),
+                (
+                    WeaponSlot::Primary | WeaponSlot::Secondary,
+                    WeaponSlotKind::LongGun
+                ) | (WeaponSlot::Sidearm, WeaponSlotKind::Sidearm)
+            );
+            if !fits {
+                return Err(KitError::WrongWeaponSlot {
+                    weapon: entry.weapon.clone(),
+                    slot: name,
+                });
+            }
+            worn.push((slot, entry, weapon));
+        }
 
         if let Some(backpack) = &self.backpack
             && !matches!(find(backpack)?.kind, ItemKind::Backpack(_))
@@ -284,6 +319,7 @@ impl KitDef {
         }
 
         let mut rounds = BTreeMap::new();
+        // A round is launched by every worn weapon that takes its magazine's well.
         let build = |rounds: &mut BTreeMap<ItemId, RoundStats>,
                      magazine: &ItemId,
                      round: &ItemId,
@@ -302,8 +338,10 @@ impl KitDef {
                 });
             }
             let stats = spec_round.stats();
-            if spec.well == weapon.well {
-                check_launch(weapon_id, weapon, round, &stats)?;
+            for (_, entry, weapon) in &worn {
+                if spec.well == weapon.well {
+                    check_launch(&entry.weapon, weapon, round, &stats)?;
+                }
             }
             let count = held.unwrap_or(spec.capacity);
             let filled = Magazine::filled(magazine.clone(), spec, round, count).map_err(|_| {
@@ -317,18 +355,19 @@ impl KitDef {
             Ok(filled)
         };
 
-        let in_hand = build(
-            &mut rounds,
-            &primary.magazine,
-            &primary.round,
-            primary.rounds,
-        )?;
-        let rifle = Firearm::loaded(weapon.well.clone(), in_hand).map_err(|_| {
-            KitError::MagazineDoesNotFit {
-                magazine: primary.magazine.clone(),
-                weapon: weapon_id.clone(),
-            }
-        })?;
+        let mut guns = Vec::new();
+        for (slot, entry, weapon) in &worn {
+            let in_hand = build(&mut rounds, &entry.magazine, &entry.round, entry.rounds)?;
+            let gun = Firearm::loaded(weapon.well.clone(), in_hand)
+                .map_err(|_| KitError::MagazineDoesNotFit {
+                    magazine: entry.magazine.clone(),
+                    weapon: entry.weapon.clone(),
+                })?
+                .with_item(entry.weapon.clone());
+            guns.push((*slot, gun));
+        }
+        let (_, rifle) = guns.remove(0);
+        let weapon = worn[0].2;
         let mut rig = Rig::new(self.rig.clone(), rig_spec);
         for entry in &self.magazines {
             let spare = build(&mut rounds, &entry.magazine, &entry.round, entry.rounds)?;
@@ -397,6 +436,7 @@ impl KitDef {
         Ok(Parts {
             weapon: weapon.clone(),
             rifle,
+            others: guns,
             rig,
             carried,
             rounds,
@@ -440,6 +480,8 @@ pub fn check_launch(
 struct Parts {
     weapon: FirearmDef,
     rifle: Firearm,
+    /// The secondary and sidearm weapons, in that order, those the kit wears.
+    others: Vec<(WeaponSlot, Firearm)>,
     rig: Rig,
     carried: Vec<Item>,
     rounds: BTreeMap<ItemId, RoundStats>,

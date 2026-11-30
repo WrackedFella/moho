@@ -151,7 +151,7 @@ pub enum WearRefused {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum EquipRefused {
-    /// The item is not a weapon, or its definition is missing.
+    /// The item is not a weapon.
     #[error("that is not a weapon")]
     NotAWeapon,
     /// Every slot the weapon fits is taken.

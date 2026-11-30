@@ -586,6 +586,20 @@ enum Weapon {
     Cooling(u32),
     /// A reload is under way; done when the count of ticks left runs out.
     Reloading(u32, ReloadKind),
+    /// The weapon just taken in hand is being drawn; ready when the count of ticks left runs
+    /// out. Nothing fires or reloads meanwhile.
+    Drawing(u32),
+}
+
+/// The numbers of the weapon in hand.
+#[derive(Clone, Copy, Debug)]
+struct Handling {
+    cooldown: u32,
+    reload: u32,
+    charge: u32,
+    factor: VelocityFactor,
+    muzzle: MuzzleOffset,
+    draw: u32,
 }
 
 /// Which reload is running.
@@ -1103,6 +1117,9 @@ impl SearchlightSim {
         self.step_rounds(command.round_gravity.gravity(), dt);
 
         self.advance_weapon();
+        if let Some(slot) = command.switch {
+            self.switch_weapon(slot);
+        }
         if command.fire {
             self.pull_trigger(command.simple);
         }
@@ -1144,7 +1161,7 @@ impl SearchlightSim {
             Some(InventoryCommand::Wear { from }) => self.wear(from),
             Some(InventoryCommand::Load { magazine, from }) => self.begin_load(magazine, from),
             Some(InventoryCommand::HandReload { from }) => self.begin_hand_reload(from),
-            Some(InventoryCommand::Equip { .. }) => {}
+            Some(InventoryCommand::Equip { from }) => self.equip(from),
             None => self.step_loading(),
         }
         match self.loot {
@@ -1214,8 +1231,8 @@ impl SearchlightSim {
             tracing::debug!(?from, "hand reload refused: not an inventory source");
             return;
         };
-        if self.is_reloading() {
-            tracing::debug!(index, "hand reload refused: a reload is running");
+        if self.is_reloading() || self.is_drawing() {
+            tracing::debug!(index, "hand reload refused: a reload or a draw is running");
             return;
         }
         if let Err(refused) = self.loadout.begin_hand_reload(index) {
@@ -1959,6 +1976,11 @@ impl SearchlightSim {
                 self.finish_reload(kind);
                 Weapon::Ready
             }
+            Weapon::Drawing(left) if left > 1 => Weapon::Drawing(left - 1),
+            Weapon::Drawing(_) => {
+                self.outbox.push(Feedback::Drawn);
+                Weapon::Ready
+            }
         };
     }
 
@@ -1970,8 +1992,9 @@ impl SearchlightSim {
             Shot::Dry => self.outbox.push(Feedback::Dry),
             Shot::Fired(round) => {
                 self.outbox.push(Feedback::Fired);
-                if self.cooldown_ticks > 0 {
-                    self.weapon = Weapon::Cooling(self.cooldown_ticks);
+                let cooldown = self.handling().cooldown;
+                if cooldown > 0 {
+                    self.weapon = Weapon::Cooling(cooldown);
                 }
                 self.release_round(&round, simple);
             }
@@ -2014,7 +2037,7 @@ impl SearchlightSim {
         self.accuracy = self.accuracy.fired(&self.accuracy_tuning);
         self.kick = self.kick.fired(&self.accuracy_tuning);
         if simple {
-            let launch = stats.ballistics.through_barrel(self.muzzle_velocity_factor);
+            let launch = stats.ballistics.through_barrel(self.handling().factor);
             let dealt = arrival_damage(
                 stats.damage,
                 stats.ballistics.muzzle_velocity,
@@ -2031,7 +2054,7 @@ impl SearchlightSim {
     fn muzzle_position(&self, eye: Vec3, forward: Vec3) -> Vec3 {
         let (right, up) = aim_basis(forward);
         let (sin, cos) = sin_cos(self.lean.roll(&self.lean_tuning));
-        self.config()
+        self.handling()
             .muzzle
             .place(eye, right * cos - up * sin, up * cos + right * sin, forward)
     }
@@ -2052,7 +2075,7 @@ impl SearchlightSim {
     /// Puts a round in the air at `origin` along `direction`, fired from `from`.
     fn fly_round(&mut self, origin: Vec3, direction: Vec3, stats: RoundStats, from: Vec3) {
         let RoundStats { ballistics, damage } = stats;
-        let launch = ballistics.through_barrel(self.muzzle_velocity_factor);
+        let launch = ballistics.through_barrel(self.handling().factor);
         let id = self.next_round_id;
         self.next_round_id = id.wrapping_add(1);
         self.traces.push(RoundTrace {
@@ -2238,7 +2261,7 @@ impl SearchlightSim {
     }
 
     fn begin_reload(&mut self) {
-        if self.is_reloading() || !self.loadout.can_reload() {
+        if self.is_reloading() || self.is_drawing() || !self.loadout.can_reload() {
             return;
         }
         self.start_reload(ReloadKind::Key);
@@ -2246,10 +2269,11 @@ impl SearchlightSim {
 
     /// Starts a reload of `kind` for the normal time, plus the charge on an empty chamber.
     fn start_reload(&mut self, kind: ReloadKind) {
+        let handling = self.handling();
         let total = if self.loadout.rifle().is_chambered() {
-            self.reload_ticks
+            handling.reload
         } else {
-            self.reload_ticks.saturating_add(self.charge_ticks)
+            handling.reload.saturating_add(handling.charge)
         };
         if total == 0 {
             self.finish_reload(kind);
@@ -2288,6 +2312,96 @@ impl SearchlightSim {
     /// Whether a reload of either kind is running.
     pub fn is_reloading(&self) -> bool {
         matches!(self.weapon, Weapon::Reloading(..))
+    }
+
+    /// Whether the weapon just taken in hand is still being drawn.
+    fn is_drawing(&self) -> bool {
+        matches!(self.weapon, Weapon::Drawing(_))
+    }
+
+    /// The numbers of the weapon in hand: its own definition in the config's weapons, else the
+    /// config's flat numbers for a weapon the config does not define.
+    fn handling(&self) -> Handling {
+        let config = self.config();
+        match self
+            .loadout
+            .held_weapon()
+            .item()
+            .and_then(|item| config.weapons.get(item))
+        {
+            Some(def) => Handling {
+                cooldown: def.cooldown_ticks,
+                reload: def.reload_ticks,
+                charge: def.charge_ticks,
+                factor: def.muzzle_velocity_factor,
+                muzzle: def.muzzle,
+                draw: def.draw_ticks,
+            },
+            None => Handling {
+                cooldown: self.cooldown_ticks,
+                reload: self.reload_ticks,
+                charge: self.charge_ticks,
+                factor: self.muzzle_velocity_factor,
+                muzzle: config.muzzle,
+                draw: 0,
+            },
+        }
+    }
+
+    /// Takes the weapon in `slot` in hand, for its draw time. A switch to an empty slot or the
+    /// slot already in hand changes nothing. A running reload ends: the rifle keeps the
+    /// magazine it has, and a magazine in hand goes back to the inventory.
+    fn switch_weapon(&mut self, slot: WeaponSlot) {
+        let reloading = self.is_reloading();
+        if !self.loadout.switch_to(slot) {
+            return;
+        }
+        if reloading {
+            self.abort_reload();
+        }
+        match self.handling().draw {
+            0 => {
+                self.weapon = Weapon::Ready;
+                self.outbox.push(Feedback::Drawn);
+            }
+            ticks => self.weapon = Weapon::Drawing(ticks),
+        }
+    }
+
+    /// Puts the weapon at `from` in the first free slot of its kind, from the inventory or from
+    /// the body being looted while it lies within the search reach. A refused equip changes
+    /// nothing.
+    fn equip(&mut self, from: Source) {
+        let carry = &self.config().carry;
+        let mut defs: BTreeMap<ItemId, ItemDef> = carry
+            .items
+            .iter()
+            .filter(|(_, def)| matches!(def.kind, ItemKind::Weapon(_)))
+            .map(|(id, def)| (id.clone(), def.clone()))
+            .collect();
+        for (id, weapon) in &self.config().weapons {
+            if let Some(base) = carry.items.get(id) {
+                defs.insert(
+                    id.clone(),
+                    ItemDef {
+                        kind: ItemKind::Weapon(weapon.clone()),
+                        ..base.clone()
+                    },
+                );
+            }
+        }
+        let eye = self.player_eye();
+        let looted = self.looting().filter(|number| {
+            self.bodies
+                .get(number)
+                .is_some_and(|dead| self.within_search_reach(eye, dead.point))
+        });
+        let remains = looted
+            .and_then(|number| self.bodies.get_mut(&number))
+            .map(|dead| &mut dead.remains);
+        if let Err(refused) = self.loadout.equip(remains, from, |id| defs.get(id)) {
+            tracing::debug!(%refused, ?from, "equip refused");
+        }
     }
 
     /// The player's state after the last tick.

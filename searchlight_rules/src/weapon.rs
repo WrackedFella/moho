@@ -79,7 +79,7 @@ pub struct FirearmDef {
     #[serde(default)]
     pub draw_ticks: u32,
     /// Whether the weapon is held in one hand; nothing reads it yet.
-    #[serde(default, skip_deserializing)]
+    #[serde(default)]
     pub one_handed: bool,
     /// The magazine well the rifle takes.
     pub well: MagazineWell,

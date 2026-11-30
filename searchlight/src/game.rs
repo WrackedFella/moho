@@ -1512,7 +1512,7 @@ impl SearchlightGame {
     }
 
     /// Queues what dropping row `row` of list `from` onto list `to` means, for the next tick: a
-    /// move, or on the Hands list a hand reload that may instead say on the status line why it
+    /// move, or on the Weapons list a hand reload that may instead say on the status line why it
     /// cannot be. One command is sent per tick: a second request before it is sent is dropped,
     /// as is one that names worn equipment or a row that is gone.
     fn queue_move(&mut self, row: u32, from: ListId, to: ListId) {
@@ -1543,6 +1543,23 @@ impl SearchlightGame {
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
         match inventory::put_in_slot_command(sim.loadout(), sim.looted_remains(), (list, row)) {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => self.stage.status = status.to_owned(),
+        }
+    }
+
+    /// Queues putting the weapon on row `row` of list `list` in a free slot, or says on the status
+    /// line why it cannot be. One command is sent per tick and a second request before it is sent
+    /// is dropped.
+    fn queue_equip(&mut self, row: u32, list: ListId) {
+        if !self.can_queue_pick("equip") {
+            return;
+        }
+        let sim = self.mode.sim();
+        let row = usize::try_from(row).expect("a row index fits usize");
+        match inventory::equip_command(sim.loadout(), sim.looted_remains(), (list, row), |id| {
+            sim.item_def(id)
+        }) {
             Ok(command) => self.queued_inventory = Some(command),
             Err(status) => self.stage.status = status.to_owned(),
         }
@@ -1719,6 +1736,12 @@ impl SearchlightGame {
                     list,
                     ..
                 } => self.queue_put_in_slot(row, list),
+                MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(inventory::ItemAction::Equip),
+                    item: MenuAction::Item(row),
+                    list,
+                    ..
+                } => self.queue_equip(row, list),
                 MenuEvent::ActionPicked {
                     action: MenuAction::ItemAction(inventory::ItemAction::Load),
                     item: MenuAction::Item(row),

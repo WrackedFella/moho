@@ -4,7 +4,7 @@
 use crate::firearm::Firearm;
 use crate::inventory::{Item, Remains};
 use crate::item::ItemId;
-use crate::loadout::Loadout;
+use crate::loadout::{Loadout, WeaponSlot};
 use crate::magazine::Magazine;
 use crate::rig::Rig;
 
@@ -21,8 +21,9 @@ fn magazine_items(magazine: &Magazine, out: &mut Vec<Carried>) {
     );
 }
 
+/// A weapon's own item, or `weapon` for one that has none.
 fn rifle_items(rifle: &Firearm, weapon: &ItemId, out: &mut Vec<Carried>) {
-    out.push((weapon.clone(), 1));
+    out.push((rifle.item().unwrap_or(weapon).clone(), 1));
     magazine_items(rifle.magazine(), out);
     out.extend(rifle.chamber().map(|round| (round.clone(), 1)));
 }
@@ -43,15 +44,23 @@ fn item_items(item: &Item, weapon: &ItemId, out: &mut Vec<Carried>) {
     }
 }
 
-/// Everything `loadout` carries, in the order it is worn and held: the held rifle (item
-/// `weapon`, also the item of any rifle in the inventory) with its magazine, rounds and
-/// chambered round, the worn rig with its magazines, the backpack, the inventory, then any
+/// Everything `loadout` carries, in the order it is worn and held: each worn weapon in slot
+/// order (listed under its own item, or `weapon` when it has none, as for any in the
+/// inventory) with its magazine, rounds and chambered round, the worn rig with its magazines, the backpack, the inventory, then any
 /// magazine in hand during a hand reload.
 /// A magazine's rounds are listed one by one; loose rounds come as one entry with their count.
 #[must_use]
 pub fn loadout_items(loadout: &Loadout, weapon: &ItemId) -> Vec<Carried> {
     let mut out = Vec::new();
-    rifle_items(loadout.rifle(), weapon, &mut out);
+    for slot in [
+        WeaponSlot::Primary,
+        WeaponSlot::Secondary,
+        WeaponSlot::Sidearm,
+    ] {
+        if let Some(worn) = loadout.weapon(slot) {
+            rifle_items(worn, weapon, &mut out);
+        }
+    }
     rig_items(loadout.rig(), &mut out);
     out.extend(loadout.backpack().map(|backpack| (backpack.clone(), 1)));
     for item in loadout.inventory() {

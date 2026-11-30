@@ -59,6 +59,9 @@ impl Action for SearchlightAction {
         SearchlightAction::Crouch,
         SearchlightAction::Prone,
         SearchlightAction::Aim,
+        SearchlightAction::Primary,
+        SearchlightAction::Secondary,
+        SearchlightAction::Sidearm,
     ];
 
     fn name(self) -> &'static str {
@@ -309,7 +312,14 @@ impl SearchlightCommand {
             prone: frame.pressed(SearchlightAction::Prone),
             use_pressed: frame.pressed(SearchlightAction::Use),
             inventory: None,
-            switch: None,
+            switch: [
+                (SearchlightAction::Primary, WeaponSlot::Primary),
+                (SearchlightAction::Secondary, WeaponSlot::Secondary),
+                (SearchlightAction::Sidearm, WeaponSlot::Sidearm),
+            ]
+            .into_iter()
+            .find(|(action, _)| frame.pressed(*action))
+            .map(|(_, slot)| slot),
         }
     }
 }

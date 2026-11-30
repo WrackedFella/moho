@@ -282,7 +282,14 @@ fn assemble(
         carried.extend(remains_items(remains, &catalogue.weapon));
     }
     let items = catalogue.define(&distinct(carried))?;
-    let config = build(
+    let weapons = items
+        .iter()
+        .filter_map(|(id, def)| match &def.kind {
+            ItemKind::Weapon(weapon) => Some((id.clone(), weapon.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut config = build(
         catalogue.kit,
         CarryConfig {
             player,
@@ -290,6 +297,7 @@ fn assemble(
             weapon: catalogue.weapon,
         },
     );
+    config.weapons = weapons;
     let mut config = match enemy {
         Some((remains, rounds)) => with_enemy(config, remains, rounds),
         None => config,

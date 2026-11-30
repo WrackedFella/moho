@@ -389,7 +389,9 @@ name = "Crowbar"
         assert_eq!(ball.ballistics.muzzle_velocity, 940.0);
         assert_eq!(ball.ballistics.drag, 1.0);
         assert_eq!(ball.damage, 30);
-        assert_eq!(kit.rounds.len(), 1);
+        let mut round_types: Vec<_> = kit.rounds.keys().map(ToString::to_string).collect();
+        round_types.sort();
+        assert_eq!(round_types, ["round_pistol_ball", "round_rifle_ball"]);
     }
 
     #[test]
