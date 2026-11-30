@@ -175,8 +175,13 @@ jobs:
             git commit-tree "$tree" -p "$BASE_SHA" -m "eval base for $ID: $BASE_SHA with the default branch's workflows")
           git checkout --force --detach "$base"
           echo "BASE_SHA=$base" >> "$GITHUB_ENV"
+          # Replays of a card start together and build the same commit, so a push that loses
+          # the race to another replay is fine once the branch holds that commit.
           remote=$(git ls-remote origin "refs/heads/eval-base/$ID" | cut -f1)
-          if [ "$remote" != "$base" ]; then git push --force origin "$base:refs/heads/eval-base/$ID"; fi
+          if [ "$remote" != "$base" ]; then
+            git push --force origin "$base:refs/heads/eval-base/$ID" \
+              || [ "$(git ls-remote origin "refs/heads/eval-base/$ID" | cut -f1)" = "$base" ]
+          fi
           git fetch origin "eval-base/$ID:refs/remotes/origin/eval-base/$ID"
       # The replay must not reach the merged answer: drop every ref and object that is not
       # history of the base, so `dev`, the reference and other replays' branches are gone
