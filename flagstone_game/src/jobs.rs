@@ -898,4 +898,38 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn steer_turns_the_short_way_across_the_seam_from_either_side() {
+        use std::f32::consts::PI;
+
+        let upward = steer_toward(PI - 0.05, -(PI - 0.05));
+        let downward = steer_toward(-(PI - 0.05), PI - 0.05);
+
+        assert_near(upward.yaw_delta, 0.1, "closing the gap upward");
+        assert_near(downward.yaw_delta, -0.1, "closing the gap downward");
+        assert_near(upward.forward, 1.0, "0.1 rad off is inside the cone");
+        assert_near(downward.forward, 1.0, "0.1 rad off is inside the cone");
+    }
+
+    #[test]
+    fn one_pawn_digs_a_queue_of_marks_without_being_reset() {
+        let mut rig = Rig::with_marks(&[[6, 1, 0], [12, 1, 0]]);
+        let (_, first) = rig.walk_to_the_dig();
+        assert!(matches!(first, JobAction::Dig { block, .. } if block == at(6, 1, 0)));
+        rig.grid.mutator().remove(at(6, 1, 0));
+        rig.marks.block_removed([6, 1, 0]);
+
+        rig.tick();
+
+        assert!(
+            matches!(rig.job, Job::Mine { mark, .. } if mark == at(12, 1, 0)),
+            "{:?}",
+            rig.job
+        );
+        assert_eq!(rig.claimed_by([12, 1, 0]), Some(ID));
+        let (_, second) = rig.walk_to_the_dig();
+        assert!(matches!(second, JobAction::Dig { block, .. } if block == at(12, 1, 0)));
+        assert!(rig.is_idle());
+    }
 }

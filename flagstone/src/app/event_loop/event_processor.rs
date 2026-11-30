@@ -1737,6 +1737,19 @@ mod tests {
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
 
+    #[test]
+    fn hand_mining_an_ore_block_fills_the_pawn_and_not_the_colony() {
+        let mut app = app_aimed_at_block_with(Some(7));
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+
+        assert_eq!(app.pawn.inventory.count(7), 1);
+        assert!(
+            app.colony.stock.is_empty(),
+            "only pawn jobs feed the colony"
+        );
+    }
+
     fn dig_asset_path() -> std::path::PathBuf {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
     }

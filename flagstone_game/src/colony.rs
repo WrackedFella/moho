@@ -208,6 +208,20 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_cancelled_and_made_again_can_be_claimed_by_another_pawn() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 0, 0]);
+        marks.claim([1, 0, 0], PawnId(3));
+        marks.toggle([1, 0, 0]);
+        marks.toggle([1, 0, 0]);
+
+        let claimed = marks.claim([1, 0, 0], PawnId(4));
+
+        assert!(claimed);
+        assert_eq!(claimed_by(&marks, [1, 0, 0]), Some(PawnId(4)));
+    }
+
+    #[test]
     fn claiming_an_unmarked_block_marks_nothing() {
         let mut marks = MineMarks::default();
 
