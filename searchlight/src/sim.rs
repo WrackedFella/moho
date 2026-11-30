@@ -798,6 +798,9 @@ pub struct SearchlightSim {
     /// state; every stat contribution is derived from it and the loadout.
     leaning_held: bool,
     accuracy: Accuracy,
+    /// The stance the body last came to rest in. A stance leg, even one turned back, leaves it
+    /// as it was, so the cone tightens once the body has settled, never ahead of it.
+    settled_stance: Posture,
     /// How far shots have kicked the view up, on top of the player's own pitch.
     kick: Kick,
     /// Whether the player has touched ground since spawning: a fresh spawn reads airborne until
@@ -1025,6 +1028,7 @@ impl SearchlightSim {
             held_body_tuning: config.held_body,
             leaning_held: false,
             accuracy: Accuracy::default(),
+            settled_stance: Posture::Standing,
             kick: Kick::default(),
             landed: false,
             accuracy_tuning: config.accuracy,
@@ -1383,6 +1387,9 @@ impl SearchlightSim {
         } else {
             0.0
         };
+        if state.from == state.stance {
+            self.settled_stance = posture(state.stance);
+        }
         self.landed |= state.grounded;
         let grounded = state.grounded || !self.landed;
         self.accuracy = self
@@ -2727,16 +2734,11 @@ impl SearchlightSim {
 
     /// The half-angle in radians of the cone the player's next shot leaves in.
     ///
-    /// The cone is scaled by the stance the body is in: during a stance leg, the one the leg
-    /// started from, so it tightens once the body has settled, never ahead of it.
+    /// The cone is scaled by the stance the body last came to rest in, so it tightens once a
+    /// stance leg has settled, never ahead of it, and a leg turned back never tightens it.
     pub fn player_spread(&self) -> f32 {
-        let state = self.player();
-        let held = if state.from == state.stance {
-            state.stance
-        } else {
-            state.from
-        };
-        self.accuracy.spread(posture(held), &self.accuracy_tuning)
+        self.accuracy
+            .spread(self.settled_stance, &self.accuracy_tuning)
     }
 
     /// How far shots have kicked the player's view up after the last tick, in radians.
@@ -14389,6 +14391,224 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// How far the newest round in flight leaves the view direction, as a tangent.
+    fn newest_round_reach(sim: &SearchlightSim) -> f32 {
+        let velocity = sim
+            .rounds_in_flight()
+            .last()
+            .expect("a round fired this tick is in the air")
+            .flight
+            .velocity;
+        (velocity.x / velocity.z).hypot(velocity.y / velocity.z)
+    }
+
+    /// A sim and an identical control that never moves, both from a rest in `start` with a burst
+    /// fired and the cooldown run out, on a tuning where nothing settles over a test's length.
+    fn moving_and_staying(start: Posture) -> (SearchlightSim, SearchlightSim) {
+        let mut config = stance_config();
+        config.accuracy.settle_seconds = 1000.0;
+        let mut moving = settled_in(start, config.clone());
+        let mut staying = settled_in(start, config);
+        for sim in [&mut moving, &mut staying] {
+            stance_burst(sim, 3);
+            hold(sim, &idle(), 10);
+        }
+        assert!(staying.player_spread() > 0.0, "the burst opened no cone");
+        (moving, staying)
+    }
+
+    #[test]
+    fn reversing_a_leg_mid_way_keeps_the_last_settled_cone_until_the_new_leg_settles() {
+        let (mut moving, mut staying) = moving_and_staying(Posture::Standing);
+        let tuning = stance_config().accuracy;
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        // Crouch down at tick 1, turn back up at tick 10, crouch again at tick 14: the legs
+        // settle crouched at tick 26.
+        let presses = [1, 10, 14];
+        let shots = [12, 20, 30];
+        let settled_tick = 26;
+
+        for tick in 1..=31 {
+            let command = if presses.contains(&tick) {
+                crouch_press()
+            } else if shots.contains(&tick) {
+                fire
+            } else {
+                idle()
+            };
+            moving.tick(&command, DT);
+            staying.tick(&if shots.contains(&tick) { fire } else { idle() }, DT);
+
+            let scale = if tick < settled_tick {
+                tuning.standing_cone_scale
+            } else {
+                tuning.crouched_cone_scale
+            };
+            let cone = staying.player_spread() / tuning.standing_cone_scale;
+            assert!(
+                (moving.player_spread() - cone * scale).abs() < 1e-6,
+                "tick {tick}: the gap is {}, expected {}",
+                moving.player_spread(),
+                cone * scale
+            );
+            if shots.contains(&tick) {
+                let (moved, stayed) = (newest_round_reach(&moving), newest_round_reach(&staying));
+                assert!(stayed > 0.0, "tick {tick}: the control shot was exact");
+                assert!(
+                    (moved / stayed - scale).abs() < 0.02,
+                    "tick {tick}: the shot strayed {moved} against {stayed}, not {scale} of it"
+                );
+            }
+        }
+        let state = moving.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch),
+            "the legs had not settled crouched"
+        );
+    }
+
+    #[test]
+    fn turning_back_from_a_prone_leg_keeps_the_crouched_cone_throughout() {
+        let (mut moving, mut staying) = moving_and_staying(Posture::Crouched);
+        let tuning = stance_config().accuracy;
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        // Lie down at tick 1, turn back to crouched at tick 20, back and settled by tick 41.
+        let shots = [30, 50];
+        let mut turned = false;
+
+        for tick in 1..=60 {
+            let command = match tick {
+                1 => prone_press(),
+                20 => crouch_press(),
+                _ if shots.contains(&tick) => fire,
+                _ => idle(),
+            };
+            moving.tick(&command, DT);
+            staying.tick(&if shots.contains(&tick) { fire } else { idle() }, DT);
+
+            turned |= moving.player().from == moho_physics::Stance::Prone;
+            if tick >= 20 {
+                assert_ne!(
+                    moving.player().stance,
+                    moho_physics::Stance::Prone,
+                    "tick {tick}: the leg back to crouched never began"
+                );
+            }
+            let cone = staying.player_spread() / tuning.crouched_cone_scale;
+            assert!(
+                (moving.player_spread() - cone * tuning.crouched_cone_scale).abs() < 1e-6,
+                "tick {tick}: the gap is {}, expected {}",
+                moving.player_spread(),
+                staying.player_spread()
+            );
+            if shots.contains(&tick) {
+                let (moved, stayed) = (newest_round_reach(&moving), newest_round_reach(&staying));
+                assert!(stayed > 0.0, "tick {tick}: the control shot was exact");
+                assert!(
+                    (moved / stayed - 1.0).abs() < 0.02,
+                    "tick {tick}: the shot strayed {moved} against {stayed}"
+                );
+            }
+        }
+        assert!(turned, "the prone leg never ran before it was turned back");
+    }
+
+    #[test]
+    fn a_prone_press_held_back_in_the_air_keeps_the_crouched_cone_until_the_prone_leg_ends() {
+        let config = stance_config();
+        let tuning = config.accuracy;
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::new(0.0, 10.0, 0.0), &[], config);
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + 2);
+        assert!(
+            !sim.player().grounded,
+            "the player landed before the test began"
+        );
+        let mut held_back = 0;
+        let mut lay_down = false;
+
+        sim.tick(&prone_press(), DT);
+        for tick in 1..=300 {
+            let state = sim.player();
+            let lying = state.stance == moho_physics::Stance::Prone
+                && state.from == moho_physics::Stance::Prone;
+            lay_down |= lying;
+            if !state.grounded && state.stance == moho_physics::Stance::Crouch {
+                held_back += 1;
+            }
+            let scale = if lying {
+                tuning.prone_cone_scale
+            } else {
+                tuning.crouched_cone_scale
+            };
+            let cone = sim.accuracy.spread(Posture::Standing, &tuning);
+            assert!(
+                (sim.player_spread() - cone * scale).abs() < 1e-6,
+                "tick {tick}: the gap is {}, expected {} of {cone} ({state:?})",
+                sim.player_spread(),
+                scale
+            );
+            sim.tick(&idle(), DT);
+        }
+
+        assert!(
+            held_back > 5,
+            "the press was held back for {held_back} ticks"
+        );
+        assert!(lay_down, "the player never lay down");
+    }
+
+    #[test]
+    fn a_prone_cone_is_the_capped_cone_scaled_not_the_cap() {
+        let mut config = stance_config();
+        config.accuracy.settle_seconds = 1000.0;
+        config.accuracy.per_shot = 0.03;
+        config.accuracy.fire_cap = 0.05;
+        config.accuracy.total_cap = 0.04;
+        let tuning = config.accuracy;
+        let mut standing = settled_in(Posture::Standing, config.clone());
+        let mut prone = settled_in(Posture::Prone, config);
+
+        let upright = stance_burst(&mut standing, BURST);
+        let lying = stance_burst(&mut prone, BURST);
+
+        assert!(
+            (standing.player_spread() - tuning.total_cap).abs() < 1e-5,
+            "the standing cone {} is not at the cap",
+            standing.player_spread()
+        );
+        let capped = tuning.total_cap * tuning.prone_cone_scale;
+        assert!(
+            (prone.player_spread() - capped).abs() < 1e-5,
+            "the prone cone {} is not the cap times the scale, {capped}",
+            prone.player_spread()
+        );
+        for (index, shot) in lying.iter().enumerate() {
+            assert!(
+                shot.shown <= capped + 1e-5,
+                "shot {index} showed {} past {capped}",
+                shot.shown
+            );
+            assert!(
+                shot.reach() <= capped.tan() * 1.001,
+                "shot {index} left the cone: {}",
+                shot.reach()
+            );
+        }
+        assert!(
+            upright
+                .iter()
+                .any(|shot| shot.reach() > capped.tan() * 1.001)
+        );
     }
 }
 
