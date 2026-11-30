@@ -1311,6 +1311,7 @@ mod tests {
     fn held_models() -> HeldModels {
         HeldModels {
             body: Arc::new(load(PLAYER_BODY)),
+            full_body: Arc::new(load(crate::body::BODY)),
             rifle: Arc::new(load(RIFLE)),
             magazine: Arc::new(load(MAGAZINE)),
         }
