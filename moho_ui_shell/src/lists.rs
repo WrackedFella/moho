@@ -5954,4 +5954,41 @@ mod tests {
 
         assert_eq!(stack.take_events(), [bar_chosen(DETAILS, Some((10, 1)))]);
     }
+
+    #[test]
+    fn grid_boxes_and_the_marker_take_the_cell_roles_not_the_text_roles() {
+        let cell = [11, 22, 33, 255];
+        let focused_cell = [44, 55, 66, 255];
+        let mut stack = placing_stack();
+        stack.palette_mut().set(PaintRole::Cell, cell);
+        stack
+            .palette_mut()
+            .set(PaintRole::CellFocused, focused_cell);
+        stack.palette_mut().set(PaintRole::Text, [77, 88, 99, 255]);
+        stack
+            .palette_mut()
+            .set(PaintRole::TextFocused, [99, 88, 77, 255]);
+
+        let colours = ["Rifle", "Medkit", "Bandage"].map(|label| cell_of(&stack, label).color);
+        press(&mut stack, Key::Enter);
+        let marker_colour = marker(&stack).map(|marker| marker.color);
+
+        assert_eq!(colours, [focused_cell, cell, cell]);
+        assert_eq!(marker_colour, Some(focused_cell), "the place marker");
+    }
+
+    #[test]
+    fn list_texts_take_the_text_roles_not_the_cell_roles() {
+        let mut stack = stack_of(vec![list(1, "A", rows_named("a", 2, 10))]);
+        stack.palette_mut().set(PaintRole::Cell, [11, 22, 33, 255]);
+        stack
+            .palette_mut()
+            .set(PaintRole::CellFocused, [44, 55, 66, 255]);
+
+        let texts = stack.texts(SIZE);
+
+        assert_eq!(find(&texts, "A").color, COLOR);
+        assert_eq!(find(&texts, "a00").color, FOCUS);
+        assert_eq!(find(&texts, "a01").color, COLOR);
+    }
 }
