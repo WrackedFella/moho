@@ -238,7 +238,8 @@ impl KitDef {
     ///
     /// A [`KitError`] naming the offending item: unknown, of the wrong kind, a round of
     /// another caliber, too many rounds, a loaded magazine the weapon cannot take, a round in a
-    /// magazine of the weapon's well that its barrel launches at a speed not finite or not above
+    /// magazine of the weapon's well, or a carried box of a caliber its loaded magazine takes,
+    /// that its barrel launches at a speed not finite or not above
     /// [`crate::MIN_SPEED`], or more magazines of a kind than the rig has slots of it. Rig
     /// magazines that do not fit the weapon are allowed.
     pub fn resolve<'a>(
