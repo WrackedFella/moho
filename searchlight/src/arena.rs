@@ -8,7 +8,7 @@ use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{WorldMesh, WorldMeshId};
-use searchlight_rules::FlightBounds;
+use searchlight_rules::prelude::*;
 
 use crate::control::ControlAction;
 use crate::menu_feed::MenuCamera;
@@ -605,7 +605,6 @@ mod tests {
     fn every_enemy_marker_of_the_shipped_arena_has_room_for_a_group_of_four() {
         use crate::sim::{SearchlightSim, Start};
         use crate::test_support::{mag, rifle_from, test_config};
-        use searchlight_rules::Grade;
 
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
         let arena = std::sync::Arc::new(

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use moho_render_api::Rgba8Image;
 
-use crate::text::{self, Anchor};
+use crate::text::{self, Anchor, ScreenRect};
 
 /// Game-chosen key for one uploaded image.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -24,6 +24,8 @@ pub struct ScreenImage {
     pub size: [f32; 2],
     /// Opacity multiplier, finite in `0..=1`.
     pub alpha: f32,
+    /// Nothing of the image draws outside this rectangle.
+    pub clip: Option<ScreenRect>,
 }
 
 /// Why `UiShell::set_images` refused a list.
@@ -36,6 +38,8 @@ pub enum ScreenImageError {
     UnknownImage { index: usize, id: ScreenImageId },
     #[error("screen image {index} has size {size:?}; each side must be finite and positive")]
     BadSize { index: usize, size: [f32; 2] },
+    #[error("screen image {index} has a clip with a side that is not finite")]
+    BadClip { index: usize },
 }
 
 /// The images a game uploaded, by id, and the ones placed for the next frame.
@@ -95,6 +99,9 @@ impl ScreenImages {
                     alpha: placed.alpha,
                 });
             }
+            if !placed.clip.is_none_or(ScreenRect::is_finite) {
+                return Err(ScreenImageError::BadClip { index });
+            }
         }
         self.placed = images;
         Ok(())
@@ -121,7 +128,9 @@ impl ScreenImages {
                 egui::Vec2::from(placed.size),
             );
             let tint = egui::Color32::WHITE.gamma_multiply(placed.alpha);
-            painter.image(texture.id(), rect, full, tint);
+            if let Some(clipped) = text::clipped(&painter, screen, placed.clip) {
+                clipped.image(texture.id(), rect, full, tint);
+            }
         }
     }
 
@@ -187,6 +196,7 @@ mod tests {
             offset,
             size,
             alpha: 1.0,
+            clip: None,
         }
     }
 
@@ -197,6 +207,7 @@ mod tests {
             offset: [0.0, 0.0],
             size: 24.0,
             color: [255, 255, 255, 255],
+            clip: None,
         }
     }
 
@@ -452,6 +463,61 @@ mod tests {
                 "size {size:?}: {refused:?}"
             );
             assert_eq!(shell.ui_frame(SCREEN), None, "size {size:?}");
+        }
+    }
+
+    #[test]
+    fn a_clip_that_is_not_finite_is_refused_by_index() {
+        let rect = |min: [f32; 2], max: [f32; 2]| Some(ScreenRect { min, max });
+        let bad_clips = [
+            rect([f32::NAN, 0.0], [10.0, 10.0]),
+            rect([0.0, f32::NAN], [10.0, 10.0]),
+            rect([0.0, 0.0], [f32::NAN, 10.0]),
+            rect([0.0, 0.0], [10.0, f32::NAN]),
+            rect([f32::NEG_INFINITY, 0.0], [10.0, 10.0]),
+            rect([0.0, 0.0], [f32::INFINITY, 10.0]),
+        ];
+        for clip in bad_clips {
+            let mut shell = shell();
+            shell.add_image(ICON, &icon());
+            let good = screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0]);
+            let bad = ScreenImage {
+                clip,
+                ..good.clone()
+            };
+
+            let refused = shell.set_images(vec![good, bad]);
+
+            assert!(
+                matches!(refused, Err(ScreenImageError::BadClip { index: 1 })),
+                "clip {clip:?}: {refused:?}"
+            );
+            assert_eq!(
+                shell.ui_frame(SCREEN),
+                None,
+                "clip {clip:?}: list left empty"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finite_clip_is_accepted_even_when_it_is_empty() {
+        let rect = |min, max| Some(ScreenRect { min, max });
+        let clips = [
+            rect([0.0, 0.0], [100.0, 100.0]),
+            rect([300.0, 300.0], [200.0, 200.0]),
+        ];
+        for clip in clips {
+            let mut shell = shell();
+            shell.add_image(ICON, &icon());
+            let image = ScreenImage {
+                clip,
+                ..screen_image(Anchor::Center, [0.0, 0.0], [32.0, 32.0])
+            };
+
+            let accepted = shell.set_images(vec![image]);
+
+            assert!(accepted.is_ok(), "clip {clip:?}: {accepted:?}");
         }
     }
 

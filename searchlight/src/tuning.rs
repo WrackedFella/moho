@@ -3,11 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use moho_physics::{CharacterBody, Hull, HullShape, MoveSettings, Stature};
-use searchlight_rules::{
-    AccuracyTuning, BodyPart, BodyProfile, Carried, Convergence, Grade, HeldBodyTuning, ItemId,
-    Kit, LeanTuning, LoadThresholds, PlayerDef, Remains, RoundStats, StanceTuning, loadout_items,
-    remains_items,
-};
+use searchlight_rules::prelude::*;
 
 use moho_core::content::ContentRoots;
 
@@ -34,7 +30,15 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
         },
         eye_height: 1.05,
     }),
-    prone: None,
+    // Lying: the hull's length is along the facing, so it is 0.5 m tall and the eye is 0.35 m up.
+    prone: Some(Stature {
+        hull: Hull {
+            shape: HullShape::Capsule,
+            radius: 0.25,
+            length: 1.8,
+        },
+        eye_height: 0.35,
+    }),
     lean: moho_physics::Lean {
         upright: moho_physics::LeanReach {
             distance: 0.0,
@@ -61,11 +65,14 @@ pub const SHIPPED_WALK_SPEED: f32 = 6.0;
 /// The player's sprinting speed in metres per second, before load and lean slow it.
 pub const SHIPPED_SPRINT_SPEED: f32 = 9.0;
 
-/// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees, blends in over
-/// 0.25 s, and halves walking speed while held.
+/// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees (standing or
+/// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves walking speed
+/// while held.
 pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
     shift: 0.35,
     roll: 12.0_f32.to_radians(),
+    prone_shift: 0.2,
+    prone_roll: 6.0_f32.to_radians(),
     blend_seconds: 0.25,
     speed_factor: 0.5,
 };
@@ -172,6 +179,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds,
+        weapons: BTreeMap::new(),
         cooldown_ticks: weapon.cooldown_ticks,
         reload_ticks: weapon.reload_ticks,
         charge_ticks: weapon.charge_ticks,
@@ -277,7 +285,14 @@ fn assemble(
         carried.extend(remains_items(remains, &catalogue.weapon));
     }
     let items = catalogue.define(&distinct(carried))?;
-    let config = build(
+    let weapons = items
+        .iter()
+        .filter_map(|(id, def)| match &def.kind {
+            ItemKind::Weapon(weapon) => Some((id.clone(), weapon.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut config = build(
         catalogue.kit,
         CarryConfig {
             player,
@@ -285,6 +300,7 @@ fn assemble(
             weapon: catalogue.weapon,
         },
     );
+    config.weapons = weapons;
     let mut config = match enemy {
         Some((remains, rounds)) => with_enemy(config, remains, rounds),
         None => config,
@@ -361,10 +377,6 @@ mod tests {
     use crate::test_support::{DT, arena_with, mag, rifle_from, rig_spec};
     use glam::Vec3;
     use moho_physics::{Hull, HullShape, Stature};
-    use searchlight_rules::VelocityFactor;
-    use searchlight_rules::{
-        Ballistics, FireBehaviour, ItemId, Kit, Loadout, MagazineWell, RifleDef, Rig, RoundStats,
-    };
     use std::collections::BTreeMap;
 
     fn test_muzzle() -> searchlight_rules::MuzzleOffset {
@@ -389,7 +401,10 @@ mod tests {
     #[test]
     fn every_rifle_number_comes_from_the_kits_weapon() {
         let muzzle = searchlight_rules::MuzzleOffset::new(0.2, 0.15, 0.5).unwrap();
-        let weapon = RifleDef {
+        let weapon = FirearmDef {
+            slot: WeaponSlotKind::LongGun,
+            draw_ticks: 0,
+            one_handed: false,
             well: MagazineWell::new("test"),
             fire: FireBehaviour::SemiAuto,
             cooldown_ticks: 9,
@@ -471,7 +486,10 @@ mod tests {
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
         rig.stow(mag(17, 17)).unwrap();
         tuning(Kit {
-            weapon: RifleDef {
+            weapon: FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -498,7 +516,10 @@ mod tests {
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
         rig.stow(mag(17, 17)).unwrap();
         tuning(Kit {
-            weapon: RifleDef {
+            weapon: FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -529,7 +550,7 @@ mod tests {
                     eye_height: 1.63,
                 },
                 crouched: config.character_body.crouched,
-                prone: None,
+                prone: config.character_body.prone,
                 lean: moho_physics::Lean::default(),
             }
         );
@@ -585,7 +606,6 @@ mod tests {
 
     #[test]
     fn the_shipped_config_dresses_veterans_in_the_assault_rig() {
-        use searchlight_rules::Grade;
         let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
 
         let config = shipped_with_enemy(&roots, crate::kit::START_KIT_ID, crate::kit::ENEMY_KIT_ID)
@@ -615,7 +635,10 @@ mod tests {
         let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
         rig.stow(mag(17, 17)).unwrap();
         let kit = Kit {
-            weapon: RifleDef {
+            weapon: FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,

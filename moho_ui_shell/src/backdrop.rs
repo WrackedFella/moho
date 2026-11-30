@@ -198,6 +198,7 @@ mod tests {
             offset,
             size: 36.0,
             color: TEXT_COLORS[0],
+            clip: None,
         }
     }
 

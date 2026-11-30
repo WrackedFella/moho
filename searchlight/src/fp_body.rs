@@ -7,10 +7,7 @@ use glam::{Affine3A, Quat, Vec2, Vec3};
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback};
 use moho_level::humanoid::Bone;
 use moho_level::{Model, ModelMesh};
-use searchlight_rules::{
-    BodyPart, HeldBodyTuning, HeldClip, Lean, LeanReach, LeanSide, LeanTuning, PartOffset,
-    body_pitch, head_spot, held_clip, leaned_parts, pin_offset,
-};
+use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use crate::TICK_HZ;
@@ -126,10 +123,14 @@ pub fn aim_chain(model: &Model) -> Vec<AimLink> {
         .iter()
         .filter_map(|name| node_index(model, name))
         .collect();
-    let share = 1.0 / nodes.len() as f32;
+    let pitch_share = 1.0 / nodes.len() as f32;
     nodes
         .into_iter()
-        .map(|node| AimLink { node, share })
+        .map(|node| AimLink {
+            node,
+            pitch_share,
+            yaw_share: 0.0,
+        })
         .collect()
 }
 
@@ -692,7 +693,6 @@ mod tests {
     use glam::{Quat, Vec3};
     use moho_level::anim::{ClipPlayer, Playback};
     use moho_level::load_model;
-    use searchlight_rules::{LeanReach, LeanSide};
 
     use super::*;
     use crate::assets_root;
@@ -715,6 +715,8 @@ mod tests {
         LeanTuning {
             shift: 0.35,
             roll: 12.0_f32.to_radians(),
+            prone_shift: 0.2,
+            prone_roll: 6.0_f32.to_radians(),
             blend_seconds: 0.25,
             speed_factor: 0.5,
         }
@@ -795,7 +797,7 @@ mod tests {
             .iter()
             .map(|link| {
                 let name = model.nodes()[link.node].name.clone().expect("a named bone");
-                (name, link.share)
+                (name, link.pitch_share)
             })
             .collect()
     }

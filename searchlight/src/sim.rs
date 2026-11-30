@@ -13,17 +13,8 @@ use moho_physics::{
     CharacterBody, CharacterCommand, CharacterHandle, CharacterSpawn, CharacterState, HitVolume,
     MoveSettings, PhysicsWorld, first_person_view,
 };
-use searchlight_rules::{
-    Accuracy, AccuracyTuning, Body, BodyPart, BodyProfile, Contribution, Convergence, Flight,
-    FlightBounds, Grade, GroupEvent, GroupId, Groups, HeldBodyTuning, HeldClip, HitReport, ItemDef,
-    ItemId, Kick, KnownSource, Lean, LeanReach, LeanSide, LeanTuning, LoadState, LoadStep,
-    LoadThresholds, Loadout, MagazineLevel, MemberId, MuzzleOffset, Place, PlayerDef, PlayerSlot,
-    Remains, Rifle, Rig, RoomCorner, RoundStats, Shot, Source, SourceLabel, SprintIntent, Stamina,
-    Stance as Posture, StanceIntent, StanceKey, StanceTuning, Stat, VelocityFactor, Verb,
-    WakeTuning, Worn, aim_point, arrival_damage, blended_pose, body_pitch, disc_offset,
-    equipment_contributions, lean_room, leaned_parts, load, load_contributions, load_state, pose,
-    refused, remains_items, resolve, weigh,
-};
+use searchlight_rules::Stance as Posture;
+use searchlight_rules::prelude::*;
 
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::{Brain, EnemyTuning, Percept, flat_distance, notices};
@@ -186,11 +177,14 @@ pub struct SimConfig {
     pub character_body: CharacterBody,
     /// The ballistics and damage of every round the player can fire, by item.
     pub rounds: BTreeMap<ItemId, RoundStats>,
+    /// The definition of every weapon the item catalog defines, by item: the held weapon's
+    /// numbers are read from here.
+    pub weapons: BTreeMap<ItemId, FirearmDef>,
     /// Ticks between one shot and the next allowed pull: shots on ticks `t` and
     /// `t + cooldown_ticks` are both allowed, one on `t + cooldown_ticks - 1` is not.
     pub cooldown_ticks: u32,
     /// Ticks a tactical reload (round in the chamber) takes: pressed on tick `t`, the
-    /// rifle can fire again on tick `t + reload_ticks`.
+    /// weapon can fire again on tick `t + reload_ticks`.
     pub reload_ticks: u32,
     /// Ticks added to `reload_ticks` when the chamber is empty at the press.
     pub charge_ticks: u32,
@@ -309,6 +303,10 @@ pub enum Feedback {
     Impact { point: Vec3, normal: Vec3 },
     /// The player died.
     PlayerDied,
+    /// A member of a group called out `kind` from `from`, the caller's eye.
+    Callout { kind: CalloutKind, from: Vec3 },
+    /// A weapon switch finished: the weapon taken in hand can fire.
+    Drawn,
     /// A search finished, or a searched body was used again: the screen opens with the body
     /// numbered `body`.
     SearchOpened { body: u16 },
@@ -363,13 +361,20 @@ const HEAD_CENTRE_Y: f32 = 0.72;
 /// lean rolls the upper body about it.
 const HIP_Y: f32 = TORSO_CENTRE_Y - TORSO_HALF_Y;
 
+/// The hip pivot the lean rolls `volumes` (the player's six, in [`BodyPart::ALL`] order) about,
+/// the bottom of the torso box, and how far the head centre sits above it.
+fn lean_pivot(volumes: &[HitVolume; 6]) -> (Vec3, f32) {
+    let [head, torso, ..] = volumes;
+    let hip = Vec3::new(0.0, torso.offset.y - torso.half_extents.y, 0.0);
+    (hip, head.offset.y - hip.y)
+}
+
 /// `upright` (the player's volumes in [`BodyPart::ALL`] order) with `lean` laid over them: head,
 /// torso and arms rolled about the hips and slid so the head follows the leaned eye; the legs
 /// stay.
 fn lean_volumes(upright: &[HitVolume; 6], lean: Lean, tuning: &LeanTuning) -> [HitVolume; 6] {
-    let [head, torso, ..] = upright;
-    let hip = Vec3::new(0.0, torso.offset.y - torso.half_extents.y, 0.0);
-    let offsets = leaned_parts(lean, tuning, head.offset.y - hip.y);
+    let (hip, head_rise) = lean_pivot(upright);
+    let offsets = leaned_parts(lean, tuning, head_rise);
     let mut leaned = *upright;
     for (volume, offset) in leaned.iter_mut().zip(offsets) {
         let (point, rotation) = offset.apply(volume.offset - hip, volume.rotation);
@@ -382,6 +387,9 @@ fn lean_volumes(upright: &[HitVolume; 6], lean: Lean, tuning: &LeanTuning) -> [H
 /// How much shallower than the thinnest of the torso and legs the hip piece is, in metres, so a
 /// shot from the front or back meets any of those parts before the piece.
 const HIP_PIECE_DEPTH_MARGIN: f32 = 0.01;
+
+/// The smallest half extent a hip piece may have, in metres, to be worth holding.
+const MIN_HIP_PIECE_HALF: f32 = 1e-3;
 
 /// The seventh hit volume of a player who is not upright, reported as torso, spanning the hip
 /// band that `volumes` (the six posed volumes in [`BodyPart::ALL`] order) leave open: across
@@ -448,7 +456,11 @@ fn hip_piece(volumes: &[HitVolume; 6]) -> HitVolume {
 fn player_world_volumes(leaned: &[HitVolume; 6], lean: Lean, posed: bool) -> Vec<HitVolume> {
     let mut volumes = leaned.to_vec();
     if lean.amount() != 0.0 || posed {
-        volumes.push(hip_piece(leaned));
+        let piece = hip_piece(leaned);
+        // A body lying along the facing leaves no hip band: the piece would be flat or inverted.
+        if piece.half_extents.min_element() > MIN_HIP_PIECE_HALF {
+            volumes.push(piece);
+        }
     }
     volumes
 }
@@ -496,6 +508,9 @@ impl StanceInput {
         if command.crouch {
             intent = intent.press(StanceKey::Crouch);
         }
+        if command.prone {
+            intent = intent.press(StanceKey::Prone);
+        }
         if command.movement.jump && !self.jump_held {
             intent = intent.press(StanceKey::Jump);
         }
@@ -518,9 +533,16 @@ impl StanceInput {
         }
     }
 
-    /// Drops the intent the engine did not take: the stance went from `before` to `after`.
-    fn refuse(&mut self, before: Posture, after: Posture) {
-        self.intent = refused(self.intent, before, after);
+    /// Drops the intent the engine did not take: the body was in `before` at the start of the
+    /// tick and its stance is `after` at the end. A leg that was still running, or a prone leg the
+    /// engine defers while the body is in the air, is waited out, not judged.
+    fn refuse(&mut self, before: &moho_physics::CharacterState, after: Posture) {
+        let (from, stance) = (posture(before.from), posture(before.stance));
+        if !self.intent.awaits_leg(from, stance)
+            && !self.intent.awaits_ground(stance, before.grounded)
+        {
+            self.intent = refused(self.intent, stance, after);
+        }
     }
 
     /// Records the sprint and jump levels of a tick that read no stance keys (the player is
@@ -563,14 +585,37 @@ fn body_volumes(body: &CharacterBody, tag_of: impl Fn(BodyPart) -> SurfaceTag) -
     ]
 }
 
-/// What the rifle is doing; one thing at a time.
+/// What the weapon in hand is doing; one thing at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Weapon {
     Ready,
     /// A shot was just fired; ready again when the count of ticks left runs out.
     Cooling(u32),
     /// A reload is under way; done when the count of ticks left runs out.
-    Reloading(u32),
+    Reloading(u32, ReloadKind),
+    /// The weapon just taken in hand is being drawn; ready when the count of ticks left runs
+    /// out. Nothing fires or reloads meanwhile.
+    Drawing(u32),
+}
+
+/// The numbers of the weapon in hand.
+#[derive(Clone, Copy, Debug)]
+struct Handling {
+    cooldown: u32,
+    reload: u32,
+    charge: u32,
+    factor: VelocityFactor,
+    muzzle: MuzzleOffset,
+    draw: u32,
+}
+
+/// Which reload is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReloadKind {
+    /// The reload key: takes the next magazine from the rig when it finishes.
+    Key,
+    /// A magazine moved onto the weapon: already in hand.
+    Hand,
 }
 
 /// A dummy or an enemy: a character with hit volumes and a body. Enemies also think.
@@ -592,6 +637,10 @@ struct Target {
 struct Enemy {
     brain: Brain,
     grade: Grade,
+    /// The grade it fights as this tick: `grade` lifted by `lift`.
+    effective: Grade,
+    /// The grade of its living leader when that leader is near and in its sight this tick.
+    lift: Option<Grade>,
     /// The group it belongs to, a place in the sim's `Groups`.
     group: GroupId,
 }
@@ -627,6 +676,30 @@ fn formation_ring() -> [Vec3; 8] {
         Vec3::new(diagonal, 0.0, -diagonal),
         Vec3::new(-diagonal, 0.0, -diagonal),
     ]
+}
+
+/// The weapon items of `config`: those its carry catalogue defines as weapons, and each weapon
+/// the config defines on top of its catalogue item.
+fn weapon_defs(config: &SimConfig) -> BTreeMap<ItemId, ItemDef> {
+    let carry = &config.carry;
+    let mut defs: BTreeMap<ItemId, ItemDef> = carry
+        .items
+        .iter()
+        .filter(|(_, def)| matches!(def.kind, ItemKind::Weapon(_)))
+        .map(|(id, def)| (id.clone(), def.clone()))
+        .collect();
+    for (id, weapon) in &config.weapons {
+        if let Some(base) = carry.items.get(id) {
+            defs.insert(
+                id.clone(),
+                ItemDef {
+                    kind: ItemKind::Weapon(weapon.clone()),
+                    ..base.clone()
+                },
+            );
+        }
+    }
+    defs
 }
 
 /// A gunshot fired from `origin`, which any group in earshot may hear.
@@ -677,6 +750,8 @@ pub struct SearchlightSim {
     body: CharacterBody,
     /// The ballistics and damage of every round the player can fire.
     round_stats: BTreeMap<ItemId, RoundStats>,
+    /// Every weapon item the player can equip, with the numbers of its own definition.
+    weapon_defs: BTreeMap<ItemId, ItemDef>,
     /// Where a round may fly; one that leaves is gone.
     bounds: FlightBounds,
     /// The player's rounds in the air, in the order they were fired.
@@ -793,6 +868,14 @@ impl PlayerBody {
     }
 }
 
+/// `body` as a target has it: targets are never asked to lie down, so they have no prone stature.
+fn standing_or_crouching_only(body: CharacterBody) -> CharacterBody {
+    CharacterBody {
+        prone: None,
+        ..body
+    }
+}
+
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
 /// grade it is an enemy of that grade, facing the nearest waypoint; without, a dummy.
 fn new_target(
@@ -813,6 +896,8 @@ fn new_target(
                 Some(Enemy {
                     brain,
                     grade,
+                    effective: grade,
+                    lift: None,
                     group,
                 }),
                 yaw,
@@ -885,8 +970,9 @@ impl SearchlightSim {
         let mut groups = Groups::default();
         for (index, &spawn) in spawns.dummies.iter().chain(&spawns.enemies).enumerate() {
             let enemy = (index >= spawns.dummies.len()).then(|| {
-                let group = groups.add(vec![MemberId(target_number(index))]);
-                (spawns.route.as_slice(), Grade::default(), group)
+                let grade = Grade::default();
+                let group = groups.add(vec![(MemberId(target_number(index)), grade)]);
+                (spawns.route.as_slice(), grade, group)
             });
             targets.push(new_target(
                 &mut world,
@@ -894,7 +980,7 @@ impl SearchlightSim {
                 spawn,
                 enemy,
                 config.body,
-                config.character_body,
+                standing_or_crouching_only(config.character_body),
             ));
         }
         // Index the new hit volumes so the first tick's rays can strike them.
@@ -908,6 +994,7 @@ impl SearchlightSim {
             stamina: Stamina::full(config.carry.player.baseline(Stat::Stamina)),
             body: config.character_body,
             round_stats: config.rounds.clone(),
+            weapon_defs: weapon_defs(&config),
             bounds: spawns.bounds,
             rounds: Vec::new(),
             next_round_id: 0,
@@ -1035,7 +1122,7 @@ impl SearchlightSim {
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
         let movement = self.stance_input.command(command, self.is_standing());
-        let before = self.player().stance;
+        let before = self.player();
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command, pool);
@@ -1054,7 +1141,7 @@ impl SearchlightSim {
             .move_character(self.player, &movement, &settings, dt)
             .expect("the sim never removes the player");
         self.stance_input
-            .refuse(posture(before), posture(self.player().stance));
+            .refuse(&before, posture(self.player().stance));
         // Before the world steps, which is when volumes take effect, so the volumes follow the
         // body through its stance legs.
         self.apply_player_volumes();
@@ -1064,6 +1151,9 @@ impl SearchlightSim {
         self.step_rounds(command.round_gravity.gravity(), dt);
 
         self.advance_weapon();
+        if let Some(slot) = command.switch {
+            self.switch_weapon(slot);
+        }
         if command.fire {
             self.pull_trigger(command.simple);
         }
@@ -1073,8 +1163,9 @@ impl SearchlightSim {
         // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
         self.step_accuracy(dt);
         if command.check {
-            self.outbox
-                .push(Feedback::MagazineLevel(self.rifle().magazine().level()));
+            self.outbox.push(Feedback::MagazineLevel(
+                self.loadout.held_weapon().magazine().level(),
+            ));
         }
 
         self.fire_enemies(&firing, command.god_mode);
@@ -1106,6 +1197,8 @@ impl SearchlightSim {
             Some(InventoryCommand::Load { magazine, from }) => {
                 self.begin_load(magazine, from, self.load_time(command));
             }
+            Some(InventoryCommand::HandReload { from }) => self.begin_hand_reload(from),
+            Some(InventoryCommand::Equip { from }) => self.equip(from),
             None => self.step_loading(self.load_time(command)),
         }
         match self.loot {
@@ -1143,8 +1236,9 @@ impl SearchlightSim {
     }
 
     /// Wears the rig or backpack at inventory index `from`, on the gear screen only: a search or
-    /// an open body ignores it. A new rig stops a reload under way, which has not yet taken its
-    /// magazine, so the rifle keeps the one it has. A refused wear changes nothing.
+    /// an open body ignores it. A new rig stops a reload under way, so the weapon in hand keeps the
+    /// magazine it has; a hand reload's staged magazine goes back to the inventory. A refused
+    /// wear changes nothing.
     fn wear(&mut self, from: usize) {
         if !matches!(self.loot, LootState::Idle) {
             tracing::debug!(from, "wear ignored while looting");
@@ -1153,13 +1247,36 @@ impl SearchlightSim {
         let items = &self.origin.1.carry.items;
         match self.loadout.wear(|id| items.get(id), from) {
             Ok(Worn::Rig) => {
-                if matches!(self.weapon, Weapon::Reloading(_)) {
-                    self.weapon = Weapon::Ready;
+                if self.is_reloading() {
+                    self.abort_reload();
                 }
             }
             Ok(Worn::Backpack) => {}
             Err(refused) => tracing::debug!(%refused, from, "wear refused"),
         }
+    }
+
+    /// Starts reloading the weapon in hand with the magazine at `from`, on the gear screen only: a search
+    /// or an open body ignores it. Only an inventory source is accepted, and nothing starts
+    /// while a reload runs or when the loadout refuses the magazine.
+    fn begin_hand_reload(&mut self, from: Source) {
+        if !matches!(self.loot, LootState::Idle) {
+            tracing::debug!(?from, "hand reload ignored while looting");
+            return;
+        }
+        let Source::Inventory(index) = from else {
+            tracing::debug!(?from, "hand reload refused: not an inventory source");
+            return;
+        };
+        if self.is_reloading() || self.is_drawing() {
+            tracing::debug!(index, "hand reload refused: a reload or a draw is running");
+            return;
+        }
+        if let Err(refused) = self.loadout.begin_hand_reload(index) {
+            tracing::debug!(%refused, index, "hand reload refused");
+            return;
+        }
+        self.start_reload(ReloadKind::Hand);
     }
 
     /// Ticks one round takes to load: the command's setting, or the config's when the command
@@ -1193,8 +1310,8 @@ impl SearchlightSim {
     }
 
     /// Counts the load down and puts a round in when its time is up. The load ends on a full
-    /// magazine, an empty box, a refusal, a search or loot screen, or a reload that put the
-    /// rifle's old magazine into its slot.
+    /// magazine, an empty box, a refusal, a search or loot screen, or a reload that took the
+    /// magazine being loaded into the weapon in hand.
     fn step_loading(&mut self, load_ticks: u32) {
         let Some(mut load) = self.loading.take() else {
             return;
@@ -1240,16 +1357,21 @@ impl SearchlightSim {
         point.distance(eye) <= self.config().search_reach
     }
 
-    /// Moves one item for the player, the body being looted taking part only while it lies
-    /// within the search reach. A refused move changes nothing.
-    fn move_item(&mut self, from: Source, to: Place) {
+    /// The number of the body being looted, only while it lies within the search reach.
+    fn looted_in_reach(&self) -> Option<u16> {
         let eye = self.player_eye();
-        let looted = self.looting().filter(|number| {
+        self.looting().filter(|number| {
             self.bodies
                 .get(number)
                 .is_some_and(|dead| self.within_search_reach(eye, dead.point))
-        });
-        let remains = looted
+        })
+    }
+
+    /// Moves one item for the player, the body being looted taking part only while it lies
+    /// within the search reach. A refused move changes nothing.
+    fn move_item(&mut self, from: Source, to: Place) {
+        let remains = self
+            .looted_in_reach()
             .and_then(|number| self.bodies.get_mut(&number))
             .map(|dead| &mut dead.remains);
         if let Err(refused) = self.loadout.move_item(remains, from, to) {
@@ -1342,6 +1464,29 @@ impl SearchlightSim {
         }
     }
 
+    /// The lean tuning the view reads now: the shift and roll of the stance the body is in,
+    /// blended by the leg fraction through a stance leg.
+    pub fn lean_view_tuning(&self) -> LeanTuning {
+        let (from, to, fraction) = self.stance_leg();
+        self.lean_tuning.view_in(from, to, fraction)
+    }
+
+    /// The lean tuning the player's volumes read now, blended like [`Self::lean_view_tuning`].
+    fn lean_body_tuning(&self) -> LeanTuning {
+        let (from, to, fraction) = self.stance_leg();
+        self.lean_tuning.body_in(from, to, fraction)
+    }
+
+    /// The stance leg the player is in: where it started, where it heads and how far along it is.
+    fn stance_leg(&self) -> (Posture, Posture, f32) {
+        let state = self.player();
+        (
+            posture(state.from),
+            posture(state.stance),
+            self.leg_fraction(),
+        )
+    }
+
     /// The player's six volumes as the body is posed now, in the body frame around the capsule
     /// centre: the stance blended by the leg fraction. A feet-anchored leg measures each part up
     /// from the feet; a head-anchored one (an airborne leg) down from the top of the hull, as the
@@ -1351,8 +1496,7 @@ impl SearchlightSim {
         if self.is_standing() {
             return self.upright_volumes;
         }
-        let fraction = self.leg_fraction();
-        let (from, to) = (posture(state.from), posture(state.stance));
+        let (from, to, fraction) = self.stance_leg();
         let posed = blended_pose(from, to, fraction);
         let (from_pose, to_pose) = (pose(from), pose(to));
         let hull_top = |stance| self.stature(stance).hull.length;
@@ -1386,7 +1530,7 @@ impl SearchlightSim {
         let leaning = self.lean.amount() != 0.0;
         let not_standing = !self.is_standing();
         let leaned = if leaning {
-            lean_volumes(&posed, self.lean, &self.lean_tuning)
+            lean_volumes(&posed, self.lean, &self.lean_body_tuning())
         } else {
             posed
         };
@@ -1409,7 +1553,7 @@ impl SearchlightSim {
     fn lean_reach(&self, want: Option<LeanSide>) -> LeanReach {
         let state = self.player();
         let eye = state.eye_position();
-        let shift = self.lean_tuning.shift;
+        let shift = self.lean_view_tuning().shift;
         let room = |direction: Vec3| {
             let strike = resolve_shot(
                 &self.world,
@@ -1458,16 +1602,17 @@ impl SearchlightSim {
         };
         let body_out = side.outward();
         let forward = Vec3::Y.cross(right);
-        let hip = Vec3::new(0.0, HIP_Y, 0.0);
-        let head_rise = HEAD_CENTRE_Y - HIP_Y;
-        let upper = leaned_parts(Lean::full(side), &self.lean_tuning, head_rise)[0];
+        let posed = self.posed_volumes();
+        let (hip, head_rise) = lean_pivot(&posed);
+        let body_tuning = self.lean_body_tuning();
+        let upper = leaned_parts(Lean::full(side), &body_tuning, head_rise)[0];
         let parts = [BodyPart::Head, BodyPart::Torso, arm];
 
         // Points per axis across a face edge `length` long, ends included.
         let across = |length: f32| (length / SAMPLE_SPACING).ceil().max(1.0) as usize;
         let mut samples = Vec::new();
         for part in parts {
-            let volume = self.upright_volumes[part.index()];
+            let volume = posed[part.index()];
             let half = volume.half_extents;
             let (rows, columns) = (across(2.0 * half.y), across(2.0 * half.z));
             for row in 0..=rows {
@@ -1487,7 +1632,7 @@ impl SearchlightSim {
                 }
             }
         }
-        lean_room(side, &samples, &self.lean_tuning, head_rise)
+        lean_room(side, &samples, &body_tuning, head_rise)
     }
 
     /// How far toward `toward` from `origin` (on the centre line, at a sample's height and
@@ -1563,6 +1708,7 @@ impl SearchlightSim {
     /// those that want to fire.
     fn move_enemies(&mut self, dt: f32) -> Vec<usize> {
         self.merge_groups();
+        self.apply_lifts();
         let aim = self.player_aim_point();
         let threat = Threat {
             eye: self.player_eye(),
@@ -1590,7 +1736,7 @@ impl SearchlightSim {
             let (Some(handle), Some(enemy)) = (target.handle, target.enemy.as_mut()) else {
                 continue;
             };
-            let tuning = self.enemy.graded(enemy.grade);
+            let tuning = self.enemy.graded(enemy.effective);
             let state = self
                 .world
                 .character(handle)
@@ -1737,7 +1883,7 @@ impl SearchlightSim {
                 continue;
             };
             let enemy = target.enemy.expect("only enemies fire");
-            let tuning = self.enemy.graded(enemy.grade);
+            let tuning = self.enemy.graded(enemy.effective);
             let state = self
                 .world
                 .character(handle)
@@ -1782,6 +1928,7 @@ impl SearchlightSim {
 
     /// Takes enemies whose body died out of the world, so shots pass through.
     fn remove_dead_enemies(&mut self) {
+        let mut leaderless = Vec::new();
         for (index, target) in self.targets.iter_mut().enumerate().skip(self.dummy_count) {
             if !target.body.is_dead() {
                 continue;
@@ -1806,8 +1953,85 @@ impl SearchlightSim {
                 self.world
                     .remove_character(handle)
                     .expect("a living enemy is in the world");
+                let led = target.enemy.map(|enemy| enemy.group).filter(|&group| {
+                    self.groups
+                        .get(group)
+                        .is_some_and(|group| group.leader() == MemberId(number))
+                });
                 self.groups.remove_member(MemberId(number));
                 self.outbox.push(Feedback::EnemyDied { target: number });
+                leaderless.extend(led);
+            }
+        }
+        for group in leaderless {
+            self.call_leader_down(group);
+        }
+    }
+
+    /// Has a surviving member of `group` call out that its leader is down: the caller is picked
+    /// once every death of the tick is applied, so a member that died this tick never calls.
+    fn call_leader_down(&mut self, group: GroupId) {
+        let Some(group) = self.groups.get(group) else {
+            return;
+        };
+        let caller = group.caller(|member| {
+            self.targets[usize::from(member.0)]
+                .enemy
+                .expect("a group member is an enemy")
+                .grade
+        });
+        let from = caller
+            .and_then(|member| self.targets.get(usize::from(member.0)))
+            .and_then(|target| self.eye_of(target));
+        if let Some(from) = from {
+            self.outbox.push(Feedback::Callout {
+                kind: CalloutKind::LeaderDown,
+                from,
+            });
+        }
+    }
+
+    /// The eye of `target`'s character, or `None` once it left the world.
+    fn eye_of(&self, target: &Target) -> Option<Vec3> {
+        let state = self.world.character(target.handle?)?;
+        Some(state.eye_position())
+    }
+
+    /// The grade of the leader `member` of `group` is lifted under: the leader's grade when it
+    /// is another living member within `lift_range` eye to eye with no level geometry between
+    /// (characters do not block). `None` for the leader itself and for a group without one.
+    fn lift_for(&self, index: usize, group: GroupId) -> Option<Grade> {
+        let group = self
+            .groups
+            .get(group)
+            .filter(|group| group.leader_alive())?;
+        let leader = usize::from(group.leader().0);
+        if leader == index {
+            return None;
+        }
+        let leader = self.targets.get(leader)?;
+        let (from, to) = (self.eye_of(&self.targets[index])?, self.eye_of(leader)?);
+        let in_sight = from.distance(to) <= self.enemy.lift_range
+            && !cover::world_blocks(&self.world, from, to);
+        in_sight.then_some(leader.enemy?.grade)
+    }
+
+    /// Sets what each living group member fights as this tick from its leader's grade. Nothing
+    /// is stored beyond this tick's result, so the lift ends the tick its cause does.
+    fn apply_lifts(&mut self) {
+        let mut lifts = Vec::new();
+        for (index, target) in self.targets.iter().enumerate().skip(self.dummy_count) {
+            if let Some(enemy) = target.enemy.filter(|_| target.handle.is_some()) {
+                lifts.push((index, self.lift_for(index, enemy.group)));
+            }
+        }
+        for (index, lift) in lifts {
+            if let Some(enemy) = self.targets[index].enemy.as_mut() {
+                if enemy.lift.is_some() != lift.is_some() {
+                    tracing::debug!(enemy = index, lifted = lift.is_some(), "the lift changed");
+                }
+                enemy.lift = lift;
+                enemy.effective = effective_grade(enemy.grade, lift);
             }
         }
     }
@@ -1817,9 +2041,14 @@ impl SearchlightSim {
             Weapon::Ready => Weapon::Ready,
             Weapon::Cooling(left) if left > 1 => Weapon::Cooling(left - 1),
             Weapon::Cooling(_) => Weapon::Ready,
-            Weapon::Reloading(left) if left > 1 => Weapon::Reloading(left - 1),
-            Weapon::Reloading(_) => {
-                self.finish_reload();
+            Weapon::Reloading(left, kind) if left > 1 => Weapon::Reloading(left - 1, kind),
+            Weapon::Reloading(_, kind) => {
+                self.finish_reload(kind);
+                Weapon::Ready
+            }
+            Weapon::Drawing(left) if left > 1 => Weapon::Drawing(left - 1),
+            Weapon::Drawing(_) => {
+                self.outbox.push(Feedback::Drawn);
                 Weapon::Ready
             }
         };
@@ -1833,16 +2062,17 @@ impl SearchlightSim {
             Shot::Dry => self.outbox.push(Feedback::Dry),
             Shot::Fired(round) => {
                 self.outbox.push(Feedback::Fired);
-                if self.cooldown_ticks > 0 {
-                    self.weapon = Weapon::Cooling(self.cooldown_ticks);
+                let handling = self.handling();
+                if handling.cooldown > 0 {
+                    self.weapon = Weapon::Cooling(handling.cooldown);
                 }
-                self.release_round(&round, simple);
+                self.release_round(&round, simple, handling);
             }
         }
     }
 
     /// Sends the player's `round` on its way: a hitscan ray under Simple, else a round in flight.
-    fn release_round(&mut self, round: &ItemId, simple: bool) {
+    fn release_round(&mut self, round: &ItemId, simple: bool, handling: Handling) {
         let state = self.player();
         // The kick turns the view up, within the pitch limit, so the muzzle, the aim ray and the
         // spread cone all follow it; the player's own pitch is left as it is.
@@ -1877,7 +2107,7 @@ impl SearchlightSim {
         self.accuracy = self.accuracy.fired(&self.accuracy_tuning);
         self.kick = self.kick.fired(&self.accuracy_tuning);
         if simple {
-            let launch = stats.ballistics.through_barrel(self.muzzle_velocity_factor);
+            let launch = stats.ballistics.through_barrel(handling.factor);
             let dealt = arrival_damage(
                 stats.damage,
                 stats.ballistics.muzzle_velocity,
@@ -1885,7 +2115,7 @@ impl SearchlightSim {
             );
             self.hitscan(origin, direction, state.position, dealt);
         } else {
-            self.fly_round(origin, direction, stats, state.position);
+            self.fly_round(origin, direction, stats, state.position, handling);
         }
     }
 
@@ -1893,8 +2123,8 @@ impl SearchlightSim {
     /// `forward`, rolled with the lean.
     fn muzzle_position(&self, eye: Vec3, forward: Vec3) -> Vec3 {
         let (right, up) = aim_basis(forward);
-        let (sin, cos) = sin_cos(self.lean.roll(&self.lean_tuning));
-        self.config()
+        let (sin, cos) = sin_cos(self.lean.roll(&self.lean_view_tuning()));
+        self.handling()
             .muzzle
             .place(eye, right * cos - up * sin, up * cos + right * sin, forward)
     }
@@ -1913,9 +2143,16 @@ impl SearchlightSim {
     }
 
     /// Puts a round in the air at `origin` along `direction`, fired from `from`.
-    fn fly_round(&mut self, origin: Vec3, direction: Vec3, stats: RoundStats, from: Vec3) {
+    fn fly_round(
+        &mut self,
+        origin: Vec3,
+        direction: Vec3,
+        stats: RoundStats,
+        from: Vec3,
+        handling: Handling,
+    ) {
         let RoundStats { ballistics, damage } = stats;
-        let launch = ballistics.through_barrel(self.muzzle_velocity_factor);
+        let launch = ballistics.through_barrel(handling.factor);
         let id = self.next_round_id;
         self.next_round_id = id.wrapping_add(1);
         self.traces.push(RoundTrace {
@@ -2048,7 +2285,7 @@ impl SearchlightSim {
             if struck == Some(index) || near_missed.contains(&number) {
                 continue;
             }
-            let Some(needed) = enemy.grade.near_misses_to_cover() else {
+            let Some(needed) = enemy.effective.near_misses_to_cover() else {
                 continue;
             };
             let centre = self
@@ -2101,28 +2338,125 @@ impl SearchlightSim {
     }
 
     fn begin_reload(&mut self) {
-        if matches!(self.weapon, Weapon::Reloading(_)) || !self.loadout.can_reload() {
+        if self.is_reloading() || self.is_drawing() || !self.loadout.can_reload() {
             return;
         }
-        let total = if self.loadout.rifle().is_chambered() {
-            self.reload_ticks
+        self.start_reload(ReloadKind::Key);
+    }
+
+    /// Starts a reload of `kind` for the normal time, plus the charge on an empty chamber.
+    fn start_reload(&mut self, kind: ReloadKind) {
+        let handling = self.handling();
+        let total = if self.loadout.held_weapon().is_chambered() {
+            handling.reload
         } else {
-            self.reload_ticks.saturating_add(self.charge_ticks)
+            handling.reload.saturating_add(handling.charge)
         };
         if total == 0 {
-            self.finish_reload();
+            self.finish_reload(kind);
         } else {
-            self.weapon = Weapon::Reloading(total);
+            self.weapon = Weapon::Reloading(total, kind);
         }
     }
 
-    /// Swaps in the next magazine from the rig; the ejected one takes its slot.
-    fn finish_reload(&mut self) {
-        if let Some(slot) = self.loadout.reload_into_slot() {
-            self.outbox.push(Feedback::ReloadDone);
-            if self.loading() == Some(Source::MagazineSlot(slot)) {
-                self.loading = None;
+    /// Swaps in the next magazine from the rig, or the one in hand; the ejected one goes to the
+    /// end of the inventory.
+    fn finish_reload(&mut self, kind: ReloadKind) {
+        match kind {
+            ReloadKind::Key => {
+                if let Some(slot) = self.loadout.reload_into_slot() {
+                    self.outbox.push(Feedback::ReloadDone);
+                    if self.loading() == Some(Source::MagazineSlot(slot)) {
+                        self.loading = None;
+                    }
+                }
             }
+            ReloadKind::Hand => {
+                if self.loadout.finish_hand_reload() {
+                    self.outbox.push(Feedback::ReloadDone);
+                }
+            }
+        }
+    }
+
+    /// Stops the reload under way: the weapon in hand keeps its magazine and a magazine in hand goes back
+    /// to the inventory.
+    fn abort_reload(&mut self) {
+        self.weapon = Weapon::Ready;
+        self.loadout.cancel_hand_reload();
+    }
+
+    /// Whether a reload of either kind is running.
+    pub fn is_reloading(&self) -> bool {
+        matches!(self.weapon, Weapon::Reloading(..))
+    }
+
+    /// Whether the weapon just taken in hand is still being drawn.
+    fn is_drawing(&self) -> bool {
+        matches!(self.weapon, Weapon::Drawing(_))
+    }
+
+    /// The numbers of the weapon in hand: its own definition in the config's weapons, else the
+    /// config's flat numbers for a weapon the config does not define.
+    fn handling(&self) -> Handling {
+        let config = self.config();
+        match self
+            .loadout
+            .held_weapon()
+            .item()
+            .and_then(|item| config.weapons.get(item))
+        {
+            Some(def) => Handling {
+                cooldown: def.cooldown_ticks,
+                reload: def.reload_ticks,
+                charge: def.charge_ticks,
+                factor: def.muzzle_velocity_factor,
+                muzzle: def.muzzle,
+                draw: def.draw_ticks,
+            },
+            None => Handling {
+                cooldown: self.cooldown_ticks,
+                reload: self.reload_ticks,
+                charge: self.charge_ticks,
+                factor: self.muzzle_velocity_factor,
+                muzzle: config.muzzle,
+                draw: 0,
+            },
+        }
+    }
+
+    /// Takes the weapon in `slot` in hand, for its draw time. A switch to an empty slot or the
+    /// slot already in hand changes nothing. A running reload ends: the old weapon keeps the
+    /// magazine it has, and a magazine in hand goes back to the inventory.
+    fn switch_weapon(&mut self, slot: WeaponSlot) {
+        if !self.loadout.switch_to(slot) {
+            return;
+        }
+        if self.is_reloading() {
+            self.abort_reload();
+        }
+        match self.handling().draw {
+            0 => {
+                self.weapon = Weapon::Ready;
+                self.outbox.push(Feedback::Drawn);
+            }
+            ticks => self.weapon = Weapon::Drawing(ticks),
+        }
+    }
+
+    /// Puts the weapon at `from` in the first free slot of its kind, from the inventory or from
+    /// the body being looted while it lies within the search reach. A refused equip changes
+    /// nothing.
+    fn equip(&mut self, from: Source) {
+        let remains = self
+            .looted_in_reach()
+            .and_then(|number| self.bodies.get_mut(&number))
+            .map(|dead| &mut dead.remains);
+        if let Err(refused) = self
+            .loadout
+            .equip(remains, from, |id| self.weapon_defs.get(id))
+        {
+            tracing::debug!(%refused, ?from, "equip refused");
         }
     }
 
@@ -2145,7 +2479,7 @@ impl SearchlightSim {
     }
 
     fn leaned_eye(&self, state: &CharacterState) -> Vec3 {
-        state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_tuning))
+        state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_view_tuning()))
     }
 
     /// The control the player is looking at within [`USE_REACH`], or `None` when none is, a wall
@@ -2174,7 +2508,18 @@ impl SearchlightSim {
         self.config().carry.items.get(id)
     }
 
-    /// The item id of the rifle in hand, which names and weighs every weapon on a screen.
+    /// The display name of the weapon in hand: its own item's, else the kit's primary weapon's.
+    pub fn held_weapon_name(&self) -> &str {
+        let item = self
+            .loadout
+            .held_weapon()
+            .item()
+            .unwrap_or(&self.config().carry.weapon);
+        self.item_def(item)
+            .map_or("weapon", |def| def.name.as_str())
+    }
+
+    /// The item id of the kit's primary weapon, which names and weighs a weapon that has no item of its own on a screen.
     pub fn weapon_item(&self) -> &ItemId {
         &self.config().carry.weapon
     }
@@ -2342,11 +2687,14 @@ impl SearchlightSim {
                 verb: Verb::Scale(self.lean_tuning.speed_factor),
             });
         }
-        if self.player().stance == moho_physics::Stance::Crouch {
+        if let Some(factor) = self
+            .stance_tuning
+            .speed_factor(posture(self.player().stance))
+        {
             contributions.push(Contribution {
                 source: SourceLabel::Stance,
                 stat: Stat::MovementSpeed,
-                verb: Verb::Scale(self.stance_tuning.crouch_speed_factor),
+                verb: Verb::Scale(factor),
             });
         }
         CarrySheet {
@@ -2394,6 +2742,12 @@ impl SearchlightSim {
         self.kick.radians()
     }
 
+    /// The stance the player's stance keys ask for, as of the last tick: the target, not the
+    /// body's current stance.
+    pub fn player_stance(&self) -> Posture {
+        self.stance_input.intent.wants()
+    }
+
     /// How far the player leans after the last tick.
     pub fn player_lean(&self) -> Lean {
         self.lean
@@ -2415,7 +2769,7 @@ impl SearchlightSim {
         &self.held_body_tuning
     }
 
-    pub fn rifle(&self) -> &Rifle {
+    pub fn rifle(&self) -> &Firearm {
         self.loadout.rifle()
     }
 
@@ -2505,7 +2859,8 @@ impl SearchlightSim {
         }
         let first = self.targets.len();
         let members = (first..first + grades.len())
-            .map(|index| MemberId(target_number(index)))
+            .zip(grades)
+            .map(|(index, &grade)| (MemberId(target_number(index)), grade))
             .collect();
         let group = self.groups.add(members);
         for (&grade, &place) in grades.iter().zip(&places) {
@@ -2647,6 +3002,26 @@ impl SearchlightSim {
             .map(|enemy| enemy.grade)
     }
 
+    /// The grade enemy `index` (enemy order) fights as after the last tick, its base grade
+    /// lifted by its leader; `None` if there is no such enemy.
+    #[cfg(test)]
+    pub(crate) fn enemy_effective(&self, index: usize) -> Option<Grade> {
+        self.targets
+            .get(self.dummy_count + index)?
+            .enemy
+            .map(|enemy| enemy.effective)
+    }
+
+    /// The leader grade enemy `index` was lifted under after the last tick, or `None` when it
+    /// has no lift or there is no such enemy.
+    #[cfg(test)]
+    pub(crate) fn enemy_lift(&self, index: usize) -> Option<Grade> {
+        self.targets
+            .get(self.dummy_count + index)?
+            .enemy
+            .and_then(|enemy| enemy.lift)
+    }
+
     /// Enemy `index`'s character after the last tick, or `None` if there is no such enemy or it
     /// died and was removed from the world.
     pub fn enemy_state(&self, index: usize) -> Option<CharacterState> {
@@ -2670,7 +3045,6 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
 
     use moho_physics::CharacterCommand;
-    use searchlight_rules::{Ballistics, ItemId, Loadout, Magazine, MagazineLevel, Rig};
 
     use super::*;
     use crate::tag::SurfaceTag;
@@ -2679,7 +3053,7 @@ mod tests {
         rifle_from, room, run_until_hit, run_until_settled, set_round_damage, test_config,
     };
 
-    fn rifle_with(rounds: u32) -> Rifle {
+    fn rifle_with(rounds: u32) -> Firearm {
         rifle_from(mag(30, rounds))
     }
 
@@ -2780,7 +3154,7 @@ mod tests {
         }
     }
 
-    fn arena_sim(rifle: Rifle, spares: Vec<Magazine>) -> SearchlightSim {
+    fn arena_sim(rifle: Firearm, spares: Vec<Magazine>) -> SearchlightSim {
         SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], test_config(rifle, spares))
     }
 
@@ -3082,7 +3456,7 @@ mod tests {
     }
 
     fn charging_sim(
-        rifle: Rifle,
+        rifle: Firearm,
         spares: Vec<Magazine>,
         reload_ticks: u32,
         charge_ticks: u32,
@@ -3133,7 +3507,12 @@ mod tests {
                 rounds,
                 "chambered {chambered}"
             );
-            assert_eq!(sim.rig().slots(), [Some(ejected)], "chambered {chambered}");
+            assert_eq!(sim.rig().slots(), [None], "chambered {chambered}");
+            assert_eq!(
+                sim.loadout().inventory(),
+                [Item::Magazine(ejected)],
+                "chambered {chambered}"
+            );
             assert!(sim.rifle().is_chambered());
         }
     }
@@ -3293,7 +3672,7 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_reload_leaves_the_empty_magazine_on_the_rig() {
+    fn a_finished_reload_puts_the_empty_magazine_in_the_inventory() {
         let mut sim = arena_sim(rifle_with(1), vec![mag(30, 30)]);
 
         let mid = run(&mut sim, &[reload(), idle(), idle(), idle(), idle()]);
@@ -3306,7 +3685,12 @@ mod tests {
         assert!(rest[..5].iter().all(Vec::is_empty), "{rest:?}");
         assert_eq!(rest[5], [Feedback::ReloadDone]);
         assert_eq!(sim.rifle().magazine(), &mag(30, 30));
-        assert_eq!(sim.rig().slots(), [Some(mag(30, 0))]);
+        assert_eq!(sim.rig().slots(), [None]);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(mag(30, 0))],
+            "the empty magazine went to the inventory, not back to its slot"
+        );
     }
 
     #[test]
@@ -3411,7 +3795,6 @@ mod tests {
     }
 
     use crate::test_support::world_with;
-    use searchlight_rules::LeanSide;
 
     /// Ticks that settle any lean: twice the blend time.
     const SETTLE_TICKS: usize = 30;
@@ -5237,8 +5620,6 @@ mod tests {
         assert_eq!(leaned, Some(0), "the post hides the leaned eye");
     }
 
-    use searchlight_rules::GravityScale;
-
     /// The hit volume of dummy 0's `part`, in the body frame.
     fn dummy_volume(part: BodyPart) -> HitVolume {
         let tag = SurfaceTag::Part { target: 0, part };
@@ -6472,7 +6853,6 @@ mod tests {
     use crate::input::InventoryCommand;
     use crate::mode::ArenaMode;
     use crate::test_support::{SEARCH_TICKS, wave_tuning};
-    use searchlight_rules::{Item, Place, Source};
 
     /// Where the enemy of a loot sim stands, and so lies once dead: 1.5 m ahead of the player.
     const BODY_AT: Vec3 = Vec3::new(0.0, 0.0, 1.5);
@@ -6597,7 +6977,6 @@ mod tests {
     }
 
     use crate::test_support::{carrying, weighing};
-    use searchlight_rules::{Contribution, LoadState, SourceLabel, Stat, Verb, explain};
 
     /// A sim on open ground whose player carries `kg` against 30 kg of capacity.
     fn load_sim(kg: f32) -> SearchlightSim {
@@ -8460,10 +8839,14 @@ mod tests {
         assert_eq!(sim.rifle().magazine(), &mag(30, 30));
         assert_eq!(
             sim.rig().slots(),
-            [Some(mag(30, 9)), None, None, None, None],
-            "the spent magazine takes the slot the new one left"
+            [None, None, None, None, None],
+            "the slot the new magazine left stays free"
         );
-        assert_eq!(sim.loadout().inventory(), [rig_item("test_rig")]);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [rig_item("test_rig"), Item::Magazine(mag(30, 9))],
+            "the spent magazine went to the end of the inventory"
+        );
     }
 
     #[test]
@@ -8509,7 +8892,11 @@ mod tests {
         assert!(ticks[..10].iter().all(Vec::is_empty), "{ticks:?}");
         assert_eq!(ticks[10], [Feedback::ReloadDone]);
         assert_eq!(sim.rifle().magazine(), &mag(30, 30));
-        assert_eq!(sim.rig().slots(), [Some(mag(30, 9))]);
+        assert_eq!(sim.rig().slots(), [None]);
+        assert_eq!(
+            sim.loadout().inventory().last(),
+            Some(&Item::Magazine(mag(30, 9)))
+        );
         assert_eq!(sim.loadout().backpack(), Some(&ItemId::new("pack_big")));
     }
 
@@ -8580,7 +8967,9 @@ mod tests {
             assert_eq!(ticks[10], [Feedback::ReloadDone], "{from}");
             assert_eq!(sim.rifle().magazine(), &mag(30, 30), "{from}");
             assert_eq!(sim.loadout(), control.loadout(), "{from}");
-            assert_eq!(sim.loadout().inventory(), inventory(), "{from}");
+            let mut expected = inventory();
+            expected.push(Item::Magazine(mag(30, 9)));
+            assert_eq!(sim.loadout().inventory(), expected, "{from}");
         }
     }
 
@@ -8903,7 +9292,7 @@ mod tests {
     }
 
     /// A sim on a flat floor knowing the test rounds, carrying `inventory`.
-    fn loading_sim(rifle: Rifle, spares: Vec<Magazine>, inventory: Vec<Item>) -> SearchlightSim {
+    fn loading_sim(rifle: Firearm, spares: Vec<Magazine>, inventory: Vec<Item>) -> SearchlightSim {
         let mut config = with_round_defs(test_config(rifle, spares));
         config.loadout = config.loadout.with_inventory(inventory);
         SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
@@ -9102,7 +9491,11 @@ mod tests {
         sim.tick(&reload(), DT);
         idle_for(&mut sim, 12);
 
-        assert_eq!(sim.loadout().inventory(), [], "both boxes were emptied");
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(mag(30, 0))],
+            "both boxes were emptied, and the reload stowed the rifle's spent magazine"
+        );
         let mut chambered = Vec::new();
         let mut fired = 0;
         for _ in 0..10 {
@@ -9320,9 +9713,15 @@ mod tests {
         let loaded = sim.rifle().magazine().rounds();
         assert_eq!(
             sim.rig().slots(),
-            [Some(mag(30, 4))],
-            "the rifle's old magazine took the slot and was not loaded into"
+            [None],
+            "the magazine being loaded went into the rifle, leaving its slot free"
         );
+        assert_eq!(
+            sim.loadout().inventory().last(),
+            Some(&Item::Magazine(mag(30, 4))),
+            "the rifle's old magazine went to the inventory and was not loaded into"
+        );
+        assert_eq!(sim.loading(), None, "the reload ended the load");
         assert_eq!(
             boxed_in(&sim, 0),
             Some(10 - loaded),
@@ -9332,7 +9731,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reload_into_slot_one_ends_a_load_on_slot_one() {
+    fn a_reload_from_slot_one_ends_a_load_on_slot_one() {
         use crate::test_support::foreign_mag;
 
         // Slot 0 holds a magazine the rifle cannot take, so the reload takes slot 1.
@@ -9350,14 +9749,19 @@ mod tests {
         assert_eq!(sim.loading(), None);
         assert_eq!(
             sim.rig().slots(),
-            [Some(foreign_mag(30, 0)), Some(mag(30, 4))],
-            "the old rifle magazine took slot 1 and was not loaded into"
+            [Some(foreign_mag(30, 0)), None],
+            "the magazine from slot 1 went into the rifle, leaving the slot free"
+        );
+        assert_eq!(
+            sim.loadout().inventory().last(),
+            Some(&Item::Magazine(mag(30, 4))),
+            "the old rifle magazine went to the inventory and was not loaded into"
         );
         assert_eq!(boxed_in(&sim, 0), Some(10 - loaded));
     }
 
     #[test]
-    fn a_reload_into_slot_one_leaves_a_load_on_slot_zero_going() {
+    fn a_reload_from_slot_one_leaves_a_load_on_slot_zero_going() {
         use crate::test_support::foreign_mag;
 
         let mut sim = loading_sim(
@@ -9373,8 +9777,12 @@ mod tests {
         assert_eq!(sim.loading(), Some(Source::MagazineSlot(0)));
         assert_eq!(
             sim.rig().slots(),
-            [Some(foreign_mag(30, 6)), Some(mag(30, 4))],
-            "slot 0 kept loading through the reload into slot 1"
+            [Some(foreign_mag(30, 6)), None],
+            "slot 0 kept loading through the reload from slot 1"
+        );
+        assert_eq!(
+            sim.loadout().inventory().last(),
+            Some(&Item::Magazine(mag(30, 4)))
         );
         assert_eq!(boxed_in(&sim, 0), Some(4));
     }
@@ -9397,6 +9805,505 @@ mod tests {
         idle_for(&mut sim, 3 * L);
 
         assert_eq!(sim.loadout(), &start, "the restart kit is not loaded into");
+    }
+
+    /// A sim on open ground whose rig holds `spares` and whose inventory holds `inventory`, with
+    /// the given reload and charge times.
+    fn hand_reload_sim(
+        rifle: Firearm,
+        spares: Vec<Magazine>,
+        inventory: Vec<Item>,
+        times: (u32, u32),
+    ) -> SearchlightSim {
+        let mut config = test_config(rifle, spares);
+        (config.reload_ticks, config.charge_ticks) = times;
+        config.loadout = config.loadout.with_inventory(inventory);
+        SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
+    }
+
+    fn hand_reloading(from: Source) -> SearchlightCommand {
+        asking(InventoryCommand::HandReload { from })
+    }
+
+    #[test]
+    fn a_hand_reload_seats_the_inventory_magazine_after_the_normal_time() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![],
+            vec![rag(), Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let mut script = vec![hand_reloading(Source::Inventory(1))];
+        script.extend([idle(); 10]);
+
+        let started = run(&mut sim, &script[..1]);
+        let held = (
+            sim.loadout().staged().cloned(),
+            sim.rifle().magazine().clone(),
+            sim.loadout().inventory().to_vec(),
+        );
+        let rest = run(&mut sim, &script[1..]);
+
+        assert_eq!(started, [vec![]]);
+        assert_eq!(held.0, Some(mag(30, 30)), "the magazine is in hand");
+        assert_eq!(held.1, mag(30, 9), "the rifle keeps its own until the end");
+        assert_eq!(held.2, [rag()]);
+        assert!(rest[..9].iter().all(Vec::is_empty), "{rest:?}");
+        assert_eq!(rest[9], [Feedback::ReloadDone]);
+        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert_eq!(sim.loadout().staged(), None);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [rag(), Item::Magazine(mag(30, 9))]
+        );
+    }
+
+    #[test]
+    fn the_rifle_cannot_fire_during_a_hand_reload() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let mut script = vec![hand_reloading(Source::Inventory(0))];
+        script.extend([pull(); 9]);
+        script.push(idle());
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(fired_on(&ticks).is_empty(), "{ticks:?}");
+        assert!(
+            ticks.iter().flatten().all(|fb| *fb != Feedback::Dry),
+            "{ticks:?}"
+        );
+        assert_eq!(ticks[10], [Feedback::ReloadDone]);
+    }
+
+    #[test]
+    fn a_hand_reload_on_an_empty_chamber_adds_the_charge_time() {
+        let mut sim = hand_reload_sim(
+            rifle_with(0),
+            vec![],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let mut script = vec![hand_reloading(Source::Inventory(0))];
+        script.extend([idle(); 14]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(ticks[..14], vec![vec![]; 14][..], "{ticks:?}");
+        assert_eq!(ticks[14], [Feedback::ReloadDone]);
+        assert_eq!(sim_rounds(&sim), (true, 29));
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(mag(30, 0))],
+            "the empty magazine was stowed"
+        );
+    }
+
+    #[test]
+    fn a_hand_reload_during_a_reload_is_refused() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![mag(30, 20)],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let mut script = vec![
+            reload(),
+            idle(),
+            idle(),
+            hand_reloading(Source::Inventory(0)),
+        ];
+        script.extend([idle(); 10]);
+
+        let ticks = run(&mut sim, &script);
+
+        let done: Vec<usize> = ticks
+            .iter()
+            .enumerate()
+            .filter(|(_, fb)| fb.contains(&Feedback::ReloadDone))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(done, [10], "{ticks:?}");
+        assert_eq!(sim.rifle().magazine(), &mag(30, 20), "the key reload's");
+        assert_eq!(sim.loadout().staged(), None);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(mag(30, 30)), Item::Magazine(mag(30, 9))],
+            "the refused magazine never left the inventory"
+        );
+    }
+
+    #[test]
+    fn a_key_reload_during_a_hand_reload_is_refused() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![mag(30, 20)],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let mut script = vec![hand_reloading(Source::Inventory(0)), idle(), reload()];
+        script.extend([idle(); 12]);
+
+        let ticks = run(&mut sim, &script);
+
+        let done: Vec<usize> = ticks
+            .iter()
+            .enumerate()
+            .filter(|(_, fb)| fb.contains(&Feedback::ReloadDone))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(done, [10], "{ticks:?}");
+        assert_eq!(sim.rifle().magazine(), &mag(30, 30), "the hand reload's");
+        assert_eq!(
+            sim.rig().slots(),
+            [Some(mag(30, 20))],
+            "the rig is untouched"
+        );
+    }
+
+    #[test]
+    fn a_hand_reload_of_something_that_does_not_fit_starts_no_reload() {
+        use crate::test_support::foreign_mag;
+
+        let refused = [
+            (vec![rag()], Source::Inventory(0)),
+            (
+                vec![Item::Magazine(foreign_mag(30, 30))],
+                Source::Inventory(0),
+            ),
+            (vec![Item::Magazine(mag(30, 30))], Source::Inventory(1)),
+            (vec![Item::Magazine(mag(30, 30))], Source::MagazineSlot(0)),
+            (vec![Item::Magazine(mag(30, 30))], Source::BodyCarried(0)),
+        ];
+        for (inventory, from) in refused {
+            let mut sim = hand_reload_sim(
+                rifle_with(10),
+                vec![mag(30, 20)],
+                inventory.clone(),
+                (10, 4),
+            );
+            let before = sim.loadout().clone();
+
+            let ticks = run(&mut sim, &[hand_reloading(from), pull()]);
+
+            assert_eq!(ticks[1], [Feedback::Fired], "{inventory:?} from {from:?}");
+            assert_eq!(sim.loadout().staged(), None, "{inventory:?} from {from:?}");
+            assert_eq!(sim.loadout().inventory(), inventory, "{from:?}");
+            assert_eq!(sim.loadout().rig(), before.rig(), "{from:?}");
+        }
+    }
+
+    #[test]
+    fn closing_the_screen_does_not_cancel_a_hand_reload() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let mut script = vec![
+            hand_reloading(Source::Inventory(0)),
+            idle(),
+            asking(InventoryCommand::Close),
+        ];
+        script.extend([idle(); 8]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(ticks[..10].iter().all(Vec::is_empty), "{ticks:?}");
+        assert_eq!(ticks[10], [Feedback::ReloadDone]);
+        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert_eq!(sim.loadout().staged(), None);
+    }
+
+    #[test]
+    fn wearing_a_rig_during_a_hand_reload_returns_the_staged_magazine() {
+        let mut sim = sim_wearing(
+            vec![mag(30, 20)],
+            vec![rig_item("rig_five"), Item::Magazine(mag(30, 30))],
+        );
+
+        run(&mut sim, &[hand_reloading(Source::Inventory(1)), idle()]);
+        let staged = sim.loadout().staged().cloned();
+        let mut script = vec![wearing(0), pull()];
+        script.extend([idle(); 12]);
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(staged, Some(mag(30, 30)), "the reload had begun");
+        assert_eq!(ticks[1], [Feedback::Fired], "the reload stopped");
+        assert!(
+            ticks.iter().flatten().all(|fb| *fb != Feedback::ReloadDone),
+            "{ticks:?}"
+        );
+        assert_eq!(sim.loadout().staged(), None);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [
+                rig_item("test_rig"),
+                Item::Magazine(mag(30, 20)),
+                Item::Magazine(mag(30, 30))
+            ],
+            "the old rig's magazines, then the staged one at the end"
+        );
+        assert_eq!(sim.rifle().magazine(), &mag(30, 8));
+    }
+
+    #[test]
+    fn a_death_during_a_hand_reload_drops_the_staged_magazine_and_a_restart_rebuilds_the_kit() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![mag(30, 20)],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let start = sim.loadout().clone();
+        run(&mut sim, &[hand_reloading(Source::Inventory(0)), idle()]);
+        assert!(sim.loadout().staged().is_some(), "the reload had begun");
+
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+        sim.tick(&restart_now(), DT);
+        let ticks = run(&mut sim, &[idle(); 12]);
+
+        assert_eq!(sim.loadout(), &start);
+        assert!(
+            ticks.iter().flatten().all(|fb| *fb != Feedback::ReloadDone),
+            "{ticks:?}"
+        );
+    }
+
+    #[test]
+    fn a_hand_reload_begun_in_a_cooldown_blocks_pulls_until_it_ends_and_leaves_no_cooldown() {
+        for cooldown_ticks in [3, 30] {
+            let mut config = test_config(rifle_with(10), vec![]);
+            config.cooldown_ticks = cooldown_ticks;
+            config.loadout = config
+                .loadout
+                .with_inventory(vec![Item::Magazine(mag(30, 30))]);
+            let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+            let mut script = vec![pull(), hand_reloading(Source::Inventory(0))];
+            script.extend([pull(); 9]);
+            script.push(pull());
+            script.push(pull());
+
+            let ticks = run(&mut sim, &script);
+
+            for (i, fb) in ticks.iter().enumerate().take(11).skip(1) {
+                assert!(
+                    !fb.contains(&Feedback::Fired) && !fb.contains(&Feedback::Dry),
+                    "cooldown {cooldown_ticks}: tick {i} acted during the reload: {fb:?}"
+                );
+            }
+            assert_eq!(ticks[0], [Feedback::Fired]);
+            assert_eq!(ticks[11], [Feedback::ReloadDone, Feedback::Fired]);
+            assert_eq!(
+                ticks[12],
+                [],
+                "the ordinary cooldown still applies after a shot"
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_reload_over_carry_capacity_still_stows_the_spent_magazine_last() {
+        let config =
+            crate::test_support::carrying(test_config(rifle_with(10), vec![mag(30, 30)]), 60.0);
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        let mut script = vec![reload()];
+        script.extend([idle(); 10]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(ticks[10], [Feedback::ReloadDone]);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [
+                Item::Other(ItemId::new("ballast")),
+                Item::Magazine(mag(30, 9))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_hand_reload_while_loading_ends_the_load_then_begins() {
+        // The first case hand-reloads the magazine being loaded; the second another one.
+        for (loaded, staged_rounds) in [(0, 1), (1, 0)] {
+            let mut sim = loading_sim(
+                rifle_with(10),
+                vec![],
+                vec![
+                    Item::Magazine(mag(30, 0)),
+                    Item::Magazine(mag(30, 0)),
+                    ammo_box("test_round", 10),
+                ],
+            );
+            sim.tick(&loading(Source::Inventory(loaded), 2), DT);
+            idle_for(&mut sim, L);
+            assert_eq!(boxed_in(&sim, 2), Some(9), "one round went in");
+
+            sim.tick(&hand_reloading(Source::Inventory(0)), DT);
+            let after = (
+                sim.loading(),
+                sim.loadout().staged().map(Magazine::rounds),
+                boxed_in(&sim, 1),
+            );
+            idle_for(&mut sim, 3 * L);
+
+            let label = format!("loading magazine {loaded}");
+            assert_eq!(after, (None, Some(staged_rounds), Some(9)), "{label}");
+            assert_eq!(
+                boxed_in(&sim, 1),
+                Some(9),
+                "{label}: no round went in later"
+            );
+            assert_eq!(
+                sim.loadout().staged().map(Magazine::rounds),
+                Some(staged_rounds)
+            );
+        }
+    }
+
+    #[test]
+    fn a_hand_reload_while_looting_is_refused() {
+        let mut config = loot_config(two_magazines());
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Magazine(mag(30, 30))]);
+        let mut sim = looting_sim(config);
+        let before = sim.loadout().clone();
+
+        sim.tick(&hand_reloading(Source::Inventory(0)), DT);
+        let refused = (sim.loadout().clone(), sim.looting());
+        sim.tick(&asking(InventoryCommand::Close), DT);
+        sim.tick(&hand_reloading(Source::Inventory(0)), DT);
+
+        assert_eq!(refused, (before, Some(0)));
+        assert_eq!(
+            sim.loadout().staged(),
+            Some(&mag(30, 30)),
+            "on the gear screen it begins"
+        );
+    }
+
+    #[test]
+    fn a_hand_reload_after_the_player_died_stages_nothing() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let before = sim.loadout().clone();
+
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+        sim.tick(&hand_reloading(Source::Inventory(0)), DT);
+        let ticks = run(&mut sim, &[idle(); 12]);
+
+        assert!(sim.player_body().is_dead());
+        assert_eq!(sim.loadout(), &before);
+        assert!(ticks.iter().flatten().all(|fb| *fb != Feedback::ReloadDone));
+    }
+
+    #[test]
+    fn a_put_in_a_slot_on_the_magazine_being_loaded_ends_the_load_and_keeps_its_rounds() {
+        let mut config = crate::test_support::with_round_defs(test_config(rifle_with(5), vec![]));
+        config.loadout = Loadout::new(
+            rifle_with(5),
+            Rig::new(ItemId::new("test_rig"), &crate::test_support::rig_spec(1)),
+        )
+        .with_inventory(vec![Item::Magazine(mag(30, 0)), ammo_box("test_round", 10)]);
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        sim.tick(&loading(Source::Inventory(0), 1), DT);
+        idle_for(&mut sim, L);
+        assert_eq!(sim.loading(), Some(Source::Inventory(0)));
+
+        sim.tick(
+            &asking(InventoryCommand::Move {
+                from: Source::Inventory(0),
+                to: Place::MagazineSlots,
+            }),
+            DT,
+        );
+        let ended = sim.loading();
+        idle_for(&mut sim, 3 * L);
+
+        assert_eq!(ended, None);
+        assert_eq!(sim.loading(), None);
+        assert_eq!(sim.rig().slots(), [Some(mag(30, 1))]);
+        assert_eq!(
+            boxed_in(&sim, 0),
+            Some(9),
+            "no round went in after the move"
+        );
+    }
+
+    #[test]
+    fn a_hand_reload_with_an_empty_magazine_is_allowed_and_leaves_the_chamber_as_it_was() {
+        let cases = [
+            (rifle_with(10), 10, (true, 0)),
+            (rifle_with(0), 14, (false, 0)),
+        ];
+        for (rifle, done_at, expected) in cases {
+            let chambered = rifle.is_chambered();
+            let mut sim = hand_reload_sim(rifle, vec![], vec![Item::Magazine(mag(30, 0))], (10, 4));
+            let mut script = vec![hand_reloading(Source::Inventory(0))];
+            script.extend([idle(); 14]);
+
+            let ticks = run(&mut sim, &script);
+
+            assert!(
+                ticks[..done_at].iter().all(Vec::is_empty),
+                "chambered {chambered}: {ticks:?}"
+            );
+            assert_eq!(
+                ticks[done_at],
+                [Feedback::ReloadDone],
+                "chambered {chambered}"
+            );
+            assert_eq!(sim.rifle().magazine(), &mag(30, 0), "chambered {chambered}");
+            assert_eq!(sim_rounds(&sim), expected, "chambered {chambered}");
+        }
+    }
+
+    #[test]
+    fn a_refused_wear_mid_hand_reload_changes_nothing_and_the_reload_finishes() {
+        let inventory = || {
+            vec![
+                Item::Other(ItemId::new("bandage")),
+                rig_item("rig_five"),
+                Item::Magazine(mag(30, 30)),
+            ]
+        };
+        for from in [0, 5] {
+            let mut control = sim_wearing(vec![], inventory());
+            let mut sim = sim_wearing(vec![], inventory());
+            let mut wear_script = vec![hand_reloading(Source::Inventory(2)), idle(), wearing(from)];
+            wear_script.extend([idle(); 8]);
+            let mut control_script = vec![hand_reloading(Source::Inventory(2)), idle(), idle()];
+            control_script.extend([idle(); 8]);
+
+            let ticks = run(&mut sim, &wear_script);
+            run(&mut control, &control_script);
+
+            assert!(ticks[..10].iter().all(Vec::is_empty), "{from}: {ticks:?}");
+            assert_eq!(ticks[10], [Feedback::ReloadDone], "{from}");
+            assert_eq!(sim.rifle().magazine(), &mag(30, 30), "{from}");
+            assert_eq!(sim.loadout(), control.loadout(), "{from}");
+            assert_eq!(
+                sim.loadout().inventory(),
+                [
+                    Item::Other(ItemId::new("bandage")),
+                    rig_item("rig_five"),
+                    Item::Magazine(mag(30, 9))
+                ],
+                "{from}"
+            );
+        }
     }
 
     /// Ticks of a stand-or-crouch leg: 0.3 s at 60 Hz, as shipped.
@@ -9674,6 +10581,31 @@ mod tests {
     }
 
     #[test]
+    fn player_stance_follows_the_body_once_a_rise_is_refused() {
+        let under_overhang = refused_under_the_overhang();
+        let under_gap_after_crouch = refused_under_the_gap(&crouch_press());
+        let under_gap_after_prone = refused_under_the_gap(&prone_press());
+
+        assert_eq!(under_overhang.player_stance(), Posture::Crouched);
+        assert_eq!(under_gap_after_crouch.player_stance(), Posture::Prone);
+        assert_eq!(under_gap_after_prone.player_stance(), Posture::Prone);
+    }
+
+    #[test]
+    fn crouch_and_prone_pressed_together_want_prone_on_that_tick() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let both = SearchlightCommand {
+            crouch: true,
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&both, DT);
+
+        assert_eq!(sim.player_stance(), Posture::Prone);
+    }
+
+    #[test]
     fn crouching_again_once_clear_of_the_overhang_stands_up() {
         let mut sim = refused_under_the_overhang();
         walk_to(&mut sim, 5.8);
@@ -9781,6 +10713,733 @@ mod tests {
         );
     }
 
+    /// Ticks of a crouch-or-prone leg: 0.7 s at 60 Hz, as shipped.
+    const PRONE_TICKS: usize = 42;
+
+    const PRONE_EYE: f32 = 0.35;
+
+    /// The test tuning with the shipped crouch and prone legs.
+    fn prone_config() -> SimConfig {
+        let mut config = crouching_config();
+        config.move_settings.prone_ticks = u16::try_from(PRONE_TICKS).expect("a short leg");
+        config
+    }
+
+    fn prone_press() -> SearchlightCommand {
+        SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// A standing player on `world`, on the prone tuning, who has landed and come to rest.
+    fn settled_for_prone_on(world: PhysicsWorld) -> SearchlightSim {
+        let mut sim = SearchlightSim::new(world, Vec3::ZERO, &[], prone_config());
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim
+    }
+
+    /// A player on `world` who has pressed prone and come to rest lying down.
+    fn prone_on(world: PhysicsWorld) -> SearchlightSim {
+        let mut sim = settled_for_prone_on(world);
+        sim.tick(&prone_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "pressing prone never laid the player down"
+        );
+        sim
+    }
+
+    #[test]
+    fn prone_from_standing_crouches_first_then_lies_down() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut states = Vec::new();
+        let mut eyes = vec![sim.player_eye().y];
+
+        sim.tick(&prone_press(), DT);
+        states.push(sim.player());
+        eyes.push(sim.player_eye().y);
+        for _ in 1..(CROUCH_TICKS + PRONE_TICKS) {
+            sim.tick(&idle(), DT);
+            states.push(sim.player());
+            eyes.push(sim.player_eye().y);
+        }
+
+        for (tick, state) in states[..CROUCH_TICKS].iter().enumerate() {
+            assert_eq!(
+                state.stance,
+                moho_physics::Stance::Crouch,
+                "tick {}: the player went toward prone, not crouch",
+                tick + 1
+            );
+        }
+        assert_eq!(
+            states[CROUCH_TICKS - 1].from,
+            moho_physics::Stance::Crouch,
+            "the crouch is not settled after the crouch time"
+        );
+        assert!(
+            (eyes[CROUCH_TICKS] - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at crouched height after the crouch time, got {}",
+            eyes[CROUCH_TICKS]
+        );
+        assert_eq!(
+            states[CROUCH_TICKS].stance,
+            moho_physics::Stance::Prone,
+            "the prone leg starts on the tick after the crouch settles"
+        );
+        assert_ne!(
+            states[CROUCH_TICKS + PRONE_TICKS - 2].from,
+            moho_physics::Stance::Prone,
+            "the player was prone a tick before the prone time had passed"
+        );
+        let lying = &states[CROUCH_TICKS + PRONE_TICKS - 1];
+        assert_eq!(lying.stance, moho_physics::Stance::Prone);
+        assert_eq!(
+            lying.from,
+            moho_physics::Stance::Prone,
+            "the prone leg is not settled after the prone time more"
+        );
+        assert!(
+            (eyes[CROUCH_TICKS + PRONE_TICKS] - PRONE_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at prone height after both times, got {}",
+            eyes[CROUCH_TICKS + PRONE_TICKS]
+        );
+        for (tick, pair) in eyes.windows(2).enumerate() {
+            assert!(
+                pair[1] < pair[0] - 1e-4,
+                "tick {}: the eye went from {} to {}",
+                tick + 1,
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    #[test]
+    fn player_stance_is_the_target_on_the_tick_of_the_press() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let standing = sim.player_stance();
+
+        sim.tick(&prone_press(), DT);
+
+        let after_prone_press = sim.player_stance();
+        let body = sim.player().stance;
+        assert_eq!(standing, Posture::Standing, "a settled player stands");
+        assert_eq!(
+            after_prone_press,
+            Posture::Prone,
+            "the stance shows the target on the tick of the press"
+        );
+        assert_ne!(
+            body,
+            moho_physics::Stance::Prone,
+            "the body is still on its way down, so the stance is not read off the body"
+        );
+
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+
+        assert_eq!(
+            sim.player_stance(),
+            Posture::Prone,
+            "it stays prone once down"
+        );
+    }
+
+    #[test]
+    fn each_key_from_prone_ends_in_its_stance() {
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        // (the key, what the first ticks hold, how many ticks until the body is settled, the
+        // stance it ends in)
+        let rows = [
+            (
+                "crouch",
+                crouch_press(),
+                PRONE_TICKS,
+                moho_physics::Stance::Crouch,
+            ),
+            (
+                "prone",
+                prone_press(),
+                CROUCH_TICKS + PRONE_TICKS,
+                moho_physics::Stance::Stand,
+            ),
+            (
+                "jump",
+                jump,
+                CROUCH_TICKS + PRONE_TICKS,
+                moho_physics::Stance::Stand,
+            ),
+        ];
+
+        for (key, press, ticks, expected) in rows {
+            let mut sim = prone_on(flat_floor());
+            let mut grounded = Vec::new();
+            let mut states = Vec::new();
+            let rest = idle();
+
+            for tick in 0..ticks {
+                let held = if tick == 0 || (key == "jump" && tick < 3) {
+                    &press
+                } else {
+                    &rest
+                };
+                sim.tick(held, DT);
+                let state = sim.player();
+                grounded.push(state.grounded && state.velocity.y.abs() < 0.5);
+                states.push(state);
+            }
+
+            if expected == moho_physics::Stance::Stand {
+                assert_eq!(
+                    states[0].stance,
+                    moho_physics::Stance::Crouch,
+                    "{key} from prone goes up through crouch"
+                );
+                assert_ne!(
+                    states[ticks - 2].from,
+                    moho_physics::Stance::Stand,
+                    "{key} from prone: the body stood a tick before the crouch and prone times"
+                );
+            }
+            let state = sim.player();
+            assert_eq!(state.stance, expected, "{key} from prone");
+            assert_eq!(
+                state.from, expected,
+                "{key} from prone: the body is not settled after {ticks} ticks"
+            );
+            assert!(
+                grounded.iter().all(|&on_the_ground| on_the_ground),
+                "{key} from prone: the player left the ground, {grounded:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sprint_from_prone_stands_through_crouch_then_sprints() {
+        let mut sim = prone_on(long_floor());
+        hold(&mut sim, &moving(1.0, 0.0, None, false), 30);
+        let crawl = ground_speed(&sim);
+        let sprint = moving(1.0, 0.0, None, true);
+        let mut rising = Vec::new();
+        let mut stance_at_tick_1 = moho_physics::Stance::Prone;
+
+        for tick in 1..(CROUCH_TICKS + PRONE_TICKS) {
+            sim.tick(&sprint, DT);
+            rising.push(ground_speed(&sim));
+            if tick == 1 {
+                stance_at_tick_1 = sim.player().stance;
+            }
+        }
+        let stamina_while_rising = sim.stamina();
+        sim.tick(&sprint, DT);
+        let after_both_legs = sim.player();
+        let eye_after_both_legs = sim.player_eye().y;
+        hold(&mut sim, &sprint, 30);
+
+        assert!(
+            (crawl - 0.8).abs() < 0.1,
+            "a crawl is a fifth of the 4 m/s walk, got {crawl}"
+        );
+        assert!(
+            rising.iter().all(|&speed| speed < 4.1),
+            "the player sprinted while still rising: {rising:?}"
+        );
+        assert_eq!(
+            stamina_while_rising, 5.0,
+            "the rise drained stamina as if sprinting"
+        );
+        assert_eq!(
+            stance_at_tick_1,
+            moho_physics::Stance::Crouch,
+            "sprint from prone did not start up through crouch"
+        );
+        assert_eq!(after_both_legs.stance, moho_physics::Stance::Stand);
+        assert_eq!(
+            after_both_legs.from,
+            moho_physics::Stance::Stand,
+            "the legs are not settled after the crouch and prone times together"
+        );
+        assert!(
+            (eye_after_both_legs - STANDING_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at standing height after both times, got {eye_after_both_legs}"
+        );
+        assert!(
+            (ground_speed(&sim) - 7.0).abs() < 0.1,
+            "once standing the player sprints at 7 m/s, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn crawling_covers_less_ground_than_crouch_walking() {
+        let mut crouched = crouched_on(long_floor());
+        let mut lying = prone_on(long_floor());
+
+        let crouch_walked = covered(&mut crouched, &walking(None), 60);
+        let crawled = covered(&mut lying, &walking(None), 60);
+
+        assert!(crawled > 0.3, "the prone player barely moved: {crawled}");
+        assert!(
+            crawled > crouch_walked * 0.3 && crawled < crouch_walked * 0.5,
+            "crawled {crawled} m vs crouch-walked {crouch_walked} m: 0.2 against 0.5 of a walk"
+        );
+    }
+
+    #[test]
+    fn a_prone_player_has_a_stance_scale_of_a_fifth_on_movement_speed() {
+        let mut lying = prone_on(flat_floor());
+        lying.tick(&walking(None), DT);
+
+        assert_eq!(
+            movement_speed(&lying, SourceLabel::Stance),
+            [Verb::Scale(0.2)]
+        );
+        assert!((lying.stat(Stat::MovementSpeed) - 0.2).abs() < 1e-5);
+    }
+
+    /// A floor and a slab 0.6 m above it, over the ground from 2 to 5 m ahead of the spawn.
+    fn gap_world() -> PhysicsWorld {
+        world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0)),
+            (Vec3::new(-3.0, 0.6, 2.0), Vec3::new(3.0, 2.5, 5.0)),
+        ])
+    }
+
+    /// Walks `sim`'s player forward until it is at least as far as `z` along the floor, at
+    /// whatever pace its stance gives.
+    fn crawl_to(sim: &mut SearchlightSim, z: f32) {
+        for _ in 0..1500 {
+            if sim.player().position.z >= z {
+                return;
+            }
+            sim.tick(&walking(None), DT);
+        }
+        panic!(
+            "the player never reached z = {z}, it is at {:?}",
+            sim.player().position
+        );
+    }
+
+    #[test]
+    fn a_prone_player_crawls_under_a_0_6_m_gap() {
+        let mut crouched = crouched_on(gap_world());
+        let mut lying = prone_on(gap_world());
+
+        hold(&mut crouched, &walking(None), 600);
+        crawl_to(&mut lying, 5.6);
+
+        assert!(
+            crouched.player().position.z < 2.0,
+            "a crouched player walked into the gap, it is at {:?}",
+            crouched.player().position
+        );
+        assert_eq!(lying.player().stance, moho_physics::Stance::Prone);
+    }
+
+    /// A prone player under the middle of the gap, who has pressed `press` there and been
+    /// refused.
+    fn refused_under_the_gap(press: &SearchlightCommand) -> SearchlightSim {
+        const UNDERSIDE: f32 = 0.6;
+        let mut sim = prone_on(gap_world());
+        crawl_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+
+        sim.tick(press, DT);
+        let mut highest = sim.player_eye().y;
+        for _ in 0..(CROUCH_TICKS + PRONE_TICKS + 60) {
+            sim.tick(&idle(), DT);
+            highest = highest.max(sim.player_eye().y);
+        }
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the player rose into the gap"
+        );
+        assert!(
+            highest < UNDERSIDE,
+            "the eye rose to {highest} m, into the 0.6 m gap"
+        );
+        sim
+    }
+
+    #[test]
+    fn rising_under_a_low_gap_is_refused() {
+        for (key, press) in [("crouch", crouch_press()), ("prone", prone_press())] {
+            let mut sim = refused_under_the_gap(&press);
+
+            crawl_to(&mut sim, 6.2);
+            hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+
+            let state = sim.player();
+            assert_eq!(
+                (state.stance, state.from),
+                (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+                "{key}: once clear of the gap the player rose by itself"
+            );
+        }
+    }
+
+    #[test]
+    fn crouching_again_once_clear_of_the_gap_rises_to_crouch() {
+        let mut sim = refused_under_the_gap(&crouch_press());
+        crawl_to(&mut sim, 6.2);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), PRONE_TICKS);
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch)
+        );
+        // Measured from the body's own feet (the hull centre less its height), since a long crawl
+        // leaves the hull resting a skin above the floor.
+        let feet = state.position.y - sim.hull_centre_height(state.stance);
+        let eye_over_the_feet = sim.player_eye().y - feet;
+        assert!(
+            (eye_over_the_feet - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            "the eye is at crouched height over the feet, got {eye_over_the_feet}"
+        );
+    }
+
+    #[test]
+    fn the_prone_key_from_prone_under_a_1_2_m_overhang_rises_to_crouch_and_stays() {
+        let mut sim = prone_on(overhang_world());
+        crawl_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let mut highest = sim.player_eye().y;
+
+        sim.tick(&prone_press(), DT);
+        for _ in 0..(CROUCH_TICKS + PRONE_TICKS + 60) {
+            sim.tick(&idle(), DT);
+            highest = highest.max(sim.player_eye().y);
+        }
+
+        let under = sim.player();
+        assert_eq!(
+            (under.stance, under.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch),
+            "the prone key under the overhang should rise to crouch and no further"
+        );
+        assert!(
+            highest < 1.2,
+            "the eye rose to {highest} m, into the overhang"
+        );
+        walk_to(&mut sim, 5.8);
+        hold(&mut sim, &idle(), SETTLE_TICKS + CROUCH_TICKS);
+        let clear = sim.player();
+        assert_eq!(
+            (clear.stance, clear.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch),
+            "once clear of the overhang the player stood up by itself"
+        );
+    }
+
+    #[test]
+    fn a_second_prone_press_during_the_crouch_half_ends_standing_never_prone() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut stances = Vec::new();
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = if tick == 1 || tick == 5 {
+                prone_press()
+            } else {
+                idle()
+            };
+            sim.tick(&command, DT);
+            stances.push(sim.player().stance);
+        }
+
+        assert!(
+            !stances.contains(&moho_physics::Stance::Prone),
+            "the player reached prone: {stances:?}"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Stand, moho_physics::Stance::Stand)
+        );
+    }
+
+    #[test]
+    fn a_crouch_press_during_the_prone_leg_ends_settled_crouched() {
+        let mut sim = settled_for_prone_on(flat_floor());
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = match tick {
+                1 => prone_press(),
+                25 => crouch_press(),
+                _ => idle(),
+            };
+            sim.tick(&command, DT);
+            if tick == 24 {
+                assert_eq!(
+                    sim.player().stance,
+                    moho_physics::Stance::Prone,
+                    "the prone leg was not running at tick 24"
+                );
+            }
+        }
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Crouch, moho_physics::Stance::Crouch)
+        );
+    }
+
+    #[test]
+    fn a_jump_while_going_prone_never_leaves_the_ground_and_ends_standing() {
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut airborne = Vec::new();
+
+        for tick in 1..=(CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS) {
+            let command = match tick {
+                1 => prone_press(),
+                10..=12 => jump,
+                _ => idle(),
+            };
+            sim.tick(&command, DT);
+            let state = sim.player();
+            if !state.grounded || state.velocity.y.abs() > 0.5 {
+                airborne.push(tick);
+            }
+        }
+
+        assert!(airborne.is_empty(), "left the ground on ticks {airborne:?}");
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Stand, moho_physics::Stance::Stand)
+        );
+    }
+
+    #[test]
+    fn sprint_held_while_prone_under_the_gap_stays_prone_at_crawl_pace_and_keeps_stamina() {
+        let mut sim = prone_on(gap_world());
+        crawl_to(&mut sim, 3.5);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let stamina = sim.stamina();
+        let sprint = moving(1.0, 0.0, None, true);
+        let mut fastest = 0.0_f32;
+
+        for _ in 0..120 {
+            sim.tick(&sprint, DT);
+            fastest = fastest.max(ground_speed(&sim));
+        }
+
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone)
+        );
+        assert!(
+            fastest <= 0.8 + 0.05,
+            "the player moved at {fastest} m/s, over the 0.8 m/s crawl"
+        );
+        assert_eq!(sim.stamina(), stamina, "the refused sprint drained stamina");
+    }
+
+    #[test]
+    fn a_ray_at_each_lying_part_hits_it_at_a_yaw_that_is_no_right_angle() {
+        let lying = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let sim = turned(prone_on(flat_floor()), 1.0);
+
+        for part in [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::LeftLeg,
+            BodyPart::RightLeg,
+        ] {
+            let slot = BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part");
+
+            let struck = struck_from_above(&sim, lying[slot].offset);
+
+            assert_eq!(struck, Some(SurfaceTag::Player(part)), "yaw 1.0: {part:?}");
+        }
+    }
+
+    #[test]
+    fn a_standing_player_goes_prone_in_front_of_the_gap_and_crawls_under() {
+        let mut sim = settled_for_prone_on(gap_world());
+
+        sim.tick(&prone_press(), DT);
+        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS);
+        let lying = sim.player();
+        crawl_to(&mut sim, 5.6);
+
+        assert_eq!(
+            (lying.stance, lying.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the legs were not done in front of the gap"
+        );
+        assert!(lying.position.z < 1.0, "the player was already at the gap");
+        assert_eq!(sim.player().stance, moho_physics::Stance::Prone);
+    }
+
+    #[test]
+    fn targets_never_get_a_prone_stature_though_the_player_has_one() {
+        let config = prone_config();
+
+        let target = standing_or_crouching_only(config.character_body);
+
+        assert!(
+            config.character_body.prone.is_some(),
+            "the player lies down"
+        );
+        assert_eq!(target.prone, None);
+        assert_eq!(target.standing, config.character_body.standing);
+        assert_eq!(target.crouched, config.character_body.crouched);
+    }
+
+    #[test]
+    fn a_prone_press_just_after_take_off_still_ends_prone_after_landing() {
+        let jump = SearchlightCommand {
+            movement: CharacterCommand {
+                jump: true,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut sim = settled_for_prone_on(flat_floor());
+        let mut airborne_when_the_crouch_settled = false;
+
+        sim.tick(&jump, DT);
+        for tick in 2..=200 {
+            let command = if tick == 4 { prone_press() } else { idle() };
+            sim.tick(&command, DT);
+            if tick == 4 + CROUCH_TICKS {
+                airborne_when_the_crouch_settled = !sim.player().grounded;
+            }
+        }
+
+        assert!(
+            airborne_when_the_crouch_settled,
+            "the crouch half settled on the ground, so this proves nothing"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the prone press was lost while the player was in the air"
+        );
+    }
+
+    #[test]
+    fn walking_off_a_ledge_during_the_crouch_half_still_ends_prone_after_landing() {
+        // The floor ends at z = 0.5 and drops 3 m.
+        let world = world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 0.5)),
+            (Vec3::new(-30.0, -4.0, 0.5), Vec3::new(30.0, -3.0, 60.0)),
+        ]);
+        let mut sim = SearchlightSim::new(world, Vec3::new(0.0, 0.0, -3.0), &[], prone_config());
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        for _ in 0..300 {
+            if sim.player().position.z >= 0.7 {
+                break;
+            }
+            sim.tick(&walking(None), DT);
+        }
+        assert!(
+            sim.player().grounded,
+            "the player was off the ledge already"
+        );
+        let press = SearchlightCommand {
+            prone: true,
+            ..walking(None)
+        };
+        let mut airborne_when_the_crouch_settled = false;
+
+        sim.tick(&press, DT);
+        for tick in 2..=300 {
+            sim.tick(&walking(None), DT);
+            if tick == CROUCH_TICKS {
+                airborne_when_the_crouch_settled = !sim.player().grounded;
+            }
+        }
+        hold(&mut sim, &idle(), 200);
+
+        assert!(
+            airborne_when_the_crouch_settled,
+            "the player was on the ground when the crouch half settled"
+        );
+        let state = sim.player();
+        assert_eq!(
+            (state.stance, state.from),
+            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
+            "the prone press was lost while the player was in the air"
+        );
+    }
+
+    /// A floor and a wall 0.6 m to the player's left (+X) at the spawn, running 3 m either way.
+    fn wall_beside_world() -> PhysicsWorld {
+        world_with(&[
+            (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0)),
+            (Vec3::new(0.6, 0.0, -3.0), Vec3::new(1.0, 2.0, 3.0)),
+        ])
+    }
+
+    #[test]
+    fn a_wall_beside_a_prone_player_stops_the_turn() {
+        let turn = SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: 0.02,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let mut lying = prone_on(wall_beside_world());
+        let mut standing = settled_for_prone_on(wall_beside_world());
+        let mut in_the_open = prone_on(flat_floor());
+        let mut furthest = f32::MIN;
+
+        for _ in 0..120 {
+            lying.tick(&turn, DT);
+            furthest = furthest.max(lying.player().yaw);
+        }
+        hold(&mut standing, &turn, 120);
+        hold(&mut in_the_open, &turn, 120);
+
+        assert!(
+            furthest > 0.5 && furthest < 0.6,
+            "the lying player's view turned to {furthest} rad: a 1.8 m body 0.35 m from the wall \
+             clears it only up to about 0.57 rad"
+        );
+        assert!(
+            (standing.player().yaw - 2.4).abs() < 1e-3,
+            "a standing player turns freely, got {}",
+            standing.player().yaw
+        );
+        assert!(
+            (in_the_open.player().yaw - 2.4).abs() < 1e-3,
+            "a lying player in the open turns freely, got {}",
+            in_the_open.player().yaw
+        );
+    }
+
     /// The player at the origin behind a 1.4 m crate across z from 2 to 3 m, and an enemy 8 m
     /// ahead of the player facing the crate, not yet spawned.
     fn crate_scene() -> SearchlightSim {
@@ -9836,6 +11495,78 @@ mod tests {
         for aim_at in [BodyPart::Head, BodyPart::Torso] {
             let mut sim = scene_aiming_at(&[], aim_at);
             crouch_then_spawn_the_enemy(&mut sim);
+
+            let feedback = run_leaning(&mut sim, None, 90);
+
+            let parts = parts_hit(&feedback);
+            assert!(!parts.is_empty(), "{aim_at:?}: no shot hit: {feedback:?}");
+            assert!(
+                parts.iter().all(|&part| part == aim_at),
+                "{aim_at:?}: the shots struck {parts:?}"
+            );
+        }
+    }
+
+    /// [`scene_aiming_at`] on the prone tuning.
+    fn prone_scene_aiming_at(boxes: &[(Vec3, Vec3)], aim_at: BodyPart) -> SearchlightSim {
+        let enemy = Vec3::new(0.0, 0.0, 8.0);
+        let toward_crate = enemy + Vec3::new(0.0, 0.0, -0.3);
+        let arena = arena_with(boxes, Vec3::ZERO, &[enemy], &[toward_crate]);
+        let mut config = prone_config();
+        config.enemy.patrol_speed = 0.0;
+        config.enemy_aim_at = aim_at;
+        SearchlightSim::with_start(arena, config, Start::Empty)
+    }
+
+    /// Lays `sim`'s player down, lets it settle and spawns the enemy.
+    fn lie_down_then_spawn_the_enemy(sim: &mut SearchlightSim) {
+        hold(sim, &idle(), SETTLE_TICKS);
+        sim.tick(&prone_press(), DT);
+        hold(sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Prone,
+            "pressing prone never laid the player down"
+        );
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+    }
+
+    #[test]
+    fn a_prone_player_behind_a_1_4_m_crate_is_unseen() {
+        let crate_box = (Vec3::new(-1.5, 0.0, 2.0), Vec3::new(1.5, 1.4, 3.0));
+        let mut behind = prone_scene_aiming_at(&[crate_box], BodyPart::Torso);
+        let mut in_the_open = prone_scene_aiming_at(&[], BodyPart::Torso);
+        lie_down_then_spawn_the_enemy(&mut behind);
+        lie_down_then_spawn_the_enemy(&mut in_the_open);
+
+        let hidden = run_leaning(&mut behind, None, 90);
+        let exposed = run_leaning(&mut in_the_open, None, 90);
+
+        assert_eq!(enemy_fired_count(&hidden), 0, "{hidden:?}");
+        assert!(parts_hit(&hidden).is_empty(), "{hidden:?}");
+        assert!(
+            enemy_fired_count(&exposed) >= 1,
+            "with no crate the enemy never saw the prone player: {exposed:?}"
+        );
+    }
+
+    #[test]
+    fn an_enemy_hits_a_prone_player_in_the_open() {
+        let mut facing = prone_scene_aiming_at(&[], BodyPart::Torso);
+        lie_down_then_spawn_the_enemy(&mut facing);
+
+        let feedback = run_leaning(&mut facing, None, 90);
+
+        assert!(
+            !parts_hit(&feedback).is_empty(),
+            "no shot hit the prone player facing the enemy: {feedback:?}"
+        );
+        // Side-on, no part shields another from the enemy.
+        for aim_at in [BodyPart::Head, BodyPart::Torso] {
+            let mut sim = prone_scene_aiming_at(&[], aim_at);
+            lie_down_then_spawn_the_enemy(&mut sim);
+            let mut sim = turned(sim, FRAC_PI_2);
 
             let feedback = run_leaning(&mut sim, None, 90);
 
@@ -9947,6 +11678,110 @@ mod tests {
         }
     }
 
+    /// What a ray straight down onto `above_feet` (in the body's facing frame, measured from the
+    /// feet on a floor at y = 0) from 3 m over it strikes first.
+    fn struck_from_above(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
+        let state = sim.player();
+        let facing = Quat::from_rotation_y(state.yaw);
+        let feet = Vec3::new(state.position.x, 0.0, state.position.z);
+        resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: feet + facing * above_feet + Vec3::Y * 3.0,
+                direction: Vec3::NEG_Y,
+                range: 10.0,
+                ignore: None,
+            },
+        )
+        .map(|strike| strike.tag)
+    }
+
+    /// What a ray from 3 m behind `above_feet`, along the facing, strikes first.
+    fn struck_from_behind(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
+        let state = sim.player();
+        let facing = Quat::from_rotation_y(state.yaw);
+        let feet = Vec3::new(state.position.x, 0.0, state.position.z);
+        let forward = facing * Vec3::Z;
+        resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: feet + facing * above_feet - forward * 3.0,
+                direction: forward,
+                range: 10.0,
+                ignore: None,
+            },
+        )
+        .map(|strike| strike.tag)
+    }
+
+    #[test]
+    fn a_ray_at_a_lying_part_hits_it() {
+        let lying = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let parts = [
+            BodyPart::Head,
+            BodyPart::Torso,
+            BodyPart::LeftLeg,
+            BodyPart::RightLeg,
+        ];
+        for yaw in [0.0, FRAC_PI_2] {
+            let sim = turned(prone_on(flat_floor()), yaw);
+
+            for part in parts {
+                let slot = BodyPart::ALL
+                    .iter()
+                    .position(|&p| p == part)
+                    .expect("BodyPart::ALL lists every part");
+
+                let struck = struck_from_above(&sim, lying[slot].offset);
+
+                assert_eq!(
+                    struck,
+                    Some(SurfaceTag::Player(part)),
+                    "yaw {yaw}: a ray down at the lying {part:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_ray_along_the_length_meets_the_head_ahead_and_a_leg_behind() {
+        let lying = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let slot = |part| {
+            BodyPart::ALL
+                .iter()
+                .position(|&p| p == part)
+                .expect("BodyPart::ALL lists every part")
+        };
+        for yaw in [0.0, FRAC_PI_2] {
+            let sim = turned(prone_on(flat_floor()), yaw);
+
+            let from_ahead = struck_from_the_feet(&sim, lying[slot(BodyPart::Head)].offset);
+            let from_behind = struck_from_behind(&sim, lying[slot(BodyPart::LeftLeg)].offset);
+
+            assert_eq!(
+                from_ahead,
+                Some(SurfaceTag::Player(BodyPart::Head)),
+                "yaw {yaw}: the head lies ahead of the rest"
+            );
+            assert_eq!(
+                from_behind,
+                Some(SurfaceTag::Player(BodyPart::LeftLeg)),
+                "yaw {yaw}: the legs trail behind the rest"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ray_over_a_prone_player_misses_where_the_taller_bodies_were() {
+        let lying = prone_on(flat_floor());
+
+        for height in [0.8, 1.025, 1.3, 1.635] {
+            let struck = struck_from_the_feet(&lying, Vec3::new(0.0, height, 0.0));
+
+            assert_eq!(struck, None, "a ray {height} m above the feet");
+        }
+    }
+
     #[test]
     fn the_dummy_hit_volumes_are_the_standing_pose() {
         let standing = searchlight_rules::pose(searchlight_rules::Stance::Standing);
@@ -10040,20 +11875,58 @@ mod tests {
 
     #[test]
     fn a_ray_at_the_head_of_the_blended_pose_hits_it_on_every_tick_of_a_leg() {
-        let mut sim = settled_on(flat_floor());
+        type Beginning = Option<fn() -> SearchlightSim>;
 
-        for (press, legs_to) in [
-            (crouch_press(), moho_physics::Stance::Crouch),
-            (crouch_press(), moho_physics::Stance::Stand),
-        ] {
+        /// A prone-tuned player at rest crouched.
+        fn crouched_for_prone() -> SearchlightSim {
+            let mut sim = settled_for_prone_on(flat_floor());
+            sim.tick(&crouch_press(), DT);
+            hold(&mut sim, &idle(), SETTLE_TICKS);
+            sim
+        }
+
+        let mut sim = settled_on(flat_floor());
+        // (a player to start the row from, or `None` to go on with the last row's, the press, the
+        // stance the leg goes to, the ticks of the leg)
+        let rows: [(Beginning, _, _, _); 4] = [
+            (
+                None,
+                crouch_press(),
+                moho_physics::Stance::Crouch,
+                CROUCH_TICKS,
+            ),
+            (
+                None,
+                crouch_press(),
+                moho_physics::Stance::Stand,
+                CROUCH_TICKS,
+            ),
+            (
+                Some(crouched_for_prone),
+                prone_press(),
+                moho_physics::Stance::Prone,
+                PRONE_TICKS,
+            ),
+            (
+                None,
+                crouch_press(),
+                moho_physics::Stance::Crouch,
+                PRONE_TICKS,
+            ),
+        ];
+
+        for (start, press, legs_to, leg_ticks) in rows {
+            if let Some(start) = start {
+                sim = start();
+            }
             sim.tick(&press, DT);
-            for tick in 1..=CROUCH_TICKS {
+            for tick in 1..=leg_ticks {
                 let state = sim.player();
                 assert_eq!(
                     state.stance, legs_to,
                     "tick {tick}: the leg never started toward {legs_to:?}"
                 );
-                let fraction = f32::from(state.progress) / CROUCH_TICKS as f32;
+                let fraction = f32::from(state.progress) / leg_ticks as f32;
                 let head = searchlight_rules::blended_pose(
                     rules_stance(state.from),
                     rules_stance(state.stance),
@@ -10668,11 +12541,1623 @@ mod tests {
             "the head left the eye on (tick, head minus eye, ray at the eye): {misses:?}"
         );
     }
+
+    use crate::test_support::{named, round_def};
+
+    /// A magazine of `item` for `well` and `caliber` holding `rounds` of `test_round`, 30 deep, in
+    /// a `test` slot.
+    fn a_magazine(item: &str, well: &str, caliber: &str, rounds: u32) -> Magazine {
+        let spec = MagazineSpec {
+            well: MagazineWell::new(well),
+            caliber: Caliber::new(caliber),
+            slot: SlotKind::new("test"),
+            capacity: 30,
+        };
+        Magazine::filled(ItemId::new(item), &spec, &ItemId::new("test_round"), rounds)
+            .expect("the rounds fit the magazine")
+    }
+
+    /// The weapon `item` for `well`, loaded from a `test`-caliber magazine `magazine` holding
+    /// `rounds`.
+    fn a_gun(item: &str, well: &str, magazine: &str, rounds: u32) -> Firearm {
+        Firearm::loaded(
+            MagazineWell::new(well),
+            a_magazine(magazine, well, "test", rounds),
+        )
+        .expect("the magazine is of the gun's well")
+        .with_item(ItemId::new(item))
+    }
+
+    /// A weapon definition: `(cooldown, reload, charge, draw)` ticks, a barrel of `factor` and a
+    /// muzzle `forward` metres ahead of the eye, on the eye's axis.
+    fn a_def(
+        well: &str,
+        slot: WeaponSlotKind,
+        (cooldown_ticks, reload_ticks, charge_ticks, draw_ticks): (u32, u32, u32, u32),
+        factor: f32,
+        forward: f32,
+    ) -> FirearmDef {
+        FirearmDef {
+            slot,
+            draw_ticks,
+            one_handed: false,
+            well: MagazineWell::new(well),
+            fire: FireBehaviour::SemiAuto,
+            cooldown_ticks,
+            reload_ticks,
+            charge_ticks,
+            muzzle_velocity_factor: VelocityFactor::try_from(factor).expect("a valid factor"),
+            muzzle: MuzzleOffset::new(0.0, 0.0, forward).expect("a muzzle in range"),
+        }
+    }
+
+    /// Weapon switching tuning with the rifle held and alone on the player: the rifle (draw 9,
+    /// cooldown 3, reload 10), a pistol item (sidearm: draw 4, cooldown 2, reload 6, barrel 0.5,
+    /// muzzle 0.4 m ahead) and an SMG item (long gun: draw 5, cooldown 2, reload 8) defined, with
+    /// `spares` on the rig.
+    fn armed_config(spares: Vec<Magazine>) -> SimConfig {
+        let mut config = test_config(a_gun("test_rifle", "test", "rifle_mag", 10), spares);
+        config.weapons = BTreeMap::from([
+            (
+                ItemId::new("test_rifle"),
+                a_def("test", WeaponSlotKind::LongGun, (3, 10, 0, 9), 1.0, 0.87),
+            ),
+            (
+                ItemId::new("test_pistol"),
+                a_def(
+                    "test_pistol",
+                    WeaponSlotKind::Sidearm,
+                    (2, 6, 0, 4),
+                    0.5,
+                    0.4,
+                ),
+            ),
+            (
+                ItemId::new("test_smg"),
+                a_def("test_smg", WeaponSlotKind::LongGun, (2, 8, 0, 5), 1.0, 0.87),
+            ),
+        ]);
+        for name in [
+            "test_pistol",
+            "test_smg",
+            "rifle_mag",
+            "half_mag",
+            "rifle_spare",
+            "pistol_mag",
+            "pistol_spare",
+            "smg_mag",
+        ] {
+            config
+                .carry
+                .items
+                .insert(ItemId::new(name), named(name, weighing(0.0)));
+        }
+        config
+            .carry
+            .items
+            .insert(ItemId::new("round_pistol"), round_def("test_9mm", 30));
+        config
+    }
+
+    /// [`armed_config`] with a pistol of 5 rounds worn in the sidearm slot.
+    fn pistol_worn(spares: Vec<Magazine>) -> SimConfig {
+        let mut config = armed_config(spares);
+        config.loadout =
+            config
+                .loadout
+                .with_sidearm(a_gun("test_pistol", "test_pistol", "pistol_mag", 5));
+        config
+    }
+
+    /// [`armed_config`] with the pistol (5 rounds) in hand and nothing else worn.
+    fn pistol_in_hand(spares: Vec<Magazine>) -> SimConfig {
+        let mut config = armed_config(spares);
+        config.loadout = Loadout::holding(
+            WeaponSlot::Sidearm,
+            a_gun("test_pistol", "test_pistol", "pistol_mag", 5),
+            config.loadout.rig().clone(),
+        );
+        config
+    }
+
+    fn armed_sim(config: SimConfig) -> SearchlightSim {
+        SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
+    }
+
+    fn switching(slot: WeaponSlot) -> SearchlightCommand {
+        SearchlightCommand {
+            switch: Some(slot),
+            ..SearchlightCommand::default()
+        }
+    }
+
+    fn rounds_of(sim: &SearchlightSim, slot: WeaponSlot) -> u32 {
+        sim.loadout()
+            .weapon(slot)
+            .unwrap_or_else(|| panic!("nothing in the {slot:?} slot"))
+            .magazine()
+            .rounds()
+    }
+
+    fn ticks_with(ticks: &[Vec<Feedback>], wanted: &Feedback) -> Vec<usize> {
+        ticks
+            .iter()
+            .enumerate()
+            .filter(|(_, feedback)| feedback.contains(wanted))
+            .map(|(tick, _)| tick)
+            .collect()
+    }
+
+    #[test]
+    fn switching_to_the_sidearm_holds_the_pistol_after_its_draw_time_and_it_fires_next() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![switching(WeaponSlot::Sidearm)];
+        script.extend([idle(); 3]);
+        script.push(pull());
+
+        sim.tick(&script[0], DT);
+        let held_at_the_press = sim.loadout().held_slot();
+        sim.drain_feedback();
+        let rest = run(&mut sim, &script[1..]);
+
+        assert_eq!(
+            held_at_the_press,
+            WeaponSlot::Sidearm,
+            "the pistol is in hand as the switch starts"
+        );
+        assert!(rest[..3].iter().all(Vec::is_empty), "{rest:?}");
+        assert_eq!(rest[3], [Feedback::Drawn, Feedback::Fired]);
+        assert_eq!(sim.loadout().held_slot(), WeaponSlot::Sidearm);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Sidearm), 3, "the pistol fired");
+        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 9, "the rifle did not");
+    }
+
+    #[test]
+    fn a_pull_during_the_draw_fires_nothing() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+
+        let ticks = run(
+            &mut sim,
+            &[
+                switching(WeaponSlot::Sidearm),
+                pull(),
+                pull(),
+                pull(),
+                idle(),
+            ],
+        );
+
+        assert!(
+            ticks[..4].iter().all(Vec::is_empty),
+            "no round and no dry click while drawing: {ticks:?}"
+        );
+        assert_eq!(ticks[4], [Feedback::Drawn]);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Sidearm), 4);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 9);
+    }
+
+    #[test]
+    fn a_reload_during_the_draw_starts_nothing() {
+        let spares = vec![
+            a_magazine("rifle_spare", "test", "test", 30),
+            a_magazine("pistol_spare", "test_pistol", "test", 15),
+        ];
+        let mut sim = armed_sim(pistol_worn(spares.clone()));
+
+        let ticks = run(
+            &mut sim,
+            &[switching(WeaponSlot::Sidearm), reload(), idle()],
+        );
+        let busy = sim.is_reloading();
+        let settled = run(&mut sim, &[idle(); 20]);
+
+        assert!(!busy, "no reload starts mid-draw");
+        assert!(ticks.iter().flatten().all(|fb| *fb != Feedback::Dry));
+        assert!(
+            !settled
+                .iter()
+                .flatten()
+                .any(|fb| *fb == Feedback::ReloadDone),
+            "{settled:?}"
+        );
+        assert_eq!(sim.rig().magazines().cloned().collect::<Vec<_>>(), spares);
+    }
+
+    #[test]
+    fn the_draw_takes_the_drawn_weapons_own_ticks() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![switching(WeaponSlot::Sidearm)];
+        script.extend([idle(); 4]);
+        script.push(switching(WeaponSlot::Primary));
+        script.extend([idle(); 12]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Drawn),
+            [4, 14],
+            "the pistol takes 4 ticks, the rifle 9 from tick 5"
+        );
+        assert_eq!(sim.loadout().held_slot(), WeaponSlot::Primary);
+    }
+
+    #[test]
+    fn a_switch_mid_reload_leaves_the_old_magazine_in_the_rifle() {
+        let spare = a_magazine("rifle_spare", "test", "test", 30);
+        let mut config = pistol_worn(vec![spare.clone()]);
+        config.loadout = Loadout::new(
+            a_gun("test_rifle", "test", "half_mag", 15),
+            config.loadout.rig().clone(),
+        )
+        .with_sidearm(a_gun("test_pistol", "test_pistol", "pistol_mag", 5));
+        let mut sim = armed_sim(config);
+
+        let ticks = run(
+            &mut sim,
+            &[reload(), idle(), idle(), switching(WeaponSlot::Sidearm)],
+        );
+        let mid = sim.is_reloading();
+        let rest = run(&mut sim, &[idle(); 20]);
+
+        assert!(!mid, "the switch ended the reload");
+        assert!(
+            !ticks
+                .iter()
+                .chain(&rest)
+                .flatten()
+                .any(|fb| *fb == Feedback::ReloadDone),
+            "no magazine was seated"
+        );
+        let rifle = sim
+            .loadout()
+            .weapon(WeaponSlot::Primary)
+            .expect("the rifle is still worn");
+        assert_eq!(rifle.magazine().item(), &ItemId::new("half_mag"));
+        assert_eq!(rifle.magazine().rounds(), 14);
+        assert_eq!(sim.rig().magazines().cloned().collect::<Vec<_>>(), [spare]);
+        assert_eq!(sim.loadout().inventory(), []);
+    }
+
+    #[test]
+    fn a_switch_mid_hand_reload_returns_a_hand_reloads_magazine_to_the_inventory() {
+        let spare = a_magazine("rifle_spare", "test", "test", 30);
+        let mut config = pistol_worn(vec![]);
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![rag(), Item::Magazine(spare.clone())]);
+        let mut sim = armed_sim(config);
+
+        let ticks = run(
+            &mut sim,
+            &[
+                asking(InventoryCommand::HandReload {
+                    from: Source::Inventory(1),
+                }),
+                idle(),
+                switching(WeaponSlot::Sidearm),
+            ],
+        );
+        let mid = (sim.is_reloading(), sim.loadout().staged().cloned());
+        let rest = run(&mut sim, &[idle(); 20]);
+
+        assert_eq!(mid, (false, None), "nothing is in hand or being seated");
+        assert!(
+            !ticks
+                .iter()
+                .chain(&rest)
+                .flatten()
+                .any(|fb| *fb == Feedback::ReloadDone),
+            "no magazine was seated"
+        );
+        assert_eq!(
+            sim.loadout().inventory(),
+            [rag(), Item::Magazine(spare)],
+            "the staged magazine is back at the end of the inventory"
+        );
+        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 9);
+    }
+
+    #[test]
+    fn the_pistol_reloads_and_cools_on_its_own_numbers() {
+        let spare = a_magazine("pistol_spare", "test_pistol", "test", 15);
+        let mut cooling = armed_sim(pistol_in_hand(vec![]));
+        let mut reloading = armed_sim(pistol_in_hand(vec![spare]));
+
+        let shots = run(&mut cooling, &[pull(); 6]);
+        let mut script = vec![reload()];
+        script.extend([idle(); 5]);
+        script.push(pull());
+        let reloaded = run(&mut reloading, &script);
+
+        assert_eq!(
+            fired_on(&shots),
+            [0, 2, 4],
+            "a 2-tick cooldown, not the rifle's 3"
+        );
+        assert_eq!(
+            reloaded[6],
+            [Feedback::ReloadDone, Feedback::Fired],
+            "a 6-tick reload, not the rifle's 10: {reloaded:?}"
+        );
+        assert!(reloaded[..6].iter().all(Vec::is_empty), "{reloaded:?}");
+    }
+
+    /// The first round in the air after one pull by `config`'s player, and where the eye was.
+    fn first_round_of(config: SimConfig) -> (RoundInFlight, Vec3) {
+        let mut sim = armed_sim(config);
+        sim.tick(&pull(), DT);
+        let round = sim
+            .rounds_in_flight()
+            .first()
+            .cloned()
+            .expect("one pull sends one round");
+        (round, sim.player_eye())
+    }
+
+    #[test]
+    fn the_pistol_shot_uses_its_own_muzzle_velocity_factor_and_muzzle() {
+        let (rifle, rifle_eye) = first_round_of(armed_config(vec![]));
+        let (pistol, pistol_eye) = first_round_of(pistol_in_hand(vec![]));
+
+        let speeds = (
+            rifle.flight.velocity.length(),
+            pistol.flight.velocity.length(),
+        );
+        let ahead = (
+            rifle.flight.position.z - rifle_eye.z,
+            pistol.flight.position.z - pistol_eye.z,
+        );
+
+        assert!((speeds.0 - 940.0).abs() < 0.5, "{speeds:?}");
+        assert!((speeds.1 - 470.0).abs() < 0.5, "the 0.5 barrel: {speeds:?}");
+        assert!((ahead.0 - 0.87).abs() < 0.02, "{ahead:?}");
+        assert!(
+            (ahead.1 - 0.4).abs() < 0.02,
+            "the pistol's muzzle: {ahead:?}"
+        );
+    }
+
+    #[test]
+    fn pistol_rounds_load_both_magazines() {
+        let mut config = armed_config(vec![]);
+        let twelve_deep = |item: &str, well: &str| {
+            let spec = MagazineSpec {
+                well: MagazineWell::new(well),
+                caliber: Caliber::new("test_9mm"),
+                slot: SlotKind::new("test"),
+                capacity: 12,
+            };
+            Item::Magazine(
+                Magazine::filled(ItemId::new(item), &spec, &ItemId::new("round_pistol"), 0)
+                    .expect("an empty magazine"),
+            )
+        };
+        config.loadout = config.loadout.with_inventory(vec![
+            twelve_deep("pistol_mag", "test_pistol"),
+            twelve_deep("smg_mag", "test_smg"),
+            ammo_box("round_pistol", 20),
+        ]);
+        let mut sim = armed_sim(config);
+
+        sim.tick(&loading(Source::Inventory(0), 2), DT);
+        idle_for(&mut sim, 20 * L);
+        sim.tick(&loading(Source::Inventory(1), 2), DT);
+        idle_for(&mut sim, 20 * L);
+
+        let loaded = |index: usize| {
+            let magazine = magazine_at(&sim, index);
+            (
+                magazine.rounds(),
+                magazine
+                    .round_items()
+                    .iter()
+                    .all(|round| *round == ItemId::new("round_pistol")),
+            )
+        };
+        let (pistol, smg) = (loaded(0), loaded(1));
+        assert!(
+            pistol.0 > 0 && smg.0 > 0,
+            "both magazines took rounds: {pistol:?} {smg:?}"
+        );
+        assert!(pistol.1 && smg.1, "only pistol rounds went in");
+        assert_eq!(
+            pistol.0 + smg.0 + boxed_in(&sim, 2).unwrap_or(0),
+            20,
+            "every round of the box is in a magazine or still in the box"
+        );
+    }
+
+    #[test]
+    fn an_equip_command_on_the_gear_screen_puts_the_pack_weapon_in_its_free_slot() {
+        let mut config = armed_config(vec![]);
+        config.loadout = config.loadout.with_inventory(vec![
+            rag(),
+            Item::Weapon(a_gun("test_pistol", "test_pistol", "pistol_mag", 5)),
+        ]);
+        let mut sim = armed_sim(config);
+
+        sim.tick(
+            &asking(InventoryCommand::Equip {
+                from: Source::Inventory(1),
+            }),
+            DT,
+        );
+
+        assert_eq!(
+            sim.loadout()
+                .weapon(WeaponSlot::Sidearm)
+                .and_then(Firearm::item),
+            Some(&ItemId::new("test_pistol"))
+        );
+        assert_eq!(sim.loadout().inventory(), [rag()]);
+        assert_eq!(
+            sim.loadout().held_slot(),
+            WeaponSlot::Primary,
+            "equipping does not change what is in hand"
+        );
+    }
+
+    #[test]
+    fn an_equip_command_from_an_open_body_takes_its_weapon_into_a_free_slot() {
+        let mut config = armed_config(vec![]);
+        config.enemy.sight_range = 0.5;
+        config.enemy.patrol_speed = 0.0;
+        config.enemy_remains = Remains {
+            carried: vec![
+                rag(),
+                Item::Weapon(a_gun("test_smg", "test_smg", "smg_mag", 0)),
+            ],
+            ..Remains::default()
+        };
+        let mut sim = looting_sim(config);
+
+        sim.tick(
+            &asking(InventoryCommand::Equip {
+                from: Source::BodyCarried(1),
+            }),
+            DT,
+        );
+
+        assert_eq!(
+            sim.loadout()
+                .weapon(WeaponSlot::Secondary)
+                .and_then(Firearm::item),
+            Some(&ItemId::new("test_smg"))
+        );
+        assert_eq!(sim.bodies()[&0].remains.carried, [rag()]);
+    }
+
+    #[test]
+    fn a_refused_switch_cancels_no_reload_starts_no_draw_and_blocks_no_fire() {
+        let spare = a_magazine("rifle_spare", "test", "test", 30);
+        for refused in [WeaponSlot::Secondary, WeaponSlot::Primary] {
+            let mut sim = armed_sim(pistol_worn(vec![spare.clone()]));
+
+            let ticks = run(&mut sim, &[reload(), idle(), switching(refused)]);
+            let rest = run(&mut sim, &[idle(); 12]);
+
+            assert!(
+                ticks
+                    .iter()
+                    .chain(&rest)
+                    .flatten()
+                    .any(|fb| *fb == Feedback::ReloadDone),
+                "{refused:?}: the reload ran to its end"
+            );
+            assert!(
+                ticks
+                    .iter()
+                    .chain(&rest)
+                    .flatten()
+                    .all(|fb| *fb != Feedback::Drawn),
+                "{refused:?}: no draw started"
+            );
+            assert_eq!(sim.loadout().held_slot(), WeaponSlot::Primary);
+            assert_eq!(
+                sim.loadout()
+                    .weapon(WeaponSlot::Primary)
+                    .map(|rifle| rifle.magazine().item().clone()),
+                Some(ItemId::new("rifle_spare")),
+                "{refused:?}: the new magazine seated"
+            );
+        }
+        for refused in [WeaponSlot::Secondary, WeaponSlot::Sidearm] {
+            let mut sim = armed_sim(pistol_worn(vec![]));
+
+            let ticks = run(
+                &mut sim,
+                &[
+                    switching(WeaponSlot::Sidearm),
+                    switching(refused),
+                    idle(),
+                    idle(),
+                    idle(),
+                    pull(),
+                ],
+            );
+
+            assert_eq!(
+                ticks_with(&ticks, &Feedback::Drawn),
+                [4],
+                "{refused:?}: the first draw ends on its own time and no second starts"
+            );
+            assert_eq!(ticks[5], [Feedback::Fired], "{refused:?}: the pull fires");
+            assert_eq!(rounds_of(&sim, WeaponSlot::Sidearm), 3);
+        }
+    }
+
+    fn pistol_twelve_deep(item: &str) -> Item {
+        let spec = MagazineSpec {
+            well: MagazineWell::new("test_pistol"),
+            caliber: Caliber::new("test_9mm"),
+            slot: SlotKind::new("test"),
+            capacity: 12,
+        };
+        Item::Magazine(
+            Magazine::filled(ItemId::new(item), &spec, &ItemId::new("round_pistol"), 0)
+                .expect("an empty magazine"),
+        )
+    }
+
+    fn switching_and_pulling(slot: WeaponSlot) -> SearchlightCommand {
+        SearchlightCommand {
+            switch: Some(slot),
+            fire: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// How far the eye of `sim`'s resting player moves, in metres and the world frame, when the
+    /// player holds a lean toward `side` until it settles (a full lean unless a wall stops it).
+    fn eye_shift_of_a_full_lean(sim: &mut SearchlightSim, side: LeanSide) -> Vec3 {
+        let at_rest = sim.player_eye();
+
+        hold(sim, &leaning(Some(side)), SETTLE_TICKS);
+
+        sim.player_eye() - at_rest
+    }
+
+    #[test]
+    fn a_full_lean_shifts_the_eye_in_every_stance() {
+        // At yaw 0 the player's right is -X. The shift is the stance's: 0.35 m crouched (the
+        // standing reach) and 0.2 m prone.
+        let rows = [
+            ("crouched", crouched_on(flat_floor()), 0.35),
+            ("prone", prone_on(flat_floor()), 0.2),
+        ];
+
+        for (stance, mut sim, expected) in rows {
+            let moved = eye_shift_of_a_full_lean(&mut sim, LeanSide::Right);
+
+            assert!(
+                moved.x < -0.05,
+                "{stance}: the eye did not move right: {moved:?}"
+            );
+            assert!(
+                moved.distance(Vec3::new(-expected, 0.0, 0.0)) < 0.01,
+                "{stance}: the eye moved {moved:?}, expected {expected} m to the right"
+            );
+        }
+    }
+
+    #[test]
+    fn a_prone_lean_reaches_less_far_than_a_crouched_one() {
+        let mut crouched = crouched_on(flat_floor());
+        let mut prone = prone_on(flat_floor());
+
+        let crouched_reach = eye_shift_of_a_full_lean(&mut crouched, LeanSide::Right).length();
+        let prone_reach = eye_shift_of_a_full_lean(&mut prone, LeanSide::Right).length();
+
+        assert!(
+            prone_reach > 0.05,
+            "the prone eye hardly moved: {prone_reach}"
+        );
+        assert!(
+            prone_reach < crouched_reach - 0.05,
+            "prone reached {prone_reach} m, crouched {crouched_reach} m"
+        );
+    }
+
+    #[test]
+    fn a_wall_stops_a_crouched_lean_short() {
+        const FACE: f32 = 0.45;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // At yaw 0 the player's right is -X.
+        let wall = (
+            Vec3::new(-FACE - 1.0, 0.0, -5.0),
+            Vec3::new(-FACE, 4.0, 5.0),
+        );
+        let mut sim = crouched_on(world_with(&[floor, wall]));
+
+        let moved = eye_shift_of_a_full_lean(&mut sim, LeanSide::Right);
+
+        assert!(
+            sim.player_eye().x > -FACE,
+            "the eye went through the wall at {}: {:?}",
+            -FACE,
+            sim.player_eye()
+        );
+        assert!(
+            moved.length() <= FACE - 0.15 + 1e-3,
+            "the eye is {} m out, within 0.15 m of the wall at {FACE}",
+            moved.length()
+        );
+        assert!(
+            (moved.length() - (FACE - 0.15)).abs() < 0.02,
+            "the lean should use all the room, the eye moved {}",
+            moved.length()
+        );
+    }
+
+    /// The 1.4 m crate whose end is at x = -0.44 (it runs off toward +X) across z in [0.6, 0.9],
+    /// the player at the origin facing +Z and an enemy 8 m ahead and 3 m to the right, aiming at
+    /// `aim_at`; not yet spawned. Seen from the enemy, a point on the player's line of x -0.35 or
+    /// further right clears the crate's end and one at x -0.12 or further left is behind it.
+    fn crate_end_scene(aim_at: BodyPart) -> SearchlightSim {
+        let crate_box = (Vec3::new(-0.44, 0.0, 0.6), Vec3::new(6.0, 1.4, 0.9));
+        let enemy = Vec3::new(-3.0, 0.0, 8.0);
+        let toward_player = enemy + Vec3::new(0.1, 0.0, -0.28);
+        let arena = arena_with(&[crate_box], Vec3::ZERO, &[enemy], &[toward_player]);
+        let mut config = crouching_config();
+        config.enemy.patrol_speed = 0.0;
+        config.enemy_aim_at = aim_at;
+        SearchlightSim::with_start(arena, config, Start::Empty)
+    }
+
+    /// [`crate_end_scene`] with the player crouched and holding a settled lean toward `side`, and
+    /// the enemy spawned.
+    fn crouched_crate_end_duel(side: Option<LeanSide>, aim_at: BodyPart) -> SearchlightSim {
+        let mut sim = crate_end_scene(aim_at);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        assert_eq!(
+            sim.player().stance,
+            moho_physics::Stance::Crouch,
+            "pressing crouch never crouched the player"
+        );
+        hold(&mut sim, &leaning(side), SETTLE_TICKS);
+        assert_eq!(
+            sim.player_lean().side(),
+            side,
+            "the lean never settled: {:?}",
+            sim.player_lean()
+        );
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+        sim
+    }
+
+    #[test]
+    fn leaning_past_a_crate_end_crouched_is_seen() {
+        let mut behind = crouched_crate_end_duel(None, BodyPart::LeftLeg);
+        let mut leaning_out = crouched_crate_end_duel(Some(LeanSide::Right), BodyPart::LeftLeg);
+
+        let hidden = run_leaning(&mut behind, None, 60);
+        let seen = run_leaning(&mut leaning_out, Some(LeanSide::Right), 60);
+
+        assert_eq!(
+            enemy_fired_count(&hidden),
+            0,
+            "the crouched player was seen behind the crate: {hidden:?}"
+        );
+        assert!(
+            enemy_fired_count(&seen) >= 1,
+            "the enemy never saw the crouched player lean out: {seen:?}"
+        );
+    }
+
+    #[test]
+    fn shots_at_hidden_parts_of_a_crouched_lean_strike_the_crate() {
+        // `None`: the shot is fired but strikes the crate, never the player.
+        let cases = [
+            (BodyPart::Head, Some(BodyPart::Head)),
+            (BodyPart::RightArm, Some(BodyPart::RightArm)),
+            (BodyPart::LeftLeg, None),
+            (BodyPart::RightLeg, None),
+            (BodyPart::LeftArm, None),
+        ];
+        for (aim_at, outcome) in cases {
+            let mut sim = crouched_crate_end_duel(Some(LeanSide::Right), aim_at);
+
+            let feedback = run_leaning(&mut sim, Some(LeanSide::Right), 30);
+
+            assert!(
+                enemy_fired_count(&feedback) >= 1,
+                "{aim_at:?}: the enemy never fired: {feedback:?}"
+            );
+            let hits = parts_hit(&feedback);
+            match outcome {
+                Some(part) => {
+                    assert!(!hits.is_empty(), "{aim_at:?}: no shot landed: {feedback:?}");
+                    assert!(
+                        hits.iter().all(|&struck| struck == part),
+                        "{aim_at:?}: struck {hits:?}, expected only {part:?}"
+                    );
+                }
+                None => assert!(
+                    hits.is_empty(),
+                    "{aim_at:?}: a shot reached the player past the crate: {hits:?}"
+                ),
+            }
+        }
+    }
+
+    /// What a ray along the body's width strikes first, cast at `above_feet` (in the facing frame
+    /// of a player facing +Z at yaw 0, measured from the feet) from 3 m out on the `from_left`
+    /// side, or on the right when not.
+    fn struck_from_the_side(
+        sim: &SearchlightSim,
+        above_feet: Vec3,
+        from_left: bool,
+    ) -> Option<SurfaceTag> {
+        let position = sim.player().position;
+        let feet = Vec3::new(position.x, 0.0, position.z);
+        let outward = if from_left { Vec3::X } else { Vec3::NEG_X };
+        resolve_shot(
+            &sim.world,
+            ShotRay {
+                origin: feet + above_feet + outward * 3.0,
+                direction: -outward,
+                range: 10.0,
+                ignore: None,
+            },
+        )
+        .map(|strike| strike.tag)
+    }
+
+    #[test]
+    fn a_prone_lean_moves_the_head_0_2_m_right_and_leaves_the_legs() {
+        let prone = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let mut sim = prone_on(flat_floor());
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+        assert!(
+            (sim.player_lean().amount() - 1.0).abs() < 1e-4,
+            "the lean never settled"
+        );
+        // At yaw 0 the player's right is -X.
+        let leaned_head = prone[0].offset + Vec3::new(-0.2, 0.0, 0.0);
+
+        let at_leaned_head = struck_from_the_feet(&sim, leaned_head);
+        let at_rest_head = struck_from_the_feet(&sim, prone[0].offset);
+        let at_left_leg = struck_from_the_side(&sim, prone[4].offset, true);
+        let at_right_leg = struck_from_the_side(&sim, prone[5].offset, false);
+
+        assert_eq!(
+            at_leaned_head,
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "a ray at the head 0.2 m to the right"
+        );
+        assert_ne!(
+            at_rest_head,
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "the head was still where the body is not leaned"
+        );
+        assert_eq!(
+            at_left_leg,
+            Some(SurfaceTag::Player(BodyPart::LeftLeg)),
+            "a ray at the left leg's rest position"
+        );
+        assert_eq!(
+            at_right_leg,
+            Some(SurfaceTag::Player(BodyPart::RightLeg)),
+            "a ray at the right leg's rest position"
+        );
+    }
+
+    #[test]
+    fn a_wall_beside_a_prone_player_stops_the_lean_at_the_room_in_prone_shifts() {
+        const FACE: f32 = 0.5;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // At yaw 0 the player's right is -X. The standing body fits, so the wall is met by
+        // crawling toward it.
+        let wall = (
+            Vec3::new(-FACE - 1.0, 0.0, -5.0),
+            Vec3::new(-FACE, 4.0, 5.0),
+        );
+        let mut sim = prone_on(world_with(&[floor, wall]));
+        let crawl = SearchlightCommand {
+            movement: CharacterCommand {
+                right: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        hold(&mut sim, &crawl, 16);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let gap = FACE + sim.player().position.x;
+        assert!(
+            (0.26..0.34).contains(&gap),
+            "the lying player should rest 0.26 to 0.34 m from the wall, at {gap}"
+        );
+        let at_rest = sim.player_eye();
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let moved = (sim.player_eye() - at_rest).length();
+        let room = (gap - 0.15) / 0.2;
+        assert!(
+            sim.player_eye().x > -FACE,
+            "the eye went through the wall: {:?}",
+            sim.player_eye()
+        );
+        assert!(
+            (sim.player_lean().amount() - room).abs() < 0.03,
+            "the lean should use the room {room} (0.15 m clear of the wall, in 0.2 m shifts), \
+             got {}",
+            sim.player_lean().amount()
+        );
+        assert!(
+            (moved - (gap - 0.15)).abs() < 0.01,
+            "the eye should end 0.15 m short of the wall, it moved {moved} of {gap}"
+        );
+    }
+
+    #[test]
+    fn the_lean_blends_between_crouched_and_prone_shifts_over_the_prone_leg() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+        // Right is -X at yaw 0.
+        let sideways = |sim: &SearchlightSim| sim.player().eye_position().x - sim.player_eye().x;
+        assert!(
+            (sideways(&sim) - 0.35).abs() < 1e-3,
+            "the crouched lean should sit 0.35 m out, at {}",
+            sideways(&sim)
+        );
+        let press = SearchlightCommand {
+            prone: true,
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        let held = leaning(Some(LeanSide::Right));
+        let mut offsets = vec![sideways(&sim)];
+        let mut off_the_fraction = Vec::new();
+
+        sim.tick(&press, DT);
+        for tick in 0..(PRONE_TICKS + 5) {
+            let fraction = sim.leg_fraction();
+            let offset = sideways(&sim);
+            if (offset - (0.35 - 0.15 * fraction)).abs() > 2e-3 {
+                off_the_fraction.push((tick, fraction, offset));
+            }
+            offsets.push(offset);
+            sim.tick(&held, DT);
+        }
+
+        let one_tick = 0.15 / PRONE_TICKS as f32;
+        for (tick, pair) in offsets.windows(2).enumerate() {
+            assert!(
+                pair[1] <= pair[0] + 1e-4,
+                "tick {tick}: the shift grew from {} to {}",
+                pair[0],
+                pair[1]
+            );
+            assert!(
+                pair[0] - pair[1] <= one_tick + 5e-4,
+                "tick {tick}: the shift jumped from {} to {}, more than one tick's {one_tick}",
+                pair[0],
+                pair[1]
+            );
+        }
+        assert!(
+            off_the_fraction.is_empty(),
+            "the shift left the leg fraction on (tick, fraction, shift): {off_the_fraction:?}"
+        );
+        let last = offsets.last().copied().expect("ticks were recorded");
+        assert!(
+            (last - 0.2).abs() < 1e-3,
+            "the lean should settle 0.2 m out, at {last}"
+        );
+    }
+
+    /// How far the eye sits right of its unleaned place at yaw 0 (right is -X), in metres.
+    fn eye_out_to_the_right(sim: &SearchlightSim) -> f32 {
+        sim.player().eye_position().x - sim.player_eye().x
+    }
+
+    /// The roll of the view in radians, positive right.
+    fn view_roll(sim: &SearchlightSim) -> f32 {
+        sim.player_lean().roll(&sim.lean_view_tuning())
+    }
+
+    fn prone_command_leaning(side: Option<LeanSide>) -> SearchlightCommand {
+        SearchlightCommand {
+            prone: true,
+            lean: side,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    #[test]
+    fn a_hand_reload_during_a_draw_is_refused_and_stages_nothing() {
+        let spare = Item::Magazine(a_magazine("pistol_spare", "test_pistol", "test", 15));
+        let mut config = pistol_worn(vec![]);
+        config.loadout = config.loadout.with_inventory(vec![spare.clone()]);
+        let mut sim = armed_sim(config);
+
+        let ticks = run(
+            &mut sim,
+            &[
+                switching(WeaponSlot::Sidearm),
+                asking(InventoryCommand::HandReload {
+                    from: Source::Inventory(0),
+                }),
+            ],
+        );
+        let during = (
+            sim.is_reloading(),
+            sim.loadout().staged().cloned(),
+            sim.loadout().inventory().to_vec(),
+        );
+        let rest = run(&mut sim, &[idle(); 20]);
+
+        assert_eq!(during, (false, None, vec![spare.clone()]));
+        assert!(
+            ticks
+                .iter()
+                .chain(&rest)
+                .flatten()
+                .all(|fb| *fb != Feedback::ReloadDone),
+            "no magazine was seated"
+        );
+        assert!(
+            !sim.is_reloading(),
+            "nothing latched to start after the draw"
+        );
+        assert_eq!(sim.loadout().inventory(), [spare]);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Sidearm), 4);
+    }
+
+    #[test]
+    fn a_key_reload_pressed_during_a_draw_does_not_start_when_the_draw_ends() {
+        let spares = vec![a_magazine("pistol_spare", "test_pistol", "test", 15)];
+        let mut sim = armed_sim(pistol_worn(spares.clone()));
+
+        let ticks = run(
+            &mut sim,
+            &[switching(WeaponSlot::Sidearm), idle(), reload(), idle()],
+        );
+        assert!(
+            ticks.iter().all(Vec::is_empty),
+            "no click and no reload mid-draw: {ticks:?}"
+        );
+        let rest = run(&mut sim, &[idle(); 4]);
+        let busy_after_the_draw = sim.is_reloading();
+        let settled = run(&mut sim, &[idle(); 20]);
+
+        assert_eq!(ticks_with(&rest, &Feedback::Drawn), [0], "{rest:?}");
+        assert!(!busy_after_the_draw, "the draw end did not start a reload");
+        assert!(
+            settled
+                .iter()
+                .flatten()
+                .all(|fb| *fb != Feedback::ReloadDone),
+            "{settled:?}"
+        );
+        assert_eq!(sim.rig().magazines().cloned().collect::<Vec<_>>(), spares);
+    }
+
+    #[test]
+    fn switching_back_mid_draw_restarts_the_draw_for_the_primary_and_the_pistol_never_fires() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![
+            switching_and_pulling(WeaponSlot::Sidearm),
+            pull(),
+            switching_and_pulling(WeaponSlot::Primary),
+        ];
+        script.extend([pull(); 9]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            sim.loadout().held_slot(),
+            WeaponSlot::Primary,
+            "the rifle is in hand again"
+        );
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Drawn),
+            [11],
+            "one Drawn, at 2 + the rifle's 9 draw ticks: {ticks:?}"
+        );
+        assert!(
+            ticks[..11].iter().all(Vec::is_empty),
+            "no shot or click before the draw ends: {ticks:?}"
+        );
+        assert_eq!(ticks[11], [Feedback::Drawn, Feedback::Fired]);
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Sidearm),
+            4,
+            "the pistol never fired"
+        );
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Primary),
+            8,
+            "the rifle fired once"
+        );
+    }
+
+    #[test]
+    fn switching_while_dead_does_nothing_and_a_restart_rebuilds_the_kit_with_the_primary_held() {
+        let config = pistol_worn(vec![]);
+        let start = config.loadout.clone();
+        let mut dead_first = armed_sim(config.clone());
+        dead_first.kill_player();
+        dead_first.tick(&idle(), DT);
+        dead_first.drain_feedback();
+        let mut sim = armed_sim(config);
+        sim.tick(&switching(WeaponSlot::Sidearm), DT);
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+        sim.drain_feedback();
+
+        let dead_ticks = run(&mut dead_first, &[switching(WeaponSlot::Sidearm), idle()]);
+        sim.tick(&switching(WeaponSlot::Primary), DT);
+        let held_dead = sim.loadout().held_slot();
+        sim.tick(&restart_now(), DT);
+        sim.drain_feedback();
+        let rebuilt = sim.loadout().clone();
+        let after = run(&mut sim, &[pull()]);
+
+        assert_eq!(dead_first.loadout().held_slot(), WeaponSlot::Primary);
+        assert!(dead_ticks.iter().all(Vec::is_empty), "{dead_ticks:?}");
+        assert_eq!(
+            held_dead,
+            WeaponSlot::Sidearm,
+            "a switch while dead changes nothing"
+        );
+        assert_eq!(rebuilt, start);
+        assert_eq!(rebuilt.held_slot(), WeaponSlot::Primary);
+        assert_eq!(after[0], [Feedback::Fired], "no draw is running: {after:?}");
+    }
+
+    fn weighted(mut config: SimConfig) -> SimConfig {
+        for (name, kg) in [("test_smg", 2.0), ("smg_mag", 0.5)] {
+            config
+                .carry
+                .items
+                .insert(ItemId::new(name), named(name, weighing(kg)));
+        }
+        config
+    }
+
+    #[test]
+    fn equipping_from_the_inventory_leaves_the_load_and_from_a_body_raises_it_by_that_weapon() {
+        let smg = || Item::Weapon(a_gun("test_smg", "test_smg", "smg_mag", 0));
+        let mut packed = weighted(armed_config(vec![]));
+        packed.loadout = packed.loadout.with_inventory(vec![rag(), smg()]);
+        let mut sim = armed_sim(packed);
+        let mut looted = weighted(armed_config(vec![]));
+        looted.enemy.sight_range = 0.5;
+        looted.enemy.patrol_speed = 0.0;
+        looted.enemy_remains = Remains {
+            carried: vec![rag(), smg()],
+            ..Remains::default()
+        };
+        let mut at_a_body = looting_sim(looted);
+
+        let (pack_before, body_before) = (sim.load_kg(), at_a_body.load_kg());
+        sim.tick(
+            &asking(InventoryCommand::Equip {
+                from: Source::Inventory(1),
+            }),
+            DT,
+        );
+        at_a_body.tick(
+            &asking(InventoryCommand::Equip {
+                from: Source::BodyCarried(1),
+            }),
+            DT,
+        );
+
+        assert!(
+            sim.loadout().weapon(WeaponSlot::Secondary).is_some(),
+            "the pack weapon was equipped"
+        );
+        assert!(
+            at_a_body.loadout().weapon(WeaponSlot::Secondary).is_some(),
+            "the body weapon was equipped"
+        );
+        assert!(
+            (sim.load_kg() - pack_before).abs() < 1e-4,
+            "{} vs {pack_before}",
+            sim.load_kg()
+        );
+        assert!(
+            (at_a_body.load_kg() - body_before - 2.5).abs() < 1e-4,
+            "{} vs {body_before} + the 2 kg SMG and its 0.5 kg magazine",
+            at_a_body.load_kg()
+        );
+    }
+
+    #[test]
+    fn a_key_reload_with_the_pistol_in_hand_takes_a_pistol_magazine_and_its_own_charge_time() {
+        let mut config = armed_config(vec![
+            a_magazine("rifle_spare", "test", "test", 30),
+            a_magazine("pistol_spare", "test_pistol", "test", 15),
+        ]);
+        config.loadout =
+            config
+                .loadout
+                .with_sidearm(a_gun("test_pistol", "test_pistol", "pistol_mag", 0));
+        for (item, charge) in [("test_rifle", 7), ("test_pistol", 3)] {
+            config
+                .weapons
+                .get_mut(&ItemId::new(item))
+                .expect("a defined weapon")
+                .charge_ticks = charge;
+        }
+        let mut sim = armed_sim(config);
+        let mut script = vec![
+            switching(WeaponSlot::Sidearm),
+            idle(),
+            idle(),
+            idle(),
+            idle(),
+        ];
+        script.push(reload());
+        script.extend([idle(); 12]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::ReloadDone),
+            [14],
+            "6 reload + the pistol's 3 charge ticks from tick 5, not the rifle's 7: {ticks:?}"
+        );
+        assert_eq!(
+            sim.loadout()
+                .weapon(WeaponSlot::Sidearm)
+                .map(|pistol| pistol.magazine().item().clone()),
+            Some(ItemId::new("pistol_spare"))
+        );
+        assert_eq!(
+            sim.rig()
+                .magazines()
+                .map(|magazine| magazine.item().clone())
+                .collect::<Vec<_>>(),
+            [ItemId::new("rifle_spare")],
+            "the rifle's magazine stayed in the rig"
+        );
+    }
+
+    #[test]
+    fn the_weapon_in_hand_is_named_by_its_own_item() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+
+        let rifle = sim.held_weapon_name().to_owned();
+        sim.tick(&switching(WeaponSlot::Sidearm), DT);
+        let pistol = sim.held_weapon_name().to_owned();
+
+        assert_eq!(
+            (rifle.as_str(), pistol.as_str()),
+            ("test_rifle", "test_pistol")
+        );
+    }
+
+    #[test]
+    fn switching_does_not_end_a_running_round_load() {
+        let setup = || {
+            let mut config = pistol_worn(vec![]);
+            config.loadout = config.loadout.with_inventory(vec![
+                pistol_twelve_deep("pistol_mag"),
+                ammo_box("round_pistol", 20),
+            ]);
+            armed_sim(config)
+        };
+        let (mut switched, mut control) = (setup(), setup());
+
+        switched.tick(&loading(Source::Inventory(0), 1), DT);
+        control.tick(&loading(Source::Inventory(0), 1), DT);
+        switched.tick(&switching(WeaponSlot::Sidearm), DT);
+        control.tick(&idle(), DT);
+        idle_for(&mut switched, 4 * L);
+        idle_for(&mut control, 4 * L);
+        let midway = magazine_at(&switched, 0).rounds();
+        idle_for(&mut switched, 12 * L);
+
+        assert_eq!(switched.loadout().held_slot(), WeaponSlot::Sidearm);
+        assert!(
+            midway >= 3,
+            "the load kept going through the switch: {midway}"
+        );
+        assert_eq!(midway, magazine_at(&control, 0).rounds());
+        assert_eq!(magazine_at(&switched, 0).rounds(), 12, "the load finished");
+        assert_eq!(boxed_in(&switched, 1), Some(8));
+    }
+
+    #[test]
+    fn a_switch_during_a_cooldown_starts_the_draw_and_the_old_cooldown_adds_nothing() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![pull(), switching_and_pulling(WeaponSlot::Sidearm)];
+        script.extend([pull(); 6]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(fired_on(&ticks), [0, 5, 7], "{ticks:?}");
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Drawn),
+            [5],
+            "the pistol is drawn 4 ticks after the press"
+        );
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Primary),
+            8,
+            "the rifle fired once"
+        );
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Sidearm),
+            2,
+            "the pistol fired twice"
+        );
+    }
+
+    #[test]
+    fn standing_up_from_prone_with_a_held_lean_blends_shift_and_roll_up_without_a_jump() {
+        let mut sim = prone_on(flat_floor());
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+        let held = leaning(Some(LeanSide::Right));
+        let mut shifts = vec![eye_out_to_the_right(&sim)];
+        let mut rolls = vec![view_roll(&sim)];
+
+        sim.tick(&prone_command_leaning(Some(LeanSide::Right)), DT);
+        for _ in 0..(PRONE_TICKS + CROUCH_TICKS + 10) {
+            shifts.push(eye_out_to_the_right(&sim));
+            rolls.push(view_roll(&sim));
+            sim.tick(&held, DT);
+        }
+
+        let shift_step = 0.15 / PRONE_TICKS as f32 + 5e-4;
+        let roll_step = 6.0_f32.to_radians() / PRONE_TICKS as f32 + 5e-4;
+        for (tick, pair) in shifts.windows(2).enumerate() {
+            assert!(
+                pair[1] >= pair[0] - 1e-4,
+                "tick {tick}: shift fell {pair:?}"
+            );
+            assert!(
+                pair[1] - pair[0] <= shift_step,
+                "tick {tick}: shift jumped {pair:?}, more than {shift_step}"
+            );
+        }
+        for (tick, pair) in rolls.windows(2).enumerate() {
+            assert!(pair[1] >= pair[0] - 1e-4, "tick {tick}: roll fell {pair:?}");
+            assert!(
+                pair[1] - pair[0] <= roll_step,
+                "tick {tick}: roll jumped {pair:?}, more than {roll_step}"
+            );
+        }
+        assert!((shifts[0] - 0.2).abs() < 1e-3, "starts at {}", shifts[0]);
+        assert!((rolls[0] - 6.0_f32.to_radians()).abs() < 1e-3);
+        let (shift, roll) = (shifts[shifts.len() - 1], rolls[rolls.len() - 1]);
+        assert!((shift - 0.35).abs() < 1e-3, "ends at {shift}");
+        assert!(
+            (roll - 12.0_f32.to_radians()).abs() < 1e-3,
+            "ends at {roll}"
+        );
+    }
+
+    #[test]
+    fn a_prone_left_lean_mirrors_the_right() {
+        let prone = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let mut sim = prone_on(flat_floor());
+        let at_rest = sim.player_eye();
+
+        hold(&mut sim, &leaning(Some(LeanSide::Left)), SETTLE_TICKS);
+
+        let moved = sim.player_eye() - at_rest;
+        assert!(
+            moved.distance(Vec3::new(0.2, 0.0, 0.0)) < 0.01,
+            "left is +X at yaw 0: {moved:?}"
+        );
+        assert!(
+            (view_roll(&sim) + 6.0_f32.to_radians()).abs() < 1e-4,
+            "rolled toward the left: {}",
+            view_roll(&sim)
+        );
+        assert_eq!(
+            struck_from_the_feet(&sim, prone[0].offset + Vec3::new(0.2, 0.0, 0.0)),
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "a ray at the head 0.2 m to the left"
+        );
+        assert_ne!(
+            struck_from_the_feet(&sim, prone[0].offset),
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "the head was still where the body is not leaned"
+        );
+    }
+
+    #[test]
+    fn a_prone_lean_follows_the_players_facing() {
+        let prone = searchlight_rules::pose(searchlight_rules::Stance::Prone);
+        let mut sim = turned(prone_on(flat_floor()), FRAC_PI_2);
+        let at_rest = sim.player_eye();
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        // Facing +X, right is +Z.
+        let moved = sim.player_eye() - at_rest;
+        assert!(
+            moved.distance(Vec3::new(0.0, 0.0, 0.2)) < 0.01,
+            "the eye moved {moved:?}"
+        );
+        assert_eq!(
+            struck_from_the_feet(&sim, prone[0].offset + Vec3::new(-0.2, 0.0, 0.0)),
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "a ray at the head 0.2 m along the body's right"
+        );
+        assert_ne!(
+            struck_from_the_feet(&sim, prone[0].offset),
+            Some(SurfaceTag::Player(BodyPart::Head)),
+            "the head was still where the body is not leaned"
+        );
+    }
+
+    #[test]
+    fn a_prone_player_behind_a_1_4_m_crate_stays_unseen_leaning_either_way() {
+        let crate_box = (Vec3::new(-1.5, 0.0, 2.0), Vec3::new(1.5, 1.4, 3.0));
+        let prone_leaning = |boxes: &[(Vec3, Vec3)], side: LeanSide| {
+            let mut sim = prone_scene_aiming_at(boxes, BodyPart::Torso);
+            hold(&mut sim, &idle(), SETTLE_TICKS);
+            sim.tick(&prone_press(), DT);
+            hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
+            hold(&mut sim, &leaning(Some(side)), SETTLE_TICKS);
+            assert_eq!(sim.player().stance, moho_physics::Stance::Prone);
+            assert!((sim.player_lean().amount().abs() - 1.0).abs() < 1e-4);
+            sim.spawn_enemy(0, Grade::Experienced)
+                .expect("the marker is free");
+            sim
+        };
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let mut behind = prone_leaning(&[crate_box], side);
+            let mut in_the_open = prone_leaning(&[], side);
+
+            let hidden = run_leaning(&mut behind, Some(side), 90);
+            let exposed = run_leaning(&mut in_the_open, Some(side), 90);
+
+            assert_eq!(enemy_fired_count(&hidden), 0, "{side:?}: {hidden:?}");
+            assert!(parts_hit(&hidden).is_empty(), "{side:?}: {hidden:?}");
+            assert!(
+                enemy_fired_count(&exposed) >= 1,
+                "{side:?}: with no crate the enemy never saw the prone player: {exposed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wall_on_the_left_does_not_shorten_a_prone_lean_to_the_right() {
+        const FACE: f32 = 0.5;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // At yaw 0 the player's left is +X.
+        let wall = (Vec3::new(FACE, 0.0, -5.0), Vec3::new(FACE + 1.0, 4.0, 5.0));
+        let mut sim = prone_on(world_with(&[floor, wall]));
+        let crawl_left = SearchlightCommand {
+            movement: CharacterCommand {
+                right: -1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        hold(&mut sim, &crawl_left, 16);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let gap = FACE - sim.player().position.x;
+        assert!(
+            (0.26..0.34).contains(&gap),
+            "the lying player should rest 0.26 to 0.34 m from the wall, at {gap}"
+        );
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        assert!(
+            (sim.player_lean().amount() - 1.0).abs() < 1e-4,
+            "the wall on the far side clamped the lean to {}",
+            sim.player_lean().amount()
+        );
+        assert!(
+            (eye_out_to_the_right(&sim) - 0.2).abs() < 1e-3,
+            "the eye is {} m out",
+            eye_out_to_the_right(&sim)
+        );
+    }
+
+    #[test]
+    fn a_thin_post_beside_the_prone_arm_holds_the_lean_short_of_it() {
+        const FACE: f32 = 0.35;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // 5 cm thin, 0.25 m high, beside the lying arm's depth; right is -X at yaw 0. The eye is
+        // 0.35 m up, over it, and a standing arm's samples are higher and nearer the hips.
+        let post = (
+            Vec3::new(-FACE - 0.05, 0.0, 0.3),
+            Vec3::new(-FACE, 0.25, 0.5),
+        );
+        let mut sim = prone_on(world_with(&[floor, post]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        assert!(
+            amount > 0.1 && amount < 0.6,
+            "the lean should stop where the arm reaches the post, at {amount}"
+        );
+        let state = sim.player();
+        for volume in sim.player_hit_volumes() {
+            let in_the_post = volume_corners(volume).into_iter().any(|corner| {
+                let at = state.position + corner;
+                // In the post or pushed through it below its top.
+                at.x < -FACE + 1e-3 && (0.3..0.5).contains(&at.z) && at.y < 0.25
+            });
+            assert!(
+                !in_the_post,
+                "a corner of {:?} is in or through the post at a lean of {amount}",
+                volume.tag
+            );
+        }
+    }
+
+    #[test]
+    fn a_thin_plank_beside_a_prone_player_lets_the_lean_reach_its_full_shift() {
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // The lying arm leaned out reaches 0.45 m; a standing arm's would reach 0.6.
+        let plank = (Vec3::new(-0.60, 0.0, -5.0), Vec3::new(-0.55, 4.0, 5.0));
+        let mut sim = prone_on(world_with(&[floor, plank]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        assert!(
+            (sim.player_lean().amount() - 1.0).abs() < 1e-4,
+            "the plank clamped the lean to {}",
+            sim.player_lean().amount()
+        );
+        assert!(
+            (eye_out_to_the_right(&sim) - 0.2).abs() < 1e-3,
+            "the eye is {} m out",
+            eye_out_to_the_right(&sim)
+        );
+    }
+
+    #[test]
+    fn a_thin_partition_level_with_the_crouched_arm_holds_the_lean_short_of_it() {
+        const FACE: f32 = 0.5;
+        const TOP: f32 = 0.85;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // 5 cm thin and below the crouched eye (1.05 m), over the crouched torso and arm (0.4 to
+        // 0.9 m); right is -X at yaw 0.
+        let partition = (
+            Vec3::new(-FACE - 0.05, 0.0, -5.0),
+            Vec3::new(-FACE, TOP, 5.0),
+        );
+        let mut sim = crouched_on(world_with(&[floor, partition]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        assert!(
+            amount > 0.1 && amount < 0.6,
+            "the lean should stop where the arm reaches the partition, at {amount}"
+        );
+        let state = sim.player();
+        for volume in sim.player_hit_volumes() {
+            let in_the_partition = volume_corners(volume).into_iter().any(|corner| {
+                let at = state.position + corner;
+                // In the partition or pushed through it below its top.
+                at.x < -FACE + 1e-3 && at.y < TOP
+            });
+            assert!(
+                !in_the_partition,
+                "a corner of {:?} is in or through the partition at a lean of {amount}",
+                volume.tag
+            );
+        }
+    }
+
+    #[test]
+    fn a_low_thin_partition_level_with_the_crouched_arm_holds_the_lean_short_of_it() {
+        const FACE: f32 = 0.5;
+        const TOP: f32 = 0.4;
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // 5 cm thin, level with the crouched arm's lower end and far below the eye, so only the
+        // posed arm's room stops the lean; right is -X at yaw 0.
+        let partition = (
+            Vec3::new(-FACE - 0.05, 0.0, -5.0),
+            Vec3::new(-FACE, TOP, 5.0),
+        );
+        let mut sim = crouched_on(world_with(&[floor, partition]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        let amount = sim.player_lean().amount();
+        let state = sim.player();
+        for volume in sim.player_hit_volumes() {
+            let in_the_partition = volume_corners(volume).into_iter().any(|corner| {
+                let at = state.position + corner;
+                at.x < -FACE + 1e-3 && at.y < TOP
+            });
+            assert!(
+                !in_the_partition,
+                "a corner of {:?} is in or through the low partition at a lean of {amount}",
+                volume.tag
+            );
+        }
+    }
+
+    #[test]
+    fn a_thin_parapet_below_the_crouched_torso_lets_the_lean_reach_its_full_shift() {
+        let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+        // 0.3 m high: under the leaned torso and arm, whose lowest corners stay above 0.36 m.
+        let parapet = (Vec3::new(-0.55, 0.0, -5.0), Vec3::new(-0.5, 0.3, 5.0));
+        let mut sim = crouched_on(world_with(&[floor, parapet]));
+
+        hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+        assert!(
+            (sim.player_lean().amount() - 1.0).abs() < 1e-4,
+            "the parapet clamped the lean to {}",
+            sim.player_lean().amount()
+        );
+        assert!(
+            (eye_out_to_the_right(&sim) - 0.35).abs() < 1e-3,
+            "the eye is {} m out",
+            eye_out_to_the_right(&sim)
+        );
+    }
+
+    #[test]
+    fn a_lean_begun_part_way_through_the_prone_leg_never_passes_the_crouched_shift() {
+        let mut sim = settled_for_prone_on(flat_floor());
+        sim.tick(&crouch_press(), DT);
+        hold(&mut sim, &idle(), SETTLE_TICKS);
+        let held = leaning(Some(LeanSide::Right));
+        let mut samples = Vec::new();
+
+        sim.tick(&prone_press(), DT);
+        for tick in 1..(PRONE_TICKS + SETTLE_TICKS) {
+            let command = if tick < 20 { idle() } else { held };
+            sim.tick(&command, DT);
+            samples.push((tick, sim.player_lean().amount(), eye_out_to_the_right(&sim)));
+        }
+
+        for &(tick, amount, out) in &samples {
+            assert!(
+                out <= amount * 0.35 + 1e-3,
+                "tick {tick}: the eye is {out} m out at a lean of {amount}, past the crouched \
+                 shift"
+            );
+            assert!(out >= -1e-3, "tick {tick}: the eye went left: {out}");
+        }
+        let &(_, amount, out) = samples.last().expect("ticks were sampled");
+        assert!((amount - 1.0).abs() < 1e-4, "the lean ended at {amount}");
+        assert!((out - 0.2).abs() < 1e-3, "the lean settled {out} m out");
+        assert_eq!(sim.player().stance, moho_physics::Stance::Prone);
+    }
+
+    #[test]
+    fn the_muzzle_rolls_with_the_lean_of_the_stance() {
+        // (the stance's sim, the roll of a full lean expected in degrees)
+        let rows = [
+            ("crouched", crouched_on(flat_floor()), 12.0_f32),
+            ("prone", prone_on(flat_floor()), 6.0_f32),
+        ];
+
+        for (stance, mut sim, degrees) in rows {
+            let angle = |sim: &SearchlightSim| {
+                let offset = sim.muzzle_position(Vec3::ZERO, Vec3::Z);
+                offset.y.atan2(offset.x)
+            };
+            let upright = angle(&sim);
+
+            hold(&mut sim, &leaning(Some(LeanSide::Right)), SETTLE_TICKS);
+
+            let rolled = (angle(&sim) - upright).abs().to_degrees();
+            assert!(
+                (rolled - degrees).abs() < 0.1,
+                "{stance}: the muzzle rolled {rolled} degrees, expected {degrees}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
 mod dummy_pose_tests {
-    use searchlight_rules::BodyPart;
 
     use super::*;
     use crate::test_support::{DT, flat_floor, mag, rifle_from, run_until_hit, test_config};
@@ -10715,14 +14200,13 @@ mod dummy_pose_tests {
 #[cfg(test)]
 mod adversarial_tests {
     use moho_physics::{CharacterCommand, PITCH_LIMIT, first_person_view};
-    use searchlight_rules::{BodyPart, MagazineLevel};
 
     use super::*;
     use crate::test_support::{
         DT, flat_floor, mag, rifle_from, run_until_hit, run_until_settled, test_config,
     };
 
-    fn rifle_with(rounds: u32) -> Rifle {
+    fn rifle_with(rounds: u32) -> Firearm {
         rifle_from(mag(30, rounds))
     }
 
@@ -11048,8 +14532,13 @@ mod adversarial_tests {
             .collect();
         assert_eq!(done, [10], "{ticks:?}");
         assert_eq!(sim.rifle().magazine(), &mag(30, 30));
-        assert_eq!(sim.rig().magazines().count(), 2);
-        assert_eq!(sim.rig().free_slots(), 0);
+        assert_eq!(sim.rig().magazines().count(), 1);
+        assert_eq!(sim.rig().free_slots(), 1);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [searchlight_rules::Item::Magazine(mag(30, 9))],
+            "one reload ran: the ejected magazine is in the inventory once"
+        );
     }
 }
 
@@ -11904,11 +15393,17 @@ mod enemy_tests {
             fresh.rig(),
             "the reload should have moved magazines"
         );
+        assert_eq!(
+            sim.loadout().inventory(),
+            [searchlight_rules::Item::Magazine(mag(30, 9))],
+            "the reload stowed the ejected magazine in the inventory"
+        );
 
         sim.tick(&restart(), DT);
 
         assert_eq!(sim.rig(), fresh.rig());
         assert_eq!(sim.rifle(), fresh.rifle());
+        assert_eq!(sim.loadout().inventory(), fresh.loadout().inventory());
     }
 
     #[test]
@@ -14349,7 +17844,6 @@ mod group_tests {
     use std::f32::consts::PI;
 
     use moho_physics::CharacterCommand;
-    use searchlight_rules::{GroupId, MemberId, Wake};
 
     use super::*;
     use crate::test_support::{
@@ -16896,5 +20390,666 @@ mod muzzle_tests {
         assert_eq!(within.use_target(), Some(UseTarget::Control(0)));
         assert_eq!(beyond.control_in_reach(), None, "2.1 m from the eye");
         assert_eq!(beyond.use_target(), None);
+    }
+}
+
+#[cfg(test)]
+mod leader_lift_tests {
+    use moho_physics::CharacterCommand;
+    use searchlight_rules::{CalloutKind, Grade};
+
+    use super::*;
+    use crate::test_support::{
+        DT, arena_with, mag, rifle_from, set_eye_above_centre, sim_with_groups, test_config,
+    };
+
+    use Grade::{Experienced, Novice, Professional, Rookie, Veteran};
+
+    /// Where a group of up to three stands: the first member on the marker, the second 1.2 m
+    /// east of it and the third 1.2 m west.
+    const MARKER: Vec3 = Vec3::new(0.0, 0.0, 10.0);
+    const BEHIND: Vec3 = Vec3::new(0.0, 0.0, 25.0);
+    /// Twenty-eight metres from the marker, far beyond the 5 m sight the scenes give enemies.
+    const FAR_PLAYER: Vec3 = Vec3::new(0.0, 0.0, -18.0);
+
+    /// Enemies that stand where they are and cannot see the player.
+    fn config() -> SimConfig {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        set_eye_above_centre(&mut config, 0.72);
+        config.enemy.sight_range = 5.0;
+        config.enemy.patrol_speed = 0.0;
+        config.enemy.aim_error = 0.03;
+        config
+    }
+
+    fn idle() -> SearchlightCommand {
+        SearchlightCommand::default()
+    }
+
+    fn god() -> SearchlightCommand {
+        SearchlightCommand {
+            god_mode: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// One group of `grades` at the marker, the player far off, `walls` standing in the arena.
+    fn group_sim(config: SimConfig, walls: &[(Vec3, Vec3)], grades: &[Grade]) -> SearchlightSim {
+        let arena = arena_with(walls, FAR_PLAYER, &[MARKER], &[BEHIND]);
+        sim_with_groups(arena, config, &[(0, grades)])
+    }
+
+    /// `config` with the lift reaching `range` metres.
+    fn lifting_to(range: f32) -> SimConfig {
+        let mut config = config();
+        config.enemy.lift_range = range;
+        config
+    }
+
+    fn tick_idle(sim: &mut SearchlightSim, ticks: usize) -> Vec<Feedback> {
+        let mut all = Vec::new();
+        for _ in 0..ticks {
+            sim.tick(&idle(), DT);
+            all.extend(sim.drain_feedback());
+        }
+        all
+    }
+
+    fn callouts(feedback: &[Feedback]) -> Vec<(CalloutKind, Vec3)> {
+        feedback
+            .iter()
+            .filter_map(|feedback| match feedback {
+                Feedback::Callout { kind, from } => Some((*kind, *from)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn eye_of(sim: &SearchlightSim, enemy: usize) -> Vec3 {
+        sim.enemy_state(enemy)
+            .unwrap_or_else(|| panic!("enemy {enemy} is not alive"))
+            .eye_position()
+    }
+
+    fn effective(sim: &SearchlightSim) -> Vec<Option<Grade>> {
+        (0..sim.enemy_count())
+            .map(|enemy| sim.enemy_effective(enemy))
+            .collect()
+    }
+
+    #[test]
+    fn a_novice_beside_its_veteran_leader_fights_as_experienced() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice]);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(sim.enemy_effective(1), Some(Experienced));
+        assert_eq!(sim.enemy_lift(1), Some(Veteran));
+        assert_eq!(
+            sim.enemy_grade(1),
+            Some(Novice),
+            "the grade itself never changes"
+        );
+        assert_eq!(
+            sim.enemy_effective(0),
+            Some(Veteran),
+            "the leader is not lifted"
+        );
+        assert_eq!(sim.enemy_lift(0), None);
+    }
+
+    /// Whether the segment `a` to `b` crosses the box `wall` when seen from above.
+    fn crosses_wall(a: Vec3, b: Vec3, wall: (Vec3, Vec3), margin: f32) -> bool {
+        let (mut enter, mut leave) = (0.0_f32, 1.0_f32);
+        for (from, to, low, high) in [
+            (a.x, b.x, wall.0.x - margin, wall.1.x + margin),
+            (a.z, b.z, wall.0.z - margin, wall.1.z + margin),
+        ] {
+            let step = to - from;
+            if step.abs() < 1e-9 {
+                if from < low || from > high {
+                    return false;
+                }
+                continue;
+            }
+            let (near, far) = ((low - from) / step, (high - from) / step);
+            enter = enter.max(near.min(far));
+            leave = leave.min(near.max(far));
+        }
+        enter <= leave
+    }
+
+    #[test]
+    fn a_wall_between_a_novice_and_its_leader_ends_the_lift() {
+        // Both walk north to the waypoint behind the group; a short wall lies along their path
+        // between the lanes they walk in, so for some ticks it stands between them.
+        let wall = (Vec3::new(0.45, 0.0, 12.0), Vec3::new(0.5, 4.0, 14.0));
+        let mut config = config();
+        config.enemy.patrol_speed = 0.5;
+        let mut sim = group_sim(config, &[wall], &[Veteran, Novice]);
+        let mut before = (eye_of(&sim, 0), eye_of(&sim, 1));
+        let mut seen = Vec::new();
+
+        for tick in 0..150 {
+            sim.tick(&idle(), DT);
+
+            // The lift pass looks at where they stood when the tick began.
+            let blocked = crosses_wall(before.0, before.1, wall, 0.0);
+            let clearly = blocked == crosses_wall(before.0, before.1, wall, 0.01)
+                && blocked == crosses_wall(before.0, before.1, wall, -0.01);
+            if clearly {
+                let expected = if blocked { Novice } else { Experienced };
+                assert_eq!(
+                    sim.enemy_effective(1),
+                    Some(expected),
+                    "tick {tick}, from {before:?}"
+                );
+                if blocked {
+                    assert_eq!(sim.enemy_lift(1), None, "tick {tick}");
+                }
+                seen.push(expected);
+            }
+            before = (eye_of(&sim, 0), eye_of(&sim, 1));
+        }
+
+        let first_blocked = seen.iter().position(|&grade| grade == Novice);
+        let last_blocked = seen.iter().rposition(|&grade| grade == Novice);
+        assert_eq!(seen.first(), Some(&Experienced), "lifted before the wall");
+        assert!(first_blocked.is_some(), "the wall never came between them");
+        assert_eq!(
+            seen.last(),
+            Some(&Experienced),
+            "lifted again past the wall: {last_blocked:?} of {}",
+            seen.len()
+        );
+    }
+
+    #[test]
+    fn a_squadmate_between_member_and_leader_does_not_block_the_lift() {
+        // The leader is the middle one of the three by id, east of the one on the marker.
+        let mut sim = group_sim(config(), &[], &[Novice, Veteran, Novice]);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(
+            effective(&sim),
+            [Some(Experienced), Some(Veteran), Some(Experienced)],
+            "the novice west of the marker looks past the one standing between it and the leader"
+        );
+    }
+
+    #[test]
+    fn a_member_beyond_lift_range_is_not_lifted() {
+        // The leader is the east member: the one on the marker stands near it, the west one
+        // twice as far. The distances are measured from the eyes of a sim that has not ticked.
+        let probe = group_sim(config(), &[], &[Novice, Veteran, Novice]);
+        let near = eye_of(&probe, 0).distance(eye_of(&probe, 1));
+        let far = eye_of(&probe, 2).distance(eye_of(&probe, 1));
+        let margin = 0.01;
+        let cases = [
+            (far, [Some(Experienced), Some(Veteran), Some(Experienced)]),
+            (
+                far - margin,
+                [Some(Experienced), Some(Veteran), Some(Novice)],
+            ),
+            (near, [Some(Experienced), Some(Veteran), Some(Novice)]),
+            (near - margin, [Some(Novice), Some(Veteran), Some(Novice)]),
+        ];
+
+        for (range, expected) in cases {
+            let mut sim = group_sim(lifting_to(range), &[], &[Novice, Veteran, Novice]);
+
+            sim.tick(&idle(), DT);
+
+            assert_eq!(effective(&sim), expected, "lift range {range}");
+        }
+    }
+
+    #[test]
+    fn killing_the_leader_ends_the_lift_on_the_next_tick() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice]);
+        sim.tick(&idle(), DT);
+        let lifted = sim.enemy_effective(1);
+
+        sim.kill_enemy(0);
+        sim.tick(&idle(), DT);
+        sim.tick(&idle(), DT);
+
+        assert_eq!(
+            lifted,
+            Some(Experienced),
+            "the novice was lifted before the kill"
+        );
+        assert_eq!(sim.enemy_effective(1), Some(Novice));
+        assert_eq!(sim.enemy_lift(1), None);
+    }
+
+    #[test]
+    fn a_lifted_member_leaves_the_remains_of_its_own_grade() {
+        let remains_with_rig = |id: &str, slots| Remains {
+            rig: Some(Rig::new(
+                ItemId::new(id),
+                &crate::test_support::rig_spec(slots),
+            )),
+            ..Remains::default()
+        };
+        let novice_remains = remains_with_rig("rig_novice", 2);
+        let mut config = config();
+        config.enemy_remains = remains_with_rig("rig_default", 3);
+        config.grade_remains.insert(Novice, novice_remains.clone());
+        config
+            .grade_remains
+            .insert(Experienced, remains_with_rig("rig_experienced", 4));
+        let mut sim = group_sim(config, &[], &[Veteran, Novice]);
+        sim.tick(&idle(), DT);
+        let lifted = sim.enemy_effective(1);
+
+        sim.kill_enemy(1);
+        sim.tick(&idle(), DT);
+
+        let body = sim.bodies().get(&1).expect("the novice left a body");
+        assert_eq!(lifted, Some(Experienced), "it was fighting as experienced");
+        assert_eq!(body.grade, Some(Novice));
+        assert_eq!(body.remains, novice_remains);
+    }
+
+    #[test]
+    fn the_leader_of_a_group_never_lifts_another_group() {
+        let markers = [MARKER, MARKER + Vec3::new(3.0, 0.0, 0.0)];
+        let arena = arena_with(&[], FAR_PLAYER, &markers, &[BEHIND]);
+        let mut sim = SearchlightSim::with_start(arena, config(), Start::Empty);
+        sim.spawn_enemy(0, Veteran).expect("the marker is free");
+        sim.spawn_enemy(1, Novice).expect("the marker is free");
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(effective(&sim), [Some(Veteran), Some(Novice)]);
+        assert_eq!(sim.enemy_lift(1), None);
+    }
+
+    #[test]
+    fn killing_the_leader_queues_a_leader_down_callout_from_a_survivor() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced]);
+        sim.tick(&idle(), DT);
+        sim.drain_feedback();
+
+        sim.kill_enemy(0);
+        let feedback = tick_idle(&mut sim, 1);
+
+        assert_eq!(
+            callouts(&feedback),
+            [(CalloutKind::LeaderDown, eye_of(&sim, 2))],
+            "the experienced survivor, the best living grade, calls from its eye: {feedback:?}"
+        );
+        assert!(feedback.contains(&Feedback::EnemyDied { target: 0 }));
+    }
+
+    #[test]
+    fn killing_a_member_other_than_the_leader_calls_nothing() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced]);
+
+        sim.kill_enemy(1);
+        let feedback = tick_idle(&mut sim, 3);
+
+        assert!(feedback.contains(&Feedback::EnemyDied { target: 1 }));
+        assert_eq!(callouts(&feedback), []);
+    }
+
+    #[test]
+    fn the_callout_is_made_once_not_once_per_later_tick() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice]);
+        sim.kill_enemy(0);
+
+        let feedback = tick_idle(&mut sim, 20);
+
+        assert_eq!(callouts(&feedback).len(), 1, "{feedback:?}");
+    }
+
+    #[test]
+    fn after_the_leader_dies_no_member_is_lifted() {
+        let mut sim = group_sim(config(), &[], &[Professional, Veteran, Novice]);
+        sim.tick(&idle(), DT);
+        let before = effective(&sim);
+
+        sim.kill_enemy(0);
+        tick_idle(&mut sim, 3);
+
+        assert_eq!(
+            before,
+            [Some(Professional), Some(Professional), Some(Experienced)],
+            "the lift was on before the kill"
+        );
+        assert_eq!(
+            effective(&sim)[1..],
+            [Some(Veteran), Some(Novice)],
+            "the veteran survivor lifts no one, and the novice stays a novice"
+        );
+        assert_eq!(sim.enemy_lift(1), None);
+        assert_eq!(sim.enemy_lift(2), None);
+    }
+
+    #[test]
+    fn a_group_of_one_lifts_nobody_and_calls_nothing_when_it_dies() {
+        let mut sim = group_sim(config(), &[], &[Novice]);
+        sim.tick(&idle(), DT);
+        let alone = (sim.enemy_effective(0), sim.enemy_lift(0));
+
+        sim.kill_enemy(0);
+        let feedback = tick_idle(&mut sim, 3);
+
+        assert_eq!(alone, (Some(Novice), None));
+        assert!(feedback.contains(&Feedback::EnemyDied { target: 0 }));
+        assert_eq!(callouts(&feedback), []);
+    }
+
+    #[test]
+    fn a_group_wiped_out_on_one_tick_calls_nothing() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced]);
+        for enemy in 0..3 {
+            sim.kill_enemy(enemy);
+        }
+
+        let feedback = tick_idle(&mut sim, 3);
+
+        assert_eq!(callouts(&feedback), []);
+        assert_eq!(sim.enemies_alive(), 0);
+    }
+
+    #[test]
+    fn a_leader_and_a_member_dying_on_one_tick_leave_the_call_to_a_survivor() {
+        // The member that dies with the leader is the better grade of the two others, and sits
+        // either after the leader or before it in the order deaths are applied.
+        let cases: [([Grade; 3], [usize; 2]); 2] = [
+            ([Veteran, Experienced, Novice], [0, 1]),
+            ([Experienced, Veteran, Novice], [1, 0]),
+        ];
+
+        for (grades, dying) in cases {
+            let mut sim = group_sim(config(), &[], &grades);
+            for enemy in dying {
+                sim.kill_enemy(enemy);
+            }
+
+            let feedback = tick_idle(&mut sim, 1);
+
+            assert_eq!(
+                callouts(&feedback),
+                [(CalloutKind::LeaderDown, eye_of(&sim, 2))],
+                "{grades:?} with {dying:?} dying: {feedback:?}"
+            );
+        }
+    }
+
+    /// A trigger pull with the player turned to pass `wide` metres to the -x side of the floor
+    /// point `at`.
+    fn pull_past(sim: &SearchlightSim, at: Vec3, wide: f32) -> SearchlightCommand {
+        let from = sim.player().position;
+        let distance = Vec2::new(at.x - from.x, at.z - from.z).length();
+        let bearing = (at.x - from.x).atan2(at.z - from.z) - (wide / distance).asin();
+        SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta: bearing - sim.player().yaw,
+                ..CharacterCommand::default()
+            },
+            fire: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    fn near_misses_of(sim: &SearchlightSim, enemy: usize) -> u32 {
+        sim.targets[sim.dummy_count + enemy].near_misses
+    }
+
+    /// The near misses the member east of the marker has after two rounds pass 0.8 m east of it,
+    /// with the lift reaching `range`.
+    fn near_misses_after_two_rounds(range: f32) -> u32 {
+        let mut config = lifting_to(range);
+        // Nobody wakes, so nobody moves out of the rounds' way.
+        config.enemy.wake_min_ticks = 1_000;
+        config.enemy.wake_max_ticks = 1_000;
+        let arena = arena_with(&[], Vec3::ZERO, &[MARKER], &[BEHIND]);
+        let mut sim = sim_with_groups(arena, config, &[(0, &[Veteran, Novice])]);
+        let member = sim.enemy_state(1).expect("the member stands").position;
+        let first = pull_past(&sim, member, -0.8);
+        let again = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&first, DT);
+        for _ in 0..40 {
+            if near_misses_of(&sim, 1) >= 1 {
+                break;
+            }
+            sim.tick(&idle(), DT);
+        }
+        assert_eq!(
+            near_misses_of(&sim, 1),
+            1,
+            "the first round passed the member"
+        );
+        tick_idle(&mut sim, 12);
+        sim.tick(&again, DT);
+        for _ in 0..40 {
+            if near_misses_of(&sim, 1) != 1 {
+                break;
+            }
+            sim.tick(&idle(), DT);
+        }
+        near_misses_of(&sim, 1)
+    }
+
+    #[test]
+    fn a_lifted_member_counts_near_misses_at_its_effective_grade() {
+        // A novice puts itself under fire on its third near miss, an experienced on its second,
+        // and the count then starts over.
+        let lifted = near_misses_after_two_rounds(10.0);
+        let alone = near_misses_after_two_rounds(0.0);
+
+        assert_eq!(
+            lifted, 0,
+            "lifted to experienced, two near misses were enough"
+        );
+        assert_eq!(
+            alone, 2,
+            "a novice out of the lift is two short of its three"
+        );
+    }
+
+    /// The player 10 m south of a group at the marker that faces him and fires, with every shot
+    /// scattered by a wide aim error.
+    fn duel_config() -> SimConfig {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        set_eye_above_centre(&mut config, 0.72);
+        config.enemy.reaction_ticks = 30;
+        config.enemy.cooldown_ticks = 12;
+        config.enemy.aim_error = 0.03;
+        config.enemy.seed = 11;
+        config
+    }
+
+    fn duel(config: SimConfig, grades: &[Grade]) -> SearchlightSim {
+        let arena = arena_with(&[], Vec3::ZERO, &[MARKER], &[Vec3::new(0.0, 0.0, 6.0)]);
+        sim_with_groups(arena, config, &[(0, grades)])
+    }
+
+    fn duel_feedback(config: SimConfig, grades: &[Grade], ticks: usize) -> Vec<Vec<Feedback>> {
+        let mut sim = duel(config, grades);
+        (0..ticks)
+            .map(|_| {
+                sim.tick(&god(), DT);
+                sim.drain_feedback()
+            })
+            .collect()
+    }
+
+    fn shot_ticks(feedback: &[Vec<Feedback>], target: u16) -> Vec<usize> {
+        feedback
+            .iter()
+            .enumerate()
+            .filter(|(_, tick)| {
+                tick.iter()
+                    .any(|fb| matches!(fb, Feedback::EnemyFired { target: t, .. } if *t == target))
+            })
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    #[test]
+    fn a_lifted_member_fires_at_its_effective_cadence() {
+        let lifted = duel_feedback(duel_config(), &[Veteran, Novice], 250);
+        let mut unlifted_config = duel_config();
+        unlifted_config.enemy.lift_range = 0.0;
+        let alone = duel_feedback(unlifted_config, &[Veteran, Novice], 250);
+
+        let gaps = |ticks: &[usize]| -> Vec<usize> {
+            ticks.windows(2).map(|pair| pair[1] - pair[0]).collect()
+        };
+        let lifted_gaps = gaps(&shot_ticks(&lifted, 1));
+        let alone_gaps = gaps(&shot_ticks(&alone, 1));
+
+        assert!(lifted_gaps.len() >= 3, "{lifted_gaps:?}");
+        assert!(alone_gaps.len() >= 3, "{alone_gaps:?}");
+        assert!(
+            lifted_gaps.iter().all(|&gap| gap == 12),
+            "an experienced cadence of 12: {lifted_gaps:?}"
+        );
+        assert!(
+            alone_gaps.iter().all(|&gap| gap == 18),
+            "a novice cadence of 18: {alone_gaps:?}"
+        );
+    }
+
+    #[test]
+    fn a_lifted_member_fights_exactly_as_an_unlifted_member_of_its_effective_grade() {
+        // A lifted rookie fights as a novice, so a fight with a novice standing alone from the
+        // lift is the same fight, shot for shot and draw for draw.
+        let mut no_lift = duel_config();
+        no_lift.enemy.lift_range = 0.0;
+        let lifted_rookie = duel_feedback(duel_config(), &[Experienced, Rookie], 200);
+        let plain_novice = duel_feedback(no_lift.clone(), &[Experienced, Novice], 200);
+        let plain_rookie = duel_feedback(no_lift, &[Experienced, Rookie], 200);
+
+        assert!(
+            shot_ticks(&plain_novice, 1).len() >= 3,
+            "the member fires: {:?}",
+            shot_ticks(&plain_novice, 1)
+        );
+        let hit_parts = |feedback: &[Vec<Feedback>]| -> Vec<(usize, BodyPart)> {
+            feedback
+                .iter()
+                .enumerate()
+                .flat_map(|(tick, fbs)| {
+                    fbs.iter().filter_map(move |fb| match fb {
+                        Feedback::PlayerHit { part, .. } => Some((tick, *part)),
+                        _ => None,
+                    })
+                })
+                .collect()
+        };
+        for target in [0, 1] {
+            assert_eq!(
+                shot_ticks(&lifted_rookie, target),
+                shot_ticks(&plain_novice, target),
+                "the shot ticks of member {target}"
+            );
+        }
+        assert_eq!(hit_parts(&lifted_rookie), hit_parts(&plain_novice));
+        assert_ne!(
+            shot_ticks(&lifted_rookie, 1),
+            shot_ticks(&plain_rookie, 1),
+            "the lift changed the member's cadence, so the comparison above is not vacuous"
+        );
+    }
+
+    #[test]
+    fn the_lift_draws_nothing_from_any_stream() {
+        let mut lifted = group_sim(config(), &[], &[Veteran, Novice, Novice]);
+        let mut unlifted = group_sim(lifting_to(0.0), &[], &[Veteran, Novice, Novice]);
+
+        let lifted_feedback = tick_idle(&mut lifted, 60);
+        let unlifted_feedback = tick_idle(&mut unlifted, 60);
+
+        assert_eq!(
+            effective(&lifted),
+            [Some(Veteran), Some(Experienced), Some(Experienced)],
+            "the lift was applied throughout"
+        );
+        assert_eq!(
+            effective(&unlifted),
+            [Some(Veteran), Some(Novice), Some(Novice)]
+        );
+        assert_eq!(lifted_feedback, unlifted_feedback);
+        assert_eq!(lifted.rng, unlifted.rng);
+        assert_eq!(lifted.group_rng, unlifted.group_rng);
+        assert_eq!(lifted.player_rng, unlifted.player_rng);
+    }
+
+    #[test]
+    fn a_member_regains_the_lift_on_the_first_tick_it_is_back_in_range() {
+        // The two novices converge on the waypoint, so the west one starts 2.4 m from the
+        // leader east of the marker, out of a 2 m lift range, and closes to within it.
+        let mut config = lifting_to(2.0);
+        config.enemy.patrol_speed = 0.5;
+        let mut sim = group_sim(config, &[], &[Novice, Veteran, Novice]);
+        let eyes = |sim: &SearchlightSim| [eye_of(sim, 1), eye_of(sim, 2)];
+        let mut before = eyes(&sim);
+        let mut seen = Vec::new();
+
+        for tick in 0..100 {
+            sim.tick(&idle(), DT);
+
+            // The lift pass measures where they stood when the tick began.
+            let near = before[0].distance(before[1]);
+            let expected = if near <= 2.0 { Experienced } else { Novice };
+            if (near - 2.0).abs() > 1e-3 {
+                assert_eq!(
+                    sim.enemy_effective(2),
+                    Some(expected),
+                    "tick {tick}, {near} m from the leader"
+                );
+                seen.push(expected);
+            }
+            before = eyes(&sim);
+        }
+
+        assert_eq!(seen.first(), Some(&Novice), "out of range at the start");
+        assert_eq!(seen.last(), Some(&Experienced), "back in range at the end");
+    }
+
+    #[test]
+    fn a_forced_professional_group_lifts_nobody_and_is_led_by_its_lowest_id() {
+        let mut sim = group_sim(config(), &[], &[Professional; 3]);
+
+        sim.tick(&idle(), DT);
+
+        assert_eq!(effective(&sim), [Some(Professional); 3]);
+        assert_eq!(
+            sim.groups
+                .get(GroupId(0))
+                .map(searchlight_rules::Group::leader),
+            Some(MemberId(0))
+        );
+        assert_eq!(sim.enemy_lift(0), None);
+    }
+
+    #[test]
+    fn the_leader_down_callout_is_made_once_as_the_rest_of_the_group_dies() {
+        let mut sim = group_sim(config(), &[], &[Veteran, Novice, Experienced, Novice]);
+        sim.kill_enemy(0);
+        sim.kill_enemy(1);
+        let first = tick_idle(&mut sim, 1);
+        sim.kill_enemy(2);
+        let second = tick_idle(&mut sim, 1);
+        let rest = tick_idle(&mut sim, 5);
+
+        assert_eq!(callouts(&first).len(), 1, "{first:?}");
+        assert!(second.contains(&Feedback::EnemyDied { target: 2 }));
+        assert_eq!(
+            callouts(&second),
+            [],
+            "the caller's own death calls nothing"
+        );
+        assert_eq!(callouts(&rest), []);
     }
 }

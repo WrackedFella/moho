@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generates the FPS prototype's greybox levels (arena.glb, proving_ground.glb, parkour.glb)
-and rifle shot (rifle_shot.wav).
+"""Generates the FPS prototype's greybox levels (arena.glb, proving_ground.glb, parkour.glb),
+rifle shot (rifle_shot.wav) and leader-down callout (callout_leader_down.wav).
 
 Standard library only. Output is deterministic, so rerunning the script leaves the
 committed files unchanged unless the layout below changes.
@@ -134,6 +134,11 @@ OVERHANG_X = (-14.0, -8.0)
 OVERHANG_Z = (5.0, 9.0)
 OVERHANG_UNDERSIDE = 1.2
 OVERHANG_TOP = 1.5
+# A slab with its underside 0.6 m up: a prone player crawls under it, a crouched one does not.
+CRAWL_GAP_X = (-6.0, -1.0)
+CRAWL_GAP_Z = (5.0, 9.0)
+CRAWL_GAP_UNDERSIDE = 0.6
+CRAWL_GAP_TOP = 0.9
 
 # Seven-segment digits laid flat on the floor, readable from the firing line.
 DIGIT_WIDTH = 1.2
@@ -344,6 +349,8 @@ def proving_ground_solids():
     out.append(block("drop_area", "mark", DROP_AREA_X, (0.0, MARK_HEIGHT), DROP_AREA_Z))
     out.append(block("overhang", "cover", OVERHANG_X, (OVERHANG_UNDERSIDE, OVERHANG_TOP),
                      OVERHANG_Z))
+    out.append(block("crawl_gap", "cover", CRAWL_GAP_X, (CRAWL_GAP_UNDERSIDE, CRAWL_GAP_TOP),
+                     CRAWL_GAP_Z))
     for distance in DUMMY_DISTANCES:
         out.append(block(f"strip_{distance}", "mark", (-half, half), (0.0, MARK_HEIGHT),
                          (distance - STRIP_DEPTH / 2, distance + STRIP_DEPTH / 2)))
@@ -596,6 +603,27 @@ def build_shot(path):
         out.writeframes(struct.pack(f"<{len(samples)}h", *samples))
 
 
+def build_callout(path, pattern):
+    """A callout: a sequence of (frequency in Hz, seconds) tones with a fast attack and a decay.
+
+    No voice. Each callout kind has its own pattern so the kinds are easy to tell apart."""
+    rate = 22050
+    samples = []
+    for frequency, seconds in pattern:
+        count = int(rate * seconds)
+        for n in range(count):
+            t = n / rate
+            attack = min(1.0, t / 0.01)
+            decay = math.exp(-t * 6.0)
+            value = math.sin(2.0 * math.pi * frequency * t) * attack * decay
+            samples.append(int(value * 32767 * 0.6))
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+
+
 def main():
     target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     target.mkdir(parents=True, exist_ok=True)
@@ -606,6 +634,7 @@ def main():
     (target / "parkour.glb").write_bytes(
         build_glb(parkour_solids(), parkour_markers(), PARKOUR_MATERIALS))
     build_shot(target / "rifle_shot.wav")
+    build_callout(target / "callout_leader_down.wav", [(660.0, 0.3), (440.0, 0.3)])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 //! Loads the player's attribute sheet from the content roots.
 
 use moho_core::content::{ContentError, ContentRoots, load_kind};
-use searchlight_rules::PlayerDef;
+use searchlight_rules::prelude::*;
 
 /// The id of the player's sheet in `player.toml`.
 pub const PLAYER_ID: &str = "player";
@@ -22,7 +22,6 @@ mod tests {
     use crate::content_root;
     use crate::tuning::SHIPPED_PLAYER;
     use moho_core::content::load_kind;
-    use searchlight_rules::{ItemDef, ItemId, ItemStat, LoadThresholds, Stat, Verb};
 
     fn roots_with(player: Option<&str>) -> (tempfile::TempDir, ContentRoots) {
         let dir = tempfile::tempdir().unwrap();

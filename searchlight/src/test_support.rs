@@ -12,12 +12,7 @@ use moho_input::bindings::Input;
 use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
-use searchlight_rules::{
-    AccuracyTuning, AmmoBox, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade,
-    GradeMix, Item, ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds,
-    Loadout, Magazine, MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig,
-    RigSpec, RoundSpec, RoundStats, Size, SlotKind, VelocityFactor,
-};
+use searchlight_rules::prelude::*;
 use serde_json::{Value, json};
 
 use crate::arena::{Arena, ArenaControl, nav_profile};
@@ -147,8 +142,8 @@ pub(crate) fn foreign_mag(capacity: u32, rounds: u32) -> Magazine {
 }
 
 /// A rifle taking the `test` well, loaded from `magazine`.
-pub(crate) fn rifle_from(magazine: Magazine) -> Rifle {
-    Rifle::loaded(MagazineWell::new("test"), magazine).expect("test magazines fit the test well")
+pub(crate) fn rifle_from(magazine: Magazine) -> Firearm {
+    Firearm::loaded(MagazineWell::new("test"), magazine).expect("test magazines fit the test well")
 }
 
 pub(crate) fn test_move_settings() -> MoveSettings {
@@ -180,7 +175,7 @@ pub(crate) fn test_profile() -> BodyProfile {
 
 /// Tuning with a 3-tick cooldown, 10-tick reload, 30 damage and the given rifle, with
 /// `spares` stowed in order on a rig that has one slot per spare.
-pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
+pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
     let slots = u32::try_from(spares.len()).expect("a handful of test spares");
     let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(slots));
     for spare in spares {
@@ -198,6 +193,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
                 damage: 30,
             },
         )]),
+        weapons: BTreeMap::new(),
         cooldown_ticks: 3,
         reload_ticks: 10,
         charge_ticks: 0,
@@ -215,6 +211,8 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         lean: LeanTuning {
             shift: 0.35,
             roll: 12.0_f32.to_radians(),
+            prone_shift: 0.2,
+            prone_roll: 6.0_f32.to_radians(),
             blend_seconds: 0.25,
             speed_factor: 0.5,
         },
@@ -436,6 +434,7 @@ pub(crate) fn enemy_tuning() -> EnemyTuning {
         chase_ticks: 600,
         cover_hide_height: 0.9,
         near_miss_radius: 1.5,
+        lift_range: 10.0,
         hearing_range: 20.0,
         wake_min_ticks: 6,
         wake_max_ticks: 30,

@@ -4,6 +4,8 @@
 
 use glam::Vec3;
 
+use crate::grade::Grade;
+
 /// The most players a group keeps knowledge of.
 pub const PLAYER_SLOTS: usize = 4;
 
@@ -82,6 +84,8 @@ pub struct Group {
     /// In ascending id order: a group is made from ascending ids and a removal keeps the order,
     /// so a merge that draws for members in turn draws in id order.
     pub members: Vec<MemberId>,
+    /// Fixed when the group is made and never reassigned, dead or alive.
+    leader: MemberId,
     pub knowledge: [Option<Known>; PLAYER_SLOTS],
     /// One entry per member, in member order.
     pub wake: Vec<Wake>,
@@ -91,11 +95,56 @@ pub struct Group {
     woke: Vec<bool>,
 }
 
+/// What a group's member calls out to the others; each kind has its own sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CalloutKind {
+    /// The group's leader died.
+    LeaderDown,
+}
+
+/// The grade a member fights as: `grade` lifted one step under `lift`, the grade of its living
+/// leader when that leader is near and in sight, or `grade` itself with no lift.
+pub fn effective_grade(grade: Grade, lift: Option<Grade>) -> Grade {
+    lift.map_or(grade, |leader| grade.lifted(leader))
+}
+
 impl Group {
-    fn new(members: Vec<MemberId>) -> Self {
+    /// The member that leads the group: its highest grade at creation, the lower id among equals.
+    /// Never reassigned, so after the leader dies it names the dead leader.
+    pub fn leader(&self) -> MemberId {
+        self.leader
+    }
+
+    /// Whether the leader is still a member (dead members leave the group).
+    pub fn leader_alive(&self) -> bool {
+        self.index_of(self.leader).is_some()
+    }
+
+    /// The member that calls out for the group: the leader while it lives, else the member of
+    /// the highest living grade by `grade_of`, the lower id among equals; `None` for a group
+    /// with no member.
+    pub fn caller(&self, grade_of: impl Fn(MemberId) -> Grade) -> Option<MemberId> {
+        if self.leader_alive() {
+            return Some(self.leader);
+        }
+        self.members
+            .iter()
+            .copied()
+            .min_by_key(|&member| (std::cmp::Reverse(grade_of(member)), member))
+    }
+
+    /// A group of `members`; `leader` is the one of the highest grade, the lower id among equals.
+    fn new(members: Vec<(MemberId, Grade)>) -> Self {
+        let leader = members
+            .iter()
+            .min_by_key(|&&(member, grade)| (std::cmp::Reverse(grade), member))
+            .map(|&(member, _)| member)
+            .expect("a group needs at least one member");
+        let members: Vec<MemberId> = members.into_iter().map(|(member, _)| member).collect();
         let count = members.len();
         Self {
             members,
+            leader,
             knowledge: [None; PLAYER_SLOTS],
             wake: vec![Wake::Asleep; count],
             fresh: [false; PLAYER_SLOTS],
@@ -217,8 +266,14 @@ pub struct Groups {
 }
 
 impl Groups {
-    /// A new group of `members`, all asleep and knowing nothing; the id is its place.
-    pub fn add(&mut self, members: Vec<MemberId>) -> GroupId {
+    /// A new group of `members` with their grades, in ascending id order, all asleep and
+    /// knowing nothing; the id is its place. Its leader is the highest grade, the lower id among
+    /// equals.
+    ///
+    /// # Panics
+    /// With "a group needs at least one member" when `members` is empty: a group's leader is
+    /// one of its members, so a group of none has no leader to name.
+    pub fn add(&mut self, members: Vec<(MemberId, Grade)>) -> GroupId {
         self.groups.push(Group::new(members));
         GroupId(self.groups.len() - 1)
     }
@@ -312,7 +367,14 @@ mod tests {
         }
     }
 
-    fn members(raw: &[u16]) -> Vec<MemberId> {
+    /// Members `raw`, every one experienced, as a group is added.
+    fn members(raw: &[u16]) -> Vec<(MemberId, Grade)> {
+        raw.iter()
+            .map(|&id| (MemberId(id), Grade::Experienced))
+            .collect()
+    }
+
+    fn ids(raw: &[u16]) -> Vec<MemberId> {
         raw.iter().copied().map(MemberId).collect()
     }
 
@@ -466,7 +528,7 @@ mod tests {
         assert_eq!((first, second), (GroupId(0), GroupId(1)));
         assert_eq!(groups.len(), 2);
         let group = groups.get(first).expect("the first group");
-        assert_eq!(group.members, members(&[4, 5, 6]));
+        assert_eq!(group.members, ids(&[4, 5, 6]));
         assert_eq!(group.wake, [Wake::Asleep; 3]);
         assert_eq!(group.knowledge, [None; PLAYER_SLOTS]);
         assert_eq!(group.fresh, [false; PLAYER_SLOTS]);
@@ -964,7 +1026,7 @@ mod tests {
         groups.remove_member(MemberId(2));
 
         let group = only(&groups);
-        assert_eq!(group.members, members(&[1, 3]));
+        assert_eq!(group.members, ids(&[1, 3]));
         assert_eq!(group.wake.len(), 2);
         assert_eq!(wake_of(group, 1), Wake::Awake);
         assert!(is_waking(wake_of(group, 3)));
@@ -1102,7 +1164,7 @@ mod tests {
         }
 
         let group = only(&groups);
-        assert_eq!(group.members, members(&[1]));
+        assert_eq!(group.members, ids(&[1]));
         assert_eq!(group.wake, [Wake::Awake]);
         assert_eq!(told(group, 2), None);
         assert_eq!(told(group, 1), None, "the news was told once, long ago");
@@ -1288,6 +1350,202 @@ mod tests {
 
         assert_eq!(wake_merge(0.0), Some(6));
         assert_eq!(wake_merge(0.99), Some(30));
+    }
+
+    fn graded(raw: &[(u16, Grade)]) -> Vec<(MemberId, Grade)> {
+        raw.iter()
+            .map(|&(id, grade)| (MemberId(id), grade))
+            .collect()
+    }
+
+    /// The only group of a `Groups` made from `raw`.
+    fn made_of(raw: &[(u16, Grade)]) -> (Groups, GroupId) {
+        let mut groups = Groups::default();
+        let id = groups.add(graded(raw));
+        (groups, id)
+    }
+
+    fn leader_of(raw: &[(u16, Grade)]) -> MemberId {
+        let (groups, id) = made_of(raw);
+        groups.get(id).expect("the group").leader()
+    }
+
+    #[test]
+    fn the_highest_grade_leads_ties_to_the_lower_member() {
+        use Grade::{Experienced, Novice, Professional, Veteran};
+
+        let veteran_among_novices = leader_of(&[(1, Novice), (2, Veteran), (3, Novice)]);
+        let two_veterans = leader_of(&[(4, Experienced), (5, Veteran), (6, Veteran)]);
+        let veteran_last = leader_of(&[(1, Veteran), (2, Veteran), (3, Professional)]);
+        let all_equal = leader_of(&[(7, Novice), (8, Novice), (9, Novice)]);
+        let alone = leader_of(&[(3, Novice)]);
+
+        assert_eq!(veteran_among_novices, MemberId(2));
+        assert_eq!(two_veterans, MemberId(5), "the lower id of two veterans");
+        assert_eq!(
+            veteran_last,
+            MemberId(3),
+            "a later, higher grade still leads"
+        );
+        assert_eq!(all_equal, MemberId(7));
+        assert_eq!(alone, MemberId(3), "a group of one leads itself");
+    }
+
+    #[test]
+    #[should_panic(expected = "a group needs at least one member")]
+    fn a_group_of_no_member_is_refused() {
+        let mut groups = Groups::default();
+
+        groups.add(Vec::new());
+    }
+
+    #[test]
+    fn the_leader_is_alive_until_it_leaves_the_group() {
+        use Grade::{Novice, Veteran};
+        let (mut groups, id) = made_of(&[(1, Novice), (2, Veteran), (3, Novice)]);
+        let alive = |groups: &Groups| groups.get(id).expect("the group").leader_alive();
+
+        let at_first = alive(&groups);
+        groups.remove_member(MemberId(1));
+        let after_a_novice = alive(&groups);
+        groups.remove_member(MemberId(2));
+        let after_the_leader = alive(&groups);
+
+        assert!(at_first);
+        assert!(after_a_novice);
+        assert!(!after_the_leader);
+    }
+
+    #[test]
+    fn the_leader_is_never_reassigned() {
+        use Grade::{Experienced, Novice, Veteran};
+        let (mut groups, id) = made_of(&[(1, Novice), (2, Veteran), (3, Experienced)]);
+        let leader = |groups: &Groups| groups.get(id).expect("the group").leader();
+
+        groups.remove_member(MemberId(1));
+        let after_a_novice = leader(&groups);
+        groups.remove_member(MemberId(2));
+        let after_the_leader = leader(&groups);
+        let still_leading = groups.get(id).expect("the group").leader_alive();
+        merge_without_draws(&mut groups, &[], &tuning());
+        groups.remove_member(MemberId(3));
+
+        assert_eq!(after_a_novice, MemberId(2));
+        assert_eq!(
+            after_the_leader,
+            MemberId(2),
+            "no one takes over from the dead leader"
+        );
+        assert!(!still_leading);
+        assert_eq!(leader(&groups), MemberId(2));
+    }
+
+    #[test]
+    fn effective_grade_lifts_only_with_a_lift() {
+        for grade in Grade::LADDER {
+            assert_eq!(effective_grade(grade, None), grade, "{grade:?} alone");
+            for leader in Grade::LADDER {
+                assert_eq!(
+                    effective_grade(grade, Some(leader)),
+                    grade.lifted(leader),
+                    "{grade:?} under {leader:?}"
+                );
+            }
+        }
+        assert_eq!(
+            effective_grade(Grade::Novice, Some(Grade::Veteran)),
+            Grade::Experienced
+        );
+        assert_eq!(
+            effective_grade(Grade::Professional, Some(Grade::Professional)),
+            Grade::Professional
+        );
+    }
+
+    #[test]
+    fn the_caller_is_the_leader_then_the_best_living_member() {
+        use Grade::{Experienced, Novice, Veteran};
+        let raw = [
+            (1, Novice),
+            (2, Veteran),
+            (3, Experienced),
+            (4, Experienced),
+        ];
+        let (mut groups, id) = made_of(&raw);
+        let grade_of = |member: MemberId| {
+            raw.iter()
+                .find(|(id, _)| MemberId(*id) == member)
+                .map(|&(_, grade)| grade)
+                .expect("a member of the group")
+        };
+        let caller = |groups: &Groups| groups.get(id).expect("the group").caller(grade_of);
+
+        let with_the_leader = caller(&groups);
+        groups.remove_member(MemberId(2));
+        let tied = caller(&groups);
+        groups.remove_member(MemberId(3));
+        let next = caller(&groups);
+        groups.remove_member(MemberId(4));
+        let last = caller(&groups);
+
+        assert_eq!(with_the_leader, Some(MemberId(2)));
+        assert_eq!(tied, Some(MemberId(3)), "ties go to the lower id");
+        assert_eq!(next, Some(MemberId(4)));
+        assert_eq!(last, Some(MemberId(1)));
+    }
+
+    #[test]
+    fn the_caller_reads_the_given_grades_once_the_leader_is_gone_and_never_before() {
+        use Grade::{Experienced, Novice, Professional, Veteran};
+        let raw = [
+            (1, Novice),
+            (2, Veteran),
+            (3, Experienced),
+            (4, Experienced),
+        ];
+        let (mut groups, id) = made_of(&raw);
+        let rates_member_one_highest = |member: MemberId| {
+            if member == MemberId(1) {
+                Professional
+            } else {
+                Novice
+            }
+        };
+
+        let leader_alive = groups
+            .get(id)
+            .expect("the group")
+            .caller(rates_member_one_highest);
+        groups.remove_member(MemberId(2));
+        let leader_gone = groups
+            .get(id)
+            .expect("the group")
+            .caller(rates_member_one_highest);
+
+        assert_eq!(
+            leader_alive,
+            Some(MemberId(2)),
+            "a living leader calls whatever the others are rated"
+        );
+        assert_eq!(
+            leader_gone,
+            Some(MemberId(1)),
+            "the grades are read from grade_of, not kept from creation"
+        );
+    }
+
+    #[test]
+    fn an_empty_group_has_no_caller() {
+        let (mut groups, id) = made_of(&[(1, Grade::Veteran), (2, Grade::Novice)]);
+        groups.remove_member(MemberId(1));
+        groups.remove_member(MemberId(2));
+
+        let caller = groups
+            .get(id)
+            .expect("the group")
+            .caller(|_| Grade::Veteran);
+
+        assert_eq!(caller, None);
     }
 
     #[test]
