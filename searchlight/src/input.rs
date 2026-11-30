@@ -437,7 +437,6 @@ mod tests {
             ],
             [true, true, true, false]
         );
-        assert!(!held.fire && !still_held.fire, "fire stays the press edge");
     }
 
     #[test]

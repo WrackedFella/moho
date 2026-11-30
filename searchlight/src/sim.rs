@@ -12739,16 +12739,53 @@ mod tests {
 
     #[test]
     fn holding_the_trigger_on_a_semi_auto_weapon_fires_once() {
-        let mut sim = armed_sim(armed_config(vec![]));
+        let configs = [
+            ("the rifle", armed_config(vec![])),
+            (
+                "an SMG set to semi-auto",
+                smg_in_hand(10, FireBehaviour::SemiAuto, vec![]),
+            ),
+        ];
 
-        let ticks = run(&mut sim, &trigger_held_for(15));
+        for (who, config) in configs {
+            let mut sim = armed_sim(config);
+
+            let ticks = run(&mut sim, &trigger_held_for(15));
+
+            assert_eq!(
+                ticks_with(&ticks, &Feedback::Fired),
+                [0],
+                "{who}: 5 cooldowns held still fire one round"
+            );
+            assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 8, "{who}");
+        }
+    }
+
+    #[test]
+    fn releasing_the_trigger_stops_full_auto_fire() {
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
+        let mut script = trigger_held_for(3);
+        script.extend([idle(); 6]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0, 2]);
+    }
+
+    #[test]
+    fn a_new_press_on_an_empty_full_auto_weapon_reports_dry_once_more() {
+        let mut sim = armed_sim(smg_in_hand(3, FireBehaviour::FullAuto, vec![]));
+        let mut script = trigger_held_for(8);
+        script.extend([idle(); 2]);
+        script.extend(trigger_held_for(4));
+
+        let ticks = run(&mut sim, &script);
 
         assert_eq!(
-            ticks_with(&ticks, &Feedback::Fired),
-            [0],
-            "5 cooldowns of 3 ticks still fire one round"
+            ticks_with(&ticks, &Feedback::Dry),
+            [6, 10],
+            "one click per press: {ticks:?}"
         );
-        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 8);
     }
 
     #[test]
@@ -12759,9 +12796,9 @@ mod tests {
 
         assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0, 2, 4]);
         assert_eq!(
-            ticks_with(&ticks, &Feedback::Dry).len(),
-            1,
-            "a held trigger on an empty gun clicks once: {ticks:?}"
+            ticks_with(&ticks, &Feedback::Dry),
+            [6],
+            "a held trigger on an empty gun clicks once, on the first ready tick: {ticks:?}"
         );
         assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 0);
     }
@@ -12769,29 +12806,45 @@ mod tests {
     #[test]
     fn held_fire_during_a_reload_or_draw_fires_nothing() {
         let spare = a_magazine("smg_mag", "test_smg", "test", 30);
-        let mut reloading = armed_sim(smg_in_hand(5, FireBehaviour::FullAuto, vec![spare]));
-        let mut drawing = armed_sim(pistol_worn_with_smg());
-        let mut reload_script = vec![reload()];
-        reload_script.extend(trigger_held_for(6));
-        let mut draw_script = vec![SearchlightCommand {
+        let mut sim = armed_sim(smg_in_hand(5, FireBehaviour::FullAuto, vec![spare]));
+        let mut script = vec![reload()];
+        script.extend(trigger_held_for(9));
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(
+            ticks[..8].iter().all(Vec::is_empty),
+            "no round and no dry click while reloading: {ticks:?}"
+        );
+        assert_eq!(
+            ticks[8],
+            [Feedback::ReloadDone, Feedback::Fired],
+            "the held trigger fires on the tick the 8-tick reload completes"
+        );
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [8]);
+    }
+
+    #[test]
+    fn held_fire_during_a_draw_fires_only_when_the_draw_ends() {
+        let mut sim = armed_sim(pistol_worn_with_smg());
+        let mut script = vec![SearchlightCommand {
             fire_held: true,
             ..switching(WeaponSlot::Sidearm)
         }];
-        draw_script.extend((0..4).map(|_| trigger(false)));
+        script.extend((0..6).map(|_| trigger(false)));
 
-        let reload_ticks = run(&mut reloading, &reload_script);
-        let draw_ticks = run(&mut drawing, &draw_script);
+        let ticks = run(&mut sim, &script);
 
-        assert!(reloading.is_reloading(), "the reload is still running");
         assert!(
-            reload_ticks.iter().all(Vec::is_empty),
-            "no round and no dry click while reloading: {reload_ticks:?}"
+            ticks[..5].iter().all(Vec::is_empty),
+            "no round and no dry click while drawing: {ticks:?}"
         );
-        assert!(
-            draw_ticks.iter().all(Vec::is_empty),
-            "no round and no dry click while drawing: {draw_ticks:?}"
+        assert_eq!(
+            ticks[5],
+            [Feedback::Drawn, Feedback::Fired],
+            "the held trigger fires on the tick the 5-tick draw ends"
         );
-        assert_eq!(rounds_of(&drawing, WeaponSlot::Sidearm), 9);
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [5]);
     }
 
     /// [`armed_config`] with a full-auto SMG of 10 rounds worn in the sidearm slot.
