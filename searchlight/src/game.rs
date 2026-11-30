@@ -4977,8 +4977,10 @@ mod tests {
         let start = lying.sim().player().yaw;
         let standing_start = standing.sim().player().yaw;
 
-        mouse(&mut lying, 1500.0, 0.0);
-        mouse(&mut standing, 1500.0, 0.0);
+        for _ in 0..2 {
+            mouse(&mut lying, 750.0, 0.0);
+            mouse(&mut standing, 750.0, 0.0);
+        }
         let drawn = forward_of(draw_frame(&mut lying, &mut renderer));
         let standing_drawn = forward_of(draw_frame(&mut standing, &mut standing_renderer));
         tick_once(&mut lying);

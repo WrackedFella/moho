@@ -11220,59 +11220,30 @@ mod tests {
 
     #[test]
     fn a_fast_swing_prone_turns_at_most_the_prone_rate() {
-        let mut lying = prone_on(flat_floor());
-        let mut standing = settled_for_prone_on(flat_floor());
-        let (lying_before, standing_before) = (lying.player().yaw, standing.player().yaw);
         let cap = prone_turn_per_tick();
+        // (the swing asked, the turn taken); 3.0 rad stays clear of the wrap at PI.
+        let rows = [(1.5, cap), (-3.0, -cap), (cap / 2.0, cap / 2.0)];
 
-        lying.tick(&swing(1.5), DT);
+        for (asked, expected) in rows {
+            let mut lying = prone_on(flat_floor());
+            let before = lying.player().yaw;
+
+            lying.tick(&swing(asked), DT);
+
+            let turn = turned_by(before, lying.player().yaw);
+            assert!(
+                (turn - expected).abs() < 1e-4,
+                "a swing of {asked} rad turned the lying view {turn}, expected {expected}"
+            );
+        }
+        let mut standing = settled_for_prone_on(flat_floor());
+        let before = standing.player().yaw;
         standing.tick(&swing(1.5), DT);
-
-        let lying_turn = turned_by(lying_before, lying.player().yaw);
-        let standing_turn = turned_by(standing_before, standing.player().yaw);
-        assert!(
-            lying_turn > 0.0 && lying_turn <= cap + 1e-4,
-            "the lying view turned {lying_turn} rad, the cap is {cap}"
-        );
-        assert!(
-            (lying_turn - cap).abs() < 1e-4,
-            "a swing past the cap turns exactly the cap: {lying_turn} vs {cap}"
-        );
+        let standing_turn = turned_by(before, standing.player().yaw);
         assert!(
             (standing_turn - 1.5).abs() < 1e-3,
             "a standing view turns freely, got {standing_turn}"
         );
-    }
-
-    #[test]
-    fn a_near_half_turn_swing_prone_turns_the_prone_rate_to_the_left_and_right() {
-        let cap = prone_turn_per_tick();
-
-        for sign in [1.0, -1.0] {
-            let mut lying = prone_on(flat_floor());
-            let before = lying.player().yaw;
-
-            lying.tick(&swing(sign * 3.0), DT);
-
-            let turn = turned_by(before, lying.player().yaw);
-            assert!(
-                (turn - sign * cap).abs() < 1e-4,
-                "swing {sign}: turned {turn}, expected {}",
-                sign * cap
-            );
-        }
-    }
-
-    #[test]
-    fn a_slow_turn_prone_is_taken_whole() {
-        let mut lying = prone_on(flat_floor());
-        let before = lying.player().yaw;
-        let slow = prone_turn_per_tick() / 2.0;
-
-        lying.tick(&swing(slow), DT);
-
-        let turn = turned_by(before, lying.player().yaw);
-        assert!((turn - slow).abs() < 1e-5, "turned {turn}, asked {slow}");
     }
 
     #[test]
@@ -11307,6 +11278,55 @@ mod tests {
                 "turned {turn} in the prone leg, the cap is {cap}"
             );
         }
+    }
+
+    /// A prone player on the prone tuning who has just pressed crouch, so the prone leg runs
+    /// up toward crouched.
+    fn rising_from_prone() -> SearchlightSim {
+        let mut sim = prone_on(flat_floor());
+        sim.tick(&crouch_press(), DT);
+        sim.drain_feedback();
+        let state = sim.player();
+        assert_ne!(state.from, state.stance, "the rising leg is not running");
+        sim
+    }
+
+    #[test]
+    fn a_fast_swing_rising_from_prone_turns_at_most_the_prone_rate() {
+        let mut sim = rising_from_prone();
+        let cap = prone_turn_per_tick();
+
+        for _ in 0..10 {
+            let before = sim.player().yaw;
+
+            sim.tick(&swing(1.5), DT);
+
+            let turn = turned_by(before, sim.player().yaw);
+            assert!(
+                (turn - cap).abs() < 1e-4,
+                "turned {turn} rising from prone, the cap is {cap}"
+            );
+        }
+    }
+
+    #[test]
+    fn firing_rising_from_prone_spends_no_round() {
+        let mut sim = rising_from_prone();
+        let rounds = sim.rifle().magazine().rounds();
+        let mut feedback = Vec::new();
+
+        for _ in 0..30 {
+            sim.tick(&fire_command(), DT);
+            feedback.extend(sim.drain_feedback());
+        }
+
+        let state = sim.player();
+        assert_ne!(state.from, state.stance, "the rising leg had ended");
+        assert_eq!(sim.rifle().magazine().rounds(), rounds);
+        assert!(
+            feedback.is_empty(),
+            "a refused pull gives no feedback: {feedback:?}"
+        );
     }
 
     #[test]
@@ -11408,20 +11428,10 @@ mod tests {
     }
 
     #[test]
-    fn firing_once_the_prone_leg_settles_fires() {
+    fn firing_once_prone_fires() {
         let mut sim = crouched_for_prone_with_a_rifle();
         sim.tick(&prone_press(), DT);
         hold(&mut sim, &idle(), PRONE_TICKS + SETTLE_TICKS);
-        sim.drain_feedback();
-
-        sim.tick(&fire_command(), DT);
-
-        assert_eq!(sim.drain_feedback(), [Feedback::Fired]);
-    }
-
-    #[test]
-    fn firing_once_prone_fires() {
-        let mut sim = prone_on(flat_floor());
         sim.drain_feedback();
         let rounds = sim.rifle().magazine().rounds();
 

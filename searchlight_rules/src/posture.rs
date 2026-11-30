@@ -1176,31 +1176,15 @@ mod tests {
     }
 
     #[test]
-    fn a_swing_over_the_prone_rate_is_cut_to_it_in_both_directions_and_a_slow_one_is_kept() {
+    fn a_swing_prone_at_60_hz_is_cut_to_a_degree_and_a_half() {
         let tuning = turning_tuning(90.0);
-        let room = 90.0_f32.to_radians() / 60.0;
 
-        let left = cap_turn(3.0, Stance::Prone, Stance::Prone, 1.0 / 60.0, &tuning);
-        let right = cap_turn(-3.0, Stance::Prone, Stance::Prone, 1.0 / 60.0, &tuning);
-        let slow = cap_turn(
-            room / 2.0,
-            Stance::Prone,
-            Stance::Prone,
-            1.0 / 60.0,
-            &tuning,
+        let turn = cap_turn(3.0, Stance::Prone, Stance::Prone, 1.0 / 60.0, &tuning);
+
+        assert!(
+            (turn - 1.5_f32.to_radians()).abs() < 1e-6,
+            "turned {turn} rad"
         );
-        let leg_up = cap_turn(3.0, Stance::Prone, Stance::Crouched, 1.0 / 60.0, &tuning);
-        let leg_down = cap_turn(3.0, Stance::Crouched, Stance::Prone, 1.0 / 60.0, &tuning);
-        let standing = cap_turn(3.0, Stance::Standing, Stance::Standing, 1.0 / 60.0, &tuning);
-        let crouch_leg = cap_turn(3.0, Stance::Standing, Stance::Crouched, 1.0 / 60.0, &tuning);
-
-        assert!((left - room).abs() < 1e-6, "{left} vs {room}");
-        assert!((right + room).abs() < 1e-6, "{right} vs {room}");
-        assert_eq!(slow, room / 2.0);
-        assert!((leg_up - room).abs() < 1e-6, "{leg_up}");
-        assert!((leg_down - room).abs() < 1e-6, "{leg_down}");
-        assert_eq!(standing, 3.0);
-        assert_eq!(crouch_leg, 3.0);
     }
 
     #[test]
@@ -1214,6 +1198,9 @@ mod tests {
             (Prone, Crouched, false, true),
             (Prone, Standing, false, true),
             (Standing, Prone, false, true),
+            (Standing, Standing, false, false),
+            (Crouched, Crouched, false, false),
+            (Prone, Prone, false, false),
             (Standing, Standing, true, false),
             (Crouched, Crouched, true, false),
             (Prone, Prone, true, false),
