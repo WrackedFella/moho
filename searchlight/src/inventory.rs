@@ -850,6 +850,31 @@ mod tests {
     }
 
     #[test]
+    fn a_magazine_row_reads_fourteen_of_thirty_whatever_the_readout() {
+        let rig = rig_with(2, 0);
+        let loadout = Loadout::new(rifle_from(mag(30, 15)), rig)
+            .with_inventory(vec![Item::Magazine(mag(30, 14))]);
+
+        let shown = gear(&loadout);
+
+        let in_hand = labels(&shown, WEAPONS);
+        let in_the_pack: Vec<_> = shown
+            .lists
+            .iter()
+            .find(|list| list.id == INVENTORY)
+            .expect("the inventory list is on the screen")
+            .rows
+            .iter()
+            .map(|row| row.count)
+            .collect();
+        assert!(
+            in_hand[0].ends_with("Magazine 14/30 · In hand"),
+            "{in_hand:?}"
+        );
+        assert_eq!(in_the_pack, [Some(14)]);
+    }
+
+    #[test]
     fn without_a_body_the_screen_lists_only_the_players_side() {
         let loadout = player(3, 1);
 

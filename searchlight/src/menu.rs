@@ -369,6 +369,7 @@ mod tests {
 
     use super::*;
     use crate::controls::label;
+    use crate::hud::AmmoReadout;
     use crate::input::SearchlightAction;
 
     fn level(percent: i32) -> HeadBobLevel {
@@ -577,6 +578,7 @@ mod tests {
             crosshair_opacity: 30,
             head_bob: level(25),
             load_time: LoadTime::clamped(1250),
+            ..GameRows::default()
         };
         let settings = EngineSettings::from_prefs(&Prefs::default());
 
@@ -600,6 +602,78 @@ mod tests {
         );
         assert_eq!(screen.title.as_deref(), Some("Game"));
         assert_eq!(screen.back, Some(MenuAction::Back));
+    }
+
+    fn choice(key: &str, label: &str, options: &[&str], value: i32) -> MenuItem<MenuAction> {
+        MenuItem::GameChoice(moho_ui_shell::GameChoice {
+            key: key.to_owned(),
+            label: label.to_owned(),
+            options: options.iter().map(|&option| option.to_owned()).collect(),
+            value,
+        })
+    }
+
+    #[test]
+    fn the_game_page_lists_ammo_readout_and_colour_coding() {
+        let ammo_options = ["Check: pips", "Check: words", "Constant counter", "None"];
+        let fresh = page(SettingsPage::Game);
+        let chosen = settings_page(
+            SettingsPage::Game,
+            EngineSettings::from_prefs(&Prefs::default()),
+            &GameRows {
+                ammo_readout: AmmoReadout::Counter,
+                colour_coding: false,
+                ..GameRows::default()
+            },
+        );
+
+        let at = |screen: &MenuScreen<MenuAction>, wanted: &MenuItem<MenuAction>| {
+            screen.items.iter().position(|item| item == wanted)
+        };
+
+        let fresh_ammo = at(
+            &fresh,
+            &choice("ammo_readout", "Ammo readout", &ammo_options, 0),
+        );
+        let fresh_colour = at(
+            &fresh,
+            &choice("colour_coding", "Colour coding", &["On", "Off"], 0),
+        );
+        let chosen_ammo = at(
+            &chosen,
+            &choice("ammo_readout", "Ammo readout", &ammo_options, 2),
+        );
+        let chosen_colour = at(
+            &chosen,
+            &choice("colour_coding", "Colour coding", &["On", "Off"], 1),
+        );
+        assert!(fresh_ammo.is_some(), "{:?}", fresh.items);
+        assert!(fresh_colour.is_some(), "{:?}", fresh.items);
+        assert!(chosen_ammo.is_some(), "{:?}", chosen.items);
+        assert!(chosen_colour.is_some(), "{:?}", chosen.items);
+        assert_eq!(
+            fresh_colour
+                .zip(fresh_ammo)
+                .map(|(colour, ammo)| colour > ammo),
+            Some(true),
+            "Colour coding follows Ammo readout"
+        );
+    }
+
+    #[test]
+    fn the_ammo_readout_and_colour_coding_rows_are_on_the_game_page_only() {
+        let ammo_row = |item: &MenuItem<MenuAction>| matches!(item, MenuItem::GameChoice(row) if row.key == "ammo_readout" || row.key == "colour_coding");
+        let others = [
+            SettingsPage::Mouse,
+            SettingsPage::Audio,
+            SettingsPage::Graphics,
+            SettingsPage::Display,
+        ]
+        .map(|at| page(at).items.iter().any(ammo_row));
+        let game = page(SettingsPage::Game);
+
+        assert_eq!(others, [false; 4]);
+        assert_eq!(game.items.iter().filter(|item| ammo_row(item)).count(), 2);
     }
 
     #[test]
