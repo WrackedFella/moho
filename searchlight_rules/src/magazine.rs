@@ -215,8 +215,9 @@ impl Magazine {
     #[must_use]
     pub fn level(&self) -> MagazineLevel {
         let rounds = self.rounds();
-        // Widened so the comparisons against quarters of capacity cannot overflow.
-        let scaled = u64::from(rounds) * 4;
+        // Widened so the comparisons against thirds of capacity cannot overflow. A reading on a
+        // third goes to the lower band, so a check never overstates the fill.
+        let scaled = u64::from(rounds) * 3;
         let capacity = u64::from(self.capacity);
         if rounds == 0 {
             MagazineLevel::Empty
@@ -224,7 +225,7 @@ impl Magazine {
             MagazineLevel::Full
         } else if scaled <= capacity {
             MagazineLevel::AlmostEmpty
-        } else if scaled <= capacity * 3 {
+        } else if scaled <= capacity * 2 {
             MagazineLevel::AboutHalf
         } else {
             MagazineLevel::MostlyFull
@@ -235,7 +236,16 @@ impl Magazine {
     /// until the magazine is full.
     #[must_use]
     pub fn pips(&self) -> u8 {
-        0
+        let rounds = u64::from(self.rounds());
+        if rounds == 0 {
+            return 0;
+        }
+        if self.is_full() {
+            return 6;
+        }
+        let capacity = u64::from(self.capacity);
+        let lit = (rounds * 6).div_ceil(capacity).min(5);
+        u8::try_from(lit).expect("capped at five pips")
     }
 }
 

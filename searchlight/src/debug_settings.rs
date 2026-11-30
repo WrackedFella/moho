@@ -191,8 +191,22 @@ impl DebugSettings {
             ),
             head_bob: self.head_bob(),
             load_time: self.load_time(),
-            ammo_readout: AmmoReadout::None,
-            colour_coding: false,
+            ammo_readout: self
+                .prefs
+                .game_value(AmmoReadout::KEY)
+                .and_then(|text| text.parse::<i32>().ok())
+                .and_then(AmmoReadout::from_position)
+                .unwrap_or(defaults.ammo_readout),
+            colour_coding: self
+                .prefs
+                .game_value(GameRows::COLOUR_CODING_KEY)
+                .and_then(|text| text.parse::<i32>().ok())
+                .and_then(|position| match position {
+                    0 => Some(true),
+                    1 => Some(false),
+                    _ => None,
+                })
+                .unwrap_or(defaults.colour_coding),
         }
     }
 
@@ -207,6 +221,8 @@ impl DebugSettings {
             (GameRows::CROSSHAIR_OPACITY_KEY, rows.crosshair_opacity),
             (HeadBobLevel::KEY, rows.head_bob.percent()),
             (LoadTime::KEY, rows.load_time.ms()),
+            (AmmoReadout::KEY, rows.ammo_readout.position()),
+            (GameRows::COLOUR_CODING_KEY, i32::from(!rows.colour_coding)),
         ] {
             self.prefs
                 .set_game_value(key, &value.to_string())

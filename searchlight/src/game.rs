@@ -60,7 +60,7 @@ use crate::sim::{
     standing_floor,
 };
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, STRIP_FADE_TICKS};
+use crate::tuning::{CHECK_SHOW_TICKS, SHIPPED_BODY, STRIP_FADE_TICKS};
 use crate::{TICK_HZ, hud};
 
 /// The note on a Controls row whose edit was refused as reserved.
@@ -129,6 +129,15 @@ fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
         hud::LoadIcon::White => [255, 255, 255, 230],
         hud::LoadIcon::Yellow => [255, 214, 51, 230],
         hud::LoadIcon::Red => [230, 51, 51, 230],
+    }
+}
+
+/// The colour the ammunition line is drawn in.
+fn ammo_color(colour: hud::AmmoColour) -> [u8; 4] {
+    match colour {
+        hud::AmmoColour::White => [255, 255, 255, 230],
+        hud::AmmoColour::Yellow => [255, 214, 51, 230],
+        hud::AmmoColour::Red => [230, 51, 51, 230],
     }
 }
 
@@ -1381,6 +1390,10 @@ pub struct SearchlightGame {
     ammo_readout: hud::AmmoReadout,
     /// Whether a reading takes its band's colour.
     colour_coding: bool,
+    /// The last magazine check, shown while `check_ticks_left` runs.
+    check_reading: Option<MagazineReading>,
+    /// Ticks the last check's reading stays up.
+    check_ticks_left: u32,
 }
 
 impl SearchlightGame {
@@ -1424,13 +1437,25 @@ impl SearchlightGame {
             hit_volumes: false,
             ammo_readout: hud::AmmoReadout::CheckPips,
             colour_coding: true,
+            check_reading: None,
+            check_ticks_left: 0,
         }
     }
 
     /// The ammunition line the HUD shows now: the constant counter while it is the readout, or a
     /// check's reading for the ticks it stays up; `None` when nothing shows.
     fn ammo_text(&self) -> Option<hud::AmmoText> {
-        None
+        if self.screen != Screen::Playing {
+            return None;
+        }
+        if self.ammo_readout == hud::AmmoReadout::Counter {
+            return Some(hud::AmmoText {
+                text: hud::counter_text(&self.mode.sim().magazine_reading()),
+                colour: hud::AmmoColour::White,
+            });
+        }
+        let reading = self.check_reading.filter(|_| self.check_ticks_left > 0)?;
+        hud::check_text(&reading, self.ammo_readout, self.colour_coding)
     }
 
     #[must_use]
@@ -1949,6 +1974,15 @@ impl SearchlightGame {
         if let Some(&ms) = values.get(LoadTime::KEY) {
             rows.load_time = LoadTime::clamped(ms);
         }
+        if let Some(readout) = values
+            .get(hud::AmmoReadout::KEY)
+            .and_then(|&position| hud::AmmoReadout::from_position(position))
+        {
+            rows.ammo_readout = readout;
+        }
+        if let Some(&position) = values.get(GameRows::COLOUR_CODING_KEY) {
+            rows.colour_coding = position == 0;
+        }
         self.apply_game_rows(rows);
         if let Some(saved) = &mut self.debug_settings
             && let Err(error) = saved.set_game_rows(rows)
@@ -2238,6 +2272,16 @@ impl SearchlightGame {
         }
         if live {
             texts.push(stance_marker(sim.player_stance()));
+            if let Some(ammo) = self.ammo_text() {
+                texts.push(ScreenText {
+                    text: ammo.text,
+                    anchor: Anchor::BottomRight,
+                    offset: AMMO_OFFSET,
+                    size: AMMO_SIZE,
+                    color: ammo_color(ammo.colour),
+                    clip: None,
+                });
+            }
         }
         if let Some(sheet) = sheet
             .as_ref()
@@ -2523,6 +2567,7 @@ impl Game for SearchlightGame {
         self.previous_kick = self.mode.sim().player_kick();
         let was_dead = self.mode.sim().player_body().is_dead();
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
+        self.check_ticks_left = self.check_ticks_left.saturating_sub(1);
         let dt = ctx.tick_length.as_secs_f32();
         self.mode.tick(command, dt);
         self.previous_bob = self.bob;
@@ -2547,6 +2592,7 @@ impl Game for SearchlightGame {
             self.bob = Bob::REST;
             self.stage.status.clear();
             self.strip_ticks_left = 0;
+            self.check_ticks_left = 0;
         }
         // A dead player's rounds are frozen and a restart numbers rounds from 0 again, so the
         // tracers of either end rather than keep a trace to place.
@@ -2646,6 +2692,10 @@ impl Game for SearchlightGame {
             }
             if hud::shows_strip(&feedback) {
                 self.strip_ticks_left = STRIP_FADE_TICKS;
+            }
+            if let Feedback::MagazineCheck(reading) = &feedback {
+                self.check_reading = Some(*reading);
+                self.check_ticks_left = CHECK_SHOW_TICKS;
             }
             self.stage.react(&feedback, ctx.audio());
         }

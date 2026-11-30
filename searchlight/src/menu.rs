@@ -3,12 +3,14 @@
 
 use moho_input::Action;
 use moho_ui_shell::{
-    Chevron, EngineSetting, EngineSettings, GameSlider, ListRow, MenuItem, MenuScreen, Slot,
+    Chevron, EngineSetting, EngineSettings, GameChoice, GameSlider, ListRow, MenuItem, MenuScreen,
+    Slot,
 };
 
 use crate::controls::{ControlsDraft, label};
 use crate::debug_settings::GameRows;
 use crate::head_bob::HeadBobLevel;
+use crate::hud::AmmoReadout;
 use crate::input::SearchlightAction;
 use crate::inventory::ItemAction;
 use crate::load_time::LoadTime;
@@ -189,6 +191,26 @@ pub fn load_time_row(load_time: LoadTime) -> MenuItem<MenuAction> {
     )
 }
 
+/// The Ammo readout choice row, starting on `readout`.
+pub fn ammo_readout_row(readout: AmmoReadout) -> MenuItem<MenuAction> {
+    MenuItem::GameChoice(GameChoice {
+        key: AmmoReadout::KEY.to_owned(),
+        label: "Ammo readout".to_owned(),
+        options: AmmoReadout::labels(),
+        value: readout.position(),
+    })
+}
+
+/// The Colour coding choice row, On or Off.
+pub fn colour_coding_row(on: bool) -> MenuItem<MenuAction> {
+    MenuItem::GameChoice(GameChoice {
+        key: GameRows::COLOUR_CODING_KEY.to_owned(),
+        label: "Colour coding".to_owned(),
+        options: vec!["On".to_owned(), "Off".to_owned()],
+        value: i32::from(!on),
+    })
+}
+
 /// A game slider row of whole numbers, starting at `value`.
 fn game_slider(
     key: &str,
@@ -272,6 +294,8 @@ pub fn settings_page(
             items.push(crosshair_opacity_row(game.crosshair_opacity));
             items.push(head_bob_row(game.head_bob));
             items.push(load_time_row(game.load_time));
+            items.push(ammo_readout_row(game.ammo_readout));
+            items.push(colour_coding_row(game.colour_coding));
         }
         SettingsPage::Controls
         | SettingsPage::Mouse
@@ -421,6 +445,8 @@ mod tests {
             crosshair_opacity_row(100),
             head_bob_row(level(30)),
             load_time_row(LoadTime::DEFAULT),
+            ammo_readout_row(AmmoReadout::CheckPips),
+            colour_coding_row(true),
             MenuItem::Apply,
             MenuAction::Back.button(),
         ];
@@ -596,6 +622,8 @@ mod tests {
                 ),
                 head_bob_row(level(25)),
                 load_time_row(LoadTime::clamped(1250)),
+                ammo_readout_row(AmmoReadout::CheckPips),
+                colour_coding_row(true),
                 MenuItem::Apply,
                 MenuAction::Back.button(),
             ]

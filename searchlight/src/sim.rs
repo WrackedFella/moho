@@ -1163,14 +1163,8 @@ impl SearchlightSim {
         // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
         self.step_accuracy(dt);
         if command.check {
-            let held = self.loadout.held_weapon();
-            let magazine = held.magazine();
-            self.outbox.push(Feedback::MagazineCheck(MagazineReading {
-                band: Some(magazine.level()),
-                pips: magazine.pips(),
-                rounds: Some(magazine.rounds()),
-                chambered: held.is_chambered(),
-            }));
+            self.outbox
+                .push(Feedback::MagazineCheck(self.magazine_reading()));
         }
 
         self.fire_enemies(&firing, command.god_mode);
@@ -2773,6 +2767,19 @@ impl SearchlightSim {
 
     pub fn rifle(&self) -> &Firearm {
         self.loadout.rifle()
+    }
+
+    /// What a check of the weapon in hand reads now: its magazine's band, pips and rounds, and
+    /// whether a round is chambered.
+    pub fn magazine_reading(&self) -> MagazineReading {
+        let held = self.loadout.held_weapon();
+        let magazine = held.magazine();
+        MagazineReading {
+            band: Some(magazine.level()),
+            pips: magazine.pips(),
+            rounds: Some(magazine.rounds()),
+            chambered: held.is_chambered(),
+        }
     }
 
     /// The rig the player reloads from.
