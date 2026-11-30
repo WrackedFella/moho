@@ -1407,13 +1407,13 @@ impl SearchlightSim {
     /// and wanting prone (the prone leg starts on this tick, before the body shows it).
     pub fn capped_turn(&self, yaw_delta: f32, dt: f32) -> f32 {
         let state = self.player();
-        let (from, mut to) = (posture(state.from), posture(state.stance));
-        if from == Posture::Crouched
-            && to == Posture::Crouched
-            && self.stance_input.intent.wants() == Posture::Prone
-        {
-            to = Posture::Prone;
-        }
+        let (from, stance) = (posture(state.from), posture(state.stance));
+        let settled_crouched = from == Posture::Crouched && stance == Posture::Crouched;
+        let to = if settled_crouched && self.stance_input.intent.wants() == Posture::Prone {
+            Posture::Prone
+        } else {
+            stance
+        };
         cap_turn(yaw_delta, from, to, dt, &self.stance_tuning)
     }
 
