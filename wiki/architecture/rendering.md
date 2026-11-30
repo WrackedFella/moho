@@ -287,32 +287,38 @@ model, a clip and a time; it never changes the model.
   action. Call `advance` once per tick before that tick's commands: an action finished before
   the call is dropped, so its last pose is read on the tick it is reached and the base returns
   on the next. `pose` is the base's with no action, the action's for `Whole`, else the layered
-  pose, then the aim pitch and yaw applied.
-- Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`, `yaw_share`),
-  `set_aim_pitch` holds the pitch and `set_aim_yaw` the yaw, both in radians. Positive pitch
+  pose, then the aim pitch, look pitch and aim yaw applied.
+- Aim pitch, look pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`,
+  `yaw_share`, `look_share`), `set_aim_pitch` holds the pitch, `set_look_pitch` the look pitch
+  and `set_aim_yaw` the yaw, all in radians. Positive pitch
   raises the front (bodies face +Z with +Y up); positive yaw turns the front toward +X, and is
   the angle of the aim from the legs' facing in the model frame. `advance` leaves the chain and
-  both angles alone, so the sim sets them each tick. `pose` turns each link's node by
-  `pitch_share x pitch` about the model's X axis, pivoting on the node's own origin, and the
+  the angles alone, so the sim sets them each tick. The look pitch is the neck and head's pitch
+  past the spine's: give those links a `look_share` and the spine none. `pose` turns each
+  link's node by `pitch_share x pitch + look_share x look` about the model's X axis, pivoting on the node's own origin, and the
   turn carries to its whole subtree; the body above the chain turns by
-  `pitch x sum(pitch_share)`. With any non-zero `yaw_share` the chain turns by cumulative
+  `pitch x sum(pitch_share) + look x sum(look_share)`. With any non-zero `yaw_share` the chain turns by cumulative
   angles instead: the clip's twist about +Y at the chain's last node is taken out first, then
   the pitch is applied about the legs' side axis, then the yaw, so yaw shares summing to 1 make
   the chest hold the aim whatever the clip does to the hips. An empty chain, zero angles or zero
   shares give the unturned pose bit for bit, and with every `yaw_share` 0 the pose equals the
-  pitch-only one. A link naming a node outside the model panics in `pose`: with a non-zero
+  pitch-only one; a zero `look_share` or look pitch gives the pose without a look pitch bit for bit. A link naming a node outside the model panics in `pose`: with a non-zero
   `yaw_share` set, every link; otherwise a link whose pitch turn is not exactly 0.
 - Grounded feet (`moho_level/src/anim/feet.rs`): `set_feet` takes `Feet` (the pelvis node,
   a `Leg` per side with thigh, calf, foot and sole node indices, and `max_drop` in metres),
   `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per
   foot, and `set_foot_weight` holds a weight in `[0, 1]`. Like the aim pitch, `advance` leaves
   them alone and the sim sets them each tick, so the drawn pose, bone riders and hit volumes
-  read the same targets. The pose order is clip, upper-body layer, aim pitch and yaw, then feet. The
+  read the same targets. The pose order is clip, upper-body layer, aim pitch, look pitch and yaw, then feet. The
   pelvis and everything below it drop by `weight x` the lowest target's offset below its clip
   sole (at most `max_drop`, never up); each targeted sole goes to the clip sole blended toward
   its target by the weight and tilts to the target up; a two-bone solve bends the knee in the
   clip's thigh and calf plane and straightens an out-of-reach leg without stretching. No legs,
   no target or weight 0 give the unplanted pose bit for bit.
+- `Eye` (`moho_level/src/anim/eye.rs`) places a character's eye: a pivot node (the head bone
+  origin) and an offset in the view's frame. `Eye::point(nodes, root, view)` is the pivot's
+  posed origin placed by `root` plus the offset turned by `view`; only the pivot's translation
+  is read, so clip roll or pitch noise on the pivot does not reach the view.
 - `posed_placements(root, &pose)` is `placements` with posed nodes, so a rigid mesh on an
   animated node (a magazine) draws through 2.2's path; it lists skinned meshes too, which the
   game places with `place_skinned` instead (section 2, 5.2). `joint_palette(skin, &pose)` is

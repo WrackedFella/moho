@@ -51,6 +51,9 @@ pub const CROUCH_DROP: f32 = 0.4;
 /// Rest height of the head in model space: pelvis 1.0, spine 0.2, neck 0.4, head 0.15.
 pub const HEAD_REST_Y: f32 = 1.75;
 
+/// How far the chest's front is ahead of `spine_03`'s origin, along its posed +Z.
+pub const CHEST_DEPTH: f32 = 0.12;
+
 /// `lowerarm_r`'s rest transform in model space; `hand_r` hangs off it.
 pub fn hand_r_parent() -> Affine3A {
     Affine3A::from_translation(Vec3::new(0.5, 1.5, 0.0))
