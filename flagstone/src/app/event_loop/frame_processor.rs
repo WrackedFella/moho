@@ -119,7 +119,6 @@ impl FrameProcessor {
         let Some(light_system) = app.light_system.as_mut() else {
             return;
         };
-        // The capsule rests a hair above the ground; the slack keeps the feet in their own cell.
         let feet = state.position - glam::Vec3::Y * EYE_HEIGHT + glam::Vec3::Y * FEET_SLACK;
         let pose = Pose {
             feet,
