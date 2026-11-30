@@ -288,6 +288,28 @@ fn steady_eye_drops_by_the_weighted_pelvis_drop() {
 }
 
 #[test]
+fn steady_pose_with_legs_but_no_target_or_no_weight_is_bit_equal_to_the_one_without_legs() {
+    let (_dir, model) = load_bob();
+    let feet = feet_for(&model, 0.3);
+    let mut bare = playing(&model, "bob");
+    for _ in 0..20 {
+        bare.advance(&model, TICK);
+    }
+    let below = |sole: usize| {
+        let posed = bare.pose(&model);
+        target(origin(&posed, sole) - Vec3::new(0.0, 0.1, 0.0), Vec3::Y)
+    };
+    let (left, right) = (below(feet.left.sole), below(feet.right.sole));
+
+    let no_targets = planting(&bare, feet, None, None, 1.0);
+    let no_weight = planting(&bare, feet, Some(left), Some(right), 0.0);
+
+    let expected = pose_bits(&bare.steady_pose(&model));
+    assert_eq!(pose_bits(&no_targets.steady_pose(&model)), expected);
+    assert_eq!(pose_bits(&no_weight.steady_pose(&model)), expected);
+}
+
+#[test]
 fn a_foot_on_a_20_degree_slope_tilts_its_sole_up_by_20_degrees() {
     let (_dir, model) = load();
     let feet = feet_for(&model, 0.3);

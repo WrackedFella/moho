@@ -1744,6 +1744,124 @@ mod tests {
         );
     }
 
+    /// A channel on node 0 that only fixes the clip's duration at `end`.
+    fn lasting_until(end: f32) -> Channel {
+        channel(
+            Interpolation::Step,
+            Track::Scale {
+                times: vec![0.0, end],
+                values: vec![Vec3::ONE; 2],
+            },
+        )
+    }
+
+    #[test]
+    fn channel_average_holds_the_last_value_after_a_track_that_ends_before_the_clip() {
+        let ending_early = clip(
+            "early",
+            vec![
+                channel(Interpolation::Linear, track_x(&[0.0, 0.5], &[0.0, 1.0])),
+                lasting_until(1.0),
+            ],
+        );
+
+        let (_, _, translation) = mean_of(&ending_early);
+
+        let expected: f32 = (0..64)
+            .map(|i| (i as f32 / 64.0 / 0.5).min(1.0))
+            .sum::<f32>()
+            / 64.0;
+        assert_eq!(ending_early.duration(), 1.0);
+        assert!(
+            (translation.x - expected).abs() <= 1e-6,
+            "{} != {expected}",
+            translation.x
+        );
+    }
+
+    #[test]
+    fn channel_average_of_a_step_track_counts_each_held_value_by_its_samples() {
+        let stepped = clip(
+            "step",
+            vec![
+                channel(Interpolation::Step, track_x(&[0.0, 0.5], &[0.0, 2.0])),
+                lasting_until(1.0),
+            ],
+        );
+
+        let (_, _, translation) = mean_of(&stepped);
+
+        assert_eq!(translation.x, 1.0);
+    }
+
+    #[test]
+    fn channel_average_of_a_cubic_spline_rotation_is_a_finite_unit_quaternion() {
+        let zero = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+        let quarter_turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let spline = clip(
+            "spline",
+            vec![channel(
+                Interpolation::CubicSpline,
+                Track::Rotation {
+                    times: vec![0.0, 1.0],
+                    values: vec![zero, Quat::IDENTITY, zero, zero, quarter_turn, zero],
+                },
+            )],
+        );
+
+        let (_, rotation, _) = mean_of(&spline);
+
+        assert!(rotation.is_finite(), "{rotation:?}");
+        assert!((rotation.length() - 1.0).abs() <= 1e-6, "{rotation:?}");
+    }
+
+    fn bits_of(pose: &super::Pose) -> Vec<[u32; 12]> {
+        pose.nodes()
+            .iter()
+            .map(|m| m.to_cols_array().map(f32::to_bits))
+            .collect()
+    }
+
+    #[test]
+    fn steady_pose_with_a_whole_body_action_is_the_pose_bit_for_bit() {
+        let model = model_with(vec![ramp(), moving("act", 9.0)]);
+        let mut animator = animator_on(&model);
+        animator
+            .play_action(&model, "act", Playback::Once, Region::Whole)
+            .expect("clip exists");
+
+        for _ in 0..3 {
+            animator.advance(&model, 0.25);
+            assert_eq!(
+                bits_of(&animator.steady_pose(&model)),
+                bits_of(&animator.pose(&model))
+            );
+        }
+    }
+
+    #[test]
+    fn steady_pose_of_a_looping_zero_duration_clip_is_the_pose_bit_for_bit() {
+        let still = clip(
+            "still",
+            vec![channel(
+                Interpolation::Step,
+                Track::Translation {
+                    times: vec![0.0],
+                    values: vec![Vec3::new(0.3, 0.7, -1.1)],
+                },
+            )],
+        );
+        let model = model_with(vec![still]);
+        let mut animator =
+            Animator::new(ClipPlayer::new(&model, "still", Playback::Loop).expect("clip exists"));
+        animator.advance(&model, 0.5);
+
+        assert_eq!(
+            bits_of(&animator.steady_pose(&model)),
+            bits_of(&animator.pose(&model))
+        );
+    }
+
     proptest! {
         #[test]
         fn channel_average_of_a_constant_track_is_that_value(
