@@ -31,6 +31,13 @@ const DEFAULT_POINT_LIGHT_RANGE: f32 = 20.0;
 /// Console markers' colour: translucent amber, linear RGBA with straight alpha.
 const MARKER_COLOR: [f32; 4] = [1.0, 0.55, 0.0, 0.35];
 
+/// Publishes what a pawn's finished dig changed: the block's removal, the chunks to remesh and
+/// the dig cue at the block's centre.
+pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
+    let _ = (app, outcome);
+    todo!("SG-F4-03: publish a pawn's dig")
+}
+
 /// Handles processing of all event types
 pub struct EventProcessor;
 
@@ -1711,6 +1718,102 @@ mod tests {
         let sounds = sounds_after_mining(&mut app);
 
         assert!(sounds.is_empty(), "{sounds:?}");
+    }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        let mut app = App::headless();
+        let block = flagstone_voxel::BlockPos::new(16, 70, 3);
+        let outcome = flagstone_game::pawn::MineOutcome {
+            block_pos: block,
+            old_material_id: 1,
+            distance: 2.0,
+            yield_: None,
+        };
+        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dirty = std::sync::Arc::new(std::sync::Mutex::new(HashSet::new()));
+        let removed_sink = std::sync::Arc::clone(&removed);
+        let dirty_sink = std::sync::Arc::clone(&dirty);
+        app.event_bus.subscribe(move |e: &WorldEvent| match e {
+            WorldEvent::BlockRemoved {
+                position,
+                old_material_id,
+                ..
+            } => {
+                removed_sink
+                    .lock()
+                    .unwrap()
+                    .push((*position, *old_material_id));
+            }
+            WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                dirty_sink.lock().unwrap().insert(*chunk_pos);
+            }
+            _ => {}
+        });
+        let _ = app.audio_event_rx.try_iter().count();
+
+        publish_pawn_dig(&mut app, &outcome);
+
+        app.event_bus.process_deferred();
+        let cues: Vec<_> = app
+            .audio_event_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                moho_core::events::AudioEvent::PlaySoundAt {
+                    path,
+                    volume,
+                    position,
+                } => Some((path, volume, position)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(*removed.lock().unwrap(), vec![(block, 1)]);
+        let expected: HashSet<glam::IVec3> = [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            *dirty.lock().unwrap(),
+            expected,
+            "the block's chunk and its negative neighbour remesh"
+        );
+        assert_eq!(cues.len(), 1, "one cue for one dig: {cues:?}");
+        assert_eq!(std::path::Path::new(&cues[0].0), dig_asset_path().as_path());
+        assert!(cues[0].1 > 0.0, "audible: {cues:?}");
+        assert!(
+            cues[0].2.distance(glam::Vec3::new(16.5, 70.5, 3.5)) < 1e-4,
+            "at the block's centre: {cues:?}"
+        );
+    }
+
+    #[test]
+    fn a_pawn_dig_drops_the_blocks_mark_when_the_world_events_run() {
+        let mut app = App::headless();
+        let block = flagstone_voxel::BlockPos::new(4, 70, 3);
+        app.colony.marks.toggle(block.to_array());
+        let outcome = flagstone_game::pawn::MineOutcome {
+            block_pos: block,
+            old_material_id: 1,
+            distance: 2.0,
+            yield_: None,
+        };
+
+        publish_pawn_dig(&mut app, &outcome);
+        EventProcessor::new().process_world_events(&mut app);
+
+        assert!(!app.colony.marks.contains(block.to_array()));
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
 
     #[test]

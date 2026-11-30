@@ -1044,6 +1044,46 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::event_loop::frame_processor::tests as world;
+        let mut app = world::strategy_world(|grid| {
+            grid.mutator().place(world::NEAR_BLOCK, 1, Some(7));
+        });
+        app.colony.marks.toggle(world::NEAR_BLOCK.to_array());
+        let start = world::pawn_body(&app).position;
+        for _ in 0..600 {
+            world::ticks(&mut app, 1);
+            if !world::is_solid(&app, world::NEAR_BLOCK) {
+                break;
+            }
+        }
+        let walked_to = world::pawn_body(&app).position;
+        let key = default_key(&app, StrategyAction::Possess);
+        app.input.actions.key(key, true);
+        app.input.actions.key(key, false);
+
+        world::ticks(&mut app, 1);
+        let possessed_at = app.simulation.position();
+        world::ticks(&mut app, 30);
+
+        assert!(
+            walked_to.x > start.x + 1.0,
+            "the pawn walked: {walked_to:?}"
+        );
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let apart = glam::Vec2::new(possessed_at.x - walked_to.x, possessed_at.z - walked_to.z);
+        assert!(
+            apart.length() < 0.05,
+            "possession starts at {possessed_at:?}, not where the pawn walked to {walked_to:?}"
+        );
+        let later = walker_state(&app).position;
+        assert!(
+            (later.x - walked_to.x).abs() < 0.05 && (later.z - walked_to.z).abs() < 0.05,
+            "the pawn stays where it walked to: {later:?}"
+        );
+    }
+
+    #[test]
     fn rendering_many_frames_between_ticks_leaves_the_walk_unchanged() {
         let mut silent = FakeRenderer::default();
         let mut rendering = FakeRenderer::default();

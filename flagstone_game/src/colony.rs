@@ -1,11 +1,16 @@
 //! Colony state: the orders the player has given the world, independent of any pawn.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-/// The orders a colony holds.
+use crate::inventory::Inventory;
+use crate::pawn::PawnId;
+
+/// The orders a colony holds, and what its pawns have brought in.
 #[derive(Debug, Default)]
 pub struct Colony {
     pub marks: MineMarks,
+    /// The colony's total of each resource; only pawn jobs add to it.
+    pub stock: Inventory,
 }
 
 /// What a mark order does to a block that is, or is not, marked.
@@ -17,40 +22,58 @@ pub enum MarkChange {
 
 /// An order to dig one block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MineMark;
+pub struct MineMark {
+    /// The pawn walking to or digging this block, if any.
+    pub claimed_by: Option<PawnId>,
+}
 
 /// The blocks marked for mining, keyed by block position.
-///
-/// A set while a mark carries no data (`clippy::zero_sized_map_values`); it becomes a map
-/// from position to [`MineMark`] when a mark gains a claim.
 #[derive(Debug, Default)]
 pub struct MineMarks {
-    marks: BTreeSet<[i32; 3]>,
+    marks: BTreeMap<[i32; 3], MineMark>,
 }
 
 impl MineMarks {
-    /// Marks an unmarked block and cancels a marked one.
+    /// Marks an unmarked block and cancels a marked one, claim and all.
     pub fn toggle(&mut self, pos: [i32; 3]) -> MarkChange {
-        if self.marks.remove(&pos) {
+        if self.marks.remove(&pos).is_some() {
             MarkChange::Cancelled
         } else {
-            self.marks.insert(pos);
+            self.marks.insert(pos, MineMark::default());
             MarkChange::Marked
         }
     }
 
     pub fn contains(&self, pos: [i32; 3]) -> bool {
-        self.marks.contains(&pos)
+        self.marks.contains_key(&pos)
     }
 
     /// The marked blocks in key order.
     pub fn iter(&self) -> impl Iterator<Item = ([i32; 3], &MineMark)> {
-        self.marks.iter().map(|pos| (*pos, &MineMark))
+        self.marks.iter().map(|(pos, mark)| (*pos, mark))
     }
 
     /// Drops the mark on a block that no longer exists; does nothing for an unmarked one.
     pub fn block_removed(&mut self, pos: [i32; 3]) {
         self.marks.remove(&pos);
+    }
+
+    /// Claims the mark on `pos` for `pawn`; `false`, and no change, when the block is not
+    /// marked or another pawn holds the claim.
+    pub fn claim(&mut self, pos: [i32; 3], pawn: PawnId) -> bool {
+        let _ = (pos, pawn);
+        todo!("SG-F4-03: claim a mark")
+    }
+
+    /// Frees the claim on `pos`, leaving the mark; does nothing for an unmarked block.
+    pub fn release(&mut self, pos: [i32; 3]) {
+        let _ = pos;
+        todo!("SG-F4-03: release a claim")
+    }
+
+    /// The marked blocks no pawn has claimed, in key order.
+    pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> {
+        self.marks.keys().copied()
     }
 }
 
@@ -123,6 +146,97 @@ mod tests {
         assert_eq!(
             order,
             [[-1, 9, 9], [0, 0, 0], [5, -3, 2], [5, 0, -1], [5, 0, 0]]
+        );
+    }
+
+    fn claimed_by(marks: &MineMarks, pos: [i32; 3]) -> Option<PawnId> {
+        marks
+            .iter()
+            .find(|(marked, _)| *marked == pos)
+            .expect("the block is marked")
+            .1
+            .claimed_by
+    }
+
+    #[test]
+    fn stock_grows_by_the_yield() {
+        let mut colony = Colony::default();
+        let before = colony.stock.count(7);
+
+        colony.stock.add(7, 1);
+        colony.stock.add(7, 2);
+        colony.stock.add(3, 5);
+
+        assert_eq!(before, 0, "a new colony holds nothing");
+        assert_eq!(colony.stock.count(7), 3);
+        assert_eq!(colony.stock.count(3), 5);
+        assert!(colony.marks.iter().next().is_none(), "stock is not marks");
+    }
+
+    #[test]
+    fn claim_and_release_round_trip() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.toggle([4, 5, 6]);
+        let fresh: Vec<_> = marks.unclaimed().collect();
+
+        let claimed = marks.claim([1, 2, 3], PawnId(0));
+        let while_claimed: Vec<_> = marks.unclaimed().collect();
+        let holder = claimed_by(&marks, [1, 2, 3]);
+        let other_holder = claimed_by(&marks, [4, 5, 6]);
+        marks.release([1, 2, 3]);
+        let after_release: Vec<_> = marks.unclaimed().collect();
+
+        assert_eq!(fresh, [[1, 2, 3], [4, 5, 6]]);
+        assert!(claimed);
+        assert_eq!(while_claimed, [[4, 5, 6]], "a claimed mark is not offered");
+        assert_eq!(holder, Some(PawnId(0)));
+        assert_eq!(other_holder, None, "only the claimed mark carries a claim");
+        assert_eq!(after_release, [[1, 2, 3], [4, 5, 6]]);
+        assert_eq!(claimed_by(&marks, [1, 2, 3]), None);
+        assert!(marks.contains([1, 2, 3]), "releasing keeps the mark");
+    }
+
+    #[test]
+    fn a_second_pawn_cannot_claim_a_claimed_mark() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.claim([1, 2, 3], PawnId(0));
+
+        let taken = marks.claim([1, 2, 3], PawnId(1));
+
+        assert!(!taken);
+        assert_eq!(claimed_by(&marks, [1, 2, 3]), Some(PawnId(0)));
+    }
+
+    #[test]
+    fn claiming_an_unmarked_block_changes_nothing() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+
+        let claimed = marks.claim([9, 9, 9], PawnId(0));
+        marks.release([9, 9, 9]);
+
+        assert!(!claimed);
+        assert!(!marks.contains([9, 9, 9]), "a claim does not mark");
+        assert_eq!(marked(&marks), [[1, 2, 3]]);
+        assert_eq!(claimed_by(&marks, [1, 2, 3]), None);
+    }
+
+    #[test]
+    fn cancelling_a_claimed_mark_drops_the_claim_with_it() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.claim([1, 2, 3], PawnId(0));
+
+        let change = marks.toggle([1, 2, 3]);
+        marks.toggle([1, 2, 3]);
+
+        assert_eq!(change, MarkChange::Cancelled);
+        assert_eq!(
+            claimed_by(&marks, [1, 2, 3]),
+            None,
+            "a mark made again starts unclaimed"
         );
     }
 

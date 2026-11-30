@@ -603,6 +603,46 @@ mod tests {
         );
     }
 
+    fn stocked_data(is_fps_mode: bool) -> HudData {
+        HudData {
+            is_fps_mode,
+            colony_stock: vec![(1, 3), (7, 12)],
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let stocked = drawn_texts(&stocked_data(false));
+        let empty = drawn_texts(&HudData {
+            colony_stock: Vec::new(),
+            ..stocked_data(false)
+        });
+
+        assert!(stocked.contains(&"R1 ×3".to_string()), "{stocked:?}");
+        assert!(stocked.contains(&"R7 ×12".to_string()), "{stocked:?}");
+        assert!(
+            !empty.iter().any(|t| t.contains('×')),
+            "no stock, no totals: {empty:?}"
+        );
+    }
+
+    #[test]
+    fn no_totals_in_first_person() {
+        let strategy = drawn_texts(&stocked_data(false));
+
+        let first_person = drawn_texts(&stocked_data(true));
+
+        assert!(
+            strategy.iter().any(|t| t.contains('×')),
+            "the totals show in strategy: {strategy:?}"
+        );
+        assert!(
+            !first_person.iter().any(|t| t.contains('×')),
+            "{first_person:?}"
+        );
+    }
+
     #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();
