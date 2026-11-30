@@ -212,6 +212,7 @@ eval-score-test:
     diff "$f/context.json" <(scripts/eval-score.sh context "$f/execution.json")
     diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
     diff "$f/exposure.json" <(scripts/eval-score.sh exposure "$f/execution-exposed.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution-brief.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
     diff "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
     echo "eval-score: OK"
 
