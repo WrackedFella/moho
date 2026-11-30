@@ -5,6 +5,9 @@
 //! strategy line (ADR-0019): what a pawn can stand on is a pawn rule, so it reads
 //! [`VoxelGrid`] through `is_solid_at` and nothing else.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -13,13 +16,37 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 
 /// Whether a pawn can stand with its feet in `cell`: ground in the cell below and air in
 /// `cell` and the two above it (the capsule is 2.3 m tall).
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    todo!("routing::standable")
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..3).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell holding `feet`, flooring each axis.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    todo!("routing::feet_cell")
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
+}
+
+const SIDES: [BlockPos; 4] = [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z];
+
+/// The cells a pawn can step to from `cell`: level, one block up (with a fourth cell of air
+/// above the feet) or one block down. At most one of the three is standable beside a side.
+fn steps(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> {
+    let headroom = !grid.is_solid_at(cell + BlockPos::Y * 3);
+    SIDES.into_iter().filter_map(move |side| {
+        let beside = cell + side;
+        [beside, beside + BlockPos::Y, beside - BlockPos::Y]
+            .into_iter()
+            .enumerate()
+            .find(|(kind, target)| (*kind != 1 || headroom) && standable(grid, *target))
+            .map(|(_, target)| target)
+    })
+}
+
+/// The standable cell to start from: `start`, else the cell above it, else the one below.
+fn standing_start(grid: &VoxelGrid, start: BlockPos) -> Option<BlockPos> {
+    [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|cell| standable(grid, *cell))
 }
 
 /// The shortest walk from `start` to a cell for which `is_goal` holds, as the cells to
@@ -33,13 +60,61 @@ pub fn feet_cell(_feet: Vec3) -> BlockPos {
 /// same grid always gives the same route. `None` when no goal is reachable or `budget`
 /// cells were expanded first.
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!("routing::route")
+    let start = standing_start(grid, start)?;
+    let estimate = |cell: BlockPos| ((cell.x - toward.x).abs() + (cell.z - toward.z).abs()) as u32;
+    // Entries are (total cost, cost so far, insertion order); the order indexes `cells`.
+    let mut open = BinaryHeap::new();
+    let mut cells = vec![start];
+    open.push(Reverse((estimate(start), 0_u32, 0_usize)));
+    let mut cost_so_far = HashMap::from([(start, 0_u32)]);
+    let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::new();
+    let mut closed: HashSet<BlockPos> = HashSet::new();
+    let mut expanded = 0;
+
+    while let Some(Reverse((_, cost, index))) = open.pop() {
+        let cell = cells[index];
+        if !closed.insert(cell) {
+            continue;
+        }
+        if is_goal(cell) {
+            let mut walk = vec![cell];
+            let mut at = cell;
+            while let Some(&before) = came_from.get(&at) {
+                walk.push(before);
+                at = before;
+            }
+            walk.reverse();
+            return Some(walk);
+        }
+        if expanded == budget {
+            return None;
+        }
+        expanded += 1;
+        for target in steps(grid, cell) {
+            let through = cost + 1;
+            if cost_so_far
+                .get(&target)
+                .is_some_and(|known| *known <= through)
+            {
+                continue;
+            }
+            cost_so_far.insert(target, through);
+            came_from.insert(target, cell);
+            cells.push(target);
+            open.push(Reverse((
+                through + estimate(target),
+                through,
+                cells.len() - 1,
+            )));
+        }
+    }
+    None
 }
 
 #[cfg(test)]

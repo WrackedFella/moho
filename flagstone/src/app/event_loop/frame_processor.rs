@@ -3,8 +3,11 @@
 //! Handles per-tick game state updates and per-frame lighting and HUD data.
 
 use crate::App;
-use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk};
+use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk, publish_pawn_dig};
 use crate::app::input_state::Designation;
+use flagstone_game::jobs::{self, EYE_HEIGHT, JobAction, Pose};
+use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::selection::PLAYER_PAWN;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -15,6 +18,9 @@ static FRAME_COUNTER: AtomicU64 = AtomicU64::new(0);
 const MOVE_SPEED: f32 = 4.0;
 /// Sprinting speed in m/s.
 const SPRINT_SPEED: f32 = 6.0;
+
+/// How fast a pawn walks its own job, in m/s.
+const JOB_WALK_SPEED: f32 = 2.0;
 
 /// Strategy-line walking feel: acceleration and friction high enough to reach speed, or
 /// stop, within a tick. `max_speed` and `air_speed_cap` are set per tick from sprint.
@@ -77,6 +83,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +95,67 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// One tick of the player pawn's own job in the strategy view: the job loop decides, the
+    /// physics step and `Pawn::dig` (the player's own actions) carry it out.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        let Some(state) = app.physics.player_state() else {
+            return;
+        };
+        let Some(light_system) = app.light_system.as_ref() else {
+            return;
+        };
+        let pose = Pose {
+            feet: state.position - glam::Vec3::Y * EYE_HEIGHT,
+            yaw: state.yaw,
+        };
+        let mut job = std::mem::take(&mut app.pawn.job);
+        let action = jobs::step(
+            &mut job,
+            &mut app.pawn,
+            PLAYER_PAWN,
+            pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        );
+        app.pawn.job = job;
+        match action {
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = jobs::steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                let settings = moho_physics::MoveSettings {
+                    max_speed: JOB_WALK_SPEED,
+                    air_speed_cap: JOB_WALK_SPEED,
+                    ..STRATEGY_MOVE_SETTINGS
+                };
+                let Some(moved) = app.physics.move_character(&command, &settings, dt) else {
+                    return;
+                };
+                app.simulation
+                    .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+            }
+            JobAction::Dig { aim, .. } => {
+                let Some(light_system) = app.light_system.as_mut() else {
+                    return;
+                };
+                let dir = (aim - state.position).normalize_or_zero();
+                let dug = app
+                    .pawn
+                    .dig(light_system.grid_mut(), state.position, dir, MINE_REACH);
+                if let Some(outcome) = dug {
+                    if let Some(yield_) = outcome.yield_ {
+                        app.colony.stock.add(yield_.resource_id, yield_.amount);
+                    }
+                    publish_pawn_dig(app, &outcome);
+                }
+            }
+        }
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -410,6 +480,9 @@ impl FrameProcessor {
                         .collect(),
                 });
 
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
+
         let data = flagstone_ui::overlays::HudData {
             player_position: [pos.x, pos.y, pos.z],
             chunk_position: chunk_pos,
@@ -436,7 +509,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
