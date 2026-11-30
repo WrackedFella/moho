@@ -582,7 +582,7 @@ impl Loadout {
         }
     }
 
-    /// The rifle in hand.
+    /// The weapon in hand, as [`Self::held_weapon`].
     #[must_use]
     pub fn rifle(&self) -> &Firearm {
         self.held_weapon()
@@ -594,12 +594,12 @@ impl Loadout {
         &self.rig
     }
 
-    /// Pulls the rifle's trigger.
+    /// Pulls the trigger of the weapon in hand.
     pub fn fire(&mut self) -> Shot {
         self.held_weapon_mut().fire()
     }
 
-    /// Whether the rig holds a magazine that fits the rifle.
+    /// Whether the rig holds a magazine that fits the weapon in hand.
     #[must_use]
     pub fn can_reload(&self) -> bool {
         let held = self.held_weapon();
@@ -634,13 +634,13 @@ impl Loadout {
         self.staged.as_ref()
     }
 
-    /// Takes the magazine at inventory index `index` into the player's hand to reload the rifle
-    /// with it.
+    /// Takes the magazine at inventory index `index` into the player's hand to reload the weapon in
+    /// hand with it.
     ///
     /// # Errors
     ///
     /// A [`HandReloadRefused`] when the index holds nothing, holds something that is not a
-    /// magazine, holds one that does not fit the rifle's well, or a magazine is already
+    /// magazine, holds one that does not fit the held weapon's well, or a magazine is already
     /// staged. A refused begin changes nothing.
     pub fn begin_hand_reload(&mut self, index: usize) -> Result<(), HandReloadRefused> {
         self.check_hand_reload(index)?;
@@ -657,7 +657,7 @@ impl Loadout {
     /// # Errors
     ///
     /// The [`HandReloadRefused`] that `begin_hand_reload` would give, checked in this order: the
-    /// index, the item's kind, its fit to the rifle's well, then a magazine already staged.
+    /// index, the item's kind, its fit to the held weapon's well, then a magazine already staged.
     pub fn check_hand_reload(&self, index: usize) -> Result<(), HandReloadRefused> {
         match self.inventory.get(index) {
             None => return Err(HandReloadRefused::NoSuchItem),
@@ -673,7 +673,7 @@ impl Loadout {
         Ok(())
     }
 
-    /// Seats the staged magazine in the rifle and puts the ejected one at the end of the
+    /// Seats the staged magazine in the weapon in hand and puts the ejected one at the end of the
     /// inventory. Returns `false`, changing nothing, when no magazine is staged.
     pub fn finish_hand_reload(&mut self) -> bool {
         let Some(staged) = self.staged.take() else {

@@ -86,9 +86,10 @@ pub const BODY: ListId = ListId(3);
 /// magazine dropped on any row reloads the held weapon.
 pub const WEAPONS: ListId = ListId(4);
 /// The list's name before it held every weapon slot; the same list as [`WEAPONS`].
+#[cfg(test)]
 pub const HANDS: ListId = WEAPONS;
 
-/// The status line for a move onto the hands of anything but a magazine that fits the rifle.
+/// The status line for a move onto the hands of anything but a magazine that fits the weapon in hand.
 pub const NOT_A_MAGAZINE_FOR_THIS_WEAPON: &str = "Not a magazine for this weapon";
 /// The status line for a pick on a row that is not a magazine.
 pub const PICK_A_MAGAZINE: &str = "Pick a magazine";
@@ -376,7 +377,7 @@ pub fn drop_command(
 /// # Errors
 ///
 /// [`NOT_A_MAGAZINE_FOR_THIS_WEAPON`] unless the row is a magazine of the inventory that fits
-/// the held rifle's well.
+/// the held weapon's well.
 pub fn hand_reload_command(
     loadout: &Loadout,
     from: (ListId, usize),

@@ -184,7 +184,7 @@ pub struct SimConfig {
     /// `t + cooldown_ticks` are both allowed, one on `t + cooldown_ticks - 1` is not.
     pub cooldown_ticks: u32,
     /// Ticks a tactical reload (round in the chamber) takes: pressed on tick `t`, the
-    /// rifle can fire again on tick `t + reload_ticks`.
+    /// weapon can fire again on tick `t + reload_ticks`.
     pub reload_ticks: u32,
     /// Ticks added to `reload_ticks` when the chamber is empty at the press.
     pub charge_ticks: u32,
@@ -578,7 +578,7 @@ fn body_volumes(body: &CharacterBody, tag_of: impl Fn(BodyPart) -> SurfaceTag) -
     ]
 }
 
-/// What the rifle is doing; one thing at a time.
+/// What the weapon in hand is doing; one thing at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Weapon {
     Ready,
@@ -672,6 +672,30 @@ fn formation_ring() -> [Vec3; 8] {
 }
 
 /// A gunshot fired from `origin`, which any group in earshot may hear.
+/// The weapon items of `config`: those its carry catalogue defines as weapons, and each weapon
+/// the config defines on top of its catalogue item.
+fn weapon_defs(config: &SimConfig) -> BTreeMap<ItemId, ItemDef> {
+    let carry = &config.carry;
+    let mut defs: BTreeMap<ItemId, ItemDef> = carry
+        .items
+        .iter()
+        .filter(|(_, def)| matches!(def.kind, ItemKind::Weapon(_)))
+        .map(|(id, def)| (id.clone(), def.clone()))
+        .collect();
+    for (id, weapon) in &config.weapons {
+        if let Some(base) = carry.items.get(id) {
+            defs.insert(
+                id.clone(),
+                ItemDef {
+                    kind: ItemKind::Weapon(weapon.clone()),
+                    ..base.clone()
+                },
+            );
+        }
+    }
+    defs
+}
+
 fn heard_shot(origin: Vec3) -> GroupEvent {
     GroupEvent {
         member: None,
@@ -719,6 +743,8 @@ pub struct SearchlightSim {
     body: CharacterBody,
     /// The ballistics and damage of every round the player can fire.
     round_stats: BTreeMap<ItemId, RoundStats>,
+    /// Every weapon item the player can equip, with the numbers of its own definition.
+    weapon_defs: BTreeMap<ItemId, ItemDef>,
     /// Where a round may fly; one that leaves is gone.
     bounds: FlightBounds,
     /// The player's rounds in the air, in the order they were fired.
@@ -961,6 +987,7 @@ impl SearchlightSim {
             stamina: Stamina::full(config.carry.player.baseline(Stat::Stamina)),
             body: config.character_body,
             round_stats: config.rounds.clone(),
+            weapon_defs: weapon_defs(&config),
             bounds: spawns.bounds,
             rounds: Vec::new(),
             next_round_id: 0,
@@ -1129,8 +1156,9 @@ impl SearchlightSim {
         // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
         self.step_accuracy(dt);
         if command.check {
-            self.outbox
-                .push(Feedback::MagazineLevel(self.rifle().magazine().level()));
+            self.outbox.push(Feedback::MagazineLevel(
+                self.loadout.held_weapon().magazine().level(),
+            ));
         }
 
         self.fire_enemies(&firing, command.god_mode);
@@ -1199,7 +1227,7 @@ impl SearchlightSim {
     }
 
     /// Wears the rig or backpack at inventory index `from`, on the gear screen only: a search or
-    /// an open body ignores it. A new rig stops a reload under way, so the rifle keeps the
+    /// an open body ignores it. A new rig stops a reload under way, so the weapon in hand keeps the
     /// magazine it has; a hand reload's staged magazine goes back to the inventory. A refused
     /// wear changes nothing.
     fn wear(&mut self, from: usize) {
@@ -1219,7 +1247,7 @@ impl SearchlightSim {
         }
     }
 
-    /// Starts reloading the rifle with the magazine at `from`, on the gear screen only: a search
+    /// Starts reloading the weapon in hand with the magazine at `from`, on the gear screen only: a search
     /// or an open body ignores it. Only an inventory source is accepted, and nothing starts
     /// while a reload runs or when the loadout refuses the magazine.
     fn begin_hand_reload(&mut self, from: Source) {
@@ -1269,7 +1297,7 @@ impl SearchlightSim {
 
     /// Counts the load down and puts a round in when its time is up. The load ends on a full
     /// magazine, an empty box, a refusal, a search or loot screen, or a reload that took the
-    /// magazine being loaded into the rifle.
+    /// magazine being loaded into the weapon in hand.
     fn step_loading(&mut self) {
         let Some(mut load) = self.loading.take() else {
             return;
@@ -2270,7 +2298,7 @@ impl SearchlightSim {
     /// Starts a reload of `kind` for the normal time, plus the charge on an empty chamber.
     fn start_reload(&mut self, kind: ReloadKind) {
         let handling = self.handling();
-        let total = if self.loadout.rifle().is_chambered() {
+        let total = if self.loadout.held_weapon().is_chambered() {
             handling.reload
         } else {
             handling.reload.saturating_add(handling.charge)
@@ -2302,7 +2330,7 @@ impl SearchlightSim {
         }
     }
 
-    /// Stops the reload under way: the rifle keeps its magazine and a magazine in hand goes back
+    /// Stops the reload under way: the weapon in hand keeps its magazine and a magazine in hand goes back
     /// to the inventory.
     fn abort_reload(&mut self) {
         self.weapon = Weapon::Ready;
@@ -2349,7 +2377,7 @@ impl SearchlightSim {
     }
 
     /// Takes the weapon in `slot` in hand, for its draw time. A switch to an empty slot or the
-    /// slot already in hand changes nothing. A running reload ends: the rifle keeps the
+    /// slot already in hand changes nothing. A running reload ends: the old weapon keeps the
     /// magazine it has, and a magazine in hand goes back to the inventory.
     fn switch_weapon(&mut self, slot: WeaponSlot) {
         let reloading = self.is_reloading();
@@ -2372,24 +2400,6 @@ impl SearchlightSim {
     /// the body being looted while it lies within the search reach. A refused equip changes
     /// nothing.
     fn equip(&mut self, from: Source) {
-        let carry = &self.config().carry;
-        let mut defs: BTreeMap<ItemId, ItemDef> = carry
-            .items
-            .iter()
-            .filter(|(_, def)| matches!(def.kind, ItemKind::Weapon(_)))
-            .map(|(id, def)| (id.clone(), def.clone()))
-            .collect();
-        for (id, weapon) in &self.config().weapons {
-            if let Some(base) = carry.items.get(id) {
-                defs.insert(
-                    id.clone(),
-                    ItemDef {
-                        kind: ItemKind::Weapon(weapon.clone()),
-                        ..base.clone()
-                    },
-                );
-            }
-        }
         let eye = self.player_eye();
         let looted = self.looting().filter(|number| {
             self.bodies
@@ -2399,7 +2409,10 @@ impl SearchlightSim {
         let remains = looted
             .and_then(|number| self.bodies.get_mut(&number))
             .map(|dead| &mut dead.remains);
-        if let Err(refused) = self.loadout.equip(remains, from, |id| defs.get(id)) {
+        if let Err(refused) = self
+            .loadout
+            .equip(remains, from, |id| self.weapon_defs.get(id))
+        {
             tracing::debug!(%refused, ?from, "equip refused");
         }
     }
