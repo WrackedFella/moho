@@ -729,14 +729,14 @@ mod tests {
 
     #[test]
     fn gun_over_two_metres_is_refused() {
-        let art = art_editing(&[RIFLE], |gltf| gltf.scale_roots(1.9));
+        let art = art_editing(&[RIFLE], |gltf| gltf.scale_roots(2.3));
 
         assert_refused(&art, RIFLE, "the size");
     }
 
     #[test]
     fn gun_just_under_two_metres_passes() {
-        let art = art_editing(&[RIFLE], |gltf| gltf.scale_roots(1.8));
+        let art = art_editing(&[RIFLE], |gltf| gltf.scale_roots(2.2));
 
         let result = check_over(Some(art.path()));
 
@@ -803,11 +803,11 @@ mod tests {
 
         let shown = report.to_string();
         for line in [
-            "  muzzle at (0.00, 0.06, 0.75) m",
+            "  muzzle at (0.00, 0.06, 0.50) m",
             "  grip_l at (0.00, -0.02, 0.40) m",
             "  sight at (0.00, 0.12, 0.25) m",
             "  magazine at (0.00, 0.00, 0.20) m",
-            "  length 1.10 m",
+            "  length 0.90 m",
             "  magazine attach lands at (0.00, 0.00, 0.20) m, reaching 0.20 m below grip_r",
             "  muzzle at (0.00, 0.05, 0.50) m",
             "  length 0.60 m",
