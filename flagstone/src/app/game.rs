@@ -4269,4 +4269,39 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::colony_fixture::{
+            colony_app, mark_block, pawn_state, run_ticks, run_until_removed,
+        };
+        let block = [16, 4, 8];
+        let mut app = colony_app(false);
+        mark_block(&mut app, block, Some(7));
+        let start = app.simulation.position();
+        let took = run_until_removed(&mut app, block, 600, |_| {});
+        assert!(took.is_some(), "setup: the pawn dug the block");
+        run_ticks(&mut app, 2);
+        let walked_to = app.simulation.position();
+        assert!(
+            walked_to.distance(start) > 3.0,
+            "setup: the pawn walked from {start} to {walked_to}"
+        );
+        assert!(
+            pawn_state(&app).position.distance(walked_to) < 1e-3,
+            "the strategy view's pawn pose is the body's"
+        );
+
+        tap_possess(&mut app);
+        step_once(&mut app);
+        step_once(&mut app);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        assert!(
+            app.simulation.position().distance(walked_to) < 0.05,
+            "possession starts at {walked_to}, not {}",
+            app.simulation.position()
+        );
+        assert!(pawn_state(&app).position.distance(walked_to) < 0.05);
+    }
 }

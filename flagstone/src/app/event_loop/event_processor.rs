@@ -1721,4 +1721,86 @@ mod tests {
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        use crate::app::colony_fixture::{colony_app, mark_block, run_until_removed};
+        let block = [10, 4, 8];
+        for resource in [Some(7), None] {
+            let mut app = colony_app(false);
+            mark_block(&mut app, block, resource);
+            let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let dirty = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (removed_sink, dirty_sink) = (
+                std::sync::Arc::clone(&removed),
+                std::sync::Arc::clone(&dirty),
+            );
+            app.event_bus.subscribe(move |e: &WorldEvent| match e {
+                WorldEvent::BlockRemoved { position, .. } => {
+                    removed_sink.lock().unwrap().push(*position);
+                }
+                WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                    dirty_sink.lock().unwrap().push(*chunk_pos);
+                }
+                WorldEvent::BlockPlaced { .. } | WorldEvent::BlocksBatchModified { .. } => {}
+            });
+            let _ = app.audio_event_rx.try_iter().count();
+
+            let took = run_until_removed(&mut app, block, 600, |_| {});
+
+            assert!(took.is_some(), "the pawn never dug the block");
+            let removed = removed.lock().unwrap();
+            assert_eq!(
+                *removed,
+                [flagstone_voxel::BlockPos::new(10, 4, 8)],
+                "one removal, of the marked block ({resource:?})"
+            );
+            assert!(
+                dirty.lock().unwrap().contains(&glam::IVec3::ZERO),
+                "the chunk holding the block is remeshed ({resource:?})"
+            );
+            app.event_bus.process_deferred();
+            let cues: Vec<(String, f32, glam::Vec3)> = app
+                .audio_event_rx
+                .try_iter()
+                .filter_map(|event| match event {
+                    moho_core::events::AudioEvent::PlaySoundAt {
+                        path,
+                        volume,
+                        position,
+                    } => Some((path, volume, position)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                cues.len(),
+                1,
+                "one cue for one dig ({resource:?}): {cues:?}"
+            );
+            let (path, volume, position) = &cues[0];
+            assert_eq!(
+                std::path::Path::new(path),
+                dig_asset_path().as_path(),
+                "({resource:?})"
+            );
+            assert!(*volume > 0.0, "audible ({resource:?})");
+            assert!(
+                position.distance(glam::Vec3::new(10.5, 4.5, 8.5)) < 1e-4,
+                "the cue sounds at the block's centre, not {position}"
+            );
+        }
+    }
 }
