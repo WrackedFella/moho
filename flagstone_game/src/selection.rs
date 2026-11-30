@@ -5,7 +5,6 @@ use moho_core::pointer::Ray;
 
 pub use crate::pawn::PawnId;
 
-/// The one pawn in use today.
 pub const PLAYER_PAWN: PawnId = PawnId(0);
 
 /// Half extents of the pawn's box: the character capsule's footprint and height.

@@ -7,7 +7,7 @@ use crate::pickups::PickupFeed;
 use crate::raycast;
 use crate::tools::{STARTING_TOOL, ToolId};
 
-/// Which pawn. One value is in use today, `selection::PLAYER_PAWN`.
+/// Which pawn.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PawnId(pub u32);
 
