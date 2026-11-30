@@ -25,13 +25,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  publish:
-    name: Publish
+  # The snapshot is published without the Pages environment, so a held or failed deploy
+  # never stops the JSON from reaching the data branch.
+  snapshot:
+    name: Snapshot
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -62,5 +61,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: out
+
+  deploy:
+    name: Deploy page
+    needs: snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@v4
