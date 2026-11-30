@@ -51,7 +51,7 @@ pub struct MarkStyle {
 }
 
 /// How far a mark floats off its surface along the normal, so it does not z-fight.
-pub const MARK_OFFSET: f32 = 0.01;
+const MARK_OFFSET: f32 = 0.01;
 
 /// Live-effect cap per effects quality, indexed like `QUALITY_NAMES`.
 const CAPS: [usize; 5] = [0, 32, 64, 128, 256];
