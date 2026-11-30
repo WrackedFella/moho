@@ -1377,7 +1377,8 @@ impl SearchlightSim {
     }
 
     /// Moves the player's spread by how fast they ran this tick, against the unleaned walking
-    /// speed.
+    /// speed, and remembers the stance the body last came to rest in (a reversed leg leaves the
+    /// engine's `from` at the in-between stance, so the cone reads this instead).
     fn step_accuracy(&mut self, dt: f32) {
         let state = self.player();
         let ground_speed = Vec3::new(state.velocity.x, 0.0, state.velocity.z).length();
