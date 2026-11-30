@@ -30,11 +30,15 @@ defaults:
     shell: bash
 
 jobs:
-  # Chooses the OS matrix: Linux for dev and feature branches, all three for main and manual runs.
-  # Also decides whether a PR touches code: docs-only PRs (Markdown, wiki/, _todo/) skip the
-  # gate's and mutants' steps. The jobs still run and pass, since their checks are required.
-  plan:
-    name: Plan
+  # Licenses, advisories, sources, and first the plan the other jobs read. Its own job so a new
+  # advisory doesn't mask gate results: they run even when this fails.
+  #
+  # The plan chooses the OS matrix (Linux for dev and feature branches, all three for main and
+  # manual runs) and whether a PR touches code: docs-only PRs (Markdown, wiki/, _todo/) skip the
+  # gate's and mutants' steps, whose jobs still run and pass since their checks are required.
+  # Only an explicit `code=false` skips them, so a plan that failed runs everything it can.
+  deny:
+    name: Deny
     runs-on: ubuntu-latest
     outputs:
       os: ${{ steps.os.outputs.os }}
@@ -65,26 +69,35 @@ jobs:
             echo 'multi_os=true' >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
+        with:
+          tool: just,cargo-deny
+
+      - run: just deny
+
   # `just check`: fmt, clippy, nextest, doctests, comment refs, layering. The same gate agents run.
   gate:
     name: Gate (${{ matrix.os }})
-    needs: plan
+    needs: deny
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        os: ${{ fromJSON(needs.deny.outputs.os) }}
     steps:
       # Full history: comment-refs diffs against the merge-base with MOHO_BASE.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         with:
           fetch-depth: 0
 
       - name: Install system deps (Linux)
         timeout-minutes: 5
-        if: runner.os == 'Linux' && needs.plan.outputs.code == 'true'
+        if: runner.os == 'Linux' && needs.deny.outputs.code != 'false'
         run: |
           { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
@@ -92,34 +105,50 @@ jobs:
             pkg-config libudev-dev libasound2-dev libssl-dev
 
       - name: Install pinned Rust toolchain
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         run: rustup toolchain install
 
+      # Git for Windows 2.56.1(2) on the windows-latest image no longer ships unzip, which this
+      # install-action pin needs for zip assets such as just; the shim does what install-action
+      # v2.91+ does itself (runner-images#15504). Drop it when the action is bumped at milestone close.
+      - name: Provide unzip via 7-Zip (Windows)
+        if: runner.os == 'Windows' && needs.deny.outputs.code != 'false'
+        run: |
+          shim_dir="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$shim_dir"
+          cat > "$shim_dir/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          # install-action calls `unzip -q <archive>`; the archive is the last argument.
+          exec 7z x -tzip -y -bso0 -bsp0 -- "${!#}"
+          SHIM
+          chmod +x "$shim_dir/unzip"
+          cygpath -w "$shim_dir" >> "$GITHUB_PATH"
+
       - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         with:
           tool: just,cargo-nextest
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         with:
           shared-key: gate-${{ matrix.os }}
           cache-on-failure: true
 
       - run: just check
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
 
   # Skipped on a single-OS plan: nothing to compare.
   replay-hashes:
     name: Replay hashes (${{ matrix.os }})
-    needs: plan
-    if: needs.plan.outputs.multi_os == 'true'
+    needs: deny
+    if: ${{ !cancelled() && needs.deny.outputs.multi_os == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(needs.plan.outputs.os) }}
+        os: ${{ fromJSON(needs.deny.outputs.os) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -154,6 +183,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
+          retention-days: 14
           name: replay-hashes-${{ matrix.os }}
           path: ${{ runner.temp }}/replay-hashes
           if-no-files-found: ignore
@@ -161,8 +191,8 @@ jobs:
   # A disagreement or a missing platform is reported in the run summary, never a failure.
   replay-compare:
     name: Replay hash comparison
-    needs: [plan, replay-hashes]
-    if: always() && needs.plan.outputs.multi_os == 'true'
+    needs: [deny, replay-hashes]
+    if: always() && needs.deny.outputs.multi_os == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -178,42 +208,29 @@ jobs:
       # Tee to the log too, for readers (and agents) that only see job logs.
       - name: Compare
         env:
-          OS_LIST: ${{ needs.plan.outputs.os }}
+          OS_LIST: ${{ needs.deny.outputs.os }}
         run: |
           mkdir -p replay-hashes # absent when no platform uploaded, so all are reported missing
           mapfile -t platforms < <(jq -r '.[]' <<< "$OS_LIST")
           scripts/compare-replay-hashes.sh replay-hashes "${platforms[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  # Licenses, advisories, sources. Separate so a new advisory doesn't mask gate results.
-  deny:
-    name: Deny
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
-        with:
-          tool: just,cargo-deny
-
-      - run: just deny
-
   # Mutation-tests the domain code this PR changes (CLAUDE.md's domain paths; glue is left to
-  # the weekly full run). A survivor fails the check: the new tests don't prove behavior.
+  # the nightly slice). A survivor fails the check: the new tests don't prove behavior.
   mutants:
     name: Mutants (diff)
-    needs: plan
-    if: github.event_name == 'pull_request' && (github.base_ref == 'dev' || startsWith(github.base_ref, 'feature/'))
+    needs: deny
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && (github.base_ref == 'dev' || startsWith(github.base_ref, 'feature/')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         with:
           fetch-depth: 0
 
       - name: Install system deps
         timeout-minutes: 5
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         run: |
           { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
@@ -221,22 +238,25 @@ jobs:
             pkg-config libudev-dev libasound2-dev libssl-dev
 
       - name: Install pinned Rust toolchain
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         run: rustup toolchain install
 
       - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         with:
-          tool: just,cargo-nextest,cargo-mutants
+          tool: just,cargo-nextest
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
         with:
           shared-key: mutants
           cache-on-failure: true
 
+      - run: bash scripts/install-cargo-mutants.sh
+        if: needs.deny.outputs.code != 'false'
+
       - run: just mutants
-        if: needs.plan.outputs.code == 'true'
+        if: needs.deny.outputs.code != 'false'
 
       - name: Summarize
         if: always()
@@ -249,65 +269,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
+          retention-days: 14
           name: mutants-out
           path: mutants.out
           if-no-files-found: ignore
-
-  # Informational: LCOV report as an artifact once changes land.
-  coverage:
-    name: Coverage
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install system deps
-        timeout-minutes: 5
-        run: |
-          { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-            pkg-config libudev-dev libasound2-dev libssl-dev
-
-      - name: Install pinned Rust toolchain
-        run: rustup toolchain install --component llvm-tools-preview
-
-      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
-        with:
-          tool: just,cargo-nextest,cargo-llvm-cov
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: coverage
-          cache-on-failure: true
-
-      - run: just cov
-
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: lcov
-          path: lcov.info
-
-  bench:
-    name: Benchmarks
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install system deps
-        timeout-minutes: 5
-        run: |
-          { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
-            pkg-config libudev-dev libasound2-dev
-
-      - name: Install pinned Rust toolchain
-        run: rustup toolchain install
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          shared-key: bench
-
-      - run: cargo bench --bench event_bus_bench -- --output-format bencher
