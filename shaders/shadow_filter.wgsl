@@ -1,4 +1,5 @@
-// Shadow-map lookup: projection into a cascade layer and the fixed-grid PCF filter.
+// Shadow-map lookup: projection into a cascade layer, then the fixed-grid PCF filter (Low, Medium)
+// or the blocker search and penumbra-sized filter (High, Ultra).
 // Every pixel uses the same tap pattern, so the filter adds no noise and an edge does not crawl.
 
 // Widest filter radius in texels; `metadata.z` is clamped to it.

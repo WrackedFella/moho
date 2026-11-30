@@ -61,7 +61,7 @@ impl ToneMapGpu {
     }
 }
 
-/// GPU-visible cascaded shadow block: sun layers 0-3, moon layers 4-5. Total size: 496 bytes.
+/// GPU-visible cascaded shadow block: sun layers 0-3, moon layers 4-5. Total size: 544 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Pod, Zeroable)]
 pub struct ShadowGpu {
