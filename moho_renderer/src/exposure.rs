@@ -454,4 +454,74 @@ mod tests {
 
         assert_eq!(auto.ev().to_bits(), before.to_bits());
     }
+
+    #[test]
+    fn meter_of_one_in_range_bin_is_that_bins_centre() {
+        let h = histogram(&[(32, 1000)]);
+
+        let metered = meter(&h).expect("pixels present");
+
+        assert!((metered - bin_centre_log2(32)).abs() < 1e-4, "{metered}");
+    }
+
+    #[test]
+    fn meter_of_only_the_below_range_bin_is_below_the_range() {
+        let h = histogram(&[(0, 1000)]);
+
+        let metered = meter(&h).expect("pixels present");
+
+        assert!(metered < HISTOGRAM_MIN_LOG2, "{metered}");
+    }
+
+    #[test]
+    fn meter_with_counts_near_u32_max_does_not_overflow() {
+        let h = histogram(&[(20, u32::MAX - 1), (40, u32::MAX - 2)]);
+
+        let metered = meter(&h).expect("pixels present");
+
+        assert!(
+            metered.is_finite() && metered >= bin_centre_log2(20) && metered <= bin_centre_log2(40),
+            "{metered}"
+        );
+    }
+
+    #[test]
+    fn non_finite_observation_does_not_consume_the_first_snap() {
+        let settings = ExposureSettings::default();
+        let mut auto = AutoExposure::new(settings);
+
+        auto.observe(f32::INFINITY, Duration::from_millis(16));
+        auto.observe(metered_for(&settings, 1.5), Duration::from_millis(16));
+
+        assert!((auto.ev() - 1.5).abs() < 1e-5, "{}", auto.ev());
+    }
+
+    #[test]
+    fn settings_change_before_any_observation_snaps_to_the_new_target() {
+        let mut auto = AutoExposure::new(ExposureSettings::default());
+        let new = ExposureSettings {
+            target: 0.36,
+            ..ExposureSettings::default()
+        };
+        let metered = 0.36f32.log2() - 1.0;
+
+        auto.set_settings(new);
+        auto.observe(metered, Duration::from_millis(16));
+
+        assert!((auto.ev() - 1.0).abs() < 1e-5, "{}", auto.ev());
+    }
+
+    #[test]
+    fn zero_adaptation_time_reaches_the_goal_in_one_frame() {
+        let settings = ExposureSettings {
+            adaptation_time: Duration::ZERO,
+            ..wide()
+        };
+        let mut auto = settled_at(settings, 1.0);
+
+        auto.observe(metered_for(&settings, -3.0), Duration::from_millis(16));
+
+        assert!(auto.ev().is_finite());
+        assert!((auto.ev() - -3.0).abs() < 1e-5, "{}", auto.ev());
+    }
 }
