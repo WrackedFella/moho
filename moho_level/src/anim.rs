@@ -173,6 +173,12 @@ impl Clip {
         }
         parts
     }
+
+    /// As [`Clip::locals_at`], with each channel's average over the loop in place of its
+    /// sample.
+    pub(crate) fn mean_locals(&self, nodes: &[ModelNode]) -> Vec<Option<(Vec3, Quat, Vec3)>> {
+        vec![None; nodes.len()]
+    }
 }
 
 /// Each node's model-space transform in walk order: the posed counterpart of
@@ -656,6 +662,11 @@ impl Animator {
             Some(feet) => feet::plant(model, pose, feet, self.targets, self.weight),
             None => pose,
         }
+    }
+
+    /// The steady pose: the pose with each looping base clip replaced by its average.
+    pub fn steady_pose(&self, model: &Model) -> Pose {
+        self.base.pose(model)
     }
 
     /// The turn about the side axis for the shares; both pose paths use it. The look term is
@@ -1517,6 +1528,149 @@ mod tests {
 
         assert!(angle.is_finite(), "{angle}");
         assert_eq!(angle, 0.0);
+    }
+
+    /// The `(scale, rotation, translation)` average of the only targeted node of `clip`.
+    fn mean_of(clip: &Clip) -> (Vec3, Quat, Vec3) {
+        let model = model_with(Vec::new());
+        clip.mean_locals(model.nodes())
+            .into_iter()
+            .next()
+            .flatten()
+            .expect("the clip targets node 0")
+    }
+
+    #[test]
+    fn channel_average_of_a_ramp_is_the_mean_of_64_samples_over_the_half_open_loop() {
+        let averaged = mean_of(&ramp());
+
+        // Samples at 4 * i / 64 for i in 0..64 average to 4 * 31.5 / 64; the loop's end,
+        // which is its start again, is not sampled.
+        assert_near(averaged.2.x, 1.96875);
+        assert_eq!(averaged.2.y, 0.0);
+        assert_eq!(averaged.2.z, 0.0);
+    }
+
+    #[test]
+    fn rotation_average_ignores_quaternion_sign() {
+        let q = Quat::from_rotation_y(0.7);
+        let alternating = clip(
+            "flip",
+            vec![channel(
+                Interpolation::Step,
+                Track::Rotation {
+                    times: vec![0.0, 0.25, 0.5, 0.75, 1.0],
+                    values: vec![q, -q, q, -q, q],
+                },
+            )],
+        );
+
+        let (_, rotation, _) = mean_of(&alternating);
+
+        assert!(rotation.abs_diff_eq(q, 1e-6), "{rotation:?} != {q:?}");
+    }
+
+    #[test]
+    fn rotation_average_of_opposite_signed_first_sample_keeps_the_first_samples_sign() {
+        let q = Quat::from_rotation_x(0.4);
+        let negated_first = clip(
+            "flip",
+            vec![channel(
+                Interpolation::Step,
+                Track::Rotation {
+                    times: vec![0.0, 0.5, 1.0],
+                    values: vec![-q, q, -q],
+                },
+            )],
+        );
+
+        let (_, rotation, _) = mean_of(&negated_first);
+
+        assert!(rotation.abs_diff_eq(-q, 1e-6), "{rotation:?} != {:?}", -q);
+    }
+
+    #[test]
+    fn zero_duration_clip_averages_its_one_value() {
+        let rotation = Quat::from_rotation_z(0.3);
+        let still = clip(
+            "still",
+            vec![
+                channel(
+                    Interpolation::Step,
+                    Track::Translation {
+                        times: vec![0.0],
+                        values: vec![Vec3::new(1.0, 2.0, 3.0)],
+                    },
+                ),
+                channel(
+                    Interpolation::Step,
+                    Track::Rotation {
+                        times: vec![0.0],
+                        values: vec![rotation],
+                    },
+                ),
+                channel(
+                    Interpolation::Step,
+                    Track::Scale {
+                        times: vec![0.0],
+                        values: vec![Vec3::new(2.0, 3.0, 4.0)],
+                    },
+                ),
+            ],
+        );
+
+        let (scale, mean_rotation, translation) = mean_of(&still);
+
+        assert_eq!(still.duration(), 0.0);
+        assert_eq!(translation, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(scale, Vec3::new(2.0, 3.0, 4.0));
+        assert!(
+            mean_rotation.abs_diff_eq(rotation, 1e-6),
+            "{mean_rotation:?} != {rotation:?}"
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn channel_average_of_a_constant_track_is_that_value(
+            translation in prop::array::uniform3(-1000_i16..1000),
+            scale in prop::array::uniform3(1_i16..1000),
+            axis in prop::array::uniform3(-1.0_f32..1.0),
+            angle in -3.0_f32..3.0,
+            end in 0.1_f32..9.0,
+        ) {
+            // Sixteenths keep the 64-term sum exact, so the translation must come back exactly.
+            let translation = Vec3::from(translation.map(|v| f32::from(v) / 16.0));
+            let scale = Vec3::from(scale.map(|v| f32::from(v) / 16.0));
+            let rotation =
+                Quat::from_axis_angle(Vec3::from(axis).try_normalize().unwrap_or(Vec3::X), angle);
+            let held = clip(
+                "held",
+                vec![
+                    channel(
+                        Interpolation::Linear,
+                        Track::Translation { times: vec![0.0, end], values: vec![translation; 2] },
+                    ),
+                    channel(
+                        Interpolation::Linear,
+                        Track::Scale { times: vec![0.0, end], values: vec![scale; 2] },
+                    ),
+                    channel(
+                        Interpolation::Linear,
+                        Track::Rotation { times: vec![0.0, end], values: vec![rotation; 2] },
+                    ),
+                ],
+            );
+
+            let (mean_scale, mean_rotation, mean_translation) = mean_of(&held);
+
+            prop_assert_eq!(mean_translation, translation);
+            prop_assert_eq!(mean_scale, scale);
+            prop_assert!(
+                mean_rotation.abs_diff_eq(rotation, 1e-6),
+                "{mean_rotation:?} != {rotation:?}"
+            );
+        }
     }
 
     proptest! {

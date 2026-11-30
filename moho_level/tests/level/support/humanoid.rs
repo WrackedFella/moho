@@ -1,7 +1,7 @@
 //! A hand-built humanoid written as glTF from code: the sixteen mannequin bones in a
 //! tree, one extra node (`ik_hand_gun`) under `hand_r`, a skinned triangle over all
 //! sixteen bones with identity inverse binds, and the clips `walk` and `crouch` (plus
-//! `reload`, `idle`, `lean` and `stand` when the spec asks for them, and the sole nodes
+//! `reload`, `idle`, `lean`, `stand` and `bob` when the spec asks for them, and the sole nodes
 //! `sole_l` and `sole_r` under the feet).
 //!
 //! Made for this repository from the numbers below; there is no third-party source and
@@ -113,7 +113,24 @@ pub struct HumanoidSpec {
     pub tilted_rest: bool,
     /// Writes `pelvis` with a uniform scale of 0.01, so every bone below it has a scaled ancestor.
     pub scaled_pelvis: bool,
+    /// Adds the `bob` clip last: it loops over `BOB_DURATION` seconds, the pelvis rising
+    /// `BOB_RISE` and falling back twice and swaying `BOB_SWAY` to each side of rest on X once,
+    /// and `spine_01` pitching `BOB_PITCH_DEGREES` either way about +X once, so the head moves
+    /// through both a translation and a rotation of the clip.
+    pub bob: bool,
 }
+
+/// `bob` loops over this many seconds.
+pub const BOB_DURATION: f32 = 1.0;
+
+/// How far `bob` lifts the pelvis above its rest, at the top of each of its two bounces.
+pub const BOB_RISE: f32 = 0.04;
+
+/// How far `bob` sways the pelvis to each side of its rest on X.
+pub const BOB_SWAY: f32 = 0.02;
+
+/// How far `bob` pitches `spine_01` either way about +X, in degrees.
+pub const BOB_PITCH_DEGREES: f32 = 3.0;
 
 /// How far the `spine_twist` clip turns `spine_01` about +Y, in radians.
 pub const SPINE_01_TWIST: f32 = 0.2;
@@ -529,6 +546,38 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
             "samplers": [{ "input": input, "output": output, "interpolation": "LINEAR" }],
             "channels": [
                 { "sampler": 0, "target": { "node": file(position_of("spine_01")), "path": "rotation" } },
+            ],
+        }));
+    }
+
+    if spec.bob {
+        let times = [0.0, 0.25, 0.5, 0.75, BOB_DURATION];
+        let rest = NODES[PELVIS].2;
+        let rise = rest[1] + BOB_RISE;
+        let pelvis = [
+            [rest[0], rest[1], rest[2]],
+            [rest[0] + BOB_SWAY, rise, rest[2]],
+            [rest[0], rest[1], rest[2]],
+            [rest[0] - BOB_SWAY, rise, rest[2]],
+            [rest[0], rest[1], rest[2]],
+        ]
+        .concat();
+        let pitch = BOB_PITCH_DEGREES.to_radians();
+        let spine: Vec<f32> = [0.0, pitch, 0.0, -pitch, 0.0]
+            .iter()
+            .flat_map(|&angle| Quat::from_rotation_x(angle).to_array())
+            .collect();
+        let (pelvis_in, pelvis_out) = blob.keys(&times, &pelvis, "VEC3", 3);
+        let (spine_in, spine_out) = blob.keys(&times, &spine, "VEC4", 4);
+        animations.push(json!({
+            "name": "bob",
+            "samplers": [
+                { "input": pelvis_in, "output": pelvis_out, "interpolation": "LINEAR" },
+                { "input": spine_in, "output": spine_out, "interpolation": "LINEAR" },
+            ],
+            "channels": [
+                { "sampler": 0, "target": { "node": file(PELVIS), "path": "translation" } },
+                { "sampler": 1, "target": { "node": file(position_of("spine_01")), "path": "rotation" } },
             ],
         }));
     }

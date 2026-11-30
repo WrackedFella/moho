@@ -1,9 +1,10 @@
 //! A character's eye read from its posed body: a pivot node plus an offset turned by the view.
 
 use std::f32::consts::FRAC_PI_2;
+use std::num::NonZeroU32;
 
 use glam::{Affine3A, Quat, Vec3};
-use moho_level::anim::{AimLink, Animator, ClipPlayer, Eye, Playback, Pose};
+use moho_level::anim::{AimLink, Animator, ClipPlayer, Eye, Playback, Pose, Region};
 use moho_level::{Model, load_model};
 use tempfile::TempDir;
 
@@ -274,6 +275,352 @@ fn eye_offset_is_turned_by_view_pitch_down_forward_and_down() {
         1e-4,
         "eye - head",
     );
+}
+
+fn load_bob_with(reload: bool) -> (TempDir, Model) {
+    let spec = HumanoidSpec {
+        extra_spine: 2,
+        bob: true,
+        soles: true,
+        reload,
+        ..HumanoidSpec::default()
+    };
+    let (dir, path) = write_humanoid(&spec);
+    let model = load_model(&path).expect("humanoid loads");
+    (dir, model)
+}
+
+fn load_bob() -> (TempDir, Model) {
+    load_bob_with(false)
+}
+
+/// A character looping the `bob` clip with the aim chain set.
+fn bobbing(model: &Model) -> Animator {
+    let mut animator = playing(model, "bob", Playback::Loop);
+    animator.set_aim_chain(chain(model));
+    animator
+}
+
+fn steady_eye_of(animator: &Animator, model: &Model, view: Quat) -> Vec3 {
+    head_eye(model).point(
+        animator.steady_pose(model).nodes(),
+        Affine3A::IDENTITY,
+        view,
+    )
+}
+
+fn posed_eye_of(animator: &Animator, model: &Model, view: Quat) -> Vec3 {
+    head_eye(model).point(animator.pose(model).nodes(), Affine3A::IDENTITY, view)
+}
+
+/// `(steady, posed)` eyes on every tick of one bob cycle (60 ticks at 60 Hz).
+fn eyes_over_a_cycle(animator: &mut Animator, model: &Model, view: Quat) -> Vec<(Vec3, Vec3)> {
+    (0..60)
+        .map(|_| {
+            animator.advance(model, TICK);
+            (
+                steady_eye_of(animator, model, view),
+                posed_eye_of(animator, model, view),
+            )
+        })
+        .collect()
+}
+
+/// Largest minus smallest value of `axis` over `points`.
+fn range(points: impl Iterator<Item = Vec3>, axis: impl Fn(Vec3) -> f32) -> f32 {
+    let values: Vec<f32> = points.map(axis).collect();
+    let high = values.iter().copied().fold(f32::MIN, f32::max);
+    let low = values.iter().copied().fold(f32::MAX, f32::min);
+    high - low
+}
+
+/// A bobbing character a quarter of a cycle in, the pelvis near its first peak: its steady and
+/// posed eyes, which differ.
+fn steady_and_posed_a_quarter_in() -> (Vec3, Vec3) {
+    let (_dir, model) = load_bob();
+    let mut animator = bobbing(&model);
+    for _ in 0..15 {
+        animator.advance(&model, TICK);
+    }
+    let level = view(0.0, 0.0);
+    let (steady, posed) = (
+        steady_eye_of(&animator, &model, level),
+        posed_eye_of(&animator, &model, level),
+    );
+    assert!(
+        steady.distance(posed) > 0.01,
+        "the clip moves the eye: steady {steady:?}, posed {posed:?}"
+    );
+    (steady, posed)
+}
+
+#[test]
+fn bobbed_at_share_0_is_the_steady_eye_exactly() {
+    let (steady, posed) = steady_and_posed_a_quarter_in();
+
+    let drawn = Eye::bobbed(steady, posed, 0.0);
+
+    assert_eq!(drawn, steady);
+}
+
+#[test]
+fn bobbed_at_share_one_half_is_half_way() {
+    let (steady, posed) = steady_and_posed_a_quarter_in();
+
+    let drawn = Eye::bobbed(steady, posed, 0.5);
+
+    assert_near(drawn, (steady + posed) * 0.5, 1e-6, "half way");
+}
+
+#[test]
+fn bobbed_at_share_1_is_the_posed_eye_exactly() {
+    let (steady, posed) = steady_and_posed_a_quarter_in();
+
+    let drawn = Eye::bobbed(steady, posed, 1.0);
+
+    assert_eq!(drawn, posed);
+}
+
+#[test]
+fn steady_eye_height_varies_under_1_mm_over_a_bob_cycle() {
+    let (_dir, model) = load_bob();
+    let mut animator = bobbing(&model);
+
+    let eyes = eyes_over_a_cycle(&mut animator, &model, view(0.0, 0.0));
+
+    let drawn = eyes
+        .iter()
+        .map(|&(steady, posed)| Eye::bobbed(steady, posed, 0.0));
+    assert!(
+        range(drawn, |p| p.y) <= 1e-3,
+        "the share-0 eye bobs {} m",
+        range(eyes.iter().map(|e| e.0), |p| p.y)
+    );
+    assert!(
+        range(eyes.iter().map(|e| e.1), |p| p.y) > 0.03,
+        "the posed eye must bob more than 30 mm for this to prove anything"
+    );
+}
+
+#[test]
+fn steady_eye_moves_under_1_mm_over_a_bob_cycle_at_aim_minus_45_look_minus_35() {
+    let aim = -45.0_f32.to_radians();
+    let look = -35.0_f32.to_radians();
+    for yaw in [0.0, 30.0_f32.to_radians()] {
+        let (_dir, model) = load_bob();
+        let mut animator = bobbing(&model);
+        animator.set_aim_pitch(aim);
+        animator.set_look_pitch(look);
+        animator.set_aim_yaw(yaw);
+
+        let eyes = eyes_over_a_cycle(&mut animator, &model, view(yaw, aim + look));
+
+        let steady = || eyes.iter().map(|e| e.0);
+        for (name, axis) in [
+            ("x", (|p: Vec3| p.x) as fn(Vec3) -> f32),
+            ("y", |p| p.y),
+            ("z", |p| p.z),
+        ] {
+            assert!(
+                range(steady(), axis) <= 1e-3,
+                "yaw {yaw}: the steady eye moves {} m along {name}",
+                range(steady(), axis)
+            );
+        }
+        let first = eyes[0].1;
+        let posed_travel = eyes
+            .iter()
+            .map(|e| e.1.distance(first))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            posed_travel > 0.03,
+            "yaw {yaw}: the posed eye must move more than 30 mm, moved {posed_travel}"
+        );
+    }
+}
+
+#[test]
+fn steady_eye_follows_the_crouch_clip_down() {
+    let (_dir, model) = load_bob();
+    let mut animator = playing(&model, "crouch", Playback::Once);
+    animator.set_aim_chain(chain(&model));
+    animator.set_aim_pitch(-0.4);
+    animator.set_look_pitch(-0.3);
+    let level = view(0.0, -0.7);
+    let standing = steady_eye_of(&animator, &model, level);
+    let mut heights = vec![standing.y];
+
+    for tick in 0..31 {
+        animator.advance(&model, TICK);
+        let steady = steady_eye_of(&animator, &model, level);
+        assert_near(
+            steady,
+            posed_eye_of(&animator, &model, level),
+            1e-6,
+            &format!("tick {tick}: steady is posed"),
+        );
+        heights.push(steady.y);
+    }
+
+    assert!(
+        heights.windows(2).all(|pair| pair[1] <= pair[0]),
+        "the eye only goes down: {heights:?}"
+    );
+    let crouched = steady_eye_of(&animator, &model, level);
+    assert_near(
+        standing - crouched,
+        Vec3::new(0.0, CROUCH_DROP, 0.0),
+        1e-5,
+        "drop from standing",
+    );
+}
+
+/// An independent run of the bob: its own load, the angles changed on several ticks, the
+/// steady eye at tick 130.
+fn steady_eye_at_tick_130() -> (Vec3, Vec3) {
+    let (_dir, model) = load_bob();
+    let mut animator = bobbing(&model);
+    let mut aim = 0.0;
+    let mut look = 0.0;
+    let mut yaw = 0.0;
+    let mut eye = Vec3::ZERO;
+    let mut later = Vec3::ZERO;
+    for tick in 0..=145 {
+        animator.advance(&model, TICK);
+        match tick {
+            10 => aim = 0.3,
+            40 => (aim, look) = (-0.7, -0.5),
+            75 => yaw = 0.9,
+            110 => (aim, look, yaw) = (-0.2, -0.9, -0.4),
+            _ => {}
+        }
+        animator.set_aim_pitch(aim);
+        animator.set_look_pitch(look);
+        animator.set_aim_yaw(yaw);
+        if tick == 130 {
+            eye = steady_eye_of(&animator, &model, view(yaw, aim + look));
+        }
+        if tick == 145 {
+            later = steady_eye_of(&animator, &model, view(yaw, aim + look));
+        }
+    }
+    (eye, later)
+}
+
+#[test]
+fn two_runs_read_bit_equal_steady_eyes_at_tick_130() {
+    let (first, first_later) = steady_eye_at_tick_130();
+    let (second, _) = steady_eye_at_tick_130();
+
+    assert_near(
+        first_later,
+        first,
+        1e-5,
+        "the same angles 15 ticks later, a quarter of a bob on",
+    );
+    assert_eq!(first.x.to_bits(), second.x.to_bits());
+    assert_eq!(first.y.to_bits(), second.y.to_bits());
+    assert_eq!(first.z.to_bits(), second.z.to_bits());
+    assert!(first.is_finite());
+    assert!(first.length() > 1.0, "the eye is read");
+}
+
+fn bits(pose: &Pose) -> Vec<[u32; 12]> {
+    pose.nodes()
+        .iter()
+        .map(|m: &Affine3A| m.to_cols_array().map(f32::to_bits))
+        .collect()
+}
+
+#[test]
+fn steady_pose_of_a_once_base_clip_is_the_pose() {
+    let (_dir, model) = load_bob();
+    let mut animator = playing(&model, "crouch", Playback::Once);
+    animator.set_aim_chain(chain(&model));
+    animator.set_aim_pitch(-0.4);
+    animator.set_look_pitch(-0.3);
+    animator.set_aim_yaw(0.5);
+
+    for _ in 0..20 {
+        animator.advance(&model, TICK);
+        assert_eq!(
+            bits(&animator.steady_pose(&model)),
+            bits(&animator.pose(&model))
+        );
+    }
+}
+
+#[test]
+fn steady_pose_of_a_ticks_base_clip_is_the_pose() {
+    let (_dir, model) = load_bob();
+    let ticks = NonZeroU32::new(60).expect("60 is positive");
+    let mut animator = playing(&model, "bob", Playback::Ticks(ticks));
+    animator.set_aim_chain(chain(&model));
+    animator.set_aim_pitch(-0.4);
+    animator.set_aim_yaw(0.5);
+
+    for _ in 0..20 {
+        animator.advance(&model, TICK);
+        assert_eq!(
+            bits(&animator.steady_pose(&model)),
+            bits(&animator.pose(&model))
+        );
+    }
+}
+
+#[test]
+fn steady_pose_keeps_an_upper_body_actions_motion() {
+    let (_dir, model) = load_bob_with(true);
+    let spine = node_named(&model, "spine_01");
+    let mut animator = bobbing(&model);
+    animator
+        .play_action(&model, "reload", Playback::Once, Region::From(spine))
+        .expect("the clip and node exist");
+    for _ in 0..90 {
+        animator.advance(&model, TICK);
+    }
+    let steady = animator.steady_pose(&model);
+    let posed = animator.pose(&model);
+    let rest = model.rest_pose();
+    let relative = |pose: &Pose, node: usize| pose.nodes()[spine].inverse() * pose.nodes()[node];
+
+    let mut region = 0;
+    for node in 0..model.nodes().len() {
+        if node == spine || is_below(&model, node, spine) {
+            region += 1;
+            let (kept, expected) = (relative(&steady, node), relative(&posed, node));
+            assert!(
+                kept.abs_diff_eq(expected, 1e-5),
+                "node {node}: {kept:?} != {expected:?}"
+            );
+        }
+    }
+
+    let hand = node_named(&model, "hand_r");
+    assert!(region > 5, "the region holds the arm and the head");
+    assert!(
+        !relative(&steady, hand).abs_diff_eq(relative(&rest, hand), 0.05),
+        "the reload moves the hand from its rest"
+    );
+    let pelvis = node_named(&model, "pelvis");
+    assert!(
+        steady.nodes()[pelvis]
+            .translation
+            .distance(posed.nodes()[pelvis].translation)
+            > 0.01,
+        "outside the region the base is averaged"
+    );
+}
+
+fn is_below(model: &Model, node: usize, ancestor: usize) -> bool {
+    let mut current = model.nodes()[node].parent;
+    while let Some(parent) = current {
+        if parent == ancestor {
+            return true;
+        }
+        current = model.nodes()[parent].parent;
+    }
+    false
 }
 
 #[test]

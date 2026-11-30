@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use glam::{Affine3A, Quat, Vec3};
 use moho_level::Assembly;
-use moho_level::anim::{AimLink, Animator, ClipPlayer, Feet, FootTarget, Leg, Playback, Pose};
+use moho_level::anim::{AimLink, Animator, ClipPlayer, Eye, Feet, FootTarget, Leg, Playback, Pose};
 use moho_level::humanoid::{Bone, Humanoid};
 use moho_level::{Model, load_model};
 use moho_physics::{HitTag, HitVolume};
@@ -217,6 +217,74 @@ fn the_pelvis_lowers_to_the_lower_target_and_both_soles_land() {
     assert_near(origin(&pose, feet.pelvis), lowered, "pelvis");
     assert_near(origin(&pose, feet.left.sole), left, "left sole");
     assert_near(origin(&pose, feet.right.sole), right, "right sole");
+}
+
+fn load_bob() -> (TempDir, Model) {
+    load_with(&HumanoidSpec {
+        extra_spine: 2,
+        bob: true,
+        soles: true,
+        ..HumanoidSpec::default()
+    })
+}
+
+/// The eye on the head, level, read from the steady pose.
+fn steady_eye(animator: &Animator, model: &Model) -> Vec3 {
+    let eye = Eye {
+        pivot: node_named(model, "head"),
+        offset: Vec3::new(0.0, 0.08, 0.10),
+    };
+    eye.point(
+        animator.steady_pose(model).nodes(),
+        Affine3A::IDENTITY,
+        Quat::IDENTITY,
+    )
+}
+
+/// Every tick of one bob cycle: the steady eye with both soles' targets `below` metres under
+/// their posed soles, less the steady eye with no targets, at `weight`.
+fn steady_eye_lowering(weight: f32, below: f32) -> Vec<Vec3> {
+    let (_dir, model) = load_bob();
+    let feet = feet_for(&model, 0.3);
+    let mut unplanted = playing(&model, "bob");
+    let mut lowerings = Vec::new();
+    for _ in 0..60 {
+        unplanted.advance(&model, TICK);
+        let posed = unplanted.pose(&model);
+        let under =
+            |sole: usize| target(origin(&posed, sole) - Vec3::new(0.0, below, 0.0), Vec3::Y);
+        let planted = planting(
+            &unplanted,
+            feet,
+            Some(under(feet.left.sole)),
+            Some(under(feet.right.sole)),
+            weight,
+        );
+        lowerings.push(steady_eye(&unplanted, &model) - steady_eye(&planted, &model));
+    }
+    lowerings
+}
+
+#[test]
+fn steady_eye_drops_by_the_pelvis_drop() {
+    let lowerings = steady_eye_lowering(1.0, 0.1);
+
+    for (tick, lowering) in lowerings.iter().enumerate() {
+        assert_near(*lowering, Vec3::new(0.0, 0.1, 0.0), &format!("tick {tick}"));
+    }
+}
+
+#[test]
+fn steady_eye_drops_by_the_weighted_pelvis_drop() {
+    let lowerings = steady_eye_lowering(0.5, 0.1);
+
+    for (tick, lowering) in lowerings.iter().enumerate() {
+        assert_near(
+            *lowering,
+            Vec3::new(0.0, 0.05, 0.0),
+            &format!("tick {tick}"),
+        );
+    }
 }
 
 #[test]

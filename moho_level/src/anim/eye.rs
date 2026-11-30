@@ -29,6 +29,12 @@ impl Eye {
         );
         root.transform_point3(Vec3::from(nodes[self.pivot].translation)) + view * self.offset
     }
+
+    /// The drawn eye: `steady` plus `share` of the way to `posed`; see the tech spec.
+    pub fn bobbed(steady: Vec3, posed: Vec3, _share: f32) -> Vec3 {
+        let _ = steady;
+        posed
+    }
 }
 
 #[cfg(test)]
@@ -103,5 +109,34 @@ mod tests {
         let nodes = [Affine3A::IDENTITY, Affine3A::IDENTITY];
 
         eye.point(&nodes, Affine3A::IDENTITY, Quat::IDENTITY);
+    }
+
+    const STEADY: Vec3 = Vec3::new(1.0, 2.0, 3.0);
+    const POSED: Vec3 = Vec3::new(1.5, 1.0, 3.25);
+
+    #[test]
+    fn bobbed_clamps_share_outside_0_to_1() {
+        for below in [-0.5, -1.0, -1e6] {
+            assert_eq!(Eye::bobbed(STEADY, POSED, below), STEADY, "share {below}");
+        }
+        for above in [1.5, 2.0, 1e6] {
+            assert_eq!(Eye::bobbed(STEADY, POSED, above), POSED, "share {above}");
+        }
+    }
+
+    #[test]
+    fn bobbed_at_a_quarter_share_is_a_quarter_of_the_way_from_steady_to_posed() {
+        let eye = Eye::bobbed(STEADY, POSED, 0.25);
+
+        assert_near(eye, Vec3::new(1.125, 1.75, 3.0625));
+    }
+
+    #[test]
+    fn bobbed_at_the_ends_of_the_range_is_exactly_one_input_even_for_awkward_values() {
+        let steady = Vec3::new(0.1, 1.7, -3.3);
+        let posed = Vec3::new(0.7, 1.9, 2.9);
+
+        assert_eq!(Eye::bobbed(steady, posed, 0.0), steady);
+        assert_eq!(Eye::bobbed(steady, posed, 1.0), posed);
     }
 }
