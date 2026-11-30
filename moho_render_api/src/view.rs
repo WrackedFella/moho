@@ -215,6 +215,23 @@ mod tests {
     }
 
     #[test]
+    fn unprojecting_depth_zero_is_not_finite_but_the_sky_threshold_depth_is() {
+        // The ambient-occlusion shader skips depth at or below this; sky is cleared to 0.
+        const SKY_DEPTH: f32 = 0.0001;
+        let inverse = lens().projection(ASPECT).inverse();
+
+        let sky = inverse.project_point3(Vec3::new(0.3, -0.2, 0.0));
+        let at_threshold = inverse.project_point3(Vec3::new(0.3, -0.2, SKY_DEPTH));
+
+        assert!(!sky.is_finite(), "{sky:?}");
+        assert!(at_threshold.is_finite(), "{at_threshold:?}");
+        assert!(
+            (at_threshold.z + NEAR / SKY_DEPTH).abs() < 1.0,
+            "{at_threshold:?}"
+        );
+    }
+
+    #[test]
     fn the_projection_matches_the_golden_infinite_reversed_matrix() {
         // 45 degrees at 16:9 with a 0.1 m near plane, as the strategy camera draws.
         let golden = Mat4::from_cols_array_2d(&[

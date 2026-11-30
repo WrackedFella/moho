@@ -573,6 +573,34 @@ fn gtao_shader_parses_and_validates() {
 }
 
 #[test]
+fn gtao_skips_sky_at_the_centre_and_at_every_sample_on_one_threshold() {
+    let source = read_shader("gtao.wgsl");
+
+    let declared = source.matches("const SKY_DEPTH").count();
+    let centre_guard = source.matches("center_depth <= SKY_DEPTH").count();
+    let sample_guard = source.find("sample_depth <= SKY_DEPTH");
+    let sample_unproject = source.find("reconstruct_view_position(sample_uv, sample_depth)");
+    let neighbour_guards = source.matches("> SKY_DEPTH").count();
+
+    assert_eq!(declared, 1, "one threshold constant");
+    assert_eq!(centre_guard, 1, "the centre pixel is guarded");
+    assert_eq!(
+        source.matches("0.0001").count(),
+        1,
+        "the threshold literal is written once, in the constant"
+    );
+    assert_eq!(neighbour_guards, 2, "both normal neighbours are guarded");
+    let (guard, unproject) = (
+        sample_guard.expect("every sample is guarded on the threshold"),
+        sample_unproject.expect("the sample is unprojected"),
+    );
+    assert!(
+        guard < unproject,
+        "the sample guard comes before the sample is unprojected"
+    );
+}
+
+#[test]
 fn ssao_blur_shader_parses_and_validates() {
     validate_file("ssao_blur.wgsl", Capabilities::empty());
 }
