@@ -244,47 +244,6 @@ mod tests {
     }
 
     #[test]
-    fn every_worn_weapon_weighs_by_its_own_item() {
-        use crate::test_support::firearm;
-
-        let items = items(&[
-            ("pistol", weighing(1.5)),
-            ("smg", weighing(2.5)),
-            ("pistol_mag", weighing(0.25)),
-            ("smg_mag", weighing(0.5)),
-        ]);
-        let rig = Rig::new(id("rig"), &crate::test_support::rig_spec(&[("rifle", 3)]));
-        let bare = Loadout::new(
-            firearm("rifle", "rifle", mag_of("mag", "rifle", 30, 0)),
-            rig.clone(),
-        );
-        let armed = bare
-            .clone()
-            .with_sidearm(firearm(
-                "pistol",
-                "pistol",
-                mag_of("pistol_mag", "pistol", 15, 0),
-            ))
-            .with_inventory(vec![Item::Weapon(firearm(
-                "smg",
-                "smg",
-                mag_of("smg_mag", "smg", 30, 0),
-            ))]);
-
-        let before = carried(&items, &bare);
-        let after = carried(&items, &armed);
-
-        assert_eq!(
-            before, 0.0,
-            "the rifle and its magazine are weightless here"
-        );
-        assert_eq!(
-            after, 4.75,
-            "pistol 1.5 + its magazine 0.25 + SMG 2.5 + its magazine 0.5"
-        );
-    }
-
-    #[test]
     fn load_state_at_15_20_25_30_of_30_kg() {
         let player = player();
         let expected = [

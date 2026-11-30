@@ -1281,52 +1281,6 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
     }
 
     #[test]
-    fn a_sidearm_kit_entry_naming_a_long_gun_is_refused() {
-        let kits = "[start]\nrig = \"rig_chest\"\n\
-            weapons = { primary = { weapon = \"rifle\", magazine = \"mag_rifle\", round = \"round_ball\" }, \
-            sidearm = { weapon = \"rifle\", magazine = \"mag_rifle\", round = \"round_ball\" } }\n";
-        let (_dir, roots) = base_with(&items_toml(), kits);
-
-        let Err(error) = load(&roots, START_KIT_ID) else {
-            panic!("a rifle in the sidearm slot loaded");
-        };
-
-        assert!(
-            matches!(
-                &error,
-                KitLoadError::Kit {
-                    kit,
-                    source: KitError::WrongWeaponSlot { weapon, slot: "sidearm" },
-                } if kit == START_KIT_ID && *weapon == ItemId::new("rifle")
-            ),
-            "{error:?}"
-        );
-        let text = error.to_string();
-        assert!(text.contains("start") && text.contains("rifle"), "{text}");
-    }
-
-    #[test]
-    fn a_player_kit_with_no_primary_weapon_is_refused_at_load() {
-        let kits = "[start]\nrig = \"rig_chest\"\nweapons = {}\n";
-        let (_dir, roots) = base_with(&items_toml(), kits);
-
-        let Err(error) = load(&roots, START_KIT_ID) else {
-            panic!("a kit wearing no weapon loaded");
-        };
-
-        assert!(
-            matches!(
-                &error,
-                KitLoadError::Kit {
-                    source: KitError::NoPrimaryWeapon,
-                    ..
-                }
-            ),
-            "{error:?}"
-        );
-    }
-
-    #[test]
     fn the_shipped_items_define_the_one_handed_pistol_and_the_smg_with_their_own_magazines() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
         let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
@@ -1409,44 +1363,62 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
         assert_eq!(sidearm.magazine().rounds(), 14, "full, one chambered");
         assert_eq!(loadout.weapon(WeaponSlot::Secondary), None);
         assert!(kit.rounds.contains_key(&ItemId::new("round_pistol_ball")));
+        let spare_pistol_magazines = loadout
+            .rig()
+            .magazines()
+            .filter(|magazine| magazine.item() == &ItemId::new("mag_pistol"))
+            .count()
+            + loadout
+                .inventory()
+                .iter()
+                .filter(|item| matches!(item, Item::Magazine(m) if m.item() == &ItemId::new("mag_pistol")))
+                .count();
+        assert_eq!(
+            spare_pistol_magazines, 0,
+            "the start kit's pistol comes with the one loaded magazine and no spare"
+        );
     }
 
     #[test]
     fn only_the_veteran_and_professional_kits_carry_the_smg_and_spare_pistol_magazines() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
 
-        for grade in Grade::LADDER {
-            let (remains, _) = load_enemy_for_grade(&roots, grade)
-                .unwrap_or_else(|error| panic!("{}: {error}", grade.name()));
+        let table = [
+            (Grade::Rookie, false, false),
+            (Grade::Novice, false, false),
+            (Grade::Experienced, false, false),
+            (Grade::Veteran, true, true),
+            (Grade::Professional, true, true),
+        ];
 
-            let weapons = carried_weapons(&remains);
-            let spare_pistol_magazines = remains.rig.as_ref().map_or(0, |rig| {
-                rig.magazines()
-                    .filter(|magazine| magazine.item() == &ItemId::new("mag_pistol"))
-                    .count()
-            });
-            if matches!(grade, Grade::Veteran | Grade::Professional) {
-                assert!(
+        let seen: Vec<_> = table
+            .iter()
+            .map(|(grade, ..)| {
+                let (remains, _) = load_enemy_for_grade(&roots, *grade)
+                    .unwrap_or_else(|error| panic!("{}: {error}", grade.name()));
+                let weapons = carried_weapons(&remains);
+                let spare_pistol_magazines = remains.rig.as_ref().map_or(0, |rig| {
+                    rig.magazines()
+                        .filter(|magazine| magazine.item() == &ItemId::new("mag_pistol"))
+                        .count()
+                });
+                (
+                    *grade,
                     weapons.contains(&ItemId::new("smg")),
-                    "{}: {weapons:?}",
-                    grade.name()
-                );
-                assert!(spare_pistol_magazines > 0, "{}", grade.name());
-            } else {
-                assert!(
-                    !weapons.contains(&ItemId::new("smg")),
-                    "{}: {weapons:?}",
-                    grade.name()
-                );
-                assert_eq!(spare_pistol_magazines, 0, "{}", grade.name());
-            }
-            assert_eq!(
-                weapons.first(),
-                Some(&ItemId::new("rifle")),
-                "{}: the rifle comes first",
-                grade.name()
-            );
-        }
+                    spare_pistol_magazines > 0,
+                    weapons.first().cloned(),
+                )
+            })
+            .collect();
+
+        let expected: Vec<_> = table
+            .iter()
+            .map(|(grade, smg, spare)| (*grade, *smg, *spare, Some(ItemId::new("rifle"))))
+            .collect();
+        assert_eq!(
+            seen, expected,
+            "(grade, carries an SMG, has spare pistol magazines, first weapon)"
+        );
     }
 
     #[test]
@@ -1564,8 +1536,8 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
         assert!(fired.contains(&Feedback::Fired), "{fired:?}");
         assert_eq!(
             after_the_shot,
-            (Some(ItemId::new("rifle_b")), 4),
-            "the mod rifle fired its own magazine"
+            (Some(ItemId::new("rifle_b")), 3),
+            "five rounds load as one chambered and four in the magazine; the shot leaves three"
         );
         assert_eq!(
             sim.loadout().held_weapon().magazine().rounds(),

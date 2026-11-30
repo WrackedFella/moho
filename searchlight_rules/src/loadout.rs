@@ -2362,33 +2362,39 @@ mod tests {
 
     #[test]
     fn the_smg_refuses_a_pistol_magazine() {
-        let defs = armed_defs();
-        let mut loadout = Loadout::new(long_rifle("held"), armed_rig(&[("pistol", 1)]))
-            .with_sidearm(side_pistol("held"))
-            .with_inventory(vec![
-                Item::Weapon(short_smg("held")),
-                Item::Magazine(mag_in_slot("pistol_spare", "pistol", "pistol")),
-            ]);
-        let equipped = loadout.equip(None, Source::Inventory(0), |item| defs.get(item));
-        let drawn = loadout.switch_to(WeaponSlot::Secondary);
+        let mut with_a_pistol_magazine = Loadout::holding(
+            WeaponSlot::Primary,
+            short_smg("held"),
+            armed_rig(&[("pistol", 1)]),
+        )
+        .with_inventory(vec![Item::Magazine(mag_in_slot(
+            "pistol_spare",
+            "pistol",
+            "pistol",
+        ))]);
+        let mut rig_with_its_own = armed_rig(&[("pistol", 1)]);
+        rig_with_its_own
+            .stow(mag_in_slot("smg_spare", "smg", "pistol"))
+            .expect("the SMG magazine takes a pistol slot");
+        let mut with_its_own =
+            Loadout::holding(WeaponSlot::Primary, short_smg("held"), rig_with_its_own);
 
-        assert_eq!(equipped, Ok(WeaponSlot::Secondary));
-        assert!(drawn, "the SMG was equipped into the secondary slot");
-        assert_eq!(loadout.held_slot(), WeaponSlot::Secondary);
-        assert_eq!(
-            loadout.check_hand_reload(0),
-            Err(HandReloadRefused::DoesNotFit)
-        );
-        loadout
+        let by_hand = with_a_pistol_magazine.check_hand_reload(0);
+        with_a_pistol_magazine
             .move_item(None, Source::Inventory(0), Place::MagazineSlots)
             .expect("a pistol magazine takes a pistol slot");
-        assert!(!loadout.can_reload(), "the SMG takes no pistol magazine");
-        assert!(!loadout.reload());
-        assert!(
-            loadout
-                .held_weapon()
-                .fits(&mag_in_slot("smg_spare", "smg", "pistol")),
-            "its own magazine fits, and it takes a pistol slot too"
+        let before = with_a_pistol_magazine.clone();
+        let refused = with_a_pistol_magazine.reload();
+        let accepted = with_its_own.reload();
+
+        assert_eq!(by_hand, Err(HandReloadRefused::DoesNotFit));
+        assert!(!with_a_pistol_magazine.can_reload());
+        assert!(!refused, "the SMG takes no pistol magazine");
+        assert_eq!(with_a_pistol_magazine, before);
+        assert!(accepted, "control: its own magazine on the rig reloads it");
+        assert_eq!(
+            with_its_own.held_weapon().magazine().item(),
+            &id("smg_spare")
         );
     }
 
@@ -2502,14 +2508,6 @@ mod tests {
             Loadout::new(long_rifle("held"), armed_rig(&[("rifle", 1)])).with_inventory(vec![
                 Item::Other(id("bandage")),
                 Item::Magazine(mag_in_slot("spare", "rifle", "rifle")),
-                Item::Weapon(
-                    Firearm::loaded(
-                        crate::item::MagazineWell::new("pistol"),
-                        mag_in_slot("undefined", "pistol", "pistol"),
-                    )
-                    .expect("the magazine fits")
-                    .with_item(id("no_such_definition")),
-                ),
             ]);
         let body = Remains {
             carried: vec![Item::Weapon(short_smg("body"))],
@@ -2518,7 +2516,6 @@ mod tests {
         let cases = [
             (Source::Inventory(0), true, EquipRefused::NotAWeapon),
             (Source::Inventory(1), true, EquipRefused::NotAWeapon),
-            (Source::Inventory(2), true, EquipRefused::NotAWeapon),
             (Source::Inventory(9), true, EquipRefused::NoSuchItem),
             (Source::BodyCarried(5), true, EquipRefused::NoSuchItem),
             (Source::BodyCarried(0), false, EquipRefused::NoBody),

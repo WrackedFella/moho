@@ -1133,11 +1133,24 @@ mod tests {
 
     #[test]
     fn a_kit_without_a_primary_weapon_is_refused() {
-        let def = armed_kit(json!({"sidearm": pistol_entry()}));
+        let items = armed_items();
+        for weapons in [json!({"sidearm": pistol_entry()}), json!({})] {
+            let def = armed_kit(weapons.clone());
 
-        let error = resolve_armed(&def).expect_err("the player would hold nothing");
+            let as_a_loadout = def.resolve(|item| items.get(item));
+            let as_remains = def.resolve_remains(|item| items.get(item));
 
-        assert_eq!(error, KitError::NoPrimaryWeapon);
+            assert_eq!(
+                as_a_loadout.expect_err("the player would hold nothing"),
+                KitError::NoPrimaryWeapon,
+                "{weapons}"
+            );
+            assert_eq!(
+                as_remains.expect_err("an enemy needs a primary too"),
+                KitError::NoPrimaryWeapon,
+                "{weapons}"
+            );
+        }
     }
 
     #[test]
@@ -1148,6 +1161,11 @@ mod tests {
                 "sidearm",
                 json!({"primary": rifle_entry(), "sidearm": smg}),
                 "smg",
+            ),
+            (
+                "sidearm",
+                json!({"primary": rifle_entry(), "sidearm": rifle_entry()}),
+                "rifle",
             ),
             ("primary", json!({"primary": pistol_entry()}), "pistol"),
             (
@@ -1200,19 +1218,178 @@ mod tests {
             .resolve_remains(|item| items.get(item))
             .expect("the kit resolves as remains");
 
-        let carried: Vec<Option<&ItemId>> = remains
+        let carried: Vec<(Option<&ItemId>, &ItemId, u32, Option<&ItemId>)> = remains
             .carried
             .iter()
-            .map(|item| match item {
-                Item::Weapon(weapon) => weapon.item(),
+            .filter_map(|item| match item {
+                Item::Weapon(weapon) => Some((
+                    weapon.item(),
+                    weapon.magazine().item(),
+                    weapon.magazine().rounds(),
+                    weapon.chamber(),
+                )),
                 _ => None,
             })
             .collect();
         assert_eq!(
+            remains.carried.len(),
+            3,
+            "the three weapons and nothing else"
+        );
+        assert_eq!(
             carried,
-            [Some(&id("rifle")), Some(&id("smg")), Some(&id("pistol"))]
+            [
+                (
+                    Some(&id("rifle")),
+                    &id("mag_rifle"),
+                    29,
+                    Some(&id("round_ball"))
+                ),
+                (Some(&id("smg")), &id("mag_smg"), 29, Some(&id("round_9mm"))),
+                (
+                    Some(&id("pistol")),
+                    &id("mag_pistol"),
+                    4,
+                    Some(&id("round_9mm"))
+                ),
+            ],
+            "each weapon keeps its own magazine and chambered round"
         );
         assert!(rounds.contains_key(&id("round_9mm")));
+    }
+
+    /// [`armed_items`] plus `pistol_slow` and `smg_slow`, the same weapons with a 0.1 barrel
+    /// that leaves a 400 m/s round at 40, under the minimum speed.
+    fn slow_barrel_items() -> HashMap<ItemId, ItemDef> {
+        let mut items = armed_items();
+        for (name, well, slot) in [
+            ("pistol_slow", "pistol", "sidearm"),
+            ("smg_slow", "smg", "long_gun"),
+        ] {
+            let def = serde_json::from_value(json!({
+                "name": name, "class": "weapon", "size": [1, 2], "condition": 100,
+                "weight": 1.0,
+                "weapon": {
+                    "well": well, "fire": "semi_auto", "cooldown_ticks": 4,
+                    "reload_ticks": 60, "charge_ticks": 15, "slot": slot,
+                    "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
+                    "muzzle_velocity_factor": 0.1
+                }
+            }))
+            .unwrap_or_else(|e| panic!("fixture item {name} should load: {e}"));
+            items.insert(id(name), def);
+        }
+        items
+    }
+
+    #[test]
+    fn a_secondary_or_sidearm_entry_naming_a_bad_item_is_refused_naming_it() {
+        let items = slow_barrel_items();
+        let ball = id("round_ball");
+        let nine = id("round_9mm");
+        let entry = |weapon: &str, magazine: &str, round: &str, rounds: Value| json!({"weapon": weapon, "magazine": magazine, "round": round, "rounds": rounds});
+        let slots = [
+            ("secondary", "smg", "smg_slow", "mag_smg", 30),
+            ("sidearm", "pistol", "pistol_slow", "mag_pistol", 15),
+        ];
+        for (slot, weapon, slow, magazine, capacity) in slots {
+            let cases = [
+                (
+                    entry("ghost", magazine, "round_9mm", json!(null)),
+                    KitError::UnknownItem { id: id("ghost") },
+                ),
+                (
+                    entry(weapon, "mag_ghost", "round_9mm", json!(null)),
+                    KitError::UnknownItem {
+                        id: id("mag_ghost"),
+                    },
+                ),
+                (
+                    entry(weapon, magazine, "round_ghost", json!(null)),
+                    KitError::UnknownItem {
+                        id: id("round_ghost"),
+                    },
+                ),
+                (
+                    entry(weapon, magazine, "round_ball", json!(null)),
+                    KitError::RoundDoesNotFit {
+                        round: ball.clone(),
+                        magazine: id(magazine),
+                    },
+                ),
+                (
+                    entry(weapon, magazine, "round_9mm", json!(capacity + 1)),
+                    KitError::OverCapacity {
+                        magazine: id(magazine),
+                        rounds: capacity + 1,
+                        capacity,
+                    },
+                ),
+                (
+                    entry(slow, magazine, "round_9mm", json!(null)),
+                    KitError::TooSlowFromWeapon {
+                        weapon: id(slow),
+                        round: nine.clone(),
+                    },
+                ),
+            ];
+            for (worn, expected) in cases {
+                let def = armed_kit(json!({"primary": rifle_entry(), slot: worn}));
+
+                let error = def
+                    .resolve(|item| items.get(item))
+                    .expect_err("a bad entry in the slot is refused");
+
+                assert_eq!(error, expected, "{slot}: {worn:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rounds_launch_is_checked_against_the_weapon_that_fires_it_not_the_primary() {
+        let mut items = slow_barrel_items();
+        let slow_rifle = barrel_items(0.5, 940.0)
+            .remove(&id("rifle"))
+            .expect("the barrel fixture defines the rifle");
+        items.insert(id("rifle"), slow_rifle);
+        items.insert(
+            id("round_slow_9mm"),
+            serde_json::from_value(json!({
+                "name": "Slow 9mm round",
+                "class": "consumable", "size": [1, 1], "weight": 1.0,
+                "round": {
+                    "caliber": "9mm", "muzzle_velocity": 150.0, "drag": 1.0, "damage": 20,
+                    "box_size": 20
+                }
+            }))
+            .expect("the fixture round loads"),
+        );
+        let stowed = |round: &str| json!([{"magazine": "mag_pistol", "round": round}]);
+        let with_pistol = |weapon: &str, round: &str| {
+            kit_def(json!({
+                "rig": "rig_chest",
+                "weapons": {
+                    "primary": rifle_entry(),
+                    "sidearm": {"weapon": weapon, "magazine": "mag_pistol", "round": "round_9mm"}
+                },
+                "magazines": stowed(round)
+            }))
+        };
+
+        let fine = with_pistol("pistol", "round_slow_9mm").resolve(|item| items.get(item));
+        let slowed = with_pistol("pistol_slow", "round_9mm").resolve(|item| items.get(item));
+
+        assert!(
+            fine.is_ok(),
+            "150 leaves the pistol's 1.0 barrel at 150; the primary's 0.5 barrel is not the one that fires it: {fine:?}"
+        );
+        assert_eq!(
+            slowed.expect_err("a stowed round the worn pistol's barrel slows too far"),
+            KitError::TooSlowFromWeapon {
+                weapon: id("pistol_slow"),
+                round: id("round_9mm")
+            }
+        );
     }
 
     fn loot_items() -> HashMap<ItemId, ItemDef> {

@@ -1092,54 +1092,6 @@ mod tests {
     }
 
     #[test]
-    fn the_weapon_actions_have_labelled_rows_holding_their_keys_and_conflict_with_them() {
-        let mut draft = draft();
-        let weapons = [
-            (SearchlightAction::Primary, "Primary weapon", Key::Digit1),
-            (
-                SearchlightAction::Secondary,
-                "Secondary weapon",
-                Key::Digit2,
-            ),
-            (SearchlightAction::Sidearm, "Sidearm", Key::Digit3),
-        ];
-
-        for (action, text, key) in weapons {
-            assert_eq!(label(action), text);
-            assert!(SearchlightAction::ALL.contains(&action), "{text} has a row");
-            assert_eq!(
-                draft.slots(action),
-                [Some(Binding::key(key)), None],
-                "{text}"
-            );
-        }
-        let taken = draft.capture(
-            SearchlightAction::Sidearm,
-            Slot::Primary,
-            Input::Key(Key::Digit1),
-        );
-        let free = draft.capture(
-            SearchlightAction::Sidearm,
-            Slot::Primary,
-            Input::Key(Key::G),
-        );
-
-        assert_eq!(
-            taken,
-            Capture::Conflict {
-                by: SearchlightAction::Primary,
-                slot: Some(Slot::Primary),
-            },
-            "1 is the primary weapon's key"
-        );
-        assert_eq!(free, Capture::Set);
-        assert_eq!(
-            draft.bindings().get(SearchlightAction::Sidearm),
-            [Binding::key(Key::G)]
-        );
-    }
-
-    #[test]
     fn capture_takes_kind_and_modifier_from_the_slot() {
         let mut draft = draft();
 

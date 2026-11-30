@@ -10736,6 +10736,130 @@ mod tests {
         assert_eq!(game.stage.status, "No free slot");
     }
 
+    /// A submachine gun of item `test_smg`, a long gun, with a full 30-round magazine.
+    fn a_submachine_gun() -> searchlight_rules::Firearm {
+        use searchlight_rules::prelude::*;
+
+        let spec = MagazineSpec {
+            well: MagazineWell::new("smg"),
+            caliber: Caliber::new("test"),
+            slot: SlotKind::new("test"),
+            capacity: 30,
+        };
+        let magazine = Magazine::filled(
+            ItemId::new("smg_mag"),
+            &spec,
+            &ItemId::new("test_round"),
+            30,
+        )
+        .expect("the rounds fit the magazine");
+        Firearm::loaded(MagazineWell::new("smg"), magazine)
+            .expect("the magazine is of the gun's well")
+            .with_item(ItemId::new("test_smg"))
+    }
+
+    /// `config` knowing the item `test_smg` as a long gun of its own well.
+    fn knowing_the_submachine_gun(mut config: crate::sim::SimConfig) -> crate::sim::SimConfig {
+        use crate::test_support::{named, weighing};
+        use searchlight_rules::prelude::*;
+
+        let def = FirearmDef {
+            slot: WeaponSlotKind::LongGun,
+            draw_ticks: 5,
+            one_handed: false,
+            well: MagazineWell::new("smg"),
+            fire: FireBehaviour::SemiAuto,
+            cooldown_ticks: 2,
+            reload_ticks: 8,
+            charge_ticks: 0,
+            muzzle_velocity_factor: VelocityFactor::default(),
+            muzzle: MuzzleOffset::new(0.0, 0.0, 0.5).expect("a muzzle in range"),
+        };
+        let item = ItemDef {
+            class: ItemClass::Weapon,
+            kind: ItemKind::Weapon(def.clone()),
+            ..named("Submachine gun", weighing(0.0))
+        };
+        config.carry.items.insert(ItemId::new("test_smg"), item);
+        config
+            .carry
+            .items
+            .insert(ItemId::new("smg_mag"), named("SMG magazine", weighing(0.0)));
+        config.weapons.insert(ItemId::new("test_smg"), def);
+        config
+    }
+
+    #[test]
+    fn picking_equip_on_a_pack_weapon_queues_an_equip() {
+        let mut config = knowing_the_submachine_gun(config_with_free_slots(0, vec![]));
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut game, _clock) = gear_screen_over(config);
+
+        gear_keys(&mut game, &[Key::Space, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            })
+        );
+        assert_eq!(game.stage.status, "");
+    }
+
+    #[test]
+    fn picking_equip_with_no_free_slot_says_so_and_queues_nothing() {
+        let mut config = knowing_the_submachine_gun(config_with_free_slots(0, vec![]));
+        config.loadout = config
+            .loadout
+            .with_secondary(a_submachine_gun())
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut game, _clock) = gear_screen_over(config);
+
+        gear_keys(&mut game, &[Key::Space, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, "No free slot");
+    }
+
+    #[test]
+    fn picking_equip_on_a_bodys_weapon_or_a_pack_weapon_on_the_loot_screen_queues_an_equip() {
+        let mut config = knowing_the_submachine_gun(weighed_loot_config(1.0, 0.0));
+        config.enemy_remains = Remains {
+            carried: vec![Item::Weapon(a_submachine_gun())],
+            ..Remains::default()
+        };
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut from_the_body, _clock) = game_looting(config.clone());
+        let (mut from_the_pack, _clock) = game_looting(config);
+
+        gear_keys(&mut from_the_body, &[Key::Space, Key::Enter]);
+        gear_keys(
+            &mut from_the_pack,
+            &[Key::ArrowRight, Key::Space, Key::Enter],
+        );
+
+        assert_eq!(
+            from_the_body.command().inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::BodyCarried(0),
+            }),
+            "the body's weapon"
+        );
+        assert_eq!(
+            from_the_pack.command().inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            }),
+            "the pack's weapon, on the loot screen's own inventory list"
+        );
+    }
+
     /// A gear-screen game with a free slot and the inventory [box of one round, empty magazine,
     /// magazine of 5], the empty one loaded from the box up to the tick that empties the box. No
     /// frame follows that tick, so the screen still shows the three old rows while the inventory

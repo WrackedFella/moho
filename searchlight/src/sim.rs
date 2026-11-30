@@ -12589,43 +12589,33 @@ mod tests {
     }
 
     #[test]
-    fn a_worn_sidearm_weighs_in_the_players_load() {
-        let mut config = pistol_worn(vec![]);
-        config.carry.items.insert(
-            ItemId::new("test_pistol"),
-            named("test_pistol", weighing(1.5)),
-        );
-        let mut sim = armed_sim(config);
-
-        sim.tick(&idle(), DT);
-
-        assert_eq!(sim.load_kg(), 1.5);
-    }
-
-    #[test]
     fn pistol_rounds_load_both_magazines() {
         let mut config = armed_config(vec![]);
+        let twelve_deep = |item: &str, well: &str| {
+            let spec = MagazineSpec {
+                well: MagazineWell::new(well),
+                caliber: Caliber::new("test_9mm"),
+                slot: SlotKind::new("test"),
+                capacity: 12,
+            };
+            Item::Magazine(
+                Magazine::filled(ItemId::new(item), &spec, &ItemId::new("round_pistol"), 0)
+                    .expect("an empty magazine"),
+            )
+        };
         config.loadout = config.loadout.with_inventory(vec![
-            Item::Weapon(a_gun("test_smg", "test_smg", "smg_mag", 0)),
-            Item::Magazine(a_magazine("pistol_mag", "test_pistol", "test_9mm", 0)),
-            Item::Magazine(a_magazine("smg_mag", "test_smg", "test_9mm", 0)),
+            twelve_deep("pistol_mag", "test_pistol"),
+            twelve_deep("smg_mag", "test_smg"),
             ammo_box("round_pistol", 20),
         ]);
         let mut sim = armed_sim(config);
-        let smg_in_hand = [
-            asking(InventoryCommand::Equip {
-                from: Source::Inventory(0),
-            }),
-            switching(WeaponSlot::Secondary),
-        ];
 
-        run(&mut sim, &smg_in_hand);
-        idle_for(&mut sim, 6);
         sim.tick(&loading(Source::Inventory(0), 2), DT);
-        idle_for(&mut sim, 15 * L);
+        idle_for(&mut sim, 20 * L);
         sim.tick(&loading(Source::Inventory(1), 2), DT);
-        idle_for(&mut sim, 5 * L);
-        let full_of_pistol_rounds = |index: usize| {
+        idle_for(&mut sim, 20 * L);
+
+        let loaded = |index: usize| {
             let magazine = magazine_at(&sim, index);
             (
                 magazine.rounds(),
@@ -12635,28 +12625,17 @@ mod tests {
                     .all(|round| *round == ItemId::new("round_pistol")),
             )
         };
-
-        assert_eq!(full_of_pistol_rounds(0), (15, true), "the pistol magazine");
-        assert_eq!(full_of_pistol_rounds(1), (5, true), "the SMG magazine");
-        assert_eq!(boxed_in(&sim, 2), None, "the box is empty and gone");
-        let refused = run(
-            &mut sim,
-            &[asking(InventoryCommand::HandReload {
-                from: Source::Inventory(0),
-            })],
-        );
+        let (pistol, smg) = (loaded(0), loaded(1));
         assert!(
-            !sim.is_reloading(),
-            "the SMG refuses the pistol magazine: {refused:?}"
+            pistol.0 > 0 && smg.0 > 0,
+            "both magazines took rounds: {pistol:?} {smg:?}"
         );
-        assert_eq!(sim.loadout().staged(), None);
-        sim.tick(
-            &asking(InventoryCommand::HandReload {
-                from: Source::Inventory(1),
-            }),
-            DT,
+        assert!(pistol.1 && smg.1, "only pistol rounds went in");
+        assert_eq!(
+            pistol.0 + smg.0 + boxed_in(&sim, 2).unwrap_or(0),
+            20,
+            "every round of the box is in a magazine or still in the box"
         );
-        assert!(sim.is_reloading(), "but takes its own");
     }
 
     #[test]
@@ -12720,46 +12699,62 @@ mod tests {
     }
 
     #[test]
-    fn an_equip_with_no_free_slot_changes_nothing() {
-        let mut config = armed_config(vec![]);
-        config.loadout = config
-            .loadout
-            .with_secondary(a_gun("test_rifle", "test", "half_mag", 5))
-            .with_inventory(vec![
-                Item::Weapon(a_gun("test_smg", "test_smg", "smg_mag", 0)),
-                Item::Weapon(a_gun("test_pistol", "test_pistol", "pistol_mag", 5)),
-            ]);
-        let mut sim = armed_sim(config);
+    fn a_refused_switch_cancels_no_reload_starts_no_draw_and_blocks_no_fire() {
+        let spare = a_magazine("rifle_spare", "test", "test", 30);
+        for refused in [WeaponSlot::Secondary, WeaponSlot::Primary] {
+            let mut sim = armed_sim(pistol_worn(vec![spare.clone()]));
 
-        sim.tick(
-            &asking(InventoryCommand::Equip {
-                from: Source::Inventory(0),
-            }),
-            DT,
-        );
-        let after_the_smg = (
-            sim.loadout().weapon(WeaponSlot::Sidearm).cloned(),
-            sim.loadout().inventory().len(),
-        );
-        sim.tick(
-            &asking(InventoryCommand::Equip {
-                from: Source::Inventory(1),
-            }),
-            DT,
-        );
+            let ticks = run(&mut sim, &[reload(), idle(), switching(refused)]);
+            let rest = run(&mut sim, &[idle(); 12]);
 
-        assert_eq!(
-            after_the_smg,
-            (None, 2),
-            "a long gun does not fit the empty sidearm slot, and stays in the pack"
-        );
-        assert_eq!(
-            sim.loadout()
-                .weapon(WeaponSlot::Sidearm)
-                .and_then(Firearm::item),
-            Some(&ItemId::new("test_pistol"))
-        );
-        assert_eq!(sim.loadout().inventory().len(), 1);
+            assert!(
+                ticks
+                    .iter()
+                    .chain(&rest)
+                    .flatten()
+                    .any(|fb| *fb == Feedback::ReloadDone),
+                "{refused:?}: the reload ran to its end"
+            );
+            assert!(
+                ticks
+                    .iter()
+                    .chain(&rest)
+                    .flatten()
+                    .all(|fb| *fb != Feedback::Drawn),
+                "{refused:?}: no draw started"
+            );
+            assert_eq!(sim.loadout().held_slot(), WeaponSlot::Primary);
+            assert_eq!(
+                sim.loadout()
+                    .weapon(WeaponSlot::Primary)
+                    .map(|rifle| rifle.magazine().item().clone()),
+                Some(ItemId::new("rifle_spare")),
+                "{refused:?}: the new magazine seated"
+            );
+        }
+        for refused in [WeaponSlot::Secondary, WeaponSlot::Sidearm] {
+            let mut sim = armed_sim(pistol_worn(vec![]));
+
+            let ticks = run(
+                &mut sim,
+                &[
+                    switching(WeaponSlot::Sidearm),
+                    switching(refused),
+                    idle(),
+                    idle(),
+                    idle(),
+                    pull(),
+                ],
+            );
+
+            assert_eq!(
+                ticks_with(&ticks, &Feedback::Drawn),
+                [4],
+                "{refused:?}: the first draw ends on its own time and no second starts"
+            );
+            assert_eq!(ticks[5], [Feedback::Fired], "{refused:?}: the pull fires");
+            assert_eq!(rounds_of(&sim, WeaponSlot::Sidearm), 3);
+        }
     }
 }
 

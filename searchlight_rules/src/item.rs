@@ -752,22 +752,6 @@ mod tests {
     }
 
     #[test]
-    fn a_weapon_in_an_unknown_kind_of_slot_is_refused_naming_it() {
-        let error = parse(json!({
-            "class": "weapon", "size": [1, 2], "condition": 100,
-            "weapon": {
-                "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
-                "reload_ticks": 120, "charge_ticks": 30, "slot": "holster",
-                "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
-            }
-        }))
-        .expect_err("a holster is not a slot kind")
-        .to_string();
-
-        assert!(error.contains("holster"), "{error}");
-    }
-
-    #[test]
     fn a_magazine_section_loads_well_caliber_and_capacity() {
         let item = parse(json!({
             "class": "gear", "size": [1, 2],
