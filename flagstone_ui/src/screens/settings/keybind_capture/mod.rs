@@ -336,6 +336,56 @@ mod tests {
     }
 
     #[test]
+    fn lone_ctrl_conflict_ends_listening_and_later_modifiers_bind_nothing() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Move Down holds Ctrl
+        let mut changed = vec![];
+        handler.start_listening(0);
+
+        let ctrl = handler.capture_modifier_if_listening(1, &bindings, |a, b| changed.push((a, b)));
+        let release =
+            handler.capture_modifier_if_listening(0, &bindings, |a, b| changed.push((a, b)));
+        let alt = handler.capture_modifier_if_listening(4, &bindings, |a, b| changed.push((a, b)));
+
+        assert!(ctrl);
+        assert!(!release);
+        assert!(!alt);
+        assert!(!handler.is_listening());
+        assert!(changed.is_empty());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Move Down".to_string(), "Ctrl".to_string()))
+        );
+    }
+
+    #[test]
+    fn free_modifier_binds_on_fresh_listen_after_cancelled_conflict() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry();
+        let mut changed = vec![];
+        handler.start_listening(0);
+        handler.capture_modifier_if_listening(2, &bindings, |_, _| {});
+        handler.cancel_pending_binding();
+        handler.start_listening(1);
+
+        let applied =
+            handler.capture_modifier_if_listening(4, &bindings, |a, b| changed.push((a, b)));
+
+        assert!(applied);
+        assert!(!handler.is_listening());
+        assert_eq!(
+            changed,
+            vec![(
+                StrategyAction::MoveLeft,
+                vec![
+                    Binding::key(Key::Alt),
+                    Binding::pad(PadInput::Stick(Stick::LeftStick, StickDir::Left))
+                ]
+            )]
+        );
+    }
+
+    #[test]
     fn modifier_multiple_mods_ignored() {
         let mut handler = KeybindCaptureHandler::new();
         let bindings = registry();
