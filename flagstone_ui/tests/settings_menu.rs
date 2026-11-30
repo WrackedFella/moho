@@ -635,6 +635,131 @@ fn rebinding_keeps_chord_bindings() {
     );
 }
 
+fn mods_frame(menu: &mut SettingsMenu, mods: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(mods)]);
+}
+
+fn all_bindings(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+fn assert_no_row_holds(menu: &SettingsMenu, key: Key) {
+    for (row, bindings) in all_bindings(menu).iter().enumerate() {
+        assert!(
+            !bindings.contains(&Binding::key(key)),
+            "row {row} holds {key:?}: {bindings:?}"
+        );
+    }
+}
+
+/// Move Forward listening, with Shift pressed, released, then Alt pressed
+/// (modifier bits 2, 0, 4) while the conflict prompt is open.
+fn menu_with_prompt_and_stray_alt() -> SettingsMenu {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    menu.start_listening(0);
+    mods_frame(&mut menu, egui::Modifiers::SHIFT);
+    mods_frame(&mut menu, egui::Modifiers::NONE);
+    mods_frame(&mut menu, egui::Modifiers::ALT);
+    menu
+}
+
+/// The prompt names the pressed key and the action holding it, and listening ends.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let mut shift = SettingsMenu::with_prefs(Prefs::default());
+    shift.start_listening(0);
+    mods_frame(&mut shift, egui::Modifiers::SHIFT);
+
+    let mut s = SettingsMenu::with_prefs(Prefs::default());
+    s.start_listening(0);
+    render_frame(&mut s, vec![key_event(egui::Key::S, true)]);
+
+    assert!(shift.conflict_modal().is_visible());
+    assert_eq!(shift.conflict_modal().conflict_key_name(), "Sprint");
+    assert_eq!(shift.conflict_modal().conflict_binding_desc(), "Shift");
+    assert!(!shift.is_listening(), "Shift conflict ends listening");
+    assert!(s.conflict_modal().is_visible());
+    assert_eq!(s.conflict_modal().conflict_key_name(), "Move Back");
+    assert_eq!(s.conflict_modal().conflict_binding_desc(), "S");
+    assert!(!s.is_listening(), "S conflict ends listening");
+}
+
+/// A key pressed while the prompt is open binds nothing.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let menu = menu_with_prompt_and_stray_alt();
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_no_row_holds(&menu, Key::Alt);
+    assert!(!menu.is_listening());
+}
+
+/// Confirming applies the prompted key (Shift), not the stray Alt.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_prompt_and_stray_alt();
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)],
+        "the stray Alt must not bind while the prompt is open"
+    );
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    assert_no_row_holds(&menu, Key::Alt);
+    assert!(!menu.is_listening());
+}
+
+/// Cancelling leaves every binding as it was and nothing listening.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let before = all_bindings(&SettingsMenu::with_prefs(Prefs::default()));
+    let mut menu = menu_with_prompt_and_stray_alt();
+
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert_eq!(all_bindings(&menu), before);
+    assert!(!menu.is_listening());
+    assert!(!menu.has_unsaved_changes());
+}
+
 fn toggle_labels(output: &egui::FullOutput) -> usize {
     rendered_text(output)
         .lines()
