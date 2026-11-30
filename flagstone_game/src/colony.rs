@@ -70,6 +70,11 @@ impl MineMarks {
         }
     }
 
+    /// The pawn holding the claim on `pos`, if the block is marked and claimed.
+    pub fn claimed_by(&self, pos: [i32; 3]) -> Option<PawnId> {
+        self.marks.get(&pos)?.claimed_by
+    }
+
     /// Frees the claim on `pos`, leaving the mark; does nothing for an unmarked block.
     pub fn release(&mut self, pos: [i32; 3]) {
         if let Some(mark) = self.marks.get_mut(&pos) {

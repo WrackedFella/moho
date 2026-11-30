@@ -191,6 +191,12 @@ pub fn step(
         pawn.job = Job::Idle;
         return JobAction::Wait;
     }
+    // A mark cancelled and made again is a new, unclaimed one: take it back or let it go,
+    // but never work one that another pawn could claim.
+    if marks.claimed_by(mark.to_array()) != Some(id) && !marks.claim(mark.to_array(), id) {
+        pawn.job = Job::Idle;
+        return JobAction::Wait;
+    }
     if !grid.is_solid_at(mark) {
         return give_up(pawn, marks);
     }
@@ -554,6 +560,55 @@ mod tests {
         assert_eq!(action, JobAction::Wait);
         assert!(matches!(pawn.job, Job::Idle));
         assert!(!marks.contains(block.to_array()), "the cancel stands");
+    }
+
+    #[test]
+    fn a_mark_cancelled_and_made_again_is_never_worked_unclaimed() {
+        let grid = flat(20);
+        let block = cell(15, 0, 0);
+        let mut marks = marks_at(&[block]);
+        let mut pawn = Pawn::default();
+        let pose = pose_in(cell(0, 1, 0));
+        step(&mut pawn, ME, pose, &mut marks, &grid);
+        marks.toggle(block.to_array());
+        marks.toggle(block.to_array());
+
+        step(&mut pawn, ME, pose, &mut marks, &grid);
+
+        if mining(&pawn) == Some(block) {
+            assert_eq!(claimant(&marks, block), Some(ME), "worked without a claim");
+        }
+        assert!(
+            !marks.claim(block.to_array(), PawnId(1)) || mining(&pawn) != Some(block),
+            "a second pawn took the mark the first still works"
+        );
+    }
+
+    #[test]
+    fn steer_takes_the_short_way_across_the_seam() {
+        let pose = facing(3.0);
+
+        let walk = steer(pose, target_at(pose, -3.0));
+
+        assert!(walk.yaw_delta > 0.0, "turned the long way: {walk:?}");
+        assert!((walk.yaw_delta - per_tick_limit()).abs() < 1e-5, "{walk:?}");
+    }
+
+    #[test]
+    fn standing_on_the_marked_block_digs_its_top_face_at_once() {
+        let grid = flat(12);
+        let block = cell(5, 0, 5);
+        let mut marks = marks_at(&[block]);
+        let mut pawn = Pawn::default();
+
+        let action = step(&mut pawn, ME, pose_in(cell(5, 1, 5)), &mut marks, &grid);
+
+        let JobAction::Dig { block: dug, aim } = action else {
+            panic!("expected a dig, got {action:?}");
+        };
+        assert_eq!(dug, block);
+        assert!(aim.distance(Vec3::new(5.5, 1.0, 5.5)) < 1e-4, "{aim:?}");
+        assert_eq!(claimant(&marks, block), Some(ME));
     }
 
     #[test]

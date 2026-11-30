@@ -312,6 +312,16 @@ mod tests {
     }
 
     #[test]
+    fn a_start_buried_in_solid_ground_has_no_route() {
+        let mut grid = VoxelGrid::new(16);
+        fill(&mut grid, 0..=11, 0..=4, 0..=11);
+
+        let found = route_to(&grid, cell(5, 2, 5), cell(8, 5, 5));
+
+        assert_eq!(found, None);
+    }
+
+    #[test]
     fn the_same_grid_gives_the_same_route() {
         let first = route_to(&flat(10), cell(0, 1, 0), cell(7, 1, 7));
         let second = route_to(&flat(10), cell(0, 1, 0), cell(7, 1, 7));
