@@ -12870,6 +12870,336 @@ mod tests {
             assert_eq!(rounds_of(&sim, WeaponSlot::Sidearm), 3);
         }
     }
+
+    fn pistol_twelve_deep(item: &str) -> Item {
+        let spec = MagazineSpec {
+            well: MagazineWell::new("test_pistol"),
+            caliber: Caliber::new("test_9mm"),
+            slot: SlotKind::new("test"),
+            capacity: 12,
+        };
+        Item::Magazine(
+            Magazine::filled(ItemId::new(item), &spec, &ItemId::new("round_pistol"), 0)
+                .expect("an empty magazine"),
+        )
+    }
+
+    fn switching_and_pulling(slot: WeaponSlot) -> SearchlightCommand {
+        SearchlightCommand {
+            switch: Some(slot),
+            fire: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    #[test]
+    fn a_hand_reload_during_a_draw_is_refused_and_stages_nothing() {
+        let spare = Item::Magazine(a_magazine("pistol_spare", "test_pistol", "test", 15));
+        let mut config = pistol_worn(vec![]);
+        config.loadout = config.loadout.with_inventory(vec![spare.clone()]);
+        let mut sim = armed_sim(config);
+
+        let ticks = run(
+            &mut sim,
+            &[
+                switching(WeaponSlot::Sidearm),
+                asking(InventoryCommand::HandReload {
+                    from: Source::Inventory(0),
+                }),
+            ],
+        );
+        let during = (
+            sim.is_reloading(),
+            sim.loadout().staged().cloned(),
+            sim.loadout().inventory().to_vec(),
+        );
+        let rest = run(&mut sim, &[idle(); 20]);
+
+        assert_eq!(during, (false, None, vec![spare.clone()]));
+        assert!(
+            ticks
+                .iter()
+                .chain(&rest)
+                .flatten()
+                .all(|fb| *fb != Feedback::ReloadDone),
+            "no magazine was seated"
+        );
+        assert!(
+            !sim.is_reloading(),
+            "nothing latched to start after the draw"
+        );
+        assert_eq!(sim.loadout().inventory(), [spare]);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Sidearm), 4);
+    }
+
+    #[test]
+    fn a_key_reload_pressed_during_a_draw_does_not_start_when_the_draw_ends() {
+        let spares = vec![a_magazine("pistol_spare", "test_pistol", "test", 15)];
+        let mut sim = armed_sim(pistol_worn(spares.clone()));
+
+        let ticks = run(
+            &mut sim,
+            &[switching(WeaponSlot::Sidearm), idle(), reload(), idle()],
+        );
+        assert!(
+            ticks.iter().all(Vec::is_empty),
+            "no click and no reload mid-draw: {ticks:?}"
+        );
+        let rest = run(&mut sim, &[idle(); 4]);
+        let busy_after_the_draw = sim.is_reloading();
+        let settled = run(&mut sim, &[idle(); 20]);
+
+        assert_eq!(ticks_with(&rest, &Feedback::Drawn), [0], "{rest:?}");
+        assert!(!busy_after_the_draw, "the draw end did not start a reload");
+        assert!(
+            settled
+                .iter()
+                .flatten()
+                .all(|fb| *fb != Feedback::ReloadDone),
+            "{settled:?}"
+        );
+        assert_eq!(sim.rig().magazines().cloned().collect::<Vec<_>>(), spares);
+    }
+
+    #[test]
+    fn switching_back_mid_draw_restarts_the_draw_for_the_primary_and_the_pistol_never_fires() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![
+            switching_and_pulling(WeaponSlot::Sidearm),
+            pull(),
+            switching_and_pulling(WeaponSlot::Primary),
+        ];
+        script.extend([pull(); 9]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            sim.loadout().held_slot(),
+            WeaponSlot::Primary,
+            "the rifle is in hand again"
+        );
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Drawn),
+            [11],
+            "one Drawn, at 2 + the rifle's 9 draw ticks: {ticks:?}"
+        );
+        assert!(
+            ticks[..11].iter().all(Vec::is_empty),
+            "no shot or click before the draw ends: {ticks:?}"
+        );
+        assert_eq!(ticks[11], [Feedback::Drawn, Feedback::Fired]);
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Sidearm),
+            4,
+            "the pistol never fired"
+        );
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Primary),
+            8,
+            "the rifle fired once"
+        );
+    }
+
+    #[test]
+    fn switching_while_dead_does_nothing_and_a_restart_rebuilds_the_kit_with_the_primary_held() {
+        let config = pistol_worn(vec![]);
+        let start = config.loadout.clone();
+        let mut dead_first = armed_sim(config.clone());
+        dead_first.kill_player();
+        dead_first.tick(&idle(), DT);
+        dead_first.drain_feedback();
+        let mut sim = armed_sim(config);
+        sim.tick(&switching(WeaponSlot::Sidearm), DT);
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+        sim.drain_feedback();
+
+        let dead_ticks = run(&mut dead_first, &[switching(WeaponSlot::Sidearm), idle()]);
+        sim.tick(&switching(WeaponSlot::Primary), DT);
+        let held_dead = sim.loadout().held_slot();
+        sim.tick(&restart_now(), DT);
+        sim.drain_feedback();
+        let rebuilt = sim.loadout().clone();
+        let after = run(&mut sim, &[pull()]);
+
+        assert_eq!(dead_first.loadout().held_slot(), WeaponSlot::Primary);
+        assert!(dead_ticks.iter().all(Vec::is_empty), "{dead_ticks:?}");
+        assert_eq!(
+            held_dead,
+            WeaponSlot::Sidearm,
+            "a switch while dead changes nothing"
+        );
+        assert_eq!(rebuilt, start);
+        assert_eq!(rebuilt.held_slot(), WeaponSlot::Primary);
+        assert_eq!(after[0], [Feedback::Fired], "no draw is running: {after:?}");
+    }
+
+    fn weighted(mut config: SimConfig) -> SimConfig {
+        for (name, kg) in [("test_smg", 2.0), ("smg_mag", 0.5)] {
+            config
+                .carry
+                .items
+                .insert(ItemId::new(name), named(name, weighing(kg)));
+        }
+        config
+    }
+
+    #[test]
+    fn equipping_from_the_inventory_leaves_the_load_and_from_a_body_raises_it_by_that_weapon() {
+        let smg = || Item::Weapon(a_gun("test_smg", "test_smg", "smg_mag", 0));
+        let mut packed = weighted(armed_config(vec![]));
+        packed.loadout = packed.loadout.with_inventory(vec![rag(), smg()]);
+        let mut sim = armed_sim(packed);
+        let mut looted = weighted(armed_config(vec![]));
+        looted.enemy.sight_range = 0.5;
+        looted.enemy.patrol_speed = 0.0;
+        looted.enemy_remains = Remains {
+            carried: vec![rag(), smg()],
+            ..Remains::default()
+        };
+        let mut at_a_body = looting_sim(looted);
+
+        let (pack_before, body_before) = (sim.load_kg(), at_a_body.load_kg());
+        sim.tick(
+            &asking(InventoryCommand::Equip {
+                from: Source::Inventory(1),
+            }),
+            DT,
+        );
+        at_a_body.tick(
+            &asking(InventoryCommand::Equip {
+                from: Source::BodyCarried(1),
+            }),
+            DT,
+        );
+
+        assert!(
+            sim.loadout().weapon(WeaponSlot::Secondary).is_some(),
+            "the pack weapon was equipped"
+        );
+        assert!(
+            at_a_body.loadout().weapon(WeaponSlot::Secondary).is_some(),
+            "the body weapon was equipped"
+        );
+        assert!(
+            (sim.load_kg() - pack_before).abs() < 1e-4,
+            "{} vs {pack_before}",
+            sim.load_kg()
+        );
+        assert!(
+            (at_a_body.load_kg() - body_before - 2.5).abs() < 1e-4,
+            "{} vs {body_before} + the 2 kg SMG and its 0.5 kg magazine",
+            at_a_body.load_kg()
+        );
+    }
+
+    #[test]
+    fn a_key_reload_with_the_pistol_in_hand_takes_a_pistol_magazine_and_its_own_charge_time() {
+        let mut config = armed_config(vec![
+            a_magazine("rifle_spare", "test", "test", 30),
+            a_magazine("pistol_spare", "test_pistol", "test", 15),
+        ]);
+        config.loadout =
+            config
+                .loadout
+                .with_sidearm(a_gun("test_pistol", "test_pistol", "pistol_mag", 0));
+        for (item, charge) in [("test_rifle", 7), ("test_pistol", 3)] {
+            config
+                .weapons
+                .get_mut(&ItemId::new(item))
+                .expect("a defined weapon")
+                .charge_ticks = charge;
+        }
+        let mut sim = armed_sim(config);
+        let mut script = vec![
+            switching(WeaponSlot::Sidearm),
+            idle(),
+            idle(),
+            idle(),
+            idle(),
+        ];
+        script.push(reload());
+        script.extend([idle(); 12]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::ReloadDone),
+            [14],
+            "6 reload + the pistol's 3 charge ticks from tick 5, not the rifle's 7: {ticks:?}"
+        );
+        assert_eq!(
+            sim.loadout()
+                .weapon(WeaponSlot::Sidearm)
+                .map(|pistol| pistol.magazine().item().clone()),
+            Some(ItemId::new("pistol_spare"))
+        );
+        assert_eq!(
+            sim.rig()
+                .magazines()
+                .map(|magazine| magazine.item().clone())
+                .collect::<Vec<_>>(),
+            [ItemId::new("rifle_spare")],
+            "the rifle's magazine stayed in the rig"
+        );
+    }
+
+    #[test]
+    fn switching_does_not_end_a_running_round_load() {
+        let setup = || {
+            let mut config = pistol_worn(vec![]);
+            config.loadout = config.loadout.with_inventory(vec![
+                pistol_twelve_deep("pistol_mag"),
+                ammo_box("round_pistol", 20),
+            ]);
+            armed_sim(config)
+        };
+        let (mut switched, mut control) = (setup(), setup());
+
+        switched.tick(&loading(Source::Inventory(0), 1), DT);
+        control.tick(&loading(Source::Inventory(0), 1), DT);
+        switched.tick(&switching(WeaponSlot::Sidearm), DT);
+        control.tick(&idle(), DT);
+        idle_for(&mut switched, 4 * L);
+        idle_for(&mut control, 4 * L);
+        let midway = magazine_at(&switched, 0).rounds();
+        idle_for(&mut switched, 12 * L);
+
+        assert_eq!(switched.loadout().held_slot(), WeaponSlot::Sidearm);
+        assert!(
+            midway >= 3,
+            "the load kept going through the switch: {midway}"
+        );
+        assert_eq!(midway, magazine_at(&control, 0).rounds());
+        assert_eq!(magazine_at(&switched, 0).rounds(), 12, "the load finished");
+        assert_eq!(boxed_in(&switched, 1), Some(8));
+    }
+
+    #[test]
+    fn a_switch_during_a_cooldown_starts_the_draw_and_the_old_cooldown_adds_nothing() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![pull(), switching_and_pulling(WeaponSlot::Sidearm)];
+        script.extend([pull(); 6]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(fired_on(&ticks), [0, 5, 7], "{ticks:?}");
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Drawn),
+            [5],
+            "the pistol is drawn 4 ticks after the press"
+        );
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Primary),
+            8,
+            "the rifle fired once"
+        );
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Sidearm),
+            2,
+            "the pistol fired twice"
+        );
+    }
 }
 
 #[cfg(test)]
