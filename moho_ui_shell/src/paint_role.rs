@@ -27,18 +27,24 @@ pub enum PaintRole {
     KeyBarEntry,
     /// A greyed key bar entry's box stroke and label.
     KeyBarEntryGreyed,
+    /// A slot's box stroke and its item's label.
+    Slot,
+    /// The focused slot's box.
+    SlotFocused,
+    /// The text of an empty slot.
+    SlotEmptyText,
 }
 
 impl PaintRole {
     /// The flat look, straight-alpha sRGBA like `ScreenText::color`.
     pub const fn default_color(self) -> [u8; 4] {
         match self {
-            Self::Text | Self::Cell | Self::KeyBarEntry => [220, 220, 220, 255],
-            Self::TextFocused | Self::CellFocused => [255, 220, 80, 255],
+            Self::Text | Self::Cell | Self::KeyBarEntry | Self::Slot => [220, 220, 220, 255],
+            Self::TextFocused | Self::CellFocused | Self::SlotFocused => [255, 220, 80, 255],
             Self::TextWarning => [255, 120, 80, 255],
             Self::Dim => [0, 0, 0, 153],
             Self::Panel | Self::KeyBarPanel => [16, 16, 24, 240],
-            Self::KeyBarEntryGreyed => [150, 150, 150, 255],
+            Self::KeyBarEntryGreyed | Self::SlotEmptyText => [150, 150, 150, 255],
         }
     }
 }
@@ -73,7 +79,7 @@ impl Palette {
 mod tests {
     use super::*;
 
-    const ROLES: [PaintRole; 10] = [
+    const ROLES: [PaintRole; 13] = [
         PaintRole::Text,
         PaintRole::TextFocused,
         PaintRole::TextWarning,
@@ -84,6 +90,9 @@ mod tests {
         PaintRole::KeyBarPanel,
         PaintRole::KeyBarEntry,
         PaintRole::KeyBarEntryGreyed,
+        PaintRole::Slot,
+        PaintRole::SlotFocused,
+        PaintRole::SlotEmptyText,
     ];
 
     #[test]
@@ -99,6 +108,9 @@ mod tests {
             (PaintRole::KeyBarPanel, [16, 16, 24, 240]),
             (PaintRole::KeyBarEntry, [220, 220, 220, 255]),
             (PaintRole::KeyBarEntryGreyed, [150, 150, 150, 255]),
+            (PaintRole::Slot, [220, 220, 220, 255]),
+            (PaintRole::SlotFocused, [255, 220, 80, 255]),
+            (PaintRole::SlotEmptyText, [150, 150, 150, 255]),
         ];
 
         let defaults = expected.map(|(role, _)| (role, role.default_color()));

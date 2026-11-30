@@ -91,6 +91,8 @@ fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
         egui::StrokeKind::Inside,
     );
     if let Some(label) = &cell.label {
+        let [r, g, b, a] = cell.text_color;
+        let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
         let mut job = egui::text::LayoutJob::simple_singleline(
             label.clone(),
             egui::FontId::proportional(LABEL_SIZE),
@@ -172,7 +174,7 @@ mod tests {
     use crate::text::Anchor;
 
     /// Every role a text is drawn in.
-    const TEXT_ROLES: [PaintRole; 7] = [
+    const TEXT_ROLES: [PaintRole; 8] = [
         PaintRole::Text,
         PaintRole::TextFocused,
         PaintRole::TextWarning,
@@ -180,6 +182,7 @@ mod tests {
         PaintRole::CellFocused,
         PaintRole::KeyBarEntry,
         PaintRole::KeyBarEntryGreyed,
+        PaintRole::SlotEmptyText,
     ];
 
     /// The default colour of `role` as egui holds it.
@@ -655,6 +658,7 @@ mod tests {
             rect,
             clip,
             color,
+            text_color: color,
             width,
             label: label.map(str::to_owned),
             corners: Corners::default(),

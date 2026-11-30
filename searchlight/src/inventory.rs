@@ -680,13 +680,6 @@ fn arranged<'a>(rows: Vec<Entry<'a>>, names: &Names<'_, '_>) -> Vec<Entry<'a>> {
                 },
                 width: u16::from(size.width).min(GRID_WIDTH),
                 height: u16::from(size.height),
-                corners: Corners {
-                    bottom_right: entry.count.map(|count| CornerText {
-                        text: count.to_string(),
-                        color: COUNT_COLOR,
-                    }),
-                    ..Corners::default()
-                },
             });
             entry
         })
@@ -788,7 +781,14 @@ fn list<'a>(
         .iter()
         .enumerate()
         .map(|(row, entry)| ListRow {
-            cell: entry.cell.clone(),
+            cell: entry.cell,
+            corners: entry.cell.map_or_else(Corners::default, |_| Corners {
+                bottom_right: entry.count.map(|count| CornerText {
+                    text: count.to_string(),
+                    color: COUNT_COLOR,
+                }),
+                ..Corners::default()
+            }),
             ..item_row(row, names.label(&entry.shown), entry.count)
         })
         .collect();
@@ -2054,10 +2054,8 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             .rows
             .iter()
             .map(|row| {
-                row.cell.as_ref().map_or_else(
-                    || panic!("row {:?} has no cell", row.label),
-                    |cell| cell.corners.clone(),
-                )
+                assert!(row.cell.is_some(), "row {:?} has no cell", row.label);
+                row.corners.clone()
             })
             .collect()
     }
@@ -2132,7 +2130,6 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
                 at: moho_ui_shell::GridPos { column: 0, row: 0 },
                 width: 4,
                 height: 2,
-                corners: moho_ui_shell::Corners::default(),
             })
         );
     }
