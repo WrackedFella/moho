@@ -742,3 +742,129 @@ fn run_ui(
     output.textures_delta.clear();
     output
 }
+
+fn mods_frame(ctx: &egui::Context, menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    let input = egui::RawInput {
+        events: vec![egui::Event::ModifiersChanged(modifiers)],
+        ..Default::default()
+    };
+    run_ui(ctx, input, |ui| {
+        menu.render(ui);
+    });
+}
+
+fn all_rows(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+/// The text the conflict dialog draws for the pending modal.
+fn modal_text(menu: &mut SettingsMenu) -> String {
+    use flagstone_ui::screens::Screen;
+
+    let mut modal = Screen::take_pending_modal(menu).expect("conflict should produce a modal");
+    let ctx = egui::Context::default();
+    let output = run_ui(&ctx, egui::RawInput::default(), |ui| {
+        modal.render(ui);
+    });
+    rendered_text(&output)
+}
+
+/// Move Forward listens, Shift (held by Sprint) is pressed alone, the adapter takes the
+/// prompt; then Shift is released and Alt is pressed alone, in separate frames.
+fn conflict_then_stray_alt() -> (SettingsMenu, Vec<Vec<Binding>>) {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_rows(&menu);
+    let ctx = egui::Context::default();
+    menu.start_listening(0);
+
+    mods_frame(&ctx, &mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    mods_frame(&ctx, &mut menu, egui::Modifiers::NONE);
+    mods_frame(&ctx, &mut menu, egui::Modifiers::ALT);
+
+    (menu, before)
+}
+
+/// The prompt names the contested key and the row that holds it.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let ctx = egui::Context::default();
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    shift_menu.start_listening(0);
+    mods_frame(&ctx, &mut shift_menu, egui::Modifiers::SHIFT);
+
+    let shift_text = modal_text(&mut shift_menu);
+
+    assert!(
+        shift_text.contains("The binding 'Shift' is currently used by:"),
+        "key missing in:\n{shift_text}"
+    );
+    assert!(
+        shift_text.lines().any(|l| l == "Sprint"),
+        "holder missing in:\n{shift_text}"
+    );
+
+    let mut s_menu = SettingsMenu::with_prefs(Prefs::default());
+    s_menu.start_listening(0);
+    s_menu.apply_key_while_listening(Key::S);
+
+    let s_text = modal_text(&mut s_menu);
+
+    assert!(
+        s_text.contains("The binding 'S' is currently used by:"),
+        "key missing in:\n{s_text}"
+    );
+    assert!(
+        s_text.lines().any(|l| l == "Move Back"),
+        "holder missing in:\n{s_text}"
+    );
+}
+
+/// With the prompt open, a later lone modifier binds nothing and no row listens.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let (menu, before) = conflict_then_stray_alt();
+
+    assert!(!menu.is_listening());
+    assert_eq!(all_rows(&menu), before);
+    assert!(
+        all_rows(&menu)
+            .iter()
+            .all(|row| !row.contains(&Binding::key(Key::Alt))),
+        "Alt was bound"
+    );
+}
+
+/// Confirming after a stray key applies the prompted key only.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let (mut menu, before) = conflict_then_stray_alt();
+    assert_eq!(all_rows(&menu), before, "the stray key bound a row");
+
+    Screen::on_modal_confirm(&mut menu);
+
+    let mut expected = before;
+    expected[0] = vec![Binding::key(Key::Shift), pad_stick(StickDir::Up)];
+    expected[6] = vec![Binding::pad(PadInput::Button(PadButton::LeftThumb))];
+    assert_eq!(all_rows(&menu), expected);
+    assert!(!menu.is_listening());
+}
+
+/// Cancelling after a stray key leaves every binding as it was.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let (mut menu, before) = conflict_then_stray_alt();
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(all_rows(&menu), before);
+    assert!(!menu.is_listening());
+}
