@@ -232,12 +232,12 @@ mod tests {
     #[test]
     fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
         let grid = flat(20);
-        let (near, far) = (cell(3, 0, 0), cell(10, 0, 0));
+        let (near, far) = (cell(10, 0, 0), cell(3, 0, 0));
         let mut marks = marks_at(&[far, near]);
         let mut pawn = Pawn::default();
         pawn.select_slot(3);
 
-        step(&mut pawn, ME, pose_in(cell(0, 1, 0)), &mut marks, &grid);
+        step(&mut pawn, ME, pose_in(cell(14, 1, 0)), &mut marks, &grid);
 
         assert_eq!(mining(&pawn), Some(near));
         assert_eq!(claimant(&marks, near), Some(ME));
@@ -457,7 +457,7 @@ mod tests {
         for _ in 0..3 * STALL_TICKS {
             let action = step(&mut pawn, ME, pose, &mut marks, &grid);
             if let JobAction::Walk { to } = action {
-                pose = pose_on(pose.feet + (to - pose.feet).normalize() * 0.01);
+                pose = pose_on(pose.feet + (to - pose.feet).normalize() * 0.005);
             } else {
                 assert!(
                     matches!(pawn.job, Job::Mine { .. }),
@@ -542,11 +542,11 @@ mod tests {
         #[test]
         fn every_stand_cell_is_within_the_mining_reach(
             block in (-50..50_i32, -50..50_i32, -50..50_i32),
-            offset in (-4..=4_i32, -4..=4_i32, -4..=4_i32),
+            offset in (-1..=1_i32, -1..=2_i32, -1..=1_i32),
         ) {
             let block = cell(block.0, block.1, block.2);
             let stand = cell(block.x + offset.0, block.y + offset.1, block.z + offset.2);
-            prop_assume!(is_stand_cell(block, stand));
+            prop_assert!(is_stand_cell(block, stand), "{:?} for {:?}", stand, block);
 
             let eye = Vec3::new(stand.x as f32 + 0.5, stand.y as f32 + EYE_HEIGHT, stand.z as f32 + 0.5);
             let farthest_face = Vec3::new(block.x as f32 + 0.5, block.y as f32 + 0.5, block.z as f32 + 0.5);

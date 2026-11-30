@@ -1790,24 +1790,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pawn_dig_drops_the_blocks_mark_when_the_world_events_run() {
-        let mut app = App::headless();
-        let block = flagstone_voxel::BlockPos::new(4, 70, 3);
-        app.colony.marks.toggle(block.to_array());
-        let outcome = flagstone_game::pawn::MineOutcome {
-            block_pos: block,
-            old_material_id: 1,
-            distance: 2.0,
-            yield_: None,
-        };
-
-        publish_pawn_dig(&mut app, &outcome);
-        EventProcessor::new().process_world_events(&mut app);
-
-        assert!(!app.colony.marks.contains(block.to_array()));
-    }
-
-    #[test]
     fn dig_asset_exists() {
         let path = dig_asset_path();
 

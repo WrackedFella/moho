@@ -269,22 +269,28 @@ mod tests {
         #[test]
         fn every_route_cell_is_standable_and_adjacent_to_the_previous(
             heights in proptest::collection::vec(1..=3_i32, SIDE * SIDE),
+            gentle in proptest::collection::vec(1..=2_i32, SIDE * SIDE),
             (sx, sz, gx, gz) in (0..SIDE, 0..SIDE, 0..SIDE, 0..SIDE),
         ) {
-            let (grid, standing) = terrain(&heights);
-            let (start, goal) = (standing(sx, sz), standing(gx, gz));
+            for (heights, every_pair_reachable) in [(&heights, false), (&gentle, true)] {
+                let (grid, standing) = terrain(heights);
+                let (start, goal) = (standing(sx, sz), standing(gx, gz));
 
-            let found = route_to(&grid, start, goal);
+                let found = route_to(&grid, start, goal);
 
-            if let Some(steps) = found {
-                prop_assert_eq!(steps.last().copied().unwrap_or(start), goal);
-                let mut previous = start;
-                for step in steps {
-                    prop_assert!(standable(&grid, step), "{:?} is not standable", step);
-                    let across = (step.x - previous.x).abs() + (step.z - previous.z).abs();
-                    prop_assert_eq!(across, 1, "{:?} after {:?}", step, previous);
-                    prop_assert!((step.y - previous.y).abs() <= 1, "{:?} after {:?}", step, previous);
-                    previous = step;
+                if every_pair_reachable {
+                    prop_assert!(found.is_some(), "no route from {:?} to {:?}", start, goal);
+                }
+                if let Some(steps) = found {
+                    prop_assert_eq!(steps.last().copied().unwrap_or(start), goal);
+                    let mut previous = start;
+                    for step in steps {
+                        prop_assert!(standable(&grid, step), "{:?} is not standable", step);
+                        let across = (step.x - previous.x).abs() + (step.z - previous.z).abs();
+                        prop_assert_eq!(across, 1, "{:?} after {:?}", step, previous);
+                        prop_assert!((step.y - previous.y).abs() <= 1, "{:?} after {:?}", step, previous);
+                        previous = step;
+                    }
                 }
             }
         }

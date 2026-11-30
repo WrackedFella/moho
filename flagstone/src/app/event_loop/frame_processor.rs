@@ -1430,12 +1430,15 @@ pub(crate) mod tests {
         let mut airborne = Vec::new();
         let mut highest_feet = f32::MIN;
 
+        let mut landed = false;
+
         for tick in 0..JOB_TICKS {
             ticks(&mut app, 1);
             let body = pawn_body(&app);
             highest_feet =
                 highest_feet.max(body.position.y - flagstone_game::selection::PAWN_HALF_EXTENTS.y);
-            if tick > 0 && !body.grounded {
+            landed |= body.grounded;
+            if landed && !body.grounded {
                 airborne.push(tick);
             }
             if !is_solid(&app, target) {
