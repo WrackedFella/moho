@@ -99,7 +99,7 @@ impl Default for EnemyTuning {
             arrive_radius: 0.5,
             fire_cone: 0.1,
             cover_range: 15.0,
-            cover_ticks: 240,
+            cover_ticks: 360,
             chase_ticks: 600,
             cover_hide_height: 0.9,
             near_miss_radius: 1.5,

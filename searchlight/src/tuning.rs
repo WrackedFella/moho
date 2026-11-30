@@ -59,11 +59,11 @@ pub const SHIPPED_CONVERGENCE: Convergence = Convergence {
     fallback: 100.0,
 };
 
-/// The player's walking speed in metres per second, before load and lean slow it.
-pub const SHIPPED_JOG_SPEED: f32 = 6.0;
+/// The player's default pace, a jog, in metres per second, before load and lean slow it.
+pub const SHIPPED_JOG_SPEED: f32 = 3.75;
 
-/// The player's sprinting speed in metres per second, before load and lean slow it.
-pub const SHIPPED_SPRINT_SPEED: f32 = 9.0;
+/// The player's sprinting pace, a run, in metres per second, before load and lean slow it.
+pub const SHIPPED_SPRINT_SPEED: f32 = 6.0;
 
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees (standing or
 /// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves walking speed
