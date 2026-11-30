@@ -73,15 +73,17 @@ fn shadow_pcss(
 ) -> f32 {
     let texel = 1.0 / map_size;
     let max_radius = shadow_data.pcss.z;
-    let blocker_taps = u32(shadow_data.pcss.x);
-    let filter_taps = u32(shadow_data.pcss.y);
+    let blocker_count = shadow_data.pcss.x;
+    let filter_count = shadow_data.pcss.y;
+    let blocker_taps = u32(blocker_count);
+    let filter_taps = u32(filter_count);
     let margin = BLOCKER_MARGIN_TEXELS * length(plane_grad);
     let last = i32(map_size) - 1;
 
     var blocker_sum = 0.0;
     var blockers = 0.0;
     for (var i = 0u; i < blocker_taps; i++) {
-        let offset = vogel_offset(i, shadow_data.pcss.x, max_radius);
+        let offset = vogel_offset(i, blocker_count, max_radius);
         let coord = clamp(vec2<i32>(floor((uv + offset * texel) * map_size)), vec2<i32>(0), vec2<i32>(last));
         let blocker = textureLoad(shadow_map, coord, i32(layer), 0);
         let receiver = clamp(z_ref + dot(plane_grad, offset), 0.0, 1.0);
@@ -99,11 +101,11 @@ fn shadow_pcss(
 
     var lit = 0.0;
     for (var i = 0u; i < filter_taps; i++) {
-        let offset = vogel_offset(i, shadow_data.pcss.y, radius);
+        let offset = vogel_offset(i, filter_count, radius);
         let depth = clamp(z_ref + dot(plane_grad, offset), 0.0, 1.0);
         lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + offset * texel, i32(layer), depth);
     }
-    return lit / shadow_data.pcss.y;
+    return lit / filter_count;
 }
 
 // Shadow factor (1 = lit) of `world_pos` in one cascade layer; `normal` is the geometric normal.

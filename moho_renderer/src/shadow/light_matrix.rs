@@ -66,21 +66,18 @@ pub(super) fn shadow_gpu(
     let mut split_far = [[0.0; 4]; 2];
     split_far[0] = splits.0;
     split_far[1][..MOON_CASCADES].copy_from_slice(&splits.1);
-    let mut texel_world = [[0.0; 4]; 2];
-    for (slot, fit) in texel_world[0].iter_mut().zip(sun) {
-        *slot = fit.texel_world;
-    }
-    for (slot, fit) in texel_world[1].iter_mut().zip(moon) {
-        *slot = fit.texel_world;
-    }
-
-    let mut depth_range = [[0.0; 4]; 2];
-    for (slot, fit) in depth_range[0].iter_mut().zip(sun) {
-        *slot = fit.depth_range;
-    }
-    for (slot, fit) in depth_range[1].iter_mut().zip(moon) {
-        *slot = fit.depth_range;
-    }
+    let pack = |field: fn(&CascadeFit) -> f32| {
+        let mut packed = [[0.0; 4]; 2];
+        for (slot, fit) in packed[0].iter_mut().zip(sun) {
+            *slot = field(fit);
+        }
+        for (slot, fit) in packed[1].iter_mut().zip(moon) {
+            *slot = field(fit);
+        }
+        packed
+    };
+    let texel_world = pack(|fit| fit.texel_world);
+    let depth_range = pack(|fit| fit.depth_range);
 
     let block = ShadowGpu {
         matrices,
