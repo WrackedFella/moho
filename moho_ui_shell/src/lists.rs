@@ -350,7 +350,7 @@ impl ListLayout {
     }
 
     /// The slots of a slots panel, in part order; empty for other layouts.
-    fn slots(&self) -> impl DoubleEndedIterator<Item = &SlotPlace> + ExactSizeIterator {
+    fn slots(&self) -> impl DoubleEndedIterator<Item = &SlotPlace> + ExactSizeIterator + Clone {
         let parts: &[PanelPart] = match self {
             Self::Slots { parts } => parts,
             Self::Rows | Self::Grid { .. } => &[],
@@ -1010,13 +1010,13 @@ impl<A> OpenLists<A> {
             });
         }
         if list.layout.is_slots() {
-            let slot = list
-                .layout
-                .slots()
-                .enumerate()
-                .rev()
-                .find(|(_, place)| inside(self.cell_box(index, &place.cell, &columns), point))
-                .map(|(at, place)| (at, place.id));
+            let scrolled = self.views[index].scroll.get() as f32 * columns.pitch;
+            let in_cells = [
+                (point[0] - columns.lefts[index]) / columns.pitch,
+                (point[1] - BAND + scrolled) / columns.pitch,
+            ];
+            let slot = slots::slot_under(list.layout.slots().map(|place| &place.cell), in_cells)
+                .and_then(|at| Some((at, list.layout.slot_at(at)?.id)));
             return Some(Hit {
                 list: index,
                 row: slot.and_then(|(_, id)| row_in_slot(list, id)),
@@ -1668,20 +1668,11 @@ impl<A: Clone> OpenLists<A> {
     fn step_slot(&mut self, direction: Direction) -> bool {
         let list = &self.data.lists[self.focus];
         let view = &mut self.views[self.focus];
-        let Some(from) = list.layout.slot_at(view.focus) else {
+        let cells = list.layout.slots().map(|place| &place.cell);
+        let Some(found) = slots::nearest(cells, view.focus, direction) else {
             return false;
         };
-        let others = list
-            .layout
-            .slots()
-            .enumerate()
-            .filter(|(at, _)| *at != view.focus)
-            .map(|(_, place)| &place.cell);
-        let Some(found) = grid::nearest(&from.cell, others, direction) else {
-            return false;
-        };
-        // `found` counts the slots but the focused one.
-        view.focus = found + usize::from(found >= view.focus);
+        view.focus = found;
         view.reveal.set(true);
         true
     }
