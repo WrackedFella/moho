@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -59,6 +59,34 @@ pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 /// Depth, m, past which a contact is an overlap the solver is still pushing apart, so the
 /// brake leaves the body alone.
 const DEEP_CONTACT: f32 = 0.005;
+
+#[derive(Default)]
+struct GroundContact {
+    on_ground: bool,
+    separating: bool,
+}
+
+/// The velocities after one tick of braking a shape of `radius` about its local `axis`.
+///
+/// `speed_cut` is `a * dt` for the brake's deceleration `a`: travel along `axis × up` loses
+/// that much and spin about the axis loses `speed_cut / radius`, each stopping at zero.
+fn braked_velocities(
+    mut linear: Vec3,
+    mut angular: Vec3,
+    axis: Vec3,
+    up: Vec3,
+    speed_cut: f32,
+    radius: f32,
+) -> (Vec3, Vec3) {
+    let spin = angular.dot(axis);
+    angular += axis * (cut(spin, speed_cut / radius) - spin);
+    // Standing on its end the shape has no rolling direction, only spin to stop.
+    if let Some(across) = axis.cross(up).try_normalize() {
+        let travel = linear.dot(across);
+        linear += across * (cut(travel, speed_cut) - travel);
+    }
+    (linear, angular)
+}
 
 /// `value` moved toward zero by `amount`, stopping at zero.
 fn cut(value: f32, amount: f32) -> f32 {
@@ -186,9 +214,10 @@ impl PhysicsWorld {
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite (for a capsule or cylinder, a half height or radius likewise), a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// finite (for a capsule or cylinder, a half height or radius likewise), a friction,
+    /// restitution or damping that is negative or not finite, a position or velocity that is
+    /// not finite, or a rotation that is not finite or whose squared length is more than 2e-4
+    /// from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -291,44 +320,49 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let mut on_ground = false;
-            let mut separating = false;
-            for &collider in body.colliders() {
-                for pair in self.narrow_phase.contact_pairs_with(collider) {
-                    let sign = if pair.collider1 == collider {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-                    for manifold in pair.manifolds() {
-                        let into_body = manifold.data.normal * sign;
-                        let near_flat = into_body.dot(up) >= min_alignment;
-                        for point in &manifold.points {
-                            separating |= point.dist < -DEEP_CONTACT;
-                            on_ground |= near_flat && point.dist <= 0.0;
-                        }
-                    }
-                }
-            }
-            if !on_ground || separating {
+            let contact = self.ground_contact(body, up, min_alignment);
+            if !contact.on_ground || contact.separating {
                 continue;
             }
 
             let axis = *body.rotation() * Vec3::Y;
-            let mut linear = body.linvel();
-            let mut angular = body.angvel();
-            let spin = cut(angular.dot(axis), deceleration * dt / radius);
-            angular += axis * (spin - angular.dot(axis));
-            // Standing on its end the shape has no rolling direction, only spin to stop.
-            if let Some(across) = axis.cross(up).try_normalize() {
-                let travel = cut(linear.dot(across), deceleration * dt);
-                linear += across * (travel - linear.dot(across));
-            }
+            let (linear, angular) = braked_velocities(
+                body.linvel(),
+                body.angvel(),
+                axis,
+                up,
+                deceleration * dt,
+                radius,
+            );
             if let Some(body) = self.rigid_body_set.get_mut(handle) {
                 body.set_linvel(linear, false);
                 body.set_angvel(angular, false);
             }
         }
+    }
+
+    /// What the step's contacts say about `body`: whether it touches ground within the rest
+    /// slope of level, and whether any point is deep enough to be an overlap still being
+    /// pushed apart.
+    fn ground_contact(&self, body: &RigidBody, up: Vec3, min_alignment: f32) -> GroundContact {
+        let mut contact = GroundContact::default();
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                let into_body = if pair.collider1 == collider {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for manifold in pair.manifolds() {
+                    let near_flat = (manifold.data.normal * into_body).dot(up) >= min_alignment;
+                    for point in &manifold.points {
+                        contact.separating |= point.dist < -DEEP_CONTACT;
+                        contact.on_ground |= near_flat && point.dist <= 0.0;
+                    }
+                }
+            }
+        }
+        contact
     }
 
     /// The steepest ground, radians from level, on which loose objects are braked to rest.
