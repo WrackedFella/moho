@@ -296,6 +296,19 @@ impl<A: Action> ActionMap<A> {
         self.pending
     }
 
+    /// The frame `end_tick` would return now; consumes nothing.
+    pub fn peek_tick(&self) -> ActionFrame<A> {
+        ActionFrame {
+            held: 0,
+            pressed: 0,
+            released: 0,
+            look: (0.0, 0.0),
+            pointer: None,
+            press_pointer: None,
+            actions: PhantomData,
+        }
+    }
+
     /// Forgets this tick's presses and releases; held actions and the pending look stay.
     pub fn discard_edges(&mut self) {
         self.pressed = 0;
@@ -4183,6 +4196,209 @@ mod tests {
                     prop_assert_eq!(a.pressed(*action), b.pressed(*action), "tick {} {:?}", tick, action);
                     prop_assert_eq!(a.released(*action), b.released(*action), "tick {} {:?}", tick, action);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_preview_shows_the_next_ticks_presses_without_consuming_them() {
+        let mut map = map(1.0);
+        map.key(Key::W, true);
+        map.key(Key::Space, true);
+        map.key(Key::Space, false);
+
+        let preview = map.peek_tick();
+        let tick = map.end_tick();
+
+        assert!(preview.held(TestAction::MoveForward));
+        assert!(preview.pressed(TestAction::MoveForward));
+        assert!(preview.pressed(TestAction::Jump));
+        assert!(!preview.held(TestAction::Jump));
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_shows_a_tap_whose_window_closes_on_the_tick() {
+        let mut map = inspector_map();
+        tap(&mut map, Key::Y);
+        let early = ticks(&mut map, DOUBLE - 1);
+
+        let preview = map.peek_tick();
+        let tick = map.end_tick();
+
+        assert_eq!(
+            pressed_at(&early, Inspector::Reload),
+            Vec::<usize>::new(),
+            "the window is still open before the closing tick"
+        );
+        assert!(preview.pressed(Inspector::Reload));
+        assert!(preview.released(Inspector::Reload));
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_shows_a_hold_maturing_on_the_tick() {
+        let mut map = weapon_map();
+        map.key(Key::R, true);
+        let early = ticks(&mut map, HOLD - 1);
+
+        let preview = map.peek_tick();
+        let tick = map.end_tick();
+
+        assert_eq!(
+            pressed_at(&early, Weapon::Check),
+            Vec::<usize>::new(),
+            "the hold has not matured before the tick"
+        );
+        assert!(preview.pressed(Weapon::Check));
+        assert!(preview.held(Weapon::Check));
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_of_a_toggle_press_shows_the_latch_flip() {
+        let mut peeked = mover_map(ActionMode::Toggle);
+        let mut control = mover_map(ActionMode::Toggle);
+        for map in [&mut peeked, &mut control] {
+            map.key(Key::Shift, true);
+            map.key(Key::Shift, false);
+        }
+
+        let preview = peeked.peek_tick();
+        let again = peeked.peek_tick();
+        let tick = peeked.end_tick();
+        let expected = control.end_tick();
+        let after_peeked = peeked.end_tick();
+        let after_control = control.end_tick();
+
+        assert!(preview.pressed(Mover::Sprint));
+        assert!(preview.held(Mover::Sprint));
+        assert_eq!(preview, tick);
+        assert_eq!(again, tick);
+        assert_eq!(tick, expected);
+        assert!(after_peeked.held(Mover::Sprint), "the latch flipped once");
+        assert_eq!(after_peeked, after_control);
+    }
+
+    #[test]
+    fn a_preview_carries_the_pending_look() {
+        let mut map = map(1.0);
+        map.mouse_motion(5.0, -3.0);
+        map.sample_frame(FRAME);
+        let pending = map.pending_look();
+
+        let preview = map.peek_tick();
+
+        assert_ne!(pending, (0.0, 0.0), "the arrange produced a look");
+        assert_eq!(preview.look(), pending);
+        assert_eq!(map.pending_look(), pending);
+        assert_eq!(map.end_tick().look(), pending);
+    }
+
+    /// Toggle on Shift, chord on Shift+Q, hold and press on R, double on Y, plain Space, and
+    /// a mouse button and a pad button on one action.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    enum Preview {
+        Sprint,
+        Chord,
+        Check,
+        Reload,
+        Inspect,
+        Jump,
+        Fire,
+    }
+
+    impl Action for Preview {
+        const ALL: &'static [Self] = &[
+            Preview::Sprint,
+            Preview::Chord,
+            Preview::Check,
+            Preview::Reload,
+            Preview::Inspect,
+            Preview::Jump,
+            Preview::Fire,
+        ];
+
+        fn name(self) -> &'static str {
+            match self {
+                Preview::Sprint => "sprint",
+                Preview::Chord => "chord",
+                Preview::Check => "check",
+                Preview::Reload => "reload",
+                Preview::Inspect => "inspect",
+                Preview::Jump => "jump",
+                Preview::Fire => "fire",
+            }
+        }
+
+        fn default_bindings(self) -> &'static [Binding] {
+            match self {
+                Preview::Sprint => const { &[Binding::key(Key::Shift)] },
+                Preview::Chord => const { &[Binding::key(Key::Q).with(Modifiers::SHIFT)] },
+                Preview::Check => const { &[Binding::key(Key::R).held()] },
+                Preview::Reload => const { &[Binding::key(Key::R)] },
+                Preview::Inspect => const { &[Binding::key(Key::Y).doubled()] },
+                Preview::Jump => const { &[Binding::key(Key::Space)] },
+                Preview::Fire => {
+                    const {
+                        &[
+                            Binding::mouse(MouseButton::Left),
+                            Binding::pad(PadInput::Button(PadButton::South)),
+                        ]
+                    }
+                }
+            }
+        }
+
+        fn toggleable(self) -> bool {
+            self == Preview::Sprint
+        }
+    }
+
+    fn preview_map() -> ActionMap<Preview> {
+        let (mut bindings, _) = ActionBindings::<Preview>::load(&BTreeMap::new());
+        bindings.set_mode(Preview::Sprint, ActionMode::Toggle);
+        ActionMap::new(bindings, 0.5)
+    }
+
+    fn apply_preview_event(map: &mut ActionMap<Preview>, (kind, down, a, b): (u8, bool, i8, i8)) {
+        const KEYS: [Key; 6] = [Key::Shift, Key::Q, Key::R, Key::Y, Key::Space, Key::Alt];
+        match kind % 8 {
+            0..=3 => map.key(KEYS[usize::from(a.unsigned_abs()) % KEYS.len()], down),
+            4 => map.mouse_button(MouseButton::Left, down),
+            5 => map.pad_button(PadButton::South, down),
+            6 => {
+                map.mouse_motion(f64::from(a), f64::from(b));
+                map.pad_axis(Stick::RightStick, StickAxis::X, f32::from(b) / 128.0);
+                map.pointer_moved(f32::from(a), f32::from(b));
+            }
+            _ => map.sample_frame(FRAME),
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn a_preview_equals_the_tick_it_previews(
+            script in proptest::collection::vec(
+                proptest::collection::vec(
+                    (any::<u8>(), any::<bool>(), any::<i8>(), any::<i8>()),
+                    0..5,
+                ),
+                1..80,
+            ),
+        ) {
+            let mut map = preview_map();
+
+            for (tick, events) in script.into_iter().enumerate() {
+                for event in events {
+                    apply_preview_event(&mut map, event);
+                }
+                let first = map.peek_tick();
+                let second = map.peek_tick();
+                let frame = map.end_tick();
+
+                prop_assert_eq!(first, frame, "tick {}", tick);
+                prop_assert_eq!(second, frame, "tick {}", tick);
             }
         }
     }
