@@ -387,7 +387,7 @@ pub struct StanceTuning {
 pub fn cap_turn(yaw_delta: f32, from: Stance, to: Stance, dt: f32, tuning: &StanceTuning) -> f32 {
     if from == Stance::Prone || to == Stance::Prone {
         let room = tuning.prone_turn_rate * dt;
-        yaw_delta.abs().min(room) * yaw_delta.signum()
+        yaw_delta.abs().min(room).copysign(yaw_delta)
     } else {
         yaw_delta
     }
