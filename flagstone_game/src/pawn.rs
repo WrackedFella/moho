@@ -386,11 +386,13 @@ mod tests {
         let mut pawn = Pawn::default();
         let ray = |back: f32| Vec3::new(0.5, 0.5, -back);
 
-        let out_of_reach = pawn.dig(&mut grid, ray(MINE_REACH + 0.5), Vec3::Z, MINE_REACH);
-        let in_reach = pawn.dig(&mut grid, ray(MINE_REACH - 0.5), Vec3::Z, MINE_REACH);
+        let reach = 3.0;
 
-        assert!(out_of_reach.is_none());
-        assert!(in_reach.is_some());
+        let out_of_reach = pawn.dig(&mut grid, ray(reach + 0.5), Vec3::Z, reach);
+        let in_reach = pawn.dig(&mut grid, ray(reach - 0.5), Vec3::Z, reach);
+
+        assert!(out_of_reach.is_none(), "dug from 3.5 m with a 3 m reach");
+        assert!(in_reach.is_some(), "missed from 2.5 m with a 3 m reach");
         assert_eq!(MINE_REACH, 8.0, "the player's mining reach");
     }
 }

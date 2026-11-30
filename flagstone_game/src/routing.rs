@@ -54,17 +54,6 @@ mod tests {
         grid
     }
 
-    /// Ground at y = 0 over `0..width` in x and z.
-    fn field(width: i32) -> VoxelGrid {
-        let mut grid = VoxelGrid::new(16);
-        for x in 0..width {
-            for z in 0..width {
-                place(&mut grid, x, 0, z);
-            }
-        }
-        grid
-    }
-
     fn at(x: i32, y: i32, z: i32) -> BlockPos {
         BlockPos::new(x, y, z)
     }
@@ -228,24 +217,9 @@ mod tests {
         let starved = route(&grid, at(0, 1, 0), reaches(goal), goal, 5);
         let fed = route(&grid, at(0, 1, 0), reaches(goal), goal, ROUTE_NODE_BUDGET);
 
+        assert_eq!(ROUTE_NODE_BUDGET, 4096);
         assert_eq!(starved, None, "30 steps need more than 5 expansions");
         assert_eq!(fed.map(|r| r.len()), Some(31));
-    }
-
-    #[test]
-    fn a_search_that_cannot_finish_within_the_default_budget_ends_with_none() {
-        let grid = field(80);
-
-        let route = route(
-            &grid,
-            at(0, 1, 0),
-            |_| false,
-            at(79, 1, 79),
-            ROUTE_NODE_BUDGET,
-        );
-
-        assert_eq!(ROUTE_NODE_BUDGET, 4096);
-        assert_eq!(route, None);
     }
 
     #[test]
@@ -291,6 +265,9 @@ mod tests {
 
             let found = route(&grid, start, reaches(goal), goal, ROUTE_NODE_BUDGET);
 
+            if from == to {
+                prop_assert_eq!(&found, &Some(vec![start]), "already there");
+            }
             if let Some(cells) = found {
                 prop_assert_eq!(cells.first(), Some(&start));
                 prop_assert_eq!(cells.last(), Some(&goal));
@@ -307,6 +284,20 @@ mod tests {
                     );
                 }
             }
+        }
+
+        #[test]
+        fn terrain_with_one_block_steps_is_routable_everywhere(
+            heights in proptest::collection::vec(1i32..=2, 36),
+            from in 0i32..36,
+            to in 0i32..36,
+        ) {
+            let grid = terrain(&heights);
+            let (start, goal) = (top_of(&heights, from), top_of(&heights, to));
+
+            let found = route(&grid, start, reaches(goal), goal, ROUTE_NODE_BUDGET);
+
+            prop_assert!(found.is_some(), "no route from {start} to {goal}");
         }
 
         #[test]

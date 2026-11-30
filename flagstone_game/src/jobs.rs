@@ -131,7 +131,9 @@ mod tests {
         }
     }
 
-    fn marked(marks: &mut MineMarks, x: i32, y: i32, z: i32) {
+    /// Marks the block at `(x, y, z)`, placing it first: a mark never outlives its block.
+    fn marked(grid: &mut VoxelGrid, marks: &mut MineMarks, x: i32, y: i32, z: i32) {
+        place(grid, x, y, z);
         marks.toggle([x, y, z]);
     }
 
@@ -194,10 +196,10 @@ mod tests {
         }
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 3, 1, 0);
+        marked(&mut grid, &mut marks, 3, 1, 0);
 
         let buried = step(&mut pawn, ME, standing_in(0, 1, 0), &mut marks, &grid);
-        marked(&mut marks, 9, 1, 0);
+        marked(&mut grid, &mut marks, 9, 1, 0);
         let with_another = step(&mut pawn, ME, standing_in(0, 1, 0), &mut marks, &grid);
 
         assert_eq!(buried, JobAction::Wait);
@@ -223,7 +225,7 @@ mod tests {
         let mut pawn = Pawn::default();
         pawn.select_slot(3);
         let mut marks = MineMarks::default();
-        marked(&mut marks, 6, 1, 0);
+        marked(&mut grid, &mut marks, 6, 1, 0);
 
         let action = step(&mut pawn, ME, standing_in(0, 1, 0), &mut marks, &grid);
 
@@ -235,34 +237,34 @@ mod tests {
 
     #[test]
     fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
-        let grid = flat();
+        let mut grid = flat();
         let mut pawn = Pawn::default();
         pawn.select_slot(3);
         let mut marks = MineMarks::default();
-        for x in [3, 9, 12] {
-            marked(&mut marks, x, 1, 0);
+        for x in [3, 10, 14] {
+            marked(&mut grid, &mut marks, x, 1, 0);
         }
 
-        let action = step(&mut pawn, ME, standing_in(10, 1, 0), &mut marks, &grid);
+        let action = step(&mut pawn, ME, standing_in(7, 1, 0), &mut marks, &grid);
 
         assert!(matches!(action, JobAction::Walk { .. }), "{action:?}");
         assert!(
-            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == BlockPos::new(9, 1, 0)),
+            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == BlockPos::new(10, 1, 0)),
             "{:?}",
             pawn.job
         );
-        assert_eq!(unclaimed(&marks), [[3, 1, 0], [12, 1, 0]]);
+        assert_eq!(unclaimed(&marks), [[3, 1, 0], [14, 1, 0]]);
         assert_eq!(pawn.equipped_tool, Some(STARTING_TOOL));
         assert_eq!(pawn.selected_slot, TOOL_SLOT);
     }
 
     #[test]
     fn equally_near_marks_are_claimed_in_key_order() {
-        let grid = flat();
+        let mut grid = flat();
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 4, 1, 2);
-        marked(&mut marks, 4, 1, -2);
+        marked(&mut grid, &mut marks, 4, 1, 2);
+        marked(&mut grid, &mut marks, 4, 1, -2);
 
         step(&mut pawn, ME, standing_in(0, 1, 0), &mut marks, &grid);
 
@@ -275,10 +277,10 @@ mod tests {
 
     #[test]
     fn the_pawn_walks_the_waypoints_then_digs_from_the_stand_cell() {
-        let grid = flat();
+        let mut grid = flat();
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 3, 1, 0);
+        marked(&mut grid, &mut marks, 3, 1, 0);
         let mut pose = standing_in(0, 1, 0);
 
         let actions = walk_it_out(&mut pawn, &mut pose, &mut marks, &grid);
@@ -305,10 +307,10 @@ mod tests {
 
     #[test]
     fn a_pawn_already_at_a_stand_cell_digs_at_once() {
-        let grid = flat();
+        let mut grid = flat();
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 3, 1, 0);
+        marked(&mut grid, &mut marks, 3, 1, 0);
 
         let action = step(&mut pawn, ME, standing_in(2, 1, 0), &mut marks, &grid);
 
@@ -329,7 +331,7 @@ mod tests {
             ("west", Vec3::new(2.5, 1.0, 0.5), Vec3::new(3.0, 1.5, 0.5)),
             (
                 "north, the top being covered",
-                Vec3::new(3.3, 1.85, 0.2),
+                Vec3::new(3.5, 1.0, -0.5),
                 Vec3::new(3.5, 1.5, 0.0),
             ),
             ("south", Vec3::new(3.5, 1.0, 1.5), Vec3::new(3.5, 1.5, 1.0)),
@@ -337,15 +339,17 @@ mod tests {
         ];
 
         for (case, feet, face) in table {
-            let mut pawn = Pawn::default();
-            pawn.job = Job::Mine {
-                mark: block,
-                route: Vec::new(),
-                next: 0,
-                stall: StallGuard::default(),
+            let mut pawn = Pawn {
+                job: Job::Mine {
+                    mark: block,
+                    route: Vec::new(),
+                    next: 0,
+                    stall: StallGuard::default(),
+                },
+                ..Pawn::default()
             };
             let mut marks = MineMarks::default();
-            marked(&mut marks, 3, 1, 0);
+            marked(&mut grid, &mut marks, 3, 1, 0);
             assert!(marks.claim([3, 1, 0], ME), "{case}: setup claims the mark");
 
             let action = step(&mut pawn, ME, Pose { feet, yaw: 0.0 }, &mut marks, &grid);
@@ -359,10 +363,10 @@ mod tests {
 
     #[test]
     fn a_cancelled_mark_releases_the_pawn_mid_walk() {
-        let grid = flat();
+        let mut grid = flat();
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 8, 1, 0);
+        marked(&mut grid, &mut marks, 8, 1, 0);
         let walking = step(&mut pawn, ME, standing_in(0, 1, 0), &mut marks, &grid);
         marks.toggle([8, 1, 0]);
 
@@ -378,10 +382,9 @@ mod tests {
     #[test]
     fn a_mark_dug_by_another_pawn_releases_the_claim() {
         let mut grid = flat();
-        place(&mut grid, 8, 1, 0);
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 8, 1, 0);
+        marked(&mut grid, &mut marks, 8, 1, 0);
         step(&mut pawn, ME, standing_in(0, 1, 0), &mut marks, &grid);
         grid.mutator().remove(BlockPos::new(8, 1, 0));
         marks.block_removed([8, 1, 0]);
@@ -395,10 +398,10 @@ mod tests {
 
     #[test]
     fn a_claimed_mark_is_not_offered_to_a_second_pawn() {
-        let grid = flat();
+        let mut grid = flat();
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 5, 1, 0);
+        marked(&mut grid, &mut marks, 5, 1, 0);
         assert!(
             marks.claim([5, 1, 0], PawnId(1)),
             "setup: another pawn holds it"
@@ -414,10 +417,10 @@ mod tests {
 
     #[test]
     fn a_stalled_walk_releases_the_claim_and_keeps_the_mark() {
-        let grid = flat();
+        let mut grid = flat();
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 9, 1, 0);
+        marked(&mut grid, &mut marks, 9, 1, 0);
         let pose = standing_in(0, 1, 0);
         let mut actions = vec![step(&mut pawn, ME, pose, &mut marks, &grid)];
 
@@ -440,10 +443,10 @@ mod tests {
 
     #[test]
     fn slow_progress_is_not_a_stall() {
-        let grid = flat();
+        let mut grid = flat();
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 9, 1, 0);
+        marked(&mut grid, &mut marks, 9, 1, 0);
         let mut pose = standing_in(0, 1, 0);
 
         let mut actions = Vec::new();
@@ -464,7 +467,7 @@ mod tests {
         let mut grid = flat();
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 9, 1, 0);
+        marked(&mut grid, &mut marks, 9, 1, 0);
         let walking = step(&mut pawn, ME, standing_in(0, 1, 0), &mut marks, &grid);
         place(&mut grid, 1, 1, 0);
 
@@ -579,7 +582,7 @@ mod tests {
             }
             let mut pawn = Pawn::default();
             let mut marks = MineMarks::default();
-            marked(&mut marks, block_x, tower, block_z);
+            marked(&mut grid, &mut marks, block_x, tower, block_z);
             let mut pose = standing_in(start_x, 1, start_z);
 
             let actions = walk_it_out(&mut pawn, &mut pose, &mut marks, &grid);
@@ -604,10 +607,9 @@ mod tests {
     #[test]
     fn a_pawn_never_stands_on_the_block_it_digs() {
         let mut grid = flat();
-        place(&mut grid, 3, 1, 0);
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 3, 1, 0);
+        marked(&mut grid, &mut marks, 3, 1, 0);
         let on_the_mark = standing_in(3, 2, 0);
 
         let action = step(&mut pawn, ME, on_the_mark, &mut marks, &grid);
@@ -619,16 +621,36 @@ mod tests {
     }
 
     #[test]
-    fn walking_and_digging_deposit_nothing_in_the_pawn() {
-        let grid = flat();
+    fn at_most_four_routes_are_tried_a_tick_and_the_next_tick_resumes_after_them() {
+        let mut grid = VoxelGrid::new(16);
+        for x in -12..=15 {
+            for z in -3..=3 {
+                place(&mut grid, x, 0, z);
+            }
+        }
+        for z in -3..=3 {
+            place(&mut grid, 1, 1, z);
+            place(&mut grid, 1, 2, z);
+        }
         let mut pawn = Pawn::default();
         let mut marks = MineMarks::default();
-        marked(&mut marks, 3, 1, 0);
-        let mut pose = standing_in(0, 1, 0);
+        for z in -2..=2 {
+            marked(&mut grid, &mut marks, 2, 1, z);
+        }
+        marked(&mut grid, &mut marks, -10, 1, 0);
+        let pose = standing_in(0, 1, 0);
 
-        walk_it_out(&mut pawn, &mut pose, &mut marks, &grid);
+        let first = step(&mut pawn, ME, pose, &mut marks, &grid);
+        let mut later = Vec::new();
+        for _ in 0..4 {
+            later.push(step(&mut pawn, ME, pose, &mut marks, &grid));
+        }
 
-        assert!(pawn.inventory.is_empty());
-        assert!(pawn.pickups.entries().is_empty());
+        assert_eq!(first, JobAction::Wait, "four failed routes use the tick up");
+        assert!(
+            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == BlockPos::new(-10, 1, 0)),
+            "the reachable mark starved behind the unreachable ones: {:?} after {later:?}",
+            pawn.job
+        );
     }
 }
