@@ -348,6 +348,12 @@ impl RendererBackend for Renderer<'_> {
     fn set_bloom_quality(&mut self, quality: u8) {
         self.set_bloom_quality(quality);
     }
+    fn set_auto_exposure(&mut self, on: bool) {
+        self.set_auto_exposure(on);
+    }
+    fn set_exposure_settings(&mut self, settings: ExposureSettings) {
+        self.set_exposure_settings(settings);
+    }
     fn enqueue_markers(
         &mut self,
         fills: &[moho_render_api::MarkerGpu],

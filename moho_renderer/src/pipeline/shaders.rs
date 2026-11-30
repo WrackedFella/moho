@@ -45,6 +45,11 @@ pub fn bloom_shader_source() -> &'static str {
     include_str!("../../../shaders/bloom.wgsl")
 }
 
+/// WGSL source of the auto-exposure luminance histogram compute shader.
+pub fn luminance_histogram_shader_source() -> &'static str {
+    include_str!("../../../shaders/luminance_histogram.wgsl")
+}
+
 /// WGSL source of the UI pass shader.
 pub fn ui_shader_source() -> &'static str {
     include_str!("../../../shaders/ui.wgsl")

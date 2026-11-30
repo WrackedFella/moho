@@ -29,61 +29,139 @@ pub struct ExposureSettings {
 
 impl Default for ExposureSettings {
     fn default() -> Self {
-        todo!("ExposureSettings defaults: target 0.18, range 0.125..8.0, adaptation 1 s")
+        Self {
+            target: 0.18,
+            min_exposure: 0.125,
+            max_exposure: 8.0,
+            adaptation_time: Duration::from_secs(1),
+        }
     }
+}
+
+impl ExposureSettings {
+    /// The adaptable range in EV. `max`/`min` rather than `clamp` downstream, so a
+    /// game's inverted or non-positive range degrades instead of panicking.
+    fn ev_range(&self) -> (f32, f32) {
+        (self.min_exposure.log2(), self.max_exposure.log2())
+    }
+
+    fn clamp_ev(&self, ev: f32) -> f32 {
+        let (low, high) = self.ev_range();
+        ev.max(low).min(high)
+    }
+}
+
+/// Width in `log2` luminance of each in-range bin; bin 0 is the below-range bin.
+fn bin_width_log2() -> f32 {
+    (HISTOGRAM_MAX_LOG2 - HISTOGRAM_MIN_LOG2) / (HISTOGRAM_BINS - 1) as f32
 }
 
 /// `log2` of the luminance at the centre of in-range histogram `bin` (1..64).
 pub(crate) fn bin_centre_log2(bin: usize) -> f32 {
-    let _ = bin;
-    todo!("bin centre")
+    HISTOGRAM_MIN_LOG2 + (bin as f32 - 0.5) * bin_width_log2()
 }
 
 /// Mean `log2` luminance of the pixels between the 10th and 90th percentile of
 /// `histogram`; `None` when it holds no pixels.
 pub(crate) fn meter(histogram: &[u32; HISTOGRAM_BINS]) -> Option<f32> {
-    let _ = histogram;
-    todo!("trimmed histogram mean")
+    let total: u64 = histogram.iter().map(|&count| u64::from(count)).sum();
+    if total == 0 {
+        return None;
+    }
+    let low = total as f64 * 0.1;
+    let high = total as f64 * 0.9;
+    let mut start = 0.0;
+    let mut weighted = 0.0;
+    for (bin, &count) in histogram.iter().enumerate() {
+        let end = start + f64::from(count);
+        let kept = (end.min(high) - start.max(low)).max(0.0);
+        weighted += kept * f64::from(bin_centre_log2(bin));
+        start = end;
+    }
+    Some((weighted / (high - low)) as f32)
 }
 
 /// Adapted exposure, held as EV (`log2` of the multiplier).
-pub(crate) struct AutoExposure;
+pub(crate) struct AutoExposure {
+    settings: ExposureSettings,
+    ev: f32,
+    /// Whether an observation has been made; the first one snaps to its goal.
+    settled: bool,
+}
 
 impl AutoExposure {
     pub(crate) fn new(settings: ExposureSettings) -> Self {
-        let _ = settings;
-        todo!("start at exposure 1.0 clamped into the range")
+        Self {
+            settings,
+            ev: settings.clamp_ev(0.0),
+            settled: false,
+        }
+    }
+
+    /// Restarts from exposure 1.0 (clamped into the range), so the tone map starts from
+    /// the fixed Brightness exposure; the next observation adapts gradually, not snapping.
+    pub(crate) fn resume_from_fixed(&mut self) {
+        self.ev = self.settings.clamp_ev(0.0);
+        self.settled = true;
     }
 
     /// The current exposure multiplier.
     pub(crate) fn exposure(&self) -> f32 {
-        todo!("exp2 of the current EV")
+        self.ev().exp2()
     }
 
     /// The current exposure in EV.
     pub(crate) fn ev(&self) -> f32 {
-        todo!("current EV")
+        self.ev
     }
 
     /// Moves exposure toward the goal for a scene whose metered `log2` luminance is
     /// `metered_log2`, over a frame of `dt`.
+    ///
+    /// The goal is `log2(target) - metered_log2`, clamped to the range. Each frame covers
+    /// `1 - exp(-dt / tau)` of the gap with `tau = adaptation_time / 3`, so 95% of a step
+    /// is covered in the adaptation time. The first observation snaps to the goal; `dt` is
+    /// capped at [`MAX_OBSERVED_DT`]; a non-finite `metered_log2` or goal is ignored.
     pub(crate) fn observe(&mut self, metered_log2: f32, dt: Duration) {
-        let _ = (metered_log2, dt);
-        todo!("adapt")
+        let goal = self
+            .settings
+            .clamp_ev(self.settings.target.log2() - metered_log2);
+        if !metered_log2.is_finite() || !goal.is_finite() {
+            return;
+        }
+        if !self.settled {
+            self.ev = goal;
+            self.settled = true;
+            return;
+        }
+        if dt.is_zero() {
+            return;
+        }
+        let dt = dt.min(MAX_OBSERVED_DT).as_secs_f32();
+        let tau = self.settings.adaptation_time.as_secs_f32() / 3.0;
+        let share = if tau > 0.0 {
+            1.0 - (-dt / tau).exp()
+        } else {
+            1.0
+        };
+        self.ev += (goal - self.ev) * share;
     }
 
     /// Replaces the settings and clamps the current exposure into the new range at once.
     pub(crate) fn set_settings(&mut self, settings: ExposureSettings) {
-        let _ = settings;
-        todo!("apply settings")
+        self.settings = settings;
+        self.ev = settings.clamp_ev(self.ev);
     }
 }
 
 /// The exposure the tone-map pass reads: `adapted` biased by Brightness while auto is on
 /// (`Some`), the fixed Brightness exposure alone while it is off (`None`).
 pub(crate) fn tone_map_exposure(adapted: Option<f32>, brightness: f32) -> f32 {
-    let _ = (adapted, brightness);
-    todo!("combine adapted exposure and brightness")
+    let fixed = crate::tone_map::brightness_exposure(brightness);
+    match adapted {
+        Some(adapted) => adapted * fixed,
+        None => fixed,
+    }
 }
 
 #[cfg(test)]
@@ -320,7 +398,7 @@ mod tests {
 
     #[test]
     fn bin_centres_cover_the_log_range() {
-        let width = (HISTOGRAM_MAX_LOG2 - HISTOGRAM_MIN_LOG2) / (HISTOGRAM_BINS as f32 - 2.0);
+        let width = (HISTOGRAM_MAX_LOG2 - HISTOGRAM_MIN_LOG2) / (HISTOGRAM_BINS as f32 - 1.0);
 
         assert!((bin_centre_log2(1) - (HISTOGRAM_MIN_LOG2 + width / 2.0)).abs() < 1e-5);
         assert!(
