@@ -313,7 +313,8 @@ impl<A: Action> ActionMap<A> {
     ///
     /// Runs the real `end_tick` on a copy of this map held in `preview`. The first call
     /// allocates that copy; later calls refill it in place, so a warm `preview` allocates
-    /// nothing, including with another map's storage (its tables are refilled to match).
+    /// nothing while it keeps previewing the same map. The first preview after switching to
+    /// a map with other bindings, or after this map's tables grow, allocates once.
     pub fn peek_tick(&self, preview: &mut TickPreview<A>) -> ActionFrame<A> {
         let copy = match &mut preview.copy {
             Some(copy) => {
