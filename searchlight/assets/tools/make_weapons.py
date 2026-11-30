@@ -33,17 +33,17 @@ METAL = (0.22, 0.23, 0.25)
 # name -> the gun's boxes as (centre, size), its points besides `grip_r` and its mass in kg;
 # metres, `grip_r` at the origin.
 GUNS = {
-    # about 1.1 m: stock, receiver, barrel and grip
+    # about 0.9 m: stock, receiver, barrel and grip
     "rifle": {
         "boxes": (
             ((0.0, 0.0, -0.20), (0.05, 0.12, 0.30)),
             ((0.0, 0.05, 0.20), (0.06, 0.10, 0.50)),
-            ((0.0, 0.06, 0.60), (0.03, 0.03, 0.30)),
+            ((0.0, 0.06, 0.50), (0.03, 0.03, 0.10)),
             ((0.0, -0.06, 0.0), (0.04, 0.12, 0.05)),
         ),
         "points": {
             "grip_l": (0.0, -0.02, 0.40),
-            "muzzle": (0.0, 0.06, 0.75),
+            "muzzle": (0.0, 0.06, 0.50),
             "sight": (0.0, 0.12, 0.25),
             "magazine": (0.0, 0.0, 0.20),
         },

@@ -11,6 +11,7 @@ use moho_ui_shell::{CONSOLE_BINDING, EngineSettings};
 use crate::aim::Magnification;
 use crate::head_bob::HeadBobLevel;
 use crate::input::SearchlightAction;
+use crate::load_time::LoadTime;
 
 const GOD_MODE: &str = "god_mode";
 const SIMPLE: &str = "simple";
@@ -24,6 +25,8 @@ pub struct GameRows {
     /// Crosshair opacity in percent, 0 to 100.
     pub crosshair_opacity: i32,
     pub head_bob: HeadBobLevel,
+    /// Load time per round, 250 to 2000 ms.
+    pub load_time: LoadTime,
 }
 
 impl GameRows {
@@ -41,6 +44,7 @@ impl Default for GameRows {
             fov: 75,
             crosshair_opacity: 100,
             head_bob: HeadBobLevel::DEFAULT,
+            load_time: LoadTime::DEFAULT,
         }
     }
 }
@@ -135,6 +139,26 @@ impl DebugSettings {
         self.prefs.save_to(&self.path)
     }
 
+    /// The load time per round the prefs hold under `[game]`: 750 ms when absent or unparsable.
+    pub fn load_time(&self) -> LoadTime {
+        self.prefs
+            .game_value(LoadTime::KEY)
+            .and_then(|text| text.parse::<i32>().ok())
+            .map_or(LoadTime::DEFAULT, LoadTime::clamped)
+    }
+
+    /// Stores the load time under `[game]` and saves the prefs file; the value is kept if the
+    /// save fails.
+    ///
+    /// # Errors
+    /// The I/O error if the file cannot be written.
+    pub fn set_load_time(&mut self, load_time: LoadTime) -> io::Result<()> {
+        self.prefs
+            .set_game_value(LoadTime::KEY, &load_time.ms().to_string())
+            .expect("\"load_time\" with a number is a name and value prefs always accepts");
+        self.prefs.save_to(&self.path)
+    }
+
     /// The game rows the prefs hold under `[game]`: an absent or unparsable value reads as its
     /// default and an out-of-range one is clamped.
     pub fn game_rows(&self) -> GameRows {
@@ -159,6 +183,7 @@ impl DebugSettings {
                 GameRows::CROSSHAIR_OPACITY_MAX,
             ),
             head_bob: self.head_bob(),
+            load_time: self.load_time(),
         }
     }
 
@@ -172,6 +197,7 @@ impl DebugSettings {
             (GameRows::FOV_KEY, rows.fov),
             (GameRows::CROSSHAIR_OPACITY_KEY, rows.crosshair_opacity),
             (HeadBobLevel::KEY, rows.head_bob.percent()),
+            (LoadTime::KEY, rows.load_time.ms()),
         ] {
             self.prefs
                 .set_game_value(key, &value.to_string())
@@ -586,6 +612,48 @@ mod tests {
     }
 
     #[test]
+    fn a_load_time_of_500_ms_is_saved_and_restored() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/searchlight.ini");
+        let mut settings = settings_at(&path);
+        settings.set_god_mode(true).unwrap();
+        let fresh = settings.load_time();
+
+        settings.set_load_time(LoadTime::clamped(500)).unwrap();
+        let restarted = settings_at(&path);
+
+        assert_eq!(fresh, LoadTime::DEFAULT);
+        assert_eq!(restarted.load_time(), LoadTime::clamped(500));
+        assert_eq!(restarted.prefs().game_value("load_time"), Some("500"));
+        assert_eq!(restarted.prefs().debug_value("load_time"), None);
+        assert_eq!(settings.load_time(), LoadTime::clamped(500));
+        assert!(restarted.god_mode(), "saving load time keeps other values");
+    }
+
+    #[test]
+    fn a_load_time_reads_750_when_absent_or_unparsable_and_clamps_when_out_of_range() {
+        let cases = [
+            (None, 750),
+            (Some("fast"), 750),
+            (Some("1.5"), 750),
+            (Some("100"), 250),
+            (Some("5000"), 2000),
+            (Some("1500"), 1500),
+        ];
+
+        for (stored, expected) in cases {
+            let mut prefs = Prefs::default();
+            if let Some(value) = stored {
+                prefs.set_game_value("load_time", value).unwrap();
+            }
+
+            let read = DebugSettings::new(prefs, PathBuf::from("unused.ini")).load_time();
+
+            assert_eq!(read.ms(), expected, "{stored:?}");
+        }
+    }
+
+    #[test]
     fn game_rows_round_trip_through_the_prefs_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config/searchlight.ini");
@@ -596,6 +664,7 @@ mod tests {
             fov: 60,
             crosshair_opacity: 40,
             head_bob: level(25),
+            load_time: LoadTime::clamped(1250),
         };
 
         settings.set_game_rows(rows).unwrap();

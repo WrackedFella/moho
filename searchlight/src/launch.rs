@@ -105,7 +105,9 @@ pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<
 ///
 /// # Errors
 /// The failure of the body check, naming the file; of resolving or loading the rifle or the
-/// magazine, naming theirs; or a point one of the three lacks ([`crate::fp_body::HeldModels::check`]).
+/// magazine, naming theirs; a point one of the three lacks ([`crate::fp_body::HeldModels::check`]);
+/// or a base rifle clip whose bore points off the view or whose muzzle sways
+/// ([`crate::fp_body::bore_check`]).
 pub fn load_held_models(
     assets: &AssetRoots,
     eye_height: f32,
@@ -117,6 +119,11 @@ pub fn load_held_models(
         magazine: Arc::new(crate::body::load(assets, crate::body::MAGAZINE)?),
     };
     held.check()?;
+    let run = crate::fp_body::BobRun {
+        eye_height,
+        ..crate::fp_body::BobRun::shipped()
+    };
+    crate::fp_body::bore_check(&held, &run)?;
     Ok(held)
 }
 
@@ -545,5 +552,30 @@ mod tests {
             let text = error.to_string();
             assert!(text.contains(name), "{missing}: {text}");
         }
+    }
+
+    #[test]
+    fn a_rifle_whose_bore_points_off_the_view_stops_the_start_naming_the_clip() {
+        let copy = copied_install();
+        let path = copy.path().join("assets").join(crate::body::RIFLE);
+        let bytes = fs::read(&path).unwrap();
+        let turned = crate::test_support::edit_glb_json(&bytes, |json| {
+            let half = 5.0_f64.to_radians() / 2.0;
+            let muzzle = json["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|node| node["name"] == "muzzle")
+                .unwrap();
+            muzzle["rotation"] = serde_json::json!([0.0, half.sin(), 0.0, half.cos()]);
+        });
+        fs::write(&path, turned).unwrap();
+        let roots = asset_roots(&Launch::default(), &copy.path().join("assets")).unwrap();
+
+        let error = load_held_models(&roots, EYE).expect_err("the bore is refused");
+
+        let text = error.to_string();
+        assert!(text.contains("rifle_idle"), "{text}");
+        assert!(text.contains("off the view"), "{text}");
     }
 }
