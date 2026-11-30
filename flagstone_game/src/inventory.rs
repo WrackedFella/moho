@@ -113,4 +113,17 @@ mod tests {
 
         assert_eq!(pairs, vec![(3, 5), (7, 3)]);
     }
+
+    #[test]
+    fn sorted_lists_resources_by_id_with_their_summed_amounts() {
+        let mut inventory = Inventory::default();
+        inventory.add(5, 1);
+        inventory.add(2, 3);
+        inventory.add(5, 4);
+
+        let listed = inventory.sorted();
+
+        assert_eq!(listed, vec![(2, 3), (5, 5)]);
+        assert!(Inventory::default().sorted().is_empty());
+    }
 }

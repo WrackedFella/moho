@@ -397,4 +397,107 @@ mod tests {
             prop_assert_eq!(first, second);
         }
     }
+
+    /// Ground at y = 0 over `x0..=x1` and `z0..=z1`.
+    fn ground(x0: i32, x1: i32, z0: i32, z1: i32) -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                place(&mut grid, x, 0, z);
+            }
+        }
+        grid
+    }
+
+    /// Shortest number of steps between two cells of an 8 by 8 floor with `walls` (2 high),
+    /// by breadth-first search; `None` when there is no way.
+    fn steps_by_breadth_first(walls: &[bool], from: usize, to: usize) -> Option<usize> {
+        let mut distance = vec![None; 64];
+        distance[from] = Some(0);
+        let mut queue = std::collections::VecDeque::from([from]);
+        while let Some(cell) = queue.pop_front() {
+            let (x, z) = (cell % 8, cell / 8);
+            let around = [
+                (x > 0).then(|| cell - 1),
+                (x < 7).then(|| cell + 1),
+                (z > 0).then(|| cell - 8),
+                (z < 7).then(|| cell + 8),
+            ];
+            for next in around.into_iter().flatten() {
+                if !walls[next] && distance[next].is_none() {
+                    distance[next] = distance[cell].map(|d| d + 1);
+                    queue.push_back(next);
+                }
+            }
+        }
+        distance[to]
+    }
+
+    proptest! {
+        #[test]
+        fn a_route_around_walls_is_a_shortest_one_and_visits_no_cell_twice(
+            walls in proptest::collection::vec(proptest::bool::weighted(0.3), 64),
+        ) {
+            let mut walls = walls;
+            walls[0] = false;
+            walls[63] = false;
+            let mut grid = ground(0, 7, 0, 7);
+            for (index, &wall) in walls.iter().enumerate() {
+                if wall {
+                    let (x, z) = (index as i32 % 8, index as i32 / 8);
+                    place(&mut grid, x, 1, z);
+                    place(&mut grid, x, 2, z);
+                }
+            }
+            let goal = at(7, 1, 7);
+
+            let found = route(&grid, at(0, 1, 0), reaches(goal), goal, ROUTE_NODE_BUDGET);
+
+            let expected = steps_by_breadth_first(&walls, 0, 63);
+            prop_assert_eq!(found.as_ref().map(|cells| cells.len() - 1), expected);
+            if let Some(cells) = found {
+                let distinct: HashSet<_> = cells.iter().collect();
+                prop_assert_eq!(distinct.len(), cells.len());
+            }
+        }
+    }
+
+    #[test]
+    fn heading_for_the_goal_takes_one_expansion_a_step_in_an_open_field() {
+        let grid = ground(0, 39, 0, 39);
+        let goal = at(30, 1, 0);
+
+        let route = route(&grid, at(0, 1, 0), reaches(goal), goal, 40);
+
+        assert_eq!(route.map(|cells| cells.len()), Some(31));
+    }
+
+    #[test]
+    fn an_open_field_route_is_the_shortest_and_never_revisits_a_cell() {
+        let grid = ground(0, 7, 0, 7);
+        let goal = at(7, 1, 7);
+
+        let cells = route(&grid, at(0, 1, 0), reaches(goal), goal, ROUTE_NODE_BUDGET)
+            .expect("the field is open");
+
+        let distinct: HashSet<_> = cells.iter().collect();
+        assert_eq!(cells.len(), 15, "14 steps corner to corner");
+        assert_eq!(distinct.len(), cells.len(), "{cells:?}");
+    }
+
+    #[test]
+    fn a_detour_takes_the_nearer_gap_in_the_wall() {
+        let mut grid = ground(0, 8, -3, 3);
+        for z in -2..=0 {
+            place(&mut grid, 3, 1, z);
+            place(&mut grid, 3, 2, z);
+        }
+        let goal = at(6, 1, 0);
+
+        let cells = route(&grid, at(0, 1, 0), reaches(goal), goal, ROUTE_NODE_BUDGET)
+            .expect("the gap at z = 1 is open");
+
+        assert_eq!(cells.len(), 9, "8 steps through the nearer gap: {cells:?}");
+        assert!(cells.contains(&at(3, 1, 1)));
+    }
 }

@@ -943,4 +943,175 @@ mod tests {
         assert_eq!(marks.claimed_by([3, 1, 0]), None, "no claim leaked");
         assert!(marks.contains([3, 1, 0]), "no mark lost");
     }
+
+    /// A block at (5, 5, 5) with a solid neighbour on every side but `open`.
+    fn shell(open: Option<BlockPos>) -> (VoxelGrid, BlockPos) {
+        let mut grid = VoxelGrid::new(16);
+        let block = BlockPos::new(5, 5, 5);
+        place(&mut grid, block.x, block.y, block.z);
+        for side in SIDES {
+            if Some(side) != open {
+                let at = block + side;
+                place(&mut grid, at.x, at.y, at.z);
+            }
+        }
+        (grid, block)
+    }
+
+    #[test]
+    fn a_block_is_exposed_by_any_one_open_side_and_a_buried_one_is_not() {
+        for open in SIDES {
+            let (grid, block) = shell(Some(open));
+
+            assert!(exposed(&grid, block), "open side {open}");
+        }
+        let (buried, block) = shell(None);
+        assert!(!exposed(&buried, block));
+    }
+
+    #[test]
+    fn the_dig_aims_at_the_only_open_face_whichever_side_it_is() {
+        for open in SIDES {
+            let (grid, block) = shell(Some(open));
+            let eye = block.as_vec3() + Vec3::new(0.5, 4.0, -3.0);
+
+            let aim = nearest_exposed_face(&grid, block, eye);
+
+            let face = block.as_vec3() + Vec3::splat(0.5) + open.as_vec3() * 0.5;
+            assert!(approx(aim, face), "open side {open}: aimed at {aim}");
+        }
+    }
+
+    #[test]
+    fn the_aim_depends_on_how_high_the_eye_is_above_the_feet() {
+        let mut grid = flat();
+        place(&mut grid, 3, 1, 0);
+        let block = BlockPos::new(3, 1, 0);
+        // From 1.5 m west the near face is 1.5 m away and the top 2 m; a high enough eye is
+        // nearer the top.
+        let table = [
+            (
+                "a low eye aims at the west face",
+                1.0,
+                Vec3::new(3.0, 1.5, 0.5),
+            ),
+            ("a high eye aims at the top", 2.4, Vec3::new(3.5, 2.0, 0.5)),
+        ];
+
+        for (case, feet_y, face) in table {
+            let mut pawn = Pawn {
+                job: Job::Mine {
+                    mark: block,
+                    route: Vec::new(),
+                    next: 0,
+                    stall: StallGuard::default(),
+                },
+                ..Pawn::default()
+            };
+            let mut marks = MineMarks::default();
+            marks.toggle([3, 1, 0]);
+            marks.claim([3, 1, 0], ME);
+            let feet = Vec3::new(1.5, feet_y, 0.5);
+
+            let action = step(&mut pawn, ME, Pose { feet, yaw: 0.0 }, &mut marks, &grid);
+
+            let JobAction::Dig { aim, .. } = action else {
+                panic!("{case}: {action:?}");
+            };
+            assert!(approx(aim, face), "{case}: aimed at {aim}");
+        }
+    }
+
+    #[test]
+    fn steer_closes_a_small_error_from_any_facing() {
+        let table = [
+            ("yaw 1.0 to bearing 0.98", 1.0, 0.98, -0.02),
+            ("yaw -1.0 to bearing -0.98", -1.0, -0.98, 0.02),
+            ("yaw 1.0 to bearing 1.03", 1.0, 1.03, 0.03),
+            ("yaw 0.3 to bearing 0.3", 0.3, 0.3, 0.0),
+            (
+                "yaw 2.0 to bearing -2.0 (across the seam)",
+                2.0,
+                -2.0,
+                PER_TICK,
+            ),
+        ];
+
+        for (case, yaw, bearing, expected) in table {
+            let walk = steer(facing(yaw), heading(bearing, 5.0));
+
+            assert!(
+                (walk.yaw_delta - expected).abs() < 1e-4,
+                "{case}: turned {} wanted {expected}",
+                walk.yaw_delta
+            );
+        }
+    }
+
+    #[test]
+    fn steer_bears_on_the_target_from_wherever_the_pawn_stands() {
+        let table = [
+            ("east of the origin", Vec3::new(10.0, 0.0, -4.0)),
+            ("west of the origin", Vec3::new(-7.0, 2.0, 6.0)),
+            ("south-west", Vec3::new(-3.0, 0.0, -9.0)),
+        ];
+
+        for (case, feet) in table {
+            let pose = Pose { feet, yaw: 1.0 };
+
+            let closing = steer(pose, feet + heading(0.98, 5.0));
+            let walking = steer(pose, feet + heading(1.0, 5.0));
+            let turning = steer(pose, feet + heading(1.0 + 2.0, 5.0));
+
+            assert!(
+                (closing.yaw_delta + 0.02).abs() < 1e-4,
+                "{case}: {closing:?}"
+            );
+            assert_eq!(walking.forward, 1.0, "{case}");
+            assert_eq!(turning.forward, 0.0, "{case}");
+            assert!(
+                (turning.yaw_delta - PER_TICK).abs() < 1e-5,
+                "{case}: {turning:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn steer_walks_within_the_cone_whichever_way_the_pawn_faces() {
+        let cone = std::f32::consts::FRAC_PI_3;
+        let table = [
+            ("just inside, east of yaw 1.0", 1.0, 1.0 + cone - 0.001, 1.0),
+            (
+                "just outside, east of yaw 1.0",
+                1.0,
+                1.0 + cone + 0.001,
+                0.0,
+            ),
+            ("just inside, west of yaw 1.0", 1.0, 1.0 - cone + 0.001, 1.0),
+            (
+                "just outside, west of yaw 1.0",
+                1.0,
+                1.0 - cone - 0.001,
+                0.0,
+            ),
+            (
+                "just inside, east of yaw -1.0",
+                -1.0,
+                -1.0 + cone - 0.001,
+                1.0,
+            ),
+            (
+                "just outside, west of yaw -1.0",
+                -1.0,
+                -1.0 - cone - 0.001,
+                0.0,
+            ),
+        ];
+
+        for (case, yaw, bearing, forward) in table {
+            let walk = steer(facing(yaw), heading(bearing, 5.0));
+
+            assert_eq!(walk.forward, forward, "{case}");
+        }
+    }
 }
