@@ -2,7 +2,7 @@
 
 **Source:** `flagstone/src/input_dispatcher.rs`, `moho_input/src/`, `flagstone_ui/src/actions.rs`, `flagstone/src/app/renderer_setup.rs` (registrations),
 `moho_core/src/pointer.rs`, `flagstone/src/app/game.rs` (`Game::event`, `poll_gamepads`), `flagstone/src/main.rs` (`handle_keyboard_input`), `flagstone_ui/src/app_state/game_state.rs`,
-`flagstone_ui/src/app_state/state_coordinator.rs`, `flagstone_ui/src/screens/pause.rs`, `moho_ui_shell/src/console/` (console key routing).
+`flagstone_ui/src/app_state/state_coordinator.rs`, `flagstone_game/src/jobs.rs`, `flagstone_game/src/routing.rs`, `flagstone_game/src/colony.rs`, `flagstone/src/app/event_loop/frame_processor.rs` (`run_pawn_job`), `flagstone_ui/src/screens/pause.rs`, `moho_ui_shell/src/console/` (console key routing).
 
 ## 1 Input routing
 
@@ -93,7 +93,9 @@ The same ray also picks the pawn: `flagstone_game::selection::pick_pawn` tests i
 
 `StrategyAction::MineDesignation` (`M` by default, or the HUD toggle) flips `Designation` in `flagstone/src/app/input_state.rs` between `None` and `Mine`. While `Mine` is active, the click's ray goes into `StrategyCommand::mark` instead of `select`. The apply step casts it as above and toggles the hit block in `flagstone_game::colony::Colony::marks` (`MineMarks`), then plays the `mark` or `unmark` cue through `AudioEvent::PlaySound`; a miss changes nothing. `process_world_events` drops a block's mark on every `WorldEvent::BlockRemoved`, the one path every removal takes. Each frame `DesignationMarkers::sync` (`flagstone/src/app/designation_markers.rs`) mirrors the marks into scene markers ([rendering](rendering.md#6-markers)).
 
-`StrategyAction::Possess` (`Tab` by default) switches between the strategy view and first person. A tick with `Possess` pressed sets `StrategyCommand::toggle_view`; the apply step then calls `App::toggle_camera_mode` and `apply_cursor`, so the switch happens once per press, on the tick, and never outside `Playing`. The mode switch publishes a placeholder `AudioEvent` (`Confirm` entering first person, `Cancel` returning). The pawn keeps its pose across the switch and does not move while in the strategy view.
+`StrategyAction::Possess` (`Tab` by default) switches between the strategy view and first person. A tick with `Possess` pressed sets `StrategyCommand::toggle_view`; the apply step then calls `App::toggle_camera_mode` and `apply_cursor`, so the switch happens once per press, on the tick, and never outside `Playing`. The mode switch publishes a placeholder `AudioEvent` (`Confirm` entering first person, `Cancel` returning). The pawn keeps its pose across the switch; returning to first person starts where the pawn's job last left it.
+
+Marks are worked by the pawn on its own while the strategy view is active. Each non-KCC tick `FrameProcessor::run_pawn_job` (`flagstone/src/app/event_loop/frame_processor.rs`) calls `flagstone_game::jobs::step` with the pawn's `Pose`, `Colony::marks` and the grid, and applies the returned `JobAction`: `Wait`, `Walk` (`jobs::steer` gives a `CharacterCommand` for the same `move_character` step a possessed pawn uses) or `Dig` (`Pawn::dig`, the possessed pawn's mining without the deposit). An idle pawn claims the nearest unclaimed mark that `flagstone_game::routing::route` can reach (`Job::Mine`; `MineMark::claimed_by` holds the claim, so a mark has one worker). The job ends, freeing the claim and keeping the mark, when the block is gone, the route's cells stop being standable, the walk stalls (`STALL_TICKS`) or the mark is cancelled or re-made. A finished dig adds its yield to `Colony::stock`, then publishes the block's removal (so marks and meshes follow the one path every removal takes) and `AudioEvent::PlaySoundAt` with `flagstone/assets/dig.wav`. `update_hud_data` fills `HudData::colony_stock`, sorted by resource id, which `rts_hud` lists under the clock in the strategy view only. No job runs while the pawn is possessed.
 
 ## 3 GameState
 
