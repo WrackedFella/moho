@@ -15,7 +15,9 @@ pub struct Colony {
 
 impl Colony {
     /// Adds a pawn job's yield to the colony total.
-    pub fn deposit(&mut self, _yield_: ResourceYield) {}
+    pub fn deposit(&mut self, yield_: ResourceYield) {
+        self.stock.add(yield_.resource_id, yield_.amount);
+    }
 }
 
 /// What a mark order does to a block that is, or is not, marked.
@@ -65,16 +67,32 @@ impl MineMarks {
 
     /// Gives `pawn` the mark on `pos`. `false`, and nothing changes, when the block is not
     /// marked or another pawn holds the claim; claiming again as the holder is `true`.
-    pub fn claim(&mut self, _pos: [i32; 3], _pawn: PawnId) -> bool {
-        false
+    pub fn claim(&mut self, pos: [i32; 3], pawn: PawnId) -> bool {
+        let Some(mark) = self.marks.get_mut(&pos) else {
+            return false;
+        };
+        match mark.claimed_by {
+            Some(holder) if holder != pawn => false,
+            _ => {
+                mark.claimed_by = Some(pawn);
+                true
+            }
+        }
     }
 
     /// Frees the claim on `pos`; the mark stays. Does nothing for an unmarked block.
-    pub fn release(&mut self, _pos: [i32; 3]) {}
+    pub fn release(&mut self, pos: [i32; 3]) {
+        if let Some(mark) = self.marks.get_mut(&pos) {
+            mark.claimed_by = None;
+        }
+    }
 
     /// The marked blocks no pawn has claimed, in key order.
     pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> {
-        std::iter::empty()
+        self.marks
+            .iter()
+            .filter(|(_, mark)| mark.claimed_by.is_none())
+            .map(|(pos, _)| *pos)
     }
 }
 

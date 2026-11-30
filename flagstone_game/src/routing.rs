@@ -10,25 +10,105 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 
 /// Whether a pawn can stand with its feet in `cell`: solid ground below and three cells of
 /// air from the feet up.
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    false
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y)
+        && !grid.is_solid_at(cell)
+        && !grid.is_solid_at(cell + BlockPos::Y)
+        && !grid.is_solid_at(cell + BlockPos::Y * 2)
 }
 
 /// The cell holding a pawn's feet at `feet`.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    BlockPos::ZERO
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
 }
 
-/// The cells to walk through, in order and excluding the start, from `start` to the nearest
-/// cell satisfying `is_goal`; empty when `start` is itself a goal. `toward` steers the
-/// search. `None` when no goal is reachable within `budget` expansions.
+const HORIZONTAL: [BlockPos; 4] = [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z];
+
+/// The standable cells one move from `cell`: level, one block up (needs a fourth cell of air
+/// above the current feet) or one block down.
+fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    HORIZONTAL.into_iter().filter_map(move |dir| {
+        let level = cell + dir;
+        if standable(grid, level) {
+            return Some(level);
+        }
+        let up = level + BlockPos::Y;
+        if standable(grid, up) && !grid.is_solid_at(cell + BlockPos::Y * 3) {
+            return Some(up);
+        }
+        let down = level - BlockPos::Y;
+        standable(grid, down).then_some(down)
+    })
+}
+
+fn manhattan(a: BlockPos, b: BlockPos) -> i32 {
+    (a - b).abs().element_sum()
+}
+
+/// The cells to walk through, in order and excluding the start, from `start` to the
+/// cheapest cell satisfying `is_goal`; empty when `start` is itself a goal. A start that is
+/// not standable tries the cell above, then the one below. Equal costs are settled by
+/// nearness to `toward`, then by discovery order, so the same grid always gives the same
+/// route. `None` when no goal is reachable within `budget` expansions.
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
+    use std::cmp::Reverse;
+    use std::collections::{BinaryHeap, HashMap};
+
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    let mut open = BinaryHeap::new();
+    let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::new();
+    let mut cost: HashMap<BlockPos, i32> = HashMap::new();
+    let mut seq = 0_u32;
+    cost.insert(start, 0);
+    open.push(Reverse((
+        0,
+        manhattan(start, toward),
+        seq,
+        start.to_array(),
+    )));
+    let mut expanded = 0;
+    while let Some(Reverse((g, _, _, at))) = open.pop() {
+        let at = BlockPos::from_array(at);
+        if cost.get(&at).is_some_and(|&best| best < g) {
+            continue;
+        }
+        if is_goal(at) {
+            let mut path = Vec::new();
+            let mut cursor = at;
+            while cursor != start {
+                path.push(cursor);
+                cursor = came_from[&cursor];
+            }
+            path.reverse();
+            return Some(path);
+        }
+        if expanded >= budget {
+            return None;
+        }
+        expanded += 1;
+        for next in neighbours(grid, at) {
+            let next_cost = g + 1;
+            if cost.get(&next).is_none_or(|&best| next_cost < best) {
+                cost.insert(next, next_cost);
+                came_from.insert(next, at);
+                seq += 1;
+                open.push(Reverse((
+                    next_cost,
+                    manhattan(next, toward),
+                    seq,
+                    next.to_array(),
+                )));
+            }
+        }
+    }
     None
 }
 

@@ -11,6 +11,10 @@ use std::time::Duration;
 /// Frame counter for tracking frame numbers
 static FRAME_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// Cue played at a block a pawn digs.
+const DIG_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dig.wav");
+const DIG_VOLUME: f32 = 0.6;
+
 /// Walking speed in m/s.
 const MOVE_SPEED: f32 = 4.0;
 /// Sprinting speed in m/s.
@@ -77,6 +81,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() != flagstone_game::controller::CameraMode::FirstPerson {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +93,79 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// One tick of the colony pawn's own work, for a pawn nobody possesses: the job decides
+    /// from sim state, and the pawn acts through the character step and the mining action a
+    /// possessed pawn uses. An idle pawn is not moved at all.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        let Some(state) = app
+            .physics
+            .player
+            .and_then(|handle| app.physics.world.as_ref()?.character(handle))
+        else {
+            return;
+        };
+        let Some(light_system) = app.light_system.as_mut() else {
+            return;
+        };
+        let pose = flagstone_game::jobs::Pose {
+            center: state.position,
+            yaw: state.yaw,
+        };
+
+        match flagstone_game::jobs::step(
+            &mut app.pawn,
+            flagstone_game::selection::PLAYER_PAWN,
+            pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        ) {
+            flagstone_game::jobs::JobAction::Wait => {}
+            flagstone_game::jobs::JobAction::Walk { to } => {
+                let walk = flagstone_game::jobs::steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                if let Some(moved) =
+                    app.physics
+                        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                {
+                    app.simulation
+                        .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+                }
+            }
+            flagstone_game::jobs::JobAction::Dig { block, aim } => {
+                let grid = light_system.grid_mut();
+                let direction = (aim - pose.center).normalize_or_zero();
+                let Some(outcome) = app.pawn.dig(
+                    grid,
+                    pose.center,
+                    direction,
+                    flagstone_game::pawn::MINE_REACH,
+                ) else {
+                    tracing::debug!(block = ?block, "Pawn dig found nothing to remove");
+                    return;
+                };
+                let chunk_size = grid.chunk_size();
+                if let Some(yield_) = outcome.yield_ {
+                    app.colony.deposit(yield_);
+                }
+                crate::app::event_loop::event_processor::publish_removal(
+                    &app.event_bus,
+                    chunk_size,
+                    &outcome,
+                );
+                app.event_bus
+                    .publish(moho_core::events::AudioEvent::PlaySoundAt {
+                        path: DIG_SOUND.to_string(),
+                        volume: DIG_VOLUME,
+                        position: outcome.block_pos.as_vec3() + glam::Vec3::splat(0.5),
+                    });
+            }
+        }
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -436,7 +516,11 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock: {
+                let mut stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+                stock.sort_by_key(|(resource_id, _)| *resource_id);
+                stock
+            },
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {

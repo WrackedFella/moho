@@ -6,7 +6,8 @@ use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId};
+use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::routing::{ROUTE_NODE_BUDGET, feet_cell, route, standable};
 use crate::selection::PAWN_HALF_EXTENTS;
 
 /// How close, horizontally and in metres, the feet must be to a waypoint's centre to have
@@ -41,7 +42,7 @@ impl Pose {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StallGuard {
     ticks: u32,
-    closest: f32,
+    closest: Option<f32>,
 }
 
 /// What a pawn is doing.
@@ -87,20 +88,170 @@ pub struct WalkStep {
 /// mark up (the mark stays) when the way is blocked or the walk stalls, and drops the job
 /// when the mark is gone.
 pub fn step(
-    _pawn: &mut Pawn,
-    _id: PawnId,
-    _pose: Pose,
-    _marks: &mut MineMarks,
-    _grid: &VoxelGrid,
+    pawn: &mut Pawn,
+    id: PawnId,
+    pose: Pose,
+    marks: &mut MineMarks,
+    grid: &VoxelGrid,
 ) -> JobAction {
-    JobAction::Wait
+    match std::mem::take(&mut pawn.job) {
+        Job::Idle => {
+            start_job(pawn, id, pose, marks, grid);
+            JobAction::Wait
+        }
+        mining @ Job::Mine { .. } => step_mine(pawn, pose, marks, grid, mining),
+    }
 }
 
+/// Claims the nearest reachable unclaimed mark, if any, and starts the job on it.
+fn start_job(pawn: &mut Pawn, id: PawnId, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) {
+    let here = feet_cell(pose.feet());
+    let mut candidates: Vec<BlockPos> = marks
+        .unclaimed()
+        .map(BlockPos::from_array)
+        .filter(|&block| has_exposed_face(grid, block))
+        .collect();
+    candidates.sort_by_key(|&block| (block - here).as_i64vec3().length_squared());
+    for block in candidates.into_iter().take(MAX_ROUTE_ATTEMPTS) {
+        let is_stand_cell = |cell: BlockPos| {
+            (cell.x - block.x).abs() <= 1
+                && (cell.z - block.z).abs() <= 1
+                && (block.y - 1..=block.y + 2).contains(&cell.y)
+                && standable(grid, cell)
+        };
+        let Some(route) = route(grid, here, is_stand_cell, block, ROUTE_NODE_BUDGET) else {
+            continue;
+        };
+        if marks.claim(block.to_array(), id) {
+            pawn.select_slot(TOOL_SLOT);
+            pawn.job = Job::Mine {
+                mark: block,
+                route,
+                next: 0,
+                stall: StallGuard::default(),
+            };
+            return;
+        }
+    }
+}
+
+fn has_exposed_face(grid: &VoxelGrid, block: BlockPos) -> bool {
+    FACES.iter().any(|&dir| !grid.is_solid_at(block + dir))
+}
+
+const FACES: [BlockPos; 6] = [
+    BlockPos::X,
+    BlockPos::NEG_X,
+    BlockPos::Y,
+    BlockPos::NEG_Y,
+    BlockPos::Z,
+    BlockPos::NEG_Z,
+];
+
+/// One tick of a mining job, which `pawn.job` has been taken out for: it is put back only
+/// when the pawn is still walking.
+fn step_mine(
+    pawn: &mut Pawn,
+    pose: Pose,
+    marks: &mut MineMarks,
+    grid: &VoxelGrid,
+    job: Job,
+) -> JobAction {
+    let Job::Mine {
+        mark,
+        route,
+        mut next,
+        mut stall,
+    } = job
+    else {
+        return JobAction::Wait;
+    };
+    if !marks.contains(mark.to_array()) {
+        return JobAction::Wait;
+    }
+    let give_up = |marks: &mut MineMarks| {
+        marks.release(mark.to_array());
+        JobAction::Wait
+    };
+    let feet = pose.feet();
+    while let Some(&waypoint) = route.get(next) {
+        if !standable(grid, waypoint) {
+            return give_up(marks);
+        }
+        let target = Vec3::new(
+            waypoint.x as f32 + 0.5,
+            waypoint.y as f32,
+            waypoint.z as f32 + 0.5,
+        );
+        let distance = Vec3::new(target.x - feet.x, 0.0, target.z - feet.z).length();
+        if distance <= ARRIVE_RADIUS {
+            next += 1;
+            stall = StallGuard::default();
+            continue;
+        }
+        if stall.stalled(distance) {
+            return give_up(marks);
+        }
+        pawn.job = Job::Mine {
+            mark,
+            route,
+            next,
+            stall,
+        };
+        return JobAction::Walk { to: target };
+    }
+    let Some(aim) = nearest_face_centre(grid, mark, pose.center) else {
+        return give_up(marks);
+    };
+    marks.release(mark.to_array());
+    JobAction::Dig { block: mark, aim }
+}
+
+/// The centre of the exposed face of `block` nearest `eye`.
+fn nearest_face_centre(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
+    let centre = block.as_vec3() + Vec3::splat(0.5);
+    FACES
+        .iter()
+        .filter(|&&dir| !grid.is_solid_at(block + dir))
+        .map(|&dir| centre + dir.as_vec3() * 0.5)
+        .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+}
+
+impl StallGuard {
+    /// Records this tick's distance to the waypoint; `true` once it has gone `STALL_TICKS`
+    /// ticks without getting closer.
+    fn stalled(&mut self, distance: f32) -> bool {
+        if self
+            .closest
+            .is_none_or(|closest| distance < closest - PROGRESS)
+        {
+            self.closest = Some(distance);
+            self.ticks = 0;
+        } else {
+            self.ticks += 1;
+        }
+        self.ticks >= STALL_TICKS
+    }
+}
+
+/// Closer than this, in metres, is not progress.
+const PROGRESS: f32 = 1e-3;
+
 /// How to turn and walk this tick to get from `pose` toward `to`.
-pub fn steer(_pose: Pose, _to: Vec3) -> WalkStep {
+pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
+    let (dx, dz) = (to.x - pose.center.x, to.z - pose.center.z);
+    if dx.hypot(dz) < 1e-4 {
+        return WalkStep {
+            yaw_delta: 0.0,
+            forward: 0.0,
+        };
+    }
+    let error = (dx.atan2(dz) - pose.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    let most = TURN_RATE / crate::TICK_HZ as f32;
     WalkStep {
-        yaw_delta: 0.0,
-        forward: 0.0,
+        yaw_delta: error.clamp(-most, most),
+        forward: if error.abs() <= WALK_CONE { 1.0 } else { 0.0 },
     }
 }
 
@@ -223,6 +374,7 @@ mod tests {
         for x in 0..10 {
             for z in 0..10 {
                 put(&mut grid, cell(x, GROUND - 1, z));
+                put(&mut grid, cell(x, GROUND - 2, z));
             }
         }
         let buried = cell(6, GROUND - 1, 6);
