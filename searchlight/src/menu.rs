@@ -207,7 +207,7 @@ pub fn colour_coding_row(on: bool) -> MenuItem<MenuAction> {
         key: GameRows::COLOUR_CODING_KEY.to_owned(),
         label: "Colour coding".to_owned(),
         options: vec!["On".to_owned(), "Off".to_owned()],
-        value: i32::from(!on),
+        value: GameRows::colour_coding_position(on),
     })
 }
 

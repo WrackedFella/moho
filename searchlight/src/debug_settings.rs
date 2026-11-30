@@ -41,6 +41,20 @@ impl GameRows {
     pub const CROSSHAIR_OPACITY_KEY: &'static str = "crosshair_opacity";
     pub const CROSSHAIR_OPACITY_MIN: i32 = 0;
     pub const CROSSHAIR_OPACITY_MAX: i32 = 100;
+
+    /// The position colour coding is saved as: On is 0, Off is 1.
+    pub fn colour_coding_position(on: bool) -> i32 {
+        i32::from(!on)
+    }
+
+    /// Colour coding saved as `position`, or `None` for a position no option has.
+    pub fn colour_coding_from_position(position: i32) -> Option<bool> {
+        match position {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        }
+    }
 }
 
 impl Default for GameRows {
@@ -201,11 +215,7 @@ impl DebugSettings {
                 .prefs
                 .game_value(GameRows::COLOUR_CODING_KEY)
                 .and_then(|text| text.parse::<i32>().ok())
-                .and_then(|position| match position {
-                    0 => Some(true),
-                    1 => Some(false),
-                    _ => None,
-                })
+                .and_then(GameRows::colour_coding_from_position)
                 .unwrap_or(defaults.colour_coding),
         }
     }
@@ -222,7 +232,10 @@ impl DebugSettings {
             (HeadBobLevel::KEY, rows.head_bob.percent()),
             (LoadTime::KEY, rows.load_time.ms()),
             (AmmoReadout::KEY, rows.ammo_readout.position()),
-            (GameRows::COLOUR_CODING_KEY, i32::from(!rows.colour_coding)),
+            (
+                GameRows::COLOUR_CODING_KEY,
+                GameRows::colour_coding_position(rows.colour_coding),
+            ),
         ] {
             self.prefs
                 .set_game_value(key, &value.to_string())

@@ -1980,12 +1980,11 @@ impl SearchlightGame {
         {
             rows.ammo_readout = readout;
         }
-        if let Some(&position) = values.get(GameRows::COLOUR_CODING_KEY) {
-            match position {
-                0 => rows.colour_coding = true,
-                1 => rows.colour_coding = false,
-                _ => {}
-            }
+        if let Some(on) = values
+            .get(GameRows::COLOUR_CODING_KEY)
+            .and_then(|&position| GameRows::colour_coding_from_position(position))
+        {
+            rows.colour_coding = on;
         }
         self.apply_game_rows(rows);
         if let Some(saved) = &mut self.debug_settings
