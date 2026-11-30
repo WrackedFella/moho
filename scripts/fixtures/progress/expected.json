@@ -1,0 +1,159 @@
+{
+  "counts": {
+    "done": 1,
+    "in_review": 1,
+    "needs_human": 1,
+    "paused": 1,
+    "queued": 1,
+    "running": 1
+  },
+  "generated_at": "2026-11-30T18:00:00Z",
+  "items": [
+    {
+      "closed_at": "2026-11-29T12:00:00Z",
+      "labels": [
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            6
+          ],
+          "merged_at": "2026-11-29T12:00:00Z",
+          "number": 32,
+          "title": "Card 6",
+          "url": "p/32"
+        }
+      ],
+      "number": 6,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "Done recently",
+      "updated_at": "2026-11-29T12:00:00Z",
+      "url": "u/6"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 3,
+      "prs": [
+        {
+          "ci": "pending",
+          "closes": [
+            3
+          ],
+          "draft": false,
+          "needs_human": false,
+          "number": 30,
+          "review": {
+            "route": "none",
+            "signoff": "agent",
+            "verdict": "approve"
+          },
+          "title": "Card 3",
+          "updated_at": "2026-11-30T15:30:00Z",
+          "url": "p/30"
+        }
+      ],
+      "run": null,
+      "state": "in_review",
+      "title": "In review card",
+      "updated_at": "2026-11-30T15:00:00Z",
+      "url": "u/3"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 5,
+      "prs": [
+        {
+          "ci": "failing",
+          "closes": [
+            5
+          ],
+          "draft": false,
+          "needs_human": true,
+          "number": 31,
+          "review": null,
+          "title": "Card 5",
+          "updated_at": "2026-11-30T13:30:00Z",
+          "url": "p/31"
+        }
+      ],
+      "run": null,
+      "state": "needs_human",
+      "title": "Human card",
+      "updated_at": "2026-11-30T13:00:00Z",
+      "url": "u/5"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "agent-paused"
+      ],
+      "merged_prs": [],
+      "number": 2,
+      "prs": [],
+      "run": null,
+      "state": "paused",
+      "title": "Paused card",
+      "updated_at": "2026-11-30T16:00:00Z",
+      "url": "u/2"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 4,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "Queued card",
+      "updated_at": "2026-11-30T14:00:00Z",
+      "url": "u/4"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 1,
+      "prs": [],
+      "run": {
+        "issue": 1,
+        "started_at": "2026-11-30T17:30:00Z",
+        "status": "in_progress",
+        "url": "r/1"
+      },
+      "state": "running",
+      "title": "Running card",
+      "updated_at": "2026-11-30T17:00:00Z",
+      "url": "u/1"
+    }
+  ],
+  "open_prs_without_issue": [
+    {
+      "ci": "none",
+      "closes": [],
+      "draft": true,
+      "needs_human": false,
+      "number": 33,
+      "review": null,
+      "title": "Human PR",
+      "updated_at": "2026-11-30T11:00:00Z",
+      "url": "p/33"
+    }
+  ],
+  "repo": "o/r",
+  "schema": 1
+}

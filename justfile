@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test chain-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test chain-test progress-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -170,6 +170,14 @@ chain-test:
         fi
     done < "$f/cases.txt"
     echo "chain: OK"
+
+# Self-test of the progress snapshot: facts fixture in, expected progress.json out.
+progress-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/progress
+    diff <(scripts/progress.sh build "$f/facts.json") "$f/expected.json" >&2
+    echo "progress: OK"
 
 # Self-test of the replay hash comparison against fixtures.
 replay-hashes-test:
