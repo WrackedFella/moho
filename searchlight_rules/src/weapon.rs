@@ -78,10 +78,10 @@ pub struct FirearmDef {
     /// Ticks drawing the weapon takes after a switch to it.
     #[serde(default)]
     pub draw_ticks: u32,
-    /// Whether the weapon is held in one hand; nothing reads it yet.
+    /// Whether the weapon is held in one hand (data only; GDD §9 Q24 decides its effect).
     #[serde(default)]
     pub one_handed: bool,
-    /// The magazine well the rifle takes.
+    /// The magazine well the weapon takes.
     pub well: MagazineWell,
     /// How a pull becomes shots.
     pub fire: FireBehaviour,

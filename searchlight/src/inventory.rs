@@ -85,7 +85,7 @@ pub const BODY: ListId = ListId(3);
 /// The weapons worn in the primary, secondary and sidearm slots, the held one marked; a
 /// magazine dropped on any row reloads the held weapon.
 pub const WEAPONS: ListId = ListId(4);
-/// The list's name before it held every weapon slot; the same list as [`WEAPONS`].
+/// Alias of [`WEAPONS`] for tests.
 #[cfg(test)]
 pub const HANDS: ListId = WEAPONS;
 
