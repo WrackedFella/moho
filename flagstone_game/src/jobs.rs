@@ -621,6 +621,136 @@ mod tests {
     }
 
     #[test]
+    fn a_gap_that_shrinks_by_only_the_epsilon_is_not_progress() {
+        let mut guard = StallGuard::default();
+        let first = guard.observe(1.0);
+
+        let second = guard.observe(1.0 - PROGRESS_EPSILON);
+
+        assert!(!first && !second);
+        assert_eq!(guard.ticks, 1, "the epsilon step counted as progress");
+        assert_eq!(guard.closest, Some(1.0));
+    }
+
+    #[test]
+    fn a_block_exposed_only_below_is_dug_from_its_underside() {
+        let mut grid = VoxelGrid::new(16);
+        for x in 4..=6 {
+            for y in 1..=3 {
+                for z in 4..=6 {
+                    grid.mutator().place(cell(x, y, z), 1, None);
+                }
+            }
+        }
+        let block = cell(5, 1, 5);
+        let mut marks = marks_at(&[block]);
+        let mut pawn = pawn_at_its_stand_cell(&mut marks, block);
+        let pose = Pose {
+            eye: Vec3::new(5.5, -1.0, 5.5),
+            ..pose_in(cell(5, 0, 5))
+        };
+
+        let action = step(&mut pawn, ME, pose, &mut marks, &grid);
+
+        let JobAction::Dig { aim, .. } = action else {
+            panic!("expected a dig, got {action:?}");
+        };
+        assert!(aim.distance(Vec3::new(5.5, 1.0, 5.5)) < 1e-4, "{aim:?}");
+    }
+
+    #[test]
+    fn ending_a_job_frees_the_claim_and_the_pawn() {
+        let block = cell(5, 0, 5);
+        let mut marks = marks_at(&[block]);
+        let mut pawn = pawn_at_its_stand_cell(&mut marks, block);
+
+        end_job(&mut pawn, &mut marks);
+
+        assert!(matches!(pawn.job, Job::Idle));
+        assert_eq!(claimant(&marks, block), None);
+        assert!(marks.contains(block.to_array()), "the mark stays");
+    }
+
+    #[test]
+    fn arriving_at_a_waypoint_moves_on_to_the_next_without_hanging() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let grid = flat(20);
+            let block = cell(15, 0, 0);
+            let mut marks = marks_at(&[block]);
+            let mut pawn = Pawn::default();
+            step(&mut pawn, ME, pose_in(cell(0, 1, 0)), &mut marks, &grid);
+            let route = route_of(&pawn);
+
+            let action = step(&mut pawn, ME, pose_in(route[0]), &mut marks, &grid);
+
+            let _ = sender.send((action, route));
+        });
+
+        let (action, route) = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("the step at a waypoint never returned");
+
+        assert_eq!(
+            action,
+            JobAction::Walk {
+                to: Vec3::new(
+                    route[1].x as f32 + 0.5,
+                    route[1].y as f32,
+                    route[1].z as f32 + 0.5
+                )
+            }
+        );
+    }
+
+    #[test]
+    fn steer_does_nothing_at_its_own_feet_but_heads_for_axis_aligned_targets() {
+        let at = |yaw: f32, dx: f32, dz: f32| {
+            let pose = facing(yaw);
+            steer(pose, pose.feet + Vec3::new(dx, 0.0, dz))
+        };
+
+        let on_the_spot = at(1.0, 0.0, 0.0);
+        let along_z = at(0.05, 0.0, 3.0);
+        let along_x = at(0.0, 3.0, 0.0);
+
+        assert_eq!(
+            on_the_spot,
+            WalkStep {
+                yaw_delta: 0.0,
+                forward: 0.0
+            }
+        );
+        assert!((along_z.yaw_delta + 0.05).abs() < 1e-4, "{along_z:?}");
+        assert_eq!(along_z.forward, 1.0);
+        assert!(
+            (along_x.yaw_delta - per_tick_limit()).abs() < 1e-5,
+            "{along_x:?}"
+        );
+        assert_eq!(along_x.forward, 0.0);
+    }
+
+    #[test]
+    fn steer_turns_in_place_at_exactly_the_facing_limit() {
+        // The gap steer computes is not exactly 60 degrees for most yaws: find a yaw whose
+        // computed gap is the limit itself.
+        let yaw = (-64..=64)
+            .map(|offset: i32| {
+                f32::from_bits((-FACING_LIMIT).to_bits().wrapping_add_signed(offset))
+            })
+            .find(|&yaw| (0.0 - yaw + PI).rem_euclid(TAU) - PI == FACING_LIMIT)
+            .expect("some yaw near -60 degrees gives a gap of exactly the limit");
+        let pose = facing(yaw);
+
+        let walk = steer(pose, pose.feet + Vec3::new(0.0, 0.0, 3.0));
+
+        assert_eq!(
+            walk.forward, 0.0,
+            "exactly 60 degrees off still turns in place"
+        );
+    }
+
+    #[test]
     fn a_mark_dug_by_another_pawn_releases_the_claim() {
         let mut grid = flat(20);
         let block = cell(15, 0, 0);

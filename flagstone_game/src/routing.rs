@@ -322,6 +322,57 @@ mod tests {
     }
 
     #[test]
+    fn manhattan_sums_the_distance_along_each_axis() {
+        assert_eq!(manhattan(cell(0, 0, 0), cell(1, 2, 3)), 6);
+        assert_eq!(manhattan(cell(3, -2, 5), cell(-1, 4, 5)), 10);
+        assert_eq!(manhattan(cell(2, 2, 2), cell(2, 2, 2)), 0);
+    }
+
+    #[test]
+    fn a_guided_search_fits_a_budget_a_blind_one_would_overrun() {
+        let grid = flat(20);
+
+        let found = route(
+            &grid,
+            cell(0, 1, 0),
+            |c| c == cell(10, 1, 0),
+            cell(10, 1, 0),
+            15,
+        );
+
+        assert_eq!(found.map(|steps| steps.len()), Some(10));
+    }
+
+    #[test]
+    fn equal_routes_are_taken_in_a_fixed_order() {
+        let grid = flat(10);
+
+        let diagonal = route_to(&grid, cell(0, 1, 0), cell(2, 1, 2));
+        let either_side = route(
+            &grid,
+            cell(5, 1, 5),
+            |c| c.x == 3 || c.x == 7,
+            cell(5, 1, 5),
+            ROUTE_NODE_BUDGET,
+        );
+
+        assert_eq!(
+            diagonal,
+            Some(vec![
+                cell(1, 1, 0),
+                cell(2, 1, 0),
+                cell(2, 1, 1),
+                cell(2, 1, 2)
+            ])
+        );
+        assert_eq!(
+            either_side,
+            Some(vec![cell(6, 1, 5), cell(7, 1, 5)]),
+            "east is tried before west"
+        );
+    }
+
+    #[test]
     fn the_same_grid_gives_the_same_route() {
         let first = route_to(&flat(10), cell(0, 1, 0), cell(7, 1, 7));
         let second = route_to(&flat(10), cell(0, 1, 0), cell(7, 1, 7));
