@@ -1614,7 +1614,6 @@ mod tests {
     #[test]
     fn a_panel_dot_and_text_paint_in_that_order() {
         let mut shell = shell();
-        // The dot sits on the panel; the panel is set first.
         shell
             .set_shapes(vec![
                 panel_of(100.0, None),
