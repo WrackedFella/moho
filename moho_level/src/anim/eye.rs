@@ -124,6 +124,27 @@ mod tests {
         }
     }
 
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "finite")]
+    fn bobbed_with_a_nan_share_panics_in_debug_builds() {
+        Eye::bobbed(STEADY, POSED, f32::NAN);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "finite")]
+    fn bobbed_with_a_non_finite_steady_eye_panics_in_debug_builds() {
+        Eye::bobbed(Vec3::new(f32::NAN, 0.0, 0.0), POSED, 0.5);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "finite")]
+    fn bobbed_with_a_non_finite_posed_eye_panics_in_debug_builds() {
+        Eye::bobbed(STEADY, Vec3::new(0.0, f32::INFINITY, 0.0), 0.5);
+    }
+
     #[test]
     fn bobbed_at_a_quarter_share_is_a_quarter_of_the_way_from_steady_to_posed() {
         let eye = Eye::bobbed(STEADY, POSED, 0.25);

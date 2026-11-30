@@ -1553,40 +1553,28 @@ mod tests {
 
     #[test]
     fn rotation_average_ignores_quaternion_sign() {
-        let q = Quat::from_rotation_y(0.7);
-        let alternating = clip(
-            "flip",
-            vec![channel(
-                Interpolation::Step,
-                Track::Rotation {
-                    times: vec![0.0, 0.25, 0.5, 0.75, 1.0],
-                    values: vec![q, -q, q, -q, q],
-                },
-            )],
-        );
-
-        let (_, rotation, _) = mean_of(&alternating);
-
-        assert!(rotation.abs_diff_eq(q, 1e-6), "{rotation:?} != {q:?}");
-    }
-
-    #[test]
-    fn rotation_average_of_opposite_signed_first_sample_keeps_the_first_samples_sign() {
-        let q = Quat::from_rotation_x(0.4);
-        let negated_first = clip(
+        // Half the samples are one rotation, half another written with the opposite sign;
+        // the average is the rotation between them, which only holds when the sign is undone.
+        let first = Quat::from_rotation_y(0.6);
+        let second = Quat::from_rotation_y(0.8);
+        let expected = Quat::from_rotation_y(0.7);
+        let signed = clip(
             "flip",
             vec![channel(
                 Interpolation::Step,
                 Track::Rotation {
                     times: vec![0.0, 0.5, 1.0],
-                    values: vec![-q, q, -q],
+                    values: vec![first, -second, -second],
                 },
             )],
         );
 
-        let (_, rotation, _) = mean_of(&negated_first);
+        let (_, rotation, _) = mean_of(&signed);
 
-        assert!(rotation.abs_diff_eq(-q, 1e-6), "{rotation:?} != {:?}", -q);
+        assert!(
+            rotation.abs_diff_eq(expected, 1e-6),
+            "{rotation:?} != {expected:?}"
+        );
     }
 
     #[test]
