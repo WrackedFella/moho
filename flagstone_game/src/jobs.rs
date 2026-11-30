@@ -284,21 +284,29 @@ mod tests {
         let first = step(
             ID,
             &mut pawn,
-            standing_in(block(1, 1, 3)),
+            standing_in(block(13, 1, 3)),
             &mut marks,
             &grid,
         );
 
         assert!(!matches!(first, JobAction::Dig { .. }), "{first:?}");
         let (mark, route, _) = working(&pawn);
-        assert_eq!(mark, block(6, 1, 3), "the nearer mark");
-        assert_eq!(claimed_by(&marks, block(6, 1, 3)), Some(ID));
-        assert_eq!(claimed_by(&marks, block(11, 1, 3)), None);
+        assert_eq!(
+            mark,
+            block(11, 1, 3),
+            "the nearer mark, though it sorts after the other"
+        );
+        assert_eq!(claimed_by(&marks, block(11, 1, 3)), Some(ID));
+        assert_eq!(claimed_by(&marks, block(6, 1, 3)), None);
         assert_eq!(pawn.equipped_tool, Some(STARTING_TOOL));
-        assert_eq!(route.first(), Some(&block(1, 1, 3)), "from where it stands");
+        assert_eq!(
+            route.first(),
+            Some(&block(13, 1, 3)),
+            "from where it stands"
+        );
         assert_eq!(
             route.last(),
-            Some(&block(5, 1, 3)),
+            Some(&block(12, 1, 3)),
             "to the nearest stand cell"
         );
     }
@@ -308,10 +316,12 @@ mod tests {
         let mut grid = ground(14, 6);
         place(&mut grid, block(6, 1, 3));
         place(&mut grid, block(11, 1, 3));
-        // A floating pillar nobody can climb to, nearer than the other mark.
-        place(&mut grid, block(4, 9, 3));
-        place(&mut grid, block(4, 10, 3));
-        let mut marks = marked(&[block(4, 10, 3), block(11, 1, 3)]);
+        place(&mut grid, block(13, 1, 3));
+        // A floating pillar nobody can climb to, nearer than the other mark by both the
+        // straight-line and the grid-step distance.
+        place(&mut grid, block(4, 2, 3));
+        place(&mut grid, block(4, 3, 3));
+        let mut marks = marked(&[block(4, 3, 3), block(13, 1, 3)]);
         let mut pawn = Pawn::default();
 
         step(
@@ -323,35 +333,45 @@ mod tests {
         );
 
         let (mark, _, _) = working(&pawn);
-        assert_eq!(mark, block(11, 1, 3));
-        assert_eq!(claimed_by(&marks, block(4, 10, 3)), None);
+        assert_eq!(mark, block(13, 1, 3));
+        assert_eq!(claimed_by(&marks, block(4, 3, 3)), None);
     }
 
     #[test]
     fn a_tick_starts_at_most_four_route_searches() {
-        let mut grid = ground(36, 6);
-        place(&mut grid, block(30, 1, 3));
-        let mut positions = vec![block(30, 1, 3)];
-        for i in 0..6 {
-            let x = 4 + 2 * i;
-            place(&mut grid, block(x, 9, 3));
-            place(&mut grid, block(x, 10, 3));
-            positions.push(block(x, 10, 3));
+        /// `unreachable` floating marks nearer than the one mark a pawn can walk to; returns
+        /// the job after tick one and after tick two.
+        fn jobs_after_two_ticks(unreachable: i32) -> (Job, Job) {
+            let mut grid = ground(36, 6);
+            place(&mut grid, block(30, 1, 3));
+            let mut positions = vec![block(30, 1, 3)];
+            for i in 0..unreachable {
+                let x = 4 + 2 * i;
+                place(&mut grid, block(x, 9, 3));
+                place(&mut grid, block(x, 10, 3));
+                positions.push(block(x, 10, 3));
+            }
+            let mut marks = marked(&positions);
+            let mut pawn = Pawn::default();
+            let pose = standing_in(block(1, 1, 3));
+
+            step(ID, &mut pawn, pose, &mut marks, &grid);
+            let after_one = pawn.job.clone();
+            step(ID, &mut pawn, pose, &mut marks, &grid);
+            (after_one, pawn.job.clone())
         }
-        let mut marks = marked(&positions);
-        let mut pawn = Pawn::default();
-        let pose = standing_in(block(1, 1, 3));
 
-        step(ID, &mut pawn, pose, &mut marks, &grid);
-        let after_one_tick = pawn.job.clone();
-        step(ID, &mut pawn, pose, &mut marks, &grid);
+        let (three_first, _) = jobs_after_two_ticks(3);
+        let (four_first, four_second) = jobs_after_two_ticks(4);
 
-        assert_eq!(after_one_tick, Job::Idle, "four searches found nothing");
-        let (mark, _, _) = working(&pawn);
-        assert_eq!(
-            mark,
-            block(30, 1, 3),
-            "the next tick got to the reachable one"
+        assert!(
+            matches!(&three_first, Job::Mine { mark, .. } if *mark == block(30, 1, 3)),
+            "the fourth search finds the reachable mark: {three_first:?}"
+        );
+        assert_eq!(four_first, Job::Idle, "four searches found nothing");
+        assert!(
+            matches!(&four_second, Job::Mine { mark, .. } if *mark == block(30, 1, 3)),
+            "the next tick got to the reachable one: {four_second:?}"
         );
     }
 

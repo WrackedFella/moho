@@ -259,7 +259,7 @@ mod tests {
             &grid,
             cell(1, 1, 1),
             |c| c.x >= 4,
-            cell(4, 1, 1),
+            cell(9, 1, 1),
             ROUTE_NODE_BUDGET,
         );
 

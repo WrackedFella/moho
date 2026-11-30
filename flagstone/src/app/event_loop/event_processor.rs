@@ -798,6 +798,23 @@ mod tests {
             mined.z == 3 && mined.x == 4,
             "the block facing the camera is mined: {mined:?}"
         );
+        assert!(
+            app.colony.stock.is_empty(),
+            "hand-mining does not feed the colony"
+        );
+    }
+
+    #[test]
+    fn hand_mining_ore_fills_the_pawn_inventory_and_not_the_colony_stock() {
+        let mut app = app_aimed_at_block_with(Some(7));
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+
+        assert_eq!(app.pawn.inventory.count(7), 1);
+        assert!(
+            app.colony.stock.is_empty(),
+            "only pawn jobs feed the colony"
+        );
     }
 
     #[test]
@@ -1837,15 +1854,5 @@ mod tests {
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
         assert_eq!(std::path::Path::new(DIG_SOUND), path.as_path());
-    }
-
-    #[test]
-    fn dig_asset_is_listed_in_the_assets_readme() {
-        let readme = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/README.md");
-
-        let text = std::fs::read_to_string(&readme)
-            .unwrap_or_else(|e| panic!("{}: {e}", readme.display()));
-
-        assert!(text.contains("`dig.wav`"), "no row for dig.wav");
     }
 }

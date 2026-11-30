@@ -1309,13 +1309,66 @@ mod tests {
         let mut app = world_with_mark(Some(ORE));
         let start = pawn_state(&app).position;
         assert_eq!(app.colony.stock.count(ORE), 0);
+        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cues = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let removed_sink = std::sync::Arc::clone(&removed);
+        let cue_sink = std::sync::Arc::clone(&cues);
+        app.event_bus.subscribe(move |e: &WorldEvent| {
+            if let WorldEvent::BlockRemoved { position, .. } = e {
+                removed_sink.lock().unwrap().push(*position);
+            }
+        });
+        app.event_bus
+            .subscribe(move |e: &moho_core::events::AudioEvent| {
+                cue_sink.lock().unwrap().push(e.clone());
+            });
 
         let dug = run_until(&mut app, LIMIT, |app| !is_solid(app, target()));
+        app.event_bus.process_deferred();
 
         assert!(dug.is_some(), "the block is dug within {LIMIT} ticks");
+        assert_eq!(*removed.lock().unwrap(), vec![target()], "one removal");
+        let cues = cues.lock().unwrap();
+        assert!(
+            matches!(
+                cues.as_slice(),
+                [moho_core::events::AudioEvent::PlaySoundAt { path, .. }]
+                    if std::path::Path::new(path)
+                        == std::path::Path::new(crate::app::event_loop::event_processor::DIG_SOUND)
+            ),
+            "exactly one dig cue: {cues:?}"
+        );
         assert_only_the_target_is_gone(&app);
         assert_eq!(marks_left(&app), 0, "the mining marker is gone");
         assert_eq!(app.colony.stock.count(ORE), 1);
+        let shown = produced_strategy_hud(&mut app);
+        let view_height =
+            crate::app::view_level::layer_extent(&app).map(|extent| app.view_level.hud(extent));
+        let loaded_chunk_xz: Vec<[i32; 2]> = {
+            let mut seen = std::collections::HashSet::new();
+            app.light_system
+                .as_ref()
+                .expect("light system")
+                .grid()
+                .chunk_positions()
+                .filter(|p| seen.insert((p.x, p.z)))
+                .map(|p| [p.x, p.z])
+                .collect()
+        };
+        let hud_with = |colony_stock: Vec<(u32, u32)>| {
+            painted_strategy_hud(flagstone_ui::overlays::HudData {
+                equipped_tool_label: Some("Pickaxe".to_string()),
+                view_height,
+                loaded_chunk_xz: loaded_chunk_xz.clone(),
+                colony_stock,
+                ..strategy_hud_data(&app)
+            })
+        };
+        assert!(
+            shown == hud_with(vec![(ORE, 1)]),
+            "the HUD does not show the total of 1"
+        );
+        assert!(shown != hud_with(Vec::new()), "the HUD shows no total");
         assert_eq!(app.colony.stock.iter().count(), 1, "nothing else is added");
         assert!(
             app.pawn.inventory.is_empty(),
