@@ -37,7 +37,9 @@ fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos
             return Some(up);
         }
         let down = level - BlockPos::Y;
-        standable(grid, down).then_some(down)
+        // The body enters the lower column at the upper feet height, so it needs the same
+        // three cells of air there that `standable(down)` does not check.
+        (standable(grid, down) && !grid.is_solid_at(down + BlockPos::Y * 3)).then_some(down)
     })
 }
 
@@ -269,6 +271,30 @@ mod tests {
             cell(4, FEET, 4),
         ];
         assert_eq!(found, Some(expected), "east moves are discovered first");
+    }
+
+    #[test]
+    fn descending_needs_headroom_in_the_lower_column() {
+        let step: Vec<_> = (0..=4)
+            .flat_map(|x| (0..8).map(move |z| cell(x, GROUND + 1, z)))
+            .collect();
+        let open = grid_of(plane(12, 8).into_iter().chain(step.clone()));
+        let ceiling = (0..8).map(|z| cell(5, FEET + 3, z));
+        let low = grid_of(plane(12, 8).into_iter().chain(step).chain(ceiling));
+        let (start, goal) = (cell(4, FEET + 1, 3), cell(7, FEET, 3));
+
+        let free = route_to(&open, start, goal);
+        let under_ceiling = route_to(&low, start, goal);
+
+        assert_eq!(
+            free,
+            Some(vec![cell(5, FEET, 3), cell(6, FEET, 3), cell(7, FEET, 3)]),
+            "without the ceiling the step down is walkable"
+        );
+        assert_eq!(
+            under_ceiling, None,
+            "the body still stands at the upper height while it enters the lower column"
+        );
     }
 
     #[test]
