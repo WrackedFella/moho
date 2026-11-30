@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -66,6 +68,36 @@ pub(super) struct Loose {
 /// Move `value` toward zero by `step`, stopping at zero.
 fn toward_zero(value: f32, step: f32) -> f32 {
     value.signum() * (value.abs() - step).max(0.0)
+}
+
+/// Whether `body` touches a surface within the rest slope of level without being pushed out of
+/// an overlap. `cos_limit` is the cosine of the rest slope.
+fn on_near_flat_ground(
+    narrow_phase: &NarrowPhase,
+    body: &RigidBody,
+    up: Vec3,
+    cos_limit: f32,
+) -> bool {
+    let mut grounded = false;
+    for &collider in body.colliders() {
+        for pair in narrow_phase.contact_pairs_with(collider) {
+            let into_body = if pair.collider2 == collider {
+                1.0
+            } else {
+                -1.0
+            };
+            for manifold in pair.manifolds() {
+                let normal = manifold.data.normal * into_body;
+                for point in &manifold.points {
+                    if point.dist < -DEEP_CONTACT {
+                        return false;
+                    }
+                    grounded |= point.dist <= 0.0 && normal.dot(up) >= cos_limit;
+                }
+            }
+        }
+    }
+    grounded
 }
 
 /// The rest slope of a world that never calls [`PhysicsWorld::set_rest_slope`]: 5 degrees.
@@ -256,15 +288,14 @@ impl PhysicsWorld {
         let cos_limit = self.rest_slope.cos();
         let step = gravity * self.rest_slope.tan() * dt;
 
-        let mut velocities = Vec::new();
         for loose in self.loose.values() {
             let Some(radius) = loose.roll_radius else {
                 continue;
             };
-            let Some(body) = self.rigid_body_set.get(loose.body) else {
+            let Some(body) = self.rigid_body_set.get_mut(loose.body) else {
                 continue;
             };
-            if body.is_sleeping() || !self.on_near_flat_ground(body, up, cos_limit) {
+            if body.is_sleeping() || !on_near_flat_ground(&self.narrow_phase, body, up, cos_limit) {
                 continue;
             }
 
@@ -277,40 +308,9 @@ impl PhysicsWorld {
                 let along = velocity.dot(rolling);
                 velocity += rolling * (toward_zero(along, step) - along);
             }
-            velocities.push((loose.body, velocity, spin));
+            body.set_linvel(velocity, false);
+            body.set_angvel(spin, false);
         }
-
-        for (handle, velocity, spin) in velocities {
-            if let Some(body) = self.rigid_body_set.get_mut(handle) {
-                body.set_linvel(velocity, false);
-                body.set_angvel(spin, false);
-            }
-        }
-    }
-
-    /// Whether `body` touches a surface within the rest slope of level without being pushed
-    /// out of an overlap.
-    fn on_near_flat_ground(&self, body: &RigidBody, up: Vec3, cos_limit: f32) -> bool {
-        let mut grounded = false;
-        for &collider in body.colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let into_body = if pair.collider2 == collider {
-                    1.0
-                } else {
-                    -1.0
-                };
-                for manifold in pair.manifolds() {
-                    let normal = manifold.data.normal * into_body;
-                    for point in &manifold.points {
-                        if point.dist < -DEEP_CONTACT {
-                            return false;
-                        }
-                        grounded |= point.dist <= 0.0 && normal.dot(up) >= cos_limit;
-                    }
-                }
-            }
-        }
-        grounded
     }
 
     /// The object's current state; `None` for an id never spawned or removed.
