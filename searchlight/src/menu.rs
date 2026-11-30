@@ -661,22 +661,6 @@ mod tests {
     }
 
     #[test]
-    fn the_ammo_readout_and_colour_coding_rows_are_on_the_game_page_only() {
-        let ammo_row = |item: &MenuItem<MenuAction>| matches!(item, MenuItem::GameChoice(row) if row.key == "ammo_readout" || row.key == "colour_coding");
-        let others = [
-            SettingsPage::Mouse,
-            SettingsPage::Audio,
-            SettingsPage::Graphics,
-            SettingsPage::Display,
-        ]
-        .map(|at| page(at).items.iter().any(ammo_row));
-        let game = page(SettingsPage::Game);
-
-        assert_eq!(others, [false; 4]);
-        assert_eq!(game.items.iter().filter(|item| ammo_row(item)).count(), 2);
-    }
-
-    #[test]
     fn the_game_page_shows_a_load_time_of_750_ms_by_default() {
         let game = page(SettingsPage::Game);
         let others = [

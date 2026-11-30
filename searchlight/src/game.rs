@@ -107,6 +107,9 @@ const PROMPT_COLOR: [u8; 4] = [255, 255, 255, 230];
 const STRIP_OFFSET_Y: f32 = -96.0;
 const STRIP_SIZE: f32 = 20.0;
 const STRIP_COLOR: [u8; 4] = [220, 220, 220, 230];
+/// The ammunition line's distance from the bottom right corner, in logical points, and its size.
+const AMMO_OFFSET: [f32; 2] = [-24.0, -24.0];
+const AMMO_SIZE: f32 = 24.0;
 /// The load icon's distance from the bottom left corner, in logical points. It is drawn at the
 /// strip's size.
 const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
@@ -4744,9 +4747,18 @@ mod tests {
     /// A game whose rifle holds a magazine of 14 of 30 rounds and a chambered round, reading
     /// `readout` with colour coding `colour_coding`.
     fn game_reading(readout: hud::AmmoReadout, colour_coding: bool) -> SearchlightGame {
+        game_reading_with(15, readout, colour_coding)
+    }
+
+    /// [`game_reading`] with a 30-round magazine of `loaded` rounds, one of which is chambered.
+    fn game_reading_with(
+        loaded: u32,
+        readout: hud::AmmoReadout,
+        colour_coding: bool,
+    ) -> SearchlightGame {
         let mode = ArenaMode::new(
             arena_with(&[], Vec3::ZERO, &[], &[]),
-            test_config(rifle_from(mag(30, 15)), vec![]),
+            test_config(rifle_from(mag(30, loaded)), vec![]),
             wave_tuning(1),
         );
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
@@ -4874,8 +4886,148 @@ mod tests {
         let mut clock = GameClock::new(0.0, 1.0, 1.0);
 
         check_the_magazine(&mut game, &mut clock);
+        let under_none = game.ammo_text();
+        let rows = GameRows {
+            ammo_readout: hud::AmmoReadout::CheckWords,
+            ..game.game_rows()
+        };
+        game.apply_game_rows(rows);
+        check_the_magazine(&mut game, &mut clock);
 
-        assert_eq!(game.ammo_text(), None);
+        assert_eq!(under_none, None);
+        assert_eq!(ammo_words(&game).as_deref(), Some("About half + 1"));
+    }
+
+    #[test]
+    fn game_settings_applied_with_ammo_readout_1_and_colour_coding_1_reads_words_in_white() {
+        let mut game = game_reading(hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let values = BTreeMap::from([
+            ("ammo_readout".to_owned(), 1),
+            ("colour_coding".to_owned(), 1),
+        ]);
+
+        game.game_settings_applied(&values);
+        check_the_magazine(&mut game, &mut clock);
+
+        assert_eq!(
+            game.ammo_text(),
+            Some(hud::AmmoText {
+                text: "About half + 1".to_owned(),
+                colour: hud::AmmoColour::White,
+            })
+        );
+        assert_eq!(game.game_rows().ammo_readout, hud::AmmoReadout::CheckWords);
+        assert!(!game.game_rows().colour_coding);
+    }
+
+    #[test]
+    fn game_settings_applied_without_the_ammo_rows_keeps_them() {
+        let mut game = game_reading(hud::AmmoReadout::Counter, false);
+
+        game.game_settings_applied(&BTreeMap::from([("fov".to_owned(), 60)]));
+
+        assert_eq!(game.game_rows().ammo_readout, hud::AmmoReadout::Counter);
+        assert!(!game.game_rows().colour_coding);
+    }
+
+    /// The ammunition screen text bottom right in `colour`.
+    fn ammo_screen_text(text: &str, colour: [u8; 4]) -> ScreenText {
+        ScreenText {
+            text: text.to_owned(),
+            anchor: Anchor::BottomRight,
+            offset: AMMO_OFFSET,
+            size: AMMO_SIZE,
+            color: colour,
+            clip: None,
+        }
+    }
+
+    const WHITE: [u8; 4] = [255, 255, 255, 230];
+    const YELLOW: [u8; 4] = [255, 214, 51, 230];
+    const RED: [u8; 4] = [230, 51, 51, 230];
+
+    #[test]
+    fn a_words_check_is_painted_bottom_right_in_its_band_colour() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let before = painted(&mut game);
+        check_the_magazine(&mut game, &mut clock);
+
+        let paint = painted(&mut game);
+
+        let expected = painted_texts(vec![
+            load_text(hud::LoadIcon::White),
+            ammo_screen_text("About half + 1", YELLOW),
+        ]);
+        assert!(expected.as_ref().is_some_and(|meshes| !meshes.is_empty()));
+        assert_eq!(paint, expected);
+        assert_ne!(paint, before, "the check painted nothing");
+        assert_ne!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("About half + 1", WHITE),
+            ]),
+            "the reading is not yellow"
+        );
+    }
+
+    #[test]
+    fn a_pips_check_is_painted_in_red_when_almost_empty() {
+        let mut game = game_reading_with(5, hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        let paint = painted(&mut game);
+
+        assert_eq!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("●○○○○○ +", RED),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_counter_is_painted_bottom_right_in_white_whatever_the_band() {
+        let mut game = game_reading_with(5, hud::AmmoReadout::Counter, true);
+
+        let paint = painted(&mut game);
+
+        assert_eq!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("4 + 1", WHITE),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_inventory_magazine_row_reads_14_of_30_with_the_readout_none() {
+        let game = game_reading(hud::AmmoReadout::None, true);
+
+        let lists = game.inventory_lists();
+
+        let weapons = lists
+            .lists
+            .iter()
+            .find(|list| list.id == inventory::WEAPONS)
+            .expect("the weapons list is on the inventory screen");
+        assert!(
+            weapons
+                .rows
+                .iter()
+                .any(|row| row.label.contains("Magazine 14/30")),
+            "{:?}",
+            weapons
+                .rows
+                .iter()
+                .map(|row| &row.label)
+                .collect::<Vec<_>>()
+        );
     }
 
     /// What a fresh shell paints for the rig strip reading `text`, on a twin game's shell.

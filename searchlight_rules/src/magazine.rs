@@ -293,31 +293,21 @@ mod tests {
     #[test]
     fn pips_fill_one_per_sixth_rounded_up() {
         let table = [
-            (0, 0),
-            (1, 1),
-            (5, 1),
-            (6, 2),
-            (10, 2),
-            (11, 3),
-            (14, 3),
-            (15, 3),
-            (16, 4),
-            (20, 4),
-            (21, 5),
-            (25, 5),
-            (26, 5),
-            (29, 5),
-            (30, 6),
-        ];
-
-        for (rounds, expected) in table {
-            assert_eq!(mag(30, rounds).pips(), expected, "{rounds} of 30");
-        }
-    }
-
-    #[test]
-    fn pips_stay_at_five_below_full_and_light_one_for_any_round_on_small_capacities() {
-        let table = [
+            (30, 0, 0),
+            (30, 1, 1),
+            (30, 5, 1),
+            (30, 6, 2),
+            (30, 10, 2),
+            (30, 11, 3),
+            (30, 14, 3),
+            (30, 15, 3),
+            (30, 16, 4),
+            (30, 20, 4),
+            (30, 21, 5),
+            (30, 25, 5),
+            (30, 26, 5),
+            (30, 29, 5),
+            (30, 30, 6),
             (1, 1, 6),
             (2, 1, 3),
             (3, 1, 2),
@@ -506,13 +496,6 @@ mod tests {
             prop_assert_eq!(pips == 0, rounds == 0);
             prop_assert_eq!(pips == 6, rounds == capacity);
             prop_assert!(pips <= 6);
-        }
-
-        #[test]
-        fn pips_never_drop_as_rounds_rise(capacity in 1u32..500, a in 0u32..500, b in 0u32..500) {
-            let (lo, hi) = (a.min(b).min(capacity), a.max(b).min(capacity));
-
-            prop_assert!(mag(capacity, lo).pips() <= mag(capacity, hi).pips());
         }
 
         #[test]

@@ -3478,6 +3478,24 @@ mod tests {
         assert!(sim.rifle().is_chambered());
     }
 
+    #[test]
+    fn checking_a_magazine_fired_dry_reports_an_empty_chamber() {
+        let mut sim = arena_sim(rifle_with(1), vec![]);
+
+        let ticks = run(&mut sim, &[pull(), idle(), check()]);
+
+        assert!(!sim.rifle().is_chambered());
+        assert_eq!(
+            ticks.last().expect("three ticks ran"),
+            &[Feedback::MagazineCheck(MagazineReading {
+                band: Some(MagazineLevel::Empty),
+                pips: 0,
+                rounds: Some(0),
+                chambered: false,
+            })]
+        );
+    }
+
     fn charging_sim(
         rifle: Firearm,
         spares: Vec<Magazine>,
