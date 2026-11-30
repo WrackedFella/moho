@@ -15199,7 +15199,26 @@ mod enemy_body_tests {
         uploads: HashMap<u32, Vec<[f32; 3]>>,
         skinned: Vec<BodyDraw>,
         placed: Vec<InstanceGpu>,
+        /// The mesh handle of each entry of `placed`.
+        placed_meshes: Vec<u32>,
         plain: Vec<(u32, InstanceGpu)>,
+    }
+
+    impl BodyRenderer {
+        /// Whether the last frame placed or drew any instance of the mesh whose vertices are
+        /// `positions`, plain or textured.
+        fn drew_mesh_with(&self, positions: &[[f32; 3]]) -> bool {
+            let handles: Vec<u32> = self
+                .uploads
+                .iter()
+                .filter(|(_, vertices)| vertices.as_slice() == positions)
+                .map(|(handle, _)| *handle)
+                .collect();
+            self.placed_meshes
+                .iter()
+                .chain(self.plain.iter().map(|(handle, _)| handle))
+                .any(|handle| handles.contains(handle))
+        }
     }
 
     impl RendererBackend for BodyRenderer {
@@ -15231,6 +15250,7 @@ mod enemy_body_tests {
         fn begin_frame(&mut self, _camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
             self.skinned.clear();
             self.placed.clear();
+            self.placed_meshes.clear();
             self.plain.clear();
             Ok(())
         }
@@ -15238,8 +15258,10 @@ mod enemy_body_tests {
             self.plain
                 .extend(instances.iter().map(|instance| (mesh, *instance)));
         }
-        fn enqueue_textured_draw(&mut self, _mesh: u32, _texture: u32, instances: &[InstanceGpu]) {
+        fn enqueue_textured_draw(&mut self, mesh: u32, _texture: u32, instances: &[InstanceGpu]) {
             self.placed.extend_from_slice(instances);
+            self.placed_meshes
+                .extend(std::iter::repeat_n(mesh, instances.len()));
         }
         fn enqueue_skinned_draw(
             &mut self,
@@ -15301,19 +15323,36 @@ mod enemy_body_tests {
         );
         let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
         config.enemy.sight_range = 0.5;
+        game_on(models, arena, config)
+    }
+
+    /// A game on `arena` with an enemy on each of its spawn markers, drawn as the full body in
+    /// `models`; the player has no body.
+    fn game_on(
+        models: &HeldModels,
+        arena: Arc<crate::arena::Arena>,
+        config: crate::sim::SimConfig,
+    ) -> SearchlightGame {
+        let markers = arena.enemy_spawns.len();
         let mode =
             ArenaMode::without_waves(arena, config).with_enemy_body(Arc::clone(&models.full_body));
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
             .with_held_body(models.clone());
-        game.mode
-            .sim_mut()
-            .spawn_enemy(0, Grade::default())
-            .expect("the marker is free");
+        for marker in 0..markers {
+            game.mode
+                .sim_mut()
+                .spawn_enemy(marker, Grade::default())
+                .expect("the marker is free");
+        }
         game
     }
 
     fn tick(game: &mut SearchlightGame, ticks: usize) {
+        tick_as(game, &SearchlightCommand::default(), ticks);
+    }
+
+    fn tick_as(game: &mut SearchlightGame, command: &SearchlightCommand, ticks: usize) {
         let mut clock = GameClock::new(0.0, 1.0, 1.0);
         for _ in 0..ticks {
             let mut ctx = TickContext {
@@ -15321,7 +15360,7 @@ mod enemy_body_tests {
                 tick_length: Duration::from_secs_f32(1.0 / 60.0),
                 clock: &mut clock,
             };
-            game.tick(&mut ctx, &SearchlightCommand::default());
+            game.tick(&mut ctx, command);
         }
     }
 
@@ -15386,6 +15425,15 @@ mod enemy_body_tests {
             .skinned
             .first()
             .expect("the full body was drawn skinned");
+        rifle_placements_on(models, renderer, draw)
+    }
+
+    /// The textured placements whose `grip_r` sits on `draw`'s `hold_r`.
+    fn rifle_placements_on(
+        models: &HeldModels,
+        renderer: &BodyRenderer,
+        draw: &BodyDraw,
+    ) -> Vec<InstanceGpu> {
         let hold = hold_in_world(&models.full_body, draw);
         let grip = models.rifle.node("grip_r").expect("grip_r").rest;
         renderer
@@ -15425,53 +15473,177 @@ mod enemy_body_tests {
             })
     }
 
+    /// Whether `draw`'s joint palette is `animator`'s pose of `body`, joint for joint.
+    fn palette_is_pose_of(
+        body: &moho_level::Model,
+        draw: &BodyDraw,
+        animator: &moho_level::anim::Animator,
+    ) -> bool {
+        let pose = animator.pose(body);
+        let skin = &body.skins()[0];
+        draw.palette.len() == skin.joints.len()
+            && skin
+                .joints
+                .iter()
+                .zip(&skin.inverse_binds)
+                .zip(&draw.palette)
+                .all(|((&node, inverse_bind), rows)| {
+                    rows_to_affine(rows).abs_diff_eq(pose.nodes()[node] * *inverse_bind, 1e-3)
+                })
+    }
+
+    /// The draws standing at `root`.
+    fn draws_at(renderer: &BodyRenderer, root: Affine3A) -> Vec<&BodyDraw> {
+        renderer
+            .skinned
+            .iter()
+            .filter(|draw| placement(&draw.instance).abs_diff_eq(root, 1e-3))
+            .collect()
+    }
+
     #[test]
     fn a_living_enemy_is_placed_as_the_skinned_full_body_with_the_rifle_on_its_hand() {
         let models = models();
-        let mut game = enemy_game(&models);
+        let arena = arena_with(
+            &[],
+            Vec3::new(0.0, 0.0, -20.0),
+            &[Vec3::new(3.0, 0.0, 4.0), Vec3::new(-3.0, 0.0, 4.0)],
+            &[Vec3::new(13.0, 0.0, 4.0), Vec3::new(-13.0, 0.0, 4.0)],
+        );
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.enemy.sight_range = 0.5;
+        let mut game = game_on(&models, arena, config);
         tick(&mut game, 30);
         let mut renderer = BodyRenderer::default();
 
         frame(&mut game, &mut renderer);
 
-        let state = game.sim().enemy_state(0).expect("the enemy lives");
-        assert!(state.yaw.abs() > 0.5, "the enemy is turned: {}", state.yaw);
         let meshes = skinned_mesh_count(&models.full_body);
         assert!(meshes > 0);
+        let unskinned = models.full_body.meshes().len() - meshes;
+        assert_eq!(game.sim().enemy_count(), 2);
         assert_eq!(
             renderer.skinned.len(),
-            meshes,
-            "one skinned draw per mesh of the full body"
+            2 * meshes,
+            "one skinned draw per mesh of the full body, per enemy"
         );
-        let floor = standing_floor(game.sim().character_body(), state.position);
-        let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
-        let joints = models.full_body.skins()[0].joints.len();
+        let mut yaws = Vec::new();
+        let mut accounted = 0;
+        for index in 0..2 {
+            let state = game.sim().enemy_state(index).expect("the enemy lives");
+            yaws.push(state.yaw);
+            let floor = standing_floor(game.sim().character_body(), state.position);
+            let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
+            let draws = draws_at(&renderer, root);
+            assert_eq!(
+                draws.len(),
+                meshes,
+                "enemy {index}: one skinned set at its own floor and yaw"
+            );
+            let animator = game.sim().enemy_animator(index).expect("an enemy animator");
+            for draw in &draws {
+                assert!(
+                    palette_is_pose_of(&models.full_body, draw, animator),
+                    "enemy {index}: the palette is not its animator's pose"
+                );
+                assert!(
+                    draw.palette
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .all(|v| v.is_finite())
+                );
+            }
+            let rifle = rifle_placements_on(&models, &renderer, draws[0]);
+            assert!(!rifle.is_empty(), "enemy {index}: no rifle on its hold_r");
+            let magazine = magazine_placements(&models, &renderer, &rifle);
+            assert!(
+                !magazine.is_empty(),
+                "enemy {index}: no magazine in the rifle"
+            );
+            accounted += rifle.len() + magazine.len() + unskinned;
+        }
+        assert!(
+            (yaws[0] - yaws[1]).abs() > 1.0,
+            "the enemies face apart: {yaws:?}"
+        );
+        assert_eq!(
+            renderer.placed.len(),
+            accounted,
+            "every textured placement is a body part, a rifle or a magazine"
+        );
+        let unit_box = box_mesh(Vec3::ZERO, Vec3::splat(0.5));
+        assert!(
+            !renderer.drew_mesh_with(unit_box.positions()),
+            "an enemy is drawn as a box"
+        );
+    }
+
+    #[test]
+    fn an_enemy_aiming_up_at_a_ledge_draws_its_pose_and_a_rifle_tilted_up() {
+        let models = models();
+        let level = {
+            let mut game = enemy_game(&models);
+            tick(&mut game, 30);
+            let mut renderer = BodyRenderer::default();
+            frame(&mut game, &mut renderer);
+            rifle_forward(&models, &renderer)
+        };
+        let arena = arena_with(
+            &[(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 4.0, 1.0))],
+            Vec3::new(0.0, 4.0, 0.0),
+            &[Vec3::new(0.0, 0.0, 10.0)],
+            &[Vec3::new(0.0, 0.0, -6.0)],
+        );
+        let mut game = game_on(&models, arena, test_config(rifle_from(mag(30, 30)), vec![]));
+        let god_mode = SearchlightCommand {
+            god_mode: true,
+            ..SearchlightCommand::default()
+        };
+        tick_as(&mut game, &god_mode, 40);
+        let mut renderer = BodyRenderer::default();
+
+        frame(&mut game, &mut renderer);
+
+        let state = game.sim().enemy_state(0).expect("the enemy lives");
+        assert!(state.pitch > 0.2, "the enemy aims up: {}", state.pitch);
+        assert_eq!(
+            renderer.skinned.len(),
+            skinned_mesh_count(&models.full_body)
+        );
+        let animator = game.sim().enemy_animator(0).expect("an enemy animator");
+        assert!(animator.aim_pitch() > 0.2);
         for draw in &renderer.skinned {
             assert!(
-                placement(&draw.instance).abs_diff_eq(root, 1e-3),
-                "the body stands at {:?}, not at the enemy's floor and yaw {root:?}",
-                placement(&draw.instance)
-            );
-            assert_eq!(draw.palette.len(), joints);
-            assert!(
-                draw.palette
-                    .iter()
-                    .flatten()
-                    .flatten()
-                    .all(|v| v.is_finite())
+                palette_is_pose_of(&models.full_body, draw, animator),
+                "the palette is not the pitched animator's pose"
             );
         }
-        let rifle = rifle_placements(&models, &renderer);
-        assert!(!rifle.is_empty(), "no placed mesh has its grip_r on hold_r");
+        let forward = rifle_forward(&models, &renderer);
         assert!(
-            !magazine_placements(&models, &renderer, &rifle).is_empty(),
-            "no placed mesh has its attach on the rifle's magazine point"
+            forward.y > 0.0,
+            "the rifle points above horizontal: {forward:?}"
         );
         assert!(
-            renderer.plain.is_empty(),
-            "an enemy is not a box: {} plain draws",
-            renderer.plain.len()
+            forward.y > level.y + 0.1,
+            "the rifle tilts up from its level hold: {forward:?} against {level:?}"
         );
+    }
+
+    /// The unit direction from the drawn rifle's `grip_r` to its `muzzle`, in the world.
+    fn rifle_forward(models: &HeldModels, renderer: &BodyRenderer) -> Vec3 {
+        let rifle = rifle_placements(models, renderer);
+        let at = placement(rifle.first().expect("the rifle was placed"));
+        let point = |name: &str| -> Vec3 {
+            (at * models
+                .rifle
+                .node(name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .rest)
+                .translation
+                .into()
+        };
+        (point("muzzle") - point("grip_r")).normalize()
     }
 
     #[test]
@@ -15538,7 +15710,11 @@ mod enemy_body_tests {
             !same_palettes(&early, &last),
             "the death moved the body between its first and last frame"
         );
-        assert!(renderer.plain.is_empty(), "no box is drawn for the body");
+        let body_box = box_mesh(body.point + Vec3::Y * BODY_BOX_HALF.y, BODY_BOX_HALF);
+        assert!(
+            !renderer.drew_mesh_with(body_box.positions()),
+            "the body is drawn as a box"
+        );
     }
 
     #[test]

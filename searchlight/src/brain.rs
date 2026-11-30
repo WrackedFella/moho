@@ -1583,4 +1583,28 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_brain_in_cover_that_sees_the_player_pitches_towards_it_like_it_turns() {
+        let above = Vec3::new(0.0, EYE_HEIGHT + 10.0, 10.0);
+        let step = tuning().turn_rate * DT;
+        let at_cover = offer_at(4, Vec3::ZERO);
+        let arrived = running_to(at_cover);
+        let timed_out = Brain::Cover {
+            next: 2,
+            offer: far_offer(),
+            last_seen: Vec3::ZERO,
+            ticks: tuning().cover_ticks,
+        };
+
+        for start in [arrived, timed_out] {
+            let mut brain = start;
+            let intent = think_n(&mut brain, &aiming(0.0, Some(above)), 1)[0];
+
+            assert!(
+                (intent.pitch_delta - step).abs() < 1e-6,
+                "{start:?}: {intent:?}"
+            );
+        }
+    }
 }

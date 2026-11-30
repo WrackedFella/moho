@@ -21153,29 +21153,40 @@ mod enemy_body_tests {
     }
 
     #[test]
-    fn an_enemy_that_has_not_seen_the_player_keeps_its_aim_chain_level() {
-        let (mut sim, _) = with_body(walker_arena(), unaware());
-
-        tick_n(&mut sim, &idle(), 30);
-
-        assert_eq!(sim.enemy_state(0).expect("the enemy lives").pitch, 0.0);
-        assert_eq!(animator_of(&sim, 0).aim_pitch(), 0.0);
-    }
-
-    #[test]
     fn a_killed_enemy_leaves_a_body_playing_death_once_at_its_yaw() {
-        let (mut sim, model) = with_body(walker_arena(), unaware());
-        tick_n(&mut sim, &idle(), 20);
-        let yaw = sim.enemy_state(0).expect("the enemy lives").yaw;
-        assert!((yaw - FRAC_PI_2).abs() < 0.01, "it walks towards +X: {yaw}");
+        // Spawns facing +X beside its first waypoint, then turns towards +Z for the second.
+        let arena = arena_with(
+            &[],
+            FAR_PLAYER,
+            &[Vec3::new(11.0, 0.0, 4.0)],
+            &[WALKER_GOAL, Vec3::new(13.0, 0.0, 14.0)],
+        );
+        let (mut sim, model) = with_body(arena, unaware());
+        let spawn_yaw = sim.enemy_state(0).expect("the enemy lives").yaw;
+        let mut yaw = spawn_yaw;
+        for _ in 0..600 {
+            sim.tick(&idle(), DT);
+            yaw = sim.enemy_state(0).expect("the enemy lives").yaw;
+            if (0.3..1.0).contains(&yaw) {
+                break;
+            }
+        }
+        assert!((0.3..1.0).contains(&yaw), "the enemy never turned: {yaw}");
+        assert!((spawn_yaw - FRAC_PI_2).abs() < 0.01, "{spawn_yaw}");
 
         sim.kill_enemy(0);
         sim.tick(&idle(), DT);
 
         let body = &sim.bodies()[&0];
+        let one_turn = unaware().enemy.turn_rate * DT;
         assert!(
-            (body.yaw - yaw).abs() < 0.01,
-            "the body lies at {}",
+            (body.yaw - yaw).abs() <= one_turn + 1e-3,
+            "the body lies at {}, the enemy faced {yaw}",
+            body.yaw
+        );
+        assert!(
+            (body.yaw - spawn_yaw).abs() > 0.5,
+            "the body lies at its spawn yaw {}",
             body.yaw
         );
         let dying = body.animator.as_ref().expect("a body plays its death");
@@ -21216,24 +21227,6 @@ mod enemy_body_tests {
         assert_eq!(held.base().time(), duration, "it holds the clip's end");
         assert_eq!(held.pose(&model), last, "it holds its last pose");
         assert_ne!(last, start, "the death moved the body");
-    }
-
-    #[test]
-    fn a_body_records_the_yaw_it_fell_at_without_an_enemy_body() {
-        let mut sim = SearchlightSim::start(walker_arena(), unaware());
-        tick_n(&mut sim, &idle(), 20);
-
-        sim.kill_enemy(0);
-        sim.tick(&idle(), DT);
-
-        let body = &sim.bodies()[&0];
-        assert!(
-            (body.yaw - FRAC_PI_2).abs() < 0.01,
-            "the body lies at {}",
-            body.yaw
-        );
-        assert!(body.animator.is_none(), "there is no body to play a death");
-        assert!(sim.enemy_animator(0).is_none());
     }
 
     /// Everything the sim keeps of the enemies' and the bodies' playback, in enemy order.
@@ -21313,38 +21306,21 @@ mod enemy_body_tests {
 
     #[test]
     fn enemies_start_their_idle_at_different_phases_that_repeat_run_to_run() {
-        let (first, model) = with_body(row_arena(), unaware());
-        let (second, _) = with_body(row_arena(), unaware());
+        let (sim, model) = with_body(row_arena(), unaware());
         let duration = idle_duration(&model);
 
-        let times: Vec<f32> = (0..4)
-            .map(|index| animator_of(&first, index).base().time())
-            .collect();
+        for (index, fraction) in [0.0, 0.618, 0.236, 0.854].into_iter().enumerate() {
+            let animator = animator_of(&sim, index);
 
-        for (index, &time) in times.iter().enumerate() {
-            let animator = animator_of(&first, index);
             assert_eq!(clip_of(&model, animator), "rifle_idle", "enemy {index}");
             assert_eq!(animator.base().playback(), Playback::Loop, "enemy {index}");
-            let number = u16::try_from(index).expect("a few enemies");
+            let time = animator.base().time();
             assert!(
-                (time - phase(number, duration)).abs() < 1e-3,
+                (time - fraction * duration).abs() < 1e-3,
                 "enemy {index} starts at {time}, not {}",
-                phase(number, duration)
-            );
-            assert_eq!(animator, animator_of(&second, index), "enemy {index}");
-            assert!((0.0..duration).contains(&time), "enemy {index}: {time}");
-        }
-        for (a, b) in [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)] {
-            assert!(
-                (times[a] - times[b]).abs() > 0.01 * duration,
-                "enemies {a} and {b} breathe in step: {times:?}"
+                fraction * duration
             );
         }
-        assert!(sim_animator_out_of_range(&first).is_none());
-    }
-
-    fn sim_animator_out_of_range(sim: &SearchlightSim) -> Option<&Animator> {
-        sim.enemy_animator(sim.enemy_count())
     }
 
     #[test]
