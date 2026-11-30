@@ -2773,13 +2773,7 @@ impl SearchlightSim {
     /// whether a round is chambered.
     pub fn magazine_reading(&self) -> MagazineReading {
         let held = self.loadout.held_weapon();
-        let magazine = held.magazine();
-        MagazineReading {
-            band: Some(magazine.level()),
-            pips: magazine.pips(),
-            rounds: Some(magazine.rounds()),
-            chambered: held.is_chambered(),
-        }
+        MagazineReading::of(Some(held.magazine()), held.is_chambered())
     }
 
     /// The rig the player reloads from.
@@ -3449,21 +3443,17 @@ mod tests {
 
         assert_eq!(
             full,
-            [vec![Feedback::MagazineCheck(MagazineReading {
-                band: Some(MagazineLevel::Full),
-                pips: 6,
-                rounds: Some(30),
-                chambered: true,
-            })]]
+            [vec![Feedback::MagazineCheck(MagazineReading::of(
+                Some(&mag(30, 30)),
+                true
+            ))]]
         );
         assert_eq!(
             after_shot.last().expect("four ticks ran"),
-            &[Feedback::MagazineCheck(MagazineReading {
-                band: Some(MagazineLevel::MostlyFull),
-                pips: 5,
-                rounds: Some(29),
-                chambered: true,
-            })]
+            &[Feedback::MagazineCheck(MagazineReading::of(
+                Some(&mag(30, 29)),
+                true
+            ))]
         );
     }
 
@@ -3475,12 +3465,10 @@ mod tests {
 
         assert_eq!(
             ticks,
-            [vec![Feedback::MagazineCheck(MagazineReading {
-                band: Some(MagazineLevel::Empty),
-                pips: 0,
-                rounds: Some(0),
-                chambered: true,
-            })]]
+            [vec![Feedback::MagazineCheck(MagazineReading::of(
+                Some(&mag(30, 0)),
+                true
+            ))]]
         );
         assert!(sim.rifle().is_chambered());
     }
@@ -3494,12 +3482,10 @@ mod tests {
         assert!(!sim.rifle().is_chambered());
         assert_eq!(
             ticks.last().expect("three ticks ran"),
-            &[Feedback::MagazineCheck(MagazineReading {
-                band: Some(MagazineLevel::Empty),
-                pips: 0,
-                rounds: Some(0),
-                chambered: false,
-            })]
+            &[Feedback::MagazineCheck(MagazineReading::of(
+                Some(&mag(30, 0)),
+                false
+            ))]
         );
     }
 
@@ -14459,7 +14445,7 @@ mod adversarial_tests {
             panic!("the reference check reported no level");
         };
         assert_ne!(
-            before.band,
+            before.band(),
             Some(MagazineLevel::Full),
             "the test needs a non-full pre-reload magazine"
         );
@@ -14518,12 +14504,7 @@ mod adversarial_tests {
             vec![
                 Feedback::Fired,
                 Feedback::ReloadDone,
-                Feedback::MagazineCheck(MagazineReading {
-                    band: Some(MagazineLevel::Full),
-                    pips: 6,
-                    rounds: Some(30),
-                    chambered: true,
-                }),
+                Feedback::MagazineCheck(MagazineReading::of(Some(&mag(30, 30)), true)),
             ]
         );
     }

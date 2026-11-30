@@ -85,7 +85,7 @@ pub fn check_text(
         AmmoReadout::Counter | AmmoReadout::None => return None,
     };
     let colour = if colour_coding {
-        band_colour(reading.band)
+        band_colour(reading.band())
     } else {
         AmmoColour::White
     };
@@ -103,20 +103,20 @@ fn band_colour(band: Option<MagazineLevel>) -> AmmoColour {
 }
 
 fn pips_text(reading: &MagazineReading) -> String {
-    let mut text = if reading.band.is_some() {
-        let lit = usize::from(reading.pips.min(PIPS));
+    let mut text = if reading.band().is_some() {
+        let lit = usize::from(reading.pips());
         format!("{}{}", "●".repeat(lit), "○".repeat(usize::from(PIPS) - lit))
     } else {
         "X".to_owned()
     };
-    if reading.chambered {
+    if reading.chambered() {
         text.push_str(" +");
     }
     text
 }
 
 fn words_text(reading: &MagazineReading) -> String {
-    let words = match reading.band {
+    let words = match reading.band() {
         Some(MagazineLevel::Full) => "Full",
         Some(MagazineLevel::MostlyFull) => "Mostly full",
         Some(MagazineLevel::AboutHalf) => "About half",
@@ -124,7 +124,7 @@ fn words_text(reading: &MagazineReading) -> String {
         Some(MagazineLevel::Empty) => "Empty",
         None => "No magazine",
     };
-    if reading.chambered {
+    if reading.chambered() {
         format!("{words} + 1")
     } else {
         words.to_owned()
@@ -137,8 +137,8 @@ const PIPS: u8 = 6;
 /// The constant counter's line: the rounds in the magazine (0 with none), then ` + 1` while a
 /// round is chambered.
 pub fn counter_text(reading: &MagazineReading) -> String {
-    let rounds = reading.rounds.unwrap_or(0);
-    if reading.chambered {
+    let rounds = reading.rounds().unwrap_or_default();
+    if reading.chambered() {
         format!("{rounds} + 1")
     } else {
         rounds.to_string()
@@ -411,48 +411,24 @@ mod tests {
         assert_eq!(texts, expected);
     }
 
-    fn reading(band: MagazineLevel, pips: u8, rounds: u32, chambered: bool) -> MagazineReading {
-        MagazineReading {
-            band: Some(band),
-            pips,
-            rounds: Some(rounds),
-            chambered,
-        }
+    /// The reading of a 30-round magazine holding `rounds`.
+    fn reading(rounds: u32, chambered: bool) -> MagazineReading {
+        MagazineReading::of(Some(&mag(30, rounds)), chambered)
     }
 
     /// One reading per band, with in-band rounds of a 30-round magazine.
     fn every_band(chambered: bool) -> [(MagazineLevel, MagazineReading); 5] {
         [
-            (
-                MagazineLevel::Full,
-                reading(MagazineLevel::Full, 6, 30, chambered),
-            ),
-            (
-                MagazineLevel::MostlyFull,
-                reading(MagazineLevel::MostlyFull, 5, 25, chambered),
-            ),
-            (
-                MagazineLevel::AboutHalf,
-                reading(MagazineLevel::AboutHalf, 3, 14, chambered),
-            ),
-            (
-                MagazineLevel::AlmostEmpty,
-                reading(MagazineLevel::AlmostEmpty, 1, 4, chambered),
-            ),
-            (
-                MagazineLevel::Empty,
-                reading(MagazineLevel::Empty, 0, 0, chambered),
-            ),
+            (MagazineLevel::Full, reading(30, chambered)),
+            (MagazineLevel::MostlyFull, reading(25, chambered)),
+            (MagazineLevel::AboutHalf, reading(14, chambered)),
+            (MagazineLevel::AlmostEmpty, reading(4, chambered)),
+            (MagazineLevel::Empty, reading(0, chambered)),
         ]
     }
 
     fn no_magazine(chambered: bool) -> MagazineReading {
-        MagazineReading {
-            band: None,
-            pips: 0,
-            rounds: None,
-            chambered,
-        }
+        MagazineReading::of(None, chambered)
     }
 
     fn text_of(
@@ -465,12 +441,7 @@ mod tests {
 
     #[test]
     fn a_14_of_30_chambered_check_reads_about_half_plus_one_three_pips_or_nothing() {
-        let check = MagazineReading {
-            band: Some(MagazineLevel::AboutHalf),
-            pips: 3,
-            rounds: Some(14),
-            chambered: true,
-        };
+        let check = reading(14, true);
 
         let words = text_of(&check, AmmoReadout::CheckWords, true);
         let pips = text_of(&check, AmmoReadout::CheckPips, true);
@@ -497,8 +468,11 @@ mod tests {
 
         for (band, pips, rounds, words, dots) in bands {
             for chambered in [false, true] {
-                let check = reading(band, pips, rounds, chambered);
+                let check = reading(rounds, chambered);
                 let plus = if chambered { " +" } else { "" };
+
+                assert_eq!(check.band(), Some(band), "{rounds} rounds");
+                assert_eq!(check.pips(), pips, "{rounds} rounds");
 
                 assert_eq!(
                     text_of(&check, AmmoReadout::CheckWords, true),
@@ -516,7 +490,7 @@ mod tests {
 
     #[test]
     fn a_magazine_check_leaves_the_window_title_alone() {
-        let check = reading(MagazineLevel::AboutHalf, 3, 14, true);
+        let check = reading(14, true);
 
         let status = status_text(&Feedback::MagazineCheck(check), "Rifle");
 
@@ -567,7 +541,7 @@ mod tests {
 
     #[test]
     fn with_colour_coding_off_an_almost_empty_check_is_white() {
-        let almost_empty = reading(MagazineLevel::AlmostEmpty, 1, 4, true);
+        let almost_empty = reading(4, true);
         let coded = check_text(&almost_empty, AmmoReadout::CheckWords, true);
         let plain = check_text(&almost_empty, AmmoReadout::CheckWords, false);
         let mut checks: Vec<MagazineReading> = every_band(true)
@@ -593,16 +567,8 @@ mod tests {
 
     #[test]
     fn the_counter_reads_the_magazine_rounds_plus_the_chamber() {
-        let chambered = MagazineReading {
-            band: Some(MagazineLevel::AboutHalf),
-            pips: 3,
-            rounds: Some(13),
-            chambered: true,
-        };
-        let spent = MagazineReading {
-            chambered: false,
-            ..chambered
-        };
+        let chambered = reading(13, true);
+        let spent = reading(13, false);
 
         assert_eq!(counter_text(&chambered), "13 + 1");
         assert_eq!(counter_text(&spent), "13");

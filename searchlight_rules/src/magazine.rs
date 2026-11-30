@@ -43,14 +43,48 @@ pub enum MagazineLevel {
 /// constant counter, and whether a round is chambered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MagazineReading {
+    band: Option<MagazineLevel>,
+    pips: u8,
+    rounds: Option<u32>,
+    chambered: bool,
+}
+
+impl MagazineReading {
+    /// The reading of `magazine` (`None` when the weapon has no magazine) with a round
+    /// `chambered` or not. Band, pips and rounds all come from the one magazine, so they agree.
+    #[must_use]
+    pub fn of(magazine: Option<&Magazine>, chambered: bool) -> Self {
+        Self {
+            band: magazine.map(Magazine::level),
+            pips: magazine.map_or(0, Magazine::pips),
+            rounds: magazine.map(Magazine::rounds),
+            chambered,
+        }
+    }
+
     /// The fill band of the magazine in the weapon; `None` when the weapon has no magazine.
-    pub band: Option<MagazineLevel>,
+    #[must_use]
+    pub fn band(&self) -> Option<MagazineLevel> {
+        self.band
+    }
+
     /// Pips lit of six; 0 only when empty or without a magazine.
-    pub pips: u8,
+    #[must_use]
+    pub fn pips(&self) -> u8 {
+        self.pips
+    }
+
     /// Rounds in the magazine; `None` when the weapon has no magazine.
-    pub rounds: Option<u32>,
+    #[must_use]
+    pub fn rounds(&self) -> Option<u32> {
+        self.rounds
+    }
+
     /// Whether a round is chambered.
-    pub chambered: bool,
+    #[must_use]
+    pub fn chambered(&self) -> bool {
+        self.chambered
+    }
 }
 
 /// A magazine item holding an ordered stack of rounds, up to its capacity.
@@ -337,6 +371,30 @@ mod tests {
                 "{rounds} of {capacity}"
             );
         }
+    }
+
+    #[test]
+    fn a_reading_of_a_magazine_takes_band_pips_and_rounds_from_it() {
+        let magazine = mag(30, 14);
+
+        let chambered = MagazineReading::of(Some(&magazine), true);
+        let spent = MagazineReading::of(Some(&magazine), false);
+
+        assert_eq!(chambered.band(), Some(MagazineLevel::AboutHalf));
+        assert_eq!(chambered.pips(), 3);
+        assert_eq!(chambered.rounds(), Some(14));
+        assert!(chambered.chambered());
+        assert!(!spent.chambered());
+    }
+
+    #[test]
+    fn a_reading_of_no_magazine_has_no_band_no_pips_and_no_rounds() {
+        let reading = MagazineReading::of(None, true);
+
+        assert_eq!(reading.band(), None);
+        assert_eq!(reading.pips(), 0);
+        assert_eq!(reading.rounds(), None);
+        assert!(reading.chambered());
     }
 
     #[test]
