@@ -929,13 +929,17 @@ impl<A> MenuStack<A> {
         }
     }
 
+    /// Each key bar entry of the top screen with its box on a window `size` points across and
+    /// tall, in bar order.
+    fn bar_boxes(&self, size: [f32; 2]) -> impl Iterator<Item = (Rect, &KeyBarEntry<A>)> {
+        let bar = self.bar();
+        entry_rects(bar.len(), size).into_iter().zip(bar)
+    }
+
     /// The boxes of the top screen's key bar entries on a window `size` points across and tall,
     /// in bar order; empty with no bar.
     pub(crate) fn bar_cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
-        let bar = self.bar();
-        entry_rects(bar.len(), size)
-            .into_iter()
-            .zip(bar)
+        self.bar_boxes(size)
             .map(|(rect, entry)| CellPaint {
                 rect,
                 clip: rect,
@@ -1215,16 +1219,12 @@ impl<A> MenuStack<A> {
     /// What each row fully in view of the top menu screen is to a reader, in row order, then
     /// each key bar entry of the top screen as a button.
     pub(crate) fn row_nodes(&self, size: [f32; 2]) -> Vec<RowNode> {
-        let bar = self.bar();
-        let bar_nodes = entry_rects(bar.len(), size)
-            .into_iter()
-            .zip(bar)
-            .map(|(rect, entry)| RowNode {
-                rect,
-                label: entry_text(entry),
-                role: RowRole::Button,
-                enabled: !entry.greyed,
-            });
+        let bar_nodes = self.bar_boxes(size).map(|(rect, entry)| RowNode {
+            rect,
+            label: entry_text(entry),
+            role: RowRole::Button,
+            enabled: !entry.greyed,
+        });
         let mut nodes = self.menu_row_nodes(size);
         nodes.extend(bar_nodes);
         nodes
@@ -1341,16 +1341,17 @@ impl<A: Clone> MenuStack<A> {
     /// Whether the top screen reads `input` itself, whether or not it does anything with it just
     /// now, so a bar entry bound to it never runs.
     fn reserved_by_screen(&self, input: Input) -> bool {
-        let arrow = matches!(
+        let common = matches!(
             input,
-            Input::Key(Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight)
+            Input::Key(
+                Key::ArrowUp
+                    | Key::ArrowDown
+                    | Key::ArrowLeft
+                    | Key::ArrowRight
+                    | Key::Enter
+                    | Key::Escape
+            ) | Input::Mouse(MouseButton::Left | MouseButton::Right)
         );
-        let common = arrow
-            || matches!(
-                input,
-                Input::Key(Key::Enter | Key::Escape)
-                    | Input::Mouse(MouseButton::Left | MouseButton::Right)
-            );
         match self.screens.last() {
             Some(Layer::Menu(_)) => common || input == Input::Key(Key::Backspace),
             Some(Layer::Lists(_)) => common || input == Input::Key(Key::Space),
