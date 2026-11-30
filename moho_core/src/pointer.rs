@@ -11,20 +11,6 @@ pub struct Ray {
     pub direction: Vec3,
 }
 
-/// The camera's projection for a viewport of the given `aspect`, or `None` when the lens
-/// cannot make one (a field of view outside `(0, pi)`, a near plane that is not positive, or
-/// a non-finite value).
-fn projection_of(camera: &ViewCamera, aspect: f32) -> Option<Mat4> {
-    let lens = camera.lens;
-    let usable = lens.vertical_fov > 0.0
-        && lens.vertical_fov < std::f32::consts::PI
-        && lens.near > 0.0
-        && lens.near.is_finite()
-        && aspect.is_finite()
-        && aspect > 0.0;
-    usable.then(|| lens.projection(aspect))
-}
-
 /// The world ray through `point`, in physical pixels from the top-left of a `viewport`.
 ///
 /// The ray starts on the near plane (depth 1) and runs along the view ray through `point`.
@@ -33,7 +19,9 @@ pub fn screen_ray(camera: &ViewCamera, viewport: UVec2, point: Vec2) -> Option<R
     if viewport.cmpeq(UVec2::ZERO).any() {
         return None;
     }
-    let proj = projection_of(camera, viewport.x as f32 / viewport.y as f32)?;
+    let proj = camera
+        .lens
+        .try_projection(viewport.x as f32 / viewport.y as f32)?;
     ray_through(camera.view, proj, viewport, point)
 }
 
@@ -88,7 +76,7 @@ pub fn world_to_screen(camera: &ViewCamera, viewport: Vec2, world: Vec3) -> Opti
     if !viewport.is_finite() || viewport.cmple(Vec2::ZERO).any() {
         return None;
     }
-    let proj = projection_of(camera, viewport.x / viewport.y)?;
+    let proj = camera.lens.try_projection(viewport.x / viewport.y)?;
     screen_point(camera.view, proj, viewport, world)
 }
 

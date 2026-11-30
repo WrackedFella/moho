@@ -234,7 +234,7 @@ pub fn edge_pan_axes(pointer: Option<(f32, f32)>, viewport: UVec2, margin_px: f3
 
 /// Convert a PlayerController into the camera the renderer draws.
 pub fn controller_to_camera(pc: &PlayerController) -> ViewCamera {
-    match pc.camera_mode {
+    let (eye, center) = match pc.camera_mode {
         CameraMode::FirstPerson => {
             // FPS-style camera: build a forward direction from yaw (around Y)
             // and pitch (up/down) and look along that direction from the eye.
@@ -245,28 +245,18 @@ pub fn controller_to_camera(pc: &PlayerController) -> ViewCamera {
             let cp = pc.pitch.cos();
             let sp = pc.pitch.sin();
             let forward = Vec3::new(sy * cp, sp, cy * cp).normalize_or_zero();
-            let center = eye + forward;
-            let up = Vec3::Y;
-            let view = look_at_mat4(eye, center, up);
-            ViewCamera {
-                view,
-                eye,
-                lens: LENS,
-            }
+            (eye, eye + forward)
         }
         CameraMode::Isometric => {
             // RTS camera: birds-eye view with zoomable height
             // Camera distance scales with height for consistent zoom feel
-            let eye = pc.isometric_eye();
-            let center = pc.rts_look_target;
-            let up = Vec3::Y;
-            let view = look_at_mat4(eye, center, up);
-            ViewCamera {
-                view,
-                eye,
-                lens: LENS,
-            }
+            (pc.isometric_eye(), pc.rts_look_target)
         }
+    };
+    ViewCamera {
+        view: look_at_mat4(eye, center, Vec3::Y),
+        eye,
+        lens: LENS,
     }
 }
 

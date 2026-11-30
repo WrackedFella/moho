@@ -86,8 +86,6 @@ pub struct ShadowSystem {
     shadow_bind_group_layout: wgpu::BindGroupLayout,
     shadow_sampler: wgpu::Sampler,
     csm_logged_once: bool,
-    /// The block uploaded last frame, kept when a frame's projection has no cascades.
-    last_block: ShadowGpu,
     /// Furthest view depth, in metres, the cascades are fitted over.
     shadow_distance: f32,
 }
@@ -130,7 +128,6 @@ impl ShadowSystem {
             shadow_bind_group_layout: shadow_bind_group_layout.clone(),
             shadow_sampler,
             csm_logged_once: false,
-            last_block: ShadowGpu::default(),
             shadow_distance: SHADOW_DISTANCE,
         })
     }
@@ -345,7 +342,6 @@ impl ShadowSystem {
             self.map_size = map_size;
             self.tier = tier;
         }
-        self.last_block = light_matrix::retier(self.last_block, self.tier);
         self.tier
     }
 
@@ -498,7 +494,6 @@ impl ShadowSystem {
             self.csm_logged_once = true;
         }
 
-        self.last_block = block;
         block
     }
 }

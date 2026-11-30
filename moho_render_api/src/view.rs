@@ -20,25 +20,48 @@ impl Lens {
     /// positive, or `aspect` is not finite and positive.
     pub fn projection(self, aspect: f32) -> Mat4 {
         debug_assert!(
-            self.vertical_fov > 0.0 && self.vertical_fov < std::f32::consts::PI,
+            self.fov_is_valid(),
             "vertical field of view must be inside (0, pi): {}",
             self.vertical_fov
         );
         debug_assert!(
-            self.near > 0.0,
+            self.near_is_valid(),
             "near plane must be positive: {}",
             self.near
         );
         debug_assert!(
-            aspect.is_finite() && aspect > 0.0,
+            aspect_is_valid(aspect),
             "aspect must be finite and positive: {aspect}"
         );
+        self.build(aspect)
+    }
+
+    /// [`Self::projection`], or `None` when the field of view, near plane or `aspect` is
+    /// unusable (outside the ranges `projection` documents, or not finite).
+    pub fn try_projection(self, aspect: f32) -> Option<Mat4> {
+        (self.fov_is_valid() && self.near_is_valid() && aspect_is_valid(aspect))
+            .then(|| self.build(aspect))
+    }
+
+    fn fov_is_valid(self) -> bool {
+        self.vertical_fov > 0.0 && self.vertical_fov < std::f32::consts::PI
+    }
+
+    fn near_is_valid(self) -> bool {
+        self.near > 0.0 && self.near.is_finite()
+    }
+
+    fn build(self, aspect: f32) -> Mat4 {
         glam::camera::rh::proj::directx::perspective_infinite_reverse(
             self.vertical_fov,
             aspect,
             self.near,
         )
     }
+}
+
+fn aspect_is_valid(aspect: f32) -> bool {
+    aspect.is_finite() && aspect > 0.0
 }
 
 /// A camera as the renderer takes it: the world-to-view matrix, the eye position and
