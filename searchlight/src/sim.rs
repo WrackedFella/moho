@@ -12777,6 +12777,69 @@ mod tests {
     }
 
     #[test]
+    fn holding_the_trigger_on_a_full_auto_weapon_fires_once_per_cooldown_under_simple() {
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
+        let script: Vec<_> = trigger_held_for(10)
+            .into_iter()
+            .map(|command| SearchlightCommand {
+                simple: true,
+                ..command
+            })
+            .collect();
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0, 2, 4, 6, 8]);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 4);
+    }
+
+    #[test]
+    fn a_press_that_is_also_held_fires_one_round_on_a_full_auto_weapon() {
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
+
+        let ticks = run(&mut sim, &trigger_held_for(1));
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0]);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 8);
+    }
+
+    #[test]
+    fn a_full_auto_weapon_with_no_cooldown_fires_every_tick_until_dry_and_clicks_once() {
+        let mut config = smg_in_hand(3, FireBehaviour::FullAuto, vec![]);
+        config
+            .weapons
+            .get_mut(&ItemId::new("test_smg"))
+            .expect("the SMG is defined")
+            .cooldown_ticks = 0;
+        let mut sim = armed_sim(config);
+
+        let ticks = run(&mut sim, &trigger_held_for(8));
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0, 1, 2]);
+        assert_eq!(ticks_with(&ticks, &Feedback::Dry), [3]);
+    }
+
+    #[test]
+    fn a_trigger_held_through_a_switch_to_a_full_auto_weapon_fires_when_the_draw_ends() {
+        let mut sim = armed_sim(pistol_worn_with_smg());
+        let mut script = vec![trigger(true)];
+        script.push(SearchlightCommand {
+            fire_held: true,
+            ..switching(WeaponSlot::Sidearm)
+        });
+        script.extend((0..6).map(|_| trigger(false)));
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Fired),
+            [0, 6],
+            "the rifle fires on the press, nothing during the 5-tick draw, the SMG as it ends"
+        );
+        assert_eq!(ticks[6], [Feedback::Drawn, Feedback::Fired]);
+    }
+
+    #[test]
     fn releasing_the_trigger_stops_full_auto_fire() {
         let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
         let mut script = trigger_held_for(3);
