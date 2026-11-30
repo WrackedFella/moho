@@ -3676,6 +3676,29 @@ mod tests {
     }
 
     #[test]
+    fn an_object_put_to_sleep_after_moving_stands_still_on_the_next_tick() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&flat_box_spawn());
+        world.step(DT);
+        let moved = poses_of(&world, id);
+        assert_ne!(
+            pose_bits(&moved.previous),
+            pose_bits(&moved.current),
+            "the first step moved the box, {moved:?}"
+        );
+        let body = world.loose[&id].body;
+        world.rigid_body_set[body].sleep();
+        assert!(read(&world, id).asleep, "the box was put to sleep");
+
+        world.step(DT);
+
+        assert!(read(&world, id).asleep, "the box is still asleep");
+        let poses = poses_of(&world, id);
+        assert_eq!(pose_bits(&poses.current), pose_bits(&moved.current));
+        assert_eq!(pose_bits(&poses.previous), pose_bits(&poses.current));
+    }
+
+    #[test]
     fn blend_runs_from_previous_to_current() {
         let poses = tumbling_poses();
         let total = angle_between(poses.previous.rotation, poses.current.rotation);
