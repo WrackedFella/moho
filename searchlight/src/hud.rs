@@ -229,6 +229,15 @@ pub fn load_icon(state: LoadState) -> LoadIcon {
     }
 }
 
+/// The word the HUD shows for `stance`.
+pub fn stance_text(stance: Stance) -> &'static str {
+    match stance {
+        Stance::Standing => "STAND",
+        Stance::Crouched => "CROUCH",
+        Stance::Prone => "PRONE",
+    }
+}
+
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Overlay {
@@ -261,6 +270,20 @@ mod tests {
             Some("click, the service pistol is empty")
         );
         assert_eq!(rifle.as_deref(), Some("click, the rifle is empty"));
+    }
+
+    #[test]
+    fn stance_text_names_each_stance() {
+        let rows = [
+            (Stance::Standing, "STAND"),
+            (Stance::Crouched, "CROUCH"),
+            (Stance::Prone, "PRONE"),
+        ];
+
+        let texts: Vec<&str> = rows.iter().map(|&(s, _)| stance_text(s)).collect();
+
+        let expected: Vec<&str> = rows.iter().map(|&(_, t)| t).collect();
+        assert_eq!(texts, expected);
     }
 
     #[test]
