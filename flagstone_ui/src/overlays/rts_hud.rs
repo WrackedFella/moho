@@ -603,6 +603,42 @@ mod tests {
         );
     }
 
+    fn stock_data(colony_stock: Vec<(u32, u32)>) -> HudData {
+        HudData {
+            colony_stock,
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let ctx = egui::Context::default();
+        let mut hud = RtsHud::new();
+        let data = stock_data(vec![(1, 5), (3, 12)]);
+
+        let output = settled_frame(&ctx, &mut hud, &data);
+
+        let drawn = texts(&output);
+        assert!(drawn.contains(&"R1 ×5".to_string()), "{drawn:?}");
+        assert!(drawn.contains(&"R3 ×12".to_string()), "{drawn:?}");
+        assert!(
+            rect_of(&output, "R1 ×5").min.y < rect_of(&output, "R3 ×12").min.y,
+            "totals are listed in the order given, lowest id first"
+        );
+    }
+
+    #[test]
+    fn an_empty_colony_stock_draws_no_totals() {
+        let with_stock = drawn_texts(&stock_data(vec![(1, 5)]));
+        let without = drawn_texts(&stock_data(Vec::new()));
+
+        assert!(
+            with_stock.iter().any(|t| t.contains('×')),
+            "the totals show when there is stock: {with_stock:?}"
+        );
+        assert!(!without.iter().any(|t| t.contains('×')), "{without:?}");
+    }
+
     #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();

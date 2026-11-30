@@ -4269,4 +4269,34 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::dig_world::{dig_world, pawn_state};
+        let (mut app, block) = dig_world(false, Some(1));
+        app.colony.marks.toggle(block.to_array());
+        let start = app.simulation.position();
+        for _ in 0..40 {
+            step_once(&mut app);
+        }
+        let walked_to = app.simulation.position();
+        assert!(
+            (walked_to - start).length() > 1.0,
+            "setup: the job walked the pawn, from {start} to {walked_to}"
+        );
+
+        tap_possess(&mut app);
+        step_once(&mut app);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let resumed = app.simulation.position();
+        assert!(
+            (resumed - walked_to).length() < 0.5,
+            "first person resumed at {resumed}, not where the pawn walked to ({walked_to})"
+        );
+        assert!(
+            (resumed - pawn_state(&app).position).length() < 1e-3,
+            "first person starts at the character's position"
+        );
+    }
 }

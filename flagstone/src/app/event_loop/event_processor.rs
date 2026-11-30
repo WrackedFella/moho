@@ -410,6 +410,12 @@ impl EventProcessor {
 }
 
 /// Camera position and forward direction read from a view matrix.
+/// Publishes what a pawn's job dig changed: the block's removal and the chunks to remesh,
+/// the same events the player's mine handler publishes, and the dig cue at the block.
+pub(crate) fn publish_pawn_dig(_app: &mut App, _outcome: &flagstone_game::pawn::MineOutcome) {
+    todo!("publish_pawn_dig")
+}
+
 fn spawn_ray(view: &glam::Mat4) -> (glam::Vec3, glam::Vec3) {
     let camera_to_world = view.inverse();
     let origin = camera_to_world.col(3).truncate();
@@ -1716,6 +1722,90 @@ mod tests {
     #[test]
     fn pickup_asset_exists() {
         let path = pickup_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        let block = flagstone_voxel::BlockPos::new(32, 48, -3);
+        for resource in [None, Some(7)] {
+            let mut app = App::headless();
+            let grid = app
+                .light_system
+                .as_mut()
+                .expect("App starts with a light system")
+                .grid_mut();
+            grid.mutator().place(block, 1, resource);
+            assert!(grid.mutator().remove(block), "setup: the dig removed it");
+            let outcome = flagstone_game::pawn::MineOutcome {
+                block_pos: block,
+                old_material_id: 1,
+                distance: 1.5,
+                yield_: resource.map(|resource_id| flagstone_game::inventory::ResourceYield {
+                    resource_id,
+                    amount: 1,
+                }),
+            };
+            app.event_bus.process_deferred();
+            let _ = app.world_event_rx.try_iter().count();
+            let _ = app.audio_event_rx.try_iter().count();
+
+            publish_pawn_dig(&mut app, &outcome);
+            app.event_bus.process_deferred();
+
+            let world: Vec<WorldEvent> = app.world_event_rx.try_iter().collect();
+            let removed: Vec<_> = world
+                .iter()
+                .filter_map(|event| match event {
+                    WorldEvent::BlockRemoved {
+                        position,
+                        old_material_id,
+                        ..
+                    } => Some((*position, *old_material_id)),
+                    _ => None,
+                })
+                .collect();
+            let dirty: HashSet<glam::IVec3> = world
+                .iter()
+                .filter_map(|event| match event {
+                    WorldEvent::ChunkMeshDirty { chunk_pos, .. } => Some(*chunk_pos),
+                    _ => None,
+                })
+                .collect();
+            let cues: Vec<_> = app
+                .audio_event_rx
+                .try_iter()
+                .filter_map(|event| match event {
+                    AudioEvent::PlaySoundAt {
+                        path,
+                        volume,
+                        position,
+                    } => Some((path, volume, position)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(removed, [(block, 1)], "resource {resource:?}");
+            let expected: HashSet<glam::IVec3> =
+                flagstone_voxel::chunks_meshed_from(block, 16).collect();
+            assert!(expected.len() > 1, "setup: the block is on a chunk edge");
+            assert_eq!(dirty, expected, "resource {resource:?}");
+            assert_eq!(cues.len(), 1, "one cue, ore or not: {cues:?}");
+            assert_eq!(std::path::Path::new(&cues[0].0), dig_asset_path().as_path());
+            assert!(cues[0].1 > 0.0, "audible: {cues:?}");
+            assert_eq!(cues[0].2, glam::Vec3::new(32.5, 48.5, -2.5));
+        }
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
 
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
