@@ -494,7 +494,7 @@ impl ShadowSystem {
 #[cfg(test)]
 mod tests {
     /// The value `fragment.wgsl` declares for `NORMAL_OFFSET_TEXELS`.
-    const NORMAL_OFFSET_TEXELS: f32 = 2.0;
+    pub(super) const NORMAL_OFFSET_TEXELS: f32 = 2.0;
 
     #[test]
     fn main_shader_declares_the_normal_offset_the_card_chose() {

@@ -221,6 +221,12 @@ mod tests {
             "Low keeps the distance"
         );
         assert_eq!(off.matrices, kept.matrices);
+        assert_eq!(low.pcss, [0.0; 4], "Low drops the kept High block's search");
+        assert_eq!(
+            retier(low, ShadowTier::Ultra).pcss,
+            [24.0, 48.0, 7.0, 0.0],
+            "Ultra refills the search"
+        );
     }
 
     #[test]

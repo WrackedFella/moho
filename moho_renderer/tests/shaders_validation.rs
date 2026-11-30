@@ -1146,6 +1146,30 @@ fn shadow_layout(
 }
 
 #[test]
+fn shadow_filter_takes_its_taps_from_the_block_not_from_tables() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shaders/shadow_filter.wgsl");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read shader {}: {e}", path.display()));
+    let lower = source.to_lowercase();
+
+    assert!(
+        source.contains("fn shadow_pcss("),
+        "the filter holds the blocker-search path"
+    );
+    assert!(
+        source.contains("2.39996323"),
+        "the search and filter discs are Vogel discs"
+    );
+    assert!(!lower.contains("poisson"), "a Poisson tap table remains");
+    for count in ["16u", "24u", "32u", "48u"] {
+        assert!(
+            !source.contains(count),
+            "tap count {count} is hard-coded; it comes from `pcss`"
+        );
+    }
+}
+
+#[test]
 fn shadow_struct_matches_shadow_gpu_in_both_shaders() {
     use moho_renderer::ShadowGpu;
     use std::mem::{offset_of, size_of};

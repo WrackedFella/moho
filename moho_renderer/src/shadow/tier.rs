@@ -116,8 +116,7 @@ mod tests {
         }
     }
 
-    /// The value `fragment.wgsl` declares for `NORMAL_OFFSET_TEXELS`.
-    const NORMAL_OFFSET_TEXELS: f32 = 2.0;
+    use crate::shadow::tests::NORMAL_OFFSET_TEXELS;
 
     #[test]
     fn pcss_runs_on_high_and_ultra_only() {
