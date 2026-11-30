@@ -224,13 +224,14 @@ fn claim_nearest(
     false
 }
 
-/// Whether feet in `cell` can dig `block`: within one column of it, from one cell below to two
-/// above, and never on top of it, where the pawn would dig its own ground.
+/// Whether feet in `cell` can dig `block`: within one column of it, from one cell below to one
+/// above, and never on top of it, where the pawn would dig its own ground. A cell two above
+/// would put the pawn on a floor its dig ray to a cliff face crosses.
 fn is_stand_cell(block: BlockPos, cell: BlockPos) -> bool {
     let offset = cell - block;
     offset.x.abs() <= 1
         && offset.z.abs() <= 1
-        && (-1..=2).contains(&offset.y)
+        && (-1..=1).contains(&offset.y)
         && cell != block + BlockPos::Y
 }
 
@@ -1112,6 +1113,42 @@ mod tests {
             let walk = steer(facing(yaw), heading(bearing, 5.0));
 
             assert_eq!(walk.forward, forward, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_pawn_on_a_plateau_never_digs_the_floor_under_its_feet_to_reach_a_cliff_block() {
+        // Solid to y = 2 for x <= 3, a drop to the ground at y = 0 beyond; the marked block is
+        // the cliff face (3, 1, 0), open only toward the drop.
+        let mut grid = VoxelGrid::new(16);
+        for x in -3..=8 {
+            for z in -3..=3 {
+                let top = if x <= 3 { 2 } else { 0 };
+                for y in 0..=top {
+                    place(&mut grid, x, y, z);
+                }
+            }
+        }
+        let mut pawn = Pawn::default();
+        let mut marks = MineMarks::default();
+        marked(&mut grid, &mut marks, 3, 1, 0);
+        let on_the_plateau = standing_in(2, 3, 0);
+
+        let action = step(&mut pawn, ME, on_the_plateau, &mut marks, &grid);
+
+        if let JobAction::Dig { block, aim } = action {
+            let eye = eye(on_the_plateau);
+            let dug = pawn
+                .dig(&mut grid, eye, (aim - eye).normalize(), MINE_REACH)
+                .expect("the dig hits something");
+            assert_eq!(
+                dug.block_pos, block,
+                "the dig took another block than the mark"
+            );
+            assert!(
+                grid.is_solid_at(BlockPos::new(2, 2, 0)),
+                "the floor under the pawn is gone"
+            );
         }
     }
 }

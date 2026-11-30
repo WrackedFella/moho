@@ -43,8 +43,9 @@ fn step_to(grid: &VoxelGrid, cell: BlockPos, side: BlockPos) -> Option<BlockPos>
     if standable(grid, up) && !grid.is_solid_at(cell + BlockPos::Y * CAPSULE_CELLS) {
         return Some(up);
     }
+    // Stepping off a ledge, the capsule still has the ledge's height over the cell it enters.
     let down = level - BlockPos::Y;
-    standable(grid, down).then_some(down)
+    (standable(grid, down) && !grid.is_solid_at(level + BlockPos::Y * 2)).then_some(down)
 }
 
 fn manhattan(a: BlockPos, b: BlockPos) -> i32 {
@@ -460,6 +461,31 @@ mod tests {
                 prop_assert_eq!(distinct.len(), cells.len());
             }
         }
+    }
+
+    #[test]
+    fn stepping_down_a_ledge_needs_the_height_of_the_capsule_clear_at_the_ledge_level() {
+        let mut open = ground(2, 4, 0, 0);
+        let mut overhung = ground(2, 4, 0, 0);
+        for grid in [&mut open, &mut overhung] {
+            for x in 0..=1 {
+                place(grid, x, 0, 0);
+                place(grid, x, 1, 0);
+            }
+        }
+        // A block over the cell the pawn steps out into, above the capsule it has on the ledge.
+        place(&mut overhung, 2, 4, 0);
+        let goal = at(4, 1, 0);
+
+        let without = route(&open, at(0, 2, 0), reaches(goal), goal, 4096);
+        let with = route(&overhung, at(0, 2, 0), reaches(goal), goal, 4096);
+
+        assert!(without.is_some(), "the one-block drop is walkable");
+        assert!(
+            standable(&overhung, at(2, 1, 0)),
+            "the landing itself is clear"
+        );
+        assert_eq!(with, None, "the capsule does not fit through the overhang");
     }
 
     #[test]

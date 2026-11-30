@@ -41,7 +41,9 @@ pub struct Pawn {
     pub selected_slot: usize,
     /// Recent pickups, for the HUD's popups.
     pub pickups: PickupFeed,
-    /// What the pawn is doing on its own; `Job::Idle` while the player possesses it.
+    /// What the pawn is doing on its own. The job loop runs it only while the pawn is not
+    /// possessed; possessing neither resets nor releases it, so a job in progress stays here
+    /// until the loop runs again.
     pub job: Job,
     /// Marks the idle search found no route to since it last started over, so the next tick's
     /// limited number of route attempts goes to the marks after them.
