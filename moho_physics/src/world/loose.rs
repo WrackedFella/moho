@@ -301,7 +301,7 @@ impl PhysicsWorld {
                 continue;
             }
             let contact = self.ground_contact(body, up, flat);
-            if !contact.on_flat_ground || contact.separating {
+            if !contact.on_flat_ground || contact.too_deep {
                 continue;
             }
 
@@ -320,7 +320,7 @@ impl PhysicsWorld {
     fn ground_contact(&self, body: &RigidBody, up: Vec3, flat: f32) -> GroundContact {
         let mut contact = GroundContact {
             on_flat_ground: false,
-            separating: false,
+            too_deep: false,
         };
         for &collider in body.colliders() {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
@@ -332,7 +332,7 @@ impl PhysicsWorld {
                     };
                     let touching = manifold.points.iter().any(|point| point.dist <= 0.0);
                     contact.on_flat_ground |= touching && into_body.dot(up) >= flat;
-                    contact.separating |= manifold.points.iter().any(|p| p.dist < -DEEP_CONTACT);
+                    contact.too_deep |= manifold.points.iter().any(|p| p.dist < -DEEP_CONTACT);
                 }
             }
         }
@@ -345,7 +345,7 @@ struct GroundContact {
     /// A point at or inside the surface whose normal is within the rest slope of up.
     on_flat_ground: bool,
     /// A contact point deeper than [`DEEP_CONTACT`]: the solver is still pushing bodies apart.
-    separating: bool,
+    too_deep: bool,
 }
 
 /// The velocities after cutting spin about `axis` by `cut / radius` and travel across `axis`
