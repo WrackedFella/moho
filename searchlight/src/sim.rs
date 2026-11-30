@@ -1162,7 +1162,10 @@ impl SearchlightSim {
         if command.fire {
             self.dry_clicked = false;
             self.pull_trigger(command.simple);
-        } else if command.fire_held && self.handling().fire == FireBehaviour::FullAuto {
+        } else if command.fire_held
+            && self.weapon == Weapon::Ready
+            && self.handling().fire == FireBehaviour::FullAuto
+        {
             self.pull_trigger(command.simple);
         }
         if command.reload {
