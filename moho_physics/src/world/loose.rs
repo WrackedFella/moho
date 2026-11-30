@@ -190,7 +190,6 @@ pub struct LooseState {
     pub asleep: bool,
 }
 
-/// The world's record of one loose object.
 pub(super) struct Loose {
     body: RigidBodyHandle,
     /// The radius of a capsule or cylinder, which rolls about its local Y; `None` for a box.
