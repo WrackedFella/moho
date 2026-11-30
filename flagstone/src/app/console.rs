@@ -362,6 +362,20 @@ mod tests {
     }
 
     #[test]
+    fn auto_exposure_command_saves_prefs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("prefs.ini");
+        let mut app = headless_saving_to(&path);
+        app.prefs.set_auto_exposure(true);
+        apply_engine_command(&mut app, &EngineCommand::AutoExposure(false));
+
+        tick(&mut app);
+
+        assert!(!app.prefs.auto_exposure());
+        assert!(!Prefs::load_from(&path).0.auto_exposure());
+    }
+
+    #[test]
     fn tone_map_command_queues_the_request() {
         let mut app = App::headless();
         let before = app.prefs.clone();

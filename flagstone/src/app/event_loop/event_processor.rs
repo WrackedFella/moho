@@ -1440,6 +1440,29 @@ mod tests {
     }
 
     #[test]
+    fn set_auto_exposure_saves_and_queues_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = prefs_file(&dir);
+        let mut app = headless_saving_to(&path);
+        app.prefs.set_auto_exposure(true);
+        app.event_bus
+            .publish(DebugEvent::SetAutoExposure { on: false });
+
+        EventProcessor::new().process_debug_events(&mut app);
+
+        assert!(!app.prefs.auto_exposure());
+        assert!(!Prefs::load_from(&path).0.auto_exposure());
+        assert!(
+            matches!(
+                app.pending_render.as_slice(),
+                [RenderRequest::AutoExposure(false)]
+            ),
+            "queued {} requests",
+            app.pending_render.len()
+        );
+    }
+
+    #[test]
     fn adopting_vsync_off_queues_a_vsync_request() {
         let mut app = App::headless();
         let mut off = Prefs::default();

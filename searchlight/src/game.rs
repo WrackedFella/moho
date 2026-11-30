@@ -2008,6 +2008,11 @@ impl SearchlightGame {
         }
     }
 
+    /// Hands the renderer the Auto-exposure setting the debug settings' prefs hold.
+    fn apply_saved_auto_exposure(&self, renderer: &mut dyn RendererBackend) {
+        let _ = renderer;
+    }
+
     /// Applies the console's queued commands in order, saves god mode once if they changed it,
     /// and reports the value after each bare `tgm`.
     fn apply_console_commands(&mut self) {
@@ -4078,6 +4083,7 @@ mod tests {
         debug_view: Vec<Option<u32>>,
         brightness: Vec<f32>,
         bloom: Vec<u8>,
+        auto_exposure: Vec<bool>,
         /// The view matrix of every frame begun.
         views: Vec<Mat4>,
     }
@@ -4136,6 +4142,26 @@ mod tests {
         }
         fn set_bloom_quality(&mut self, quality: u8) {
             self.bloom.push(quality);
+        }
+        fn set_auto_exposure(&mut self, on: bool) {
+            self.auto_exposure.push(on);
+        }
+    }
+
+    /// `Game::init` needs a window, so this drives the Auto-exposure step it runs.
+    #[test]
+    fn init_applies_the_saved_auto_exposure() {
+        for on in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut prefs = Prefs::default();
+            prefs.set_auto_exposure(on);
+            let settings = DebugSettings::new(prefs, dir.path().join("searchlight.ini"));
+            let game = game().with_debug_settings(settings);
+            let mut renderer = SettingsRenderer::default();
+
+            game.apply_saved_auto_exposure(&mut renderer);
+
+            assert_eq!(renderer.auto_exposure, vec![on]);
         }
     }
 

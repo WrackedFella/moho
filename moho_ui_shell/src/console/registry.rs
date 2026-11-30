@@ -53,6 +53,8 @@ pub enum EngineCommand {
     SsaoQuality(u8),
     /// Bloom level: 0=Off, 1=Low, 2=High.
     BloomQuality(u8),
+    /// Auto-exposure on or off.
+    AutoExposure(bool),
     /// Tone-map curve on or off, for this session only.
     ToneMap(bool),
     PlaySoundAt {
@@ -398,6 +400,34 @@ mod tests {
         }
         let (_, _, usage) = run_line("r_bloom");
         assert!(usage[0].starts_with("Usage: r_bloom"), "{usage:?}");
+    }
+
+    #[test]
+    fn r_auto_exposure_parses_0_and_1_and_refuses_2() {
+        for (line, expected) in [
+            ("r_auto_exposure 0", EngineCommand::AutoExposure(false)),
+            ("r_auto_exposure 1", EngineCommand::AutoExposure(true)),
+        ] {
+            let (engine, game, printed) = run_line(line);
+
+            assert_eq!(engine, [expected], "{line}");
+            assert!(game.is_empty(), "{line}");
+            assert_eq!(printed.len(), 1, "{line}: {printed:?}");
+        }
+        for line in [
+            "r_auto_exposure 2",
+            "r_auto_exposure x",
+            "r_auto_exposure -1",
+            "r_auto_exposure",
+        ] {
+            let (engine, game, printed) = run_line(line);
+
+            assert!(engine.is_empty(), "{line}: {engine:?}");
+            assert!(game.is_empty(), "{line}");
+            assert_eq!(printed.len(), 1, "{line}: {printed:?}");
+        }
+        let (_, _, usage) = run_line("r_auto_exposure");
+        assert!(usage[0].starts_with("Usage: r_auto_exposure"), "{usage:?}");
     }
 
     #[test]
