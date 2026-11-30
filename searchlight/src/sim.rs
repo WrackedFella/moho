@@ -607,6 +607,7 @@ struct Handling {
     factor: VelocityFactor,
     muzzle: MuzzleOffset,
     draw: u32,
+    fire: FireBehaviour,
 }
 
 /// Which reload is running.
@@ -791,6 +792,9 @@ pub struct SearchlightSim {
     aim_part: BodyPart,
     rng: SimRng,
     weapon: Weapon,
+    /// Whether the trigger's current press already reported an empty chamber, so a held trigger
+    /// clicks once.
+    dry_clicked: bool,
     lean: Lean,
     lean_tuning: LeanTuning,
     held_body_tuning: HeldBodyTuning,
@@ -1020,6 +1024,7 @@ impl SearchlightSim {
             aim_part: config.enemy_aim_at,
             rng: SimRng::new(config.enemy.seed, SPREAD_STREAM),
             weapon: Weapon::Ready,
+            dry_clicked: false,
             lean: Lean::default(),
             lean_tuning: config.lean,
             held_body_tuning: config.held_body,
@@ -1155,6 +1160,12 @@ impl SearchlightSim {
             self.switch_weapon(slot);
         }
         if command.fire {
+            self.dry_clicked = false;
+            self.pull_trigger(command.simple);
+        } else if command.fire_held
+            && self.weapon == Weapon::Ready
+            && self.handling().fire == FireBehaviour::FullAuto
+        {
             self.pull_trigger(command.simple);
         }
         if command.reload {
@@ -2056,7 +2067,12 @@ impl SearchlightSim {
             return;
         }
         match self.loadout.fire() {
-            Shot::Dry => self.outbox.push(Feedback::Dry),
+            Shot::Dry => {
+                if !self.dry_clicked {
+                    self.dry_clicked = true;
+                    self.outbox.push(Feedback::Dry);
+                }
+            }
             Shot::Fired(round) => {
                 self.outbox.push(Feedback::Fired);
                 let handling = self.handling();
@@ -2410,6 +2426,7 @@ impl SearchlightSim {
                 factor: def.muzzle_velocity_factor,
                 muzzle: def.muzzle,
                 draw: def.draw_ticks,
+                fire: def.fire,
             },
             None => Handling {
                 cooldown: self.cooldown_ticks,
@@ -2418,6 +2435,7 @@ impl SearchlightSim {
                 factor: self.muzzle_velocity_factor,
                 muzzle: config.muzzle,
                 draw: 0,
+                fire: FireBehaviour::SemiAuto,
             },
         }
     }
@@ -12689,6 +12707,241 @@ mod tests {
             .collect()
     }
 
+    /// [`armed_config`] with the SMG (cooldown 2, reload 8, draw 5) in hand with `rounds`, firing
+    /// as `fire`.
+    fn smg_in_hand(rounds: u32, fire: FireBehaviour, spares: Vec<Magazine>) -> SimConfig {
+        let mut config = armed_config(spares);
+        config.loadout = Loadout::new(
+            a_gun("test_smg", "test_smg", "smg_mag", rounds),
+            config.loadout.rig().clone(),
+        );
+        config
+            .weapons
+            .get_mut(&ItemId::new("test_smg"))
+            .expect("the SMG is defined")
+            .fire = fire;
+        config
+    }
+
+    /// A command with the fire input down, a press only when `pressed`.
+    fn trigger(pressed: bool) -> SearchlightCommand {
+        SearchlightCommand {
+            fire: pressed,
+            fire_held: true,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// The trigger pressed on the first of `ticks` ticks and held on the rest.
+    fn trigger_held_for(ticks: usize) -> Vec<SearchlightCommand> {
+        (0..ticks).map(|tick| trigger(tick == 0)).collect()
+    }
+
+    #[test]
+    fn holding_the_trigger_on_a_full_auto_weapon_fires_once_per_cooldown() {
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
+
+        let ticks = run(&mut sim, &trigger_held_for(10));
+
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Fired),
+            [0, 2, 4, 6, 8],
+            "5 cooldowns of 2 ticks fire 5 rounds"
+        );
+        assert_eq!(
+            rounds_of(&sim, WeaponSlot::Primary),
+            4,
+            "10 loaded is 9 in the magazine and 1 chambered; 5 shots leave 4"
+        );
+    }
+
+    #[test]
+    fn holding_the_trigger_on_a_semi_auto_weapon_fires_once() {
+        let configs = [
+            ("the rifle", armed_config(vec![])),
+            (
+                "an SMG set to semi-auto",
+                smg_in_hand(10, FireBehaviour::SemiAuto, vec![]),
+            ),
+        ];
+
+        for (who, config) in configs {
+            let mut sim = armed_sim(config);
+
+            let ticks = run(&mut sim, &trigger_held_for(15));
+
+            assert_eq!(
+                ticks_with(&ticks, &Feedback::Fired),
+                [0],
+                "{who}: 5 cooldowns held still fire one round"
+            );
+            assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 8, "{who}");
+        }
+    }
+
+    #[test]
+    fn holding_the_trigger_on_a_full_auto_weapon_fires_once_per_cooldown_under_simple() {
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
+        let script: Vec<_> = trigger_held_for(10)
+            .into_iter()
+            .map(|command| SearchlightCommand {
+                simple: true,
+                ..command
+            })
+            .collect();
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0, 2, 4, 6, 8]);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 4);
+    }
+
+    #[test]
+    fn a_press_that_is_also_held_fires_one_round_on_a_full_auto_weapon() {
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
+
+        let ticks = run(&mut sim, &trigger_held_for(1));
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0]);
+        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 8);
+    }
+
+    #[test]
+    fn a_full_auto_weapon_with_no_cooldown_fires_every_tick_until_dry_and_clicks_once() {
+        let mut config = smg_in_hand(3, FireBehaviour::FullAuto, vec![]);
+        config
+            .weapons
+            .get_mut(&ItemId::new("test_smg"))
+            .expect("the SMG is defined")
+            .cooldown_ticks = 0;
+        let mut sim = armed_sim(config);
+
+        let ticks = run(&mut sim, &trigger_held_for(8));
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0, 1, 2]);
+        assert_eq!(ticks_with(&ticks, &Feedback::Dry), [3]);
+    }
+
+    #[test]
+    fn a_trigger_held_through_a_switch_to_a_full_auto_weapon_fires_when_the_draw_ends() {
+        let mut sim = armed_sim(pistol_worn_with_smg());
+        let mut script = vec![trigger(true)];
+        script.push(SearchlightCommand {
+            fire_held: true,
+            ..switching(WeaponSlot::Sidearm)
+        });
+        script.extend((0..6).map(|_| trigger(false)));
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Fired),
+            [0, 6],
+            "the rifle fires on the press, nothing during the 5-tick draw, the SMG as it ends"
+        );
+        assert_eq!(ticks[6], [Feedback::Drawn, Feedback::Fired]);
+    }
+
+    #[test]
+    fn releasing_the_trigger_stops_full_auto_fire() {
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
+        let mut script = trigger_held_for(3);
+        script.extend([idle(); 6]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0, 2]);
+    }
+
+    #[test]
+    fn a_new_press_on_an_empty_full_auto_weapon_reports_dry_once_more() {
+        let mut sim = armed_sim(smg_in_hand(3, FireBehaviour::FullAuto, vec![]));
+        let mut script = trigger_held_for(8);
+        script.extend([idle(); 2]);
+        script.extend(trigger_held_for(4));
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Dry),
+            [6, 10],
+            "one click per press: {ticks:?}"
+        );
+    }
+
+    #[test]
+    fn full_auto_with_three_rounds_fires_three_and_reports_dry_once() {
+        let mut sim = armed_sim(smg_in_hand(3, FireBehaviour::FullAuto, vec![]));
+
+        let ticks = run(&mut sim, &trigger_held_for(10));
+
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [0, 2, 4]);
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Dry),
+            [6],
+            "a held trigger on an empty gun clicks once, on the first ready tick: {ticks:?}"
+        );
+        assert_eq!(rounds_of(&sim, WeaponSlot::Primary), 0);
+    }
+
+    #[test]
+    fn held_fire_during_a_reload_or_draw_fires_nothing() {
+        let spare = a_magazine("smg_mag", "test_smg", "test", 30);
+        let mut sim = armed_sim(smg_in_hand(5, FireBehaviour::FullAuto, vec![spare]));
+        let mut script = vec![reload()];
+        script.extend(trigger_held_for(9));
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(
+            ticks[..8].iter().all(Vec::is_empty),
+            "no round and no dry click while reloading: {ticks:?}"
+        );
+        assert_eq!(
+            ticks[8],
+            [Feedback::ReloadDone, Feedback::Fired],
+            "the held trigger fires on the tick the 8-tick reload completes"
+        );
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [8]);
+    }
+
+    #[test]
+    fn held_fire_during_a_draw_fires_only_when_the_draw_ends() {
+        let mut sim = armed_sim(pistol_worn_with_smg());
+        let mut script = vec![SearchlightCommand {
+            fire_held: true,
+            ..switching(WeaponSlot::Sidearm)
+        }];
+        script.extend((0..6).map(|_| trigger(false)));
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(
+            ticks[..5].iter().all(Vec::is_empty),
+            "no round and no dry click while drawing: {ticks:?}"
+        );
+        assert_eq!(
+            ticks[5],
+            [Feedback::Drawn, Feedback::Fired],
+            "the held trigger fires on the tick the 5-tick draw ends"
+        );
+        assert_eq!(ticks_with(&ticks, &Feedback::Fired), [5]);
+    }
+
+    /// [`armed_config`] with a full-auto SMG of 10 rounds worn in the sidearm slot.
+    fn pistol_worn_with_smg() -> SimConfig {
+        let mut config = armed_config(vec![]);
+        config.loadout = config
+            .loadout
+            .with_sidearm(a_gun("test_smg", "test_smg", "smg_mag", 10));
+        config
+            .weapons
+            .get_mut(&ItemId::new("test_smg"))
+            .expect("the SMG is defined")
+            .fire = FireBehaviour::FullAuto;
+        config
+    }
+
     #[test]
     fn switching_to_the_sidearm_holds_the_pistol_after_its_draw_time_and_it_fires_next() {
         let mut sim = armed_sim(pistol_worn(vec![]));
@@ -14609,6 +14862,27 @@ mod hit_volume_and_cooldown_tests {
         assert_eq!(fired_ticks(1, 4), [0, 1, 2, 3]);
         assert_eq!(fired_ticks(2, 6), [0, 2, 4]);
         assert_eq!(fired_ticks(3, 7), [0, 3, 6]);
+    }
+
+    #[test]
+    fn a_held_trigger_on_a_weapon_the_config_does_not_define_fires_once() {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.cooldown_ticks = 2;
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+
+        let fired: Vec<usize> = (0..10)
+            .filter(|&tick| {
+                let command = SearchlightCommand {
+                    fire: tick == 0,
+                    fire_held: true,
+                    ..SearchlightCommand::default()
+                };
+                sim.tick(&command, DT);
+                sim.drain_feedback().contains(&Feedback::Fired)
+            })
+            .collect();
+
+        assert_eq!(fired, [0], "5 cooldowns held fire one round");
     }
 
     /// Whether a level shot at a dummy `distance` ahead, from `eye_height` and sideways

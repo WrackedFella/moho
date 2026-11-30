@@ -546,6 +546,27 @@ name = "Crowbar"
     }
 
     #[test]
+    fn the_shipped_smg_fires_full_auto_and_the_rifle_and_pistol_stay_semi_auto() {
+        let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+        let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
+        let fire_of = |id: &str| match &items.require(id).expect("a shipped weapon").kind {
+            ItemKind::Weapon(def) => def.fire,
+            other => panic!("{id} is not a weapon: {other:?}"),
+        };
+
+        let fires = ["rifle", "pistol", "smg"].map(fire_of);
+
+        assert_eq!(
+            fires,
+            [
+                FireBehaviour::SemiAuto,
+                FireBehaviour::SemiAuto,
+                FireBehaviour::FullAuto
+            ]
+        );
+    }
+
+    #[test]
     fn every_shipped_item_has_a_name() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
         let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
