@@ -2726,9 +2726,17 @@ impl SearchlightSim {
     }
 
     /// The half-angle in radians of the cone the player's next shot leaves in.
+    ///
+    /// The cone is scaled by the stance the body is in: during a stance leg, the one the leg
+    /// started from, so it tightens once the body has settled, never ahead of it.
     pub fn player_spread(&self) -> f32 {
-        self.accuracy
-            .spread(Posture::Standing, &self.accuracy_tuning)
+        let state = self.player();
+        let held = if state.from == state.stance {
+            state.stance
+        } else {
+            state.from
+        };
+        self.accuracy.spread(posture(held), &self.accuracy_tuning)
     }
 
     /// How far shots have kicked the player's view up after the last tick, in radians.
@@ -14323,7 +14331,7 @@ mod tests {
             let shot_ticks: Vec<usize> = scales[1..]
                 .iter()
                 .map(|(settled_tick, _)| settled_tick - 1)
-                .chain([last_settle + 2])
+                .chain([last_settle + 7])
                 .collect();
             let mut moving = settled_in(start, config.clone());
             let mut staying = settled_in(start, config.clone());
@@ -14338,7 +14346,7 @@ mod tests {
 
             moving.tick(&press, DT);
             staying.tick(&idle(), DT);
-            for tick in 1..=last_settle + 3 {
+            for tick in 1..=last_settle + 8 {
                 if tick > 1 {
                     let command = if shot_ticks.contains(&tick) {
                         &fire

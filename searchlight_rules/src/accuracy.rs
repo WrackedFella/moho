@@ -136,8 +136,13 @@ impl Accuracy {
 
     /// The cone's half-angle for the next shot, in radians: movement and fire spread added, up to
     /// `total_cap`, times the stance's cone scale.
-    pub fn spread(self, _stance: Stance, tuning: &AccuracyTuning) -> f32 {
-        (self.movement + self.fire).min(tuning.total_cap)
+    pub fn spread(self, stance: Stance, tuning: &AccuracyTuning) -> f32 {
+        let scale = match stance {
+            Stance::Standing => tuning.standing_cone_scale,
+            Stance::Crouched => tuning.crouched_cone_scale,
+            Stance::Prone => tuning.prone_cone_scale,
+        };
+        (self.movement + self.fire).min(tuning.total_cap) * scale
     }
 }
 
