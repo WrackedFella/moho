@@ -658,9 +658,8 @@ impl Animator {
         }
     }
 
-    /// The turn about the side axis for pitch and look `shares`; one term both pose paths use.
-    /// The look term is added only when its share is non-zero, so a zero look share leaves the
-    /// angle bit-equal to the pitch-only one.
+    /// The turn about the side axis for the shares; both pose paths use it. The look term is
+    /// skipped for a zero look share so the angle stays bit-equal to the pitch-only one.
     fn pitch_angle(&self, pitch_share: f32, look_share: f32) -> f32 {
         let pitched = self.pitch * pitch_share;
         if look_share == 0.0 {
