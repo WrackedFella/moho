@@ -12,12 +12,7 @@ use moho_input::bindings::Input;
 use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
-use searchlight_rules::{
-    AccuracyTuning, AmmoBox, Ballistics, BodyPart, BodyProfile, Caliber, Convergence, Grade,
-    GradeMix, Item, ItemClass, ItemDef, ItemId, ItemKind, LeanTuning, Lifecycle, LoadThresholds,
-    Loadout, Magazine, MagazineSpec, MagazineWell, MuzzleOffset, PlayerDef, Remains, Rifle, Rig,
-    RigSpec, RoundSpec, RoundStats, Size, SlotKind, VelocityFactor,
-};
+use searchlight_rules::prelude::*;
 use serde_json::{Value, json};
 
 use crate::arena::{Arena, ArenaControl, nav_profile};
@@ -215,6 +210,8 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         lean: LeanTuning {
             shift: 0.35,
             roll: 12.0_f32.to_radians(),
+            prone_shift: 0.2,
+            prone_roll: 6.0_f32.to_radians(),
             blend_seconds: 0.25,
             speed_factor: 0.5,
         },
@@ -436,6 +433,7 @@ pub(crate) fn enemy_tuning() -> EnemyTuning {
         chase_ticks: 600,
         cover_hide_height: 0.9,
         near_miss_radius: 1.5,
+        lift_range: 10.0,
         hearing_range: 20.0,
         wake_min_ticks: 6,
         wake_max_ticks: 30,

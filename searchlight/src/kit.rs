@@ -3,9 +3,7 @@
 use std::collections::BTreeMap;
 
 use moho_core::content::{ContentError, ContentRoots, Definitions, load_kind};
-use searchlight_rules::{
-    Grade, ItemDef, ItemId, Kit, KitDef, KitError, Remains, RoundStats, check_launch,
-};
+use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 /// The id of the kit a run starts with.
@@ -248,13 +246,9 @@ mod tests {
     use super::*;
     use crate::content_root;
     use moho_core::content::{ContentError, ContentRoots, load_kind};
-    use searchlight_rules::{
-        Ballistics, ItemClass, ItemDef, ItemId, ItemKind, KitError, MagazineWell, Shot,
-    };
     use std::path::Path;
 
     use crate::tuning::{tuning, with_enemy_kit};
-    use searchlight_rules::Item;
 
     const RIFLE: &str = r#"
 [rifle]
@@ -851,7 +845,6 @@ name = "Assault rig"
 
     #[test]
     fn the_shipped_rigs_and_backpacks_differ_in_slots_and_carry_capacity() {
-        use searchlight_rules::{Stat, Verb};
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
         let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
         let capacity = |id: &str| {
@@ -1125,8 +1118,6 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
 
     #[test]
     fn the_shipped_items_define_ball_and_armor_piercing_rounds_with_boxes_of_twenty() {
-        use searchlight_rules::Caliber;
-
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
         let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items.toml loads");
         let round = |id: &str| match &items
@@ -1160,7 +1151,6 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
         use crate::tag::SurfaceTag;
         use crate::test_support::{DT, long_floor, run_until_hit, set_eye_above_centre};
         use glam::Vec3;
-        use searchlight_rules::{BodyPart, GravityScale, Source};
 
         let items = format!(
             "{RIFLE}\n\

@@ -147,6 +147,24 @@ pub enum WearRefused {
     NoSuchItem,
 }
 
+/// Why a hand reload was refused. A refused hand reload changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum HandReloadRefused {
+    /// The inventory holds nothing at that index.
+    #[error("nothing there to reload with")]
+    NoSuchItem,
+    /// The item is not a magazine.
+    #[error("that is not a magazine")]
+    NotAMagazine,
+    /// The magazine is for another well than the rifle's.
+    #[error("that magazine does not fit this weapon")]
+    DoesNotFit,
+    /// A magazine is already in hand.
+    #[error("a magazine is already in hand")]
+    Busy,
+}
+
 /// Why a move was refused. A refused move changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[non_exhaustive]

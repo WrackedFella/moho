@@ -25,6 +25,14 @@ mod stats;
 mod test_support;
 mod weapon;
 
+/// The crate's whole public surface, for `use searchlight_rules::prelude::*;`.
+///
+/// It mirrors the crate root, so a type made public there reaches every consumer without an
+/// edit to the consumer's imports.
+pub mod prelude {
+    pub use super::*;
+}
+
 pub use accuracy::{Accuracy, AccuracyTuning, Kick, disc_offset};
 pub use ballistics::{
     Ballistics, Flight, FlightBounds, GravityScale, GravityScaleError, MAX_GRAVITY_SCALE,
@@ -34,12 +42,13 @@ pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
 pub use grade::{Grade, GradeDials, UnknownGrade};
 pub use group::{
-    Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS, PlayerSlot,
-    Wake, WakeTuning, group_sizes,
+    CalloutKind, Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS,
+    PlayerSlot, Wake, WakeTuning, effective_grade, group_sizes,
 };
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
 pub use inventory::{
-    AmmoBox, AmmoBoxError, Item, MoveRefused, Place, Remains, Source, WearRefused,
+    AmmoBox, AmmoBoxError, HandReloadRefused, Item, MoveRefused, Place, Remains, Source,
+    WearRefused,
 };
 pub use item::{
     BackpackSpec, Caliber, ItemClass, ItemDef, ItemDefError, ItemId, ItemKind, ItemStat, Lifecycle,

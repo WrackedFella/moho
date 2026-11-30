@@ -107,7 +107,7 @@ mod tests {
     use moho_core::content::ContentRoots;
     use moho_level::{Level, LevelMesh};
     use moho_physics::RayQuery;
-    use searchlight_rules::{BodyPart, MIN_SPEED};
+    use searchlight_rules::prelude::*;
 
     use super::*;
     use crate::arena::{self, ArenaMarkers};
