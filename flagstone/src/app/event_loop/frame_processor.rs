@@ -3,8 +3,13 @@
 //! Handles per-tick game state updates and per-frame lighting and HUD data.
 
 use crate::App;
-use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk};
+use crate::app::event_loop::event_processor::{
+    lod_for_chunk, lod_player_chunk, publish_dig_cue, publish_removal,
+};
 use crate::app::input_state::Designation;
+use flagstone_game::jobs::JobAction;
+use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::selection::{PAWN_HALF_EXTENTS, PLAYER_PAWN};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -15,6 +20,10 @@ static FRAME_COUNTER: AtomicU64 = AtomicU64::new(0);
 const MOVE_SPEED: f32 = 4.0;
 /// Sprinting speed in m/s.
 const SPRINT_SPEED: f32 = 6.0;
+
+/// How fast a pawn walks its job, in m/s. Below walking speed: at 4 m/s the body leaves the
+/// ground at the crest of a one-block rise; 3 m/s keeps it on the ground.
+const JOB_WALK_SPEED: f32 = 3.0;
 
 /// Strategy-line walking feel: acceleration and friction high enough to reach speed, or
 /// stop, within a tick. `max_speed` and `air_speed_cap` are set per tick from sprint.
@@ -77,6 +86,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +98,80 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// One tick of the strategy pawn's job: the step reads marks, the grid and the pawn's
+    /// pose; a walk goes through the character controller and a dig through `Pawn::dig`,
+    /// the actions a possessed pawn uses. An idle pawn is not moved at all.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        let Some(state) = app
+            .physics
+            .player
+            .zip(app.physics.world.as_ref())
+            .and_then(|(handle, world)| world.character(handle))
+        else {
+            return;
+        };
+        let Some(light_system) = app.light_system.as_ref() else {
+            return;
+        };
+        let pose = flagstone_game::jobs::Pose {
+            feet: state.position - glam::Vec3::Y * PAWN_HALF_EXTENTS.y,
+            eye: state.position,
+            yaw: state.yaw,
+        };
+        let mut job = std::mem::take(&mut app.pawn.job);
+        let action = flagstone_game::jobs::step(
+            &mut job,
+            &mut app.pawn,
+            PLAYER_PAWN,
+            pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        );
+        app.pawn.job = job;
+
+        match action {
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = flagstone_game::jobs::steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                let settings = moho_physics::MoveSettings {
+                    max_speed: JOB_WALK_SPEED,
+                    air_speed_cap: JOB_WALK_SPEED,
+                    ..STRATEGY_MOVE_SETTINGS
+                };
+                if let Some(moved) = app.physics.move_character(&command, &settings, dt) {
+                    app.simulation
+                        .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+                }
+            }
+            JobAction::Dig { aim, .. } => {
+                let Some(light_system) = app.light_system.as_mut() else {
+                    return;
+                };
+                let grid = light_system.grid_mut();
+                let dir = (aim - pose.eye).normalize_or_zero();
+                let Some(outcome) = app.pawn.dig(grid, pose.eye, dir, MINE_REACH) else {
+                    tracing::debug!(?aim, "Pawn dig found nothing solid within reach");
+                    return;
+                };
+                if let Some(yield_) = outcome.yield_ {
+                    app.colony.stock.add(yield_.resource_id, yield_.amount);
+                }
+                publish_removal(
+                    &app.event_bus,
+                    grid.chunk_size(),
+                    &outcome,
+                    flagstone_voxel::BlockChangeReason::Mechanic,
+                );
+                publish_dig_cue(&app.event_bus, outcome.block_pos);
+            }
+        }
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -410,6 +496,9 @@ impl FrameProcessor {
                         .collect(),
                 });
 
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
+
         let data = flagstone_ui::overlays::HudData {
             player_position: [pos.x, pos.y, pos.z],
             chunk_position: chunk_pos,
@@ -436,7 +525,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {

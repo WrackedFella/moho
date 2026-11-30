@@ -1,34 +1,125 @@
 //! Walking routes over the voxel ground: what a pawn can stand on and how it gets from one
 //! cell to another.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
 /// Node expansions one search may make before it gives up.
 pub const ROUTE_NODE_BUDGET: usize = 4096;
 
+/// The four horizontal neighbours, in the order the search tries them.
+const NEIGHBOURS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+/// How far from `toward` a goal cell may lie, horizontally, in the stand cells jobs ask for.
+/// The heuristic discounts it so it never overestimates the way to the nearest goal.
+const GOAL_SLACK: i32 = 2;
+
 /// Whether a pawn can stand with its feet in `cell`: ground below and three cells of air from
 /// the feet up (the capsule is 2.3 m tall).
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    todo!("routing::standable")
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y)
+        && !grid.is_solid_at(cell)
+        && !grid.is_solid_at(cell + BlockPos::Y)
+        && !grid.is_solid_at(cell + BlockPos::Y * 2)
 }
 
 /// The cell a pawn whose feet are at `feet` stands in.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    todo!("routing::feet_cell")
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
+}
+
+/// The standable cells a walker at `cell` can step to: level, one up (with a fourth cell of
+/// air above the current feet) or one down.
+fn steps(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    NEIGHBOURS.into_iter().filter_map(move |(dx, dz)| {
+        let level = cell + BlockPos::new(dx, 0, dz);
+        if standable(grid, level) {
+            return Some(level);
+        }
+        let up = level + BlockPos::Y;
+        if standable(grid, up) && !grid.is_solid_at(cell + BlockPos::Y * 3) {
+            return Some(up);
+        }
+        let down = level - BlockPos::Y;
+        (standable(grid, down) && !grid.is_solid_at(level + BlockPos::Y * 2)).then_some(down)
+    })
+}
+
+/// A start the pawn is not exactly standing on (a slope) is read as the cell above or below.
+fn standing_cell(grid: &VoxelGrid, start: BlockPos) -> Option<BlockPos> {
+    [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))
+}
+
+fn estimate(cell: BlockPos, toward: BlockPos) -> i32 {
+    ((cell.x - toward.x).abs() + (cell.z - toward.z).abs() - GOAL_SLACK).max(0)
 }
 
 /// The cells to walk through from `start` to the nearest cell satisfying `is_goal`, `start`
 /// itself not included, or `None` when no goal is reachable within `budget` expansions.
 /// `toward` steers the search; it does not have to satisfy `is_goal`.
+///
+/// A* over standable cells with four horizontal neighbours and steps of one block up or
+/// down. Ties break on cost so far, then on the order cells were found in, so the same grid
+/// always gives the same route. A start that is not standable is read as the standable cell
+/// directly above or below it.
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!("routing::route")
+    let start = standing_cell(grid, start)?;
+    let mut open = BinaryHeap::new();
+    let mut cost: HashMap<BlockPos, i32> = HashMap::from([(start, 0)]);
+    let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::new();
+    let mut closed: HashSet<BlockPos> = HashSet::new();
+    let mut found = 0u32;
+    let mut expansions = 0usize;
+    let mut cells = vec![start];
+    open.push(Reverse((estimate(start, toward), 0, found, 0usize)));
+
+    while let Some(Reverse((_, g, _, index))) = open.pop() {
+        let cell = cells[index];
+        if !closed.insert(cell) {
+            continue;
+        }
+        if expansions >= budget {
+            return None;
+        }
+        expansions += 1;
+        if is_goal(cell) {
+            let mut path = vec![cell];
+            while let Some(&before) = came_from.get(path.last()?) {
+                path.push(before);
+            }
+            path.pop();
+            path.reverse();
+            return Some(path);
+        }
+        for next in steps(grid, cell) {
+            let next_cost = g + 1;
+            if closed.contains(&next) || cost.get(&next).is_some_and(|&known| known <= next_cost) {
+                continue;
+            }
+            cost.insert(next, next_cost);
+            came_from.insert(next, cell);
+            found += 1;
+            cells.push(next);
+            open.push(Reverse((
+                next_cost + estimate(next, toward),
+                next_cost,
+                found,
+                cells.len() - 1,
+            )));
+        }
+    }
+    None
 }
 
 #[cfg(test)]

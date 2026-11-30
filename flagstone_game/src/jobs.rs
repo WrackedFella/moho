@@ -2,10 +2,31 @@
 //! dig it, one tick at a time from sim state.
 
 use flagstone_voxel::{BlockPos, VoxelGrid};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
+use crate::TICK_HZ;
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId};
+use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::routing::{self, ROUTE_NODE_BUDGET, feet_cell, standable};
+
+/// Routes an idle pawn searches for in one tick before it leaves the rest to the next.
+const ROUTE_ATTEMPTS_PER_TICK: usize = 4;
+
+/// How far off its heading a pawn may be and still walk rather than turn in place.
+const WALK_CONE: f32 = std::f32::consts::FRAC_PI_3;
+
+/// Distance a walk must close on its waypoint to count as progress, in metres.
+const PROGRESS: f32 = 0.01;
+
+/// The six face directions of a block.
+const FACES: [BlockPos; 6] = [
+    BlockPos::X,
+    BlockPos::NEG_X,
+    BlockPos::Y,
+    BlockPos::NEG_Y,
+    BlockPos::Z,
+    BlockPos::NEG_Z,
+];
 
 /// How close, horizontally, the feet must come to a waypoint's centre to have reached it.
 pub const ARRIVE_RADIUS: f32 = 0.35;
@@ -17,10 +38,11 @@ pub const STALL_TICKS: u32 = 120;
 pub const TURN_RATE: f32 = std::f32::consts::TAU;
 
 /// What a pawn is doing on its own.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Job {
-    #[default]
-    Idle,
+    /// Looking for a mark to take. `resume_after` is the last mark a tick that ran out of
+    /// route attempts tried; the next tick continues after it.
+    Idle { resume_after: Option<BlockPos> },
     Mine {
         mark: BlockPos,
         route: Vec<BlockPos>,
@@ -29,11 +51,31 @@ pub enum Job {
     },
 }
 
+impl Default for Job {
+    fn default() -> Self {
+        Self::Idle { resume_after: None }
+    }
+}
+
 /// Counts the ticks a walk has made no progress.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StallGuard {
-    best: f32,
+    best: Option<f32>,
     ticks: u32,
+}
+
+impl StallGuard {
+    /// Records the distance left to the waypoint; whether the walk has stalled.
+    fn stalled(&mut self, distance: f32) -> bool {
+        match self.best {
+            Some(best) if distance >= best - PROGRESS => self.ticks += 1,
+            _ => {
+                self.best = Some(distance);
+                self.ticks = 0;
+            }
+        }
+        self.ticks >= STALL_TICKS
+    }
 }
 
 /// Where a pawn is: its feet, its eye (the capsule centre) and its facing, 0 along +Z and
@@ -60,21 +102,159 @@ pub struct WalkStep {
     pub forward: f32,
 }
 
-/// Runs one tick of `job` for `pawn`.
-pub fn step(
-    _job: &mut Job,
-    _pawn: &mut Pawn,
-    _id: PawnId,
-    _pose: Pose,
-    _marks: &mut MineMarks,
-    _grid: &VoxelGrid,
-) -> JobAction {
-    todo!("jobs::step")
+/// Whether `block` has a face open to the air.
+fn exposed(grid: &VoxelGrid, block: BlockPos) -> bool {
+    FACES.iter().any(|&face| !grid.is_solid_at(block + face))
 }
 
-/// The turn and walk that bring a pawn at `pose` toward `to`.
-pub fn steer(_pose: Pose, _to: Vec3) -> WalkStep {
-    todo!("jobs::steer")
+/// Cells a pawn digs `block` from: beside it, within one column, with the feet from one
+/// below to two above it. Never its own column, so the dig is always inside the reach.
+fn is_stand_cell(cell: BlockPos, block: BlockPos) -> bool {
+    let (dx, dz) = ((cell.x - block.x).abs(), (cell.z - block.z).abs());
+    dx <= 1 && dz <= 1 && (dx, dz) != (0, 0) && (block.y - 1..=block.y + 2).contains(&cell.y)
+}
+
+/// The centre of the cell's floor.
+fn waypoint_centre(cell: BlockPos) -> Vec3 {
+    Vec3::new(cell.x as f32 + 0.5, cell.y as f32, cell.z as f32 + 0.5)
+}
+
+/// Takes the nearest unclaimed, exposed mark the pawn can route to, trying at most
+/// `ROUTE_ATTEMPTS_PER_TICK` marks; the job to hold afterwards.
+fn claim_a_mark(
+    resume_after: Option<BlockPos>,
+    pawn: &mut Pawn,
+    id: PawnId,
+    pose: Pose,
+    marks: &mut MineMarks,
+    grid: &VoxelGrid,
+) -> Job {
+    let feet = feet_cell(pose.feet);
+    let mut candidates: Vec<[i32; 3]> = marks
+        .unclaimed()
+        .filter(|pos| exposed(grid, BlockPos::from_array(*pos)))
+        .collect();
+    candidates.sort_by_key(|pos| ((BlockPos::from_array(*pos) - feet).length_squared(), *pos));
+    let first = resume_after
+        .and_then(|tried| candidates.iter().position(|pos| *pos == tried.to_array()))
+        .map_or(0, |index| index + 1);
+
+    let mut last_tried = None;
+    for pos in candidates.iter().skip(first).take(ROUTE_ATTEMPTS_PER_TICK) {
+        let block = BlockPos::from_array(*pos);
+        let found = routing::route(
+            grid,
+            feet,
+            |cell| is_stand_cell(cell, block),
+            block,
+            ROUTE_NODE_BUDGET,
+        );
+        if let Some(route) = found {
+            marks.claim(*pos, id);
+            pawn.select_slot(TOOL_SLOT);
+            return Job::Mine {
+                mark: block,
+                route,
+                next: 0,
+                stall: StallGuard::default(),
+            };
+        }
+        last_tried = Some(block);
+    }
+    let more_to_try = first + ROUTE_ATTEMPTS_PER_TICK < candidates.len();
+    Job::Idle {
+        resume_after: last_tried.filter(|_| more_to_try),
+    }
+}
+
+/// Gives the claim on `block` up and goes back to looking.
+fn give_up(job: &mut Job, marks: &mut MineMarks, block: BlockPos) -> JobAction {
+    marks.release(block.to_array());
+    *job = Job::default();
+    JobAction::Wait
+}
+
+/// Runs one tick of `job` for `pawn`.
+///
+/// An idle pawn takes a mark and walks on the same tick. A pawn on a mark walks its route,
+/// then digs; the dig ends the job and releases the claim. A mark that is gone, covered or
+/// out of reach by a route that broke or a walk that stalled sends the pawn back to idle.
+pub fn step(
+    job: &mut Job,
+    pawn: &mut Pawn,
+    id: PawnId,
+    pose: Pose,
+    marks: &mut MineMarks,
+    grid: &VoxelGrid,
+) -> JobAction {
+    if let Job::Idle { resume_after } = *job {
+        *job = claim_a_mark(resume_after, pawn, id, pose, marks, grid);
+    }
+    let Job::Mine {
+        mark,
+        route,
+        next,
+        stall,
+    } = &mut *job
+    else {
+        return JobAction::Wait;
+    };
+    let block = *mark;
+    if !marks.contains(block.to_array()) {
+        *job = Job::default();
+        return JobAction::Wait;
+    }
+    if !exposed(grid, block) {
+        return give_up(job, marks, block);
+    }
+
+    while let Some(&cell) = route.get(*next) {
+        let centre = waypoint_centre(cell);
+        let away = Vec2::new(pose.feet.x - centre.x, pose.feet.z - centre.z).length();
+        if away > ARRIVE_RADIUS {
+            break;
+        }
+        *next += 1;
+        *stall = StallGuard::default();
+    }
+
+    if let Some(&cell) = route.get(*next) {
+        let centre = waypoint_centre(cell);
+        let away = Vec2::new(pose.feet.x - centre.x, pose.feet.z - centre.z).length();
+        if !standable(grid, cell) || stall.stalled(away) {
+            return give_up(job, marks, block);
+        }
+        return JobAction::Walk { to: centre };
+    }
+
+    let middle = block.as_vec3() + Vec3::splat(0.5);
+    let aim = FACES
+        .iter()
+        .filter(|&&face| !grid.is_solid_at(block + face))
+        .map(|&face| middle + face.as_vec3() * 0.5)
+        .min_by(|a, b| a.distance(pose.eye).total_cmp(&b.distance(pose.eye)))
+        .unwrap_or(middle);
+    give_up(job, marks, block);
+    JobAction::Dig { block, aim }
+}
+
+/// The turn and walk that bring a pawn at `pose` toward `to`: turn at `TURN_RATE`, never
+/// past the target, and walk at full speed once within 60 degrees of facing it.
+pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
+    let (dx, dz) = (to.x - pose.feet.x, to.z - pose.feet.z);
+    if dx.hypot(dz) < 1e-4 {
+        return WalkStep {
+            yaw_delta: 0.0,
+            forward: 0.0,
+        };
+    }
+    let off = (dx.atan2(dz) - pose.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    let per_tick = TURN_RATE / TICK_HZ as f32;
+    WalkStep {
+        yaw_delta: off.clamp(-per_tick, per_tick),
+        forward: if off.abs() <= WALK_CONE { 1.0 } else { 0.0 },
+    }
 }
 
 #[cfg(test)]
@@ -169,7 +349,7 @@ mod tests {
         fn route(&self) -> Vec<BlockPos> {
             match &self.job {
                 Job::Mine { route, .. } => route.clone(),
-                other => panic!("not mining: {other:?}"),
+                other @ Job::Idle { .. } => panic!("not mining: {other:?}"),
             }
         }
 
@@ -268,7 +448,7 @@ mod tests {
 
         match &world.job {
             Job::Mine { mark, .. } => assert_eq!(*mark, near, "the nearest one it can reach"),
-            other => panic!("not mining: {other:?}"),
+            other @ Job::Idle { .. } => panic!("not mining: {other:?}"),
         }
         assert_eq!(world.claimed_by(near), Some(PAWN));
         assert_eq!(world.claimed_by(enclosed), None);
@@ -332,7 +512,7 @@ mod tests {
 
         match &world.job {
             Job::Mine { mark, .. } => assert_eq!(*mark, low),
-            other => panic!("not mining: {other:?}"),
+            other @ Job::Idle { .. } => panic!("not mining: {other:?}"),
         }
         assert_eq!(world.claimed_by(high), None);
     }
