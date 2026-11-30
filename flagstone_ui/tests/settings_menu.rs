@@ -882,3 +882,48 @@ fn cancel_after_stray_key_changes_nothing() {
     assert_eq!(staged_rows(&menu), before);
     assert!(!menu.is_listening());
 }
+
+/// Listening again after a cancelled conflict captures a free lone modifier.
+#[test]
+fn relistening_after_cancelled_conflict_binds_a_free_modifier() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let ctx = egui::Context::default();
+    open_shift_prompt(&mut menu, &ctx);
+    Screen::on_modal_cancel(&mut menu);
+
+    menu.start_listening(0);
+    frame_with(&mut menu, &ctx, egui::Modifiers::ALT, vec![]);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Alt), pad_stick(StickDir::Up)]
+    );
+    assert!(!menu.is_listening());
+}
+
+/// After a key conflict ends listening, a lone modifier neither binds nor queues a second prompt.
+#[test]
+fn lone_modifier_after_key_conflict_binds_nothing_and_keeps_first_prompt() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_rows(&menu);
+    let ctx = egui::Context::default();
+    menu.start_listening(0);
+    frame_with(
+        &mut menu,
+        &ctx,
+        egui::Modifiers::NONE,
+        vec![key_event(egui::Key::S, true)],
+    );
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    frame_with(&mut menu, &ctx, egui::Modifiers::SHIFT, vec![]);
+
+    assert!(Screen::take_pending_modal(&mut menu).is_none());
+    assert_eq!(menu.conflict_modal().conflict_key_name(), "Move Back");
+    assert_eq!(staged_rows(&menu), before);
+    assert!(!menu.is_listening());
+}

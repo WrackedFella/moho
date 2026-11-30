@@ -322,6 +322,25 @@ mod tests {
     }
 
     #[test]
+    fn modifier_changes_after_a_conflict_are_ignored() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Sprint holds Shift; Alt is free
+        let mut changed = vec![];
+        handler.start_listening(0);
+        assert!(handler.capture_modifier_if_listening(2, &bindings, |a, b| changed.push((a, b))));
+
+        let release =
+            handler.capture_modifier_if_listening(0, &bindings, |a, b| changed.push((a, b)));
+        let stray =
+            handler.capture_modifier_if_listening(4, &bindings, |a, b| changed.push((a, b)));
+
+        assert!(!release);
+        assert!(!stray);
+        assert!(changed.is_empty());
+        assert!(!handler.is_listening());
+    }
+
+    #[test]
     fn modifier_multiple_mods_ignored() {
         let mut handler = KeybindCaptureHandler::new();
         let bindings = registry();
