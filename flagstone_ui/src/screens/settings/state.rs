@@ -203,6 +203,12 @@ impl SettingsState {
         self.mark_dirty(SettingsField::Brightness);
     }
 
+    /// Stage Auto-exposure on or off and mark it dirty.
+    pub fn set_auto_exposure(&mut self, on: bool) {
+        self.staged.set_auto_exposure(on);
+        self.mark_dirty(SettingsField::AutoExposure);
+    }
+
     /// Stage a Bloom level (0=Off, 1=Low, 2=High) and mark it dirty.
     pub fn set_bloom(&mut self, quality: u32) {
         self.staged.set_bloom(quality);
@@ -347,6 +353,34 @@ mod tests {
 
         assert!(!state.is_dirty());
         assert_eq!(state.prefs().brightness(), 0.75);
+    }
+
+    #[test]
+    fn staging_auto_exposure_marks_the_tab_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::default();
+        prefs.set_auto_exposure(true);
+        let mut state = SettingsState::from_prefs_at(prefs, dir.path().join("prefs.ini"));
+        assert!(!state.is_dirty());
+
+        state.set_auto_exposure(false);
+
+        assert!(state.is_dirty());
+        assert!(state.is_field_dirty(SettingsField::AutoExposure));
+        assert!(!state.is_field_dirty(SettingsField::Brightness));
+        assert!(!state.staged().auto_exposure());
+        assert!(state.prefs().auto_exposure());
+
+        state.revert_changes();
+
+        assert!(!state.is_dirty());
+        assert!(state.staged().auto_exposure());
+
+        state.set_auto_exposure(false);
+        state.apply_changes().unwrap();
+
+        assert!(!state.is_dirty());
+        assert!(!state.prefs().auto_exposure());
     }
 
     #[test]

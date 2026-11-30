@@ -68,6 +68,7 @@ pub struct Prefs {
     graphics_effects_quality: u32, // 0=Off, 1=Low, 2=Medium, 3=High, 4=Ultra
     graphics_bloom: u32,          // 0=Off, 1=Low, 2=High
     graphics_brightness: f32,
+    graphics_auto_exposure: bool,
     // Video settings
     window_mode: WindowMode,
     window_resolution: (u32, u32),
@@ -224,6 +225,10 @@ impl Prefs {
     pub fn brightness(&self) -> f32 {
         self.graphics_brightness
     }
+    /// Whether exposure adapts to the scene's brightness.
+    pub fn auto_exposure(&self) -> bool {
+        self.graphics_auto_exposure
+    }
     pub fn world_load_radius(&self) -> u32 {
         self.world_load_radius
     }
@@ -313,6 +318,11 @@ impl Prefs {
         self.graphics_bloom = quality.min(MAX_BLOOM_QUALITY);
     }
 
+    /// Stores whether exposure adapts to the scene's brightness.
+    pub fn set_auto_exposure(&mut self, on: bool) {
+        self.graphics_auto_exposure = on;
+    }
+
     /// Stores the scene exposure multiplier, clamped to `0.5..=2.0`; NaN gives the default.
     pub fn set_brightness(&mut self, brightness: f32) {
         self.graphics_brightness = if brightness.is_nan() {
@@ -390,6 +400,7 @@ impl Default for Prefs {
             graphics_effects_quality: 3,
             graphics_bloom: MAX_BLOOM_QUALITY,
             graphics_brightness: DEFAULT_BRIGHTNESS,
+            graphics_auto_exposure: true,
             // Default video settings
             window_mode: WindowMode::Windowed,
             window_resolution: (1920, 1080),
@@ -442,6 +453,7 @@ impl Prefs {
              effects_quality={effects}\n\
              bloom={bloom}\n\
              brightness={brightness:.2}\n\
+             auto_exposure={auto_exposure}\n\
              \n[video]\n\
              window_mode={window_mode}\n\
              window_width={width}\n\
@@ -467,6 +479,7 @@ impl Prefs {
             effects = self.graphics_effects_quality,
             bloom = self.graphics_bloom,
             brightness = self.graphics_brightness,
+            auto_exposure = self.graphics_auto_exposure,
             window_mode = self.window_mode.as_str(),
             width = self.window_resolution.0,
             height = self.window_resolution.1,
@@ -611,6 +624,43 @@ mod tests {
                     .contains(&format!("bloom={quality}\n"))
             );
         }
+    }
+
+    #[test]
+    fn auto_exposure_defaults_to_on() {
+        assert!(Prefs::default().auto_exposure());
+    }
+
+    #[test]
+    fn auto_exposure_round_trips() {
+        for on in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config").join("prefs.ini");
+            let mut prefs = Prefs::default();
+            prefs.set_auto_exposure(on);
+
+            prefs.save_to(&path).unwrap();
+            let (loaded, warnings) = Prefs::load_from(&path);
+
+            assert_eq!(warnings, vec![], "auto_exposure {on}");
+            assert_eq!(loaded.auto_exposure(), on);
+            assert!(
+                prefs
+                    .to_ini_string()
+                    .contains(&format!("auto_exposure={on}\n"))
+            );
+        }
+    }
+
+    #[test]
+    fn auto_exposure_reads_as_on_when_the_key_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.ini");
+        std::fs::write(&path, "[graphics]\nbloom=1\n").unwrap();
+
+        let (loaded, _) = Prefs::load_from(&path);
+
+        assert!(loaded.auto_exposure());
     }
 
     #[test]

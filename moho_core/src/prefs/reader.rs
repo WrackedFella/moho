@@ -145,6 +145,9 @@ const KNOWN_KEYS: &[(&str, &str, Setter)] = &[
         p.set_brightness(parse_f32(s)?);
         Some(())
     }),
+    ("graphics", "auto_exposure", |p, s| {
+        set(&mut p.graphics_auto_exposure, parse_bool(s))
+    }),
     ("video", "window_mode", |p, s| {
         set(&mut p.window_mode, WindowMode::parse(s))
     }),
@@ -1104,6 +1107,7 @@ mod tests {
              effects_quality=3\n\
              bloom=2\n\
              brightness=1.00\n\
+             auto_exposure=true\n\
              \n[video]\n\
              window_mode=Windowed\n\
              window_width=1920\n\

@@ -130,6 +130,7 @@ pub fn aim_chain(model: &Model) -> Vec<AimLink> {
             node,
             pitch_share,
             yaw_share: 0.0,
+            look_share: 0.0,
         })
         .collect()
 }

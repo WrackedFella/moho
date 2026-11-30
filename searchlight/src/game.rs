@@ -1826,6 +1826,7 @@ impl SearchlightGame {
                 } => self.queue_load((list, row), &target),
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Chosen(MenuAction::Item(_) | MenuAction::ItemAction(_)) => {}
             }
         }
@@ -2062,6 +2063,13 @@ impl SearchlightGame {
     fn apply_saved_bloom(&self, renderer: &mut dyn RendererBackend) {
         if let Some(settings) = &self.debug_settings {
             renderer.set_bloom_quality(settings.prefs().bloom() as u8);
+        }
+    }
+
+    /// Hands the renderer the Auto-exposure setting the debug settings' prefs hold.
+    fn apply_saved_auto_exposure(&self, renderer: &mut dyn RendererBackend) {
+        if let Some(settings) = &self.debug_settings {
+            renderer.set_auto_exposure(settings.prefs().auto_exposure());
         }
     }
 
@@ -2603,6 +2611,7 @@ impl Game for SearchlightGame {
         ctx.renderer.set_ui_source(Some(layers));
         self.apply_saved_brightness(&mut *ctx.renderer);
         self.apply_saved_bloom(&mut *ctx.renderer);
+        self.apply_saved_auto_exposure(&mut *ctx.renderer);
     }
 
     fn window_mode_changed(&mut self, _ctx: &mut EventContext<'_>, mode: WindowMode) {
@@ -4143,6 +4152,7 @@ mod tests {
         debug_view: Vec<Option<u32>>,
         brightness: Vec<f32>,
         bloom: Vec<u8>,
+        auto_exposure: Vec<bool>,
         /// The view matrix of every frame begun.
         views: Vec<Mat4>,
     }
@@ -4201,6 +4211,26 @@ mod tests {
         }
         fn set_bloom_quality(&mut self, quality: u8) {
             self.bloom.push(quality);
+        }
+        fn set_auto_exposure(&mut self, on: bool) {
+            self.auto_exposure.push(on);
+        }
+    }
+
+    /// `Game::init` needs a window, so this drives the Auto-exposure step it runs.
+    #[test]
+    fn init_applies_the_saved_auto_exposure() {
+        for on in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut prefs = Prefs::default();
+            prefs.set_auto_exposure(on);
+            let settings = DebugSettings::new(prefs, dir.path().join("searchlight.ini"));
+            let game = game().with_debug_settings(settings);
+            let mut renderer = SettingsRenderer::default();
+
+            game.apply_saved_auto_exposure(&mut renderer);
+
+            assert_eq!(renderer.auto_exposure, vec![on]);
         }
     }
 
@@ -5728,6 +5758,7 @@ mod tests {
                 | MenuEvent::DetailsToggled { .. }
                 | MenuEvent::Picked { .. }
                 | MenuEvent::ModeChosen { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Cleared { .. } => None,
                 MenuEvent::MoveRequested { .. } => None,
                 MenuEvent::ActionPicked { .. } => None,
@@ -6972,6 +7003,7 @@ mod tests {
                 ],
                 back: None,
                 settings: None,
+                bar: Vec::new(),
             });
 
         focus_apply(&game);

@@ -232,6 +232,7 @@ pub fn gear_lists_in_hand<'a>(
             inventory,
         ],
         back: Some(MenuAction::Back),
+        bar: Vec::new(),
     }
 }
 
@@ -530,6 +531,7 @@ pub fn loot_lists<'a>(
     ItemLists {
         lists: vec![body, inventory],
         back: Some(MenuAction::Back),
+        bar: Vec::new(),
     }
 }
 

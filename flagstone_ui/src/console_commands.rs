@@ -556,7 +556,7 @@ mod tests {
         let printed: Vec<String> = console.output().lines().iter().cloned().collect();
         let echo = printed.iter().position(|l| l == "> help");
         let help = &printed[echo.expect("help is echoed") + 1..];
-        assert_eq!(help.len(), 16, "{help:?}");
+        assert_eq!(help.len(), 17, "{help:?}");
         for prefix in [
             "  help - ",
             "  clear - ",
@@ -565,6 +565,7 @@ mod tests {
             "  r_shadow_quality <0-4> - ",
             "  r_ssao_quality <0-4> - ",
             "  r_bloom <0-2> - ",
+            "  r_auto_exposure <0-1> - ",
             "  r_tonemap <0|1> - ",
             "  audio_cue <path> <x> <y> <z> [volume] - ",
             "  noclip - ",

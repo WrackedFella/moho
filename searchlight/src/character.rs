@@ -47,6 +47,7 @@ pub fn character_lists(sim: &SearchlightSim) -> ItemLists<MenuAction> {
     ItemLists {
         lists,
         back: Some(MenuAction::Back),
+        bar: Vec::new(),
     }
 }
 

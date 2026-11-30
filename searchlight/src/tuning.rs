@@ -206,6 +206,9 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             total_cap: 0.05,
             kick_per_shot: 0.02,
             kick_cap: 0.05,
+            standing_cone_scale: 1.0,
+            crouched_cone_scale: 0.7,
+            prone_cone_scale: 0.5,
         },
         load_ticks: LOAD_TICKS,
         search_ticks: SEARCH_TICKS,
@@ -512,6 +515,23 @@ mod tests {
             "one shot kicks {} past the cap {}",
             accuracy.kick_per_shot,
             accuracy.kick_cap
+        );
+    }
+
+    #[test]
+    fn the_shipped_stances_tighten_the_cone_from_standing_to_crouched_to_prone() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+        let accuracy = config.accuracy;
+
+        assert!(
+            accuracy.standing_cone_scale > accuracy.crouched_cone_scale
+                && accuracy.crouched_cone_scale > accuracy.prone_cone_scale
+                && accuracy.prone_cone_scale > 0.0,
+            "standing {}, crouched {}, prone {}",
+            accuracy.standing_cone_scale,
+            accuracy.crouched_cone_scale,
+            accuracy.prone_cone_scale
         );
     }
 

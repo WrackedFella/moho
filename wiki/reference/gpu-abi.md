@@ -34,6 +34,7 @@ vertex buffers, so they are packed with no padding (`UiVertex`: `Float32x2`, `Fl
 | `UiVertex` | 20 B (f32×2 pos, f32×2 uv, u8×4 colour) | UI pass vertex buffer |
 | `SkinVertexGpu` | 32 B (4 × u32 joints, 4 × f32 weights) | storage, skinning compute group 0 binding 1 |
 | `SkinParamsGpu` | 16 B (4 × u32) | uniform, skinning compute group 1 binding 2 |
+| luminance histogram (`[u32; 64]`, `exposure_pass.rs`) | 256 B (64 × u32 counts) | storage `array<atomic<u32>>`, histogram compute group 0 binding 1 (`shaders/luminance_histogram.wgsl`); binding 0 is the HDR texture (unfilterable). Bin count and `log2` range are pipeline overrides set from `exposure.rs` |
 
 Group 0 also binds the SSAO texture and sampler (bindings 3, 4). Group 1 binds the
 shadow map array (`texture_depth_2d_array`, binding 1), and a comparison sampler (2). Group 2 (main pass only) binds the draw's
