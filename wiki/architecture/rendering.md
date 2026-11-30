@@ -567,7 +567,8 @@ Effects are engine-owned presentation state a game starts, places and ends by ha
 ([ADR-0031](../../_todo/adr/0031-effects-are-engine-presentation-state-placed-by-handle.md)).
 `moho_renderer::Effects` (`moho_renderer/src/effects.rs`, reached via `Scene::effects_mut`)
 issues an `EffectHandle`, monotonic and never reused; a stale, unknown or inert handle is ignored.
-The one kind is the streak (a tracer):
+Three kinds share one store, one cap and one handle counter: the streak (a tracer), the flash
+and the mark. The streak:
 
 - `begin_streak(StreakStyle)` starts it; `place_streak(handle, head, heading)` sets its head
   every frame, already interpolated by the game; `end(handle)` starts the fade.
@@ -579,9 +580,19 @@ The one kind is the streak (a tracer):
   inert handle, lowering keeps live effects, 0 clears them. A game hands the saved
   `effects_quality` pref to it on start and on apply.
 
+A flash and a mark take no handle and expire on their own after their style's `lifetime`, aged
+by `advance`:
+
+- `flash(at, roll, FlashStyle)`: a camera-facing four-point star, rolled about the line of sight,
+  shrinking linearly to nothing at `lifetime`.
+- `mark(at, normal, roll, MarkStyle)`: a flat square facing `normal`, lifted `MARK_OFFSET` off the
+  surface, full size until `lifetime - fade`, then shrinking to nothing.
+- At the cap the oldest flash or mark is dropped to make room; streaks are never evicted. With
+  none to drop, with effects off, or with a zero lifetime, the spawn is refused.
+
 `Scene::render` calls `Effects::draw` first: each streak becomes one placement of a shared kite
-mesh, uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep
-their ids below it), turned to face the camera eye. Placements go through
+mesh, each flash of a star mesh and each mark of a quad mesh, uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep
+their ids below it), streaks and flashes turned to face the camera eye. Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak
