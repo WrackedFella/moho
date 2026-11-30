@@ -290,6 +290,30 @@ mod tests {
     }
 
     #[test]
+    fn low_and_medium_blocks_differ_from_high_only_in_the_filter_fields() {
+        let (sun, moon) = fits();
+        let splits = ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]);
+        let build = |tier| shadow_gpu(&sun, &moon, splits, Vec3::NEG_Z, (0.9, 0.3), tier);
+        let high = build(ShadowTier::High);
+
+        for tier in [ShadowTier::Low, ShadowTier::Medium] {
+            let gpu = build(tier);
+
+            assert_eq!(gpu.matrices, high.matrices, "{tier:?}");
+            assert_eq!(gpu.split_far, high.split_far, "{tier:?}");
+            assert_eq!(gpu.texel_world, high.texel_world, "{tier:?}");
+            assert_eq!(gpu.depth_range, high.depth_range, "{tier:?}");
+            assert_eq!(gpu.camera_forward, high.camera_forward, "{tier:?}");
+            assert_eq!(gpu.light_intensities, high.light_intensities, "{tier:?}");
+            assert_eq!(gpu.metadata[0], high.metadata[0], "{tier:?}");
+            assert_eq!(gpu.metadata[1], high.metadata[1], "{tier:?}");
+            assert_eq!(gpu.metadata[3], high.metadata[3], "{tier:?}");
+            assert_eq!(gpu.metadata[2], 1.0, "{tier:?}: #761's fixed radius");
+            assert_eq!(gpu.pcss, [0.0; 4], "{tier:?}: no blocker search");
+        }
+    }
+
+    #[test]
     fn gpu_block_carries_the_light_angular_tangent() {
         let (sun, moon) = fits();
         let splits = ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]);

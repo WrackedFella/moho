@@ -1170,6 +1170,50 @@ fn shadow_filter_takes_its_taps_from_the_block_not_from_tables() {
 }
 
 #[test]
+fn shadow_lookup_dispatches_on_the_search_taps_and_uses_the_right_reads() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shaders/shadow_filter.wgsl");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read shader {}: {e}", path.display()));
+    let body = |name: &str| -> String {
+        let start = source
+            .find(&format!("fn {name}("))
+            .unwrap_or_else(|| panic!("shadow_filter.wgsl declares {name}"));
+        let rest = &source[start..];
+        let end = rest[3..].find("\nfn ").map_or(rest.len(), |i| i + 3);
+        rest[..end].to_string()
+    };
+
+    let lookup = body("sample_light_shadow");
+    let pcss = body("shadow_pcss");
+
+    let gate = lookup
+        .find("if (shadow_data.pcss.x > 0.0)")
+        .expect("the lookup branches on the blocker-search taps");
+    let pcss_call = lookup
+        .find("shadow_pcss(")
+        .expect("the lookup calls shadow_pcss");
+    let pcf_call = lookup
+        .find("shadow_pcf(")
+        .expect("the lookup keeps the fixed filter");
+    assert!(
+        gate < pcss_call && pcss_call < pcf_call,
+        "shadow_pcss sits inside the gate and shadow_pcf is the fallthrough"
+    );
+    assert!(
+        pcss.contains("textureLoad("),
+        "the blocker search reads raw depths"
+    );
+    assert!(
+        pcss.contains("textureSampleCompareLevel("),
+        "the filter uses compare taps"
+    );
+    assert!(
+        !pcss.contains("textureSample("),
+        "no implicit-derivative sampling in a divergent path"
+    );
+}
+
+#[test]
 fn shadow_struct_matches_shadow_gpu_in_both_shaders() {
     use moho_renderer::ShadowGpu;
     use std::mem::{offset_of, size_of};

@@ -171,6 +171,20 @@ mod tests {
     }
 
     #[test]
+    fn every_pcss_tier_widest_radius_is_at_least_its_fixed_radius() {
+        for (_, tier, _, _) in LEVELS {
+            let Some(params) = tier.pcss_params() else {
+                continue;
+            };
+
+            assert!(
+                tier.pcf_radius() <= params.max_radius_texels,
+                "{tier:?}: the shader clamps from the fixed radius up to the widest"
+            );
+        }
+    }
+
+    #[test]
     fn only_off_casts_no_shadows() {
         for (level, tier, _, _) in LEVELS {
             assert_eq!(tier.casts_shadows(), level != 0, "level {level}");
