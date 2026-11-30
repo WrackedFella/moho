@@ -1280,12 +1280,9 @@ impl SearchlightSim {
     }
 
     /// Ticks one round takes to load: the command's setting, or the config's when the command
-    /// carries none (zero).
+    /// carries none.
     fn load_time(&self, command: &SearchlightCommand) -> u32 {
-        match command.load_ticks {
-            0 => self.config().load_ticks,
-            ticks => ticks,
-        }
+        command.load_ticks.unwrap_or(self.config().load_ticks)
     }
 
     /// Starts loading the magazine at `magazine` from the box at inventory index `from`, on the
@@ -9376,7 +9373,7 @@ mod tests {
     fn at_1500_ms_four_rounds_take_six_seconds() {
         // 1500 ms a round is 90 ticks at 60 Hz, so four rounds are 360 ticks.
         let slow = |command: SearchlightCommand| SearchlightCommand {
-            load_ticks: 90,
+            load_ticks: Some(90),
             ..command
         };
         let mut sim = loading_sim(
@@ -9406,7 +9403,11 @@ mod tests {
 
     /// The rounds in the magazine after a load started under `start_ticks` has run `after` more
     /// ticks, each under `ticks_at(index)` from index 1.
-    fn rounds_after(start_ticks: u32, after: usize, ticks_at: impl Fn(usize) -> u32) -> u32 {
+    fn rounds_after(
+        start_ticks: Option<u32>,
+        after: usize,
+        ticks_at: impl Fn(usize) -> Option<u32>,
+    ) -> u32 {
         let mut sim = loading_sim(
             rifle_with(10),
             vec![],
@@ -9432,10 +9433,10 @@ mod tests {
     #[test]
     fn a_load_time_changed_mid_load_leaves_the_round_in_flight_and_times_the_next() {
         // The load starts under 90 ticks; every tick after it carries 30.
-        let slow_then_quick = |_index: usize| 30;
+        let slow_then_quick = |_index: usize| Some(30);
 
         let checkpoints =
-            [89, 90, 119, 120, 150].map(|idle| rounds_after(90, idle, slow_then_quick));
+            [89, 90, 119, 120, 150].map(|idle| rounds_after(Some(90), idle, slow_then_quick));
 
         assert_eq!(
             checkpoints,
@@ -9446,7 +9447,7 @@ mod tests {
 
     #[test]
     fn the_longest_and_shortest_load_times_set_the_pace() {
-        let at = |ticks: u32, idle: usize| rounds_after(ticks, idle, |_| ticks);
+        let at = |ticks: u32, idle: usize| rounds_after(Some(ticks), idle, |_| Some(ticks));
 
         assert_eq!([at(120, 239), at(120, 240)], [1, 2], "2000 ms a round");
         assert_eq!([at(15, 59), at(15, 60)], [3, 4], "250 ms a round");
@@ -9454,7 +9455,7 @@ mod tests {
 
     #[test]
     fn a_command_carrying_no_load_ticks_loads_at_the_configs_pace() {
-        let at = |idle: usize| rounds_after(0, idle, |_| 0);
+        let at = |idle: usize| rounds_after(None, idle, |_| None);
 
         assert_eq!([at(L - 1), at(L)], [0, 1]);
     }

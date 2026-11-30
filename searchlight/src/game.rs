@@ -1511,7 +1511,7 @@ impl SearchlightGame {
             forced_grade: self.forced_grade,
             simple: self.simple,
             round_gravity: self.round_gravity,
-            load_ticks: self.load_time.map_or(0, |time| time.ticks(TICK_HZ)),
+            load_ticks: self.load_time.map(|time| time.ticks(TICK_HZ)),
             inventory: self.queued_inventory.take(),
             ..command
         }
@@ -6647,7 +6647,7 @@ mod tests {
         let command = game.command();
 
         // 1500 ms at 60 ticks a second.
-        assert_eq!(command.load_ticks, 90);
+        assert_eq!(command.load_ticks, Some(90));
     }
 
     #[test]
@@ -6663,7 +6663,7 @@ mod tests {
         let command = game.command();
 
         // 500 ms at 60 ticks a second.
-        assert_eq!(command.load_ticks, 30);
+        assert_eq!(command.load_ticks, Some(30));
     }
 
     /// A game with a dummy 20 m down the +Z range, at `percent` head bob.

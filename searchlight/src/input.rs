@@ -228,8 +228,8 @@ pub struct SearchlightCommand {
     /// `god_mode`.
     pub round_gravity: GravityScale,
     /// Ticks one round takes to load, from the load-time setting. A host level like
-    /// `round_gravity`. Zero means none is set and the sim's config applies.
-    pub load_ticks: u32,
+    /// `round_gravity`. `None` means none is set and the sim's config applies.
+    pub load_ticks: Option<u32>,
     /// The side the player holds a lean toward, after key resolution.
     pub lean: Option<LeanSide>,
     /// The sprint input is held: a level, read every tick, not a press edge.
@@ -309,7 +309,7 @@ impl SearchlightCommand {
             forced_grade: None,
             simple: false,
             round_gravity: GravityScale::default(),
-            load_ticks: 0,
+            load_ticks: None,
             lean: None,
             sprint: frame.held(SearchlightAction::Sprint),
             crouch: frame.pressed(SearchlightAction::Crouch),
