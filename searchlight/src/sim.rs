@@ -2727,7 +2727,8 @@ impl SearchlightSim {
 
     /// The half-angle in radians of the cone the player's next shot leaves in.
     pub fn player_spread(&self) -> f32 {
-        self.accuracy.spread(Posture::Standing, &self.accuracy_tuning)
+        self.accuracy
+            .spread(Posture::Standing, &self.accuracy_tuning)
     }
 
     /// How far shots have kicked the player's view up after the last tick, in radians.
@@ -14261,50 +14262,123 @@ mod tests {
         // Nothing falls over the leg, so the cone only changes with the stance.
         config.accuracy.settle_seconds = 1000.0;
         let tuning = config.accuracy;
+        // (the row, the stance it starts in, the press, the scale from each tick on: the first
+        // entry is the scale at rest, each later one starts on the tick a leg settles)
         let rows = [
             (
                 "crouching down",
                 Posture::Standing,
-                tuning.standing_cone_scale,
-                tuning.crouched_cone_scale,
+                crouch_press(),
+                vec![
+                    (1, tuning.standing_cone_scale),
+                    (CROUCH_TICKS, tuning.crouched_cone_scale),
+                ],
             ),
             (
                 "standing up",
                 Posture::Crouched,
-                tuning.crouched_cone_scale,
-                tuning.standing_cone_scale,
+                crouch_press(),
+                vec![
+                    (1, tuning.crouched_cone_scale),
+                    (CROUCH_TICKS, tuning.standing_cone_scale),
+                ],
+            ),
+            (
+                "crouched to prone",
+                Posture::Crouched,
+                prone_press(),
+                vec![
+                    (1, tuning.crouched_cone_scale),
+                    (PRONE_TICKS, tuning.prone_cone_scale),
+                ],
+            ),
+            (
+                "standing to prone",
+                Posture::Standing,
+                prone_press(),
+                vec![
+                    (1, tuning.standing_cone_scale),
+                    (CROUCH_TICKS, tuning.crouched_cone_scale),
+                    (CROUCH_TICKS + PRONE_TICKS, tuning.prone_cone_scale),
+                ],
             ),
         ];
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
 
-        for (row, start, from_scale, to_scale) in rows {
+        for (row, start, press, scales) in rows {
+            let scale_at = |tick: usize| {
+                scales
+                    .iter()
+                    .rev()
+                    .find(|(from_tick, _)| *from_tick <= tick)
+                    .map(|(_, scale)| *scale)
+                    .expect("the first entry starts at tick 1")
+            };
+            let at_rest = scales[0].1;
+            let last_settle = scales[scales.len() - 1].0;
+            // One shot on the last tick before each leg settles, and one after the last.
+            let shot_ticks: Vec<usize> = scales[1..]
+                .iter()
+                .map(|(settled_tick, _)| settled_tick - 1)
+                .chain([last_settle + 2])
+                .collect();
             let mut moving = settled_in(start, config.clone());
             let mut staying = settled_in(start, config.clone());
             stance_burst(&mut moving, 3);
             stance_burst(&mut staying, 3);
+            hold(&mut moving, &idle(), 10);
+            hold(&mut staying, &idle(), 10);
             assert!(
                 staying.player_spread() > 0.0,
                 "{row}: the burst opened no cone"
             );
 
-            for tick in 1..=CROUCH_TICKS + 3 {
-                moving.tick(
-                    &if tick == 1 { crouch_press() } else { idle() },
-                    DT,
-                );
-                staying.tick(&idle(), DT);
+            moving.tick(&press, DT);
+            staying.tick(&idle(), DT);
+            for tick in 1..=last_settle + 3 {
+                if tick > 1 {
+                    let command = if shot_ticks.contains(&tick) {
+                        &fire
+                    } else {
+                        &idle()
+                    };
+                    moving.tick(command, DT);
+                    staying.tick(command, DT);
+                }
 
-                let cone = staying.player_spread() / from_scale;
-                let scale = if tick < CROUCH_TICKS {
-                    from_scale
-                } else {
-                    to_scale
-                };
+                let scale = scale_at(tick);
+                let cone = staying.player_spread() / at_rest;
                 assert!(
                     (moving.player_spread() - cone * scale).abs() < 1e-6,
                     "{row}, tick {tick}: the gap is {}, expected {}",
                     moving.player_spread(),
                     cone * scale
                 );
+                if shot_ticks.contains(&tick) {
+                    let heading = |sim: &SearchlightSim| {
+                        let velocity = sim
+                            .rounds_in_flight()
+                            .last()
+                            .expect("a round fired this tick is in the air")
+                            .flight
+                            .velocity;
+                        (velocity.x / velocity.z).hypot(velocity.y / velocity.z)
+                    };
+                    let (moved, stayed) = (heading(&moving), heading(&staying));
+                    assert!(
+                        stayed > 0.0,
+                        "{row}, tick {tick}: the control shot was exact"
+                    );
+                    assert!(
+                        (moved / stayed - scale / at_rest).abs() < 0.02,
+                        "{row}, tick {tick}: the shot strayed {moved} against {stayed}, \
+                         not {} of it",
+                        scale / at_rest
+                    );
+                }
             }
         }
     }

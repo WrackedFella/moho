@@ -249,7 +249,10 @@ mod tests {
         let slowed = walking.step(0.5, true, dt, &tuning);
 
         let fall = tuning.walk_spread / tuning.settle_seconds * dt;
-        assert_close(slowed.spread(Stance::Standing, &tuning), tuning.walk_spread - fall);
+        assert_close(
+            slowed.spread(Stance::Standing, &tuning),
+            tuning.walk_spread - fall,
+        );
     }
 
     #[test]
@@ -363,7 +366,11 @@ mod tests {
             assert_close(*spread, tuning.fire_cap * remaining);
         }
         let later = accuracy.step(0.0, true, dt, &tuning);
-        assert_eq!(later.spread(Stance::Standing, &tuning), 0.0, "never below nothing");
+        assert_eq!(
+            later.spread(Stance::Standing, &tuning),
+            0.0,
+            "never below nothing"
+        );
     }
 
     #[test]
@@ -433,7 +440,10 @@ mod tests {
                 let settled =
                     (0..ticks).fold(start, |accuracy, _| accuracy.step(0.0, true, tick, &tuning));
 
-                assert!(start.spread(Stance::Standing, &tuning) > 0.0, "{row}: nothing to settle");
+                assert!(
+                    start.spread(Stance::Standing, &tuning) > 0.0,
+                    "{row}: nothing to settle"
+                );
                 assert_eq!(
                     settled.spread(Stance::Standing, &tuning),
                     0.0,
@@ -457,7 +467,11 @@ mod tests {
                 accuracy.step(ratio, true, tick, &tuning)
             });
 
-            assert_eq!(settled.spread(Stance::Standing, &tuning), floor, "ratio {ratio}");
+            assert_eq!(
+                settled.spread(Stance::Standing, &tuning),
+                floor,
+                "ratio {ratio}"
+            );
         }
     }
 
@@ -482,8 +496,16 @@ mod tests {
                 .step(0.0, true, 0.0, &tuning);
 
             let expected = if kept { size } else { 0.0 };
-            assert_eq!(fire.spread(Stance::Standing, &tuning), expected, "fire {row}");
-            assert_eq!(movement.spread(Stance::Standing, &tuning), expected, "movement {row}");
+            assert_eq!(
+                fire.spread(Stance::Standing, &tuning),
+                expected,
+                "fire {row}"
+            );
+            assert_eq!(
+                movement.spread(Stance::Standing, &tuning),
+                expected,
+                "movement {row}"
+            );
         }
     }
 
