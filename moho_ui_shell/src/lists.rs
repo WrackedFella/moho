@@ -7013,4 +7013,225 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn enter_on_an_empty_slot_with_nothing_held_sends_nothing_and_holds_nothing() {
+        let mut stack = gear_stack();
+        stack.hover(over_slot(1, 0), SIZE);
+        let focused = focused_cells(&stack);
+
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(focused, ["Helmet (empty)"]);
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn space_and_right_click_on_an_empty_slot_open_no_actions() {
+        let mut by_space = gear_stack();
+        let mut by_click = gear_stack();
+        let closed = by_space.visible_rows(SIZE);
+        by_space.hover(over_slot(1, 0), SIZE);
+
+        press(&mut by_space, Key::Space);
+        by_click.right_click(over_slot(1, 0), SIZE);
+
+        for (how, stack) in [("Space", &mut by_space), ("right click", &mut by_click)] {
+            assert_eq!(stack.visible_rows(SIZE), closed, "{how}: no action list");
+            assert_eq!(stack.take_events(), [], "{how}");
+        }
+    }
+
+    #[test]
+    fn dragging_from_one_slot_onto_another_names_the_target_slot() {
+        let build = || gear_stack_with(vec![in_slot("Vest", 10, 3), in_slot("Carbine", 11, 2)]);
+        let targets = [
+            ("an empty slot", over_slot(1, 2), 5),
+            ("a full slot", over_slot(0, 1), 2),
+        ];
+
+        for (name, target, slot) in targets {
+            let mut stack = build();
+            stack.click(over_slot(1, 1), SIZE, false);
+            stack.hover(target, SIZE);
+            stack.left_release(target, SIZE);
+
+            assert_eq!(
+                placements(&mut stack),
+                [(10, ListId(40), ListId(40), Some(Place::Slot(SlotId(slot))))],
+                "dragging onto {name}"
+            );
+            assert_eq!(marked_cells(&stack), Vec::<String>::new(), "{name}");
+        }
+    }
+
+    #[test]
+    fn dragging_from_a_grid_cell_over_a_slot_gap_lets_go_with_no_event() {
+        let mut stack = gear_stack();
+
+        stack.click(over_cell(GEAR_GRID_LEFT, CELL, 1, 0), SIZE, false);
+        let held = marked_cells(&stack);
+        stack.hover(over_slot(0, 0), SIZE);
+        stack.left_release(over_slot(0, 0), SIZE);
+        let after = (placements(&mut stack), marked_cells(&stack));
+        stack.click(over_slot(0, 0), SIZE, false);
+        stack.click(over_slot(1, 0), SIZE, false);
+        let later = placements(&mut stack);
+
+        assert_eq!(held, ["» Rifle"]);
+        assert_eq!(after, (vec![], vec![]));
+        assert_eq!(later, [], "nothing is held any more");
+    }
+
+    #[test]
+    fn a_slots_list_with_no_parts_draws_nothing_and_survives_input() {
+        let empty = || {
+            lists_of(vec![slots_list(
+                1,
+                "Gear",
+                vec![],
+                vec![in_slot("Orphan", 1, 1)],
+            )])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(empty());
+        let point = [SIZE[0] / 2.0, TOP + CELL / 2.0];
+
+        for key in [
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::Enter,
+            Key::Space,
+        ] {
+            press(&mut stack, key);
+        }
+        stack.hover(point, SIZE);
+        stack.click(point, SIZE, false);
+        stack.click(point, SIZE, true);
+        stack.right_click(point, SIZE);
+        stack.set_lists(empty());
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(stack.cells(SIZE), []);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_same_slot_id_in_two_slots_lists_is_told_apart_by_the_list() {
+        let panel = |id: u32, label: &str, item: u32| {
+            slots_list(
+                id,
+                label,
+                vec![slot_part(1, (0, 0), (1, 1), "empty")],
+                vec![in_slot(label, item, 1)],
+            )
+        };
+        let mut stack = stack_of(vec![panel(41, "A item", 7), panel(42, "B item", 8)]);
+        // Two one-cell panels at 48 points: the lists start at 560 and 672.
+        let in_a = [560.0 + 24.0, TOP + 24.0];
+        let in_b = [672.0 + 24.0, TOP + 24.0];
+
+        stack.click(in_a, SIZE, false);
+        stack.click(in_b, SIZE, false);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(7, ListId(41), ListId(42), Some(Place::Slot(SlotId(1))))]
+        );
+    }
+
+    #[test]
+    fn right_from_the_rightmost_slot_focuses_a_rows_list_on_the_right_and_stays_with_none() {
+        let full = || {
+            vec![
+                in_slot("Helmet", 31, 1),
+                in_slot("Long gun 1", 32, 2),
+                in_slot("Armor", 33, 3),
+                in_slot("Long gun 2", 34, 4),
+                in_slot("Backpack", 35, 5),
+            ]
+        };
+        let mut beside_rows = stack_of(vec![
+            slots_list(40, "Gear", gear_parts(), full()),
+            list(50, "Rows", rows_named("r", 2, 60)),
+        ]);
+        let mut alone = stack_of(vec![slots_list(40, "Gear", gear_parts(), full())]);
+        // The panel and a rows list start at 376; alone the panel starts at 568.
+        beside_rows.hover([376.0 + 2.5 * CELL, TOP + 1.5 * CELL], SIZE);
+        alone.hover(over_cell(568.0, CELL, 2, 1), SIZE);
+
+        press(&mut beside_rows, Key::ArrowRight);
+        press(&mut alone, Key::ArrowRight);
+        let beside = (focused_cells(&beside_rows), focused_labels(&beside_rows));
+        let stayed = focused_cells(&alone);
+        alone.hover(over_cell(568.0, CELL, 1, 0), SIZE);
+        press(&mut alone, Key::ArrowUp);
+        let top = focused_cells(&alone);
+        alone.hover(over_cell(568.0, CELL, 1, 2), SIZE);
+        press(&mut alone, Key::ArrowDown);
+        let bottom = focused_cells(&alone);
+
+        assert_eq!(beside, (vec![], "r00".to_owned()));
+        assert_eq!(stayed, ["Long gun 2"]);
+        assert_eq!(
+            (top, bottom),
+            (vec!["Helmet".to_owned()], vec!["Backpack".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_held_item_whose_slot_is_removed_by_set_lists_does_not_panic_and_placing_still_names_the_item()
+     {
+        let rows = || vec![in_slot("Vest", 10, 3), in_slot("Carbine", 11, 2)];
+        let without_armor = || {
+            let parts: Vec<PanelPart> = gear_parts()
+                .into_iter()
+                .filter(|part| {
+                    let PanelPart::Slot(place) = part;
+                    place.id != SlotId(3)
+                })
+                .collect();
+            lists_of(vec![
+                grid_list(
+                    10,
+                    "Inventory",
+                    8,
+                    vec![
+                        on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+                        on_grid("Medkit", 2, gcell(4, 0, 1, 1)),
+                    ],
+                ),
+                slots_list(40, "Gear", parts, rows()),
+            ])
+        };
+        let mut by_click = gear_stack_with(rows());
+        let mut by_enter = gear_stack_with(rows());
+        for stack in [&mut by_click, &mut by_enter] {
+            stack.click(over_slot(1, 1), SIZE, false);
+            stack.set_lists(without_armor());
+        }
+
+        by_click.click(over_slot(1, 0), SIZE, false);
+        press(&mut by_enter, Key::Enter);
+
+        let named = Some(Place::Slot(SlotId(1)));
+        assert_eq!(
+            placements(&mut by_click),
+            [(10, ListId(40), ListId(40), named)],
+            "the item is still named, and the target is the slot clicked"
+        );
+        let by_key = placements(&mut by_enter);
+        assert!(
+            by_key.iter().all(|(item, from, to, at)| {
+                (*item, *from, *to) == (10, ListId(40), ListId(40))
+                    && matches!(at, Some(Place::Slot(id)) if *id != SlotId(3))
+            }) && by_key.len() <= 1,
+            "Enter names the item and a slot that exists, or lets go: {by_key:?}"
+        );
+    }
 }
