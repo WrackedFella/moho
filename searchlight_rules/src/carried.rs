@@ -52,11 +52,7 @@ fn item_items(item: &Item, weapon: &ItemId, out: &mut Vec<Carried>) {
 #[must_use]
 pub fn loadout_items(loadout: &Loadout, weapon: &ItemId) -> Vec<Carried> {
     let mut out = Vec::new();
-    for slot in [
-        WeaponSlot::Primary,
-        WeaponSlot::Secondary,
-        WeaponSlot::Sidearm,
-    ] {
+    for slot in WeaponSlot::ALL {
         if let Some(worn) = loadout.weapon(slot) {
             rifle_items(worn, weapon, &mut out);
         }

@@ -671,7 +671,6 @@ fn formation_ring() -> [Vec3; 8] {
     ]
 }
 
-/// A gunshot fired from `origin`, which any group in earshot may hear.
 /// The weapon items of `config`: those its carry catalogue defines as weapons, and each weapon
 /// the config defines on top of its catalogue item.
 fn weapon_defs(config: &SimConfig) -> BTreeMap<ItemId, ItemDef> {
@@ -696,6 +695,7 @@ fn weapon_defs(config: &SimConfig) -> BTreeMap<ItemId, ItemDef> {
     defs
 }
 
+/// A gunshot fired from `origin`, which any group in earshot may hear.
 fn heard_shot(origin: Vec3) -> GroupEvent {
     GroupEvent {
         member: None,
@@ -1343,16 +1343,21 @@ impl SearchlightSim {
         point.distance(eye) <= self.config().search_reach
     }
 
-    /// Moves one item for the player, the body being looted taking part only while it lies
-    /// within the search reach. A refused move changes nothing.
-    fn move_item(&mut self, from: Source, to: Place) {
+    /// The number of the body being looted, only while it lies within the search reach.
+    fn looted_in_reach(&self) -> Option<u16> {
         let eye = self.player_eye();
-        let looted = self.looting().filter(|number| {
+        self.looting().filter(|number| {
             self.bodies
                 .get(number)
                 .is_some_and(|dead| self.within_search_reach(eye, dead.point))
-        });
-        let remains = looted
+        })
+    }
+
+    /// Moves one item for the player, the body being looted taking part only while it lies
+    /// within the search reach. A refused move changes nothing.
+    fn move_item(&mut self, from: Source, to: Place) {
+        let remains = self
+            .looted_in_reach()
             .and_then(|number| self.bodies.get_mut(&number))
             .map(|dead| &mut dead.remains);
         if let Err(refused) = self.loadout.move_item(remains, from, to) {
@@ -2020,17 +2025,17 @@ impl SearchlightSim {
             Shot::Dry => self.outbox.push(Feedback::Dry),
             Shot::Fired(round) => {
                 self.outbox.push(Feedback::Fired);
-                let cooldown = self.handling().cooldown;
-                if cooldown > 0 {
-                    self.weapon = Weapon::Cooling(cooldown);
+                let handling = self.handling();
+                if handling.cooldown > 0 {
+                    self.weapon = Weapon::Cooling(handling.cooldown);
                 }
-                self.release_round(&round, simple);
+                self.release_round(&round, simple, handling);
             }
         }
     }
 
     /// Sends the player's `round` on its way: a hitscan ray under Simple, else a round in flight.
-    fn release_round(&mut self, round: &ItemId, simple: bool) {
+    fn release_round(&mut self, round: &ItemId, simple: bool, handling: Handling) {
         let state = self.player();
         // The kick turns the view up, within the pitch limit, so the muzzle, the aim ray and the
         // spread cone all follow it; the player's own pitch is left as it is.
@@ -2065,7 +2070,7 @@ impl SearchlightSim {
         self.accuracy = self.accuracy.fired(&self.accuracy_tuning);
         self.kick = self.kick.fired(&self.accuracy_tuning);
         if simple {
-            let launch = stats.ballistics.through_barrel(self.handling().factor);
+            let launch = stats.ballistics.through_barrel(handling.factor);
             let dealt = arrival_damage(
                 stats.damage,
                 stats.ballistics.muzzle_velocity,
@@ -2073,7 +2078,7 @@ impl SearchlightSim {
             );
             self.hitscan(origin, direction, state.position, dealt);
         } else {
-            self.fly_round(origin, direction, stats, state.position);
+            self.fly_round(origin, direction, stats, state.position, handling);
         }
     }
 
@@ -2101,9 +2106,16 @@ impl SearchlightSim {
     }
 
     /// Puts a round in the air at `origin` along `direction`, fired from `from`.
-    fn fly_round(&mut self, origin: Vec3, direction: Vec3, stats: RoundStats, from: Vec3) {
+    fn fly_round(
+        &mut self,
+        origin: Vec3,
+        direction: Vec3,
+        stats: RoundStats,
+        from: Vec3,
+        handling: Handling,
+    ) {
         let RoundStats { ballistics, damage } = stats;
-        let launch = ballistics.through_barrel(self.handling().factor);
+        let launch = ballistics.through_barrel(handling.factor);
         let id = self.next_round_id;
         self.next_round_id = id.wrapping_add(1);
         self.traces.push(RoundTrace {
@@ -2380,11 +2392,10 @@ impl SearchlightSim {
     /// slot already in hand changes nothing. A running reload ends: the old weapon keeps the
     /// magazine it has, and a magazine in hand goes back to the inventory.
     fn switch_weapon(&mut self, slot: WeaponSlot) {
-        let reloading = self.is_reloading();
         if !self.loadout.switch_to(slot) {
             return;
         }
-        if reloading {
+        if self.is_reloading() {
             self.abort_reload();
         }
         match self.handling().draw {
@@ -2400,13 +2411,8 @@ impl SearchlightSim {
     /// the body being looted while it lies within the search reach. A refused equip changes
     /// nothing.
     fn equip(&mut self, from: Source) {
-        let eye = self.player_eye();
-        let looted = self.looting().filter(|number| {
-            self.bodies
-                .get(number)
-                .is_some_and(|dead| self.within_search_reach(eye, dead.point))
-        });
-        let remains = looted
+        let remains = self
+            .looted_in_reach()
             .and_then(|number| self.bodies.get_mut(&number))
             .map(|dead| &mut dead.remains);
         if let Err(refused) = self

@@ -199,35 +199,36 @@ pub fn gear_lists_in_hand<'a>(
 /// The Weapons list: a row per slot, the weapon worn there by its own item and magazine, or the
 /// empty slot; the one in hand is marked "In hand", and "Reloading" while `reloading`.
 fn weapons_list(loadout: &Loadout, names: &Names<'_, '_>, reloading: bool) -> ItemList<MenuAction> {
-    let rows = [
-        (WeaponSlot::Primary, "Primary"),
-        (WeaponSlot::Secondary, "Secondary"),
-        (WeaponSlot::Sidearm, "Sidearm"),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(row, (slot, title))| {
-        let label = match loadout.weapon(slot) {
-            None => format!("{title} · Empty"),
-            Some(gun) => {
-                let held = slot == loadout.held_slot();
-                format!(
-                    "{title} · {} · Magazine {}/{}{}{}",
-                    names.label(&Shown::Weapon(gun.item())),
-                    gun.magazine().rounds(),
-                    gun.magazine().capacity(),
-                    if held { " · In hand" } else { "" },
-                    if held && reloading {
-                        " · Reloading"
-                    } else {
-                        ""
-                    }
-                )
-            }
-        };
-        item_row(row, label, None)
-    })
-    .collect();
+    let rows = WeaponSlot::ALL
+        .into_iter()
+        .enumerate()
+        .map(|(row, slot)| {
+            let title = match slot {
+                WeaponSlot::Primary => "Primary",
+                WeaponSlot::Secondary => "Secondary",
+                WeaponSlot::Sidearm => "Sidearm",
+            };
+            let label = match loadout.weapon(slot) {
+                None => format!("{title} · Empty"),
+                Some(gun) => {
+                    let held = slot == loadout.held_slot();
+                    format!(
+                        "{title} · {} · Magazine {}/{}{}{}",
+                        names.label(&Shown::Weapon(gun.item())),
+                        gun.magazine().rounds(),
+                        gun.magazine().capacity(),
+                        if held { " · In hand" } else { "" },
+                        if held && reloading {
+                            " · Reloading"
+                        } else {
+                            ""
+                        }
+                    )
+                }
+            };
+            item_row(row, label, None)
+        })
+        .collect();
     ItemList {
         id: WEAPONS,
         title: "Weapons".to_owned(),
@@ -436,10 +437,8 @@ pub fn equip_command<'a>(
     else {
         return Err(PICK_A_WEAPON);
     };
-    // The loadout's own equip rule decides, on copies, so the screen never restates it.
-    let mut trial = loadout.clone();
-    let mut remains = body.cloned();
-    match trial.equip(remains.as_mut(), source, lookup) {
+    // The loadout's own equip rule decides, so the screen never restates it.
+    match loadout.check_equip(body, source, lookup) {
         Ok(_) => Ok(InventoryCommand::Equip { from: source }),
         Err(EquipRefused::NoFreeSlot) => Err(NO_FREE_SLOT),
         Err(_) => Err(PICK_A_WEAPON),

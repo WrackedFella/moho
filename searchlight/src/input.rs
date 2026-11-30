@@ -312,15 +312,19 @@ impl SearchlightCommand {
             prone: frame.pressed(SearchlightAction::Prone),
             use_pressed: frame.pressed(SearchlightAction::Use),
             inventory: None,
-            switch: [
-                (SearchlightAction::Primary, WeaponSlot::Primary),
-                (SearchlightAction::Secondary, WeaponSlot::Secondary),
-                (SearchlightAction::Sidearm, WeaponSlot::Sidearm),
-            ]
-            .into_iter()
-            .find(|(action, _)| frame.pressed(*action))
-            .map(|(_, slot)| slot),
+            switch: WeaponSlot::ALL
+                .into_iter()
+                .find(|slot| frame.pressed(switch_action(*slot))),
         }
+    }
+}
+
+/// The action that takes `slot` in hand.
+fn switch_action(slot: WeaponSlot) -> SearchlightAction {
+    match slot {
+        WeaponSlot::Primary => SearchlightAction::Primary,
+        WeaponSlot::Secondary => SearchlightAction::Secondary,
+        WeaponSlot::Sidearm => SearchlightAction::Sidearm,
     }
 }
 

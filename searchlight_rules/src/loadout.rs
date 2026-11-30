@@ -105,6 +105,20 @@ pub enum WeaponSlot {
     Sidearm,
 }
 
+impl WeaponSlot {
+    /// Every slot, in the order a free one is looked for.
+    pub const ALL: [Self; 3] = [Self::Primary, Self::Secondary, Self::Sidearm];
+
+    /// The kind of weapon this slot takes.
+    #[must_use]
+    pub fn kind(self) -> WeaponSlotKind {
+        match self {
+            Self::Primary | Self::Secondary => WeaponSlotKind::LongGun,
+            Self::Sidearm => WeaponSlotKind::Sidearm,
+        }
+    }
+}
+
 /// The weapons worn, one field per slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WeaponSlots {
@@ -114,6 +128,14 @@ struct WeaponSlots {
 }
 
 impl WeaponSlots {
+    fn slot_mut(&mut self, slot: WeaponSlot) -> &mut Option<Firearm> {
+        match slot {
+            WeaponSlot::Primary => &mut self.primary,
+            WeaponSlot::Secondary => &mut self.secondary,
+            WeaponSlot::Sidearm => &mut self.sidearm,
+        }
+    }
+
     fn get(&self, slot: WeaponSlot) -> Option<&Firearm> {
         match slot {
             WeaponSlot::Primary => self.primary.as_ref(),
@@ -123,11 +145,7 @@ impl WeaponSlots {
     }
 
     fn get_mut(&mut self, slot: WeaponSlot) -> Option<&mut Firearm> {
-        match slot {
-            WeaponSlot::Primary => self.primary.as_mut(),
-            WeaponSlot::Secondary => self.secondary.as_mut(),
-            WeaponSlot::Sidearm => self.sidearm.as_mut(),
-        }
+        self.slot_mut(slot).as_mut()
     }
 }
 
@@ -162,11 +180,7 @@ impl Loadout {
             secondary: None,
             sidearm: None,
         };
-        *match slot {
-            WeaponSlot::Primary => &mut weapons.primary,
-            WeaponSlot::Secondary => &mut weapons.secondary,
-            WeaponSlot::Sidearm => &mut weapons.sidearm,
-        } = Some(weapon);
+        *weapons.slot_mut(slot) = Some(weapon);
         Self {
             weapons,
             held: slot,
@@ -177,18 +191,23 @@ impl Loadout {
         }
     }
 
+    /// This loadout wearing `weapon` in `slot`, replacing what was there.
+    #[must_use]
+    pub fn with_weapon(mut self, slot: WeaponSlot, weapon: Firearm) -> Self {
+        *self.weapons.slot_mut(slot) = Some(weapon);
+        self
+    }
+
     /// This loadout wearing `weapon` in the secondary slot.
     #[must_use]
-    pub fn with_secondary(mut self, weapon: Firearm) -> Self {
-        self.weapons.secondary = Some(weapon);
-        self
+    pub fn with_secondary(self, weapon: Firearm) -> Self {
+        self.with_weapon(WeaponSlot::Secondary, weapon)
     }
 
     /// This loadout wearing `weapon` in the sidearm slot.
     #[must_use]
-    pub fn with_sidearm(mut self, weapon: Firearm) -> Self {
-        self.weapons.sidearm = Some(weapon);
-        self
+    pub fn with_sidearm(self, weapon: Firearm) -> Self {
+        self.with_weapon(WeaponSlot::Sidearm, weapon)
     }
 
     /// The slot in hand.
@@ -223,9 +242,7 @@ impl Loadout {
     ///
     /// # Errors
     ///
-    /// An [`EquipRefused`] when `from` holds nothing, holds something that is not a weapon,
-    /// names a body that was not given, or every slot its kind fits is taken. A refused equip
-    /// changes nothing.
+    /// The [`EquipRefused`] that [`Self::check_equip`] gives. A refused equip changes nothing.
     ///
     /// # Panics
     ///
@@ -237,12 +254,36 @@ impl Loadout {
         from: Source,
         lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
     ) -> Result<WeaponSlot, EquipRefused> {
+        let slot = self.check_equip(body.as_deref(), from, lookup)?;
+        let Some(Item::Weapon(weapon)) = self.take(body, from) else {
+            unreachable!("the source was checked to hold a weapon");
+        };
+        *self.weapons.slot_mut(slot) = Some(weapon);
+        Ok(slot)
+    }
+
+    /// The slot [`Self::equip`] would put the weapon at `from` in, changing nothing.
+    ///
+    /// # Errors
+    ///
+    /// An [`EquipRefused`] when `from` holds nothing, holds something that is not a weapon,
+    /// names a body that was not given, or every slot its kind fits is taken.
+    ///
+    /// # Panics
+    ///
+    /// If the weapon has no item, or its item has no weapon definition through `lookup`.
+    pub fn check_equip<'a>(
+        &self,
+        body: Option<&Remains>,
+        from: Source,
+        lookup: impl Fn(&ItemId) -> Option<&'a ItemDef>,
+    ) -> Result<WeaponSlot, EquipRefused> {
         if from.on_body() && body.is_none() {
             return Err(EquipRefused::NoBody);
         }
         let held = match from {
             Source::Inventory(index) => self.inventory.get(index),
-            Source::BodyCarried(index) => body.as_deref().and_then(|b| b.carried.get(index)),
+            Source::BodyCarried(index) => body.and_then(|b| b.carried.get(index)),
             _ => return Err(EquipRefused::NotAWeapon),
         }
         .ok_or(EquipRefused::NoSuchItem)?;
@@ -258,21 +299,10 @@ impl Loadout {
         else {
             panic!("the item {item} of a weapon is not defined as a weapon");
         };
-        let slot = match def.slot {
-            WeaponSlotKind::LongGun if self.weapons.primary.is_none() => WeaponSlot::Primary,
-            WeaponSlotKind::LongGun if self.weapons.secondary.is_none() => WeaponSlot::Secondary,
-            WeaponSlotKind::Sidearm if self.weapons.sidearm.is_none() => WeaponSlot::Sidearm,
-            _ => return Err(EquipRefused::NoFreeSlot),
-        };
-        let Some(Item::Weapon(weapon)) = self.take(body, from) else {
-            unreachable!("the source was checked to hold a weapon");
-        };
-        *match slot {
-            WeaponSlot::Primary => &mut self.weapons.primary,
-            WeaponSlot::Secondary => &mut self.weapons.secondary,
-            WeaponSlot::Sidearm => &mut self.weapons.sidearm,
-        } = Some(weapon);
-        Ok(slot)
+        WeaponSlot::ALL
+            .into_iter()
+            .find(|slot| slot.kind() == def.slot && self.weapons.get(*slot).is_none())
+            .ok_or(EquipRefused::NoFreeSlot)
     }
 
     /// Takes `slot` in hand. Returns `false`, changing nothing, for an empty slot or the slot
