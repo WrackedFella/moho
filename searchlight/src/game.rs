@@ -2,8 +2,6 @@
 //! feedback into sound, a title status line, a hit flash and a crosshair.
 
 use std::collections::BTreeMap;
-#[cfg(test)]
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -72,9 +70,6 @@ const REFUSED_NOTE: &str = "That input can't be bound";
 const FLASH_TICKS: u32 = TICK_HZ / 6;
 /// Dummy segment mesh ids start here, clear of the arena's (which count up from 0).
 const DUMMY_MESH_BASE: u64 = 1 << 32;
-/// Half extents of the box a dead enemy was once drawn as; tests check no body is drawn as it.
-#[cfg(test)]
-const BODY_BOX_HALF: Vec3 = Vec3::new(0.9, 0.15, 0.3);
 /// Ticks a damage edge bar takes to fade out.
 const EDGE_TICKS: u32 = TICK_HZ / 4;
 /// Width of a damage edge bar, in pixels.
@@ -536,11 +531,6 @@ struct StagedModel {
 }
 
 impl StagedModel {
-    /// Places every mesh at rest under `root`.
-    fn place(&self, world: &mut WorldMeshes, root: Affine3A) {
-        self.place_in(world, root, None);
-    }
-
     /// Places every mesh at rest under `root`, in `material` instead of its own when one is
     /// given.
     fn place_in(&self, world: &mut WorldMeshes, root: Affine3A, material: Option<u32>) {
@@ -564,29 +554,55 @@ impl HeldStage {
         pose: &moho_level::anim::Pose,
         flash: Option<u32>,
     ) {
-        let body = &self.enemy_body.model;
         let frame = FramePose::standing(root, pose);
-        for (mesh, staged) in body.meshes().iter().zip(&self.enemy_body.meshes) {
-            match &mesh.skin {
-                Some(skin) => {
-                    frame.write_palette(body, skin.skin, &mut self.palette);
-                    world.place_skinned(
-                        staged.id,
-                        frame.root(),
-                        staged.material,
-                        staged.texture,
-                        &self.palette,
-                    );
-                }
-                None => staged.place(world, frame.world(mesh.node)),
-            }
-        }
-        let rifle_root = rifle_transform(body, &frame, &self.rifle.model)
+        place_skinned_body(&self.enemy_body, &frame, &mut self.palette, world);
+        self.place_rifle_and_magazine(&self.enemy_body.model, &frame, world, flash);
+    }
+
+    /// Places the rifle on the hand of `body` as `frame` poses it, and the magazine in the rifle,
+    /// both in `flash` when it is set.
+    fn place_rifle_and_magazine(
+        &self,
+        body: &moho_level::Model,
+        frame: &FramePose,
+        world: &mut WorldMeshes,
+        flash: Option<u32>,
+    ) {
+        let rifle_root = rifle_transform(body, frame, &self.rifle.model)
             .expect("with_held_body checked the body's hold and the rifle's grip");
         self.rifle.place_in(world, rifle_root, flash);
         let magazine_root = magazine_transform(rifle_root, &self.rifle.model, &self.magazine.model)
             .expect("with_held_body checked the rifle's socket and the magazine's attach");
         self.magazine.place_in(world, magazine_root, flash);
+    }
+}
+
+/// Places every mesh of `body` as `frame` poses it: skinned meshes with their joint palette
+/// (written to `palette` once per run of meshes on one skin), the rest at their node.
+fn place_skinned_body(
+    body: &StagedModel,
+    frame: &FramePose,
+    palette: &mut Vec<Affine3A>,
+    world: &mut WorldMeshes,
+) {
+    let mut written = None;
+    for (mesh, staged) in body.model.meshes().iter().zip(&body.meshes) {
+        match &mesh.skin {
+            Some(skin) => {
+                if written != Some(skin.skin) {
+                    frame.write_palette(&body.model, skin.skin, palette);
+                    written = Some(skin.skin);
+                }
+                world.place_skinned(
+                    staged.id,
+                    frame.root(),
+                    staged.material,
+                    staged.texture,
+                    palette,
+                );
+            }
+            None => staged.place(world, frame.world(mesh.node)),
+        }
     }
 }
 
@@ -861,9 +877,8 @@ impl Stage {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
         };
-        let body = &held.body.model;
         let pose = frame_pose(
-            body,
+            &held.body.model,
             animator,
             drawn,
             sim.held_body_tuning(),
@@ -871,28 +886,9 @@ impl Stage {
         );
         let world = self.scene.world_meshes_mut();
         if sim.is_standing() {
-            for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
-                match &mesh.skin {
-                    Some(skin) => {
-                        pose.write_palette(body, skin.skin, &mut held.palette);
-                        world.place_skinned(
-                            staged.id,
-                            pose.root(),
-                            staged.material,
-                            staged.texture,
-                            &held.palette,
-                        );
-                    }
-                    None => staged.place(world, pose.world(mesh.node)),
-                }
-            }
+            place_skinned_body(&held.body, &pose, &mut held.palette, world);
         }
-        let rifle_root = rifle_transform(body, &pose, &held.rifle.model)
-            .expect("with_held_body checked the body's hold and the rifle's grip");
-        held.rifle.place(world, rifle_root);
-        let magazine_root = magazine_transform(rifle_root, &held.rifle.model, &held.magazine.model)
-            .expect("with_held_body checked the rifle's socket and the magazine's attach");
-        held.magazine.place(world, magazine_root);
+        held.place_rifle_and_magazine(&held.body.model, &pose, world, None);
     }
 
     /// Captures the cursor for mouse look, if there is a window to capture it in.
@@ -2666,7 +2662,7 @@ impl Game for SearchlightGame {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::time::Duration;
 
     use glam::Vec3;
@@ -14448,7 +14444,7 @@ mod crosshair_spread_tests {
 
 #[cfg(test)]
 mod enemy_body_tests {
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
 
     use moho_app::GameClock;
     use moho_input::bindings::ActionBindings;
@@ -14456,6 +14452,9 @@ mod enemy_body_tests {
 
     use super::*;
     use crate::test_support::{arena_with, mag, rifle_from, test_config};
+
+    /// Half extents of the box a dead enemy was once drawn as; tests check no body is drawn as it.
+    const BODY_BOX_HALF: Vec3 = Vec3::new(0.9, 0.15, 0.3);
 
     /// One skinned draw a frame made: its joint palette and where the body stands.
     struct BodyDraw {

@@ -869,11 +869,7 @@ impl PlayerBody {
     /// # Panics
     /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
     fn new(model: Arc<moho_level::Model>) -> Self {
-        let idle = crate::fp_body::clip_name(HeldClip::Idle);
-        let base = ClipPlayer::new(&model, idle, Playback::Loop)
-            .unwrap_or_else(|error| panic!("the player body was checked for {idle}: {error}"));
-        let mut animator = Animator::new(base);
-        animator.set_aim_chain(crate::fp_body::aim_chain(&model));
+        let animator = crate::fp_body::idle_animator(&model);
         Self { model, animator }
     }
 }
@@ -944,14 +940,27 @@ fn new_target(
 /// # Panics
 /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
 fn new_enemy_animator(model: &moho_level::Model, number: u16) -> Animator {
-    let idle = crate::fp_body::clip_name(HeldClip::Idle);
-    let base = ClipPlayer::new(model, idle, Playback::Loop)
-        .unwrap_or_else(|error| panic!("the enemy body was checked for {idle}: {error}"));
-    let duration = model.clips()[base.clip()].duration();
-    let mut animator = Animator::new(base);
-    animator.set_aim_chain(crate::fp_body::aim_chain(model));
+    let mut animator = crate::fp_body::idle_animator(model);
+    let duration = model.clips()[animator.base().clip()].duration();
     animator.advance(model, f32::from(number) * 0.618 * duration);
     animator
+}
+
+/// The playback of an enemy that just died: `death` once, from its start.
+///
+/// # Panics
+/// When `model` lacks `death`; [`crate::body::check`] refuses such a body at launch.
+fn dying_animator(model: &moho_level::Model) -> Animator {
+    let death = crate::fp_body::DEATH_CLIP;
+    let base = ClipPlayer::new(model, death, Playback::Once)
+        .unwrap_or_else(|error| panic!("the enemy body was checked for {death}: {error}"));
+    Animator::new(base)
+}
+
+/// The animator of the enemy numbered `number` when the sim draws enemies as `model`, none
+/// without a body.
+fn enemy_animator_for(model: Option<&moho_level::Model>, number: u16) -> Option<Animator> {
+    model.map(|model| new_enemy_animator(model, number))
 }
 
 impl SearchlightSim {
@@ -1003,7 +1012,6 @@ impl SearchlightSim {
                 let group = groups.add(vec![(MemberId(target_number(index)), grade)]);
                 (spawns.route.as_slice(), grade, group)
             });
-            let is_enemy = enemy.is_some();
             let mut target = new_target(
                 &mut world,
                 index,
@@ -1012,11 +1020,9 @@ impl SearchlightSim {
                 config.body,
                 standing_or_crouching_only(config.character_body),
             );
-            if is_enemy {
-                target.animator = spawns
-                    .enemy_model
-                    .as_deref()
-                    .map(|model| new_enemy_animator(model, target_number(index)));
+            if target.enemy.is_some() {
+                target.animator =
+                    enemy_animator_for(spawns.enemy_model.as_deref(), target_number(index));
             }
             targets.push(target);
         }
@@ -1106,8 +1112,8 @@ impl SearchlightSim {
     pub fn with_enemy_body(mut self, model: Arc<moho_level::Model>) -> Self {
         self.origin.0.enemy_model = Some(Arc::clone(&model));
         for (index, target) in self.targets.iter_mut().enumerate() {
-            if target.handle.is_some() && target.enemy.is_some() {
-                target.animator = Some(new_enemy_animator(&model, target_number(index)));
+            if target.enemy.is_some() {
+                target.animator = enemy_animator_for(Some(&model), target_number(index));
             }
         }
         self
@@ -1159,9 +1165,7 @@ impl SearchlightSim {
                 .world
                 .character(handle)
                 .expect("a living enemy is in the world");
-            let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
-            crate::fp_body::play_for_speed(model, animator, speed, &tuning);
-            animator.set_aim_pitch(body_pitch(state.pitch, &tuning));
+            crate::fp_body::pose_from_state(model, animator, &state, &tuning);
         }
     }
 
@@ -1194,10 +1198,7 @@ impl SearchlightSim {
         let Some(body) = &mut self.held_body else {
             return;
         };
-        let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
-        crate::fp_body::play_for_speed(&body.model, &mut body.animator, speed, &tuning);
-        body.animator
-            .set_aim_pitch(body_pitch(state.pitch, &tuning));
+        crate::fp_body::pose_from_state(&body.model, &mut body.animator, &state, &tuning);
     }
 
     /// Runs one tick of `dt` seconds.
@@ -2043,14 +2044,11 @@ impl SearchlightSim {
                     .world
                     .character(handle)
                     .expect("a living enemy is in the world");
-                let dying = target.animator.take().and_then(|_| {
-                    self.origin.0.enemy_model.as_deref().map(|model| {
-                        let base = ClipPlayer::new(model, "death", Playback::Once).unwrap_or_else(
-                            |error| panic!("the enemy body was checked for death: {error}"),
-                        );
-                        Animator::new(base)
-                    })
-                });
+                let dying = target
+                    .animator
+                    .take()
+                    .zip(self.origin.0.enemy_model.as_deref())
+                    .map(|(_, model)| dying_animator(model));
                 self.bodies.insert(
                     number,
                     DeadBody {
@@ -2985,12 +2983,10 @@ impl SearchlightSim {
                 self.origin.1.body,
                 self.body,
             );
-            target.animator = self
-                .origin
-                .0
-                .enemy_model
-                .as_deref()
-                .map(|model| new_enemy_animator(model, target_number(self.targets.len())));
+            target.animator = enemy_animator_for(
+                self.origin.0.enemy_model.as_deref(),
+                target_number(self.targets.len()),
+            );
             self.targets.push(target);
         }
         // Index the new hit volumes so the next tick's rays can strike them.

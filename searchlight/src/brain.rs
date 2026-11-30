@@ -203,7 +203,7 @@ impl Tick<'_> {
 
     /// The pitch change this tick that brings the aim back to level, at the turn rate.
     fn level_pitch(&self) -> f32 {
-        (-self.percept.pitch).clamp(-self.max_turn, self.max_turn)
+        pitch_step(0.0, self.percept.pitch, self.max_turn)
     }
 
     fn patrol(&self, next: usize) -> (Brain, Intent) {
@@ -465,7 +465,12 @@ fn turn_towards(percept: &Percept, point: Vec3, max_turn: f32) -> (f32, f32) {
 fn pitch_towards(percept: &Percept, point: Vec3, max_turn: f32) -> f32 {
     let rise = point.y - percept.eye.y;
     let wanted = sim_math::atan2(rise, flat_distance(percept.eye, point));
-    (wanted - percept.pitch).clamp(-max_turn, max_turn)
+    pitch_step(wanted, percept.pitch, max_turn)
+}
+
+/// The pitch change this tick from `pitch` towards `wanted`, at most `max_turn` either way.
+fn pitch_step(wanted: f32, pitch: f32, max_turn: f32) -> f32 {
+    (wanted - pitch).clamp(-max_turn, max_turn)
 }
 
 /// Whether `target` is within sight range and the view cone.

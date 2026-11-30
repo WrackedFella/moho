@@ -118,6 +118,23 @@ pub fn clip_name(clip: HeldClip) -> &'static str {
     }
 }
 
+/// The clip an enemy's body plays once as it falls: the asset contract with the art.
+pub const DEATH_CLIP: &str = "death";
+
+/// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it has.
+///
+/// # Panics
+/// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+#[must_use]
+pub fn idle_animator(model: &Model) -> Animator {
+    let idle = clip_name(HeldClip::Idle);
+    let base = ClipPlayer::new(model, idle, Playback::Loop)
+        .unwrap_or_else(|error| panic!("the body was checked for {idle}: {error}"));
+    let mut animator = Animator::new(base);
+    animator.set_aim_chain(aim_chain(model));
+    animator
+}
+
 /// The aim chain of `model`: those of `spine_01`, `spine_02` and `spine_03` it has, in that
 /// order, sharing the pitch equally.
 #[must_use]
@@ -413,10 +430,7 @@ pub enum BobFault {
 pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
     let dt = 1.0 / TICK_HZ as f32;
     let full_bob = HeadBobLevel::new(HeadBobLevel::MAX).expect("100 % is a head bob level");
-    let idle = ClipPlayer::new(model, clip_name(HeldClip::Idle), Playback::Loop)
-        .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
-    let mut animator = Animator::new(idle);
-    animator.set_aim_chain(aim_chain(model));
+    let mut animator = idle_animator(model);
     let mut bob = Bob::REST;
     let mut lean = Lean::default();
     let mut palette = Vec::new();
@@ -487,6 +501,22 @@ pub(crate) fn play_for_speed(
             .play(model, name, Playback::Loop)
             .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
     }
+}
+
+/// Poses `animator` for a character in `state`: the clip its ground speed calls for
+/// ([`play_for_speed`]) and the body pitched with its view within the held body's limits.
+///
+/// # Panics
+/// When `model` lacks the clip; [`crate::body::check`] refuses such a body.
+pub(crate) fn pose_from_state(
+    model: &Model,
+    animator: &mut Animator,
+    state: &moho_physics::CharacterState,
+    tuning: &HeldBodyTuning,
+) {
+    let speed = Vec2::new(state.velocity.x, state.velocity.z).length();
+    play_for_speed(model, animator, speed, tuning);
+    animator.set_aim_pitch(body_pitch(state.pitch, tuning));
 }
 
 /// Checks one tick's lengths from the pelvis down, below the clip's root motion, with the lean
