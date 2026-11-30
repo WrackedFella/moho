@@ -92,7 +92,10 @@ jobs:
       # review is posted by that App, a second identity that GitHub lets approve or request
       # changes on a PR an agent opened. A bad key must not stop reviews: the output stays
       # empty and the review posts with the default token.
-      - name: Reviewer App token
+      # This early token only supplies the App's slug; an installation token lives an hour, so
+      # the steps that use one create it just before (`rtoken` before the review, `ptoken`
+      # before the post and the merge).
+      - name: Reviewer App identity
         id: app
         if: vars.REVIEWER_APP_ID != ''
         continue-on-error: true
@@ -201,6 +204,16 @@ jobs:
           done
           echo "::error::Checks on $HEAD_SHA did not finish in 45 minutes."
           exit 1
+      # An installation token lives an hour, and the toolchain install and the review can run
+      # past it, so the review itself only writes a file; the post below uses a token of its own.
+      - name: Reviewer App token for the review
+        id: rtoken
+        if: vars.REVIEWER_APP_ID != '' && steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_KEY }}
       # A head whose own change equals the last reviewed head's (a clean merge of dev) takes
       # that review's approve without a model run, so the steps below skip (claude-skills D0053).
       # The script comes from the default branch, never from the PR head it judges.
@@ -215,7 +228,7 @@ jobs:
         id: carry
         if: steps.pr.outputs.skip != 'true' && steps.ci.outputs.skip != 'true'
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          GH_TOKEN: ${{ steps.rtoken.outputs.token || github.token }}
           REVIEWERS: ${{ steps.pr.outputs.reviewers }}
         run: |
           trusted/scripts/carry-verdict.sh run "$PR" | tee -a "$GITHUB_OUTPUT"
@@ -260,9 +273,10 @@ jobs:
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           PR_REVIEW_MAX_ROUNDS: ${{ env.MAX_ROUNDS }}
         with:
-          # The action hands this token to gh, so the review posts as the reviewer App.
-          # Empty (no App) falls back to the Claude app.
-          github_token: ${{ steps.app.outputs.token }}
+          # The action hands this token to gh for the review's reads, thread resolves and
+          # follow-ups. Empty (no App) falls back to the Claude app. The review itself is
+          # written to a file and posted by the Post review step with a fresh token.
+          github_token: ${{ steps.rtoken.outputs.token }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           plugin_marketplaces: https://github.com/WrackedFella/claude-skills.git
@@ -276,7 +290,7 @@ jobs:
           # in this repository was pushed by a writer, so only a fork head stays restricted.
           restrict_untrusted_prs: ${{ steps.pr.outputs.same_repo != 'true' }}
           display_report: true
-          prompt: /devflow:pr-review ${{ env.PR }}
+          prompt: /devflow:pr-review ${{ env.PR }} --out /tmp/pr-review.json --write-only
           claude_args: |
             --model claude-opus-5-5
             --max-turns 150
@@ -309,6 +323,30 @@ jobs:
             gh workflow run pr-review.yml --ref "${{ github.event.repository.default_branch }}" -f pr="$PR"
             exit 1
           fi
+      # The review was written to a file; this posts it with a token created now, so a review
+      # that ran past the first token's hour still lands (claude-skills D0061). pr-post refuses
+      # a head that moved, falls back from a refused event to a comment, and labels
+      # `needs-human` for Route human. No file means the skill stopped before a verdict.
+      - name: Reviewer App token for the post
+        id: ptoken
+        if: vars.REVIEWER_APP_ID != '' && (steps.review.outcome == 'success' || steps.carry.outputs.carried == 'true')
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.REVIEWER_APP_ID }}
+          private-key: ${{ secrets.REVIEWER_APP_KEY }}
+      - name: Post review
+        id: post
+        if: steps.review.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.ptoken.outputs.token || github.token }}
+        run: |
+          if [ ! -f /tmp/pr-review.json ]; then
+            echo "No review file; the skill stopped before a verdict." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          post=$(ls -d /home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-post | sort -V | tail -n1)
+          "$post" "$PR" /tmp/pr-review.json
       # The verdict lines open the review the skill posted for this head. No review means the
       # skill stopped before a verdict: a skip or a wait is reported, anything else fails.
       - name: Read verdict
@@ -364,7 +402,7 @@ jobs:
           SIGNOFF: ${{ steps.verdict.outputs.signoff }}
           AGENT: ${{ steps.pr.outputs.agent }}
           PR_AUTOMERGE: ${{ vars.PR_AUTOMERGE }}
-          HAS_TOKEN: ${{ steps.app.outputs.token != '' }}
+          HAS_TOKEN: ${{ steps.ptoken.outputs.token != '' }}
         run: |
           echo "merge gate: sign-off=$SIGNOFF agent-pr=$AGENT PR_AUTOMERGE=${PR_AUTOMERGE:-unset} app-token=$HAS_TOKEN"
       # Merges with the reviewer App token, since a merge by the default token starts no push
@@ -378,11 +416,11 @@ jobs:
           && steps.verdict.outputs.signoff == 'agent'
           && steps.pr.outputs.agent == 'true'
           && (vars.PR_AUTOMERGE == 'glue' || vars.PR_AUTOMERGE == 'all')
-          && steps.app.outputs.token != ''
+          && steps.ptoken.outputs.token != ''
         env:
           PR_AUTOMERGE: ${{ vars.PR_AUTOMERGE }}
           REVIEWER: ${{ steps.app.outputs.app-slug }}[bot]
-          MERGE_TOKEN: ${{ steps.app.outputs.token }}
+          MERGE_TOKEN: ${{ steps.ptoken.outputs.token }}
         run: |
           just merge-eligibility-test
           scripts/merge-eligibility.sh gather "$PR" > "$RUNNER_TEMP/merge-facts.json"
