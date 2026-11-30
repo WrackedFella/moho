@@ -321,8 +321,8 @@ impl PhysicsWorld {
     /// is not positive and finite, a friction, restitution or damping that is negative or not
     /// finite, a position or velocity that is not finite, or a rotation that is not finite or
     /// whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`). Also if
-    /// every id has been issued, so that no id is ever issued twice; a world restored from
-    /// records whose next id is `u64::MAX` panics the same way.
+    /// every id has been issued, so that no id is ever issued twice; that includes a world
+    /// restored with a next id of `u64::MAX`.
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
         let id = LooseId(self.next_loose);
