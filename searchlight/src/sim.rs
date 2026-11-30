@@ -14168,7 +14168,6 @@ mod tests {
         }
     }
 
-    /// Shots in a rapid burst.
     const BURST: usize = 5;
 
     /// The test tuning with the rifle's 6-tick cooldown and shipped legs, and nothing but a
@@ -14182,7 +14181,6 @@ mod tests {
         config
     }
 
-    /// A player on a flat floor who has come to rest in `stance`.
     fn settled_in(stance: Posture, config: SimConfig) -> SearchlightSim {
         let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
         hold(&mut sim, &idle(), SETTLE_TICKS);
@@ -14250,14 +14248,11 @@ mod tests {
         shots
     }
 
-    /// The rms distance of a group of shots from the crosshair.
     fn group_rms(shots: &[StanceShot]) -> f32 {
         let sum: f32 = shots.iter().map(|shot| shot.reach().powi(2)).sum();
         (sum / shots.len() as f32).sqrt()
     }
 
-    /// Asserts that `tighter` is a tighter group than `looser` for the same burst, shot by shot
-    /// and as a whole.
     fn assert_groups_tighter(tighter: &[StanceShot], looser: &[StanceShot]) {
         assert_eq!(tighter.len(), looser.len());
         assert!(
