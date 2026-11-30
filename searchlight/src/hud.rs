@@ -53,6 +53,7 @@ pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
         | Feedback::Callout { .. }
+        | Feedback::Given { .. }
         | Feedback::PlayerDied => None,
     }
 }
@@ -122,6 +123,7 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
         ControlAction::NextWave => "Next wave",
+        ControlAction::Give { .. } => "Give",
     };
     bracketed(key, what)
 }
@@ -195,6 +197,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
         | Feedback::Callout { .. }
+        | Feedback::Given { .. }
         | Feedback::PlayerDied => false,
     }
 }
@@ -392,6 +395,24 @@ mod tests {
         for (state, icon) in icons {
             assert_eq!(load_icon(state), icon, "{state:?}");
         }
+    }
+
+    fn give(item: &str, count: u32) -> ControlAction {
+        ControlAction::Give {
+            item: ItemId::new(item),
+            count: std::num::NonZeroU32::new(count).expect("a test count is positive"),
+        }
+    }
+
+    #[test]
+    fn a_give_prompt_names_the_item_and_count() {
+        let magazine = use_prompt("F", give("mag_rifle", 1));
+        let rounds = use_prompt("F", give("round_rifle_ap", 1));
+        let unbound = use_prompt("unbound", give("mag_rifle", 1));
+
+        assert_eq!(magazine, "[F] Take mag_rifle");
+        assert_eq!(rounds, "[F] Take 1 round_rifle_ap box");
+        assert_eq!(unbound, "[unbound] Take mag_rifle");
     }
 }
 

@@ -341,6 +341,9 @@ impl Loadout {
         &self.inventory
     }
 
+    /// Puts `item` at the end of the inventory. Nothing refuses an item for room.
+    pub fn take_in(&mut self, _item: Item) {}
+
     /// Moves one item from `from` to `to`, `body` being the dead enemy being looted, if any.
     ///
     /// Nothing refuses a move for weight or room: the inventory and the body take any number
@@ -2750,6 +2753,44 @@ mod tests {
                 prop_assert!(loadout.weapon(loadout.held_slot()).is_some());
             }
         }
+    }
+
+    proptest! {
+        #[test]
+        fn take_in_appends_to_the_inventory_at_any_carried_weight(
+            kinds in proptest::collection::vec(0u8..5, 0..60),
+            incoming in 0u8..5,
+        ) {
+            let carried: Vec<Item> = kinds
+                .iter()
+                .enumerate()
+                .map(|(n, kind)| inventory_item(*kind, n))
+                .collect();
+            let mut loadout = loadout(full("rifle_mag"), &[None]).with_inventory(carried.clone());
+            let item = inventory_item(incoming, 99);
+
+            loadout.take_in(item.clone());
+
+            let mut expected = carried;
+            expected.push(item);
+            prop_assert_eq!(loadout.inventory(), expected.as_slice());
+        }
+    }
+
+    #[test]
+    fn take_in_changes_nothing_but_the_inventory() {
+        let mut loadout = loadout(full("in_rifle"), &[Some(full("slotted"))]);
+        let before = loadout.clone();
+
+        loadout.take_in(Item::Magazine(mag_of("new", "rifle", 30, 0)));
+
+        assert_eq!(loadout.rifle(), before.rifle());
+        assert_eq!(loadout.rig(), before.rig());
+        assert_eq!(loadout.backpack(), before.backpack());
+        assert_eq!(
+            loadout.inventory(),
+            [Item::Magazine(mag_of("new", "rifle", 30, 0))]
+        );
     }
 
     proptest! {

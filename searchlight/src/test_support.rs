@@ -386,6 +386,61 @@ pub(crate) fn with_round_defs(mut config: SimConfig) -> SimConfig {
     config
 }
 
+/// The spec of the `test_mag` item: a 30-round magazine of the `test` well and caliber.
+pub(crate) fn test_mag_spec() -> MagazineSpec {
+    MagazineSpec {
+        well: MagazineWell::new("test"),
+        caliber: Caliber::new("test"),
+        slot: SlotKind::new("test"),
+        capacity: 30,
+    }
+}
+
+/// An empty magazine item as a spawner gives it.
+pub(crate) fn empty_mag() -> Magazine {
+    Magazine::empty(ItemId::new("test_mag"), &test_mag_spec())
+}
+
+/// `config` that defines what a spawner of the test items hands out: `test_mag` as a magazine,
+/// the rounds of [`with_round_defs`] and the plain `bandage`.
+pub(crate) fn with_giveable_defs(config: SimConfig) -> SimConfig {
+    let mut config = with_round_defs(config);
+    config.carry.items.insert(
+        ItemId::new("test_mag"),
+        ItemDef {
+            class: ItemClass::Tool,
+            kind: ItemKind::Magazine(test_mag_spec()),
+            ..weighing(0.0)
+        },
+    );
+    config
+}
+
+/// `arena` with the action of control `i` set to `actions[i]`.
+///
+/// # Panics
+/// If `actions` is not one per control.
+pub(crate) fn with_actions(arena: Arc<Arena>, actions: &[ControlAction]) -> Arc<Arena> {
+    let mut arena = Arc::unwrap_or_clone(arena);
+    assert_eq!(
+        arena.controls.len(),
+        actions.len(),
+        "one action per control"
+    );
+    for (control, action) in arena.controls.iter_mut().zip(actions) {
+        control.action = action.clone();
+    }
+    Arc::new(arena)
+}
+
+/// A control action giving `count` of `item`.
+pub(crate) fn giving(item: &str, count: u32) -> ControlAction {
+    ControlAction::Give {
+        item: ItemId::new(item),
+        count: std::num::NonZeroU32::new(count).expect("a test count is positive"),
+    }
+}
+
 /// Ticks a search takes in the test config.
 pub(crate) const SEARCH_TICKS: u32 = 6;
 /// How far from the eye a body can be searched in the test config, in metres: the eye is 1.63 m

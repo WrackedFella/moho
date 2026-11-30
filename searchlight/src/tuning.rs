@@ -261,6 +261,21 @@ pub fn shipped_with_enemy(
     assemble(roots, kit, Some(enemy_kit))
 }
 
+/// [`shipped_with_enemy`] with every item of `gives` defined too, and the stats of every round
+/// among them checked against the player's barrel and joined to the round stats.
+///
+/// # Errors
+///
+/// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming a give the catalogue lacks.
+pub fn shipped_with_gives(
+    roots: &ContentRoots,
+    kit: &str,
+    enemy_kit: &str,
+    _gives: &[ItemId],
+) -> Result<SimConfig, KitLoadError> {
+    shipped_with_enemy(roots, kit, enemy_kit)
+}
+
 fn assemble(
     roots: &ContentRoots,
     kit: &str,
@@ -681,5 +696,77 @@ mod tests {
         let config = shipped_config();
 
         assert_eq!(config.move_settings.crouch_ticks, 18);
+    }
+
+    fn start_and_enemy(gives: &[&str]) -> Result<SimConfig, KitLoadError> {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let gives: Vec<ItemId> = gives.iter().map(|id| ItemId::new(*id)).collect();
+
+        shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &gives,
+        )
+    }
+
+    #[test]
+    fn a_given_round_joins_the_round_stats_and_carry_definitions() {
+        let ap = ItemId::new("round_rifle_ap");
+        let crowbar = ItemId::new("crowbar");
+
+        let config = start_and_enemy(&["round_rifle_ap", "crowbar"]).expect("the gives load");
+
+        assert_eq!(
+            config.rounds.get(&ap),
+            Some(&RoundStats {
+                ballistics: Ballistics {
+                    muzzle_velocity: 960.0,
+                    drag: 0.9,
+                },
+                damage: 40,
+            })
+        );
+        let ball = config
+            .rounds
+            .get(&ItemId::new("round_rifle_ball"))
+            .expect("the start kit's ball round keeps its stats");
+        assert_eq!(ball.damage, 30);
+        let defined = config.carry.items.get(&ap).map(|def| &def.kind);
+        assert!(
+            matches!(defined, Some(ItemKind::Round(spec)) if spec.box_size == 20),
+            "{defined:?}"
+        );
+        let tool = config.carry.items.get(&crowbar);
+        assert!(
+            tool.is_some_and(|def| matches!(def.kind, ItemKind::Plain)),
+            "{tool:?}"
+        );
+        assert!(!config.rounds.contains_key(&crowbar));
+    }
+
+    #[test]
+    fn without_gives_the_config_is_the_shipped_one_and_knows_no_ap_round() {
+        let config = start_and_enemy(&[]).expect("no gives load");
+
+        assert!(!config.rounds.contains_key(&ItemId::new("round_rifle_ap")));
+        assert!(!config.carry.items.contains_key(&ItemId::new("crowbar")));
+    }
+
+    #[test]
+    fn a_give_naming_an_item_the_catalogue_lacks_fails_naming_it() {
+        let Err(error) = start_and_enemy(&["round_rifle_ap", "round_unobtainium"]) else {
+            panic!("a give the catalogue lacks loaded");
+        };
+
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Content(moho_core::content::ContentError::MissingId { id, .. })
+                    if id == "round_unobtainium"
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("round_unobtainium"), "{error}");
     }
 }

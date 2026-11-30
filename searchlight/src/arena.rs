@@ -346,6 +346,11 @@ impl Arena {
         })
     }
 
+    /// The distinct items the controls of this level give, in id order.
+    pub fn give_items(&self) -> Vec<ItemId> {
+        Vec::new()
+    }
+
     /// The box a round may fly in: every mesh vertex, grown by [`FLIGHT_MARGIN`].
     pub fn flight_bounds(&self) -> FlightBounds {
         FlightBounds::around(
@@ -1221,6 +1226,168 @@ mod tests {
                 .any(|control| control.action == ControlAction::NextWave),
             "{} controls",
             arena.controls.len()
+        );
+    }
+
+    /// [`control_level`] with, per `(name, properties, position)` entry, a control marker
+    /// carrying exactly those properties.
+    fn property_level(controls: &[(&str, &[(&str, &str)], Vec3)]) -> Level {
+        let mut level = control_level(&[]);
+        for &(name, properties, at) in controls {
+            let mut control = marker(name, at);
+            for &(key, value) in properties {
+                control.properties.insert(key.to_owned(), value.to_owned());
+            }
+            level.markers.push(control);
+        }
+        level
+    }
+
+    const GIVE_MAGAZINE: &[(&str, &str)] = &[("action", "give"), ("item", "mag_rifle")];
+
+    fn give_of(item: &str, count: u32) -> ControlAction {
+        ControlAction::Give {
+            item: ItemId::new(item),
+            count: std::num::NonZeroU32::new(count).expect("a test count is positive"),
+        }
+    }
+
+    #[test]
+    fn a_give_control_loads_with_its_item_and_count() {
+        let level = property_level(&[
+            ("control_01", GIVE_MAGAZINE, Vec3::new(3.0, 0.0, 3.0)),
+            (
+                "control_02",
+                &[
+                    ("action", "give"),
+                    ("item", "round_rifle_ap"),
+                    ("count", "2"),
+                ],
+                Vec3::new(-3.0, 0.0, 3.0),
+            ),
+            (
+                "control_03",
+                &[("action", "next_wave")],
+                Vec3::new(0.0, 0.0, 3.0),
+            ),
+        ]);
+
+        let arena = build(&level).expect("the controls are valid");
+
+        let actions: Vec<ControlAction> = arena.controls.iter().map(|c| c.action.clone()).collect();
+        assert_eq!(
+            actions,
+            [
+                give_of("mag_rifle", 1),
+                give_of("round_rifle_ap", 2),
+                ControlAction::NextWave
+            ]
+        );
+    }
+
+    #[test]
+    fn a_give_control_without_item_or_with_count_zero_is_refused() {
+        let bad: [(&str, &[(&str, &str)]); 4] = [
+            ("no item", &[("action", "give")]),
+            (
+                "count zero",
+                &[("action", "give"), ("item", "mag_rifle"), ("count", "0")],
+            ),
+            (
+                "count not a number",
+                &[("action", "give"), ("item", "mag_rifle"), ("count", "lots")],
+            ),
+            (
+                "count negative",
+                &[("action", "give"), ("item", "mag_rifle"), ("count", "-2")],
+            ),
+        ];
+
+        for (why, properties) in bad {
+            let level = property_level(&[
+                ("control_01", GIVE_MAGAZINE, Vec3::new(3.0, 0.0, 3.0)),
+                ("control_02", properties, Vec3::new(-3.0, 0.0, 3.0)),
+            ]);
+
+            let error = refusal(&level);
+
+            assert!(
+                matches!(&error, ArenaError::BadControl { marker } if marker == "control_02"),
+                "{why}: {error:?}"
+            );
+            assert!(error.to_string().contains("control_02"), "{why}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_level_lists_the_distinct_items_its_controls_give_in_id_order() {
+        let level = property_level(&[
+            (
+                "control_01",
+                &[("action", "give"), ("item", "round_rifle_ap")],
+                Vec3::new(3.0, 0.0, 3.0),
+            ),
+            ("control_02", GIVE_MAGAZINE, Vec3::new(1.0, 0.0, 3.0)),
+            (
+                "control_03",
+                &[
+                    ("action", "give"),
+                    ("item", "round_rifle_ap"),
+                    ("count", "4"),
+                ],
+                Vec3::new(-1.0, 0.0, 3.0),
+            ),
+            (
+                "control_04",
+                &[("action", "next_wave")],
+                Vec3::new(-3.0, 0.0, 3.0),
+            ),
+        ]);
+
+        let arena = build(&level).expect("the controls are valid");
+
+        assert_eq!(
+            arena.give_items(),
+            [ItemId::new("mag_rifle"), ItemId::new("round_rifle_ap")]
+        );
+        assert!(
+            build(&control_level(&[]))
+                .expect("no controls")
+                .give_items()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_shipped_arena_has_the_three_spawners() {
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+
+        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+
+        let mut gives: Vec<(String, u32)> = arena
+            .controls
+            .iter()
+            .filter_map(|control| match &control.action {
+                ControlAction::Give { item, count } => Some((item.to_string(), count.get())),
+                ControlAction::NextWave => None,
+            })
+            .collect();
+        gives.sort();
+        assert_eq!(
+            gives,
+            [
+                ("mag_rifle".to_owned(), 1),
+                ("round_rifle_ap".to_owned(), 1),
+                ("round_rifle_ball".to_owned(), 1),
+            ]
+        );
+        assert_eq!(
+            arena.give_items(),
+            [
+                ItemId::new("mag_rifle"),
+                ItemId::new("round_rifle_ap"),
+                ItemId::new("round_rifle_ball"),
+            ]
         );
     }
 
