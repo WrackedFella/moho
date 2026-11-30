@@ -2102,4 +2102,104 @@ mod tests {
             assert!(error.to_string().contains("round_ball"), "{error}");
         }
     }
+
+    /// [`slow_barrel_items`] plus `smg_half`, a long gun whose 0.5 barrel halves a launch, and a
+    /// 9mm `round_box_9mm` at `box_velocity` m/s in boxes of 20.
+    fn three_gun_items(box_velocity: f32) -> HashMap<ItemId, ItemDef> {
+        let mut items = slow_barrel_items();
+        items.insert(
+            id("smg_half"),
+            serde_json::from_value(json!({
+                "name": "smg_half", "class": "weapon", "size": [1, 2], "condition": 100,
+                "weight": 1.0,
+                "weapon": {
+                    "well": "smg", "fire": "semi_auto", "cooldown_ticks": 4,
+                    "reload_ticks": 60, "charge_ticks": 15, "slot": "long_gun",
+                    "draw_ticks": 0,
+                    "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
+                    "muzzle_velocity_factor": 0.5
+                }
+            }))
+            .expect("the fixture weapon loads"),
+        );
+        items.insert(
+            id("round_box_9mm"),
+            serde_json::from_value(json!({
+                "name": "Box 9mm round",
+                "class": "consumable", "size": [1, 1], "weight": 1.0,
+                "round": {
+                    "caliber": "9mm", "muzzle_velocity": box_velocity, "drag": 1.0, "damage": 20,
+                    "box_size": 20
+                }
+            }))
+            .expect("the fixture round loads"),
+        );
+        items
+    }
+
+    /// Three 9mm weapons worn: a fast primary, `secondary` and a fast sidearm, carrying `count`
+    /// rounds of `round_box_9mm`.
+    fn three_gun_kit(secondary: &str, count: u32) -> KitDef {
+        kit_def(json!({
+            "rig": "rig_chest",
+            "weapons": {
+                "primary": {"weapon": "smg", "magazine": "mag_smg", "round": "round_9mm"},
+                "secondary": {"weapon": secondary, "magazine": "mag_smg", "round": "round_9mm"},
+                "sidearm": {"weapon": "pistol", "magazine": "mag_pistol", "round": "round_9mm"}
+            },
+            "magazines": [],
+            "carried": [{"item": "round_box_9mm", "count": count}]
+        }))
+    }
+
+    #[test]
+    fn a_boxed_round_names_the_secondary_whose_barrel_is_slow_among_three_worn_weapons() {
+        let items = three_gun_items(150.0);
+        let def = three_gun_kit("smg_half", 5);
+        let expected = KitError::TooSlowFromWeapon {
+            weapon: id("smg_half"),
+            round: id("round_box_9mm"),
+        };
+
+        let player = def.resolve(|item| items.get(item));
+        let enemy = def.resolve_remains(|item| items.get(item));
+
+        assert_eq!(
+            player.expect_err("the secondary's 0.5 barrel slows 150 to 75"),
+            expected
+        );
+        assert_eq!(
+            enemy.expect_err("the enemy path names the same weapon"),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_boxed_round_all_three_worn_weapons_launch_fast_enough_loads_and_is_listed() {
+        let items = three_gun_items(300.0);
+        let def = three_gun_kit("smg_half", 5);
+
+        let player = def.resolve(|item| items.get(item));
+        let enemy = def.resolve_remains(|item| items.get(item));
+
+        let kit = player.expect("300 leaves the 0.5 barrel at 150, above the minimum");
+        assert!(kit.rounds.contains_key(&id("round_box_9mm")));
+        let (_, rounds) = enemy.expect("the enemy path loads too");
+        assert!(rounds.contains_key(&id("round_box_9mm")));
+    }
+
+    #[test]
+    fn an_overfull_box_of_a_round_a_worn_weapon_launches_too_slowly_reports_the_launch_first() {
+        let items = three_gun_items(150.0);
+        let def = three_gun_kit("smg_half", 21);
+
+        let error = def
+            .resolve(|item| items.get(item))
+            .expect_err("both the launch and the box size are wrong");
+
+        assert!(
+            matches!(error, KitError::TooSlowFromWeapon { .. }),
+            "{error:?}"
+        );
+    }
 }
