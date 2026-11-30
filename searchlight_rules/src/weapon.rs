@@ -57,11 +57,29 @@ pub enum FireBehaviour {
     SemiAuto,
 }
 
+/// The kind of weapon slot a weapon is worn in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeaponSlotKind {
+    /// A primary or secondary slot.
+    #[default]
+    LongGun,
+    /// The sidearm slot.
+    Sidearm,
+}
+
 /// The rifle's definition. A misspelt field is refused, not ignored.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct RifleDef {
-    /// The magazine well the rifle takes.
+pub struct FirearmDef {
+    /// The kind of slot the weapon is worn in.
+    pub slot: WeaponSlotKind,
+    /// Ticks drawing the weapon takes after a switch to it.
+    pub draw_ticks: u32,
+    /// Whether the weapon is held in one hand (data only; GDD §9 Q24 decides its effect).
+    #[serde(default)]
+    pub one_handed: bool,
+    /// The magazine well the weapon takes.
     pub well: MagazineWell,
     /// How a pull becomes shots.
     pub fire: FireBehaviour,
@@ -87,6 +105,8 @@ mod tests {
     fn valid() -> serde_json::Value {
         json!({
             "well": "rifle",
+            "slot": "long_gun",
+            "draw_ticks": 0,
             "fire": "semi_auto",
             "cooldown_ticks": 6,
             "reload_ticks": 120,
@@ -97,11 +117,14 @@ mod tests {
 
     #[test]
     fn a_valid_rifle_deserializes_with_semi_auto_fire() {
-        let rifle: RifleDef = serde_json::from_value(valid()).unwrap();
+        let rifle: FirearmDef = serde_json::from_value(valid()).unwrap();
 
         assert_eq!(
             rifle,
-            RifleDef {
+            FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
@@ -121,7 +144,7 @@ mod tests {
 
     #[test]
     fn a_rifle_with_a_muzzle_keeps_it() {
-        let rifle: RifleDef = serde_json::from_value(with_muzzle(
+        let rifle: FirearmDef = serde_json::from_value(with_muzzle(
             json!({ "side": 0.15, "down": 0.12, "forward": 0.6 }),
         ))
         .unwrap();
@@ -135,16 +158,16 @@ mod tests {
         let mut without = value.clone();
         without.as_object_mut().unwrap().remove("muzzle");
 
-        let error = serde_json::from_value::<RifleDef>(without)
+        let error = serde_json::from_value::<FirearmDef>(without)
             .expect_err("a rifle must say where its muzzle is");
 
         assert!(error.to_string().contains("muzzle"), "{error}");
-        assert!(serde_json::from_value::<RifleDef>(value).is_ok());
+        assert!(serde_json::from_value::<FirearmDef>(value).is_ok());
     }
 
     #[test]
     fn a_rifle_with_an_out_of_range_muzzle_is_refused_naming_the_field() {
-        let error = serde_json::from_value::<RifleDef>(with_muzzle(
+        let error = serde_json::from_value::<FirearmDef>(with_muzzle(
             json!({ "side": 0.15, "down": 9.0, "forward": 0.6 }),
         ))
         .expect_err("9 m below the eye is out of range");
@@ -154,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_rifle_with_a_muzzle_missing_a_distance_is_refused_naming_it() {
-        let error = serde_json::from_value::<RifleDef>(with_muzzle(
+        let error = serde_json::from_value::<FirearmDef>(with_muzzle(
             json!({ "side": 0.15, "forward": 0.6 }),
         ))
         .expect_err("a muzzle names all three distances");
@@ -170,15 +193,15 @@ mod tests {
 
     #[test]
     fn a_rifle_with_no_muzzle_velocity_factor_has_a_factor_of_1() {
-        let rifle: RifleDef = serde_json::from_value(valid()).unwrap();
+        let rifle: FirearmDef = serde_json::from_value(valid()).unwrap();
 
         assert_eq!(rifle.muzzle_velocity_factor.get(), 1.0);
     }
 
     #[test]
     fn a_rifle_with_a_muzzle_velocity_factor_keeps_it() {
-        let short: RifleDef = serde_json::from_value(with_factor(json!(0.8))).unwrap();
-        let long: RifleDef = serde_json::from_value(with_factor(json!(1.1))).unwrap();
+        let short: FirearmDef = serde_json::from_value(with_factor(json!(0.8))).unwrap();
+        let long: FirearmDef = serde_json::from_value(with_factor(json!(1.1))).unwrap();
 
         assert_eq!(short.muzzle_velocity_factor.get(), 0.8);
         assert_eq!(long.muzzle_velocity_factor.get(), 1.1);
@@ -187,7 +210,7 @@ mod tests {
     #[test]
     fn a_rifle_with_a_zero_or_negative_muzzle_velocity_factor_is_refused_naming_the_field() {
         for factor in [json!(0), json!(0.0), json!(-0.8), json!(-1)] {
-            let error = serde_json::from_value::<RifleDef>(with_factor(factor.clone()))
+            let error = serde_json::from_value::<FirearmDef>(with_factor(factor.clone()))
                 .expect_err("a factor of zero or less is refused");
 
             assert!(
@@ -232,7 +255,7 @@ mod tests {
         let mut value = valid();
         value["range"] = json!(100.0);
 
-        let error = serde_json::from_value::<RifleDef>(value).unwrap_err();
+        let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
 
         assert!(error.to_string().contains("range"), "{error}");
     }
@@ -248,7 +271,7 @@ mod tests {
             "charge_ticks": 30
         });
 
-        let error = serde_json::from_value::<RifleDef>(value)
+        let error = serde_json::from_value::<FirearmDef>(value)
             .expect_err("damage belongs to the round, not the weapon");
 
         assert!(error.to_string().contains("damage"), "{error}");
@@ -259,7 +282,7 @@ mod tests {
         let mut value = valid();
         value.as_object_mut().unwrap().remove("charge_ticks");
 
-        let error = serde_json::from_value::<RifleDef>(value).unwrap_err();
+        let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
 
         assert!(error.to_string().contains("charge_ticks"), "{error}");
     }
@@ -269,7 +292,7 @@ mod tests {
         let mut value = valid();
         value.as_object_mut().unwrap().remove("well");
 
-        let error = serde_json::from_value::<RifleDef>(value).unwrap_err();
+        let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
 
         assert!(error.to_string().contains("well"), "{error}");
     }
@@ -279,7 +302,7 @@ mod tests {
         let mut value = valid();
         value["magazine_capacity"] = json!(30);
 
-        let error = serde_json::from_value::<RifleDef>(value).unwrap_err();
+        let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
 
         assert!(error.to_string().contains("magazine_capacity"), "{error}");
     }
@@ -289,7 +312,7 @@ mod tests {
         let mut value = valid();
         value["fire"] = json!("burst");
 
-        let error = serde_json::from_value::<RifleDef>(value).unwrap_err();
+        let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
 
         assert!(error.to_string().contains("burst"), "{error}");
     }
@@ -299,7 +322,7 @@ mod tests {
         let mut value = valid();
         value["dammage"] = json!(20);
 
-        let error = serde_json::from_value::<RifleDef>(value).unwrap_err();
+        let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
 
         assert!(error.to_string().contains("dammage"), "{error}");
     }

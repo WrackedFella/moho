@@ -21,7 +21,7 @@ use moho_render_api::{
 use moho_renderer::{
     EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
 };
-use searchlight_rules::{Grade, GravityScale, Lean, LeanSide, Source};
+use searchlight_rules::prelude::*;
 use winit::event::WindowEvent;
 use winit::window::{CursorGrabMode, Window};
 
@@ -109,6 +109,9 @@ const STRIP_COLOR: [u8; 4] = [220, 220, 220, 230];
 /// The load icon's distance from the bottom left corner, in logical points. It is drawn at the
 /// strip's size.
 const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
+/// The stance marker's distance from the bottom left corner, in logical points: level with the
+/// load icon and clear of its text. It is drawn at the strip's size.
+const STANCE_MARKER_OFFSET: [f32; 2] = [110.0, -24.0];
 /// The size of a weight line under a list, in logical points.
 const WEIGHT_SIZE: f32 = 18.0;
 /// The distance from the bottom edge to the bottom of the lowest weight line, and between
@@ -125,6 +128,18 @@ fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
     }
 }
 
+/// The HUD marker naming `stance`, beside the load icon.
+fn stance_marker(stance: Stance) -> ScreenText {
+    ScreenText {
+        text: hud::stance_text(stance).to_owned(),
+        anchor: Anchor::BottomLeft,
+        offset: STANCE_MARKER_OFFSET,
+        size: STRIP_SIZE,
+        color: STRIP_COLOR,
+        clip: None,
+    }
+}
+
 /// The load line the inventory screen shows for `sheet`.
 fn header_of(sheet: &CarrySheet) -> inventory::LoadHeader {
     inventory::load_header(sheet.load_kg, sheet.capacity, sheet.thresholds())
@@ -132,9 +147,10 @@ fn header_of(sheet: &CarrySheet) -> inventory::LoadHeader {
 
 /// The horizontal centre of list `index` of the inventory screen's `count` lists, in points from
 /// the window's centre, mirroring the layout of `moho_ui_shell::lists`. The loot screen's two
-/// lists are both grids; the gear screen's third is the only grid of its three. A grid is
-/// `GRID_WIDTH` cells of the shell's largest cell size across, which the screens fit in at the
-/// 1280 points the screen is designed for.
+/// lists are both grids; the gear screen's last is the only grid of its four. A grid is
+/// `GRID_WIDTH` cells of the shell's largest cell size across, which the shell shrinks on a
+/// window too narrow for it. The centre of the gear screen's last list does not move with the
+/// cell size, so the weight lines under it hold at any window size.
 fn list_centre_x(index: usize, count: usize) -> f32 {
     const LIST_WIDTH: f32 = 320.0;
     const LIST_GAP: f32 = 64.0;
@@ -163,6 +179,7 @@ fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> 
         ],
         size: WEIGHT_SIZE,
         color: PROMPT_COLOR,
+        clip: None,
     }
 }
 
@@ -575,6 +592,26 @@ struct HeldStage {
     palette: Vec<Affine3A>,
 }
 
+/// The sound file each kind of callout plays, where one is set.
+#[derive(Debug, Default)]
+struct CalloutSounds {
+    leader_down: Option<PathBuf>,
+}
+
+impl CalloutSounds {
+    fn set(&mut self, kind: CalloutKind, path: &Path) {
+        match kind {
+            CalloutKind::LeaderDown => self.leader_down = Some(path.to_owned()),
+        }
+    }
+
+    fn path(&self, kind: CalloutKind) -> Option<&Path> {
+        match kind {
+            CalloutKind::LeaderDown => self.leader_down.as_deref(),
+        }
+    }
+}
+
 /// Everything drawn or heard; the sim knows nothing of it.
 #[derive(Debug)]
 struct Stage {
@@ -606,8 +643,11 @@ struct Stage {
     /// Vertical field of view in degrees of every scene drawn.
     fov_degrees: f32,
     shot_sound: Option<PathBuf>,
+    callout_sounds: CalloutSounds,
     window: Option<Arc<Window>>,
     status: String,
+    /// The display name of the weapon in hand, which a dry click names.
+    weapon_name: String,
     title: String,
     shell: Arc<Mutex<UiShell<ConsoleCommand, MenuAction>>>,
     /// Whether the cursor is captured for mouse look.
@@ -726,8 +766,10 @@ impl Stage {
             crosshair: Arc::new(Mutex::new(Crosshair::default())),
             fov_degrees: FOV_DEGREES,
             shot_sound: None,
+            callout_sounds: CalloutSounds::default(),
             window: None,
             status: String::new(),
+            weapon_name: String::new(),
             title: String::new(),
             shell: Arc::new(Mutex::new(UiShell::new(
                 console_commands::console(&BTreeMap::new()).0,
@@ -822,7 +864,7 @@ impl Stage {
             animator,
             drawn,
             sim.held_body_tuning(),
-            sim.lean_tuning(),
+            &sim.lean_view_tuning(),
         );
         let world = self.scene.world_meshes_mut();
         if sim.is_standing() {
@@ -921,7 +963,7 @@ impl Stage {
     }
 
     fn react(&mut self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
-        if let Some(text) = hud::status_text(feedback) {
+        if let Some(text) = hud::status_text(feedback, &self.weapon_name) {
             self.status = text;
         }
         match feedback {
@@ -944,6 +986,7 @@ impl Stage {
                     );
                 }
             }
+            Feedback::Callout { .. } => self.play_callout(feedback, audio),
             Feedback::Impact { point, normal } => {
                 let style = impact_style(self.impact_material);
                 self.scene
@@ -1117,6 +1160,29 @@ impl Stage {
         }
     }
 
+    /// The sound for a callout, positioned at the caller; `None` for any other feedback or when
+    /// no file is set for its kind.
+    fn callout_sound(&self, feedback: &Feedback) -> Option<moho_audio::AudioSource> {
+        let Feedback::Callout { kind, from } = feedback else {
+            return None;
+        };
+        let path = self.callout_sounds.path(*kind)?;
+        Some(
+            moho_audio::AudioSource::new(path)
+                .with_volume(SHOT_VOLUME)
+                .with_position(from.to_array()),
+        )
+    }
+
+    fn play_callout(&self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
+        let (Some(audio), Some(source)) = (audio, self.callout_sound(feedback)) else {
+            return;
+        };
+        if let Err(error) = audio.play_audio_source(&source) {
+            tracing::warn!(%error, path = source.path(), "callout could not be played");
+        }
+    }
+
     fn play_shot(&self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
         let (Some(audio), Some(source)) = (audio, self.shot_sound(feedback)) else {
             return;
@@ -1252,6 +1318,9 @@ pub struct SearchlightGame {
     previous: CharacterState,
     /// The player's lean as the tick before the last left it, blended like `previous`.
     previous_lean: Lean,
+    /// The lean tuning the view read as the tick before the last left it, blended like
+    /// `previous_lean`.
+    previous_lean_view: LeanTuning,
     /// The side the last command held a lean toward, for the most-recent-press rule.
     lean_side: Option<LeanSide>,
     /// Whether the window has focus; look is sampled only while it does.
@@ -1297,9 +1366,12 @@ pub struct SearchlightGame {
     pending_settings: Option<EngineSettings>,
     /// The move the inventory screen asked for since the last tick, sent with the next command.
     queued_inventory: Option<InventoryCommand>,
-    /// How many items the inventory held when the screen's lists were last built. Rows are
-    /// indices, so a shorter inventory shifts them and a pick held on one would aim at another.
-    shown_inventory_len: usize,
+    /// The inventory as it was when the screen's lists were last built. Rows are indices, so a
+    /// tick that changes the inventory under them (a box emptied, a reload's ejected magazine
+    /// appended) can shift them, and a pick on a stale row would aim at another item. A pick is
+    /// dropped while the live inventory differs from this; a shorter live one also ends a held
+    /// `Load` pick.
+    shown_inventory: Vec<searchlight_rules::Item>,
     /// The bindings being edited while the Controls page is open.
     controls: Option<ControlsDraft>,
     /// The action whose details the Controls page shows; at most one.
@@ -1316,12 +1388,14 @@ impl SearchlightGame {
     /// A game ticking `mode` with commands sampled from `input`.
     pub fn new(mode: ArenaMode, input: ActionMap<SearchlightAction>) -> Self {
         let previous = mode.sim().player();
+        let previous_lean_view = mode.sim().lean_view_tuning();
         Self {
             screen: Screen::Playing,
             mode,
             input,
             previous,
             previous_lean: Lean::default(),
+            previous_lean_view,
             lean_side: None,
             focused: true,
             stage: Stage::new(),
@@ -1342,7 +1416,7 @@ impl SearchlightGame {
             flip_window_pending: false,
             pending_settings: None,
             queued_inventory: None,
-            shown_inventory_len: 0,
+            shown_inventory: Vec::new(),
             controls: None,
             open_action: None,
             refused: None,
@@ -1413,11 +1487,12 @@ impl SearchlightGame {
                     sim.item_def(id)
                 })
             }
-            None => inventory::gear_lists_loading(
+            None => inventory::gear_lists_in_hand(
                 sim.loadout(),
                 weapon,
                 |id| sim.item_def(id),
                 sim.loading(),
+                sim.is_reloading(),
             ),
         }
     }
@@ -1452,7 +1527,7 @@ impl SearchlightGame {
     fn open_inventory(&mut self) {
         self.screen = Screen::Inventory;
         let lists = self.inventory_lists();
-        self.shown_inventory_len = self.mode.sim().loadout().inventory().len();
+        self.shown_inventory = self.mode.sim().loadout().inventory().to_vec();
         self.stage.shell().menu_mut().push_lists(lists);
         self.hand_input_to_screen();
     }
@@ -1474,47 +1549,78 @@ impl SearchlightGame {
         self.stage.release_cursor();
     }
 
-    /// Queues the move of row `row` of list `from` onto list `to` for the next tick. One move is
-    /// sent per tick: a second request before it is sent is dropped, as is one that names worn
-    /// equipment or a row that is gone.
+    /// Queues what dropping row `row` of list `from` onto list `to` means, for the next tick: a
+    /// move, or on the Weapons list a hand reload that may instead say on the status line why it
+    /// cannot be. One command is sent per tick: a second request before it is sent is dropped,
+    /// as is one that names worn equipment or a row that is gone.
     fn queue_move(&mut self, row: u32, from: ListId, to: ListId) {
+        if !self.can_queue_pick("move") {
+            return;
+        }
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
-        let Some(source) = inventory::source_of(
-            from,
-            row,
+        let drop = inventory::drop_command(
             sim.loadout(),
             sim.looted_remains(),
             sim.weapon_item(),
             |id| sim.item_def(id),
-        ) else {
-            tracing::debug!(
-                list = from.0,
+            (from, row),
+            to,
+        );
+        match drop {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(Some(status)) => self.stage.status = status.to_owned(),
+            Err(None) => tracing::debug!(
+                from = from.0,
                 row,
-                "inventory move dropped: nothing movable there"
-            );
-            return;
-        };
-        let Some(place) = inventory::place_of(to) else {
-            tracing::debug!(
-                list = to.0,
-                "inventory move dropped: nothing drops on that list"
-            );
-            return;
-        };
-        if let Some(pending) = self.queued_inventory {
-            tracing::debug!(
-                ?pending,
-                ?source,
-                ?place,
-                "inventory move dropped: one is already queued"
-            );
+                to = to.0,
+                "inventory move dropped: nothing movable there, or nothing drops on that list"
+            ),
+        }
+    }
+
+    /// Queues the move of the magazine on row `row` of list `list` to a free slot, or says on the
+    /// status line why it cannot be. One command is sent per tick and a second request before it
+    /// is sent is dropped.
+    fn queue_put_in_slot(&mut self, row: u32, list: ListId) {
+        if !self.can_queue_pick("put in a slot") {
             return;
         }
-        self.queued_inventory = Some(InventoryCommand::Move {
-            from: source,
-            to: place,
-        });
+        let sim = self.mode.sim();
+        let row = usize::try_from(row).expect("a row index fits usize");
+        let put = inventory::put_in_slot_command(
+            sim.loadout(),
+            sim.looted_remains(),
+            sim.weapon_item(),
+            |id| sim.item_def(id),
+            (list, row),
+        );
+        match put {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => self.stage.status = status.to_owned(),
+        }
+    }
+
+    /// Queues putting the weapon on row `row` of list `list` in a free slot, or says on the status
+    /// line why it cannot be. One command is sent per tick and a second request before it is sent
+    /// is dropped.
+    fn queue_equip(&mut self, row: u32, list: ListId) {
+        if !self.can_queue_pick("equip") {
+            return;
+        }
+        let sim = self.mode.sim();
+        let row = usize::try_from(row).expect("a row index fits usize");
+        let equip = inventory::equip_command(
+            sim.loadout(),
+            sim.looted_remains(),
+            sim.weapon_item(),
+            (list, row),
+            |id| sim.item_def(id),
+        );
+        match equip {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => self.stage.status = status.to_owned(),
+        }
     }
 
     /// Queues the wearing of row `row` of the inventory list for the next tick. Like a move, one
@@ -1542,6 +1648,24 @@ impl SearchlightGame {
         self.queued_inventory = Some(InventoryCommand::Wear { from });
     }
 
+    /// Whether a pick on the inventory screen (`what` names it for the log) may queue a command:
+    /// none is already queued, and no tick since the last frame has changed the inventory under
+    /// the rows shown (a box emptied, say), which would point the pick at another item.
+    fn can_queue_pick(&self, what: &'static str) -> bool {
+        if let Some(pending) = self.queued_inventory {
+            tracing::debug!(?pending, what, "pick dropped: one is already queued");
+            return false;
+        }
+        if self.mode.sim().loadout().inventory() != self.shown_inventory {
+            tracing::debug!(
+                what,
+                "pick dropped: the inventory changed since its rows were shown"
+            );
+            return false;
+        }
+        true
+    }
+
     /// Queues the loading of the magazine on row `row` of list `list` from the box on row
     /// `target`, for the next tick, or says on the status line why it cannot be. Like a move, one
     /// command is sent per tick and a second request before it is sent is dropped.
@@ -1549,16 +1673,10 @@ impl SearchlightGame {
         let MenuAction::Item(boxed) = target.item else {
             return;
         };
-        if let Some(pending) = self.queued_inventory {
-            tracing::debug!(?pending, "load dropped: one is already queued");
+        if !self.can_queue_pick("load") {
             return;
         }
         let sim = self.mode.sim();
-        // A tick between the last frame and this pick may have emptied a box and shifted the rows.
-        if sim.loadout().inventory().len() != self.shown_inventory_len {
-            tracing::debug!("load dropped: the inventory changed since its rows were shown");
-            return;
-        }
         let row = |row: u32| usize::try_from(row).expect("a row index fits usize");
         match inventory::load_command(
             sim.loadout(),
@@ -1680,6 +1798,18 @@ impl SearchlightGame {
                     list,
                     ..
                 } => self.queue_wear(row, list),
+                MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(inventory::ItemAction::PutInSlot),
+                    item: MenuAction::Item(row),
+                    list,
+                    ..
+                } => self.queue_put_in_slot(row, list),
+                MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(inventory::ItemAction::Equip),
+                    item: MenuAction::Item(row),
+                    list,
+                    ..
+                } => self.queue_equip(row, list),
                 MenuEvent::ActionPicked {
                     action: MenuAction::ItemAction(inventory::ItemAction::Load),
                     item: MenuAction::Item(row),
@@ -2062,7 +2192,8 @@ impl SearchlightGame {
     }
 
     /// Shows the game's screen text: the prompt of the control in reach below the crosshair, and
-    /// the rig strip while it is up. Only while playing and alive; otherwise shows none. `lists`
+    /// the rig strip while it is up, and the stance marker beside the load icon. Only while
+    /// playing and alive; otherwise shows none. `lists`
     /// is how many lists the inventory screen was just built with, which the weight lines sit
     /// under.
     fn refresh_screen_texts(&mut self, dead: bool, lists: usize) {
@@ -2102,6 +2233,7 @@ impl SearchlightGame {
                 offset: [0.0, PROMPT_OFFSET_Y],
                 size: PROMPT_SIZE,
                 color: PROMPT_COLOR,
+                clip: None,
             })
             .into_iter()
             .collect();
@@ -2113,7 +2245,11 @@ impl SearchlightGame {
                 offset: LOAD_ICON_OFFSET,
                 size: STRIP_SIZE,
                 color: load_icon_color(hud::load_icon(sheet.state)),
+                clip: None,
             });
+        }
+        if live {
+            texts.push(stance_marker(sim.player_stance()));
         }
         if let Some(sheet) = sheet
             .as_ref()
@@ -2133,6 +2269,7 @@ impl SearchlightGame {
                 offset: [0.0, STRIP_OFFSET_Y],
                 size: STRIP_SIZE,
                 color: STRIP_COLOR,
+                clip: None,
             });
         }
         if let Err(error) = self.stage.shell().set_texts(texts) {
@@ -2151,6 +2288,13 @@ impl SearchlightGame {
     #[must_use]
     pub fn with_shot_sound(mut self, path: &Path) -> Self {
         self.stage.shot_sound = Some(path.to_owned());
+        self
+    }
+
+    /// Plays the sound file at `path` for every callout of `kind`, from the caller's position.
+    #[must_use]
+    pub fn with_callout_sound(mut self, kind: CalloutKind, path: &Path) -> Self {
+        self.stage.callout_sounds.set(kind, path);
         self
     }
 
@@ -2193,7 +2337,13 @@ impl SearchlightGame {
             alpha,
             (turn_yaw, turn_pitch + kick),
         );
-        let tuning = sim.lean_tuning();
+        let now = sim.lean_view_tuning();
+        let tuning = LeanTuning {
+            shift: self.previous_lean_view.shift
+                + alpha * (now.shift - self.previous_lean_view.shift),
+            roll: self.previous_lean_view.roll + alpha * (now.roll - self.previous_lean_view.roll),
+            ..now
+        };
         let from = self.previous_lean.amount();
         let amount = from + alpha * (sim.player_lean().amount() - from);
         let yaw = view.forward.x.atan2(view.forward.z);
@@ -2381,6 +2531,7 @@ impl Game for SearchlightGame {
     fn tick(&mut self, ctx: &mut TickContext<'_>, command: &SearchlightCommand) {
         self.previous = self.mode.sim().player();
         self.previous_lean = self.mode.sim().player_lean();
+        self.previous_lean_view = self.mode.sim().lean_view_tuning();
         self.previous_kick = self.mode.sim().player_kick();
         let was_dead = self.mode.sim().player_body().is_dead();
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
@@ -2402,6 +2553,7 @@ impl Game for SearchlightGame {
         if was_dead && !self.mode.sim().player_body().is_dead() {
             self.previous = self.mode.sim().player();
             self.previous_lean = self.mode.sim().player_lean();
+            self.previous_lean_view = self.mode.sim().lean_view_tuning();
             self.previous_bob = Bob::REST;
             self.previous_kick = self.mode.sim().player_kick();
             self.bob = Bob::REST;
@@ -2497,6 +2649,7 @@ impl Game for SearchlightGame {
             });
             self.window_mode_applied(mode);
         }
+        self.stage.weapon_name = self.mode.sim().held_weapon_name().to_owned();
         for feedback in feedback {
             if let Feedback::PlayerHit { from, .. } = feedback {
                 let player = self.mode.sim().player();
@@ -2516,12 +2669,12 @@ impl Game for SearchlightGame {
         let mut inventory_list_count = 0;
         if self.screen == Screen::Inventory {
             let mut lists = self.inventory_lists();
-            let len = self.mode.sim().loadout().inventory().len();
-            if len < self.shown_inventory_len {
+            let live = self.mode.sim().loadout().inventory().to_vec();
+            if live.len() < self.shown_inventory.len() {
                 // Showing the rows without `Load` ends a pick held on a row that has moved.
                 inventory::remove_load_actions(&mut lists);
             }
-            self.shown_inventory_len = len;
+            self.shown_inventory = live;
             inventory_list_count = lists.lists.len();
             self.stage.shell().menu_mut().set_lists(lists);
         }
@@ -2569,7 +2722,6 @@ mod tests {
         WaveScore, arena_with, arena_with_controls, mag, press, rifle_from, test_config,
         wave_tuning,
     };
-    use searchlight_rules::{Grade, LeanSide};
 
     #[test]
     fn a_title_line_without_waves_has_no_wave() {
@@ -2724,6 +2876,64 @@ mod tests {
 
         assert!(own.is_none(), "{own:?}");
         assert!(enemy.is_none(), "{enemy:?}");
+    }
+
+    fn leader_down_at(from: Vec3) -> Feedback {
+        Feedback::Callout {
+            kind: CalloutKind::LeaderDown,
+            from,
+        }
+    }
+
+    #[test]
+    fn a_callout_plays_positioned_at_its_caller() {
+        let game = game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+        let from = Vec3::new(3.0, 1.6, -7.5);
+
+        let source = game
+            .stage
+            .callout_sound(&leader_down_at(from))
+            .expect("a callout with a file set has a sound");
+
+        assert_eq!(source.position(), Some(from.to_array()));
+        assert_eq!(source.path(), "leader_down.wav");
+        assert_eq!(*source.category(), moho_audio::AudioCategory::SoundEffect);
+        assert!(source.volume() > 0.0, "{}", source.volume());
+    }
+
+    #[test]
+    fn no_callout_file_plays_no_callout_sound() {
+        let stage = Stage::new();
+
+        let sound = stage.callout_sound(&leader_down_at(Vec3::ZERO));
+
+        assert!(sound.is_none(), "{sound:?}");
+    }
+
+    #[test]
+    fn only_callouts_have_a_callout_sound() {
+        let game = game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+
+        for feedback in [
+            Feedback::Fired,
+            Feedback::Dry,
+            enemy_shot_from(Vec3::new(0.0, 0.0, 10.0)),
+        ] {
+            let sound = game.stage.callout_sound(&feedback);
+
+            assert!(sound.is_none(), "{feedback:?}: {sound:?}");
+        }
+    }
+
+    #[test]
+    fn a_callout_is_not_a_shot() {
+        let mut game =
+            game().with_callout_sound(CalloutKind::LeaderDown, Path::new("leader_down.wav"));
+        game.stage.shot_sound = Some(shot_file().to_owned());
+
+        let as_a_shot = game.stage.shot_sound(&leader_down_at(Vec3::ZERO));
+
+        assert!(as_a_shot.is_none(), "{as_a_shot:?}");
     }
 
     #[test]
@@ -2980,6 +3190,57 @@ mod tests {
         assert!(
             (up.x - roll.sin()).abs() < 1e-3,
             "the view should roll {roll} rad left, up is {up:?}"
+        );
+    }
+
+    #[test]
+    fn the_drawn_view_of_a_prone_lean_shifts_0_2_m_and_rolls_6_degrees() {
+        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        config.move_settings.crouch_ticks = 18;
+        config.move_settings.prone_ticks = 42;
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            config,
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let lie_down = SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &lie_down);
+        for _ in 0..120 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        let lean_right = SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &lean_right);
+        }
+        assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
+        assert!(game.sim().player_lean().amount() > 0.99);
+        let mut renderer = SettingsRenderer::default();
+
+        let view = draw_frame(&mut game, &mut renderer);
+
+        let at_rest = {
+            let player = game.sim().player();
+            player.eye_position()
+        };
+        let eye = view.inverse().w_axis.truncate();
+        assert!(
+            (eye.x - at_rest.x + 0.2).abs() < 1e-3,
+            "the eye should sit 0.2 m right, at {eye:?} from {at_rest:?}"
+        );
+        assert!((eye.y - at_rest.y).abs() < 1e-3 && (eye.z - at_rest.z).abs() < 1e-3);
+        let up = view.transpose().col(1).truncate();
+        assert!(
+            (up.x + 6.0_f32.to_radians().sin()).abs() < 1e-3,
+            "the view should roll 6 degrees right, up is {up:?}"
         );
     }
 
@@ -4256,12 +4517,22 @@ mod tests {
             offset: LOAD_ICON_OFFSET,
             size: STRIP_SIZE,
             color: load_icon_color(icon),
+            clip: None,
         }
     }
 
     /// What a fresh shell paints for `texts`, drawn on a twin game's shell so the glyph atlas
     /// history matches a game that painted nothing before.
-    fn painted_texts(texts: Vec<ScreenText>) -> Option<Vec<UiMesh>> {
+    ///
+    /// A living player in play always has a stance marker right after the load icon. When
+    /// `texts` holds the load icon but no stance marker, the standing one is added after it.
+    fn painted_texts(mut texts: Vec<ScreenText>) -> Option<Vec<UiMesh>> {
+        let has_marker = texts.iter().any(|t| t.offset == STANCE_MARKER_OFFSET);
+        if let Some(load) = texts.iter().position(|t| t.offset == LOAD_ICON_OFFSET)
+            && !has_marker
+        {
+            texts.insert(load + 1, stance_marker(Stance::Standing));
+        }
         let twin = game_with_controls(&[]);
         twin.stage
             .shell()
@@ -4271,16 +4542,17 @@ mod tests {
         frame.map(|frame| frame.meshes)
     }
 
-    /// Whether one more frame of `game` paints anything beyond the load icon a living player
-    /// in play always has.
+    /// Whether one more frame of `game` paints anything beyond the load icon and stance marker a
+    /// living player in play always has.
     fn prompt_shows(game: &mut SearchlightGame) -> bool {
         let live = game.screen == Screen::Playing && !game.sim().player_body().is_dead();
         let icon = game.load_icon();
         let paint = painted(game);
         if live {
+            let marker = stance_marker(game.sim().player_stance());
             game.stage
                 .shell()
-                .set_texts(vec![load_text(icon)])
+                .set_texts(vec![load_text(icon), marker])
                 .expect("a valid load icon");
             let load_only = game.stage.shell().ui_frame([800, 600]);
             paint != load_only.map(|frame| frame.meshes)
@@ -4383,6 +4655,7 @@ mod tests {
                 offset: [0.0, PROMPT_OFFSET_Y],
                 size: PROMPT_SIZE,
                 color: PROMPT_COLOR,
+                clip: None,
             },
             load_text(hud::LoadIcon::White),
         ])
@@ -4425,7 +4698,8 @@ mod tests {
     }
 
     /// Ticks `game` through a whole reload, then draws the frame that sees it finish. The
-    /// rig is left holding the ejected empty magazine in slot 0 and two full ones.
+    /// rig is left with slot 0 free and two full magazines; the ejected empty one is in the
+    /// inventory.
     fn finish_a_reload(game: &mut SearchlightGame, clock: &mut GameClock) {
         let reload = SearchlightCommand {
             reload: true,
@@ -4492,6 +4766,7 @@ mod tests {
                 offset: [0.0, STRIP_OFFSET_Y],
                 size: STRIP_SIZE,
                 color: STRIP_COLOR,
+                clip: None,
             },
         ])
     }
@@ -8355,7 +8630,7 @@ mod tests {
             &mut game,
             &mut ctx,
             SearchlightAction::Reload,
-            Input::Key(Key::Z),
+            Input::Key(Key::V),
         );
         let staged = control_row(&game, SearchlightAction::Reload).0;
 
@@ -8366,10 +8641,10 @@ mod tests {
         let reopened = control_row(&game, SearchlightAction::Reload).0;
         game.enter_play();
         let reload_on_t = reloads(tap(&mut game, &mut ctx, KEY_T));
-        let reload_on_z = reloads(tap(&mut game, &mut ctx, Input::Key(Key::Z)));
+        let reload_on_z = reloads(tap(&mut game, &mut ctx, Input::Key(Key::V)));
         let reload_on_r = reloads(tap(&mut game, &mut ctx, KEY_R));
 
-        assert_eq!(staged, [Some(Binding::key(Key::Z)), None]);
+        assert_eq!(staged, [Some(Binding::key(Key::V)), None]);
         assert_eq!(reopened, [Some(Binding::key(Key::T)), None]);
         assert!(reload_on_t, "the applied T still reloads");
         assert!(!reload_on_z && !reload_on_r);
@@ -8623,7 +8898,6 @@ mod tests {
     }
 
     use moho_ui_shell::ListId;
-    use searchlight_rules::{Item, Place, Remains, Source};
 
     /// A game whose one enemy lies dead 1.5 m ahead of the player carrying one magazine, the
     /// view tilted onto it and the use key not yet pressed.
@@ -9031,7 +9305,7 @@ mod tests {
         let after_ids = list_ids_on_top(&game);
         game.route_input(&mut ctx, Input::Key(Key::Escape), true, false);
 
-        assert_eq!(before, Some(3), "the gear screen while no body is open");
+        assert_eq!(before, Some(4), "the gear screen while no body is open");
         assert_eq!(after, Some(2), "the one screen became the loot screen");
         assert_eq!(after_ids, Some(vec![BODY, INVENTORY]));
         assert_eq!(game.screen, Screen::Playing);
@@ -9055,7 +9329,7 @@ mod tests {
 
     #[test]
     fn the_inventory_key_opens_the_gear_screen_even_beside_a_body() {
-        use crate::inventory::{EQUIPMENT, INVENTORY, MAGAZINE_SLOTS};
+        use crate::inventory::{EQUIPMENT, HANDS, INVENTORY, MAGAZINE_SLOTS};
 
         let (mut game, _clock) = game_beside_a_body();
         let events_clock = GameClock::default();
@@ -9069,7 +9343,7 @@ mod tests {
         assert_eq!(game.screen, Screen::Inventory);
         assert_eq!(
             list_ids_on_top(&game),
-            Some(vec![EQUIPMENT, MAGAZINE_SLOTS, INVENTORY])
+            Some(vec![HANDS, EQUIPMENT, MAGAZINE_SLOTS, INVENTORY])
         );
     }
 
@@ -9178,6 +9452,93 @@ mod tests {
     }
 
     #[test]
+    fn the_hud_paints_the_stance_marker_for_the_sims_stance() {
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let prone = SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+        let expected = [
+            (SearchlightCommand::default(), Stance::Standing),
+            (crouch, Stance::Crouched),
+            (prone, Stance::Prone),
+        ];
+        let mut paints = Vec::new();
+
+        for (command, stance) in expected {
+            let mut game = game_carrying(0.0);
+            let mut clock = GameClock::default();
+            tick_with(&mut game, &mut clock, &command);
+
+            let paint = painted(&mut game);
+
+            assert_eq!(game.sim().player_stance(), stance);
+            assert_eq!(
+                paint,
+                painted_texts(vec![load_text(hud::LoadIcon::White), stance_marker(stance)]),
+                "{stance:?}"
+            );
+            paints.push(paint);
+        }
+        assert_ne!(paints[0], paints[1], "standing and crouched paint alike");
+        assert_ne!(paints[1], paints[2], "crouched and prone paint alike");
+        assert_ne!(paints[0], paints[2], "standing and prone paint alike");
+    }
+
+    fn stance_markers_painted(texts: &[PaintedText]) -> Vec<&str> {
+        [Stance::Standing, Stance::Crouched, Stance::Prone]
+            .map(hud::stance_text)
+            .into_iter()
+            .filter(|word| is_painted(texts, word))
+            .collect()
+    }
+
+    #[test]
+    fn the_hud_paints_no_stance_marker_for_a_dead_player() {
+        let (mut dead, _) = game_with_a_player_dead_away_from_the_spawn();
+        let mut living = game_carrying(0.0);
+
+        let dead_texts = texts_painted_at(&mut dead, [800.0, 600.0]);
+        let living_texts = texts_painted_at(&mut living, [800.0, 600.0]);
+
+        assert_eq!(dead.screen, Screen::Playing);
+        assert_eq!(stance_markers_painted(&living_texts), ["STAND"]);
+        assert_eq!(stance_markers_painted(&dead_texts), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn the_hud_paints_no_stance_marker_on_the_gear_or_pause_screens() {
+        let mut gear = game_carrying(0.0);
+        open_gear_screen(&mut gear);
+        let mut paused = game_carrying(0.0);
+        paused.pause();
+
+        let gear_texts = texts_painted_at(&mut gear, [800.0, 600.0]);
+        let paused_texts = texts_painted_at(&mut paused, [800.0, 600.0]);
+
+        assert_eq!(paused.screen, Screen::Paused);
+        assert_eq!(stance_markers_painted(&gear_texts), Vec::<&str>::new());
+        assert_eq!(stance_markers_painted(&paused_texts), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn the_stance_marker_sits_level_with_the_load_icon_and_past_its_text() {
+        let [load_x, load_y] = LOAD_ICON_OFFSET;
+        let [stance_x, stance_y] = STANCE_MARKER_OFFSET;
+
+        let load_width = "LOAD".len() as f32 * STRIP_SIZE;
+
+        assert_eq!(stance_y, load_y, "level with the load icon");
+        assert!(
+            stance_x >= load_x + load_width,
+            "the marker starts past the load text"
+        );
+    }
+
+    #[test]
     fn the_open_inventory_paints_the_load_header_with_the_threshold_marks() {
         let mut game = game_carrying(20.0);
         let playing = texts_painted_at(&mut game, [1280.0, 720.0]);
@@ -9196,7 +9557,7 @@ mod tests {
         for line in [load, marks] {
             let centre = line.rect.center().x - 640.0;
             assert!(
-                (centre - list_centre_x(2, 3)).abs() <= 1.0,
+                (centre - list_centre_x(3, 4)).abs() <= 1.0,
                 "{:?} is centred {centre} from the middle, not under the Inventory list",
                 line.text
             );
@@ -9284,7 +9645,6 @@ mod tests {
     /// `carried_kg` of ballast against 30 kg of capacity.
     fn weighed_loot_config(body_kg: f32, carried_kg: f32) -> crate::sim::SimConfig {
         use crate::test_support::{named, weighing};
-        use searchlight_rules::ItemId;
 
         let mut config =
             crate::test_support::carrying(test_config(rifle_from(mag(30, 30)), vec![]), carried_kg);
@@ -9452,7 +9812,6 @@ mod tests {
     fn taking_every_item_leaves_the_body_at_zero_and_raises_the_load_by_the_remains_weight() {
         use crate::inventory::{BODY, INVENTORY};
         use crate::test_support::{named, weighing};
-        use searchlight_rules::ItemId;
 
         let mut config = weighed_loot_config(1.5, 10.0);
         config.enemy_remains = Remains {
@@ -9538,6 +9897,12 @@ mod tests {
                 let texts = texts_painted_at(game, size);
 
                 for (index, title) in titles.iter().enumerate() {
+                    // The shell shrinks a grid's cells with the window, so a list before a grid
+                    // is where `list_centre_x` says only at the full cell size; the last list,
+                    // which the weight lines sit under, is where it says at any size.
+                    if screen == "gear" && index + 1 < titles.len() && size[0] < 1920.0 {
+                        continue;
+                    }
                     let centre = text_named(&texts, title).rect.center().x - size[0] / 2.0;
                     let expected = list_centre_x(index, titles.len());
                     assert!(
@@ -10440,7 +10805,6 @@ mod tests {
     #[test]
     fn picking_wear_on_a_gear_screen_rig_row_queues_a_wear() {
         use crate::inventory::INVENTORY;
-        use searchlight_rules::{ItemClass, ItemDef, ItemId, ItemKind};
 
         let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
         config.carry.items.insert(
@@ -10578,6 +10942,448 @@ mod tests {
 
         assert_eq!(command.inventory, None);
         assert_eq!(game.stage.status, "Wrong caliber");
+    }
+
+    /// A game on the gear screen over `config`, with the focus on the inventory list's first row.
+    fn gear_screen_over(config: crate::sim::SimConfig) -> (SearchlightGame, GameClock) {
+        use crate::inventory::INVENTORY;
+
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            config,
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::default();
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        game.route_input(&mut ctx, TAB, true, false);
+        game.route_input(&mut ctx, TAB, false, false);
+        assert_eq!(game.screen, Screen::Inventory);
+        let inventory_at = position_of(&game, INVENTORY);
+        tap_keys(&mut game, &mut ctx, &vec![Key::ArrowRight; inventory_at]);
+        (game, clock)
+    }
+
+    /// A gear-screen config whose rig has `slots` free rifle-well slots and whose inventory holds
+    /// `inventory`.
+    fn config_with_free_slots(slots: u32, inventory: Vec<Item>) -> crate::sim::SimConfig {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.loadout = searchlight_rules::Loadout::new(
+            rifle_from(mag(30, 30)),
+            searchlight_rules::Rig::new(
+                searchlight_rules::ItemId::new("test_rig"),
+                &crate::test_support::rig_spec(slots),
+            ),
+        )
+        .with_inventory(inventory);
+        config
+    }
+
+    #[test]
+    fn dropping_a_magazine_on_the_hands_queues_a_hand_reload() {
+        use crate::inventory::{HANDS, INVENTORY};
+
+        let (mut game, _clock) =
+            gear_screen_over(config_with_free_slots(0, vec![Item::Magazine(mag(30, 17))]));
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        let focus = position_of(&game, INVENTORY);
+        assert_eq!(
+            list_ids_on_top(&game).and_then(|ids| ids.first().copied()),
+            Some(HANDS),
+            "the Hands list is first on the gear screen"
+        );
+
+        move_first_row(&mut game, &mut ctx, focus, INVENTORY, HANDS);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::HandReload {
+                from: Source::Inventory(0)
+            })
+        );
+        assert_eq!(game.stage.status, "");
+    }
+
+    #[test]
+    fn dropping_a_bandage_on_the_hands_says_so_and_queues_nothing() {
+        use crate::inventory::{HANDS, INVENTORY};
+
+        let bandage = Item::Other(searchlight_rules::ItemId::new("bandage"));
+        let (mut game, _clock) = gear_screen_over(config_with_free_slots(0, vec![bandage]));
+        let events_clock = GameClock::default();
+        let mut ctx = EventContext::new(&events_clock, None, None);
+        let focus = position_of(&game, INVENTORY);
+        assert_eq!(
+            list_ids_on_top(&game).and_then(|ids| ids.first().copied()),
+            Some(HANDS),
+            "the Hands list is first on the gear screen"
+        );
+
+        move_first_row(&mut game, &mut ctx, focus, INVENTORY, HANDS);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, "Not a magazine for this weapon");
+    }
+
+    #[test]
+    fn picking_put_in_a_slot_queues_a_move_to_the_slots() {
+        let (mut game, _clock) =
+            gear_screen_over(config_with_free_slots(1, vec![Item::Magazine(mag(30, 17))]));
+
+        gear_keys(&mut game, &[Key::Space, Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Move {
+                from: Source::Inventory(0),
+                to: Place::MagazineSlots,
+            })
+        );
+        assert_eq!(game.stage.status, "");
+    }
+
+    #[test]
+    fn picking_put_in_a_slot_with_no_free_slot_says_so_and_queues_nothing() {
+        let (mut game, _clock) =
+            gear_screen_over(config_with_free_slots(0, vec![Item::Magazine(mag(30, 17))]));
+
+        gear_keys(&mut game, &[Key::Space, Key::ArrowDown, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, "No free slot");
+    }
+
+    /// A submachine gun of item `test_smg`, a long gun, with a full 30-round magazine.
+    fn a_submachine_gun() -> searchlight_rules::Firearm {
+        use searchlight_rules::prelude::*;
+
+        let spec = MagazineSpec {
+            well: MagazineWell::new("smg"),
+            caliber: Caliber::new("test"),
+            slot: SlotKind::new("test"),
+            capacity: 30,
+        };
+        let magazine = Magazine::filled(
+            ItemId::new("smg_mag"),
+            &spec,
+            &ItemId::new("test_round"),
+            30,
+        )
+        .expect("the rounds fit the magazine");
+        Firearm::loaded(MagazineWell::new("smg"), magazine)
+            .expect("the magazine is of the gun's well")
+            .with_item(ItemId::new("test_smg"))
+    }
+
+    /// `config` knowing the item `test_smg` as a long gun of its own well.
+    fn knowing_the_submachine_gun(mut config: crate::sim::SimConfig) -> crate::sim::SimConfig {
+        use crate::test_support::{named, weighing};
+        use searchlight_rules::prelude::*;
+
+        let def = FirearmDef {
+            slot: WeaponSlotKind::LongGun,
+            draw_ticks: 5,
+            one_handed: false,
+            well: MagazineWell::new("smg"),
+            fire: FireBehaviour::SemiAuto,
+            cooldown_ticks: 2,
+            reload_ticks: 8,
+            charge_ticks: 0,
+            muzzle_velocity_factor: VelocityFactor::default(),
+            muzzle: MuzzleOffset::new(0.0, 0.0, 0.5).expect("a muzzle in range"),
+        };
+        let item = ItemDef {
+            class: ItemClass::Weapon,
+            kind: ItemKind::Weapon(def.clone()),
+            ..named("Submachine gun", weighing(0.0))
+        };
+        config.carry.items.insert(ItemId::new("test_smg"), item);
+        config
+            .carry
+            .items
+            .insert(ItemId::new("smg_mag"), named("SMG magazine", weighing(0.0)));
+        config.weapons.insert(ItemId::new("test_smg"), def);
+        config
+    }
+
+    #[test]
+    fn picking_equip_on_a_pack_weapon_queues_an_equip() {
+        let mut config = knowing_the_submachine_gun(config_with_free_slots(0, vec![]));
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut game, _clock) = gear_screen_over(config);
+
+        gear_keys(&mut game, &[Key::Space, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            })
+        );
+        assert_eq!(game.stage.status, "");
+    }
+
+    #[test]
+    fn picking_equip_with_no_free_slot_says_so_and_queues_nothing() {
+        let mut config = knowing_the_submachine_gun(config_with_free_slots(0, vec![]));
+        config.loadout = config
+            .loadout
+            .with_secondary(a_submachine_gun())
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut game, _clock) = gear_screen_over(config);
+
+        gear_keys(&mut game, &[Key::Space, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, "No free slot");
+    }
+
+    #[test]
+    fn picking_equip_on_a_bodys_weapon_or_a_pack_weapon_on_the_loot_screen_queues_an_equip() {
+        let mut config = knowing_the_submachine_gun(weighed_loot_config(1.0, 0.0));
+        config.enemy_remains = Remains {
+            carried: vec![Item::Weapon(a_submachine_gun())],
+            ..Remains::default()
+        };
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut from_the_body, _clock) = game_looting(config.clone());
+        let (mut from_the_pack, _clock) = game_looting(config);
+
+        gear_keys(&mut from_the_body, &[Key::Space, Key::Enter]);
+        gear_keys(
+            &mut from_the_pack,
+            &[Key::ArrowRight, Key::Space, Key::Enter],
+        );
+
+        assert_eq!(
+            from_the_body.command().inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::BodyCarried(0),
+            }),
+            "the body's weapon"
+        );
+        assert_eq!(
+            from_the_pack.command().inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            }),
+            "the pack's weapon, on the loot screen's own inventory list"
+        );
+    }
+
+    /// A gear-screen game with a free slot and the inventory [box of one round, empty magazine,
+    /// magazine of 5], the empty one loaded from the box up to the tick that empties the box. No
+    /// frame follows that tick, so the screen still shows the three old rows while the inventory
+    /// has two.
+    fn game_whose_rows_went_stale_when_a_box_emptied() -> (SearchlightGame, GameClock) {
+        use crate::test_support::{LOAD_TICKS, ammo_box, with_round_defs};
+
+        let inventory = vec![
+            ammo_box("test_round", 1),
+            Item::Magazine(mag(30, 0)),
+            Item::Magazine(mag(30, 5)),
+        ];
+        let (mut game, mut clock) =
+            gear_screen_over(with_round_defs(config_with_free_slots(1, inventory)));
+        gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowLeft, Key::Enter]);
+        for _ in 0..LOAD_TICKS {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        assert_eq!(game.sim().loadout().inventory().len(), 2, "the box emptied");
+        (game, clock)
+    }
+
+    #[test]
+    fn a_hand_reload_picked_on_a_row_that_went_stale_stages_nothing() {
+        use crate::inventory::{HANDS, INVENTORY};
+
+        let (mut game, mut clock) = game_whose_rows_went_stale_when_a_box_emptied();
+        let steps = position_of(&game, INVENTORY) - position_of(&game, HANDS);
+
+        gear_keys(
+            &mut game,
+            &[
+                vec![Key::Enter],
+                vec![Key::ArrowLeft; steps],
+                vec![Key::Enter],
+            ]
+            .concat(),
+        );
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+
+        assert_eq!(
+            command.inventory, None,
+            "the old row 0 is not what is there"
+        );
+        assert_eq!(game.sim().loadout().staged(), None);
+    }
+
+    #[test]
+    fn a_put_in_a_slot_picked_on_a_row_that_went_stale_moves_nothing() {
+        let (mut game, mut clock) = game_whose_rows_went_stale_when_a_box_emptied();
+        let before = game.sim().loadout().clone();
+
+        gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+
+        assert_eq!(
+            command.inventory, None,
+            "the old row 1 is not what is there"
+        );
+        assert_eq!(game.sim().loadout(), &before);
+    }
+
+    /// A gear-screen game with a free slot and the inventory [box of one round, empty magazine,
+    /// magazine of 5]. The magazine of 5 is hand-reloaded, then the empty one is loaded from the
+    /// box, timed so that on one tick, with no frame after it, the reload finishes (the ejected
+    /// magazine joins the end of the inventory) and the box empties (it leaves). The inventory
+    /// is two items long before and after, but the rows after the box have shifted. The focus is
+    /// on the box's row, the screen still shows [box, empty magazine loading].
+    fn game_whose_rows_shifted_at_the_same_length() -> (SearchlightGame, GameClock) {
+        use crate::inventory::{HANDS, INVENTORY};
+        use crate::test_support::{ammo_box, with_round_defs};
+
+        let inventory = vec![
+            ammo_box("test_round", 1),
+            Item::Magazine(mag(30, 0)),
+            Item::Magazine(mag(30, 5)),
+        ];
+        let (mut game, mut clock) =
+            gear_screen_over(with_round_defs(config_with_free_slots(1, inventory)));
+        let inventory_at = position_of(&game, INVENTORY);
+        let hands_at = position_of(&game, HANDS);
+        let hands_to_inventory = inventory_at - hands_at;
+        let to_hands = keys_while_holding(&game, inventory_at, hands_at, 2);
+        gear_keys(
+            &mut game,
+            &[
+                vec![Key::ArrowRight, Key::ArrowRight, Key::Enter],
+                to_hands,
+                vec![Key::Enter],
+            ]
+            .concat(),
+        );
+        tick_and_frame(&mut game, &mut clock);
+        assert!(
+            game.sim().loadout().staged().is_some(),
+            "the hand reload began"
+        );
+        for _ in 0..6 {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        gear_keys(
+            &mut game,
+            &[
+                vec![Key::ArrowRight; hands_to_inventory],
+                vec![Key::Space, Key::Enter, Key::ArrowLeft, Key::Enter],
+            ]
+            .concat(),
+        );
+        tick_and_frame(&mut game, &mut clock);
+        assert!(game.sim().loading().is_some(), "the load began");
+        tick_and_frame(&mut game, &mut clock);
+        tick_and_frame(&mut game, &mut clock);
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        let inventory = game.sim().loadout().inventory().to_vec();
+        assert_eq!(
+            inventory,
+            [Item::Magazine(mag(30, 1)), Item::Magazine(mag(30, 29))],
+            "the box emptied and the ejected magazine arrived on the same tick"
+        );
+        (game, clock)
+    }
+
+    #[test]
+    fn a_put_in_a_slot_picked_after_a_same_length_shift_moves_nothing() {
+        let (mut game, mut clock) = game_whose_rows_shifted_at_the_same_length();
+        let before = game.sim().loadout().clone();
+
+        gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+
+        assert_eq!(
+            command.inventory, None,
+            "the shown row 1 is not the magazine that is there now"
+        );
+        assert_eq!(game.sim().loadout(), &before);
+    }
+
+    #[test]
+    fn a_hand_reload_picked_after_a_same_length_shift_stages_nothing() {
+        use crate::inventory::{HANDS, INVENTORY};
+
+        let (mut game, mut clock) = game_whose_rows_shifted_at_the_same_length();
+        let steps = position_of(&game, INVENTORY) - position_of(&game, HANDS);
+
+        gear_keys(
+            &mut game,
+            &[
+                vec![Key::ArrowRight, Key::Enter],
+                vec![Key::ArrowLeft; steps],
+                vec![Key::Enter],
+            ]
+            .concat(),
+        );
+        let command = game.command();
+        tick_with(&mut game, &mut clock, &command);
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.sim().loadout().staged(), None);
+    }
+
+    #[test]
+    fn the_hands_row_reads_reloading_while_the_sims_reload_runs() {
+        use crate::inventory::HANDS;
+
+        let config = test_config(rifle_from(mag(30, 30)), vec![mag(30, 30)]);
+        let (mut game, mut clock) = gear_screen_over(config);
+        assert_eq!(
+            list_ids_on_top(&game).and_then(|ids| ids.first().copied()),
+            Some(HANDS),
+            "the Hands list is first on the gear screen"
+        );
+        let before = row_labels(&game, HANDS);
+
+        let reload = SearchlightCommand {
+            reload: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &reload);
+        tick_and_frame(&mut game, &mut clock);
+        let during = row_labels(&game, HANDS);
+        for _ in 0..10 {
+            tick_and_frame(&mut game, &mut clock);
+        }
+        let after = row_labels(&game, HANDS);
+
+        assert_eq!(before.len(), 3, "a row per weapon slot");
+        assert!(!before[0].ends_with("Reloading"), "{before:?}");
+        assert_eq!(during.len(), 3);
+        assert!(during[0].ends_with("· Reloading"), "{during:?}");
+        assert!(
+            during[1..].iter().all(|row| !row.contains("Reloading")),
+            "only the held weapon's row: {during:?}"
+        );
+        assert!(!after[0].ends_with("Reloading"), "{after:?}");
     }
 
     #[test]
@@ -11045,6 +11851,87 @@ mod tests {
             .find(|placed| (*placed * grip).abs_diff_eq(hold, 1e-3))
             .expect("a placed mesh has its grip_r on the hand's hold_r");
         (rifle_at * muzzle).translation.into()
+    }
+
+    /// [`held_game`] with the shipped crouch and prone legs.
+    fn held_prone_game() -> SearchlightGame {
+        let models = held_models();
+        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        config.move_settings.crouch_ticks = 18;
+        config.move_settings.prone_ticks = 42;
+        let mode = ArenaMode::without_waves(arena_with(&[], Vec3::ZERO, &[], &[]), config)
+            .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models)
+    }
+
+    #[test]
+    fn a_prone_full_lean_rolls_the_drawn_rifle_by_the_prone_roll() {
+        // The body's idle animation moves the rifle with time, so the leaned rifle is compared
+        // with a control that takes the same ticks and never leans.
+        let mut leaning = held_prone_game();
+        let mut control = held_prone_game();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+        let lie_down = SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+        let lean_right = SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut leaning, &mut clock, &lie_down);
+        tick_with(&mut control, &mut control_clock, &lie_down);
+        for _ in 0..120 {
+            tick_with(&mut leaning, &mut clock, &SearchlightCommand::default());
+            tick_with(
+                &mut control,
+                &mut control_clock,
+                &SearchlightCommand::default(),
+            );
+        }
+        for _ in 0..30 {
+            tick_with(&mut leaning, &mut clock, &lean_right);
+            tick_with(
+                &mut control,
+                &mut control_clock,
+                &SearchlightCommand::default(),
+            );
+        }
+        assert_eq!(leaning.sim().player().stance, moho_physics::Stance::Prone);
+        assert!(leaning.sim().player_lean().amount() > 0.99);
+        let mut renderer = HeldRenderer::default();
+        let mut control_renderer = HeldRenderer::default();
+
+        held_frame(&mut leaning, &mut renderer, 1.0);
+        held_frame(&mut control, &mut control_renderer, 1.0);
+
+        let placements = |renderer: &HeldRenderer| -> Vec<Affine3A> {
+            renderer
+                .placed
+                .iter()
+                .filter(|instance| !at_identity(instance))
+                .map(placement)
+                .collect()
+        };
+        let (leaned, level) = (placements(&renderer), placements(&control_renderer));
+        assert!(
+            leaned.len() >= 2 && leaned.len() == level.len(),
+            "the rifle and magazine are placed in both: {} and {}",
+            leaned.len(),
+            level.len()
+        );
+        for (index, (leaned, level)) in leaned.iter().zip(&level).enumerate() {
+            let (_, leaned_turn, _) = leaned.to_scale_rotation_translation();
+            let (_, level_turn, _) = level.to_scale_rotation_translation();
+            let rolled = leaned_turn.angle_between(level_turn);
+            assert!(
+                (rolled - 6.0_f32.to_radians()).abs() < 0.3_f32.to_radians(),
+                "placed mesh {index} rolled {} degrees with the lean, the view rolls 6",
+                rolled.to_degrees()
+            );
+        }
     }
 
     #[test]
@@ -12344,7 +13231,6 @@ mod settings_tests {
 
 #[cfg(test)]
 mod presentation_tests {
-    use searchlight_rules::BodyPart;
 
     use super::*;
 
@@ -12420,7 +13306,6 @@ mod presentation_tests {
 #[cfg(test)]
 mod mutation_tests {
     use moho_renderer::FrameError;
-    use searchlight_rules::{Body, BodyPart, BodyProfile};
 
     use crate::sim::{STAND_HEIGHT, dummy_hit_volumes};
 
@@ -13136,7 +14021,6 @@ mod enemy_and_hud_tests {
     use moho_app::GameClock;
     use moho_input::bindings::ActionBindings;
     use moho_renderer::FrameError;
-    use searchlight_rules::Grade;
 
     use super::*;
     use crate::arena::{Arena, ArenaMarkers, oriented_box_mesh};

@@ -1,7 +1,7 @@
 //! Wording the player reads for rifle state.
 
 use glam::Vec3;
-use searchlight_rules::{BodyPart, LoadState, MagazineLevel, Rig};
+use searchlight_rules::prelude::*;
 
 use crate::control::ControlAction;
 use crate::mode::Tally;
@@ -30,11 +30,12 @@ pub fn part_text(part: BodyPart) -> &'static str {
     }
 }
 
-/// The status line a piece of feedback puts in the window title, if it changes it.
-pub fn status_text(feedback: &Feedback) -> Option<String> {
+/// The status line a piece of feedback puts in the window title, if it changes it. `weapon` is
+/// the display name of the weapon in hand.
+pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
     match feedback {
         Feedback::Fired => None,
-        Feedback::Dry => Some("click, the rifle is empty".to_owned()),
+        Feedback::Dry => Some(format!("click, the {} is empty", weapon.to_lowercase())),
         Feedback::Hit { part, report, .. } => Some(format!(
             "hit the {} for {}",
             part_text(*part),
@@ -44,12 +45,14 @@ pub fn status_text(feedback: &Feedback) -> Option<String> {
             Some(format!("magazine is {}", magazine_level_text(*level)))
         }
         Feedback::ReloadDone => Some("reloaded".to_owned()),
-        Feedback::EnemyFired { .. }
+        Feedback::Drawn
+        | Feedback::EnemyFired { .. }
         | Feedback::PlayerHit { .. }
         | Feedback::Impact { .. }
         | Feedback::EnemyDied { .. }
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
+        | Feedback::Callout { .. }
         | Feedback::PlayerDied => None,
     }
 }
@@ -184,12 +187,14 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::Dry
         | Feedback::Hit { .. }
         | Feedback::MagazineLevel(_)
+        | Feedback::Drawn
         | Feedback::EnemyFired { .. }
         | Feedback::PlayerHit { .. }
         | Feedback::Impact { .. }
         | Feedback::EnemyDied { .. }
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
+        | Feedback::Callout { .. }
         | Feedback::PlayerDied => false,
     }
 }
@@ -224,6 +229,15 @@ pub fn load_icon(state: LoadState) -> LoadIcon {
     }
 }
 
+/// The word the HUD shows for `stance`.
+pub fn stance_text(stance: Stance) -> &'static str {
+    match stance {
+        Stance::Standing => "STAND",
+        Stance::Crouched => "CROUCH",
+        Stance::Prone => "PRONE",
+    }
+}
+
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Overlay {
@@ -245,6 +259,32 @@ pub fn death_overlay(dead: bool, screen: [u32; 2]) -> Option<Overlay> {
 mod tests {
     use super::*;
     use crate::test_support::mag;
+
+    #[test]
+    fn a_dry_click_names_the_weapon_in_hand() {
+        let pistol = status_text(&Feedback::Dry, "Service pistol");
+        let rifle = status_text(&Feedback::Dry, "Rifle");
+
+        assert_eq!(
+            pistol.as_deref(),
+            Some("click, the service pistol is empty")
+        );
+        assert_eq!(rifle.as_deref(), Some("click, the rifle is empty"));
+    }
+
+    #[test]
+    fn stance_text_names_each_stance() {
+        let rows = [
+            (Stance::Standing, "STAND"),
+            (Stance::Crouched, "CROUCH"),
+            (Stance::Prone, "PRONE"),
+        ];
+
+        let texts: Vec<&str> = rows.iter().map(|&(s, _)| stance_text(s)).collect();
+
+        let expected: Vec<&str> = rows.iter().map(|&(_, t)| t).collect();
+        assert_eq!(texts, expected);
+    }
 
     #[test]
     fn magazine_levels_read_as_the_acceptance_wording() {

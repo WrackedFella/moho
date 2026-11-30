@@ -1,8 +1,8 @@
 //! What is carried: instances of items, a dead enemy's remains, and the places a move names.
 
+use crate::firearm::Firearm;
 use crate::item::{ItemId, RoundSpec};
 use crate::magazine::Magazine;
-use crate::rifle::Rifle;
 use crate::rig::Rig;
 use thiserror::Error;
 
@@ -73,7 +73,7 @@ impl AmmoBox {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Item {
     /// A rifle with the magazine in it.
-    Weapon(Rifle),
+    Weapon(Firearm),
     /// A magazine and the rounds in it.
     Magazine(Magazine),
     /// Rounds of one type in a box.
@@ -145,6 +145,42 @@ pub enum WearRefused {
     /// The inventory holds nothing at that index.
     #[error("nothing there to wear")]
     NoSuchItem,
+}
+
+/// Why an equip was refused. A refused equip changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum EquipRefused {
+    /// The item is not a weapon.
+    #[error("that is not a weapon")]
+    NotAWeapon,
+    /// Every slot the weapon fits is taken.
+    #[error("no free slot for that weapon")]
+    NoFreeSlot,
+    /// The source holds nothing.
+    #[error("nothing there to equip")]
+    NoSuchItem,
+    /// The source is on a body and no body was given.
+    #[error("there is no body to equip from")]
+    NoBody,
+}
+
+/// Why a hand reload was refused. A refused hand reload changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum HandReloadRefused {
+    /// The inventory holds nothing at that index.
+    #[error("nothing there to reload with")]
+    NoSuchItem,
+    /// The item is not a magazine.
+    #[error("that is not a magazine")]
+    NotAMagazine,
+    /// The magazine is for another well than the rifle's.
+    #[error("that magazine does not fit this weapon")]
+    DoesNotFit,
+    /// A magazine is already in hand.
+    #[error("a magazine is already in hand")]
+    Busy,
 }
 
 /// Why a move was refused. A refused move changes nothing.

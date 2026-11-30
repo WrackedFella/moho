@@ -107,7 +107,7 @@ mod tests {
     use moho_core::content::ContentRoots;
     use moho_level::{Level, LevelMesh};
     use moho_physics::RayQuery;
-    use searchlight_rules::{BodyPart, MIN_SPEED};
+    use searchlight_rules::prelude::*;
 
     use super::*;
     use crate::arena::{self, ArenaMarkers};
@@ -391,9 +391,8 @@ mod tests {
         let ballistics = kit::load(&roots, START_KIT_ID)
             .expect("the shipped start kit loads")
             .rounds
-            .into_values()
-            .next()
-            .expect("the start kit names a round")
+            .remove(&ItemId::new("round_rifle_ball"))
+            .expect("the start kit names the rifle's round")
             .ballistics;
         // Linear drag sheds speed at `drag` m/s per metre, so a round is spent after this far.
         let range = (ballistics.muzzle_velocity - MIN_SPEED) / ballistics.drag;
