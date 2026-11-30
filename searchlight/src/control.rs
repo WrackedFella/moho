@@ -17,8 +17,20 @@ pub enum ControlAction {
 impl ControlAction {
     /// The action a marker's `properties` name, or `None` when they name none on the list or a
     /// give lacks its `item` or has a `count` that is not a positive whole number.
-    pub fn from_properties(_properties: &BTreeMap<String, String>) -> Option<Self> {
-        None
+    pub fn from_properties(properties: &BTreeMap<String, String>) -> Option<Self> {
+        let name = properties.get("action")?;
+        if name != "give" {
+            return Self::parse(name);
+        }
+        let item = properties.get("item").filter(|item| !item.is_empty())?;
+        let count = match properties.get("count") {
+            Some(text) => text.parse::<NonZeroU32>().ok()?,
+            None => NonZeroU32::MIN,
+        };
+        Some(Self::Give {
+            item: ItemId::new(item.as_str()),
+            count,
+        })
     }
 
     /// The action a marker's `action` value names, or `None` when it names none on the list.

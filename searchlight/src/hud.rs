@@ -119,7 +119,8 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 }
 
 /// The prompt for a control in reach: the `key` that uses it and what it does, such as
-/// `[F] Next wave`. A `key` of `unbound` says the action has no key.
+/// `[F] Next wave`. A `key` of `unbound` says the action has no key. A give reads as a plain
+/// item; use [`give_prompt`] when the kind of the item is known.
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
         ControlAction::NextWave => "Next wave",
@@ -145,11 +146,18 @@ pub enum GiveKind {
 /// taken, such as `[F] Take mag_rifle` or `[F] Take 2 round_rifle_ap boxes`.
 pub fn give_prompt(
     key: &str,
-    _item: &ItemId,
-    _count: std::num::NonZeroU32,
-    _kind: GiveKind,
+    item: &ItemId,
+    count: std::num::NonZeroU32,
+    kind: GiveKind,
 ) -> String {
-    bracketed(key, "Give")
+    let count = count.get();
+    let what = match (kind, count) {
+        (GiveKind::RoundBox, 1) => format!("Take 1 {item} box"),
+        (GiveKind::RoundBox, _) => format!("Take {count} {item} boxes"),
+        (GiveKind::Magazine | GiveKind::Other, 1) => format!("Take {item}"),
+        (GiveKind::Magazine | GiveKind::Other, _) => format!("Take {count} {item}"),
+    };
+    bracketed(key, &what)
 }
 
 /// The steps in a search's progress readout.

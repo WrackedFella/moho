@@ -28,7 +28,6 @@ const WAYPOINT_PREFIX: &str = "waypoint_";
 const COVER_PREFIX: &str = "cover_";
 const CONTROL_PREFIX: &str = "control_";
 const MENU_CAMERA_PREFIX: &str = "menu_camera_";
-const CONTROL_ACTION_KEY: &str = "action";
 /// First control mesh id; see [`control_mesh_id`].
 const CONTROL_MESH_BASE: u64 = 3 << 32;
 /// Width, height and depth of a control's post, in metres.
@@ -59,8 +58,11 @@ pub enum ArenaError {
     /// The level has enemy spawns, but no enemy spawn has a path to any waypoint.
     #[error("no path from any enemy spawn reaches a waypoint")]
     NoReachableWaypoint,
-    /// A `control_NN` marker names no action, or one not on the list.
-    #[error("level control `{marker}` needs an `action` on the list")]
+    /// A `control_NN` marker names no action, or one not on the list, or a give without an
+    /// `item` or with a `count` that is not a positive whole number.
+    #[error(
+        "level control `{marker}` needs an `action` on the list, and a give an `item` and a positive `count`"
+    )]
     BadControl { marker: String },
 }
 
@@ -272,7 +274,8 @@ impl Arena {
     /// empty navmesh ([`Arena::nav_fallback`]).
     ///
     /// # Errors
-    /// [`ArenaError::BadControl`] naming a control marker with no `action` on the list;
+    /// [`ArenaError::BadControl`] naming a control marker with no `action` on the list, or a
+    /// give without an `item` or with a bad `count`;
     /// [`ArenaError::Nav`] when the walkable area cannot be built and there are enemy spawns;
     /// [`ArenaError::NoReachableWaypoint`] when there are enemy spawns but no waypoint is
     /// reachable from any of them. A waypoint no enemy spawn reaches is dropped
@@ -285,12 +288,11 @@ impl Arena {
             .controls
             .iter()
             .map(|marker| {
-                let action = marker
-                    .properties
-                    .get(CONTROL_ACTION_KEY)
-                    .and_then(|name| ControlAction::parse(name))
-                    .ok_or_else(|| ArenaError::BadControl {
-                        marker: marker.name.clone(),
+                let action =
+                    ControlAction::from_properties(&marker.properties).ok_or_else(|| {
+                        ArenaError::BadControl {
+                            marker: marker.name.clone(),
+                        }
                     })?;
                 Ok(ArenaControl {
                     action,
@@ -348,7 +350,15 @@ impl Arena {
 
     /// The distinct items the controls of this level give, in id order.
     pub fn give_items(&self) -> Vec<ItemId> {
-        Vec::new()
+        let items: std::collections::BTreeSet<ItemId> = self
+            .controls
+            .iter()
+            .filter_map(|control| match &control.action {
+                ControlAction::Give { item, .. } => Some(item.clone()),
+                ControlAction::NextWave => None,
+            })
+            .collect();
+        items.into_iter().collect()
     }
 
     /// The box a round may fly in: every mesh vertex, grown by [`FLIGHT_MARGIN`].
@@ -1231,7 +1241,9 @@ mod tests {
 
     /// [`control_level`] with, per `(name, properties, position)` entry, a control marker
     /// carrying exactly those properties.
-    fn property_level(controls: &[(&str, &[(&str, &str)], Vec3)]) -> Level {
+    type PropertyControl<'a> = (&'a str, &'a [(&'a str, &'a str)], Vec3);
+
+    fn property_level(controls: &[PropertyControl]) -> Level {
         let mut level = control_level(&[]);
         for &(name, properties, at) in controls {
             let mut control = marker(name, at);

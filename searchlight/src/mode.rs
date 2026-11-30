@@ -136,16 +136,15 @@ impl ArenaMode {
         if !action.honored_from(HOST_SLOT) {
             return;
         }
-        let Some(waves) = self.waves.as_mut() else {
-            return;
-        };
         match action {
             ControlAction::NextWave => {
-                waves
-                    .state
-                    .call_next(&waves.tuning, self.sim.enemies_alive());
+                if let Some(waves) = self.waves.as_mut() {
+                    waves
+                        .state
+                        .call_next(&waves.tuning, self.sim.enemies_alive());
+                }
             }
-            ControlAction::Give { .. } => {}
+            ControlAction::Give { item, count } => self.sim.give(&item, count),
         }
     }
 

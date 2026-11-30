@@ -244,7 +244,7 @@ fn weightless(ids: &[ItemId]) -> BTreeMap<ItemId, searchlight_rules::ItemDef> {
 ///
 /// A [`KitLoadError`] when the kit, the items or the player sheet cannot be loaded.
 pub fn shipped(roots: &ContentRoots, kit: &str) -> Result<SimConfig, KitLoadError> {
-    assemble(roots, kit, None)
+    assemble(roots, kit, None, &[])
 }
 
 /// [`shipped`] with the kit `enemy_kit` as what every enemy leaves, its items defined by the
@@ -258,7 +258,7 @@ pub fn shipped_with_enemy(
     kit: &str,
     enemy_kit: &str,
 ) -> Result<SimConfig, KitLoadError> {
-    assemble(roots, kit, Some(enemy_kit))
+    assemble(roots, kit, Some(enemy_kit), &[])
 }
 
 /// [`shipped_with_enemy`] with every item of `gives` defined too, and the stats of every round
@@ -271,15 +271,19 @@ pub fn shipped_with_gives(
     roots: &ContentRoots,
     kit: &str,
     enemy_kit: &str,
-    _gives: &[ItemId],
+    gives: &[ItemId],
 ) -> Result<SimConfig, KitLoadError> {
-    shipped_with_enemy(roots, kit, enemy_kit)
+    assemble(roots, kit, Some(enemy_kit), gives)
 }
+
+/// The name a give's launch failure reports in place of a kit.
+const GIVES_KIT: &str = "level gives";
 
 fn assemble(
     roots: &ContentRoots,
     kit: &str,
     enemy_kit: Option<&str>,
+    gives: &[ItemId],
 ) -> Result<SimConfig, KitLoadError> {
     let player = crate::player::load(roots)?;
     // Every enemy kit loaded here passes the launch check against the player's barrel; grades
@@ -299,7 +303,19 @@ fn assemble(
     for (remains, _) in graded.values() {
         carried.extend(remains_items(remains, &catalogue.weapon));
     }
-    let items = catalogue.define(&distinct(carried))?;
+    let mut ids = distinct(carried);
+    ids.extend(gives.iter().cloned());
+    ids.sort();
+    ids.dedup();
+    let items = catalogue.define(&ids)?;
+    let given_rounds: BTreeMap<ItemId, RoundStats> = gives
+        .iter()
+        .filter_map(|id| match &items.get(id)?.kind {
+            ItemKind::Round(spec) => Some((id.clone(), spec.stats())),
+            _ => None,
+        })
+        .collect();
+    crate::kit::check_enemy_launch(&catalogue, GIVES_KIT, &given_rounds)?;
     let weapons = items
         .iter()
         .filter_map(|(id, def)| match &def.kind {
@@ -324,6 +340,7 @@ fn assemble(
         join_rounds(&mut config, rounds);
         config.grade_remains.insert(grade, remains);
     }
+    join_rounds(&mut config, given_rounds);
     Ok(config)
 }
 
