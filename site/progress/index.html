@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moho progress</title>
+<style>
+  :root { --bg:#fff; --fg:#1f2328; --mut:#656d76; --line:#d0d7de; --card:#f6f8fa; --run:#0969da; --warn:#bf8700; --bad:#cf222e; --ok:#1a7f37; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --mut:#8b949e; --line:#30363d; --card:#161b22; --run:#58a6ff; --warn:#d29922; --bad:#f85149; --ok:#3fb950; } }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--fg); font:15px/1.45 system-ui,sans-serif; max-width:960px; margin-inline:auto; }
+  h1 { font-size:20px; margin:0 0 4px; } .meta { color:var(--mut); font-size:13px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:24px 0 8px; display:flex; gap:8px; align-items:center; }
+  .n { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:0 8px; font-size:12px; color:var(--mut); }
+  ul { list-style:none; margin:0; padding:0; } li { background:var(--card); border:1px solid var(--line); border-left-width:4px; border-radius:6px; padding:8px 10px; margin-bottom:6px; }
+  a { color:var(--run); text-decoration:none; } a:hover { text-decoration:underline; }
+  .sub { color:var(--mut); font-size:13px; margin-top:2px; }
+  .needs_human, .paused { border-left-color:var(--warn); } .running { border-left-color:var(--run); } .in_review { border-left-color:var(--mut); } .done { border-left-color:var(--ok); }
+  .bad { color:var(--bad); } .ok { color:var(--ok); } .empty { color:var(--mut); font-size:13px; }
+</style>
+</head>
+<body>
+<h1>Moho progress</h1>
+<div class="meta" id="meta">Loading…</div>
+<main id="out"></main>
+<script>
+const SECTIONS = [
+  ["needs_human", "Waiting on you"], ["paused", "Paused, needs an answer"], ["running", "Running"],
+  ["in_review", "In review"], ["queued", "Queued"], ["ready", "Ready to start"], ["done", "Done recently"],
+];
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const link = (text, href) => { const a = el("a", null, text); a.href = href; return a; };
+const ago = iso => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 60 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; };
+
+function sub(item) {
+  const s = el("div", "sub");
+  if (item.run) s.append(link("run", item.run.url), " started " + ago(item.run.started_at) + " · ");
+  for (const p of item.prs) {
+    s.append(link("PR #" + p.number, p.url), p.draft ? " (draft)" : "");
+    s.append(" · CI ", el("span", p.ci === "failing" ? "bad" : p.ci === "passing" ? "ok" : "", p.ci));
+    if (p.review) s.append(" · review " + p.review.verdict + (p.review.route && p.review.route !== "none" ? " → " + p.review.route : ""));
+    s.append(" · ");
+  }
+  for (const p of item.merged_prs) s.append(link("PR #" + p.number, p.url), " merged " + ago(p.merged_at) + " · ");
+  s.append("updated " + ago(item.updated_at));
+  return s;
+}
+
+fetch("progress.json", { cache: "no-store" }).then(r => r.json()).then(d => {
+  const meta = document.getElementById("meta");
+  meta.textContent = `${d.repo} · snapshot ${ago(d.generated_at)} · schema ${d.schema} · `;
+  meta.append(link("progress.json", "progress.json"));
+  const out = document.getElementById("out");
+  for (const [state, title] of SECTIONS) {
+    const items = d.items.filter(i => i.state === state);
+    if (!items.length && state !== "needs_human") continue;
+    const h = el("h2", null, title); h.append(el("span", "n", String(items.length))); out.append(h);
+    if (!items.length) { out.append(el("div", "empty", "Nothing.")); continue; }
+    const ul = el("ul");
+    for (const i of items) {
+      const li = el("li", state);
+      li.append(link("#" + i.number + " " + i.title, i.url), sub(i));
+      ul.append(li);
+    }
+    out.append(ul);
+  }
+  if (d.open_prs_without_issue.length) {
+    const h = el("h2", null, "Open PRs without a work item"); h.append(el("span", "n", String(d.open_prs_without_issue.length))); out.append(h);
+    const ul = el("ul");
+    for (const p of d.open_prs_without_issue) { const li = el("li", "in_review"); li.append(link("#" + p.number + " " + p.title, p.url)); ul.append(li); }
+    out.append(ul);
+  }
+}).catch(e => { document.getElementById("meta").textContent = "Could not load progress.json: " + e; });
+</script>
+</body>
+</html>
