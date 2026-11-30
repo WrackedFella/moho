@@ -409,6 +409,16 @@ impl EventProcessor {
     }
 }
 
+/// Cue played at a block a pawn digs.
+pub(crate) const DIG_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dig.wav");
+pub(crate) const DIG_VOLUME: f32 = 0.6;
+
+/// Publishes what a pawn's dig changed: the block's removal, the remeshing of the chunks that
+/// show it, and the dig cue at the block's centre.
+pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
+    let _ = (app, outcome);
+}
+
 /// Camera position and forward direction read from a view matrix.
 fn spawn_ray(view: &glam::Mat4) -> (glam::Vec3, glam::Vec3) {
     let camera_to_world = view.inverse();
@@ -1720,5 +1730,122 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    use flagstone_game::inventory::ResourceYield;
+    use flagstone_game::pawn::MineOutcome;
+    use std::sync::{Arc, Mutex};
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    /// A world where a pawn has just dug the block at a chunk's edge; returns the app and
+    /// what the dig reports.
+    fn app_after_a_dig(resource: Option<u32>) -> (App, MineOutcome) {
+        let mut app = App::headless();
+        let block = flagstone_voxel::BlockPos::new(16, 70, 3);
+        let grid = app
+            .light_system
+            .as_mut()
+            .expect("App starts with a light system")
+            .grid_mut();
+        for x in 16..=18 {
+            for y in 68..=72 {
+                for z in 1..=3 {
+                    grid.mutator()
+                        .place(flagstone_voxel::BlockPos::new(x, y, z), 1, resource);
+                }
+            }
+        }
+        grid.mutator().remove(block);
+        let outcome = MineOutcome {
+            block_pos: block,
+            old_material_id: 1,
+            distance: 3.0,
+            yield_: resource.map(|resource_id| ResourceYield {
+                resource_id,
+                amount: 1,
+            }),
+        };
+        (app, outcome)
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        for (row, resource) in [("an ore block", Some(7)), ("a plain block", None)] {
+            let (mut app, outcome) = app_after_a_dig(resource);
+            let removed = Arc::new(Mutex::new(Vec::new()));
+            let dirty = Arc::new(Mutex::new(HashSet::new()));
+            let cues = Arc::new(Mutex::new(Vec::new()));
+            let (removed_sink, dirty_sink) = (Arc::clone(&removed), Arc::clone(&dirty));
+            app.event_bus.subscribe(move |e: &WorldEvent| match e {
+                WorldEvent::BlockRemoved {
+                    position,
+                    old_material_id,
+                    ..
+                } => removed_sink
+                    .lock()
+                    .unwrap()
+                    .push((*position, *old_material_id)),
+                WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                    dirty_sink.lock().unwrap().insert(*chunk_pos);
+                }
+                _ => {}
+            });
+            let cue_sink = Arc::clone(&cues);
+            app.event_bus
+                .subscribe(move |e: &AudioEvent| cue_sink.lock().unwrap().push(e.clone()));
+
+            publish_pawn_dig(&mut app, &outcome);
+            app.event_bus.process_deferred();
+
+            assert_eq!(
+                *removed.lock().unwrap(),
+                vec![(flagstone_voxel::BlockPos::new(16, 70, 3), 1)],
+                "{row}: the removal"
+            );
+            let expected: HashSet<glam::IVec3> =
+                [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
+                    .into_iter()
+                    .collect();
+            assert_eq!(*dirty.lock().unwrap(), expected, "{row}: the remesh");
+            let cues = cues.lock().unwrap();
+            assert_eq!(cues.len(), 1, "{row}: one cue: {cues:?}");
+            let AudioEvent::PlaySoundAt {
+                path,
+                volume,
+                position,
+            } = &cues[0]
+            else {
+                panic!("{row}: the cue is not positional: {:?}", cues[0]);
+            };
+            assert_eq!(std::path::Path::new(path), dig_asset_path().as_path());
+            assert!(*volume > 0.0, "{row}: audible");
+            assert!(
+                position.distance(glam::Vec3::new(16.5, 70.5, 3.5)) < 1e-4,
+                "{row}: at the block's centre, not {position:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+        assert_eq!(std::path::Path::new(DIG_SOUND), path.as_path());
+    }
+
+    #[test]
+    fn dig_asset_is_listed_in_the_assets_readme() {
+        let readme = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/README.md");
+
+        let text = std::fs::read_to_string(&readme)
+            .unwrap_or_else(|e| panic!("{}: {e}", readme.display()));
+
+        assert!(text.contains("`dig.wav`"), "no row for dig.wav");
     }
 }

@@ -4269,4 +4269,39 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::colony_world::{SURFACE, mark_block, pawn_state, run, run_until};
+        let mut app = crate::app::colony_world::strategy_world();
+        let start = pawn_state(&app).position;
+        mark_block(
+            &mut app,
+            flagstone_voxel::BlockPos::new(20, SURFACE - 1, 8),
+            Some(7),
+        );
+        let walked = run_until(&mut app, 180, |app| {
+            pawn_state(app).position.distance(start) > 3.0
+        });
+        assert!(walked.is_some(), "the pawn walked away from where it began");
+        let walked_to = pawn_state(&app).position;
+        assert!(
+            app.simulation.position().distance(walked_to) < 1e-4,
+            "the simulation follows the walking pawn"
+        );
+
+        app.toggle_camera_mode();
+        run(&mut app, 1);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let resumed = app.simulation.position();
+        assert!(
+            resumed.distance(walked_to) < 0.15,
+            "possession resumes at {resumed}, the pawn stood at {walked_to}"
+        );
+        assert!(
+            resumed.distance(start) > 2.5,
+            "not back where the pawn began: {resumed}"
+        );
+    }
 }

@@ -3,10 +3,9 @@
 use glam::Vec3;
 use moho_core::pointer::Ray;
 
-/// Which pawn. One value is in use today, [`PLAYER_PAWN`].
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct PawnId(pub u32);
+pub use crate::pawn::PawnId;
 
+/// The one pawn in use today.
 pub const PLAYER_PAWN: PawnId = PawnId(0);
 
 /// Half extents of the pawn's box: the character capsule's footprint and height.
