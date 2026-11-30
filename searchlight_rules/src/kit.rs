@@ -1530,7 +1530,6 @@ mod tests {
         );
     }
 
-    /// A slow-barrel fixture whose rifle has a 0.5 barrel, plus a 150 m/s 9 mm round.
     fn boxed_sidearm_items() -> HashMap<ItemId, ItemDef> {
         let mut items = slow_barrel_items();
         let slow_rifle = barrel_items(0.5, 940.0)
