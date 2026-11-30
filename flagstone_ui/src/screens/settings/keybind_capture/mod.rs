@@ -235,6 +235,81 @@ mod tests {
     }
 
     #[test]
+    fn lone_ctrl_conflict_ends_listening() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Move Down holds Ctrl
+        let mut bindings_changed = vec![];
+        handler.start_listening(0);
+
+        let processed = handler.capture_modifier_if_listening(1, &bindings, |action, b| {
+            bindings_changed.push((action, b));
+        });
+
+        assert!(processed);
+        assert!(!handler.is_listening());
+        assert!(bindings_changed.is_empty());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Move Down".to_string(), "Ctrl".to_string()))
+        );
+    }
+
+    #[test]
+    fn raw_key_after_modifier_conflict_binds_nothing_and_keeps_the_prompt() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry();
+        let mut bindings_changed = vec![];
+        handler.start_listening(0);
+        handler.capture_modifier_if_listening(2, &bindings, |_, _| {});
+
+        let consumed_alt = handler.apply_key_while_listening(Key::Alt, &bindings, |action, b| {
+            bindings_changed.push((action, b));
+        });
+        let consumed_a = handler.apply_key_while_listening(Key::A, &bindings, |action, b| {
+            bindings_changed.push((action, b));
+        });
+
+        assert!(!consumed_alt);
+        assert!(!consumed_a);
+        assert!(bindings_changed.is_empty());
+        assert!(!handler.is_listening());
+        let mut applied = vec![];
+        handler.apply_pending(&bindings, |action, b| applied.push((action, b)));
+        assert_eq!(applied.len(), 2);
+        assert!(applied.contains(&(StrategyAction::Sprint, vec![THUMB])));
+        assert!(applied.contains(&(
+            StrategyAction::MoveForward,
+            vec![
+                Binding::key(Key::Shift),
+                Binding::pad(PadInput::Stick(Stick::LeftStick, StickDir::Up))
+            ]
+        )));
+    }
+
+    #[test]
+    fn second_modifier_sequence_after_conflict_queues_no_second_modal() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry();
+        let mut bindings_changed = vec![];
+        handler.start_listening(0);
+        handler.capture_modifier_if_listening(2, &bindings, |_, _| {});
+
+        let processed = [0, 4, 0, 2].map(|bits| {
+            handler.capture_modifier_if_listening(bits, &bindings, |action, b| {
+                bindings_changed.push((action, b));
+            })
+        });
+
+        assert_eq!(processed, [false; 4]);
+        assert!(bindings_changed.is_empty());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Sprint".to_string(), "Shift".to_string()))
+        );
+        assert_eq!(handler.take_conflict_modal(), None);
+    }
+
+    #[test]
     fn lone_modifier_conflict_ends_listening() {
         let mut handler = KeybindCaptureHandler::new();
         let bindings = registry(); // Sprint holds Shift
