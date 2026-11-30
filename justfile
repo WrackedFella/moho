@@ -43,6 +43,7 @@ deny:
     selftest physics-features-ok 0 'physics-features: OK'
     selftest physics-features-no-rapier 1 'physics-features: rapier3d lacks enhanced-determinism'
     selftest physics-features-no-parry 1 'physics-features: parry3d lacks enhanced-determinism'
+    selftest physics-features-split-versions 1 'physics-features: rapier3d lacks enhanced-determinism'
     selftest physics-features-no-parry-package 1 'physics-features: parry3d missing from the resolved metadata'
 
 # Fails unless the physics feature check exits with `status` on the fixture and prints exactly the expected output.
