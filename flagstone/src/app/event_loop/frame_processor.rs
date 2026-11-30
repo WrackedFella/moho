@@ -1355,6 +1355,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn hud_data_sorts_the_colony_stock_by_id_and_sums_repeated_adds() {
+        let mut stocked = App::headless();
+        stocked.colony.stock.add(5, 1);
+        stocked.colony.stock.add(2, 3);
+        stocked.colony.stock.add(5, 4);
+
+        let produced = produced_strategy_hud(&mut stocked);
+
+        let expected = painted_strategy_hud(flagstone_ui::overlays::HudData {
+            equipped_tool_label: Some("Pickaxe".to_string()),
+            colony_stock: vec![(2, 3), (5, 5)],
+            ..strategy_hud_data(&stocked)
+        });
+        assert!(produced == expected, "not [(2, 3), (5, 5)]");
+    }
+
     mod pawn_jobs {
         use crate::app::event_loop::colony_world::{
             ColonyWorld, GROUND_SIZE, PATIENCE, START, SURFACE, colony_world,
@@ -1509,6 +1526,51 @@ mod tests {
             assert!(world.is_solid(FAR), "the block was dug");
             assert_eq!(world.app.pawn.job, Job::Idle);
             assert!(!world.app.colony.marks.contains(FAR));
+        }
+
+        #[test]
+        fn the_job_loop_goes_on_to_the_next_mark_after_a_dig() {
+            let second = [START[0] + 4, SURFACE, START[1] + 6];
+            let mut world = colony_world(&[(NEAR, Some(ORE)), (second, Some(3))]);
+            world.mark(NEAR);
+            world.mark(second);
+
+            let took = world.run_until(|w| !w.is_solid(NEAR) && !w.is_solid(second));
+            world.tick_for(5);
+
+            assert!(
+                took.is_some(),
+                "both blocks were not dug in {PATIENCE} ticks"
+            );
+            assert_eq!(world.app.colony.stock.count(ORE), 1);
+            assert_eq!(world.app.colony.stock.count(3), 1);
+            assert!(!world.app.colony.marks.contains(NEAR));
+            assert!(!world.app.colony.marks.contains(second));
+        }
+
+        #[test]
+        fn a_mark_walled_in_leaves_the_pawn_and_the_block_alone() {
+            let target = [START[0] + 10, SURFACE, START[1]];
+            let mut blocks = vec![(target, None)];
+            for dx in -2i32..=2 {
+                for dz in -2i32..=2 {
+                    if i32::max(dx.abs(), dz.abs()) == 2 {
+                        for y in SURFACE..=SURFACE + 1 {
+                            blocks.push(([target[0] + dx, y, target[2] + dz], None));
+                        }
+                    }
+                }
+            }
+            let mut world = colony_world(&blocks);
+            world.mark(target);
+            let before = world.pawn().position;
+
+            world.tick_for(200);
+
+            assert_eq!(world.pawn().position, before, "the pawn set off");
+            assert!(world.is_solid(target));
+            assert!(world.app.colony.marks.contains(target), "the mark is kept");
+            assert_eq!(world.app.pawn.job, Job::Idle);
         }
 
         #[test]

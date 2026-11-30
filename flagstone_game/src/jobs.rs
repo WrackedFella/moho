@@ -894,6 +894,26 @@ mod tests {
     }
 
     #[test]
+    fn a_pawn_sunk_into_the_ground_routes_from_the_cell_above() {
+        let mut grid = flat();
+        let mut pawn = Pawn::default();
+        let mut marks = MineMarks::default();
+        marked(&mut grid, &mut marks, 3, 1, 0);
+        let sunk = Pose {
+            feet: Vec3::new(0.5, 0.5, 0.5),
+            yaw: 0.0,
+        };
+
+        let action = step(&mut pawn, ME, sunk, &mut marks, &grid);
+
+        assert!(matches!(action, JobAction::Walk { .. }), "{action:?}");
+        let Job::Mine { route, .. } = &pawn.job else {
+            panic!("no job after {action:?}");
+        };
+        assert_eq!(route.first(), Some(&BlockPos::new(0, 1, 0)));
+    }
+
+    #[test]
     fn a_dig_releases_the_claim_and_the_next_step_takes_the_mark_again() {
         let mut grid = flat();
         let mut pawn = Pawn::default();
