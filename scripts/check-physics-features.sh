@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Fails unless the resolved features of rapier3d and parry3d include enhanced-determinism,
 # so the physics step never calls the platform math library. cargo-deny bans features but
-# cannot require them, hence this check. Prints the name of each failing
-# crate. If MOHO_PHYSICS_METADATA names a file, `cargo metadata --format-version 1` output is
-# read from it instead of running cargo (the self-tests point it at fixtures).
+# cannot require them. Prints each failing crate. MOHO_PHYSICS_METADATA, if set, names a
+# file of `cargo metadata --format-version 1` output read instead of running cargo (the
+# self-tests use fixtures).
 set -euo pipefail
 
 feature="enhanced-determinism"
