@@ -1745,6 +1745,103 @@ mod tests {
         }
 
         #[test]
+        fn a_standing_cylinder_spinning_about_its_axis_comes_to_rest_asleep() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.08, 0.0),
+                angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+                ..LooseSpawn::new(CYLINDER, MASS)
+            });
+
+            let state = state_after(&mut world, id, 300);
+
+            assert!(
+                state.asleep,
+                "the spin is cut and the cylinder rests, {state:?}"
+            );
+            assert!(
+                state.angular_velocity.length() < 0.05,
+                "no spin is left, {state:?}"
+            );
+        }
+
+        #[test]
+        fn a_standing_capsule_sliding_sideways_ends_asleep_with_finite_state() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.14, 0.0),
+                linear_velocity: Vec3::new(1.5, 0.0, 0.0),
+                ..LooseSpawn::new(CAPSULE, MASS)
+            });
+
+            for tick in 1..=300 {
+                world.step(DT);
+                let state = read(&world, id);
+                assert!(
+                    state.position.is_finite()
+                        && state.rotation.is_finite()
+                        && state.linear_velocity.is_finite()
+                        && state.angular_velocity.is_finite(),
+                    "tick {tick}: non-finite state {state:?}"
+                );
+            }
+
+            let state = read(&world, id);
+            assert!(state.asleep, "the capsule comes to rest, {state:?}");
+        }
+
+        #[test]
+        fn a_capsule_lying_down_a_gentle_slope_stays_put_and_sleeps() {
+            let degrees = 4.9f32;
+            let angle = degrees.to_radians();
+            let normal = Vec3::new(0.0, angle.cos(), -angle.sin());
+            let spawn = LooseSpawn {
+                position: Vec3::new(0.0, 10.0 * angle.tan(), 0.0) + normal * CAPSULE_RADIUS,
+                rotation: Quat::from_rotation_x(FRAC_PI_2 - angle),
+                ..LooseSpawn::new(CAPSULE, MASS)
+            };
+            let mut world = slope_world(degrees, None);
+            let id = world.spawn_loose(&spawn);
+
+            let end = state_after(&mut world, id, 300);
+
+            let moved = (end.position - spawn.position).length();
+            assert!(moved < 0.02, "it moved {moved} m, {end:?}");
+            assert!(end.asleep, "it sleeps, {end:?}");
+        }
+
+        #[test]
+        fn set_rest_slope_is_read_every_tick() {
+            let start = Vec3::new(0.0, CAPSULE_RADIUS, -5.0);
+            let ground_speed = |world: &PhysicsWorld, id| {
+                let velocity = read(world, id).linear_velocity;
+                Vec3::new(velocity.x, 0.0, velocity.z).length()
+            };
+            let mut changed = world_with_floor(&floor_mesh(0.0));
+            let changed_id = changed.spawn_loose(&rolling_capsule(start, 2.0));
+            let mut control = world_with_floor(&floor_mesh(0.0));
+            let control_id = control.spawn_loose(&rolling_capsule(start, 2.0));
+
+            run(&mut changed, 30);
+            changed.set_rest_slope(0.0);
+            run(&mut changed, 90);
+            run(&mut control, 120);
+
+            let (changed_speed, control_speed) = (
+                ground_speed(&changed, changed_id),
+                ground_speed(&control, control_id),
+            );
+            assert!(
+                changed_speed > 1.0,
+                "it keeps rolling once the brake is off, speed={changed_speed}"
+            );
+            assert!(
+                control_speed < 0.2,
+                "the default slope has stopped the control, speed={control_speed}"
+            );
+        }
+
+        #[test]
         fn a_box_is_not_braked() {
             let spawn = LooseSpawn {
                 friction: 0.0,
