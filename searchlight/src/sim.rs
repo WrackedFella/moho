@@ -11216,7 +11216,6 @@ mod tests {
         );
     }
 
-    /// A command that turns the view by `yaw_delta` radians this tick.
     fn swing(yaw_delta: f32) -> SearchlightCommand {
         SearchlightCommand {
             movement: CharacterCommand {
@@ -11233,7 +11232,6 @@ mod tests {
         wrapped - std::f32::consts::PI
     }
 
-    /// The most the prone view turns in one tick, in radians.
     fn prone_turn_per_tick() -> f32 {
         crate::tuning::SHIPPED_STANCE.prone_turn_rate * DT
     }
