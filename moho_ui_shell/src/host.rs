@@ -481,7 +481,17 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
         // grabbed. Copy, IME and cursor icons in the console go with it.
         let primitives = context.tessellate(output.shapes, output.pixels_per_point);
         let mut textures = output.textures_delta;
-        // The kept uploads go ahead of this pass's, per texture.
+        self.prepend_kept_textures(&mut textures);
+        Some(to_ui_frame(&primitives, textures, output.pixels_per_point))
+    }
+}
+
+impl<G, A> UiShell<G, A> {
+    /// Puts the uploads and frees `warm_up_fonts` kept ahead of `textures`' own, per texture.
+    fn prepend_kept_textures(&mut self, textures: &mut egui::TexturesDelta) {
+        if self.kept_set.is_empty() && self.kept_free.is_empty() {
+            return;
+        }
         let mut placed: std::collections::HashMap<egui::TextureId, usize> =
             std::collections::HashMap::new();
         for (id, delta) in std::mem::take(&mut self.kept_set) {
@@ -490,7 +500,6 @@ impl<G, A> UiFrameSource for UiShell<G, A> {
             *position += 1;
         }
         textures.free.extend(std::mem::take(&mut self.kept_free));
-        Some(to_ui_frame(&primitives, textures, output.pixels_per_point))
     }
 }
 
