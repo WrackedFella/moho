@@ -62,6 +62,7 @@ const MAX_QUALITY: u32 = 4;
 /// Quality used until a game sets one; matches the default `effects_quality` pref.
 const DEFAULT_QUALITY: usize = 3;
 
+/// A streak the game places each frame, then ends to fade out.
 #[derive(Debug)]
 struct Streak {
     style: StreakStyle,
@@ -86,6 +87,7 @@ impl Streak {
         (1.0 - since_end.as_secs_f32() / self.style.fade.as_secs_f32()).clamp(0.0, 1.0)
     }
 
+    /// Whether the fade after `end` has run its course.
     fn finished_fading(&self) -> bool {
         self.ended_at
             .is_some_and(|ended_at| self.age.saturating_sub(ended_at) >= self.style.fade)
@@ -102,6 +104,7 @@ struct Flash {
 }
 
 impl Flash {
+    /// The size factor: 1 at spawn, falling linearly to 0 at the lifetime.
     fn scale(&self) -> f32 {
         (1.0 - self.age.as_secs_f32() / self.style.lifetime.as_secs_f32()).clamp(0.0, 1.0)
     }
@@ -132,6 +135,7 @@ impl Mark {
     }
 }
 
+/// One stored effect; the kinds share a handle counter, cap and clock.
 #[derive(Debug)]
 enum Effect {
     Streak(Streak),
@@ -139,22 +143,46 @@ enum Effect {
     Mark(Mark),
 }
 
-/// Offsets from `EFFECT_MESH_IDS_FROM` of each effect kind's built-in mesh.
-const STREAK_SLOT: usize = 0;
-const FLASH_SLOT: usize = 1;
-const MARK_SLOT: usize = 2;
-
-fn slot_id(slot: usize) -> WorldMeshId {
-    WorldMeshId(EFFECT_MESH_IDS_FROM + slot as u64)
+/// Whether a spawn's position, roll, size and lifetime can be drawn at all: finite, a
+/// positive size and a non-zero lifetime.
+fn spawnable(at: Vec3, roll: f32, size: f32, lifetime: Duration) -> bool {
+    at.is_finite() && roll.is_finite() && size.is_finite() && size > 0.0 && !lifetime.is_zero()
 }
 
+/// An effect kind's built-in mesh; the discriminant is its offset from
+/// `EFFECT_MESH_IDS_FROM` and its index in `Effects::mesh_uploaded`.
+#[derive(Debug, Clone, Copy)]
+enum Slot {
+    Streak = 0,
+    Flash = 1,
+    Mark = 2,
+}
+
+/// The number of `Slot` variants.
+const SLOTS: usize = 3;
+
+impl Slot {
+    fn id(self) -> WorldMeshId {
+        WorldMeshId(EFFECT_MESH_IDS_FROM + self as u64)
+    }
+
+    fn mesh(self) -> WorldMesh {
+        match self {
+            Self::Streak => streak_mesh(),
+            Self::Flash => flash_mesh(),
+            Self::Mark => mark_mesh(),
+        }
+    }
+}
+
+/// The engine's effect store: every live effect, keyed by handle.
 #[derive(Debug)]
 pub struct Effects {
     store: BTreeMap<EffectHandle, Effect>,
     next_handle: u64,
     cap: usize,
     /// Whether each slot's mesh has been handed to the world meshes.
-    mesh_uploaded: [bool; 3],
+    mesh_uploaded: [bool; SLOTS],
 }
 
 impl Default for Effects {
@@ -163,7 +191,7 @@ impl Default for Effects {
             store: BTreeMap::new(),
             next_handle: 0,
             cap: CAPS[DEFAULT_QUALITY],
-            mesh_uploaded: [false; 3],
+            mesh_uploaded: [false; SLOTS],
         }
     }
 }
@@ -172,8 +200,7 @@ impl Effects {
     /// Start a streak. At the quality's cap the handle is inert: never stored, so placing
     /// or ending it does nothing.
     pub fn begin_streak(&mut self, style: StreakStyle) -> EffectHandle {
-        let handle = EffectHandle(self.next_handle);
-        self.next_handle += 1;
+        let handle = self.next_handle();
         if self.store.len() < self.cap {
             self.store.insert(
                 handle,
@@ -197,12 +224,7 @@ impl Effects {
     /// is not positive, the lifetime is zero or the quality is 0. At the cap the oldest
     /// flash or mark is dropped to make room; with none to drop the spawn is refused.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        let valid = at.is_finite()
-            && roll.is_finite()
-            && style.size.is_finite()
-            && style.size > 0.0
-            && !style.lifetime.is_zero();
-        if valid {
+        if spawnable(at, roll, style.size, style.lifetime) {
             self.spawn(Effect::Flash(Flash {
                 style,
                 at,
@@ -225,12 +247,7 @@ impl Effects {
         let Some(normal) = normal.try_normalize() else {
             return;
         };
-        let valid = at.is_finite()
-            && roll.is_finite()
-            && style.size.is_finite()
-            && style.size > 0.0
-            && !style.lifetime.is_zero();
-        if valid {
+        if spawnable(at, roll, style.size, style.lifetime) {
             self.spawn(Effect::Mark(Mark {
                 style,
                 at,
@@ -258,9 +275,14 @@ impl Effects {
             };
             self.store.remove(&oldest);
         }
+        let handle = self.next_handle();
+        self.store.insert(handle, effect);
+    }
+
+    fn next_handle(&mut self) -> EffectHandle {
         let handle = EffectHandle(self.next_handle);
         self.next_handle += 1;
-        self.store.insert(handle, effect);
+        handle
     }
 
     /// Place the streak's head for this frame. A zero-length heading keeps the last one;
@@ -333,31 +355,26 @@ impl Effects {
                     };
                     let width = streak.style.width * streak.width_scale();
                     streak_transform(streak.head, heading, streak.style.length, width, eye)
-                        .map(|t| (STREAK_SLOT, t, streak.style.material))
+                        .map(|t| (Slot::Streak, t, streak.style.material))
                 }
                 Effect::Flash(flash) => {
                     let size = flash.style.size * flash.scale();
                     flash_transform(flash.at, flash.roll, size, eye)
-                        .map(|t| (FLASH_SLOT, t, flash.style.material))
+                        .map(|t| (Slot::Flash, t, flash.style.material))
                 }
                 Effect::Mark(mark) => {
                     let size = mark.style.size * mark.scale();
                     mark_transform(mark.at, mark.normal, mark.roll, size)
-                        .map(|t| (MARK_SLOT, t, mark.style.material))
+                        .map(|t| (Slot::Mark, t, mark.style.material))
                 }
             };
             let Some((slot, transform, material)) = placement else {
                 continue;
             };
-            if !std::mem::replace(&mut self.mesh_uploaded[slot], true) {
-                let mesh = match slot {
-                    STREAK_SLOT => streak_mesh(),
-                    FLASH_SLOT => flash_mesh(),
-                    _ => mark_mesh(),
-                };
-                meshes.upsert_movable(slot_id(slot), mesh);
+            if !std::mem::replace(&mut self.mesh_uploaded[slot as usize], true) {
+                meshes.upsert_movable(slot.id(), slot.mesh());
             }
-            meshes.place_unshadowed(slot_id(slot), transform, material);
+            meshes.place_unshadowed(slot.id(), transform, material);
         }
     }
 }
@@ -365,10 +382,18 @@ impl Effects {
 /// Closer than this to its flash the eye has no usable facing direction.
 const MIN_EYE_DISTANCE: f32 = 1e-6;
 
-/// `x` and `y` turned by `roll` radians about their common normal.
-fn rolled(x: Vec3, y: Vec3, roll: f32) -> (Vec3, Vec3) {
+/// A square basis of side `size` in the plane across unit `normal`, turned by `roll`
+/// radians about it and centred on `origin`; its Z is `normal`.
+fn plane_transform(origin: Vec3, normal: Vec3, roll: f32, size: f32) -> Affine3A {
+    let x = normal.any_orthonormal_vector();
+    let y = normal.cross(x);
     let (sin, cos) = roll.sin_cos();
-    (x * cos + y * sin, y * cos - x * sin)
+    Affine3A::from_cols(
+        ((x * cos + y * sin) * size).into(),
+        ((y * cos - x * sin) * size).into(),
+        normal.into(),
+        origin.into(),
+    )
 }
 
 /// A flash of `size` at `at`, its Z toward `eye`; `None` for a non-finite or coincident eye
@@ -378,18 +403,11 @@ fn flash_transform(at: Vec3, roll: f32, size: f32, eye: Vec3) -> Option<Affine3A
         return None;
     }
     let to_eye = eye - at;
-    if to_eye.length() < MIN_EYE_DISTANCE {
+    if to_eye.length_squared() < MIN_EYE_DISTANCE * MIN_EYE_DISTANCE {
         return None;
     }
     let z = to_eye.try_normalize()?;
-    let x = z.any_orthonormal_vector();
-    let (x, y) = rolled(x, z.cross(x), roll);
-    Some(Affine3A::from_cols(
-        (x * size).into(),
-        (y * size).into(),
-        z.into(),
-        at.into(),
-    ))
+    Some(plane_transform(at, z, roll, size))
 }
 
 /// A mark of `size` lying on the surface at `at` with unit `normal`, floated off it.
@@ -397,13 +415,11 @@ fn mark_transform(at: Vec3, normal: Vec3, roll: f32, size: f32) -> Option<Affine
     if size <= 0.0 {
         return None;
     }
-    let x = normal.any_orthonormal_vector();
-    let (x, y) = rolled(x, normal.cross(x), roll);
-    Some(Affine3A::from_cols(
-        (x * size).into(),
-        (y * size).into(),
-        normal.into(),
-        (at + normal * MARK_OFFSET).into(),
+    Some(plane_transform(
+        at + normal * MARK_OFFSET,
+        normal,
+        roll,
+        size,
     ))
 }
 
