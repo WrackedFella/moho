@@ -296,17 +296,6 @@ impl<A: Action> ActionMap<A> {
         self.pending
     }
 
-    /// Whether `action` was pressed since the last tick and is not yet consumed by one. Taps and
-    /// holds still waiting out their window are not counted.
-    pub fn pending_pressed(&self, action: A) -> bool {
-        self.pressed & bit(action) != 0
-    }
-
-    /// Whether `action` is held now, as the next tick will see it.
-    pub fn pending_held(&self, action: A) -> bool {
-        self.held & bit(action) != 0
-    }
-
     /// Forgets this tick's presses and releases; held actions and the pending look stay.
     pub fn discard_edges(&mut self) {
         self.pressed = 0;
@@ -918,26 +907,6 @@ mod tests {
         assert!(!second.pressed(TestAction::MoveForward));
         assert!(!first.released(TestAction::MoveForward));
         assert!(!first.held(TestAction::Jump));
-    }
-
-    #[test]
-    fn pending_reads_show_what_the_next_tick_will_see_without_consuming_it() {
-        let mut map = map(1.0);
-
-        map.key(Key::W, true);
-        map.key(Key::Space, true);
-        map.key(Key::Space, false);
-
-        assert!(map.pending_held(TestAction::MoveForward));
-        assert!(map.pending_pressed(TestAction::MoveForward));
-        assert!(map.pending_pressed(TestAction::Jump));
-        assert!(!map.pending_held(TestAction::Jump));
-        assert!(!map.pending_pressed(TestAction::Fire));
-        let frame = map.end_tick();
-        assert!(frame.pressed(TestAction::MoveForward));
-        assert!(frame.pressed(TestAction::Jump));
-        assert!(!map.pending_pressed(TestAction::MoveForward));
-        assert!(map.pending_held(TestAction::MoveForward));
     }
 
     #[test]
