@@ -1,6 +1,6 @@
 //! Posture rules: how far the player leans around a corner and how fast the lean blends.
 
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::BodyPart;
@@ -19,6 +19,11 @@ pub struct LeanTuning {
     pub shift: f32,
     /// Roll of a full lean, in radians.
     pub roll: f32,
+    /// Sideways shift of a full lean while prone, in metres.
+    pub prone_shift: f32,
+    /// Roll of the view in a full lean while prone, in radians. The lying body's volumes slide
+    /// without rolling.
+    pub prone_roll: f32,
     /// Seconds from upright to a full lean; not above zero snaps.
     pub blend_seconds: f32,
     /// Fraction of walking speed while a lean is held.
@@ -136,6 +141,72 @@ impl Lean {
     pub fn roll(self, tuning: &LeanTuning) -> f32 {
         self.amount * tuning.roll
     }
+
+    /// The sideways shift in metres of this lean of a body settled in `stance`, positive right.
+    #[cfg(test)]
+    #[must_use]
+    pub fn shift_in(self, stance: Stance, tuning: &LeanTuning) -> f32 {
+        self.shift(&tuning.view_in(stance, stance, 1.0))
+    }
+
+    /// The roll in radians of this lean of a body settled in `stance`, positive right.
+    #[cfg(test)]
+    #[must_use]
+    pub fn roll_in(self, stance: Stance, tuning: &LeanTuning) -> f32 {
+        self.roll(&tuning.view_in(stance, stance, 1.0))
+    }
+}
+
+impl LeanTuning {
+    /// The (shift, roll) of a full lean of the view in `stance`: the prone pair while prone, the
+    /// standing pair otherwise (a crouched lean reaches as far as a standing one).
+    fn view_pair(&self, stance: Stance) -> Vec2 {
+        match stance {
+            Stance::Prone => Vec2::new(self.prone_shift, self.prone_roll),
+            Stance::Standing | Stance::Crouched => Vec2::new(self.shift, self.roll),
+        }
+    }
+
+    /// The (shift, roll) of a full lean of the body's volumes in `stance`. A lying body slides
+    /// sideways without rolling about the hips.
+    fn body_pair(&self, stance: Stance) -> Vec2 {
+        match stance {
+            Stance::Prone => Vec2::new(self.prone_shift, 0.0),
+            Stance::Standing | Stance::Crouched => Vec2::new(self.shift, self.roll),
+        }
+    }
+
+    /// This tuning with `shift` and `roll` the `pair` of `from` and of `to` blended `fraction` of
+    /// the way.
+    fn blended(
+        &self,
+        pair: fn(&Self, Stance) -> Vec2,
+        from: Stance,
+        to: Stance,
+        fraction: f32,
+    ) -> LeanTuning {
+        let blended = pair(self, from).lerp(pair(self, to), fraction);
+        LeanTuning {
+            shift: blended.x,
+            roll: blended.y,
+            ..*self
+        }
+    }
+
+    /// This tuning with `shift` and `roll` those of the view `fraction` of the way through a leg
+    /// from `from` to `to`, so [`Lean::shift`] and [`Lean::roll`] read the blended view. A body
+    /// settled in `stance` is `view_in(stance, stance, 1.0)`.
+    #[must_use]
+    pub fn view_in(&self, from: Stance, to: Stance, fraction: f32) -> LeanTuning {
+        self.blended(Self::view_pair, from, to, fraction)
+    }
+
+    /// Like [`LeanTuning::view_in`] for the body's volumes, which [`leaned_parts`] and
+    /// [`lean_room`] read.
+    #[must_use]
+    pub fn body_in(&self, from: Stance, to: Stance, fraction: f32) -> LeanTuning {
+        self.blended(Self::body_pair, from, to, fraction)
+    }
 }
 
 /// A rigid change laid over a posed body part, in the body frame (faces +Z at yaw 0, right is
@@ -184,6 +255,19 @@ pub fn leaned_parts(lean: Lean, tuning: &LeanTuning, head_rise: f32) -> [PartOff
         BodyPart::Head | BodyPart::Torso | BodyPart::LeftArm | BodyPart::RightArm => upper,
         BodyPart::LeftLeg | BodyPart::RightLeg => PartOffset::NONE,
     })
+}
+
+/// [`leaned_parts`] for a body settled in `stance`: a crouched body leans as a standing one does;
+/// a prone body slides head, torso and arms sideways by the prone shift, without turning.
+#[cfg(test)]
+#[must_use]
+pub fn leaned_parts_in(
+    lean: Lean,
+    stance: Stance,
+    tuning: &LeanTuning,
+    head_rise: f32,
+) -> [PartOffset; 6] {
+    leaned_parts(lean, &tuning.body_in(stance, stance, 1.0), head_rise)
 }
 
 /// What the body is doing: standing, crouched or lying prone.
@@ -437,6 +521,8 @@ mod tests {
         LeanTuning {
             shift: 0.35,
             roll: 12.0_f32.to_radians(),
+            prone_shift: 0.2,
+            prone_roll: 6.0_f32.to_radians(),
             blend_seconds: 0.25,
             speed_factor: 0.5,
         }
@@ -1496,6 +1582,107 @@ mod tests {
 
         assert_eq!(right, 0.0);
         assert_eq!(left, 0.0);
+    }
+
+    #[test]
+    fn a_prone_full_lean_shifts_less_than_a_standing_or_crouched_one() {
+        let tuning = tuning();
+        let half = Lean::default().step(Some(LeanSide::Right), LeanReach::FULL, 0.125, &tuning);
+        // (the stance, the lean, the shift expected in metres)
+        let rows = [
+            (Stance::Standing, settled(LeanSide::Right), 0.35),
+            (Stance::Standing, settled(LeanSide::Left), -0.35),
+            (Stance::Crouched, settled(LeanSide::Right), 0.35),
+            (Stance::Crouched, settled(LeanSide::Left), -0.35),
+            (Stance::Prone, settled(LeanSide::Right), 0.2),
+            (Stance::Prone, settled(LeanSide::Left), -0.2),
+            (Stance::Prone, half, 0.1),
+            (Stance::Prone, Lean::default(), 0.0),
+        ];
+
+        for (stance, lean, expected) in rows {
+            let shift = lean.shift_in(stance, &tuning);
+
+            assert!(
+                (shift - expected).abs() < 1e-5,
+                "{stance:?} {lean:?}: shift {shift}, expected {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_prone_full_lean_rolls_6_degrees_and_a_crouched_one_the_standing_12() {
+        let tuning = tuning();
+        let half = Lean::default().step(Some(LeanSide::Right), LeanReach::FULL, 0.125, &tuning);
+        // (the stance, the lean, the roll expected in degrees)
+        let rows = [
+            (Stance::Prone, half, 3.0),
+            (Stance::Standing, settled(LeanSide::Right), 12.0),
+            (Stance::Crouched, settled(LeanSide::Right), 12.0),
+            (Stance::Crouched, settled(LeanSide::Left), -12.0),
+            (Stance::Prone, settled(LeanSide::Right), 6.0),
+            (Stance::Prone, settled(LeanSide::Left), -6.0),
+            (Stance::Prone, Lean::default(), 0.0),
+        ];
+
+        for (stance, lean, degrees) in rows {
+            let degrees: f32 = degrees;
+            let roll = lean.roll_in(stance, &tuning);
+
+            assert!(
+                (roll - degrees.to_radians()).abs() < 1e-5,
+                "{stance:?} {lean:?}: roll {roll}, expected {degrees} degrees"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crouched_body_leans_as_a_standing_one_does() {
+        let tuning = tuning();
+
+        for side in [LeanSide::Left, LeanSide::Right] {
+            let crouched = leaned_parts_in(settled(side), Stance::Crouched, &tuning, HEAD_RISE);
+            let standing = leaned_parts(settled(side), &tuning, HEAD_RISE);
+
+            assert_eq!(crouched, standing, "{side:?}");
+        }
+    }
+
+    #[test]
+    fn a_prone_lean_slides_head_torso_and_arms_sideways_without_turning_and_leaves_the_legs() {
+        let tuning = tuning();
+        let half = Lean::default().step(Some(LeanSide::Right), LeanReach::FULL, 0.125, &tuning);
+        // (the lean, the slide expected toward the right in metres)
+        let rows = [
+            (settled(LeanSide::Right), 0.2),
+            (settled(LeanSide::Left), -0.2),
+            (half, 0.1),
+            (Lean::default(), 0.0),
+        ];
+
+        for (lean, slide) in rows {
+            for head_rise in [HEAD_RISE, 0.3] {
+                let offsets = leaned_parts_in(lean, Stance::Prone, &tuning, head_rise);
+
+                for i in [HEAD, TORSO, LEFT_ARM, RIGHT_ARM] {
+                    assert!(
+                        offsets[i].rotation.abs_diff_eq(Quat::IDENTITY, 1e-6),
+                        "{lean:?} part {i}: turned by {:?}",
+                        offsets[i].rotation
+                    );
+                    assert!(
+                        offsets[i].translation.abs_diff_eq(BODY_RIGHT * slide, 1e-5),
+                        "{lean:?} part {i}: slid by {:?}, not {slide} m to the right",
+                        offsets[i].translation
+                    );
+                }
+                assert_eq!(offsets[LEFT_LEG], PartOffset::NONE, "{lean:?}");
+                assert_eq!(offsets[RIGHT_LEG], PartOffset::NONE, "{lean:?}");
+                if slide == 0.0 {
+                    assert_eq!(offsets, [PartOffset::NONE; 6]);
+                }
+            }
+        }
     }
 
     /// The raw material of a proptest room case: a corner's body-frame x and y, how much room it
