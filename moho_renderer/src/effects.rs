@@ -366,6 +366,17 @@ mod tests {
         }
     }
 
+    impl Rig {
+        /// Like `frame`, with the backend mesh handle each unshadowed instance draws.
+        fn frame_with_meshes(&mut self, eye: Vec3) -> Vec<(u32, InstanceGpu)> {
+            self.effects.draw(&mut self.meshes, eye);
+            self.meshes.flush(&mut self.backend);
+            let drawn = self.meshes.unshadowed_draws().collect();
+            self.meshes.clear_placements();
+            drawn
+        }
+    }
+
     const EYE: Vec3 = Vec3::new(9.0, 6.0, 3.0);
 
     fn style(length: f32, width: f32) -> StreakStyle {
@@ -889,6 +900,10 @@ mod tests {
             );
             assert!(x.dot(y).abs() < EPS, "the star is not sheared");
             assert!(x.normalize().dot(eye - at).abs() < EPS * (eye - at).length());
+            assert!(
+                x.cross(y).normalize().dot((eye - at).normalize()) > 1.0 - EPS,
+                "the star squarely faces {eye}, not only about one axis"
+            );
         }
     }
 
@@ -932,6 +947,18 @@ mod tests {
         assert!(
             z_axis(instance).normalize().dot(normal) > 1.0 - EPS,
             "Z faces along the normal"
+        );
+        assert!(
+            x_axis(instance)
+                .cross(y_axis(instance))
+                .normalize()
+                .dot(normal)
+                > 1.0 - EPS,
+            "X x Y is along the normal: the basis is not mirrored"
+        );
+        assert!(
+            (translation(instance) - at).dot(normal) > 0.0,
+            "lifted off the surface, not sunk into it"
         );
         assert_eq!(instance.material, 5);
     }
@@ -1122,14 +1149,22 @@ mod tests {
     #[test]
     fn the_star_and_quad_meshes_upload_once_under_distinct_ids() {
         let mut rig = Rig::new();
+        let streak = rig.effects.begin_streak(style(2.0, 0.1));
+        let mut last = Vec::new();
         for frame in 0..3u8 {
             let at = Vec3::new(f32::from(frame), 0.0, 0.0);
             rig.effects.flash(at, 0.0, flash_style(0.4, ms(500)));
             rig.effects.mark(at, Vec3::Y, 0.0, long_mark(0.2));
-            rig.frame(EYE);
+            rig.effects
+                .place_streak(streak, at + Vec3::Y * 5.0, Vec3::X);
+            last = rig.frame_with_meshes(EYE);
         }
 
-        assert_eq!(rig.backend.registered.len(), 2, "one star, one quad");
+        assert_eq!(
+            rig.backend.registered.len(),
+            3,
+            "one kite, one star, one quad"
+        );
         let mut vertex_counts: Vec<usize> = rig
             .backend
             .registered
@@ -1137,11 +1172,25 @@ mod tests {
             .map(|(positions, _)| positions.len())
             .collect();
         vertex_counts.sort_unstable();
-        assert_eq!(vertex_counts, vec![4, 8], "a quad and an 8-vertex star");
+        assert_eq!(vertex_counts, vec![4, 4, 8], "kite, quad, 8-vertex star");
         for (positions, indices) in &rig.backend.registered {
+            assert!(!indices.is_empty());
             assert!(indices.iter().all(|i| (*i as usize) < positions.len()));
             assert_eq!(indices.len() % 3, 0);
         }
+        assert_eq!(last.len(), 3, "streak, flash and mark all drew");
+        let mesh_of = |material: u32| {
+            last.iter()
+                .find(|(_, instance)| instance.material == material)
+                .expect("an instance with that material")
+                .0
+        };
+        let streak_mesh = mesh_of(0);
+        let flash_mesh = mesh_of(3);
+        let mark_mesh = mesh_of(5);
+        assert_ne!(streak_mesh, flash_mesh);
+        assert_ne!(streak_mesh, mark_mesh);
+        assert_ne!(flash_mesh, mark_mesh);
     }
 
     #[test]
@@ -1157,9 +1206,52 @@ mod tests {
             .find(|(positions, _)| positions.len() == 8)
             .expect("an 8-vertex star was uploaded");
 
+        assert!(!star.1.is_empty(), "the star has triangles");
         assert!(star.0.iter().all(|p| p[2] == 0.0), "flat in XY");
+        for axis in 0..2 {
+            let low = star.0.iter().map(|p| p[axis]).fold(f32::INFINITY, f32::min);
+            let high = star
+                .0
+                .iter()
+                .map(|p| p[axis])
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert_eq!((low, high), (-0.5, 0.5), "tip to tip spans one unit");
+        }
         for triangle in star.1.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(star.0[triangle[i] as usize]));
+            assert!(
+                (b - a).cross(c - a).z > 0.0,
+                "counter-clockwise seen from +Z"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mark_mesh_is_a_unit_quad_wound_toward_plus_z() {
+        let mut rig = Rig::new();
+        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, long_mark(0.2));
+        rig.frame(EYE);
+
+        let quad = rig
+            .backend
+            .registered
+            .iter()
+            .find(|(positions, _)| positions.len() == 4)
+            .expect("a 4-vertex quad was uploaded");
+
+        assert!(!quad.1.is_empty(), "the quad has triangles");
+        assert!(quad.0.iter().all(|p| p[2] == 0.0), "flat in XY");
+        for axis in 0..2 {
+            let low = quad.0.iter().map(|p| p[axis]).fold(f32::INFINITY, f32::min);
+            let high = quad
+                .0
+                .iter()
+                .map(|p| p[axis])
+                .fold(f32::NEG_INFINITY, f32::max);
+            assert_eq!((low, high), (-0.5, 0.5), "a unit square about the origin");
+        }
+        for triangle in quad.1.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(quad.0[triangle[i] as usize]));
             assert!(
                 (b - a).cross(c - a).z > 0.0,
                 "counter-clockwise seen from +Z"
@@ -1238,6 +1330,10 @@ mod tests {
             prop_assert!(y.dot(normal).abs() < 1e-3 * size.max(1.0));
             prop_assert!(x.dot(y).abs() < 1e-3 * size * size.max(1.0));
             prop_assert!(z_axis(&drawn[0]).normalize().dot(normal) > 0.999);
+            prop_assert!(
+                x.cross(y).normalize().dot(normal) > 1.0 - 1e-3,
+                "X x Y is along the normal: the basis is not mirrored"
+            );
         }
     }
 
