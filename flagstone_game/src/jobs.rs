@@ -115,7 +115,6 @@ pub fn is_stand_cell(block: BlockPos, cell: BlockPos) -> bool {
         && (-1..=2).contains(&(cell.y - block.y))
 }
 
-/// The six neighbours of a block, as offsets.
 const FACES: [BlockPos; 6] = [
     BlockPos::new(1, 0, 0),
     BlockPos::new(-1, 0, 0),
