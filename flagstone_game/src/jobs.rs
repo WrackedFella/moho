@@ -220,14 +220,12 @@ mod tests {
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
         let mut grid = ground(10, 10);
-        for x in 5..=7 {
-            for y in FEET..=FEET + 2 {
-                for z in 5..=7 {
-                    put(&mut grid, cell(x, y, z));
-                }
+        for x in 0..10 {
+            for z in 0..10 {
+                put(&mut grid, cell(x, GROUND - 1, z));
             }
         }
-        let buried = cell(6, FEET + 1, 6);
+        let buried = cell(6, GROUND - 1, 6);
         let open = cell(0, FEET, 0);
         put(&mut grid, open);
         let mut marks = marks_on(&[buried, open]);
@@ -280,6 +278,31 @@ mod tests {
 
     #[test]
     fn an_unreachable_mark_is_left_unclaimed() {
+        let mut grid = ground(12, 12);
+        for z in 0..12 {
+            put(&mut grid, cell(5, FEET, z));
+            put(&mut grid, cell(5, FEET + 1, z));
+        }
+        let beyond = cell(7, FEET, 2);
+        let reachable = cell(0, FEET, 9);
+        put(&mut grid, beyond);
+        put(&mut grid, reachable);
+        let mut marks = marks_on(&[beyond, reachable]);
+        let mut pawn = Pawn::default();
+
+        step(&mut pawn, ID, standing(cell(4, FEET, 2)), &mut marks, &grid);
+
+        assert!(
+            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == reachable),
+            "the walled-off nearer mark is passed over: {:?}",
+            pawn.job
+        );
+        assert_eq!(claimed_by(&marks, beyond), None);
+        assert_eq!(claimed_by(&marks, reachable), Some(ID));
+    }
+
+    #[test]
+    fn an_unreachable_mark_alone_leaves_the_pawn_waiting() {
         let mut grid = ground(12, 6);
         for z in 0..6 {
             put(&mut grid, cell(5, FEET, z));
@@ -330,6 +353,92 @@ mod tests {
             "dug from beside the block, not from afar: {feet}"
         );
         assert!(horizontal(walked[0], standing(cell(4, FEET, 2)).feet()) < 1.5);
+        assert_eq!(
+            walked.len(),
+            7,
+            "seven cells from x 4 to the stand cell: {walked:?}"
+        );
+        let last = walked[walked.len() - 1];
+        assert!(
+            (last.x - 11.5).abs() < 1e-3 && (last.z - 2.5).abs() < 1e-3,
+            "the stand cell is the one in front of the block: {last}"
+        );
+    }
+
+    #[test]
+    fn a_block_flush_with_the_ground_is_routed_to_and_dug_from_above() {
+        let grid = ground(12, 12);
+        let block = cell(6, GROUND, 6);
+        let mut marks = marks_on(&[block]);
+        let mut pawn = Pawn::default();
+
+        let (_, dug) = drive(
+            &mut pawn,
+            &mut marks,
+            &grid,
+            standing(cell(2, FEET, 6)),
+            200,
+        );
+
+        let (dug_block, aim, at) = dug.expect("the pawn digs a block in the ground");
+        assert_eq!(dug_block, block);
+        assert!(
+            aim.distance(Vec3::new(6.5, FEET as f32, 6.5)) < 1e-4,
+            "only the top face is exposed: {aim}"
+        );
+        assert!(at.center.distance(aim) <= MINE_REACH);
+    }
+
+    #[test]
+    fn the_stand_cell_is_the_nearest_by_route_length_not_by_distance() {
+        let mut grid = ground(16, 6);
+        let block = cell(12, FEET, 2);
+        put(&mut grid, block);
+        for z in 0..=3 {
+            put(&mut grid, cell(10, FEET, z));
+            put(&mut grid, cell(10, FEET + 1, z));
+        }
+        let mut marks = marks_on(&[block]);
+        let mut pawn = Pawn::default();
+
+        let (walked, dug) = drive(
+            &mut pawn,
+            &mut marks,
+            &grid,
+            standing(cell(8, FEET, 2)),
+            300,
+        );
+
+        assert!(dug.is_some(), "the pawn digs");
+        assert_eq!(
+            walked.len(),
+            6,
+            "round the wall to the near corner: {walked:?}"
+        );
+        let last = walked[walked.len() - 1];
+        assert!(
+            (last.x - 11.5).abs() < 1e-3 && (last.z - 3.5).abs() < 1e-3,
+            "the cheapest stand cell is (11, 3): {last}"
+        );
+    }
+
+    #[test]
+    fn two_marks_at_the_same_distance_go_to_the_first_in_key_order() {
+        let mut grid = ground(16, 12);
+        let (west, east) = (cell(3, FEET, 6), cell(9, FEET, 6));
+        put(&mut grid, west);
+        put(&mut grid, east);
+        let mut marks = marks_on(&[east, west]);
+        let mut pawn = Pawn::default();
+
+        step(&mut pawn, ID, standing(cell(6, FEET, 6)), &mut marks, &grid);
+
+        assert!(
+            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == west),
+            "{:?}",
+            pawn.job
+        );
+        assert_eq!(claimed_by(&marks, east), None);
     }
 
     /// A pawn that has walked its whole route to `block` and is ready to dig.
@@ -544,11 +653,13 @@ mod tests {
         let mut feet = Vec3::new(4.5, FEET as f32, 2.5);
 
         let mut dug = false;
-        for _ in 0..STALL_TICKS * 3 {
+        let mut ticks = 0;
+        for _ in 0..STALL_TICKS * 8 {
+            ticks += 1;
             match step(&mut pawn, ID, pose_at_feet(feet), &mut marks, &grid) {
                 JobAction::Walk { to } => {
                     let toward = Vec3::new(to.x - feet.x, 0.0, to.z - feet.z);
-                    feet += toward.normalize_or_zero() * toward.length().min(0.1);
+                    feet += toward.normalize_or_zero() * toward.length().min(0.02);
                 }
                 JobAction::Dig { block: b, .. } => {
                     assert_eq!(b, block);
@@ -563,6 +674,10 @@ mod tests {
             dug,
             "a slow but steady walk reaches the block: {:?}",
             pawn.job
+        );
+        assert!(
+            ticks > STALL_TICKS,
+            "setup: the whole job outlasts the stall limit ({ticks} ticks)"
         );
     }
 

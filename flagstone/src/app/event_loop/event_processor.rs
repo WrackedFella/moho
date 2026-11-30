@@ -1705,6 +1705,19 @@ mod tests {
     }
 
     #[test]
+    fn a_possessed_hand_mine_fills_the_pawn_and_not_the_colony() {
+        let mut app = app_aimed_at_block_with(Some(7));
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+
+        assert_eq!(app.pawn.inventory.count(7), 1, "the pawn carries the ore");
+        assert!(
+            app.colony.stock.is_empty(),
+            "the colony total is for pawn jobs"
+        );
+    }
+
+    #[test]
     fn mining_plain_block_publishes_no_cue() {
         let mut app = app_aimed_at_block_with(None);
 

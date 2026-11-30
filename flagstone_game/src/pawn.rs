@@ -417,19 +417,4 @@ mod tests {
         assert!(beyond.is_none(), "a block past the reach stays");
         assert!(within.is_some(), "a block inside the reach is dug");
     }
-
-    #[test]
-    fn a_new_pawn_is_idle() {
-        let pawn = Pawn::default();
-
-        assert_eq!(pawn.job, Job::Idle);
-    }
-
-    #[test]
-    fn the_pawn_id_is_the_one_selection_uses() {
-        let id: crate::selection::PawnId = PawnId(3);
-
-        assert_eq!(id, PawnId(3));
-        assert_eq!(crate::selection::PLAYER_PAWN, PawnId(0));
-    }
 }

@@ -630,17 +630,37 @@ mod tests {
 
     #[test]
     fn no_totals_in_first_person() {
-        let strategy = drawn_texts(&stocked_data(false));
+        let whole_hud = |data: &HudData| {
+            use crate::overlays::{
+                ChunkDebugOverlay, DebugHud, FpsHud, GameplayHud, OverlayManager,
+            };
+            let mut manager = OverlayManager::new();
+            manager.register(Box::new(FpsHud::new()));
+            manager.register(Box::new(RtsHud::new()));
+            manager.register(Box::new(DebugHud::new()));
+            manager.register(Box::new(GameplayHud::new()));
+            manager.register(Box::new(ChunkDebugOverlay::new()));
+            manager.update_data(data.clone());
+            let ctx = egui::Context::default();
+            let mut drawn = Vec::new();
+            for _ in 0..2 {
+                drawn = texts(&run_ui(&ctx, input(Vec::new()), |ui| {
+                    manager.render_all(ui);
+                }));
+            }
+            drawn
+        };
 
-        let first_person = drawn_texts(&stocked_data(true));
+        let strategy = whole_hud(&stocked_data(false));
+        let first_person = whole_hud(&stocked_data(true));
 
         assert!(
-            strategy.iter().any(|t| t.contains("R7")),
+            strategy.iter().any(|t| t.starts_with("R7 ×")),
             "the totals show in strategy: {strategy:?}"
         );
         assert!(
-            !first_person.iter().any(|t| t.contains("R7")),
-            "{first_person:?}"
+            !first_person.iter().any(|t| t.contains('×')),
+            "no totals line in any first-person overlay: {first_person:?}"
         );
     }
 
