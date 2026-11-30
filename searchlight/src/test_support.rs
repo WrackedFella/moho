@@ -142,8 +142,8 @@ pub(crate) fn foreign_mag(capacity: u32, rounds: u32) -> Magazine {
 }
 
 /// A rifle taking the `test` well, loaded from `magazine`.
-pub(crate) fn rifle_from(magazine: Magazine) -> Rifle {
-    Rifle::loaded(MagazineWell::new("test"), magazine).expect("test magazines fit the test well")
+pub(crate) fn rifle_from(magazine: Magazine) -> Firearm {
+    Firearm::loaded(MagazineWell::new("test"), magazine).expect("test magazines fit the test well")
 }
 
 pub(crate) fn test_move_settings() -> MoveSettings {
@@ -175,7 +175,7 @@ pub(crate) fn test_profile() -> BodyProfile {
 
 /// Tuning with a 3-tick cooldown, 10-tick reload, 30 damage and the given rifle, with
 /// `spares` stowed in order on a rig that has one slot per spare.
-pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
+pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
     let slots = u32::try_from(spares.len()).expect("a handful of test spares");
     let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(slots));
     for spare in spares {
@@ -193,6 +193,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
                 damage: 30,
             },
         )]),
+        weapons: BTreeMap::new(),
         cooldown_ticks: 3,
         reload_ticks: 10,
         charge_ticks: 0,
@@ -556,6 +557,7 @@ fn follow_up(first: &SearchlightCommand) -> SearchlightCommand {
         forced_grade: first.forced_grade,
         simple: first.simple,
         round_gravity: first.round_gravity,
+        load_ticks: first.load_ticks,
         ..SearchlightCommand::default()
     }
 }

@@ -129,6 +129,10 @@ pub fn render(menu: &mut SettingsMenu, ui: &mut egui::Ui) {
 
         ui.add_space(8.0);
 
+        auto_exposure_row(menu, ui, label_width);
+
+        ui.add_space(8.0);
+
         brightness_row(menu, ui, label_width);
 
         ui.add_space(8.0);
@@ -208,6 +212,33 @@ impl LevelCombo {
         });
         picked
     }
+}
+
+/// The Auto-exposure On/Off checkbox.
+fn auto_exposure_row(menu: &mut SettingsMenu, ui: &mut egui::Ui, label_width: f32) {
+    let staged = menu.state.staged().auto_exposure();
+    let is_dirty = staged != menu.state.prefs().auto_exposure();
+
+    ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(label_width, 28.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label("Auto-exposure:");
+            },
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut on = staged;
+            let checkbox = ui.checkbox(&mut on, "On");
+            checkbox.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, "Auto-exposure")
+            });
+            if on != staged {
+                menu.state.set_auto_exposure(on);
+            }
+            SettingsMenu::paint_dirty_decor(ui, &checkbox, is_dirty);
+        });
+    });
 }
 
 /// The Brightness slider, shown as a percentage of the default exposure.

@@ -180,6 +180,7 @@ fn fixed_shell() -> Result<UiShell<(), Choice>> {
         ],
         back: None,
         settings: None,
+        bar: Vec::new(),
     });
     let text = |text: &str, anchor, offset| ScreenText {
         text: text.to_owned(),
@@ -187,6 +188,7 @@ fn fixed_shell() -> Result<UiShell<(), Choice>> {
         offset,
         size: 18.0,
         color: [235, 235, 235, 255],
+        clip: None,
     };
     shell.set_texts(vec![
         text("bottom right", Anchor::BottomRight, [-16.0, -16.0]),

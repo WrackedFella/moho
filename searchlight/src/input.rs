@@ -31,6 +31,12 @@ pub enum SearchlightAction {
     Crouch,
     Prone,
     Aim,
+    /// Takes the primary weapon in hand.
+    Primary,
+    /// Takes the secondary weapon in hand.
+    Secondary,
+    /// Takes the sidearm in hand.
+    Sidearm,
 }
 
 impl Action for SearchlightAction {
@@ -53,6 +59,9 @@ impl Action for SearchlightAction {
         SearchlightAction::Crouch,
         SearchlightAction::Prone,
         SearchlightAction::Aim,
+        SearchlightAction::Primary,
+        SearchlightAction::Secondary,
+        SearchlightAction::Sidearm,
     ];
 
     fn name(self) -> &'static str {
@@ -75,6 +84,9 @@ impl Action for SearchlightAction {
             SearchlightAction::Crouch => "crouch",
             SearchlightAction::Prone => "prone",
             SearchlightAction::Aim => "aim",
+            SearchlightAction::Primary => "primary",
+            SearchlightAction::Secondary => "secondary",
+            SearchlightAction::Sidearm => "sidearm",
         }
     }
 
@@ -100,6 +112,9 @@ impl Action for SearchlightAction {
             SearchlightAction::Crouch => const { &[Binding::key(Key::C)] },
             SearchlightAction::Prone => const { &[Binding::key(Key::Z)] },
             SearchlightAction::Aim => const { &[Binding::mouse(MouseButton::Right)] },
+            SearchlightAction::Primary => const { &[Binding::key(Key::Digit1)] },
+            SearchlightAction::Secondary => const { &[Binding::key(Key::Digit2)] },
+            SearchlightAction::Sidearm => const { &[Binding::key(Key::Digit3)] },
         }
     }
 
@@ -182,6 +197,9 @@ pub enum InventoryCommand {
     /// Reloads the held rifle with the magazine at `from` (only an inventory source is
     /// accepted), in the normal reload time.
     HandReload { from: Source },
+    /// Puts the weapon at `from` (the inventory or the open body's carried items) in its free
+    /// slot.
+    Equip { from: Source },
     /// Ends the looting and closes the screen.
     Close,
 }
@@ -190,8 +208,10 @@ pub enum InventoryCommand {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SearchlightCommand {
     pub movement: CharacterCommand,
-    /// The fire input went down this tick (semi-auto: holding does not repeat).
+    /// The fire input went down this tick (a semi-auto weapon fires on this alone).
     pub fire: bool,
+    /// The fire input is down this tick, pressed or held: a level a full-auto weapon repeats on.
+    pub fire_held: bool,
     /// Reload was pressed this tick; on a key that also carries a hold, that is a tap's release.
     pub reload: bool,
     /// Check magazine was pressed this tick; on a key that also carries a hold, that is a tap's release.
@@ -209,6 +229,9 @@ pub struct SearchlightCommand {
     /// How hard gravity pulls on rounds, as a multiple of standard gravity. A host level like
     /// `god_mode`.
     pub round_gravity: GravityScale,
+    /// Ticks one round takes to load, from the load-time setting. A host level like
+    /// `round_gravity`. `None` means none is set and the sim's config applies.
+    pub load_ticks: Option<u32>,
     /// The side the player holds a lean toward, after key resolution.
     pub lean: Option<LeanSide>,
     /// The sprint input is held: a level, read every tick, not a press edge.
@@ -222,6 +245,8 @@ pub struct SearchlightCommand {
     pub use_pressed: bool,
     /// What the inventory screen asks of the sim this tick, at most one.
     pub inventory: Option<InventoryCommand>,
+    /// The weapon slot a key pressed this tick asks to take in hand.
+    pub switch: Option<WeaponSlot>,
 }
 
 /// The lean side held this tick: a side pressed this tick wins (right on a same-tick tie),
@@ -279,6 +304,9 @@ impl SearchlightCommand {
                 ..CharacterCommand::default()
             },
             fire: frame.pressed(SearchlightAction::Fire),
+            // A tap shorter than one tick still fires.
+            fire_held: frame.held(SearchlightAction::Fire)
+                || frame.pressed(SearchlightAction::Fire),
             reload: frame.pressed(SearchlightAction::Reload),
             check: frame.pressed(SearchlightAction::CheckMagazine),
             restart: frame.pressed(SearchlightAction::Restart),
@@ -286,13 +314,26 @@ impl SearchlightCommand {
             forced_grade: None,
             simple: false,
             round_gravity: GravityScale::default(),
+            load_ticks: None,
             lean: None,
             sprint: frame.held(SearchlightAction::Sprint),
             crouch: frame.pressed(SearchlightAction::Crouch),
             prone: frame.pressed(SearchlightAction::Prone),
             use_pressed: frame.pressed(SearchlightAction::Use),
             inventory: None,
+            switch: WeaponSlot::ALL
+                .into_iter()
+                .find(|slot| frame.pressed(switch_action(*slot))),
         }
+    }
+}
+
+/// The action that takes `slot` in hand.
+fn switch_action(slot: WeaponSlot) -> SearchlightAction {
+    match slot {
+        WeaponSlot::Primary => SearchlightAction::Primary,
+        WeaponSlot::Secondary => SearchlightAction::Secondary,
+        WeaponSlot::Sidearm => SearchlightAction::Sidearm,
     }
 }
 
@@ -376,6 +417,45 @@ mod tests {
         let held = SearchlightCommand::from_frame(&map.end_tick());
 
         assert!(held.movement.jump);
+    }
+
+    #[test]
+    fn a_held_fire_key_sets_fire_held_every_tick() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+
+        let pressed = SearchlightCommand::from_frame(&map.end_tick());
+        let held = SearchlightCommand::from_frame(&map.end_tick());
+        let still_held = SearchlightCommand::from_frame(&map.end_tick());
+        release(&mut map, SearchlightAction::Fire);
+        let released = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(
+            [
+                pressed.fire_held,
+                held.fire_held,
+                still_held.fire_held,
+                released.fire_held
+            ],
+            [true, true, true, false]
+        );
+    }
+
+    #[test]
+    fn a_fire_tap_released_within_one_tick_still_fires_and_sets_fire_held() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+        release(&mut map, SearchlightAction::Fire);
+
+        let frame = map.end_tick();
+        let command = SearchlightCommand::from_frame(&frame);
+
+        assert!(!frame.held(SearchlightAction::Fire), "the key is up again");
+        assert!(command.fire, "the press edge is kept");
+        assert!(
+            command.fire_held,
+            "a tap shorter than a tick counts as down"
+        );
     }
 
     #[test]
@@ -615,7 +695,7 @@ mod tests {
             SearchlightAction::Aim.default_bindings(),
             [Binding::mouse(MouseButton::Right)]
         );
-        assert_eq!(SearchlightAction::ALL.last(), Some(&SearchlightAction::Aim));
+        assert!(SearchlightAction::ALL.contains(&SearchlightAction::Aim));
         assert_eq!(warnings, vec![]);
         assert_eq!(
             bindings.get(SearchlightAction::Aim),
@@ -1012,6 +1092,98 @@ mod tests {
         let up = SearchlightCommand::from_frame(&map.end_tick());
 
         assert_eq!([down.prone, held.prone, up.prone], [true, false, false]);
+    }
+
+    const WEAPON_KEYS: [(SearchlightAction, &str, Key, WeaponSlot); 3] = [
+        (
+            SearchlightAction::Primary,
+            "primary",
+            Key::Digit1,
+            WeaponSlot::Primary,
+        ),
+        (
+            SearchlightAction::Secondary,
+            "secondary",
+            Key::Digit2,
+            WeaponSlot::Secondary,
+        ),
+        (
+            SearchlightAction::Sidearm,
+            "sidearm",
+            Key::Digit3,
+            WeaponSlot::Sidearm,
+        ),
+    ];
+
+    #[test]
+    fn the_weapon_actions_are_named_and_default_to_the_keys_1_2_and_3() {
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&BTreeMap::new());
+
+        assert_eq!(warnings, vec![]);
+        for (action, name, key, _) in WEAPON_KEYS {
+            assert_eq!(action.name(), name);
+            assert_eq!(action.default_bindings(), [Binding::key(key)], "{name}");
+            assert!(SearchlightAction::ALL.contains(&action), "{name} is listed");
+            assert_eq!(bindings.get(action), [Binding::key(key)], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_weapon_key_sets_the_switch_on_its_press_only() {
+        for (_, name, key, slot) in WEAPON_KEYS {
+            let mut map = fresh_map();
+            map.key(key, true);
+
+            let down = SearchlightCommand::from_frame(&map.end_tick());
+            let held = SearchlightCommand::from_frame(&map.end_tick());
+            map.key(key, false);
+            let up = SearchlightCommand::from_frame(&map.end_tick());
+
+            assert_eq!(down.switch, Some(slot), "{name} pressed");
+            assert_eq!(
+                [held.switch, up.switch],
+                [None, None],
+                "{name} held, released"
+            );
+            assert!(
+                !down.fire && !down.reload && down.inventory.is_none(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_weapon_key_can_be_rebound_and_the_old_key_stops_switching() {
+        let saved = BTreeMap::from([("sidearm".to_owned(), "G".to_owned())]);
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&saved);
+        let mut map = ActionMap::<SearchlightAction>::new(bindings, 1.0);
+
+        map.key(Key::G, true);
+        let on_g = SearchlightCommand::from_frame(&map.end_tick());
+        map.key(Key::G, false);
+        map.key(Key::Digit3, true);
+        let on_three = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(warnings, vec![]);
+        assert_eq!(on_g.switch, Some(WeaponSlot::Sidearm));
+        assert_eq!(on_three.switch, None);
+    }
+
+    #[test]
+    fn no_other_default_binding_uses_a_weapon_key() {
+        for action in SearchlightAction::ALL {
+            let on_a_digit = action.default_bindings().iter().any(|binding| {
+                [Key::Digit1, Key::Digit2, Key::Digit3]
+                    .iter()
+                    .any(|&key| binding.input == Input::Key(key))
+            });
+
+            assert_eq!(
+                on_a_digit,
+                WEAPON_KEYS.iter().any(|(weapon, ..)| weapon == action),
+                "{action:?}"
+            );
+        }
     }
 }
 

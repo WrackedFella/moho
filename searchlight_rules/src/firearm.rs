@@ -17,7 +17,7 @@ pub enum Shot {
 /// Why a magazine could not be put into a rifle.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]
-pub enum RifleError {
+pub enum FirearmError {
     /// The magazine is for another well.
     #[error("magazine {magazine} does not fit a {well} well")]
     DoesNotFit {
@@ -30,33 +30,48 @@ pub enum RifleError {
 
 /// A rifle with a chamber and a magazine.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Rifle {
+pub struct Firearm {
+    item: Option<ItemId>,
     well: MagazineWell,
     chamber: Option<ItemId>,
     magazine: Magazine,
 }
 
-impl Rifle {
+impl Firearm {
     /// A rifle taking `well`, with `magazine` inserted and one round chambered from it,
     /// if it has any.
     ///
     /// # Errors
     ///
-    /// [`RifleError::DoesNotFit`] when the magazine is for another well.
-    pub fn loaded(well: MagazineWell, magazine: Magazine) -> Result<Self, RifleError> {
+    /// [`FirearmError::DoesNotFit`] when the magazine is for another well.
+    pub fn loaded(well: MagazineWell, magazine: Magazine) -> Result<Self, FirearmError> {
         let mut rifle = Self {
+            item: None,
             well,
             chamber: None,
             magazine,
         };
         if !rifle.fits(&rifle.magazine) {
-            return Err(RifleError::DoesNotFit {
+            return Err(FirearmError::DoesNotFit {
                 magazine: rifle.magazine.item().clone(),
                 well: rifle.well,
             });
         }
         rifle.feed();
         Ok(rifle)
+    }
+
+    /// This weapon as an instance of the item `item`.
+    #[must_use]
+    pub fn with_item(mut self, item: ItemId) -> Self {
+        self.item = Some(item);
+        self
+    }
+
+    /// The item this weapon is an instance of, when it was made from one.
+    #[must_use]
+    pub fn item(&self) -> Option<&ItemId> {
+        self.item.as_ref()
     }
 
     /// Chambers a round from the magazine when the chamber is empty.
@@ -123,8 +138,8 @@ mod tests {
     use crate::test_support::{id, mag, mag_of, rifle_well, spec};
     use proptest::prelude::*;
 
-    fn loaded(magazine: Magazine) -> Rifle {
-        Rifle::loaded(rifle_well(), magazine).expect("the test magazine fits the rifle")
+    fn loaded(magazine: Magazine) -> Firearm {
+        Firearm::loaded(rifle_well(), magazine).expect("the test magazine fits the rifle")
     }
 
     #[test]
@@ -192,14 +207,14 @@ mod tests {
     fn loaded_refuses_a_magazine_that_does_not_fit() {
         let wrong = mag_of("mag_pistol", "pistol", 15, 15);
 
-        let Err(error) = Rifle::loaded(rifle_well(), wrong) else {
+        let Err(error) = Firearm::loaded(rifle_well(), wrong) else {
             panic!("a pistol magazine was accepted by a rifle well");
         };
 
         assert!(
             matches!(
                 &error,
-                RifleError::DoesNotFit { magazine, well }
+                FirearmError::DoesNotFit { magazine, well }
                     if *magazine == ItemId::new("mag_pistol") && *well == MagazineWell::new("rifle")
             ),
             "{error:?}"

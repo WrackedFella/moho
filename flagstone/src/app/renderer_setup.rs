@@ -212,7 +212,7 @@ fn register_entity_mesh(
     )
 }
 
-/// Applies the saved render settings (quality, Bloom and Brightness) to `renderer` at start and
+/// Applies the saved render settings (quality, Bloom, Brightness and Auto-exposure) to `renderer` at start and
 /// returns the shadow quality in use, lower than saved when the GPU could not allocate it.
 pub fn apply_saved_render_settings(
     prefs: &moho_core::prefs::Prefs,
@@ -222,6 +222,7 @@ pub fn apply_saved_render_settings(
     renderer.set_ssao_quality(prefs.ssao_quality() as u8);
     renderer.set_bloom_quality(prefs.bloom() as u8);
     renderer.set_brightness(prefs.brightness());
+    renderer.set_auto_exposure(prefs.auto_exposure());
     shadow_quality
 }
 
@@ -250,6 +251,7 @@ mod tests {
         /// Highest shadow level the fake GPU can allocate; `None` allows every level.
         shadow_cap: Option<u8>,
         bloom_qualities: Vec<u8>,
+        auto_exposures: Vec<bool>,
     }
 
     struct RecordedMesh {
@@ -316,6 +318,22 @@ mod tests {
         }
         fn set_brightness(&mut self, brightness: f32) {
             self.brightnesses.push(brightness);
+        }
+        fn set_auto_exposure(&mut self, on: bool) {
+            self.auto_exposures.push(on);
+        }
+    }
+
+    #[test]
+    fn startup_applies_the_saved_auto_exposure() {
+        for on in [true, false] {
+            let mut prefs = Prefs::default();
+            prefs.set_auto_exposure(on);
+            let mut renderer = ChannelRecorder::default();
+
+            apply_saved_render_settings(&prefs, &mut renderer);
+
+            assert_eq!(renderer.auto_exposures, vec![on]);
         }
     }
 

@@ -42,6 +42,24 @@ pub struct ScreenText {
     pub offset: [f32; 2],
     pub size: f32,
     pub color: [u8; 4],
+    /// Nothing of the text draws outside this rectangle.
+    pub clip: Option<ScreenRect>,
+}
+
+/// A screen rectangle in logical points from the top left. `min > max` on an axis clips
+/// everything.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenRect {
+    pub min: [f32; 2],
+    pub max: [f32; 2],
+}
+
+/// Why `UiShell::text_width` refused a measurement. Only what a single measurement can hit.
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TextWidthError {
+    #[error("text size {size} must be finite and positive")]
+    BadSize { size: f32 },
 }
 
 /// The alignment that names both the anchor's point on the screen and the matching point of the
@@ -62,24 +80,58 @@ pub(crate) fn align(anchor: Anchor) -> egui::Align2 {
 
 /// Why `UiShell::set_texts` refused a list.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ScreenTextError {
     #[error("screen text {index} has size {size}; a size must be finite and positive")]
     BadSize { index: usize, size: f32 },
+    #[error("screen text {index} has a clip with a side that is not finite")]
+    BadClip { index: usize },
 }
 
 /// Checks the invariant `paint` relies on: egui asserts on a font size that is not finite and
 /// positive.
 pub(crate) fn validate(texts: &[ScreenText]) -> Result<(), ScreenTextError> {
-    match texts
-        .iter()
-        .position(|t| !(t.size.is_finite() && t.size > 0.0))
-    {
-        Some(index) => Err(ScreenTextError::BadSize {
-            index,
-            size: texts[index].size,
-        }),
-        None => Ok(()),
+    for (index, t) in texts.iter().enumerate() {
+        if !valid_size(t.size) {
+            return Err(ScreenTextError::BadSize {
+                index,
+                size: t.size,
+            });
+        }
+        if !t.clip.is_none_or(ScreenRect::is_finite) {
+            return Err(ScreenTextError::BadClip { index });
+        }
     }
+    Ok(())
+}
+
+/// Whether egui can lay text out at `size`: it asserts on one that is not finite and positive.
+pub(crate) fn valid_size(size: f32) -> bool {
+    size.is_finite() && size > 0.0
+}
+
+impl ScreenRect {
+    /// Whether every side is finite, which `clipped` relies on.
+    pub(crate) fn is_finite(self) -> bool {
+        self.min
+            .iter()
+            .chain(&self.max)
+            .all(|side| side.is_finite())
+    }
+}
+
+/// `painter` limited to `clip` within `screen`; `None` when that leaves no area, so the element
+/// draws nothing. A missing clip leaves `painter` as it is.
+pub(crate) fn clipped(
+    painter: &egui::Painter,
+    screen: egui::Rect,
+    clip: Option<ScreenRect>,
+) -> Option<egui::Painter> {
+    let Some(clip) = clip else {
+        return Some(painter.clone());
+    };
+    let rect = egui::Rect::from_min_max(clip.min.into(), clip.max.into()).intersect(screen);
+    (rect.width() > 0.0 && rect.height() > 0.0).then(|| painter.with_clip_rect(rect))
 }
 
 /// The background layer game text and images paint on, under the console; within it, shapes
@@ -101,13 +153,18 @@ pub(crate) fn paint(ctx: &egui::Context, texts: &[ScreenText]) -> Vec<egui::Rect
         .map(|t| {
             let [r, g, b, a] = t.color;
             let align = align(t.anchor);
-            painter.text(
+            let colour = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+            let galley =
+                painter.layout_no_wrap(t.text.clone(), egui::FontId::proportional(t.size), colour);
+            let rect = align.anchor_size(
                 align.pos_in_rect(&screen) + egui::Vec2::from(t.offset),
-                align,
-                &t.text,
-                egui::FontId::proportional(t.size),
-                egui::Color32::from_rgba_unmultiplied(r, g, b, a),
-            )
+                galley.size(),
+            );
+            // A clipped-out text still occupies its rect, which callers lay out by.
+            if let Some(clipped) = clipped(&painter, screen, t.clip) {
+                clipped.galley(rect.min, galley, colour);
+            }
+            rect
         })
         .collect()
 }
@@ -160,6 +217,7 @@ mod tests {
             offset,
             size: 24.0,
             color: [255, 255, 255, 255],
+            clip: None,
         }
     }
 
@@ -263,6 +321,50 @@ mod tests {
                 matches!(refused, Err(ScreenTextError::BadSize { index: 1, size: s }) if s.to_bits() == size.to_bits()),
                 "size {size}: {refused:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_clip_that_is_not_finite_is_refused_by_index() {
+        let rect = |min: [f32; 2], max: [f32; 2]| Some(ScreenRect { min, max });
+        let bad_clips = [
+            rect([f32::NAN, 0.0], [10.0, 10.0]),
+            rect([0.0, f32::NAN], [10.0, 10.0]),
+            rect([0.0, 0.0], [f32::NAN, 10.0]),
+            rect([0.0, 0.0], [10.0, f32::NAN]),
+            rect([f32::NEG_INFINITY, 0.0], [10.0, 10.0]),
+            rect([0.0, 0.0], [f32::INFINITY, 10.0]),
+        ];
+        for clip in bad_clips {
+            let good = fps("30 / 30", Anchor::Center, [0.0, 0.0]);
+            let bad = ScreenText {
+                clip,
+                ..good.clone()
+            };
+
+            let refused = validate(&[good, bad]);
+
+            assert!(
+                matches!(refused, Err(ScreenTextError::BadClip { index: 1 })),
+                "clip {clip:?}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_finite_clip_is_accepted_even_when_it_is_empty() {
+        let rect = |min, max| Some(ScreenRect { min, max });
+        let clips = [
+            rect([0.0, 0.0], [100.0, 100.0]),
+            rect([300.0, 300.0], [200.0, 200.0]),
+        ];
+        for clip in clips {
+            let text = ScreenText {
+                clip,
+                ..fps("30 / 30", Anchor::Center, [0.0, 0.0])
+            };
+
+            assert!(validate(&[text]).is_ok(), "clip {clip:?}");
         }
     }
 

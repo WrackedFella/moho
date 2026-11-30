@@ -6,12 +6,49 @@ weight = 3.4
 condition = 100
 
 [rifle.weapon]
+slot = "long_gun"
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
 reload_ticks = 120
 charge_ticks = 30
-muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
+draw_ticks = 40
+muzzle = { side = 0.04, down = 0.10, forward = 0.657 }
+
+[pistol]
+name = "Pistol"
+class = "weapon"
+size = [1, 2]
+weight = 1.0
+condition = 100
+
+[pistol.weapon]
+well = "pistol"
+slot = "sidearm"
+one_handed = true
+fire = "semi_auto"
+cooldown_ticks = 8
+reload_ticks = 80
+charge_ticks = 20
+draw_ticks = 18
+muzzle = { side = 0.10, down = 0.20, forward = 0.50 }
+
+[smg]
+name = "Submachine gun"
+class = "weapon"
+size = [2, 3]
+weight = 2.8
+condition = 100
+
+[smg.weapon]
+well = "smg"
+slot = "long_gun"
+fire = "full_auto"
+cooldown_ticks = 6
+reload_ticks = 100
+charge_ticks = 25
+draw_ticks = 28
+muzzle = { side = 0.10, down = 0.25, forward = 0.60 }
 
 [mag_rifle]
 name = "Rifle magazine"
@@ -34,12 +71,33 @@ size = [1, 1]
 weight = 0.014
 round = { caliber = "5.56x45", muzzle_velocity = 960.0, drag = 0.9, damage = 40, box_size = 20 }
 
+[mag_pistol]
+name = "Pistol magazine"
+class = "gear"
+size = [1, 1]
+weight = 0.15
+magazine = { well = "pistol", caliber = "9x19", capacity = 15, slot = "pistol" }
+
+[mag_smg]
+name = "SMG magazine"
+class = "gear"
+size = [1, 2]
+weight = 0.3
+magazine = { well = "smg", caliber = "9x19", capacity = 30, slot = "pistol" }
+
+[round_pistol_ball]
+name = "9x19 ball round"
+class = "consumable"
+size = [1, 1]
+weight = 0.008
+round = { caliber = "9x19", muzzle_velocity = 380.0, drag = 2.5, damage = 20, box_size = 30 }
+
 [rig_chest]
 name = "Chest rig"
 class = "gear"
 size = [3, 2]
 weight = 1.2
-rig = { magazine_slots = { rifle = 3 } }
+rig = { magazine_slots = { rifle = 3, pistol = 2 } }
 stats = [{ stat = "carry_capacity", add = 2.0 }]
 
 [rig_assault]
@@ -47,7 +105,7 @@ name = "Assault rig"
 class = "gear"
 size = [3, 3]
 weight = 2.4
-rig = { magazine_slots = { rifle = 5 } }
+rig = { magazine_slots = { rifle = 5, pistol = 2 } }
 stats = [{ stat = "carry_capacity", add = 5.0 }]
 
 [backpack_small]

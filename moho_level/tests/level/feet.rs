@@ -14,7 +14,7 @@ use moho_physics::{HitTag, HitVolume};
 use proptest::prelude::*;
 use tempfile::TempDir;
 
-use crate::support::humanoid::{HumanoidSpec, SOLE_OFFSET, write_humanoid};
+use crate::support::humanoid::{HumanoidSpec, SOLE_OFFSET, twist_from_rest, write_humanoid};
 
 const TICK: f32 = 1.0 / 60.0;
 
@@ -575,7 +575,9 @@ fn feet_plant_after_the_aim_pitch() {
         .iter()
         .map(|name| AimLink {
             node: node_named(&model, name),
-            share: 1.0 / 3.0,
+            pitch_share: 1.0 / 3.0,
+            yaw_share: 0.0,
+            look_share: 0.0,
         })
         .collect();
     let unplanted = standing(&model);
@@ -638,6 +640,56 @@ fn feet_plant_after_the_aim_pitch() {
     assert!(
         upper >= 10 && lower >= 9,
         "{upper} upper and {lower} lower nodes checked"
+    );
+}
+
+#[test]
+fn planted_soles_stay_on_their_targets_under_a_45_degree_yaw() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        soles: true,
+        stand: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    });
+    let feet = feet_for(&model, 0.3);
+    let chain: Vec<AimLink> = ["spine_01", "spine_02", "spine_03"]
+        .iter()
+        .map(|name| AimLink {
+            node: node_named(&model, name),
+            pitch_share: 0.0,
+            yaw_share: 1.0 / 3.0,
+            look_share: 0.0,
+        })
+        .collect();
+    let unplanted = standing(&model);
+    let clip = unplanted.pose(&model);
+    let left = origin(&clip, feet.left.sole);
+    let right = origin(&clip, feet.right.sole) - Vec3::new(0.0, 0.2, 0.0);
+    let mut yawing = unplanted.clone();
+    yawing.set_aim_chain(chain);
+    yawing.set_aim_yaw(-45.0_f32.to_radians());
+    let planted = planting(
+        &yawing,
+        feet,
+        Some(target(left, Vec3::Y)),
+        Some(target(right, Vec3::Y)),
+        1.0,
+    );
+
+    let pose = planted.pose(&model);
+
+    assert_near(origin(&pose, feet.left.sole), left, "left sole");
+    assert_near(origin(&pose, feet.right.sole), right, "right sole");
+    assert_near(
+        origin(&pose, feet.pelvis),
+        origin(&clip, feet.pelvis) - Vec3::new(0.0, 0.2, 0.0),
+        "pelvis",
+    );
+    let chest = node_named(&model, "spine_03");
+    let twist = twist_from_rest(pose.nodes()[chest], model.nodes()[chest].rest);
+    assert!(
+        (twist + 45.0_f32.to_radians()).abs() <= EPSILON,
+        "the chest turned {twist} rad, not -45 degrees"
     );
 }
 
