@@ -3,6 +3,8 @@
 
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 /// Most cells a search expands before it gives up.
 pub const ROUTE_NODE_BUDGET: usize = 4096;
@@ -10,14 +12,43 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 /// Whether a pawn can stand with its feet in `cell`: solid ground below and air for the
 /// capsule's height from the feet up.
 pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
-    let _ = (grid, cell);
-    todo!("SG-F4-03: standable")
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..CAPSULE_CELLS).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
+
+/// Cells of air from the feet up the 2.3 m capsule needs.
+const CAPSULE_CELLS: i32 = 3;
 
 /// The cell holding a pawn's feet.
 pub fn feet_cell(feet: Vec3) -> BlockPos {
-    let _ = feet;
-    todo!("SG-F4-03: feet_cell")
+    feet.floor().as_ivec3()
+}
+
+fn manhattan(a: BlockPos, b: BlockPos) -> u32 {
+    a.x.abs_diff(b.x) + a.y.abs_diff(b.y) + a.z.abs_diff(b.z)
+}
+
+/// Where a pawn standing in `cell` can step next: four horizontal neighbours, one block up
+/// (with a fourth cell of air over the feet) or one block down.
+fn steps(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    const SIDES: [BlockPos; 4] = [
+        BlockPos::new(1, 0, 0),
+        BlockPos::new(-1, 0, 0),
+        BlockPos::new(0, 0, 1),
+        BlockPos::new(0, 0, -1),
+    ];
+    let headroom = !grid.is_solid_at(cell + BlockPos::Y * CAPSULE_CELLS);
+    SIDES.into_iter().filter_map(move |side| {
+        let level = cell + side;
+        [
+            Some(level),
+            headroom.then_some(level + BlockPos::Y),
+            Some(level - BlockPos::Y),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|&candidate| standable(grid, candidate))
+    })
 }
 
 /// The cells to walk, in order and without `start`, from `start` to the first cell `is_goal`
@@ -31,8 +62,60 @@ pub fn route(
     toward: BlockPos,
     budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    let _ = (grid, start, is_goal, toward, budget);
-    todo!("SG-F4-03: route")
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&candidate| standable(grid, candidate))?;
+
+    // Ordered by (f, g, insertion order): the same grid always gives the same route.
+    let mut open = BinaryHeap::new();
+    let mut best_g: HashMap<BlockPos, u32> = HashMap::from([(start, 0)]);
+    let mut parent: HashMap<BlockPos, BlockPos> = HashMap::new();
+    let mut closed: HashSet<BlockPos> = HashSet::new();
+    let mut inserted = 0_u64;
+    open.push(Reverse((
+        manhattan(start, toward),
+        0_u32,
+        inserted,
+        start.to_array(),
+    )));
+    let mut expanded = 0;
+
+    while let Some(Reverse((_, g, _, cell))) = open.pop() {
+        let cell = BlockPos::from_array(cell);
+        if !closed.insert(cell) {
+            continue;
+        }
+        if is_goal(cell) {
+            let mut path = Vec::new();
+            let mut at = cell;
+            while at != start {
+                path.push(at);
+                at = parent[&at];
+            }
+            path.reverse();
+            return Some(path);
+        }
+        if expanded >= budget {
+            return None;
+        }
+        expanded += 1;
+        for next in steps(grid, cell) {
+            let next_g = g + 1;
+            if closed.contains(&next) || best_g.get(&next).is_some_and(|&known| known <= next_g) {
+                continue;
+            }
+            best_g.insert(next, next_g);
+            parent.insert(next, cell);
+            inserted += 1;
+            open.push(Reverse((
+                next_g + manhattan(next, toward),
+                next_g,
+                inserted,
+                next.to_array(),
+            )));
+        }
+    }
+    None
 }
 
 #[cfg(test)]

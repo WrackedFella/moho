@@ -6,8 +6,12 @@
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
+use std::f32::consts::{PI, TAU};
+
+use crate::TICK_HZ;
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId};
+use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::routing::{ROUTE_NODE_BUDGET, feet_cell, route, standable};
 
 /// How close, horizontally in metres, the feet must come to a waypoint's centre to have
 /// reached it.
@@ -83,8 +87,78 @@ pub struct WalkStep {
 /// Whether a pawn standing in `cell` digs `block` from there: within one column of it in x
 /// and z, with the feet from one below to two above it.
 pub fn is_stand_cell(block: BlockPos, cell: BlockPos) -> bool {
-    let _ = (block, cell);
-    todo!("SG-F4-03: is_stand_cell")
+    (cell.x - block.x).abs() <= 1
+        && (cell.z - block.z).abs() <= 1
+        && (-1..=2).contains(&(cell.y - block.y))
+}
+
+/// The six neighbours of a block, as offsets.
+const FACES: [BlockPos; 6] = [
+    BlockPos::new(1, 0, 0),
+    BlockPos::new(-1, 0, 0),
+    BlockPos::new(0, 1, 0),
+    BlockPos::new(0, -1, 0),
+    BlockPos::new(0, 0, 1),
+    BlockPos::new(0, 0, -1),
+];
+
+/// The centre of the face of `block` that `grid` leaves exposed and that lies nearest `eye`.
+fn nearest_exposed_face(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
+    let centre = block.as_vec3() + Vec3::splat(0.5);
+    FACES
+        .into_iter()
+        .filter(|&face| !grid.is_solid_at(block + face))
+        .map(|face| centre + face.as_vec3() * 0.5)
+        .min_by(|a, b| {
+            eye.distance_squared(*a)
+                .total_cmp(&eye.distance_squared(*b))
+        })
+}
+
+/// Ends the pawn's job, freeing the claim it held; the mark stays.
+pub fn end_job(pawn: &mut Pawn, marks: &mut MineMarks) {
+    if let Job::Mine { mark, .. } = std::mem::take(&mut pawn.job) {
+        marks.release(mark.to_array());
+    }
+}
+
+/// Takes the nearest mark that routes to a stand cell, trying at most
+/// [`ROUTE_ATTEMPTS_PER_TICK`] of them.
+fn claim_nearest(pawn: &mut Pawn, id: PawnId, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) {
+    let here = feet_cell(pose.feet);
+    let mut candidates: Vec<BlockPos> = marks
+        .unclaimed()
+        .map(BlockPos::from_array)
+        .filter(|&block| FACES.iter().any(|&face| !grid.is_solid_at(block + face)))
+        .collect();
+    candidates.sort_by_key(|&block| (block.distance_squared(here), block.to_array()));
+
+    for block in candidates.into_iter().take(ROUTE_ATTEMPTS_PER_TICK) {
+        let found = route(
+            grid,
+            here,
+            |cell| is_stand_cell(block, cell),
+            block,
+            ROUTE_NODE_BUDGET,
+        );
+        if let Some(route) = found
+            && marks.claim(block.to_array(), id)
+        {
+            pawn.select_slot(TOOL_SLOT);
+            pawn.job = Job::Mine {
+                mark: block,
+                route,
+                next: 0,
+                stall: StallGuard::default(),
+            };
+            return;
+        }
+    }
+}
+
+/// The centre of a waypoint cell at ground level.
+fn waypoint_centre(cell: BlockPos) -> Vec3 {
+    Vec3::new(cell.x as f32 + 0.5, cell.y as f32, cell.z as f32 + 0.5)
 }
 
 /// Advances the job of `pawn`, which is `id`, by one tick and says what it does.
@@ -95,15 +169,95 @@ pub fn step(
     marks: &mut MineMarks,
     grid: &VoxelGrid,
 ) -> JobAction {
-    let _ = (pawn, id, pose, marks, grid);
-    todo!("SG-F4-03: job step")
+    if matches!(pawn.job, Job::Idle) {
+        claim_nearest(pawn, id, pose, marks, grid);
+    }
+    let Job::Mine {
+        mark,
+        route,
+        mut next,
+        mut stall,
+    } = std::mem::take(&mut pawn.job)
+    else {
+        return JobAction::Wait;
+    };
+
+    let give_up = |pawn: &mut Pawn, marks: &mut MineMarks| {
+        marks.release(mark.to_array());
+        pawn.job = Job::Idle;
+        JobAction::Wait
+    };
+    if !marks.contains(mark.to_array()) {
+        pawn.job = Job::Idle;
+        return JobAction::Wait;
+    }
+    if !grid.is_solid_at(mark) {
+        return give_up(pawn, marks);
+    }
+
+    let action = loop {
+        let Some(&waypoint) = route.get(next) else {
+            let Some(aim) = nearest_exposed_face(grid, mark, pose.eye) else {
+                return give_up(pawn, marks);
+            };
+            break JobAction::Dig { block: mark, aim };
+        };
+        if !standable(grid, waypoint) {
+            return give_up(pawn, marks);
+        }
+        let centre = waypoint_centre(waypoint);
+        let gap = Vec3::new(pose.feet.x - centre.x, 0.0, pose.feet.z - centre.z).length();
+        if gap <= ARRIVE_RADIUS {
+            next += 1;
+            stall = StallGuard::default();
+            continue;
+        }
+        if stall
+            .closest
+            .is_none_or(|closest| gap < closest - PROGRESS_EPSILON)
+        {
+            stall.closest = Some(gap);
+            stall.ticks = 0;
+        } else {
+            stall.ticks += 1;
+            if stall.ticks >= STALL_TICKS {
+                return give_up(pawn, marks);
+            }
+        }
+        break JobAction::Walk { to: centre };
+    };
+
+    pawn.job = Job::Mine {
+        mark,
+        route,
+        next,
+        stall,
+    };
+    action
 }
+
+/// Least distance, in metres, that counts as progress toward a waypoint.
+const PROGRESS_EPSILON: f32 = 1e-4;
 
 /// The walking input that turns `pose` toward `to` and moves once it faces it.
 pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
-    let _ = (pose, to);
-    todo!("SG-F4-03: steer")
+    let (dx, dz) = (to.x - pose.feet.x, to.z - pose.feet.z);
+    if dx == 0.0 && dz == 0.0 {
+        return WalkStep {
+            yaw_delta: 0.0,
+            forward: 0.0,
+        };
+    }
+    let gap = (dx.atan2(dz) - pose.yaw + PI).rem_euclid(TAU) - PI;
+    let limit = TURN_RATE / TICK_HZ as f32;
+    WalkStep {
+        yaw_delta: gap.clamp(-limit, limit),
+        forward: if gap.abs() < FACING_LIMIT { 1.0 } else { 0.0 },
+    }
 }
+
+/// How far off its target a pawn may face and still walk: 60 degrees.
+const FACING_LIMIT: f32 = PI / 3.0;
 
 #[cfg(test)]
 mod tests {
