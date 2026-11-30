@@ -123,7 +123,8 @@ renderer.update_lighting(lighting);
 
 ```rust
 // Called each frame by the rendering system
-renderer.begin_frame(&camera)?;
+// `camera` is a `moho_render_api::ViewCamera`; the renderer builds the projection from its lens.
+renderer.begin_frame(camera)?;
 renderer.render_scene(&scene)?;
 renderer.present_frame()?;
 ```
@@ -131,7 +132,7 @@ renderer.present_frame()?;
 ## 4 Cascaded Shadow Maps
 
 The sun casts 4 cascades and the moon 2, in one square `Depth32Float` array (6 layers) sized by the shadow quality tier (1024 to 8192).
-Splits cover the camera near plane to the smaller of the camera far plane and `SHADOW_DISTANCE` (1000 m) with a log/uniform blend, and
+Splits cover the camera near plane to the shadow distance (`SHADOW_DISTANCE`, 1000 m, lowered by `RendererBackend::set_shadow_distance`) with a log/uniform blend, and
 the fragment shader blends between neighbouring cascades. See
 [rendering](../wiki/architecture/rendering.md#9-cascaded-shadows).
 

@@ -515,6 +515,14 @@ mod tests {
     }
 
     #[test]
+    fn a_nan_shadow_distance_falls_back_to_the_engine_maximum() {
+        assert_eq!(
+            super::clamp_shadow_distance(f32::NAN),
+            super::SHADOW_DISTANCE
+        );
+    }
+
+    #[test]
     fn main_shader_declares_the_normal_offset_the_card_chose() {
         let source = crate::pipeline::main_shader_source();
 

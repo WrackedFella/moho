@@ -217,7 +217,7 @@ impl PipelineSetup {
     /// - Uses vertex and instance buffers (positions, normals, model matrices, materials)
     /// - Enables alpha blending for transparency
     /// - Enables back-face culling
-    /// - Writes to depth buffer with Less comparison
+    /// - Writes to depth buffer with the reversed-Z `Greater` comparison
     fn create_main_render_pipeline(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
