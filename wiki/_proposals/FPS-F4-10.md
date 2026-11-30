@@ -1,4 +1,0 @@
-## wiki/searchlight/architecture.md
-Section: 1 Layers (the `hud` row of the module table)
-
-| `hud` | Text for rifle state, hits, health, death and the wave and score line (omitted without a `Tally`), the use prompt (`use_prompt`) and the body prompt (`search_prompt`: `Search`, or `Searching` with a five-step `[###--]` readout while under way; `search_steps` maps elapsed over total ticks onto the steps); the rig strip (`rig_strip`: one `SlotMark`, `Present` or `Empty`, per rig slot and never a round count; shown for `tuning::STRIP_FADE_TICKS` after a finished reload); the hit-edge direction; the death overlay; the stance marker word (`stance_text`: `STAND`, `CROUCH` or `PRONE`). The game draws the marker level with the load icon, clear of its text, in play while the player is alive; it names the stance the player's keys ask for (`SearchlightSim::player_stance`, the target), not the body's current stance, and follows the body once a rise is refused |
