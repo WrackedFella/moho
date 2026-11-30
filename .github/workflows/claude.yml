@@ -266,11 +266,11 @@ jobs:
           # branch. The Stop hook does this too when it runs; this step holds when it did not.
           gh label create agent-paused --repo "$GITHUB_REPOSITORY" --color FBCA04 \
             --description "Run waiting for a human answer; comment starting with Resume to resume" || true
-          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "Paused: needs a human answer
-
-1. The run ended without a pull request ($RUN_URL). Its denied commands are listed in the run summary. Proposed default: continue from the work branch, which holds everything pushed so far.
-
-Post a comment starting with \`Resume\` to restart the run. Other comments don't restart it." || true
+          body=$(printf '%s\n\n%s\n\n%s' \
+            "Paused: needs a human answer" \
+            "1. The run ended without a pull request ($RUN_URL). Its denied commands are listed in the run summary. Proposed default: continue from the work branch, which holds everything pushed so far." \
+            "Post a comment starting with \`Resume\` to restart the run. Other comments don't restart it.")
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$body" || true
           gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --add-label agent-paused || true
           echo "::error::$msg"
           echo "### Outcome" >> "$GITHUB_STEP_SUMMARY"
