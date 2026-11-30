@@ -1707,6 +1707,85 @@ mod tests {
     }
 
     #[test]
+    fn rotation_average_keeps_a_sample_square_to_the_first_unflipped() {
+        // A half turn about X is exactly square to the identity (dot 0): it is not negated,
+        // so the average is the quarter turn between them, not the negated one.
+        let half_turn = Quat::from_xyzw(1.0, 0.0, 0.0, 0.0);
+        let square = clip(
+            "square",
+            vec![channel(
+                Interpolation::Step,
+                Track::Rotation {
+                    times: vec![0.0, 0.5, 1.0],
+                    values: vec![Quat::IDENTITY, half_turn, half_turn],
+                },
+            )],
+        );
+        let expected = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let flipped = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+
+        let (_, rotation, _) = mean_of(&square);
+
+        assert!(!expected.abs_diff_eq(flipped, 0.1), "the two must differ");
+        assert!(
+            rotation.abs_diff_eq(expected, 1e-6),
+            "{rotation:?} != {expected:?}"
+        );
+    }
+
+    fn held_rotation(q: Quat) -> Clip {
+        clip(
+            "held",
+            vec![channel(
+                Interpolation::Step,
+                Track::Rotation {
+                    times: vec![0.0, 1.0],
+                    values: vec![q, q],
+                },
+            )],
+        )
+    }
+
+    #[test]
+    fn rotation_average_of_all_zero_quaternions_is_the_first_sample_and_finite() {
+        let zero = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+
+        let (_, rotation, _) = mean_of(&held_rotation(zero));
+
+        assert!(rotation.is_finite(), "{rotation:?}");
+        assert_eq!(rotation, zero);
+    }
+
+    #[test]
+    fn rotation_average_whose_sum_is_exactly_the_threshold_is_normalised() {
+        use glam::Vec4;
+
+        let threshold = 1e-6_f32;
+        let sum_of = |q: Quat| (0..64).fold(Vec4::ZERO, |sum, _| sum + Vec4::from(q));
+        // Find a tiny (z, w) whose 64 sequential f32 additions have a length of exactly the
+        // threshold; z nudges the length by single ulps that w alone cannot reach.
+        let start = (threshold / 64.0).to_bits();
+        let tiny = (start - 64..start + 64)
+            .map(f32::from_bits)
+            .flat_map(|w| (0..400).map(move |k| Quat::from_xyzw(0.0, 0.0, k as f32 * 1e-12, w)))
+            .find(|&q| sum_of(q).length() == threshold)
+            .expect("some tiny quaternion sums to a length of exactly the threshold");
+        let sum = sum_of(tiny);
+        let normalised = Quat::from_xyzw(sum.x, sum.y, sum.z, sum.w) * (1.0 / threshold);
+
+        let (_, rotation, _) = mean_of(&held_rotation(tiny));
+
+        assert!(
+            rotation.abs_diff_eq(normalised, 1e-6),
+            "{rotation:?} is not the normalised sum {normalised:?}"
+        );
+        assert!(
+            !rotation.abs_diff_eq(tiny, 0.5),
+            "{rotation:?} is the first sample"
+        );
+    }
+
+    #[test]
     fn zero_duration_clip_averages_its_one_value() {
         let rotation = Quat::from_rotation_z(0.3);
         let still = clip(

@@ -88,9 +88,6 @@ pub(crate) fn pelvis_drop(
     targets: [Option<FootTarget>; 2],
     weight: f32,
 ) -> f32 {
-    if weight == 0.0 || targets.iter().all(Option::is_none) {
-        return 0.0;
-    }
     let lowest = [feet.left, feet.right]
         .iter()
         .zip(&targets)
