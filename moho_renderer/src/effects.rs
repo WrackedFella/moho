@@ -127,12 +127,19 @@ struct Timed {
 }
 
 impl Timed {
-    /// Where it draws now and which mesh it uses, or `None` when it has nothing to draw.
-    fn placement(&self, eye: Vec3) -> Option<(Slot, Affine3A)> {
+    /// Where it draws now, which mesh it uses and its material, or `None` when it has
+    /// nothing to draw.
+    fn placement(&self, eye: Vec3) -> Option<(Slot, Affine3A, u32)> {
         let (slot, size, centre, normal, roll) = match self.shape {
             Shape::Flash { at, roll, size } => {
                 let facing = (eye - at).try_normalize().unwrap_or(Vec3::Z);
-                (Slot::Star, size * self.flash_scale(), at, facing, roll)
+                (
+                    Slot::Star,
+                    size * self.scale(self.lifetime),
+                    at,
+                    facing,
+                    roll,
+                )
             }
             Shape::Mark {
                 at,
@@ -142,13 +149,13 @@ impl Timed {
                 fade,
             } => (
                 Slot::Quad,
-                size * self.mark_scale(fade),
+                size * self.scale(fade.min(self.lifetime)),
                 at + normal * MARK_OFFSET,
                 normal,
                 roll,
             ),
         };
-        if !(size.is_finite() && size > 0.0 && eye.is_finite()) {
+        if !(is_drawable_size(size) && eye.is_finite()) {
             return None;
         }
         let x0 = normal.any_orthonormal_vector();
@@ -161,33 +168,29 @@ impl Timed {
             centre.into(),
         );
         transform
-            .to_cols_array()
-            .iter()
-            .all(|v| v.is_finite())
-            .then_some((slot, transform))
+            .is_finite()
+            .then_some((slot, transform, self.material))
     }
 
-    fn remaining(&self) -> Duration {
-        self.lifetime.saturating_sub(self.age)
-    }
-
-    fn flash_scale(&self) -> f32 {
-        (self.remaining().as_secs_f32() / self.lifetime.as_secs_f32()).clamp(0.0, 1.0)
-    }
-
-    /// 1 until `fade` before the end of the lifetime, then falling linearly to 0.
-    fn mark_scale(&self, fade: Duration) -> f32 {
-        let fade = fade.min(self.lifetime);
-        if fade.is_zero() {
+    /// 1 until `span` before the end of the lifetime, then falling linearly to 0; a zero
+    /// span holds 1 to the end.
+    fn scale(&self, span: Duration) -> f32 {
+        if span.is_zero() {
             return 1.0;
         }
-        (self.remaining().as_secs_f32() / fade.as_secs_f32()).clamp(0.0, 1.0)
+        let remaining = self.lifetime.saturating_sub(self.age);
+        (remaining.as_secs_f32() / span.as_secs_f32()).clamp(0.0, 1.0)
     }
 }
 
 /// A flash or mark of this size can be seen; anything else is refused at spawn.
 fn is_drawable_size(size: f32) -> bool {
     size.is_finite() && size > 0.0
+}
+
+/// A flash or mark with this position, roll and size can be spawned.
+fn is_spawnable(at: Vec3, roll: f32, size: f32) -> bool {
+    at.is_finite() && roll.is_finite() && is_drawable_size(size)
 }
 
 #[derive(Debug)]
@@ -205,7 +208,7 @@ enum Slot {
 }
 
 impl Slot {
-    fn index(self) -> usize {
+    fn offset(self) -> u8 {
         match self {
             Self::Streak => 0,
             Self::Star => 1,
@@ -213,9 +216,12 @@ impl Slot {
         }
     }
 
+    fn index(self) -> usize {
+        usize::from(self.offset())
+    }
+
     fn id(self) -> WorldMeshId {
-        let offset = u64::try_from(self.index()).expect("a slot index fits u64");
-        WorldMeshId(EFFECT_MESH_IDS_FROM + offset)
+        WorldMeshId(EFFECT_MESH_IDS_FROM + u64::from(self.offset()))
     }
 
     fn mesh(self) -> WorldMesh {
@@ -289,7 +295,7 @@ impl Effects {
     /// Spawn a flash at `at` that faces the eye, turned by `roll` radians. It is refused
     /// for a zero lifetime or a non-finite `at`, and under the cap rules of `mark`.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        if !(at.is_finite() && roll.is_finite() && is_drawable_size(style.size)) {
+        if !is_spawnable(at, roll, style.size) {
             return;
         }
         self.spawn_timed(
@@ -308,8 +314,10 @@ impl Effects {
     /// non-finite `normal`. At the cap the oldest flashes and marks are dropped to make
     /// room; if streaks alone fill the cap the mark is refused.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
-        let valid = at.is_finite() && roll.is_finite() && is_drawable_size(style.size);
-        let (true, Some(normal)) = (valid, normal.try_normalize()) else {
+        if !is_spawnable(at, roll, style.size) {
+            return;
+        }
+        let Some(normal) = normal.try_normalize() else {
             return;
         };
         self.spawn_timed(
@@ -400,9 +408,7 @@ impl Effects {
         for effect in self.store.values_mut() {
             let placement = match effect {
                 Effect::Streak(streak) => streak_placement(streak, eye),
-                Effect::Timed(timed) => timed
-                    .placement(eye)
-                    .map(|(slot, transform)| (slot, transform, timed.material)),
+                Effect::Timed(timed) => timed.placement(eye),
             };
             let Some((slot, transform, material)) = placement else {
                 continue;
