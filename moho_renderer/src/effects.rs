@@ -365,12 +365,12 @@ impl Effects {
         for effect in self.store.values_mut() {
             match effect {
                 Effect::Streak(streak) => {
-                    streak.age += dt;
+                    streak.age = streak.age.saturating_add(dt);
                     if streak.age >= streak.style.max_age {
                         streak.ended_at.get_or_insert(streak.style.max_age);
                     }
                 }
-                Effect::Timed(timed) => timed.age += dt,
+                Effect::Timed(timed) => timed.age = timed.age.saturating_add(dt),
             }
         }
         self.store.retain(|_, effect| match effect {
@@ -1868,6 +1868,100 @@ mod tests {
             assert_eq!(rig.effects.live(), 32, "size {size}, roll {roll}");
             let expected: Vec<f32> = (0u8..32).map(f32::from).collect();
             assert_xs(&rig.frame(EYE), &expected);
+        }
+    }
+
+    #[test]
+    fn advancing_by_the_largest_duration_does_not_overflow_any_age() {
+        let mut rig = Rig::new();
+        let streak = rig.effects.begin_streak(style(2.0, 0.1));
+        rig.effects.place_streak(streak, Vec3::X, Vec3::X);
+        spawn_flash_and_mark(&mut rig, 0.3, 0.0);
+        rig.effects.advance(ms(1));
+        assert_eq!(rig.effects.live(), 3);
+
+        rig.effects.advance(Duration::MAX);
+        rig.effects.advance(Duration::MAX);
+
+        assert_eq!(rig.effects.live(), 0, "all three are past their end");
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn a_mark_with_a_zero_fade_is_full_until_its_lifetime_and_gone_at_it() {
+        let mut rig = Rig::new();
+        rig.effects
+            .mark(AT, Vec3::Y, 0.0, mark_of(0.2, secs(10), Duration::ZERO));
+
+        let start = rig.frame(EYE);
+        rig.effects.advance(secs(10).saturating_sub(ms(1)));
+        let last = rig.frame(EYE);
+        rig.effects.advance(ms(1));
+
+        assert_length(x_axis(&start[0]), 0.2);
+        assert_length(x_axis(&last[0]), 0.2);
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn a_mark_whose_fade_is_its_lifetime_shrinks_from_the_start() {
+        let mut rig = Rig::new();
+        rig.effects
+            .mark(AT, Vec3::Y, 0.0, mark_of(0.2, secs(10), secs(10)));
+
+        let start = rig.frame(EYE);
+        rig.effects.advance(secs(5));
+        let half = rig.frame(EYE);
+        rig.effects.advance(secs(5));
+
+        assert_length(x_axis(&start[0]), 0.2);
+        assert_length(x_axis(&half[0]), 0.1);
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn interleaved_flashes_and_a_mark_keep_their_own_places_and_materials() {
+        let (first, second, third) = (
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::new(0.0, 0.0, 9.0),
+        );
+        let mut rig = Rig::new();
+        rig.effects.flash(
+            first,
+            0.0,
+            FlashStyle {
+                material: 1,
+                ..flash_of(0.4, secs(1))
+            },
+        );
+        rig.effects.mark(
+            second,
+            Vec3::Z,
+            0.0,
+            MarkStyle {
+                material: 2,
+                ..mark_of(0.2, secs(10), secs(1))
+            },
+        );
+        rig.effects.flash(
+            third,
+            0.0,
+            FlashStyle {
+                material: 3,
+                ..flash_of(0.4, secs(1))
+            },
+        );
+
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(drawn.len(), 3);
+        let seen: Vec<(u32, Vec3)> = drawn.iter().map(|i| (i.material, translation(i))).collect();
+        let wanted = [(1, first), (3, third), (2, second + Vec3::Z * MARK_OFFSET)];
+        for ((material, place), (want_material, want_place)) in seen.iter().zip(wanted) {
+            assert_eq!(*material, want_material, "seen {seen:?}");
+            assert_near(*place, want_place);
         }
     }
 
