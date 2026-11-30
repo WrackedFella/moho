@@ -8,8 +8,10 @@ use glam::{Affine3A, Quat, Vec2, Vec3};
 
 use crate::{Model, ModelNode};
 
+mod eye;
 mod feet;
 
+pub use eye::Eye;
 pub use feet::{Feet, FootTarget, Leg};
 
 /// How a channel blends between neighbouring keys.
@@ -224,6 +226,8 @@ pub struct AimLink {
     pub pitch_share: f32,
     /// The fraction of the yaw this node turns by, relative to its parent.
     pub yaw_share: f32,
+    /// The fraction of the look pitch this node turns by, relative to its parent.
+    pub look_share: f32,
 }
 
 /// A running action: its player and the nodes it poses.
@@ -392,6 +396,7 @@ pub struct Animator {
     aim: Vec<AimLink>,
     pitch: f32,
     yaw: f32,
+    look: f32,
     feet: Option<Feet>,
     targets: [Option<FootTarget>; 2],
     weight: f32,
@@ -407,6 +412,7 @@ impl Animator {
             aim: Vec::new(),
             pitch: 0.0,
             yaw: 0.0,
+            look: 0.0,
             feet: None,
             targets: [None; 2],
             weight: 0.0,
@@ -542,6 +548,23 @@ impl Animator {
     /// The held aim yaw in radians; 0 until set.
     pub fn aim_yaw(&self) -> f32 {
         self.yaw
+    }
+
+    /// Hold the look pitch, in radians, until it is set again. Stub: held but not yet posed.
+    ///
+    /// # Panics
+    /// In debug builds, when `radians` is not finite.
+    pub fn set_look_pitch(&mut self, radians: f32) {
+        debug_assert!(
+            radians.is_finite(),
+            "look pitch must be finite, got {radians}"
+        );
+        self.look = radians;
+    }
+
+    /// The held look pitch in radians; 0 until set.
+    pub fn look_pitch(&self) -> f32 {
+        self.look
     }
 
     /// Drop the action; the pose is the base's from now on.
