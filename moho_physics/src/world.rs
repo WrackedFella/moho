@@ -15,7 +15,7 @@ pub(crate) mod test_support;
 
 use character::Character;
 pub use character::{CharacterHandle, CharacterSpawn, CharacterState, HitVolume, UnknownCharacter};
-pub use loose::{LooseId, LooseShape, LooseSpawn, LooseState, UnknownLoose};
+pub use loose::{LooseId, LooseShape, LooseSpawn, LooseState, UnknownLoose, DEFAULT_REST_SLOPE};
 pub use query::{HitTag, RayHit, RayQuery};
 
 pub struct PhysicsWorld {
@@ -35,6 +35,7 @@ pub struct PhysicsWorld {
     characters: HashMap<CharacterHandle, Character>,
     loose: BTreeMap<LooseId, RigidBodyHandle>,
     next_loose: u64,
+    rest_slope: f32,
 }
 
 impl std::fmt::Debug for PhysicsWorld {
@@ -77,6 +78,7 @@ impl PhysicsWorld {
             characters: HashMap::new(),
             loose: BTreeMap::new(),
             next_loose: 0,
+            rest_slope: DEFAULT_REST_SLOPE,
         }
     }
 

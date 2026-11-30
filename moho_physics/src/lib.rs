@@ -13,4 +13,5 @@ pub use rapier3d::geometry::ColliderHandle;
 pub use world::{
     CharacterHandle, CharacterSpawn, CharacterState, HitTag, HitVolume, LooseId, LooseShape,
     LooseSpawn, LooseState, PhysicsWorld, RayHit, RayQuery, UnknownCharacter, UnknownLoose,
+    DEFAULT_REST_SLOPE,
 };
