@@ -1644,6 +1644,20 @@ mod tests {
         assert!(xs.contains(&1000.0));
     }
 
+    #[test]
+    fn the_effect_meshes_take_the_first_three_reserved_ids() {
+        let ids = [EffectMesh::Kite, EffectMesh::Star, EffectMesh::Quad].map(|m| m.id().0);
+
+        assert_eq!(
+            ids,
+            [
+                EFFECT_MESH_IDS_FROM,
+                EFFECT_MESH_IDS_FROM + 1,
+                EFFECT_MESH_IDS_FROM + 2
+            ]
+        );
+    }
+
     fn unit_normal() -> impl Strategy<Value = Vec3> {
         prop_oneof![
             Just(Vec3::X),
