@@ -150,6 +150,7 @@ pub fn main_screen() -> MenuScreen<MenuAction> {
         ],
         back: None,
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -164,6 +165,7 @@ pub fn pause_screen() -> MenuScreen<MenuAction> {
         ],
         back: Some(MenuAction::Resume),
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -250,6 +252,7 @@ pub fn settings_categories_screen() -> MenuScreen<MenuAction> {
         items,
         back: Some(MenuAction::Back),
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -285,6 +288,7 @@ pub fn settings_page(
         items,
         back: Some(MenuAction::Back),
         settings: Some(engine),
+        bar: Vec::new(),
     }
 }
 
@@ -343,6 +347,7 @@ pub fn controls_screen_with(
         items: controls_rows_with(draft, open),
         back: Some(MenuAction::Back),
         settings: None,
+        bar: Vec::new(),
     }
 }
 
@@ -353,6 +358,7 @@ pub fn conflict_screen(input_label: &str, by_label: &str) -> MenuScreen<MenuActi
         items: vec![MenuAction::Replace.button(), MenuAction::Cancel.button()],
         back: Some(MenuAction::Cancel),
         settings: None,
+        bar: Vec::new(),
     }
 }
 

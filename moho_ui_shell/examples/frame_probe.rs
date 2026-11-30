@@ -180,6 +180,7 @@ fn fixed_shell() -> Result<UiShell<(), Choice>> {
         ],
         back: None,
         settings: None,
+        bar: Vec::new(),
     });
     let text = |text: &str, anchor, offset| ScreenText {
         text: text.to_owned(),

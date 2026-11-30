@@ -10,10 +10,12 @@ mod backdrop;
 pub mod console;
 pub mod host;
 pub mod image;
+mod key_bar;
 pub mod layers;
 pub mod lists;
 pub mod menu;
 pub mod paint_map;
+mod paint_role;
 pub mod settings;
 pub mod shape;
 pub mod text;
@@ -25,12 +27,14 @@ pub use console::registry::{CommandSpec, EngineCommand, Owner, RegisterError};
 pub use console::{CONSOLE_BINDING, Console, Routing};
 pub use host::UiShell;
 pub use image::{ScreenImage, ScreenImageError, ScreenImageId};
+pub use key_bar::KeyBarEntry;
 pub use layers::UiLayers;
 pub use lists::{
     ActionTarget, CornerText, Corners, GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout,
     ListRow, RowAction, RowRef,
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
+pub use paint_role::{PaintRole, Palette};
 pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 pub use shape::{Border, Dot, InsetBorder, Polygon, ScreenShape, ScreenShapeError, ShapeKind};
 pub use text::{Anchor, ScreenRect, ScreenText, ScreenTextError, TextWidthError};

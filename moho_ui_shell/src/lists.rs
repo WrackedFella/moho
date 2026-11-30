@@ -8,10 +8,11 @@ use std::ops::Range;
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
+use crate::key_bar::KeyBarEntry;
 use crate::menu::{
-    BAND, COLOR, CONTROL_HEIGHT, DEFAULT_SIZE, FOCUS_COLOR, MenuEvent, ROW_SIZE, Rect,
-    SETTING_SIZE, viewport, wheel,
+    BAND, CONTROL_HEIGHT, DEFAULT_SIZE, MenuEvent, ROW_SIZE, Rect, SETTING_SIZE, viewport, wheel,
 };
+use crate::paint_role::{PaintRole, Palette};
 use crate::text::{Anchor, ScreenText};
 
 mod grid;
@@ -30,6 +31,19 @@ pub struct ItemLists<A> {
     pub lists: Vec<ItemList<A>>,
     /// What Escape chooses on this screen; `None` makes Escape do nothing.
     pub back: Option<A>,
+    /// The key bar along the bottom of the screen, in order; empty draws nothing and takes no
+    /// input.
+    pub bar: Vec<KeyBarEntry<A>>,
+}
+
+impl<A> Default for ItemLists<A> {
+    fn default() -> Self {
+        Self {
+            lists: Vec::new(),
+            back: None,
+            bar: Vec::new(),
+        }
+    }
 }
 
 /// One titled list of rows.
@@ -397,6 +411,29 @@ impl<A> OpenLists<A> {
 
     pub(crate) fn data(&self) -> &ItemLists<A> {
         &self.data
+    }
+
+    /// Replaces the screen's key bar.
+    pub(crate) fn set_bar(&mut self, bar: Vec<KeyBarEntry<A>>) {
+        self.data.bar = bar;
+    }
+
+    /// Whether a row's action list is open.
+    pub(crate) fn actions_open(&self) -> bool {
+        self.actions.is_some()
+    }
+
+    /// The focused row of the focused list; `None` when that list is empty.
+    pub(crate) fn focused_row(&self) -> Option<RowRef<A>>
+    where
+        A: Clone,
+    {
+        let list = self.data.lists.get(self.focus)?;
+        let row = list.rows.get(self.views.get(self.focus)?.focus)?;
+        Some(RowRef {
+            item: row.item.clone(),
+            list: list.id,
+        })
     }
 
     /// Replaces the data. Each list keeps its focused row (clamped) and scroll by id, the focus
@@ -888,9 +925,11 @@ impl<A> OpenLists<A> {
 
     /// The text of every list on a window `size` points across: each title in the top band, the
     /// visible rows and the focused row's tooltip.
-    pub(crate) fn texts(&self, size: [f32; 2]) -> Vec<ScreenText> {
+    pub(crate) fn texts(&self, palette: &Palette, size: [f32; 2]) -> Vec<ScreenText> {
         self.settle_all(size);
         let columns = self.columns(size);
+        let normal = palette.color(PaintRole::Text);
+        let focus = palette.color(PaintRole::TextFocused);
         let text = |text: String, anchor, x: f32, y: f32, text_size, color| ScreenText {
             text,
             anchor,
@@ -911,7 +950,7 @@ impl<A> OpenLists<A> {
                 left + width / 2.0 - size[0] / 2.0,
                 BAND / 2.0,
                 ROW_SIZE,
-                COLOR,
+                normal,
             ));
             if list.layout.is_grid() {
                 if index == self.focus
@@ -931,7 +970,7 @@ impl<A> OpenLists<A> {
             for row in self.visible(index, size) {
                 let y = BAND + ROW_HEIGHT * (row - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0;
                 let focused = index == self.focus && row == view.focus;
-                let color = if focused { FOCUS_COLOR } else { COLOR };
+                let color = if focused { focus } else { normal };
                 let item = &list.rows[row];
                 let label = self.row_label(list, row);
                 texts.push(text(label, Anchor::Left, left, y, SETTING_SIZE, color));
@@ -959,7 +998,7 @@ impl<A> OpenLists<A> {
             } else {
                 (Anchor::Left, left + width + TOOLTIP_GAP)
             };
-            texts.push(text(tip, anchor, x, y, SETTING_SIZE, COLOR));
+            texts.push(text(tip, anchor, x, y, SETTING_SIZE, normal));
         }
         if let (Some(open), Some((x, top, _))) = (self.actions, self.action_layout(size))
             && let Some((index, list)) = list_by_id(&self.data.lists, open.list)
@@ -971,7 +1010,7 @@ impl<A> OpenLists<A> {
                 (Anchor::Left, x)
             };
             for (at, action) in row.actions.iter().enumerate() {
-                let color = if at == open.focus { FOCUS_COLOR } else { COLOR };
+                let color = if at == open.focus { focus } else { normal };
                 let y = top + ROW_HEIGHT * at as f32 + ROW_HEIGHT / 2.0;
                 texts.push(text(
                     action.label.clone(),
@@ -988,7 +1027,7 @@ impl<A> OpenLists<A> {
 
     /// The boxes of every grid's visible items and the place marker, on a window `size` points
     /// across.
-    pub(crate) fn cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
+    pub(crate) fn cells(&self, palette: &Palette, size: [f32; 2]) -> Vec<CellPaint> {
         self.settle_all(size);
         let columns = self.columns(size);
         let mut cells = Vec::new();
@@ -1005,7 +1044,11 @@ impl<A> OpenLists<A> {
                 cells.push(CellPaint {
                     rect: self.cell_box(index, cell, &columns),
                     clip: band,
-                    color: if focused { FOCUS_COLOR } else { COLOR },
+                    color: palette.color(if focused {
+                        PaintRole::CellFocused
+                    } else {
+                        PaintRole::Cell
+                    }),
                     width: if focused { FOCUS_STROKE } else { STROKE },
                     label: Some(self.row_label(list, row)),
                     corners: cell.corners.clone(),
@@ -1022,7 +1065,7 @@ impl<A> OpenLists<A> {
                 cells.push(CellPaint {
                     rect: self.cell_box(index, &marker, &columns),
                     clip: band,
-                    color: FOCUS_COLOR,
+                    color: palette.color(PaintRole::CellFocused),
                     width: FOCUS_STROKE,
                     label: None,
                     corners: Corners::default(),
@@ -1416,13 +1459,13 @@ mod tests {
     use proptest::test_runner::TestCaseError;
 
     use super::*;
-    use crate::menu::{MenuEvent, MenuStack, TEXT_COLORS};
+    use crate::menu::{MenuEvent, MenuStack};
     use crate::text::{Anchor, ScreenText};
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
     const WIDE: [f32; 2] = [1600.0, 720.0];
-    const COLOR: [u8; 4] = TEXT_COLORS[0];
-    const FOCUS: [u8; 4] = TEXT_COLORS[1];
+    const COLOR: [u8; 4] = PaintRole::Text.default_color();
+    const FOCUS: [u8; 4] = PaintRole::TextFocused.default_color();
 
     /// A requested move as `(item, from, to)`.
     type Moved = (u32, ListId, ListId);
@@ -1448,13 +1491,18 @@ mod tests {
     }
 
     fn lists_of(lists: Vec<ItemList<u32>>) -> ItemLists<u32> {
-        ItemLists { lists, back: None }
+        ItemLists {
+            lists,
+            back: None,
+            bar: Vec::new(),
+        }
     }
 
     fn with_back(lists: Vec<ItemList<u32>>, back: u32) -> ItemLists<u32> {
         ItemLists {
             lists,
             back: Some(back),
+            bar: Vec::new(),
         }
     }
 
@@ -2131,7 +2179,18 @@ mod tests {
                 .texts(SIZE)
                 .into_iter()
                 .filter(|t| TIPS.contains(&t.text.as_str()))
-                .inspect(|t| assert!(TEXT_COLORS.contains(&t.color), "{t:?}"))
+                .inspect(|t| {
+                    assert!(
+                        [
+                            PaintRole::Text,
+                            PaintRole::TextFocused,
+                            PaintRole::TextWarning
+                        ]
+                        .map(PaintRole::default_color)
+                        .contains(&t.color),
+                        "{t:?}"
+                    );
+                })
                 .map(|t| (t.text, t.anchor, t.offset))
                 .collect()
         };
@@ -5510,5 +5569,426 @@ mod tests {
         assert!(!after_all);
         assert_eq!(stack.cells(SIZE), []);
         assert_eq!(stack.take_events(), []);
+    }
+
+    use moho_input::bindings::Binding;
+
+    use crate::menu::{RowNode, RowRole};
+
+    /// The middle of the first of two bar entries on `SIZE`: 192 wide from x 448, in the 32-point
+    /// strip centred in the bottom band.
+    const FIRST_ENTRY: [f32; 2] = [544.0, 692.0];
+    /// What the Details entry chooses.
+    const DETAILS: u32 = 100;
+    /// What the Close entry chooses.
+    const CLOSE: u32 = 101;
+
+    fn bar_entry(label: &str, bindings: Vec<Binding>, action: u32) -> KeyBarEntry<u32> {
+        KeyBarEntry {
+            label: label.to_owned(),
+            bindings,
+            greyed: false,
+            action,
+        }
+    }
+
+    /// Details on D, then Close on Tab.
+    fn details_and_close() -> Vec<KeyBarEntry<u32>> {
+        vec![
+            bar_entry("Details", vec![Binding::key(Key::D)], DETAILS),
+            bar_entry("Close", vec![Binding::key(Key::Tab)], CLOSE),
+        ]
+    }
+
+    fn barred(lists: Vec<ItemList<u32>>, bar: Vec<KeyBarEntry<u32>>) -> ItemLists<u32> {
+        ItemLists {
+            bar,
+            ..lists_of(lists)
+        }
+    }
+
+    fn barred_stack(lists: Vec<ItemList<u32>>, bar: Vec<KeyBarEntry<u32>>) -> MenuStack<u32> {
+        let mut stack = MenuStack::new();
+        stack.push_lists(barred(lists, bar));
+        stack
+    }
+
+    /// The event for choosing bar entry `action` with `focused` as `(item, list)`.
+    fn bar_chosen(action: u32, focused: Option<(u32, u32)>) -> MenuEvent<u32> {
+        MenuEvent::BarChosen {
+            action,
+            focused: focused.map(|(item, list)| RowRef {
+                item,
+                list: ListId(list),
+            }),
+        }
+    }
+
+    /// The bar choices since the last call; every other event is dropped.
+    fn bar_choices(stack: &mut MenuStack<u32>) -> Vec<MenuEvent<u32>> {
+        stack
+            .take_events()
+            .into_iter()
+            .filter(|event| matches!(event, MenuEvent::BarChosen { .. }))
+            .collect()
+    }
+
+    /// Two lists of three rows: list 1 holds items 10, 11, 12 and list 2 holds 20, 21, 22.
+    fn two_lists() -> Vec<ItemList<u32>> {
+        vec![
+            list(1, "A", rows_named("a", 3, 10)),
+            list(2, "B", rows_named("b", 3, 20)),
+        ]
+    }
+
+    #[test]
+    fn a_lists_screen_draws_its_bar_entries_in_order_along_the_bottom() {
+        let stack = barred_stack(two_lists(), details_and_close());
+
+        let cells = stack.bar_cells(SIZE);
+
+        assert_eq!(cells.len(), 2, "{cells:?}");
+        assert_eq!(cells[0].label.as_deref(), Some("Details [D]"));
+        assert_eq!(cells[1].label.as_deref(), Some("Close [Tab]"));
+        assert_eq!(
+            cells[0].rect,
+            Rect {
+                min: [448.0, 676.0],
+                max: [640.0, 708.0],
+            }
+        );
+        assert_eq!(
+            cells[1].rect,
+            Rect {
+                min: [640.0, 676.0],
+                max: [832.0, 708.0],
+            }
+        );
+        assert!(
+            cells
+                .iter()
+                .all(|cell| cell.color == COLOR && cell.width == 1.0)
+        );
+    }
+
+    #[test]
+    fn a_bar_choice_names_the_focused_row_of_the_focused_list() {
+        let mut stack = barred_stack(two_lists(), details_and_close());
+
+        press(&mut stack, Key::ArrowRight);
+        presses(&mut stack, Key::ArrowDown, 2);
+        press(&mut stack, Key::D);
+
+        assert_eq!(
+            stack.take_events(),
+            [bar_chosen(DETAILS, Some((22, 2)))],
+            "the third row of the second list"
+        );
+    }
+
+    #[test]
+    fn a_bar_click_names_the_focused_row_too() {
+        let mut stack = barred_stack(two_lists(), details_and_close());
+
+        press(&mut stack, Key::ArrowDown);
+        stack.click(FIRST_ENTRY, SIZE, false);
+
+        assert_eq!(stack.take_events(), [bar_chosen(DETAILS, Some((11, 1)))]);
+    }
+
+    #[test]
+    fn a_bar_choice_on_an_empty_focused_list_names_no_row() {
+        let lists = vec![
+            list(1, "A", rows_named("a", 2, 10)),
+            list(2, "B", Vec::new()),
+        ];
+        let mut stack = barred_stack(lists, details_and_close());
+
+        press(&mut stack, Key::ArrowRight);
+        press(&mut stack, Key::D);
+        stack.click(FIRST_ENTRY, SIZE, false);
+
+        assert_eq!(
+            stack.take_events(),
+            [bar_chosen(DETAILS, None), bar_chosen(DETAILS, None)]
+        );
+    }
+
+    #[test]
+    fn a_bar_choice_changes_nothing_and_new_data_keeps_the_focus() {
+        let data = barred(two_lists(), details_and_close());
+        let mut stack = MenuStack::new();
+        stack.push_lists(data.clone());
+        press(&mut stack, Key::ArrowRight);
+        press(&mut stack, Key::ArrowDown);
+        let before = focused_labels(&stack);
+
+        press(&mut stack, Key::D);
+        let chosen = stack.take_events();
+        let after = (stack.top_lists().cloned(), focused_labels(&stack));
+        let renamed = ItemLists {
+            lists: vec![
+                list(1, "A", rows_named("a", 3, 10)),
+                list(2, "B", rows_named("x", 3, 20)),
+            ],
+            ..data.clone()
+        };
+        stack.set_lists(renamed);
+        let answered = focused_labels(&stack);
+        stack.pop();
+
+        assert_eq!(before, "b01");
+        assert_eq!(chosen, [bar_chosen(DETAILS, Some((21, 2)))]);
+        assert_eq!(
+            after,
+            (Some(data), "b01".to_owned()),
+            "data and focus unchanged"
+        );
+        assert_eq!(
+            answered, "x01",
+            "the focused row is kept across the new data"
+        );
+        assert!(!stack.is_open(), "the choice pushed no screen");
+    }
+
+    #[test]
+    fn the_bar_takes_no_key_or_click_while_actions_are_open() {
+        let mut stack = barred_stack(rig_and_backpack(), details_and_close());
+        press(&mut stack, Key::Space);
+        let opened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
+
+        press(&mut stack, Key::D);
+        let by_key = bar_choices(&mut stack);
+        let still_open = is_shown(&stack.texts(SIZE), LOAD_LABEL);
+        stack.click(FIRST_ENTRY, SIZE, false);
+        let by_click = bar_choices(&mut stack);
+        let closed_by_the_click = !is_shown(&stack.texts(SIZE), LOAD_LABEL);
+        press(&mut stack, Key::D);
+        let live_again = bar_choices(&mut stack);
+
+        assert!(opened);
+        assert_eq!(by_key, [], "the open action list owns every key");
+        assert!(still_open, "a bar key does not close the actions");
+        assert_eq!(by_click, [], "a click outside the actions only closes them");
+        assert!(closed_by_the_click);
+        assert_eq!(live_again, [bar_chosen(DETAILS, Some((10, 7)))]);
+    }
+
+    #[test]
+    fn a_bar_choice_while_holding_keeps_the_hold() {
+        let mut stack = barred_stack(
+            vec![list(1, "A", rows_named("a", 3, 10))],
+            details_and_close(),
+        );
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::ArrowDown);
+
+        press(&mut stack, Key::D);
+        stack.click(FIRST_ENTRY, SIZE, false);
+
+        assert_eq!(
+            stack.take_events(),
+            [
+                bar_chosen(DETAILS, Some((11, 1))),
+                bar_chosen(DETAILS, Some((11, 1)))
+            ],
+            "the focused row, not the held one"
+        );
+        assert_eq!(marked(&stack), ["» a00"], "the row is still held");
+    }
+
+    #[test]
+    fn a_bar_choice_during_a_target_pick_keeps_the_pick() {
+        let mut stack = barred_stack(rig_and_backpack(), details_and_close());
+        press(&mut stack, Key::Space);
+        press(&mut stack, Key::Enter);
+        let picking = is_shown(&stack.texts(SIZE), PICKING_LOAD_FROM_MAGAZINE);
+
+        press(&mut stack, Key::D);
+
+        assert!(picking, "the load action waits for a target");
+        assert_eq!(stack.take_events(), [bar_chosen(DETAILS, Some((10, 7)))]);
+        assert!(
+            is_shown(&stack.texts(SIZE), PICKING_LOAD_FROM_MAGAZINE),
+            "the pick goes on"
+        );
+    }
+
+    #[test]
+    fn space_bound_on_the_bar_still_opens_the_rows_actions() {
+        let bar = vec![
+            bar_entry("Sort", vec![Binding::key(Key::Space)], DETAILS),
+            bar_entry("Close", vec![Binding::key(Key::Tab)], CLOSE),
+        ];
+        let mut stack = barred_stack(rig_and_backpack(), bar);
+
+        press(&mut stack, Key::Space);
+        let opened = is_shown(&stack.texts(SIZE), LOAD_LABEL);
+        let by_space = bar_choices(&mut stack);
+        press(&mut stack, Key::Space);
+        press(&mut stack, Key::Tab);
+
+        assert!(opened, "Space opened the row's action list");
+        assert_eq!(by_space, [], "Sort is not chosen");
+        assert_eq!(
+            stack.take_events(),
+            [bar_chosen(CLOSE, Some((10, 7)))],
+            "the bar works once the actions are closed"
+        );
+    }
+
+    #[test]
+    fn the_screens_own_keys_win_over_the_bar_on_a_lists_screen() {
+        let reserved = [
+            Input::Key(Key::ArrowUp),
+            Input::Key(Key::ArrowDown),
+            Input::Key(Key::ArrowLeft),
+            Input::Key(Key::ArrowRight),
+            Input::Key(Key::Enter),
+            Input::Key(Key::Escape),
+            Input::Key(Key::Space),
+            Input::Mouse(MouseButton::Left),
+            Input::Mouse(MouseButton::Right),
+        ];
+        for input in reserved {
+            let bar = vec![
+                bar_entry("Sort", vec![Binding::from(input)], DETAILS),
+                bar_entry("Close", vec![Binding::key(Key::Tab)], CLOSE),
+            ];
+            let mut stack = barred_stack(rig_and_backpack(), bar);
+
+            stack.on_key(input, true, false);
+            let reserved_press = bar_choices(&mut stack);
+            press(&mut stack, Key::Escape);
+            press(&mut stack, Key::Tab);
+            let control = bar_choices(&mut stack);
+
+            assert_eq!(reserved_press, [], "{input:?} belongs to the screen");
+            assert!(
+                matches!(control[..], [MenuEvent::BarChosen { action: CLOSE, .. }]),
+                "{input:?}: the bar is live again: {control:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn backspace_is_not_reserved_on_a_lists_screen_so_a_bar_entry_can_take_it() {
+        let bar = vec![bar_entry(
+            "Sort",
+            vec![Binding::key(Key::Backspace)],
+            DETAILS,
+        )];
+        let mut stack = barred_stack(two_lists(), bar);
+
+        press(&mut stack, Key::Backspace);
+
+        assert_eq!(stack.take_events(), [bar_chosen(DETAILS, Some((10, 1)))]);
+    }
+
+    #[test]
+    fn a_lists_screen_exposes_its_bar_entries_as_button_nodes() {
+        let mut bar = details_and_close();
+        bar[0].greyed = true;
+        let stack = barred_stack(two_lists(), bar);
+
+        let nodes = stack.row_nodes(SIZE);
+
+        assert_eq!(
+            nodes,
+            [
+                RowNode {
+                    rect: Rect {
+                        min: [448.0, 676.0],
+                        max: [640.0, 708.0],
+                    },
+                    label: "Details [D]".to_owned(),
+                    role: RowRole::Button,
+                    enabled: false,
+                },
+                RowNode {
+                    rect: Rect {
+                        min: [640.0, 676.0],
+                        max: [832.0, 708.0],
+                    },
+                    label: "Close [Tab]".to_owned(),
+                    role: RowRole::Button,
+                    enabled: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_greyed_entry_on_a_lists_screen_ignores_its_key_and_click() {
+        let mut bar = details_and_close();
+        bar[0].greyed = true;
+        let mut stack = barred_stack(two_lists(), bar);
+
+        press(&mut stack, Key::D);
+        stack.click(FIRST_ENTRY, SIZE, false);
+        let greyed = stack.take_events();
+        press(&mut stack, Key::Tab);
+        let enabled = stack.take_events();
+
+        assert_eq!(
+            greyed,
+            [],
+            "nothing is chosen and the click is not passed on"
+        );
+        assert_eq!(enabled, [bar_chosen(CLOSE, Some((10, 1)))]);
+    }
+
+    #[test]
+    fn a_middle_mouse_binding_chooses_its_entry_once_on_a_lists_screen() {
+        let middle = Input::Mouse(MouseButton::Middle);
+        let bar = vec![bar_entry(
+            "Sort",
+            vec![Binding::mouse(MouseButton::Middle)],
+            DETAILS,
+        )];
+        let mut stack = barred_stack(two_lists(), bar);
+
+        stack.on_key(middle, true, false);
+        stack.on_key(middle, true, true);
+        stack.on_key(middle, false, false);
+
+        assert_eq!(stack.take_events(), [bar_chosen(DETAILS, Some((10, 1)))]);
+    }
+
+    #[test]
+    fn grid_boxes_and_the_marker_take_the_cell_roles_not_the_text_roles() {
+        let cell = [11, 22, 33, 255];
+        let focused_cell = [44, 55, 66, 255];
+        let mut stack = placing_stack();
+        stack.palette_mut().set(PaintRole::Cell, cell);
+        stack
+            .palette_mut()
+            .set(PaintRole::CellFocused, focused_cell);
+        stack.palette_mut().set(PaintRole::Text, [77, 88, 99, 255]);
+        stack
+            .palette_mut()
+            .set(PaintRole::TextFocused, [99, 88, 77, 255]);
+
+        let colours = ["Rifle", "Medkit", "Bandage"].map(|label| cell_of(&stack, label).color);
+        press(&mut stack, Key::Enter);
+        let marker_colour = marker(&stack).map(|marker| marker.color);
+
+        assert_eq!(colours, [focused_cell, cell, cell]);
+        assert_eq!(marker_colour, Some(focused_cell), "the place marker");
+    }
+
+    #[test]
+    fn list_texts_take_the_text_roles_not_the_cell_roles() {
+        let mut stack = stack_of(vec![list(1, "A", rows_named("a", 2, 10))]);
+        stack.palette_mut().set(PaintRole::Cell, [11, 22, 33, 255]);
+        stack
+            .palette_mut()
+            .set(PaintRole::CellFocused, [44, 55, 66, 255]);
+
+        let texts = stack.texts(SIZE);
+
+        assert_eq!(find(&texts, "A").color, COLOR);
+        assert_eq!(find(&texts, "a00").color, FOCUS);
+        assert_eq!(find(&texts, "a01").color, COLOR);
     }
 }

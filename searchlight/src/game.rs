@@ -1826,6 +1826,7 @@ impl SearchlightGame {
                 } => self.queue_load((list, row), &target),
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Chosen(MenuAction::Item(_) | MenuAction::ItemAction(_)) => {}
             }
         }
@@ -5720,6 +5721,7 @@ mod tests {
                 | MenuEvent::DetailsToggled { .. }
                 | MenuEvent::Picked { .. }
                 | MenuEvent::ModeChosen { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Cleared { .. } => None,
                 MenuEvent::MoveRequested { .. } => None,
                 MenuEvent::ActionPicked { .. } => None,
@@ -6964,6 +6966,7 @@ mod tests {
                 ],
                 back: None,
                 settings: None,
+                bar: Vec::new(),
             });
 
         focus_apply(&game);

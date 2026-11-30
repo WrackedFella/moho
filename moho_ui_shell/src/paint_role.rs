@@ -1,0 +1,172 @@
+//! The colour of every part of a shell screen a game or skin can recolour, by role.
+
+use std::collections::BTreeMap;
+
+/// A part of a shell screen that a game or skin can recolour. Each role's default is the
+/// shell's flat look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[non_exhaustive]
+pub enum PaintRole {
+    /// Menu rows, list rows, titles and tooltips.
+    Text,
+    /// The focused menu row, list row or action.
+    TextFocused,
+    /// A refused binding's note.
+    TextWarning,
+    /// The scene's dim behind an open screen.
+    Dim,
+    /// The panel behind a screen's rows.
+    Panel,
+    /// A grid item's box stroke and label.
+    Cell,
+    /// The focused grid item's box and the place marker.
+    CellFocused,
+    /// The panel behind the key bar's entries.
+    KeyBarPanel,
+    /// A key bar entry's box stroke and label.
+    KeyBarEntry,
+    /// A greyed key bar entry's box stroke and label.
+    KeyBarEntryGreyed,
+}
+
+impl PaintRole {
+    /// The flat look, straight-alpha sRGBA like `ScreenText::color`.
+    pub const fn default_color(self) -> [u8; 4] {
+        match self {
+            Self::Text | Self::Cell | Self::KeyBarEntry => [220, 220, 220, 255],
+            Self::TextFocused | Self::CellFocused => [255, 220, 80, 255],
+            Self::TextWarning => [255, 120, 80, 255],
+            Self::Dim => [0, 0, 0, 153],
+            Self::Panel | Self::KeyBarPanel => [16, 16, 24, 240],
+            Self::KeyBarEntryGreyed => [150, 150, 150, 255],
+        }
+    }
+}
+
+/// The colour of every role: the game's choice where it set one, else the role's default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Palette {
+    overrides: BTreeMap<PaintRole, [u8; 4]>,
+}
+
+impl Palette {
+    /// The colour of `role`, straight-alpha sRGBA.
+    pub fn color(&self, role: PaintRole) -> [u8; 4] {
+        self.overrides
+            .get(&role)
+            .copied()
+            .unwrap_or_else(|| role.default_color())
+    }
+
+    /// Makes `role` draw in `color`, straight-alpha sRGBA.
+    pub fn set(&mut self, role: PaintRole, color: [u8; 4]) {
+        self.overrides.insert(role, color);
+    }
+
+    /// Returns `role` to its default colour.
+    pub fn reset(&mut self, role: PaintRole) {
+        self.overrides.remove(&role);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROLES: [PaintRole; 10] = [
+        PaintRole::Text,
+        PaintRole::TextFocused,
+        PaintRole::TextWarning,
+        PaintRole::Dim,
+        PaintRole::Panel,
+        PaintRole::Cell,
+        PaintRole::CellFocused,
+        PaintRole::KeyBarPanel,
+        PaintRole::KeyBarEntry,
+        PaintRole::KeyBarEntryGreyed,
+    ];
+
+    #[test]
+    fn defaults_are_todays_colours() {
+        let expected = [
+            (PaintRole::Text, [220, 220, 220, 255]),
+            (PaintRole::TextFocused, [255, 220, 80, 255]),
+            (PaintRole::TextWarning, [255, 120, 80, 255]),
+            (PaintRole::Dim, [0, 0, 0, 153]),
+            (PaintRole::Panel, [16, 16, 24, 240]),
+            (PaintRole::Cell, [220, 220, 220, 255]),
+            (PaintRole::CellFocused, [255, 220, 80, 255]),
+            (PaintRole::KeyBarPanel, [16, 16, 24, 240]),
+            (PaintRole::KeyBarEntry, [220, 220, 220, 255]),
+            (PaintRole::KeyBarEntryGreyed, [150, 150, 150, 255]),
+        ];
+
+        let defaults = expected.map(|(role, _)| (role, role.default_color()));
+
+        assert_eq!(defaults, expected);
+        assert_eq!(
+            expected.map(|(role, _)| role),
+            ROLES,
+            "every role has a row here"
+        );
+    }
+
+    #[test]
+    fn a_fresh_palette_gives_every_role_its_default() {
+        let palette = Palette::default();
+
+        for role in ROLES {
+            assert_eq!(palette.color(role), role.default_color(), "{role:?}");
+        }
+        assert_eq!(
+            palette.color(PaintRole::KeyBarEntryGreyed),
+            [150, 150, 150, 255]
+        );
+    }
+
+    #[test]
+    fn setting_a_role_changes_that_role_only() {
+        let mut palette = Palette::default();
+
+        palette.set(PaintRole::Text, [1, 2, 3, 4]);
+
+        assert_eq!(palette.color(PaintRole::Text), [1, 2, 3, 4]);
+        for role in ROLES.into_iter().filter(|role| *role != PaintRole::Text) {
+            assert_eq!(palette.color(role), role.default_color(), "{role:?}");
+        }
+    }
+
+    #[test]
+    fn setting_a_role_again_replaces_its_colour() {
+        let mut palette = Palette::default();
+
+        palette.set(PaintRole::Panel, [1, 2, 3, 4]);
+        palette.set(PaintRole::Panel, [9, 8, 7, 6]);
+
+        assert_eq!(palette.color(PaintRole::Panel), [9, 8, 7, 6]);
+    }
+
+    #[test]
+    fn resetting_a_role_restores_its_default_and_the_palette_equals_a_fresh_one() {
+        let mut palette = Palette::default();
+        palette.set(PaintRole::Dim, [5, 5, 5, 5]);
+        palette.set(PaintRole::Cell, [6, 6, 6, 6]);
+
+        palette.reset(PaintRole::Dim);
+        let after_one = palette.clone();
+        palette.reset(PaintRole::Cell);
+
+        assert_eq!(after_one.color(PaintRole::Dim), [0, 0, 0, 153]);
+        assert_eq!(after_one.color(PaintRole::Cell), [6, 6, 6, 6]);
+        assert_eq!(palette, Palette::default());
+    }
+
+    #[test]
+    fn resetting_a_role_that_was_never_set_changes_nothing() {
+        let mut palette = Palette::default();
+
+        palette.reset(PaintRole::Text);
+
+        assert_eq!(palette, Palette::default());
+    }
+}
