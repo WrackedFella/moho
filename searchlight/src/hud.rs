@@ -53,6 +53,7 @@ pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
         | Feedback::Callout { .. }
+        | Feedback::Given { .. }
         | Feedback::PlayerDied => None,
     }
 }
@@ -118,12 +119,45 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 }
 
 /// The prompt for a control in reach: the `key` that uses it and what it does, such as
-/// `[F] Next wave`. A `key` of `unbound` says the action has no key.
+/// `[F] Next wave`. A `key` of `unbound` says the action has no key. A give reads as a plain
+/// item; use [`give_prompt`] when the kind of the item is known.
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
         ControlAction::NextWave => "Next wave",
+        ControlAction::Give { item, count } => {
+            return give_prompt(key, &item, count, GiveKind::Other);
+        }
     };
     bracketed(key, what)
+}
+
+/// What a spawner's item is, which words its prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GiveKind {
+    /// A magazine.
+    Magazine,
+    /// A round, handed out in full boxes.
+    RoundBox,
+    /// Anything else.
+    Other,
+}
+
+/// The prompt for a spawner of `count` of `item`, which is a `kind`: the `key` and what is
+/// taken, such as `[F] Take mag_rifle` or `[F] Take 2 round_rifle_ap boxes`.
+pub fn give_prompt(
+    key: &str,
+    item: &ItemId,
+    count: std::num::NonZeroU32,
+    kind: GiveKind,
+) -> String {
+    let count = count.get();
+    let what = match (kind, count) {
+        (GiveKind::RoundBox, 1) => format!("Take 1 {item} box"),
+        (GiveKind::RoundBox, _) => format!("Take {count} {item} boxes"),
+        (GiveKind::Magazine | GiveKind::Other, 1) => format!("Take {item}"),
+        (GiveKind::Magazine | GiveKind::Other, _) => format!("Take {count} {item}"),
+    };
+    bracketed(key, &what)
 }
 
 /// The steps in a search's progress readout.
@@ -195,6 +229,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
         | Feedback::Callout { .. }
+        | Feedback::Given { .. }
         | Feedback::PlayerDied => false,
     }
 }
@@ -392,6 +427,30 @@ mod tests {
         for (state, icon) in icons {
             assert_eq!(load_icon(state), icon, "{state:?}");
         }
+    }
+
+    fn prompt(key: &str, item: &str, count: u32, kind: GiveKind) -> String {
+        let count = std::num::NonZeroU32::new(count).expect("a test count is positive");
+        give_prompt(key, &ItemId::new(item), count, kind)
+    }
+
+    #[test]
+    fn a_give_prompt_names_the_item_and_count() {
+        let magazines = [1, 2].map(|n| prompt("F", "mag_rifle", n, GiveKind::Magazine));
+        let others = [1, 2].map(|n| prompt("F", "crowbar", n, GiveKind::Other));
+        let boxes = [1, 2].map(|n| prompt("F", "round_rifle_ap", n, GiveKind::RoundBox));
+        let unbound = prompt("unbound", "mag_rifle", 1, GiveKind::Magazine);
+
+        assert_eq!(magazines, ["[F] Take mag_rifle", "[F] Take 2 mag_rifle"]);
+        assert_eq!(others, ["[F] Take crowbar", "[F] Take 2 crowbar"]);
+        assert_eq!(
+            boxes,
+            [
+                "[F] Take 1 round_rifle_ap box",
+                "[F] Take 2 round_rifle_ap boxes"
+            ]
+        );
+        assert_eq!(unbound, "[unbound] Take mag_rifle");
     }
 }
 

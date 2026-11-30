@@ -20,7 +20,7 @@ Markers are empty, named glTF nodes that the game reads by name (see searchlight
     cover_NN          a floor point an enemy can hide at; its extras say which way the
                       hiding geometry lies
     control_NN        a floor point a usable post stands on; its extras name the `action`
-                      (`next_wave`)
+                      (`next_wave`, or `give` with an `item` and a `count` of items)
     menu_camera_NN    a view the main menu shows behind itself, optional: the node's translation
                       is the eye and its rotation turns +Z to the view direction (roll is
                       ignored); the views show in number order
@@ -55,9 +55,16 @@ DUMMIES = [(-9.0, 6.0), (-3.0, 12.0), (5.0, 9.0), (11.0, 14.0)]
 ENEMY_SPAWNS = [(-14.0, 15.0), (14.0, 16.0), (0.0, 19.0)]
 WAYPOINTS = [(-12.0, -10.0), (12.0, -10.0), (10.0, 4.0), (0.0, 8.0), (-10.0, 2.0)]
 
-# Usable posts: (x, z, action). This one is 1.5 m beside the player spawn: in reach at once, clear
-# of the spawn's capsule.
-CONTROLS = [(1.5, -17.0, "next_wave")]
+# Usable posts: (x, z, extras). The next-wave post is 1.5 m beside the player spawn: in reach at
+# once, clear of the spawn's capsule. The three spawners (the equipment table: one rifle
+# magazine, one box of ball rounds, one box of armor-piercing rounds) stand in a row 1.5 m
+# apart on the other side of the spawn.
+CONTROLS = [
+    (1.5, -17.0, {"action": "next_wave"}),
+    (-4.5, -17.0, {"action": "give", "item": "mag_rifle", "count": "1"}),
+    (-3.0, -17.0, {"action": "give", "item": "round_rifle_ball", "count": "1"}),
+    (-1.5, -17.0, {"action": "give", "item": "round_rifle_ap", "count": "1"}),
+]
 
 # Menu camera views: (x, z, yaw degrees, pitch degrees down). Each stands at EYE_HEIGHT and looks
 # across the cover lanes from a different side.
@@ -226,8 +233,8 @@ def markers():
         x, z = cover_point(block)
         out.append((f"cover_{index:02d}", (x, 0.0, z),
                     {"shielded_from": direction_name(block[4])}))
-    for index, (x, z, action) in enumerate(CONTROLS, start=1):
-        out.append((f"control_{index:02d}", (x, 0.0, z), {"action": action}))
+    for index, (x, z, extras) in enumerate(CONTROLS, start=1):
+        out.append((f"control_{index:02d}", (x, 0.0, z), extras))
     for index, (x, z, yaw, pitch) in enumerate(MENU_CAMERAS, start=1):
         out.append((f"menu_camera_{index:02d}", (x, EYE_HEIGHT, z), None,
                     look_rotation(yaw, pitch)))

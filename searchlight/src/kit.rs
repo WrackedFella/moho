@@ -25,6 +25,15 @@ pub enum KitLoadError {
         #[source]
         source: KitError,
     },
+    /// A round the level's controls give does not launch from the player's weapons.
+    #[error("round \"{round}\" given by the level's controls: {source}")]
+    Given {
+        /// The given round.
+        round: ItemId,
+        /// What is wrong with it.
+        #[source]
+        source: KitError,
+    },
 }
 
 /// The id of the kit every enemy carries and wears.
@@ -157,6 +166,35 @@ pub fn check_enemy_launch(
     enemy: &str,
     rounds: &BTreeMap<ItemId, RoundStats>,
 ) -> Result<(), KitLoadError> {
+    launch_failure(catalogue, rounds)?.map_or(Ok(()), |(_, source)| {
+        Err(KitLoadError::Kit {
+            kit: enemy.to_owned(),
+            source,
+        })
+    })
+}
+
+/// Checks every round `rounds` that a level's controls give against the player's weapons, as
+/// [`check_enemy_launch`] does for an enemy kit's.
+///
+/// # Errors
+///
+/// [`KitLoadError::Given`] naming the round, as [`check_enemy_launch`] reports the kit;
+/// [`KitLoadError::Content`] when a round or weapon is not defined.
+pub fn check_given_launch(
+    catalogue: &Catalogue,
+    rounds: &BTreeMap<ItemId, RoundStats>,
+) -> Result<(), KitLoadError> {
+    launch_failure(catalogue, rounds)?.map_or(Ok(()), |(round, source)| {
+        Err(KitLoadError::Given { round, source })
+    })
+}
+
+/// The first round of `rounds` a weapon of the player launches badly, with why.
+fn launch_failure(
+    catalogue: &Catalogue,
+    rounds: &BTreeMap<ItemId, RoundStats>,
+) -> Result<Option<(ItemId, KitError)>, ContentError> {
     let items = &catalogue.items;
     for (round, stats) in rounds {
         let ItemKind::Round(spec) = &items.require(round.as_str())?.kind else {
@@ -173,13 +211,12 @@ pub fn check_enemy_launch(
             let ItemKind::Weapon(weapon) = &items.require(id.as_str())?.kind else {
                 continue;
             };
-            check_launch(id, weapon, round, stats).map_err(|source| KitLoadError::Kit {
-                kit: enemy.to_owned(),
-                source,
-            })?;
+            if let Err(source) = check_launch(id, weapon, round, stats) {
+                return Ok(Some((round.clone(), source)));
+            }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Loads `items` and `kits` through `roots`, finds the kit `kit` and resolves it with `resolve`,

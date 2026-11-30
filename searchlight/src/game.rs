@@ -2244,6 +2244,14 @@ impl SearchlightGame {
                     .first()
                     .map_or_else(|| "unbound".to_owned(), |binding| binding.label());
                 match prompt {
+                    Prompt::Use(ControlAction::Give { item, count }) => {
+                        let kind = match sim.item_def(&item).map(|def| &def.kind) {
+                            Some(ItemKind::Magazine(_)) => hud::GiveKind::Magazine,
+                            Some(ItemKind::Round(_)) => hud::GiveKind::RoundBox,
+                            _ => hud::GiveKind::Other,
+                        };
+                        hud::give_prompt(&key, &item, count, kind)
+                    }
                     Prompt::Use(action) => hud::use_prompt(&key, action),
                     Prompt::Search { steps } => hud::search_prompt(&key, steps),
                 }

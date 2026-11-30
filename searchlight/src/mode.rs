@@ -136,15 +136,15 @@ impl ArenaMode {
         if !action.honored_from(HOST_SLOT) {
             return;
         }
-        let Some(waves) = self.waves.as_mut() else {
-            return;
-        };
         match action {
             ControlAction::NextWave => {
-                waves
-                    .state
-                    .call_next(&waves.tuning, self.sim.enemies_alive());
+                if let Some(waves) = self.waves.as_mut() {
+                    waves
+                        .state
+                        .call_next(&waves.tuning, self.sim.enemies_alive());
+                }
             }
+            ControlAction::Give { item, count } => self.sim.give(&item, count),
         }
     }
 
@@ -153,7 +153,7 @@ impl ArenaMode {
         self.arena
             .controls
             .get(usize::from(index))
-            .map(|control| control.action)
+            .map(|control| control.action.clone())
     }
 
     pub fn sim(&self) -> &SearchlightSim {
@@ -1210,5 +1210,103 @@ mod tests {
         assert!(!mode.sim().player_body().is_dead());
         assert_eq!(mode.tally(), None);
         assert_eq!(mode.sim().enemy_count(), 0);
+    }
+
+    use crate::test_support::{
+        TEST_BOX_SIZE, ammo_box, empty_mag, full_ap_box, giving, with_actions, with_giveable_defs,
+    };
+
+    /// A mode whose one control, in front of the player, runs `action`; with `waves` the level
+    /// also places an enemy marker.
+    fn spawner_mode(action: ControlAction, waves: bool) -> ArenaMode {
+        let enemies = if waves { markers(1) } else { Vec::new() };
+        let arena = arena_with_controls(
+            &[],
+            Vec3::ZERO,
+            &enemies,
+            &[Vec3::new(0.0, 0.0, 25.0)],
+            &[button()],
+        );
+        let arena = with_actions(arena, &[action]);
+        let config = with_giveable_defs(calm_config());
+        ArenaMode::for_level(arena, config, tuning(1, 1, 100))
+    }
+
+    fn carried(mode: &ArenaMode) -> Vec<Item> {
+        mode.sim().loadout().inventory().to_vec()
+    }
+
+    #[test]
+    fn using_each_spawner_adds_its_items_to_the_inventory() {
+        let cases = [
+            ("test_mag", Item::Magazine(empty_mag())),
+            ("test_round", ammo_box("test_round", TEST_BOX_SIZE)),
+            ("test_round_ap", full_ap_box()),
+        ];
+
+        for (item, expected) in cases {
+            let mut mode = spawner_mode(giving(item, 1), true);
+            mode.tick(&idle(), DT);
+            let before = carried(&mode);
+
+            mode.tick(&using(), DT);
+
+            assert!(mode.has_waves(), "{item}: the level runs waves");
+            assert!(
+                before.is_empty(),
+                "{item}: the player starts with an empty inventory"
+            );
+            assert_eq!(carried(&mode), [expected], "{item}");
+        }
+    }
+
+    #[test]
+    fn a_fourth_use_of_the_magazine_spawner_adds_a_fourth_magazine() {
+        let mut mode = spawner_mode(giving("test_mag", 1), false);
+        mode.tick(&idle(), DT);
+        let mut counts = Vec::new();
+
+        for _ in 0..4 {
+            mode.tick(&using(), DT);
+            counts.push(carried(&mode).len());
+        }
+
+        assert_eq!(counts, [1, 2, 3, 4]);
+        assert_eq!(carried(&mode), vec![Item::Magazine(empty_mag()); 4]);
+    }
+
+    #[test]
+    fn a_spawner_works_on_a_level_without_waves() {
+        let mut mode = spawner_mode(giving("test_mag", 1), false);
+        mode.tick(&idle(), DT);
+
+        mode.tick(&using(), DT);
+
+        assert!(!mode.has_waves());
+        assert_eq!(mode.tally(), None);
+        assert_eq!(carried(&mode), [Item::Magazine(empty_mag())]);
+    }
+
+    #[test]
+    fn using_a_spawner_reports_what_it_gave() {
+        let mut mode = spawner_mode(giving("test_round_ap", 2), true);
+        mode.tick(&idle(), DT);
+        mode.drain_feedback();
+
+        mode.tick(&using(), DT);
+
+        let given: Vec<Feedback> = mode
+            .drain_feedback()
+            .into_iter()
+            .filter(|f| matches!(f, Feedback::Given { .. }))
+            .collect();
+        assert_eq!(
+            given,
+            [Feedback::Given {
+                item: ItemId::new("test_round_ap"),
+                count: std::num::NonZeroU32::new(2).expect("two"),
+            }]
+        );
+        assert_eq!(carried(&mode), [full_ap_box(), full_ap_box()]);
     }
 }

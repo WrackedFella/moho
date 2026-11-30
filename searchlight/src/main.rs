@@ -68,15 +68,6 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     for warning in prefs_warnings {
         tracing::warn!(%warning, "Preferences load fallback");
     }
-    let config = match launch::load_start_kit(&install.root().join("content"), prefs.content_mods())
-    {
-        Ok(config) => config,
-        Err(error) => {
-            tracing::error!(%error, "Content failed to load");
-            return Ok(ExitCode::FAILURE);
-        }
-    };
-
     let choice = match levels::choose(launch.level.as_deref()) {
         Ok(choice) => choice,
         Err(error) => {
@@ -88,6 +79,21 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         Ok(files) => files,
         Err(error) => {
             tracing::error!(%error, "Asset not found");
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    let (level, markers) = arena::load(&level_file)?;
+    let arena = Arc::new(Arena::from_level(&level, &markers)?);
+    // The level loads first: what its controls give must be defined, and its rounds checked,
+    // with the content.
+    let config = match launch::load_start_kit_with_gives(
+        &install.root().join("content"),
+        prefs.content_mods(),
+        &arena.give_items(),
+    ) {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::error!(%error, "Content failed to load");
             return Ok(ExitCode::FAILURE);
         }
     };
@@ -105,8 +111,6 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::FAILURE);
         }
     };
-    let (level, markers) = arena::load(&level_file)?;
-    let arena = Arc::new(Arena::from_level(&level, &markers)?);
     let notices = levels::load_notices(&arena);
     let mode = ArenaMode::for_level(arena.clone(), config, WaveTuning::default())
         .with_player_body(Arc::clone(&held.body))

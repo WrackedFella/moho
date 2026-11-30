@@ -247,7 +247,7 @@ fn weightless(ids: &[ItemId]) -> BTreeMap<ItemId, searchlight_rules::ItemDef> {
 ///
 /// A [`KitLoadError`] when the kit, the items or the player sheet cannot be loaded.
 pub fn shipped(roots: &ContentRoots, kit: &str) -> Result<SimConfig, KitLoadError> {
-    assemble(roots, kit, None)
+    assemble(roots, kit, None, &[])
 }
 
 /// [`shipped`] with the kit `enemy_kit` as what every enemy leaves, its items defined by the
@@ -261,13 +261,31 @@ pub fn shipped_with_enemy(
     kit: &str,
     enemy_kit: &str,
 ) -> Result<SimConfig, KitLoadError> {
-    assemble(roots, kit, Some(enemy_kit))
+    assemble(roots, kit, Some(enemy_kit), &[])
+}
+
+/// [`shipped_with_enemy`] with every item of `gives` defined too, and the stats of every round
+/// among them checked against the player's barrel and joined to the round stats.
+///
+/// # Errors
+///
+/// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming a give the catalogue lacks;
+/// [`KitLoadError::Given`] naming a given round the player's barrel launches too slowly or at a
+/// speed that is not finite.
+pub fn shipped_with_gives(
+    roots: &ContentRoots,
+    kit: &str,
+    enemy_kit: &str,
+    gives: &[ItemId],
+) -> Result<SimConfig, KitLoadError> {
+    assemble(roots, kit, Some(enemy_kit), gives)
 }
 
 fn assemble(
     roots: &ContentRoots,
     kit: &str,
     enemy_kit: Option<&str>,
+    gives: &[ItemId],
 ) -> Result<SimConfig, KitLoadError> {
     let player = crate::player::load(roots)?;
     // Every enemy kit loaded here passes the launch check against the player's barrel; grades
@@ -287,7 +305,21 @@ fn assemble(
     for (remains, _) in graded.values() {
         carried.extend(remains_items(remains, &catalogue.weapon));
     }
-    let items = catalogue.define(&distinct(carried))?;
+    let ids: Vec<ItemId> = distinct(carried)
+        .into_iter()
+        .chain(gives.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let items = catalogue.define(&ids)?;
+    let given_rounds: BTreeMap<ItemId, RoundStats> = gives
+        .iter()
+        .filter_map(|id| match &items.get(id)?.kind {
+            ItemKind::Round(spec) => Some((id.clone(), spec.stats())),
+            _ => None,
+        })
+        .collect();
+    crate::kit::check_given_launch(&catalogue, &given_rounds)?;
     let weapons = items
         .iter()
         .filter_map(|(id, def)| match &def.kind {
@@ -312,6 +344,7 @@ fn assemble(
         join_rounds(&mut config, rounds);
         config.grade_remains.insert(grade, remains);
     }
+    join_rounds(&mut config, given_rounds);
     Ok(config)
 }
 
@@ -701,5 +734,123 @@ mod tests {
         let config = shipped_config();
 
         assert_eq!(config.move_settings.crouch_ticks, 18);
+    }
+
+    fn start_and_enemy(gives: &[&str]) -> Result<SimConfig, KitLoadError> {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let gives: Vec<ItemId> = gives.iter().map(|id| ItemId::new(*id)).collect();
+
+        shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &gives,
+        )
+    }
+
+    #[test]
+    fn a_given_round_joins_the_round_stats_and_carry_definitions() {
+        let ap = ItemId::new("round_rifle_ap");
+        let crowbar = ItemId::new("crowbar");
+        let without = start_and_enemy(&[]).expect("no gives load");
+
+        let config = start_and_enemy(&["round_rifle_ap", "crowbar"]).expect("the gives load");
+
+        assert!(
+            !without.rounds.contains_key(&ap),
+            "the shipped kits carry no AP round"
+        );
+        assert!(!without.carry.items.contains_key(&ap));
+        assert!(!without.carry.items.contains_key(&crowbar));
+        assert_eq!(
+            config.rounds.get(&ap),
+            Some(&RoundStats {
+                ballistics: Ballistics {
+                    muzzle_velocity: 960.0,
+                    drag: 0.9,
+                },
+                damage: 40,
+            })
+        );
+        let ball = config
+            .rounds
+            .get(&ItemId::new("round_rifle_ball"))
+            .expect("the start kit's ball round keeps its stats");
+        assert_eq!(ball.damage, 30);
+        let defined = config.carry.items.get(&ap).map(|def| &def.kind);
+        assert!(
+            matches!(defined, Some(ItemKind::Round(spec)) if spec.box_size == 20),
+            "{defined:?}"
+        );
+        let tool = config.carry.items.get(&crowbar);
+        assert!(
+            tool.is_some_and(|def| matches!(def.kind, ItemKind::Plain)),
+            "{tool:?}"
+        );
+        assert!(!config.rounds.contains_key(&crowbar));
+    }
+
+    #[test]
+    fn a_given_round_the_players_barrel_slows_too_far_fails_the_launch_naming_it() {
+        let shipped = crate::content_root();
+        let items = std::fs::read_to_string(shipped.join("items.toml")).expect("items.toml");
+        let items = items.replacen(
+            "charge_ticks = 30",
+            "charge_ticks = 30\nmuzzle_velocity_factor = 0.5",
+            1,
+        );
+        let slow = "\n[round_rifle_slow]\nname = \"Slow round\"\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }\n";
+        let dir = tempfile::tempdir().expect("a temporary content folder");
+        std::fs::write(dir.path().join("items.toml"), format!("{items}{slow}")).expect("items");
+        for file in ["kits.toml", "player.toml"] {
+            std::fs::copy(shipped.join(file), dir.path().join(file)).expect("the file copies");
+        }
+        let roots = ContentRoots::base(dir.path()).expect("the copied content");
+        let load = |gives: &[&str]| {
+            let gives: Vec<ItemId> = gives.iter().map(|id| ItemId::new(*id)).collect();
+            shipped_with_gives(
+                &roots,
+                crate::kit::START_KIT_ID,
+                crate::kit::ENEMY_KIT_ID,
+                &gives,
+            )
+        };
+
+        let fast = load(&["round_rifle_ap"]);
+        let slowed = load(&["round_rifle_ap", "round_rifle_slow"]);
+
+        assert!(fast.is_ok(), "{:?}", fast.err());
+        let Err(error) = slowed else {
+            panic!("a round the barrel slows to 75 m/s loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    round: given,
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                } if *weapon == ItemId::new("rifle")
+                    && *round == ItemId::new("round_rifle_slow")
+                    && *given == ItemId::new("round_rifle_slow")
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_give_naming_an_item_the_catalogue_lacks_fails_naming_it() {
+        let Err(error) = start_and_enemy(&["round_rifle_ap", "round_unobtainium"]) else {
+            panic!("a give the catalogue lacks loaded");
+        };
+
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Content(moho_core::content::ContentError::MissingId { id, .. })
+                    if id == "round_unobtainium"
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("round_unobtainium"), "{error}");
     }
 }

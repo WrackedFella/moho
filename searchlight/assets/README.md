@@ -71,8 +71,9 @@ what its generator makes.
 script stops generating it; each
 `cover_NN` also carries a `shielded_from` extra (`+x`, `-x`, `+z` or `-z`: the direction from
 the cover point to the geometry that hides it). Each `control_NN` carries an `action` extra
-(`next_wave`); the game stands a usable post on its floor point, and a level naming any other
-action, or none, fails to load.
+(`next_wave`, or `give` with an `item` extra naming the item and an optional `count` extra, a
+positive whole number defaulting to 1); the game stands a usable post on its floor point, and a
+level naming any other action, or none, fails to load.
 
 ## Licence
 
