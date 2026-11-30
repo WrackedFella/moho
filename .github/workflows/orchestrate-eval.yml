@@ -1,10 +1,12 @@
 name: Orchestrate eval
+run-name: Orchestrate eval ${{ inputs.label }}
 
 # Replays closed work items through /devflow:orchestrate from the commit their merged PR
 # started at, to measure the workflow before and after a change to it. Each replay pushes
 # only to eval/<label>/<ID>-r<n> and never touches the issue, the board or a PR: the
 # allow-list leaves out every tracker write, and the job token can only read them. The set is .github/eval/orchestrate-set.json;
-# each entry's reference commit is the merged result, kept for comparison. The replay's
+# each entry's reference commit is the merged result, kept for comparison. Entries marked
+# `heldout` run only when named in `cards`: a confirmation set nothing is tuned against. The replay's
 # checkout holds only the base's history, the agent may not fetch or read pull requests,
 # and a replay whose log still names the reference or its PR is flagged `exposure`.
 #
@@ -100,7 +102,7 @@ jobs:
                 [ .[] | . as $c | $only[] | select(startswith($c.id + "-r"))
                   | $c + {run: (ltrimstr($c.id + "-r") | tonumber)} ]
               else
-                [ .[] | select(($want | length) == 0 or (.id as $id | $want | index($id)))
+                [ .[] | select((($want | length) == 0 and (.heldout | not)) or (.id as $id | $want | index($id)))
                   | . as $c | range(1; $runs + 1) | $c + {run: .} ]
               end' .github/eval/orchestrate-set.json)
           [ "$(jq length <<<"$matrix")" -gt 0 ] || { echo "::error::no card in the set matches"; exit 1; }
@@ -159,14 +161,21 @@ jobs:
       # the base is the start commit's code with the default branch's workflows, one commit
       # on top of it, built with fixed dates so every replay of a card at the same workflows
       # builds the same commit. Later steps use that commit as BASE_SHA.
+      # A card's `seed` paths are taken from the reference into the base: generated files the
+      # replay's allow-list can't produce (a card from before `just assets` that asks for a
+      # python-generated asset), so the card's gate can go green.
       - name: Base branch
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SEED: ${{ toJSON(matrix.card.seed) }}
         run: |
           export GIT_INDEX_FILE="$RUNNER_TEMP/eval-base.index"
           git read-tree "$BASE_SHA"
           git rm -r --cached -f -q --ignore-unmatch .github/workflows
           git read-tree --prefix=.github/workflows/ "origin/$DEFAULT_BRANCH:.github/workflows"
+          jq -r '.[]?' <<<"$SEED" | while read -r path; do
+            git update-index --add --cacheinfo "100644,$(git rev-parse "$REFERENCE:$path"),$path"
+          done
           tree=$(git write-tree)
           unset GIT_INDEX_FILE
           date=$(git show -s --format=%cI "$BASE_SHA")
@@ -182,7 +191,8 @@ jobs:
             git push --force origin "$base:refs/heads/eval-base/$ID" \
               || [ "$(git ls-remote origin "refs/heads/eval-base/$ID" | cut -f1)" = "$base" ]
           fi
-          git fetch origin "eval-base/$ID:refs/remotes/origin/eval-base/$ID"
+          # Forced: the checkout may hold an older eval-base that another replay replaced.
+          git fetch origin "+eval-base/$ID:refs/remotes/origin/eval-base/$ID"
       # The replay must not reach the merged answer: drop every ref and object that is not
       # history of the base, so `dev`, the reference and other replays' branches are gone
       # from the checkout. Fetching is denied to the agent below; the Score step fetches
@@ -232,6 +242,11 @@ jobs:
         with:
           shared-key: gate-ubuntu-latest
           save-if: false
+      # The replay's own cloud-tools.sh is the base commit's and may not install these, and
+      # the restored cache may not hold them; install after the restore so the gate always runs.
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
+        with:
+          tool: just,cargo-nextest,cargo-mutants
       - uses: anthropics/claude-code-action@v1
         id: claude
         env:
@@ -257,9 +272,9 @@ jobs:
             ${{ env.SETTINGS_ARG }}
             ${{ env.EXCLUDE_DYNAMIC_ARG }}
             --max-turns 200
-            --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. Never end your turn with a status message: after a skill or subagent returns, continue with the next step. EVAL REPLAY: this run replays a closed work item to measure the workflow, and nothing it does may reach the tracker. Overrides to the orchestrate skill: the item counts as ready although its issue is closed. Its base branch is origin/eval-base/${{ env.ID }} (MOHO_BASE is set to it); use it wherever the skill names the base branch. Ignore every existing branch and pull request for the item and create the work branch ${{ env.BRANCH }} from that base. Never comment on, label or edit the issue. The replay starts at ${{ env.BASE_DATE }}: issues, pull requests and comments created after that did not exist yet, so ignore them wherever you or a subagent read the tracker, and put this sentence in every subagent brief. The board is unreachable: treat it as board exit 5. Skip step 9's full-platform CI run and say so in the report. Open no pull request: at step 12 commit and push to the work branch, then end with the final report. Where the skill would pause, start the final report with the line 'Paused: needs a human answer', then the numbered questions, and stop.${{ inputs.intake_only && ' INTAKE ONLY: this replay measures step 1 alone. Skip the claim and the environment setup command, run step 1 through its conformance check, then end the run without starting step 2 and without pushing. If the check pauses, end as a pause above; otherwise start the final report with the line Intake: proceed, then the unconfirmed findings it reported, if any. The Stop hook will name steps 2 to 11 as missing: this override exempts them, so say so and stop.' || '' }}"
+            --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. Never end your turn with a status message: after a skill or subagent returns, continue with the next step. EVAL REPLAY: this run replays a closed work item to measure the workflow, and nothing it does may reach the tracker. Overrides to the orchestrate skill: the item counts as ready although its issue is closed. Its base branch is origin/eval-base/${{ env.ID }} (MOHO_BASE is set to it); use it wherever the skill names the base branch. Ignore every existing branch and pull request for the item and create the work branch ${{ env.BRANCH }} from that base. Never comment on, label or edit the issue. The replay starts at ${{ env.BASE_DATE }}: issues, pull requests and comments created after that did not exist yet, so ignore them wherever you or a subagent read the tracker, and put this sentence in every subagent brief. The board is unreachable: treat it as board exit 5. Skip step 9's full-platform CI run and say so in the report. Open no pull request: at step 12 commit and push to the work branch, then end with the final report. Where the skill would pause, start the final report with the line 'Paused: needs a human answer', then the numbered questions, and stop. Use that line only for such a pause: a run that finished its steps never starts with it.${{ inputs.intake_only && ' INTAKE ONLY: this replay measures step 1 alone. Skip the claim and the environment setup command, run step 1 through its conformance check, then end the run without starting step 2 and without pushing. If the check pauses, end as a pause above; otherwise start the final report with the line Intake: proceed, then the unconfirmed findings it reported, if any. The Stop hook will name steps 2 to 11 as missing: this override exempts them, so say so and stop.' || '' }}"
             --add-dir /home/runner/.claude/plugins/cache /home/runner/work/_temp/claude-skills /tmp
-            --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh issue view:*),Bash(gh api repos/{owner}/{repo}/issues:*),Bash(gh api repos/${{ github.repository }}/issues:*),Bash(gh api /repos/${{ github.repository }}/issues:*),Bash(gh run list:*),Bash(gh run view:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(rg:*),Bash(grep:*),Bash(jq:*),Bash(mkdir:*),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-facts *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/test-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/test-guard *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/intake-agree *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/pr-facts *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/intake-agree *),Edit,Write,Task,SendMessage,Skill"
+            --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh issue view:*),Bash(gh api repos/{owner}/{repo}/issues:*),Bash(gh api repos/${{ github.repository }}/issues:*),Bash(gh api /repos/${{ github.repository }}/issues:*),Bash(gh run list:*),Bash(gh run view:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(rg:*),Bash(grep:*),Bash(jq:*),Bash(mkdir:*),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-facts *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/test-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/test-guard *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/intake-agree *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/pr-facts *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/intake-agree *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/path-check),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/path-check *),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/comment-refs),Bash(/home/runner/work/_temp/claude-skills/plugins/devflow/scripts/comment-refs *),Edit,Write,Task,SendMessage,Skill"
             --disallowedTools "Bash(git fetch:*),Bash(git pull:*),Bash(git ls-remote:*),Bash(git remote update:*),WebFetch,WebSearch"
       - name: Score
         if: always()
@@ -285,8 +300,9 @@ jobs:
             resets=$(jq -r '[.[] | select(.type == "result")] | last | .result // ""' "$EXECUTION_FILE" \
               | grep -oiE "hit your .*limit.*resets [^(]+\(UTC\)" | head -n1 | sed -E 's/.*resets +//; s/ *\(UTC\)//' || true)
             [ -n "$resets" ] && limited=true
-            # A run that would pause opens its final report with the pause comment's first line.
-            jq -r '[.[] | select(.type == "result")] | last | .result // ""' "$EXECUTION_FILE" | grep -qE '^[[:space:]*]*Paused: needs a human answer' && marked=true
+            # A run that would pause opens its final report with the pause comment's first line
+            # and its numbered questions; a finished run that misuses the line is not a pause.
+            jq -r '[.[] | select(.type == "result")] | last | .result // ""' "$EXECUTION_FILE" | "$RUNNER_TEMP/eval-score.sh" paused && marked=true
             context=$("$RUNNER_TEMP/eval-score.sh" context "$EXECUTION_FILE" || echo null)
             pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REFERENCE/pulls" --jq '.[0].number // empty' || true)
             exposure=$("$RUNNER_TEMP/eval-score.sh" exposure "$EXECUTION_FILE" "$REFERENCE" "$pr" || echo null)
@@ -313,7 +329,10 @@ jobs:
               tail -n 40 "$RUNNER_TEMP/heldout.log"
               git checkout --force --detach "$head"
             fi
-            if [ "$REVIEW" = true ] && [ "$commits" -gt 0 ] && [ "$limited" = false ]; then
+            # Deterministic grading first (D0071): a paused or red replay is scored without
+            # a review, so only a finished, green replay costs one.
+            if [ "$REVIEW" = true ] && [ "$commits" -gt 0 ] && [ "$limited" = false ] \
+              && [ "$gate" = pass ] && [ "$marked" = false ]; then
               gh workflow run pr-review.yml --repo "$GITHUB_REPOSITORY" \
                 --ref "${{ github.event.repository.default_branch }}" \
                 -f dry_run_range="$BASE_SHA..$head" -f dry_run_issue="$ISSUE"
@@ -340,7 +359,7 @@ jobs:
               head: $head, commits: $commits, gate: $gate, heldout: $heldout,
               limited: $limited, resets: (if $resets == "" then null else $resets end),
               steps_missing: ($steps | if . == null then null else .missing end),
-              paused: ($marked or ($steps | if . == null then false else .paused end)),
+              paused: $marked,
               reftests: $reftests, context: $context, exposure: $exposure} + {usage: .}' <<<"$usage")
           echo "EVAL-RECORD $record"
           mkdir -p "$RUNNER_TEMP/limited"
