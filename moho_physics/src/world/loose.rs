@@ -235,8 +235,7 @@ impl PhysicsWorld {
         self.rest_slope = slope;
     }
 
-    /// The steepest ground, radians from level against gravity, on which loose objects are
-    /// braked to rest.
+    /// The current rest slope; see [`PhysicsWorld::set_rest_slope`].
     pub fn rest_slope(&self) -> f32 {
         self.rest_slope
     }
@@ -278,9 +277,8 @@ impl PhysicsWorld {
 
     /// Cut the rolling motion of every awake capsule and cylinder lying on near-flat ground.
     ///
-    /// Runs after the pipeline step, reads the contacts it computed and changes velocities
-    /// only. Each body reads only its own contacts and writes only its own velocity, so the
-    /// order does not matter; it is `LooseId` order anyway.
+    /// Runs after the pipeline step and changes velocities only. Each body reads only its own
+    /// contacts and writes only its own velocity, so iteration order does not matter.
     pub(super) fn brake_rolling(&mut self, dt: f32) {
         let gravity = self.gravity.length();
         let up = -self.gravity.normalize_or_zero();
