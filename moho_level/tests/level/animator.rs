@@ -2188,38 +2188,21 @@ fn look_pitch_holds_across_advances_until_set_again() {
 }
 
 #[test]
-fn chain_order_and_duplicate_links_do_not_change_a_looked_pose() {
+fn chain_order_does_not_change_a_looked_pose() {
     let (_dir, model) = load_aimer();
     let walking = advanced(&model, "walk", 20);
-    let parent_first = looking_chain(&model, 0.0);
-    let child_first: Vec<AimLink> = parent_first.iter().rev().copied().collect();
-    let twice = looking_links(
-        &model,
-        &[("neck_01", 0.0, 0.0, 0.25), ("neck_01", 0.0, 0.0, 0.25)],
-    );
-    let once = looking_links(&model, &[("neck_01", 0.0, 0.0, 0.5)]);
     let (aim, look) = (-degrees(30.0), -degrees(25.0));
 
+    let parent_first = looking_chain(&model, 0.0);
+    let child_first: Vec<AimLink> = parent_first.iter().rev().copied().collect();
     let a = looking(&walking, parent_first, aim, look);
     let b = looking(&walking, child_first, aim, look);
-    let doubled = looking(&walking, twice, 0.0, look).pose(&model);
-    let single = looking(&walking, once, 0.0, look).pose(&model);
 
     assert_eq!(bits_of(&a, &model), bits_of(&b, &model));
     assert_ne!(
         bits_of(&a, &model),
         bits_of(&aiming(&walking, looking_chain(&model, 0.0), aim), &model),
         "look turns"
-    );
-    for (node, (x, y)) in doubled.nodes().iter().zip(single.nodes()).enumerate() {
-        assert!(x.abs_diff_eq(*y, 1e-6), "node {node}: {x:?} != {y:?}");
-    }
-    assert!(
-        !doubled.nodes()[node_named(&model, "head")].abs_diff_eq(
-            walking.pose(&model).nodes()[node_named(&model, "head")],
-            1e-3
-        ),
-        "the shares turn the head"
     );
     let mixed = looking_chain(&model, 1.0 / 3.0);
     let mixed_reversed: Vec<AimLink> = mixed.iter().rev().copied().collect();
@@ -2238,4 +2221,90 @@ fn chain_order_and_duplicate_links_do_not_change_a_looked_pose() {
     {
         assert!(x.abs_diff_eq(*y, 1e-5), "node {node}: {x:?} != {y:?}");
     }
+    let unlooked = aiming(&walking, looking_chain(&model, 1.0 / 3.0), aim);
+    assert_ne!(
+        bits_of(&c, &model),
+        bits_of(
+            &turning(
+                &unlooked,
+                looking_chain(&model, 1.0 / 3.0),
+                -degrees(35.0),
+                aim
+            ),
+            &model
+        ),
+        "look turns under yaw"
+    );
+}
+
+#[test]
+fn duplicate_links_sum_like_one_link_in_a_looked_pose() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 20);
+    let twice = looking_links(
+        &model,
+        &[("neck_01", 0.0, 0.0, 0.25), ("neck_01", 0.0, 0.0, 0.25)],
+    );
+    let once = looking_links(&model, &[("neck_01", 0.0, 0.0, 0.5)]);
+    let look = -degrees(25.0);
+
+    let doubled = looking(&walking, twice, 0.0, look).pose(&model);
+    let single = looking(&walking, once, 0.0, look).pose(&model);
+
+    for (node, (x, y)) in doubled.nodes().iter().zip(single.nodes()).enumerate() {
+        assert!(x.abs_diff_eq(*y, 1e-6), "node {node}: {x:?} != {y:?}");
+    }
+    assert!(
+        !doubled.nodes()[node_named(&model, "head")].abs_diff_eq(
+            walking.pose(&model).nodes()[node_named(&model, "head")],
+            1e-3
+        ),
+        "the shares turn the head"
+    );
+}
+
+#[test]
+fn look_pitch_under_a_hold_turns_the_head_by_aim_plus_look_without_roll() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        step: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    });
+    let mut animator = looping(&model, "step");
+    for _ in 0..30 {
+        animator.advance(&model, TICK);
+    }
+    let mut looked = looking(
+        &animator,
+        looking_chain(&model, 1.0 / 3.0),
+        degrees(20.0),
+        degrees(15.0),
+    );
+    let yaw = -degrees(40.0);
+    looked.set_aim_yaw(yaw);
+
+    let pose = looked.pose(&model);
+
+    let pelvis_turn = twist_of(&model, &pose, "pelvis");
+    assert!(
+        pelvis_turn < -degrees(10.0),
+        "the pelvis is mid-turn: {pelvis_turn}"
+    );
+    let head = rotation_of(&model, &pose, "head");
+    assert!(head.x_axis.y.abs() <= 1e-5, "side axis rolled: {head:?}");
+    assert_matrix(
+        head,
+        Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-degrees(35.0)),
+        "head turn from rest",
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "finite")]
+fn non_finite_look_pitch_trips_the_debug_assert() {
+    let (_dir, model) = load_aimer();
+    let mut animator = walker(&model);
+
+    animator.set_look_pitch(f32::NAN);
 }
