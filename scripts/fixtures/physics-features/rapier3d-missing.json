@@ -1,0 +1,25 @@
+{
+  "packages": [],
+  "workspace_members": ["path+file:///work/moho/moho_physics#0.1.0"],
+  "resolve": {
+    "nodes": [
+      {
+        "id": "path+file:///work/moho/moho_physics#0.1.0",
+        "features": [],
+        "deps": []
+      },
+      {
+        "id": "registry+https://github.com/rust-lang/crates.io-index#rapier3d@0.36.0",
+        "features": ["default", "dim3", "f32", "parallel"],
+        "deps": []
+      },
+      {
+        "id": "registry+https://github.com/rust-lang/crates.io-index#parry3d@0.31.1",
+        "features": ["default", "std", "required-features", "enhanced-determinism"],
+        "deps": []
+      }
+    ],
+    "root": null
+  },
+  "version": 1
+}
