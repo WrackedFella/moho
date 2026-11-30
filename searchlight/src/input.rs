@@ -442,6 +442,23 @@ mod tests {
     }
 
     #[test]
+    fn a_fire_tap_released_within_one_tick_still_fires_and_sets_fire_held() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+        release(&mut map, SearchlightAction::Fire);
+
+        let frame = map.end_tick();
+        let command = SearchlightCommand::from_frame(&frame);
+
+        assert!(!frame.held(SearchlightAction::Fire), "the key is up again");
+        assert!(command.fire, "the press edge is kept");
+        assert!(
+            command.fire_held,
+            "a tap shorter than a tick counts as down"
+        );
+    }
+
+    #[test]
     fn fire_is_semi_auto_on_the_press_edge() {
         let mut map = fresh_map();
         press(&mut map, SearchlightAction::Fire);

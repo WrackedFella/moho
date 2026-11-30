@@ -14864,6 +14864,27 @@ mod hit_volume_and_cooldown_tests {
         assert_eq!(fired_ticks(3, 7), [0, 3, 6]);
     }
 
+    #[test]
+    fn a_held_trigger_on_a_weapon_the_config_does_not_define_fires_once() {
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.cooldown_ticks = 2;
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+
+        let fired: Vec<usize> = (0..10)
+            .filter(|&tick| {
+                let command = SearchlightCommand {
+                    fire: tick == 0,
+                    fire_held: true,
+                    ..SearchlightCommand::default()
+                };
+                sim.tick(&command, DT);
+                sim.drain_feedback().contains(&Feedback::Fired)
+            })
+            .collect();
+
+        assert_eq!(fired, [0], "5 cooldowns held fire one round");
+    }
+
     /// Whether a level shot at a dummy `distance` ahead, from `eye_height` and sideways
     /// offset `x`, reports a hit.
     fn level_shot_hits(eye_height: f32, x: f32, distance: f32) -> bool {
