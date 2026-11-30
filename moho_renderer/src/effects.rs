@@ -364,8 +364,8 @@ impl Effects {
                 }
                 Effect::Mark(mark) => {
                     let size = mark.style.size * mark.scale();
-                    mark_transform(mark.at, mark.normal, mark.roll, size)
-                        .map(|t| (Slot::Mark, t, mark.style.material))
+                    let transform = mark_transform(mark.at, mark.normal, mark.roll, size);
+                    Some((Slot::Mark, transform, mark.style.material))
                 }
             };
             let Some((slot, transform, material)) = placement else {
@@ -396,12 +396,9 @@ fn plane_transform(origin: Vec3, normal: Vec3, roll: f32, size: f32) -> Affine3A
     )
 }
 
-/// A flash of `size` at `at`, its Z toward `eye`; `None` for a non-finite or coincident eye
-/// or a size that is not positive.
+/// A flash of `size` at `at`, its Z toward `eye`; `None` for an eye that is non-finite or
+/// within `MIN_EYE_DISTANCE` of `at`, which gives no direction to face.
 fn flash_transform(at: Vec3, roll: f32, size: f32, eye: Vec3) -> Option<Affine3A> {
-    if !eye.is_finite() || size <= 0.0 {
-        return None;
-    }
     let to_eye = eye - at;
     if to_eye.length_squared() < MIN_EYE_DISTANCE * MIN_EYE_DISTANCE {
         return None;
@@ -411,16 +408,8 @@ fn flash_transform(at: Vec3, roll: f32, size: f32, eye: Vec3) -> Option<Affine3A
 }
 
 /// A mark of `size` lying on the surface at `at` with unit `normal`, floated off it.
-fn mark_transform(at: Vec3, normal: Vec3, roll: f32, size: f32) -> Option<Affine3A> {
-    if size <= 0.0 {
-        return None;
-    }
-    Some(plane_transform(
-        at + normal * MARK_OFFSET,
-        normal,
-        roll,
-        size,
-    ))
+fn mark_transform(at: Vec3, normal: Vec3, roll: f32, size: f32) -> Affine3A {
+    plane_transform(at + normal * MARK_OFFSET, normal, roll, size)
 }
 
 /// A four-point star in the XY plane centred on the origin, counter-clockwise seen from
@@ -1953,6 +1942,44 @@ mod tests {
         assert!(at_the_sum.frame(EYE).is_empty());
         assert_eq!(just_short.effects.live(), 2);
         assert_eq!(just_short.frame(EYE).len(), 2);
+    }
+
+    #[test]
+    fn a_mark_fade_that_is_not_a_second_shrinks_in_exact_proportion() {
+        let mut rig = Rig::new();
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(1.0, Duration::from_secs(10), Duration::from_secs(4)),
+        );
+        let mut scales = Vec::new();
+
+        rig.effects.advance(Duration::from_secs(6));
+        for _ in 0..4 {
+            let drawn = rig.frame(EYE);
+            assert_eq!(drawn.len(), 1);
+            scales.push(x_axis(&drawn[0]).length());
+            rig.effects.advance(Duration::from_secs(1));
+        }
+
+        for (got, want) in scales.iter().zip([1.0, 0.75, 0.5, 0.25]) {
+            assert!((got - want).abs() < EPS, "got {scales:?}");
+        }
+    }
+
+    #[test]
+    fn a_flash_draws_from_exactly_the_minimum_eye_distance_out() {
+        let draws_with_eye_at = |distance: f32| {
+            let mut rig = Rig::new();
+            rig.effects.flash(Vec3::ZERO, 0.0, flash_style(1.0, LONG));
+            rig.frame(Vec3::X * distance).len()
+        };
+
+        assert_eq!(draws_with_eye_at(MIN_EYE_DISTANCE), 1, "the limit draws");
+        assert_eq!(draws_with_eye_at(1e-4), 1);
+        assert_eq!(draws_with_eye_at(1e-3), 1);
+        assert_eq!(draws_with_eye_at(5e-7), 0);
     }
 
     fn unit_normal() -> impl Strategy<Value = Vec3> {
