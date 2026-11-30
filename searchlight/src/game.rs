@@ -2010,7 +2010,9 @@ impl SearchlightGame {
 
     /// Hands the renderer the Auto-exposure setting the debug settings' prefs hold.
     fn apply_saved_auto_exposure(&self, renderer: &mut dyn RendererBackend) {
-        let _ = renderer;
+        if let Some(settings) = &self.debug_settings {
+            renderer.set_auto_exposure(settings.prefs().auto_exposure());
+        }
     }
 
     /// Applies the console's queued commands in order, saves god mode once if they changed it,
@@ -2543,6 +2545,7 @@ impl Game for SearchlightGame {
         ctx.renderer.set_ui_source(Some(layers));
         self.apply_saved_brightness(&mut *ctx.renderer);
         self.apply_saved_bloom(&mut *ctx.renderer);
+        self.apply_saved_auto_exposure(&mut *ctx.renderer);
     }
 
     fn window_mode_changed(&mut self, _ctx: &mut EventContext<'_>, mode: WindowMode) {
