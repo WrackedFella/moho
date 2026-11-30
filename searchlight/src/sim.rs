@@ -1075,8 +1075,9 @@ impl SearchlightSim {
         self.advance_player_body(dt);
         let firing = self.move_enemies(dt);
         self.leaning_held = command.lean.is_some();
-        let movement = self.stance_input.command(command, self.is_standing());
+        let mut movement = self.stance_input.command(command, self.is_standing());
         let before = self.player();
+        movement.yaw_delta = self.capped_turn(movement.yaw_delta, dt);
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
         let sprinting = self.sprint_permitted(command, pool);
@@ -1399,6 +1400,19 @@ impl SearchlightSim {
         } else {
             f32::from(state.progress) / f32::from(ticks)
         }
+    }
+
+    /// The yaw turn in radians the player's body takes in a tick of `dt` seconds out of
+    /// `yaw_delta`: capped at the prone turn rate while prone or in a prone leg.
+    pub fn capped_turn(&self, yaw_delta: f32, dt: f32) -> f32 {
+        let state = self.player();
+        cap_turn(
+            yaw_delta,
+            posture(state.from),
+            posture(state.stance),
+            dt,
+            &self.stance_tuning,
+        )
     }
 
     /// The lean tuning the view reads now: the shift and roll of the stance the body is in,
@@ -1988,6 +2002,10 @@ impl SearchlightSim {
 
     fn pull_trigger(&mut self, simple: bool) {
         if self.weapon != Weapon::Ready {
+            return;
+        }
+        let (from, to, fraction) = self.stance_leg();
+        if hands_busy(from, to, fraction >= 1.0) {
             return;
         }
         match self.loadout.fire() {
@@ -11521,6 +11539,13 @@ mod tests {
 
     /// Lays `sim`'s player down, lets it settle and spawns the enemy.
     fn lie_down_then_spawn_the_enemy(sim: &mut SearchlightSim) {
+        lie_down(sim);
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+    }
+
+    /// Lays `sim`'s player down and lets it settle.
+    fn lie_down(sim: &mut SearchlightSim) {
         hold(sim, &idle(), SETTLE_TICKS);
         sim.tick(&prone_press(), DT);
         hold(sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
@@ -11529,8 +11554,6 @@ mod tests {
             moho_physics::Stance::Prone,
             "pressing prone never laid the player down"
         );
-        sim.spawn_enemy(0, Grade::Experienced)
-            .expect("the marker is free");
     }
 
     #[test]
@@ -11566,8 +11589,11 @@ mod tests {
         // Side-on, no part shields another from the enemy.
         for aim_at in [BodyPart::Head, BodyPart::Torso] {
             let mut sim = prone_scene_aiming_at(&[], aim_at);
-            lie_down_then_spawn_the_enemy(&mut sim);
+            // The prone turn takes many ticks, so the enemy appears once the player faces side-on.
+            lie_down(&mut sim);
             let mut sim = turned(sim, FRAC_PI_2);
+            sim.spawn_enemy(0, Grade::Experienced)
+                .expect("the marker is free");
 
             let feedback = run_leaning(&mut sim, None, 90);
 
@@ -11614,16 +11640,25 @@ mod tests {
         .map(|strike| strike.tag)
     }
 
-    /// `sim`'s player turned `yaw` radians and left to settle.
+    /// `sim`'s player turned `yaw` radians and left to settle. A prone player turns at most the
+    /// prone rate a tick, so the turn is spread over as many ticks as it takes.
     fn turned(mut sim: SearchlightSim, yaw: f32) -> SearchlightSim {
+        let lying = sim.player().stance == moho_physics::Stance::Prone;
+        let cap = prone_turn_per_tick();
+        let ticks = if lying {
+            (yaw.abs() / cap).ceil() as usize
+        } else {
+            1
+        };
+        let step = yaw / ticks.max(1) as f32;
         let turn = SearchlightCommand {
             movement: CharacterCommand {
-                yaw_delta: yaw,
+                yaw_delta: step,
                 ..CharacterCommand::default()
             },
             ..SearchlightCommand::default()
         };
-        sim.tick(&turn, DT);
+        hold(&mut sim, &turn, ticks.max(1));
         hold(&mut sim, &idle(), 2);
         sim
     }

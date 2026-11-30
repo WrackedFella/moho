@@ -2254,6 +2254,7 @@ impl SearchlightGame {
         let current = sim.player();
         let (turn_yaw, turn_pitch) =
             look_to_turn(scale_look(self.input.pending_look(), self.aim_look_scale()));
+        let turn_yaw = sim.capped_turn(turn_yaw, 1.0 / crate::TICK_HZ as f32);
         // The shots' kick lifts the drawn view and the body and rifle drawn from it.
         let kick = self.previous_kick + alpha * (sim.player_kick() - self.previous_kick);
         let view = first_person_view(

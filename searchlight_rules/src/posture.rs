@@ -385,16 +385,19 @@ pub struct StanceTuning {
 /// excess is dropped.
 #[must_use]
 pub fn cap_turn(yaw_delta: f32, from: Stance, to: Stance, dt: f32, tuning: &StanceTuning) -> f32 {
-    let _ = (from, to, dt, tuning);
-    yaw_delta
+    if from == Stance::Prone || to == Stance::Prone {
+        let room = tuning.prone_turn_rate * dt;
+        yaw_delta.abs().min(room) * yaw_delta.signum()
+    } else {
+        yaw_delta
+    }
 }
 
 /// Whether the hands are busy getting the body from `from` to `to`: true through a crouch or
 /// prone leg, false once `settled`.
 #[must_use]
 pub fn hands_busy(from: Stance, to: Stance, settled: bool) -> bool {
-    let _ = (from, to, settled);
-    false
+    from != to && !settled
 }
 
 impl StanceTuning {
