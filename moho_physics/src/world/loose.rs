@@ -1,5 +1,5 @@
-use super::query::encode_loose;
 use super::PhysicsWorld;
+use super::query::encode_loose;
 use glam::{Quat, Vec3};
 use moho_core::sim_math;
 use rapier3d::prelude::{
@@ -616,7 +616,7 @@ fn shrink(v: Vec3, cut: f32) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::test_support::{floor_mesh, slab_mesh, slope_mesh, x_wall_mesh, TEST_TAG};
+    use crate::world::test_support::{TEST_TAG, floor_mesh, slab_mesh, slope_mesh, x_wall_mesh};
     use crate::world::{HitTag, RayQuery};
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;
@@ -3428,7 +3428,7 @@ mod tests {
     }
 
     #[test]
-    fn the_highest_ids_restore_and_a_next_id_that_leaves_none_to_issue_is_bad() {
+    fn the_highest_ids_restore_and_an_id_at_the_next_id_is_bad() {
         let spawn = flat_box_spawn();
         let mut world = world_with_floor(&floor_mesh(0.0));
 
@@ -3444,8 +3444,8 @@ mod tests {
             Err(RestoreLooseError::BadId(LooseId(u64::MAX - 1)))
         );
         assert_eq!(
-            other.restore_loose(&records(u64::MAX, vec![record(u64::MAX - 1, spawn)])),
-            Err(RestoreLooseError::BadNextId(LooseId(u64::MAX)))
+            other.restore_loose(&records(u64::MAX, vec![record(u64::MAX, spawn)])),
+            Err(RestoreLooseError::BadId(LooseId(u64::MAX)))
         );
         assert_eq!(other.loose_count(), 0);
         assert_eq!(other.spawn_loose(&spawn), LooseId(0), "no id was issued");
@@ -3497,6 +3497,47 @@ mod tests {
             .restore_loose(&records(u64::MAX - 1, vec![record(0, spawn)]))
             .expect("the records restore");
         world.spawn_loose(&spawn);
+
+        world.spawn_loose(&spawn);
+    }
+
+    #[test]
+    fn a_world_that_issued_its_last_id_round_trips() {
+        let spawn = flat_box_spawn();
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world
+            .restore_loose(&records(u64::MAX - 1, vec![]))
+            .expect("the records restore");
+        assert_eq!(world.spawn_loose(&spawn), LooseId(u64::MAX - 1));
+        let saved = world.loose_records();
+        let mut fresh = world_with_floor(&floor_mesh(0.0));
+
+        let outcome = fresh.restore_loose(&saved);
+
+        assert_eq!(saved.next_id, LooseId(u64::MAX));
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(fresh.loose_records(), saved);
+    }
+
+    #[test]
+    fn a_next_id_of_the_last_possible_id_restores_an_object_below_it() {
+        let spawn = flat_box_spawn();
+        let mut world = world_with_floor(&floor_mesh(0.0));
+
+        let outcome = world.restore_loose(&records(u64::MAX, vec![record(u64::MAX - 1, spawn)]));
+
+        assert_eq!(outcome, Ok(()));
+        assert!(world.loose(LooseId(u64::MAX - 1)).is_some());
+    }
+
+    #[test]
+    #[should_panic(expected = "every loose id has been issued")]
+    fn a_world_restored_with_no_id_left_panics_on_the_next_spawn() {
+        let spawn = flat_box_spawn();
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world
+            .restore_loose(&records(u64::MAX, vec![]))
+            .expect("the records restore");
 
         world.spawn_loose(&spawn);
     }
