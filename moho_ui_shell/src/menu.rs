@@ -1003,6 +1003,7 @@ impl<A> MenuStack<A> {
                 offset: [x, centre_y - size[1] / 2.0],
                 size: text_size,
                 color,
+                clip: None,
             };
         let centred = |label: &str, centre_y: f32, color| {
             text(label, Anchor::Center, 0.0, centre_y, ROW_SIZE, color)
@@ -1333,6 +1334,7 @@ fn left_text(text: &str, x: f32, centre_y: f32, color: [u8; 4], size: [f32; 2]) 
         offset: [x, centre_y - size[1] / 2.0],
         size: SETTING_SIZE,
         color,
+        clip: None,
     }
 }
 

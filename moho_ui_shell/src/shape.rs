@@ -1,6 +1,6 @@
 //! Game-drawn screen shapes: immediate-mode dots a game queues each frame and the shell paints.
 
-use crate::text::{self, Anchor};
+use crate::text::{self, Anchor, ScreenRect};
 
 /// The widest dot radius, in logical points.
 pub const MAX_DOT_RADIUS: f32 = 64.0;
@@ -16,6 +16,8 @@ pub struct ScreenShape {
     pub anchor: Anchor,
     pub offset: [f32; 2],
     pub alpha: f32,
+    /// Nothing of the shape draws outside this rectangle.
+    pub clip: Option<ScreenRect>,
 }
 
 /// What a [`ScreenShape`] draws.
@@ -23,6 +25,24 @@ pub struct ScreenShape {
 #[non_exhaustive]
 pub enum ShapeKind {
     Dot(Dot),
+    Polygon(Polygon),
+}
+
+/// A convex outline, points in logical points relative to the shape's origin; its bounding box
+/// is placed by `anchor` and `offset` like a dot's. Either winding.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Polygon {
+    pub points: Vec<[f32; 2]>,
+    pub fill: [u8; 4],
+    pub border: Option<InsetBorder>,
+}
+
+/// A line `width` thick whose outer edge runs `inset` inside the outline, along every edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InsetBorder {
+    pub width: f32,
+    pub inset: f32,
+    pub color: [u8; 4],
 }
 
 /// A filled circle; `rim` softens the fill's edge, centred on `radius`. The border is a crisp,
@@ -51,6 +71,12 @@ pub enum ScreenShapeError {
     BadAlpha { index: usize, alpha: f32 },
     #[error("screen shape {index} is not a drawable dot")]
     BadDot { index: usize },
+    #[error("screen shape {index} is not a convex polygon")]
+    NotConvex { index: usize },
+    #[error("screen shape {index} has a border inset deeper than its outline allows")]
+    BorderTooDeep { index: usize },
+    #[error("screen shape {index} has a clip with a side that is not finite")]
+    BadClip { index: usize },
 }
 
 /// epaint's own margin: it narrows a blur wider than the rect's shortest side less twice the
@@ -61,11 +87,14 @@ const BLUR_MARGIN: f32 = 0.1;
 /// 1) is accepted although `0.1` is not exact in `f32`; far below any width a screen can show.
 const RIM_EPSILON: f32 = 1e-4;
 
+fn finite_non_negative(value: f32) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
 impl Dot {
     /// Whether `paint` draws this dot as described, with the rim at its full width.
     fn is_drawable(&self) -> bool {
         let border_width = self.border.map_or(0.0, |border| border.width);
-        let finite_non_negative = |value: f32| value.is_finite() && value >= 0.0;
         self.radius.is_finite()
             && self.radius > 0.0
             && self.radius <= MAX_DOT_RADIUS
@@ -75,29 +104,212 @@ impl Dot {
     }
 }
 
-/// Checks the invariants `paint` relies on: each alpha finite in `0..=1` and each dot drawable
-/// with its rim at full width.
-pub(crate) fn validate(shapes: &[ScreenShape]) -> Result<(), ScreenShapeError> {
-    for (index, shape) in shapes.iter().enumerate() {
-        if !(0.0..=1.0).contains(&shape.alpha) {
-            return Err(ScreenShapeError::BadAlpha {
-                index,
-                alpha: shape.alpha,
-            });
-        }
-        match &shape.shape {
-            ShapeKind::Dot(dot) if !dot.is_drawable() => {
-                return Err(ScreenShapeError::BadDot { index });
-            }
-            ShapeKind::Dot(_) => {}
-        }
-    }
-    Ok(())
+/// A shape that passed [`validate`], with its polygon geometry already worked out so `paint`
+/// only places it.
+pub(crate) struct Checked {
+    anchor: Anchor,
+    offset: [f32; 2],
+    alpha: f32,
+    clip: Option<ScreenRect>,
+    drawn: Drawn,
 }
 
-/// Paints `shapes`, which passed `validate`, on the background layer; a shape at alpha 0 paints
-/// nothing.
-pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
+enum Drawn {
+    Dot(Dot),
+    Polygon(Outline),
+}
+
+/// Checks the invariants `paint` relies on: each alpha finite in `0..=1`, each dot drawable
+/// with its rim at full width, and each polygon convex with a border that fits. Returns the
+/// shapes ready to paint.
+pub(crate) fn validate(shapes: Vec<ScreenShape>) -> Result<Vec<Checked>, ScreenShapeError> {
+    shapes
+        .into_iter()
+        .enumerate()
+        .map(|(index, shape)| {
+            if !(0.0..=1.0).contains(&shape.alpha) {
+                return Err(ScreenShapeError::BadAlpha {
+                    index,
+                    alpha: shape.alpha,
+                });
+            }
+            if !shape.clip.is_none_or(ScreenRect::is_finite) {
+                return Err(ScreenShapeError::BadClip { index });
+            }
+            let drawn = match shape.shape {
+                ShapeKind::Dot(dot) if !dot.is_drawable() => {
+                    return Err(ScreenShapeError::BadDot { index });
+                }
+                ShapeKind::Dot(dot) => Drawn::Dot(dot),
+                ShapeKind::Polygon(polygon) => {
+                    Drawn::Polygon(Outline::new(&polygon).map_err(|fault| match fault {
+                        Fault::NotConvex => ScreenShapeError::NotConvex { index },
+                        Fault::BorderTooDeep => ScreenShapeError::BorderTooDeep { index },
+                    })?)
+                }
+            };
+            Ok(Checked {
+                anchor: shape.anchor,
+                offset: shape.offset,
+                alpha: shape.alpha,
+                clip: shape.clip,
+                drawn,
+            })
+        })
+        .collect()
+}
+
+/// The shortest an inset border's edge may be, in points: below it the path has collapsed to
+/// a point, whatever rounding left of it.
+const MIN_BORDER_EDGE: f64 = 1e-3;
+
+/// Why a polygon cannot be drawn.
+#[derive(Debug)]
+enum Fault {
+    NotConvex,
+    BorderTooDeep,
+}
+
+/// A polygon's drawn geometry, relative to its origin: the outline wound clockwise on screen and
+/// the path the inset border strokes.
+struct Outline {
+    points: Vec<egui::Pos2>,
+    bounds: egui::Rect,
+    fill: [u8; 4],
+    border: Option<BorderPath>,
+}
+
+/// The path an inset border strokes, with the line it strokes it in.
+struct BorderPath {
+    path: Vec<egui::Pos2>,
+    width: f32,
+    color: [u8; 4],
+}
+
+impl Outline {
+    /// Turns the polygon into its drawn geometry, or says why it has none.
+    ///
+    /// The outline needs 3 or more finite points with no zero-length edge, every turn the same
+    /// way (a straight continuation is allowed, a reversal is not) and the turns summing to one
+    /// full turn, which a star's do not. The border needs its offset edges to keep their
+    /// direction.
+    fn new(polygon: &Polygon) -> Result<Self, Fault> {
+        let wound = Self::wound(&polygon.points)?;
+        let border = polygon
+            .border
+            .map(|border| {
+                Self::inset_path(&wound, border).map(|path| BorderPath {
+                    path: to_points(&path),
+                    width: border.width,
+                    color: border.color,
+                })
+            })
+            .transpose()?;
+        let points = to_points(&wound);
+        Ok(Self {
+            bounds: egui::Rect::from_points(&points),
+            points,
+            fill: polygon.fill,
+            border,
+        })
+    }
+
+    /// The points as `f64`, wound so every turn is positive (clockwise with y down), once
+    /// checked to be a convex outline.
+    fn wound(points: &[[f32; 2]]) -> Result<Vec<[f64; 2]>, Fault> {
+        let count = points.len();
+        if count < 3 || !points.iter().flatten().all(|c| c.is_finite()) {
+            return Err(Fault::NotConvex);
+        }
+        let mut wide: Vec<[f64; 2]> = points
+            .iter()
+            .map(|p| [f64::from(p[0]), f64::from(p[1])])
+            .collect();
+        let edge = |i: usize| {
+            let (a, b) = (wide[i], wide[(i + 1) % count]);
+            [b[0] - a[0], b[1] - a[1]]
+        };
+        let mut total = 0.0;
+        let mut turns = Vec::with_capacity(count);
+        for i in 0..count {
+            let (e, next) = (edge(i), edge((i + 1) % count));
+            if e == [0.0, 0.0] {
+                return Err(Fault::NotConvex);
+            }
+            let (cross, dot) = (
+                e[0] * next[1] - e[1] * next[0],
+                e[0] * next[0] + e[1] * next[1],
+            );
+            // A reversal on itself has no side to turn to.
+            if cross == 0.0 && dot < 0.0 {
+                return Err(Fault::NotConvex);
+            }
+            let turn = cross.atan2(dot);
+            total += turn;
+            turns.push(turn);
+        }
+        let side = total.signum();
+        let full_turn = (total.abs() - std::f64::consts::TAU).abs() <= 1e-6;
+        if !full_turn || turns.iter().any(|turn| turn * side < 0.0) {
+            return Err(Fault::NotConvex);
+        }
+        if total < 0.0 {
+            wide.reverse();
+        }
+        Ok(wide)
+    }
+
+    /// The closed path `width` thick strokes so its outer edge runs `inset` inside `outline`:
+    /// each edge offset inward by `inset + width / 2`, neighbours joined at their intersection.
+    fn inset_path(outline: &[[f64; 2]], border: InsetBorder) -> Result<Vec<[f64; 2]>, Fault> {
+        // A border that is not a finite, non-negative width at a finite, non-negative inset has
+        // no path to stroke; the only error that names a border is the depth one.
+        if !(finite_non_negative(border.width) && finite_non_negative(border.inset)) {
+            return Err(Fault::BorderTooDeep);
+        }
+        let depth = f64::from(border.inset) + f64::from(border.width) / 2.0;
+        let count = outline.len();
+        // The inward normal of edge `i`: the interior lies to the left of a positive turn.
+        let normal = |i: usize| {
+            let (a, b) = (outline[i], outline[(i + 1) % count]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let length = dx.hypot(dy);
+            [-dy / length, dx / length]
+        };
+        let path: Vec<[f64; 2]> = (0..count)
+            .map(|i| {
+                let (before, after) = (normal((i + count - 1) % count), normal(i));
+                let scale = depth / (1.0 + before[0] * after[0] + before[1] * after[1]);
+                [
+                    outline[i][0] + (before[0] + after[0]) * scale,
+                    outline[i][1] + (before[1] + after[1]) * scale,
+                ]
+            })
+            .collect();
+        for i in 0..count {
+            let (a, b) = (outline[i], outline[(i + 1) % count]);
+            let (p, q) = (path[i], path[(i + 1) % count]);
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            // The offset edge's length along the outline edge's direction: negative once the
+            // edge has reversed, and rounding noise near zero where it has collapsed.
+            let along = (dx * (q[0] - p[0]) + dy * (q[1] - p[1])) / dx.hypot(dy);
+            if along <= MIN_BORDER_EDGE {
+                return Err(Fault::BorderTooDeep);
+            }
+        }
+        Ok(path)
+    }
+}
+
+/// Validates `shapes` and paints them; the tests' way to draw a list that must be valid.
+#[cfg(test)]
+fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
+    let checked = validate(shapes.to_vec()).expect("the test's shapes are valid");
+    paint_checked(ctx, &checked);
+}
+
+/// Paints `shapes` on the background layer; a shape at alpha 0 paints nothing.
+pub(crate) fn paint_checked(ctx: &egui::Context, shapes: &[Checked]) {
     let painter = ctx.layer_painter(text::screen_layer());
     // The screen the game was told (`UiShell::screen_points`), not `content_rect`, which egui
     // quantises and so would shift a dot placed by `Anchor::offset_to`.
@@ -106,17 +318,59 @@ pub(crate) fn paint(ctx: &egui::Context, shapes: &[ScreenShape]) {
         .unwrap_or_else(|| ctx.content_rect());
     let feather = 1.0 / ctx.pixels_per_point();
     for placed in shapes.iter().filter(|placed| placed.alpha > 0.0) {
+        let Some(painter) = text::clipped(&painter, screen, placed.clip) else {
+            continue;
+        };
         let align = text::align(placed.anchor);
         let at = align.pos_in_rect(&screen) + egui::Vec2::from(placed.offset);
-        match &placed.shape {
-            ShapeKind::Dot(dot) => {
+        match &placed.drawn {
+            Drawn::Dot(dot) => {
                 let (fill, border) = dot_shapes(dot, placed.alpha, align, at, feather);
                 painter.add(fill);
                 if let Some(border) = border {
                     painter.add(border);
                 }
             }
+            Drawn::Polygon(outline) => paint_polygon(&painter, outline, placed.alpha, align, at),
         }
+    }
+}
+
+fn to_points(path: &[[f64; 2]]) -> Vec<egui::Pos2> {
+    path.iter()
+        .map(|p| egui::pos2(p[0] as f32, p[1] as f32))
+        .collect()
+}
+
+/// A straight-alpha sRGBA colour with its opacity scaled by `alpha`.
+fn tint([r, g, b, a]: [u8; 4], alpha: f32) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
+}
+
+/// The convex fill, and the border stroked over it when the polygon has one, with the outline's
+/// bounding box placed at `at` by `align`.
+fn paint_polygon(
+    painter: &egui::Painter,
+    outline: &Outline,
+    alpha: f32,
+    align: egui::Align2,
+    at: egui::Pos2,
+) {
+    let colour = |rgba| tint(rgba, alpha);
+    let shift = align.anchor_size(at, outline.bounds.size()).min - outline.bounds.min;
+    let moved = |points: &[egui::Pos2]| points.iter().map(|p| *p + shift).collect::<Vec<_>>();
+    painter.add(egui::epaint::PathShape::convex_polygon(
+        moved(&outline.points),
+        colour(outline.fill),
+        egui::Stroke::NONE,
+    ));
+    if let Some(border) = &outline.border
+        && border.width > 0.0
+    {
+        painter.add(egui::epaint::PathShape::closed_line(
+            moved(&border.path),
+            egui::Stroke::new(border.width, colour(border.color)),
+        ));
     }
 }
 
@@ -134,9 +388,7 @@ fn dot_shapes(
     at: egui::Pos2,
     feather: f32,
 ) -> (egui::epaint::RectShape, Option<egui::epaint::RectShape>) {
-    let colour = |[r, g, b, a]: [u8; 4]| {
-        egui::Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply(alpha)
-    };
+    let colour = |rgba| tint(rgba, alpha);
     let square = align.anchor_size(at, egui::Vec2::splat(2.0 * dot.radius));
     // A corner radius of `u8::MAX` is clamped by epaint to half the side: a true circle.
     let circle = |rect, fill, stroke| {
@@ -203,6 +455,7 @@ mod tests {
             anchor: Anchor::Center,
             offset: [0.0, 0.0],
             alpha: 1.0,
+            clip: None,
         }
     }
 
@@ -826,5 +1079,641 @@ mod tests {
         };
         let signs = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
         signs.iter().all(|s| *s >= 0.0) || signs.iter().all(|s| *s <= 0.0)
+    }
+
+    const CYAN: [u8; 4] = [0, 200, 200, 255];
+
+    /// A 100 point square with its four corners cut by 20 points, clockwise on screen.
+    fn cut_corner() -> Vec<[f32; 2]> {
+        vec![
+            [20.0, 0.0],
+            [80.0, 0.0],
+            [100.0, 20.0],
+            [100.0, 80.0],
+            [80.0, 100.0],
+            [20.0, 100.0],
+            [0.0, 80.0],
+            [0.0, 20.0],
+        ]
+    }
+
+    fn light_border(width: f32, inset: f32) -> Option<InsetBorder> {
+        Some(InsetBorder {
+            width,
+            inset,
+            color: [230, 230, 230, 255],
+        })
+    }
+
+    /// A polygon whose bounding box's top left sits at (100, 100).
+    fn panel(points: Vec<[f32; 2]>, fill: [u8; 4], border: Option<InsetBorder>) -> ScreenShape {
+        ScreenShape {
+            shape: ShapeKind::Polygon(Polygon {
+                points,
+                fill,
+                border,
+            }),
+            anchor: Anchor::TopLeft,
+            offset: [100.0, 100.0],
+            alpha: 1.0,
+            clip: None,
+        }
+    }
+
+    fn square() -> Vec<[f32; 2]> {
+        vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]]
+    }
+
+    fn collect_paths<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::epaint::PathShape>) {
+        match shape {
+            egui::Shape::Path(path) => out.push(path),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect_paths(s, out)),
+            _ => {}
+        }
+    }
+
+    /// The closed paths `paint` hands egui for `shapes` at a 1000 by 800 point screen.
+    fn stroked_paths(shapes: &[ScreenShape], width: f32) -> Vec<Vec<egui::Pos2>> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 800.0),
+            )),
+            ..egui::RawInput::default()
+        };
+
+        let mut output = ctx.run_ui(input, |ui| paint(ui.ctx(), shapes));
+        output.textures_delta.clear();
+
+        let mut paths = Vec::new();
+        for clipped in &output.shapes {
+            collect_paths(&clipped.shape, &mut paths);
+        }
+        paths
+            .into_iter()
+            .filter(|path| path.closed && (path.stroke.width - width).abs() <= 1e-4)
+            .map(|path| path.points.clone())
+            .collect()
+    }
+
+    fn cross(a: [f32; 2], b: [f32; 2]) -> f32 {
+        a[0] * b[1] - a[1] * b[0]
+    }
+
+    #[test]
+    fn a_polygons_fill_draws_at_its_opacity() {
+        // Fill alpha 140 is 55 % of 255, then the shape's own alpha.
+        for (alpha, expected) in [(1.0f32, 140u8), (0.5, 70)] {
+            let shape = ScreenShape {
+                alpha,
+                ..panel(cut_corner(), [10, 20, 30, 140], None)
+            };
+
+            let frame = frame_of(&[shape], [400.0, 400.0], 1.0);
+
+            let drawn = vertices(&frame);
+            assert!(
+                !drawn.is_empty(),
+                "alpha {alpha}: the panel painted nothing"
+            );
+            let brightest = drawn.iter().map(|v| v.color[3]).max().expect("a vertex");
+            assert!(
+                brightest.abs_diff(expected) <= 1,
+                "alpha {alpha}: the interior is alpha {brightest}, expected {expected} +- 1"
+            );
+        }
+    }
+
+    #[test]
+    fn an_inset_border_runs_inside_every_edge() {
+        let (width, inset) = (1.0, 2.0);
+        let shape = panel(cut_corner(), [10, 10, 10, 140], light_border(width, inset));
+        let outline: Vec<[f32; 2]> = cut_corner()
+            .iter()
+            .map(|p| [p[0] + 100.0, p[1] + 100.0])
+            .collect();
+
+        let paths = stroked_paths(&[shape], width);
+
+        assert_eq!(paths.len(), 1, "one closed border path: {paths:?}");
+        let stroke: Vec<[f32; 2]> = paths[0].iter().map(|p| [p.x, p.y]).collect();
+        assert_eq!(stroke.len(), 8, "one border edge per outline edge");
+        let want = inset + width / 2.0;
+        let centroid = [
+            outline.iter().map(|p| p[0]).sum::<f32>() / 8.0,
+            outline.iter().map(|p| p[1]).sum::<f32>() / 8.0,
+        ];
+        let mut matched = [false; 8];
+        for i in 0..8 {
+            let (a, b) = (stroke[i], stroke[(i + 1) % 8]);
+            let direction = [b[0] - a[0], b[1] - a[1]];
+            let length = direction[0].hypot(direction[1]);
+            let unit = [direction[0] / length, direction[1] / length];
+            let edge = (0..8).find(|&j| {
+                let (p, q) = (outline[j], outline[(j + 1) % 8]);
+                let along = [q[0] - p[0], q[1] - p[1]];
+                let along_length = along[0].hypot(along[1]);
+                let along_unit = [along[0] / along_length, along[1] / along_length];
+                let parallel = cross(unit, along_unit).abs() <= 1e-3;
+                let side = |point: [f32; 2]| cross(along_unit, [point[0] - p[0], point[1] - p[1]]);
+                parallel
+                    && (side(a).abs() - want).abs() <= 0.01
+                    && side(a).signum() == side(centroid).signum()
+            });
+            let edge = edge.unwrap_or_else(|| {
+                panic!("border edge {i} {a:?}..{b:?} is not {want} inside any outline edge")
+            });
+            assert!(
+                !matched[edge],
+                "two border edges follow outline edge {edge}"
+            );
+            matched[edge] = true;
+        }
+    }
+
+    #[test]
+    fn a_polygon_draws_the_same_in_either_winding() {
+        let mut reversed = cut_corner();
+        reversed.reverse();
+        let border = light_border(1.0, 2.0);
+        let clockwise = panel(cut_corner(), [10, 20, 30, 140], border);
+        let counter = panel(reversed, [10, 20, 30, 140], border);
+
+        let first = frame_of(&[clockwise], [400.0, 400.0], 1.0);
+        let second = frame_of(&[counter], [400.0, 400.0], 1.0);
+
+        assert!(!vertices(&first).is_empty(), "the panel painted nothing");
+        // The vertex order may start at another corner; the set of vertices may not differ.
+        let sorted = |frame: &UiFrame| {
+            let mut keys: Vec<([i32; 2], [u8; 4])> = vertices(frame)
+                .iter()
+                .map(|v| {
+                    (
+                        [
+                            (v.pos[0] * 100.0).round() as i32,
+                            (v.pos[1] * 100.0).round() as i32,
+                        ],
+                        v.color,
+                    )
+                })
+                .collect();
+            keys.sort_unstable();
+            keys
+        };
+        assert_eq!(sorted(&first), sorted(&second));
+    }
+
+    #[test]
+    fn a_polygon_that_is_not_convex_is_refused_by_index() {
+        let star: Vec<[f32; 2]> = (0..5)
+            .map(|i| {
+                let angle = (90.0 + 144.0 * i as f32).to_radians();
+                [50.0 + 50.0 * angle.cos(), 50.0 - 50.0 * angle.sin()]
+            })
+            .collect();
+        let cases = [
+            (
+                "a reflex point",
+                vec![
+                    [0.0, 0.0],
+                    [100.0, 0.0],
+                    [50.0, 50.0],
+                    [100.0, 100.0],
+                    [0.0, 100.0],
+                ],
+            ),
+            ("a star", star),
+            (
+                "a bow tie",
+                vec![[0.0, 0.0], [100.0, 100.0], [100.0, 0.0], [0.0, 100.0]],
+            ),
+        ];
+        for (name, points) in cases {
+            let mut shell = shell();
+            let bad = panel(points, [10, 20, 30, 140], None);
+
+            let refused = shell.set_shapes(vec![simple(), bad]);
+
+            assert!(
+                matches!(refused, Err(ScreenShapeError::NotConvex { index: 1 })),
+                "{name}: {refused:?}"
+            );
+            assert_eq!(
+                shell.ui_frame([800, 600]),
+                None,
+                "{name}: nothing draws next frame"
+            );
+        }
+    }
+
+    #[test]
+    fn too_few_points_a_zero_edge_or_non_finite_points_are_refused() {
+        let cases = [
+            ("no points", vec![]),
+            ("one point", vec![[0.0, 0.0]]),
+            ("two points", vec![[0.0, 0.0], [100.0, 0.0]]),
+            (
+                "a repeated point",
+                vec![[0.0, 0.0], [100.0, 0.0], [100.0, 0.0], [100.0, 100.0]],
+            ),
+            (
+                "the first point repeated at the end",
+                vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 0.0]],
+            ),
+            (
+                "three points on a line",
+                vec![[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]],
+            ),
+            (
+                "a NaN coordinate",
+                vec![[0.0, 0.0], [f32::NAN, 0.0], [100.0, 100.0]],
+            ),
+            (
+                "an infinite coordinate",
+                vec![[0.0, 0.0], [100.0, f32::INFINITY], [100.0, 100.0]],
+            ),
+        ];
+        for (name, points) in cases {
+            let mut shell = shell();
+            let bad = panel(points, [10, 20, 30, 140], None);
+
+            let refused = shell.set_shapes(vec![simple(), bad]);
+
+            assert!(
+                matches!(refused, Err(ScreenShapeError::NotConvex { index: 1 })),
+                "{name}: {refused:?}"
+            );
+            assert_eq!(shell.ui_frame([800, 600]), None, "{name}: list left empty");
+        }
+    }
+
+    #[test]
+    fn a_convex_polygon_is_accepted_in_either_winding_with_collinear_points() {
+        let triangle = vec![[0.0, 0.0], [100.0, 0.0], [50.0, 80.0]];
+        let mut square_with_midpoints = vec![
+            [0.0, 0.0],
+            [50.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 100.0],
+            [0.0, 100.0],
+        ];
+        let mut counter = cut_corner();
+        counter.reverse();
+        let mut cases = vec![
+            ("triangle", triangle),
+            ("cut corners", cut_corner()),
+            ("cut corners counter-clockwise", counter),
+            ("collinear midpoint", square_with_midpoints.clone()),
+        ];
+        square_with_midpoints.reverse();
+        cases.push(("collinear midpoint reversed", square_with_midpoints));
+        for (name, points) in cases {
+            let mut shell = shell();
+
+            let accepted = shell.set_shapes(vec![panel(points, [10, 20, 30, 140], None)]);
+
+            assert!(accepted.is_ok(), "{name}: {accepted:?}");
+        }
+    }
+
+    #[test]
+    fn an_inset_deeper_than_the_outline_is_refused() {
+        // The square's edges meet 50 points in; the cut-corner's diagonal edges vanish by an
+        // offset of about 34.
+        let cases = [
+            ("a square, far too deep", square(), 2.0, 60.0, false),
+            ("a square, within", square(), 2.0, 40.0, true),
+            (
+                "cut corners, diagonals reversed",
+                cut_corner(),
+                2.0,
+                34.0,
+                false,
+            ),
+            ("cut corners, within", cut_corner(), 2.0, 30.0, true),
+        ];
+        for (name, points, width, inset, accepted) in cases {
+            let mut shell = shell();
+            let bordered = panel(points, [10, 20, 30, 140], light_border(width, inset));
+
+            let result = shell.set_shapes(vec![simple(), bordered]);
+
+            if accepted {
+                assert!(result.is_ok(), "{name}: {result:?}");
+            } else {
+                assert!(
+                    matches!(result, Err(ScreenShapeError::BorderTooDeep { index: 1 })),
+                    "{name}: {result:?}"
+                );
+                assert_eq!(shell.ui_frame([800, 600]), None, "{name}: list left empty");
+            }
+        }
+    }
+
+    #[test]
+    fn a_border_width_or_inset_negative_or_not_finite_is_refused() {
+        let bad_values = [-1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        for value in bad_values {
+            let cases = [
+                ("width", light_border(value, 2.0)),
+                ("inset", light_border(2.0, value)),
+            ];
+            for (what, border) in cases {
+                let mut shell = shell();
+                let bad = panel(square(), CYAN, border);
+
+                let refused = shell.set_shapes(vec![simple(), bad]);
+
+                assert!(
+                    matches!(refused, Err(ScreenShapeError::BorderTooDeep { index: 1 })),
+                    "{what} {value}: {refused:?}"
+                );
+                assert_eq!(
+                    shell.ui_frame([800, 600]),
+                    None,
+                    "{what} {value}: list left empty"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_clip_that_is_not_finite_is_refused_by_index() {
+        let rect = |min: [f32; 2], max: [f32; 2]| Some(ScreenRect { min, max });
+        let bad_clips = [
+            rect([f32::NAN, 0.0], [10.0, 10.0]),
+            rect([0.0, f32::NAN], [10.0, 10.0]),
+            rect([0.0, 0.0], [f32::NAN, 10.0]),
+            rect([0.0, 0.0], [10.0, f32::NAN]),
+            rect([f32::NEG_INFINITY, 0.0], [10.0, 10.0]),
+            rect([0.0, 0.0], [f32::INFINITY, 10.0]),
+        ];
+        for clip in bad_clips {
+            for bad in [
+                ScreenShape { clip, ..simple() },
+                ScreenShape {
+                    clip,
+                    ..panel(cut_corner(), CYAN, None)
+                },
+            ] {
+                let mut shell = shell();
+
+                let refused = shell.set_shapes(vec![simple(), bad]);
+
+                assert!(
+                    matches!(refused, Err(ScreenShapeError::BadClip { index: 1 })),
+                    "clip {clip:?}: {refused:?}"
+                );
+                assert_eq!(shell.ui_frame([800, 600]), None, "clip {clip:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_border_whose_path_collapses_to_a_point_is_refused_and_just_under_is_accepted() {
+        // The inradius of the square is 50; of the 40 by 30 right triangle (hypotenuse 50) it is
+        // (40 + 30 - 50) / 2 = 10.
+        let triangle = vec![[0.0, 0.0], [40.0, 0.0], [0.0, 30.0]];
+        let cases = [
+            ("square at its inradius", square(), 49.0, false),
+            ("square just under", square(), 48.9, true),
+            ("triangle at its inradius", triangle.clone(), 9.0, false),
+            ("triangle just under", triangle, 8.9, true),
+        ];
+        for (name, points, inset, accepted) in cases {
+            let mut shell = shell();
+            let bordered = panel(points, CYAN, light_border(2.0, inset));
+
+            let result = shell.set_shapes(vec![simple(), bordered]);
+
+            if accepted {
+                assert!(result.is_ok(), "{name}: {result:?}");
+            } else {
+                assert!(
+                    matches!(result, Err(ScreenShapeError::BorderTooDeep { index: 1 })),
+                    "{name}: {result:?}"
+                );
+                assert_eq!(shell.ui_frame([800, 600]), None, "{name}: list left empty");
+            }
+        }
+    }
+
+    #[test]
+    fn a_border_within_rounding_of_collapsing_is_refused_on_outlines_with_irrational_coordinates() {
+        let hexagon: Vec<[f32; 2]> = (0..6)
+            .map(|i| {
+                let angle = (60.0 * i as f32).to_radians();
+                [100.0 + 100.0 * angle.cos(), 100.0 + 100.0 * angle.sin()]
+            })
+            .collect();
+        let side = 120.0f32;
+        let triangle = vec![
+            [0.0, 0.0],
+            [side, 0.0],
+            [side / 2.0, side * 3.0f32.sqrt() / 2.0],
+        ];
+        // Each outline's inradius, from its own f32 coordinates: the distance from the centroid
+        // to the first edge.
+        let inradius = |points: &[[f32; 2]]| {
+            let centre = [
+                points.iter().map(|p| p[0]).sum::<f32>() / points.len() as f32,
+                points.iter().map(|p| p[1]).sum::<f32>() / points.len() as f32,
+            ];
+            let (a, b) = (points[0], points[1]);
+            let along = [b[0] - a[0], b[1] - a[1]];
+            let length = along[0].hypot(along[1]);
+            cross(along, [centre[0] - a[0], centre[1] - a[1]]).abs() / length
+        };
+        let width = 2.0;
+        for (name, points) in [("hexagon", hexagon), ("triangle", triangle)] {
+            let radius = inradius(&points);
+            let cases = [
+                ("at the inradius", radius - width / 2.0, false),
+                ("1e-5 under it", radius - width / 2.0 - 1e-5, false),
+                ("0.1 under it", radius - width / 2.0 - 0.1, true),
+            ];
+            for (when, inset, accepted) in cases {
+                let mut shell = shell();
+                let bordered = panel(points.clone(), CYAN, light_border(width, inset));
+
+                let result = shell.set_shapes(vec![simple(), bordered]);
+
+                if accepted {
+                    assert!(result.is_ok(), "{name} {when}: {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(ScreenShapeError::BorderTooDeep { index: 1 })),
+                        "{name} {when}: {result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_polygon_reports_its_own_index_amid_valid_dots_and_leaves_none() {
+        let closed_by_repeat = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 0.0]];
+        for (name, points) in [
+            ("a closing point", closed_by_repeat),
+            (
+                "a bow tie",
+                vec![[0.0, 0.0], [100.0, 100.0], [100.0, 0.0], [0.0, 100.0]],
+            ),
+        ] {
+            let mut shell = shell();
+            shell
+                .set_shapes(vec![simple()])
+                .expect("a valid list is set");
+
+            let refused = shell.set_shapes(vec![
+                simple(),
+                simple(),
+                panel(points, CYAN, None),
+                simple(),
+            ]);
+
+            assert!(
+                matches!(refused, Err(ScreenShapeError::NotConvex { index: 2 })),
+                "{name}: {refused:?}"
+            );
+            assert_eq!(
+                shell.ui_frame([800, 600]),
+                None,
+                "{name}: the earlier valid list is gone too"
+            );
+        }
+    }
+
+    #[test]
+    fn an_empty_clip_draws_nothing() {
+        let empty = ScreenRect {
+            min: [300.0, 300.0],
+            max: [200.0, 200.0],
+        };
+        let shapes = [
+            ("a polygon", panel(cut_corner(), CYAN, None)),
+            ("a dot", placed(dot(6.0, 0.0, MAGENTA, None))),
+        ];
+        for (name, shape) in shapes {
+            let unclipped = frame_of(std::slice::from_ref(&shape), [400.0, 400.0], 1.0);
+            let clipped = ScreenShape {
+                clip: Some(empty),
+                ..shape
+            };
+
+            let frame = frame_of(&[clipped], [400.0, 400.0], 1.0);
+
+            assert!(
+                !vertices(&unclipped).is_empty(),
+                "{name}: it paints without the clip"
+            );
+            assert!(
+                frame.meshes.iter().all(|m| m.vertices.is_empty()),
+                "{name}: a clip with min past max still drew {:?}",
+                frame.meshes
+            );
+        }
+    }
+
+    #[test]
+    fn a_polygon_covers_the_same_share_at_any_scale() {
+        let points = [1920.0, 1080.0];
+        let shape = panel(cut_corner(), [10, 20, 30, 140], light_border(1.0, 2.0));
+        let at_1080p = in_pixels(
+            frame_of(std::slice::from_ref(&shape), points, 1.0),
+            [1920, 1080],
+        );
+        let at_4k = in_pixels(
+            frame_of(std::slice::from_ref(&shape), points, 2.0),
+            [3840, 2160],
+        );
+
+        let (min_1, max_1) = bounds(&vertices(&at_1080p));
+        let (min_2, max_2) = bounds(&vertices(&at_4k));
+
+        let share = |value: f32, pixels: f32| value / pixels;
+        let pairs = [
+            (share(min_1[0], 1920.0), share(min_2[0], 3840.0)),
+            (share(min_1[1], 1080.0), share(min_2[1], 2160.0)),
+            (share(max_1[0], 1920.0), share(max_2[0], 3840.0)),
+            (share(max_1[1], 1080.0), share(max_2[1], 2160.0)),
+        ];
+        for (at_1x, at_2x) in pairs {
+            assert!((at_1x - at_2x).abs() <= 1e-3, "{pairs:?}");
+        }
+        for axis in 0..2 {
+            let (extent_1, extent_2) = (max_1[axis] - min_1[axis], max_2[axis] - min_2[axis]);
+            assert!(
+                (extent_2 - 2.0 * extent_1).abs() <= 1.5,
+                "axis {axis}: {extent_2} px at 4K is not twice {extent_1} px at 1080p"
+            );
+        }
+        // The 100 point outline plus the fill's one pixel feather.
+        assert!(
+            (max_1[0] - min_1[0] - 100.0).abs() <= 1.5,
+            "the panel is {} px wide at 1080p, expected 100: {min_1:?} {max_1:?}",
+            max_1[0] - min_1[0]
+        );
+    }
+
+    #[test]
+    fn an_alpha_also_fades_the_inset_border() {
+        let shape = ScreenShape {
+            alpha: 0.5,
+            ..panel(
+                cut_corner(),
+                [0, 0, 0, 0],
+                Some(InsetBorder {
+                    width: 2.0,
+                    inset: 1.0,
+                    color: [0, 255, 0, 255],
+                }),
+            )
+        };
+
+        let frame = frame_of(&[shape], [400.0, 400.0], 1.0);
+
+        let brightest = vertices(&frame)
+            .iter()
+            .map(|v| v.color[3])
+            .max()
+            .expect("the border painted");
+        assert!(brightest.abs_diff(128) <= 1, "border alpha {brightest}");
+    }
+
+    #[test]
+    fn a_polygon_at_alpha_zero_paints_nothing() {
+        let shape = ScreenShape {
+            alpha: 0.0,
+            ..panel(cut_corner(), CYAN, light_border(1.0, 2.0))
+        };
+
+        let frame = frame_of(&[shape], [400.0, 400.0], 1.0);
+
+        assert!(vertices(&frame).is_empty(), "alpha 0 painted vertices");
+    }
+
+    #[test]
+    fn a_polygon_is_placed_by_its_bounding_box_like_a_dot() {
+        let shape = ScreenShape {
+            anchor: Anchor::BottomRight,
+            offset: [-50.0, -30.0],
+            ..panel(cut_corner(), CYAN, None)
+        };
+
+        let frame = frame_of(&[shape], [800.0, 600.0], 1.0);
+
+        let (min, max) = bounds(&vertices(&frame));
+        // The box's bottom right corner at the screen's, less the offset, within the fill's
+        // one pixel feather.
+        assert!(
+            (max[0] - 750.0).abs() <= 1.0 && (max[1] - 570.0).abs() <= 1.0,
+            "{min:?} {max:?}"
+        );
+        assert!(
+            (min[0] - 650.0).abs() <= 1.0 && (min[1] - 470.0).abs() <= 1.0,
+            "{min:?} {max:?}"
+        );
     }
 }
