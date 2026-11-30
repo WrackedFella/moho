@@ -136,6 +136,7 @@ fn stance_marker(stance: Stance) -> ScreenText {
         offset: STANCE_MARKER_OFFSET,
         size: STRIP_SIZE,
         color: STRIP_COLOR,
+        clip: None,
     }
 }
 
@@ -164,6 +165,7 @@ fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> 
         ],
         size: WEIGHT_SIZE,
         color: PROMPT_COLOR,
+        clip: None,
     }
 }
 
@@ -630,6 +632,8 @@ struct Stage {
     callout_sounds: CalloutSounds,
     window: Option<Arc<Window>>,
     status: String,
+    /// The display name of the weapon in hand, which a dry click names.
+    weapon_name: String,
     title: String,
     shell: Arc<Mutex<UiShell<ConsoleCommand, MenuAction>>>,
     /// Whether the cursor is captured for mouse look.
@@ -751,6 +755,7 @@ impl Stage {
             callout_sounds: CalloutSounds::default(),
             window: None,
             status: String::new(),
+            weapon_name: String::new(),
             title: String::new(),
             shell: Arc::new(Mutex::new(UiShell::new(
                 console_commands::console(&BTreeMap::new()).0,
@@ -944,7 +949,7 @@ impl Stage {
     }
 
     fn react(&mut self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
-        if let Some(text) = hud::status_text(feedback) {
+        if let Some(text) = hud::status_text(feedback, &self.weapon_name) {
             self.status = text;
         }
         match feedback {
@@ -1531,7 +1536,7 @@ impl SearchlightGame {
     }
 
     /// Queues what dropping row `row` of list `from` onto list `to` means, for the next tick: a
-    /// move, or on the Hands list a hand reload that may instead say on the status line why it
+    /// move, or on the Weapons list a hand reload that may instead say on the status line why it
     /// cannot be. One command is sent per tick: a second request before it is sent is dropped,
     /// as is one that names worn equipment or a row that is gone.
     fn queue_move(&mut self, row: u32, from: ListId, to: ListId) {
@@ -1562,6 +1567,23 @@ impl SearchlightGame {
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
         match inventory::put_in_slot_command(sim.loadout(), sim.looted_remains(), (list, row)) {
+            Ok(command) => self.queued_inventory = Some(command),
+            Err(status) => self.stage.status = status.to_owned(),
+        }
+    }
+
+    /// Queues putting the weapon on row `row` of list `list` in a free slot, or says on the status
+    /// line why it cannot be. One command is sent per tick and a second request before it is sent
+    /// is dropped.
+    fn queue_equip(&mut self, row: u32, list: ListId) {
+        if !self.can_queue_pick("equip") {
+            return;
+        }
+        let sim = self.mode.sim();
+        let row = usize::try_from(row).expect("a row index fits usize");
+        match inventory::equip_command(sim.loadout(), sim.looted_remains(), (list, row), |id| {
+            sim.item_def(id)
+        }) {
             Ok(command) => self.queued_inventory = Some(command),
             Err(status) => self.stage.status = status.to_owned(),
         }
@@ -1738,6 +1760,12 @@ impl SearchlightGame {
                     list,
                     ..
                 } => self.queue_put_in_slot(row, list),
+                MenuEvent::ActionPicked {
+                    action: MenuAction::ItemAction(inventory::ItemAction::Equip),
+                    item: MenuAction::Item(row),
+                    list,
+                    ..
+                } => self.queue_equip(row, list),
                 MenuEvent::ActionPicked {
                     action: MenuAction::ItemAction(inventory::ItemAction::Load),
                     item: MenuAction::Item(row),
@@ -2161,6 +2189,7 @@ impl SearchlightGame {
                 offset: [0.0, PROMPT_OFFSET_Y],
                 size: PROMPT_SIZE,
                 color: PROMPT_COLOR,
+                clip: None,
             })
             .into_iter()
             .collect();
@@ -2172,6 +2201,7 @@ impl SearchlightGame {
                 offset: LOAD_ICON_OFFSET,
                 size: STRIP_SIZE,
                 color: load_icon_color(hud::load_icon(sheet.state)),
+                clip: None,
             });
         }
         if live {
@@ -2195,6 +2225,7 @@ impl SearchlightGame {
                 offset: [0.0, STRIP_OFFSET_Y],
                 size: STRIP_SIZE,
                 color: STRIP_COLOR,
+                clip: None,
             });
         }
         if let Err(error) = self.stage.shell().set_texts(texts) {
@@ -2575,6 +2606,7 @@ impl Game for SearchlightGame {
             });
             self.window_mode_applied(mode);
         }
+        self.stage.weapon_name = self.mode.sim().held_weapon_name().to_owned();
         for feedback in feedback {
             if let Feedback::PlayerHit { from, .. } = feedback {
                 let player = self.mode.sim().player();
@@ -4442,6 +4474,7 @@ mod tests {
             offset: LOAD_ICON_OFFSET,
             size: STRIP_SIZE,
             color: load_icon_color(icon),
+            clip: None,
         }
     }
 
@@ -4579,6 +4612,7 @@ mod tests {
                 offset: [0.0, PROMPT_OFFSET_Y],
                 size: PROMPT_SIZE,
                 color: PROMPT_COLOR,
+                clip: None,
             },
             load_text(hud::LoadIcon::White),
         ])
@@ -4689,6 +4723,7 @@ mod tests {
                 offset: [0.0, STRIP_OFFSET_Y],
                 size: STRIP_SIZE,
                 color: STRIP_COLOR,
+                clip: None,
             },
         ])
     }
@@ -10995,6 +11030,130 @@ mod tests {
         assert_eq!(game.stage.status, "No free slot");
     }
 
+    /// A submachine gun of item `test_smg`, a long gun, with a full 30-round magazine.
+    fn a_submachine_gun() -> searchlight_rules::Firearm {
+        use searchlight_rules::prelude::*;
+
+        let spec = MagazineSpec {
+            well: MagazineWell::new("smg"),
+            caliber: Caliber::new("test"),
+            slot: SlotKind::new("test"),
+            capacity: 30,
+        };
+        let magazine = Magazine::filled(
+            ItemId::new("smg_mag"),
+            &spec,
+            &ItemId::new("test_round"),
+            30,
+        )
+        .expect("the rounds fit the magazine");
+        Firearm::loaded(MagazineWell::new("smg"), magazine)
+            .expect("the magazine is of the gun's well")
+            .with_item(ItemId::new("test_smg"))
+    }
+
+    /// `config` knowing the item `test_smg` as a long gun of its own well.
+    fn knowing_the_submachine_gun(mut config: crate::sim::SimConfig) -> crate::sim::SimConfig {
+        use crate::test_support::{named, weighing};
+        use searchlight_rules::prelude::*;
+
+        let def = FirearmDef {
+            slot: WeaponSlotKind::LongGun,
+            draw_ticks: 5,
+            one_handed: false,
+            well: MagazineWell::new("smg"),
+            fire: FireBehaviour::SemiAuto,
+            cooldown_ticks: 2,
+            reload_ticks: 8,
+            charge_ticks: 0,
+            muzzle_velocity_factor: VelocityFactor::default(),
+            muzzle: MuzzleOffset::new(0.0, 0.0, 0.5).expect("a muzzle in range"),
+        };
+        let item = ItemDef {
+            class: ItemClass::Weapon,
+            kind: ItemKind::Weapon(def.clone()),
+            ..named("Submachine gun", weighing(0.0))
+        };
+        config.carry.items.insert(ItemId::new("test_smg"), item);
+        config
+            .carry
+            .items
+            .insert(ItemId::new("smg_mag"), named("SMG magazine", weighing(0.0)));
+        config.weapons.insert(ItemId::new("test_smg"), def);
+        config
+    }
+
+    #[test]
+    fn picking_equip_on_a_pack_weapon_queues_an_equip() {
+        let mut config = knowing_the_submachine_gun(config_with_free_slots(0, vec![]));
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut game, _clock) = gear_screen_over(config);
+
+        gear_keys(&mut game, &[Key::Space, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            })
+        );
+        assert_eq!(game.stage.status, "");
+    }
+
+    #[test]
+    fn picking_equip_with_no_free_slot_says_so_and_queues_nothing() {
+        let mut config = knowing_the_submachine_gun(config_with_free_slots(0, vec![]));
+        config.loadout = config
+            .loadout
+            .with_secondary(a_submachine_gun())
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut game, _clock) = gear_screen_over(config);
+
+        gear_keys(&mut game, &[Key::Space, Key::Enter]);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, "No free slot");
+    }
+
+    #[test]
+    fn picking_equip_on_a_bodys_weapon_or_a_pack_weapon_on_the_loot_screen_queues_an_equip() {
+        let mut config = knowing_the_submachine_gun(weighed_loot_config(1.0, 0.0));
+        config.enemy_remains = Remains {
+            carried: vec![Item::Weapon(a_submachine_gun())],
+            ..Remains::default()
+        };
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        let (mut from_the_body, _clock) = game_looting(config.clone());
+        let (mut from_the_pack, _clock) = game_looting(config);
+
+        gear_keys(&mut from_the_body, &[Key::Space, Key::Enter]);
+        gear_keys(
+            &mut from_the_pack,
+            &[Key::ArrowRight, Key::Space, Key::Enter],
+        );
+
+        assert_eq!(
+            from_the_body.command().inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::BodyCarried(0),
+            }),
+            "the body's weapon"
+        );
+        assert_eq!(
+            from_the_pack.command().inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            }),
+            "the pack's weapon, on the loot screen's own inventory list"
+        );
+    }
+
     /// A gear-screen game with a free slot and the inventory [box of one round, empty magazine,
     /// magazine of 5], the empty one loaded from the box up to the tick that empties the box. No
     /// frame follows that tick, so the screen still shows the three old rows while the inventory
@@ -11182,10 +11341,14 @@ mod tests {
         }
         let after = row_labels(&game, HANDS);
 
-        assert_eq!(before.len(), 1);
+        assert_eq!(before.len(), 3, "a row per weapon slot");
         assert!(!before[0].ends_with("Reloading"), "{before:?}");
-        assert_eq!(during.len(), 1);
+        assert_eq!(during.len(), 3);
         assert!(during[0].ends_with("· Reloading"), "{during:?}");
+        assert!(
+            during[1..].iter().all(|row| !row.contains("Reloading")),
+            "only the held weapon's row: {during:?}"
+        );
         assert!(!after[0].ends_with("Reloading"), "{after:?}");
     }
 

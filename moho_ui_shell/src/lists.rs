@@ -897,6 +897,7 @@ impl<A> OpenLists<A> {
             offset: [x, y - size[1] / 2.0],
             size: text_size,
             color,
+            clip: None,
         };
         let mut texts = Vec::new();
         let mut tooltip = None;

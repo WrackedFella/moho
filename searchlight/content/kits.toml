@@ -1,8 +1,7 @@
 [start]
 rig = "rig_chest"
-weapon = "rifle"
 backpack = "backpack_small"
-loaded = { magazine = "mag_rifle", round = "round_rifle_ball" }
+weapons = { primary = { weapon = "rifle", magazine = "mag_rifle", round = "round_rifle_ball" }, sidearm = { weapon = "pistol", magazine = "mag_pistol", round = "round_pistol_ball" } }
 magazines = [
     { magazine = "mag_rifle", round = "round_rifle_ball" },
     { magazine = "mag_rifle", round = "round_rifle_ball" },
@@ -11,8 +10,7 @@ magazines = [
 
 [enemy]
 rig = "rig_chest"
-weapon = "rifle"
-loaded = { magazine = "mag_rifle", round = "round_rifle_ball" }
+weapons = { primary = { weapon = "rifle", magazine = "mag_rifle", round = "round_rifle_ball" } }
 magazines = [
     { magazine = "mag_rifle", round = "round_rifle_ball", rounds = 12 },
 ]
@@ -22,11 +20,11 @@ carried = [
 
 [enemy_veteran]
 rig = "rig_assault"
-weapon = "rifle"
 backpack = "backpack_large"
-loaded = { magazine = "mag_rifle", round = "round_rifle_ball" }
+weapons = { primary = { weapon = "rifle", magazine = "mag_rifle", round = "round_rifle_ball" }, secondary = { weapon = "smg", magazine = "mag_smg", round = "round_pistol_ball", rounds = 20 } }
 magazines = [
     { magazine = "mag_rifle", round = "round_rifle_ball", rounds = 12 },
+    { magazine = "mag_pistol", round = "round_pistol_ball", rounds = 15 },
 ]
 carried = [
     { item = "bandage" },
@@ -34,11 +32,12 @@ carried = [
 
 [enemy_professional]
 rig = "rig_assault"
-weapon = "rifle"
 backpack = "backpack_frame"
-loaded = { magazine = "mag_rifle", round = "round_rifle_ball" }
+weapons = { primary = { weapon = "rifle", magazine = "mag_rifle", round = "round_rifle_ball" }, secondary = { weapon = "smg", magazine = "mag_smg", round = "round_pistol_ball" } }
 magazines = [
     { magazine = "mag_rifle", round = "round_rifle_ball", rounds = 12 },
+    { magazine = "mag_pistol", round = "round_pistol_ball" },
+    { magazine = "mag_smg", round = "round_pistol_ball" },
 ]
 carried = [
     { item = "bandage" },

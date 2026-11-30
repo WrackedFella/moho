@@ -5,6 +5,7 @@ mod accuracy;
 mod ballistics;
 mod body;
 mod carried;
+mod firearm;
 mod grade;
 mod group;
 mod held_body;
@@ -17,7 +18,6 @@ mod magazine;
 mod mix;
 mod muzzle;
 mod posture;
-mod rifle;
 mod rig;
 mod stamina;
 mod stats;
@@ -40,6 +40,7 @@ pub use ballistics::{
 };
 pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
+pub use firearm::{Firearm, FirearmError, Shot};
 pub use grade::{Grade, GradeDials, UnknownGrade};
 pub use group::{
     CalloutKind, Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS,
@@ -47,19 +48,19 @@ pub use group::{
 };
 pub use held_body::{HeldBodyTuning, HeldClip, body_pitch, head_spot, held_clip, pin_offset};
 pub use inventory::{
-    AmmoBox, AmmoBoxError, HandReloadRefused, Item, MoveRefused, Place, Remains, Source,
-    WearRefused,
+    AmmoBox, AmmoBoxError, EquipRefused, HandReloadRefused, Item, MoveRefused, Place, Remains,
+    Source, WearRefused,
 };
 pub use item::{
     BackpackSpec, Caliber, ItemClass, ItemDef, ItemDefError, ItemId, ItemKind, ItemStat, Lifecycle,
     MagazineSpec, MagazineWell, RigSpec, RoundSpec, Size, SlotKind,
 };
 pub use kit::check_launch;
-pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine};
+pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine, KitWeapon, KitWeapons};
 pub use load::{
     LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state, weigh,
 };
-pub use loadout::{LoadRefused, LoadStep, Loadout, Worn};
+pub use loadout::{LoadRefused, LoadStep, Loadout, WeaponSlot, Worn};
 pub use magazine::{Magazine, MagazineError, MagazineLevel};
 pub use mix::{GradeMix, GradeMixError, WaveGrades};
 pub use muzzle::{Convergence, MuzzleError, MuzzleOffset, aim_point};
@@ -68,11 +69,10 @@ pub use posture::{
     StanceIntent, StanceKey, StanceTuning, blended_pose, cap_turn, hands_busy, lean_room,
     leaned_parts, pose, refused,
 };
-pub use rifle::{Rifle, RifleError, Shot};
 pub use rig::Rig;
 pub use stamina::{SprintIntent, Stamina, StaminaTuning};
 pub use stats::{
     Contribution, PlayerDef, PlayerDefError, SourceLabel, Stat, UnknownItem, Verb,
     equipment_contributions, explain, resolve,
 };
-pub use weapon::{FireBehaviour, RifleDef, VelocityFactor, VelocityFactorError};
+pub use weapon::{FireBehaviour, FirearmDef, VelocityFactor, VelocityFactorError, WeaponSlotKind};
