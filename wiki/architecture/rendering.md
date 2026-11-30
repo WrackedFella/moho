@@ -582,8 +582,9 @@ flash and mark, which expire on their own (section 10.1).
   `effects_quality` pref to it on start and on apply.
 
 `Scene::render` calls `Effects::draw` first: each streak becomes one placement of a shared kite
-mesh (a flash uses a star mesh, a mark a square), uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep
-their ids below it), turned to face the camera eye. Placements go through
+mesh, turned to face the camera eye (a flash uses a star mesh, also eye-facing; a mark a square
+that lies along its normal), uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`,
+reserved; games keep their ids below it). Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak

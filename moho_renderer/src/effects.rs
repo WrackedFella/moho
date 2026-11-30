@@ -292,8 +292,9 @@ impl Effects {
         streak.placed_this_frame = true;
     }
 
-    /// Spawn a flash at `at` that faces the eye, turned by `roll` radians. It is refused
-    /// for a zero lifetime or a non-finite `at`, and under the cap rules of `mark`.
+    /// Spawn a flash at `at` that faces the eye, turned by `roll` radians. It is refused,
+    /// changing nothing, for a zero lifetime, a non-finite `at` or `roll`, or a size that
+    /// is not finite and above zero; it also follows the cap rules of `mark`.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
         if !is_spawnable(at, roll, style.size) {
             return;
@@ -310,9 +311,10 @@ impl Effects {
     }
 
     /// Spawn a flat mark at `at` lying along `normal` (any length), turned by `roll`
-    /// radians. It is refused for a zero lifetime, a non-finite `at` or a zero or
-    /// non-finite `normal`. At the cap the oldest flashes and marks are dropped to make
-    /// room; if streaks alone fill the cap the mark is refused.
+    /// radians. It is refused, changing nothing, for a zero lifetime, a non-finite `at` or
+    /// `roll`, a size that is not finite and above zero, or a zero or non-finite `normal`.
+    /// At the cap the oldest flashes and marks are dropped to make room; if streaks alone
+    /// fill the cap the mark is refused and nothing is dropped.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
         if !is_spawnable(at, roll, style.size) {
             return;
@@ -335,6 +337,14 @@ impl Effects {
 
     fn spawn_timed(&mut self, shape: Shape, material: u32, lifetime: Duration) {
         if lifetime.is_zero() {
+            return;
+        }
+        let timed = self
+            .store
+            .values()
+            .filter(|effect| matches!(effect, Effect::Timed(_)))
+            .count();
+        if self.store.len() - timed >= self.cap {
             return;
         }
         while self.store.len() >= self.cap {
@@ -1988,6 +1998,25 @@ mod tests {
 
         assert_eq!(rig.effects.live(), 2, "still live");
         assert_eq!(rig.frame(EYE).len(), 2, "and drawn for a finite eye");
+    }
+
+    #[test]
+    fn a_spawn_that_cannot_fit_even_by_dropping_every_mark_changes_nothing() {
+        let mut rig = Rig::new();
+        for _ in 0..40 {
+            rig.effects.begin_streak(style(2.0, 0.1));
+        }
+        marks_at_x(&mut rig, 0..5);
+        rig.effects.set_quality(1);
+        assert_eq!(rig.effects.live(), 45);
+
+        rig.effects
+            .mark(AT, Vec3::Y, 0.0, mark_of(0.2, secs(10), secs(1)));
+        rig.effects.flash(AT, 0.0, flash_of(0.4, secs(10)));
+
+        assert_eq!(rig.effects.live(), 45, "nothing dropped, nothing added");
+        let expected: Vec<f32> = (0u8..5).map(f32::from).collect();
+        assert_xs(&rig.frame(EYE), &expected);
     }
 
     #[test]
