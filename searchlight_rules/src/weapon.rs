@@ -73,10 +73,8 @@ pub enum WeaponSlotKind {
 #[serde(deny_unknown_fields)]
 pub struct FirearmDef {
     /// The kind of slot the weapon is worn in.
-    #[serde(default)]
     pub slot: WeaponSlotKind,
     /// Ticks drawing the weapon takes after a switch to it.
-    #[serde(default)]
     pub draw_ticks: u32,
     /// Whether the weapon is held in one hand (data only; GDD §9 Q24 decides its effect).
     #[serde(default)]
@@ -107,6 +105,8 @@ mod tests {
     fn valid() -> serde_json::Value {
         json!({
             "well": "rifle",
+            "slot": "long_gun",
+            "draw_ticks": 0,
             "fire": "semi_auto",
             "cooldown_ticks": 6,
             "reload_ticks": 120,

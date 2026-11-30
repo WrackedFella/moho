@@ -6,6 +6,7 @@ weight = 3.4
 condition = 100
 
 [rifle.weapon]
+slot = "long_gun"
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6

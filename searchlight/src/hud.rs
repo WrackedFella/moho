@@ -30,11 +30,12 @@ pub fn part_text(part: BodyPart) -> &'static str {
     }
 }
 
-/// The status line a piece of feedback puts in the window title, if it changes it.
-pub fn status_text(feedback: &Feedback) -> Option<String> {
+/// The status line a piece of feedback puts in the window title, if it changes it. `weapon` is
+/// the display name of the weapon in hand.
+pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
     match feedback {
         Feedback::Fired => None,
-        Feedback::Dry => Some("click, the rifle is empty".to_owned()),
+        Feedback::Dry => Some(format!("click, the {} is empty", weapon.to_lowercase())),
         Feedback::Hit { part, report, .. } => Some(format!(
             "hit the {} for {}",
             part_text(*part),
@@ -249,6 +250,18 @@ pub fn death_overlay(dead: bool, screen: [u32; 2]) -> Option<Overlay> {
 mod tests {
     use super::*;
     use crate::test_support::mag;
+
+    #[test]
+    fn a_dry_click_names_the_weapon_in_hand() {
+        let pistol = status_text(&Feedback::Dry, "Service pistol");
+        let rifle = status_text(&Feedback::Dry, "Rifle");
+
+        assert_eq!(
+            pistol.as_deref(),
+            Some("click, the service pistol is empty")
+        );
+        assert_eq!(rifle.as_deref(), Some("click, the rifle is empty"));
+    }
 
     #[test]
     fn magazine_levels_read_as_the_acceptance_wording() {

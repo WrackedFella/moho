@@ -124,9 +124,8 @@ pub fn load_enemy_for_grade(
 /// and the kit `enemy` as the gear of a dead enemy, with the ballistics and damage of every
 /// round the enemy kit names.
 ///
-/// The player may fire any looted round, and the round's magazine well is not known once the
-/// rounds are joined, so every enemy round is checked against the player's barrel, whether
-/// or not the player's weapon could take its magazine.
+/// The player may fire any looted round, so every enemy round is checked against each of the
+/// player's weapons whose loaded magazine takes its caliber.
 ///
 /// # Errors
 ///
@@ -145,24 +144,40 @@ pub fn load_start_and_enemy(
     Ok((catalogue, remains, rounds))
 }
 
-/// Checks every round of the enemy kit `enemy` against the player's barrel in `catalogue`, as
-/// [`load_start_and_enemy`] does.
+/// Checks every round of the enemy kit `enemy` against each of the player's weapons whose
+/// loaded magazine takes that round's caliber, as [`load_start_and_enemy`] does. A weapon that
+/// can never chamber a round does not check it.
 ///
 /// # Errors
 ///
-/// [`KitLoadError::Kit`] for `enemy`, as [`load_start_and_enemy`].
+/// [`KitLoadError::Kit`] for `enemy`, as [`load_start_and_enemy`]; [`KitLoadError::Content`]
+/// when a round or weapon is not defined.
 pub fn check_enemy_launch(
     catalogue: &Catalogue,
     enemy: &str,
     rounds: &BTreeMap<ItemId, RoundStats>,
 ) -> Result<(), KitLoadError> {
+    let items = &catalogue.items;
     for (round, stats) in rounds {
-        check_launch(&catalogue.weapon, &catalogue.kit.weapon, round, stats).map_err(|source| {
-            KitLoadError::Kit {
+        let ItemKind::Round(spec) = &items.require(round.as_str())?.kind else {
+            continue;
+        };
+        for slot in WeaponSlot::ALL {
+            let Some(gun) = catalogue.kit.loadout.weapon(slot) else {
+                continue;
+            };
+            if !gun.magazine().accepts(spec) {
+                continue;
+            }
+            let id = gun.item().expect("a weapon a kit resolved knows its item");
+            let ItemKind::Weapon(weapon) = &items.require(id.as_str())?.kind else {
+                continue;
+            };
+            check_launch(id, weapon, round, stats).map_err(|source| KitLoadError::Kit {
                 kit: enemy.to_owned(),
                 source,
-            }
-        })?;
+            })?;
+        }
     }
     Ok(())
 }
@@ -264,6 +279,8 @@ condition = 100
 weight = 3.0
 name = "Rifle"
 [rifle.weapon]
+slot = "long_gun"
+draw_ticks = 0
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
@@ -912,6 +929,8 @@ condition = 100
 weight = 2.5
 name = "Carbine"
 [carbine.weapon]
+slot = "long_gun"
+draw_ticks = 0
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
@@ -1034,6 +1053,129 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
         assert_eq!(catalogue.kit.weapon.muzzle_velocity_factor.get(), 0.5);
         assert!(matches!(remains.carried.first(), Some(Item::Weapon(_))));
         assert!(rounds.contains_key(&ItemId::new("round_ball")));
+    }
+
+    const PISTOL_ITEMS: &str = r#"
+[mag_pistol]
+class = "gear"
+size = [1, 1]
+magazine = { well = "pistol", caliber = "9mm", capacity = 15, slot = "pistol" }
+weight = 0.2
+name = "Pistol magazine"
+
+[round_pistol_slow]
+class = "consumable"
+size = [1, 1]
+weight = 0.01
+name = "Slow pistol round"
+round = { caliber = "9mm", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }
+"#;
+
+    fn pistol_item(factor: f32) -> String {
+        format!(
+            r#"
+[pistol]
+class = "weapon"
+size = [1, 2]
+condition = 100
+weight = 1.0
+name = "Pistol"
+[pistol.weapon]
+slot = "sidearm"
+draw_ticks = 4
+well = "pistol"
+fire = "semi_auto"
+cooldown_ticks = 2
+reload_ticks = 60
+muzzle = {{ side = 0.0, down = 0.1, forward = 0.4 }}
+charge_ticks = 10
+muzzle_velocity_factor = {factor}
+"#
+        )
+    }
+
+    /// A player rifle with a 0.5 barrel; an enemy with a carbine and a pistol of barrel `factor`
+    /// holding a slow 9mm round.
+    fn enemy_pistol_content(factor: f32) -> (tempfile::TempDir, ContentRoots) {
+        let items = items_toml().replace(
+            "charge_ticks = 30",
+            "charge_ticks = 30\nmuzzle_velocity_factor = 0.5",
+        );
+        let enemy = "[enemy]\nrig = \"rig_chest\"\nweapons = { primary = { weapon = \"carbine\", magazine = \"mag_rifle\", round = \"round_ball\" }, sidearm = { weapon = \"pistol\", magazine = \"mag_pistol\", round = \"round_pistol_slow\" } }\n";
+        base_with(
+            &format!(
+                "{items}{CARBINE_AND_SLOW_ROUND}{PISTOL_ITEMS}{}",
+                pistol_item(factor)
+            ),
+            &format!("{}{enemy}", start_kit(2)),
+        )
+    }
+
+    #[test]
+    fn a_slow_pistol_round_in_an_enemy_kit_is_refused_naming_the_short_barrel_pistol() {
+        let (_dir, roots) = enemy_pistol_content(0.5);
+
+        let Err(error) = load_start_and_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID) else {
+            panic!("a 150 m/s round from a 0.5 pistol barrel loaded");
+        };
+
+        let KitLoadError::Kit { kit, source } = &error else {
+            panic!("expected a kit error, got {error:?}");
+        };
+        assert_eq!(kit, ENEMY_KIT_ID);
+        assert!(
+            matches!(
+                source,
+                KitError::TooSlowFromWeapon { weapon, round }
+                    if *weapon == ItemId::new("pistol") && *round == ItemId::new("round_pistol_slow")
+            ),
+            "{source:?}"
+        );
+    }
+
+    #[test]
+    fn a_short_barrel_player_rifle_does_not_refuse_pistol_rounds_it_can_never_chamber() {
+        let (_dir, roots) = enemy_pistol_content(1.0);
+
+        let (_, remains, rounds) = load_start_and_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)
+            .expect("the pistol's own barrel launches its round fast enough");
+
+        assert!(rounds.contains_key(&ItemId::new("round_pistol_slow")));
+        assert!(remains.carried.iter().any(
+            |item| matches!(item, Item::Weapon(gun) if gun.item() == Some(&ItemId::new("pistol")))
+        ));
+    }
+
+    #[test]
+    fn a_weapon_missing_its_slot_is_refused_naming_the_item_and_the_field() {
+        let items = items_toml().replace("slot = \"long_gun\"\n", "");
+        let (_dir, roots) = base_with(&items, &start_kit(2));
+
+        let Err(error) = load(&roots, START_KIT_ID) else {
+            panic!("a weapon without a slot loaded");
+        };
+
+        let KitLoadError::Content(ContentError::Invalid { id, reason, .. }) = &error else {
+            panic!("expected invalid content, got {error:?}");
+        };
+        assert_eq!(id, "rifle");
+        assert!(reason.contains("slot"), "{reason}");
+    }
+
+    #[test]
+    fn a_weapon_missing_its_draw_ticks_is_refused_naming_the_item_and_the_field() {
+        let items = items_toml().replace("draw_ticks = 0\n", "");
+        let (_dir, roots) = base_with(&items, &start_kit(2));
+
+        let Err(error) = load(&roots, START_KIT_ID) else {
+            panic!("a weapon without draw ticks loaded");
+        };
+
+        let KitLoadError::Content(ContentError::Invalid { id, reason, .. }) = &error else {
+            panic!("expected invalid content, got {error:?}");
+        };
+        assert_eq!(id, "rifle");
+        assert!(reason.contains("draw_ticks"), "{reason}");
     }
 
     #[test]
@@ -1431,7 +1573,7 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
         use glam::Vec3;
 
         let mod_items = "[rifle_b]\nclass = \"weapon\"\nsize = [2, 5]\ncondition = 100\nweight = 3.2\nname = \"Rifle B\"\n\
-            [rifle_b.weapon]\nwell = \"rifle_b\"\nfire = \"semi_auto\"\ncooldown_ticks = 4\nreload_ticks = 30\n\
+            [rifle_b.weapon]\nslot = \"long_gun\"\nwell = \"rifle_b\"\nfire = \"semi_auto\"\ncooldown_ticks = 4\nreload_ticks = 30\n\
             charge_ticks = 5\nmuzzle = { side = 0.10, down = 0.29, forward = 0.87 }\n\
             draw_ticks = 7\n\
             [mag_rifle_b]\nclass = \"gear\"\nsize = [1, 2]\nweight = 0.3\nname = \"Rifle B magazine\"\n\

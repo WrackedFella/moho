@@ -581,6 +581,8 @@ mod tests {
     fn weapon_section() -> Value {
         json!({
             "well": "rifle",
+            "slot": "long_gun",
+            "draw_ticks": 0,
             "fire": "semi_auto",
             "cooldown_ticks": 6,
             "reload_ticks": 120,

@@ -616,6 +616,8 @@ struct Stage {
     callout_sounds: CalloutSounds,
     window: Option<Arc<Window>>,
     status: String,
+    /// The display name of the weapon in hand, which a dry click names.
+    weapon_name: String,
     title: String,
     shell: Arc<Mutex<UiShell<ConsoleCommand, MenuAction>>>,
     /// Whether the cursor is captured for mouse look.
@@ -737,6 +739,7 @@ impl Stage {
             callout_sounds: CalloutSounds::default(),
             window: None,
             status: String::new(),
+            weapon_name: String::new(),
             title: String::new(),
             shell: Arc::new(Mutex::new(UiShell::new(
                 console_commands::console(&BTreeMap::new()).0,
@@ -930,7 +933,7 @@ impl Stage {
     }
 
     fn react(&mut self, feedback: &Feedback, audio: Option<&mut AudioSystem>) {
-        if let Some(text) = hud::status_text(feedback) {
+        if let Some(text) = hud::status_text(feedback, &self.weapon_name) {
             self.status = text;
         }
         match feedback {
@@ -2566,6 +2569,7 @@ impl Game for SearchlightGame {
             });
             self.window_mode_applied(mode);
         }
+        self.stage.weapon_name = self.mode.sim().held_weapon_name().to_owned();
         for feedback in feedback {
             if let Feedback::PlayerHit { from, .. } = feedback {
                 let player = self.mode.sim().player();

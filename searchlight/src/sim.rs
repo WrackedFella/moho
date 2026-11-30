@@ -2471,7 +2471,18 @@ impl SearchlightSim {
         self.config().carry.items.get(id)
     }
 
-    /// The item id of the rifle in hand, which names and weighs every weapon on a screen.
+    /// The display name of the weapon in hand: its own item's, else the kit's primary weapon's.
+    pub fn held_weapon_name(&self) -> &str {
+        let item = self
+            .loadout
+            .held_weapon()
+            .item()
+            .unwrap_or(&self.config().carry.weapon);
+        self.item_def(item)
+            .map_or("weapon", |def| def.name.as_str())
+    }
+
+    /// The item id of the kit's primary weapon, which names and weighs a weapon that has no item of its own on a screen.
     pub fn weapon_item(&self) -> &ItemId {
         &self.config().carry.weapon
     }
@@ -13160,6 +13171,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             [ItemId::new("rifle_spare")],
             "the rifle's magazine stayed in the rig"
+        );
+    }
+
+    #[test]
+    fn the_weapon_in_hand_is_named_by_its_own_item() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+
+        let rifle = sim.held_weapon_name().to_owned();
+        sim.tick(&switching(WeaponSlot::Sidearm), DT);
+        let pistol = sim.held_weapon_name().to_owned();
+
+        assert_eq!(
+            (rifle.as_str(), pistol.as_str()),
+            ("test_rifle", "test_pistol")
         );
     }
 

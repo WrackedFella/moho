@@ -56,7 +56,7 @@ pub use item::{
     MagazineSpec, MagazineWell, RigSpec, RoundSpec, Size, SlotKind,
 };
 pub use kit::check_launch;
-pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine};
+pub use kit::{Kit, KitDef, KitError, KitItem, KitMagazine, KitWeapon, KitWeapons};
 pub use load::{
     LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state, weigh,
 };

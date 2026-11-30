@@ -495,6 +495,7 @@ mod tests {
                 "class": "weapon", "size": [2, 5], "condition": 100,
                 "weapon": {
                     "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
+                    "slot": "long_gun", "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
                     "reload_ticks": 120, "charge_ticks": 30
                 }
@@ -624,6 +625,7 @@ mod tests {
                     "class": "weapon", "size": [2, 5], "condition": 100, "weight": 1.0,
                     "weapon": {
                         "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
+                        "slot": "long_gun", "draw_ticks": 0,
                         "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
                         "reload_ticks": 120, "charge_ticks": 30,
                         "muzzle_velocity_factor": factor
@@ -1304,6 +1306,7 @@ mod tests {
                 "weapon": {
                     "well": well, "fire": "semi_auto", "cooldown_ticks": 4,
                     "reload_ticks": 60, "charge_ticks": 15, "slot": slot,
+                    "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
                     "muzzle_velocity_factor": 0.1
                 }
