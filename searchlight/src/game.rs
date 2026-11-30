@@ -146,12 +146,26 @@ fn header_of(sheet: &CarrySheet) -> inventory::LoadHeader {
     inventory::load_header(sheet.load_kg, sheet.capacity, sheet.thresholds())
 }
 
-/// The horizontal centre of list `index` of `count` rows lists, in points from the window's
-/// centre, mirroring the row-list layout of `moho_ui_shell::lists`.
+/// The horizontal centre of list `index` of the inventory screen's `count` lists, in points from
+/// the window's centre, mirroring the layout of `moho_ui_shell::lists`. The loot screen's two
+/// lists are both grids; the gear screen's last is the only grid of its four. A grid is
+/// `GRID_WIDTH` cells of the shell's largest cell size across, which the shell shrinks on a
+/// window too narrow for it. The centre of the gear screen's last list does not move with the
+/// cell size, so the weight lines under it hold at any window size.
 fn list_centre_x(index: usize, count: usize) -> f32 {
     const LIST_WIDTH: f32 = 320.0;
     const LIST_GAP: f32 = 64.0;
-    (index as f32 - (count as f32 - 1.0) / 2.0) * (LIST_WIDTH + LIST_GAP)
+    const CELL_PITCH: f32 = 48.0;
+    let width = |list: usize| {
+        if count == 2 || list + 1 == count {
+            f32::from(inventory::GRID_WIDTH) * CELL_PITCH
+        } else {
+            LIST_WIDTH
+        }
+    };
+    let total: f32 = (0..count).map(width).sum::<f32>() + LIST_GAP * count.saturating_sub(1) as f32;
+    let left: f32 = (0..index).map(|list| width(list) + LIST_GAP).sum::<f32>() - total / 2.0;
+    left + width(index) / 2.0
 }
 
 /// `text` centred under list `index` of `count`, in the band under the lists, with
@@ -1553,7 +1567,15 @@ impl SearchlightGame {
         }
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
-        match inventory::drop_command(sim.loadout(), sim.looted_remains(), (from, row), to) {
+        let drop = inventory::drop_command(
+            sim.loadout(),
+            sim.looted_remains(),
+            sim.weapon_item(),
+            |id| sim.item_def(id),
+            (from, row),
+            to,
+        );
+        match drop {
             Ok(command) => self.queued_inventory = Some(command),
             Err(Some(status)) => self.stage.status = status.to_owned(),
             Err(None) => tracing::debug!(
@@ -1574,7 +1596,14 @@ impl SearchlightGame {
         }
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
-        match inventory::put_in_slot_command(sim.loadout(), sim.looted_remains(), (list, row)) {
+        let put = inventory::put_in_slot_command(
+            sim.loadout(),
+            sim.looted_remains(),
+            sim.weapon_item(),
+            |id| sim.item_def(id),
+            (list, row),
+        );
+        match put {
             Ok(command) => self.queued_inventory = Some(command),
             Err(status) => self.stage.status = status.to_owned(),
         }
@@ -1589,9 +1618,14 @@ impl SearchlightGame {
         }
         let sim = self.mode.sim();
         let row = usize::try_from(row).expect("a row index fits usize");
-        match inventory::equip_command(sim.loadout(), sim.looted_remains(), (list, row), |id| {
-            sim.item_def(id)
-        }) {
+        let equip = inventory::equip_command(
+            sim.loadout(),
+            sim.looted_remains(),
+            sim.weapon_item(),
+            (list, row),
+            |id| sim.item_def(id),
+        );
+        match equip {
             Ok(command) => self.queued_inventory = Some(command),
             Err(status) => self.stage.status = status.to_owned(),
         }
@@ -1609,7 +1643,16 @@ impl SearchlightGame {
             tracing::debug!(?pending, row, "wear dropped: one is already queued");
             return;
         }
-        let from = usize::try_from(row).expect("a row index fits usize");
+        let sim = self.mode.sim();
+        let row = usize::try_from(row).expect("a row index fits usize");
+        let Some(Source::Inventory(from)) =
+            inventory::source_of(list, row, sim.loadout(), None, sim.weapon_item(), |id| {
+                sim.item_def(id)
+            })
+        else {
+            tracing::debug!(row, "wear dropped: no inventory item on that row");
+            return;
+        };
         self.queued_inventory = Some(InventoryCommand::Wear { from });
     }
 
@@ -1645,6 +1688,7 @@ impl SearchlightGame {
         let row = |row: u32| usize::try_from(row).expect("a row index fits usize");
         match inventory::load_command(
             sim.loadout(),
+            sim.weapon_item(),
             |id| sim.item_def(id),
             (magazine.0, row(magazine.1)),
             (target.list, row(boxed)),
@@ -9207,6 +9251,44 @@ mod tests {
             .expect("the list is on the screen")
     }
 
+    /// The keys that carry an item held in column `column` of the list at position `from_at` to
+    /// the list at `to_at`. A held item steps one cell per key on a grid and leaves it past its
+    /// last or first column; a rows list is left by one key. Lists entered on the way hold the
+    /// item at their first column.
+    fn keys_while_holding(
+        game: &SearchlightGame,
+        from_at: usize,
+        to_at: usize,
+        column: usize,
+    ) -> Vec<Key> {
+        let mut shell = game.stage.shell();
+        let lists = &shell
+            .menu_mut()
+            .top_lists()
+            .expect("the inventory is open")
+            .lists;
+        let rightwards = to_at >= from_at;
+        let left: Vec<usize> = if rightwards {
+            (from_at..to_at).collect()
+        } else {
+            (to_at + 1..=from_at).rev().collect()
+        };
+        left.into_iter()
+            .enumerate()
+            .flat_map(|(hop, at)| {
+                let held_at = if hop == 0 { column } else { 0 };
+                let (key, presses) = match (rightwards, lists[at].layout) {
+                    (true, moho_ui_shell::ListLayout::Grid { width }) => {
+                        (Key::ArrowRight, usize::from(width) - held_at)
+                    }
+                    (true, _) => (Key::ArrowRight, 1),
+                    (false, _) => (Key::ArrowLeft, held_at + 1),
+                };
+                std::iter::repeat_n(key, presses)
+            })
+            .collect()
+    }
+
     /// Picks the first row of list `from` and drops it on list `to` with the keys, starting from
     /// the list at position `focus`. Returns the position of `to`, where the focus ends.
     fn move_first_row(
@@ -9215,6 +9297,19 @@ mod tests {
         focus: usize,
         from: ListId,
         to: ListId,
+    ) -> usize {
+        move_row(game, ctx, focus, from, to, 0)
+    }
+
+    /// [`move_first_row`] for the row of the first grid row's cell in column `column`: the focus
+    /// steps right to it along the row of cells before it is picked.
+    fn move_row(
+        game: &mut SearchlightGame,
+        ctx: &mut EventContext<'_>,
+        focus: usize,
+        from: ListId,
+        to: ListId,
+        column: usize,
     ) -> usize {
         let (from_at, to_at) = (position_of(game, from), position_of(game, to));
         let steps = |at: usize, goal: usize| {
@@ -9226,8 +9321,9 @@ mod tests {
             std::iter::repeat_n(key, at.abs_diff(goal))
         };
         let keys: Vec<Key> = steps(focus, from_at)
+            .chain(std::iter::repeat_n(Key::ArrowRight, column))
             .chain([Key::Enter])
-            .chain(steps(from_at, to_at))
+            .chain(keys_while_holding(game, from_at, to_at, column))
             .chain([Key::Enter])
             .collect();
         for key in keys {
@@ -9864,6 +9960,12 @@ mod tests {
                 let texts = texts_painted_at(game, size);
 
                 for (index, title) in titles.iter().enumerate() {
+                    // The shell shrinks a grid's cells with the window, so a list before a grid
+                    // is where `list_centre_x` says only at the full cell size; the last list,
+                    // which the weight lines sit under, is where it says at any size.
+                    if screen == "gear" && index + 1 < titles.len() && size[0] < 1920.0 {
+                        continue;
+                    }
                     let centre = text_named(&texts, title).rect.center().x - size[0] / 2.0;
                     let expected = list_centre_x(index, titles.len());
                     assert!(
@@ -10686,16 +10788,8 @@ mod tests {
         for _ in 0..3 {
             tick_and_frame(&mut game, &mut clock);
         }
-        let towards_inventory = if inventory_at > body_at {
-            Key::ArrowRight
-        } else {
-            Key::ArrowLeft
-        };
-        tap_keys(
-            &mut game,
-            &mut ctx,
-            &vec![towards_inventory; body_at.abs_diff(inventory_at)],
-        );
+        let towards_inventory = keys_while_holding(&game, body_at, inventory_at, 0);
+        tap_keys(&mut game, &mut ctx, &towards_inventory);
         tap_keys(&mut game, &mut ctx, &[Key::Enter]);
         let command = game.command();
         tick_with(&mut game, &mut clock, &command);
@@ -10722,7 +10816,7 @@ mod tests {
         let mut ctx = EventContext::new(&events_clock, None, None);
         let before = (row_labels(&game, BODY), row_labels(&game, INVENTORY));
 
-        let focus = move_first_row(&mut game, &mut ctx, 0, BODY, INVENTORY);
+        let focus = move_row(&mut game, &mut ctx, 0, BODY, INVENTORY, 1);
         tick_and_frame(&mut game, &mut clock);
         let between = (row_labels(&game, BODY), row_labels(&game, INVENTORY));
         move_first_row(&mut game, &mut ctx, focus, BODY, INVENTORY);
@@ -10861,14 +10955,30 @@ mod tests {
     }
 
     #[test]
+    fn a_wear_on_a_row_out_of_range_or_on_a_list_that_is_not_the_inventory_queues_nothing() {
+        use crate::inventory::{EQUIPMENT, INVENTORY, MAGAZINE_SLOTS};
+
+        let (mut game, _clock) =
+            gear_screen_carrying(vec![Item::Other(searchlight_rules::ItemId::new("rag"))]);
+
+        game.queue_wear(1, INVENTORY);
+        game.queue_wear(u32::MAX, INVENTORY);
+        game.queue_wear(0, EQUIPMENT);
+        game.queue_wear(0, MAGAZINE_SLOTS);
+
+        assert_eq!(game.queued_inventory, None);
+    }
+
+    #[test]
     fn picking_load_then_a_box_row_queues_a_load() {
         let (mut game, _clock) = gear_screen_carrying(vec![
             Item::Magazine(mag(30, 0)),
             crate::test_support::ammo_box("test_round", 5),
         ]);
 
+        gear_keys(&mut game, &[Key::ArrowRight]);
         pick_load_on_the_focused_row(&mut game);
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowLeft, Key::Enter]);
         let command = game.command();
 
         assert_eq!(
@@ -10888,8 +10998,9 @@ mod tests {
             crate::test_support::ammo_box("test_round_other", 5),
         ]);
 
+        gear_keys(&mut game, &[Key::ArrowRight]);
         pick_load_on_the_focused_row(&mut game);
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowLeft, Key::Enter]);
         let command = game.command();
 
         assert_eq!(command.inventory, None);
@@ -11151,8 +11262,8 @@ mod tests {
         ];
         let (mut game, mut clock) =
             gear_screen_over(with_round_defs(config_with_free_slots(1, inventory)));
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Space, Key::Enter]);
-        gear_keys(&mut game, &[Key::ArrowUp, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowLeft, Key::Enter]);
         for _ in 0..LOAD_TICKS {
             tick_and_frame(&mut game, &mut clock);
         }
@@ -11192,7 +11303,7 @@ mod tests {
         let (mut game, mut clock) = game_whose_rows_went_stale_when_a_box_emptied();
         let before = game.sim().loadout().clone();
 
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Space, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
         let command = game.command();
         tick_with(&mut game, &mut clock, &command);
 
@@ -11220,12 +11331,15 @@ mod tests {
         ];
         let (mut game, mut clock) =
             gear_screen_over(with_round_defs(config_with_free_slots(1, inventory)));
-        let hands_to_inventory = position_of(&game, INVENTORY) - position_of(&game, HANDS);
+        let inventory_at = position_of(&game, INVENTORY);
+        let hands_at = position_of(&game, HANDS);
+        let hands_to_inventory = inventory_at - hands_at;
+        let to_hands = keys_while_holding(&game, inventory_at, hands_at, 2);
         gear_keys(
             &mut game,
             &[
-                vec![Key::ArrowDown, Key::ArrowDown, Key::Enter],
-                vec![Key::ArrowLeft; hands_to_inventory],
+                vec![Key::ArrowRight, Key::ArrowRight, Key::Enter],
+                to_hands,
                 vec![Key::Enter],
             ]
             .concat(),
@@ -11242,7 +11356,7 @@ mod tests {
             &mut game,
             &[
                 vec![Key::ArrowRight; hands_to_inventory],
-                vec![Key::Space, Key::Enter, Key::ArrowUp, Key::Enter],
+                vec![Key::Space, Key::Enter, Key::ArrowLeft, Key::Enter],
             ]
             .concat(),
         );
@@ -11265,7 +11379,7 @@ mod tests {
         let (mut game, mut clock) = game_whose_rows_shifted_at_the_same_length();
         let before = game.sim().loadout().clone();
 
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Space, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowRight, Key::Space, Key::Enter]);
         let command = game.command();
         tick_with(&mut game, &mut clock, &command);
 
@@ -11286,7 +11400,7 @@ mod tests {
         gear_keys(
             &mut game,
             &[
-                vec![Key::ArrowDown, Key::Enter],
+                vec![Key::ArrowRight, Key::Enter],
                 vec![Key::ArrowLeft; steps],
                 vec![Key::Enter],
             ]
@@ -11346,17 +11460,18 @@ mod tests {
             Item::Magazine(mag(30, 0)),
             ammo_box("test_round", 5),
         ]);
+        gear_keys(&mut game, &[Key::ArrowRight; 2]);
         pick_load_on_the_focused_row(&mut game);
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowLeft, Key::ArrowLeft, Key::Enter]);
         tick_and_frame(&mut game, &mut clock);
-        gear_keys(&mut game, &[Key::ArrowDown]);
+        gear_keys(&mut game, &[Key::ArrowRight; 3]);
         pick_load_on_the_focused_row(&mut game);
         for _ in 0..=LOAD_TICKS {
             tick_and_frame(&mut game, &mut clock);
         }
         assert_eq!(game.sim().loadout().inventory().len(), 4, "the box emptied");
 
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowRight, Key::Enter]);
         let command = game.command();
         tick_with(&mut game, &mut clock, &command);
         for _ in 0..=2 * LOAD_TICKS {
@@ -11388,10 +11503,11 @@ mod tests {
             Item::Magazine(mag(30, 5)),
             ammo_box("test_round", 5),
         ]);
+        gear_keys(&mut game, &[Key::ArrowRight; 2]);
         pick_load_on_the_focused_row(&mut game);
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowLeft, Key::ArrowLeft, Key::Enter]);
         tick_and_frame(&mut game, &mut clock);
-        gear_keys(&mut game, &[Key::ArrowDown]);
+        gear_keys(&mut game, &[Key::ArrowRight; 3]);
         pick_load_on_the_focused_row(&mut game);
         for _ in 0..LOAD_TICKS - 1 {
             tick_and_frame(&mut game, &mut clock);
@@ -11400,7 +11516,7 @@ mod tests {
         tick_with(&mut game, &mut clock, &SearchlightCommand::default());
         assert_eq!(game.sim().loadout().inventory().len(), 4, "the box emptied");
 
-        gear_keys(&mut game, &[Key::ArrowDown, Key::Enter]);
+        gear_keys(&mut game, &[Key::ArrowRight, Key::Enter]);
         let command = game.command();
 
         assert!(
@@ -11425,7 +11541,7 @@ mod tests {
         let mut ctx = EventContext::new(&events_clock, None, None);
         let (body_at, inventory_at) = (position_of(&game, BODY), position_of(&game, INVENTORY));
 
-        let focus = move_first_row(&mut game, &mut ctx, 0, BODY, INVENTORY);
+        let focus = move_row(&mut game, &mut ctx, 0, BODY, INVENTORY, 1);
         assert_eq!(focus, inventory_at);
         // The second pick is the body's other row, so a kept-last queue would show it.
         let to_body = if body_at > inventory_at {
@@ -11433,16 +11549,10 @@ mod tests {
         } else {
             Key::ArrowLeft
         };
-        let back = if body_at > inventory_at {
-            Key::ArrowLeft
-        } else {
-            Key::ArrowRight
-        };
-        tap_keys(
-            &mut game,
-            &mut ctx,
-            &[to_body, Key::ArrowDown, Key::Enter, back, Key::Enter],
-        );
+        let back = keys_while_holding(&game, body_at, inventory_at, 0);
+        tap_keys(&mut game, &mut ctx, &[to_body, Key::ArrowLeft, Key::Enter]);
+        tap_keys(&mut game, &mut ctx, &back);
+        tap_keys(&mut game, &mut ctx, &[Key::Enter]);
         let first = game.command();
         let second = game.command();
 
