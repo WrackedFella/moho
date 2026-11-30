@@ -7,6 +7,7 @@ mod body;
 mod carried;
 mod firearm;
 mod grade;
+mod grid;
 mod group;
 mod held_body;
 mod inventory;
@@ -42,6 +43,7 @@ pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
 pub use firearm::{Firearm, FirearmError, Shot};
 pub use grade::{Grade, GradeDials, UnknownGrade};
+pub use grid::{GridItem, Placed, arrange};
 pub use group::{
     CalloutKind, Group, GroupEvent, GroupId, Groups, Known, KnownSource, MemberId, PLAYER_SLOTS,
     PlayerSlot, Wake, WakeTuning, effective_grade, group_sizes,
