@@ -3694,8 +3694,16 @@ mod tests {
 
         assert!(read(&world, id).asleep, "the box is still asleep");
         let poses = poses_of(&world, id);
-        assert_eq!(pose_bits(&poses.current), pose_bits(&moved.current));
-        assert_eq!(pose_bits(&poses.previous), pose_bits(&poses.current));
+        assert_eq!(
+            pose_bits(&poses.current),
+            pose_bits(&moved.current),
+            "a sleeper does not move"
+        );
+        assert_eq!(
+            pose_bits(&poses.previous),
+            pose_bits(&poses.current),
+            "previous caught up with current, not left at the pose from before the sleep"
+        );
     }
 
     #[test]
