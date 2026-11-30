@@ -1981,7 +1981,11 @@ impl SearchlightGame {
             rows.ammo_readout = readout;
         }
         if let Some(&position) = values.get(GameRows::COLOUR_CODING_KEY) {
-            rows.colour_coding = position == 0;
+            match position {
+                0 => rows.colour_coding = true,
+                1 => rows.colour_coding = false,
+                _ => {}
+            }
         }
         self.apply_game_rows(rows);
         if let Some(saved) = &mut self.debug_settings
@@ -2684,6 +2688,9 @@ impl Game for SearchlightGame {
             self.window_mode_applied(mode);
         }
         self.stage.weapon_name = self.mode.sim().held_weapon_name().to_owned();
+        if self.screen != Screen::Playing {
+            self.check_ticks_left = 0;
+        }
         for feedback in feedback {
             if let Feedback::PlayerHit { from, .. } = feedback {
                 let player = self.mode.sim().player();
@@ -2694,8 +2701,14 @@ impl Game for SearchlightGame {
                 self.strip_ticks_left = STRIP_FADE_TICKS;
             }
             if let Feedback::MagazineCheck(reading) = &feedback {
-                self.check_reading = Some(*reading);
-                self.check_ticks_left = CHECK_SHOW_TICKS;
+                // Only a check under a Check style is shown; switching style must not reveal
+                // one made under the counter or None.
+                let shown = matches!(
+                    self.ammo_readout,
+                    hud::AmmoReadout::CheckPips | hud::AmmoReadout::CheckWords
+                );
+                self.check_reading = shown.then_some(*reading);
+                self.check_ticks_left = if shown { CHECK_SHOW_TICKS } else { 0 };
             }
             self.stage.react(&feedback, ctx.audio());
         }
@@ -4969,6 +4982,79 @@ mod tests {
         );
         assert_eq!(game.game_rows().ammo_readout, hud::AmmoReadout::CheckWords);
         assert!(!game.game_rows().colour_coding);
+    }
+
+    #[test]
+    fn a_check_made_under_the_counter_is_not_shown_by_switching_to_a_check_style() {
+        let mut game = game_reading(hud::AmmoReadout::Counter, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        game.game_settings_applied(&BTreeMap::from([("ammo_readout".to_owned(), 0)]));
+        idle_ticks(&mut game, &mut clock, 1);
+
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_check_made_under_none_is_not_shown_by_switching_to_words() {
+        let mut game = game_reading(hud::AmmoReadout::None, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        game.game_settings_applied(&BTreeMap::from([("ammo_readout".to_owned(), 1)]));
+
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_colour_coding_position_no_option_has_leaves_the_setting_alone() {
+        for before in [true, false] {
+            let mut game = game_reading(hud::AmmoReadout::CheckWords, before);
+
+            game.game_settings_applied(&BTreeMap::from([("colour_coding".to_owned(), 2)]));
+            game.game_settings_applied(&BTreeMap::from([("colour_coding".to_owned(), -1)]));
+
+            assert_eq!(game.game_rows().colour_coding, before, "before {before}");
+        }
+    }
+
+    #[test]
+    fn a_restart_hides_a_check_reading_the_last_life_left_up() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+        let showing = game.ammo_text().is_some();
+        game.mode.sim_mut().kill_player();
+        idle_ticks(&mut game, &mut clock, 1);
+        let restart = SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        };
+
+        tick_with(&mut game, &mut clock, &restart);
+
+        assert!(showing, "no reading to take away");
+        assert!(
+            !game.sim().player_body().is_dead(),
+            "the restart did not run"
+        );
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_check_reading_does_not_come_back_after_leaving_play_within_the_window() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+        let showing = game.ammo_text().is_some();
+
+        game.screen = Screen::Paused;
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        game.screen = Screen::Playing;
+
+        assert!(showing, "no reading to take away");
+        assert_eq!(game.ammo_text(), None);
     }
 
     #[test]
