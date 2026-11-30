@@ -20,26 +20,29 @@ DONE_DAYS=${DONE_DAYS:-7}
 
 gather() {
     : "${GH_REPO:?}"
-    local since issues prs runs pr_rows='[]' n sha checks reviews
+    # Parts go through files: the issue and PR lists exceed the argument-list limit.
+    local since n sha t
+    t=$(mktemp -d)
+    trap 'rm -rf "$t"' RETURN
     since=$(date -u -d "-${DONE_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)
-    issues=$(gh api "repos/$GH_REPO/issues?state=all&since=$since&per_page=100" --paginate \
-        --jq '.[] | select(.pull_request | not) | {number, title, state, html_url, closed_at, updated_at, state_reason, labels: [.labels[].name]}' | jq -s .)
-    prs=$(gh api "repos/$GH_REPO/pulls?state=all&sort=updated&direction=desc&per_page=50" \
-        --jq '.[] | select(.state == "open" or .merged_at != null) | {number, title, html_url, draft, state, merged_at, updated_at, body, sha: .head.sha, base: .base.ref, labels: [.labels[].name]}' | jq -s .)
-    for n in $(jq -r '.[] | select(.state == "open") | .number' <<<"$prs"); do
-        sha=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .sha' <<<"$prs")
-        checks=$(gh api "repos/$GH_REPO/commits/$sha/check-runs?per_page=100" \
-            --jq '[.check_runs[] | {name, status, conclusion}]')
-        reviews=$(gh api "repos/$GH_REPO/pulls/$n/reviews?per_page=100" \
-            --jq '[.[] | select(.body | startswith("Verdict:")) | {submitted_at, commit_id, body}]')
-        pr_rows=$(jq --argjson n "$n" --argjson c "$checks" --argjson r "$reviews" \
-            '. + [{number: $n, checks: $c, reviews: $r}]' <<<"$pr_rows")
+    gh api "repos/$GH_REPO/issues?state=all&since=$since&per_page=100" --paginate \
+        --jq '.[] | select(.pull_request | not) | {number, title, state, html_url, closed_at, updated_at, state_reason, labels: [.labels[].name]}' | jq -s . > "$t/issues.json"
+    gh api "repos/$GH_REPO/pulls?state=all&sort=updated&direction=desc&per_page=50" \
+        --jq '.[] | select(.state == "open" or .merged_at != null) | {number, title, html_url, draft, state, merged_at, updated_at, body, sha: .head.sha, base: .base.ref, labels: [.labels[].name]}' | jq -s . > "$t/prs.json"
+    : > "$t/extra.jsonl"
+    for n in $(jq -r '.[] | select(.state == "open") | .number' "$t/prs.json"); do
+        sha=$(jq -r --argjson n "$n" '.[] | select(.number == $n) | .sha' "$t/prs.json")
+        jq -n --argjson n "$n" \
+            --argjson c "$(gh api "repos/$GH_REPO/commits/$sha/check-runs?per_page=100" --jq '[.check_runs[] | {name, status, conclusion}]')" \
+            --argjson r "$(gh api "repos/$GH_REPO/pulls/$n/reviews?per_page=100" --jq '[.[] | select(.body | startswith("Verdict:")) | {submitted_at, commit_id, body}]')" \
+            '{number: $n, checks: $c, reviews: $r}' >> "$t/extra.jsonl"
     done
-    runs=$(gh api "repos/$GH_REPO/actions/workflows/claude.yml/runs?per_page=40" \
-        --jq '[.workflow_runs[] | select(.conclusion != "skipped") | {display_title, status, conclusion, html_url, run_started_at}]')
-    jq -n --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg repo "$GH_REPO" --argjson issues "$issues" \
-        --argjson prs "$prs" --argjson pr_extra "$pr_rows" --argjson runs "$runs" \
-        '{now: $now, repo: $repo, issues: $issues, prs: $prs, pr_extra: $pr_extra, runs: $runs}'
+    gh api "repos/$GH_REPO/actions/workflows/claude.yml/runs?per_page=40" \
+        --jq '[.workflow_runs[] | select(.conclusion != "skipped") | {display_title, status, conclusion, html_url, run_started_at}]' > "$t/runs.json"
+    jq -n --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg repo "$GH_REPO" \
+        --slurpfile issues "$t/issues.json" --slurpfile prs "$t/prs.json" \
+        --slurpfile pr_extra "$t/extra.jsonl" --slurpfile runs "$t/runs.json" \
+        '{now: $now, repo: $repo, issues: $issues[0], prs: $prs[0], pr_extra: $pr_extra, runs: $runs[0]}'
 }
 
 build() {
