@@ -1593,6 +1593,102 @@ pub(crate) mod tests {
         assert!(app.colony.stock.is_empty());
     }
 
+    /// `strategy_world` with an ore block of each `(block, resource)` placed and marked.
+    fn world_with_ores(ores: &[(flagstone_voxel::BlockPos, u32)]) -> App {
+        let mut app = strategy_world(|grid| {
+            for &(block, resource) in ores {
+                grid.mutator().place(block, 1, Some(resource));
+            }
+        });
+        for (block, _) in ores {
+            app.colony.marks.toggle(block.to_array());
+        }
+        app
+    }
+
+    const SECOND_NEAR_BLOCK: flagstone_voxel::BlockPos = flagstone_voxel::BlockPos::new(16, 3, 8);
+
+    #[test]
+    fn two_marked_ore_blocks_are_both_dug_and_the_pawn_then_rests() {
+        let mut app = world_with_ores(&[(NEAR_BLOCK, 7), (SECOND_NEAR_BLOCK, 7)]);
+
+        let done = ticks_until(&mut app, 2 * JOB_TICKS, |app| {
+            !is_solid(app, NEAR_BLOCK) && !is_solid(app, SECOND_NEAR_BLOCK)
+        });
+        ticks(&mut app, 30);
+        let resting = pawn_body(&app);
+        ticks(&mut app, 120);
+
+        assert!(done.is_some(), "the pawn dug only some of the blocks");
+        assert_eq!(app.colony.stock.count(7), 2);
+        assert!(app.colony.marks.iter().next().is_none());
+        assert_eq!(marker_fills(&mut app), 0, "both markers are gone");
+        assert_eq!(pawn_body(&app), resting, "the idle pawn moved");
+    }
+
+    #[test]
+    fn a_mark_cancelled_and_made_again_mid_walk_is_dug_once() {
+        let mut app = world_with_ores(&[(FAR_BLOCK, 7)]);
+        let start = pawn_body(&app).position;
+        let walking = ticks_until(&mut app, JOB_TICKS, |app| {
+            pawn_body(app).position.x > start.x + 1.0
+        });
+        app.colony.marks.toggle(FAR_BLOCK.to_array());
+        app.colony.marks.toggle(FAR_BLOCK.to_array());
+
+        let dug_after = ticks_until(&mut app, 2 * JOB_TICKS, |app| !is_solid(app, FAR_BLOCK));
+        ticks(&mut app, 120);
+
+        assert!(walking.is_some(), "the pawn never started walking");
+        assert!(dug_after.is_some(), "the block was never dug");
+        assert_eq!(app.colony.stock.count(7), 1, "dug once");
+        assert!(app.colony.marks.iter().next().is_none());
+    }
+
+    #[test]
+    fn the_colony_stock_is_empty_before_a_dig_and_sorted_by_id_after() {
+        // Ids of different widths, so the two orders paint differently.
+        let first = (NEAR_BLOCK, 10);
+        let second = (SECOND_NEAR_BLOCK, 3);
+        let mut app = world_with_ores(&[first, second]);
+        let world_data =
+            |app: &App, colony_stock: Vec<(u32, u32)>| flagstone_ui::overlays::HudData {
+                colony_stock,
+                loaded_chunk_xz: app
+                    .light_system
+                    .as_ref()
+                    .map(|ls| {
+                        let mut seen = std::collections::HashSet::new();
+                        ls.grid()
+                            .chunk_positions()
+                            .filter(|p| seen.insert((p.x, p.z)))
+                            .map(|p| [p.x, p.z])
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                view_height: crate::app::view_level::layer_extent(app)
+                    .map(|extent| app.view_level.hud(extent)),
+                ..strategy_hud_data(app)
+            };
+        let before = produced_strategy_hud(&mut app);
+        let before_expected = painted_strategy_hud(world_data(&app, Vec::new()));
+
+        let done = ticks_until(&mut app, 2 * JOB_TICKS, |app| {
+            !is_solid(app, NEAR_BLOCK) && !is_solid(app, SECOND_NEAR_BLOCK)
+        });
+
+        let after = produced_strategy_hud(&mut app);
+        let after_expected = painted_strategy_hud(world_data(&app, vec![(3, 1), (10, 1)]));
+        let reversed = painted_strategy_hud(world_data(&app, vec![(10, 1), (3, 1)]));
+        assert!(
+            before == before_expected,
+            "the HUD lists totals before any dig"
+        );
+        assert!(done.is_some(), "the pawn dug only some of the blocks");
+        assert!(after == after_expected, "not the totals sorted by id");
+        assert!(after != reversed, "the order is not told apart by the HUD");
+    }
+
     #[test]
     fn a_possessed_pawn_runs_no_job() {
         let mut possessed = marked_world(NEAR_BLOCK, Some(7));
