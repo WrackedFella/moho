@@ -102,6 +102,20 @@ mod tests {
     }
 
     #[test]
+    fn sorted_lists_each_resource_and_count_in_id_order() {
+        let mut inventory = Inventory::default();
+        inventory.add(7, 2);
+        inventory.add(3, 5);
+        inventory.add(11, 1);
+        inventory.add(7, 1);
+
+        let pairs = inventory.sorted();
+
+        assert_eq!(pairs, vec![(3, 5), (7, 3), (11, 1)]);
+        assert!(Inventory::default().sorted().is_empty());
+    }
+
+    #[test]
     fn iter_yields_each_resource_and_count() {
         let mut inventory = Inventory::default();
         inventory.add(7, 2);

@@ -1004,4 +1004,199 @@ mod tests {
         assert!(step_to.yaw_delta.abs() < 1e-5, "{step_to:?}");
         assert!((step_to.forward - 1.0).abs() < 1e-6, "{step_to:?}");
     }
+
+    fn facing_at(center: Vec3, yaw: f32) -> Pose {
+        Pose { center, yaw }
+    }
+
+    #[test]
+    fn the_feet_are_a_half_height_below_the_eye() {
+        let pose = facing_at(Vec3::new(1.0, 5.15, -3.0), 0.0);
+
+        let feet = pose.feet();
+
+        assert!(
+            feet.distance(Vec3::new(1.0, 5.15 - 1.15, -3.0)) < 1e-5,
+            "{feet}"
+        );
+    }
+
+    #[test]
+    fn steer_aims_from_where_the_pawn_stands_not_from_the_origin() {
+        let centre = Vec3::new(10.0, 1.15, -4.0);
+        let cases = [
+            (0.0, 0.5_f32, 0.5_f32),
+            (0.0, -0.8, -PER_TICK_TURN),
+            (1.0, 1.0 + 0.03, 0.03),
+            (-2.0, -2.0 - 0.7, -PER_TICK_TURN),
+        ];
+        for (yaw, wanted, expected) in cases {
+            let target = centre + heading(wanted, 6.0);
+
+            let walk = steer(facing_at(centre, yaw), target);
+
+            let clamped = expected.clamp(-PER_TICK_TURN, PER_TICK_TURN);
+            assert!(
+                (walk.yaw_delta - clamped).abs() < 1e-4,
+                "yaw {yaw} toward {wanted}: {walk:?}, wanted {clamped}"
+            );
+        }
+    }
+
+    #[test]
+    fn steer_wraps_the_error_the_short_way_in_both_directions() {
+        let centre = Vec3::new(-7.0, 1.15, 5.0);
+        let from_west = steer(facing_at(centre, -3.0), centre + heading(3.0, 4.0));
+        let from_east = steer(facing_at(centre, 3.0), centre + heading(-3.0, 4.0));
+        let small_wrap = steer(facing_at(centre, 3.1), centre + heading(-3.1, 4.0));
+
+        assert!(
+            (from_west.yaw_delta + PER_TICK_TURN).abs() < 1e-5,
+            "{from_west:?}"
+        );
+        assert!(
+            (from_east.yaw_delta - PER_TICK_TURN).abs() < 1e-5,
+            "{from_east:?}"
+        );
+        let across = std::f32::consts::TAU - 6.2;
+        assert!(
+            (small_wrap.yaw_delta - across).abs() < 1e-4,
+            "{small_wrap:?} should turn {across}"
+        );
+    }
+
+    #[test]
+    fn steer_does_nothing_at_the_target_and_turns_just_beyond_it() {
+        let centre = Vec3::new(0.0, 1.15, 0.0);
+        let here = steer(facing_at(centre, 1.0), Vec3::new(0.0, 9.0, 0.0));
+        let beside = steer(facing_at(centre, 0.0), Vec3::new(1e-4, 0.0, 0.0));
+
+        assert_eq!(
+            here,
+            WalkStep {
+                yaw_delta: 0.0,
+                forward: 0.0
+            }
+        );
+        assert!(
+            (beside.yaw_delta - PER_TICK_TURN).abs() < 1e-5,
+            "{beside:?}"
+        );
+    }
+
+    #[test]
+    fn steer_walks_up_to_the_cone_edge_and_not_past_it() {
+        let centre = Vec3::new(3.0, 1.15, 3.0);
+        for sign in [1.0_f32, -1.0] {
+            let inside = steer(
+                facing_at(centre, 0.0),
+                centre + heading(sign * (WALK_CONE - 1e-3), 5.0),
+            );
+            let outside = steer(
+                facing_at(centre, 0.0),
+                centre + heading(sign * (WALK_CONE + 1e-3), 5.0),
+            );
+
+            assert_eq!(inside.forward, 1.0, "{inside:?}");
+            assert_eq!(outside.forward, 0.0, "{outside:?}");
+        }
+    }
+
+    #[test]
+    fn a_stall_counts_from_the_last_real_progress() {
+        let mut guard = StallGuard::default();
+        assert!(!guard.stalled(1.0));
+        for _ in 0..STALL_TICKS - 20 {
+            assert!(!guard.stalled(1.0));
+        }
+
+        assert!(
+            !guard.stalled(0.99),
+            "a clear step closer starts the count over"
+        );
+
+        for tick in 1..STALL_TICKS {
+            assert!(!guard.stalled(0.99), "tick {tick} after the progress");
+        }
+        assert!(guard.stalled(0.99), "STALL_TICKS ticks without progress");
+    }
+
+    #[test]
+    fn closing_in_by_no_more_than_the_progress_threshold_is_not_progress() {
+        let mut guard = StallGuard::default();
+        guard.stalled(1.0);
+        for _ in 0..STALL_TICKS - 20 {
+            guard.stalled(1.0);
+        }
+
+        let creeping = [1.0 - 5e-4, 1.0 - PROGRESS, 1.0];
+        for distance in creeping {
+            assert!(!guard.stalled(distance));
+        }
+
+        for _ in 0..STALL_TICKS - (STALL_TICKS - 20) - 3 - 1 {
+            assert!(!guard.stalled(1.0));
+        }
+        assert!(guard.stalled(1.0), "the creep did not reset the count");
+    }
+
+    #[test]
+    fn the_waypoint_index_advances_across_several_waypoints() {
+        let grid = ground(12, 6);
+        let block = cell(8, FEET, 2);
+        let mut marks = marks_on(&[block]);
+        assert!(marks.claim(block.to_array(), ID), "setup: the claim");
+        let route: Vec<_> = (2..=6).map(|x| cell(x, FEET, 2)).collect();
+        let mut pawn = Pawn {
+            job: Job::Mine {
+                mark: block,
+                route,
+                next: 2,
+                stall: StallGuard::default(),
+            },
+            ..Pawn::default()
+        };
+
+        let action = step(&mut pawn, ID, standing(cell(4, FEET, 2)), &mut marks, &grid);
+
+        assert_eq!(
+            action,
+            JobAction::Walk {
+                to: centre_of(cell(5, FEET, 2))
+            }
+        );
+        assert!(
+            matches!(&pawn.job, Job::Mine { next: 3, .. }),
+            "arrived at waypoint 2: {:?}",
+            pawn.job
+        );
+    }
+
+    #[test]
+    fn a_cell_well_above_the_block_is_not_a_stand_cell() {
+        let mut grid = ground(12, 12);
+        for y in FEET..=FEET + 2 {
+            put(&mut grid, cell(7, y, 6));
+        }
+        let block = cell(6, FEET, 6);
+        put(&mut grid, block);
+        let mut marks = marks_on(&[block]);
+        let mut pawn = Pawn::default();
+
+        let action = step(
+            &mut pawn,
+            ID,
+            standing(cell(7, FEET + 3, 6)),
+            &mut marks,
+            &grid,
+        );
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(
+            pawn.job,
+            Job::Idle,
+            "a pillar top three above the ground is out of reach"
+        );
+        assert_eq!(claimed_by(&marks, block), None);
+    }
 }

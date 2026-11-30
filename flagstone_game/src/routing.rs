@@ -209,6 +209,69 @@ mod tests {
     }
 
     #[test]
+    fn equal_cost_goals_go_to_the_one_nearer_the_toward_cell() {
+        let grid = grid_of(plane(14, 14));
+        let start = cell(5, FEET, 5);
+        let goals = [
+            cell(3, FEET, 5),
+            cell(7, FEET, 5),
+            cell(5, FEET, 3),
+            cell(5, FEET, 7),
+        ];
+        let reach = |toward: BlockPos| {
+            route(
+                &grid,
+                start,
+                |c| goals.contains(&c),
+                toward,
+                ROUTE_NODE_BUDGET,
+            )
+            .and_then(|path| path.last().copied())
+        };
+
+        assert_eq!(reach(cell(12, FEET, 5)), Some(cell(7, FEET, 5)));
+        assert_eq!(reach(cell(0, FEET, 5)), Some(cell(3, FEET, 5)));
+        assert_eq!(reach(cell(5, FEET, 12)), Some(cell(5, FEET, 7)));
+        assert_eq!(reach(cell(5, FEET, 0)), Some(cell(5, FEET, 3)));
+    }
+
+    #[test]
+    fn nearness_to_the_toward_cell_counts_height_too() {
+        let blocks = plane(10, 10).into_iter().chain([cell(5, FEET, 4)]);
+        let grid = grid_of(blocks);
+        let start = cell(4, FEET, 4);
+        let goals = [cell(3, FEET, 4), cell(5, FEET + 1, 4)];
+
+        let found = route(
+            &grid,
+            start,
+            |c| goals.contains(&c),
+            cell(5, FEET + 4, 4),
+            ROUTE_NODE_BUDGET,
+        );
+
+        assert_eq!(
+            found.and_then(|p| p.last().copied()),
+            Some(cell(5, FEET + 1, 4))
+        );
+    }
+
+    #[test]
+    fn equally_short_routes_are_settled_by_discovery_order() {
+        let grid = grid_of(plane(10, 10));
+
+        let found = route_to(&grid, cell(2, FEET, 2), cell(4, FEET, 4));
+
+        let expected = vec![
+            cell(3, FEET, 2),
+            cell(4, FEET, 2),
+            cell(4, FEET, 3),
+            cell(4, FEET, 4),
+        ];
+        assert_eq!(found, Some(expected), "east moves are discovered first");
+    }
+
+    #[test]
     fn a_route_from_a_goal_cell_is_empty() {
         let grid = grid_of(plane(6, 6));
 
