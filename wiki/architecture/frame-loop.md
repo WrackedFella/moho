@@ -57,7 +57,7 @@ sequenceDiagram
     T->>T: clock time scale = 1 if Playing, else 0<br/>autosave schedule and pawn pickup feed tick (Playing only)
     T->>Bus: SystemEvent::FrameStart
     T->>Sim: apply command, update_game_state (Playing only)
-    Note over Sim: KCC: command → physics character (look + move) → camera;<br/>free-fly: controller input → camera;<br/>step rigid bodies
+    Note over Sim: KCC: command → physics character (look + move) → camera;<br/>free-fly: controller input → camera;<br/>strategy view: pawn job (claim, walk or dig) after the camera input;<br/>step rigid bodies
     T->>LS: update_chunk_streaming
     Note over LS: evict / load chunks, light arrived chunks,<br/>publish WorldEvent::ChunkMeshDirty
     T->>LS: update_light_system (budgeted jobs, then sky refresh)
@@ -74,7 +74,8 @@ All gameplay steps early-return unless `GameState::Playing`. `dt` is the fixed t
 
 Mining publishes its block event while `process_input_events` drains, after
 `process_world_events`, so the light system queues the edit on the next tick and lights it in
-the tick after (two ticks, about 33 ms at 60 Hz).
+the tick after (two ticks, about 33 ms at 60 Hz). A pawn's dig publishes inside
+`update_game_state`, before the drain, so `process_world_events` handles it the same tick.
 
 ## 3 Event drain
 
@@ -85,7 +86,7 @@ The tick drains one channel per event family, in this order:
 | 1 | `process_ui_events` | load/new world, exit and main-menu requests (their auto-save runs in `frame`), resume, menus |
 | 2 | `process_graphics_events` | time of day, debug view |
 | 3 | `process_world_events` | every world event → `LightSystem::handle_event`; each `ChunkMeshDirty` chunk → remesh once (draw + collider); `BlockPlaced`, `BlockRemoved` and `BlocksBatchModified` mark the autosave schedule edited |
-| 4 | `process_input_events` | wheel zoom, mine action (a mined resource is deposited in the pawn, which lists it in its `PickupFeed`; the handler then publishes `AudioEvent::PlaySound` for `flagstone/assets/pickup.wav`) |
+| 4 | `process_input_events` | wheel zoom, mine action (a mined resource is deposited in the pawn, which lists it in its `PickupFeed`; the handler then publishes `AudioEvent::PlaySound` for `flagstone/assets/pickup.wav`; a marked block also plays `AudioEvent::PlaySoundAt` for `flagstone/assets/dig.wav`) |
 | 5 | `process_debug_events` | spawn, noclip; point lights and shadow/SSAO quality are queued as `RenderRequest`s |
 
 Audio events are drained in `Game::frame` and forwarded to `AudioSystem`, since the runner

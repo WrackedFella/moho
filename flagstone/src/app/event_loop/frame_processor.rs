@@ -156,7 +156,8 @@ impl FrameProcessor {
     }
 
     /// Digs `block` from `eye` toward `aim`; the yield goes to the colony's stock, not the pawn.
-    /// A dig that removes nothing frees the mark for another try.
+    /// The claim ends with the dig whatever it removed: a mark that survives (nothing in reach,
+    /// or the surface hit belonged to a neighbour) is free to be taken and dug again.
     fn dig_for_the_colony(
         &self,
         app: &mut App,
@@ -164,6 +165,7 @@ impl FrameProcessor {
         eye: glam::Vec3,
         aim: glam::Vec3,
     ) {
+        app.colony.marks.release(block.to_array());
         let Some(light_system) = app.light_system.as_mut() else {
             return;
         };
@@ -174,7 +176,6 @@ impl FrameProcessor {
             MINE_REACH,
         );
         let Some(outcome) = outcome else {
-            app.colony.marks.release(block.to_array());
             tracing::debug!(?block, "Pawn dig found nothing within reach");
             return;
         };
@@ -1518,6 +1519,40 @@ mod tests {
             "not the totals sorted by resource id"
         );
         assert!(produced != hud(Vec::new()), "the totals are not drawn");
+    }
+
+    #[test]
+    fn a_dig_that_removes_a_neighbour_of_the_mark_frees_the_mark_and_banks_the_neighbours_yield() {
+        let mut app = colony_app(false, NEAR_BLOCK, None);
+        let neighbour = [NEAR_BLOCK[0] + 1, NEAR_BLOCK[1], NEAR_BLOCK[2]];
+        app.light_system
+            .as_mut()
+            .expect("light system")
+            .grid_mut()
+            .mutator()
+            .place(
+                flagstone_voxel::BlockPos::from_array(neighbour),
+                1,
+                Some(ORE),
+            );
+        app.colony.marks.claim(NEAR_BLOCK, PAWN_ID);
+        let eye = centre_of(neighbour) + glam::Vec3::new(0.0, 2.5, 0.0);
+        let aim = centre_of(neighbour) + glam::Vec3::new(0.0, 0.5, 0.0);
+
+        FrameProcessor::new().dig_for_the_colony(
+            &mut app,
+            flagstone_voxel::BlockPos::from_array(NEAR_BLOCK),
+            eye,
+            aim,
+        );
+
+        assert!(!is_solid(&app, neighbour), "the dig took the neighbour");
+        assert!(is_solid(&app, NEAR_BLOCK), "the mark is still a block");
+        assert_eq!(app.colony.stock.count(ORE), 1, "the neighbour's yield");
+        assert!(
+            app.colony.marks.unclaimed().any(|pos| pos == NEAR_BLOCK),
+            "the mark is free to be taken again"
+        );
     }
 
     #[test]

@@ -41,7 +41,9 @@ pub struct Pawn {
     pub selected_slot: usize,
     /// Recent pickups, for the HUD's popups.
     pub pickups: PickupFeed,
-    /// What the pawn is doing on its own; `Job::Idle` while the player possesses it.
+    /// What the pawn is doing on its own. A possessed pawn runs no job, but its job is kept as
+    /// it was, so a route made before possession can be stale on return; claims across
+    /// possession are #441's.
     pub job: Job,
 }
 

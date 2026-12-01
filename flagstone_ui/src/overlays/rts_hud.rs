@@ -586,6 +586,24 @@ mod tests {
     }
 
     #[test]
+    fn no_totals_in_first_person() {
+        let totals = |is_fps_mode| HudData {
+            is_fps_mode,
+            colony_stock: vec![(7, 3)],
+            ..strategy_data(TOP)
+        };
+
+        let strategy = drawn_texts(&totals(false));
+        let first_person = drawn_texts(&totals(true));
+
+        assert!(strategy.iter().any(|t| t == "R7 ×3"), "{strategy:?}");
+        assert!(
+            !first_person.iter().any(|t| t.contains("R7")),
+            "{first_person:?}"
+        );
+    }
+
+    #[test]
     fn selection_panel_is_hidden_in_first_person() {
         let strategy = drawn_texts(&selected_data(false));
 
