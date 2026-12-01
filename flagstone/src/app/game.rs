@@ -4269,4 +4269,43 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        let mut app = crate::app::test_world::strategy_world(false);
+        crate::app::test_world::mark_block(&mut app, [12, 3, 8], None);
+        let start = app.simulation.position();
+        for _ in 0..40 {
+            step_once(&mut app);
+        }
+        let walked_to = app.simulation.position();
+        let (walked_yaw, _) = app.simulation.yaw_pitch();
+
+        tap_possess(&mut app);
+        step_once(&mut app);
+
+        let (yaw, _) = app.simulation.yaw_pitch();
+        assert!(
+            crate::app::test_world::flat_distance(walked_to, start) > 1.0,
+            "the pawn walked from {start} to {walked_to}"
+        );
+        assert!(walked_yaw > 0.5, "the pawn turned towards +X: {walked_yaw}");
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        assert!(
+            app.simulation.position().distance(walked_to) < 0.15,
+            "first person starts at {} not {walked_to}",
+            app.simulation.position()
+        );
+        assert!(
+            (yaw - walked_yaw).abs() < 1e-3,
+            "yaw {yaw} not {walked_yaw}"
+        );
+        assert!(
+            app.simulation
+                .position()
+                .distance(crate::app::test_world::character(&app).position)
+                < 1e-3,
+            "the camera and the body agree"
+        );
+    }
 }

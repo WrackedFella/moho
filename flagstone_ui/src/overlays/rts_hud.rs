@@ -603,6 +603,39 @@ mod tests {
         );
     }
 
+    fn stocked_data(colony_stock: Vec<(u32, u32)>) -> HudData {
+        HudData {
+            colony_stock,
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let stocked = drawn_texts(&stocked_data(vec![(1, 3), (7, 12)]));
+        let empty = drawn_texts(&stocked_data(Vec::new()));
+
+        let first = stocked.iter().position(|t| t.contains("R1 ×3"));
+        let second = stocked.iter().position(|t| t.contains("R7 ×12"));
+        assert!(first.is_some(), "no total for resource 1: {stocked:?}");
+        assert!(second.is_some(), "no total for resource 7: {stocked:?}");
+        assert!(first < second, "totals keep the order given: {stocked:?}");
+        assert!(
+            !empty.iter().any(|t| t.contains('×')),
+            "no totals without stock: {empty:?}"
+        );
+    }
+
+    #[test]
+    fn the_colony_totals_follow_the_counts() {
+        let three = drawn_texts(&stocked_data(vec![(4, 3)]));
+        let four = drawn_texts(&stocked_data(vec![(4, 4)]));
+
+        assert!(three.iter().any(|t| t.contains("R4 ×3")), "{three:?}");
+        assert!(!three.iter().any(|t| t.contains("R4 ×4")), "{three:?}");
+        assert!(four.iter().any(|t| t.contains("R4 ×4")), "{four:?}");
+    }
+
     #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();
