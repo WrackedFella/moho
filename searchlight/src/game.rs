@@ -2919,6 +2919,31 @@ mod tests {
     }
 
     #[test]
+    fn refused_simple_and_round_gravity_lines_change_neither_level() {
+        let mut game = game();
+        type_into_console(&game, "simple 1");
+        type_into_console(&game, "round_gravity 1000");
+        game.command();
+
+        for line in [
+            "simple 2",
+            "simple maybe",
+            "round_gravity 1000.5",
+            "round_gravity nan",
+            "round_gravity inf",
+            "round_gravity -1",
+            "round_gravity",
+        ] {
+            type_into_console(&game, line);
+
+            let command = game.command();
+
+            assert!(command.simple, "{line}");
+            assert_eq!(command.round_gravity, scale(1000.0), "{line}");
+        }
+    }
+
+    #[test]
     fn the_gravity_scale_is_not_saved_and_a_new_launch_starts_at_1() {
         let dir = tempfile::tempdir().unwrap();
         let (settings, path) = settings_in(&dir);

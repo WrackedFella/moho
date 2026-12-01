@@ -485,6 +485,50 @@ mod tests {
     }
 
     #[test]
+    fn round_gravity_accepts_1000_and_refuses_everything_past_it() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("round_gravity 1000");
+        let top = console.take_commands();
+        let accepted = last_line(&console);
+        let mut refused = Vec::new();
+        for line in [
+            "round_gravity 1000.5",
+            "round_gravity nan",
+            "round_gravity inf",
+            "round_gravity -1",
+            "round_gravity",
+        ] {
+            console.submit(line);
+            refused.push((line, console.take_commands(), last_line(&console)));
+        }
+
+        assert_eq!(
+            top,
+            vec![ConsoleCommand::RoundGravity(
+                GravityScale::new(1000.0).expect("1000 is in range")
+            )]
+        );
+        assert!(accepted.starts_with("Round gravity"), "{accepted:?}");
+        for (line, commands, reply) in refused {
+            assert!(commands.is_empty(), "{line}");
+            assert!(reply.contains("round_gravity <scale>"), "{line}: {reply:?}");
+        }
+    }
+
+    #[test]
+    fn simple_refuses_2_and_maybe_with_its_usage() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        for line in ["simple 2", "simple maybe"] {
+            console.submit(line);
+
+            assert!(console.take_commands().is_empty(), "{line}");
+            assert_eq!(last_line(&console), "Usage: simple [0|1]", "{line}");
+        }
+    }
+
+    #[test]
     fn help_lists_simple_and_round_gravity() {
         let (mut console, _) = console(&BTreeMap::new());
 
