@@ -14,9 +14,9 @@ use moho_input::bindings::{Input, Modifiers, Trigger};
 use moho_input::key::Key;
 use moho_physics::{CharacterBody, CharacterState, HitVolume, first_person_view};
 use moho_render_api::{
-    InstanceGpu, Lens, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, RenderMaterial,
-    Renderable, TextureId, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource,
-    UiTextureId, UiTextureSet, UiVertex, ViewCamera, WorldMesh, WorldMeshId,
+    InstanceGpu, Lens, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, ReflectivePlane,
+    RenderMaterial, Renderable, TextureId, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect,
+    UiSampler, UiSource, UiTextureId, UiTextureSet, UiVertex, ViewCamera, WorldMesh, WorldMeshId,
 };
 use moho_renderer::{
     EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
@@ -946,6 +946,11 @@ impl Stage {
     /// itself when it pulls the UI frame.
     fn shell(&self) -> MutexGuard<'_, UiShell<ConsoleCommand, MenuAction>> {
         self.shell.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Declares `mirrors` to the scene as reflective planes, the `i`th under id `i`.
+    fn add_mirrors(&mut self, mirrors: &[ReflectivePlane]) {
+        let _ = mirrors;
     }
 
     fn add_arena(&mut self, meshes: Vec<WorldMesh>, dummy_spawns: &[Vec3]) {
@@ -2123,6 +2128,11 @@ impl SearchlightGame {
         renderer.set_shadow_distance(SHADOW_DISTANCE);
     }
 
+    /// Hands the renderer the Mirrors level the debug settings' prefs hold.
+    fn apply_saved_mirror_quality(&self, renderer: &mut dyn RendererBackend) {
+        let _ = renderer;
+    }
+
     fn apply_saved_bloom(&self, renderer: &mut dyn RendererBackend) {
         if let Some(settings) = &self.debug_settings {
             renderer.set_bloom_quality(settings.prefs().bloom() as u8);
@@ -2248,6 +2258,13 @@ impl SearchlightGame {
         self.stage.body = *self.mode.sim().character_body();
         self.stage
             .add_named_arena(meshes, material_names, dummy_spawns);
+        self
+    }
+
+    /// Declares `mirrors` to the scene, the `i`th under plane id `i`.
+    #[must_use]
+    pub fn with_mirrors(mut self, mirrors: &[ReflectivePlane]) -> Self {
+        self.stage.add_mirrors(mirrors);
         self
     }
 
@@ -4238,13 +4255,22 @@ mod tests {
         debug_view: Vec<Option<u32>>,
         brightness: Vec<f32>,
         bloom: Vec<u8>,
+        mirror: Vec<u8>,
         shadow_distance: Vec<f32>,
         auto_exposure: Vec<bool>,
         /// The view matrix of every frame begun.
         views: Vec<Mat4>,
+        /// The reflective planes each frame enqueued.
+        planes: Vec<Vec<ReflectivePlane>>,
     }
 
     impl RendererBackend for SettingsRenderer {
+        fn enqueue_reflective_planes(&mut self, planes: &[ReflectivePlane]) {
+            self.planes.push(planes.to_vec());
+        }
+        fn set_mirror_quality(&mut self, quality: u8) {
+            self.mirror.push(quality);
+        }
         fn resize(&mut self, _width: u32, _height: u32) {}
         fn register_mesh(&mut self, _vertices: &[[f32; 3]]) -> u32 {
             0
@@ -4330,6 +4356,85 @@ mod tests {
 
             assert_eq!(renderer.auto_exposure, vec![on]);
         }
+    }
+
+    /// `Game::init` needs a window, so this drives the Mirrors step it runs.
+    #[test]
+    fn init_applies_the_saved_mirror_quality() {
+        for quality in [0, 1, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut prefs = Prefs::default();
+            prefs.set_mirror_quality(quality);
+            let settings = DebugSettings::new(prefs, dir.path().join("searchlight.ini"));
+            let game = game().with_debug_settings(settings);
+            let mut renderer = SettingsRenderer::default();
+
+            game.apply_saved_mirror_quality(&mut renderer);
+
+            assert_eq!(renderer.mirror, vec![quality as u8], "saved {quality}");
+        }
+    }
+
+    #[test]
+    fn a_game_without_saved_settings_leaves_the_mirror_quality_alone() {
+        let game = game();
+        let mut renderer = SettingsRenderer::default();
+
+        game.apply_saved_mirror_quality(&mut renderer);
+
+        assert!(renderer.mirror.is_empty(), "{:?}", renderer.mirror);
+    }
+
+    #[test]
+    fn the_mirror_quality_console_command_applies_on_the_next_frame_and_is_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("searchlight.ini");
+        let mut game =
+            game().with_debug_settings(DebugSettings::new(Prefs::default(), path.clone()));
+        let clock = GameClock::default();
+        open_the_console(&mut game, &clock);
+        game.stage
+            .shell
+            .lock()
+            .unwrap()
+            .console_mut()
+            .submit("r_mirror_quality 1");
+        let mut renderer = SettingsRenderer::default();
+
+        {
+            let backend: &mut dyn RendererBackend = &mut renderer;
+            let mut ctx = FrameContext::new(TICK, &clock, Some(backend), None);
+            game.frame(&mut ctx, 0.0);
+        }
+
+        assert_eq!(renderer.mirror, vec![1]);
+        let kept = game.debug_settings.as_ref().expect("settings kept");
+        assert_eq!(kept.prefs().mirror_quality(), 2, "session-only");
+        assert!(!path.exists(), "nothing was written");
+    }
+
+    #[test]
+    fn the_arena_mirror_is_declared_to_the_scene() {
+        let plane = |x: f32| ReflectivePlane {
+            kind: moho_render_api::ReflectiveKind::Mirror,
+            origin: Vec3::new(x, 2.0, 11.74),
+            normal: Vec3::NEG_Z,
+            up: Vec3::Y,
+            half_extents: [2.5, 1.5],
+        };
+        let mirrors = [plane(3.5), plane(-3.5)];
+        let mut game = game().with_mirrors(&mirrors);
+        let mut renderer = SettingsRenderer::default();
+
+        let declared = game.stage.scene.reflective_planes_mut().planes();
+        draw_frame(&mut game, &mut renderer);
+
+        assert_eq!(declared, mirrors, "declared in arena order");
+        assert_eq!(
+            renderer.planes.last(),
+            Some(&mirrors.to_vec()),
+            "the frame hands them to the renderer"
+        );
     }
 
     /// `Game::init` needs a window, so this drives the Bloom step it runs.
@@ -15171,7 +15276,7 @@ mod enemy_body_tests {
             self.skins.insert(mesh);
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(&mut self, _camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
+        fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), FrameError> {
             self.skinned.clear();
             self.placed.clear();
             self.placed_meshes.clear();

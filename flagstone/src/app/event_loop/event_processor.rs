@@ -1446,6 +1446,49 @@ mod tests {
     }
 
     #[test]
+    fn set_mirror_quality_saves_and_queues_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = prefs_file(&dir);
+        let mut app = headless_saving_to(&path);
+        app.event_bus
+            .publish(DebugEvent::SetMirrorQuality { quality: 1 });
+
+        EventProcessor::new().process_debug_events(&mut app);
+
+        assert_eq!(app.prefs.mirror_quality(), 1);
+        assert_eq!(Prefs::load_from(&path).0.mirror_quality(), 1);
+        assert!(
+            matches!(
+                app.pending_render.as_slice(),
+                [RenderRequest::MirrorQuality(1)]
+            ),
+            "queued {} requests",
+            app.pending_render.len()
+        );
+    }
+
+    #[test]
+    fn set_mirror_quality_queues_the_clamped_level() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = prefs_file(&dir);
+        let mut app = headless_saving_to(&path);
+        app.event_bus
+            .publish(DebugEvent::SetMirrorQuality { quality: 7 });
+
+        EventProcessor::new().process_debug_events(&mut app);
+
+        assert_eq!(app.prefs.mirror_quality(), 2);
+        assert!(
+            matches!(
+                app.pending_render.as_slice(),
+                [RenderRequest::MirrorQuality(2)]
+            ),
+            "queued {} requests",
+            app.pending_render.len()
+        );
+    }
+
+    #[test]
     fn set_auto_exposure_saves_and_queues_the_request() {
         let dir = tempfile::tempdir().unwrap();
         let path = prefs_file(&dir);

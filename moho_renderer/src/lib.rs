@@ -27,6 +27,9 @@ pub use exposure::ExposureSettings;
 mod markers;
 mod ui_pass;
 pub use markers::{MARKER_INFLATE, MarkerDraws, Markers};
+mod planar;
+mod reflective_planes;
+pub use reflective_planes::ReflectivePlanes;
 mod effects;
 pub use effects::{
     EFFECT_MESH_IDS_FROM, EffectHandle, Effects, FlashStyle, MarkStyle, StreakStyle,
@@ -245,6 +248,12 @@ pub trait RendererBackend {
         _outlines: &[moho_render_api::MarkerGpu],
     ) {
     }
+    /// Queue the frame's reflective planes, in id order, once per frame after the world
+    /// draws and before `submit_frame`. No-op by default.
+    fn enqueue_reflective_planes(&mut self, _planes: &[moho_render_api::ReflectivePlane]) {}
+    /// Set the mirror detail: 0 Off, 1 Half resolution, 2 Full; any other value gives Full.
+    /// No-op by default.
+    fn set_mirror_quality(&mut self, _quality: u8) {}
 }
 
 pub use moho_render_api::UiSource;

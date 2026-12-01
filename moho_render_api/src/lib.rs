@@ -7,6 +7,7 @@ mod instance;
 mod marker;
 mod material;
 mod persistence;
+mod reflective_plane;
 mod texture;
 mod ui_paint;
 mod view;
@@ -16,6 +17,9 @@ pub use instance::{InstanceGpu, Renderable};
 pub use marker::{Marker, MarkerGpu, MarkerId, MarkerStyle};
 pub use material::{MaterialGpu, MaterialKey, RenderMaterial};
 pub use persistence::{CameraDesc, LightDesc};
+pub use reflective_plane::{
+    ReflectiveKind, ReflectivePlane, ReflectivePlaneError, ReflectivePlaneId,
+};
 pub use texture::{ImageSizeError, Rgba8Image, TextureId};
 pub use ui_paint::{
     UiFilter, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource, UiTextureId,

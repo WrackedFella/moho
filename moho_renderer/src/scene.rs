@@ -1,4 +1,7 @@
-use crate::{Effects, InstanceCollector, Markers, MaterialTable, RendererBackend, WorldMeshes};
+use crate::{
+    Effects, InstanceCollector, Markers, MaterialTable, ReflectivePlanes, RendererBackend,
+    WorldMeshes,
+};
 use moho_render_api::{InstanceGpu, Renderable};
 
 mod preparation;
@@ -18,6 +21,7 @@ pub struct Scene {
     instance_collector: InstanceCollector,
     world_meshes: WorldMeshes,
     markers: Markers,
+    reflective_planes: ReflectivePlanes,
     effects: Effects,
 }
 
@@ -28,8 +32,14 @@ impl Scene {
             instance_collector: InstanceCollector::new(),
             world_meshes: WorldMeshes::new(),
             markers: Markers::new(),
+            reflective_planes: ReflectivePlanes::new(),
             effects: Effects::default(),
         }
+    }
+
+    /// Declare, replace and remove reflective planes; they draw on the next `render`.
+    pub fn reflective_planes_mut(&mut self) -> &mut ReflectivePlanes {
+        &mut self.reflective_planes
     }
 
     /// Add, move and remove box markers; they draw on the next `render`.

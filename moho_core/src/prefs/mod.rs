@@ -69,6 +69,7 @@ pub struct Prefs {
     graphics_bloom: u32,          // 0=Off, 1=Low, 2=High
     graphics_brightness: f32,
     graphics_auto_exposure: bool,
+    graphics_mirror_quality: u32, // 0=Off, 1=Half, 2=Full
     // Video settings
     window_mode: WindowMode,
     window_resolution: (u32, u32),
@@ -229,6 +230,10 @@ impl Prefs {
     pub fn auto_exposure(&self) -> bool {
         self.graphics_auto_exposure
     }
+    /// Mirror detail: 0=Off, 1=Half resolution, 2=Full.
+    pub fn mirror_quality(&self) -> u32 {
+        self.graphics_mirror_quality
+    }
     pub fn world_load_radius(&self) -> u32 {
         self.world_load_radius
     }
@@ -323,6 +328,11 @@ impl Prefs {
         self.graphics_auto_exposure = on;
     }
 
+    /// Stores the mirror detail, clamped to `0..=2`.
+    pub fn set_mirror_quality(&mut self, quality: u32) {
+        self.graphics_mirror_quality = quality;
+    }
+
     /// Stores the scene exposure multiplier, clamped to `0.5..=2.0`; NaN gives the default.
     pub fn set_brightness(&mut self, brightness: f32) {
         self.graphics_brightness = if brightness.is_nan() {
@@ -401,6 +411,7 @@ impl Default for Prefs {
             graphics_bloom: MAX_BLOOM_QUALITY,
             graphics_brightness: DEFAULT_BRIGHTNESS,
             graphics_auto_exposure: true,
+            graphics_mirror_quality: 0,
             // Default video settings
             window_mode: WindowMode::Windowed,
             window_resolution: (1920, 1080),
@@ -674,6 +685,67 @@ mod tests {
 
         assert_eq!(above, 2);
         assert_eq!(max, 2);
+    }
+
+    #[test]
+    fn mirror_quality_defaults_to_full() {
+        assert_eq!(Prefs::default().mirror_quality(), 2);
+    }
+
+    #[test]
+    fn mirror_quality_round_trips() {
+        for quality in [0, 1, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config").join("prefs.ini");
+            let mut prefs = Prefs::default();
+            prefs.set_mirror_quality(quality);
+
+            prefs.save_to(&path).unwrap();
+            let (loaded, warnings) = Prefs::load_from(&path);
+
+            assert_eq!(warnings, vec![], "mirror_quality {quality}");
+            assert_eq!(loaded.mirror_quality(), quality);
+            assert!(
+                prefs
+                    .to_ini_string()
+                    .contains(&format!("mirror_quality={quality}\n"))
+            );
+        }
+    }
+
+    #[test]
+    fn mirror_quality_clamps_to_full() {
+        let mut prefs = Prefs::default();
+
+        prefs.set_mirror_quality(3);
+        let above = prefs.mirror_quality();
+        prefs.set_mirror_quality(u32::MAX);
+        let max = prefs.mirror_quality();
+
+        assert_eq!(above, 2);
+        assert_eq!(max, 2);
+    }
+
+    #[test]
+    fn mirror_quality_reads_as_full_when_the_key_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.ini");
+        std::fs::write(&path, "[graphics]\nbloom=1\n").unwrap();
+
+        let (loaded, _) = Prefs::load_from(&path);
+
+        assert_eq!(loaded.mirror_quality(), 2);
+    }
+
+    #[test]
+    fn mirror_quality_in_the_file_is_clamped_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.ini");
+        std::fs::write(&path, "[graphics]\nmirror_quality=9\n").unwrap();
+
+        let (loaded, _) = Prefs::load_from(&path);
+
+        assert_eq!(loaded.mirror_quality(), 2);
     }
 
     #[test]

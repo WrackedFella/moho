@@ -40,6 +40,7 @@ pub(super) enum SettingsField {
     Brightness,
     Bloom,
     ShadowQuality,
+    MirrorQuality,
 }
 
 pub struct SettingsMenu {

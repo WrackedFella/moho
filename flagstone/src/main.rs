@@ -71,6 +71,7 @@ enum RenderRequest {
     ShadowQuality(u8),
     SsaoQuality(u8),
     BloomQuality(u8),
+    MirrorQuality(u8),
     AutoExposure(bool),
     ViewHeight(Option<f32>),
     Vsync(bool),

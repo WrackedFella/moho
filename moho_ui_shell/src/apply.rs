@@ -26,6 +26,7 @@ pub fn apply_engine_command(command: &EngineCommand, ctx: &mut FrameContext<'_>)
         EngineCommand::BloomQuality(quality) => {
             with_renderer(command, ctx, |r| r.set_bloom_quality(*quality));
         }
+        EngineCommand::MirrorQuality(_) => {}
         EngineCommand::AutoExposure(on) => {
             with_renderer(command, ctx, |r| r.set_auto_exposure(*on));
         }
@@ -134,6 +135,7 @@ mod tests {
         debug_view: Vec<Option<u32>>,
         tone_map: Vec<bool>,
         bloom: Vec<u8>,
+        mirror: Vec<u8>,
         auto_exposure: Vec<bool>,
     }
 
@@ -188,9 +190,31 @@ mod tests {
         fn set_bloom_quality(&mut self, quality: u8) {
             self.bloom.push(quality);
         }
+        fn set_mirror_quality(&mut self, quality: u8) {
+            self.mirror.push(quality);
+        }
         fn set_auto_exposure(&mut self, on: bool) {
             self.auto_exposure.push(on);
         }
+    }
+
+    #[test]
+    fn mirror_quality_reaches_the_renderer() {
+        let clock = GameClock::default();
+        let mut renderer = FakeRenderer::default();
+        {
+            let backend: &mut dyn RendererBackend = &mut renderer;
+            let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, Some(backend), None);
+
+            apply_engine_command(&EngineCommand::MirrorQuality(0), &mut ctx);
+            apply_engine_command(&EngineCommand::MirrorQuality(2), &mut ctx);
+        }
+
+        assert_eq!(renderer.mirror, vec![0, 2]);
+        assert!(renderer.bloom.is_empty());
+        assert!(renderer.shadow.is_empty());
+        assert!(renderer.ssao.is_empty());
+        assert!(renderer.debug_view.is_empty());
     }
 
     #[test]
@@ -290,6 +314,7 @@ mod tests {
             EngineCommand::ShadowQuality(0),
             EngineCommand::SsaoQuality(4),
             EngineCommand::BloomQuality(2),
+            EngineCommand::MirrorQuality(2),
             EngineCommand::ToneMap(true),
             EngineCommand::PlaySoundAt {
                 path: "searchlight/assets/rifle_shot.wav".into(),

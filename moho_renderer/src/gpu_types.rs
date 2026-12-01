@@ -11,6 +11,21 @@ pub struct CameraGpu {
     pub cam_pos: [f32; 4],
 }
 
+/// Uniform for one mirror surface quad, which the vertex shader expands to six vertices.
+/// Total size: 64 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct PlaneSurfaceGpu {
+    /// Rectangle centre (xyz); w unused
+    pub origin: [f32; 4],
+    /// In-plane `right` scaled by the first half extent (xyz); w unused
+    pub right_half: [f32; 4],
+    /// In-plane `up` scaled by the second half extent (xyz); w unused
+    pub up_half: [f32; 4],
+    /// x = source (0 sky, 1 planar texture); yzw unused
+    pub params: [f32; 4],
+}
+
 /// GPU-visible lighting data for directional sun/moon light and ambient lighting
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -166,6 +181,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<CameraGpu>(), 80);
         assert_eq!(std::mem::size_of::<LightingGpu>(), 144); // 9 vec4s
         assert_eq!(std::mem::size_of::<ToneMapGpu>(), 16);
+        assert_eq!(std::mem::size_of::<PlaneSurfaceGpu>(), 64);
         // ShadowGpu: 6 matrices (384 bytes) + 2 split vec4s + 2 texel vec4s + 3 vec4s
         // + 2 depth-range vec4s + 1 pcss vec4 = 544 bytes
         assert_eq!(std::mem::size_of::<ShadowGpu>(), 544);

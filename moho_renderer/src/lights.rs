@@ -133,8 +133,9 @@ impl LightManager {
     }
 
     /// Perform frustum culling on all lights
-    /// Updates internal culled_lights list with visible light indices
-    pub fn cull_lights(&mut self, view_proj: &Mat4) {
+    /// Updates internal culled_lights list with the indices of lights visible in any of
+    /// `view_projs` (the main camera's, then each planar pass's).
+    pub fn cull_lights(&mut self, view_projs: &[Mat4]) {
         self.culled_lights.clear();
 
         for (idx, light) in self.lights.iter().enumerate() {
@@ -142,7 +143,10 @@ impl LightManager {
                 continue;
             }
 
-            if light.is_in_frustum(view_proj) {
+            if view_projs
+                .first()
+                .is_some_and(|view_proj| light.is_in_frustum(view_proj))
+            {
                 self.culled_lights.push(idx);
             }
         }
@@ -228,12 +232,78 @@ fn extract_frustum_planes(vp: &Mat4) -> [Vec4; 6] {
 
 #[cfg(test)]
 mod tests {
+    use glam::camera::rh::view::look_at_mat4;
     use moho_render_api::Lens;
 
     use super::*;
 
     fn light_at(position: Vec3, range: f32) -> Light {
         Light::new_point(position, Vec3::ONE, 1.0, range)
+    }
+
+    fn kept_positions(manager: &mut LightManager, view_projs: &[Mat4]) -> Vec<[f32; 3]> {
+        manager.cull_lights(view_projs);
+        manager.update_gpu_data();
+        let gpu = manager.gpu_data();
+        gpu.lights[..gpu.light_count[0] as usize]
+            .iter()
+            .map(|l| {
+                [
+                    l.position_range[0],
+                    l.position_range[1],
+                    l.position_range[2],
+                ]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_light_outside_the_main_frustum_but_inside_a_planar_one_is_kept() {
+        let lens = Lens {
+            vertical_fov: 75.0_f32.to_radians(),
+            near: 0.05,
+        };
+        let proj = lens.projection(16.0 / 9.0);
+        // The camera at the origin looks down -z at a mirror 10 m ahead; the mirrored camera
+        // stands 20 m ahead of it and looks back along +z.
+        let main = proj * look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let planar = proj * look_at_mat4(Vec3::new(0.0, 0.0, -20.0), Vec3::ZERO, Vec3::Y);
+        let mut manager = LightManager::new();
+        manager.add_light(light_at(Vec3::new(0.0, 0.0, -30.0), 1.0));
+        manager.add_light(light_at(Vec3::new(0.0, 0.0, 5.0), 1.0));
+        manager.add_light(light_at(Vec3::new(1000.0, 0.0, 0.0), 1.0));
+
+        let main_only = kept_positions(&mut manager, &[main]);
+        let with_planar = kept_positions(&mut manager, &[main, planar]);
+
+        assert_eq!(
+            main_only,
+            vec![[0.0, 0.0, -30.0]],
+            "the lamp behind the camera is not in the main view"
+        );
+        assert_eq!(
+            with_planar,
+            vec![[0.0, 0.0, -30.0], [0.0, 0.0, 5.0]],
+            "the lamp behind the camera lights the reflection; the far-off one lights nothing"
+        );
+    }
+
+    #[test]
+    fn a_disabled_light_stays_out_whichever_frustum_sees_it() {
+        let proj = Lens {
+            vertical_fov: 75.0_f32.to_radians(),
+            near: 0.05,
+        }
+        .projection(16.0 / 9.0);
+        let main = proj * look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let planar = proj * look_at_mat4(Vec3::new(0.0, 0.0, -20.0), Vec3::ZERO, Vec3::Y);
+        let mut manager = LightManager::new();
+        let id = manager.add_light(light_at(Vec3::new(0.0, 0.0, 5.0), 1.0));
+        manager.set_light_enabled(id, false);
+
+        let kept = kept_positions(&mut manager, &[main, planar]);
+
+        assert!(kept.is_empty(), "{kept:?}");
     }
 
     #[test]

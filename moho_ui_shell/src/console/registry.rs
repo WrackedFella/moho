@@ -53,6 +53,8 @@ pub enum EngineCommand {
     SsaoQuality(u8),
     /// Bloom level: 0=Off, 1=Low, 2=High.
     BloomQuality(u8),
+    /// Mirror detail: 0=Off, 1=Half, 2=Full.
+    MirrorQuality(u8),
     /// Auto-exposure on or off.
     AutoExposure(bool),
     /// Tone-map curve on or off, for this session only.
@@ -424,6 +426,45 @@ mod tests {
     }
 
     #[test]
+    fn r_mirror_quality_parses_0_to_2_and_refuses_3() {
+        for level in 0..=2u8 {
+            let (engine, game, printed) = run_line(&format!("r_mirror_quality {level}"));
+
+            assert_eq!(
+                engine,
+                [EngineCommand::MirrorQuality(level)],
+                "level {level}"
+            );
+            assert!(game.is_empty(), "level {level}");
+            assert_eq!(printed.len(), 1, "level {level}: {printed:?}");
+        }
+        for line in [
+            "r_mirror_quality 3",
+            "r_mirror_quality x",
+            "r_mirror_quality -1",
+            "r_mirror_quality 1.5",
+            "r_mirror_quality",
+        ] {
+            let (engine, game, printed) = run_line(line);
+
+            assert!(engine.is_empty(), "{line}: {engine:?}");
+            assert!(game.is_empty(), "{line}");
+            assert_eq!(printed.len(), 1, "{line}: {printed:?}");
+        }
+        let (_, _, usage) = run_line("r_mirror_quality");
+        assert!(
+            usage[0].starts_with("Usage: r_mirror_quality <0-2>"),
+            "{usage:?}"
+        );
+        assert!(
+            usage[0].contains("0=Off")
+                && usage[0].contains("1=Half")
+                && usage[0].contains("2=Full"),
+            "the usage names the levels: {usage:?}"
+        );
+    }
+
+    #[test]
     fn r_auto_exposure_parses_0_and_1_and_refuses_2() {
         for (line, expected) in [
             ("r_auto_exposure 0", EngineCommand::AutoExposure(false)),
@@ -532,12 +573,13 @@ mod tests {
         console.submit("help");
 
         let help = help_lines(&console);
-        assert_eq!(help.len(), 11, "{help:?}");
+        assert_eq!(help.len(), 12, "{help:?}");
         for prefix in [
             "  r_debug_view <0-8> - ",
             "  r_shadow_quality <0-4> - ",
             "  r_ssao_quality <0-4> - ",
             "  r_bloom <0-2> - ",
+            "  r_mirror_quality <0-2> - ",
             "  r_auto_exposure <0-1> - ",
             "  r_tonemap <0|1> - ",
             "  audio_cue <path> <x> <y> <z> [volume] - ",
@@ -549,7 +591,7 @@ mod tests {
             );
         }
         assert_eq!(
-            help[10], "  tgm [0|1] - toggle god mode",
+            help[11], "  tgm [0|1] - toggle god mode",
             "game rows stay last"
         );
     }
@@ -561,6 +603,7 @@ mod tests {
             "r_shadow_quality",
             "r_ssao_quality",
             "r_bloom",
+            "r_mirror_quality",
             "audio_cue",
         ] {
             let (mut console, _) = Console::<Cmd>::new(&std::collections::BTreeMap::new());

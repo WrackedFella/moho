@@ -574,7 +574,7 @@ impl<'a> Renderer<'a> {
         }
 
         let view_proj = proj_mat * view_mat;
-        self.light_manager.cull_lights(&view_proj);
+        self.light_manager.cull_lights(&[view_proj]);
         self.light_manager.update_gpu_data();
         self.queue.write_buffer(
             &self.dynamic_lights_buffer,

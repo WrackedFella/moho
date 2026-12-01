@@ -1,6 +1,7 @@
 use glam::Vec3;
 use moho_render_api::{
-    InstanceGpu, MaterialGpu, MaterialKey, RenderMaterial, Renderable, WorldMesh, WorldMeshId,
+    InstanceGpu, MaterialGpu, MaterialKey, ReflectiveKind, ReflectivePlane, ReflectivePlaneId,
+    RenderMaterial, Renderable, WorldMesh, WorldMeshId,
 };
 use moho_renderer::RendererBackend;
 
@@ -63,12 +64,18 @@ struct MockRenderer {
     /// Each `enqueue_shadow_only_draw` call as `(mesh handle, instances)`.
     pub shadow_only: Vec<(u32, Vec<InstanceGpu>)>,
     pub uploads: u32,
+    /// Every `enqueue_draw`, `enqueue_reflective_planes` and `submit_frame` call, in order.
+    pub frame_log: Vec<&'static str>,
+    /// Each `enqueue_reflective_planes` call's planes.
+    pub planes: Vec<Vec<ReflectivePlane>>,
     next_handle: u32,
 }
 
 impl MockRenderer {
     fn new() -> Self {
         Self {
+            frame_log: Vec::new(),
+            planes: Vec::new(),
             renders: std::cell::RefCell::new(Vec::new()),
             drawn_handles: std::cell::RefCell::new(Vec::new()),
             enqueues: Vec::new(),
@@ -126,7 +133,12 @@ impl RendererBackend for MockRenderer {
     ) -> Result<(), moho_renderer::FrameError> {
         Ok(())
     }
+    fn enqueue_reflective_planes(&mut self, planes: &[ReflectivePlane]) {
+        self.frame_log.push("planes");
+        self.planes.push(planes.to_vec());
+    }
     fn enqueue_draw(&mut self, mesh: u32, instances: &[moho_renderer::InstanceGpu]) {
+        self.frame_log.push("draw");
         self.enqueues.push((false, mesh, instances.to_vec()));
         self.drawn_handles.borrow_mut().push(mesh);
         self.renders
@@ -139,7 +151,9 @@ impl RendererBackend for MockRenderer {
     fn enqueue_shadow_only_draw(&mut self, mesh: u32, instances: &[moho_renderer::InstanceGpu]) {
         self.shadow_only.push((mesh, instances.to_vec()));
     }
-    fn submit_frame(&mut self) {}
+    fn submit_frame(&mut self) {
+        self.frame_log.push("submit");
+    }
     fn set_materials(&mut self, _materials: &[MaterialGpu]) {}
 }
 
@@ -572,4 +586,68 @@ fn interleaved_shadow_only_placements_enqueue_per_id_in_id_then_call_order() {
             (FIRST_UPLOAD_HANDLE + 1, vec![(1.0, 0), (3.0, 0)]),
         ]
     );
+}
+
+fn mirror_at(x: f32) -> ReflectivePlane {
+    ReflectivePlane {
+        kind: ReflectiveKind::Mirror,
+        origin: Vec3::new(x, 1.0, -5.0),
+        normal: Vec3::Z,
+        up: Vec3::Y,
+        half_extents: [1.0, 1.0],
+    }
+}
+
+#[test]
+fn reflective_planes_are_enqueued_before_submit() {
+    let mut scene = moho_renderer::Scene::new();
+    let mut mock = MockRenderer::new();
+    let sphere_handle = mock.register_mesh(&[[0.0f32; 3]]);
+    let cube_handle = mock.register_mesh(&[[0.0f32; 3]]);
+    scene
+        .world_meshes_mut()
+        .upsert(WorldMeshId(42), box_mesh(), 0);
+    scene
+        .reflective_planes_mut()
+        .upsert(ReflectivePlaneId(7), mirror_at(7.0));
+    scene
+        .reflective_planes_mut()
+        .upsert(ReflectivePlaneId(3), mirror_at(3.0));
+    let mut render = |scene: &mut moho_renderer::Scene| {
+        scene
+            .render::<Prop, Prop>(&mut mock, &[], &[], sphere_handle, cube_handle, camera())
+            .expect("mock renderer's begin_frame always succeeds");
+    };
+
+    render(&mut scene);
+    render(&mut scene);
+    scene.reflective_planes_mut().remove(ReflectivePlaneId(7));
+    render(&mut scene);
+
+    let xs: Vec<Vec<f32>> = mock
+        .planes
+        .iter()
+        .map(|frame| frame.iter().map(|p| p.origin.x).collect())
+        .collect();
+    assert_eq!(
+        xs,
+        vec![vec![3.0, 7.0], vec![3.0, 7.0], vec![3.0]],
+        "every frame carries the declared planes in id order, until removed"
+    );
+    let frames: Vec<&[&str]> = mock.frame_log.split_inclusive(|e| *e == "submit").collect();
+    assert_eq!(frames.len(), 3, "log = {:?}", mock.frame_log);
+    for (n, frame) in frames.iter().enumerate() {
+        let planes = frame.iter().position(|e| *e == "planes");
+        let last_draw = frame.iter().rposition(|e| *e == "draw");
+        let submit = frame.iter().position(|e| *e == "submit");
+        assert!(
+            planes.is_some() && last_draw < planes && planes < submit,
+            "frame {n}: planes arrive after the last draw and before submit, got {frame:?}"
+        );
+        assert_eq!(
+            frame.iter().filter(|e| **e == "planes").count(),
+            1,
+            "frame {n}: planes are enqueued once per frame"
+        );
+    }
 }

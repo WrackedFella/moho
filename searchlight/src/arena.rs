@@ -7,7 +7,7 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
-use moho_render_api::{WorldMesh, WorldMeshId};
+use moho_render_api::{ReflectivePlane, WorldMesh, WorldMeshId};
 use searchlight_rules::prelude::*;
 
 use crate::control::ControlAction;
@@ -64,6 +64,10 @@ pub enum ArenaError {
         "level control `{marker}` needs an `action` on the list, and a give an `item` and a positive `count`"
     )]
     BadControl { marker: String },
+    /// A `mirror_NN` marker has no `width` or `height` extra, one that is not a positive
+    /// number, or a pose the engine refuses.
+    #[error("level mirror `{marker}` needs a positive numeric `width` and `height`")]
+    BadMirror { marker: String },
 }
 
 /// The level's markers, grouped by kind. Within a kind, markers keep file order.
@@ -83,6 +87,8 @@ pub struct ArenaMarkers {
     pub controls: Vec<LevelMarker>,
     /// `menu_camera_NN`: views the main menu shows; optional.
     pub menu_cameras: Vec<LevelMarker>,
+    /// `mirror_NN`: flat mirrors the engine draws the room reflected in; optional.
+    pub mirrors: Vec<LevelMarker>,
 }
 
 impl ArenaMarkers {
@@ -148,6 +154,7 @@ impl ArenaMarkers {
             covers,
             controls,
             menu_cameras,
+            mirrors: Vec::new(),
         })
     }
 }
@@ -248,6 +255,8 @@ pub struct Arena {
     pub controls: Vec<ArenaControl>,
     /// The views the main menu cuts between, in suffix order.
     pub menu_cameras: Vec<MenuCamera>,
+    /// The mirrors, in file order; an index is the plane's id.
+    pub mirrors: Vec<ReflectivePlane>,
     /// Where an enemy of [`nav_profile`] size can walk.
     pub nav: Arc<NavMesh>,
     /// Whether the navmesh could not be built and `nav` is empty (levels without enemy spawns only).
@@ -345,6 +354,7 @@ impl Arena {
             covers: positions(&markers.covers),
             controls,
             menu_cameras: markers.menu_cameras(),
+            mirrors: Vec::new(),
         })
     }
 
@@ -485,6 +495,7 @@ mod tests {
     use glam::{Quat, Vec3};
     use moho_level::LevelMesh;
     use moho_physics::RayQuery;
+    use moho_render_api::ReflectiveKind;
 
     use super::*;
     use crate::tag::SurfaceTag;
@@ -1562,6 +1573,200 @@ mod tests {
         let arena = Arena::from_level(&level, &markers).expect("the proving ground builds");
 
         assert!(arena.menu_cameras.is_empty());
+    }
+
+    /// A `mirror_NN` marker at `position` turned by `rotation`, with a `width` and `height`
+    /// extra where given.
+    fn mirror_marker(
+        name: &str,
+        position: Vec3,
+        rotation: Quat,
+        width: Option<&str>,
+        height: Option<&str>,
+    ) -> LevelMarker {
+        let mut mirror = marker(name, position);
+        mirror.rotation = rotation;
+        for (key, value) in [("width", width), ("height", height)] {
+            if let Some(value) = value {
+                mirror.properties.insert(key.to_owned(), value.to_owned());
+            }
+        }
+        mirror
+    }
+
+    /// A 20 m floor, a player spawn and the given mirror markers.
+    fn mirror_level(mirrors: Vec<LevelMarker>) -> Level {
+        let mut level = control_level(&[]);
+        level.markers.extend(mirrors);
+        level
+    }
+
+    fn assert_plane(plane: &ReflectivePlane, origin: Vec3, normal: Vec3, up: Vec3, half: [f32; 2]) {
+        assert_eq!(plane.kind, ReflectiveKind::Mirror);
+        assert_close(plane.origin, origin, "origin");
+        assert_close(plane.normal, normal, "normal");
+        assert_close(plane.up, up, "up");
+        assert!(
+            (plane.half_extents[0] - half[0]).abs() < 1e-5
+                && (plane.half_extents[1] - half[1]).abs() < 1e-5,
+            "half extents {:?} are not {half:?}",
+            plane.half_extents
+        );
+    }
+
+    #[test]
+    fn mirror_markers_are_sorted_into_their_own_kind() {
+        let level = mirror_level(vec![
+            mirror_marker("mirror_01", Vec3::X, Quat::IDENTITY, Some("1"), Some("1")),
+            mirror_marker("mirror_02", Vec3::Y, Quat::IDENTITY, Some("1"), Some("1")),
+        ]);
+
+        let markers = ArenaMarkers::from_level(&level).expect("a valid marker set");
+
+        let names: Vec<&str> = markers.mirrors.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["mirror_01", "mirror_02"]);
+        assert_eq!(markers.dummies.len(), 1, "no mirror is a dummy");
+        assert!(markers.controls.is_empty());
+    }
+
+    #[test]
+    fn a_mirror_marker_becomes_a_plane_from_its_pose_and_size() {
+        let level = mirror_level(vec![
+            mirror_marker(
+                "mirror_01",
+                Vec3::new(1.0, 2.0, 3.0),
+                Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                Some("4.0"),
+                Some("3.0"),
+            ),
+            mirror_marker(
+                "mirror_02",
+                Vec3::new(-2.0, 1.0, 0.5),
+                Quat::from_rotation_y(std::f32::consts::PI),
+                Some("1.0"),
+                Some("0.5"),
+            ),
+        ]);
+
+        let arena = build(&level).expect("both mirrors are sized");
+
+        assert_eq!(arena.mirrors.len(), 2);
+        assert_plane(
+            &arena.mirrors[0],
+            Vec3::new(1.0, 2.0, 3.0),
+            Vec3::X,
+            Vec3::Y,
+            [2.0, 1.5],
+        );
+        assert_plane(
+            &arena.mirrors[1],
+            Vec3::new(-2.0, 1.0, 0.5),
+            Vec3::NEG_Z,
+            Vec3::Y,
+            [0.5, 0.25],
+        );
+    }
+
+    #[test]
+    fn a_pitched_mirror_takes_its_up_from_the_marker_rotation() {
+        let level = mirror_level(vec![mirror_marker(
+            "mirror_01",
+            Vec3::new(0.0, 3.0, 0.0),
+            Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+            Some("2.0"),
+            Some("2.0"),
+        )]);
+
+        let arena = build(&level).expect("the mirror is sized");
+
+        assert_plane(
+            &arena.mirrors[0],
+            Vec3::new(0.0, 3.0, 0.0),
+            Vec3::Y,
+            Vec3::NEG_Z,
+            [1.0, 1.0],
+        );
+    }
+
+    #[test]
+    fn a_mirror_without_a_size_is_an_error_naming_it() {
+        let cases = [
+            ("no width", None, Some("3.0")),
+            ("no height", Some("5.0"), None),
+            ("no size", None, None),
+            ("text width", Some("wide"), Some("3.0")),
+            ("text height", Some("5.0"), Some("tall")),
+            ("zero width", Some("0"), Some("3.0")),
+            ("negative height", Some("5.0"), Some("-3.0")),
+            ("not a number", Some("NaN"), Some("3.0")),
+        ];
+        for (what, width, height) in cases {
+            let level = mirror_level(vec![
+                mirror_marker(
+                    "mirror_01",
+                    Vec3::new(1.0, 2.0, 3.0),
+                    Quat::IDENTITY,
+                    Some("5.0"),
+                    Some("3.0"),
+                ),
+                mirror_marker(
+                    "mirror_02",
+                    Vec3::new(1.0, 2.0, 6.0),
+                    Quat::IDENTITY,
+                    width,
+                    height,
+                ),
+            ]);
+
+            let error = refusal(&level);
+
+            assert!(
+                matches!(&error, ArenaError::BadMirror { marker } if marker == "mirror_02"),
+                "{what}: {error:?}"
+            );
+            assert!(error.to_string().contains("mirror_02"), "{what}: {error}");
+        }
+    }
+
+    #[test]
+    fn the_shipped_arena_has_a_mirror_on_a_screen_wall() {
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+
+        assert_eq!(arena.mirrors.len(), 1, "one test mirror");
+        let mirror = &arena.mirrors[0];
+        assert_plane(
+            mirror,
+            Vec3::new(3.5, 2.0, 11.74),
+            Vec3::NEG_Z,
+            Vec3::Y,
+            [2.5, 1.5],
+        );
+        let to_player = arena.player_spawn - mirror.origin;
+        assert!(
+            mirror.normal.dot(to_player) > 0.0,
+            "the mirror faces the player spawn"
+        );
+        let world = arena.physics_world();
+        let behind = |at: Vec3| {
+            world.cast_ray(&RayQuery {
+                origin: at,
+                direction: -mirror.normal,
+                max_distance: 1.0,
+                ignore: None,
+            })
+        };
+        for (what, at) in std::iter::once(("centre", mirror.origin))
+            .chain(mirror.corners().into_iter().map(|c| ("corner", c)))
+        {
+            let hit = behind(at).unwrap_or_else(|| panic!("{what} {at:?}: no wall behind"));
+            assert!(
+                (hit.distance - 0.01).abs() < 2e-3,
+                "{what} {at:?}: the wall is {} m behind, not 1 cm",
+                hit.distance
+            );
+            assert_eq!(SurfaceTag::try_from(hit.tag), Ok(SurfaceTag::World));
+        }
     }
 
     #[test]

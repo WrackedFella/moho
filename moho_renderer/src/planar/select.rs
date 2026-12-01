@@ -1,0 +1,178 @@
+//! Which reflective planes get a planar pass this frame.
+
+use super::MirrorQuality;
+use glam::{Mat4, Vec3};
+use moho_render_api::ReflectivePlane;
+
+/// The most planar passes a frame draws.
+pub(crate) const MAX_PLANAR_PASSES: usize = 2;
+
+/// Indices into `planes` of the mirrors to draw a planar pass for, nearest `origin` to `eye`
+/// first, at most [`MAX_PLANAR_PASSES`].
+///
+/// A plane qualifies when the camera is in front of it (`dot(normal, eye - origin) > 0`)
+/// and its rectangle is not wholly outside the frustum `view_proj` describes (all four
+/// corners outside one frustum side). Quality Off selects none.
+pub(crate) fn select_planes(
+    planes: &[ReflectivePlane],
+    eye: Vec3,
+    view_proj: Mat4,
+    quality: MirrorQuality,
+) -> Vec<usize> {
+    let _ = (eye, view_proj, quality);
+    (0..planes.len()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::camera::rh::view::look_at_mat4;
+    use moho_render_api::{Lens, ReflectiveKind};
+
+    const EYE: Vec3 = Vec3::new(0.0, 1.7, 0.0);
+
+    fn view_proj() -> Mat4 {
+        let lens = Lens {
+            vertical_fov: 75.0_f32.to_radians(),
+            near: 0.05,
+        };
+        lens.projection(16.0 / 9.0) * look_at_mat4(EYE, EYE + Vec3::NEG_Z, Vec3::Y)
+    }
+
+    /// A wall mirror `distance` metres ahead of the camera (on its -z side) and `x` to the
+    /// right, facing `normal` (+z faces the camera).
+    fn wall(x: f32, distance: f32, normal: Vec3, half_extents: [f32; 2]) -> ReflectivePlane {
+        ReflectivePlane {
+            kind: ReflectiveKind::Mirror,
+            origin: Vec3::new(x, 1.7, -distance),
+            normal,
+            up: Vec3::Y,
+            half_extents,
+        }
+    }
+
+    fn facing_camera(x: f32, distance: f32) -> ReflectivePlane {
+        wall(x, distance, Vec3::Z, [1.0, 1.0])
+    }
+
+    fn select(planes: &[ReflectivePlane], quality: MirrorQuality) -> Vec<usize> {
+        select_planes(planes, EYE, view_proj(), quality)
+    }
+
+    #[test]
+    fn a_plane_facing_away_is_skipped() {
+        let planes = [
+            wall(0.0, 10.0, Vec3::NEG_Z, [1.0, 1.0]),
+            facing_camera(0.0, 12.0),
+        ];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(selected, vec![1], "only the plane facing the camera");
+    }
+
+    #[test]
+    fn a_plane_edge_on_to_the_camera_is_skipped() {
+        let sideways = ReflectivePlane {
+            kind: ReflectiveKind::Mirror,
+            origin: Vec3::new(0.0, 1.7, -10.0),
+            normal: Vec3::X,
+            up: Vec3::Y,
+            half_extents: [1.0, 1.0],
+        };
+        let planes = [sideways, facing_camera(0.0, 12.0)];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(
+            selected,
+            vec![1],
+            "the camera is level with the first plane's side"
+        );
+    }
+
+    #[test]
+    fn a_plane_outside_the_frustum_is_skipped() {
+        let planes = [
+            facing_camera(500.0, 10.0),
+            facing_camera(0.0, 10.0),
+            wall(0.0, -10.0, Vec3::NEG_Z, [1.0, 1.0]),
+            ReflectivePlane {
+                origin: Vec3::new(0.0, 300.0, -10.0),
+                ..facing_camera(0.0, 10.0)
+            },
+        ];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(
+            selected,
+            vec![1],
+            "off to the side, behind the camera and far overhead are all skipped"
+        );
+    }
+
+    #[test]
+    fn a_plane_straddling_the_frustum_edge_is_selected() {
+        // The view is about 13.6 m half-wide at 10 m; the plane runs 12.6 to 14.6 m.
+        let planes = [facing_camera(13.6, 10.0)];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(
+            selected,
+            vec![0],
+            "its left corners are inside, its right ones outside"
+        );
+    }
+
+    #[test]
+    fn a_plane_larger_than_the_view_is_selected() {
+        let planes = [wall(0.0, 10.0, Vec3::Z, [200.0, 200.0])];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(
+            selected,
+            vec![0],
+            "every corner is outside, yet the plane fills the view"
+        );
+    }
+
+    #[test]
+    fn nearest_planes_win_past_the_cap() {
+        let planes = [
+            facing_camera(0.0, 40.0),
+            facing_camera(0.0, 10.0),
+            facing_camera(0.0, 30.0),
+            facing_camera(0.0, 20.0),
+        ];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(MAX_PLANAR_PASSES, 2);
+        assert_eq!(selected, vec![1, 3], "the 10 m plane, then the 20 m one");
+    }
+
+    #[test]
+    fn fewer_planes_than_the_cap_are_all_selected_nearest_first() {
+        let planes = [facing_camera(0.0, 25.0), facing_camera(0.0, 5.0)];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(selected, vec![1, 0]);
+    }
+
+    #[test]
+    fn quality_off_selects_nothing() {
+        let planes = [facing_camera(0.0, 10.0), facing_camera(0.0, 20.0)];
+
+        let full = select(&planes, MirrorQuality::Full);
+        let half = select(&planes, MirrorQuality::Half);
+        let off = select(&planes, MirrorQuality::Off);
+
+        assert_eq!(full, vec![0, 1]);
+        assert_eq!(half, vec![0, 1]);
+        assert!(off.is_empty(), "{off:?}");
+    }
+}

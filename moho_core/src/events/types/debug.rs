@@ -38,6 +38,9 @@ pub enum DebugEvent {
     /// Set bloom quality: 0=Off, 1=Low, 2=High
     SetBloomQuality { quality: u32 },
 
+    /// Set mirror quality: 0=Off, 1=Half, 2=Full
+    SetMirrorQuality { quality: u32 },
+
     /// Turn auto-exposure on or off
     SetAutoExposure { on: bool },
 
