@@ -301,7 +301,7 @@ impl App {
             self.apply_pending_render(r);
             r.all_lights_as_descs()
         });
-        // With no world loaded the save is skipped, so there is nothing to account for.
+        // No world loaded means the save was skipped, not done: don't reset the schedule.
         let world_loaded = self.generation.last_spec.is_some();
         match self.auto_save_on_shutdown(clock, &lights) {
             Ok(()) if world_loaded => self.autosave_schedule.saved(),
