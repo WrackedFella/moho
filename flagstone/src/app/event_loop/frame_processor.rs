@@ -109,6 +109,9 @@ impl FrameProcessor {
         use flagstone_game::jobs::{self, JobAction, Pose};
         use flagstone_game::pawn::{MINE_REACH, PawnId};
 
+        if app.pawn.job == jobs::Job::Idle && app.colony.marks.iter().next().is_none() {
+            return;
+        }
         let Some(state) = app
             .physics
             .player
@@ -158,7 +161,11 @@ impl FrameProcessor {
                     app.pawn
                         .dig(light_system.grid_mut(), pose.eye, direction, MINE_REACH);
                 app.pawn.job = jobs::Job::Idle;
-                app.colony.marks.release(block.to_array());
+                // A removal drops the mark on the block it removed; the mark this job held
+                // stays, free, when the dig hit nothing or another block.
+                if outcome.is_none_or(|dug| dug.block_pos != block) {
+                    app.colony.marks.release(block.to_array());
+                }
                 let Some(outcome) = outcome else {
                     tracing::debug!(?block, "Pawn dig found nothing in reach");
                     return;

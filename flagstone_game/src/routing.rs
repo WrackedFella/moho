@@ -48,24 +48,24 @@ pub fn route(
         .find(|&cell| standable(grid, cell))?;
     let heuristic = |cell: BlockPos| (cell.x - toward.x).abs() + (cell.z - toward.z).abs();
 
-    // Each node is a cell, its cost so far and the node it was reached from; a node's index
-    // is its insertion order.
-    let mut nodes: Vec<(BlockPos, i32, Option<usize>)> = vec![(start, 0, None)];
+    // Each node is a cell and the node it was reached from; a node's index is its insertion
+    // order.
+    let mut nodes: Vec<(BlockPos, Option<usize>)> = vec![(start, None)];
     let mut best_cost: HashMap<BlockPos, i32> = HashMap::from([(start, 0)]);
     let mut open = BinaryHeap::from([Reverse((heuristic(start), 0, 0usize))]);
     let mut expanded = 0;
 
     while let Some(Reverse((_, cost, index))) = open.pop() {
-        let (cell, _, _) = nodes[index];
+        let (cell, _) = nodes[index];
         if best_cost.get(&cell).is_some_and(|&best| cost > best) {
             continue;
         }
         if is_goal(cell) {
             let mut path = vec![cell];
-            let mut at = nodes[index].2;
+            let mut at = nodes[index].1;
             while let Some(parent) = at {
                 path.push(nodes[parent].0);
-                at = nodes[parent].2;
+                at = nodes[parent].1;
             }
             path.reverse();
             return Some(path);
@@ -80,7 +80,7 @@ pub fn route(
                 continue;
             }
             best_cost.insert(next, next_cost);
-            nodes.push((next, next_cost, Some(index)));
+            nodes.push((next, Some(index)));
             open.push(Reverse((
                 next_cost + heuristic(next),
                 next_cost,

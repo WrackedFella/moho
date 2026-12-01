@@ -64,6 +64,11 @@ impl MineMarks {
         self.marks.remove(&pos);
     }
 
+    /// The pawn holding the mark on `pos`; `None` when the block is unmarked or the mark is free.
+    pub fn claimed_by(&self, pos: [i32; 3]) -> Option<PawnId> {
+        self.marks.get(&pos).and_then(|mark| mark.claimed_by)
+    }
+
     /// Gives the mark on `pos` to `pawn`. `false`, changing nothing, when the block is not
     /// marked or another pawn already holds it.
     pub fn claim(&mut self, pos: [i32; 3], pawn: PawnId) -> bool {

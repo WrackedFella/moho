@@ -138,10 +138,7 @@ pub fn step(
     else {
         return JobAction::Wait;
     };
-    let held = marks
-        .iter()
-        .any(|(pos, state)| pos == mark && state.claimed_by == Some(id));
-    if !held {
+    if marks.claimed_by(mark) != Some(id) {
         return JobAction::Wait;
     }
     if !has_exposed_face(grid, BlockPos::from_array(mark)) {
@@ -250,19 +247,22 @@ const FACES: [BlockPos; 6] = [
 
 /// A solid block with air against at least one face: one a pawn can dig.
 fn has_exposed_face(grid: &VoxelGrid, block: BlockPos) -> bool {
-    grid.is_solid_at(block) && FACES.iter().any(|&face| !grid.is_solid_at(block + face))
+    exposed_faces(grid, block).next().is_some()
+}
+
+/// The centres of the faces of the solid block at `block` that have air against them.
+fn exposed_faces(grid: &VoxelGrid, block: BlockPos) -> impl Iterator<Item = Vec3> {
+    let centre = block.as_vec3() + Vec3::splat(0.5);
+    let solid = grid.is_solid_at(block);
+    FACES
+        .into_iter()
+        .filter(move |&face| solid && !grid.is_solid_at(block + face))
+        .map(move |face| centre + face.as_vec3() * 0.5)
 }
 
 /// The centre of the face of `block` nearest `eye` that has air against it.
 fn nearest_exposed_face(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
-    if !grid.is_solid_at(block) {
-        return None;
-    }
-    let centre = block.as_vec3() + Vec3::splat(0.5);
-    FACES
-        .iter()
-        .filter(|&&face| !grid.is_solid_at(block + face))
-        .map(|&face| centre + face.as_vec3() * 0.5)
+    exposed_faces(grid, block)
         .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
 }
 
