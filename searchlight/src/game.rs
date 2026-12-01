@@ -15296,7 +15296,7 @@ mod enemy_body_tests {
             self.skins.insert(mesh);
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(&mut self, _camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
+        fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), FrameError> {
             self.skinned.clear();
             self.placed.clear();
             self.placed_meshes.clear();
