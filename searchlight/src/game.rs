@@ -13053,6 +13053,88 @@ mod tests {
         assert!(up(view).abs_diff_eq(up(first_view), 1e-4), "the same roll");
     }
 
+    #[test]
+    fn the_observer_command_prints_its_state_each_time() {
+        let (mut game, _) = observer_game(&[]);
+
+        run_observer(&mut game);
+        let after_on = console_lines(&game);
+        run_observer(&mut game);
+        let after_off = console_lines(&game);
+
+        assert_eq!(after_on.last().map(String::as_str), Some("Observer: on"));
+        assert_eq!(after_off.last().map(String::as_str), Some("Observer: off"));
+    }
+
+    #[test]
+    fn the_observer_body_is_pitched_and_leaned_like_the_first_person_body() {
+        let (mut game, models) = observer_game(&[]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        let look_down_leaning = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                pitch_delta: -0.5,
+                ..moho_physics::CharacterCommand::default()
+            },
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &look_down_leaning);
+        }
+        let hold = SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &hold);
+        }
+        assert!(game.sim().player_lean().amount() > 0.99);
+        run_observer(&mut game);
+        let mut renderer = HeldRenderer::default();
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let forward = camera_forward(&renderer);
+        let sim = game.sim();
+        let drawn = Drawn {
+            yaw: forward.x.atan2(forward.z),
+            pitch: forward.y.clamp(-1.0, 1.0).asin(),
+            eye: camera_eye(&renderer),
+            feet: Vec3::ZERO,
+            lean: sim.player_lean(),
+        };
+        assert!(drawn.pitch < -0.3, "the player looks down: {}", drawn.pitch);
+        let animator = sim.player_animator().expect("the player animates");
+        let nodes = crate::fp_body::drawn_nodes(
+            &models.full_body,
+            animator,
+            &drawn,
+            sim.held_body_tuning(),
+            &sim.lean_view_tuning(),
+        );
+        let skin = &models.full_body.skins()[0];
+        assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.full_body));
+        for draw in &renderer.skinned {
+            assert_eq!(draw.palette.len(), skin.joints.len());
+            for ((&node, inverse_bind), rows) in skin
+                .joints
+                .iter()
+                .zip(&skin.inverse_binds)
+                .zip(&draw.palette)
+            {
+                assert!(
+                    rows_to_affine(rows).abs_diff_eq(nodes[node] * *inverse_bind, 1e-3),
+                    "joint node {node} is not the pitched and leaned pose"
+                );
+            }
+            assert!(
+                !palette_is_pose_of(&models.full_body, draw, animator),
+                "the palette is the animator's raw pose"
+            );
+        }
+    }
+
     /// Whether each skinned draw of the frame is the observer's full body (at the unpinned
     /// root) and not the first-person body, as `(full body draws, other draws)`.
     fn body_sets(game: &SearchlightGame, renderer: &HeldRenderer) -> (usize, usize) {
