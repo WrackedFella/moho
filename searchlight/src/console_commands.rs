@@ -35,13 +35,36 @@ pub enum SimpleArg {
 }
 
 /// Parses `simple [0|1]`; no argument toggles.
-pub fn parse_simple(_args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    todo!("console_commands::parse_simple")
+pub fn parse_simple(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        [] => Ok((ConsoleCommand::Simple(SimpleArg::Toggle), String::new())),
+        ["1"] => Ok((
+            ConsoleCommand::Simple(SimpleArg::Set(true)),
+            "Simple: on".to_owned(),
+        )),
+        ["0"] => Ok((
+            ConsoleCommand::Simple(SimpleArg::Set(false)),
+            "Simple: off".to_owned(),
+        )),
+        _ => Err("Usage: simple [0|1]".to_owned()),
+    }
 }
 
 /// Parses `round_gravity <scale>`: a number from 0 to 1000.
-pub fn parse_round_gravity(_args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    todo!("console_commands::parse_round_gravity")
+pub fn parse_round_gravity(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    let usage = || "Usage: round_gravity <scale>".to_owned();
+    let [text] = args else {
+        return Err(usage());
+    };
+    let scale = text
+        .parse::<f32>()
+        .ok()
+        .and_then(|value| GravityScale::new(value).ok())
+        .ok_or_else(usage)?;
+    Ok((
+        ConsoleCommand::RoundGravity(scale),
+        format!("Round gravity: {}", f32::from(scale)),
+    ))
 }
 
 /// Parses `tgm [0|1]`; no argument toggles.

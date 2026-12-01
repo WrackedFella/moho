@@ -35,20 +35,32 @@ pub struct Flight {
 impl Flight {
     /// A round leaving `origin` along `direction` (any length) at the muzzle velocity.
     #[must_use]
-    pub fn fired(_origin: Vec3, _direction: Vec3, _ballistics: &Ballistics) -> Self {
-        todo!("ballistics::Flight::fired")
+    pub fn fired(origin: Vec3, direction: Vec3, ballistics: &Ballistics) -> Self {
+        Self {
+            position: origin,
+            velocity: direction.normalize_or_zero() * ballistics.muzzle_velocity,
+        }
     }
 
-    /// The flight one `dt` later under `gravity` (m/s²).
+    /// The flight one `dt` later under `gravity` (m/s²): drag slows the round, gravity pulls
+    /// its vertical velocity down, then the new velocity moves it.
+    ///
+    /// Only correctly rounded IEEE operations are used, so a replay on one platform is exact.
     #[must_use]
-    pub fn step(&self, _ballistics: &Ballistics, _gravity: f32, _dt: f32) -> Self {
-        todo!("ballistics::Flight::step")
+    pub fn step(&self, ballistics: &Ballistics, gravity: f32, dt: f32) -> Self {
+        let keep = (1.0 - ballistics.drag * dt).max(0.0);
+        let mut velocity = self.velocity * keep;
+        velocity.y -= gravity * dt;
+        Self {
+            position: self.position + velocity * dt,
+            velocity,
+        }
     }
 
     /// Whether the round has slowed to [`MIN_SPEED`] or below.
     #[must_use]
     pub fn is_spent(&self) -> bool {
-        todo!("ballistics::Flight::is_spent")
+        self.velocity.length() <= MIN_SPEED
     }
 }
 
@@ -76,20 +88,25 @@ impl GravityScale {
     ///
     /// [`GravityScaleError::OutOfRange`] when `scale` is negative, not finite or above
     /// [`MAX_GRAVITY_SCALE`].
-    pub fn new(_scale: f32) -> Result<Self, GravityScaleError> {
-        todo!("ballistics::GravityScale::new")
+    pub fn new(scale: f32) -> Result<Self, GravityScaleError> {
+        if (0.0..=MAX_GRAVITY_SCALE).contains(&scale) {
+            Ok(Self(scale))
+        } else {
+            Err(GravityScaleError::OutOfRange { value: scale })
+        }
     }
 
     /// The gravity in m/s² a round feels at this scale.
     #[must_use]
     pub fn gravity(self) -> f32 {
-        todo!("ballistics::GravityScale::gravity")
+        STANDARD_GRAVITY * self.0
     }
 }
 
 impl Default for GravityScale {
+    /// Standard gravity: a derived default would be 0, which switches drop off.
     fn default() -> Self {
-        Self(0.0)
+        Self(1.0)
     }
 }
 
@@ -118,21 +135,34 @@ pub struct FlightBounds {
 
 impl FlightBounds {
     /// The box around `points`, grown by `margin` metres on every side.
+    ///
+    /// With no points the box is the margin around the origin.
     #[must_use]
-    pub fn around(_points: impl IntoIterator<Item = Vec3>, _margin: f32) -> Self {
-        todo!("ballistics::FlightBounds::around")
+    pub fn around(points: impl IntoIterator<Item = Vec3>, margin: f32) -> Self {
+        let (min, max) = points
+            .into_iter()
+            .fold(None, |bounds: Option<(Vec3, Vec3)>, point| {
+                Some(bounds.map_or((point, point), |(min, max)| {
+                    (min.min(point), max.max(point))
+                }))
+            })
+            .unwrap_or((Vec3::ZERO, Vec3::ZERO));
+        Self {
+            min: min - Vec3::splat(margin),
+            max: max + Vec3::splat(margin),
+        }
     }
 
     /// Whether `point` is inside the box or on its surface.
     #[must_use]
-    pub fn contains(&self, _point: Vec3) -> bool {
-        todo!("ballistics::FlightBounds::contains")
+    pub fn contains(&self, point: Vec3) -> bool {
+        point.cmpge(self.min).all() && point.cmple(self.max).all()
     }
 
     /// The length of the box diagonal.
     #[must_use]
     pub fn reach(&self) -> f32 {
-        todo!("ballistics::FlightBounds::reach")
+        (self.max - self.min).length()
     }
 }
 
