@@ -1089,4 +1089,136 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn the_stall_guard_fires_after_exactly_the_stall_ticks_without_progress() {
+        let mut guard = StallGuard::default();
+        guard.stalled(2.0);
+
+        for call in 1..STALL_TICKS {
+            assert!(!guard.stalled(2.0), "fired early at call {call}");
+        }
+
+        assert!(guard.stalled(2.0));
+    }
+
+    #[test]
+    fn progress_of_no_more_than_the_epsilon_does_not_count() {
+        let mut guard = StallGuard::default();
+        guard.stalled(1.0);
+        let barely = 1.0 - PROGRESS_EPSILON;
+
+        for call in 1..STALL_TICKS {
+            assert!(!guard.stalled(barely), "fired early at call {call}");
+        }
+
+        assert!(guard.stalled(barely), "the barely-closer distance reset it");
+    }
+
+    #[test]
+    fn steady_progress_never_stalls_the_guard() {
+        let mut guard = StallGuard::default();
+
+        for call in 0..1000 {
+            let distance = 100.0 - 0.01 * call as f32;
+            assert!(!guard.stalled(distance), "fired at call {call}");
+        }
+    }
+
+    #[test]
+    fn the_dig_aim_is_chosen_from_the_eye_height_above_the_feet() {
+        let mut grid = floor();
+        solid(&mut grid, 8, 1, 2);
+        let mut marks = marks_on(&[[8, 1, 2]]);
+        let (mut job, mut pawn) = (Job::default(), Pawn::default());
+        // An eye 1.15 m above feet at 1.5 is at 2.65, nearer the top face than the west
+        // one; below 2.5 the west face would be nearer.
+        let pose = Pose {
+            feet: Vec3::new(7.5, 1.5, 2.5),
+            yaw: 0.0,
+        };
+
+        let action = step(&mut job, &mut pawn, ID, pose, &mut marks, &grid);
+
+        assert_eq!(
+            action,
+            JobAction::Dig {
+                block: cell(8, 1, 2),
+                aim: Vec3::new(8.5, 2.0, 2.5)
+            }
+        );
+    }
+
+    #[test]
+    fn the_nearest_mark_is_measured_from_the_feet_in_every_direction() {
+        let rows = [
+            (
+                "nearer on the far side",
+                [4, 1, 10],
+                [13, 1, 10],
+                [13, 1, 10],
+            ),
+            ("nearer on the low side", [3, 1, 10], [8, 1, 10], [8, 1, 10]),
+            ("nearer in z", [10, 1, 3], [10, 1, 8], [10, 1, 8]),
+        ];
+
+        for (name, first, second, nearest) in rows {
+            let mut grid = ground(24);
+            solid(&mut grid, first[0], first[1], first[2]);
+            solid(&mut grid, second[0], second[1], second[2]);
+            let mut marks = marks_on(&[first, second]);
+            let (mut job, mut pawn) = (Job::default(), Pawn::default());
+
+            step(
+                &mut job,
+                &mut pawn,
+                ID,
+                standing(10, 1, 10),
+                &mut marks,
+                &grid,
+            );
+
+            assert_eq!(mine_target(&job), Some(nearest), "{name}");
+        }
+    }
+
+    #[test]
+    fn steer_aims_from_the_feet_whatever_the_quadrant() {
+        let most = most_per_tick();
+        let feet_rows = [
+            Vec3::new(5.0, 1.0, 5.0),
+            Vec3::new(-7.0, 1.0, -3.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        let bearings = [0.05_f32, -0.05, 0.3, -0.3, 1.2, -1.2, 2.0, -2.0, 3.0, -3.0];
+
+        for feet in feet_rows {
+            for bearing in bearings {
+                let to = feet + Vec3::new(bearing.sin() * 5.0, 0.0, bearing.cos() * 5.0);
+
+                let walk = steer(Pose { feet, yaw: 0.0 }, to);
+
+                assert!(
+                    (walk.yaw_delta - bearing.clamp(-most, most)).abs() < 1e-3,
+                    "feet {feet}, bearing {bearing}: turned {}",
+                    walk.yaw_delta
+                );
+                assert_eq!(
+                    walk.forward,
+                    f32::from(bearing.abs() <= FACING_LIMIT),
+                    "feet {feet}, bearing {bearing}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn steer_treats_a_target_under_a_tenth_of_a_millimetre_as_underfoot() {
+        let at_the_limit = steer(facing(0.0), Vec3::new(1e-4, 1.0, 0.0));
+        let under = steer(facing(0.0), Vec3::new(0.9e-4, 1.0, 0.0));
+
+        assert!(at_the_limit.yaw_delta > 0.0, "{at_the_limit:?}");
+        assert_eq!(under.yaw_delta, 0.0);
+        assert_eq!(under.forward, 0.0);
+    }
 }

@@ -291,6 +291,66 @@ mod tests {
     }
 
     #[test]
+    fn descending_needs_headroom() {
+        let open = ground_with_a_rise();
+        let mut low_ceiling = ground_with_a_rise();
+        for z in 0..SIZE {
+            solid(&mut low_ceiling, 5, 4, z);
+        }
+
+        let free = route_to(&open, cell(0, 1, 1), cell(7, 1, 1));
+        let blocked = route_to(&low_ceiling, cell(0, 1, 1), cell(7, 1, 1));
+
+        assert!(free.is_some(), "the rise descends without a ceiling");
+        assert_eq!(blocked, None, "no fourth air cell above the lower cell");
+    }
+
+    #[test]
+    fn the_node_budget_counts_expansions_exactly() {
+        let grid = flat_ground();
+        let (start, goal) = (cell(0, 1, 3), cell(7, 1, 3));
+
+        let seven = route(&grid, start, reaching(goal), goal, 7);
+        let six = route(&grid, start, reaching(goal), goal, 6);
+
+        assert_eq!(seven.map(|r| r.len()), Some(8), "seven expansions reach it");
+        assert_eq!(six, None, "six do not");
+    }
+
+    #[test]
+    fn a_corner_to_corner_search_expands_every_cell_of_the_ground() {
+        let grid = flat_ground();
+        let (start, goal) = (cell(0, 1, 0), cell(7, 1, 7));
+
+        let all = route(&grid, start, reaching(goal), goal, 63);
+        let one_short = route(&grid, start, reaching(goal), goal, 62);
+
+        assert_eq!(all.map(|r| r.len()), Some(15), "63 expansions reach it");
+        assert_eq!(
+            one_short, None,
+            "every cell on a shortest way is searched before the goal"
+        );
+    }
+
+    #[test]
+    fn equal_routes_are_told_apart_by_insertion_order() {
+        let grid = flat_ground();
+
+        let route = route_to(&grid, cell(0, 1, 0), cell(2, 1, 2));
+
+        assert_eq!(
+            route,
+            Some(vec![
+                cell(0, 1, 0),
+                cell(1, 1, 0),
+                cell(2, 1, 0),
+                cell(2, 1, 1),
+                cell(2, 1, 2),
+            ])
+        );
+    }
+
+    #[test]
     fn an_enclosed_goal_has_no_route() {
         let mut grid = flat_ground();
         for y in 1..=3 {
