@@ -241,7 +241,8 @@ impl<A: Action> ActionMap<A> {
             .iter()
             .enumerate()
             .filter(|&(_, &action)| action.states().contains(&state))
-            .fold(0, |mask, (index, _)| mask | 1 << index)
+            .map(|(index, _)| 1u64 << index)
+            .sum()
     }
 
     /// The actions whose bit is set in `live`.
@@ -491,15 +492,15 @@ impl<A: Action> ActionMap<A> {
             waiting.age = waiting.age.saturating_add(1);
         }
         let bindings = &self.bindings;
-        let live = self.live;
         let mut taps = 0;
         self.awaiting.retain(|&input, waiting| {
             if waiting.age < A::DOUBLE_TICKS {
                 return true;
             }
+            // `set_state` clears `awaiting`, so `waiting.live` is still within the live set.
             taps |= Self::actions_for_in(
                 bindings,
-                live & waiting.live,
+                waiting.live,
                 input,
                 waiting.modifiers,
                 Trigger::Press,
