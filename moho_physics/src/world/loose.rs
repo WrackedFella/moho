@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
+};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -296,15 +298,23 @@ impl PhysicsWorld {
             return;
         }
         let pull = self.gravity.length() * self.rest_slope.tan();
-        let rollers: Vec<(RigidBodyHandle, f32)> = self
-            .loose
-            .values()
-            .filter_map(|loose| Some((loose.body, loose.roll_radius?)))
-            .collect();
+        let min_alignment = self.rest_slope.cos();
 
-        for (handle, radius) in rollers {
+        for loose in self.loose.values() {
+            let Some(radius) = loose.roll_radius else {
+                continue;
+            };
+            let handle = loose.body;
             let body = &self.rigid_body_set[handle];
-            if body.is_sleeping() || !self.rests_on_near_flat_ground(handle, up) {
+            if body.is_sleeping()
+                || !Self::rests_on_near_flat_ground(
+                    &self.rigid_body_set,
+                    &self.narrow_phase,
+                    handle,
+                    up,
+                    min_alignment,
+                )
+            {
                 continue;
             }
             let axis = body.rotation() * Vec3::Y;
@@ -322,12 +332,18 @@ impl PhysicsWorld {
     }
 
     /// Whether the body touches ground within the rest slope of level and is not being pushed
-    /// out of an overlap deeper than [`DEEP_CONTACT`].
-    fn rests_on_near_flat_ground(&self, body: RigidBodyHandle, up: Vec3) -> bool {
-        let min_alignment = self.rest_slope.cos();
+    /// out of an overlap deeper than [`DEEP_CONTACT`]. A contact is near flat when its normal is
+    /// at least `min_alignment` (the cosine of the rest slope) along `up`.
+    fn rests_on_near_flat_ground(
+        bodies: &RigidBodySet,
+        narrow_phase: &NarrowPhase,
+        body: RigidBodyHandle,
+        up: Vec3,
+        min_alignment: f32,
+    ) -> bool {
         let mut on_ground = false;
-        for &collider in self.rigid_body_set[body].colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
+        for &collider in bodies[body].colliders() {
+            for pair in narrow_phase.contact_pairs_with(collider) {
                 // A manifold normal points from collider 1 to collider 2, so it points out of
                 // the body when the body is collider 1: flip it to point into the body.
                 let into_body_sign = if pair.collider1 == collider {
