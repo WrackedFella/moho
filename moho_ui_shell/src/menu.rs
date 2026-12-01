@@ -9,7 +9,7 @@ use moho_input::bindings::{ActionMode, Binding, Input, Modifiers, Trigger};
 use moho_input::key::{Key, MouseButton};
 
 use crate::key_bar::{KeyBarEntry, chosen, entry_rects, entry_text, modifiers_after};
-use crate::lists::{CellPaint, Corners, GridPos, ItemLists, ListId, OpenLists, RowRef};
+use crate::lists::{CellPaint, Corners, ItemLists, ListId, OpenLists, Place, RowRef};
 use crate::paint_role::{PaintRole, Palette};
 use crate::settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 use crate::text::{Anchor, ScreenText};
@@ -102,14 +102,15 @@ pub enum MenuEvent<A> {
     /// The player cleared `slot` of `action`.
     Cleared { action: A, slot: Slot },
     /// The player asked to move `item` from list `from` to list `to` of the open item lists.
-    /// `at` is the cell the item's top-left goes to when `to` is a grid, `None` on a rows list;
-    /// `from` and `to` differ unless `at` is `Some` (a move within one grid). The game applies or
+    /// `at` is where the item goes: the cell its top-left goes to when `to` is a grid, the slot
+    /// when `to` is a slots list, `None` on a rows list; `from` and `to` differ unless `at` is
+    /// `Some` (a move within one grid, or between two slots of one panel). The game applies or
     /// refuses the move and answers with [`MenuStack::set_lists`].
     MoveRequested {
         item: A,
         from: ListId,
         to: ListId,
-        at: Option<GridPos>,
+        at: Option<Place>,
     },
     /// The player picked `action` on the row `item` of list `list`. `target` is the second row
     /// the player picked, `Some` exactly when the action needs another row. The game applies or
@@ -940,17 +941,21 @@ impl<A> MenuStack<A> {
     /// in bar order; empty with no bar.
     pub(crate) fn bar_cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
         self.bar_boxes(size)
-            .map(|(rect, entry)| CellPaint {
-                rect,
-                clip: rect,
-                color: self.palette.color(if entry.greyed {
+            .map(|(rect, entry)| {
+                let color = self.palette.color(if entry.greyed {
                     PaintRole::KeyBarEntryGreyed
                 } else {
                     PaintRole::KeyBarEntry
-                }),
-                width: BAR_STROKE,
-                label: Some(entry_text(entry)),
-                corners: Corners::default(),
+                });
+                CellPaint {
+                    rect,
+                    clip: rect,
+                    color,
+                    text_color: color,
+                    width: BAR_STROKE,
+                    label: Some(entry_text(entry)),
+                    corners: Corners::default(),
+                }
             })
             .collect()
     }
@@ -5521,6 +5526,8 @@ mod tests {
                     item,
                     actions: vec![],
                     cell: None,
+                    slot: None,
+                    corners: crate::lists::Corners::default(),
                 })
                 .collect(),
         };
@@ -5674,6 +5681,8 @@ mod tests {
                     item: Act::Play,
                     actions: vec![action("Unload", Act::Quit), action("Load", Act::Settings)],
                     cell: None,
+                    slot: None,
+                    corners: crate::lists::Corners::default(),
                 }],
             }],
             back: Some(Act::Back),

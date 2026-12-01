@@ -16,6 +16,7 @@ use crate::paint_role::{PaintRole, Palette};
 use crate::text::{Anchor, ScreenText};
 
 mod grid;
+mod slots;
 
 use grid::Direction;
 
@@ -51,19 +52,52 @@ impl<A> Default for ItemLists<A> {
 pub struct ItemList<A> {
     pub id: ListId,
     pub title: String,
-    /// How the list draws its rows: one per line, or as boxes on a grid.
+    /// How the list draws its rows: one per line, as boxes on a grid, or in slots.
     pub layout: ListLayout,
     pub rows: Vec<ListRow<A>>,
 }
 
 /// How a list lays out its rows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum ListLayout {
     /// One row per line.
     #[default]
     Rows,
     /// Boxes over a grid `width` cells wide; a width of 0 lays out as 1.
     Grid { width: u16 },
+    /// A panel of parts placed in cells at the screen's grid pitch.
+    Slots { parts: Vec<PanelPart> },
+}
+
+/// One thing placed on a slots panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PanelPart {
+    Slot(SlotPlace),
+}
+
+/// A place that holds at most one item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlotPlace {
+    pub id: SlotId,
+    /// Its place and size in cells; sizes of 0 lay out as 1, as on a grid.
+    pub cell: GridCell,
+    /// Shown while no row names this slot.
+    pub empty: String,
+}
+
+/// The name of a slot on its panel; the game picks it and keeps it while the slot is shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SlotId(pub u32);
+
+/// Where a move puts its item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Place {
+    /// The cell of a grid the item's top-left goes to.
+    Cell(GridPos),
+    /// A slot of a slots panel.
+    Slot(SlotId),
 }
 
 /// A cell of a grid: its column and its row, counted from the top left.
@@ -83,17 +117,16 @@ impl GridPos {
     }
 }
 
-/// Where a row sits on a grid: its top-left cell and its size in cells (0 lays out as 1).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A box in cells: its top-left cell and its size (0 lays out as 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GridCell {
     pub at: GridPos,
     pub width: u16,
     pub height: u16,
-    /// The game's small texts at the cell's four corners.
-    pub corners: Corners,
 }
 
-/// The texts a cell shows at its four corners; a corner without one shows nothing.
+/// The texts an item shows at the four corners of its cell or slot; a corner without one shows
+/// nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Corners {
     pub top_left: Option<CornerText>,
@@ -116,6 +149,8 @@ pub(crate) struct CellPaint {
     /// The grid's visible band; the box is drawn clipped to it.
     pub clip: Rect,
     pub color: [u8; 4],
+    /// The colour of the label.
+    pub text_color: [u8; 4],
     /// Stroke width in points.
     pub width: f32,
     /// The text centred in the box; `None` on the place marker.
@@ -139,6 +174,26 @@ pub struct ListRow<A> {
     /// Where the row sits when its list is a grid; a rows list ignores it, and a grid does not
     /// show a row without one.
     pub cell: Option<GridCell>,
+    /// The slot the row sits in when its list is slots; other layouts ignore it.
+    pub slot: Option<SlotId>,
+    /// The game's small texts at the item's four corners, on a grid cell or a slot.
+    pub corners: Corners,
+}
+
+impl<A> ListRow<A> {
+    /// A row with no count, tooltip, actions, cell, slot or corners.
+    pub fn new(label: impl Into<String>, item: A) -> Self {
+        Self {
+            label: label.into(),
+            count: None,
+            tooltip: None,
+            item,
+            actions: Vec::new(),
+            cell: None,
+            slot: None,
+            corners: Corners::default(),
+        }
+    }
 }
 
 /// One action a row offers: its label, what the game is told and whether it needs a second row.
@@ -252,6 +307,9 @@ fn fitting(size: [f32; 2], step: f32) -> usize {
 /// The last first-visible row of `list` in a window `size` points tall, where a grid's rows are
 /// `pitch` points tall.
 fn max_scroll<A>(list: &ItemList<A>, size: [f32; 2], pitch: f32) -> usize {
+    if list.layout.is_slots() {
+        return 0;
+    }
     let rows = if list.layout.is_grid() {
         grid_height(list) as usize
     } else {
@@ -275,17 +333,54 @@ const STROKE: f32 = 1.0;
 const FOCUS_STROKE: f32 = 2.0;
 
 impl ListLayout {
-    fn is_grid(self) -> bool {
+    fn is_grid(&self) -> bool {
         matches!(self, Self::Grid { .. })
     }
 
+    fn is_slots(&self) -> bool {
+        matches!(self, Self::Slots { .. })
+    }
+
     /// The columns of a grid, at least one; `None` for a rows list.
-    fn grid_width(self) -> Option<u32> {
+    fn grid_width(&self) -> Option<u32> {
         match self {
-            Self::Rows => None,
-            Self::Grid { width } => Some(u32::from(width.max(1))),
+            Self::Rows | Self::Slots { .. } => None,
+            Self::Grid { width } => Some(u32::from((*width).max(1))),
         }
     }
+
+    /// The slots of a slots panel, in part order; empty for other layouts.
+    fn slots(&self) -> impl DoubleEndedIterator<Item = &SlotPlace> + ExactSizeIterator + Clone {
+        let parts: &[PanelPart] = match self {
+            Self::Slots { parts } => parts,
+            Self::Rows | Self::Grid { .. } => &[],
+        };
+        parts.iter().map(|part| {
+            let PanelPart::Slot(place) = part;
+            place
+        })
+    }
+
+    /// The slot at `index` among a slots panel's, in part order.
+    fn slot_at(&self, index: usize) -> Option<&SlotPlace> {
+        self.slots().nth(index)
+    }
+
+    /// The index and place of the slot named `id`.
+    fn slot_named(&self, id: SlotId) -> Option<(usize, &SlotPlace)> {
+        self.slots().enumerate().find(|(_, place)| place.id == id)
+    }
+
+    /// The size in cells of a slots panel; `None` for other layouts.
+    fn panel_size(&self) -> Option<(u32, u32)> {
+        self.is_slots()
+            .then(|| slots::extent(self.slots().map(|place| &place.cell)))
+    }
+}
+
+/// The row of `list` that sits in slot `id`: the last one naming it, which is drawn on top.
+fn row_in_slot<A>(list: &ItemList<A>, id: SlotId) -> Option<usize> {
+    list.rows.iter().rposition(|row| row.slot == Some(id))
 }
 
 /// The columns of a lists screen on a window of some size: the cell size every grid shares and
@@ -302,6 +397,9 @@ struct Hit {
     row: Option<usize>,
     /// The cell under the point when its list is a grid and the point is on a cell of it.
     at: Option<GridPos>,
+    /// The slot under the point, as its index among the panel's slots and its id, when its list
+    /// is a slots panel and the point is on a slot of it.
+    slot: Option<(usize, SlotId)>,
 }
 
 /// The index of the last of `count` cells (at least one), kept within a cell index's range.
@@ -429,11 +527,35 @@ impl<A> OpenLists<A> {
         A: Clone,
     {
         let list = self.data.lists.get(self.focus)?;
-        let row = list.rows.get(self.views.get(self.focus)?.focus)?;
+        let row = &list.rows[self.focus_row(self.focus)?];
         Some(RowRef {
             item: row.item.clone(),
             list: list.id,
         })
+    }
+
+    /// The focused row of list `index`: on a slots panel the row in the focused slot, if any.
+    fn focus_row(&self, index: usize) -> Option<usize> {
+        let list = self.data.lists.get(index)?;
+        let focus = self.views.get(index)?.focus;
+        if list.layout.is_slots() {
+            return row_in_slot(list, self.focused_place(index)?.id);
+        }
+        (focus < list.rows.len()).then_some(focus)
+    }
+
+    /// The focused slot of list `index`, if it is a slots panel with one.
+    fn focused_place(&self, index: usize) -> Option<&SlotPlace> {
+        self.data
+            .lists
+            .get(index)?
+            .layout
+            .slot_at(self.views.get(index)?.focus)
+    }
+
+    /// The id of the focused slot of list `index`, if it is a slots panel with one.
+    fn focused_slot(&self, index: usize) -> Option<SlotId> {
+        Some(self.focused_place(index)?.id)
     }
 
     /// Replaces the data. Each list keeps its focused row (clamped) and scroll by id, the focus
@@ -453,18 +575,28 @@ impl<A> OpenLists<A> {
             .map(|list| match list_by_id(&old.lists, list.id) {
                 Some((at, was)) => {
                     let before = &old_views[at];
-                    let clamped = before.focus.min(list.rows.len().saturating_sub(1));
+                    let places = if list.layout.is_slots() {
+                        list.layout.slots().len()
+                    } else {
+                        list.rows.len()
+                    };
+                    let clamped = before.focus.min(places.saturating_sub(1));
                     let followed = list.layout.grid_width().and_then(|_| {
                         let item = &was.rows.get(before.focus)?.item;
                         list.rows.iter().position(|row| row.item == *item)
                     });
+                    let followed_slot = was
+                        .layout
+                        .slot_at(before.focus)
+                        .and_then(|was| list.layout.slot_named(was.id))
+                        .map(|(at, _)| at);
                     let moved = followed.is_some_and(|row| {
                         row != before.focus
                             || was.rows.get(before.focus).map(|was| &was.cell)
                                 != Some(&list.rows[row].cell)
                     });
                     View {
-                        focus: followed.unwrap_or(clamped),
+                        focus: followed.or(followed_slot).unwrap_or(clamped),
                         scroll: Cell::new(before.scroll.get()),
                         reveal: Cell::new(before.reveal.get() || moved),
                         remainder: before.remainder,
@@ -545,22 +677,31 @@ impl<A> OpenLists<A> {
     /// The columns of the screen on a window `size` points across.
     fn columns(&self, size: [f32; 2]) -> Columns {
         let lists = &self.data.lists;
-        let grid_columns = lists
+        let grid_columns: u32 = lists
             .iter()
             .filter_map(|list| list.layout.grid_width())
             .sum();
-        let rows_lists = lists.iter().filter(|list| !list.layout.is_grid()).count();
+        let panel_columns: u32 = lists
+            .iter()
+            .filter_map(|list| list.layout.panel_size())
+            .map(|(columns, _)| columns)
+            .sum();
+        let rows_lists = lists
+            .iter()
+            .filter(|list| matches!(list.layout, ListLayout::Rows))
+            .count();
         let pitch = grid::pitch(
             size[0],
             rows_lists,
             lists.len().saturating_sub(1),
-            grid_columns,
+            grid_columns + panel_columns,
         );
         let widths: Vec<f32> = lists
             .iter()
             .map(|list| {
                 list.layout
                     .grid_width()
+                    .or_else(|| list.layout.panel_size().map(|(columns, _)| columns))
                     .map_or(LIST_WIDTH, |w| w as f32 * pitch)
             })
             .collect();
@@ -614,6 +755,18 @@ impl<A> OpenLists<A> {
         rect_of([left, BAND], [right, bottom])
     }
 
+    /// The visible band of slots list `index`: its panel from the top band down to its last row
+    /// of cells or the bottom band.
+    fn slots_band(&self, index: usize, size: [f32; 2], columns: &Columns) -> Rect {
+        let rows = self.data.lists[index]
+            .layout
+            .panel_size()
+            .map_or(1, |(_, rows)| rows);
+        let bottom = (BAND + rows as f32 * columns.pitch).min(BAND + viewport(size));
+        let left = columns.lefts[index];
+        rect_of([left, BAND], [left + columns.widths[index], bottom])
+    }
+
     /// The rows of grid list `index` with a box that crosses `band`, in row order.
     fn grid_rows_in_view(&self, index: usize, band: Rect, columns: &Columns) -> Vec<usize> {
         self.data.lists[index]
@@ -662,6 +815,12 @@ impl<A> OpenLists<A> {
             left + columns.widths[index] + TOOLTIP_GAP
         };
         let top = match &row.cell {
+            _ if list.layout.is_slots() => row
+                .slot
+                .and_then(|id| list.layout.slot_named(id))
+                .map_or(BAND, |(_, place)| {
+                    self.cell_box(index, &place.cell, &columns).min[1]
+                }),
             Some(cell) if list.layout.is_grid() => self.cell_box(index, cell, &columns).min[1],
             _ => {
                 let scroll = self.views[index].scroll.get();
@@ -699,7 +858,9 @@ impl<A> OpenLists<A> {
         let Some(list) = self.data.lists.get(self.focus) else {
             return;
         };
-        let row = self.views[self.focus].focus;
+        let Some(row) = self.focus_row(self.focus) else {
+            return;
+        };
         if list.rows.get(row).is_some_and(|row| {
             !row.actions.is_empty() && (row.cell.is_some() || !list.layout.is_grid())
         }) {
@@ -732,6 +893,14 @@ impl<A> OpenLists<A> {
         }
     }
 
+    /// Focuses slot `slot` of slots list `list`, empty or not.
+    fn set_focus_slot(&mut self, list: usize, slot: usize) {
+        self.focus = list;
+        let view = &mut self.views[list];
+        view.focus = slot;
+        view.reveal.set(true);
+    }
+
     /// The grid row and height in cells that a reveal of grid list `index` brings into view: the
     /// place marker while an item is held to move on the focused list, otherwise the focused item.
     fn reveal_target(&self, index: usize) -> Option<(u32, u32)> {
@@ -756,6 +925,11 @@ impl<A> OpenLists<A> {
         let fit = fitting(size, step_of(list, pitch));
         let last = max_scroll(list, size, pitch);
         let mut scroll = view.scroll.get().min(last);
+        if list.layout.is_slots() {
+            view.reveal.set(false);
+            view.scroll.set(0);
+            return;
+        }
         if view.reveal.take() {
             let target = if list.layout.is_grid() {
                 self.reveal_target(index)
@@ -818,6 +992,7 @@ impl<A> OpenLists<A> {
                 list: index,
                 row,
                 at,
+                slot: None,
             });
         }
         let index = columns
@@ -825,11 +1000,28 @@ impl<A> OpenLists<A> {
             .iter()
             .zip(&columns.widths)
             .position(|(left, width)| point[0] > *left && point[0] < left + width)?;
-        if self.data.lists[index].layout.is_grid() {
+        let list = &self.data.lists[index];
+        if list.layout.is_grid() {
             return Some(Hit {
                 list: index,
                 row: None,
                 at: None,
+                slot: None,
+            });
+        }
+        if list.layout.is_slots() {
+            let scrolled = self.views[index].scroll.get() as f32 * columns.pitch;
+            let in_cells = [
+                (point[0] - columns.lefts[index]) / columns.pitch,
+                (point[1] - BAND + scrolled) / columns.pitch,
+            ];
+            let slot = slots::slot_under(list.layout.slots().map(|place| &place.cell), in_cells)
+                .and_then(|at| Some((at, list.layout.slot_at(at)?.id)));
+            return Some(Hit {
+                list: index,
+                row: slot.and_then(|(_, id)| row_in_slot(list, id)),
+                at: None,
+                slot,
             });
         }
         let row = self.views[index].scroll.get() + ((point[1] - BAND) / ROW_HEIGHT) as usize;
@@ -837,6 +1029,7 @@ impl<A> OpenLists<A> {
             list: index,
             row: self.visible(index, size).contains(&row).then_some(row),
             at: None,
+            slot: None,
         })
     }
 
@@ -851,10 +1044,20 @@ impl<A> OpenLists<A> {
         Some((self.data.lists[hit.list].id, hit.row?))
     }
 
+    /// Focuses row `row` of list `list`; on a slots panel, the slot the row sits in.
     fn set_focus(&mut self, list: usize, row: usize) {
+        let focus = if self.data.lists[list].layout.is_slots() {
+            let id = self.data.lists[list].rows.get(row).and_then(|row| row.slot);
+            id.and_then(|id| self.data.lists[list].layout.slot_named(id))
+                .map(|(at, _)| at)
+        } else {
+            Some(row)
+        };
         self.focus = list;
         let view = &mut self.views[list];
-        view.focus = row;
+        if let Some(focus) = focus {
+            view.focus = focus;
+        }
         view.reveal.set(true);
     }
 
@@ -872,7 +1075,9 @@ impl<A> OpenLists<A> {
         let Some(hit) = self.hit(point, size) else {
             return;
         };
-        if let Some(row) = hit.row {
+        if let Some((slot, _)) = hit.slot {
+            self.set_focus_slot(hit.list, slot);
+        } else if let Some(row) = hit.row {
             self.set_focus(hit.list, row);
         }
         if self.holding_to_move()
@@ -967,6 +1172,21 @@ impl<A> OpenLists<A> {
                 }
                 continue;
             }
+            if list.layout.is_slots() {
+                if index == self.focus
+                    && self.actions.is_none()
+                    && let Some(row) = self.focus_row(index).map(|row| &list.rows[row])
+                    && let Some(tip) = &row.tooltip
+                    && let Some(place) = self.focused_place(index)
+                {
+                    let at = self.cell_box(index, &place.cell, &columns);
+                    if crosses(at, self.slots_band(index, size, &columns)) {
+                        let y = at.min[1].max(BAND) + ROW_HEIGHT / 2.0;
+                        tooltip = Some((index == 0, left, width, y, tip.clone()));
+                    }
+                }
+                continue;
+            }
             for row in self.visible(index, size) {
                 let y = BAND + ROW_HEIGHT * (row - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0;
                 let focused = index == self.focus && row == view.focus;
@@ -1032,6 +1252,10 @@ impl<A> OpenLists<A> {
         let columns = self.columns(size);
         let mut cells = Vec::new();
         for (index, list) in self.data.lists.iter().enumerate() {
+            if list.layout.is_slots() {
+                self.slot_cells(palette, index, size, &columns, &mut cells);
+                continue;
+            }
             if !list.layout.is_grid() {
                 continue;
             }
@@ -1041,17 +1265,19 @@ impl<A> OpenLists<A> {
                     continue;
                 };
                 let focused = index == self.focus && row == self.views[index].focus;
+                let color = palette.color(if focused {
+                    PaintRole::CellFocused
+                } else {
+                    PaintRole::Cell
+                });
                 cells.push(CellPaint {
                     rect: self.cell_box(index, cell, &columns),
                     clip: band,
-                    color: palette.color(if focused {
-                        PaintRole::CellFocused
-                    } else {
-                        PaintRole::Cell
-                    }),
+                    color,
+                    text_color: color,
                     width: if focused { FOCUS_STROKE } else { STROKE },
                     label: Some(self.row_label(list, row)),
-                    corners: cell.corners.clone(),
+                    corners: list.rows[row].corners.clone(),
                 });
             }
             if index == self.focus && self.holding_to_move() {
@@ -1060,12 +1286,13 @@ impl<A> OpenLists<A> {
                     at: self.marker,
                     width: width as u16,
                     height: height as u16,
-                    corners: Corners::default(),
                 };
+                let color = palette.color(PaintRole::CellFocused);
                 cells.push(CellPaint {
                     rect: self.cell_box(index, &marker, &columns),
                     clip: band,
-                    color: palette.color(PaintRole::CellFocused),
+                    color,
+                    text_color: color,
                     width: FOCUS_STROKE,
                     label: None,
                     corners: Corners::default(),
@@ -1073,6 +1300,53 @@ impl<A> OpenLists<A> {
             }
         }
         cells
+    }
+
+    /// Adds the boxes of slots list `index` in part order: a slot's stroke and label take the
+    /// slot roles, an empty slot shows its own text.
+    fn slot_cells(
+        &self,
+        palette: &Palette,
+        index: usize,
+        size: [f32; 2],
+        columns: &Columns,
+        cells: &mut Vec<CellPaint>,
+    ) {
+        let list = &self.data.lists[index];
+        let band = self.slots_band(index, size, columns);
+        for (at, place) in list.layout.slots().enumerate() {
+            let rect = self.cell_box(index, &place.cell, columns);
+            if !crosses(rect, band) {
+                continue;
+            }
+            let focused = index == self.focus && at == self.views[index].focus;
+            let color = palette.color(if focused {
+                PaintRole::SlotFocused
+            } else {
+                PaintRole::Slot
+            });
+            let (label, text_color, corners) = match row_in_slot(list, place.id) {
+                Some(row) => (
+                    self.row_label(list, row),
+                    color,
+                    list.rows[row].corners.clone(),
+                ),
+                None => (
+                    place.empty.clone(),
+                    palette.color(PaintRole::SlotEmptyText),
+                    Corners::default(),
+                ),
+            };
+            cells.push(CellPaint {
+                rect,
+                clip: band,
+                color,
+                text_color,
+                width: if focused { FOCUS_STROKE } else { STROKE },
+                label: Some(label),
+                corners,
+            });
+        }
     }
 
     /// The label of row `row` of `list`, marked while it is held.
@@ -1108,6 +1382,10 @@ impl<A> OpenLists<A> {
                 rects.push(self.grid_band(index, size, &columns));
                 continue;
             }
+            if self.data.lists[index].layout.is_slots() {
+                rects.push(self.slots_band(index, size, &columns));
+                continue;
+            }
             let scroll = self.views[index].scroll.get();
             for row in self.visible(index, size) {
                 let top = BAND + ROW_HEIGHT * (row - scroll) as f32;
@@ -1140,13 +1418,14 @@ impl<A: Clone> OpenLists<A> {
             Input::Key(Key::ArrowLeft) => self.arrow(Direction::Left),
             Input::Key(Key::ArrowRight) => self.arrow(Direction::Right),
             Input::Key(Key::Enter) if !repeat => {
-                let row = self
-                    .views
-                    .get(self.focus)
-                    .map(|view| view.focus)
-                    .filter(|&row| row < self.data.lists[self.focus].rows.len());
-                let at = (self.focused_grid_extent().is_some() && self.holding_to_move())
-                    .then_some(self.marker);
+                let row = self.focus_row(self.focus);
+                let at = if !self.holding_to_move() {
+                    None
+                } else if self.focused_grid_extent().is_some() {
+                    Some(Place::Cell(self.marker))
+                } else {
+                    self.focused_slot(self.focus).map(Place::Slot)
+                };
                 return self.press_on(self.focus, row, at);
             }
             Input::Key(Key::Escape) if !repeat => {
@@ -1194,7 +1473,7 @@ impl<A: Clone> OpenLists<A> {
         if !was_held {
             self.set_focus(hit.list, hit.row?);
         }
-        let placed = self.press_on(hit.list, hit.row, hit.at);
+        let placed = self.press_on(hit.list, hit.row, Self::place_of(&hit, None));
         if !was_held
             && self.holding_to_move()
             && let Some(row) = hit.row
@@ -1235,8 +1514,19 @@ impl<A: Clone> OpenLists<A> {
         if on_the_pressed_spot {
             return None;
         }
-        let at = hit.at.map(|at| at.back_by(grab.offset));
-        self.press_on(hit.list, hit.row, at)
+        if self.data.lists[hit.list].layout.is_slots() && hit.slot.is_none() {
+            self.release();
+            return None;
+        }
+        self.press_on(hit.list, hit.row, Self::place_of(&hit, Some(grab.offset)))
+    }
+
+    /// Where a press on `hit` puts a held item: the cell under it, less `offset` columns and
+    /// rows, or the slot under it.
+    fn place_of(hit: &Hit, offset: Option<GridPos>) -> Option<Place> {
+        hit.at
+            .map(|at| Place::Cell(offset.map_or(at, |offset| at.back_by(offset))))
+            .or(hit.slot.map(|(_, id)| Place::Slot(id)))
     }
 
     /// The keys while the action list is open: Up and Down move among the actions and wrap, a
@@ -1321,6 +1611,18 @@ impl<A: Clone> OpenLists<A> {
     /// An arrow key. On a rows list Up and Down step the row and Left and Right the list. On a
     /// grid they jump to the nearest item, or with an item held to move step the place marker.
     fn arrow(&mut self, direction: Direction) {
+        if self
+            .data
+            .lists
+            .get(self.focus)
+            .is_some_and(|list| list.layout.is_slots())
+        {
+            if !self.step_slot(direction) && matches!(direction, Direction::Left | Direction::Right)
+            {
+                self.step_list(direction == Direction::Right);
+            }
+            return;
+        }
         let Some(extent) = self.focused_grid_extent() else {
             match direction {
                 Direction::Up | Direction::Down => self.step_row(direction == Direction::Down),
@@ -1361,6 +1663,20 @@ impl<A: Clone> OpenLists<A> {
         true
     }
 
+    /// Moves the focus of the focused slots panel to the nearest slot in `direction`; false when
+    /// there is none.
+    fn step_slot(&mut self, direction: Direction) -> bool {
+        let list = &self.data.lists[self.focus];
+        let view = &mut self.views[self.focus];
+        let cells = list.layout.slots().map(|place| &place.cell);
+        let Some(found) = slots::nearest(cells, view.focus, direction) else {
+            return false;
+        };
+        view.focus = found;
+        view.reveal.set(true);
+        true
+    }
+
     /// Steps the place marker one cell within the focused grid, `extent` columns and rows in all;
     /// leaving by a side goes to the neighbouring list.
     fn step_marker(&mut self, direction: Direction, (width, height): (u32, u32)) {
@@ -1385,7 +1701,7 @@ impl<A: Clone> OpenLists<A> {
         &mut self,
         index: usize,
         row: Option<usize>,
-        at: Option<GridPos>,
+        at: Option<Place>,
     ) -> Option<MenuEvent<A>> {
         let id = self.data.lists.get(index)?.id;
         let Some(held) = self.held.take() else {
@@ -1427,8 +1743,9 @@ impl<A: Clone> OpenLists<A> {
                 target: Some(target),
             });
         }
-        let onto_grid = self.data.lists[index].layout.is_grid();
-        let target = if onto_grid {
+        let layout = &self.data.lists[index].layout;
+        let placed = layout.is_grid() || layout.is_slots();
+        let target = if placed {
             let Some(target) = at else {
                 self.held = Some(held);
                 return None;
@@ -1439,7 +1756,12 @@ impl<A: Clone> OpenLists<A> {
         };
         let (_, from) = list_by_id(&self.data.lists, held.list)?;
         let moved = from.rows.get(held.row)?;
-        if held.list == id && (!onto_grid || moved.cell.as_ref().map(|cell| cell.at) == target) {
+        let own = if layout.is_slots() {
+            moved.slot.map(Place::Slot)
+        } else {
+            moved.cell.as_ref().map(|cell| Place::Cell(cell.at))
+        };
+        if held.list == id && (!placed || own == target) {
             return None;
         }
         Some(MenuEvent::MoveRequested {
@@ -1478,6 +1800,8 @@ mod tests {
             item,
             actions: vec![],
             cell: None,
+            slot: None,
+            corners: Corners::default(),
         }
     }
 
@@ -3667,14 +3991,13 @@ mod tests {
     const TOP: f32 = 56.0;
 
     /// A requested move as `(item, from, to, at)`.
-    type Placed = (u32, ListId, ListId, Option<GridPos>);
+    type Placed = (u32, ListId, ListId, Option<Place>);
 
     fn gcell(column: u16, row: u16, width: u16, height: u16) -> GridCell {
         GridCell {
             at: pos(column, row),
             width,
             height,
-            corners: Corners::default(),
         }
     }
 
@@ -3867,6 +4190,7 @@ mod tests {
                     rect: rect([448.0, 56.0], [640.0, 104.0]),
                     clip: band,
                     color: FOCUS,
+                    text_color: FOCUS,
                     width: 2.0,
                     label: Some("Rifle".to_owned()),
                     corners: Corners::default(),
@@ -3875,6 +4199,7 @@ mod tests {
                     rect: rect([640.0, 104.0], [736.0, 200.0]),
                     clip: band,
                     color: COLOR,
+                    text_color: COLOR,
                     width: 1.0,
                     label: Some("Medkit".to_owned()),
                     corners: Corners::default(),
@@ -3983,17 +4308,17 @@ mod tests {
             (
                 "an empty cell of the crate grid",
                 over_cell(CRATE_LEFT, CELL, 3, 0),
-                (ListId(20), Some(pos(3, 0))),
+                (ListId(20), Some(Place::Cell(pos(3, 0)))),
             ),
             (
                 "the spare row of the crate grid",
                 over_cell(CRATE_LEFT, CELL, 5, 1),
-                (ListId(20), Some(pos(5, 1))),
+                (ListId(20), Some(Place::Cell(pos(5, 1)))),
             ),
             (
                 "another cell of the inventory grid",
                 over_cell(INVENTORY_LEFT, CELL, 6, 1),
-                (ListId(10), Some(pos(6, 1))),
+                (ListId(10), Some(Place::Cell(pos(6, 1)))),
             ),
             (
                 "the magazine slot list",
@@ -4044,10 +4369,13 @@ mod tests {
         let on_the_bandage = placements(&mut stack);
 
         assert_eq!(held, ["» Medkit"], "the medkit is picked up");
-        assert_eq!(on_the_rifle, [(2, ListId(10), ListId(10), Some(pos(1, 0)))]);
+        assert_eq!(
+            on_the_rifle,
+            [(2, ListId(10), ListId(10), Some(Place::Cell(pos(1, 0))))]
+        );
         assert_eq!(
             on_the_bandage,
-            [(2, ListId(10), ListId(20), Some(pos(0, 0)))]
+            [(2, ListId(10), ListId(20), Some(Place::Cell(pos(0, 0))))]
         );
         assert_eq!(
             stack.top_lists().cloned(),
@@ -4383,7 +4711,7 @@ mod tests {
         );
         assert_eq!(
             placements(&mut stack),
-            [(1, ListId(1), ListId(1), Some(pos(2, 0)))],
+            [(1, ListId(1), ListId(1), Some(Place::Cell(pos(2, 0))))],
             "Enter places at the marker"
         );
     }
@@ -4406,6 +4734,7 @@ mod tests {
                 rect: box_of(448.0, CELL, &gcell(1, 0, 3, 2)),
                 clip: rect([448.0, TOP], [832.0, TOP + 3.0 * CELL]),
                 color: FOCUS,
+                text_color: FOCUS,
                 width: 2.0,
                 label: None,
                 corners: Corners::default(),
@@ -4421,8 +4750,8 @@ mod tests {
         })
     }
 
-    fn with_corners(cell: GridCell, corners: Corners) -> GridCell {
-        GridCell { corners, ..cell }
+    fn with_corners(row: ListRow<u32>, corners: Corners) -> ListRow<u32> {
+        ListRow { corners, ..row }
     }
 
     #[test]
@@ -4439,7 +4768,7 @@ mod tests {
                 8,
                 vec![
                     on_grid("Rifle", 1, gcell(0, 0, 2, 1)),
-                    on_grid("Mag", 2, with_corners(gcell(2, 0, 1, 1), magazine(text))),
+                    with_corners(on_grid("Mag", 2, gcell(2, 0, 1, 1)), magazine(text)),
                 ],
             )])
         };
@@ -4474,8 +4803,8 @@ mod tests {
             "Pack",
             8,
             vec![
-                on_grid("A", 1, with_corners(gcell(0, 0, 1, 1), corners.clone())),
-                on_grid("B", 2, with_corners(gcell(2, 0, 1, 1), corners.clone())),
+                with_corners(on_grid("A", 1, gcell(0, 0, 1, 1)), corners.clone()),
+                with_corners(on_grid("B", 2, gcell(2, 0, 1, 1)), corners.clone()),
             ],
         )]);
 
@@ -4500,10 +4829,9 @@ mod tests {
             1,
             "Pack",
             8,
-            vec![on_grid(
-                "Rifle",
-                1,
-                with_corners(gcell(0, 0, 3, 2), corners.clone()),
+            vec![with_corners(
+                on_grid("Rifle", 1, gcell(0, 0, 3, 2)),
+                corners.clone(),
             )],
         )]);
 
@@ -4719,11 +5047,11 @@ mod tests {
         assert_eq!(placements(&mut to_rows_by_key), to_rows_expected);
         assert_eq!(
             from_rows_by_click,
-            [(2, ListId(2), ListId(1), Some(pos(2, 1)))]
+            [(2, ListId(2), ListId(1), Some(Place::Cell(pos(2, 1))))]
         );
         assert_eq!(
             placements(&mut from_rows_by_key),
-            [(2, ListId(2), ListId(1), Some(pos(0, 1)))],
+            [(2, ListId(2), ListId(1), Some(Place::Cell(pos(0, 1))))],
             "entering the grid puts the marker on its item, and Down steps it to the spare row"
         );
     }
@@ -4773,7 +5101,7 @@ mod tests {
 
         assert_eq!(
             placements(&mut stack),
-            [(1, ListId(1), ListId(1), Some(pos(0, 1)))]
+            [(1, ListId(1), ListId(1), Some(Place::Cell(pos(0, 1))))]
         );
     }
 
@@ -4952,7 +5280,7 @@ mod tests {
         assert_eq!(marker_cell, Some(box_of(672.0, CELL, &gcell(0, 0, 1, 1))));
         assert_eq!(
             placements(&mut stack),
-            [(1, ListId(1), ListId(2), Some(pos(0, 0)))]
+            [(1, ListId(1), ListId(2), Some(Place::Cell(pos(0, 0))))]
         );
     }
 
@@ -5038,12 +5366,12 @@ mod tests {
             (
                 "an empty cell of the crate grid",
                 over_cell(CRATE_LEFT, CELL, 3, 0),
-                (ListId(20), Some(pos(3, 0))),
+                (ListId(20), Some(Place::Cell(pos(3, 0)))),
             ),
             (
                 "another cell of the inventory grid",
                 over_cell(INVENTORY_LEFT, CELL, 6, 1),
-                (ListId(10), Some(pos(6, 1))),
+                (ListId(10), Some(Place::Cell(pos(6, 1)))),
             ),
             (
                 "the magazine slot list",
@@ -5118,21 +5446,21 @@ mod tests {
 
         assert_eq!(
             by_the_third_cell,
-            [(1, ListId(10), ListId(10), Some(pos(2, 1)))],
+            [(1, ListId(10), ListId(10), Some(Place::Cell(pos(2, 1))))],
             "the rifle's third cell is under the pointer"
         );
         assert_eq!(
             into_the_crate,
-            [(1, ListId(10), ListId(20), Some(pos(3, 1)))]
+            [(1, ListId(10), ListId(20), Some(Place::Cell(pos(3, 1))))]
         );
         assert_eq!(
             past_the_left_edge,
-            [(1, ListId(10), ListId(10), Some(pos(0, 1)))],
+            [(1, ListId(10), ListId(10), Some(Place::Cell(pos(0, 1))))],
             "the corner stops at column 0"
         );
         assert_eq!(
             by_a_tall_items_cell,
-            [(1, ListId(1), ListId(1), Some(pos(4, 1)))],
+            [(1, ListId(1), ListId(1), Some(Place::Cell(pos(4, 1))))],
             "the offset is kept in both directions"
         );
     }
@@ -5189,7 +5517,7 @@ mod tests {
         );
         assert_eq!(
             placements(&mut grid),
-            [(1, ListId(10), ListId(20), Some(pos(5, 1)))],
+            [(1, ListId(10), ListId(20), Some(Place::Cell(pos(5, 1))))],
             "the click that follows places with no grab offset"
         );
         assert_eq!(held_row, ["» p00"]);
@@ -5230,11 +5558,11 @@ mod tests {
 
         assert_eq!(
             placements(&mut onto_the_rifle),
-            [(2, ListId(10), ListId(10), Some(pos(1, 0)))]
+            [(2, ListId(10), ListId(10), Some(Place::Cell(pos(1, 0))))]
         );
         assert_eq!(
             placements(&mut onto_the_bandage),
-            [(2, ListId(10), ListId(20), Some(pos(0, 0)))]
+            [(2, ListId(10), ListId(20), Some(Place::Cell(pos(0, 0))))]
         );
         assert_eq!(onto_the_rifle.top_lists().cloned(), before, "nothing moved");
     }
@@ -5335,7 +5663,7 @@ mod tests {
 
         assert_eq!(
             placements(&mut kept),
-            [(2, ListId(10), ListId(20), Some(pos(3, 0)))],
+            [(2, ListId(10), ListId(20), Some(Place::Cell(pos(3, 0))))],
             "the grab survives new data that keeps the item"
         );
         assert_eq!(
@@ -5990,5 +6318,912 @@ mod tests {
         assert_eq!(find(&texts, "A").color, COLOR);
         assert_eq!(find(&texts, "a00").color, FOCUS);
         assert_eq!(find(&texts, "a01").color, COLOR);
+    }
+
+    /// The text of an empty slot, as the default palette has it.
+    const EMPTY_TEXT: [u8; 4] = PaintRole::SlotEmptyText.default_color();
+    const UNEQUIP: u32 = 3;
+
+    fn slot_part(
+        id: u32,
+        (column, row): (u16, u16),
+        (width, height): (u16, u16),
+        empty: &str,
+    ) -> PanelPart {
+        PanelPart::Slot(SlotPlace {
+            id: SlotId(id),
+            cell: gcell(column, row, width, height),
+            empty: empty.to_owned(),
+        })
+    }
+
+    fn slots_list(
+        id: u32,
+        title: &str,
+        parts: Vec<PanelPart>,
+        rows: Vec<ListRow<u32>>,
+    ) -> ItemList<u32> {
+        ItemList {
+            layout: ListLayout::Slots { parts },
+            ..list(id, title, rows)
+        }
+    }
+
+    fn in_slot(label: &str, item: u32, slot: u32) -> ListRow<u32> {
+        ListRow {
+            slot: Some(SlotId(slot)),
+            ..row(label, None, None, item)
+        }
+    }
+
+    fn unequip() -> RowAction<u32> {
+        action("Unequip", UNEQUIP, ActionTarget::Itself)
+    }
+
+    /// The five slots of a cross, "Armor" in the centre: Helmet 1, Long gun 1 2, Armor 3,
+    /// Long gun 2 4 and Backpack 5, each one cell.
+    fn gear_parts() -> Vec<PanelPart> {
+        vec![
+            slot_part(1, (1, 0), (1, 1), "Helmet (empty)"),
+            slot_part(2, (0, 1), (1, 1), "Long gun 1 (empty)"),
+            slot_part(3, (1, 1), (1, 1), "Armor (empty)"),
+            slot_part(4, (2, 1), (1, 1), "Long gun 2 (empty)"),
+            slot_part(5, (1, 2), (1, 1), "Backpack (empty)"),
+        ]
+    }
+
+    /// The inventory grid (list 10, 8 wide: Rifle 1 and Medkit 2) beside the gear panel (list 40,
+    /// three cells wide) holding `rows`. Eleven columns at 48 points: the lists start at 344 and
+    /// 792.
+    fn gear_stack_with(rows: Vec<ListRow<u32>>) -> MenuStack<u32> {
+        stack_of(vec![
+            grid_list(
+                10,
+                "Inventory",
+                8,
+                vec![
+                    on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+                    on_grid("Medkit", 2, gcell(4, 0, 1, 1)),
+                ],
+            ),
+            slots_list(40, "Gear", gear_parts(), rows),
+        ])
+    }
+
+    /// The gear screen with a vest in the Armor slot.
+    fn gear_stack() -> MenuStack<u32> {
+        gear_stack_with(vec![in_slot("Vest", 10, 3)])
+    }
+
+    /// The gear screen with every slot full, each item named after its slot.
+    fn full_gear_stack() -> MenuStack<u32> {
+        gear_stack_with(vec![
+            in_slot("Helmet", 31, 1),
+            in_slot("Long gun 1", 32, 2),
+            in_slot("Armor", 33, 3),
+            in_slot("Long gun 2", 34, 4),
+            in_slot("Backpack", 35, 5),
+        ])
+    }
+
+    const GEAR_GRID_LEFT: f32 = 344.0;
+    const GEAR_SLOTS_LEFT: f32 = 792.0;
+
+    /// A point over the middle of the gear panel's cell at `column` and `row`.
+    fn over_slot(column: u16, row: u16) -> [f32; 2] {
+        over_cell(GEAR_SLOTS_LEFT, CELL, column, row)
+    }
+
+    /// A point over the medkit of the gear screen's inventory grid.
+    fn over_medkit() -> [f32; 2] {
+        over_cell(GEAR_GRID_LEFT, CELL, 4, 0)
+    }
+
+    /// The labels and rectangles of the boxes drawn, in order.
+    fn boxes(stack: &MenuStack<u32>, size: [f32; 2]) -> Vec<(String, Rect)> {
+        stack
+            .cells(size)
+            .into_iter()
+            .map(|cell| (cell.label.unwrap_or_default(), cell.rect))
+            .collect()
+    }
+
+    #[test]
+    fn each_slot_draws_at_its_place_and_size_at_the_screen_pitch() {
+        let panel = |id: u32| {
+            slots_list(
+                id,
+                "Gear",
+                vec![
+                    slot_part(1, (0, 0), (1, 2), "A"),
+                    slot_part(2, (1, 0), (2, 2), "B"),
+                    slot_part(3, (3, 1), (1, 1), "C"),
+                ],
+                vec![],
+            )
+        };
+        let alone = stack_of(vec![panel(1)]);
+        let beside_grids = stack_of(vec![
+            panel(1),
+            grid_list(2, "One", 8, vec![]),
+            grid_list(3, "Two", 8, vec![]),
+            grid_list(4, "Three", 8, vec![]),
+        ]);
+        let expected = |left: f32, pitch: f32| {
+            vec![
+                ("A".to_owned(), box_of(left, pitch, &gcell(0, 0, 1, 2))),
+                ("B".to_owned(), box_of(left, pitch, &gcell(1, 0, 2, 2))),
+                ("C".to_owned(), box_of(left, pitch, &gcell(3, 1, 1, 1))),
+            ]
+        };
+
+        // Four cells across at 48 points, centred: left edge 544.
+        assert_eq!(boxes(&alone, SIZE), expected(544.0, 48.0), "alone");
+        // 28 columns share 1088 points: 38 each, and the panel is 152 wide at the left edge 12.
+        assert_eq!(
+            boxes(&beside_grids, SIZE),
+            expected(12.0, 38.0),
+            "the panel's columns join the grids' in the pitch"
+        );
+    }
+
+    #[test]
+    fn a_grid_a_slots_panel_and_a_rows_list_lay_out_left_to_right() {
+        let stack = stack_of(vec![
+            grid_list(
+                1,
+                "Inventory",
+                8,
+                vec![on_grid("Rifle", 1, gcell(0, 0, 1, 1))],
+            ),
+            slots_list(
+                2,
+                "Gear",
+                vec![slot_part(1, (0, 0), (3, 1), "Backpack (empty)")],
+                vec![],
+            ),
+            list(3, "Slots", vec![row("Mag", None, None, 4)]),
+        ]);
+
+        // 11 grid and panel columns share the 832 points the rows list and gaps leave: 48 each.
+        // The lists start at 152, 600 and 808.
+        let drawn = boxes(&stack, SIZE);
+        let texts = stack.texts(SIZE);
+
+        assert_eq!(
+            drawn,
+            [
+                ("Rifle".to_owned(), box_of(152.0, 48.0, &gcell(0, 0, 1, 1))),
+                (
+                    "Backpack (empty)".to_owned(),
+                    box_of(600.0, 48.0, &gcell(0, 0, 3, 1))
+                ),
+            ]
+        );
+        assert_eq!(find(&texts, "Gear").anchor, Anchor::Center);
+        assert_eq!(
+            find(&texts, "Gear").offset[0],
+            600.0 + 72.0 - SIZE[0] / 2.0,
+            "the title is centred over the panel"
+        );
+        assert_eq!(find(&texts, "Mag").anchor, Anchor::Left);
+        assert_eq!(find(&texts, "Mag").offset[0], 808.0);
+    }
+
+    #[test]
+    fn an_empty_slot_draws_its_empty_text_in_the_empty_role() {
+        let stack = stack_of(vec![slots_list(
+            1,
+            "Gear",
+            vec![
+                slot_part(1, (0, 0), (2, 1), "Backpack (empty)"),
+                slot_part(2, (0, 1), (1, 1), "Helmet (empty)"),
+            ],
+            vec![],
+        )]);
+
+        let drawn: Vec<_> = stack
+            .cells(SIZE)
+            .into_iter()
+            .map(|cell| (cell.label.unwrap_or_default(), cell.color, cell.text_color))
+            .collect();
+
+        assert_eq!(
+            drawn,
+            [
+                ("Backpack (empty)".to_owned(), FOCUS, EMPTY_TEXT),
+                ("Helmet (empty)".to_owned(), COLOR, EMPTY_TEXT),
+            ],
+            "the box takes the slot's stroke and the text its own role, focused or not"
+        );
+    }
+
+    #[test]
+    fn a_full_slot_shows_label_corners_tooltip_and_opens_actions() {
+        let corners = Corners {
+            top_left: corner_text("A", [255, 220, 0, 255]),
+            bottom_right: corner_text("x2", [255, 255, 255, 255]),
+            ..Corners::default()
+        };
+        let carbine = ListRow {
+            tooltip: Some("Short barrel.".to_owned()),
+            actions: vec![unequip()],
+            corners: corners.clone(),
+            ..in_slot("Carbine", 11, 2)
+        };
+        let mut stack = gear_stack_with(vec![carbine]);
+
+        stack.hover(over_slot(0, 1), SIZE);
+        let slot = cell_of(&stack, "Carbine");
+        let tipped = stack.texts(SIZE);
+        press(&mut stack, Key::Space);
+        let open = stack.texts(SIZE);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(slot.rect, box_of(GEAR_SLOTS_LEFT, CELL, &gcell(0, 1, 1, 1)));
+        assert_eq!((slot.color, slot.text_color), (FOCUS, FOCUS));
+        assert_eq!(slot.corners, corners);
+        let tip = find(&tipped, "Short barrel.");
+        assert_eq!(
+            (tip.anchor, tip.offset[0]),
+            (Anchor::Left, GEAR_SLOTS_LEFT + 144.0 + 16.0),
+            "the tooltip is beside the panel"
+        );
+        assert!(
+            (TOP + CELL..=TOP + 2.0 * CELL).contains(&y_of(tip)),
+            "the tooltip is level with the slot: {}",
+            y_of(tip)
+        );
+        assert!(is_shown(&open, "Unequip"), "Space opens the actions");
+        assert!(
+            !is_shown(&open, "Short barrel."),
+            "they take the tooltip's place"
+        );
+        assert_eq!(stack.take_events(), [action_picked(UNEQUIP, 11, 40, None)]);
+    }
+
+    #[test]
+    fn placing_on_a_slot_requests_a_move_to_that_slot() {
+        let target = over_slot(0, 1);
+        let mut by_click = gear_stack();
+        by_click.click(over_medkit(), SIZE, false);
+        by_click.click(target, SIZE, false);
+        let mut by_enter = gear_stack();
+        by_enter.click(over_medkit(), SIZE, false);
+        by_enter.hover(target, SIZE);
+        press(&mut by_enter, Key::Enter);
+
+        for (how, stack) in [("click", &mut by_click), ("Enter", &mut by_enter)] {
+            assert_eq!(
+                placements(stack),
+                [(2, ListId(10), ListId(40), Some(Place::Slot(SlotId(2))))],
+                "placing on the empty slot by {how}"
+            );
+            assert_eq!(marked_cells(stack), Vec::<String>::new(), "by {how}");
+        }
+    }
+
+    #[test]
+    fn dragging_onto_a_slot_requests_a_move_to_that_slot() {
+        let target = over_slot(0, 1);
+        let mut stack = gear_stack();
+
+        stack.click(over_medkit(), SIZE, false);
+        stack.hover(target, SIZE);
+        stack.left_release(target, SIZE);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(2, ListId(10), ListId(40), Some(Place::Slot(SlotId(2))))]
+        );
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn placing_on_an_occupied_slot_requests_the_same_move() {
+        let target = over_slot(1, 1);
+        let mut by_click = gear_stack();
+        by_click.click(over_medkit(), SIZE, false);
+        by_click.click(target, SIZE, false);
+        let mut by_enter = gear_stack();
+        by_enter.click(over_medkit(), SIZE, false);
+        by_enter.hover(target, SIZE);
+        press(&mut by_enter, Key::Enter);
+
+        for (how, stack) in [("click", &mut by_click), ("Enter", &mut by_enter)] {
+            assert_eq!(
+                placements(stack),
+                [(2, ListId(10), ListId(40), Some(Place::Slot(SlotId(3))))],
+                "placing on the vest's slot by {how}"
+            );
+            assert_eq!(marked_cells(stack), Vec::<String>::new(), "by {how}");
+        }
+    }
+
+    #[test]
+    fn placing_a_slotted_item_on_a_grid_requests_a_move_to_the_cell() {
+        let target = over_cell(GEAR_GRID_LEFT, CELL, 6, 1);
+        let mut by_click = gear_stack();
+        by_click.click(over_slot(1, 1), SIZE, false);
+        let held = marked_cells(&by_click);
+        by_click.click(target, SIZE, false);
+        let mut by_enter = gear_stack();
+        by_enter.click(over_slot(1, 1), SIZE, false);
+        by_enter.hover(target, SIZE);
+        press(&mut by_enter, Key::Enter);
+
+        assert_eq!(held, ["» Vest"], "the vest is picked up from its slot");
+        for (how, stack) in [("click", &mut by_click), ("Enter", &mut by_enter)] {
+            assert_eq!(
+                placements(stack),
+                [(10, ListId(40), ListId(10), Some(Place::Cell(pos(6, 1))))],
+                "placing on the grid by {how}"
+            );
+            assert_eq!(marked_cells(stack), Vec::<String>::new(), "by {how}");
+        }
+    }
+
+    #[test]
+    fn a_double_click_on_a_full_slot_picks_its_first_action() {
+        let carbine = ListRow {
+            actions: vec![unequip(), unload()],
+            ..in_slot("Carbine", 11, 2)
+        };
+        let mut stack = gear_stack_with(vec![carbine]);
+        let mut on_an_empty_slot = gear_stack();
+
+        stack.click(over_slot(0, 1), SIZE, true);
+        on_an_empty_slot.click(over_slot(1, 0), SIZE, true);
+
+        assert_eq!(stack.take_events(), [action_picked(UNEQUIP, 11, 40, None)]);
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+        assert_eq!(on_an_empty_slot.take_events(), []);
+        assert_eq!(marked_cells(&on_an_empty_slot), Vec::<String>::new());
+    }
+
+    #[test]
+    fn arrows_from_the_cross_centre_focus_the_nearest_slot_that_way() {
+        let cases = [
+            (Key::ArrowLeft, "Long gun 1"),
+            (Key::ArrowRight, "Long gun 2"),
+            (Key::ArrowUp, "Helmet"),
+            (Key::ArrowDown, "Backpack"),
+        ];
+
+        for (key, slot) in cases {
+            let mut stack = full_gear_stack();
+            stack.hover(over_slot(1, 1), SIZE);
+            let before = focused_cells(&stack);
+
+            press(&mut stack, key);
+
+            assert_eq!(before, ["Armor"], "{key:?}");
+            assert_eq!(focused_cells(&stack), [slot], "{key:?}");
+        }
+    }
+
+    #[test]
+    fn up_from_the_top_slot_and_down_from_the_bottom_slot_keep_focus() {
+        let mut at_the_top = full_gear_stack();
+        let mut at_the_bottom = full_gear_stack();
+        at_the_top.hover(over_slot(1, 0), SIZE);
+        at_the_bottom.hover(over_slot(1, 2), SIZE);
+
+        press(&mut at_the_top, Key::ArrowUp);
+        press(&mut at_the_bottom, Key::ArrowDown);
+
+        assert_eq!(focused_cells(&at_the_top), ["Helmet"]);
+        assert_eq!(focused_cells(&at_the_bottom), ["Backpack"]);
+    }
+
+    #[test]
+    fn left_from_the_leftmost_slot_focuses_the_grid_on_the_left() {
+        let mut stack = full_gear_stack();
+        stack.hover(over_slot(0, 1), SIZE);
+        let before = focused_cells(&stack);
+
+        press(&mut stack, Key::ArrowLeft);
+
+        assert_eq!(before, ["Long gun 1"]);
+        assert_eq!(focused_cells(&stack), ["Rifle"]);
+    }
+
+    #[test]
+    fn set_lists_with_a_slot_removed_draws_the_new_places_and_keeps_focus_by_slot_id() {
+        let panel = |parts: Vec<PanelPart>, rows: Vec<ListRow<u32>>| {
+            lists_of(vec![slots_list(1, "Gear", parts, rows)])
+        };
+        // One cell wide: the panel is 48 across, centred: left edge 616.
+        let mut stack = MenuStack::new();
+        stack.push_lists(panel(
+            vec![
+                slot_part(1, (0, 0), (1, 1), "A (empty)"),
+                slot_part(2, (0, 1), (1, 1), "B (empty)"),
+                slot_part(3, (0, 2), (1, 1), "C (empty)"),
+            ],
+            vec![in_slot("A", 1, 1), in_slot("B", 2, 2), in_slot("C", 3, 3)],
+        ));
+        stack.hover([616.0 + 24.0, TOP + 1.5 * CELL], SIZE);
+        let before = focused_cells(&stack);
+
+        stack.set_lists(panel(
+            vec![
+                slot_part(2, (0, 0), (1, 1), "B (empty)"),
+                slot_part(3, (0, 1), (1, 1), "C (empty)"),
+            ],
+            vec![in_slot("B", 2, 2), in_slot("C", 3, 3)],
+        ));
+
+        assert_eq!(before, ["B"]);
+        assert_eq!(
+            boxes(&stack, SIZE),
+            [
+                ("B".to_owned(), box_of(616.0, CELL, &gcell(0, 0, 1, 1))),
+                ("C".to_owned(), box_of(616.0, CELL, &gcell(0, 1, 1, 1))),
+            ],
+            "the new places, and nothing where the removed slot was"
+        );
+        assert_eq!(
+            focused_cells(&stack),
+            ["B"],
+            "the focus follows the slot's id, not its index"
+        );
+    }
+
+    #[test]
+    fn overlapping_slots_both_draw_and_the_later_one_is_hit() {
+        // Three cells across at 48 points, centred: left edge 568.
+        let mut stack = stack_of(vec![slots_list(
+            1,
+            "Gear",
+            vec![
+                slot_part(1, (0, 0), (2, 2), "X (empty)"),
+                slot_part(2, (1, 1), (2, 1), "Y (empty)"),
+            ],
+            vec![in_slot("X", 1, 1), in_slot("Y", 2, 2)],
+        )]);
+
+        let drawn = boxes(&stack, SIZE);
+        stack.click(over_cell(568.0, CELL, 1, 1), SIZE, false);
+        let on_the_overlap = marked_cells(&stack);
+        press(&mut stack, Key::Escape);
+        stack.click(over_cell(568.0, CELL, 0, 0), SIZE, false);
+        let on_the_first = marked_cells(&stack);
+
+        assert_eq!(
+            drawn,
+            [
+                ("X".to_owned(), box_of(568.0, CELL, &gcell(0, 0, 2, 2))),
+                ("Y".to_owned(), box_of(568.0, CELL, &gcell(1, 1, 2, 1))),
+            ],
+            "both are drawn where the game put them, in the order given"
+        );
+        assert_eq!(on_the_overlap, ["» Y"], "the later slot is the one hit");
+        assert_eq!(on_the_first, ["» X"]);
+    }
+
+    #[test]
+    fn a_gear_panel_and_an_eight_column_grid_fit_1280_wide() {
+        let stack = stack_of(vec![
+            grid_list(
+                10,
+                "Inventory",
+                8,
+                vec![
+                    on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+                    on_grid("Medkit", 2, gcell(4, 0, 1, 1)),
+                ],
+            ),
+            slots_list(
+                40,
+                "Gear",
+                vec![
+                    slot_part(1, (0, 0), (1, 3), "Long gun 1 (empty)"),
+                    slot_part(2, (1, 0), (2, 2), "Armor (empty)"),
+                    slot_part(3, (3, 0), (1, 3), "Long gun 2 (empty)"),
+                    slot_part(4, (0, 3), (1, 1), "Pouch 1 (empty)"),
+                    slot_part(5, (1, 3), (1, 1), "Pouch 2 (empty)"),
+                    slot_part(6, (2, 3), (1, 1), "Pouch 3 (empty)"),
+                    slot_part(7, (3, 3), (1, 1), "Pouch 4 (empty)"),
+                ],
+                vec![in_slot("Carbine", 11, 1)],
+            ),
+        ]);
+
+        let cells = stack.cells(SIZE);
+        let bands = stack.visible_rows(SIZE);
+
+        assert_eq!(
+            cells.len(),
+            2 + 7,
+            "the grid's two items and the panel's seven slots are drawn"
+        );
+        for rect in cells.iter().map(|cell| cell.rect).chain(bands) {
+            assert!(
+                rect.min[0] >= 0.0 && rect.max[0] <= SIZE[0],
+                "{rect:?} runs off the 0..{} window",
+                SIZE[0]
+            );
+        }
+    }
+
+    #[test]
+    fn holding_then_arrows_and_enter_place_on_an_empty_slot() {
+        let mut stack = gear_stack();
+
+        stack.click(over_medkit(), SIZE, false);
+        presses(&mut stack, Key::ArrowRight, 4);
+        let entered = (focused_cells(&stack), marker(&stack));
+        press(&mut stack, Key::ArrowDown);
+        press(&mut stack, Key::ArrowLeft);
+        let on_the_empty_slot = (focused_cells(&stack), marker(&stack));
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(
+            entered,
+            (vec!["Helmet (empty)".to_owned()], None),
+            "the held item enters the panel on its focused slot, which is empty, with no marker"
+        );
+        assert_eq!(
+            on_the_empty_slot,
+            (vec!["Long gun 1 (empty)".to_owned()], None)
+        );
+        assert_eq!(
+            placements(&mut stack),
+            [(2, ListId(10), ListId(40), Some(Place::Slot(SlotId(2))))]
+        );
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn placing_on_its_own_slot_lets_go_and_sends_nothing() {
+        let mut by_click = gear_stack();
+        let mut by_enter = gear_stack();
+
+        by_click.click(over_slot(1, 1), SIZE, false);
+        let held = marked_cells(&by_click);
+        by_click.click(over_slot(1, 1), SIZE, false);
+        by_enter.click(over_slot(1, 1), SIZE, false);
+        by_enter.hover(over_slot(1, 1), SIZE);
+        press(&mut by_enter, Key::Enter);
+
+        assert_eq!(held, ["» Vest"]);
+        for (how, stack) in [("click", &mut by_click), ("Enter", &mut by_enter)] {
+            assert_eq!(placements(stack), [], "by {how}");
+            assert_eq!(marked_cells(stack), Vec::<String>::new(), "by {how}");
+        }
+    }
+
+    #[test]
+    fn moving_between_two_slots_of_one_panel_names_the_target_slot() {
+        let mut stack = gear_stack();
+
+        stack.click(over_slot(1, 1), SIZE, false);
+        stack.click(over_slot(2, 1), SIZE, false);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(10, ListId(40), ListId(40), Some(Place::Slot(SlotId(4))))]
+        );
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_click_on_a_gap_keeps_the_hold_and_a_drag_released_there_lets_go() {
+        // The corners of the cross are gaps.
+        let mut clicked = gear_stack();
+        let mut dragged = gear_stack();
+
+        clicked.click(over_medkit(), SIZE, false);
+        let held = marked_cells(&clicked);
+        clicked.click(over_slot(0, 0), SIZE, false);
+        let after_click = (placements(&mut clicked), marked_cells(&clicked));
+        dragged.click(over_medkit(), SIZE, false);
+        dragged.hover(over_slot(2, 2), SIZE);
+        dragged.left_release(over_slot(2, 2), SIZE);
+        let after_drag = (placements(&mut dragged), marked_cells(&dragged));
+
+        assert_eq!(held, ["» Medkit"]);
+        assert_eq!(
+            after_click,
+            (vec![], vec!["» Medkit".to_owned()]),
+            "a click over a gap keeps the hold"
+        );
+        assert_eq!(after_drag, (vec![], vec![]), "a drag let go over a gap");
+    }
+
+    #[test]
+    fn a_row_with_no_or_an_unknown_slot_is_not_drawn() {
+        let mut stack = stack_of(vec![slots_list(
+            1,
+            "Gear",
+            vec![
+                slot_part(1, (0, 0), (1, 1), "Helmet (empty)"),
+                slot_part(3, (1, 0), (1, 1), "Armor (empty)"),
+            ],
+            vec![
+                row("Free", None, None, 1),
+                in_slot("Ghost", 2, 99),
+                in_slot("Vest", 3, 3),
+            ],
+        )]);
+
+        let labels: Vec<String> = boxes(&stack, SIZE)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+        let texts = stack.texts(SIZE);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(labels, ["Helmet (empty)", "Vest"]);
+        assert!(
+            !is_shown(&texts, "Free") && !is_shown(&texts, "Ghost"),
+            "{texts:?}"
+        );
+        assert_eq!(
+            marked_cells(&stack),
+            Vec::<String>::new(),
+            "the focused empty slot picks up no hidden row"
+        );
+    }
+
+    #[test]
+    fn slot_boxes_take_the_slot_roles_not_the_cell_roles() {
+        let slot = [11, 22, 33, 255];
+        let focused_slot = [44, 55, 66, 255];
+        let empty = [77, 88, 99, 255];
+        let mut stack = stack_of(vec![slots_list(
+            1,
+            "Gear",
+            vec![
+                slot_part(1, (0, 0), (1, 1), "Helmet (empty)"),
+                slot_part(2, (1, 0), (1, 1), "Armor (empty)"),
+                slot_part(3, (2, 0), (1, 1), "Pouch (empty)"),
+            ],
+            vec![in_slot("Helm", 1, 1), in_slot("Vest", 2, 2)],
+        )]);
+        stack.palette_mut().set(PaintRole::Slot, slot);
+        stack
+            .palette_mut()
+            .set(PaintRole::SlotFocused, focused_slot);
+        stack.palette_mut().set(PaintRole::SlotEmptyText, empty);
+        stack.palette_mut().set(PaintRole::Cell, [1, 2, 3, 255]);
+        stack
+            .palette_mut()
+            .set(PaintRole::CellFocused, [4, 5, 6, 255]);
+
+        let drawn: Vec<_> = stack
+            .cells(SIZE)
+            .into_iter()
+            .map(|cell| (cell.label.unwrap_or_default(), cell.color, cell.text_color))
+            .collect();
+
+        assert_eq!(
+            drawn,
+            [
+                ("Helm".to_owned(), focused_slot, focused_slot),
+                ("Vest".to_owned(), slot, slot),
+                ("Pouch (empty)".to_owned(), slot, empty),
+            ]
+        );
+    }
+
+    #[test]
+    fn enter_on_an_empty_slot_with_nothing_held_sends_nothing_and_holds_nothing() {
+        let mut stack = gear_stack();
+        stack.hover(over_slot(1, 0), SIZE);
+        let focused = focused_cells(&stack);
+
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(focused, ["Helmet (empty)"]);
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn space_and_right_click_on_an_empty_slot_open_no_actions() {
+        let mut by_space = gear_stack();
+        let mut by_click = gear_stack();
+        let closed = by_space.visible_rows(SIZE);
+        by_space.hover(over_slot(1, 0), SIZE);
+
+        press(&mut by_space, Key::Space);
+        by_click.right_click(over_slot(1, 0), SIZE);
+
+        for (how, stack) in [("Space", &mut by_space), ("right click", &mut by_click)] {
+            assert_eq!(stack.visible_rows(SIZE), closed, "{how}: no action list");
+            assert_eq!(stack.take_events(), [], "{how}");
+        }
+    }
+
+    #[test]
+    fn dragging_from_one_slot_onto_another_names_the_target_slot() {
+        let build = || gear_stack_with(vec![in_slot("Vest", 10, 3), in_slot("Carbine", 11, 2)]);
+        let targets = [
+            ("an empty slot", over_slot(1, 2), 5),
+            ("a full slot", over_slot(0, 1), 2),
+        ];
+
+        for (name, target, slot) in targets {
+            let mut stack = build();
+            stack.click(over_slot(1, 1), SIZE, false);
+            stack.hover(target, SIZE);
+            stack.left_release(target, SIZE);
+
+            assert_eq!(
+                placements(&mut stack),
+                [(10, ListId(40), ListId(40), Some(Place::Slot(SlotId(slot))))],
+                "dragging onto {name}"
+            );
+            assert_eq!(marked_cells(&stack), Vec::<String>::new(), "{name}");
+        }
+    }
+
+    #[test]
+    fn dragging_from_a_grid_cell_over_a_slot_gap_lets_go_with_no_event() {
+        let mut stack = gear_stack();
+
+        stack.click(over_cell(GEAR_GRID_LEFT, CELL, 1, 0), SIZE, false);
+        let held = marked_cells(&stack);
+        stack.hover(over_slot(0, 0), SIZE);
+        stack.left_release(over_slot(0, 0), SIZE);
+        let after = (placements(&mut stack), marked_cells(&stack));
+        stack.click(over_slot(0, 0), SIZE, false);
+        stack.click(over_slot(1, 0), SIZE, false);
+        let later = placements(&mut stack);
+
+        assert_eq!(held, ["» Rifle"]);
+        assert_eq!(after, (vec![], vec![]));
+        assert_eq!(later, [], "nothing is held any more");
+    }
+
+    #[test]
+    fn a_slots_list_with_no_parts_draws_nothing_and_survives_input() {
+        let empty = || {
+            lists_of(vec![slots_list(
+                1,
+                "Gear",
+                vec![],
+                vec![in_slot("Orphan", 1, 1)],
+            )])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(empty());
+        let point = [SIZE[0] / 2.0, TOP + CELL / 2.0];
+
+        for key in [
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::Enter,
+            Key::Space,
+        ] {
+            press(&mut stack, key);
+        }
+        stack.hover(point, SIZE);
+        stack.click(point, SIZE, false);
+        stack.click(point, SIZE, true);
+        stack.right_click(point, SIZE);
+        stack.set_lists(empty());
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(stack.cells(SIZE), []);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_same_slot_id_in_two_slots_lists_is_told_apart_by_the_list() {
+        let panel = |id: u32, label: &str, item: u32| {
+            slots_list(
+                id,
+                label,
+                vec![slot_part(1, (0, 0), (1, 1), "empty")],
+                vec![in_slot(label, item, 1)],
+            )
+        };
+        let mut stack = stack_of(vec![panel(41, "A item", 7), panel(42, "B item", 8)]);
+        // Two one-cell panels at 48 points: the lists start at 560 and 672.
+        let in_a = [560.0 + 24.0, TOP + 24.0];
+        let in_b = [672.0 + 24.0, TOP + 24.0];
+
+        stack.click(in_a, SIZE, false);
+        stack.click(in_b, SIZE, false);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(7, ListId(41), ListId(42), Some(Place::Slot(SlotId(1))))]
+        );
+    }
+
+    #[test]
+    fn right_from_the_rightmost_slot_focuses_a_rows_list_on_the_right_and_stays_with_none() {
+        let full = || {
+            vec![
+                in_slot("Helmet", 31, 1),
+                in_slot("Long gun 1", 32, 2),
+                in_slot("Armor", 33, 3),
+                in_slot("Long gun 2", 34, 4),
+                in_slot("Backpack", 35, 5),
+            ]
+        };
+        let mut beside_rows = stack_of(vec![
+            slots_list(40, "Gear", gear_parts(), full()),
+            list(50, "Rows", rows_named("r", 2, 60)),
+        ]);
+        let mut alone = stack_of(vec![slots_list(40, "Gear", gear_parts(), full())]);
+        // The panel and a rows list start at 376; alone the panel starts at 568.
+        beside_rows.hover([376.0 + 2.5 * CELL, TOP + 1.5 * CELL], SIZE);
+        alone.hover(over_cell(568.0, CELL, 2, 1), SIZE);
+
+        press(&mut beside_rows, Key::ArrowRight);
+        press(&mut alone, Key::ArrowRight);
+        let beside = (focused_cells(&beside_rows), focused_labels(&beside_rows));
+        let stayed = focused_cells(&alone);
+        alone.hover(over_cell(568.0, CELL, 1, 0), SIZE);
+        press(&mut alone, Key::ArrowUp);
+        let top = focused_cells(&alone);
+        alone.hover(over_cell(568.0, CELL, 1, 2), SIZE);
+        press(&mut alone, Key::ArrowDown);
+        let bottom = focused_cells(&alone);
+
+        assert_eq!(beside, (vec![], "r00".to_owned()));
+        assert_eq!(stayed, ["Long gun 2"]);
+        assert_eq!(
+            (top, bottom),
+            (vec!["Helmet".to_owned()], vec!["Backpack".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_held_item_whose_slot_is_removed_by_set_lists_does_not_panic_and_placing_still_names_the_item()
+     {
+        let rows = || vec![in_slot("Vest", 10, 3), in_slot("Carbine", 11, 2)];
+        let without_armor = || {
+            let parts: Vec<PanelPart> = gear_parts()
+                .into_iter()
+                .filter(|part| {
+                    let PanelPart::Slot(place) = part;
+                    place.id != SlotId(3)
+                })
+                .collect();
+            lists_of(vec![
+                grid_list(
+                    10,
+                    "Inventory",
+                    8,
+                    vec![
+                        on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+                        on_grid("Medkit", 2, gcell(4, 0, 1, 1)),
+                    ],
+                ),
+                slots_list(40, "Gear", parts, rows()),
+            ])
+        };
+        let mut by_click = gear_stack_with(rows());
+        let mut by_enter = gear_stack_with(rows());
+        for stack in [&mut by_click, &mut by_enter] {
+            stack.click(over_slot(1, 1), SIZE, false);
+            stack.set_lists(without_armor());
+        }
+
+        by_click.click(over_slot(1, 0), SIZE, false);
+        press(&mut by_enter, Key::Enter);
+
+        let named = Some(Place::Slot(SlotId(1)));
+        assert_eq!(
+            placements(&mut by_click),
+            [(10, ListId(40), ListId(40), named)],
+            "the item is still named, and the target is the slot clicked"
+        );
+        // Armor's index now holds Long gun 2, so Enter places the vest there.
+        assert_eq!(
+            placements(&mut by_enter),
+            [(10, ListId(40), ListId(40), Some(Place::Slot(SlotId(4))))],
+            "Enter names the item and the slot the clamped focus is on"
+        );
     }
 }

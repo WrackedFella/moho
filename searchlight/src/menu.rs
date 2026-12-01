@@ -52,12 +52,11 @@ pub enum MenuAction {
 /// If `index` does not fit a `u32`, which no list reaches.
 pub fn item_row(index: usize, label: String, count: Option<u32>) -> ListRow<MenuAction> {
     ListRow {
-        label,
         count,
-        tooltip: None,
-        item: MenuAction::Item(u32::try_from(index).expect("a list has fewer than 2^32 rows")),
-        actions: Vec::new(),
-        cell: None,
+        ..ListRow::new(
+            label,
+            MenuAction::Item(u32::try_from(index).expect("a list has fewer than 2^32 rows")),
+        )
     }
 }
 
