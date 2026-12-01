@@ -1767,6 +1767,54 @@ mod tests {
         assert_eq!(result, Ok(()));
     }
 
+    #[test]
+    fn the_placeholder_holds_the_grip_within_one_centimetre() {
+        let limits = Limits {
+            grip: 0.01,
+            ..Limits::SHIPPED
+        };
+
+        let result = check_listed(
+            &held_models(),
+            &BobRun::shipped(),
+            limits,
+            &BORE_CLIPS,
+            &CROUCH_CLIPS,
+        );
+
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn a_crouch_clip_with_a_loose_left_hand_is_refused_naming_it() {
+        let held = held_with_body(body_with_a_loose_left_arm_in(&["rifle_crouch_idle"]));
+
+        let result = bore_check(&held, &BobRun::shipped());
+
+        let Err(BoreFault::HandOffGrip { clip, .. }) = result else {
+            panic!("expected the left hand off its grip, got {result:?}");
+        };
+        assert_eq!(clip, "rifle_crouch_idle");
+    }
+
+    #[test]
+    #[should_panic(expected = "checked for rifle_walk")]
+    fn a_body_without_a_required_clip_panics_naming_it() {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let clip = json["animations"]
+                .as_array_mut()
+                .expect("animations")
+                .iter_mut()
+                .find(|clip| clip["name"] == "rifle_walk")
+                .expect("the body walks with the rifle");
+            clip["name"] = serde_json::json!("rifle_stroll");
+        });
+        let held = held_with_body(model_from(&edited, "body.glb"));
+
+        let _ = bore_check(&held, &BobRun::shipped());
+    }
+
     fn model_without_point(file: &str, point: &str) -> Model {
         let bytes = std::fs::read(assets_root().join(file)).expect("the model");
         let edited = edit_glb_json(&bytes, |json| {
