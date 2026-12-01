@@ -924,6 +924,62 @@ mod tests {
         }
     }
 
+    fn app_with_a_tick_on_the_autosave_schedule() -> App {
+        let mut app = App::headless();
+        app.autosave_schedule = crate::app::autosave::AutosaveSchedule::new(1);
+        app.autosave_schedule.tick();
+        app
+    }
+
+    #[test]
+    fn block_edit_events_mark_the_world_edited() {
+        let pos = glam::IVec3::new(3, 70, 3);
+        let edits = [
+            WorldEvent::BlockPlaced {
+                position: pos,
+                material_id: 1,
+                reason: BlockChangeReason::Player,
+            },
+            WorldEvent::BlockRemoved {
+                position: pos,
+                old_material_id: 1,
+                reason: BlockChangeReason::Player,
+            },
+            WorldEvent::BlocksBatchModified {
+                chunk_pos: glam::IVec3::new(0, 4, 0),
+                positions: vec![pos],
+                reason: BlockChangeReason::Explosion,
+            },
+        ];
+
+        for edit in edits {
+            let mut app = app_with_a_tick_on_the_autosave_schedule();
+            let name = format!("{edit:?}");
+            app.event_bus.publish(edit);
+
+            EventProcessor::new().process_world_events(&mut app);
+
+            assert!(app.autosave_schedule.due(), "{name} marks the world edited");
+        }
+    }
+
+    #[test]
+    fn mesh_dirty_events_alone_do_not_mark_the_world_edited() {
+        let mut app = app_with_a_tick_on_the_autosave_schedule();
+        app.event_bus.publish(WorldEvent::ChunkMeshDirty {
+            chunk_pos: glam::IVec3::new(0, 4, 0),
+            terrain_dirty: true,
+            structure_dirty: true,
+        });
+
+        EventProcessor::new().process_world_events(&mut app);
+
+        assert!(
+            !app.autosave_schedule.due(),
+            "re-meshing (streaming, lighting) is not an edit"
+        );
+    }
+
     #[test]
     fn duplicate_mesh_dirty_events_mesh_a_chunk_once() {
         let chunk_pos = glam::IVec3::new(0, 4, 0);

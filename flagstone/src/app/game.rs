@@ -846,6 +846,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let mut app = playing_app();
         app.saves_dir = temp.path().join("saves");
+        app.generation.last_spec = Some(flagstone_game::scene_builders::WorldSpec::default());
         (app, temp)
     }
 
@@ -2804,6 +2805,32 @@ mod tests {
             let exit = run_frame(&mut app, &mut fake);
             assert_eq!(fake.frames_begun, 1, "the world is still drawn");
             assert!(!exit);
+        }
+
+        #[test]
+        fn paused_game_does_not_advance_the_autosave_schedule() {
+            use crate::app::autosave::AutosaveSchedule;
+            let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+
+            for state in [GameState::Paused, GameState::Menu, GameState::ConsoleOpen] {
+                let mut app = playing_app();
+                app.autosave_schedule = AutosaveSchedule::new(3);
+                app.autosave_schedule.mark_edited();
+                app.game_state = state;
+
+                sim.step(&mut app, 10);
+
+                assert!(
+                    !app.autosave_schedule.due(),
+                    "ticks in {state:?} counted toward the interval"
+                );
+                app.game_state = GameState::Playing;
+                sim.step(&mut app, 3);
+                assert!(
+                    app.autosave_schedule.due(),
+                    "ticks while playing count toward the interval"
+                );
+            }
         }
 
         #[test]

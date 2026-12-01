@@ -29,6 +29,8 @@ pub struct ChunkStreamer {
     terrain_config: TerrainConfig,
     streaming_config: StreamingConfig,
     world_name: String,
+    /// Directory the world's chunk files live under: `<saves_dir>/<world>/chunks`.
+    saves_dir: std::path::PathBuf,
     last_player_chunk_xz: (i32, i32),
 }
 
@@ -37,11 +39,13 @@ impl ChunkStreamer {
         terrain_config: TerrainConfig,
         streaming_config: StreamingConfig,
         world_name: impl Into<String>,
+        saves_dir: impl Into<std::path::PathBuf>,
     ) -> Self {
         Self {
             terrain_config,
             streaming_config,
             world_name: world_name.into(),
+            saves_dir: saves_dir.into(),
             last_player_chunk_xz: (i32::MAX, i32::MAX),
         }
     }
@@ -225,6 +229,7 @@ mod tests {
                 chunks_per_frame: budget,
             },
             WORLD,
+            "saves",
         )
     }
 
@@ -286,6 +291,7 @@ mod tests {
                 chunks_per_frame: budget,
             },
             WORLD,
+            "saves",
         )
     }
 
@@ -293,6 +299,55 @@ mod tests {
         (centre.0 - radius..=centre.0 + radius)
             .flat_map(|x| (centre.1 - radius..=centre.1 + radius).map(move |z| (x, z)))
             .collect()
+    }
+
+    /// Removes `saves/<world>` under the working directory, where a streamer that
+    /// ignores its saves directory writes.
+    struct RelativeSaves(std::path::PathBuf);
+
+    impl Drop for RelativeSaves {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn evicted_chunk_is_written_under_the_streamers_saves_dir() {
+        let world = "chunk_streamer_saves_dir_unit_test_world";
+        let relative = std::path::Path::new("saves").join(world);
+        let _cleanup = RelativeSaves(relative.clone());
+        let saves = tempfile::tempdir().expect("temp dir");
+        let mut streamer = ChunkStreamer::new(
+            TerrainConfig::default(),
+            StreamingConfig {
+                load_radius_chunks: 0,
+                unload_radius_chunks: 0,
+                chunks_per_frame: 1,
+            },
+            world,
+            saves.path(),
+        );
+        let mut grid = VoxelGrid::new(16);
+        let (loaded, _) = streamer.update(&mut grid, Vec3::new(8.0, 64.0, 8.0));
+        assert!(loaded.contains(&IVec3::ZERO), "the origin chunk is loaded");
+        grid.mutator().place(IVec3::new(1, 1, 1), 4, None);
+        assert!(
+            grid.serialize_chunk(IVec3::ZERO).is_some(),
+            "the edit marks the chunk modified"
+        );
+
+        let (_, evicted) = streamer.update(&mut grid, Vec3::new(1000.0, 64.0, 1000.0));
+
+        assert!(
+            evicted.contains(&IVec3::ZERO),
+            "the origin chunk is evicted"
+        );
+        let file = saves.path().join(world).join("chunks").join("0_0_0.bin");
+        assert!(file.is_file(), "the evicted chunk is saved at {file:?}");
+        assert!(
+            !relative.exists(),
+            "nothing is written under the working directory"
+        );
     }
 
     #[test]
