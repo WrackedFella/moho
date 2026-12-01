@@ -25,7 +25,8 @@
     "issue": 437,
     "gate": "domain",
     "base": "dede1b08123bece8cda55b9138901b7038637cec",
-    "reference": "af16a9b444fd95361e93044d819a80677918c170"
+    "reference": "af16a9b444fd95361e93044d819a80677918c170",
+    "seed": ["flagstone/assets/dig.wav", "flagstone/assets/tools/make_dig.py"]
   },
   {
     "id": "SG-F5-03",
