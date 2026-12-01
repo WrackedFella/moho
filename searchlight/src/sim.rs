@@ -6280,4 +6280,97 @@ mod round_tests {
         assert_eq!(ticks.len(), 27, "{ticks:?}");
         assert!(hits_in(&ticks).is_empty(), "{ticks:?}");
     }
+
+    #[test]
+    fn a_round_at_the_near_dummy_in_line_hits_only_it_and_the_far_one_is_untouched() {
+        let mut sim = range_sim(&[20.0, 40.0], config_at(TORSO_HEIGHT, test_ballistics()));
+
+        let ticks = run_until_settled(&mut sim, &pull());
+
+        let hits = hits_in(&ticks);
+        assert_eq!(hits.len(), 1, "{ticks:?}");
+        assert_eq!((hits[0].0, hits[0].1), (0, BodyPart::Torso));
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 70);
+        assert_eq!(sim.dummy_body(1).expect("a dummy").health(), 100);
+    }
+
+    #[test]
+    fn the_gravity_scale_is_read_every_tick_so_a_round_in_flight_drops_when_it_rises() {
+        let strike_y = |later: f32| {
+            let mut sim = range_sim(&[60.0], config_at(HEAD_HEIGHT, test_ballistics()));
+            let command = |fire: bool, value: f32| SearchlightCommand {
+                fire,
+                round_gravity: scale(value),
+                ..SearchlightCommand::default()
+            };
+            sim.tick(&command(true, 0.0), DT);
+            for _ in 0..20 {
+                sim.tick(&command(false, later), DT);
+            }
+            let hits = hits_in(&[sim.drain_feedback()]);
+            assert_eq!(hits.len(), 1, "scale {later}: {hits:?}");
+            hits[0].2.y
+        };
+
+        let level = strike_y(0.0);
+        let raised = strike_y(30.0);
+
+        assert!(raised < level - 0.05, "level {level}, raised {raised}");
+    }
+
+    #[test]
+    fn a_round_at_maximum_gravity_and_45_degrees_up_ends_within_a_bounded_time() {
+        let mut sim = SearchlightSim::new(
+            flat_floor(),
+            Vec3::ZERO,
+            &[],
+            test_config(rifle_from(mag(30, 30)), vec![]),
+        );
+        let shot = SearchlightCommand {
+            movement: CharacterCommand {
+                pitch_delta: std::f32::consts::FRAC_PI_4,
+                ..CharacterCommand::default()
+            },
+            fire: true,
+            round_gravity: scale(1000.0),
+            ..SearchlightCommand::default()
+        };
+
+        let ticks = run_until_settled(&mut sim, &shot);
+
+        // At 664 m/s across the 100 m bounds, or falling back into the floor, the round is
+        // gone well inside 30 ticks.
+        assert!(ticks.len() <= 30, "{} ticks", ticks.len());
+        assert_eq!(sim.rounds_in_flight(), 0);
+    }
+
+    #[test]
+    fn a_round_passing_two_veterans_side_by_side_counts_one_near_miss_for_each() {
+        let arena = arena_with_floor(
+            140.0,
+            &[],
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 60.0), Vec3::new(-2.0, 0.0, 60.0)],
+            &[Vec3::new(0.0, 0.0, 55.0)],
+        );
+        let mut sim = SearchlightSim::with_start(arena, standing_config(), Start::Empty);
+        sim.spawn_enemy(0, Grade::Veteran)
+            .expect("the marker is free");
+        sim.spawn_enemy(1, Grade::Veteran)
+            .expect("the marker is free");
+
+        // The round passes 1 m from the first and 1 m from the second; its segments before and
+        // after z = 60 both come within the radius of each.
+        sim.tick(&fire_wide(1.0, 60.0), DT);
+        let mut under_fire_ticks = [0, 0];
+        for _ in 0..15 {
+            sim.tick(&idle(), DT);
+            for (enemy, count) in under_fire_ticks.iter_mut().enumerate() {
+                *count += usize::from(under_fire_of(&sim, enemy).is_some());
+            }
+        }
+
+        assert_eq!(under_fire_ticks, [1, 1]);
+        assert!(hits_in(&[sim.drain_feedback()]).is_empty());
+    }
 }
