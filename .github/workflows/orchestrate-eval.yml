@@ -233,6 +233,11 @@ jobs:
         with:
           shared-key: gate-ubuntu-latest
           save-if: false
+      # The replay's own cloud-tools.sh is the base commit's and may not install these, and
+      # the restored cache may not hold them; install after the restore so the gate always runs.
+      - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
+        with:
+          tool: just,cargo-nextest,cargo-mutants
       - uses: anthropics/claude-code-action@v1
         id: claude
         env:
