@@ -100,13 +100,13 @@ mod tests {
     use moho_core::content::{ContentRoots, load_kind};
     use moho_level::{Level, LevelMesh};
     use moho_physics::RayQuery;
-    use searchlight_rules::{BodyPart, ItemDef, ItemKind, MIN_SPEED};
+    use searchlight_rules::{Ballistics, BodyPart, Flight, ItemDef, ItemKind, STANDARD_GRAVITY};
 
     use super::*;
     use crate::arena::{self, LevelMode};
     use crate::sim::{STAND_HEIGHT, dummy_hit_volumes};
     use crate::tag::SurfaceTag;
-    use crate::test_support::{box_mesh, level_marker, mode_marker};
+    use crate::test_support::{DT, box_mesh, level_marker, mode_marker};
     use crate::tuning::SHIPPED_BODY;
     use crate::{assets_root, content_root};
 
@@ -291,7 +291,10 @@ mod tests {
         else {
             panic!("round_rifle_ball is not a round");
         };
-        let range = (round.muzzle_velocity - MIN_SPEED) / round.drag;
+        let ballistics = Ballistics {
+            muzzle_velocity: round.muzzle_velocity,
+            drag: round.drag,
+        };
         let (_, markers) = shipped("proving_ground.glb");
         let spawn = markers.player_spawn.as_ref().expect("a firing line spawn");
         let far = markers
@@ -316,10 +319,20 @@ mod tests {
         let near_face = centre - Vec3::Z * torso.half_extents.z;
 
         let distance = eye.distance(near_face);
+        let mut flight = Flight::fired(eye, near_face - eye, &ballistics);
+        let mut flown = 0.0;
+        for _ in 0..10_000 {
+            if flight.is_spent() {
+                break;
+            }
+            let next = flight.step(&ballistics, STANDARD_GRAVITY, DT);
+            flown += next.position.distance(flight.position);
+            flight = next;
+        }
 
         assert!(
-            distance <= range,
-            "the torso's near face is {distance} m from the eye; the rifle reaches {range} m"
+            flown > distance,
+            "the torso's near face is {distance} m from the eye; the rifle round flies {flown} m"
         );
     }
 

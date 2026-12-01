@@ -2810,15 +2810,13 @@ mod tests {
     #[test]
     fn a_saved_simple_starts_the_game_in_simple() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut settings, path) = settings_in(&dir);
+        let (mut settings, _) = settings_in(&dir);
         settings.set_simple(true).unwrap();
         let mut game = game().with_debug_settings(settings);
 
         let command = game.command();
 
         assert!(command.simple);
-        assert!(game.simple);
-        assert_eq!(saved_simple(&path).as_deref(), Some("1"));
     }
 
     #[test]

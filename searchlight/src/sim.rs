@@ -3459,8 +3459,7 @@ mod enemy_tests {
         assert!(after_death.iter().all(Vec::is_empty), "{after_death:?}");
         assert_eq!(ticks_where(&shooting, enemy_fired), [2]);
         let died = ticks_where(&shooting, |fb| *fb == Feedback::EnemyDied { target: 0 });
-        assert_eq!(died.len(), 1, "{died:?}");
-        assert!(died[0] >= 3, "died before the pull: {died:?}");
+        assert_eq!(died, [4], "pulled on tick 3, the round lands a tick later");
         assert_eq!(count(&shooting, player_hit), 1);
         assert_eq!(firing.player_body().health(), 90);
         assert!(firing.enemy_state(0).is_none());
@@ -3507,10 +3506,10 @@ mod enemy_tests {
 
         assert_eq!(ticks_where(&undisturbed, enemy_fired)[0], 2);
         let died = ticks_where(&shot_down, |fb| *fb == Feedback::EnemyDied { target: 0 });
-        assert_eq!(died.len(), 1, "{shot_down:?}");
-        assert!(
-            (1..=2).contains(&died[0]),
-            "the enemy did not die by the tick it would have fired: {shot_down:?}"
+        assert_eq!(
+            died,
+            [2],
+            "pulled on tick 1, the round lands on tick 2 before the enemy fires: {shot_down:?}"
         );
         assert_eq!(count(&shot_down, enemy_fired), 0);
         assert_eq!(count(&shot_down, player_hit), 0);
@@ -5612,13 +5611,22 @@ mod grade_tests {
         assert!((distance - 60.0).abs() < 0.5, "{distance} m to the enemy");
         let shot = fire_past(&sim, enemy, NEAR);
 
+        let strafe = SearchlightCommand {
+            movement: CharacterCommand {
+                right: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+
         let mut under_fire_at = None;
+        let mut alerted_from = None;
         let mut round_z = Vec::new();
         for tick in 0..40 {
-            let command = if tick == 0 {
-                shot
-            } else {
-                SearchlightCommand::default()
+            let command = match tick {
+                0 => shot,
+                1..=6 => strafe,
+                _ => SearchlightCommand::default(),
             };
             tick_with(&mut sim, &command);
             round_z.push(
@@ -5628,6 +5636,7 @@ mod grade_tests {
             );
             if under_fire_at.is_none() && enemy_target(&sim, 0).under_fire.is_some() {
                 under_fire_at = Some(tick);
+                alerted_from = enemy_target(&sim, 0).under_fire;
             }
         }
 
@@ -5644,10 +5653,14 @@ mod grade_tests {
             at > enemy_z - 1.0,
             "the veteran was alerted with the round still at z = {at}"
         );
-        assert_eq!(
-            enemy_target(&sim, 0).under_fire.map(|from| from.z.round()),
-            Some(from.z.round()),
-            "under fire from where the player stood when firing"
+        let alerted_from = alerted_from.expect("captured with the tick");
+        assert!(
+            sim.player().position.distance(from) > 0.05,
+            "the player never strafed away from the firing spot"
+        );
+        assert!(
+            alerted_from.distance(from) < 1e-3,
+            "under fire from {alerted_from}, not from the firing spot {from}"
         );
     }
 
@@ -5696,8 +5709,7 @@ mod round_tests {
 
     use super::*;
     use crate::test_support::{
-        DT, flat_floor, mag, rifle_from, run_until_hit, run_until_settled, settle, test_config,
-        world_with,
+        DT, flat_floor, mag, rifle_from, run_until_hit, settle, test_config, world_with,
     };
 
     /// Height of the head volume's centre above its capsule's centre.
@@ -6071,39 +6083,6 @@ mod round_tests {
     }
 
     #[test]
-    fn a_round_fired_down_never_hits_the_shooter() {
-        let mut sim = SearchlightSim::new(
-            flat_floor(),
-            Vec3::ZERO,
-            &[],
-            test_config(rifle_from(mag(30, 30)), vec![]),
-        );
-        let look_down_and_fire = SearchlightCommand {
-            movement: CharacterCommand {
-                pitch_delta: -10.0,
-                ..CharacterCommand::default()
-            },
-            ..pull()
-        };
-
-        let ticks = run_until_settled(&mut sim, &look_down_and_fire);
-
-        let feedback: Vec<Feedback> = ticks.iter().flatten().cloned().collect();
-        assert_eq!(feedback, [Feedback::Fired]);
-        assert_eq!(
-            sim.player_body().health(),
-            sim.player_max_health(),
-            "the shooter was hurt"
-        );
-        assert!(ticks.len() >= 2, "the round was gone at once: {ticks:?}");
-        assert!(
-            ticks.len() <= 3,
-            "the round took {} ticks to reach the floor",
-            ticks.len()
-        );
-    }
-
-    #[test]
     fn a_round_fired_up_leaves_the_shooters_own_body() {
         let mut sim = SearchlightSim::new(
             flat_floor(),
@@ -6155,6 +6134,70 @@ mod round_tests {
         assert!(bare.rounds_in_flight().is_empty());
         assert!(wide.rounds_in_flight().is_empty());
         assert!(!bare.drain_feedback().iter().any(is_hit));
+    }
+
+    #[test]
+    fn a_round_slowed_below_the_minimum_speed_ends_well_inside_the_bounds() {
+        // At 50 per second of drag the round keeps a sixth of its speed each tick, so it is
+        // under 100 m/s on its second step, a few metres from the muzzle.
+        let mut sim = dummy_sim(
+            60.0,
+            config_aiming_at(
+                TORSO_Y,
+                Ballistics {
+                    muzzle_velocity: 940.0,
+                    drag: 50.0,
+                },
+            ),
+        );
+
+        let in_flight_after_firing = {
+            sim.tick(&pull(), DT);
+            sim.rounds_in_flight().len()
+        };
+        let mut feedback = sim.drain_feedback();
+        for _ in 0..3 {
+            sim.tick(&idle(), DT);
+            feedback.extend(sim.drain_feedback());
+        }
+
+        assert_eq!(in_flight_after_firing, 1, "no round flew at all");
+        assert!(
+            sim.rounds_in_flight().is_empty(),
+            "a spent round was still flying after 4 ticks: {:?}",
+            sim.rounds_in_flight()
+        );
+        assert_eq!(feedback, [Feedback::Fired]);
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
+    }
+
+    #[test]
+    fn a_sim_started_from_an_arena_flies_rounds_within_the_arena_mesh_box() {
+        // The spawns span nothing, so a spawn box would end the round 100 m out; the 400 m
+        // floor widens the box to about 300 m, which the round only reaches after ~24 ticks.
+        let arena = crate::test_support::arena_sized(400.0, &[], Vec3::ZERO, &[], &[]);
+        let mut sim = SearchlightSim::with_start(
+            arena,
+            config_aiming_at(TORSO_Y, rifle_ball()),
+            Start::Empty,
+        );
+
+        sim.tick(&pull(), DT);
+        for _ in 0..12 {
+            sim.tick(&idle(), DT);
+        }
+        let past_the_spawn_box = sim.rounds_in_flight().len();
+        let mut ticks = 13;
+        while !sim.rounds_in_flight().is_empty() && ticks < 120 {
+            sim.tick(&idle(), DT);
+            ticks += 1;
+        }
+
+        assert_eq!(past_the_spawn_box, 1, "the round ended at the spawn box");
+        assert!(
+            ticks < 60,
+            "the round never left the mesh box: {ticks} ticks"
+        );
     }
 
     #[test]

@@ -43,6 +43,7 @@ pub fn step_round(world: &PhysicsWorld, round: &RoundInFlight, gravity: f32, dt:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::player_hit_volumes;
     use crate::tag::SurfaceTag;
     use crate::test_support::{DT, world_with};
 
@@ -72,6 +73,43 @@ mod tests {
         assert!((step.end.z - 10.0).abs() < 1e-3, "{}", step.end);
         assert_eq!(step.end, strike.point);
         assert!((strike.distance - 10.0).abs() < 1e-3, "{}", strike.distance);
+    }
+
+    /// A floor and a player-shaped shooter standing on it at the origin.
+    fn world_with_a_shooter() -> (PhysicsWorld, CharacterHandle) {
+        let mut world = world_with(&[(Vec3::new(-5.0, -1.0, -5.0), Vec3::new(5.0, 0.0, 5.0))]);
+        let shooter = world.add_character(Vec3::new(0.0, 0.915, 0.0));
+        world
+            .set_hit_volumes(shooter, &player_hit_volumes())
+            .expect("the shooter was just added");
+        world.step(DT);
+        (world, shooter)
+    }
+
+    #[test]
+    fn a_round_fired_down_through_its_shooter_strikes_the_floor_beyond() {
+        let (world, shooter) = world_with_a_shooter();
+        let round = RoundInFlight {
+            shooter: Some(shooter),
+            ..round_at(Vec3::new(0.0, 2.5, 0.0), Vec3::NEG_Y)
+        };
+
+        let step = step_round(&world, &round, 0.0, DT);
+
+        let strike = step.strike.expect("the round reaches the floor");
+        assert_eq!(strike.tag, SurfaceTag::World, "{strike:?}");
+        assert!(step.end.y.abs() < 1e-3, "{}", step.end);
+    }
+
+    #[test]
+    fn the_same_round_from_a_stranger_strikes_the_body_it_passes_through() {
+        let (world, _) = world_with_a_shooter();
+        let round = round_at(Vec3::new(0.0, 2.5, 0.0), Vec3::NEG_Y);
+
+        let step = step_round(&world, &round, 0.0, DT);
+
+        let strike = step.strike.expect("the round strikes something");
+        assert!(matches!(strike.tag, SurfaceTag::Player(_)), "{strike:?}");
     }
 
     #[test]
