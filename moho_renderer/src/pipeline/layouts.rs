@@ -110,7 +110,7 @@ pub fn create_camera_bind_group_layout(
 /// Create bind group layout for shadow pass (used in main render pipeline).
 ///
 /// This layout has 3 bindings:
-/// - Binding 0: Shadow matrices uniform buffer (`ShadowGpu`, 496 bytes)
+/// - Binding 0: Shadow matrices uniform buffer (`ShadowGpu`, 544 bytes)
 /// - Binding 1: Shadow map texture array (depth texture, one layer per cascade)
 /// - Binding 2: Shadow sampler (comparison sampler for PCF)
 ///

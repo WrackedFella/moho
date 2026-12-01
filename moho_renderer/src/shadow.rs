@@ -25,6 +25,9 @@ pub(crate) const CASCADE_BLEND: f32 = 0.1;
 /// How far toward the light, in metres, casters outside a cascade's sphere still land in its map.
 pub(crate) const CASTER_REACH: f32 = 500.0;
 
+/// Angular radius, in radians, of the sun and the moon as the shadow filter sees them.
+pub(crate) const DEFAULT_LIGHT_ANGULAR_RADIUS: f32 = 0.02;
+
 /// Furthest view depth, in metres, that casts or receives a cascaded shadow.
 pub const SHADOW_DISTANCE: f32 = 1000.0;
 
@@ -498,7 +501,7 @@ impl ShadowSystem {
 #[cfg(test)]
 mod tests {
     /// The value `fragment.wgsl` declares for `NORMAL_OFFSET_TEXELS`.
-    const NORMAL_OFFSET_TEXELS: f32 = 2.0;
+    pub(super) const NORMAL_OFFSET_TEXELS: f32 = 2.0;
 
     #[test]
     fn shadow_distance_clamps_to_the_engine_maximum() {
