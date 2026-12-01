@@ -17393,6 +17393,31 @@ mod enemy_tests {
     }
 
     #[test]
+    fn an_enemy_skips_a_nearer_sealed_pen_for_a_reachable_cover_point() {
+        let pen_point = Vec3::new(8.0, 0.0, 14.0);
+        let open_point = Vec3::new(-12.0, 0.0, 14.0);
+        let boxes = [
+            (Vec3::new(6.0, 0.0, 12.0), Vec3::new(10.0, 1.2, 12.4)),
+            (Vec3::new(6.0, 0.0, 15.6), Vec3::new(10.0, 1.2, 16.0)),
+            (Vec3::new(6.0, 0.0, 12.0), Vec3::new(6.4, 1.2, 16.0)),
+            (Vec3::new(9.6, 0.0, 12.0), Vec3::new(10.0, 1.2, 16.0)),
+            (Vec3::new(-15.0, 0.0, 12.6), Vec3::new(-9.0, 1.2, 13.0)),
+        ];
+        let arena = with_covers(duel(&boxes), &[pen_point, open_point]);
+        let mut sim = SearchlightSim::start(arena, cover_config());
+        let cover_ticks = sim.enemy.cover_ticks as usize;
+        let arrive = sim.enemy.arrive_radius;
+
+        let track = enemy_track(&mut sim, cover_ticks);
+
+        let last = *track.last().expect("the track has a tick");
+        assert!(
+            horizontal(last, open_point) <= arrive,
+            "not at the reachable point: {last:?}"
+        );
+    }
+
+    #[test]
     fn two_runs_send_the_enemy_the_same_way_to_the_same_cover() {
         let mut first = walled_cover_sim();
         let mut second = walled_cover_sim();
