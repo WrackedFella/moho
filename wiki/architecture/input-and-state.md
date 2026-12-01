@@ -93,7 +93,7 @@ The same ray also picks the pawn: `flagstone_game::selection::pick_pawn` tests i
 
 `StrategyAction::MineDesignation` (`M` by default, or the HUD toggle) flips `Designation` in `flagstone/src/app/input_state.rs` between `None` and `Mine`. While `Mine` is active, the click's ray goes into `StrategyCommand::mark` instead of `select`. The apply step casts it as above and toggles the hit block in `flagstone_game::colony::Colony::marks` (`MineMarks`), then plays the `mark` or `unmark` cue through `AudioEvent::PlaySound`; a miss changes nothing. `process_world_events` drops a block's mark on every `WorldEvent::BlockRemoved`, the one path every removal takes. Each frame `DesignationMarkers::sync` (`flagstone/src/app/designation_markers.rs`) mirrors the marks into scene markers ([rendering](rendering.md#6-markers)).
 
-`StrategyAction::Possess` (`Tab` by default) switches between the strategy view and first person. A tick with `Possess` pressed sets `StrategyCommand::toggle_view`; the apply step then calls `App::toggle_camera_mode` and `apply_cursor`, so the switch happens once per press, on the tick, and never outside `Playing`. The mode switch publishes a placeholder `AudioEvent` (`Confirm` entering first person, `Cancel` returning). The pawn keeps its pose across the switch and does not move while in the strategy view.
+`StrategyAction::Possess` (`Tab` by default) switches between the strategy view and first person. A tick with `Possess` pressed sets `StrategyCommand::toggle_view`; the apply step then calls `App::toggle_camera_mode` and `apply_cursor`, so the switch happens once per press, on the tick, and never outside `Playing`. The mode switch publishes a placeholder `AudioEvent` (`Confirm` entering first person, `Cancel` returning). The pawn keeps its pose across the switch; in the strategy view it walks on its own to dig marked blocks ([pawn jobs](#4-pawn-jobs)), and possession starts where it stands.
 
 ## 3 GameState
 
@@ -128,3 +128,24 @@ Same-state transitions are allowed (no-op). Everything else is rejected, includi
 `GameState::home_screen` names the screen a state shows on entry and that Back returns to: `start` for `Menu`, `pause` for `Paused`, none for `Playing` and `ConsoleOpen`. The pause window (`PauseMenu`, screen `pause`) offers Continue, Settings and Exit to main menu. Continue and Exit publish `UiEvent::ResumeRequested` and `UiEvent::MainMenuRequested` from `process_menu_action`; the binary resumes through `StateTransitionCoordinator::resume_game`, and on a main-menu request `App::frame` autosaves, then shows the main menu.
 
 `flagstone/src/game_state.rs` re-exports `flagstone_ui::GameState`; the UI adapter takes the same type. Per-frame gameplay steps check `== Playing` ([frame-loop](frame-loop.md)).
+
+## 4 Pawn jobs
+
+**Source:** `flagstone_game/src/jobs.rs`, `routing.rs`, `colony.rs`, `flagstone/src/app/event_loop/frame_processor.rs` (`run_pawn_job`), `event_processor.rs` (`publish_pawn_dig`)
+
+An idle pawn takes work from the colony's mine marks without player input, in the strategy view only. `update_game_state` calls `run_pawn_job` after the camera input while the view is isometric; first person never runs it ([frame-loop](frame-loop.md)).
+
+`jobs::step` is pure over the pawn, its `Pose`, `MineMarks` and the grid, and returns a `JobAction` the binary applies:
+
+| `JobAction` | Applied as |
+|---|---|
+| `Wait` | nothing; the character is not stepped |
+| `Walk { to }` | `jobs::steer` gives a `WalkStep` (turn, forward), fed to `PhysicsController::move_character` with `STRATEGY_MOVE_SETTINGS`, the same step a possessed pawn uses |
+| `Dig { block, aim }` | the pawn's own mine action on the ray to `aim`, then `jobs::finish_dig` and `publish_pawn_dig` |
+
+- **Claim.** An idle pawn claims the nearest unclaimed mark with an exposed face that `routing::route` can reach (at most four marks tried per tick) and holds `Job::Mine`. `MineMarks::claim` and `release` set `MineMark::claimed_by`; a claimed mark is still marked, and a second pawn cannot take it.
+- **Routing.** `routing::route` is an A* over standable cells (`routing::standable`: ground below, three cells of air above) with four horizontal neighbours and steps of one block up or down, capped at `ROUTE_NODE_BUDGET` expansions. No route leaves the mark unclaimed.
+- **Give-up.** A broken route, or `STALL_TICKS` ticks without closing on the waypoint (`StallGuard`), releases the claim and keeps the mark.
+- **Finish.** A dig puts the yield into `Colony::stock`, not the pawn's inventory; `finish_dig` also drops the dug block's mark at once. `publish_pawn_dig` publishes the same `BlockRemoved` and `ChunkMeshDirty` events as player mining, so lighting, meshing and autosave follow the usual path, plus `AudioEvent::PlaySoundAt` for `flagstone/assets/dig.wav`.
+
+`update_hud_data` copies `Colony::stock` into `HudData::colony_stock`, which `rts_hud` draws under the clock.
