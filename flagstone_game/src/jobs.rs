@@ -814,4 +814,66 @@ mod tests {
             "and the turn is toward the target"
         );
     }
+
+    #[test]
+    fn a_pawn_on_negative_ground_walks_to_cell_centres_and_digs() {
+        let mut grid = VoxelGrid::new(16);
+        for x in -4..4 {
+            for z in -4..4 {
+                place(&mut grid, cell(x, 0, z));
+            }
+        }
+        let block = pillar(&mut grid, -4, -2);
+        let mut marks = marked(&[block]);
+        let mut pawn = Pawn::default();
+        let start = pose_at(-0.5, 1.0, -0.5, 0.0);
+
+        let first = step(&mut pawn, ME, start, &mut marks, &grid);
+
+        let JobAction::Walk { to } = first else {
+            panic!("expected a walk, got {first:?}");
+        };
+        let Job::Mine { route, .. } = &pawn.job else {
+            panic!("not mining: {:?}", pawn.job);
+        };
+        assert_eq!(claimed_by(&marks, block), Some(ME));
+        assert_eq!(
+            (to.x, to.z),
+            (route[0].x as f32 + 0.5, route[0].z as f32 + 0.5),
+            "the waypoint is the centre of its cell"
+        );
+        assert_eq!(
+            (route[0] - cell(-1, 1, -1)).abs().x + (route[0] - cell(-1, 1, -1)).abs().z,
+            1,
+            "the route starts beside cell (-1, 1, -1): {route:?}"
+        );
+        let (dug, _, stood) =
+            walk_to_the_dig(&mut Pawn::default(), start, &mut marks_for(block), &grid)
+                .expect("the block can be dug");
+        let stood_in = crate::routing::feet_cell(stood.feet);
+        assert_eq!(dug, cell(-4, 1, -2));
+        assert!(
+            (stood_in.x - dug.x).abs() <= 1 && (stood_in.z - dug.z).abs() <= 1,
+            "dug from {stood_in}"
+        );
+    }
+
+    fn marks_for(block: [i32; 3]) -> MineMarks {
+        marked(&[block])
+    }
+
+    #[test]
+    fn a_pawn_in_mid_air_claims_nothing_and_waits() {
+        let mut grid = floor(16);
+        let block = pillar(&mut grid, 6, 2);
+        let mut marks = marked(&[block]);
+        let mut pawn = Pawn::default();
+
+        let action = step(&mut pawn, ME, standing_in(cell(2, 6, 2)), &mut marks, &grid);
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(claimed_by(&marks, block), None);
+        assert!(marks.contains(block));
+    }
 }

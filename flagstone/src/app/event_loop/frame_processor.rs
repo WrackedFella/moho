@@ -1585,4 +1585,79 @@ mod tests {
             "the totals are not drawn"
         );
     }
+
+    #[test]
+    fn a_dig_that_removes_nothing_ends_the_job_and_frees_the_mark() {
+        let block = [6, 1, 2];
+        let mut app = marked_block_world(block, Some(ORE));
+        let removals = std::sync::Arc::new(std::sync::Mutex::new(0_u32));
+        let sink = std::sync::Arc::clone(&removals);
+        app.event_bus
+            .subscribe(move |e: &flagstone_voxel::WorldEvent| {
+                if matches!(e, flagstone_voxel::WorldEvent::BlockRemoved { .. }) {
+                    *sink.lock().unwrap() += 1;
+                }
+            });
+        let _ = app.audio_event_rx.try_iter().count();
+        let mut walking = false;
+        let mut failed_dig = false;
+
+        for _ in 0..600 {
+            world::tick(&mut app);
+            let mining = matches!(app.pawn.job, flagstone_game::jobs::Job::Mine { .. });
+            if mining && !walking {
+                walking = true;
+                app.pawn.select_slot(3);
+            } else if walking && !mining {
+                failed_dig = true;
+                break;
+            }
+        }
+
+        assert!(failed_dig, "the job never ended");
+        assert!(world::is_solid(&app, block), "the block is untouched");
+        assert!(app.colony.stock.is_empty(), "nothing was gained");
+        assert_eq!(*removals.lock().unwrap(), 0, "no removal was published");
+        app.event_bus.process_deferred();
+        assert_eq!(
+            app.audio_event_rx
+                .try_iter()
+                .filter(|e| matches!(e, moho_core::events::AudioEvent::PlaySoundAt { .. }))
+                .count(),
+            0,
+            "no dig cue"
+        );
+        assert!(app.colony.marks.contains(block));
+        assert!(
+            app.colony
+                .marks
+                .iter()
+                .all(|(_, mark)| mark.claimed_by.is_none()),
+            "the mark is free"
+        );
+        world::run_until(&mut app, 600, |app| !world::is_solid(app, block))
+            .expect("the pawn takes the mark again and digs it");
+        assert_eq!(app.colony.stock.count(ORE), 1);
+    }
+
+    #[test]
+    fn two_marked_ores_in_a_row_are_both_dug() {
+        let (near, far) = ([6, 1, 2], [8, 1, 2]);
+        let mut app = world::world(|grid| {
+            for at in [near, far] {
+                grid.mutator().place(BlockPos::from_array(at), 1, Some(ORE));
+            }
+        });
+        app.colony.marks.toggle(near);
+        app.colony.marks.toggle(far);
+
+        let ran = world::run_until(&mut app, 900, |app| {
+            !world::is_solid(app, near) && !world::is_solid(app, far)
+        });
+
+        assert!(ran.is_some(), "both blocks should be dug");
+        assert_eq!(app.colony.stock.count(ORE), 2);
+        assert_eq!(app.colony.marks.iter().count(), 0);
+        assert!(app.pawn.inventory.is_empty());
+    }
 }

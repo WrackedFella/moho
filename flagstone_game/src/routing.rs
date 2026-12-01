@@ -469,4 +469,27 @@ mod tests {
             "Manhattan distance, no detours"
         );
     }
+
+    #[test]
+    fn routes_and_cells_work_in_negative_coordinates() {
+        let mut grid = VoxelGrid::new(16);
+        fill(&mut grid, -4..4, 0..1, -4..4);
+        let start = feet_cell(Vec3::new(-0.5, 1.0, -0.5));
+
+        let path = route(
+            &grid,
+            start,
+            to(-4, 1, -1),
+            cell(-4, 1, -1),
+            ROUTE_NODE_BUDGET,
+        );
+
+        assert_eq!(start, cell(-1, 1, -1), "-0.5 is in cell -1, not 0");
+        assert!(standable(&grid, start));
+        assert!(!standable(&grid, cell(-5, 1, -1)), "off the floor");
+        assert_eq!(
+            path,
+            Some(vec![cell(-2, 1, -1), cell(-3, 1, -1), cell(-4, 1, -1)])
+        );
+    }
 }
