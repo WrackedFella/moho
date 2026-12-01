@@ -1910,6 +1910,65 @@ mod tests {
         assert!(ground_speed(&world, kept) <= 0.01, "{state:?}");
     }
 
+    /// Which of a capsule and the box it ends up on is spawned first, so the capsule's
+    /// collider is the first of the contact pair in one order and the second in the other.
+    #[test]
+    fn a_capsule_is_braked_on_a_box_whichever_is_spawned_first() {
+        for capsule_first in [true, false] {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let capsule = LooseSpawn {
+                position: Vec3::new(0.0, 0.5 + 0.04, -1.0),
+                ..rolling_capsule(1.0, 0.0)
+            };
+            let slab = LooseSpawn {
+                position: Vec3::new(0.0, 0.25, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(2.0, 0.25, 2.0)), 50.0)
+            };
+            let id = if capsule_first {
+                let id = world.spawn_loose(&capsule);
+                world.spawn_loose(&slab);
+                id
+            } else {
+                world.spawn_loose(&slab);
+                world.spawn_loose(&capsule)
+            };
+
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            let rolled = state.position.z - capsule.position.z;
+            assert!(
+                state.asleep && rolled <= 1.0,
+                "capsule first: {capsule_first}, asleep {}, rolled {rolled} m, {state:?}",
+                state.asleep
+            );
+        }
+    }
+
+    #[test]
+    fn a_capsule_is_braked_on_the_floor_whichever_is_spawned_first() {
+        for capsule_first in [true, false] {
+            let mut world = PhysicsWorld::new();
+            let capsule = rolling_capsule(2.0, 0.0);
+            let id = if capsule_first {
+                let id = world.spawn_loose(&capsule);
+                world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+                id
+            } else {
+                world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+                world.spawn_loose(&capsule)
+            };
+
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            assert!(
+                state.asleep && state.position.z <= 2.0,
+                "capsule first: {capsule_first}, {state:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_brake_decelerates_at_g_times_tan_of_the_rest_slope() {
         for gravity in [18.0f32, 9.81] {
