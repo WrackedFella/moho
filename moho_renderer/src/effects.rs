@@ -79,11 +79,7 @@ impl Streak {
         let Some(ended_at) = self.ended_at else {
             return 1.0;
         };
-        if self.style.fade.is_zero() {
-            return 0.0;
-        }
-        let since_end = self.age.saturating_sub(ended_at);
-        (1.0 - since_end.as_secs_f32() / self.style.fade.as_secs_f32()).clamp(0.0, 1.0)
+        remaining_fraction(self.age.saturating_sub(ended_at), self.style.fade)
     }
 
     fn finished_fading(&self) -> bool {
@@ -143,7 +139,7 @@ impl Mark {
         let scale = if until_gone >= self.style.fade {
             1.0
         } else {
-            until_gone.as_secs_f32() / self.style.fade.as_secs_f32()
+            remaining_fraction(self.style.fade.saturating_sub(until_gone), self.style.fade)
         };
         oriented(
             self.at + self.normal * MARK_OFFSET,
@@ -384,10 +380,10 @@ impl Effects {
     /// Age every effect by the frame time, start the fade of any streak past its `max_age`
     /// and drop the finished ones.
     pub fn advance(&mut self, dt: Duration) {
-        for effect in self.store.values_mut() {
+        self.store.retain(|_, effect| {
             effect.advance(dt);
-        }
-        self.store.retain(|_, effect| !effect.finished());
+            !effect.finished()
+        });
     }
 
     /// Cap new effects for `quality` (0 off to 4 ultra; higher clamps). Lowering keeps
