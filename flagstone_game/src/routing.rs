@@ -374,4 +374,168 @@ mod tests {
             prop_assert_eq!(&first, &other_order);
         }
     }
+
+    #[test]
+    fn a_route_heads_toward_negative_x_and_negative_z() {
+        let grid = grid_with(floor(16, 16));
+
+        let toward_negative_x = walk_to(&grid, cell(8, 1, 8), cell(4, 1, 8));
+        let toward_negative_z = walk_to(&grid, cell(8, 1, 8), cell(8, 1, 4));
+
+        let along_x: Vec<BlockPos> = (4..=8).rev().map(|x| cell(x, 1, 8)).collect();
+        let along_z: Vec<BlockPos> = (4..=8).rev().map(|z| cell(8, 1, z)).collect();
+        assert_eq!(toward_negative_x, Some(along_x));
+        assert_eq!(toward_negative_z, Some(along_z));
+    }
+
+    #[test]
+    fn a_step_down_needs_the_air_a_body_at_the_lower_cell_needs() {
+        // A platform one block high over x in 0..=2, then the floor, with a ceiling over x = 3
+        // four cells above the platform top: standing on the floor there is possible, but a
+        // body walking off the platform at platform height would pass through the ceiling.
+        let mut blocks = floor(8, 3);
+        blocks.extend((0..=2).flat_map(|x| (0..3).map(move |z| cell(x, 1, z))));
+        let open = grid_with(blocks.clone());
+        blocks.extend((0..3).map(|z| cell(3, 4, z)));
+        let ceilinged = grid_with(blocks);
+
+        let from_the_platform = walk_to(&open, cell(0, 2, 1), cell(4, 1, 1));
+        let under_the_ceiling = walk_to(&ceilinged, cell(0, 2, 1), cell(4, 1, 1));
+
+        assert_eq!(
+            from_the_platform.map(|path| path.len()),
+            Some(5),
+            "the way down is open without the ceiling"
+        );
+        assert_eq!(under_the_ceiling, None, "the ceiling stops the step down");
+    }
+
+    #[test]
+    fn between_equal_routes_the_search_takes_the_pinned_one() {
+        let grid = grid_with(floor(8, 8));
+
+        let towards_positive = walk_to(&grid, cell(0, 1, 0), cell(3, 1, 3));
+        let towards_negative = walk_to(&grid, cell(7, 1, 7), cell(4, 1, 4));
+
+        let expected_positive = [(0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (3, 2), (3, 3)];
+        let expected_negative = [(7, 7), (6, 7), (5, 7), (4, 7), (4, 6), (4, 5), (4, 4)];
+        let cells = |pairs: &[(i32, i32)]| -> Vec<BlockPos> {
+            pairs.iter().map(|&(x, z)| cell(x, 1, z)).collect()
+        };
+        assert_eq!(towards_positive, Some(cells(&expected_positive)));
+        assert_eq!(towards_negative, Some(cells(&expected_negative)));
+    }
+
+    #[test]
+    fn around_an_obstacle_the_search_takes_the_pinned_side() {
+        let mut across_z = floor(10, 10);
+        across_z.extend([cell(4, 1, 6), cell(4, 2, 6)]);
+        let mut across_x = floor(10, 10);
+        across_x.extend([cell(6, 1, 4), cell(6, 2, 4)]);
+
+        let past_the_wall_in_z = walk_to(&grid_with(across_z), cell(4, 1, 4), cell(4, 1, 8));
+        let past_the_wall_in_x = walk_to(&grid_with(across_x), cell(4, 1, 4), cell(8, 1, 4));
+
+        let cells = |pairs: &[(i32, i32)]| -> Vec<BlockPos> {
+            pairs.iter().map(|&(x, z)| cell(x, 1, z)).collect()
+        };
+        assert_eq!(
+            past_the_wall_in_z,
+            Some(cells(&[
+                (4, 4),
+                (4, 5),
+                (5, 5),
+                (5, 6),
+                (5, 7),
+                (4, 7),
+                (4, 8)
+            ])),
+            "round the +x side"
+        );
+        assert_eq!(
+            past_the_wall_in_x,
+            Some(cells(&[
+                (4, 4),
+                (5, 4),
+                (5, 5),
+                (6, 5),
+                (7, 5),
+                (8, 5),
+                (8, 4)
+            ])),
+            "round the +z side"
+        );
+    }
+
+    #[test]
+    fn the_search_expands_only_the_pinned_number_of_cells() {
+        let grid = grid_with(floor(24, 24));
+        let start = cell(10, 1, 10);
+        let cases = [
+            (cell(18, 1, 15), 53),
+            (cell(2, 1, 15), 53),
+            (cell(18, 1, 4), 62),
+            (cell(2, 1, 4), 62),
+            (cell(20, 1, 10), 10),
+            (cell(10, 1, 2), 8),
+        ];
+
+        for (goal, expansions) in cases {
+            let enough = route(&grid, start, |at| at == goal, goal, expansions);
+            let one_short = route(&grid, start, |at| at == goal, goal, expansions - 1);
+
+            assert!(enough.is_some(), "{goal}: {expansions} expansions find it");
+            assert_eq!(one_short, None, "{goal}: one fewer does not");
+        }
+    }
+
+    /// The length of the shortest walk by breadth-first search over the same moves.
+    fn shortest_length(grid: &VoxelGrid, start: BlockPos, goal: BlockPos) -> Option<usize> {
+        let mut seen = std::collections::HashMap::from([(start, 1usize)]);
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(at) = queue.pop_front() {
+            let length = seen[&at];
+            if at == goal {
+                return Some(length);
+            }
+            for offset in [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z] {
+                let level = at + offset;
+                let headroom = !grid.is_solid_at(at + BlockPos::Y * 3);
+                let next = [
+                    Some(level).filter(|&c| standable(grid, c)),
+                    Some(level + BlockPos::Y).filter(|&c| headroom && standable(grid, c)),
+                    Some(level - BlockPos::Y).filter(|&c| {
+                        standable(grid, c) && !grid.is_solid_at(level + BlockPos::Y * 2)
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+                .next();
+                if let Some(next) = next
+                    && !seen.contains_key(&next)
+                {
+                    seen.insert(next, length + 1);
+                    queue.push_back(next);
+                }
+            }
+        }
+        None
+    }
+
+    proptest! {
+        #[test]
+        fn a_route_is_as_short_as_any_walk(
+            bumps in bumps_strategy(),
+            from in (0..8i32, 0..8i32),
+            to in (0..8i32, 0..8i32),
+        ) {
+            let grid = bumpy(&bumps);
+            let start = standing_on(&bumps, from.0, from.1);
+            let goal = standing_on(&bumps, to.0, to.1);
+
+            let path = walk_to(&grid, start, goal);
+
+            prop_assert_eq!(path.map(|p| p.len()), shortest_length(&grid, start, goal));
+        }
+    }
 }

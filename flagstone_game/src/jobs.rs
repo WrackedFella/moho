@@ -929,4 +929,73 @@ mod tests {
 
         assert!(claimed_after.is_some(), "the opened mark is never taken");
     }
+
+    #[test]
+    fn a_stall_guard_counts_ticks_that_gain_less_than_the_progress_step() {
+        let mut guard = StallGuard::default();
+
+        let first = guard.record(1.0);
+        let better = guard.record(0.5);
+        let barely_closer = guard.record(0.5 - PROGRESS_STEP / 2.0);
+        let exactly_a_step_closer = guard.record(0.5 - PROGRESS_STEP);
+        let clearly_closer = guard.record(0.4);
+
+        assert_eq!(first, 0, "the first distance is progress");
+        assert_eq!(better, 0);
+        assert_eq!(barely_closer, 1, "half a step is not progress");
+        assert_eq!(
+            exactly_a_step_closer, 2,
+            "a whole step under the best is not yet progress"
+        );
+        assert_eq!(clearly_closer, 0, "progress resets the count");
+    }
+
+    #[test]
+    fn the_nearer_of_two_marks_on_opposite_sides_is_claimed_first() {
+        let near = [10, 1, 8];
+        let far = [3, 1, 8];
+        let mut rig = Rig::new(&[cell(10, 1, 8), cell(3, 1, 8)], &[far, near]);
+
+        rig.step_at(standing_in(cell(8, 1, 8)));
+
+        assert_eq!(rig.claimed_by(near), Some(ME));
+        assert_eq!(rig.claimed_by(far), None);
+    }
+
+    #[test]
+    fn steer_reads_the_target_relative_to_the_feet_on_each_axis() {
+        let feet = Vec3::new(3.0, 1.0, -2.0);
+        let at = Pose {
+            feet,
+            eye: feet + Vec3::Y * EYE_HEIGHT,
+            yaw: 0.0,
+        };
+        let a_little_right = feet + Vec3::new(0.2, 0.0, 5.0);
+
+        let step = steer(at, a_little_right);
+
+        let bearing = 0.2_f32.atan2(5.0);
+        assert!(near(step.yaw_delta, bearing), "{step:?} vs {bearing}");
+        assert!(near(step.forward, 1.0), "{step:?}");
+    }
+
+    #[test]
+    fn steer_stands_still_on_the_target_and_turns_toward_one_barely_off_it() {
+        let turned = Pose {
+            yaw: 1.0,
+            ..facing(1.0)
+        };
+
+        let on_it = steer(turned, Vec3::ZERO);
+        let barely_off = steer(facing(0.0), Vec3::new(f32::EPSILON, 0.0, 0.0));
+
+        assert_eq!(
+            on_it,
+            WalkStep {
+                yaw_delta: 0.0,
+                forward: 0.0
+            }
+        );
+        assert!(near(barely_off.yaw_delta, MAX_TURN), "{barely_off:?}");
+    }
 }
