@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 use std::f32::consts::FRAC_PI_2;
 
 /// Stable, engine-issued name of a loose object.
@@ -61,7 +63,7 @@ pub(super) struct Loose {
 }
 
 /// Steepest ground, radians from level, on which loose objects are braked to rest by default.
-pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
+pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 
 /// Contacts deeper than this, in metres, mean the solver is still pushing two bodies apart, so
 /// the brake leaves the body alone rather than freeze the overlap.
@@ -296,17 +298,15 @@ impl PhysicsWorld {
         }
         let cut = self.gravity.length() * self.rest_slope.tan() * dt;
         let min_cos = self.rest_slope.cos();
-        let rolling: Vec<_> = self
-            .loose
-            .values()
-            .filter_map(|loose| Some((loose.body, loose.roll_radius?)))
-            .collect();
 
-        for (handle, radius) in rolling {
-            let Some(body) = self.rigid_body_set.get(handle) else {
+        for loose in self.loose.values() {
+            let Some(radius) = loose.roll_radius else {
                 continue;
             };
-            if body.is_sleeping() || !self.on_near_flat_ground(handle, up, min_cos) {
+            let Some(body) = self.rigid_body_set.get_mut(loose.body) else {
+                continue;
+            };
+            if body.is_sleeping() || !on_near_flat_ground(&self.narrow_phase, body, up, min_cos) {
                 continue;
             }
             let axis = *body.rotation() * Vec3::Y;
@@ -316,43 +316,40 @@ impl PhysicsWorld {
             let (linvel, angvel) = (body.linvel(), body.angvel());
             let along = linvel.dot(travel);
             let spin = angvel.dot(axis);
-            let linvel = linvel - travel * (along - shrink(along, cut));
-            let angvel = angvel - axis * (spin - shrink(spin, cut / radius));
-
-            if let Some(body) = self.rigid_body_set.get_mut(handle) {
-                body.set_linvel(linvel, false);
-                body.set_angvel(angvel, false);
-            }
+            body.set_linvel(linvel - travel * (along - shrink(along, cut)), false);
+            body.set_angvel(angvel - axis * (spin - shrink(spin, cut / radius)), false);
         }
     }
+}
 
-    /// Whether the body touches some surface at or inside it whose normal is within the rest
-    /// slope of `up`, and no contact is deeper than [`DEEP_CONTACT`].
-    fn on_near_flat_ground(&self, handle: RigidBodyHandle, up: Vec3, min_cos: f32) -> bool {
-        let Some(body) = self.rigid_body_set.get(handle) else {
-            return false;
-        };
-        let mut grounded = false;
-        for &collider in body.colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let toward_body = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
-                for manifold in pair.manifolds() {
-                    let normal = manifold.data.normal * toward_body;
-                    for point in &manifold.points {
-                        if point.dist < -DEEP_CONTACT {
-                            return false;
-                        }
-                        grounded |= point.dist <= 0.0 && normal.dot(up) >= min_cos;
+/// Whether the body touches some surface at or inside it whose normal is within the rest slope
+/// of `up`, and no contact is deeper than [`DEEP_CONTACT`].
+fn on_near_flat_ground(
+    narrow_phase: &NarrowPhase,
+    body: &RigidBody,
+    up: Vec3,
+    min_cos: f32,
+) -> bool {
+    let mut grounded = false;
+    for &collider in body.colliders() {
+        for pair in narrow_phase.contact_pairs_with(collider) {
+            let sign = if pair.collider1 == collider {
+                -1.0
+            } else {
+                1.0
+            };
+            for manifold in pair.manifolds() {
+                let normal = manifold.data.normal * sign;
+                for point in &manifold.points {
+                    if point.dist < -DEEP_CONTACT {
+                        return false;
                     }
+                    grounded |= point.dist <= 0.0 && normal.dot(up) >= min_cos;
                 }
             }
         }
-        grounded
     }
+    grounded
 }
 
 #[cfg(test)]
