@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 use std::f32::consts::FRAC_PI_2;
 
 /// Stable, engine-issued name of a loose object.
@@ -82,6 +82,11 @@ impl Default for RestSlope {
     fn default() -> Self {
         Self::new(DEFAULT_REST_SLOPE)
     }
+}
+
+/// `value` moved `by` closer to zero, stopping at zero.
+fn shrink(value: f32, by: f32) -> f32 {
+    value.signum() * (value.abs() - by).max(0.0)
 }
 
 /// A loose object's body and what the brake needs to know about its shape.
@@ -199,14 +204,14 @@ impl PhysicsWorld {
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity.
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
+    /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
+    /// onto like geometry, and any overlap shoves it because the solver treats the
+    /// character as infinitely heavy. Rays skip loose objects because their colliders carry no
     /// tag.
     ///
     /// # Panics
-    /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite, a friction, restitution or damping that is negative or not finite, a position or
+    /// If the spawn would poison the simulation: a mass, half extent, half height or radius
+    /// that is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
     /// velocity that is not finite, or a rotation that is not finite or whose squared length is
     /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
@@ -313,21 +318,20 @@ impl PhysicsWorld {
             let Some(body) = self.rigid_body_set.get(loose.body) else {
                 continue;
             };
-            if body.is_sleeping() || !self.on_near_flat_ground(loose.body, up) {
+            if body.is_sleeping() || !self.on_near_flat_ground(body, up) {
                 continue;
             }
             let axis = *body.rotation() * Vec3::Y;
             let (linear, angular) = (body.linvel(), body.angvel());
 
             let spin = angular.dot(axis);
-            let spin_after = spin.signum() * (spin.abs() - decel / radius).max(0.0);
-            let angular = angular + axis * (spin_after - spin);
+            let angular = angular + axis * (shrink(spin, decel / radius) - spin);
             let travel = axis.cross(up);
-            let linear = if travel.length() > 1e-6 {
-                let travel = travel.normalize();
+            let travel_length = travel.length();
+            let linear = if travel_length > 1e-6 {
+                let travel = travel * travel_length.recip();
                 let along = linear.dot(travel);
-                let along_after = along.signum() * (along.abs() - decel).max(0.0);
-                linear + travel * (along_after - along)
+                linear + travel * (shrink(along, decel) - along)
             } else {
                 linear
             };
@@ -341,10 +345,7 @@ impl PhysicsWorld {
 
     /// Whether the body touches ground within the rest slope of level and no contact is deep
     /// enough that the solver is still pushing it out.
-    fn on_near_flat_ground(&self, body: RigidBodyHandle, up: Vec3) -> bool {
-        let Some(body) = self.rigid_body_set.get(body) else {
-            return false;
-        };
+    fn on_near_flat_ground(&self, body: &RigidBody, up: Vec3) -> bool {
         let mut grounded = false;
         for &collider in body.colliders() {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
