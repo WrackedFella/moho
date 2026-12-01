@@ -37,21 +37,28 @@ impl Flight {
     /// velocity of `ballistics`.
     #[must_use]
     pub fn fired(origin: Vec3, direction: Vec3, ballistics: &Ballistics) -> Self {
-        let _ = (origin, direction, ballistics);
-        todo!("Flight::fired")
+        Self {
+            position: origin,
+            velocity: direction.normalize_or_zero() * ballistics.muzzle_velocity,
+        }
     }
 
     /// The flight one `dt` later under `gravity` m/s² downward and the drag of `ballistics`.
     #[must_use]
     pub fn step(&self, ballistics: &Ballistics, gravity: f32, dt: f32) -> Self {
-        let _ = (ballistics, gravity, dt);
-        todo!("Flight::step")
+        // Only correctly rounded IEEE operations, so one platform replays exactly.
+        let kept = (1.0 - ballistics.drag * dt).max(0.0);
+        let velocity = self.velocity * kept - Vec3::Y * (gravity * dt);
+        Self {
+            position: self.position + velocity * dt,
+            velocity,
+        }
     }
 
     /// Whether the round is at or below [`MIN_SPEED`].
     #[must_use]
     pub fn is_spent(&self) -> bool {
-        todo!("Flight::is_spent")
+        self.velocity.length() <= MIN_SPEED
     }
 }
 
@@ -92,19 +99,28 @@ impl GravityScale {
     /// [`GravityScaleError`] when `value` is negative, not finite or above
     /// [`MAX_GRAVITY_SCALE`].
     pub fn new(value: f32) -> Result<Self, GravityScaleError> {
-        Ok(Self(value))
+        if !value.is_finite() {
+            Err(GravityScaleError::NotFinite { value })
+        } else if value < 0.0 {
+            Err(GravityScaleError::Negative { value })
+        } else if value > MAX_GRAVITY_SCALE {
+            Err(GravityScaleError::TooLarge { value })
+        } else {
+            Ok(Self(value))
+        }
     }
 
     /// The downward acceleration of rounds in m/s²: [`STANDARD_GRAVITY`] times the scale.
     #[must_use]
     pub fn gravity(self) -> f32 {
-        todo!("GravityScale::gravity")
+        STANDARD_GRAVITY * self.0
     }
 }
 
 impl Default for GravityScale {
+    /// Scale 1: rounds fall as standard gravity pulls them.
     fn default() -> Self {
-        Self(0.0)
+        Self(1.0)
     }
 }
 
@@ -129,21 +145,30 @@ impl FlightBounds {
     /// The box around `points`, grown by `margin` metres on every side.
     #[must_use]
     pub fn around(points: &[Vec3], margin: f32) -> Self {
-        let _ = (points, margin);
-        todo!("FlightBounds::around")
+        let (min, max) = points
+            .iter()
+            .fold(None, |bounds: Option<(Vec3, Vec3)>, &point| {
+                Some(bounds.map_or((point, point), |(min, max)| {
+                    (min.min(point), max.max(point))
+                }))
+            })
+            .unwrap_or((Vec3::ZERO, Vec3::ZERO));
+        Self {
+            min: min - Vec3::splat(margin),
+            max: max + Vec3::splat(margin),
+        }
     }
 
     /// Whether `point` is inside the box or on its surface.
     #[must_use]
     pub fn contains(&self, point: Vec3) -> bool {
-        let _ = point;
-        todo!("FlightBounds::contains")
+        point.cmpge(self.min).all() && point.cmple(self.max).all()
     }
 
     /// The length of the box's diagonal: the farthest a ray inside it can need to reach.
     #[must_use]
     pub fn reach(&self) -> f32 {
-        todo!("FlightBounds::reach")
+        (self.max - self.min).length()
     }
 }
 

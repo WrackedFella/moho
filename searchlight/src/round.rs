@@ -4,7 +4,7 @@ use glam::Vec3;
 use moho_physics::{CharacterHandle, PhysicsWorld};
 use searchlight_rules::{Ballistics, Flight};
 
-use crate::shot::Strike;
+use crate::shot::{ShotRay, Strike, resolve_shot};
 
 /// A round between its muzzle and whatever it ends against.
 #[derive(Clone, Debug)]
@@ -33,8 +33,27 @@ pub struct RoundStep {
 /// Steps `round` once under `gravity` m/s² downward and casts its path through `world`.
 #[must_use]
 pub fn step_round(world: &PhysicsWorld, round: &RoundInFlight, gravity: f32, dt: f32) -> RoundStep {
-    let _ = (world, round, gravity, dt);
-    todo!("step_round")
+    let flight = round.flight.step(&round.ballistics, gravity, dt);
+    let path = flight.position - round.flight.position;
+    let range = path.length();
+    let strike = if range > 0.0 {
+        resolve_shot(
+            world,
+            ShotRay {
+                origin: round.flight.position,
+                direction: path,
+                range,
+                ignore: round.shooter,
+            },
+        )
+    } else {
+        None
+    };
+    RoundStep {
+        flight,
+        end: strike.map_or(flight.position, |strike| strike.point),
+        strike,
+    }
 }
 
 #[cfg(test)]

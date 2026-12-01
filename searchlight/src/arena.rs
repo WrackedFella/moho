@@ -350,7 +350,12 @@ impl Arena {
 
     /// The box rounds may fly in: this arena's meshes grown by [`FLIGHT_MARGIN`].
     pub fn flight_bounds(&self) -> FlightBounds {
-        todo!("Arena::flight_bounds")
+        let points: Vec<Vec3> = self
+            .meshes
+            .iter()
+            .flat_map(|mesh| mesh.positions().iter().map(|&p| Vec3::from_array(p)))
+            .collect();
+        FlightBounds::around(&points, FLIGHT_MARGIN)
     }
 
     /// A physics world whose static colliders are this arena's meshes, tagged

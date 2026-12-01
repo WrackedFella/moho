@@ -18,7 +18,7 @@ use moho_render_api::{
     WorldMeshId,
 };
 use moho_renderer::{LightingGpu, RendererBackend, Scene, WorldMeshes};
-use searchlight_rules::{Grade, Lean, LeanSide};
+use searchlight_rules::{Grade, GravityScale, Lean, LeanSide};
 use winit::event::WindowEvent;
 use winit::window::{CursorGrabMode, Window};
 
@@ -30,7 +30,7 @@ use moho_ui_shell::{
 };
 
 use crate::arena::{box_mesh, control_mesh_id, oriented_box_mesh};
-use crate::console_commands::{self, ConsoleCommand, GodModeArg};
+use crate::console_commands::{self, ConsoleCommand, GodModeArg, SimpleArg};
 use crate::debug_settings::DebugSettings;
 use crate::hud::Edge;
 use crate::input::{SearchlightAction, SearchlightCommand, look_from, look_to_turn, resolve_lean};
@@ -714,6 +714,11 @@ pub struct SearchlightGame {
     /// session's lever. A host action like `god_mode`: once commands are per player slot, only
     /// slot 0's is read.
     forced_grade: Option<Grade>,
+    /// Simple is on: the player's shots land the tick they are fired. Saved like god mode; a
+    /// host level like `god_mode`.
+    simple: bool,
+    /// How hard gravity pulls on rounds in flight; not saved, 1 at every launch.
+    round_gravity: GravityScale,
     debug_settings: Option<DebugSettings>,
     /// A `fullscreen` command waiting for a frame, the first place a window mode can be
     /// requested.
@@ -738,6 +743,8 @@ impl SearchlightGame {
             stage: Stage::new(),
             god_mode: false,
             forced_grade: None,
+            simple: false,
+            round_gravity: GravityScale::default(),
             debug_settings: None,
             flip_window_pending: false,
             pending_settings: None,
@@ -839,6 +846,7 @@ impl SearchlightGame {
     #[must_use]
     pub fn with_debug_settings(mut self, settings: DebugSettings) -> Self {
         self.god_mode = settings.god_mode();
+        self.simple = settings.simple();
         self.pending_settings = Some(EngineSettings::from_prefs(settings.prefs()));
         self.debug_settings = Some(settings);
         self
@@ -864,7 +872,7 @@ impl SearchlightGame {
         if queued.is_empty() {
             return;
         }
-        let before = self.god_mode;
+        let before = (self.god_mode, self.simple);
         for command in queued {
             match command {
                 ConsoleCommand::GodMode(GodModeArg::Toggle) => {
@@ -879,14 +887,30 @@ impl SearchlightGame {
                 ConsoleCommand::GodMode(GodModeArg::Set(on)) => self.god_mode = on,
                 ConsoleCommand::Fullscreen => self.flip_window_pending = true,
                 ConsoleCommand::ForceGrade(grade) => self.forced_grade = grade,
-                ConsoleCommand::Simple(_) | ConsoleCommand::RoundGravity(_) => {}
+                ConsoleCommand::Simple(SimpleArg::Toggle) => {
+                    self.simple = !self.simple;
+                    let text = if self.simple {
+                        "Simple: on"
+                    } else {
+                        "Simple: off"
+                    };
+                    self.stage.shell().console_mut().print(text);
+                }
+                ConsoleCommand::Simple(SimpleArg::Set(on)) => self.simple = on,
+                ConsoleCommand::RoundGravity(scale) => self.round_gravity = scale,
             }
         }
-        if self.god_mode != before
+        if self.god_mode != before.0
             && let Some(settings) = &mut self.debug_settings
             && let Err(error) = settings.set_god_mode(self.god_mode)
         {
             tracing::warn!(%error, god_mode = self.god_mode, "god mode not saved");
+        }
+        if self.simple != before.1
+            && let Some(settings) = &mut self.debug_settings
+            && let Err(error) = settings.set_simple(self.simple)
+        {
+            tracing::warn!(%error, simple = self.simple, "simple not saved");
         }
     }
 
@@ -1079,6 +1103,8 @@ impl Game for SearchlightGame {
         SearchlightCommand {
             god_mode: self.god_mode,
             forced_grade: self.forced_grade,
+            simple: self.simple,
+            round_gravity: self.round_gravity,
             lean: self.lean_side,
             ..SearchlightCommand::from_frame(&frame)
         }

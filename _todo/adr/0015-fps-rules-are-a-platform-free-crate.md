@@ -18,6 +18,8 @@ path written for the player alone would be copied for enemies.
    calls and presents the outcomes. It is the only FPS crate that reaches the engine.
 3. **One shot path.** A shot resolves as: ray, surface tag, part, rule call. The shooter only
    chooses what the ray ignores; the rules never see who fired. Player and enemy shots share it.
+   *Amended by [0033](0033-rounds-fly-as-stepped-segments.md): the player's shot is a round that
+   flies and is cast as a segment each tick; enemies stay hitscan until #756.*
 4. **Modes sit above the rules.** Waves, score and restart live in `moho_fps` and read rule
    outcomes; `moho_fps_rules` names none of them.
 
