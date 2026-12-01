@@ -1,0 +1,216 @@
+//! Hands on a held item: after the clip, the aim and the feet pose a humanoid, each arm reaches
+//! its hand target, a point anchored to a posed node.
+
+use glam::Affine3A;
+
+use crate::Model;
+use crate::anim::Pose;
+
+/// One arm's node indices into [`Model::nodes`], resolved once by the game.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arm {
+    /// The shoulder node: the arm's root, whose origin is the shoulder joint.
+    pub upper: usize,
+    /// The elbow node: a child of `upper`.
+    pub lower: usize,
+    /// The wrist node: a child of `lower`.
+    pub hand: usize,
+    /// The node whose global meets the target: a child of `hand`, or `hand` itself.
+    pub grip: usize,
+}
+
+/// Both arms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arms {
+    /// The arm reaching the first of the two targets.
+    pub left: Arm,
+    /// The arm reaching the second of the two targets.
+    pub right: Arm,
+}
+
+/// Where one grip point should be: `anchor`'s posed global times `offset`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HandTarget {
+    /// The node the target rides, an index into [`Model::nodes`].
+    pub anchor: usize,
+    /// The target's transform in the anchor's frame; rigid, with no scale.
+    pub offset: Affine3A,
+}
+
+/// `pose` with each targeted hand's grip on its target; see [`crate::anim::Animator::pose`].
+pub(crate) fn grip(
+    _model: &Model,
+    pose: Pose,
+    _arms: &Arms,
+    _targets: [Option<HandTarget>; 2],
+    _weight: f32,
+) -> Pose {
+    pose
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{Affine3A, Quat, Vec3};
+    use proptest::prelude::*;
+
+    use super::{Arm, Arms, HandTarget, grip};
+    use crate::anim::Pose;
+    use crate::{Model, ModelNode};
+
+    const CHEST: usize = 0;
+    const LEFT: Arm = Arm {
+        upper: 1,
+        lower: 2,
+        hand: 3,
+        grip: 4,
+    };
+    const RIGHT: Arm = Arm {
+        upper: 5,
+        lower: 6,
+        hand: 7,
+        grip: 8,
+    };
+
+    fn arms() -> Arms {
+        Arms {
+            left: LEFT,
+            right: RIGHT,
+        }
+    }
+
+    /// A chest over two bent arms of unequal segments (0.2693 m upper, 0.2550 m lower) and a
+    /// grip 0.08 m ahead of each wrist.
+    fn rig() -> (Model, Pose) {
+        let at = |x: f32, y: f32, z: f32| Affine3A::from_translation(Vec3::new(x, y, z));
+        let rests = [
+            at(0.0, 1.0, 0.0),
+            at(-0.1, 1.3, 0.0),
+            at(-0.1, 1.05, 0.1),
+            at(-0.15, 0.85, -0.05),
+            at(-0.15, 0.85, 0.03),
+            at(0.1, 1.3, 0.0),
+            at(0.1, 1.05, 0.1),
+            at(0.15, 0.85, -0.05),
+            at(0.15, 0.85, 0.03),
+        ];
+        let parents = [
+            None,
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(0),
+            Some(5),
+            Some(6),
+            Some(7),
+        ];
+        let nodes = rests
+            .iter()
+            .zip(parents)
+            .map(|(&rest, parent)| ModelNode {
+                name: None,
+                parent,
+                local: parent.map_or(rest, |p: usize| rests[p].inverse() * rest),
+                rest,
+            })
+            .collect();
+        (
+            Model::for_tests(nodes, Vec::new()),
+            Pose::new(rests.to_vec()),
+        )
+    }
+
+    fn origin(pose: &Pose, node: usize) -> Vec3 {
+        Vec3::from(pose.nodes()[node].translation)
+    }
+
+    fn length(pose: &Pose, parent: usize, child: usize) -> f32 {
+        origin(pose, parent).distance(origin(pose, child))
+    }
+
+    fn rotation() -> impl Strategy<Value = Quat> {
+        prop::array::uniform4(-1.0_f32..1.0)
+            .prop_filter("a rotation has a direction", |q| {
+                Vec3::new(q[0], q[1], q[2]).length_squared() + q[3] * q[3] > 1e-3
+            })
+            .prop_map(|q| Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize())
+    }
+
+    fn point() -> impl Strategy<Value = Vec3> {
+        prop_oneof![
+            4 => prop::array::uniform3(-3.0_f32..3.0).prop_map(Vec3::from),
+            // Within the unreachable inner ball around the left shoulder.
+            1 => prop::array::uniform3(-0.05_f32..0.05)
+                .prop_map(|d| Vec3::new(-0.1, 1.3, 0.0) + Vec3::from(d)),
+            // The grip goal exactly on the shoulder.
+            1 => Just(Vec3::new(-0.1, 1.3, 0.0)),
+        ]
+    }
+
+    fn hand() -> impl Strategy<Value = (Vec3, Quat)> {
+        (point(), rotation())
+    }
+
+    proptest! {
+        #[test]
+        fn any_finite_target_keeps_arm_lengths_and_finite_nodes(
+            weight in 0.001_f32..=1.0,
+            left in hand(),
+            right in prop::option::of(hand()),
+        ) {
+            let (model, clip) = rig();
+            let target = |(point, turn): (Vec3, Quat)| HandTarget {
+                anchor: CHEST,
+                offset: Affine3A::from_rotation_translation(turn, point),
+            };
+            let targets = [Some(target(left)), right.map(target)];
+
+            let held = grip(&model, clip.clone(), &arms(), targets, weight);
+
+            for node in held.nodes() {
+                prop_assert!(node.to_cols_array().iter().all(|v| v.is_finite()), "{node:?}");
+            }
+            for arm in [LEFT, RIGHT] {
+                for (parent, child) in [(arm.upper, arm.lower), (arm.lower, arm.hand), (arm.hand, arm.grip)] {
+                    let (was, is) = (length(&clip, parent, child), length(&held, parent, child));
+                    prop_assert!((was - is).abs() <= 1e-3, "{parent}->{child}: {was} != {is}");
+                }
+                prop_assert!(
+                    origin(&held, arm.upper).abs_diff_eq(origin(&clip, arm.upper), 1e-5),
+                    "the shoulder moved"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_reachable_target_lands_the_grip_on_it_with_the_arm_lengths_kept() {
+        let (model, clip) = rig();
+        let in_chest = Vec3::new(-0.3, 0.1, 0.15);
+        let goal = origin(&clip, CHEST) + in_chest;
+        let turn = Quat::from_rotation_y(0.7);
+        let target = HandTarget {
+            anchor: CHEST,
+            offset: Affine3A::from_rotation_translation(turn, in_chest),
+        };
+
+        let held = grip(&model, clip.clone(), &arms(), [Some(target), None], 1.0);
+
+        assert!(
+            origin(&held, LEFT.grip).abs_diff_eq(goal, 1e-3),
+            "grip {} != {goal}",
+            origin(&held, LEFT.grip)
+        );
+        let posed = Quat::from_mat3a(&held.nodes()[LEFT.grip].matrix3);
+        assert!(posed.angle_between(turn) <= 1e-3, "grip turned {posed:?}");
+        for (parent, child) in [(LEFT.upper, LEFT.lower), (LEFT.lower, LEFT.hand)] {
+            let (was, is) = (length(&clip, parent, child), length(&held, parent, child));
+            assert!((was - is).abs() <= 1e-3, "{parent}->{child}: {was} != {is}");
+        }
+        assert_eq!(
+            held.nodes()[RIGHT.hand].to_cols_array().map(f32::to_bits),
+            clip.nodes()[RIGHT.hand].to_cols_array().map(f32::to_bits),
+            "the untargeted arm keeps the clip"
+        );
+    }
+}

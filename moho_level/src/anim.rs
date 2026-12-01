@@ -10,9 +10,12 @@ use crate::{Model, ModelNode};
 
 mod eye;
 mod feet;
+mod hands;
+mod limb;
 
 pub use eye::Eye;
 pub use feet::{Feet, FootTarget, Leg};
+pub use hands::{Arm, Arms, HandTarget};
 
 /// How a channel blends between neighbouring keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -485,6 +488,9 @@ pub struct Animator {
     feet: Option<Feet>,
     targets: [Option<FootTarget>; 2],
     weight: f32,
+    arms: Option<Arms>,
+    hand_targets: [Option<HandTarget>; 2],
+    hand_weight: f32,
 }
 
 impl Animator {
@@ -501,7 +507,52 @@ impl Animator {
             feet: None,
             targets: [None; 2],
             weight: 0.0,
+            arms: None,
+            hand_targets: [None; 2],
+            hand_weight: 0.0,
         }
+    }
+
+    /// Replace the arms the hand targets reach, or clear them with `None`.
+    pub fn set_arms(&mut self, arms: Option<Arms>) {
+        self.arms = arms;
+    }
+
+    /// Hold the left and right hand targets until set again. `None` leaves that arm as the
+    /// clip poses it.
+    ///
+    /// # Panics
+    /// In debug builds, when an offset is not finite.
+    pub fn set_hand_targets(&mut self, left: Option<HandTarget>, right: Option<HandTarget>) {
+        for target in [left, right].into_iter().flatten() {
+            debug_assert!(
+                target.offset.to_cols_array().iter().all(|v| v.is_finite()),
+                "hand target offset must be finite, got {target:?}"
+            );
+        }
+        self.hand_targets = [left, right];
+    }
+
+    /// The held `[left, right]` hand targets; `None` until set.
+    pub fn hand_targets(&self) -> [Option<HandTarget>; 2] {
+        self.hand_targets
+    }
+
+    /// Hold the hand weight, clamped to `[0, 1]`, until set again.
+    ///
+    /// # Panics
+    /// In debug builds, when `weight` is not finite.
+    pub fn set_hand_weight(&mut self, weight: f32) {
+        debug_assert!(
+            weight.is_finite(),
+            "hand weight must be finite, got {weight}"
+        );
+        self.hand_weight = weight.clamp(0.0, 1.0);
+    }
+
+    /// The held hand weight; 0 until set.
+    pub fn hand_weight(&self) -> f32 {
+        self.hand_weight
     }
 
     /// Replace the legs the foot targets plant, or clear them with `None`.
@@ -726,8 +777,12 @@ impl Animator {
     /// pitch turn is not exactly 0).
     pub fn pose(&self, model: &Model) -> Pose {
         let pose = self.turned(model, self.locals(model));
-        match &self.feet {
+        let pose = match &self.feet {
             Some(feet) => feet::plant(model, pose, feet, self.targets, self.weight),
+            None => pose,
+        };
+        match &self.arms {
+            Some(arms) => hands::grip(model, pose, arms, self.hand_targets, self.hand_weight),
             None => pose,
         }
     }
