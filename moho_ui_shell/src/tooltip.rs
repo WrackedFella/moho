@@ -394,7 +394,7 @@ mod tests {
         );
         let space = other_at.panel.min[0] - own_at.panel.max[0];
         assert!(
-            (0.0..=TOOLTIP_GAP + 2.0 * GROW).contains(&space),
+            (space - TOOLTIP_GAP).abs() < 1e-3,
             "the compared panel is beyond the first, a gap further out: {space}"
         );
         assert_eq!(other_at.panel.min[0], caption.offset[0] - GROW);
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(other_at.texts[0].anchor, Anchor::Right);
         let space = own_at.panel.min[0] - other_at.panel.max[0];
         assert!(
-            (0.0..=TOOLTIP_GAP + 2.0 * GROW).contains(&space),
+            (space - TOOLTIP_GAP).abs() < 1e-3,
             "the compared panel is further left, a gap out: {space}"
         );
     }
