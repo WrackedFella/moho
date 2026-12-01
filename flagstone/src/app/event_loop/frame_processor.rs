@@ -98,8 +98,7 @@ impl FrameProcessor {
                     .get_height(x.floor() as i32, z.floor() as i32)
                     .map(|top| top as f32 + 1.0)
             };
-            let (view, proj, eye) = app.simulation.apply_input(dt, ground);
-            app.camera = (view, proj, eye);
+            app.camera = app.simulation.apply_input(dt, ground);
         }
 
         self.run_pawn_job(app, dt);
@@ -361,7 +360,7 @@ impl FrameProcessor {
 
         if let Some(ref mut light_system) = app.light_system {
             // Update player position for priority calculation
-            let player_pos = app.camera.2; // Camera eye position
+            let player_pos = app.camera.eye;
             light_system.set_player_position(player_pos);
 
             // Process light updates within frame budget

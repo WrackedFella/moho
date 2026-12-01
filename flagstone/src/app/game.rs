@@ -142,14 +142,7 @@ impl App {
             && frame.pressed(StrategyAction::Select))
         .then(|| frame.press_pointer())
         .flatten()
-        .and_then(|(x, y)| {
-            screen_ray(
-                self.camera.0,
-                self.camera.1,
-                self.viewport,
-                glam::Vec2::new(x, y),
-            )
-        });
+        .and_then(|(x, y)| screen_ray(&self.camera, self.viewport, glam::Vec2::new(x, y)));
         let (select, mark) = match self.input.designation {
             Designation::None => (click_ray, None),
             Designation::Mine => (None, click_ray),
@@ -371,7 +364,7 @@ impl App {
     /// frames sampled but no tick has consumed yet: while walking, the eye blends between the
     /// last two ticks; otherwise it is the tick camera's, since ticks keep cycling `alpha`
     /// outside play while the player stands frozen. Isometric draws the tick camera.
-    fn render_camera(&self, alpha: f32) -> (glam::Mat4, glam::Mat4, glam::Vec3) {
+    fn render_camera(&self, alpha: f32) -> moho_render_api::ViewCamera {
         if self.simulation.camera_mode() != CameraMode::FirstPerson {
             return self.camera;
         }
@@ -389,7 +382,11 @@ impl App {
                     alpha,
                     (yaw_delta, pitch_delta),
                 );
-                (view.view_matrix(), self.camera.1, view.eye)
+                moho_render_api::ViewCamera {
+                    view: view.view_matrix(),
+                    eye: view.eye,
+                    lens: self.camera.lens,
+                }
             }
             // Nothing shown since the tick: its camera stands, which is also the initial
             // camera before any tick.
@@ -434,7 +431,7 @@ impl App {
     fn render_scene(
         &mut self,
         renderer: &mut dyn moho_renderer::RendererBackend,
-        camera: (glam::Mat4, glam::Mat4, glam::Vec3),
+        camera: moho_render_api::ViewCamera,
     ) {
         self.sync_selection_mark();
         let with_bodies;
@@ -761,7 +758,7 @@ impl moho_app::Game for App {
             if let Some(settings) = self.pending_audio_settings.take() {
                 audio.set_settings(settings);
             }
-            audio.set_listener(moho_audio::Listener::from_view(camera.0));
+            audio.set_listener(moho_audio::Listener::from_view(camera.view));
         }
         self.drain_audio_events(ctx.audio());
 
@@ -1037,7 +1034,7 @@ mod tests {
         tone_maps: Vec<bool>,
         lightings: Vec<LightingGpu>,
         frames_begun: u32,
-        cameras: Vec<(glam::Mat4, glam::Mat4, glam::Vec3)>,
+        cameras: Vec<moho_render_api::ViewCamera>,
         /// Every instance enqueued through `enqueue_draw`, in order.
         drawn: Vec<InstanceGpu>,
     }
@@ -1062,10 +1059,7 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-        ) -> Result<(), FrameError> {
+        fn begin_frame(&mut self, camera: moho_render_api::ViewCamera) -> Result<(), FrameError> {
             self.frames_begun += 1;
             self.cameras.push(camera);
             Ok(())
@@ -1205,7 +1199,8 @@ mod tests {
 
         run_frame(&mut app, &mut fake);
 
-        let (view, _projection, eye) = *fake.cameras.last().expect("a frame began");
+        let camera = *fake.cameras.last().expect("a frame began");
+        let (view, eye) = (camera.view, camera.eye);
         let expected = before.lerp(after, 0.5);
         assert!(eye.distance(expected) < 1e-4, "eye {eye:?} vs {expected:?}");
         assert!(
@@ -2632,7 +2627,7 @@ mod tests {
         }
 
         fn drawn(fake: &FakeRenderer) -> Mat4 {
-            fake.cameras.last().expect("a frame began").0
+            fake.cameras.last().expect("a frame began").view
         }
 
         fn forward_of(view: Mat4) -> Vec3 {
@@ -2669,7 +2664,7 @@ mod tests {
                 }
                 Rig::FreeCam => {
                     controller_to_camera(&app.simulation.player_controller.turned(-look_x, -look_y))
-                        .0
+                        .view
                 }
             }
         }
@@ -2739,7 +2734,7 @@ mod tests {
                     assert_eq!(sim_look(&app, rig), (yaw, pitch), "{case}");
                     assert_eq!(app.input.actions.pending_look(), (0.0, 0.0), "{case}");
                     if let Rig::FreeCam = rig {
-                        assert_eq!(app.camera.0, last_frame, "{case}: the tick camera");
+                        assert_eq!(app.camera.view, last_frame, "{case}: the tick camera");
                     }
                 }
             }
@@ -2994,7 +2989,7 @@ mod tests {
             let mut ctx = FrameContext::new(tick(), &clock, Some(&mut *fake), None);
             Game::frame(app, &mut ctx, alpha);
             let camera = fake.cameras.last().expect("a frame began");
-            (camera.0, camera.2)
+            (camera.view, camera.eye)
         }
 
         #[test]
@@ -3015,7 +3010,11 @@ mod tests {
 
                 stop.enter(&mut app);
                 let (yaw_delta, pitch_delta) = look_to_turn(pending);
-                let (expected_view, _, expected_eye) = controller_to_camera(
+                let moho_render_api::ViewCamera {
+                    view: expected_view,
+                    eye: expected_eye,
+                    ..
+                } = controller_to_camera(
                     &app.simulation
                         .player_controller
                         .turned(yaw_delta, pitch_delta),
@@ -3106,13 +3105,14 @@ mod tests {
             }
             let eye = Vec3::new(8.0, 14.0, 20.0);
             let view = glam::camera::rh::view::look_at_mat4(eye, Vec3::new(8.0, 3.0, 8.0), Vec3::Y);
-            let proj = glam::camera::rh::proj::directx::perspective(
-                std::f32::consts::FRAC_PI_3,
-                16.0 / 9.0,
-                0.1,
-                500.0,
-            );
-            app.camera = (view, proj, eye);
+            app.camera = moho_render_api::ViewCamera {
+                view,
+                eye,
+                lens: moho_render_api::Lens {
+                    vertical_fov: std::f32::consts::FRAC_PI_3,
+                    near: 0.1,
+                },
+            };
             app.viewport = VIEWPORT;
             app
         }
@@ -3131,8 +3131,8 @@ mod tests {
         }
 
         pub(super) fn click_on(app: &mut App, world: Vec3) {
-            let (view, proj, _) = app.camera;
-            let ndc = (proj * view).project_point3(world);
+            let proj = app.camera.lens.projection(16.0 / 9.0);
+            let ndc = (proj * app.camera.view).project_point3(world);
             let (x, y) = (
                 (ndc.x + 1.0) * 0.5 * VIEWPORT.x as f32,
                 (1.0 - ndc.y) * 0.5 * VIEWPORT.y as f32,
@@ -3603,13 +3603,14 @@ mod tests {
             let eye = Vec3::new(8.0, 50.0, 30.0);
             let view =
                 glam::camera::rh::view::look_at_mat4(eye, Vec3::new(8.0, 27.0, 8.0), Vec3::Y);
-            let proj = glam::camera::rh::proj::directx::perspective(
-                std::f32::consts::FRAC_PI_3,
-                16.0 / 9.0,
-                0.1,
-                500.0,
-            );
-            app.camera = (view, proj, eye);
+            app.camera = moho_render_api::ViewCamera {
+                view,
+                eye,
+                lens: moho_render_api::Lens {
+                    vertical_fov: std::f32::consts::FRAC_PI_3,
+                    near: 0.1,
+                },
+            };
             app.viewport = VIEWPORT;
             app
         }
@@ -3841,7 +3842,7 @@ mod tests {
             tick_once(&mut app);
             let pawn = app.simulation.position();
             let body = pawn_state(&app).position;
-            let eye = app.camera.2;
+            let eye = app.camera.eye;
 
             for _ in 0..60 {
                 tick_once(&mut app);
@@ -3850,9 +3851,9 @@ mod tests {
             assert_eq!(app.simulation.position(), pawn);
             assert!(pawn_state(&app).position.distance(body) < 1e-4);
             assert!(
-                app.camera.2.distance(eye) > 3.0,
+                app.camera.eye.distance(eye) > 3.0,
                 "the eye moved from {eye} to {}",
-                app.camera.2
+                app.camera.eye
             );
         }
 
@@ -3968,7 +3969,7 @@ mod tests {
             for tick_number in 0..120 {
                 tick_once(&mut app);
 
-                let eye = app.camera.2;
+                let eye = app.camera.eye;
                 let top = app
                     .light_system
                     .as_ref()
@@ -4232,7 +4233,8 @@ mod tests {
             app.possessed_pawn_mut()
                 .select_slot(flagstone_game::pawn::TOOL_SLOT);
             // Identity rotation: the camera looks down -Z from just in front of the wall.
-            app.camera.0 = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
+            app.camera.view =
+                glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
             let aimed = flagstone_voxel::BlockPos::new(4, 70, 3);
             let grid = app
                 .light_system
@@ -4550,13 +4552,14 @@ mod tests {
             glam::Vec3::new(8.0, 3.0, 8.0),
             glam::Vec3::Y,
         );
-        let proj = glam::camera::rh::proj::directx::perspective(
-            std::f32::consts::FRAC_PI_3,
-            16.0 / 9.0,
-            0.1,
-            500.0,
-        );
-        app.camera = (view, proj, eye);
+        app.camera = moho_render_api::ViewCamera {
+            view,
+            eye,
+            lens: moho_render_api::Lens {
+                vertical_fov: std::f32::consts::FRAC_PI_3,
+                near: 0.1,
+            },
+        };
     }
 
     /// The floor's surface height under world `(x, z)`.
@@ -4627,8 +4630,8 @@ mod tests {
     /// Clicks the pixel that `world` projects to through the strategy camera.
     fn click_world(app: &mut App, world: glam::Vec3) {
         look_at_the_floor(app);
-        let (view, proj, _) = app.camera;
-        let ndc = (proj * view).project_point3(world);
+        let proj = app.camera.lens.projection(16.0 / 9.0);
+        let ndc = (proj * app.camera.view).project_point3(world);
         click_pixel(
             app,
             (ndc.x + 1.0) * 0.5 * SELECTION_VIEWPORT.x as f32,
@@ -5498,7 +5501,7 @@ mod tests {
                 }
             }
         }
-        app.camera.0 = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
+        app.camera.view = glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 6.5)).inverse();
     }
 
     fn pawn_of(app: &App, id: PawnId) -> &flagstone_game::pawn::Pawn {

@@ -62,7 +62,7 @@ pub struct InitializedApp {
     pub scene: moho_renderer::Scene,
     pub terrain_material_idx: u32,
     pub cut_face_material_idx: u32,
-    pub camera: (glam::Mat4, glam::Mat4, glam::Vec3),
+    pub camera: moho_render_api::ViewCamera,
     pub event_bus: Arc<moho_core::EventBus>,
 
     pub ui_event_rx: std::sync::mpsc::Receiver<moho_core::events::UiEvent>,
@@ -157,10 +157,10 @@ impl AppInitializer {
 
         // Initialize camera with default voxel terrain view
         let camera = create_default_camera();
-        tracing::debug!(pos = ?camera.2, "Initialized camera");
+        tracing::debug!(pos = ?camera.eye, "Initialized camera");
 
         // Initialize simulation wrapper (owns controller + input state)
-        let simulation = SimulationController::new(camera.2);
+        let simulation = SimulationController::new(camera.eye);
         tracing::debug!("Created simulation controller");
 
         // Initialize event bus and subscribers

@@ -226,7 +226,7 @@ impl RendererBackend for RecordingRenderer {
         quality
     }
     fn set_ssao_quality(&mut self, _quality: u8) {}
-    fn begin_frame(&mut self, _camera: (glam::Mat4, glam::Mat4, Vec3)) -> Result<(), FrameError> {
+    fn begin_frame(&mut self, _camera: moho_renderer::ViewCamera) -> Result<(), FrameError> {
         if self.fail_begin_frame {
             Err(FrameError::SurfaceUnavailable)
         } else {
@@ -262,6 +262,17 @@ fn render_frame(
     render_frame_from(scene, renderer, spheres, cubes, Vec3::ZERO);
 }
 
+fn camera_at(eye: Vec3) -> moho_renderer::ViewCamera {
+    moho_renderer::ViewCamera {
+        view: glam::Mat4::IDENTITY,
+        eye,
+        lens: moho_renderer::Lens {
+            vertical_fov: 1.0,
+            near: 0.1,
+        },
+    }
+}
+
 fn render_frame_from(
     scene: &mut Scene,
     renderer: &mut RecordingRenderer,
@@ -269,7 +280,7 @@ fn render_frame_from(
     cubes: &[Prop],
     eye: Vec3,
 ) {
-    let camera = (glam::Mat4::IDENTITY, glam::Mat4::IDENTITY, eye);
+    let camera = camera_at(eye);
     scene
         .render::<Prop, Prop>(renderer, spheres, cubes, SPHERE_MESH, CUBE_MESH, camera)
         .expect("render_frame_from is only used with a recording renderer that is not set to fail begin_frame");
@@ -547,7 +558,7 @@ fn each_skinned_placement_is_its_own_draw_with_its_palette() {
 fn failed_begin_frame_still_consumes_placements() {
     let mut scene = Scene::new();
     let mut renderer = RecordingRenderer::default();
-    let camera = (glam::Mat4::IDENTITY, glam::Mat4::IDENTITY, Vec3::ZERO);
+    let camera = camera_at(Vec3::ZERO);
     let world = scene.world_meshes_mut();
     world.upsert_movable(WorldMeshId(1), triangle());
     world.place(WorldMeshId(1), at(1.0), 0);

@@ -325,7 +325,7 @@ impl ResourcePool {
 
     /// Create the depth texture and view.
     ///
-    /// Format: Depth24Plus (24-bit depth, no stencil)
+    /// Format: Depth32Float, reversed (near at 1, infinity at 0), no stencil
     /// Usage: Render attachment + texture binding (for SSAO)
     fn create_depth_texture(
         device: &wgpu::Device,

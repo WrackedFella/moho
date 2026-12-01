@@ -461,6 +461,15 @@ sequenceDiagram
 `begin_frame` returns `FrameError` if the surface can't be acquired; the frame is
 skipped with a warning.
 
+The camera is a `ViewCamera` (`moho_render_api/src/view.rs`): the view matrix, the eye and a
+`Lens` (vertical field of view and near plane). A game never builds a projection; the renderer
+builds it each frame from the lens and its own surface aspect (`Lens::projection`), so a resize
+needs no game-side step. The projection is infinite and reversed-Z: no far plane, depth 1 at the
+near plane and 0 at infinity. The depth buffer clears to 0 and depth tests use greater, and
+passes that read depth (SSAO, skybox) follow the same convention. Tools outside the renderer
+(`moho_core::pointer`) take the lens projection too. `Lens::try_projection` returns `None` for an
+unusable lens or aspect.
+
 ## 5 Pass order
 
 `submit_frame` flattens all pending draws into one instance buffer, then records one
@@ -634,7 +643,7 @@ blending, sRGB vertex colours, no custom paint callbacks.
 | Debug view | `r_debug_view <mode>` | `Lighting.params.y` |
 | View-height cut | `r_view_height <metres\|off>` | `Renderer::set_view_height`; sticky; cuts world, markers and shadows; the binary caps the cut ([below](#3-cut-face-caps)) |
 | Cascade map size | 1024 / 2048 / 4096 / 8192 by tier | `ShadowTier::map_size` (`shadow/tier.rs`), clamped to the device's `max_texture_dimension_2d`; per layer, 6 layers |
-| Shadow distance | `SHADOW_DISTANCE` = 1000 | `shadow.rs` |
+| Shadow distance | `SHADOW_DISTANCE` = 1000 (maximum and default; `RendererBackend::set_shadow_distance` lowers it, limited to `(0, SHADOW_DISTANCE]`) | `shadow.rs` |
 
 CPU↔GPU struct layouts: [GPU ABI](../reference/gpu-abi.md).
 
@@ -642,8 +651,8 @@ CPU↔GPU struct layouts: [GPU ABI](../reference/gpu-abi.md).
 
 The sun casts four cascades and the moon two, one layer each of a square depth array
 (`CASCADE_LAYERS` = 6, sun layers first) whose side comes from the quality tier. `update_shadow_matrices` (`render_ops/shadow_ops.rs`)
-runs each frame in `begin_frame`: it reads the perspective camera shape
-(`CameraFrustum`, `shadow/cascades.rs`), splits `near..min(far, SHADOW_DISTANCE)` with a
+runs each frame in `begin_frame`: it reads the camera shape from the `Lens` and
+surface aspect (`CameraFrustum`, `shadow/cascades.rs`), splits `near..shadow distance` with a
 log/uniform blend (`practical_splits`, `SPLIT_LAMBDA`), fits an orthographic light view
 around each slice's bounding sphere (`fit_cascade`) and uploads one `ShadowGpu` block.
 Casters up to `CASTER_REACH` metres toward the light land in a cascade's map. The fragment

@@ -465,10 +465,7 @@ mod tests {
             11
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            _camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-        ) -> Result<(), crate::FrameError> {
+        fn begin_frame(&mut self, _camera: crate::ViewCamera) -> Result<(), crate::FrameError> {
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -541,10 +538,7 @@ mod tests {
         fn register_skin(&mut self, mesh: u32, joints: &[[u16; 4]], weights: &[[f32; 4]]) {
             self.skins.push((mesh, joints.to_vec(), weights.to_vec()));
         }
-        fn begin_frame(
-            &mut self,
-            _camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-        ) -> Result<(), crate::FrameError> {
+        fn begin_frame(&mut self, _camera: crate::ViewCamera) -> Result<(), crate::FrameError> {
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}

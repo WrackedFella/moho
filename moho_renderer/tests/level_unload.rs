@@ -56,7 +56,7 @@ impl RendererBackend for RecordingBackend {
     fn unregister_mesh(&mut self, mesh: u32) {
         self.unregistered.push(mesh);
     }
-    fn begin_frame(&mut self, _camera: (glam::Mat4, glam::Mat4, Vec3)) -> Result<(), FrameError> {
+    fn begin_frame(&mut self, _camera: moho_renderer::ViewCamera) -> Result<(), FrameError> {
         Ok(())
     }
     fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}

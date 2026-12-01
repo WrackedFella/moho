@@ -64,13 +64,13 @@ impl Scene {
         cubes: &[C],
         mesh_handle: u32,
         cube_mesh_handle: u32,
-        camera: (glam::Mat4, glam::Mat4, glam::Vec3),
+        camera: moho_render_api::ViewCamera,
     ) -> Result<(), crate::FrameError>
     where
         S: Renderable,
         C: Renderable,
     {
-        self.effects.draw(&mut self.world_meshes, camera.2);
+        self.effects.draw(&mut self.world_meshes, camera.eye);
         self.world_meshes.flush(renderer);
 
         // Prepare scene: collect instances, process materials, separate by transparency
@@ -128,9 +128,9 @@ impl Scene {
         }
 
         // Render transparent instances (back-to-front sorted)
-        Self::enqueue_transparent(renderer, prepared.transparent_entries, camera.2);
+        Self::enqueue_transparent(renderer, prepared.transparent_entries, camera.eye);
 
-        let markers = self.markers.draws(camera.2);
+        let markers = self.markers.draws(camera.eye);
         renderer.enqueue_markers(&markers.fills, &markers.outlines);
 
         renderer.submit_frame();
