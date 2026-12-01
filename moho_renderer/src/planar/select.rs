@@ -195,6 +195,58 @@ mod tests {
     }
 
     #[test]
+    fn a_plane_facing_the_camera_but_wholly_behind_it_is_skipped() {
+        let behind = wall(0.0, -10.0, Vec3::NEG_Z, [1.0, 1.0]);
+        assert!(
+            behind.normal.dot(EYE - behind.origin) > 0.0,
+            "the plane's normal faces the eye"
+        );
+        let planes = [behind, facing_camera(0.0, 10.0)];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(selected, vec![1], "the plane behind the eye is not drawn");
+    }
+
+    #[test]
+    fn planes_at_the_same_distance_are_selected_in_input_order() {
+        let planes = [facing_camera(0.0, 10.0), facing_camera(0.0, 10.0)];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(selected, vec![0, 1]);
+    }
+
+    #[test]
+    fn a_tie_for_the_last_slot_goes_to_the_lower_input_index() {
+        let planes = [
+            facing_camera(0.0, 10.0),
+            facing_camera(0.0, 10.0),
+            facing_camera(0.0, 5.0),
+        ];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(selected, vec![2, 0], "nearest, then the earlier of the tie");
+    }
+
+    #[test]
+    fn a_huge_plane_with_corners_outside_different_sides_is_selected() {
+        let wide = wall(0.0, 10.0, Vec3::Z, [1000.0, 1.0]);
+        let huge = wall(0.0, 10.0, Vec3::Z, [1000.0, 1000.0]);
+
+        let wide_selected = select(&[wide], MirrorQuality::Full);
+        let huge_selected = select(&[huge], MirrorQuality::Full);
+
+        assert_eq!(
+            wide_selected,
+            vec![0],
+            "corners left and right of the view, the rectangle crosses it"
+        );
+        assert_eq!(huge_selected, vec![0]);
+    }
+
+    #[test]
     fn quality_off_selects_nothing() {
         let planes = [facing_camera(0.0, 10.0), facing_camera(0.0, 20.0)];
 

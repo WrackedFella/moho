@@ -237,6 +237,23 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_half_extent_on_either_axis_is_refused() {
+        let at = |extents: [f32; 2]| mirror(Vec3::ZERO, Vec3::Z, Vec3::Y, extents);
+
+        assert_eq!(at([-2.0, 1.0]), Err(ReflectivePlaneError::EmptyExtent));
+        assert_eq!(at([1.0, -2.0]), Err(ReflectivePlaneError::EmptyExtent));
+        assert_eq!(at([-2.0, -2.0]), Err(ReflectivePlaneError::EmptyExtent));
+    }
+
+    #[test]
+    fn a_tiny_positive_half_extent_is_accepted() {
+        let plane = mirror(Vec3::ZERO, Vec3::Z, Vec3::Y, [1e-3, 1e-3]);
+
+        let plane = plane.expect("a tiny but positive extent is a plane");
+        assert_eq!(plane.half_extents, [1e-3, 1e-3]);
+    }
+
+    #[test]
     fn zero_or_non_finite_extents_are_refused() {
         let at = |extents: [f32; 2]| mirror(Vec3::ZERO, Vec3::Z, Vec3::Y, extents);
 

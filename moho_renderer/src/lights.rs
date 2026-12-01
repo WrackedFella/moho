@@ -289,6 +289,57 @@ mod tests {
     }
 
     #[test]
+    fn no_view_projections_keep_no_lights() {
+        let proj = Lens {
+            vertical_fov: 75.0_f32.to_radians(),
+            near: 0.05,
+        }
+        .projection(16.0 / 9.0);
+        let main = proj * look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let mut manager = LightManager::new();
+        manager.add_light(light_at(Vec3::new(0.0, 0.0, -10.0), 1.0));
+
+        let with_main = kept_positions(&mut manager, &[main]);
+        let with_none = kept_positions(&mut manager, &[]);
+
+        assert_eq!(with_main, vec![[0.0, 0.0, -10.0]]);
+        assert!(with_none.is_empty(), "{with_none:?}");
+    }
+
+    #[test]
+    fn a_light_seen_only_by_the_second_of_three_views_is_kept_once() {
+        let proj = Lens {
+            vertical_fov: 75.0_f32.to_radians(),
+            near: 0.05,
+        }
+        .projection(16.0 / 9.0);
+        let away = proj * look_at_mat4(Vec3::ZERO, Vec3::Z, Vec3::Y);
+        let toward = proj * look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let mut manager = LightManager::new();
+        manager.add_light(light_at(Vec3::new(0.0, 0.0, -10.0), 1.0));
+
+        let kept = kept_positions(&mut manager, &[away, toward, away]);
+
+        assert_eq!(kept, vec![[0.0, 0.0, -10.0]]);
+    }
+
+    #[test]
+    fn a_light_seen_by_several_views_is_kept_once() {
+        let proj = Lens {
+            vertical_fov: 75.0_f32.to_radians(),
+            near: 0.05,
+        }
+        .projection(16.0 / 9.0);
+        let toward = proj * look_at_mat4(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y);
+        let mut manager = LightManager::new();
+        manager.add_light(light_at(Vec3::new(0.0, 0.0, -10.0), 1.0));
+
+        let kept = kept_positions(&mut manager, &[toward, toward, toward]);
+
+        assert_eq!(kept.len(), 1, "{kept:?}");
+    }
+
+    #[test]
     fn a_disabled_light_stays_out_whichever_frustum_sees_it() {
         let proj = Lens {
             vertical_fov: 75.0_f32.to_radians(),

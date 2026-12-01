@@ -213,6 +213,61 @@ mod tests {
         );
     }
 
+    #[test]
+    fn oblique_projection_for_an_obliquely_seen_mirror_pins_the_plane_and_clips_behind_it() {
+        let eye = Vec3::new(0.0, 1.7, 0.0);
+        let (yaw, pitch) = (60.0_f32.to_radians(), 20.0_f32.to_radians());
+        let dir = Vec3::new(
+            yaw.sin() * pitch.cos(),
+            pitch.sin(),
+            -yaw.cos() * pitch.cos(),
+        );
+        let hit = eye + dir * (8.0 / -dir.z);
+        let wall = ReflectivePlane {
+            kind: ReflectiveKind::Mirror,
+            origin: hit,
+            normal: Vec3::Z,
+            up: Vec3::Y,
+            half_extents: [5.0, 5.0],
+        };
+        let view = look_at_mat4(eye, eye + dir, Vec3::Y);
+        let mirrored = mirrored_view(view, &wall);
+        let oblique = oblique_projection(projection(), clip_plane_in_view(mirrored, &wall));
+        let on_plane = [
+            hit,
+            hit + wall.right() * 0.3 + Vec3::Y * 0.2,
+            hit - wall.right() * 0.5 - Vec3::Y * 0.4,
+        ];
+        let mirrored_eye = Vec3::new(0.0, 1.7, -16.0);
+        let mirrored_dir = Vec3::new(dir.x, dir.y, -dir.z);
+        let between = mirrored_eye + mirrored_dir * 3.0;
+        let beyond = hit + mirrored_dir * 5.0;
+
+        for point in on_plane {
+            let view_clip = oblique * mirrored.transform_point3(point).extend(1.0);
+
+            assert!(
+                view_clip.w > 0.0,
+                "{point:?} is in front of the mirrored camera"
+            );
+            assert!(
+                (view_clip.z / view_clip.w - 1.0).abs() < TOLERANCE,
+                "{point:?} has depth {}",
+                view_clip.z / view_clip.w
+            );
+        }
+        let between_clip = oblique * mirrored.transform_point3(between).extend(1.0);
+        let beyond_clip = oblique * mirrored.transform_point3(beyond).extend(1.0);
+        assert!(
+            between_clip.w - between_clip.z < 0.0,
+            "a point between the mirrored camera and the plane is clipped: {between_clip:?}"
+        );
+        assert!(
+            beyond_clip.w - beyond_clip.z > 0.0,
+            "a point beyond the plane is kept: {beyond_clip:?}"
+        );
+    }
+
     proptest! {
         #[test]
         fn oblique_projection_clips_points_on_the_mirrored_cameras_side(
