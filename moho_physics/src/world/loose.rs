@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 
 /// The world's rest slope until a game sets one: 5° from level.
 pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
@@ -40,6 +40,32 @@ pub enum LooseShape {
     Capsule { half_height: f32, radius: f32 },
     /// A cylinder along the body's local Y.
     Cylinder { half_height: f32, radius: f32 },
+}
+
+impl LooseShape {
+    fn collider(self) -> ColliderBuilder {
+        match self {
+            Self::Box { half_extents } => {
+                ColliderBuilder::cuboid(half_extents.x, half_extents.y, half_extents.z)
+            }
+            Self::Capsule {
+                half_height,
+                radius,
+            } => ColliderBuilder::capsule_y(half_height, radius),
+            Self::Cylinder {
+                half_height,
+                radius,
+            } => ColliderBuilder::cylinder(half_height, radius),
+        }
+    }
+
+    /// The radius of a shape that rolls about its axis; `None` for a box.
+    fn roll_radius(self) -> Option<f32> {
+        match self {
+            Self::Box { .. } => None,
+            Self::Capsule { radius, .. } | Self::Cylinder { radius, .. } => Some(radius),
+        }
+    }
 }
 
 /// Everything a game states when it drops a loose object.
@@ -161,19 +187,7 @@ impl PhysicsWorld {
     /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
-        let builder = match spawn.shape {
-            LooseShape::Box { half_extents } => {
-                ColliderBuilder::cuboid(half_extents.x, half_extents.y, half_extents.z)
-            }
-            LooseShape::Capsule {
-                half_height,
-                radius,
-            } => ColliderBuilder::capsule_y(half_height, radius),
-            LooseShape::Cylinder {
-                half_height,
-                radius,
-            } => ColliderBuilder::cylinder(half_height, radius),
-        };
+        let builder = spawn.shape.collider();
 
         let body = RigidBodyBuilder::dynamic()
             .pose(Pose::from_parts(spawn.position, spawn.rotation))
@@ -193,17 +207,11 @@ impl PhysicsWorld {
 
         let id = LooseId(self.next_loose);
         self.next_loose += 1;
-        let roll_radius = match spawn.shape {
-            LooseShape::Box { .. } => None,
-            LooseShape::Capsule { radius, .. } | LooseShape::Cylinder { radius, .. } => {
-                Some(radius)
-            }
-        };
         self.loose.insert(
             id,
             Loose {
                 body: handle,
-                roll_radius,
+                roll_radius: spawn.shape.roll_radius(),
             },
         );
         id
@@ -287,39 +295,14 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let mut grounded = false;
-            let mut separating = false;
-            for &collider in body.colliders() {
-                for pair in self.narrow_phase.contact_pairs_with(collider) {
-                    let into_body = if pair.collider1 == collider {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-                    for manifold in pair.manifolds() {
-                        let normal = manifold.data.normal * into_body;
-                        for point in &manifold.points {
-                            separating |= point.dist < -DEEP_CONTACT;
-                            grounded |= point.dist <= 0.0 && normal.dot(up) >= flattest;
-                        }
-                    }
-                }
-            }
-            if !grounded || separating {
+            let contacts = self.ground_contacts(body, up, flattest);
+            if !contacts.grounded || contacts.separating {
                 continue;
             }
 
             let axis = *body.rotation() * Vec3::Y;
-            let mut linear = body.linvel();
-            let mut angular = body.angvel();
-            let across = axis.cross(up);
-            if across.length() > 1e-6 {
-                let across = across.normalize();
-                let along = linear.dot(across);
-                linear -= across * (along.signum() * along.abs().min(cut));
-            }
-            let spin = angular.dot(axis);
-            angular -= axis * (spin.signum() * spin.abs().min(cut / radius));
+            let (linear, angular) =
+                rolling_cut(body.linvel(), body.angvel(), axis, up, radius, cut);
             changes.push((loose.body, linear, angular));
         }
 
@@ -330,6 +313,62 @@ impl PhysicsWorld {
             }
         }
     }
+
+    /// What the contacts the last step computed say about `body`: whether it touches ground no
+    /// steeper than `flattest` (the cosine of the rest slope against `up`), and whether any of
+    /// its contact points is deep enough that the solver is still pushing it out.
+    fn ground_contacts(&self, body: &RigidBody, up: Vec3, flattest: f32) -> GroundContacts {
+        let mut contacts = GroundContacts {
+            grounded: false,
+            separating: false,
+        };
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                let into_body = if pair.collider1 == collider {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for manifold in pair.manifolds() {
+                    let normal = manifold.data.normal * into_body;
+                    for point in &manifold.points {
+                        contacts.separating |= point.dist < -DEEP_CONTACT;
+                        contacts.grounded |= point.dist <= 0.0 && normal.dot(up) >= flattest;
+                    }
+                }
+            }
+        }
+        contacts
+    }
+}
+
+/// How a loose body touches the world after a step; see [`PhysicsWorld::ground_contacts`].
+struct GroundContacts {
+    grounded: bool,
+    separating: bool,
+}
+
+/// Cut the rolling motion of a body whose shape's axis is `axis` and radius `radius`, each by
+/// at most what `cut` (m/s) takes off the travel along `axis × up` and `cut / radius` (rad/s)
+/// off the spin about `axis`, each to zero if smaller. Motion in the plane of the axis and `up`
+/// (tipping, falling, bouncing) is left alone. Returns the new linear and angular velocity.
+fn rolling_cut(
+    mut linear: Vec3,
+    mut angular: Vec3,
+    axis: Vec3,
+    up: Vec3,
+    radius: f32,
+    cut: f32,
+) -> (Vec3, Vec3) {
+    let across = axis.cross(up);
+    if across.length() > 1e-6 {
+        let across = across.normalize();
+        let along = linear.dot(across);
+        linear -= across * (along.signum() * along.abs().min(cut));
+    }
+    let spin = angular.dot(axis);
+    angular -= axis * (spin.signum() * spin.abs().min(cut / radius));
+    (linear, angular)
 }
 
 #[cfg(test)]
