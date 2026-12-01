@@ -391,6 +391,25 @@ mod tests {
     }
 
     #[test]
+    fn loading_a_world_clears_the_previous_worlds_unsaved_edits() {
+        let temp = wide_save(40.5, 40.5, vec![(2, 2)], false).write();
+        let mut app = crate::App::headless();
+        app.autosave_schedule.mark_edited();
+        app.autosave_schedule.ticks_since_save = app.autosave_schedule.interval_ticks + 1;
+        assert!(app.autosave_schedule.due());
+
+        load_scene(
+            &mut app,
+            &mut moho_app::GameClock::default(),
+            &temp.path().join("scene.bin"),
+        )
+        .expect("load");
+
+        assert!(!app.autosave_schedule.edited);
+        assert_eq!(app.autosave_schedule.ticks_since_save, 0);
+    }
+
+    #[test]
     fn load_with_no_terrain_keeps_the_saved_position() {
         let save = Save {
             block_columns: vec![],

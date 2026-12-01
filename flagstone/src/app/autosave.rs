@@ -581,6 +581,19 @@ mod tests {
     }
 
     #[test]
+    fn zero_interval_is_due_at_once_but_only_once_edited() {
+        let mut schedule = AutosaveSchedule::for_interval(Duration::ZERO);
+        let idle_before_a_tick = schedule.due();
+        schedule.tick();
+        let idle_after_a_tick = schedule.due();
+        schedule.mark_edited();
+
+        assert!(!idle_before_a_tick, "an unedited world is not due");
+        assert!(!idle_after_a_tick, "an unedited world is not due");
+        assert!(schedule.due(), "an edit is due immediately");
+    }
+
+    #[test]
     fn schedule_resets_on_save() {
         let mut schedule = AutosaveSchedule::new(2);
         schedule.mark_edited();

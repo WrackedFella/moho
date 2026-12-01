@@ -343,6 +343,39 @@ mod tests {
     use crate::game_state::GameState;
 
     #[test]
+    fn completed_generation_clears_the_previous_worlds_unsaved_edits() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut app = App::headless();
+        app.saves_dir = temp.path().join("saves");
+        app.autosave_schedule.mark_edited();
+        app.autosave_schedule.ticks_since_save = app.autosave_schedule.interval_ticks + 1;
+        assert!(app.autosave_schedule.due());
+        let spec = flagstone_game::scene_builders::WorldSpec {
+            name: "headless-test-schedule-reset".to_string(),
+            seed: Some(7),
+            size_xz: 64,
+            ..flagstone_game::scene_builders::WorldSpec::default()
+        };
+        let scene_bytes = flagstone_game::scene_persistence::encode_to_bytes(
+            &flagstone_game::scene::SceneEntities::default(),
+            None,
+            &[],
+        )
+        .expect("encode empty scene");
+
+        GenerationProcessor::new().handle_completed(
+            &mut app,
+            scene_bytes,
+            spec,
+            flagstone_game::scene_builders::TerrainConfig::default(),
+            flagstone_voxel::VoxelGrid::new(16),
+        );
+
+        assert!(!app.autosave_schedule.edited);
+        assert_eq!(app.autosave_schedule.ticks_since_save, 0);
+    }
+
+    #[test]
     fn completed_generation_enters_playing_with_terrain_colliders() {
         let mut app = App::headless();
         let spec = flagstone_game::scene_builders::WorldSpec {

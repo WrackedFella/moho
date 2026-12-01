@@ -1565,6 +1565,57 @@ mod tests {
             assert_eq!(fake.frames_begun, 0);
         }
 
+        /// A loaded world whose schedule is edited and a full interval old.
+        fn app_due_for_an_autosave(state: GameState) -> (App, tempfile::TempDir) {
+            let (mut app, temp) = app_with_saves_dir();
+            app.game_state = state;
+            app.autosave_schedule = crate::app::autosave::AutosaveSchedule::new(10);
+            app.autosave_schedule.mark_edited();
+            app.autosave_schedule.ticks_since_save = 10;
+            assert!(app.autosave_schedule.due());
+            (app, temp)
+        }
+
+        #[test]
+        fn paused_frame_with_a_due_schedule_saves_once_and_clears_it() {
+            let (mut app, _temp) = app_due_for_an_autosave(GameState::Paused);
+            let mut fake = FakeRenderer::default();
+            let save = app.saves_dir.join("scene.bin");
+
+            run_frame(&mut app, &mut fake);
+            let saved_by_first = save.is_file();
+            std::fs::remove_file(&save).expect("remove the first save");
+            run_frame(&mut app, &mut fake);
+
+            assert!(saved_by_first, "the due autosave ran while paused");
+            assert!(!app.autosave_schedule.due());
+            assert!(!app.autosave_schedule.edited);
+            assert_eq!(app.autosave_schedule.ticks_since_save, 0);
+            assert!(!save.exists(), "the second frame saved again");
+        }
+
+        #[test]
+        fn failed_autosave_keeps_the_edit_and_waits_a_full_interval() {
+            let (mut app, temp) = app_due_for_an_autosave(GameState::Playing);
+            let file = temp.path().join("a-regular-file");
+            std::fs::write(&file, b"x").expect("write the blocking file");
+            app.saves_dir = file.join("saves");
+            let mut fake = FakeRenderer::default();
+
+            run_frame(&mut app, &mut fake);
+
+            assert!(app.autosave_schedule.edited, "the edit is still unsaved");
+            assert_eq!(app.autosave_schedule.ticks_since_save, 0);
+            assert!(!app.autosave_schedule.due());
+            app.autosave_schedule.ticks_since_save = 9;
+            run_frame(&mut app, &mut fake);
+            assert_eq!(
+                app.autosave_schedule.ticks_since_save, 9,
+                "a frame before the interval does not retry"
+            );
+            assert!(app.autosave_schedule.edited);
+        }
+
         #[test]
         fn frame_without_exit_request_does_not_autosave() {
             let (mut app, _temp) = app_with_saves_dir();
