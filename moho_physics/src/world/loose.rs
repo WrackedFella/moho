@@ -1838,6 +1838,194 @@ mod tests {
             );
         }
 
+        fn run_at(world: &mut PhysicsWorld, ticks: u32, dt: f32) {
+            for _ in 0..ticks {
+                world.step(dt);
+            }
+        }
+
+        /// A capsule lying across a plane rising `angle` radians toward +z, at rest on it.
+        fn capsule_on_slope_radians(angle: f32) -> (PhysicsWorld, LooseId, Vec3) {
+            let mut world = PhysicsWorld::new();
+            let mesh = slope_mesh(-10.0, 0.0, 10.0, 20.0 * angle.tan());
+            world.set_world_mesh(WorldMeshId(0), &mesh, TEST_TAG);
+            let surface = Vec3::new(0.0, 10.0 * angle.tan(), 0.0);
+            let normal = Vec3::new(0.0, angle.cos(), -angle.sin());
+            let start = surface + normal * CAPSULE_RADIUS;
+            let id = world.spawn_loose(&LooseSpawn {
+                position: start,
+                rotation: lying(),
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            });
+            (world, id, start)
+        }
+
+        #[test]
+        fn a_capsule_on_a_slope_of_exactly_the_rest_slope_stays_put() {
+            let angle = PhysicsWorld::new().rest_slope();
+            let (mut world, id, start) = capsule_on_slope_radians(angle);
+
+            assert_rests_in_place(&mut world, id, start, "the capsule on the rest slope");
+        }
+
+        #[test]
+        fn a_capsule_yawed_off_the_axes_slows_every_tick_and_stops() {
+            let rotation = Quat::from_rotation_y(37.0f32.to_radians()) * lying();
+            let axis = rotation * Vec3::Y;
+            let direction = axis.cross(Vec3::Y).normalize();
+            let velocity = direction * 2.0;
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, CAPSULE_RADIUS, 0.0),
+                rotation,
+                linear_velocity: velocity,
+                angular_velocity: Vec3::Y.cross(velocity) / CAPSULE_RADIUS,
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            });
+            let mut previous = horizontal_speed(&read(&world, id));
+
+            for tick in 1..=300 {
+                world.step(DT);
+                let speed = horizontal_speed(&read(&world, id));
+                assert!(
+                    speed <= previous + 1e-4,
+                    "tick {tick}: speed rose from {previous} to {speed}"
+                );
+                previous = speed;
+            }
+
+            let state = read(&world, id);
+            let travelled = horizontal_distance(Vec3::new(0.0, 0.0, 0.0), state.position);
+            assert!(state.asleep, "the capsule is still awake, {state:?}");
+            assert!(travelled <= 1.5, "rolled {travelled} m before resting");
+            assert!(travelled >= 0.5, "rolled only {travelled} m");
+        }
+
+        #[test]
+        fn the_rest_slope_rule_holds_at_120_hz() {
+            let dt = 1.0 / 120.0;
+            let (mut resting, rest_id, rest_start) = lying_on_slope(CAPSULE, CAPSULE_RADIUS, 4.9);
+            let (mut rolling, roll_id, roll_start) = lying_on_slope(CAPSULE, CAPSULE_RADIUS, 5.5);
+
+            run_at(&mut resting, 600, dt);
+            run_at(&mut rolling, 360, dt);
+
+            let state = read(&resting, rest_id);
+            let moved = horizontal_distance(rest_start, state.position);
+            assert!(moved < 0.02, "the capsule on 4.9 degrees moved {moved} m");
+            assert!(state.asleep, "the capsule on 4.9 degrees is awake");
+            let rolled = horizontal_distance(roll_start, read(&rolling, roll_id).position);
+            assert!(rolled > 1.0, "the capsule on 5.5 degrees rolled {rolled} m");
+        }
+
+        #[test]
+        fn a_rolling_capsule_stops_in_the_same_distance_at_either_tick_rate() {
+            let stopping_distance = |dt: f32, ticks: u32| {
+                let mut world = world_with_floor(&floor_mesh(0.0));
+                let id = spawn_rolling_capsule(&mut world, CAPSULE_RADIUS, 2.0);
+                run_at(&mut world, ticks, dt);
+                assert!(read(&world, id).asleep, "dt {dt}: still awake");
+                horizontal_distance(Vec3::ZERO, read(&world, id).position)
+            };
+
+            let at_60 = stopping_distance(1.0 / 60.0, 300);
+            let at_120 = stopping_distance(1.0 / 120.0, 600);
+
+            assert!(
+                // Measured 1.054 m and 1.274 m. With the brake off the contact settle alone
+                // costs 12.5% of the speed in 0.2 s at 60 Hz and 0.8% at 120 Hz, which is
+                // the whole gap: 1.274 m is the v^2/2a theory for the full 2 m/s.
+                (at_120 - at_60).abs() <= 0.25 * at_60,
+                "stopped after {at_60} m at 60 Hz and {at_120} m at 120 Hz"
+            );
+        }
+
+        #[test]
+        fn switching_the_brake_on_mid_roll_slows_the_capsule_to_rest() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            world.set_rest_slope(0.0);
+            let id = spawn_rolling_capsule(&mut world, CAPSULE_RADIUS, 2.0);
+            run(&mut world, 30);
+            assert!(
+                horizontal_speed(&read(&world, id)) > 1.5,
+                "the capsule rolls on with the brake off"
+            );
+
+            world.set_rest_slope(DEFAULT_REST_SLOPE);
+            let mut previous = horizontal_speed(&read(&world, id));
+            for tick in 1..=300 {
+                world.step(DT);
+                let speed = horizontal_speed(&read(&world, id));
+                assert!(
+                    speed <= previous + 1e-4,
+                    "tick {tick}: speed rose from {previous} to {speed}"
+                );
+                previous = speed;
+            }
+
+            assert!(read(&world, id).asleep, "the capsule never came to rest");
+        }
+
+        #[test]
+        fn despawning_a_rolling_capsule_leaves_the_other_braked() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let [doomed, kept] = [-0.5, 0.5].map(|x| {
+                world.spawn_loose(&LooseSpawn {
+                    position: Vec3::new(x, CAPSULE_RADIUS, 0.0),
+                    rotation: lying(),
+                    linear_velocity: Vec3::new(0.0, 0.0, 2.0),
+                    angular_velocity: Vec3::new(2.0 / CAPSULE_RADIUS, 0.0, 0.0),
+                    ..LooseSpawn::new(CAPSULE, 0.2)
+                })
+            });
+            run(&mut world, 20);
+
+            world.remove_loose(doomed).expect("the capsule is alive");
+            run(&mut world, 120);
+
+            let state = read(&world, kept);
+            assert!(state.asleep, "the other capsule is awake, {state:?}");
+            assert!(world.loose(doomed).is_none());
+        }
+
+        #[test]
+        fn a_standing_cylinder_spins_down_in_place() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let start = Vec3::new(0.0, CYLINDER_HALF_HEIGHT, 0.0);
+            let id = world.spawn_loose(&LooseSpawn {
+                position: start,
+                angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+                ..LooseSpawn::new(CYLINDER, 0.2)
+            });
+
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            assert!(state.position.is_finite(), "{state:?}");
+            assert!(state.asleep, "the cylinder is awake, {state:?}");
+            let moved = horizontal_distance(start, state.position);
+            assert!(moved < 0.01, "the cylinder walked {moved} m");
+        }
+
+        #[test]
+        fn an_upright_capsule_slides_without_being_deflected() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.1 + CAPSULE_RADIUS, 0.0),
+                linear_velocity: Vec3::new(1.0, 0.0, 0.0),
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            });
+
+            for tick in 1..=60 {
+                world.step(DT);
+                let velocity = read(&world, id).linear_velocity;
+                assert!(
+                    velocity.is_finite() && velocity.z.abs() < 1e-3,
+                    "tick {tick}: velocity {velocity:?} was deflected"
+                );
+            }
+        }
+
         #[test]
         fn spawn_rejects_a_bad_capsule_or_cylinder() {
             type Make = fn(f32, f32) -> LooseShape;
