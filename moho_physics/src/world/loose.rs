@@ -325,7 +325,6 @@ impl PhysicsWorld {
     }
 }
 
-/// `value` moved `amount` toward zero, stopping at zero.
 fn toward_zero(value: f32, amount: f32) -> f32 {
     if value.abs() <= amount {
         0.0
