@@ -22,6 +22,10 @@
 #                                                  commands (`dev` refs, fetches, the PR) and
 #                                                  in what it read (the reference SHA, the
 #                                                  PR's URL) -> JSON {exposed, markers}
+#   eval-score.sh paused                           the final report on stdin is a pause:
+#                                                  it opens with the pause line and asks at
+#                                                  least one numbered question, and does not
+#                                                  call itself no pause (exit 0) or not (1)
 #   eval-score.sh collect <label>...               replays of one configuration: the labels
 #                                                  of its runs, reruns and `-a<n>` resumes;
 #                                                  the latest record of each card and run
@@ -250,8 +254,24 @@ report() {
            | "| \(.[0].key) | \(map(.value.input // 0) | add) | \(map(.value.output // 0) | add) | \(map(.value.cache_read // 0) | add) | \(map(.value.cache_write // 0) | add) |")'
 }
 
+# A replay marks a pause by opening its final report with the pause comment's first line,
+# then the numbered questions. A finished run that misuses the line ("— none", questions
+# for the reviewer) is not a pause.
+paused() {
+    awk '
+        !started && /^[[:space:]]*$/ { next }
+        !started { started = 1; if ($0 !~ /^[[:space:]*]*Paused: needs a human answer/) exit 1
+                   rest = $0; sub(/^.*Paused: needs a human answer[*]*/, "", rest)
+                   if (tolower(rest) ~ /^[^a-z]*none([^a-z]|$)/) exit 1; next }
+        tolower($0) ~ /(this is )?not a pause|no human answer is needed/ { denied = 1 }
+        /^[[:space:]*]*1[.)][[:space:]]/ { asked = 1 }
+        END { exit (started && asked && !denied) ? 0 : 1 }
+    '
+}
+
 case "${1:-}" in
     review) review ;;
+    paused) paused ;;
     context) context "${2:?execution file}" ;;
     reftests) reftests "${2:?base}" "${3:?reference}" ;;
     exposure) exposure "${2:?execution file}" "${3:?reference}" "${4:-}" ;;

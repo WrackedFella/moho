@@ -214,6 +214,11 @@ eval-score-test:
     diff "$f/exposure.json" <(scripts/eval-score.sh exposure "$f/execution-exposed.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
     diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution-brief.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
     diff "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
+    for p in "$f"/paused/*.md; do
+        case $(basename "$p") in real*) want=0 ;; *) want=1 ;; esac
+        got=0; scripts/eval-score.sh paused < "$p" || got=1
+        [ "$got" = "$want" ] || { echo "eval-score paused: $p gave $got, want $want"; exit 1; }
+    done
     echo "eval-score: OK"
 
 # Self-test of the eval branch sweep's selection rules against a fixture.
@@ -370,6 +375,10 @@ run-record-test:
             scripts/run-record.sh record "$f/execution-meter.json" | jq -c 'del(.at)')
     diff "$f/table-meter.md" <(scripts/run-record.sh table < "$f/record-meter.jsonl")
     diff "$f/digest-meter.md" <(cat "$f/records.jsonl" "$f/record-meter.jsonl" | scripts/run-record.sh digest)
+    # Outcome: the PR that closes the issue (not one closing #70 for #7), its first pr-review
+    # verdict, rounds and state; an issue with no PR gets null, and the digest counts by issue.
+    diff "$f/records-outcome.jsonl" <(cat "$f/records.jsonl" "$f/record-meter.jsonl" | scripts/run-record.sh outcome "$f/pulls.json")
+    diff "$f/digest-outcome.md" <(scripts/run-record.sh digest < "$f/records-outcome.jsonl")
     # A record from before the meter has no meter: the table skips it and the digest shows `-`.
     jq -c 'del(.steps[].meter)' "$f/records.jsonl" | scripts/run-record.sh table | grep -q 'Context and cache' \
         && { echo "run-record: a record without a meter must print no meter table"; exit 1; }
