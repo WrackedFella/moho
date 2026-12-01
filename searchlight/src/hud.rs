@@ -108,8 +108,15 @@ pub fn god_mode_text(vitals: &str, god_mode: bool) -> String {
 
 /// The prompt for a control the player looks at: the key to press and what it does, such as
 /// `[F] Next wave`.
-pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
-    String::new()
+pub fn use_prompt(key: &str, action: ControlAction) -> String {
+    format!("[{key}] {}", control_text(action))
+}
+
+/// What using a control does, as the prompt words it.
+fn control_text(action: ControlAction) -> &'static str {
+    match action {
+        ControlAction::NextWave => "Next wave",
+    }
 }
 
 /// What the dead player reads in the title, or `None` while alive.
