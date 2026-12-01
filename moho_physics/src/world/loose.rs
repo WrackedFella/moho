@@ -33,9 +33,10 @@ pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 /// Depth, metres, past which a contact is an overlap being pushed apart, not ground to rest on.
 const DEEP_CONTACT: f32 = 0.005;
 
-/// Speed across the ground, m/s, below which a shape whose rolling the brake just ended is
-/// stopped outright, so solver noise cannot start it creeping again.
-const STOP_SPEED: f32 = 0.05;
+/// Speed across the ground, m/s, below which what is left of a shape's motion after the brake
+/// ended its rolling is solver noise, not travel along its axis, and is zeroed so it cannot
+/// start the shape creeping again. Real axial motion is far above it and is left alone.
+const STOP_SPEED: f32 = 1e-4;
 
 impl LooseShape {
     fn assert_valid(self) {
@@ -1490,6 +1491,70 @@ mod tests {
         assert!(
             on.position.z.abs() < 0.5 && (on.position.y - (0.2 + CAPSULE_RADIUS)).abs() <= 0.003,
             "the capsule rests on the box top, {on:?}"
+        );
+    }
+
+    /// A capsule lying along world X, touching the floor, moving at `axial` m/s along its axis
+    /// and rolling at `rolling` m/s along +Z.
+    fn lying_capsule(axial: f32, rolling: f32) -> LooseSpawn {
+        LooseSpawn {
+            friction: 0.0,
+            linear_velocity: Vec3::new(axial, 0.0, rolling),
+            angular_velocity: Vec3::new(rolling / CAPSULE_RADIUS, 0.0, 0.0),
+            ..rolling_capsule(0.0, 0.0)
+        }
+    }
+
+    #[test]
+    fn a_capsule_sliding_along_its_axis_is_not_braked() {
+        let spawn = lying_capsule(0.04, 0.0);
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        braked.step(DT);
+        free.step(DT);
+
+        let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+        assert_eq!(
+            a.linear_velocity.x.to_bits(),
+            b.linear_velocity.x.to_bits(),
+            "the brake acted on axial motion"
+        );
+        assert!(
+            a.linear_velocity.x.abs() > 1e-4,
+            "the axial velocity survived the tick, {a:?}"
+        );
+    }
+
+    #[test]
+    fn a_capsule_that_stops_rolling_keeps_its_axial_motion() {
+        let spawn = lying_capsule(0.3, 0.05);
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=4 {
+            braked.step(DT);
+            free.step(DT);
+
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            let axial_drift = (a.linear_velocity.x - b.linear_velocity.x).abs();
+            assert!(
+                axial_drift <= 1e-3,
+                "tick {tick}: axial velocity {} against {} without the brake",
+                a.linear_velocity.x,
+                b.linear_velocity.x
+            );
+        }
+        let state = read(&braked, braked_id);
+        assert!(
+            state.linear_velocity.z.abs() < 0.01,
+            "the capsule stopped rolling, {state:?}"
         );
     }
 
