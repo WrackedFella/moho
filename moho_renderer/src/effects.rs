@@ -277,7 +277,7 @@ impl Effects {
         handle
     }
 
-    /// Drop the lowest-handle flash or mark; whether that leaves room under the cap.
+    /// Drop the lowest-handle flash or mark. Returns whether that leaves room under the cap.
     fn drop_oldest_fixed_lifetime(&mut self) -> bool {
         let oldest = self
             .store
