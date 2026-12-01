@@ -176,9 +176,10 @@ impl PhysicsWorld {
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity.
     ///
-    /// A capsule or cylinder lies along the body's local Y. Any loose object touching ground
-    /// within the world's rest slope of level is braked until it stops rolling (see
-    /// [`PhysicsWorld::set_rest_slope`]); boxes do not roll and are not braked.
+    /// A capsule or cylinder lies along the body's local Y. An awake capsule or cylinder
+    /// touching ground within the world's rest slope of level, with no contact deeper than
+    /// 5 mm, is braked until it stops rolling (see [`PhysicsWorld::set_rest_slope`]). The brake
+    /// acts on rolling motion only; boxes do not roll and are never braked.
     ///
     /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
     /// onto like geometry, and any overlap shoves it because the solver treats the character as
@@ -222,8 +223,12 @@ impl PhysicsWorld {
         id
     }
 
-    /// Steepest ground, radians from level against gravity, on which loose objects are
-    /// braked to rest. 0 turns the brake off. Default 5 degrees.
+    /// Steepest ground, radians from level against gravity, on which loose capsules and
+    /// cylinders are braked to rest. 0 turns the brake off. Default 5 degrees.
+    ///
+    /// Only awake capsules and cylinders with no contact deeper than 5 mm are braked, and only
+    /// their rolling motion: the spin about their axis and the travel across it along the
+    /// ground. Boxes are never braked.
     ///
     /// # Panics
     /// If `slope` is not finite or not in `[0, π/2)`.
@@ -235,7 +240,8 @@ impl PhysicsWorld {
         self.rest_slope = slope;
     }
 
-    /// The steepest ground, radians from level, on which loose objects are braked to rest.
+    /// The steepest ground, radians from level, on which awake loose capsules and cylinders
+    /// are braked to rest; see [`PhysicsWorld::set_rest_slope`].
     pub fn rest_slope(&self) -> f32 {
         self.rest_slope
     }
@@ -315,9 +321,13 @@ impl PhysicsWorld {
             let braked_spin =
                 spin + axis * (toward_zero(spin_about_axis, cut / radius) - spin_about_axis);
             let mut velocity = body.linvel();
-            if let Some(roll) = axis.cross(up).try_normalize() {
+            // The rolling direction is only defined when the axis leaves up; scaling the cut by
+            // the cross product's length keeps an upright body from being braked along a
+            // direction picked by rounding noise.
+            let across = axis.cross(up);
+            if let Some(roll) = across.try_normalize() {
                 let along = velocity.dot(roll);
-                velocity += roll * (toward_zero(along, cut) - along);
+                velocity += roll * (toward_zero(along, cut * across.length().min(1.0)) - along);
             }
             body.set_angvel(braked_spin, false);
             body.set_linvel(velocity, false);
@@ -1789,6 +1799,85 @@ mod tests {
                 "it rolled and stopped within about 1.3 m of its start, {state:?}"
             );
             assert_eq!(world.loose_count(), 1);
+        }
+
+        #[test]
+        fn an_upright_cylinder_slides_in_a_straight_line_unbraked() {
+            for tilt in [0.0f32, 1e-4] {
+                let spawn = LooseSpawn {
+                    friction: 0.0,
+                    position: Vec3::new(0.0, 0.081, 0.0),
+                    rotation: Quat::from_rotation_x(tilt),
+                    linear_velocity: Vec3::new(1.0, 0.0, 1.0) / 2.0f32.sqrt(),
+                    ..LooseSpawn::new(cylinder(), 0.2)
+                };
+                let mut braked = world_with_floor(&floor_mesh(0.0));
+                let mut free = world_with_floor(&floor_mesh(0.0));
+                free.set_rest_slope(0.0);
+                let braked_id = braked.spawn_loose(&spawn);
+                let free_id = free.spawn_loose(&spawn);
+
+                for tick in 1..=5 {
+                    braked.step(DT);
+                    free.step(DT);
+                    let (with, without) = (read(&braked, braked_id), read(&free, free_id));
+                    let slowed = (with.linear_velocity - without.linear_velocity).length();
+                    assert!(
+                        slowed <= 1e-3,
+                        "tilt {tilt} tick {tick}: the brake changed the slide by {slowed}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn a_rolling_capsule_speed_never_rises_beyond_float_noise() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&rolling_capsule(2.0, 0.0));
+            let mut lowest = horizontal_speed(&read(&world, id));
+            let mut worst_rise = 0.0f32;
+
+            for _ in 1..=300 {
+                world.step(DT);
+                let speed = horizontal_speed(&read(&world, id));
+                worst_rise = worst_rise.max(speed - lowest);
+                lowest = lowest.min(speed);
+            }
+
+            assert!(
+                worst_rise <= 1e-4,
+                "speed rose {worst_rise} above its running minimum"
+            );
+        }
+
+        #[test]
+        fn a_capsule_dropped_on_its_side_bounces_the_same_with_the_brake_on() {
+            let spawn = LooseSpawn {
+                restitution: 1.0,
+                position: Vec3::new(0.0, 0.5, 0.0),
+                rotation: Quat::from_rotation_z(FRAC_PI_2),
+                ..LooseSpawn::new(capsule(), 0.2)
+            };
+            let mut braked = world_with_floor(&floor_mesh(0.0));
+            let mut free = world_with_floor(&floor_mesh(0.0));
+            free.set_rest_slope(0.0);
+            let braked_id = braked.spawn_loose(&spawn);
+            let free_id = free.spawn_loose(&spawn);
+
+            // Past the first landing and rebound the two worlds drift apart by float noise the
+            // brake removes from the horizontal velocity, so only that stretch is bit-equal.
+            for tick in 1..=38 {
+                braked.step(DT);
+                free.step(DT);
+                let (with, without) = (read(&braked, braked_id), read(&free, free_id));
+                assert_eq!(
+                    with.linear_velocity.y.to_bits(),
+                    without.linear_velocity.y.to_bits(),
+                    "tick {tick}: vertical velocity {} against {}",
+                    with.linear_velocity.y,
+                    without.linear_velocity.y
+                );
+            }
         }
 
         #[test]
