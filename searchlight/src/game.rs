@@ -29,6 +29,7 @@ use moho_ui_shell::{
     apply_engine_settings,
 };
 
+use crate::arena::ArenaControl;
 use crate::console_commands::{self, ConsoleCommand, GodModeArg};
 use crate::debug_settings::DebugSettings;
 use crate::hud::Edge;
@@ -96,6 +97,8 @@ enum Paint {
     Enemy,
     Struck,
     ArenaMark,
+    /// A placed control the player can use.
+    Control,
 }
 
 impl RenderMaterial for Paint {
@@ -115,6 +118,7 @@ impl RenderMaterial for Paint {
             Paint::Enemy => ([0.3, 0.4, 0.62], [0.22, 0.3, 0.5], 0.0, 0.0),
             Paint::Struck => ([1.0, 0.15, 0.1], [1.0, 0.15, 0.1], 1.0, 0.0),
             Paint::ArenaMark => ([0.95, 0.9, 0.2], [0.8, 0.75, 0.15], 0.0, 0.0),
+            Paint::Control => todo!("Paint::Control colour"),
         };
         MaterialGpu {
             albedo: [top[0], top[1], top[2], gloss],
@@ -957,6 +961,13 @@ impl SearchlightGame {
         self.stage
             .add_named_arena(meshes, material_names, dummy_spawns);
         self
+    }
+
+    /// Draws `controls` as posts in their own paint and prompts for them when the player looks
+    /// at one within reach.
+    #[must_use]
+    pub fn with_controls(self, _controls: &[ArenaControl]) -> Self {
+        todo!("SearchlightGame::with_controls")
     }
 
     /// Plays the sound file at `path` for every shot fired.
@@ -4804,6 +4815,170 @@ mod mutation_tests {
 
         let frame = drawn.expect("the menu text makes the shell draw with the console closed");
         assert!(!frame.meshes.is_empty());
+    }
+
+    /// A game on open floor whose player, at the origin facing +Z with the eye level with a
+    /// 1.2 m post, has a next-wave control on the floor point `control`.
+    fn button_game(control: Vec3) -> SearchlightGame {
+        use crate::test_support::{
+            arena_with_controls, mag, rifle_from, set_eye_above_centre, test_config, wave_tuning,
+        };
+
+        let arena = arena_with_controls(&[], Vec3::ZERO, &[], &[], &[control]);
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        set_eye_above_centre(&mut config, 0.0);
+        let mode = ArenaMode::new(arena.clone(), config, wave_tuning(1));
+        let (bindings, _) = moho_input::bindings::ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_controls(&arena.controls)
+    }
+
+    const AHEAD: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+    const BEHIND: Vec3 = Vec3::new(0.0, 0.0, -1.5);
+    const OUT_OF_REACH: Vec3 = Vec3::new(0.0, 0.0, 4.0);
+
+    /// Runs one frame and returns what the shell then paints: `None` when it has nothing to draw.
+    fn shell_after_a_frame(game: &mut SearchlightGame) -> Option<UiFrame> {
+        frame_with(game, &mut FakeRenderer::default());
+        game.stage.shell().ui_frame([1280, 720])
+    }
+
+    fn turn_by(game: &mut SearchlightGame, yaw_delta: f32) {
+        let mut clock = moho_app::GameClock::new(0.0, 1.0, 1.0);
+        let mut ctx = TickContext {
+            tick: 0,
+            tick_length: std::time::Duration::from_secs_f32(1.0 / 60.0),
+            clock: &mut clock,
+        };
+        let command = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                yaw_delta,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        game.tick(&mut ctx, &command);
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = button_game(AHEAD);
+
+        let first = shell_after_a_frame(&mut game);
+        let second = shell_after_a_frame(&mut game);
+
+        let first = first.expect("the prompt makes the shell draw");
+        assert!(!first.meshes.is_empty(), "the prompt has glyphs");
+        let second = second.expect("the prompt is set again every frame it holds");
+        assert_eq!(second.meshes, first.meshes);
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = button_game(AHEAD);
+        let looking = shell_after_a_frame(&mut game);
+
+        turn_by(&mut game, std::f32::consts::PI);
+        let away = shell_after_a_frame(&mut game);
+        turn_by(&mut game, std::f32::consts::PI);
+        let back = shell_after_a_frame(&mut game);
+        let behind = shell_after_a_frame(&mut button_game(BEHIND));
+
+        assert!(looking.is_some(), "the fixture shows the prompt first");
+        assert_eq!(away, None);
+        assert!(back.is_some(), "turning back shows it again");
+        assert_eq!(behind, None);
+    }
+
+    #[test]
+    fn no_prompt_beyond_reach() {
+        let in_reach = shell_after_a_frame(&mut button_game(AHEAD));
+
+        let beyond = shell_after_a_frame(&mut button_game(OUT_OF_REACH));
+
+        assert!(in_reach.is_some(), "the fixture shows the prompt in reach");
+        assert_eq!(beyond, None);
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut dying = button_game(AHEAD);
+        let alive = shell_after_a_frame(&mut dying);
+        dying.mode.sim_mut().kill_player();
+        let dead = shell_after_a_frame(&mut dying);
+        let paused_frame = |control: Vec3| {
+            let mut game = button_game(control);
+            game.pause();
+            shell_after_a_frame(&mut game).expect("the pause menu draws")
+        };
+        let menu_frame = |control: Vec3| {
+            let mut game = button_game(control).with_main_menu();
+            shell_after_a_frame(&mut game).expect("the main menu draws")
+        };
+
+        let paused_in_reach = paused_frame(AHEAD);
+        let paused_out_of_reach = paused_frame(OUT_OF_REACH);
+        let menu_in_reach = menu_frame(AHEAD);
+        let menu_out_of_reach = menu_frame(OUT_OF_REACH);
+
+        assert!(alive.is_some(), "the fixture shows the prompt while alive");
+        assert_eq!(dead, None);
+        assert_eq!(paused_in_reach.meshes, paused_out_of_reach.meshes);
+        assert_eq!(menu_in_reach.meshes, menu_out_of_reach.meshes);
+    }
+
+    #[test]
+    fn a_control_is_drawn_in_its_own_paint_after_the_arena() {
+        let mut game = button_game(AHEAD).with_arena(vec![box_mesh(Vec3::ZERO, Vec3::ONE)], &[]);
+        let mut renderer = FakeRenderer::default();
+
+        frame_with(&mut game, &mut renderer);
+
+        let control = Paint::Control.to_gpu();
+        let drawn = renderer.drawn_materials();
+        let in_control_paint = drawn
+            .iter()
+            .filter(|m| (m.albedo, m.params) == (control.albedo, control.params))
+            .count();
+        let plain = Paint::Arena.to_gpu();
+        assert_eq!(drawn.len(), 2, "the arena box and the post");
+        assert_eq!(in_control_paint, 1);
+        assert_ne!(
+            (control.albedo, control.params),
+            (plain.albedo, plain.params),
+            "the control stands out from the arena"
+        );
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        let controls =
+            [0, 1, 2, 255, 256, usize::from(u16::MAX)].map(|i| crate::arena::control_mesh_id(i).0);
+        let arena_top = crate::arena::arena_mesh_id(1_000_000).0;
+        let dummy_top = dummy_segments(&SHIPPED_BODY, &vec![Vec3::ZERO; 1000])
+            .iter()
+            .map(|segment| segment.id.0)
+            .max()
+            .expect("a thousand dummies have segments");
+        let enemy_top = (0..ENEMY_SEGMENT_COUNT)
+            .map(|slot| {
+                EnemyRig {
+                    target: u16::MAX,
+                    shown: false,
+                    gun_flash: 0,
+                }
+                .mesh_id(slot)
+                .0
+            })
+            .max()
+            .expect("an enemy has segments");
+
+        let mut unique = controls.to_vec();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), controls.len(), "{controls:?}");
+        assert!(arena_top < DUMMY_MESH_BASE && dummy_top < ENEMY_MESH_BASE);
+        assert!(enemy_top < controls[0], "{enemy_top} vs {:?}", controls[0]);
+        assert!(controls[0] > dummy_top && controls[0] > arena_top);
     }
 }
 

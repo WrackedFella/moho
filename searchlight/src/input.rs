@@ -22,6 +22,7 @@ pub enum SearchlightAction {
     Restart,
     LeanLeft,
     LeanRight,
+    Use,
 }
 
 impl Action for SearchlightAction {
@@ -37,6 +38,7 @@ impl Action for SearchlightAction {
         SearchlightAction::Restart,
         SearchlightAction::LeanLeft,
         SearchlightAction::LeanRight,
+        SearchlightAction::Use,
     ];
 
     fn name(self) -> &'static str {
@@ -52,6 +54,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Restart => "restart",
             SearchlightAction::LeanLeft => "lean_left",
             SearchlightAction::LeanRight => "lean_right",
+            SearchlightAction::Use => "use",
         }
     }
 
@@ -70,6 +73,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Restart => const { &[Binding::key(Key::F8)] },
             SearchlightAction::LeanLeft => const { &[Binding::key(Key::Q)] },
             SearchlightAction::LeanRight => const { &[Binding::key(Key::E)] },
+            SearchlightAction::Use => const { &[Binding::key(Key::F)] },
         }
     }
 }
@@ -135,6 +139,8 @@ pub struct SearchlightCommand {
     pub forced_grade: Option<Grade>,
     /// The side the player holds a lean toward, after key resolution.
     pub lean: Option<LeanSide>,
+    /// The use input went down this tick.
+    pub use_pressed: bool,
 }
 
 /// The lean side held this tick: a side pressed this tick wins (right on a same-tick tie),
@@ -192,6 +198,7 @@ impl SearchlightCommand {
             god_mode: false,
             forced_grade: None,
             lean: None,
+            use_pressed: false,
         }
     }
 }
@@ -565,6 +572,80 @@ mod tests {
         let held = lean_after(&mut map, None);
 
         assert_eq!(held, Some(LeanSide::Right));
+    }
+
+    #[test]
+    fn use_defaults_to_f_and_sets_use_pressed_on_its_press() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Use);
+
+        let pressed = SearchlightCommand::from_frame(&map.end_tick());
+        let held = SearchlightCommand::from_frame(&map.end_tick());
+        release(&mut map, SearchlightAction::Use);
+        let released = SearchlightCommand::from_frame(&map.end_tick());
+        press(&mut map, SearchlightAction::Use);
+        let again = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(SearchlightAction::Use.name(), "use");
+        assert_eq!(
+            SearchlightAction::Use.default_bindings(),
+            [Binding::key(Key::F)]
+        );
+        assert!(SearchlightAction::ALL.contains(&SearchlightAction::Use));
+        assert_eq!(
+            [
+                pressed.use_pressed,
+                held.use_pressed,
+                released.use_pressed,
+                again.use_pressed
+            ],
+            [true, false, false, true]
+        );
+    }
+
+    #[test]
+    fn use_is_not_a_lean_fire_or_restart_key() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Use);
+
+        let used = SearchlightCommand::from_frame(&map.end_tick());
+        let leaning = lean_after(&mut map, None);
+        press(&mut map, SearchlightAction::LeanLeft);
+        press(&mut map, SearchlightAction::LeanRight);
+        press(&mut map, SearchlightAction::Restart);
+        let other_keys = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert!(used.use_pressed);
+        assert!(!used.fire && !used.reload && !used.check && !used.restart);
+        assert_eq!(used.lean, None);
+        assert_eq!(leaning, None);
+        assert!(!other_keys.use_pressed, "Q, E and F8 do not use");
+    }
+
+    #[test]
+    fn a_saved_bindings_file_without_use_keeps_the_default() {
+        let saved = BTreeMap::from([("jump".to_owned(), "Space".to_owned())]);
+
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&saved);
+
+        assert_eq!(warnings, vec![]);
+        assert_eq!(bindings.get(SearchlightAction::Use), [Binding::key(Key::F)]);
+    }
+
+    #[test]
+    fn use_can_be_rebound_in_the_bindings_section() {
+        let saved = BTreeMap::from([("use".to_owned(), "G".to_owned())]);
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&saved);
+        let mut map = ActionMap::<SearchlightAction>::new(bindings, 1.0);
+        map.key(Key::F, true);
+        let on_f = SearchlightCommand::from_frame(&map.end_tick());
+        map.key(Key::G, true);
+
+        let on_g = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(warnings, vec![]);
+        assert!(!on_f.use_pressed);
+        assert!(on_g.use_pressed);
     }
 }
 

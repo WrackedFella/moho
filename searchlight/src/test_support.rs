@@ -16,8 +16,9 @@ use searchlight_rules::{
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
+use crate::control::ControlAction;
 use crate::input::SearchlightAction;
 use crate::mode::ArenaMode;
 use crate::sim::SimConfig;
@@ -241,7 +242,35 @@ pub(crate) fn arena_with(
         enemy_spawns: enemies.to_vec(),
         route: route.to_vec(),
         covers: Vec::new(),
+        controls: Vec::new(),
     })
+}
+
+/// A control post as the arena builds one: a next-wave action in a 0.4 x 1.2 x 0.4 m box
+/// standing on the floor point `at`.
+pub(crate) fn control_post(at: Vec3) -> ArenaControl {
+    ArenaControl {
+        action: ControlAction::NextWave,
+        mesh: box_mesh(
+            Vec3::new(at.x - 0.2, at.y, at.z - 0.2),
+            Vec3::new(at.x + 0.2, at.y + 1.2, at.z + 0.2),
+        ),
+    }
+}
+
+/// [`arena_with`] plus one next-wave control post on each of the floor points `controls`.
+pub(crate) fn arena_with_controls(
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[Vec3],
+) -> Arc<Arena> {
+    let mut arena = arena_with(boxes, player, enemies, route);
+    Arc::make_mut(&mut arena)
+        .controls
+        .extend(controls.iter().map(|&at| control_post(at)));
+    arena
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100
