@@ -288,6 +288,34 @@ fn steady_eye_drops_by_the_weighted_pelvis_drop() {
 }
 
 #[test]
+fn steady_eye_on_fixed_ground_targets_does_not_bob() {
+    let (_dir, model) = load_bob();
+    let feet = feet_for(&model, 0.3);
+    let start = playing(&model, "bob");
+    let rest = start.pose(&model);
+    let ground = |sole: usize| target(origin(&rest, sole) - Vec3::new(0.0, 0.05, 0.0), Vec3::Y);
+    let mut planted = planting(
+        &start,
+        feet,
+        Some(ground(feet.left.sole)),
+        Some(ground(feet.right.sole)),
+        1.0,
+    );
+    let mut heights = Vec::new();
+    for _ in 0..60 {
+        planted.advance(&model, TICK);
+        heights.push(steady_eye(&planted, &model).y);
+    }
+
+    let range = heights.iter().copied().fold(f32::MIN, f32::max)
+        - heights.iter().copied().fold(f32::MAX, f32::min);
+    assert!(
+        range <= 1e-3,
+        "steady eye height range {range} m over a cycle on fixed ground targets"
+    );
+}
+
+#[test]
 fn steady_pose_with_legs_but_no_target_or_no_weight_is_bit_equal_to_the_one_without_legs() {
     let (_dir, model) = load_bob();
     let feet = feet_for(&model, 0.3);
