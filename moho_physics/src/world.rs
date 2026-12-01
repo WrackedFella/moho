@@ -6,10 +6,6 @@ use std::collections::{BTreeMap, HashMap};
 /// Downward acceleration of a world that never calls [`PhysicsWorld::set_gravity`], m/s².
 const DEFAULT_GRAVITY: f32 = 18.0;
 
-/// Steepest ground, degrees from level, on which loose objects come to rest until a game
-/// calls [`PhysicsWorld::set_rest_slope`].
-const DEFAULT_REST_SLOPE_DEGREES: f32 = 5.0;
-
 mod character;
 mod loose;
 mod query;
@@ -37,7 +33,7 @@ pub struct PhysicsWorld {
     ccd_solver: CCDSolver,
     world_mesh_colliders: HashMap<WorldMeshId, ColliderHandle>,
     characters: HashMap<CharacterHandle, Character>,
-    loose: BTreeMap<LooseId, RigidBodyHandle>,
+    loose: BTreeMap<LooseId, loose::Loose>,
     next_loose: u64,
     rest_slope: f32,
 }
@@ -82,7 +78,7 @@ impl PhysicsWorld {
             characters: HashMap::new(),
             loose: BTreeMap::new(),
             next_loose: 0,
-            rest_slope: DEFAULT_REST_SLOPE_DEGREES.to_radians(),
+            rest_slope: loose::DEFAULT_REST_SLOPE,
         }
     }
 
@@ -104,6 +100,7 @@ impl PhysicsWorld {
             &(),
             &(),
         );
+        self.brake_rolling(dt);
     }
 
     /// Set the downward acceleration, m/s², positive down, that pulls rigid bodies and
