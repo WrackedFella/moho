@@ -29,6 +29,15 @@ pub(super) struct Loose {
     roll_radius: Option<f32>,
 }
 
+/// What the brake learns from a body's contacts.
+#[derive(Default)]
+struct Contact {
+    /// Touching near-flat ground.
+    on_ground: bool,
+    /// Pressed into something deeper than [`DEEP_CONTACT`], so the solver is pushing it out.
+    separating: bool,
+}
+
 /// The collision shape of a loose object.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum LooseShape {
@@ -179,9 +188,10 @@ impl PhysicsWorld {
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite (for a capsule or cylinder, a half height or radius), a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// finite (for a capsule or cylinder, a half height or radius), a friction, restitution or
+    /// damping that is negative or not finite, a position or velocity that is not finite, or a
+    /// rotation that is not finite or whose squared length is more than 2e-4 from 1 (glam's
+    /// `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -263,11 +273,11 @@ impl PhysicsWorld {
         self.rest_slope
     }
 
-    /// Whether `body` has a contact point at or inside the surface whose normal, turned into
-    /// the body, is within the rest slope of `up` (`cos_slope` is that angle's cosine).
-    /// Also whether any of its contact points is deeper than [`DEEP_CONTACT`].
-    fn ground_contact(&self, body: &RigidBody, up: Vec3, cos_slope: f32) -> (bool, bool) {
-        let (mut on_ground, mut separating) = (false, false);
+    /// What `body` touches: whether a contact point at or inside the surface has a normal,
+    /// turned into the body, within the rest slope of `up` (`cos_slope` is that angle's
+    /// cosine), and whether any such point is deeper than [`DEEP_CONTACT`].
+    fn contact_of(&self, body: &RigidBody, up: Vec3, cos_slope: f32) -> Contact {
+        let mut contact = Contact::default();
         for &collider in body.colliders() {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
                 let into_body = if pair.collider1 == collider {
@@ -281,13 +291,13 @@ impl PhysicsWorld {
                         if point.dist > 0.0 {
                             continue;
                         }
-                        on_ground |= normal.dot(up) >= cos_slope;
-                        separating |= -point.dist > DEEP_CONTACT;
+                        contact.on_ground |= normal.dot(up) >= cos_slope;
+                        contact.separating |= -point.dist > DEEP_CONTACT;
                     }
                 }
             }
         }
-        (on_ground, separating)
+        contact
     }
 
     /// Rolling resistance on near-flat ground; see the rest slope. Changes velocities only,
@@ -313,8 +323,8 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let (on_ground, separating) = self.ground_contact(body, up, cos_slope);
-            if !on_ground || separating {
+            let contact = self.contact_of(body, up, cos_slope);
+            if !contact.on_ground || contact.separating {
                 continue;
             }
 
