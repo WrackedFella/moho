@@ -4835,6 +4835,7 @@ mod tests {
         let before = map.end_tick();
 
         map.set_state(Screen::Container);
+        assert_eq!(map.state(), Screen::Container);
         let change = map.end_tick();
         let after = map.end_tick();
         map.key(Key::W, false);
@@ -4938,6 +4939,18 @@ mod tests {
         assert_eq!(map.state(), Screen::Playing);
         assert!(frame.held(Staged::MoveForward));
         assert!(!frame.released(Staged::MoveForward));
+
+        let mut bindings = staged_bindings();
+        bindings.set(Staged::Use, vec![Binding::key(Key::E).doubled()]);
+        let mut pending = ActionMap::new(bindings, 1.0);
+        tap(&mut pending, Key::E);
+        let mut frames = ticks(&mut pending, 3);
+
+        pending.set_state(Screen::Playing);
+        tap(&mut pending, Key::E);
+        frames.extend(ticks(&mut pending, 3));
+
+        assert_eq!(pressed_at(&frames, Staged::Use).len(), 1);
     }
 
     #[test]
@@ -4966,6 +4979,8 @@ mod tests {
 
         map.set_state(Screen::Container);
         frames.extend(ticks(&mut map, 3));
+        map.key(Key::R, true);
+        frames.extend(ticks(&mut map, 2));
         map.key(Key::R, false);
         frames.extend(ticks(&mut map, 3));
 

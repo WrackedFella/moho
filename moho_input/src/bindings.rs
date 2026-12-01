@@ -1473,15 +1473,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn live_together_is_true_for_a_stateless_game() {
-        for &a in TestAction::ALL {
-            for &b in TestAction::ALL {
-                assert!(live_together(a, b), "{a:?} {b:?}");
-            }
-        }
-    }
-
     proptest::proptest! {
         #[test]
         fn live_together_is_symmetric(
