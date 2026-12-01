@@ -107,6 +107,23 @@ mod tests {
     }
 
     #[test]
+    fn a_start_one_cell_off_the_ground_still_routes() {
+        let grid = floor(8, 8);
+        let goal = cell(6, 1, 6);
+
+        let from_above = reach(&grid, cell(3, 2, 3), goal);
+        let from_inside = reach(&grid, cell(3, 0, 3), goal);
+
+        assert_eq!(from_above.and_then(|p| p.last().copied()), Some(goal));
+        assert_eq!(from_inside.and_then(|p| p.last().copied()), Some(goal));
+        assert_eq!(
+            reach(&grid, cell(3, 4, 3), goal),
+            None,
+            "two cells off the ground is not a slope"
+        );
+    }
+
+    #[test]
     fn a_route_to_the_start_is_the_start_alone() {
         let grid = floor(5, 5);
 

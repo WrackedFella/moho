@@ -349,12 +349,7 @@ mod tests {
         let mut grid = ore_wall();
         let mut pawn = Pawn::default();
 
-        let outcome = pawn.dig(
-            &mut grid,
-            Vec3::new(0.5, 0.5, -MINE_REACH - 2.0),
-            Vec3::Z,
-            MINE_REACH,
-        );
+        let outcome = pawn.dig(&mut grid, Vec3::new(0.5, 0.5, -5.0), Vec3::Z, 3.0);
 
         assert!(outcome.is_none());
         assert!(grid.material_at(BlockPos::new(0, 0, 0)).is_some());

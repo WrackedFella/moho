@@ -201,24 +201,28 @@ mod tests {
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
         let mut grid = floor(10, 10);
+        grid.mutator().fill_region(cell(0, 1, 0), cell(9, 1, 9), 0);
         let mut marks = MineMarks::default();
-        grid.mutator().fill_region(cell(4, 1, 4), cell(6, 3, 6), 1);
-        marks.toggle([5, 2, 5]);
+        marks.toggle([5, 0, 5]);
         let mut pawn = Pawn::default();
         let mut job = Job::Idle;
 
         let action = step(
             &mut job,
             &mut pawn,
-            pose_at(cell(1, 1, 5)),
+            pose_at(cell(1, 2, 5)),
             &mut marks,
             &grid,
         );
 
-        assert_eq!(action, JobAction::Wait);
+        assert_eq!(
+            action,
+            JobAction::Wait,
+            "the buried block has stand cells on the floor"
+        );
         assert_eq!(job, Job::Idle);
-        assert_eq!(claimed_by(&marks, [5, 2, 5]), None);
-        assert!(is_marked(&marks, [5, 2, 5]), "the order stands");
+        assert_eq!(claimed_by(&marks, [5, 0, 5]), None);
+        assert!(is_marked(&marks, [5, 0, 5]), "the order stands");
     }
 
     #[test]
@@ -229,38 +233,49 @@ mod tests {
         scene.pawn.select_slot(3);
         assert_eq!(scene.pawn.equipped_tool, None);
 
-        let action = scene.step(pose_at(cell(1, 1, 5)));
+        let action = scene.step(pose_at(cell(18, 1, 5)));
 
         let Job::Mine { mark, route, .. } = &scene.job else {
             panic!("the pawn took no job: {:?}", scene.job);
         };
-        assert_eq!(*mark, [5, 1, 5], "the nearer mark");
-        assert_eq!(route.last(), Some(&cell(4, 1, 5)), "ends beside the block");
-        assert_eq!(claimed_by(&scene.marks, [5, 1, 5]), Some(ME));
-        assert_eq!(claimed_by(&scene.marks, [15, 1, 5]), None);
+        assert_eq!(
+            *mark,
+            [15, 1, 5],
+            "the nearer mark, though second in key order"
+        );
+        assert_eq!(route.last(), Some(&cell(16, 1, 5)), "ends beside the block");
+        assert_eq!(claimed_by(&scene.marks, [15, 1, 5]), Some(ME));
+        assert_eq!(claimed_by(&scene.marks, [5, 1, 5]), None);
         assert_eq!(scene.pawn.equipped_tool, Some(STARTING_TOOL));
         assert_eq!(scene.pawn.selected_slot, crate::pawn::TOOL_SLOT);
         let JobAction::Walk { to } = action else {
             panic!("expected a first step toward the block, got {action:?}");
         };
-        assert!(near(to, Vec3::new(2.5, 1.0, 5.5)), "{to:?}");
+        assert!(near(to, Vec3::new(17.5, 1.0, 5.5)), "{to:?}");
+    }
+
+    /// Ground at x `5..=14` and an island at x `0..=2`, a gap of two cells between: the island's
+    /// marks are first in key order and nearest the pawn, and cannot be reached.
+    fn island_and_mainland() -> (VoxelGrid, MineMarks) {
+        let mut grid = VoxelGrid::new(16);
+        grid.mutator()
+            .fill_region(cell(5, 0, 0), cell(14, 0, 11), 0);
+        grid.mutator().fill_region(cell(0, 0, 0), cell(2, 0, 11), 0);
+        (grid, MineMarks::default())
     }
 
     #[test]
     fn an_unreachable_mark_is_skipped_for_the_next_nearest() {
-        let mut grid = floor(10, 12);
-        grid.mutator()
-            .fill_region(cell(11, 0, 0), cell(14, 0, 11), 0);
-        let mut marks = MineMarks::default();
-        mark_block(&mut grid, &mut marks, cell(12, 1, 5));
-        mark_block(&mut grid, &mut marks, cell(8, 1, 10));
+        let (mut grid, mut marks) = island_and_mainland();
+        mark_block(&mut grid, &mut marks, cell(1, 1, 5));
+        mark_block(&mut grid, &mut marks, cell(12, 1, 10));
         let mut pawn = Pawn::default();
         let mut job = Job::Idle;
 
         step(
             &mut job,
             &mut pawn,
-            pose_at(cell(8, 1, 5)),
+            pose_at(cell(6, 1, 5)),
             &mut marks,
             &grid,
         );
@@ -270,10 +285,59 @@ mod tests {
         };
         assert_eq!(
             *mark,
-            [8, 1, 10],
+            [12, 1, 10],
             "the island across the gap is out of reach"
         );
-        assert_eq!(claimed_by(&marks, [12, 1, 5]), None);
+        assert_eq!(claimed_by(&marks, [12, 1, 10]), Some(ME));
+        assert_eq!(claimed_by(&marks, [1, 1, 5]), None);
+    }
+
+    #[test]
+    fn five_unreachable_marks_use_the_tick_and_the_next_tick_resumes_after_them() {
+        let (mut grid, mut marks) = island_and_mainland();
+        for z in [2, 4, 6, 8, 10] {
+            mark_block(&mut grid, &mut marks, cell(1, 1, z));
+        }
+        mark_block(&mut grid, &mut marks, cell(14, 1, 5));
+        let mut pawn = Pawn::default();
+        let mut job = Job::Idle;
+        let pose = pose_at(cell(6, 1, 5));
+
+        let first = step(&mut job, &mut pawn, pose, &mut marks, &grid);
+
+        assert_eq!(
+            first,
+            JobAction::Wait,
+            "four attempts are spent on the first tick"
+        );
+        assert_eq!(job, Job::Idle);
+        assert_eq!(claimed_by(&marks, [14, 1, 5]), None);
+        for _ in 0..2 {
+            step(&mut job, &mut pawn, pose, &mut marks, &grid);
+        }
+        assert!(
+            matches!(&job, Job::Mine { mark, .. } if *mark == [14, 1, 5]),
+            "the reachable mark is claimed within two more ticks: {job:?}"
+        );
+    }
+
+    #[test]
+    fn two_marks_at_equal_distance_go_to_the_lower_key() {
+        let mut scene = Scene::with_one_mark();
+        scene.marks.block_removed([5, 1, 5]);
+        scene.grid.mutator().remove(cell(5, 1, 5));
+        for x in [3, 7] {
+            mark_block(&mut scene.grid, &mut scene.marks, cell(x, 1, 5));
+        }
+
+        scene.step(pose_at(cell(5, 1, 5)));
+
+        assert!(
+            matches!(&scene.job, Job::Mine { mark, .. } if *mark == [3, 1, 5]),
+            "{:?}",
+            scene.job
+        );
+        assert_eq!(claimed_by(&scene.marks, [7, 1, 5]), None);
     }
 
     #[test]
@@ -380,11 +444,13 @@ mod tests {
         for (bx, by, bz) in [(0, 0, 0), (-7, 12, 3), (100, -4, -100)] {
             let block = cell(bx, by, bz);
             let centre = Vec3::new(bx as f32 + 0.5, by as f32 + 0.5, bz as f32 + 0.5);
+            let mut accepted = 0;
             for (dx, dy, dz) in offsets_around_a_block() {
                 let stand = cell(bx + dx, by + dy, bz + dz);
                 if !is_stand_cell(block, stand) {
                     continue;
                 }
+                accepted += 1;
                 let eye = Vec3::new(
                     stand.x as f32 + 0.5,
                     stand.y as f32 + EYE_HEIGHT,
@@ -397,6 +463,7 @@ mod tests {
                     eye.distance(centre)
                 );
             }
+            assert_eq!(accepted, 36, "3 x 3 columns, four heights, around {block}");
         }
     }
 
@@ -443,6 +510,10 @@ mod tests {
 
         assert_eq!(action, JobAction::Wait);
         assert_eq!(scene.job, Job::Idle);
+        assert!(
+            is_marked(&scene.marks, [5, 1, 5]),
+            "the mark stays for the bus to drop"
+        );
         assert_eq!(
             claimed_by(&scene.marks, [5, 1, 5]),
             None,
@@ -486,7 +557,7 @@ mod tests {
     fn a_walk_that_makes_progress_never_stalls() {
         let mut scene = Scene::with_one_mark();
         let mut pose = pose_at(cell(1, 1, 5));
-        let crawl = 0.01;
+        let crawl = 0.02;
 
         for _ in 0..(STALL_TICKS * 2) {
             if let JobAction::Walk { to } = scene.step(pose) {
@@ -499,6 +570,29 @@ mod tests {
                 "gave up while moving"
             );
         }
+    }
+
+    #[test]
+    fn a_walk_that_crawls_under_the_progress_threshold_stalls() {
+        let mut scene = Scene::with_one_mark();
+        let mut pose = pose_at(cell(1, 1, 5));
+        let crawl = 0.005;
+        let mut ticks = 0;
+
+        while ticks == 0 || scene.job != Job::Idle {
+            ticks += 1;
+            assert!(
+                ticks <= STALL_TICKS + 2,
+                "still walking after {ticks} ticks"
+            );
+            if let JobAction::Walk { to } = scene.step(pose) {
+                let toward = (to - pose.feet).with_y(0.0).normalize_or_zero();
+                pose = pose_of(pose.feet + toward * crawl);
+            }
+        }
+
+        assert!(ticks >= STALL_TICKS, "gave up after only {ticks} ticks");
+        assert_eq!(claimed_by(&scene.marks, [5, 1, 5]), None);
     }
 
     #[test]

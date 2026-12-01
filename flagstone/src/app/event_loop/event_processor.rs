@@ -1810,6 +1810,19 @@ mod tests {
     }
 
     #[test]
+    fn a_players_hand_mining_fills_the_pawns_inventory_and_not_the_colony_stock() {
+        let mut app = app_aimed_at_block_with(Some(7));
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+
+        assert_eq!(app.pawn.inventory.count(7), 1);
+        assert!(
+            app.colony.stock.is_empty(),
+            "only pawn jobs feed the colony"
+        );
+    }
+
+    #[test]
     fn a_players_mine_drops_the_mark_without_the_bus_consumer() {
         let mut app = app_aimed_at_block_with(None);
         let aimed = [4, 70, 3];
