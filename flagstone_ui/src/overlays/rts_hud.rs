@@ -618,4 +618,50 @@ mod tests {
         );
         assert!(bounds.min.y < 100.0, "not at top: {bounds:?}");
     }
+
+    fn stocked_data(is_fps_mode: bool) -> HudData {
+        HudData {
+            is_fps_mode,
+            colony_stock: vec![(1, 3), (7, 12)],
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let stocked = drawn_texts(&stocked_data(false));
+        let empty = drawn_texts(&HudData {
+            colony_stock: Vec::new(),
+            ..stocked_data(false)
+        });
+
+        let first = stocked.iter().position(|t| t == "R1 ×3");
+        let second = stocked.iter().position(|t| t == "R7 ×12");
+        assert!(first.is_some(), "no `R1 ×3` line: {stocked:?}");
+        assert!(second.is_some(), "no `R7 ×12` line: {stocked:?}");
+        assert!(
+            first < second,
+            "totals are listed by resource id: {stocked:?}"
+        );
+        assert!(
+            !empty.iter().any(|t| t.contains('×')),
+            "no stock, no totals: {empty:?}"
+        );
+    }
+
+    #[test]
+    fn no_totals_in_first_person() {
+        let strategy = drawn_texts(&stocked_data(false));
+
+        let first_person = drawn_texts(&stocked_data(true));
+
+        assert!(
+            strategy.iter().any(|t| t == "R1 ×3"),
+            "the totals show in strategy: {strategy:?}"
+        );
+        assert!(
+            !first_person.iter().any(|t| t.contains('×')),
+            "{first_person:?}"
+        );
+    }
 }

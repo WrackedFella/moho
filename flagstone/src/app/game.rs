@@ -4269,4 +4269,37 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::colony_world as world;
+        let block = [10, 1, 2];
+        let mut app = world::world(|grid| {
+            grid.mutator()
+                .place(flagstone_voxel::BlockPos::from_array(block), 1, None);
+        });
+        let start = app.simulation.position();
+        app.colony.marks.toggle(block);
+        world::run_until(&mut app, 900, |app| !world::is_solid(app, block))
+            .expect("the pawn digs the block");
+        world::tick(&mut app);
+        let walked_to = world::pawn_state(&app).position;
+        assert!(
+            walked_to.distance(start) > 4.0,
+            "the pawn walked from {start} to {walked_to}"
+        );
+        assert_eq!(app.simulation.camera_mode(), CameraMode::Isometric);
+        let key = default_key(&app, StrategyAction::Possess);
+        app.input.actions.key(key, true);
+        app.input.actions.key(key, false);
+
+        world::tick(&mut app);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let eye = app.simulation.position();
+        assert!(
+            eye.distance(walked_to) < 0.05,
+            "possession starts at {eye}, the pawn stands at {walked_to}"
+        );
+    }
 }

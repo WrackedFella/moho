@@ -31,6 +31,27 @@ const DEFAULT_POINT_LIGHT_RANGE: f32 = 20.0;
 /// Console markers' colour: translucent amber, linear RGBA with straight alpha.
 const MARKER_COLOR: [f32; 4] = [1.0, 0.55, 0.0, 0.35];
 
+/// Publishes the removal of the block `outcome` names, and the remesh of every chunk whose
+/// mesh reads it, so marks drop and chunks rebuild by one path whoever mined it.
+pub(crate) fn publish_removal(
+    _event_bus: &moho_core::EventBus,
+    _chunk_size: i32,
+    _outcome: &flagstone_game::pawn::MineOutcome,
+    _reason: BlockChangeReason,
+) {
+    todo!("publish_removal")
+}
+
+/// Publishes what a pawn's dig of the block `outcome` names looks and sounds like: its removal
+/// and the dig cue at the block's centre.
+pub(crate) fn publish_pawn_dig(
+    _event_bus: &moho_core::EventBus,
+    _chunk_size: i32,
+    _outcome: &flagstone_game::pawn::MineOutcome,
+) {
+    todo!("publish_pawn_dig")
+}
+
 /// Handles processing of all event types
 pub struct EventProcessor;
 
@@ -1720,5 +1741,138 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    fn asset(name: &str) -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join(name)
+    }
+
+    /// The format chunk's fields: format tag, channels, sample rate, byte rate, block align and
+    /// bits per sample, from a canonical 44-byte-header WAV.
+    fn wav_format(name: &str) -> Vec<u8> {
+        let path = asset(name);
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        assert!(bytes.starts_with(b"RIFF"), "{name} is not a WAV file");
+        assert_eq!(&bytes[8..12], b"WAVE", "{name} is not a WAVE file");
+        assert_eq!(&bytes[12..16], b"fmt ", "{name} has no format chunk first");
+        assert!(bytes.len() > 44, "{name} holds no samples");
+        bytes[20..36].to_vec()
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let dig = wav_format("dig.wav");
+
+        let mark = wav_format("mark.wav");
+
+        assert_eq!(
+            dig, mark,
+            "dig.wav is not the format of the other placeholder cues"
+        );
+    }
+
+    fn dug_block(position: flagstone_voxel::BlockPos) -> flagstone_game::pawn::MineOutcome {
+        flagstone_game::pawn::MineOutcome {
+            block_pos: position,
+            old_material_id: 1,
+            distance: 3.0,
+            yield_: None,
+        }
+    }
+
+    type Removal = (glam::IVec3, u32, BlockChangeReason);
+    type MeshDirty = (glam::IVec3, bool, bool);
+
+    /// What the world event channel holds once the bus has delivered everything: the removals
+    /// as `(position, old material, reason)` and each chunk marked dirty with its two flags.
+    fn published_world_events(app: &App) -> (Vec<Removal>, Vec<MeshDirty>) {
+        app.event_bus.process_deferred();
+        let mut removed = Vec::new();
+        let mut dirty = Vec::new();
+        for event in app.world_event_rx.try_iter() {
+            match event {
+                WorldEvent::BlockRemoved {
+                    position,
+                    old_material_id,
+                    reason,
+                } => removed.push((position, old_material_id, reason)),
+                WorldEvent::ChunkMeshDirty {
+                    chunk_pos,
+                    terrain_dirty,
+                    structure_dirty,
+                } => dirty.push((chunk_pos, terrain_dirty, structure_dirty)),
+                _ => {}
+            }
+        }
+        (removed, dirty)
+    }
+
+    #[test]
+    fn a_removal_publishes_the_block_and_remeshes_the_chunks_it_touches() {
+        let app = App::headless();
+        let _ = published_world_events(&app);
+        let edge = flagstone_voxel::BlockPos::new(16, 70, 3);
+
+        publish_removal(
+            &app.event_bus,
+            16,
+            &dug_block(edge),
+            BlockChangeReason::Explosion,
+        );
+
+        let (removed, dirty) = published_world_events(&app);
+        assert_eq!(removed, vec![(edge, 1, BlockChangeReason::Explosion)]);
+        let chunks: HashSet<glam::IVec3> = dirty.iter().map(|&(chunk, _, _)| chunk).collect();
+        let expected: HashSet<glam::IVec3> = [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            chunks, expected,
+            "the block's chunk and the neighbour it borders"
+        );
+        assert!(
+            dirty
+                .iter()
+                .all(|&(_, terrain, structure)| terrain && structure),
+            "{dirty:?}"
+        );
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        let app = App::headless();
+        let _ = published_world_events(&app);
+        let _ = app.audio_event_rx.try_iter().count();
+        let block = flagstone_voxel::BlockPos::new(8, 72, 8);
+
+        publish_pawn_dig(&app.event_bus, 16, &dug_block(block));
+
+        let (removed, dirty) = published_world_events(&app);
+        assert_eq!(removed.len(), 1, "{removed:?}");
+        assert_eq!((removed[0].0, removed[0].1), (block, 1));
+        assert_eq!(
+            dirty.iter().map(|&(chunk, _, _)| chunk).collect::<Vec<_>>(),
+            [glam::IVec3::new(0, 4, 0)],
+            "the chunk remeshes"
+        );
+        let cues: Vec<_> = app.audio_event_rx.try_iter().collect();
+        let [
+            AudioEvent::PlaySoundAt {
+                path,
+                volume,
+                position,
+            },
+        ] = cues.as_slice()
+        else {
+            panic!("expected exactly the dig cue at the block: {cues:?}");
+        };
+        assert_eq!(std::path::Path::new(path), asset("dig.wav").as_path());
+        assert!(*volume > 0.0, "audible: {volume}");
+        assert!(
+            position.distance(glam::Vec3::new(8.5, 72.5, 8.5)) < 1e-4,
+            "the cue sounds at the block's centre: {position}"
+        );
     }
 }
