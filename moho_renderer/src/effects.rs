@@ -1959,6 +1959,49 @@ mod tests {
     }
 
     #[test]
+    fn flash_transform_rejects_a_non_positive_scale_or_a_non_finite_eye() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+
+        for scale in [0.0, -0.4] {
+            assert!(
+                flash_transform(at, 0.3, scale, EYE).is_none(),
+                "scale {scale}"
+            );
+        }
+        for eye in [
+            Vec3::splat(f32::NAN),
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Vec3::new(0.0, f32::NEG_INFINITY, 0.0),
+        ] {
+            assert!(flash_transform(at, 0.3, 0.4, eye).is_none(), "eye {eye}");
+        }
+        assert!(
+            flash_transform(at, 0.3, 0.4, at).is_none(),
+            "eye on the flash"
+        );
+    }
+
+    #[test]
+    fn flash_transform_scales_every_axis_uniformly_and_keeps_z_toward_the_eye() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let toward_eye = (EYE - at).normalize();
+
+        for scale in [0.2, 0.4, 2.5] {
+            let transform = flash_transform(at, 0.9, scale, EYE).expect("a valid flash");
+
+            let x = Vec3::from(transform.matrix3.x_axis);
+            let y = Vec3::from(transform.matrix3.y_axis);
+            let z = Vec3::from(transform.matrix3.z_axis);
+            assert!((x.length() - scale).abs() < EPS, "x at scale {scale}");
+            assert!((y.length() - scale).abs() < EPS, "y at scale {scale}");
+            assert!((z.length() - scale).abs() < EPS, "z at scale {scale}");
+            assert_near(z, toward_eye * scale);
+            assert!(x.cross(y).dot(z) > 0.0, "X x Y is aligned with Z");
+            assert_near(Vec3::from(transform.translation), at);
+        }
+    }
+
+    #[test]
     fn a_zero_lifetime_flash_or_a_zero_size_mark_spawns_nothing() {
         let mut rig = Rig::new();
 
