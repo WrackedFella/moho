@@ -247,25 +247,53 @@ fn a_target_2_m_from_the_shoulder_straightens_the_arm_toward_it() {
     let spine = node_named(&model, "spine_01");
     let unheld = walking(&model, 0);
     let clip = unheld.pose(&model);
-    let toward = Vec3::new(0.6, 0.3, 0.7).normalize();
-    let shoulder = origin(&clip, arms.left.upper);
-    let far = Affine3A::from_translation(shoulder + toward * 2.0);
-    let held = holding(&unheld, arms, Some(anchored(&clip, spine, far)), None, 1.0);
+    for (right, toward, turn) in [
+        (false, Vec3::new(0.6, 0.3, 0.7).normalize(), Quat::IDENTITY),
+        (
+            true,
+            Vec3::new(-0.5, 0.2, 0.8).normalize(),
+            Quat::from_rotation_y(0.9),
+        ),
+    ] {
+        let arm = if right { arms.right } else { arms.left };
+        let shoulder = origin(&clip, arm.upper);
+        let far = Affine3A::from_rotation_translation(turn, shoulder + toward * 2.0);
+        let target = Some(anchored(&clip, spine, far));
+        let (left_target, right_target) = if right {
+            (None, target)
+        } else {
+            (target, None)
+        };
+        let held = holding(&unheld, arms, left_target, right_target, 1.0);
 
-    let pose = held.pose(&model);
+        let pose = held.pose(&model);
 
-    let reach = length(&clip, arms.left.upper, arms.left.lower)
-        + length(&clip, arms.left.lower, arms.left.hand);
-    let wrist = origin(&pose, arms.left.hand);
-    assert!(
-        wrist.distance(shoulder + toward * reach) <= TOLERANCE,
-        "the wrist {wrist} is not at full reach {reach} along the shoulder-to-target line"
-    );
-    assert_arm_lengths_kept(&clip, &pose, arms.left, "left");
-    assert!(
-        origin(&pose, arms.left.upper).distance(shoulder) <= TOLERANCE,
-        "the shoulder stays"
-    );
+        // The grip turns by the whole way to the target rotation (weight 1), carrying its
+        // offset from the wrist with it; the wrist goal is the target less that offset.
+        let grip_offset = origin(&clip, arm.grip) - origin(&clip, arm.hand);
+        let turned_offset = (turn * rotation(&clip, arm.grip).inverse()) * grip_offset;
+        let wrist_goal = shoulder + toward * 2.0 - turned_offset;
+        let along = (wrist_goal - shoulder).normalize();
+        let reach = length(&clip, arm.upper, arm.lower) + length(&clip, arm.lower, arm.hand);
+        let wrist = origin(&pose, arm.hand);
+        assert!(
+            wrist.distance(shoulder + along * reach) <= TOLERANCE,
+            "right {right}: the wrist {wrist} is not at full reach {reach} toward its goal {wrist_goal}"
+        );
+        assert_arm_lengths_kept(&clip, &pose, arm, "the reaching arm");
+        assert!(
+            origin(&pose, arm.upper).distance(shoulder) <= TOLERANCE,
+            "right {right}: the shoulder stays"
+        );
+        assert!(
+            origin(&pose, arm.grip).distance(wrist + turned_offset) <= TOLERANCE,
+            "right {right}: the grip keeps its turned offset from the wrist"
+        );
+        assert!(
+            angle_between(rotation(&pose, arm.grip), turn) <= TOLERANCE,
+            "right {right}: the grip faces the target"
+        );
+    }
 }
 
 #[test]
@@ -377,6 +405,36 @@ fn targets_anchored_on_the_chest_follow_a_40_degree_aim_yaw() {
     );
     assert_arm_lengths_kept(&yawed, &pose, arms.left, "left");
     assert_arm_lengths_kept(&yawed, &pose, arms.right, "right");
+
+    // The pelvis is below the chain, so the yaw does not turn it: targets on it stay put.
+    let pelvis = node_named(&model, "pelvis");
+    let left_fixed = anchored(
+        &clip,
+        pelvis,
+        near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY),
+    );
+    let right_fixed = anchored(
+        &clip,
+        pelvis,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+
+    let fixed = holding(&yawing, arms, Some(left_fixed), Some(right_fixed), 1.0).pose(&model);
+
+    assert_meets(
+        &fixed,
+        arms.left.grip,
+        resolved(&clip, &left_fixed),
+        "left on the pelvis",
+    );
+    assert_meets(
+        &fixed,
+        arms.right.grip,
+        resolved(&clip, &right_fixed),
+        "right on the pelvis",
+    );
+    assert_arm_lengths_kept(&yawed, &fixed, arms.left, "left on the pelvis");
+    assert_arm_lengths_kept(&yawed, &fixed, arms.right, "right on the pelvis");
 }
 
 /// The feet of the support humanoid, as a game would resolve them.
@@ -551,4 +609,63 @@ fn hand_weight_clamps_to_zero_and_one() {
 
     animator.set_hand_weight(-0.5);
     assert_eq!(animator.hand_weight(), 0.0);
+}
+
+#[test]
+fn targets_anchored_inside_the_right_arm_resolve_before_either_hand_moves() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let anchor = arms.right.grip;
+    assert_eq!(model.nodes()[anchor].name.as_deref(), Some("ik_hand_gun"));
+    let unheld = walking(&model, 0);
+    let clip = unheld.pose(&model);
+    let left = anchored(
+        &clip,
+        anchor,
+        near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY),
+    );
+    let right = anchored(
+        &clip,
+        anchor,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+
+    let pose = holding(&unheld, arms, Some(left), Some(right), 1.0).pose(&model);
+
+    assert_meets(&pose, arms.left.grip, resolved(&clip, &left), "left");
+    assert_meets(&pose, arms.right.grip, resolved(&clip, &right), "right");
+    assert!(
+        origin(&pose, anchor).distance(origin(&clip, anchor)) > 0.3,
+        "the right grip, the anchor, moved a long way, so a late resolve would show"
+    );
+    assert_arm_lengths_kept(&clip, &pose, arms.left, "left");
+    assert_arm_lengths_kept(&clip, &pose, arms.right, "right");
+}
+
+#[test]
+fn a_straight_left_arm_bends_its_elbow_down_to_reach_a_target() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 0);
+    let clip = unheld.pose(&model);
+    let straight = (origin(&clip, arms.left.lower) - origin(&clip, arms.left.upper))
+        .cross(origin(&clip, arms.left.hand) - origin(&clip, arms.left.upper));
+    assert!(straight.length() < 1e-6, "the clip's left arm is straight");
+    let goal = near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY);
+    let held = holding(&unheld, arms, Some(anchored(&clip, spine, goal)), None, 1.0);
+
+    let pose = held.pose(&model);
+
+    let shoulder = origin(&pose, arms.left.upper);
+    let along = (origin(&pose, arms.left.hand) - shoulder).normalize();
+    let elbow = origin(&pose, arms.left.lower) - shoulder;
+    let bend = elbow - along * elbow.dot(along);
+    assert!(bend.length() > 0.05, "the elbow bent, by {}", bend.length());
+    let down = (Vec3::NEG_Y - along * Vec3::NEG_Y.dot(along)).normalize();
+    assert!(
+        bend.normalize().abs_diff_eq(down, TOLERANCE),
+        "the elbow bends {} not down {down}",
+        bend.normalize()
+    );
 }

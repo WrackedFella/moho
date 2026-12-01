@@ -181,6 +181,37 @@ mod tests {
                 );
             }
         }
+
+        #[test]
+        fn any_reachable_target_is_met_at_full_weight(
+            near in prop::array::uniform3(-0.6_f32..0.6),
+            turn in rotation(),
+        ) {
+            let (model, clip) = rig();
+            let goal = origin(&clip, LEFT.upper) + Vec3::from(near);
+            // The clip grip faces the identity, so the whole turn is the target's.
+            let wrist_goal = goal - turn * (origin(&clip, LEFT.grip) - origin(&clip, LEFT.hand));
+            let (upper, lower) = (length(&clip, LEFT.upper, LEFT.lower), length(&clip, LEFT.lower, LEFT.hand));
+            let wanted = wrist_goal.distance(origin(&clip, LEFT.upper));
+            prop_assume!(wanted >= (upper - lower).abs() + 1e-3 && wanted <= upper + lower - 1e-3);
+            let target = HandTarget {
+                anchor: CHEST,
+                offset: Affine3A::from_rotation_translation(turn, goal - origin(&clip, CHEST)),
+            };
+
+            let held = grip(&model, clip.clone(), &arms(), [Some(target), None], 1.0);
+
+            let at = origin(&held, LEFT.grip);
+            prop_assert!(at.distance(goal) <= 1e-3, "grip {at} != {goal}");
+        }
+    }
+
+    /// The part of the elbow's offset from the shoulder that is off the shoulder-to-wrist line.
+    fn bend_of(pose: &Pose, arm: Arm) -> Vec3 {
+        let shoulder = origin(pose, arm.upper);
+        let along = (origin(pose, arm.hand) - shoulder).normalize();
+        let elbow = origin(pose, arm.lower) - shoulder;
+        elbow - along * elbow.dot(along)
     }
 
     #[test]
@@ -207,6 +238,15 @@ mod tests {
             let (was, is) = (length(&clip, parent, child), length(&held, parent, child));
             assert!((was - is).abs() <= 1e-3, "{parent}->{child}: {was} != {is}");
         }
+        let (was, is) = (bend_of(&clip, LEFT), bend_of(&held, LEFT));
+        assert!(
+            was.length() > 0.05 && is.length() > 0.01,
+            "both elbows are bent: {was}, {is}"
+        );
+        assert!(
+            was.dot(is) > 0.0,
+            "the elbow keeps its side: clip bends {was}, posed bends {is}"
+        );
         assert_eq!(
             held.nodes()[RIGHT.hand].to_cols_array().map(f32::to_bits),
             clip.nodes()[RIGHT.hand].to_cols_array().map(f32::to_bits),
