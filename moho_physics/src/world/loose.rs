@@ -1909,4 +1909,95 @@ mod tests {
         );
         assert!(ground_speed(&world, kept) <= 0.01, "{state:?}");
     }
+
+    #[test]
+    fn the_brake_decelerates_at_g_times_tan_of_the_rest_slope() {
+        for gravity in [18.0f32, 9.81] {
+            let decel = gravity * 5.0f32.to_radians().tan();
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            world.set_gravity(gravity);
+            let id = settled_rolling_shape(&mut world, CAPSULE);
+            // Setting a roll on a body that sinks into the floor costs it a few tenths of a
+            // m/s in the first ticks whatever the brake does; measure after that.
+            run(&mut world, 6);
+            let (start_z, start_speed) = (read(&world, id).position.z, ground_speed(&world, id));
+
+            run(&mut world, 20);
+
+            let speed = ground_speed(&world, id);
+            let expected = start_speed - decel * 20.0 * DT;
+            assert!(
+                (speed - expected).abs() <= 0.03,
+                "gravity {gravity}: speed {speed} after 20 ticks, expected {expected}"
+            );
+
+            run(&mut world, 400);
+
+            let travelled = read(&world, id).position.z - start_z;
+            let expected = start_speed * start_speed / (2.0 * decel);
+            assert!(
+                (travelled - expected).abs() <= 0.15 * expected,
+                "gravity {gravity}: rolled {travelled} m, expected about {expected}"
+            );
+        }
+    }
+
+    /// A shape of `radius` lying along world X on the floor, settled, then set rolling along +Z
+    /// at 2 m/s without slipping.
+    fn settled_rolling_shape(world: &mut PhysicsWorld, shape: LooseShape) -> LooseId {
+        let radius = radius_of(shape);
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, radius, 0.0),
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            ..LooseSpawn::new(shape, 0.2)
+        });
+        run(world, 10);
+        let handle = world.loose_body(id);
+        world.rigid_body_set[handle].set_linvel(Vec3::new(0.0, 0.0, 2.0), true);
+        // The shape sinks a few mm into the floor, so it rolls on a slightly smaller radius.
+        let rolling_radius = read(world, id).position.y;
+        world.rigid_body_set[handle].set_angvel(Vec3::new(2.0 / rolling_radius, 0.0, 0.0), true);
+        id
+    }
+
+    #[test]
+    fn a_braked_roll_keeps_speed_equal_to_spin_times_radius() {
+        let shapes = [
+            CAPSULE,
+            CYLINDER,
+            LooseShape::Capsule {
+                half_height: 0.2,
+                radius: 0.1,
+            },
+        ];
+
+        for shape in shapes {
+            let end_state = |slope: f32| {
+                let mut world = world_with_floor(&floor_mesh(0.0));
+                world.set_rest_slope(slope);
+                let id = settled_rolling_shape(&mut world, shape);
+                run(&mut world, 20);
+                read(&world, id)
+            };
+            // A body sunk into the floor never rolls without slip exactly, so the unbraked
+            // roll is the reference for how much slip is natural.
+            let slip = |state: &LooseState| {
+                state.linear_velocity.z - state.angular_velocity.x * radius_of(shape)
+            };
+
+            let braked = end_state(5.0f32.to_radians());
+            let free = end_state(0.0);
+
+            assert!(
+                braked.linear_velocity.z < free.linear_velocity.z - 0.3,
+                "{shape:?} was not braked: braked {braked:?}, free {free:?}"
+            );
+            assert!(
+                (slip(&braked) - slip(&free)).abs() <= 0.05,
+                "{shape:?} braked slip {} against free slip {}",
+                slip(&braked),
+                slip(&free)
+            );
+        }
+    }
 }
