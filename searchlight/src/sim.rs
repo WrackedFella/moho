@@ -788,6 +788,14 @@ impl SearchlightSim {
                 _ => None,
             });
             let struck = hit.map(|(target, ..)| usize::from(target));
+            // An enemy an earlier round killed this tick is still in the world until the tick
+            // ends; a later round that reaches it is spent without a second hit.
+            let hit = hit.filter(|&(target, ..)| {
+                !self
+                    .targets
+                    .get(usize::from(target))
+                    .is_some_and(|struck| struck.enemy.is_some() && struck.body.is_dead())
+            });
             let mut near_missed = std::mem::take(&mut round.near_missed);
             self.record_near_misses(
                 round.flight.position,
@@ -6191,5 +6199,206 @@ mod round_flight_tests {
         // The torso's near face is 0.12 m ahead of its centre.
         assert!((point.z - 29.88).abs() < 0.05, "{point:?}");
         assert!(point.x.abs() < 0.01, "{point:?}");
+    }
+
+    /// A lethal player, an arena `floor_size` metres wide with enemies of `grade` at `spawns`
+    /// that stand where they are, and a rifle with no cooldown.
+    fn lethal_sim(floor_size: f32, spawns: &[Vec3], grade: Grade) -> SearchlightSim {
+        let arena = arena_with_floor(
+            floor_size,
+            &[],
+            Vec3::ZERO,
+            spawns,
+            &[Vec3::new(0.0, 0.0, 5.0)],
+        );
+        let mut config = config_with(TEST_BALLISTICS, HEAD_CENTRE);
+        config.damage = 1_000;
+        config.cooldown_ticks = 0;
+        config.enemy.patrol_speed = 0.0;
+        let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+        for marker in 0..spawns.len() {
+            sim.spawn_enemy(marker, grade).expect("the marker is free");
+        }
+        sim
+    }
+
+    #[test]
+    fn two_rounds_reaching_a_lethal_enemy_on_the_same_tick_kill_it_once() {
+        let mut sim = lethal_sim(60.0, &[Vec3::new(0.0, 0.0, 10.0)], Grade::Experienced);
+        sim.tick(&pull(), DT);
+        let eye = sim.player_eye();
+        let ballistics = TEST_BALLISTICS;
+        // A second round 4 m ahead of the first, so both cross the enemy on the next tick.
+        sim.rounds.push(RoundInFlight {
+            flight: Flight::fired(eye + Vec3::Z * 4.0, Vec3::Z, &ballistics),
+            ballistics,
+            shooter: Some(sim.player),
+            from: sim.player().position,
+            near_missed: Vec::new(),
+        });
+        assert_eq!(sim.rounds_in_flight(), 2);
+        sim.drain_feedback();
+
+        let ticks = fly(&mut sim, &idle(), 6);
+
+        let died = ticks
+            .iter()
+            .flatten()
+            .filter(|fb| matches!(fb, Feedback::EnemyDied { .. }))
+            .count();
+        assert_eq!(hits(&ticks).len(), 1, "no hit on the dead body: {ticks:?}");
+        assert_eq!(died, 1, "{ticks:?}");
+        assert_eq!(sim.kills(), 1);
+        assert_eq!(sim.rounds_in_flight(), 0);
+    }
+
+    #[test]
+    fn a_round_flying_past_an_enemy_that_left_counts_no_near_miss_and_keeps_the_survivors_numbers()
+    {
+        let mut sim = lethal_sim(
+            200.0,
+            &[Vec3::new(0.0, 0.0, 10.0), Vec3::new(1.0, 0.0, 40.0)],
+            Grade::Experienced,
+        );
+        let (pull, rest) = (pull(), idle());
+        let mut passed = Vec::new();
+        let mut feedback = Vec::new();
+        for tick in 0..20 {
+            sim.tick(if tick < 2 { &pull } else { &rest }, DT);
+            feedback.extend(sim.drain_feedback());
+            for round in &sim.rounds {
+                passed.extend(round.near_missed.iter().copied());
+            }
+        }
+
+        let landed: Vec<u16> = feedback
+            .iter()
+            .filter_map(|fb| match fb {
+                Feedback::Hit { target, .. } => Some(*target),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(landed, [0], "only the first round strikes: {feedback:?}");
+        assert!(feedback.contains(&Feedback::EnemyDied { target: 0 }));
+        assert!(sim.enemy_state(0).is_none(), "the enemy left the world");
+        let gone = &sim.targets[sim.dummy_count];
+        assert_eq!((gone.near_misses, gone.under_fire), (0, None));
+        let survivor = &sim.targets[sim.dummy_count + 1];
+        assert_eq!(survivor.near_misses, 1, "one round passed it once");
+        assert!(
+            passed.contains(&1) && !passed.contains(&0),
+            "near_missed names the survivor by its number only: {passed:?}"
+        );
+    }
+
+    #[test]
+    fn simple_switched_on_with_a_round_in_flight_lands_both_once() {
+        let mut config = config_with(TEST_BALLISTICS, TORSO_CENTRE);
+        config.cooldown_ticks = 0;
+        let mut sim = SearchlightSim::new(
+            long_floor(),
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 60.0)],
+            config,
+        );
+        let arrives = lands_on(60.0, TEST_BALLISTICS);
+        assert!(
+            arrives > 1,
+            "the round is still flying when Simple comes on"
+        );
+        let simple_pull = pull_with(true, 1.0);
+        let simple_idle = SearchlightCommand {
+            simple: true,
+            ..idle()
+        };
+
+        let ticks: Vec<Vec<Feedback>> = (0..=arrives + 2)
+            .map(|tick| {
+                let command = match tick {
+                    0 => pull(),
+                    t if t == 1 || t == arrives => simple_pull,
+                    _ => simple_idle,
+                };
+                sim.tick(&command, DT);
+                sim.drain_feedback()
+            })
+            .collect();
+
+        let per_tick: Vec<usize> = ticks
+            .iter()
+            .map(|t| hits(std::slice::from_ref(t)).len())
+            .collect();
+        assert_eq!(per_tick[1], 1, "Simple lands on its own tick: {per_tick:?}");
+        assert_eq!(
+            per_tick[arrives], 2,
+            "the round and Simple's shot both land once: {per_tick:?}"
+        );
+        assert_eq!(per_tick.iter().sum::<usize>(), 3, "{per_tick:?}");
+        assert_eq!(sim.rounds_in_flight(), 0);
+        assert_eq!(
+            sim.dummy_body(0).expect("a dummy stands").health(),
+            100 - 3 * 30
+        );
+    }
+
+    #[test]
+    fn a_round_fired_on_the_tick_the_player_dies_is_cleared_by_the_restart() {
+        let build = || {
+            let arena = arena_with(
+                &[],
+                Vec3::ZERO,
+                &[Vec3::new(4.0, 0.0, 10.0)],
+                &[Vec3::new(4.0, 0.0, 6.0)],
+            );
+            let mut arena = (*arena).clone();
+            arena.dummy_spawns = vec![Vec3::new(0.0, 0.0, 40.0)];
+            let mut config = config_with(TEST_BALLISTICS, HEAD_CENTRE);
+            config.enemy.damage = 100;
+            config.enemy.patrol_speed = 0.0;
+            SearchlightSim::start(Arc::new(arena), config)
+        };
+        let mut reference = build();
+        let death_tick = (0..60)
+            .find(|_| {
+                reference.tick(&idle(), DT);
+                reference.drain_feedback().contains(&Feedback::PlayerDied)
+            })
+            .expect("the enemy kills the player");
+        let mut sim = build();
+        let (pull, idle) = (pull(), idle());
+        let mut on_death = Vec::new();
+        for tick in 0..=death_tick {
+            sim.tick(if tick == death_tick { &pull } else { &idle }, DT);
+            on_death = sim.drain_feedback();
+        }
+        let launched = sim.rounds_in_flight();
+        for _ in 0..8 {
+            sim.tick(&idle, DT);
+        }
+        let while_dead = sim.drain_feedback();
+        let restart = SearchlightCommand {
+            restart: true,
+            ..idle
+        };
+        sim.tick(&restart, DT);
+        let after_restart = sim.rounds_in_flight();
+        let mut later = Vec::new();
+        for _ in 0..FLIGHT_TICKS {
+            sim.tick(&idle, DT);
+            later.extend(sim.drain_feedback());
+        }
+
+        assert!(on_death.contains(&Feedback::Fired), "{on_death:?}");
+        assert!(on_death.contains(&Feedback::PlayerDied), "{on_death:?}");
+        assert_eq!(launched, 1, "the round was launched on the death tick");
+        assert!(!while_dead.iter().any(is_hit), "{while_dead:?}");
+        assert_eq!(after_restart, 0);
+        assert!(!later.iter().any(is_hit), "{later:?}");
+        assert_eq!(sim.dummy_body(0).expect("a dummy stands").health(), 100);
+        assert!(
+            sim.targets[sim.dummy_count].near_misses == 0
+                && sim.targets[sim.dummy_count].under_fire.is_none(),
+            "no stale near miss"
+        );
     }
 }
