@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, ColliderHandle, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -65,6 +67,33 @@ pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 /// How deep, m, a contact may go before the brake leaves its body alone so the solver can push
 /// the overlap apart.
 const DEEP_CONTACT: f32 = 0.005;
+
+/// What a body's contacts from the last step say about braking it.
+#[derive(Default)]
+struct GroundContact {
+    /// Some contact point is at or inside the surface, on a normal within the rest slope of up.
+    on_flat_ground: bool,
+    /// Some contact point is deeper than [`DEEP_CONTACT`].
+    being_separated: bool,
+}
+
+/// The spin and linear velocity of `body` after one tick of braking: spin about its axis cut by
+/// `strength / radius` and travel along `axis x up` cut by `strength`, each to zero at most.
+fn rolling_cut(body: &RigidBody, up: Vec3, strength: f32, radius: f32) -> (Vec3, Vec3) {
+    let axis = body.rotation() * Vec3::Y;
+    let spin = body.angvel();
+    let velocity = body.linvel();
+    let spin_about_axis = spin.dot(axis);
+    let spin_cut = spin_about_axis.signum() * spin_about_axis.abs().min(strength / radius);
+    let new_velocity = match axis.cross(up).try_normalize() {
+        Some(across) => {
+            let along = velocity.dot(across);
+            velocity - across * (along.signum() * along.abs().min(strength))
+        }
+        None => velocity,
+    };
+    (spin - axis * spin_cut, new_velocity)
+}
 
 /// Everything a game states when it drops a loose object.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -239,11 +268,12 @@ impl PhysicsWorld {
     /// Slows every awake rolling loose object that touches near-flat ground, on velocities only.
     ///
     /// "Near flat" is a contact point at or inside the surface whose normal is within the rest
-    /// slope of up (against gravity). The brake cuts spin about the shape's axis by `a * dt / r`
-    /// and travel across the axis and up by `a * dt`, with `a = g * tan(rest slope)`, the pull
-    /// that holds a sliding object on that slope. Tipping, vertical motion and boxes are left
-    /// alone, as is any body with a contact deeper than [`DEEP_CONTACT`]: braking would zero the
-    /// velocity the solver uses to push overlapping bodies apart and freeze the overlap.
+    /// slope of up (against gravity). The brake cuts spin about the shape's axis by
+    /// `a * dt / r` and travel across the axis and up by `a * dt`, with `a = g * tan(rest slope)`,
+    /// the pull that holds a sliding object on that slope. Tipping, vertical motion and boxes
+    /// are left alone, as is any body with a contact deeper than [`DEEP_CONTACT`]: braking
+    /// would zero the velocity the solver uses to push overlapping bodies apart and freeze the
+    /// overlap.
     pub(super) fn brake_rolling(&mut self, dt: f32) {
         let pull = self.gravity.length();
         if self.rest_slope <= 0.0 || pull <= 0.0 {
@@ -261,47 +291,41 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let collider = body.colliders()[0];
-            let mut on_flat_ground = false;
-            let mut being_separated = false;
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let into_body_sign = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
-                for manifold in pair.manifolds() {
-                    let into_body = manifold.data.normal * into_body_sign;
-                    for point in &manifold.points {
-                        if point.dist > 0.0 {
-                            continue;
-                        }
-                        being_separated |= point.dist < -DEEP_CONTACT;
-                        on_flat_ground |= into_body.dot(up) >= flat_dot;
-                    }
-                }
-            }
-            if !on_flat_ground || being_separated {
+            let contact = self.ground_contact(body.colliders()[0], up, flat_dot);
+            if !contact.on_flat_ground || contact.being_separated {
                 continue;
             }
 
-            let axis = body.rotation() * Vec3::Y;
-            let spin = body.angvel();
-            let velocity = body.linvel();
-            let spin_about_axis = spin.dot(axis);
-            let spin_cut = spin_about_axis.signum() * spin_about_axis.abs().min(strength / radius);
-            let new_spin = spin - axis * spin_cut;
-            let new_velocity = match axis.cross(up).try_normalize() {
-                Some(across) => {
-                    let along = velocity.dot(across);
-                    velocity - across * (along.signum() * along.abs().min(strength))
-                }
-                None => velocity,
-            };
+            let (spin, velocity) = rolling_cut(body, up, strength, radius);
             let body = &mut self.rigid_body_set[loose.body];
-            body.set_angvel(new_spin, false);
-            body.set_linvel(new_velocity, false);
+            body.set_angvel(spin, false);
+            body.set_linvel(velocity, false);
         }
+    }
+
+    /// Classifies the contacts `collider` made in the last step: whether it rests on ground
+    /// whose normal is within `acos(flat_dot)` of `up`, and whether any contact is deep enough
+    /// that the solver is still pushing it out of an overlap.
+    fn ground_contact(&self, collider: ColliderHandle, up: Vec3, flat_dot: f32) -> GroundContact {
+        let mut contact = GroundContact::default();
+        for pair in self.narrow_phase.contact_pairs_with(collider) {
+            let into_body_sign = if pair.collider1 == collider {
+                -1.0
+            } else {
+                1.0
+            };
+            for manifold in pair.manifolds() {
+                let into_body = manifold.data.normal * into_body_sign;
+                for point in &manifold.points {
+                    if point.dist > 0.0 {
+                        continue;
+                    }
+                    contact.being_separated |= point.dist < -DEEP_CONTACT;
+                    contact.on_flat_ground |= into_body.dot(up) >= flat_dot;
+                }
+            }
+        }
+        contact
     }
 
     /// The object's current state; `None` for an id never spawned or removed.
