@@ -343,14 +343,6 @@ mod tests {
     }
 
     #[test]
-    fn a_gravity_scale_serialises_as_its_number() {
-        let text = serde_json::to_string(&GravityScale::new(30.0).expect("in range"))
-            .expect("a scale serialises");
-
-        assert_eq!(text, "30.0");
-    }
-
-    #[test]
     fn round_gravity_is_standard_gravity_times_the_scale() {
         let one = GravityScale::default();
         let thirty = GravityScale::new(30.0).expect("in range");

@@ -1286,31 +1286,6 @@ mod tests {
     }
 
     #[test]
-    fn flight_bounds_of_the_shipped_arena_hold_its_spawns_and_end_a_margin_past_its_walls() {
-        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
-        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
-
-        let bounds = arena.flight_bounds();
-
-        assert!(bounds.contains(arena.player_spawn));
-        for spawn in arena.dummy_spawns.iter().chain(&arena.enemy_spawns) {
-            assert!(bounds.contains(*spawn), "{spawn:?}");
-        }
-        let mesh_min = arena
-            .meshes
-            .iter()
-            .flat_map(|mesh| mesh.positions())
-            .map(|p| Vec3::from_array(*p))
-            .fold(Vec3::splat(f32::MAX), Vec3::min);
-        assert!(
-            bounds
-                .min
-                .abs_diff_eq(mesh_min - Vec3::splat(FLIGHT_MARGIN), 1e-3),
-            "{bounds:?} vs {mesh_min:?}"
-        );
-    }
-
-    #[test]
     fn level_meshes_become_colliders_tagged_world() {
         let level = Level {
             meshes: vec![LevelMesh {

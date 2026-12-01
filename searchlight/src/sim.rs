@@ -5495,7 +5495,11 @@ mod grade_tests {
 #[cfg(test)]
 mod round_tests {
     use moho_physics::CharacterCommand;
-    use searchlight_rules::{Ballistics, GravityScale, ItemId};
+    use std::collections::BTreeMap;
+
+    use searchlight_rules::{
+        Ballistics, Caliber, GravityScale, ItemId, Magazine, MagazineSpec, MagazineWell,
+    };
 
     use super::*;
     use crate::test_support::{
@@ -5840,6 +5844,109 @@ mod round_tests {
         assert_eq!(feedback, [Feedback::Fired]);
         assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
         assert_eq!(sim.rifle().magazine().rounds(), 28, "the round was spent");
+    }
+
+    #[test]
+    fn the_round_that_flies_is_the_one_the_rifle_fired() {
+        let fast = TEST_ROUND;
+        let slow = Ballistics {
+            muzzle_velocity: 400.0,
+            drag: 1.0,
+        };
+        let spec = MagazineSpec {
+            well: MagazineWell::new("test"),
+            caliber: Caliber::new("test"),
+            capacity: 30,
+        };
+        let slow_magazine = Magazine::filled(
+            ItemId::new("test_mag"),
+            &spec,
+            &ItemId::new("slow_round"),
+            30,
+        )
+        .expect("the rounds fit the capacity");
+        let mut config = test_config(rifle_from(slow_magazine), vec![]);
+        set_eye_above_centre(&mut config, TORSO_HEIGHT);
+        config.rounds = BTreeMap::from([
+            (ItemId::new("test_round"), fast),
+            (ItemId::new("slow_round"), slow),
+        ]);
+        let mut sim = dummy_sim(60.0, 0.0, config);
+        sim.tick(&pull(), DT);
+
+        let arrival = ticks_until_hit(&mut sim, &idle()).expect("the round arrives");
+
+        assert_eq!(arrival, ticks_to_torso(60.0, slow));
+        assert!(arrival > ticks_to_torso(60.0, fast));
+    }
+
+    #[test]
+    fn a_round_spent_inside_the_bounds_ends_without_a_hit() {
+        let spent_fast = Ballistics {
+            muzzle_velocity: 940.0,
+            drag: 50.0,
+        };
+        let mut sim = dummy_sim(60.0, 0.0, config_with(TORSO_HEIGHT, spent_fast));
+
+        sim.tick(&pull(), DT);
+        let flying = sim.rounds_in_flight();
+        sim.tick(&idle(), DT);
+        sim.tick(&idle(), DT);
+
+        assert_eq!(flying, 1);
+        assert_eq!(sim.rounds_in_flight(), 0, "the round is spent by tick 2");
+        assert!(hits_of(&sim.drain_feedback()).is_empty());
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
+    }
+
+    #[test]
+    fn under_simple_a_dummy_beyond_100_m_is_hit_on_the_firing_tick() {
+        let mut sim = dummy_sim(150.0, 0.0, config_with(TORSO_HEIGHT, TEST_ROUND));
+        let simple = SearchlightCommand {
+            fire: true,
+            simple: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&simple, DT);
+
+        let feedback = sim.drain_feedback();
+        let hits = hits_of(&feedback);
+        assert_eq!(hits.len(), 1, "{feedback:?}");
+        assert_eq!((hits[0].0, hits[0].1), (0, BodyPart::Torso));
+        assert!((hits[0].2.z - (150.0 - FRONT_FACE)).abs() < 0.05);
+        assert_eq!(sim.rounds_in_flight(), 0);
+    }
+
+    #[test]
+    fn a_hit_puts_the_enemy_under_fire_from_where_the_player_stood_when_firing() {
+        let mut sim = standing_enemy_sim(Grade::Experienced, 1.5);
+        sim.tick(&pull(), DT);
+        let fired_from = sim.player().position;
+        let strafe = SearchlightCommand {
+            movement: CharacterCommand {
+                right: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+
+        let mut origin = None;
+        for _ in 0..30 {
+            sim.tick(&strafe, DT);
+            if let Some(from) = sim.targets[sim.dummy_count].under_fire {
+                origin = Some(from);
+                break;
+            }
+        }
+
+        let origin = origin.expect("the round wounded the enemy");
+        assert_eq!(origin, fired_from);
+        assert!(
+            sim.player().position.distance(fired_from) > 0.05,
+            "the player had moved on by the time the round landed: {:?}",
+            sim.player().position
+        );
     }
 
     #[test]

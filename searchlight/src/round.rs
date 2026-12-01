@@ -73,19 +73,37 @@ mod tests {
     #[test]
     fn a_step_into_a_wall_ends_at_the_wall() {
         let world = floor_and_wall();
-        let round = rifle_round(Vec3::new(0.0, 1.5, 0.0), Vec3::Z);
+        // (what is struck, origin, direction, the struck coordinate and where it is struck)
+        let cases: [(&str, Vec3, Vec3, fn(Vec3) -> f32, f32); 2] = [
+            ("wall", Vec3::new(0.0, 1.5, 0.0), Vec3::Z, |p| p.z, 5.0),
+            (
+                "floor",
+                Vec3::new(0.0, 1.0, -20.0),
+                Vec3::new(0.0, -1.0, 1.0),
+                |p| p.y,
+                0.0,
+            ),
+        ];
+        for (what, origin, direction, coordinate, expected) in cases {
+            let round = rifle_round(origin, direction);
 
-        let step = step_round(&world, &round, 0.0, DT);
+            let step = step_round(&world, &round, 0.0, DT);
 
-        let strike = step.strike.expect("the wall is in the way");
-        assert_eq!(strike.tag, SurfaceTag::World);
-        assert!((strike.point.z - 5.0).abs() < 1e-3, "{strike:?}");
-        assert_eq!(step.end, strike.point);
-        assert!(
-            step.flight.position.z > 15.0,
-            "the flight still reports where the step took it: {:?}",
-            step.flight
-        );
+            let strike = step
+                .strike
+                .unwrap_or_else(|| panic!("{what}: the round struck nothing"));
+            assert_eq!(strike.tag, SurfaceTag::World, "{what}");
+            assert!(
+                (coordinate(strike.point) - expected).abs() < 1e-3,
+                "{what}: {strike:?}"
+            );
+            assert_eq!(step.end, strike.point, "{what}");
+            assert!(
+                step.flight.position.distance(origin) > 10.0,
+                "{what}: the flight still reports where the step took it: {:?}",
+                step.flight
+            );
+        }
     }
 
     #[test]
@@ -119,20 +137,6 @@ mod tests {
         let step = step_round(&world, &round, 0.0, DT);
 
         assert!(step.strike.is_none(), "the wall is 17 m away: {step:?}");
-    }
-
-    #[test]
-    fn a_step_into_the_floor_strikes_it() {
-        let world = floor_and_wall();
-        let round = rifle_round(Vec3::new(0.0, 1.0, -20.0), Vec3::new(0.0, -1.0, 1.0));
-
-        let step = step_round(&world, &round, 0.0, DT);
-
-        let strike = step
-            .strike
-            .expect("a round falling at 45 degrees reaches the floor");
-        assert_eq!(strike.tag, SurfaceTag::World);
-        assert!(strike.point.y.abs() < 1e-3, "{strike:?}");
     }
 
     #[test]

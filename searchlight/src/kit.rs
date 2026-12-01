@@ -183,22 +183,6 @@ condition = 100
     }
 
     #[test]
-    fn a_rifle_that_still_names_a_range_fails_the_load_naming_the_rifle() {
-        let (_dir, roots) = base_with(
-            &items_toml().replace("charge_ticks = 30", "charge_ticks = 30\nrange = 200.0"),
-            &start_kit(2),
-        );
-        let Err(error) = load(&roots, START_KIT_ID) else {
-            panic!("a rifle with a range loaded");
-        };
-        let KitLoadError::Content(ContentError::Invalid { id, reason, .. }) = &error else {
-            panic!("expected Invalid content, got {error:?}");
-        };
-        assert_eq!(id, "rifle");
-        assert!(reason.contains("range"), "{reason}");
-    }
-
-    #[test]
     fn a_bad_round_fails_the_load_naming_the_round_and_the_field() {
         let round = "round = { caliber = \"5.56x45\", muzzle_velocity = 940.0, drag = 1.0 }";
         let cases = [

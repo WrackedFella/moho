@@ -393,17 +393,8 @@ mod tests {
             );
             let reply = last_line(&console);
             assert!(reply.starts_with("Round gravity"), "{line}: {reply:?}");
+            assert!(reply.contains(&format!("{scale}")), "{line}: {reply:?}");
         }
-    }
-
-    #[test]
-    fn round_gravity_prints_the_scale_it_set() {
-        let (mut console, _) = console(&BTreeMap::new());
-
-        console.submit("round_gravity 30");
-
-        let reply = last_line(&console);
-        assert!(reply.contains("30"), "{reply:?}");
     }
 
     #[test]

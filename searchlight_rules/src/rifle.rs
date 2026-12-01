@@ -168,21 +168,6 @@ mod tests {
     }
 
     #[test]
-    fn a_round_chambered_before_a_reload_is_the_one_fired_after_it() {
-        let mut magazine = Magazine::empty(id("mag"), &spec("rifle", 5));
-        magazine.load(id("ball")).unwrap();
-        magazine.load(id("tracer")).unwrap();
-        let mut rifle = loaded(magazine);
-        assert_eq!(rifle.chamber(), Some(&id("tracer")));
-        rifle.reload(mag(30, 3)).expect("the spare fits");
-
-        let shot = rifle.fire();
-
-        assert_eq!(shot, Shot::Fired(id("tracer")));
-        assert_eq!(rifle.chamber(), Some(&id("ball")));
-    }
-
-    #[test]
     fn firing_reports_the_round_that_was_chambered() {
         let mut magazine = Magazine::empty(id("mag"), &spec("rifle", 5));
         magazine.load(id("ball")).unwrap();

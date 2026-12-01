@@ -102,23 +102,6 @@ mod tests {
         let mut rig = Rig::new(ItemId::new("test_rig"), &RigSpec { magazine_slots: 2 });
         rig.stow(mag(17, 17)).unwrap();
         let loadout = Loadout::new(rifle_from(mag(17, 17)), rig);
-        let kit = Kit {
-            weapon,
-            loadout: loadout.clone(),
-            rounds: BTreeMap::new(),
-        };
-
-        let config = tuning(kit);
-
-        assert_eq!(config.damage, 41);
-        assert_eq!(config.cooldown_ticks, 9);
-        assert_eq!(config.reload_ticks, 77);
-        assert_eq!(config.charge_ticks, 13);
-        assert_eq!(config.loadout, loadout);
-    }
-
-    #[test]
-    fn the_rounds_table_comes_from_the_kit() {
         let rounds = BTreeMap::from([
             (
                 ItemId::new("ball"),
@@ -135,22 +118,19 @@ mod tests {
                 },
             ),
         ]);
-        let mut rig = Rig::new(ItemId::new("test_rig"), &RigSpec { magazine_slots: 1 });
-        rig.stow(mag(17, 17)).unwrap();
-
-        let config = tuning(Kit {
-            weapon: RifleDef {
-                well: MagazineWell::new("test"),
-                damage: 30,
-                fire: FireBehaviour::SemiAuto,
-                cooldown_ticks: 6,
-                reload_ticks: 120,
-                charge_ticks: 30,
-            },
-            loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
+        let kit = Kit {
+            weapon,
+            loadout: loadout.clone(),
             rounds: rounds.clone(),
-        });
+        };
 
+        let config = tuning(kit);
+
+        assert_eq!(config.damage, 41);
+        assert_eq!(config.cooldown_ticks, 9);
+        assert_eq!(config.reload_ticks, 77);
+        assert_eq!(config.charge_ticks, 13);
+        assert_eq!(config.loadout, loadout);
         assert_eq!(config.rounds, rounds);
     }
 

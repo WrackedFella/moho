@@ -474,25 +474,19 @@ mod tests {
 
     #[test]
     fn a_round_with_a_muzzle_velocity_of_0_is_refused_naming_the_field() {
-        let text = error_text(round_item(with(
-            round_section(),
-            "muzzle_velocity",
-            json!(0.0),
-        )));
+        for velocity in [0.0, -940.0] {
+            let text = error_text(round_item(with(
+                round_section(),
+                "muzzle_velocity",
+                json!(velocity),
+            )));
 
-        assert!(text.contains("muzzle_velocity"), "{text}");
-        assert!(text.contains("100"), "the message states the floor: {text}");
-    }
-
-    #[test]
-    fn a_round_with_a_negative_muzzle_velocity_is_refused_naming_the_field() {
-        let text = error_text(round_item(with(
-            round_section(),
-            "muzzle_velocity",
-            json!(-940.0),
-        )));
-
-        assert!(text.contains("muzzle_velocity"), "{text}");
+            assert!(text.contains("muzzle_velocity"), "{velocity}: {text}");
+            assert!(
+                text.contains("100"),
+                "the message states the floor: {velocity}: {text}"
+            );
+        }
     }
 
     #[test]
