@@ -355,6 +355,100 @@ mod tests {
         }
     }
 
+    /// The fewest steps from `start` to a cell in column (`x`, `z`), by breadth-first search
+    /// over the walking rules: one horizontal step, up one block with a fourth cell of air
+    /// over the current feet, or down one block.
+    fn fewest_steps(grid: &VoxelGrid, start: BlockPos, x: i32, z: i32) -> Option<usize> {
+        let mut seen = std::collections::HashSet::from([start]);
+        let mut frontier = vec![start];
+        let mut steps = 0;
+        while !frontier.is_empty() {
+            if frontier.iter().any(|c| c.x == x && c.z == z) {
+                return Some(steps);
+            }
+            let mut next = Vec::new();
+            for c in frontier {
+                for d in [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z] {
+                    let headroom = !grid.is_solid_at(c + BlockPos::new(0, 3, 0));
+                    let level = c + d;
+                    let up = level + BlockPos::Y;
+                    let down = level - BlockPos::Y;
+                    for n in [level, up, down] {
+                        let climbing = n.y > c.y;
+                        if standable(grid, n) && (!climbing || headroom) && seen.insert(n) {
+                            next.push(n);
+                        }
+                    }
+                }
+            }
+            frontier = next;
+            steps += 1;
+        }
+        None
+    }
+
+    proptest! {
+        #[test]
+        fn a_route_is_as_short_as_any_walk_to_the_goal(
+            heights in proptest::collection::vec(1..=3i32, (W * W) as usize),
+            (sx, sz, gx, gz) in (0..W, 0..W, 0..W, 0..W),
+        ) {
+            let grid = terrain(&heights);
+            let start = feet_above(&heights, sx, sz);
+
+            let path = found(&grid, start, gx, gz);
+
+            prop_assert_eq!(
+                path.map(|p| p.len() - 1),
+                fewest_steps(&grid, start, gx, gz)
+            );
+        }
+    }
+
+    #[test]
+    fn among_equal_routes_the_cells_found_first_are_walked_first() {
+        let grid = flat();
+
+        let path = found(&grid, cell(2, FEET, 2), 4, 4).expect("open ground");
+
+        let expected = [(2, 2), (3, 2), (4, 2), (4, 3), (4, 4)].map(|(x, z)| cell(x, FEET, z));
+        assert_eq!(path, expected);
+    }
+
+    #[test]
+    fn a_route_can_go_toward_negative_x_and_negative_z() {
+        let grid = flat();
+
+        let west = found(&grid, cell(2, FEET, 2), 0, 2);
+        let north = found(&grid, cell(2, FEET, 2), 2, 0);
+
+        assert_eq!(
+            west,
+            Some(vec![cell(2, FEET, 2), cell(1, FEET, 2), cell(0, FEET, 2)])
+        );
+        assert_eq!(
+            north,
+            Some(vec![cell(2, FEET, 2), cell(2, FEET, 1), cell(2, FEET, 0)])
+        );
+    }
+
+    #[test]
+    fn a_search_toward_its_goal_expands_only_the_cells_on_the_way() {
+        let grid = flat();
+        let goal = cell(8, FEET, 2);
+        let search = |budget| route(&grid, cell(2, FEET, 2), |c| c == goal, goal, budget);
+
+        let exact = search(6);
+        let short = search(5);
+
+        assert_eq!(
+            exact.map(|p| p.len()),
+            Some(7),
+            "six cells expanded, then the goal"
+        );
+        assert_eq!(short, None);
+    }
+
     #[test]
     fn a_gentle_terrain_always_has_a_route() {
         let heights: Vec<i32> = (0..W * W).map(|i| 1 + (i % W + i / W) % 2).collect();

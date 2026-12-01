@@ -741,6 +741,145 @@ mod tests {
     }
 
     #[test]
+    fn the_stall_guard_counts_only_a_step_closer_than_the_progress_step_as_progress() {
+        let mut guard = StallGuard::default();
+
+        guard.stalled(1.0);
+        let at_start = guard.ticks_without_progress;
+        guard.stalled(1.0 - PROGRESS_STEP);
+        let just_short = guard.ticks_without_progress;
+        guard.stalled(1.0 - 2.0 * PROGRESS_STEP);
+        let beyond = guard.ticks_without_progress;
+        guard.stalled(0.5);
+        let clearly_closer = (guard.ticks_without_progress, guard.best_distance);
+
+        assert_eq!(at_start, 0, "the first look is a start, not a stall");
+        assert_eq!(just_short, 1, "exactly the progress step is not progress");
+        assert_eq!(beyond, 0, "more than the progress step is progress");
+        assert_eq!(clearly_closer, (0, Some(0.5)));
+    }
+
+    #[test]
+    fn the_stall_guard_gives_up_after_stall_ticks_without_progress() {
+        let mut guard = StallGuard::default();
+        guard.stalled(1.0);
+
+        let verdicts: Vec<bool> = (0..STALL_TICKS).map(|_| guard.stalled(1.0)).collect();
+
+        assert!(verdicts[..STALL_TICKS as usize - 1].iter().all(|s| !s));
+        assert!(verdicts[STALL_TICKS as usize - 1]);
+    }
+
+    #[test]
+    fn steer_with_no_offset_stands_still_and_a_tiny_offset_still_turns() {
+        let pose = Pose {
+            feet: Vec3::ZERO,
+            eye: Vec3::Y,
+            yaw: 0.4,
+        };
+
+        let at_it = steer(pose, Vec3::ZERO);
+        let just_off = steer(pose, Vec3::new(1e-4, 0.0, 0.0));
+        let below_the_guard = steer(pose, Vec3::new(5e-5, 0.0, 0.0));
+
+        assert_eq!(at_it, WalkStep::default());
+        assert!(just_off.yaw_delta > 0.0, "{just_off:?}");
+        assert_eq!(below_the_guard, WalkStep::default());
+    }
+
+    #[test]
+    fn steer_takes_the_short_way_round_across_the_half_turn() {
+        let most = TURN_RATE / TICK_HZ as f32;
+        let cases = [
+            (3.0, 3.0 + 0.3, most),
+            (3.0, -3.0, most),
+            (-3.0, 3.0, -most),
+            (3.0, 3.0 - 0.05, -0.05),
+            (-3.0, -3.0 + 0.05, 0.05),
+            (3.1, -3.1, 0.083_185_3),
+        ];
+
+        for (yaw, wanted, expected) in cases {
+            let pose = pose_facing(yaw);
+
+            let walk = steer(pose, target_at(pose, wanted));
+
+            assert!(
+                (walk.yaw_delta - expected).abs() < 1e-4,
+                "facing {yaw}, target at {wanted}: turned {} not {expected}",
+                walk.yaw_delta
+            );
+        }
+    }
+
+    #[test]
+    fn marks_are_ordered_by_distance_from_the_pawn_not_from_the_origin() {
+        let mut rig = Rig::new(flat());
+        let (nearer, farther) = (cell(8, 1, 12), cell(8, 1, 2));
+        rig.mark_block(farther);
+        rig.mark_block(nearer);
+
+        rig.tick(pose_at(cell(8, 1, 8)));
+
+        assert_eq!(rig.mined(), Some(nearer), "4 m away beats 6 m away");
+        assert_eq!(rig.claim_of(farther), None);
+    }
+
+    /// A block at `at` with all six neighbours solid except the one at `open`.
+    fn block_open_only_at(at: BlockPos, open: BlockPos) -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        grid.mutator().place(at, 1, None);
+        for face in [
+            BlockPos::X,
+            BlockPos::NEG_X,
+            BlockPos::Y,
+            BlockPos::NEG_Y,
+            BlockPos::Z,
+            BlockPos::NEG_Z,
+        ] {
+            if face != open {
+                grid.mutator().place(at + face, 1, None);
+            }
+        }
+        grid
+    }
+
+    #[test]
+    fn a_block_exposed_through_any_one_face_is_exposed_and_aimed_at_that_face() {
+        let at = cell(5, 5, 5);
+        let eye = Vec3::new(5.5, 9.0, 5.5);
+
+        for open in [
+            BlockPos::X,
+            BlockPos::NEG_X,
+            BlockPos::Y,
+            BlockPos::NEG_Y,
+            BlockPos::Z,
+            BlockPos::NEG_Z,
+        ] {
+            let grid = block_open_only_at(at, open);
+
+            let aim = exposed_face_nearest(&grid, at, eye);
+
+            assert!(has_an_exposed_face(&grid, at), "open at {open:?}");
+            let centre = at.as_vec3() + Vec3::splat(0.5) + open.as_vec3() * 0.5;
+            assert_eq!(aim, Some(centre), "open at {open:?}");
+        }
+    }
+
+    #[test]
+    fn a_block_walled_in_on_every_side_has_no_exposed_face_to_aim_at() {
+        let at = cell(5, 5, 5);
+        let grid = block_open_only_at(at, cell(0, 0, 0));
+
+        assert!(!has_an_exposed_face(&grid, at));
+        assert_eq!(
+            exposed_face_nearest(&grid, at, Vec3::new(5.5, 9.0, 5.5)),
+            None
+        );
+    }
+
+    #[test]
     fn a_pawn_standing_on_its_mark_walks_off_it_before_digging() {
         let mut rig = Rig::new(flat());
         let block = cell(8, 1, 2);
