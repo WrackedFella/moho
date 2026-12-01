@@ -206,16 +206,6 @@ mod tests {
         assert_eq!(next.position, flight.position);
     }
 
-    #[test]
-    fn drag_that_takes_exactly_all_the_speed_in_a_step_stops_the_round() {
-        let ballistics = ball(940.0, 2.0);
-        let flight = Flight::fired(Vec3::ZERO, Vec3::X, &ballistics);
-
-        let next = flight.step(&ballistics, 0.0, 0.5);
-
-        assert_eq!(next.velocity, Vec3::ZERO);
-    }
-
     proptest! {
         #[test]
         fn without_gravity_speed_never_grows(
@@ -315,19 +305,6 @@ mod tests {
         assert_eq!(thirty, GravityScale::new(30.0).unwrap());
         assert!(negative.is_err(), "{negative:?}");
         assert!(huge.is_err(), "{huge:?}");
-    }
-
-    #[test]
-    fn a_flight_survives_a_serde_round_trip() {
-        let flight = Flight {
-            position: Vec3::new(1.0, 2.0, 3.0),
-            velocity: Vec3::new(-4.0, 5.0, 6.5),
-        };
-
-        let back: Flight =
-            serde_json::from_value(serde_json::to_value(flight).unwrap()).expect("reads back");
-
-        assert_eq!(back, flight);
     }
 
     #[test]

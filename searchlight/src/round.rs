@@ -98,8 +98,17 @@ mod tests {
 
         let step = step_round(&world, &round, 9.81, DT);
 
-        let expected = round.flight.step(&round.ballistics, 9.81, DT);
-        assert_eq!(step.flight, expected);
+        // Drag takes 2/60 of 600 m/s, gravity 9.81/60 m/s; the position moves by the new velocity.
+        let velocity = step.flight.velocity;
+        let position = step.flight.position;
+        assert!(
+            velocity.abs_diff_eq(Vec3::new(0.0, -0.1635, 580.0), 1e-3),
+            "{velocity:?}"
+        );
+        assert!(
+            position.abs_diff_eq(Vec3::new(0.0, 0.99728, 9.6667), 1e-3),
+            "{position:?}"
+        );
     }
 
     #[test]

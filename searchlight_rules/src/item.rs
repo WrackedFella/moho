@@ -554,30 +554,17 @@ mod tests {
 
     #[test]
     fn a_round_with_non_finite_values_are_refused() {
+        // JSON cannot spell NaN or infinity; a number past f32's range reads as infinity.
         let cases = [
-            ("muzzle_velocity", f32::NAN),
-            ("muzzle_velocity", f32::INFINITY),
-            ("drag", f32::NAN),
-            ("drag", f32::INFINITY),
-            ("drag", f32::NEG_INFINITY),
+            ("muzzle_velocity", 1e39),
+            ("muzzle_velocity", -1e39),
+            ("drag", 1e39),
+            ("drag", -1e39),
         ];
         for (field, value) in cases {
-            let mut raw = RawRoundSpec {
-                caliber: Caliber::new("c"),
-                muzzle_velocity: 940.0,
-                drag: 1.0,
-            };
-            match field {
-                "muzzle_velocity" => raw.muzzle_velocity = value,
-                _ => raw.drag = value,
-            }
+            let text = error_text(round_with(field, json!(value)));
 
-            let error = RoundSpec::try_from(raw).expect_err("a non-finite value is refused");
-
-            assert!(
-                error.to_string().contains(field),
-                "{field} {value}: {error}"
-            );
+            assert!(text.contains(field), "{field} {value}: {text}");
         }
     }
 

@@ -2785,7 +2785,6 @@ mod tests {
         let command = relaunched.command();
 
         assert!(command.simple);
-        assert!(relaunched.simple);
         assert!(!fresh.command().simple);
     }
 
@@ -2815,7 +2814,6 @@ mod tests {
         assert!(!game.sim().player_body().is_dead());
         assert_eq!(after.round_gravity, GravityScale::new(30.0).unwrap());
         assert!(after.simple);
-        assert_eq!(restart.round_gravity, GravityScale::new(30.0).unwrap());
     }
 
     #[test]
@@ -2827,10 +2825,13 @@ mod tests {
         let set = session.command().round_gravity;
         let (prefs, _) = Prefs::load_from(&path);
 
-        let relaunched = game().with_debug_settings(DebugSettings::new(prefs, path));
+        let mut relaunched = game().with_debug_settings(DebugSettings::new(prefs, path));
 
         assert_eq!(set, GravityScale::new(30.0).unwrap());
-        assert_eq!(relaunched.round_gravity, GravityScale::new(1.0).unwrap());
+        assert_eq!(
+            relaunched.command().round_gravity,
+            GravityScale::new(1.0).unwrap()
+        );
     }
 
     #[test]

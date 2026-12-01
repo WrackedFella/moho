@@ -100,15 +100,12 @@ mod tests {
     use moho_core::content::ContentRoots;
     use moho_level::{Level, LevelMesh};
     use moho_physics::RayQuery;
-    use searchlight_rules::{BodyPart, Flight, ItemId};
+    use searchlight_rules::BodyPart;
 
     use super::*;
     use crate::arena::{self, LevelMode};
     use crate::kit::{self, START_KIT_ID};
-    use crate::sim::{STAND_HEIGHT, dummy_hit_volumes};
-    use crate::tag::SurfaceTag;
     use crate::test_support::{box_mesh, level_marker, mode_marker};
-    use crate::tuning::SHIPPED_BODY;
     use crate::{assets_root, content_root};
 
     fn chosen(arg: &str) -> Result<LevelChoice, UnknownLevel> {
@@ -285,44 +282,43 @@ mod tests {
     fn the_200_m_dummy_is_in_rifle_range_from_the_firing_line() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
         let kit = kit::load(&roots, START_KIT_ID).expect("the shipped start kit loads");
-        let ballistics = kit
-            .rounds
-            .get(&ItemId::new("round_rifle_ball"))
-            .expect("the start kit's round has ballistics");
-        let mut flight = Flight::fired(Vec3::ZERO, Vec3::Z, ballistics);
-        while !flight.is_spent() {
-            flight = flight.step(ballistics, 0.0, 1.0 / 60.0);
-        }
-        let range = flight.position.z;
-        let (_, markers) = shipped("proving_ground.glb");
-        let spawn = markers.player_spawn.as_ref().expect("a firing line spawn");
-        let far = markers
-            .dummies
+        let (level, markers) = shipped("proving_ground.glb");
+        let mut arena = Arena::from_level(&level, &markers).expect("the proving ground builds");
+        let far = arena
+            .dummy_spawns
             .iter()
-            .max_by(|a, b| a.position.z.total_cmp(&b.position.z))
+            .copied()
+            .max_by(|a, b| a.z.total_cmp(&b.z))
             .expect("the proving ground has dummies");
-        let torso = dummy_hit_volumes(0)
-            .into_iter()
-            .find(|v| {
-                v.tag
-                    == SurfaceTag::Part {
-                        target: 0,
-                        part: BodyPart::Torso,
-                    }
-                    .into()
-            })
-            .expect("a dummy has a torso");
-
-        let eye = spawn.position + Vec3::Y * SHIPPED_BODY.standing.eye_height;
-        let centre = far.position + Vec3::Y * STAND_HEIGHT + torso.offset;
-        let near_face = centre - Vec3::Z * torso.half_extents.z;
-
-        let distance = eye.distance(near_face);
-
-        assert!(
-            distance <= range,
-            "the torso's near face is {distance} m from the eye; the rifle reaches {range} m"
+        // The nearer dummies stand in line with it, so only the far one is left to shoot at.
+        arena.dummy_spawns = vec![far];
+        let from = arena.player_spawn;
+        let yaw = (far.x - from.x).atan2(far.z - from.z);
+        let mut sim = crate::sim::SearchlightSim::with_start(
+            std::sync::Arc::new(arena),
+            crate::tuning::tuning(kit),
+            crate::sim::Start::Empty,
         );
+        let shot = crate::input::SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                yaw_delta: yaw,
+                ..moho_physics::CharacterCommand::default()
+            },
+            fire: true,
+            ..crate::input::SearchlightCommand::default()
+        };
+
+        let ticks = crate::test_support::run_until_hit(&mut sim, &shot);
+
+        let hits: Vec<_> = ticks
+            .iter()
+            .flatten()
+            .filter_map(|fb| match fb {
+                crate::sim::Feedback::Hit { target, part, .. } => Some((*target, *part)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hits, [(0, BodyPart::Torso)], "{ticks:?}");
     }
 
     /// A 10 m floor and a sandbox marker, plus `names` as markers at the origin.
