@@ -1,5 +1,6 @@
 //! Items defined in data: one model for weapons, magazines, rounds, rigs and tools.
 
+use crate::ballistics::MIN_SPEED;
 use crate::weapon::RifleDef;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -95,14 +96,52 @@ pub enum Lifecycle {
 
 /// The round section of an item definition.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawRoundSpec")]
 pub struct RoundSpec {
     /// Caliber of the round.
     pub caliber: Caliber,
-    /// Speed at the muzzle, in metres per second.
+    /// Speed at the muzzle, in metres per second; above [`MIN_SPEED`] and finite.
     pub muzzle_velocity: f32,
-    /// Speed lost to drag, per second.
+    /// Speed lost to drag, per second; 0 or more and finite.
     pub drag: f32,
+}
+
+/// Why a round section was refused.
+#[derive(Debug, Clone, PartialEq, Error)]
+enum RoundSpecError {
+    #[error("muzzle_velocity must be above {} m/s, got {got}", MIN_SPEED)]
+    MuzzleVelocity { got: f32 },
+    #[error("drag must be 0 or more and finite, got {got}")]
+    Drag { got: f32 },
+}
+
+/// Unvalidated wire form of a [`RoundSpec`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRoundSpec {
+    caliber: Caliber,
+    muzzle_velocity: f32,
+    drag: f32,
+}
+
+impl TryFrom<RawRoundSpec> for RoundSpec {
+    type Error = RoundSpecError;
+
+    fn try_from(raw: RawRoundSpec) -> Result<Self, Self::Error> {
+        if !(raw.muzzle_velocity.is_finite() && raw.muzzle_velocity > MIN_SPEED) {
+            return Err(RoundSpecError::MuzzleVelocity {
+                got: raw.muzzle_velocity,
+            });
+        }
+        if !(raw.drag.is_finite() && raw.drag >= 0.0) {
+            return Err(RoundSpecError::Drag { got: raw.drag });
+        }
+        Ok(Self {
+            caliber: raw.caliber,
+            muzzle_velocity: raw.muzzle_velocity,
+            drag: raw.drag,
+        })
+    }
 }
 
 /// The magazine section of an item definition.

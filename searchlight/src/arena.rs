@@ -368,7 +368,14 @@ impl Arena {
 
     /// The box a round may fly in: the arena's meshes grown by [`FLIGHT_MARGIN`].
     pub fn flight_bounds(&self) -> FlightBounds {
-        todo!("Arena::flight_bounds")
+        FlightBounds::around(
+            self.meshes.iter().flat_map(|mesh| {
+                mesh.positions()
+                    .iter()
+                    .map(|&position| Vec3::from(position))
+            }),
+            FLIGHT_MARGIN,
+        )
     }
 }
 

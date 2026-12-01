@@ -12,17 +12,16 @@ use moho_physics::{
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
-    Ballistics, Body, BodyPart, BodyProfile, Grade, HitReport, ItemId, Lean, LeanReach, LeanSide,
-    LeanTuning, Loadout, MagazineLevel, Rifle, Rig, Shot,
+    Ballistics, Body, BodyPart, BodyProfile, Flight, FlightBounds, Grade, GravityScale, HitReport,
+    ItemId, Lean, LeanReach, LeanSide, LeanTuning, Loadout, MagazineLevel, Rifle, Rig, Shot,
 };
 
-use crate::arena::{Arena, SETTLE_DT};
+use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::{Brain, EnemyTuning, Percept};
 use crate::cover::{self, Threat};
 use crate::input::SearchlightCommand;
 use crate::lean::lean_offset;
-#[cfg(test)]
-use crate::round::RoundInFlight;
+use crate::round::{RoundInFlight, step_round};
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
@@ -32,8 +31,6 @@ use crate::tuning::SHIPPED_BODY;
 const LEAN_CLEARANCE: f32 = 0.15;
 /// How far from the eye a control can be used, in metres.
 pub const USE_REACH: f32 = 2.0;
-/// How far a player's shot reaches until rounds fly, in metres.
-const HITSCAN_REACH: f32 = 1000.0;
 
 /// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
 /// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
@@ -293,6 +290,9 @@ pub struct SearchlightSim {
     outbox: Vec<Feedback>,
     /// Lethal player shots on enemies since the sim was built or last restarted.
     kills: u32,
+    /// The player's rounds that have left the muzzle and not yet struck or ended; a restart
+    /// starts with none.
+    rounds: Vec<RoundInFlight>,
     /// What a restart rebuilds the characters from, in the same world.
     origin: (Spawns, SimConfig),
 }
@@ -309,6 +309,8 @@ struct Spawns {
     route: Vec<Vec3>,
     covers: Vec<Vec3>,
     nav: Arc<NavMesh>,
+    /// The box a round may fly in.
+    bounds: FlightBounds,
 }
 
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
@@ -373,6 +375,10 @@ impl SearchlightSim {
             route: Vec::new(),
             covers: Vec::new(),
             nav: Arc::default(),
+            bounds: FlightBounds::around(
+                std::iter::once(player_spawn).chain(dummy_spawns.iter().copied()),
+                FLIGHT_MARGIN,
+            ),
         };
         Self::assemble(world, spawns, config)
     }
@@ -432,6 +438,7 @@ impl SearchlightSim {
             lean_tuning: config.lean,
             outbox: Vec::new(),
             kills: 0,
+            rounds: Vec::new(),
             origin: (spawns, config),
         }
     }
@@ -440,8 +447,10 @@ impl SearchlightSim {
     ///
     /// While the player is dead only `command.restart` is read, and it puts every character
     /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the enemies perceive and move, the player moves (slower while a lean is held), the
-    /// world steps, the player's lean blends within the room beside it, the player's weapon actions apply, then the enemies that decided to fire
-    /// do, and enemies that died leave the world.
+    /// world steps, the player's lean blends within the room beside it, the player's rounds in
+    /// flight step, the player's weapon actions apply (a pull adds a round that first steps
+    /// next tick), then the enemies that decided to fire do, and enemies that died leave the
+    /// world.
     pub fn tick(&mut self, command: &SearchlightCommand, dt: f32) {
         if self.player_body.is_dead() {
             if command.restart {
@@ -464,10 +473,11 @@ impl SearchlightSim {
             .expect("the sim never removes the player");
         self.world.step(dt);
         self.step_lean(command.lean, dt);
+        self.step_rounds(command.round_gravity, dt);
 
         self.advance_weapon();
         if command.fire {
-            self.pull_trigger();
+            self.pull_trigger(command.simple);
         }
         if command.reload {
             self.begin_reload();
@@ -722,23 +732,82 @@ impl SearchlightSim {
         };
     }
 
-    fn pull_trigger(&mut self) {
+    fn pull_trigger(&mut self, simple: bool) {
         if self.weapon != Weapon::Ready {
             return;
         }
         match self.loadout.fire() {
             Shot::Dry => self.outbox.push(Feedback::Dry),
-            Shot::Fired(_) => {
+            Shot::Fired(round) => {
                 self.outbox.push(Feedback::Fired);
                 if self.cooldown_ticks > 0 {
                     self.weapon = Weapon::Cooling(self.cooldown_ticks);
                 }
-                self.resolve_player_shot();
+                if simple {
+                    self.resolve_hitscan_shot();
+                } else {
+                    self.launch_round(&round);
+                }
             }
         }
     }
 
-    fn resolve_player_shot(&mut self) {
+    /// Sends `round` from the leaned eye along the view; a round the kit has no flight numbers
+    /// for flies nothing.
+    fn launch_round(&mut self, round: &ItemId) {
+        let Some(&ballistics) = self.origin.1.rounds.get(round) else {
+            tracing::warn!(%round, "the fired round has no flight numbers, nothing flies");
+            return;
+        };
+        let state = self.player();
+        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
+        self.rounds.push(RoundInFlight {
+            flight: Flight::fired(self.leaned_eye(&state), view.forward, &ballistics),
+            ballistics,
+            shooter: Some(self.player),
+            from: state.position,
+            near_missed: Vec::new(),
+        });
+    }
+
+    /// Steps every round in flight once and lands what it strikes; a round that struck, is
+    /// spent or left the bounds ends.
+    fn step_rounds(&mut self, gravity: GravityScale, dt: f32) {
+        let bounds = self.origin.0.bounds;
+        let mut flying = Vec::new();
+        for mut round in std::mem::take(&mut self.rounds) {
+            let step = step_round(&self.world, &round, gravity.gravity(), dt);
+            let hit = step.strike.and_then(|strike| match strike.tag {
+                SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
+                _ => None,
+            });
+            let struck = hit.map(|(target, _, _)| usize::from(target));
+            let mut near_missed = std::mem::take(&mut round.near_missed);
+            self.record_near_misses(
+                round.flight.position,
+                step.end,
+                struck,
+                round.from,
+                &mut near_missed,
+            );
+            round.near_missed = near_missed;
+            if let Some((target, part, point)) = hit {
+                self.apply_player_hit(target, part, self.damage, round.from, point);
+            }
+            if step.strike.is_none()
+                && !step.flight.is_spent()
+                && bounds.contains(step.flight.position)
+            {
+                round.flight = step.flight;
+                flying.push(round);
+            }
+        }
+        self.rounds = flying;
+    }
+
+    /// Simple: the shot lands on the tick it is fired, along the view as far as the bounds reach.
+    fn resolve_hitscan_shot(&mut self) {
+        let reach = self.origin.0.bounds.reach();
         let state = self.player();
         let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
         let origin = self.leaned_eye(&state);
@@ -747,17 +816,17 @@ impl SearchlightSim {
             ShotRay {
                 origin,
                 direction: view.forward,
-                range: HITSCAN_REACH,
+                range: reach,
                 ignore: Some(self.player),
             },
         );
-        let end = strike.map_or(origin + view.forward * HITSCAN_REACH, |strike| strike.point);
+        let end = strike.map_or(origin + view.forward * reach, |strike| strike.point);
         let hit = strike.and_then(|strike| match strike.tag {
             SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
             _ => None,
         });
         let struck = hit.map(|(target, _, _)| usize::from(target));
-        self.record_near_misses(origin, end, struck, state.position);
+        self.record_near_misses(origin, end, struck, state.position, &mut Vec::new());
         if let Some((target, part, point)) = hit {
             self.apply_player_hit(target, part, self.damage, state.position, point);
         }
@@ -765,10 +834,22 @@ impl SearchlightSim {
 
     /// Counts a near miss for every living enemy but `struck` that the shot from `origin` to
     /// `end` passed within the near-miss radius of, and puts those whose count reached their
-    /// grade's under fire from `from`.
-    fn record_near_misses(&mut self, origin: Vec3, end: Vec3, struck: Option<usize>, from: Vec3) {
+    /// grade's under fire from `from`. An enemy listed in `already` was counted for this round
+    /// before and is not counted again; each one counted is added to it.
+    fn record_near_misses(
+        &mut self,
+        origin: Vec3,
+        end: Vec3,
+        struck: Option<usize>,
+        from: Vec3,
+        already: &mut Vec<u16>,
+    ) {
         let radius = self.enemy.near_miss_radius;
         for (index, target) in self.targets.iter_mut().enumerate().skip(self.dummy_count) {
+            let number = target_number(index);
+            if already.contains(&number) {
+                continue;
+            }
             let (Some(handle), Some(enemy)) = (target.handle, target.enemy) else {
                 continue;
             };
@@ -786,6 +867,7 @@ impl SearchlightSim {
             if !passes_within(origin, end, centre, radius) {
                 continue;
             }
+            already.push(number);
             target.near_misses += 1;
             if target.near_misses >= needed {
                 target.near_misses = 0;
@@ -934,6 +1016,7 @@ impl SearchlightSim {
             route: arena.route.clone(),
             covers: arena.covers.clone(),
             nav: Arc::clone(&arena.nav),
+            bounds: arena.flight_bounds(),
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -1031,7 +1114,7 @@ impl SearchlightSim {
     /// The player's rounds still in flight.
     #[cfg(test)]
     pub(crate) fn rounds_in_flight(&self) -> &[RoundInFlight] {
-        &[]
+        &self.rounds
     }
 
     /// Kills the player outright.
@@ -6173,9 +6256,9 @@ mod round_tests {
 
     #[test]
     fn a_sim_started_from_an_arena_flies_rounds_within_the_arena_mesh_box() {
-        // The spawns span nothing, so a spawn box would end the round 100 m out; the 400 m
-        // floor widens the box to about 300 m, which the round only reaches after ~24 ticks.
-        let arena = crate::test_support::arena_sized(400.0, &[], Vec3::ZERO, &[], &[]);
+        // The spawns span nothing, so a spawn box would end the round 100 m out, after ~7
+        // ticks; the 200 m floor widens the box to 200 m, which the round reaches after ~16.
+        let arena = crate::test_support::arena_sized(200.0, &[], Vec3::ZERO, &[], &[]);
         let mut sim = SearchlightSim::with_start(
             arena,
             config_aiming_at(TORSO_Y, rifle_ball()),
