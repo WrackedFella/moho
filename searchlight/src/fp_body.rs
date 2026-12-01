@@ -1785,6 +1785,50 @@ mod tests {
         assert_eq!(result, Ok(()));
     }
 
+    /// The placeholder body whose clips `names` are copies of `rifle_walk` (or `rifle_walk` itself)
+    /// with the rotation of `bone` unkeyed, so the bone stays at its rest rotation in them.
+    fn body_with_an_unkeyed_bone_in(names: &[&str], bone: &str) -> Model {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let bone = json["nodes"]
+                .as_array()
+                .expect("nodes")
+                .iter()
+                .position(|node| node["name"] == bone)
+                .unwrap_or_else(|| panic!("the body has {bone}"));
+            let animations = json["animations"].as_array_mut().expect("animations");
+            let walk = animations
+                .iter()
+                .find(|clip| clip["name"] == "rifle_walk")
+                .expect("the body walks with the rifle")
+                .clone();
+            for name in names {
+                let mut clip = walk.clone();
+                clip["name"] = serde_json::json!(name);
+                clip["channels"]
+                    .as_array_mut()
+                    .expect("channels")
+                    .retain(|channel| channel["target"]["node"].as_u64() != Some(bone as u64));
+                animations.push(clip);
+            }
+        });
+        model_from(&edited, "body.glb")
+    }
+
+    #[test]
+    fn a_gait_clip_that_turns_the_bore_off_the_view_is_refused_naming_it() {
+        for name in ["rifle_jog_slow", "rifle_jog", "rifle_run"] {
+            let held = held_with_body(body_with_an_unkeyed_bone_in(&[name], "hand_r"));
+
+            let result = bore_check(&held, &BobRun::shipped());
+
+            assert!(
+                matches!(&result, Err(BoreFault::OffView { clip, .. }) if *clip == name),
+                "{name}: {result:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_crouch_clip_with_a_loose_left_hand_is_refused_naming_it() {
         let held = held_with_body(body_with_a_loose_left_arm_in(&["rifle_crouch_idle"]));
