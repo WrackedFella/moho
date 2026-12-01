@@ -34,7 +34,11 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
 
 /// Builds the simulation tuning around the starting `kit`: its weapon's numbers and its loadout.
 pub fn tuning(kit: Kit) -> SimConfig {
-    let Kit { weapon, loadout } = kit;
+    let Kit {
+        weapon,
+        loadout,
+        rounds,
+    } = kit;
     SimConfig {
         move_settings: MoveSettings {
             max_speed: 6.0,
@@ -53,7 +57,7 @@ pub fn tuning(kit: Kit) -> SimConfig {
         },
         gravity: 18.0,
         character_body: SHIPPED_BODY,
-        range: weapon.range,
+        rounds,
         damage: weapon.damage,
         cooldown_ticks: weapon.cooldown_ticks,
         reload_ticks: weapon.reload_ticks,
@@ -82,10 +86,12 @@ mod tests {
     use crate::input::SearchlightCommand;
     use crate::sim::SearchlightSim;
     use crate::test_support::{DT, arena_with, mag, rifle_from};
+    use std::collections::BTreeMap;
+
     use glam::Vec3;
     use moho_physics::{Hull, HullShape, Stature};
     use searchlight_rules::{
-        FireBehaviour, ItemId, Kit, Loadout, MagazineWell, RifleDef, Rig, RigSpec,
+        Ballistics, FireBehaviour, ItemId, Kit, Loadout, MagazineWell, RifleDef, Rig, RigSpec,
     };
 
     #[test]
@@ -97,7 +103,6 @@ mod tests {
             cooldown_ticks: 9,
             reload_ticks: 77,
             charge_ticks: 13,
-            range: 55.5,
         };
         let mut rig = Rig::new(ItemId::new("test_rig"), &RigSpec { magazine_slots: 2 });
         rig.stow(mag(17, 17)).unwrap();
@@ -105,6 +110,7 @@ mod tests {
         let kit = Kit {
             weapon,
             loadout: loadout.clone(),
+            rounds: BTreeMap::new(),
         };
 
         let config = tuning(kit);
@@ -113,8 +119,45 @@ mod tests {
         assert_eq!(config.cooldown_ticks, 9);
         assert_eq!(config.reload_ticks, 77);
         assert_eq!(config.charge_ticks, 13);
-        assert!((config.range - 55.5).abs() < f32::EPSILON);
         assert_eq!(config.loadout, loadout);
+    }
+
+    #[test]
+    fn the_kits_rounds_become_the_configs_rounds() {
+        let mut rig = Rig::new(ItemId::new("test_rig"), &RigSpec { magazine_slots: 1 });
+        rig.stow(mag(17, 17)).unwrap();
+        let rounds = BTreeMap::from([
+            (
+                ItemId::new("test_round"),
+                Ballistics {
+                    muzzle_velocity: 940.0,
+                    drag: 1.0,
+                },
+            ),
+            (
+                ItemId::new("slow_round"),
+                Ballistics {
+                    muzzle_velocity: 360.0,
+                    drag: 2.5,
+                },
+            ),
+        ]);
+        let kit = Kit {
+            weapon: RifleDef {
+                well: MagazineWell::new("test"),
+                damage: 30,
+                fire: FireBehaviour::SemiAuto,
+                cooldown_ticks: 6,
+                reload_ticks: 120,
+                charge_ticks: 30,
+            },
+            loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
+            rounds: rounds.clone(),
+        };
+
+        let config = tuning(kit);
+
+        assert_eq!(config.rounds, rounds);
     }
 
     fn shipped_config() -> SimConfig {
@@ -128,9 +171,9 @@ mod tests {
                 cooldown_ticks: 6,
                 reload_ticks: 120,
                 charge_ticks: 30,
-                range: 100.0,
             },
             loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
+            rounds: BTreeMap::new(),
         })
     }
 
@@ -194,9 +237,9 @@ mod tests {
                 cooldown_ticks: 6,
                 reload_ticks: 120,
                 charge_ticks: 30,
-                range: 100.0,
             },
             loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
+            rounds: BTreeMap::new(),
         };
 
         let config = tuning(kit);

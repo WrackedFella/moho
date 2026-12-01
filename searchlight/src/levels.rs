@@ -284,10 +284,17 @@ mod tests {
     #[test]
     fn the_200_m_dummy_is_in_rifle_range_from_the_firing_line() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
-        let range = kit::load(&roots, START_KIT_ID)
+        let ballistics = kit::load(&roots, START_KIT_ID)
             .expect("the shipped start kit loads")
-            .weapon
-            .range;
+            .rounds
+            .into_values()
+            .next()
+            .expect("the shipped start kit names a round");
+        let mut flight = searchlight_rules::Flight::fired(Vec3::ZERO, Vec3::Z, &ballistics);
+        while !flight.is_spent() {
+            flight = flight.step(&ballistics, 0.0, crate::test_support::DT);
+        }
+        let range = flight.position.z;
         let (_, markers) = shipped("proving_ground.glb");
         let spawn = markers.player_spawn.as_ref().expect("a firing line spawn");
         let far = markers

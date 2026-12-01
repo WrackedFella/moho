@@ -879,6 +879,7 @@ impl SearchlightGame {
                 ConsoleCommand::GodMode(GodModeArg::Set(on)) => self.god_mode = on,
                 ConsoleCommand::Fullscreen => self.flip_window_pending = true,
                 ConsoleCommand::ForceGrade(grade) => self.forced_grade = grade,
+                ConsoleCommand::Simple(_) | ConsoleCommand::RoundGravity(_) => {}
             }
         }
         if self.god_mode != before
@@ -2762,6 +2763,107 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_simple_starts_the_game_in_simple() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut settings, path) = settings_in(&dir);
+        settings.set_simple(true).unwrap();
+        let mut game = game().with_debug_settings(settings);
+
+        let command = game.command();
+
+        assert!(command.simple);
+        let (saved, _) = Prefs::load_from(&path);
+        assert_eq!(saved.debug_value("simple"), Some("1"));
+    }
+
+    #[test]
+    fn simple_typed_in_the_console_is_saved_and_the_gravity_scale_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut game = game().with_debug_settings(settings);
+
+        type_into_console(&game, "simple 1");
+        let on = game.command();
+        type_into_console(&game, "round_gravity 30");
+        game.command();
+
+        assert!(on.simple);
+        let (saved, _) = Prefs::load_from(&path);
+        assert_eq!(saved.debug_value("simple"), Some("1"));
+        assert_eq!(saved.debug_value("round_gravity"), None);
+    }
+
+    #[test]
+    fn the_gravity_scale_starts_at_1_and_both_levels_survive_a_restart() {
+        use searchlight_rules::GravityScale;
+
+        let scale = |value| GravityScale::new(value).expect("a valid gravity scale");
+        let mode = ArenaMode::new(arena_arena(), arena_config(), wave_tuning(1));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let at_launch = game.command();
+        type_into_console(&game, "simple 1");
+        type_into_console(&game, "round_gravity 30");
+        let set = game.command();
+        game.mode.sim_mut().kill_player();
+        assert!(game.sim().player_body().is_dead());
+
+        let restart = SearchlightCommand {
+            restart: true,
+            ..game.command()
+        };
+        tick_with(&mut game, &mut clock, &restart);
+        let after = game.command();
+
+        assert_eq!(at_launch.round_gravity, scale(1.0));
+        assert!(!at_launch.simple);
+        assert_eq!((set.simple, set.round_gravity), (true, scale(30.0)));
+        assert!(!game.sim().player_body().is_dead());
+        assert_eq!((after.simple, after.round_gravity), (true, scale(30.0)));
+    }
+
+    #[test]
+    fn a_refused_round_gravity_leaves_the_scale_as_it_was() {
+        use searchlight_rules::GravityScale;
+
+        let mut game = game();
+        type_into_console(&game, "round_gravity 30");
+        game.command();
+
+        type_into_console(&game, "round_gravity -1");
+        let after_negative = game.command();
+        type_into_console(&game, "round_gravity 2000");
+        let after_over = game.command();
+
+        let thirty = GravityScale::new(30.0).expect("30 is a valid gravity scale");
+        assert_eq!(after_negative.round_gravity, thirty);
+        assert_eq!(after_over.round_gravity, thirty);
+    }
+
+    #[test]
+    fn a_game_launched_again_starts_at_gravity_1_with_the_saved_simple() {
+        use searchlight_rules::GravityScale;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut first = game().with_debug_settings(settings);
+        type_into_console(&first, "simple 1");
+        type_into_console(&first, "round_gravity 30");
+        first.command();
+
+        let (prefs, _) = Prefs::load_from(&path);
+        let mut second = game().with_debug_settings(DebugSettings::new(prefs, path));
+        let command = second.command();
+
+        assert!(command.simple);
+        assert_eq!(
+            command.round_gravity,
+            GravityScale::new(1.0).expect("1 is a valid gravity scale")
+        );
+    }
+
+    #[test]
     fn tgm_saves_the_setting() {
         let dir = tempfile::tempdir().unwrap();
         let (settings, path) = settings_in(&dir);
@@ -4542,6 +4644,7 @@ mod presentation_tests {
                 leg_status: 10,
             })
             .hit(BodyPart::Head, 1),
+            point: Vec3::ZERO,
         };
 
         stage.react(&hit, None);
@@ -4648,6 +4751,7 @@ mod mutation_tests {
             target: 0,
             part: BodyPart::Head,
             report,
+            point: Vec3::ZERO,
         }
     }
 

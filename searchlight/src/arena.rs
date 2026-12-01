@@ -8,6 +8,7 @@ use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{WorldMesh, WorldMeshId};
+use searchlight_rules::FlightBounds;
 
 use crate::control::ControlAction;
 use crate::sim::{CAPSULE_RADIUS, STAND_HEIGHT};
@@ -248,6 +249,9 @@ pub struct Arena {
     pub nav_fallback: bool,
 }
 
+/// How far past the arena's meshes a round may fly before it is gone, in metres.
+pub const FLIGHT_MARGIN: f32 = 100.0;
+
 /// Extra metres of clearance on top of the capsule radius, so paths do not graze corners.
 const NAV_CLEARANCE: f32 = 0.1;
 
@@ -342,6 +346,11 @@ impl Arena {
             covers: positions(&markers.covers),
             controls,
         })
+    }
+
+    /// The box a round may fly in: the arena's meshes grown by [`FLIGHT_MARGIN`].
+    pub fn flight_bounds(&self) -> FlightBounds {
+        todo!("Arena::flight_bounds")
     }
 
     /// A physics world whose static colliders are this arena's meshes, tagged
@@ -1271,6 +1280,39 @@ mod tests {
         let hit = hit.expect("the box stops the ray");
         assert_eq!(SurfaceTag::try_from(hit.tag), Ok(SurfaceTag::World));
         assert!((hit.distance - 4.0).abs() < 1e-3, "{hit:?}");
+    }
+
+    #[test]
+    fn flight_bounds_enclose_every_mesh_with_the_margin() {
+        let tower = (Vec3::new(40.0, 0.0, -35.0), Vec3::new(42.0, 25.0, -33.0));
+        let pit = (Vec3::new(-50.0, -8.0, 20.0), Vec3::new(-45.0, 0.0, 28.0));
+        let arena = crate::test_support::arena_with(&[tower, pit], Vec3::ZERO, &[], &[]);
+
+        let bounds = arena.flight_bounds();
+
+        // The floor spans x and z in [-30, 30] and y in [-1, 0].
+        assert_eq!(
+            bounds.min,
+            Vec3::new(
+                -50.0 - FLIGHT_MARGIN,
+                -8.0 - FLIGHT_MARGIN,
+                -35.0 - FLIGHT_MARGIN
+            )
+        );
+        assert_eq!(
+            bounds.max,
+            Vec3::new(
+                42.0 + FLIGHT_MARGIN,
+                25.0 + FLIGHT_MARGIN,
+                30.0 + FLIGHT_MARGIN
+            )
+        );
+        assert_eq!(FLIGHT_MARGIN, 100.0);
+        for mesh in &arena.meshes {
+            for &[x, y, z] in mesh.positions() {
+                assert!(bounds.contains(Vec3::new(x, y, z)), "{x} {y} {z}");
+            }
+        }
     }
 }
 

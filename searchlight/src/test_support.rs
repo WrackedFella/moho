@@ -12,16 +12,16 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
-    MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
+    Ballistics, BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout,
+    Magazine, MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
 use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
-use crate::input::SearchlightAction;
+use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{Feedback, SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -106,6 +106,14 @@ pub(crate) fn mag(capacity: u32, rounds: u32) -> Magazine {
     .expect("test rounds fit the capacity")
 }
 
+/// How the `test_round` flies: the shipped ball round's numbers.
+pub(crate) fn test_round() -> Ballistics {
+    Ballistics {
+        muzzle_velocity: 940.0,
+        drag: 1.0,
+    }
+}
+
 /// A magazine of a well the `test` rifle does not take.
 pub(crate) fn foreign_mag(capacity: u32, rounds: u32) -> Magazine {
     let spec = MagazineSpec {
@@ -171,7 +179,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         move_settings: test_move_settings(),
         gravity: 18.0,
         character_body: SHIPPED_BODY,
-        range: 100.0,
+        rounds: BTreeMap::from([(ItemId::new("test_round"), test_round())]),
         damage: 30,
         cooldown_ticks: 3,
         reload_ticks: 10,
@@ -238,7 +246,22 @@ pub(crate) fn arena_with_controls(
     route: &[Vec3],
     controls: &[(Vec3, Vec3)],
 ) -> Arc<Arena> {
-    let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+    arena_on_floor(30.0, boxes, player, enemies, route, controls)
+}
+
+/// Like [`arena_with_controls`] on a floor `2 * half_size` metres square, top at y = 0.
+pub(crate) fn arena_on_floor(
+    half_size: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[(Vec3, Vec3)],
+) -> Arc<Arena> {
+    let floor = (
+        Vec3::new(-half_size, -1.0, -half_size),
+        Vec3::new(half_size, 0.0, half_size),
+    );
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
         .chain(boxes)
         .map(|&(min, max)| box_mesh(min, max))
@@ -320,4 +343,79 @@ pub(crate) fn press(map: &mut ActionMap<SearchlightAction>, action: SearchlightA
         Input::Mouse(button) => map.mouse_button(button, true),
         Input::Pad(_) => panic!("the first default binding of {action:?} is a pad input"),
     }
+}
+
+/// The most ticks [`run_until_hit`] and [`run_until_settled`] wait after the script.
+const FLIGHT_CAP: usize = 600;
+
+/// The command that follows `script`: nothing pressed, the host levels of its last command.
+fn after(script: &[SearchlightCommand]) -> SearchlightCommand {
+    let last = script.last().copied().unwrap_or_default();
+    SearchlightCommand {
+        god_mode: last.god_mode,
+        forced_grade: last.forced_grade,
+        simple: last.simple,
+        round_gravity: last.round_gravity,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// One tick of `sim` under `command`, and the feedback it produced.
+fn tick_and_drain(sim: &mut SearchlightSim, command: &SearchlightCommand) -> Vec<Feedback> {
+    sim.tick(command, DT);
+    sim.drain_feedback()
+}
+
+/// Ticks `sim` once per command in `script`, then on with idle commands that carry the last
+/// command's host levels until a hit has been reported, and returns the feedback of every tick.
+///
+/// # Panics
+/// If no hit is reported within `FLIGHT_CAP` ticks after the script.
+pub(crate) fn run_until_hit(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+) -> Vec<Vec<Feedback>> {
+    let mut ticks: Vec<Vec<Feedback>> = script
+        .iter()
+        .map(|command| tick_and_drain(sim, command))
+        .collect();
+    let idle = after(script);
+    for waited in 0..=FLIGHT_CAP {
+        if ticks
+            .iter()
+            .flatten()
+            .any(|feedback| matches!(feedback, Feedback::Hit { .. }))
+        {
+            return ticks;
+        }
+        if waited < FLIGHT_CAP {
+            ticks.push(tick_and_drain(sim, &idle));
+        }
+    }
+    panic!("no hit within {FLIGHT_CAP} ticks after the script: {ticks:?}");
+}
+
+/// Ticks `sim` once per command in `script`, then on with idle commands that carry the last
+/// command's host levels until no round is in flight, and returns the feedback of every tick.
+///
+/// # Panics
+/// If a round is still in flight `FLIGHT_CAP` ticks after the script.
+pub(crate) fn run_until_settled(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+) -> Vec<Vec<Feedback>> {
+    let mut ticks: Vec<Vec<Feedback>> = script
+        .iter()
+        .map(|command| tick_and_drain(sim, command))
+        .collect();
+    let idle = after(script);
+    for waited in 0..=FLIGHT_CAP {
+        if sim.rounds_in_flight().is_empty() {
+            return ticks;
+        }
+        if waited < FLIGHT_CAP {
+            ticks.push(tick_and_drain(sim, &idle));
+        }
+    }
+    panic!("a round is still in flight {FLIGHT_CAP} ticks after the script");
 }
