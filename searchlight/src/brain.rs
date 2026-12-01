@@ -74,6 +74,8 @@ pub struct EnemyTuning {
     pub cover_range: f32,
     /// Ticks a running-to-cover enemy tries before it gives up and fights where it is.
     pub cover_ticks: u32,
+    /// Ticks a running-to-cover enemy may go without moving before it gives up and fights.
+    pub cover_stall_ticks: u32,
     /// Ticks a chasing enemy tries before it returns to its patrol.
     pub chase_ticks: u32,
     /// Metres above a cover marker at which the player must be unable to see the enemy.
@@ -106,6 +108,7 @@ impl Default for EnemyTuning {
             fire_cone: 0.1,
             cover_range: 15.0,
             cover_ticks: 240,
+            cover_stall_ticks: 60,
             chase_ticks: 600,
             cover_hide_height: 0.9,
             near_miss_radius: 1.5,
@@ -153,6 +156,10 @@ pub enum Brain {
         last_seen: Vec3,
         /// Ticks spent running, this one included.
         ticks: u32,
+        /// Where the enemy last made progress.
+        anchor: Vec3,
+        /// Ticks since it moved more than the stall radius from `anchor`.
+        stalled: u32,
     },
     Chase {
         next: usize,
@@ -299,6 +306,8 @@ impl Tick<'_> {
         offer: CoverOffer,
         last_seen: Vec3,
         ticks: u32,
+        anchor: Vec3,
+        stalled: u32,
     ) -> (Brain, Intent) {
         let target = self.percept.target;
         if ticks >= self.tuning.cover_ticks {
@@ -312,6 +321,8 @@ impl Tick<'_> {
             offer,
             last_seen,
             ticks: ticks + 1,
+            anchor,
+            stalled,
         };
         (brain, self.walk_to(offer.position, 1.0))
     }
@@ -327,7 +338,7 @@ impl Brain {
     }
 
     /// Coming under fire reveals the shooter; a brain not yet in cover takes an offered point.
-    fn react_to_fire(&mut self, shooter: Vec3, offer: Option<CoverOffer>) {
+    fn react_to_fire(&mut self, shooter: Vec3, position: Vec3, offer: Option<CoverOffer>) {
         match (*self, offer) {
             (
                 Self::Patrol { next }
@@ -342,6 +353,8 @@ impl Brain {
                     offer,
                     last_seen: shooter,
                     ticks: 0,
+                    anchor: position,
+                    stalled: 0,
                 };
             }
             (Self::Patrol { next } | Self::Chase { next, .. }, None) => {
@@ -374,7 +387,7 @@ impl Brain {
         dt: f32,
     ) -> Intent {
         if let Some(shooter) = percept.under_fire {
-            self.react_to_fire(shooter, percept.offer);
+            self.react_to_fire(shooter, percept.position, percept.offer);
         }
         if let Some(alert) = percept.alert {
             match self {
@@ -418,7 +431,9 @@ impl Brain {
                 offer,
                 last_seen,
                 ticks,
-            } => tick.cover(next, offer, last_seen, ticks),
+                anchor,
+                stalled,
+            } => tick.cover(next, offer, last_seen, ticks, anchor, stalled),
             Self::Engage {
                 next,
                 seen_ticks,
@@ -504,6 +519,7 @@ mod tests {
             fire_cone: 0.1,
             cover_range: 10.0,
             cover_ticks: 5,
+            cover_stall_ticks: 100,
             chase_ticks: 7,
             cover_hide_height: 0.9,
             near_miss_radius: 1.5,
@@ -835,6 +851,8 @@ mod tests {
             offer,
             last_seen: Vec3::ZERO,
             ticks: 0,
+            anchor: Vec3::ZERO,
+            stalled: 0,
         }
     }
 
@@ -1613,6 +1631,8 @@ mod tests {
             offer: far_offer(),
             last_seen: Vec3::ZERO,
             ticks: tuning().cover_ticks,
+            anchor: Vec3::ZERO,
+            stalled: 0,
         };
 
         for start in [arrived, timed_out] {
@@ -1644,5 +1664,109 @@ mod tests {
                 "rise {rise}: {intent:?}"
             );
         }
+    }
+
+    const STALL_TICKS: u32 = 4;
+
+    /// A tuning that lets a runner stall for `STALL_TICKS` ticks and never times out first.
+    fn stalling_tuning() -> EnemyTuning {
+        EnemyTuning {
+            cover_ticks: 1000,
+            cover_stall_ticks: STALL_TICKS,
+            ..tuning()
+        }
+    }
+
+    /// Thinks once per position, the enemy standing there, with no target in sight.
+    fn think_at(brain: &mut Brain, steer: &dyn Fn(Vec3) -> Option<Vec3>, xs: &[f32]) {
+        let route = square();
+        let tuning = stalling_tuning();
+        for &x in xs {
+            let percept = at(Vec3::new(x, 0.0, 0.0), None);
+            brain.think(&route, &percept, &tuning, steer, DT);
+        }
+    }
+
+    #[test]
+    fn a_running_enemy_turns_toward_the_steered_corner_not_the_cover() {
+        let cover = offer_at(4, bearing(0.0, 10.0));
+        let corner = bearing(0.8, 5.0);
+        let around = |_: Vec3| Some(corner);
+        let mut brain = running_to(cover);
+        let route = square();
+
+        let intent = brain.think(&route, &at_origin(0.0, None), &tuning(), &around, DT);
+
+        assert!(matches!(brain, Brain::Cover { .. }), "{brain:?}");
+        assert!(intent.forward > 0.0, "{intent:?}");
+        assert!(
+            intent.yaw_delta > 0.0,
+            "it should turn to the corner, not face the cover dead ahead: {intent:?}"
+        );
+    }
+
+    #[test]
+    fn a_running_enemy_that_stalls_gives_up_and_engages() {
+        let mut brain = running_to(far_offer());
+
+        think_at(&mut brain, &straight, &[0.0; (STALL_TICKS - 1) as usize]);
+        let before = brain;
+        think_at(&mut brain, &straight, &[0.0]);
+
+        assert!(matches!(before, Brain::Cover { .. }), "{before:?}");
+        assert!(
+            matches!(brain, Brain::Engage { held: None, .. }),
+            "{brain:?}"
+        );
+    }
+
+    #[test]
+    fn moving_less_than_the_stall_radius_counts_as_stalled() {
+        for step in [0.2, 0.25] {
+            let mut brain = running_to(far_offer());
+
+            think_at(&mut brain, &straight, &[step; STALL_TICKS as usize]);
+
+            assert!(
+                matches!(brain, Brain::Engage { held: None, .. }),
+                "moved {step} m: {brain:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn moving_past_it_resets_the_count() {
+        let mut brain = running_to(far_offer());
+        let held = (STALL_TICKS - 1) as usize;
+
+        think_at(&mut brain, &straight, &vec![0.0; held]);
+        think_at(&mut brain, &straight, &[0.3]);
+        think_at(&mut brain, &straight, &vec![0.3; held]);
+        let before = brain;
+        think_at(&mut brain, &straight, &[0.3]);
+
+        assert!(matches!(before, Brain::Cover { .. }), "{before:?}");
+        assert!(
+            matches!(brain, Brain::Engage { held: None, .. }),
+            "{brain:?}"
+        );
+    }
+
+    #[test]
+    fn a_lost_route_gives_up_the_cover() {
+        let no_route = |_: Vec3| None;
+        let mut brain = running_to(far_offer());
+
+        let intent = {
+            let route = square();
+            brain.think(&route, &at_origin(0.0, None), &tuning(), &no_route, DT)
+        };
+
+        assert!(
+            matches!(brain, Brain::Engage { held: None, .. }),
+            "{brain:?}"
+        );
+        assert_eq!(brain.claim(), None);
+        assert_eq!(intent.forward, 0.0, "{intent:?}");
     }
 }
