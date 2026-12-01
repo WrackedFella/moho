@@ -193,8 +193,7 @@ mod tests {
         assert!((far_away - NEAR / 1_000_000.0).abs() < 1e-12, "{far_away}");
     }
 
-    // `debug_assert!` carries these checks, and nextest runs debug builds. The expected text
-    // is the message the asserts must carry, so the stub's `todo!` does not satisfy them.
+    // `debug_assert!` carries these checks, and nextest runs debug builds.
     #[test]
     #[should_panic(expected = "near plane must be positive")]
     fn a_zero_near_plane_is_refused() {

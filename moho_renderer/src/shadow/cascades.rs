@@ -97,6 +97,8 @@ pub(super) fn slice_sphere(near: f32, far: f32, corner_slope: f32) -> (f32, f32)
 pub(super) struct CascadeFit {
     pub(super) view_proj: Mat4,
     pub(super) texel_world: f32,
+    /// Metres the orthographic depth 0..1 spans.
+    pub(super) depth_range: f32,
 }
 
 /// Fit an orthographic light view around the sphere (`centre`, `radius`); `light_dir` points
@@ -105,14 +107,8 @@ pub(super) fn fit_cascade(light_dir: Vec3, centre: Vec3, radius: f32, map_size: 
     let light_dir = light_dir.normalize();
     let light_pos = centre + light_dir * (radius + CASTER_REACH);
     let light_view = look_at_mat4(light_pos, centre, light_up(light_dir));
-    let light_proj = orthographic(
-        -radius,
-        radius,
-        -radius,
-        radius,
-        0.0,
-        2.0 * radius + CASTER_REACH,
-    );
+    let depth_range = 2.0 * radius + CASTER_REACH;
+    let light_proj = orthographic(-radius, radius, -radius, radius, 0.0, depth_range);
     let texel_world = 2.0 * radius / map_size as f32;
 
     // Snap the world origin to the texel grid so the map doesn't shimmer as the camera moves.
@@ -126,6 +122,7 @@ pub(super) fn fit_cascade(light_dir: Vec3, centre: Vec3, radius: f32, map_size: 
     CascadeFit {
         view_proj: light_proj * snap * light_view,
         texel_world,
+        depth_range,
     }
 }
 
@@ -225,6 +222,34 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn depth_range_spans_the_cascade_depth(
+            light in above_horizon(),
+            centre in any_position(),
+            radius in 1.0f32..400.0,
+            fraction in 0.0f32..1.0,
+        ) {
+            let fit = fit_cascade(light, centre, radius, map_size());
+            let near_plane_point = centre + light * (radius + CASTER_REACH);
+            let metres = fraction * fit.depth_range;
+
+            let clip = fit
+                .view_proj
+                .project_point3(near_plane_point - light * metres);
+
+            prop_assert!(
+                fit.depth_range.is_finite() && fit.depth_range > 0.0,
+                "depth range {}",
+                fit.depth_range
+            );
+            prop_assert!(
+                (clip.z - metres / fit.depth_range).abs() < 1e-4,
+                "{metres} m maps to depth {}, expected {}",
+                clip.z,
+                metres / fit.depth_range
+            );
+        }
+
         #[test]
         fn splits_rise_and_end_at_the_shadow_distance(near in 0.01f32..1.0, far in splits_far()) {
             let splits = practical_splits::<4>(near, far);
@@ -326,6 +351,19 @@ mod tests {
                     prop_assert!((axis - axis.round()).abs() < 0.05, "cascade {i} texel coordinate {axis}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn depth_range_is_twice_the_radius_plus_caster_reach() {
+        for radius in [1.0f32, 12.5, 80.0, 400.0] {
+            let fit = fit_cascade(Vec3::Y, Vec3::ZERO, radius, map_size());
+
+            assert_eq!(
+                fit.depth_range,
+                2.0 * radius + CASTER_REACH,
+                "radius {radius}"
+            );
         }
     }
 
