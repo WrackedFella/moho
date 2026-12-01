@@ -242,7 +242,7 @@ impl PhysicsWorld {
         self.rest_slope = slope;
     }
 
-    /// The steepest ground, radians from level, on which loose objects are braked to rest.
+    /// The current rest slope; see [`Self::set_rest_slope`].
     pub fn rest_slope(&self) -> f32 {
         self.rest_slope
     }
