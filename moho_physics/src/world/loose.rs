@@ -1802,4 +1802,110 @@ mod tests {
         assert!(state.asleep, "still rolling on the box, {state:?}");
         assert!(state.position.z < 1.9, "it rolled off the box, {state:?}");
     }
+
+    #[test]
+    fn an_extreme_rest_slope_stops_a_roll_without_reversing_or_blowing_up() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(f32::from_bits(std::f32::consts::FRAC_PI_2.to_bits() - 1));
+        let id = settled_then_rolling(&mut world, 2.0);
+        let mut previous = read(&world, id).linear_velocity.z;
+
+        for tick in 1..=300 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(
+                state.position.is_finite()
+                    && state.linear_velocity.is_finite()
+                    && state.angular_velocity.is_finite(),
+                "tick {tick}: non-finite state {state:?}"
+            );
+            let now = state.linear_velocity.z;
+            assert!(
+                previous * now >= 0.0 || now.abs() < 1e-3,
+                "tick {tick}: the roll reversed from {previous} to {now}"
+            );
+            previous = now;
+        }
+
+        let state = read(&world, id);
+        assert!(state.asleep, "still awake, {state:?}");
+    }
+
+    #[test]
+    fn a_yawed_capsule_is_held_on_a_gentle_slope() {
+        let degrees = 4.9f32;
+        let angle = degrees.to_radians();
+        let mut world = slope_world(degrees);
+        let base = lying_across_slope(CAPSULE, degrees);
+        let normal = Vec3::new(0.0, angle.cos(), -angle.sin());
+        let spawn = LooseSpawn {
+            rotation: Quat::from_axis_angle(normal, 30.0f32.to_radians()) * base.rotation,
+            ..base
+        };
+        let id = world.spawn_loose(&spawn);
+
+        run(&mut world, 270);
+
+        let state = read(&world, id);
+        let moved = (state.position - spawn.position).length();
+        assert!(
+            moved < 0.02 && state.asleep,
+            "moved {moved}, asleep {}",
+            state.asleep
+        );
+    }
+
+    #[test]
+    fn braking_one_capsule_never_wakes_a_sleeping_one() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let sleeper = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.04, -5.0),
+            ..rolling_capsule(0.0, 0.0)
+        });
+        run(&mut world, 200);
+        assert!(
+            read(&world, sleeper).asleep,
+            "the first capsule never slept"
+        );
+        let before = read(&world, sleeper);
+
+        let roller = settled_then_rolling(&mut world, 2.0);
+        run(&mut world, 240);
+
+        let after = read(&world, sleeper);
+        assert!(after.asleep, "the sleeping capsule was woken");
+        assert_eq!(bits(&before), bits(&after));
+        assert!(
+            ground_speed(&world, roller) <= 0.01,
+            "the second capsule never stopped"
+        );
+    }
+
+    #[test]
+    fn removing_a_rolling_object_leaves_the_brake_working_on_the_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let removed = settled_then_rolling(&mut world, 2.0);
+        let kept = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(1.0, 0.04, 0.0),
+            ..rolling_capsule(0.0, 0.0)
+        });
+        run(&mut world, 10);
+        let handle = world.loose_body(kept);
+        world.rigid_body_set[handle].set_linvel(Vec3::new(0.0, 0.0, 2.0), true);
+        world.rigid_body_set[handle].set_angvel(Vec3::new(2.0 / 0.04, 0.0, 0.0), true);
+        let start_z = read(&world, kept).position.z;
+        run(&mut world, 10);
+
+        world.remove_loose(removed).expect("the object is alive");
+        run(&mut world, 10);
+        run(&mut world, 240);
+
+        let state = read(&world, kept);
+        assert!(
+            state.position.z - start_z <= 1.5,
+            "the remaining capsule rolled {} m",
+            state.position.z - start_z
+        );
+        assert!(ground_speed(&world, kept) <= 0.01, "{state:?}");
+    }
 }
