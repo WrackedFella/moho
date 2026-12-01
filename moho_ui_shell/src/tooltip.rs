@@ -11,7 +11,7 @@ pub struct Tooltip {
     pub parts: Vec<TooltipPart>,
 }
 
-/// One part of a tooltip, drawn top to bottom; more kinds may be added.
+/// One part of a tooltip, drawn top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum TooltipPart {
