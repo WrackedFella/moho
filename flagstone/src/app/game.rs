@@ -292,30 +292,27 @@ impl App {
     }
 
     /// Autosaves with the renderer's lights, queued ones included, logging a failure.
-    /// Returns whether the save succeeded.
+    /// A success clears the schedule; a failure makes it wait a full interval, so a full
+    /// disk is not retried every frame.
     fn autosave(
         &mut self,
         clock: &moho_app::GameClock,
         renderer: Option<&mut (dyn moho_renderer::RendererBackend + 'static)>,
-    ) -> bool {
+    ) {
         let lights = renderer.map_or_else(Vec::new, |r| {
             self.apply_pending_render(r);
             r.all_lights_as_descs()
         });
         match self.auto_save_on_shutdown(clock, &lights) {
-            Ok(()) => {
-                self.autosave_schedule.saved();
-                true
-            }
+            Ok(()) => self.autosave_schedule.saved(),
             Err(e) => {
                 tracing::warn!(error = %e, "Failed to auto-save");
-                false
+                self.autosave_schedule.save_failed();
             }
         }
     }
 
-    /// Autosaves an edited world once its interval has passed. A failure waits a full
-    /// interval before the next try, so a full disk is not retried every frame.
+    /// Autosaves an edited world once its interval has passed.
     fn autosave_when_due(
         &mut self,
         clock: &moho_app::GameClock,
@@ -324,9 +321,7 @@ impl App {
         if !self.autosave_schedule.due() {
             return;
         }
-        if !self.autosave(clock, renderer) {
-            self.autosave_schedule.save_failed();
-        }
+        self.autosave(clock, renderer);
     }
 
     fn handle_window_event(&mut self, ctx: &mut moho_app::EventContext<'_>, event: WindowEvent) {
