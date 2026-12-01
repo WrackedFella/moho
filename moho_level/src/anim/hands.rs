@@ -261,6 +261,59 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_wrist_goal_on_the_shoulder_or_at_full_extension_keeps_finite_nodes_and_lengths() {
+        let (model, clip) = rig();
+        let shoulder = origin(&clip, LEFT.upper);
+        let grip_offset = origin(&clip, LEFT.grip) - origin(&clip, LEFT.hand);
+        let (upper, lower) = (
+            length(&clip, LEFT.upper, LEFT.lower),
+            length(&clip, LEFT.lower, LEFT.hand),
+        );
+        let along = Vec3::new(1.0, -1.0, 0.5).normalize();
+        let cases = [
+            ("on the shoulder", shoulder, (upper - lower).abs()),
+            (
+                "at full extension",
+                shoulder + along * (upper + lower),
+                upper + lower,
+            ),
+        ];
+
+        for (what, wrist_goal, wrist_distance) in cases {
+            let goal = wrist_goal + grip_offset;
+            let target = HandTarget {
+                anchor: CHEST,
+                offset: Affine3A::from_translation(goal - origin(&clip, CHEST)),
+            };
+
+            let held = grip(&model, clip.clone(), &arms(), [Some(target), None], 1.0);
+
+            for node in held.nodes() {
+                assert!(
+                    node.to_cols_array().iter().all(|v| v.is_finite()),
+                    "{what}: {node:?}"
+                );
+            }
+            for (parent, child) in [
+                (LEFT.upper, LEFT.lower),
+                (LEFT.lower, LEFT.hand),
+                (LEFT.hand, LEFT.grip),
+            ] {
+                let (was, is) = (length(&clip, parent, child), length(&held, parent, child));
+                assert!(
+                    (was - is).abs() <= 1e-3,
+                    "{what}: {parent}->{child}: {was} != {is}"
+                );
+            }
+            let at = length(&held, LEFT.upper, LEFT.hand);
+            assert!(
+                (at - wrist_distance).abs() <= 1e-3,
+                "{what}: the wrist is {at} from the shoulder, not {wrist_distance}"
+            );
+        }
+    }
+
     /// The part of the elbow's offset from the shoulder that is off the shoulder-to-wrist line.
     fn bend_of(pose: &Pose, arm: Arm) -> Vec3 {
         let shoulder = origin(pose, arm.upper);

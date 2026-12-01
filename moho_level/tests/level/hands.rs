@@ -669,3 +669,205 @@ fn a_straight_left_arm_bends_its_elbow_down_to_reach_a_target() {
         bend.normalize()
     );
 }
+
+#[test]
+fn a_target_on_one_hand_leaves_every_node_of_the_other_arm_bit_equal() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 25);
+    let clip = unheld.pose(&model);
+    let left = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY),
+    );
+    let right = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+
+    let right_only = holding(&unheld, arms, None, Some(right), 1.0).pose(&model);
+    let left_only = holding(&unheld, arms, Some(left), None, 1.0).pose(&model);
+
+    assert_arm_bit_equal(
+        &right_only,
+        &clip,
+        arms.left,
+        "left, with only a right target",
+    );
+    assert_arm_bit_equal(
+        &left_only,
+        &clip,
+        arms.right,
+        "right, with only a left target",
+    );
+    assert_meets(
+        &right_only,
+        arms.right.grip,
+        resolved(&clip, &right),
+        "right",
+    );
+    assert_meets(&left_only, arms.left.grip, resolved(&clip, &left), "left");
+}
+
+#[test]
+fn a_target_anchored_inside_the_other_arm_leaves_that_arm_bit_equal() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let unheld = walking(&model, 0);
+    let clip = unheld.pose(&model);
+    let right = anchored(
+        &clip,
+        arms.left.hand,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+    let left = anchored(
+        &clip,
+        arms.right.grip,
+        near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY),
+    );
+
+    let right_only = holding(&unheld, arms, None, Some(right), 1.0).pose(&model);
+    let left_only = holding(&unheld, arms, Some(left), None, 1.0).pose(&model);
+
+    assert_arm_bit_equal(
+        &right_only,
+        &clip,
+        arms.left,
+        "left hand anchors the right target",
+    );
+    assert_meets(
+        &right_only,
+        arms.right.grip,
+        resolved(&clip, &right),
+        "right",
+    );
+    assert_arm_bit_equal(
+        &left_only,
+        &clip,
+        arms.right,
+        "right grip anchors the left target",
+    );
+    assert_meets(&left_only, arms.left.grip, resolved(&clip, &left), "left");
+}
+
+#[test]
+fn animators_differing_in_hand_weight_a_target_or_the_arms_compare_unequal() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 0);
+    let clip = unheld.pose(&model);
+    let left = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.left, LEFT_DELTA, Quat::IDENTITY),
+    );
+    let right = anchored(
+        &clip,
+        spine,
+        near_shoulder(&clip, arms.right, RIGHT_DELTA, Quat::IDENTITY),
+    );
+    let nudged = HandTarget {
+        offset: right.offset * Affine3A::from_translation(Vec3::new(0.0, 0.01, 0.0)),
+        ..right
+    };
+    let base = holding(&unheld, arms, Some(left), Some(right), 1.0);
+    let mut other_arms = base.clone();
+    other_arms.set_arms(Some(Arms {
+        left: arms.right,
+        right: arms.left,
+    }));
+    let mut no_arms = base.clone();
+    no_arms.set_arms(None);
+
+    assert_eq!(base, base.clone());
+    assert_ne!(base, holding(&unheld, arms, Some(left), Some(right), 0.5));
+    assert_ne!(base, holding(&unheld, arms, Some(left), None, 1.0));
+    assert_ne!(base, holding(&unheld, arms, Some(left), Some(nudged), 1.0));
+    assert_ne!(base, holding(&unheld, arms, Some(right), Some(left), 1.0));
+    assert_ne!(base, other_arms);
+    assert_ne!(base, no_arms);
+}
+
+#[test]
+fn a_clone_taken_mid_run_poses_bit_equal_to_the_original_continuing() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let target = |lift: f32| HandTarget {
+        anchor: spine,
+        offset: Affine3A::from_translation(Vec3::new(-0.05, 0.15 - lift, 0.2)),
+    };
+    let mut original = walking(&model, 0);
+    original.set_arms(Some(arms));
+    for tick in 0..20 {
+        original.advance(&model, TICK);
+        original.set_hand_targets(Some(target(0.001 * tick as f32)), None);
+        original.set_hand_weight(0.75);
+    }
+
+    let mut restored = original.clone();
+
+    assert_eq!(restored, original);
+    assert_eq!(restored.hand_targets(), original.hand_targets());
+    assert_eq!(restored.hand_weight(), 0.75);
+    for tick in 0..30 {
+        for animator in [&mut original, &mut restored] {
+            animator.advance(&model, TICK);
+            if tick == 10 {
+                animator.set_hand_targets(Some(target(0.02)), Some(target(0.0)));
+            }
+        }
+        assert_eq!(
+            pose_bits(&original.pose(&model)),
+            pose_bits(&restored.pose(&model)),
+            "tick {tick}"
+        );
+    }
+    assert_eq!(restored, original);
+}
+
+#[test]
+fn a_half_turn_target_at_half_weight_lands_the_grip_halfway_and_a_quarter_turn_on() {
+    let (_dir, model) = load();
+    let arms = arms_for(&model);
+    let spine = node_named(&model, "spine_01");
+    let unheld = walking(&model, 0);
+    let clip = unheld.pose(&model);
+    let half_turn = Quat::from_rotation_y(std::f32::consts::PI);
+    let left = near_shoulder(&clip, arms.left, LEFT_DELTA, half_turn);
+    let right = near_shoulder(&clip, arms.right, RIGHT_DELTA, half_turn);
+    let held = holding(
+        &unheld,
+        arms,
+        Some(anchored(&clip, spine, left)),
+        Some(anchored(&clip, spine, right)),
+        0.5,
+    );
+
+    let pose = held.pose(&model);
+
+    for node in pose.nodes() {
+        assert!(
+            node.to_cols_array().iter().all(|v| v.is_finite()),
+            "{node:?}"
+        );
+    }
+    for (arm, goal, what) in [(arms.left, left, "left"), (arms.right, right, "right")] {
+        let halfway = origin(&clip, arm.grip).lerp(Vec3::from(goal.translation), 0.5);
+        assert!(
+            origin(&pose, arm.grip).distance(halfway) <= TOLERANCE,
+            "{what}: grip {} is not halfway at {halfway}",
+            origin(&pose, arm.grip)
+        );
+        let turned = angle_between(rotation(&pose, arm.grip), rotation(&clip, arm.grip));
+        assert!(
+            (turned - std::f32::consts::FRAC_PI_2).abs() <= TOLERANCE,
+            "{what}: the grip turned {turned} rad, not a quarter turn"
+        );
+        assert_arm_lengths_kept(&clip, &pose, arm, what);
+    }
+}
