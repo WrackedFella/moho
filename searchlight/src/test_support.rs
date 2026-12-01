@@ -184,7 +184,7 @@ pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
     SimConfig {
         move_settings: test_move_settings(),
         sprint_speed: 7.0,
-        backpedal_speed: 2.0,
+        backpedal_speed: 2.3,
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds: BTreeMap::from([(

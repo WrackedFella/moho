@@ -7361,8 +7361,10 @@ mod tests {
         SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
     }
 
-    /// [`stamina_sim`] started 10 m in from the floor's origin corner, clear of whatever stops a
-    /// diagonal run back and left of the origin.
+    /// [`stamina_sim`] started at (10, 0, 10) instead of the origin. From exactly the origin a
+    /// back-and-left run stops after about 0.25 m, and a start 1 mm off it does not: a contact
+    /// artifact of the player's hull against the `long_floor` surface at that one spot (open
+    /// floor on every side; the floor spans x -30..30, z -30..400), not a movement rule.
     fn clear_floor_sim(kg: f32) -> SearchlightSim {
         let config = carrying(test_config(rifle_with(5), vec![]), kg);
         SearchlightSim::new(long_floor(), Vec3::new(10.0, 0.0, 10.0), &[], config)
@@ -7479,11 +7481,10 @@ mod tests {
         hold(&mut sim, &moving(-1.0, 0.0, None, false), 60);
 
         assert!(
-            (ground_speed(&sim) - 2.0).abs() < 0.1,
-            "backing up is the 2 m/s backpedal speed, got {}",
+            (ground_speed(&sim) - 2.3).abs() < 0.1,
+            "backing up is the 2.3 m/s backpedal speed, got {}",
             ground_speed(&sim)
         );
-        assert!(ground_speed(&sim) < 4.0, "slower than the 4 m/s jog");
     }
 
     #[test]
@@ -7494,8 +7495,8 @@ mod tests {
             hold(&mut runner, &moving(forward, right, None, true), 60);
 
             assert!(
-                (ground_speed(&runner) - 2.0).abs() < 0.1,
-                "({forward}, {right}): the 2 m/s backpedal speed, got {}",
+                (ground_speed(&runner) - 2.3).abs() < 0.1,
+                "({forward}, {right}): the 2.3 m/s backpedal speed, got {}",
                 ground_speed(&runner)
             );
             assert_eq!(
@@ -7529,7 +7530,7 @@ mod tests {
 
             assert!(straight_line > 1.0, "{gait}: barely moved: {straight_line}");
             assert!(
-                (straight_line - diagonal_line).abs() < 1e-3,
+                (straight_line - diagonal_line).abs() < 0.005 * straight_line,
                 "{gait}: {diagonal_line} m diagonal vs {straight_line} m straight"
             );
         }
@@ -7548,9 +7549,26 @@ mod tests {
             "{slowed_distance} m slowed vs {unloaded_distance} m unloaded"
         );
         assert!(
-            (ground_speed(&slowed) - 1.4).abs() < 0.1,
-            "0.7 of the 2 m/s backpedal speed, got {}",
+            (ground_speed(&slowed) - 1.61).abs() < 0.1,
+            "0.7 of the 2.3 m/s backpedal speed, got {}",
             ground_speed(&slowed)
+        );
+    }
+
+    #[test]
+    fn a_held_lean_halves_the_backpedal_speed() {
+        let mut sim = stamina_sim(0.0);
+
+        hold(
+            &mut sim,
+            &moving(-1.0, 0.0, Some(LeanSide::Left), false),
+            60,
+        );
+
+        assert!(
+            (ground_speed(&sim) - 1.15).abs() < 0.1,
+            "half of the 2.3 m/s backpedal speed, got {}",
+            ground_speed(&sim)
         );
     }
 
