@@ -58,7 +58,7 @@ flowchart LR
 
 `SearchlightSim` holds no renderer, audio or UI handle, so it runs under `moho_app::HeadlessLoop`.
 `Feedback` is the only output: `SearchlightSim::tick` queues it, the game drains it
-(`drain_feedback`) and reacts. `TICK_HZ` is 60. The rifle's numbers (damage, cooldown, reload, charge, range, magazine size) load from
+(`drain_feedback`) and reacts. `TICK_HZ` is 60. The rifle's numbers (damage, cooldown, reload, charge, magazine size) load from
 `content/items.toml` and the `start` kit in `content/kits.toml`, then the mods listed in prefs (`mods/<name>/…`), at start ([content format](../reference/content-format.md)); a load failure
 exits the binary. `tuning::tuning` combines them with the numbers still set in code (speeds, body
 profile, `EnemyTuning`, the player part enemies aim at) as a `SimConfig`.
@@ -155,8 +155,9 @@ bearing and off cooldown. Aim error comes from the `searchlight.enemy_spread` `S
 
 An enemy is put under fire by a non-lethal hit, or by near misses. Every player shot that
 passes within `EnemyTuning::near_miss_radius` of a living enemy's capsule centre
-(`shot::passes_within`, on the segment from the eye to the strike point or the rifle's range)
-counts a near miss on that enemy, except the enemy the shot hit. When the count reaches
+(`shot::passes_within`, on each tick's segment of the round up to its strike point, or on
+the whole ray under Simple) counts a near miss on that enemy once per round, except the
+enemy the segment hit. When the count reaches
 `Grade::near_misses_to_cover` (`None` for a rookie, so only a hit moves it) the count resets and
 the enemy is under fire. The sim then records the player's position on
 that enemy (`Target::under_fire`) and, from the `Arena` cover points, asks `cover::offer` for a
