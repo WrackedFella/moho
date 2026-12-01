@@ -9,8 +9,11 @@
 #     -> one JSON dispatch per line: {label, cards, runs, devflow_ref, intake_only, why}
 #
 # Rules:
+# - Open PRs into claude-skills `main` are releases (`release/*` from `dev`) and hotfixes
+#   (claude-skills D0079); PRs into `dev` are never read, so the batch is evaluated once.
 # - A PR is queued when it is not a draft, its `eval:` label is smoke or standard, and its
 #   head has no set yet (label `q<pr>-<head7>`). `eval:full` is never run unattended.
+# - A PR labelled `hotfix` runs the smoke set whatever its tier above none (D0079).
 # - Each set is a pair in the same night (D0069): the treatment at the PR head and a control
 #   at its base (`-ctl`), both pinned by SHA.
 # - Mode (D0070): `Eval intent: intake` runs the standard set with intake_only;
@@ -41,17 +44,17 @@ plan() {
             elif i == "cost" then {cards: ($smoke + "," + $heavy), runs: 2, intake_only: false, weight: "standard"}
             elif t == "standard" then {cards: $standard, runs: 2, intake_only: false, weight: "standard"}
             else {cards: $smoke, runs: 1, intake_only: false, weight: "smoke"} end;
-        [ .[] | select(.draft | not) | . + {tier: tier, intent: intent}
-          | select(.tier == "smoke" or .tier == "standard")
+        [ .[] | select(.draft | not) | . + {tier: tier, intent: intent, hotfix: (.labels | index("hotfix") != null)}
+          | select(.tier == "smoke" or .tier == "standard" or (.hotfix and .tier == "full"))
           | . + {label: "q\(.number)-\(.head[0:7])"}
           | select(.label as $l | $done | index($l) | not)
-          | . + set(.tier; .intent) ] | sort_by(.number) as $queue
+          | . + (if .hotfix then set("smoke"; "neutral") else set(.tier; .intent) end) ] | sort_by(.number) as $queue
         # One standard-weight set a night, oldest PR first; smoke sets all go.
         | ([$queue[] | select(.weight == "standard")] | first) as $std
         | [$queue[] | select(.weight == "smoke")] + (if $std then [$std] else [] end)
         | map(
             {label, cards, runs, devflow_ref: .head, intake_only,
-             why: "PR #\(.number) eval:\(.tier), intent \(.intent)"},
+             why: (if .hotfix then "PR #\(.number) hotfix (eval:\(.tier)): smoke set" else "PR #\(.number) eval:\(.tier), intent \(.intent)" end)},
             {label: (.label + "-ctl"), cards, runs, devflow_ref: .base, intake_only,
              why: "control for PR #\(.number): its base"})
           + (if $models != null and $std == null
