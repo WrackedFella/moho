@@ -167,6 +167,21 @@ fn parse_bloom(args: &[&str]) -> Result<(EngineCommand, String), String> {
     ))
 }
 
+fn parse_mirror_quality(args: &[&str]) -> Result<(EngineCommand, String), String> {
+    const USAGE: &str = "Usage: r_mirror_quality <0-2> (0=Off, 1=Half, 2=Full)";
+    let arg = args.first().ok_or_else(|| USAGE.to_owned())?;
+    let (quality, name) = match *arg {
+        "0" => (0, "Off"),
+        "1" => (1, "Half"),
+        "2" => (2, "Full"),
+        _ => return Err("Mirror quality must be 0, 1 or 2".to_owned()),
+    };
+    Ok((
+        EngineCommand::MirrorQuality(quality),
+        format!("Mirror quality set to: {name} ({quality})"),
+    ))
+}
+
 fn parse_auto_exposure(args: &[&str]) -> Result<(EngineCommand, String), String> {
     match args.first().copied() {
         Some("0") => Ok((
@@ -265,6 +280,12 @@ impl<G> Registry<G> {
                     "r_bloom <0-2>",
                     "set bloom quality (Off/Low/High)",
                     Handler::Engine(parse_bloom),
+                ),
+                engine(
+                    "r_mirror_quality",
+                    "r_mirror_quality <0-2>",
+                    "set mirror detail (Off/Half/Full)",
+                    Handler::Engine(parse_mirror_quality),
                 ),
                 engine(
                     "r_auto_exposure",
@@ -844,9 +865,9 @@ mod tests {
             })
         );
         let help = help_lines(&console);
-        assert_eq!(help.len(), 11, "{help:?}");
+        assert_eq!(help.len(), 12, "{help:?}");
         assert_eq!(help.iter().filter(|l| l.starts_with("  quit")).count(), 1);
-        assert_eq!(help[10], "  tgm [0|1] - toggle god mode");
+        assert_eq!(help[11], "  tgm [0|1] - toggle god mode");
     }
 
     #[test]

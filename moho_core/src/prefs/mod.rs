@@ -88,6 +88,7 @@ pub struct Prefs {
 
 const MAX_GRAPHICS_QUALITY: u32 = 4;
 const MAX_BLOOM_QUALITY: u32 = 2;
+const MAX_MIRROR_QUALITY: u32 = 2;
 /// Brightness is a linear exposure multiplier.
 const MIN_BRIGHTNESS: f32 = 0.5;
 const MAX_BRIGHTNESS: f32 = 2.0;
@@ -330,7 +331,7 @@ impl Prefs {
 
     /// Stores the mirror detail, clamped to `0..=2`.
     pub fn set_mirror_quality(&mut self, quality: u32) {
-        self.graphics_mirror_quality = quality;
+        self.graphics_mirror_quality = quality.min(MAX_MIRROR_QUALITY);
     }
 
     /// Stores the scene exposure multiplier, clamped to `0.5..=2.0`; NaN gives the default.
@@ -411,7 +412,7 @@ impl Default for Prefs {
             graphics_bloom: MAX_BLOOM_QUALITY,
             graphics_brightness: DEFAULT_BRIGHTNESS,
             graphics_auto_exposure: true,
-            graphics_mirror_quality: 0,
+            graphics_mirror_quality: MAX_MIRROR_QUALITY,
             // Default video settings
             window_mode: WindowMode::Windowed,
             window_resolution: (1920, 1080),
@@ -465,6 +466,7 @@ impl Prefs {
              bloom={bloom}\n\
              brightness={brightness:.2}\n\
              auto_exposure={auto_exposure}\n\
+             mirror_quality={mirror}\n\
              \n[video]\n\
              window_mode={window_mode}\n\
              window_width={width}\n\
@@ -491,6 +493,7 @@ impl Prefs {
             bloom = self.graphics_bloom,
             brightness = self.graphics_brightness,
             auto_exposure = self.graphics_auto_exposure,
+            mirror = self.graphics_mirror_quality,
             window_mode = self.window_mode.as_str(),
             width = self.window_resolution.0,
             height = self.window_resolution.1,

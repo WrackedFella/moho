@@ -218,6 +218,7 @@ impl SettingsState {
     /// Stage a Mirrors level (0=Off, 1=Half, 2=Full) and mark it dirty.
     pub fn set_mirror_quality(&mut self, quality: u32) {
         self.staged.set_mirror_quality(quality);
+        self.mark_dirty(SettingsField::MirrorQuality);
     }
 
     /// Levels 0 (Off) to 4 (Ultra).
