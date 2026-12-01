@@ -15,8 +15,9 @@ use moho_input::key::Key;
 use moho_physics::{CharacterBody, CharacterState, HitVolume, first_person_view};
 use moho_render_api::{
     InstanceGpu, Lens, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, ReflectivePlane,
-    RenderMaterial, Renderable, TextureId, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect,
-    UiSampler, UiSource, UiTextureId, UiTextureSet, UiVertex, ViewCamera, WorldMesh, WorldMeshId,
+    ReflectivePlaneId, RenderMaterial, Renderable, TextureId, UiFrame, UiFrameSource, UiImage,
+    UiMesh, UiRect, UiSampler, UiSource, UiTextureId, UiTextureSet, UiVertex, ViewCamera,
+    WorldMesh, WorldMeshId,
 };
 use moho_renderer::{
     EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
@@ -950,7 +951,11 @@ impl Stage {
 
     /// Declares `mirrors` to the scene as reflective planes, the `i`th under id `i`.
     fn add_mirrors(&mut self, mirrors: &[ReflectivePlane]) {
-        let _ = mirrors;
+        for (index, mirror) in mirrors.iter().enumerate() {
+            self.scene
+                .reflective_planes_mut()
+                .upsert(ReflectivePlaneId(index as u64), *mirror);
+        }
     }
 
     fn add_arena(&mut self, meshes: Vec<WorldMesh>, dummy_spawns: &[Vec3]) {
@@ -2130,7 +2135,9 @@ impl SearchlightGame {
 
     /// Hands the renderer the Mirrors level the debug settings' prefs hold.
     fn apply_saved_mirror_quality(&self, renderer: &mut dyn RendererBackend) {
-        let _ = renderer;
+        if let Some(settings) = &self.debug_settings {
+            renderer.set_mirror_quality(settings.prefs().mirror_quality() as u8);
+        }
     }
 
     fn apply_saved_bloom(&self, renderer: &mut dyn RendererBackend) {
@@ -2703,6 +2710,7 @@ impl Game for SearchlightGame {
         ctx.renderer.set_ui_source(Some(layers));
         self.apply_saved_brightness(&mut *ctx.renderer);
         self.apply_saved_bloom(&mut *ctx.renderer);
+        self.apply_saved_mirror_quality(&mut *ctx.renderer);
         self.apply_shadow_distance(&mut *ctx.renderer);
         self.apply_saved_auto_exposure(&mut *ctx.renderer);
     }

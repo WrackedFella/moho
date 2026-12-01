@@ -140,6 +140,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         )
         .with_controls(arena.controls.iter().map(|control| control.mesh.clone()))
         .with_menu_cameras(arena.menu_cameras.clone())
+        .with_mirrors(&arena.mirrors)
         .with_shot_sound(&shot_sound)
         .with_held_body(held)
         .with_main_menu();

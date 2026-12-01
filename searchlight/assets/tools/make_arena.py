@@ -24,6 +24,9 @@ Markers are empty, named glTF nodes that the game reads by name (see searchlight
     menu_camera_NN    a view the main menu shows behind itself, optional: the node's translation
                       is the eye and its rotation turns +Z to the view direction (roll is
                       ignored); the views show in number order
+    mirror_NN         a flat mirror, optional: the node's translation is its centre, +Z its
+                      normal (the side that reflects), +Y its up; the extras `width` and
+                      `height` are its full size in metres
 
 A cover point sits COVER_DEPTH behind the rear face of a COVER_HEIGHT block. A ray at body
 height (BODY_HEIGHT above the floor) coming from the block's side is stopped by the block; a
@@ -91,6 +94,12 @@ SCREENS = [
     (3.5, 12.0, 6.0, 0.5),
     (-8.0, 15.0, 0.5, 6.0),
 ]
+
+# The test mirror: 1 cm in front of screen wall 1's -z face (z = 12.0 - 0.25), which faces the
+# player spawn. The node turns 180 degrees about +Y so its +Z, the mirror's normal, faces -z.
+MIRROR_POSITION = (3.5, 2.0, 11.74)
+MIRROR_ROTATION = [0.0, 1.0, 0.0, 0.0]
+MIRROR_EXTRAS = {"width": "5.0", "height": "3.0"}
 
 # (normal, u, v) with u x v = normal: corners (-u-v, +u-v, +u+v, -u+v) wind counter-clockwise
 # seen from outside, as glTF front faces do.
@@ -238,6 +247,7 @@ def markers():
     for index, (x, z, yaw, pitch) in enumerate(MENU_CAMERAS, start=1):
         out.append((f"menu_camera_{index:02d}", (x, EYE_HEIGHT, z), None,
                     look_rotation(yaw, pitch)))
+    out.append(("mirror_01", MIRROR_POSITION, MIRROR_EXTRAS, MIRROR_ROTATION))
     return out
 
 

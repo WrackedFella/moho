@@ -7,7 +7,7 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
-use moho_render_api::{ReflectivePlane, WorldMesh, WorldMeshId};
+use moho_render_api::{ReflectiveKind, ReflectivePlane, WorldMesh, WorldMeshId};
 use searchlight_rules::prelude::*;
 
 use crate::control::ControlAction;
@@ -28,6 +28,7 @@ const WAYPOINT_PREFIX: &str = "waypoint_";
 const COVER_PREFIX: &str = "cover_";
 const CONTROL_PREFIX: &str = "control_";
 const MENU_CAMERA_PREFIX: &str = "menu_camera_";
+const MIRROR_PREFIX: &str = "mirror_";
 /// First control mesh id; see [`control_mesh_id`].
 const CONTROL_MESH_BASE: u64 = 3 << 32;
 /// Width, height and depth of a control's post, in metres.
@@ -113,6 +114,7 @@ impl ArenaMarkers {
         let mut covers = Vec::new();
         let mut controls = Vec::new();
         let mut menu_cameras = Vec::new();
+        let mut mirrors = Vec::new();
         for marker in &level.markers {
             let name = marker.name.as_str();
             let kind = if name == PLAYER_SPAWN {
@@ -129,6 +131,8 @@ impl ArenaMarkers {
                 &mut controls
             } else if name.starts_with(MENU_CAMERA_PREFIX) {
                 &mut menu_cameras
+            } else if name.starts_with(MIRROR_PREFIX) {
+                &mut mirrors
             } else {
                 continue;
             };
@@ -154,9 +158,33 @@ impl ArenaMarkers {
             covers,
             controls,
             menu_cameras,
-            mirrors: Vec::new(),
+            mirrors,
         })
     }
+}
+
+/// The plane a `mirror_NN` marker declares: its position, `rotation * Z` as the normal,
+/// `rotation * Y` as up, and the `width` and `height` extras as the full size in metres.
+fn mirror_plane(marker: &LevelMarker) -> Result<ReflectivePlane, ArenaError> {
+    let bad = || ArenaError::BadMirror {
+        marker: marker.name.clone(),
+    };
+    let size = |key: &str| -> Result<f32, ArenaError> {
+        marker
+            .properties
+            .get(key)
+            .and_then(|value| value.trim().parse::<f32>().ok())
+            .ok_or_else(bad)
+    };
+    let half_extents = [size("width")? / 2.0, size("height")? / 2.0];
+    ReflectivePlane::new(
+        ReflectiveKind::Mirror,
+        marker.position,
+        marker.rotation * Vec3::Z,
+        marker.rotation * Vec3::Y,
+        half_extents,
+    )
+    .map_err(|_| bad())
 }
 
 /// Menu camera suffixes must be numbers, each used once.
@@ -354,7 +382,11 @@ impl Arena {
             covers: positions(&markers.covers),
             controls,
             menu_cameras: markers.menu_cameras(),
-            mirrors: Vec::new(),
+            mirrors: markers
+                .mirrors
+                .iter()
+                .map(mirror_plane)
+                .collect::<Result<_, _>>()?,
         })
     }
 
