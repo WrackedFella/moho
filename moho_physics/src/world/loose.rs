@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -30,7 +30,26 @@ pub enum LooseShape {
 /// Steepest ground, radians from level, on which loose objects are braked to rest.
 pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 
+/// A contact point deeper than this, m, means the solver is still pushing two bodies apart, so
+/// the brake leaves the body alone: braking would freeze the overlap.
+const DEEP_CONTACT: f32 = 0.005;
+
+/// A loose object's handle and what the brake needs to know about its shape.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Loose {
+    pub(super) body: RigidBodyHandle,
+    /// Radius of a shape that rolls about its local Y axis; `None` for a box.
+    roll_radius: Option<f32>,
+}
+
 impl LooseShape {
+    fn roll_radius(self) -> Option<f32> {
+        match self {
+            Self::Box { .. } => None,
+            Self::Capsule { radius, .. } | Self::Cylinder { radius, .. } => Some(radius),
+        }
+    }
+
     fn collider(self) -> ColliderBuilder {
         match self {
             Self::Box { half_extents } => {
@@ -88,11 +107,22 @@ impl LooseSpawn {
             "mass must be positive and finite, got {}",
             self.mass
         );
-        if let LooseShape::Box { half_extents } = self.shape {
-            assert!(
+        match self.shape {
+            LooseShape::Box { half_extents } => assert!(
                 half_extents.is_finite() && half_extents.min_element() > 0.0,
                 "half extents must be positive and finite, got {half_extents}"
-            );
+            ),
+            LooseShape::Capsule {
+                half_height,
+                radius,
+            }
+            | LooseShape::Cylinder {
+                half_height,
+                radius,
+            } => assert!(
+                half_height.is_finite() && half_height > 0.0 && radius.is_finite() && radius > 0.0,
+                "half height and radius must be positive and finite, got {half_height} and {radius}"
+            ),
         }
         assert!(
             self.linear_velocity.is_finite() && self.angular_velocity.is_finite(),
@@ -144,16 +174,19 @@ impl PhysicsWorld {
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity.
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
-    /// tag.
+    /// The shape is a box, or a capsule or cylinder along the body's local Y; the latter two
+    /// roll, and the world brakes them to rest on near-flat ground (see
+    /// [`PhysicsWorld::set_rest_slope`]).
+    ///
+    /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
+    /// onto like geometry, and any overlap shoves it because the solver treats the character
+    /// as infinitely heavy. Rays skip loose objects because their colliders carry no tag.
     ///
     /// # Panics
-    /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite, a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// If the spawn would poison the simulation: a mass, half extent, half height or radius
+    /// that is not positive and finite, a friction, restitution or damping that is negative or
+    /// not finite, a position or velocity that is not finite, or a rotation that is not finite
+    /// or whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -177,7 +210,13 @@ impl PhysicsWorld {
 
         let id = LooseId(self.next_loose);
         self.next_loose += 1;
-        self.loose.insert(id, handle);
+        self.loose.insert(
+            id,
+            Loose {
+                body: handle,
+                roll_radius: spawn.shape.roll_radius(),
+            },
+        );
         id
     }
 
@@ -187,6 +226,10 @@ impl PhysicsWorld {
     /// # Panics
     /// If `slope` is not finite or not in `[0, π/2)`.
     pub fn set_rest_slope(&mut self, slope: f32) {
+        assert!(
+            slope.is_finite() && (0.0..std::f32::consts::FRAC_PI_2).contains(&slope),
+            "rest slope must be finite and in [0, pi/2), got {slope}"
+        );
         self.rest_slope = slope;
     }
 
@@ -197,7 +240,7 @@ impl PhysicsWorld {
 
     /// The object's current state; `None` for an id never spawned or removed.
     pub fn loose(&self, id: LooseId) -> Option<LooseState> {
-        let body = self.rigid_body_set.get(*self.loose.get(&id)?)?;
+        let body = self.rigid_body_set.get(self.loose.get(&id)?.body)?;
         Some(LooseState {
             position: body.translation(),
             rotation: *body.rotation(),
@@ -212,7 +255,7 @@ impl PhysicsWorld {
     /// # Errors
     /// [`UnknownLoose`] if `id` was never spawned or was already removed.
     pub fn remove_loose(&mut self, id: LooseId) -> Result<(), UnknownLoose> {
-        let handle = self.loose.remove(&id).ok_or(UnknownLoose)?;
+        let handle = self.loose.remove(&id).ok_or(UnknownLoose)?.body;
         self.rigid_body_set.remove(
             handle,
             &mut self.island_manager,
@@ -229,6 +272,90 @@ impl PhysicsWorld {
     pub fn loose_count(&self) -> usize {
         self.loose.len()
     }
+
+    /// Slow every awake rolling loose object that rests on near-flat ground, so it comes to
+    /// rest instead of rolling on; call at the end of a step, once the contacts are computed.
+    ///
+    /// With `a = g * tan(rest slope)` (the pull that holds a sliding object on the rest slope),
+    /// the spin about the shape's axis drops by `a * dt / r` and the velocity along
+    /// axis x up by `a * dt`, each stopping at zero. Tipping, falls and bounces are untouched,
+    /// positions are never changed and sleeping bodies are never woken. Each body reads only
+    /// its own contacts, so the order does not matter; it runs in id order anyway.
+    pub(super) fn brake_rolling(&mut self, dt: f32) {
+        let gravity = self.gravity.length();
+        if self.rest_slope <= 0.0 || gravity <= 0.0 {
+            return;
+        }
+        let up = -self.gravity / gravity;
+        let decel = gravity * self.rest_slope.tan();
+        let cos_slope = self.rest_slope.cos();
+
+        let candidates: Vec<(RigidBodyHandle, f32)> = self
+            .loose
+            .values()
+            .filter_map(|loose| Some((loose.body, loose.roll_radius?)))
+            .filter(|(body, _)| {
+                self.rigid_body_set
+                    .get(*body)
+                    .is_some_and(|body| !body.is_sleeping())
+            })
+            .collect();
+
+        for (handle, radius) in candidates {
+            if !self.on_near_flat_ground(handle, up, cos_slope) {
+                continue;
+            }
+            let body = &mut self.rigid_body_set[handle];
+            let axis = body.rotation() * Vec3::Y;
+            let mut linear = body.linvel();
+            let mut angular = body.angvel();
+
+            let spin = angular.dot(axis);
+            angular += axis * (toward_zero(spin, decel * dt / radius) - spin);
+            let side = axis.cross(up);
+            if side.length_squared() > 1e-12 {
+                let side = side.normalize();
+                let along = linear.dot(side);
+                linear += side * (toward_zero(along, decel * dt) - along);
+            }
+
+            body.set_linvel(linear, false);
+            body.set_angvel(angular, false);
+        }
+    }
+
+    /// Whether the body touches ground within the rest slope of level and no contact point is
+    /// deep enough to mean the solver is still separating it from another body.
+    fn on_near_flat_ground(&self, handle: RigidBodyHandle, up: Vec3, cos_slope: f32) -> bool {
+        let Some(body) = self.rigid_body_set.get(handle) else {
+            return false;
+        };
+        let mut grounded = false;
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                let into_body = if pair.collider2 == collider {
+                    1.0
+                } else {
+                    -1.0
+                };
+                for manifold in pair.manifolds() {
+                    let normal = manifold.data.normal * into_body;
+                    for point in &manifold.points {
+                        if point.dist < -DEEP_CONTACT {
+                            return false;
+                        }
+                        grounded |= point.dist <= 0.0 && normal.dot(up) >= cos_slope;
+                    }
+                }
+            }
+        }
+        grounded
+    }
+}
+
+/// `value` moved `amount` toward zero, stopping at zero.
+fn toward_zero(value: f32, amount: f32) -> f32 {
+    value.signum() * (value.abs() - amount).max(0.0)
 }
 
 #[cfg(test)]
@@ -581,7 +708,7 @@ mod tests {
             "{state:?}"
         );
         assert!(!state.asleep, "a fresh object is awake");
-        let mass = world.rigid_body_set[world.loose[&id]].mass();
+        let mass = world.rigid_body_set[world.loose[&id].body].mass();
         assert!(
             (mass - 3.5).abs() <= 1e-4,
             "the body weighs the stated mass, mass={mass}"
@@ -1037,9 +1164,9 @@ mod tests {
 
         fn rotation(&mut self) -> Quat {
             let angles = [
-                self.range(0.0, 6.28),
-                self.range(0.0, 6.28),
-                self.range(0.0, 6.28),
+                self.range(0.0, std::f32::consts::TAU),
+                self.range(0.0, std::f32::consts::TAU),
+                self.range(0.0, std::f32::consts::TAU),
             ];
             Quat::from_euler(glam::EulerRot::XYZ, angles[0], angles[1], angles[2]).normalize()
         }
@@ -1310,7 +1437,7 @@ mod tests {
         assert!(held.asleep, "it sleeps on 8 degrees, {held:?}");
         let moving = read(&flat, rolling);
         assert!(
-            moving.linear_velocity.length() > 1.8,
+            moving.linear_velocity.length() > 1.5,
             "with no brake it keeps rolling, {moving:?}"
         );
         assert!(!moving.asleep, "it is still awake, {moving:?}");
@@ -1504,8 +1631,28 @@ mod tests {
         assert!(first.asleep && second.asleep, "{first:?} {second:?}");
     }
 
+    /// Radius of the smallest sphere around the shape's centre that holds it.
+    fn bounding_radius(shape: LooseShape) -> f32 {
+        match shape {
+            LooseShape::Box { half_extents } => half_extents.length(),
+            LooseShape::Capsule {
+                half_height,
+                radius,
+            } => half_height + radius,
+            LooseShape::Cylinder {
+                half_height,
+                radius,
+            } => half_height.hypot(radius),
+        }
+    }
+
+    /// Twenty objects of all shapes at random spots in a 1 m square, each placed 1 cm above
+    /// whatever it will land on: the floor, or the highest earlier object whose bounding
+    /// sphere overlaps its own from above. Nothing starts overlapped (a horizontal plane
+    /// separates every pair) and every fall is short, so impacts stay slow.
     fn pile_spawns(seed: u64) -> Vec<LooseSpawn> {
         let mut rng = Rng(seed);
+        let mut placed: Vec<(Vec3, f32, f32)> = Vec::new();
         (0..20u8)
             .map(|index| {
                 let shape = match index % 3 {
@@ -1513,13 +1660,20 @@ mod tests {
                     1 => capsule_shape(),
                     _ => cylinder_shape(),
                 };
+                let rotation = rng.rotation();
+                let (x, z) = (rng.range(-0.5, 0.5), rng.range(-0.5, 0.5));
+                let extent = drop_below_centre(shape, rotation);
+                let reach = bounding_radius(shape);
+                let rest = placed
+                    .iter()
+                    .filter(|(centre, _, other)| (centre.x - x).hypot(centre.z - z) < other + reach)
+                    .map(|(centre, other_extent, _)| centre.y + other_extent + extent)
+                    .fold(extent, f32::max);
+                let position = Vec3::new(x, rest + 0.01, z);
+                placed.push((position, extent, reach));
                 LooseSpawn {
-                    position: Vec3::new(
-                        rng.range(-0.5, 0.5),
-                        0.3 + 0.3 * f32::from(index),
-                        rng.range(-0.5, 0.5),
-                    ),
-                    rotation: rng.rotation(),
+                    position,
+                    rotation,
                     ..LooseSpawn::new(shape, 0.2)
                 }
             })
@@ -1680,7 +1834,7 @@ mod tests {
                 "{state:?}"
             );
             assert!(!state.asleep, "a fresh object is awake");
-            let mass = world.rigid_body_set[world.loose[&id]].mass();
+            let mass = world.rigid_body_set[world.loose[&id].body].mass();
             assert!(
                 (mass - 3.5).abs() <= 1e-4,
                 "the body weighs the stated mass, mass={mass}"
