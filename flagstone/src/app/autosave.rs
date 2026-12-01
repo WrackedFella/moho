@@ -1,8 +1,10 @@
+use std::time::{Duration, Instant};
+
 /// How often a world with unsaved edits is autosaved unless configured otherwise.
-pub const DEFAULT_AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
+pub const DEFAULT_AUTOSAVE_INTERVAL: Duration = Duration::from_secs(120);
 
 /// The whole simulation ticks in `interval`, rounded up.
-pub fn interval_ticks(interval: std::time::Duration) -> u64 {
+pub fn interval_ticks(interval: Duration) -> u64 {
     let milli_ticks = interval.as_millis() * u128::from(flagstone_game::TICK_HZ);
     // An interval too long for u64 ticks is effectively never.
     u64::try_from(milli_ticks.div_ceil(1000)).unwrap_or(u64::MAX)
@@ -80,7 +82,7 @@ pub fn auto_save_on_shutdown(
         tracing::debug!("No world loaded; autosave skipped");
         return Ok(());
     };
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     tracing::info!("Auto-saving...");
 
     std::fs::create_dir_all(saves_dir)?;
@@ -649,7 +651,7 @@ mod tests {
             if app.generation.last_spec.is_some() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         assert!(
             app.generation.last_spec.is_some(),

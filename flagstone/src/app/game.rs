@@ -301,8 +301,11 @@ impl App {
             self.apply_pending_render(r);
             r.all_lights_as_descs()
         });
+        // With no world loaded the save is skipped, so there is nothing to account for.
+        let world_loaded = self.generation.last_spec.is_some();
         match self.auto_save_on_shutdown(clock, &lights) {
-            Ok(()) => self.autosave_schedule.saved(),
+            Ok(()) if world_loaded => self.autosave_schedule.saved(),
+            Ok(()) => {}
             Err(e) => {
                 tracing::warn!(error = %e, "Failed to auto-save");
                 self.autosave_schedule.save_failed();
