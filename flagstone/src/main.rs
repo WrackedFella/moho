@@ -258,7 +258,9 @@ impl App {
             frame_cap_changed: false,
             saves_dir: std::path::PathBuf::from("saves"),
             autosave_interval: app::autosave::DEFAULT_AUTOSAVE_INTERVAL,
-            autosave_schedule: app::autosave::AutosaveSchedule::new(0),
+            autosave_schedule: app::autosave::AutosaveSchedule::new(app::autosave::interval_ticks(
+                app::autosave::DEFAULT_AUTOSAVE_INTERVAL,
+            )),
             exit_requested: false,
             main_menu_requested: false,
             event_bus: initialized.event_bus,

@@ -301,8 +301,12 @@ impl App {
             self.apply_pending_render(r);
             r.all_lights_as_descs()
         });
-        if let Err(e) = self.auto_save_on_shutdown(clock, &lights) {
-            tracing::warn!(error = %e, "Failed to auto-save on exit");
+        match self.auto_save_on_shutdown(clock, &lights) {
+            Ok(()) => self.autosave_schedule.saved(),
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed to auto-save");
+                self.autosave_schedule.save_failed();
+            }
         }
     }
 
@@ -428,6 +432,11 @@ impl moho_app::Game for App {
         let frame_processor = FrameProcessor::new();
         let event_processor = EventProcessor::new();
 
+        if self.game_state == GameState::Playing {
+            self.autosave_schedule
+                .set_interval_ticks(crate::app::autosave::interval_ticks(self.autosave_interval));
+            self.autosave_schedule.tick();
+        }
         let frame_number = frame_processor.publish_frame_start(self, dt);
         if self.game_state == GameState::Playing {
             self.apply_command(command);
@@ -514,6 +523,10 @@ impl moho_app::Game for App {
             self.main_menu_requested = false;
             self.autosave(ctx.clock(), ctx.renderer());
             self.show_menu();
+        }
+
+        if self.autosave_schedule.due() {
+            self.autosave(ctx.clock(), ctx.renderer());
         }
 
         let clock = ctx.clock();

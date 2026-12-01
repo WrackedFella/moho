@@ -1,9 +1,14 @@
 /// How often a world with unsaved edits is autosaved unless configured otherwise.
 pub const DEFAULT_AUTOSAVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// When the world is next due an autosave, counted in simulation ticks.
-///
-/// Not yet implemented: every method is a placeholder that makes the tests compile and fail.
+/// The whole simulation ticks in `interval`, rounded up.
+pub fn interval_ticks(interval: std::time::Duration) -> u64 {
+    let milli_ticks = interval.as_millis() * u128::from(flagstone_game::TICK_HZ);
+    // An interval too long for u64 ticks is effectively never.
+    u64::try_from(milli_ticks.div_ceil(1000)).unwrap_or(u64::MAX)
+}
+
+/// When the world is next due an autosave, counted in simulation ticks (ADR-0009).
 #[derive(Debug, Clone)]
 pub struct AutosaveSchedule {
     interval_ticks: u64,
@@ -20,41 +25,63 @@ impl AutosaveSchedule {
         }
     }
 
+    /// Changes the interval; the ticks already counted stay.
+    pub fn set_interval_ticks(&mut self, interval_ticks: u64) {
+        self.interval_ticks = interval_ticks;
+    }
+
     /// One simulation tick has passed.
-    pub fn tick(&mut self) {}
+    pub fn tick(&mut self) {
+        self.ticks_since_save = self.ticks_since_save.saturating_add(1);
+    }
 
     /// The world changed since the last save.
-    pub fn mark_edited(&mut self) {}
+    pub fn mark_edited(&mut self) {
+        self.edited = true;
+    }
 
     /// Whether an edited world has gone a full interval without a save.
     pub fn due(&self) -> bool {
-        false
+        self.edited && self.ticks_since_save >= self.interval_ticks
     }
 
     /// The world was saved.
-    pub fn saved(&mut self) {}
+    pub fn saved(&mut self) {
+        self.ticks_since_save = 0;
+        self.edited = false;
+    }
 
     /// A save was attempted and failed: retry after another interval.
-    pub fn save_failed(&mut self) {}
+    pub fn save_failed(&mut self) {
+        self.ticks_since_save = 0;
+    }
 
+    #[cfg(test)]
     pub fn ticks_since_save(&self) -> u64 {
         self.ticks_since_save
     }
 
+    #[cfg(test)]
     pub fn edited(&self) -> bool {
         self.edited
     }
 }
 
 /// Save the current scene to `saves_dir/scene.bin`, creating the directory
-/// if needed.
+/// if needed. Does nothing when no world is loaded, so a session that never
+/// left the menu cannot overwrite the previous save.
 pub fn auto_save_on_shutdown(
     app: &mut crate::App,
     clock: &moho_app::GameClock,
     saves_dir: &std::path::Path,
     lights: &[moho_render_api::LightDesc],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!("Auto-saving on shutdown...");
+    let Some(mut spec) = app.generation.last_spec.clone() else {
+        tracing::debug!("No world loaded; autosave skipped");
+        return Ok(());
+    };
+    let started = std::time::Instant::now();
+    tracing::info!("Auto-saving...");
 
     std::fs::create_dir_all(saves_dir)?;
 
@@ -64,18 +91,6 @@ pub fn auto_save_on_shutdown(
 
     let scene_bytes =
         flagstone_game::scene_persistence::encode_to_bytes(&app.entities, camera_data, lights)?;
-    let mut spec =
-        app.generation
-            .last_spec
-            .clone()
-            .unwrap_or(flagstone_game::scene_builders::WorldSpec {
-                name: "autosave".to_string(),
-                seed: None,
-                size_xz: 64,
-                day_length_seconds: 600.0,
-                night_length_seconds: 420.0,
-                initial_time_of_day: 6.0,
-            });
     spec.initial_time_of_day = clock.time_of_day();
     let block_records: Vec<crate::save::BlockRecord> = app
         .light_system
@@ -92,6 +107,7 @@ pub fn auto_save_on_shutdown(
         path = %save_path.display(),
         spec = ?spec.name,
         count = block_records.len(),
+        elapsed_ms = started.elapsed().as_millis(),
         "Auto-saved scene (envelope)"
     );
 
