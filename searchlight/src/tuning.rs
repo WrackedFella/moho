@@ -70,8 +70,8 @@ pub const SHIPPED_SPRINT_SPEED: f32 = 7.5;
 pub const SHIPPED_BACKPEDAL_SPEED: f32 = 1.9;
 
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees (standing or
-/// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves the jog
-/// while held.
+/// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves
+/// every gait while held.
 pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
     shift: 0.35,
     roll: 12.0_f32.to_radians(),
@@ -751,6 +751,14 @@ mod tests {
 
         assert_eq!(config.move_settings.max_speed, 6.0);
         assert_eq!(config.sprint_speed, 7.5);
+    }
+
+    #[test]
+    fn the_shipped_config_backs_up_at_1_9_below_the_jog() {
+        let config = shipped_config();
+
+        assert_eq!(config.backpedal_speed, 1.9);
+        assert!(config.backpedal_speed < config.move_settings.max_speed);
     }
 
     /// Ticks that settle both a lean blend and the climb to a steady speed.

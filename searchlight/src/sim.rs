@@ -168,10 +168,10 @@ pub enum SpawnError {
 pub struct SimConfig {
     pub move_settings: MoveSettings,
     /// The player's sprinting speed in m/s, before load and lean scale it, as
-    /// `move_settings.max_speed` is the walking speed.
+    /// `move_settings.max_speed` is the jog speed.
     pub sprint_speed: f32,
-    /// The player's speed in m/s while any part of the move is backward, before load and lean
-    /// scale it.
+    /// The player's walking speed in m/s, used while any part of the move is backward, before
+    /// load and lean scale it.
     pub backpedal_speed: f32,
     /// Downward acceleration of the world, m/s², positive down: it pulls the player (whose
     /// `move_settings.gravity` is `None`) and every rigid body.
@@ -1228,7 +1228,8 @@ impl SearchlightSim {
     /// While the player is dead only `command.restart` is read, and it puts every character
     /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the
     /// player body's clips advance, the enemies perceive and move, the player's stamina steps and
-    /// the player moves (at sprint speed while sprinting, slower while a lean is held), the world
+    /// the player moves (at sprint speed while sprinting, at the backpedal walk speed with any backward part,
+    /// slower while a lean is held), the world
     /// steps, the player body takes the clip and pitch of the moved
     /// player, the player's lean blends within the room beside it, the player's rounds in flight
     /// step, the player's weapon actions apply (a pull sends a round that first steps next tick,
@@ -2849,7 +2850,7 @@ impl SearchlightSim {
         });
     }
 
-    /// The player's walking speed in m/s, before a lean or load slows it.
+    /// The player's jog speed in m/s, before a lean or load slows it.
     pub fn max_speed(&self) -> f32 {
         self.move_settings.max_speed
     }

@@ -1,9 +1,9 @@
 ## wiki/searchlight/game-design-document.md
 Section: 3.3 Movement
-Add to the **Movement** bullet, after the sprint sentence: "Pace depends on the move's direction: any move with a backward part (back, back-left, back-right) is a **walk**, about 1.9 m/s (data; about a third of the jog), whether or not sprint is held, and it does not drain stamina. Sideways and forward-diagonal moves jog and can sprint. A diagonal is never faster than a straight line at the same pace. Lean, load and wounds scale every pace." Enemies take the same rule when they first move other than forward.
+In the **Movement** bullet, change "lean, load and wounds scale the jog pace" to "lean, load and wounds scale every pace", and add after the sprint sentence: "Pace depends on the move's direction: any move with a backward part (back, back-left, back-right) is a **walk**, about 1.9 m/s (data; about a third of the jog), whether or not sprint is held, and it does not drain stamina. Sideways and forward-diagonal moves jog and can sprint. A diagonal is never faster than a straight line at the same pace. Lean, load and wounds scale every pace." Enemies take the same rule when they first move other than forward.
 
 ## wiki/searchlight/architecture.md
-Section: 13 Sprint
+Section: 13 Sprint (replace steps 1 to 4 below with these; keep step 5, "`Stamina` is sim state…", as it is)
 The sprint rule is in `searchlight_rules::stamina`, the pace by direction in `searchlight_rules::gait`; the sim feeds them the command and applies the result.
 
 1. `SearchlightAction::Sprint` (`sprint`, plain `Shift`) is read as a level: `SearchlightCommand::sprint` is whether it is held this tick.
