@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d21eea0a4d76c122717189446dac7f7d8c7fd3d64e77e577442e533590d0c309 # shrinks to along_x = [0, 0, 0, 0, 0, 0, 0, 0], along_z = [0, 0, 0, 0, 0, 0, 0, 0], from = (0, 0), to = (0, 0)
+cc 1c37bd38db9cf4596e0dd6bfbb5d5b0057254e6983b9dfb4dcb8828028b12e5b # shrinks to heights = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], from = (0, 0), to = (0, 0)

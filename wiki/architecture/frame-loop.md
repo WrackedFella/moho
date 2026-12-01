@@ -153,4 +153,5 @@ carries out the returned `JobAction`:
 Every character step is followed by `set_position_yaw_pitch` on the simulation, so possession
 resumes where the pawn stands. `jobs::step` claims an unclaimed mark (`MineMarks::claim`), and a
 cancelled or removed mark drops the job and its claim. `update_hud_data` fills
-`HudData::colony_stock`, which `rts_hud` draws.
+`HudData::colony_stock`, which `rts_hud` draws. The routing and job rules are in
+[pawn jobs](pawn-jobs.md).

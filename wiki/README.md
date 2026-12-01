@@ -46,6 +46,7 @@ flowchart LR
 
 - [Overview](architecture/overview.md): crate graph, lines, dependency rules.
 - [Frame loop](architecture/frame-loop.md): winit callbacks, per-frame order, redraw.
+- [Pawn jobs](architecture/pawn-jobs.md): how an idle pawn routes to a marked block and digs it.
 - [Events](architecture/events.md): bus modes, the channel hand-off, event families.
 - [Input and state](architecture/input-and-state.md): dispatcher priorities, `GameState`.
 - [World streaming](architecture/world-streaming.md): chunk lifecycle.
