@@ -65,6 +65,10 @@ pub const SHIPPED_JOG_SPEED: f32 = 6.0;
 /// The player's sprinting pace, a run, in metres per second, before load and lean slow it.
 pub const SHIPPED_SPRINT_SPEED: f32 = 7.5;
 
+/// The player's pace while any part of the move is backward, in metres per second, before load
+/// and lean slow it.
+pub const SHIPPED_BACKPEDAL_SPEED: f32 = 1.9;
+
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees (standing or
 /// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves the jog
 /// while held.
@@ -180,6 +184,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             lean_ticks: 0,
         },
         sprint_speed: SHIPPED_SPRINT_SPEED,
+        backpedal_speed: SHIPPED_BACKPEDAL_SPEED,
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds,

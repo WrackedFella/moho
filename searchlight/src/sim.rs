@@ -170,6 +170,9 @@ pub struct SimConfig {
     /// The player's sprinting speed in m/s, before load and lean scale it, as
     /// `move_settings.max_speed` is the walking speed.
     pub sprint_speed: f32,
+    /// The player's speed in m/s while any part of the move is backward, before load and lean
+    /// scale it.
+    pub backpedal_speed: f32,
     /// Downward acceleration of the world, m/s², positive down: it pulls the player (whose
     /// `move_settings.gravity` is `None`) and every rigid body.
     pub gravity: f32,
@@ -7358,6 +7361,13 @@ mod tests {
         SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
     }
 
+    /// [`stamina_sim`] started 10 m in from the floor's origin corner, clear of whatever stops a
+    /// diagonal run back and left of the origin.
+    fn clear_floor_sim(kg: f32) -> SearchlightSim {
+        let config = carrying(test_config(rifle_with(5), vec![]), kg);
+        SearchlightSim::new(long_floor(), Vec3::new(10.0, 0.0, 10.0), &[], config)
+    }
+
     /// [`stamina_sim`] with no load, recovering `recovery_per_second` and restarting a sprint at
     /// `restart_fraction` of the pool.
     fn stamina_sim_tuned(recovery_per_second: f32, restart_fraction: f32) -> SearchlightSim {
@@ -7431,24 +7441,62 @@ mod tests {
     }
 
     #[test]
-    fn sprint_sideways_walks_and_does_not_drain() {
-        for (forward, right) in [
-            (0.0, 1.0),
-            (0.0, -1.0),
-            (-1.0, 0.0),
-            (1.0, 1.0),
-            (1.0, -1.0),
-        ] {
-            let mut walker = stamina_sim(0.0);
+    fn strafing_jogs_and_sprints_and_sprint_drains() {
+        for (forward, right) in [(0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (1.0, -1.0)] {
+            let mut jogger = stamina_sim(0.0);
             let mut runner = stamina_sim(0.0);
 
-            let walked = covered(&mut walker, &moving(forward, right, None, false), 60);
-            let sprinted = covered(&mut runner, &moving(forward, right, None, true), 60);
+            hold(&mut jogger, &moving(forward, right, None, false), 60);
+            hold(&mut runner, &moving(forward, right, None, true), 60);
 
-            assert!(walked > 1.0, "({forward}, {right}): barely moved: {walked}");
             assert!(
-                (sprinted - walked).abs() < 1e-3,
-                "({forward}, {right}): {sprinted} m sprinting vs {walked} m walking"
+                (ground_speed(&jogger) - 4.0).abs() < 0.1,
+                "({forward}, {right}): jogging is the 4 m/s jog, got {}",
+                ground_speed(&jogger)
+            );
+            assert!(
+                (ground_speed(&runner) - 7.0).abs() < 0.1,
+                "({forward}, {right}): sprinting is the 7 m/s sprint, got {}",
+                ground_speed(&runner)
+            );
+            assert_eq!(
+                jogger.stamina(),
+                5.0,
+                "({forward}, {right}): jogging drained"
+            );
+            assert!(
+                (runner.stamina() - 4.0).abs() < 0.05,
+                "({forward}, {right}): a second of sprint costs a second, got {}",
+                runner.stamina()
+            );
+        }
+    }
+
+    #[test]
+    fn backing_up_moves_at_the_backpedal_speed() {
+        let mut sim = stamina_sim(0.0);
+
+        hold(&mut sim, &moving(-1.0, 0.0, None, false), 60);
+
+        assert!(
+            (ground_speed(&sim) - 2.0).abs() < 0.1,
+            "backing up is the 2 m/s backpedal speed, got {}",
+            ground_speed(&sim)
+        );
+        assert!(ground_speed(&sim) < 4.0, "slower than the 4 m/s jog");
+    }
+
+    #[test]
+    fn sprint_held_while_backing_up_walks_and_does_not_drain() {
+        for (forward, right) in [(-1.0, 0.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let mut runner = clear_floor_sim(0.0);
+
+            hold(&mut runner, &moving(forward, right, None, true), 60);
+
+            assert!(
+                (ground_speed(&runner) - 2.0).abs() < 0.1,
+                "({forward}, {right}): the 2 m/s backpedal speed, got {}",
+                ground_speed(&runner)
             );
             assert_eq!(
                 runner.stamina(),
@@ -7456,6 +7504,54 @@ mod tests {
                 "({forward}, {right}): stamina drained"
             );
         }
+    }
+
+    #[test]
+    fn a_diagonal_covers_the_same_ground_as_a_straight_line_at_every_gait() {
+        for (gait, straight, diagonal, sprint) in [
+            ("walk", (-1.0, 0.0), (-1.0, 1.0), false),
+            ("jog", (1.0, 0.0), (1.0, 1.0), false),
+            ("sprint", (1.0, 0.0), (1.0, 1.0), true),
+        ] {
+            let mut along = clear_floor_sim(0.0);
+            let mut across = clear_floor_sim(0.0);
+
+            let straight_line = covered(
+                &mut along,
+                &moving(straight.0, straight.1, None, sprint),
+                60,
+            );
+            let diagonal_line = covered(
+                &mut across,
+                &moving(diagonal.0, diagonal.1, None, sprint),
+                60,
+            );
+
+            assert!(straight_line > 1.0, "{gait}: barely moved: {straight_line}");
+            assert!(
+                (straight_line - diagonal_line).abs() < 1e-3,
+                "{gait}: {diagonal_line} m diagonal vs {straight_line} m straight"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slowed_player_backs_up_slower_than_an_unloaded_walk() {
+        let mut slowed = stamina_sim(25.0);
+        let mut unloaded = stamina_sim(0.0);
+
+        let slowed_distance = covered(&mut slowed, &moving(-1.0, 0.0, None, false), 60);
+        let unloaded_distance = covered(&mut unloaded, &moving(-1.0, 0.0, None, false), 60);
+
+        assert!(
+            slowed_distance < unloaded_distance * 0.8,
+            "{slowed_distance} m slowed vs {unloaded_distance} m unloaded"
+        );
+        assert!(
+            (ground_speed(&slowed) - 1.4).abs() < 0.1,
+            "0.7 of the 2 m/s backpedal speed, got {}",
+            ground_speed(&slowed)
+        );
     }
 
     #[test]

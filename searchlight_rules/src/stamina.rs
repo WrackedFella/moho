@@ -185,8 +185,8 @@ mod tests {
     }
 
     #[test]
-    fn sprint_is_refused_backward_sideways_and_diagonally() {
-        for (forward, right) in [(-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (0.0, 0.0)] {
+    fn sprint_is_refused_backward_and_on_back_diagonals() {
+        for (forward, right) in [(-1.0, 0.0), (-1.0, 1.0), (-1.0, -1.0), (-0.1, 0.0)] {
             let intent = SprintIntent {
                 forward,
                 right,
@@ -198,6 +198,38 @@ mod tests {
                 "({forward}, {right})"
             );
         }
+    }
+
+    #[test]
+    fn sprint_is_allowed_sideways_and_on_forward_diagonals() {
+        for (forward, right) in [(0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (1.0, -1.0)] {
+            let intent = SprintIntent {
+                forward,
+                right,
+                ..FORWARD
+            };
+
+            assert!(
+                Stamina::full(4.0).may_sprint(4.0, &intent),
+                "({forward}, {right})"
+            );
+        }
+    }
+
+    #[test]
+    fn no_movement_does_not_sprint() {
+        let intent = SprintIntent {
+            forward: 0.0,
+            right: 0.0,
+            ..FORWARD
+        };
+        let mut stamina = Stamina::full(4.0);
+
+        let allowed = stamina.may_sprint(4.0, &intent);
+        stamina.step(allowed, 4.0, 0.5, &TUNING);
+
+        assert!(!allowed);
+        assert_eq!(stamina.current(), 4.0, "no drain");
     }
 
     #[test]

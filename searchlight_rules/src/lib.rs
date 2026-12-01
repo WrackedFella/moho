@@ -6,6 +6,7 @@ mod ballistics;
 mod body;
 mod carried;
 mod firearm;
+mod gait;
 mod grade;
 mod grid;
 mod group;
@@ -42,6 +43,7 @@ pub use ballistics::{
 pub use body::{Body, BodyPart, BodyProfile, HitReport};
 pub use carried::{Carried, loadout_items, remains_items};
 pub use firearm::{Firearm, FirearmError, Shot};
+pub use gait::{Gait, GaitSpeeds};
 pub use grade::{Grade, GradeDials, UnknownGrade};
 pub use grid::{GridItem, Placed, arrange};
 pub use group::{
