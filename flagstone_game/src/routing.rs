@@ -1,5 +1,8 @@
 //! Where a pawn can stand and the way between two such places, over the voxel grid.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -8,26 +11,105 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 
 /// Whether a pawn's feet can be in `cell`: solid ground below and the capsule's height of air
 /// from the feet up.
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    todo!("routing::standable")
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..BODY_CELLS).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell a pair of feet at `feet` is in.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    todo!("routing::feet_cell")
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
+}
+
+/// Cells of air a standing pawn needs from its feet up: the capsule is 2.3 m tall.
+const BODY_CELLS: i32 = 3;
+
+const STEPS: [BlockPos; 4] = [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z];
+
+/// The standable cells one move from `cell`: level, one up (with a fourth cell of air above
+/// the feet to rise into) or one down.
+fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> Vec<BlockPos> {
+    let can_rise = !grid.is_solid_at(cell + BlockPos::Y * BODY_CELLS);
+    let mut found = Vec::new();
+    for step in STEPS {
+        let beside = cell + step;
+        for (rise, allowed) in [(0, true), (1, can_rise), (-1, true)] {
+            let candidate = beside + BlockPos::Y * rise;
+            if allowed && standable(grid, candidate) {
+                found.push(candidate);
+            }
+        }
+    }
+    found
+}
+
+/// The cells from the search's start to `goal`, read back from where each was reached from.
+fn path_to(came_from: &HashMap<BlockPos, BlockPos>, goal: BlockPos) -> Vec<BlockPos> {
+    let mut path = vec![goal];
+    let mut at = goal;
+    while let Some(&before) = came_from.get(&at) {
+        path.push(before);
+        at = before;
+    }
+    path.reverse();
+    path
 }
 
 /// The cheapest way over standable cells from `start` to the first cell `is_goal` accepts,
 /// `start` and the goal included, or `None` when none is found within `budget` expansions.
-/// `toward` steers the search.
+/// `toward` steers the search. A `start` that is not standable is moved to the cell above or
+/// below it when that one is (a pawn on a slope).
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!("routing::route")
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    let distance_left = |cell: BlockPos| (cell - toward).abs().element_sum();
+    // Cheapest estimate first, then the deepest, then the earliest queued.
+    let mut open = BinaryHeap::new();
+    let mut cheapest = HashMap::from([(start, 0)]);
+    let mut came_from = HashMap::new();
+    let mut queued = 0_u64;
+    open.push(Reverse((
+        distance_left(start),
+        Reverse(0),
+        queued,
+        start.to_array(),
+    )));
+    let mut expanded = 0;
+    while let Some(Reverse((_, Reverse(cost), _, at))) = open.pop() {
+        let cell = BlockPos::from_array(at);
+        if cheapest.get(&cell).is_some_and(|&best| cost > best) {
+            continue;
+        }
+        if is_goal(cell) {
+            return Some(path_to(&came_from, cell));
+        }
+        if expanded >= budget {
+            return None;
+        }
+        expanded += 1;
+        for next in neighbours(grid, cell) {
+            let next_cost = cost + 1;
+            if cheapest.get(&next).is_none_or(|&best| next_cost < best) {
+                cheapest.insert(next, next_cost);
+                came_from.insert(next, cell);
+                queued += 1;
+                open.push(Reverse((
+                    next_cost + distance_left(next),
+                    Reverse(next_cost),
+                    queued,
+                    next.to_array(),
+                )));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]

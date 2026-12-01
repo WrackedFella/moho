@@ -3,8 +3,12 @@
 //! Handles per-tick game state updates and per-frame lighting and HUD data.
 
 use crate::App;
-use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk};
+use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk, publish_pawn_dig};
 use crate::app::input_state::Designation;
+use flagstone_game::controller::CameraMode;
+use flagstone_game::jobs::{self, Job, JobAction, Pose};
+use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::selection::PAWN_HALF_EXTENTS;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -33,6 +37,9 @@ const STRATEGY_MOVE_SETTINGS: moho_physics::MoveSettings = moho_physics::MoveSet
     prone_ticks: 0,
     lean_ticks: 0,
 };
+
+/// How far above the ground a standing body's centre may sit beyond its half height, in metres.
+const FEET_SLACK: f32 = 0.1;
 
 /// Handles frame timing and game state updates
 pub struct FrameProcessor;
@@ -77,6 +84,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() == CameraMode::Isometric {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +96,87 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// Runs the pawn's own job for one tick, in the strategy view: the step reads the marks,
+    /// the grid and the pawn's pose, and its walk or dig is applied through the same physics
+    /// step and the same dig a possessed pawn uses. An idle pawn is not moved at all.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        if !app.physics.is_kcc_active() {
+            return;
+        }
+        let Some(body) = app
+            .physics
+            .world
+            .as_ref()
+            .zip(app.physics.player)
+            .and_then(|(world, player)| world.character(player))
+        else {
+            return;
+        };
+        let Some(light_system) = app.light_system.as_ref() else {
+            return;
+        };
+        // The body rests a hair above the ground; the slack keeps the feet in the cell they stand on.
+        let feet = body.position - glam::Vec3::Y * (PAWN_HALF_EXTENTS.y - FEET_SLACK);
+        let pose = Pose {
+            feet,
+            eye: body.position,
+            yaw: body.yaw,
+        };
+        let mut job = std::mem::take(&mut app.pawn.job);
+
+        let action = jobs::step(
+            &mut job,
+            &mut app.pawn,
+            pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        );
+
+        match action {
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = jobs::steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                if let Some(state) =
+                    app.physics
+                        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                {
+                    app.simulation
+                        .set_position_yaw_pitch(state.position, state.yaw, state.pitch);
+                }
+            }
+            JobAction::Dig { aim, .. } => {
+                if let Job::Mine { mark, .. } = &job {
+                    app.colony.marks.release(*mark);
+                }
+                job = Job::Idle;
+                self.dig_toward(app, pose.eye, aim);
+            }
+        }
+        app.pawn.job = job;
+    }
+
+    /// The pawn digs from `eye` toward `aim`: the yield goes to the colony's stock, and the
+    /// removal is published like the player's.
+    fn dig_toward(&self, app: &mut App, eye: glam::Vec3, aim: glam::Vec3) {
+        let Some(light_system) = app.light_system.as_mut() else {
+            return;
+        };
+        let dir = (aim - eye).normalize_or_zero();
+        let Some(outcome) = app.pawn.dig(light_system.grid_mut(), eye, dir, MINE_REACH) else {
+            tracing::debug!("Pawn dig found nothing within reach");
+            return;
+        };
+        if let Some(yield_) = outcome.yield_ {
+            app.colony.stock.add(yield_.resource_id, yield_.amount);
+        }
+        publish_pawn_dig(app, &outcome);
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -392,6 +483,8 @@ impl FrameProcessor {
 
         let mut hotbar: Vec<(u32, u32)> = app.pawn.inventory.iter().collect();
         hotbar.sort_by_key(|(resource_id, _)| *resource_id);
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
 
         // Only one tool exists today (`flagstone_game::tools::STARTING_TOOL`); the
         // label is a fixed string until a real tool-name lookup exists.
@@ -436,7 +529,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
@@ -1510,6 +1603,11 @@ mod tests {
             after_a_dig == hud(vec![(1, 4), (5, 2)]),
             "the total did not rise by one"
         );
-        assert!(after_a_dig != produced);
+        let mut nine = App::headless();
+        nine.colony.stock.add(1, 9);
+        let before = produced_strategy_hud(&mut nine);
+        nine.colony.stock.add(1, 1);
+        let after = produced_strategy_hud(&mut nine);
+        assert_ne!(after, before, "a total of 10 draws like a total of 9");
     }
 }
