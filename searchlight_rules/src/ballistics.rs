@@ -378,6 +378,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_gravity_scale_converts_to_and_from_its_number() {
+        assert_eq!(f32::from(scale(30.0)), 30.0);
+        assert_eq!(f32::from(scale(0.0)), 0.0);
+        assert_eq!(GravityScale::try_from(30.0), Ok(scale(30.0)));
+        assert_eq!(
+            GravityScale::try_from(-1.0),
+            Err(GravityScaleError::Negative)
+        );
+        assert_eq!(
+            GravityScale::try_from(2000.0),
+            Err(GravityScaleError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn a_gravity_scale_round_trips_through_serde_and_refuses_bad_values() {
+        let json = serde_json::to_string(&scale(30.0)).expect("a scale serialises");
+        let back: GravityScale = serde_json::from_str(&json).expect("it reads back");
+
+        assert_eq!(json, "30.0");
+        assert_eq!(back, scale(30.0));
+        assert_eq!(
+            serde_json::from_str::<GravityScale>("0.0").expect("0 is valid"),
+            scale(0.0)
+        );
+        assert!(serde_json::from_str::<GravityScale>("-1.0").is_err());
+        assert!(serde_json::from_str::<GravityScale>("2000.0").is_err());
+    }
+
     proptest! {
         #[test]
         fn without_gravity_speed_never_grows(
