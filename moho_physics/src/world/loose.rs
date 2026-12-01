@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -74,7 +74,11 @@ impl LooseShape {
 }
 
 /// Steepest ground, radians from level, on which a new world brakes loose objects to rest: 5°.
-pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
+pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
+
+/// Shortest `axis x up`, a sine, at which a shape's travel direction is defined; a shape
+/// standing nearly upright has none and is braked only in its spin.
+const UPRIGHT: f32 = 1e-3;
 
 /// Deepest contact point, m, at which a body is still braked; deeper means the solver is
 /// pushing it out of another body, and the brake would freeze the overlap.
@@ -83,6 +87,32 @@ const DEEP_CONTACT: f32 = 0.005;
 /// `value` moved toward zero by `amount`, stopping at zero.
 fn cut(value: f32, amount: f32) -> f32 {
     value.signum() * (value.abs() - amount).max(0.0)
+}
+
+/// The contact facts [`PhysicsWorld::brake_rolling`] decides on.
+struct GroundContact {
+    near_flat: bool,
+    being_separated: bool,
+}
+
+/// The linear and angular velocity of `body` after one tick of braking by `slowdown` m/s.
+///
+/// The spin about the shape's axis loses `slowdown / roll_radius` rad/s and the travel along
+/// `axis × up` loses `slowdown`, each stopping at zero. The velocity along `up` and any tipping
+/// are left alone. An upright shape has no travel direction and only loses spin.
+fn braked_velocities(body: &RigidBody, up: Vec3, roll_radius: f32, slowdown: f32) -> (Vec3, Vec3) {
+    let axis = *body.rotation() * Vec3::Y;
+    let travel = axis.cross(up);
+    let mut linear = body.linvel();
+    if travel.length() > UPRIGHT {
+        let direction = travel.normalize();
+        let along = linear.dot(direction);
+        linear += direction * (cut(along, slowdown) - along);
+    }
+    let mut angular = body.angvel();
+    let spin = angular.dot(axis);
+    angular += axis * (cut(spin, slowdown / roll_radius) - spin);
+    (linear, angular)
 }
 
 /// A loose object's body and, for a shape that rolls, the radius it rolls on.
@@ -183,13 +213,17 @@ impl PhysicsWorld {
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity.
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
+    /// Capsules and cylinders that touch near-flat ground are braked to rest, see
+    /// [`PhysicsWorld::set_rest_slope`]; boxes are not.
+    ///
+    /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
+    /// onto like geometry, and any overlap shoves the object because the solver treats the
+    /// character as infinitely heavy. Rays skip loose objects because their colliders carry no
     /// tag.
     ///
     /// # Panics
-    /// If the spawn would poison the simulation: a mass or half extent that is not positive and
+    /// If the spawn would poison the simulation: a mass, a box half extent, or a capsule or
+    /// cylinder half height or radius that is not positive and
     /// finite, a friction, restitution or damping that is negative or not finite, a position or
     /// velocity that is not finite, or a rotation that is not finite or whose squared length is
     /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
@@ -251,39 +285,11 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let mut on_flat_ground = false;
-            let mut being_separated = false;
-            for &collider in body.colliders() {
-                for pair in self.narrow_phase.contact_pairs_with(collider) {
-                    for manifold in pair.manifolds() {
-                        let into_body = if pair.collider2 == collider {
-                            manifold.data.normal
-                        } else {
-                            -manifold.data.normal
-                        };
-                        for point in &manifold.points {
-                            being_separated |= point.dist < -DEEP_CONTACT;
-                            on_flat_ground |= point.dist <= 0.0 && into_body.dot(up) >= flat;
-                        }
-                    }
-                }
+            let ground = self.ground_contact(body, up, flat);
+            if ground.near_flat && !ground.being_separated {
+                let (linear, angular) = braked_velocities(body, up, radius, deceleration * dt);
+                braked.push((loose.body, linear, angular));
             }
-            if !on_flat_ground || being_separated {
-                continue;
-            }
-
-            let axis = *body.rotation() * Vec3::Y;
-            let travel = axis.cross(up);
-            let mut linear = body.linvel();
-            if travel.length() > 1e-3 {
-                let direction = travel.normalize();
-                let along = linear.dot(direction);
-                linear += direction * (cut(along, deceleration * dt) - along);
-            }
-            let mut angular = body.angvel();
-            let spin = angular.dot(axis);
-            angular += axis * (cut(spin, deceleration * dt / radius) - spin);
-            braked.push((loose.body, linear, angular));
         }
 
         for (handle, linear, angular) in braked {
@@ -294,8 +300,40 @@ impl PhysicsWorld {
         }
     }
 
+    /// What the contacts of the last step say about `body`: whether it touches ground within
+    /// the rest slope of level (`flat` is that slope's cosine) and whether any contact is deep
+    /// enough that the solver is still pushing it out of another body.
+    fn ground_contact(&self, body: &RigidBody, up: Vec3, flat: f32) -> GroundContact {
+        let mut ground = GroundContact {
+            near_flat: false,
+            being_separated: false,
+        };
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                for manifold in pair.manifolds() {
+                    let into_body = if pair.collider2 == collider {
+                        manifold.data.normal
+                    } else {
+                        -manifold.data.normal
+                    };
+                    for point in &manifold.points {
+                        ground.being_separated |= point.dist < -DEEP_CONTACT;
+                        ground.near_flat |= point.dist <= 0.0 && into_body.dot(up) >= flat;
+                    }
+                }
+            }
+        }
+        ground
+    }
+
     /// Steepest ground, radians from level against gravity, on which loose objects are
     /// braked to rest. 0 turns the brake off. Default 5°.
+    ///
+    /// After every step, each awake capsule or cylinder that touches ground within this slope
+    /// of level (against gravity, any surface including other loose objects) and is not being
+    /// pushed out of a deep overlap loses spin and rolling speed at the rate `g * tan(slope)`,
+    /// so it stops on that slope and rolls on anything steeper. Velocity along gravity is
+    /// untouched; boxes and sleeping bodies are skipped. See `brake_rolling`.
     ///
     /// # Panics
     /// If `slope` is not finite or not in `[0, π/2)`.
