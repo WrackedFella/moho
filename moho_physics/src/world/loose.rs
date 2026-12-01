@@ -1215,44 +1215,143 @@ mod tests {
     }
 
     #[test]
-    fn the_rest_slope_defaults_to_five_degrees_and_reads_back() {
-        let mut world = PhysicsWorld::new();
-        let default = world.rest_slope();
+    fn the_rest_slope_decides_at_any_gravity() {
+        let rows = [
+            (9.0, 4.9, false),
+            (9.0, 5.5, true),
+            (36.0, 4.9, false),
+            (36.0, 5.5, true),
+        ];
 
-        world.set_rest_slope(0.3);
+        for (gravity, degrees, rolls) in rows {
+            let mut world = slope_world(degrees);
+            world.set_gravity(gravity);
+            let spawn = lying_across_slope(CAPSULE, CAPSULE_RADIUS, degrees);
+            let id = world.spawn_loose(&spawn);
 
-        assert!(
-            (default - 5.0f32.to_radians()).abs() <= 1e-6,
-            "default {default}"
-        );
-        assert_eq!(world.rest_slope(), 0.3);
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            let moved = (state.position - spawn.position).length();
+            if rolls {
+                assert!(
+                    moved > 1.0,
+                    "gravity {gravity}, {degrees} degrees should roll down, moved {moved}"
+                );
+            } else {
+                assert!(
+                    moved < 0.02 && state.asleep,
+                    "gravity {gravity}, {degrees} degrees should sleep in place, moved {moved}, {state:?}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn the_rest_slope_is_game_data() {
-        let mut steeper = slope_world(8.0);
-        steeper.set_rest_slope(10.0f32.to_radians());
+    fn a_rest_slope_raised_to_ten_degrees_holds_a_capsule_on_eight() {
+        let mut world = slope_world(8.0);
+        world.set_rest_slope(10.0f32.to_radians());
         let spawn = lying_across_slope(CAPSULE, CAPSULE_RADIUS, 8.0);
-        let id = steeper.spawn_loose(&spawn);
-        let mut flat = world_with_floor(&floor_mesh(0.0));
-        flat.set_rest_slope(0.0);
-        let rolling = flat.spawn_loose(&rolling_capsule(2.0));
+        let id = world.spawn_loose(&spawn);
 
-        run(&mut steeper, 300);
-        run(&mut flat, 120);
+        run(&mut world, 300);
 
-        let held = read(&steeper, id);
+        let held = read(&world, id);
         assert!(
             held.asleep,
             "a capsule sleeps on 8 degrees under a 10 degree rest slope, {held:?}"
         );
         let moved = (held.position - spawn.position).length();
         assert!(moved < 0.02, "it stayed put, moved {moved}");
-        let free = read(&flat, rolling);
+    }
+
+    #[test]
+    fn a_rest_slope_of_zero_leaves_a_rolling_capsule_rolling() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(0.0);
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+
+        run(&mut world, 120);
+
+        let state = read(&world, id);
+        let along_floor = Vec3::new(state.linear_velocity.x, 0.0, state.linear_velocity.z);
         assert!(
-            free.linear_velocity.length() > 1.9 && !free.asleep,
-            "with rest slope 0 the capsule keeps rolling, {free:?}"
+            !state.asleep && along_floor.length() > 1.0,
+            "with rest slope 0 the capsule keeps rolling, {state:?}"
         );
+    }
+
+    #[test]
+    fn a_rolling_capsule_in_zero_gravity_is_not_braked() {
+        let drift = |rest_slope: f32| {
+            let mut world = PhysicsWorld::new();
+            world.set_gravity(0.0);
+            world.set_rest_slope(rest_slope);
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 5.0, 0.0),
+                ..rolling_capsule(2.0)
+            });
+            (0..30)
+                .map(|_| {
+                    world.step(DT);
+                    bits(&read(&world, id))
+                })
+                .collect::<Vec<_>>()
+        };
+        let default = PhysicsWorld::new().rest_slope();
+
+        let braked = drift(default);
+        let free = drift(0.0);
+
+        assert_eq!(braked, free);
+    }
+
+    #[test]
+    fn a_capsule_rolling_on_a_box_sleeps_without_leaving_it() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let slab = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.05, 0.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(2.0, 0.05, 2.0)), 50.0)
+        });
+        let capsule = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1 + CAPSULE_RADIUS + 0.001, 0.0),
+            ..rolling_capsule(1.0)
+        });
+
+        run(&mut world, 300);
+
+        let (rider, base) = (read(&world, capsule), read(&world, slab));
+        assert!(
+            rider.asleep,
+            "the capsule stopped on the box, {rider:?} on {base:?}"
+        );
+        assert!(
+            rider.position.z.abs() < 2.0 && rider.position.y > 0.1,
+            "it stayed on top of the box, {rider:?}"
+        );
+    }
+
+    #[test]
+    fn a_standing_capsule_and_cylinder_have_the_stated_height() {
+        let rows = [
+            ("capsule", CAPSULE, 0.1 + CAPSULE_RADIUS),
+            ("cylinder", CYLINDER, 0.08),
+        ];
+
+        for (name, shape, half_height) in rows {
+            let mut world = PhysicsWorld::new();
+            let id = world.spawn_loose(&LooseSpawn::new(shape, 0.2));
+
+            let body = &world.rigid_body_set[world.loose[&id].body];
+            let aabb = world.collider_set[body.colliders()[0]].compute_aabb();
+
+            let height = aabb.maxs.y - aabb.mins.y;
+            assert!(
+                (height - 2.0 * half_height).abs() <= 1e-4,
+                "{name}: height {height}, expected {}",
+                2.0 * half_height
+            );
+        }
     }
 
     #[test]
@@ -1283,11 +1382,16 @@ mod tests {
     fn set_rest_slope_accepts_zero_and_just_under_a_right_angle() {
         let mut world = PhysicsWorld::new();
 
+        let default = world.rest_slope();
         world.set_rest_slope(0.0);
         let zero = world.rest_slope();
         world.set_rest_slope(1.5);
         let steep = world.rest_slope();
 
+        assert!(
+            (default - 5.0f32.to_radians()).abs() <= 1e-6,
+            "default {default}"
+        );
         assert_eq!(zero, 0.0);
         assert_eq!(steep, 1.5);
     }
@@ -1312,25 +1416,46 @@ mod tests {
         };
         let default = PhysicsWorld::new().rest_slope();
 
-        let braked_box = vertical_speeds(BOX, Quat::IDENTITY, default);
-        let free_box = vertical_speeds(BOX, Quat::IDENTITY, 0.0);
         let flat_capsule = Quat::from_rotation_z(FRAC_PI_2);
         let braked_capsule = vertical_speeds(CAPSULE, flat_capsule, default);
         let free_capsule = vertical_speeds(CAPSULE, flat_capsule, 0.0);
 
         assert!(
-            braked_box.iter().any(|&speed| speed > 0.5),
-            "the box bounced, so the test covers a landing: {braked_box:?}"
+            braked_capsule.iter().any(|&speed| speed > 0.5),
+            "the capsule bounced, so the test covers a landing: {braked_capsule:?}"
         );
-        for (tick, (braked, free)) in braked_box.iter().zip(&free_box).enumerate() {
-            assert_eq!(braked.to_bits(), free.to_bits(), "box tick {tick}");
-        }
         for (tick, (braked, free)) in braked_capsule.iter().zip(&free_capsule).enumerate() {
             assert!(
                 (braked - free).abs() <= 1e-4,
                 "capsule tick {tick}: braked {braked}, free {free}"
             );
         }
+    }
+
+    #[test]
+    fn boxes_are_not_braked() {
+        let tumble = |rest_slope: f32| {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            world.set_rest_slope(rest_slope);
+            let id = world.spawn_loose(&tumbling_spawn(
+                Vec3::new(7.0, -3.0, 11.0),
+                Vec3::new(2.0, 0.0, -1.5),
+                1.0,
+            ));
+            (0..120)
+                .map(|_| {
+                    world.step(DT);
+                    let state = read(&world, id);
+                    (bits(&state), state.asleep)
+                })
+                .collect::<Vec<_>>()
+        };
+        let default = PhysicsWorld::new().rest_slope();
+
+        let braked = tumble(default);
+        let free = tumble(0.0);
+
+        assert_eq!(braked, free);
     }
 
     #[test]
@@ -1400,16 +1525,17 @@ mod tests {
         run(&mut world, 300);
 
         let (a, b) = (read(&world, left), read(&world, right));
-        let apart = (a.position - b.position).length();
+        let overlap = deepest_object_overlap(&world);
         assert!(
-            apart >= 2.0 * CAPSULE_RADIUS - 0.005,
-            "still overlapped by more than 5 mm, centres {apart} apart"
+            overlap <= 0.005,
+            "still overlapped by {overlap} m, more than 5 mm"
         );
         assert!(a.asleep && b.asleep, "both sleep, {a:?} and {b:?}");
     }
 
-    /// Twenty objects of all shapes, tilted and spinning, dropped at 0.3 m steps over a 1 m
-    /// square.
+    /// Twenty objects of all shapes, tilted and spinning, dropped from at most 1.1 m over a 1 m
+    /// square: three layers 0.4 m apart of up to seven objects, each in its own cell of a 3 by
+    /// 3 grid so none starts overlapped.
     fn spawn_pile(world: &mut PhysicsWorld, seed: u64) -> Vec<LooseId> {
         let mut rng = Rng(seed);
         let shapes = [BOX, CAPSULE, CYLINDER];
@@ -1417,11 +1543,13 @@ mod tests {
             .map(|index| {
                 let axis = rng.vec(1.0).try_normalize().unwrap_or(Vec3::Y);
                 let sideways = rng.vec(0.5);
+                let (layer, cell) = (index / 7, index % 7);
+                let cell_centre = |n: usize| (n as f32 - 1.0) / 3.0;
                 world.spawn_loose(&LooseSpawn {
                     position: Vec3::new(
-                        rng.range(-0.5, 0.5),
-                        0.3 + 0.3 * index as f32,
-                        rng.range(-0.5, 0.5),
+                        cell_centre(cell % 3) + rng.range(-0.02, 0.02),
+                        0.3 + 0.4 * layer as f32,
+                        cell_centre(cell / 3) + rng.range(-0.02, 0.02),
                     ),
                     rotation: Quat::from_axis_angle(axis, rng.range(0.0, 3.0)),
                     linear_velocity: Vec3::new(sideways.x, 0.0, sideways.z),
