@@ -19,6 +19,7 @@ mod paint_role;
 pub mod settings;
 pub mod shape;
 pub mod text;
+mod tooltip;
 
 pub use apply::{
     apply_engine_command, apply_engine_settings, audio_settings_for, runtime_window_mode,
@@ -38,3 +39,4 @@ pub use paint_role::{PaintRole, Palette};
 pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 pub use shape::{Border, Dot, InsetBorder, Polygon, ScreenShape, ScreenShapeError, ShapeKind};
 pub use text::{Anchor, ScreenRect, ScreenText, ScreenTextError, TextWidthError};
+pub use tooltip::{Compared, Tooltip, TooltipPart};
