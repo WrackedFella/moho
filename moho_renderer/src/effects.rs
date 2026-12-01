@@ -1,5 +1,6 @@
-//! Engine-drawn effects, placed by handle: a game starts one, places it every frame and
-//! ends it; the engine owns its life, fade, cap and unshadowed draw.
+//! Engine-drawn effects with one cap and unshadowed draw. A streak is placed by handle: a
+//! game starts it, places it every frame and ends it. A flash or mark takes no handle: a
+//! game spawns it at a point and it expires by itself.
 
 use crate::WorldMeshes;
 use glam::{Affine3A, Vec3};
@@ -203,11 +204,12 @@ impl Default for Effects {
 }
 
 impl Effects {
-    /// Start a streak. At the quality's cap the handle is inert: never stored, so placing
-    /// or ending it does nothing. Streaks are never evicted to make room.
+    /// Start a streak. At the quality's cap the oldest flash or mark makes room; when the
+    /// cap is full of streaks the handle is inert: never stored, so placing or ending it
+    /// does nothing. Streaks are never evicted to make room.
     pub fn begin_streak(&mut self, style: StreakStyle) -> EffectHandle {
         let handle = self.alloc_handle();
-        if self.store.len() < self.cap {
+        if self.store.len() < self.cap || self.drop_oldest_fixed_lifetime() {
             self.store.insert(
                 handle,
                 Effect::Streak(Streak {
@@ -241,11 +243,13 @@ impl Effects {
 
     /// Spawn a mark at `at`, a flat square lying along `normal` (any length but not zero),
     /// rolled by `roll` radians and lifted by [`MARK_OFFSET`]. It keeps its full size until
-    /// `lifetime - fade`, shrinks to nothing at `lifetime` and then goes by itself.
+    /// `lifetime - fade` (a fade longer than the lifetime counts as the lifetime), shrinks
+    /// to nothing at `lifetime` and then goes by itself.
     ///
     /// Nothing spawns for a zero or non-finite normal, a non-finite or non-positive size,
     /// a zero lifetime, a non-finite position or roll, or when the cap is full of streaks.
-    pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
+    pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, mut style: MarkStyle) {
+        style.fade = style.fade.min(style.lifetime);
         if !is_spawnable(at, roll, style.size, style.lifetime) {
             return;
         }
@@ -1999,6 +2003,52 @@ mod tests {
             assert!(x.cross(y).dot(z) > 0.0, "X x Y is aligned with Z");
             assert_near(Vec3::from(transform.translation), at);
         }
+    }
+
+    #[test]
+    fn a_streak_at_a_cap_full_of_marks_drops_the_oldest_mark_and_draws() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        for i in 0..32u8 {
+            rig.effects.mark(
+                Vec3::new(f32::from(i), 0.0, 0.0),
+                Vec3::Z,
+                0.0,
+                mark_style(0.2, 10_000, 1_000),
+            );
+        }
+        assert_eq!(rig.effects.live(), 32);
+
+        let handle = rig.effects.begin_streak(style(2.0, 0.1));
+        rig.effects
+            .place_streak(handle, Vec3::new(100.0, 0.0, 50.0), Vec3::X);
+
+        assert_eq!(rig.effects.live(), 32);
+        let drawn = rig.frame_meshes(EYE);
+        assert_eq!(streak_head_xs(&drawn), [100.0], "the streak draws");
+        let xs = mark_xs(&drawn);
+        assert_eq!(xs.len(), 31);
+        assert!(!xs.contains(&0.0), "the oldest mark is gone");
+        assert!(xs.contains(&1.0));
+    }
+
+    #[test]
+    fn a_mark_whose_fade_exceeds_its_lifetime_shrinks_from_full_size_at_spawn() {
+        let mut rig = Rig::new();
+        rig.effects
+            .mark(Vec3::ZERO, Vec3::Y, 0.0, mark_style(0.2, 1_000, 2_000));
+
+        let start = rig.frame_meshes(EYE);
+        rig.effects.advance(ms(500));
+        let half = rig.frame_meshes(EYE);
+        rig.effects.advance(ms(500));
+        let gone = rig.frame_meshes(EYE);
+
+        assert_eq!(start.len(), 1);
+        assert!((side(&start[0].0, &start[0].1) - 0.2).abs() < EPS);
+        assert_eq!(half.len(), 1);
+        assert!((side(&half[0].0, &half[0].1) - 0.1).abs() < EPS);
+        assert!(gone.is_empty());
     }
 
     #[test]

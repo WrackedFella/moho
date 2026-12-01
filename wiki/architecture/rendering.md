@@ -590,8 +590,9 @@ expire on their own after `lifetime`.
 Shared rules:
 
 - `advance(dt)` ages effects by frame time, not sim time, so pause and time scale do not slow them.
-- `set_quality(0..=4)` sets the live cap (0/32/64/128/256); at the cap `begin_streak` returns an
-  inert handle, lowering keeps live effects, 0 clears them. A game hands the saved
+- `set_quality(0..=4)` sets the live cap (0/32/64/128/256); `begin_streak` returns an inert
+  handle only when the cap is full of streaks (a flash or mark makes room for a streak),
+  lowering keeps live effects, 0 clears them. A game hands the saved
   `effects_quality` pref to it on start and on apply.
 
 `Scene::render` calls `Effects::draw` first: each effect becomes one placement of a shared mesh
