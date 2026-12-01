@@ -1897,6 +1897,68 @@ mod tests {
     }
 
     #[test]
+    fn a_mark_scales_by_the_fraction_of_its_fade_left() {
+        let mut rig = Rig::new();
+        rig.effects
+            .mark(Vec3::ZERO, Vec3::Y, 0.0, mark_style(0.2, 10_000, 4_000));
+
+        rig.effects.advance(Duration::from_secs(8));
+        let at_eight = rig.frame_meshes(EYE);
+        rig.effects.advance(Duration::from_secs(1));
+        let at_nine = rig.frame_meshes(EYE);
+
+        assert_eq!(at_eight.len(), 1);
+        assert!((side(&at_eight[0].0, &at_eight[0].1) - 0.1).abs() < EPS);
+        assert_eq!(at_nine.len(), 1);
+        assert!((side(&at_nine[0].0, &at_nine[0].1) - 0.05).abs() < EPS);
+    }
+
+    #[test]
+    fn the_star_and_quad_take_the_second_and_third_reserved_mesh_ids() {
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, 5_000));
+        rig.effects
+            .mark(Vec3::X, Vec3::Y, 0.0, mark_style(0.2, 10_000, 1_000));
+        assert_eq!(rig.frame_meshes(EYE).len(), 2);
+
+        rig.meshes.remove(WorldMeshId(EFFECT_MESH_IDS_FROM + 1));
+        let without_star = rig.frame_meshes(EYE);
+        rig.meshes.remove(WorldMeshId(EFFECT_MESH_IDS_FROM + 2));
+        let without_either = rig.frame_meshes(EYE);
+
+        assert_eq!(without_star.len(), 1);
+        assert_eq!(without_star[0].1.material, 4, "only the mark is left");
+        assert!(without_either.is_empty());
+    }
+
+    #[test]
+    fn a_spawn_that_leaves_the_store_at_the_cap_after_one_eviction_is_refused() {
+        let mut rig = Rig::new();
+        for i in 0..33u8 {
+            rig.effects.mark(
+                Vec3::new(f32::from(i), 0.0, 0.0),
+                Vec3::Z,
+                0.0,
+                mark_style(0.2, 10_000, 1_000),
+            );
+        }
+        rig.effects.set_quality(1);
+        assert_eq!(rig.effects.live(), 33);
+
+        rig.effects.mark(
+            Vec3::new(100.0, 0.0, 0.0),
+            Vec3::Z,
+            0.0,
+            mark_style(0.2, 10_000, 1_000),
+        );
+
+        assert_eq!(rig.effects.live(), 32);
+        let xs = mark_xs(&rig.frame_meshes(EYE));
+        assert!(!xs.contains(&0.0), "the oldest was dropped");
+        assert!(!xs.contains(&100.0), "and the new mark was refused");
+    }
+
+    #[test]
     fn a_zero_lifetime_flash_or_a_zero_size_mark_spawns_nothing() {
         let mut rig = Rig::new();
 
