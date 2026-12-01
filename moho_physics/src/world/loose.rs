@@ -1321,6 +1321,11 @@ mod tests {
                     moved > 1.0,
                     "{name} on {degrees} degrees rolled only {moved} m"
                 );
+                let down = state.position.z - spawn.position.z;
+                assert!(
+                    down > 1.0,
+                    "{name} on {degrees} degrees rolled {down} m down the slope"
+                );
             } else {
                 assert!(moved < 0.02, "{name} on {degrees} degrees moved {moved} m");
                 assert!(
@@ -1761,6 +1766,11 @@ mod tests {
                 assert!(
                     moved > 1.0,
                     "{name} on {degrees} degrees at gravity 9 rolled only {moved} m"
+                );
+                let down = state.position.z - spawn.position.z;
+                assert!(
+                    down > 1.0,
+                    "{name} on {degrees} degrees at gravity 9 rolled {down} m down the slope"
                 );
             } else {
                 assert!(
