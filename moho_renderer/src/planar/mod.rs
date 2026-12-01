@@ -241,12 +241,12 @@ impl PlanarSystem {
         frame: &FrameView,
     ) -> Vec<Mat4> {
         let view_proj = frame.proj * frame.view;
-        let passes = select_planes(planes, frame.eye, view_proj, self.quality);
-        let (shown, source) = if self.quality == MirrorQuality::Off {
-            let visible = select_planes(planes, frame.eye, view_proj, MirrorQuality::Full);
-            (visible, SurfaceSource::Sky)
+        // Off still shows the visible mirrors, as sky; the level only decides the source.
+        let shown = select_planes(planes, frame.eye, view_proj, MirrorQuality::Full);
+        let source = if self.quality == MirrorQuality::Off {
+            SurfaceSource::Sky
         } else {
-            (passes, SurfaceSource::Planar)
+            SurfaceSource::Planar
         };
 
         let mut view_projs = Vec::with_capacity(shown.len());
