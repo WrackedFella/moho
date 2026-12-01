@@ -1409,12 +1409,10 @@ mod tests {
         for tick in 1..=300 {
             world.step(DT);
             let now = horizontal(&world);
-            if speed > REST_NOISE {
-                assert!(
-                    now <= speed + 1e-5,
-                    "tick {tick}: speed rose from {speed} to {now}"
-                );
-            }
+            assert!(
+                now <= speed.max(REST_NOISE) + 1e-5,
+                "tick {tick}: speed rose from {speed} to {now}"
+            );
             speed = now;
         }
 
@@ -1737,9 +1735,20 @@ mod tests {
         }
     }
 
-    /// Twenty objects of all three shapes dropped from 0.2 to 0.6 m over a 5 by 4 grid in a 1 m
-    /// square, with seeded jitter and rotation, so none lands hard enough to tunnel into
-    /// another.
+    /// Where each of five objects in a layer sits over the 1 m square: the corners and the
+    /// middle, at least 0.42 m apart, so with jitter and an object's reach of at most 0.13 m
+    /// none starts overlapped.
+    const SLOTS: [(f32, f32); 5] = [
+        (-0.3, -0.3),
+        (0.3, -0.3),
+        (0.3, 0.3),
+        (-0.3, 0.3),
+        (0.0, 0.0),
+    ];
+
+    /// Twenty objects of all three shapes in four layers of five, 0.27 m apart from 0.2 to 1.01 m
+    /// over a 1 m square (more than an object's 0.26 m reach, so none starts overlapped), with
+    /// seeded jitter and rotation, so the layers land on each other at under 6.1 m/s.
     fn pile_spawns(seed: u32) -> Vec<LooseSpawn> {
         let mut rng = Rng(seed);
         (0..20)
@@ -1759,12 +1768,13 @@ mod tests {
                         radius: rng.range(0.03, 0.05),
                     },
                 };
-                let (column, row) = ((index % 5) as f32, (index / 5) as f32);
+                let (slot, layer) = (index % 5, (index / 5) as f32);
+                let (x, z) = SLOTS[slot];
                 LooseSpawn {
                     position: Vec3::new(
-                        -0.4 + 0.2 * column + rng.range(-0.03, 0.03),
-                        rng.range(0.2, 0.6),
-                        -0.375 + 0.25 * row + rng.range(-0.03, 0.03),
+                        x + rng.range(-0.05, 0.05),
+                        0.2 + 0.27 * layer,
+                        z + rng.range(-0.05, 0.05),
                     ),
                     rotation: rng.rotation(),
                     ..LooseSpawn::new(shape, 0.2)
