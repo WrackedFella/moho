@@ -1,6 +1,7 @@
 //! The fixed-tick simulation: player, rifle, dummies and the feedback they produce.
 //! It holds no renderer, audio or UI handle.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
@@ -11,15 +12,16 @@ use moho_physics::{
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
-    Body, BodyPart, BodyProfile, Grade, HitReport, Lean, LeanReach, LeanSide, LeanTuning, Loadout,
-    MagazineLevel, Rifle, Rig, Shot,
+    Ballistics, Body, BodyPart, BodyProfile, Flight, FlightBounds, Grade, HitReport, ItemId, Lean,
+    LeanReach, LeanSide, LeanTuning, Loadout, MagazineLevel, Rifle, Rig, Shot,
 };
 
-use crate::arena::{Arena, SETTLE_DT};
+use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::{Brain, EnemyTuning, Percept};
 use crate::cover::{self, Threat};
 use crate::input::SearchlightCommand;
 use crate::lean::lean_offset;
+use crate::round::{RoundInFlight, step_round};
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
@@ -103,8 +105,8 @@ pub struct SimConfig {
     pub gravity: f32,
     /// The hull and eye of the player and every target. Named apart from `body`, the pools.
     pub character_body: CharacterBody,
-    /// How far a shot reaches, in metres.
-    pub range: f32,
+    /// What each round the kit names does in the air.
+    pub rounds: BTreeMap<ItemId, Ballistics>,
     /// Damage of one hit.
     pub damage: u32,
     /// Ticks between one shot and the next allowed pull: shots on ticks `t` and
@@ -135,11 +137,12 @@ pub enum Feedback {
     Fired,
     /// The trigger was pulled on an empty chamber.
     Dry,
-    /// A shot struck a part of a dummy.
+    /// A shot struck a part of a dummy or an enemy at `point`.
     Hit {
         target: u16,
         part: BodyPart,
         report: HitReport,
+        point: Vec3,
     },
     /// The player checked the magazine.
     MagazineLevel(MagazineLevel),
@@ -261,7 +264,12 @@ pub struct SearchlightSim {
     move_settings: MoveSettings,
     /// The hull and eye of the player and every target.
     body: CharacterBody,
-    range: f32,
+    /// What each round the kit names does in the air.
+    rounds_table: BTreeMap<ItemId, Ballistics>,
+    /// The player's rounds in flight, oldest first.
+    rounds: Vec<RoundInFlight>,
+    /// The box a round may fly in.
+    bounds: FlightBounds,
     damage: u32,
     cooldown_ticks: u32,
     reload_ticks: u32,
@@ -303,6 +311,8 @@ struct Spawns {
     route: Vec<Vec3>,
     covers: Vec<Vec3>,
     nav: Arc<NavMesh>,
+    /// The box a round may fly in.
+    bounds: FlightBounds,
 }
 
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
@@ -359,6 +369,9 @@ impl SearchlightSim {
         dummy_spawns: &[Vec3],
         config: SimConfig,
     ) -> Self {
+        let points: Vec<Vec3> = std::iter::once(player_spawn)
+            .chain(dummy_spawns.iter().copied())
+            .collect();
         let spawns = Spawns {
             player: player_spawn,
             dummies: dummy_spawns.to_vec(),
@@ -367,6 +380,7 @@ impl SearchlightSim {
             route: Vec::new(),
             covers: Vec::new(),
             nav: Arc::default(),
+            bounds: FlightBounds::around(&points, FLIGHT_MARGIN),
         };
         Self::assemble(world, spawns, config)
     }
@@ -406,7 +420,9 @@ impl SearchlightSim {
             player,
             move_settings: config.move_settings,
             body: config.character_body,
-            range: config.range,
+            rounds_table: config.rounds.clone(),
+            rounds: Vec::new(),
+            bounds: spawns.bounds,
             damage: config.damage,
             cooldown_ticks: config.cooldown_ticks,
             reload_ticks: config.reload_ticks,
@@ -459,10 +475,11 @@ impl SearchlightSim {
             .expect("the sim never removes the player");
         self.world.step(dt);
         self.step_lean(command.lean, dt);
+        self.step_rounds(command.round_gravity.gravity(), dt);
 
         self.advance_weapon();
         if command.fire {
-            self.pull_trigger();
+            self.pull_trigger(command.simple);
         }
         if command.reload {
             self.begin_reload();
@@ -717,57 +734,114 @@ impl SearchlightSim {
         };
     }
 
-    fn pull_trigger(&mut self) {
+    fn pull_trigger(&mut self, simple: bool) {
         if self.weapon != Weapon::Ready {
             return;
         }
         match self.loadout.fire() {
             Shot::Dry => self.outbox.push(Feedback::Dry),
-            Shot::Fired => {
+            Shot::Fired(round) => {
                 self.outbox.push(Feedback::Fired);
                 if self.cooldown_ticks > 0 {
                     self.weapon = Weapon::Cooling(self.cooldown_ticks);
                 }
-                self.resolve_player_shot();
+                if simple {
+                    self.resolve_player_shot();
+                } else {
+                    self.launch_round(&round);
+                }
             }
         }
     }
 
+    /// Hitscan across the whole flight box, for Simple.
     fn resolve_player_shot(&mut self) {
         let state = self.player();
         let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
         let origin = self.leaned_eye(&state);
+        let range = self.bounds.reach();
         let strike = resolve_shot(
             &self.world,
             ShotRay {
                 origin,
                 direction: view.forward,
-                range: self.range,
+                range,
                 ignore: Some(self.player),
             },
         );
-        let end = strike.map_or(origin + view.forward * self.range, |strike| strike.point);
+        let end = strike.map_or(origin + view.forward * range, |strike| strike.point);
         let hit = strike.and_then(|strike| match strike.tag {
-            SurfaceTag::Part { target, part } => Some((target, part)),
+            SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
             _ => None,
         });
-        let struck = hit.map(|(target, _)| usize::from(target));
-        self.record_near_misses(origin, end, struck, state.position);
-        if let Some((target, part)) = hit {
-            self.apply_player_hit(target, part, self.damage, state.position);
+        let struck = hit.map(|(target, ..)| usize::from(target));
+        self.record_near_misses(origin, end, struck, state.position, &mut Vec::new());
+        if let Some((target, part, point)) = hit {
+            self.land_player_hit(target, part, self.damage, state.position, point);
+        }
+    }
+
+    /// Sends `round` from the leaned eye along the view, if the kit says how it flies.
+    fn launch_round(&mut self, round: &ItemId) {
+        let Some(&ballistics) = self.rounds_table.get(round) else {
+            tracing::warn!(%round, "no ballistics for the round, it flies nothing");
+            return;
+        };
+        let state = self.player();
+        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
+        self.rounds.push(RoundInFlight {
+            flight: Flight::fired(self.leaned_eye(&state), view.forward, &ballistics),
+            ballistics,
+            shooter: Some(self.player),
+            from: state.position,
+            near_missed: Vec::new(),
+        });
+    }
+
+    /// Steps every round in flight once: counts near misses along the step, lands a strike on a
+    /// part, and drops a round that struck anything, is spent or left the flight box.
+    fn step_rounds(&mut self, gravity: f32, dt: f32) {
+        for mut round in std::mem::take(&mut self.rounds) {
+            let step = step_round(&self.world, &round, gravity, dt);
+            let hit = step.strike.and_then(|strike| match strike.tag {
+                SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
+                _ => None,
+            });
+            let struck = hit.map(|(target, ..)| usize::from(target));
+            let from = round.from;
+            let start = round.flight.position;
+            self.record_near_misses(start, step.end, struck, from, &mut round.near_missed);
+            if let Some((target, part, point)) = hit {
+                self.land_player_hit(target, part, self.damage, from, point);
+            }
+            if step.strike.is_some()
+                || step.flight.is_spent()
+                || !self.bounds.contains(step.flight.position)
+            {
+                continue;
+            }
+            round.flight = step.flight;
+            self.rounds.push(round);
         }
     }
 
     /// Counts a near miss for every living enemy but `struck` that the shot from `origin` to
-    /// `end` passed within the near-miss radius of, and puts those whose count reached their
-    /// grade's under fire from `from`.
-    fn record_near_misses(&mut self, origin: Vec3, end: Vec3, struck: Option<usize>, from: Vec3) {
+    /// `end` passed within the near-miss radius of, once per enemy for each `near_missed`, and
+    /// puts those whose count reached their grade's under fire from `from`.
+    fn record_near_misses(
+        &mut self,
+        origin: Vec3,
+        end: Vec3,
+        struck: Option<usize>,
+        from: Vec3,
+        near_missed: &mut Vec<u16>,
+    ) {
         let radius = self.enemy.near_miss_radius;
         for (index, target) in self.targets.iter_mut().enumerate().skip(self.dummy_count) {
             let (Some(handle), Some(enemy)) = (target.handle, target.enemy) else {
                 continue;
             };
-            if struck == Some(index) {
+            if struck == Some(index) || near_missed.contains(&target_number(index)) {
                 continue;
             }
             let Some(needed) = enemy.grade.near_misses_to_cover() else {
@@ -781,6 +855,7 @@ impl SearchlightSim {
             if !passes_within(origin, end, centre, radius) {
                 continue;
             }
+            near_missed.push(target_number(index));
             target.near_misses += 1;
             if target.near_misses >= needed {
                 target.near_misses = 0;
@@ -789,9 +864,22 @@ impl SearchlightSim {
         }
     }
 
-    /// Lands a player's hit of `damage` on `part` of target `target`, shot from `from`: wounds
-    /// the body, alerts a surviving enemy, counts a kill and reports the hit.
+    /// [`Self::land_player_hit`] with no strike point, so the hit is reported at `from`.
+    #[cfg(test)]
     fn apply_player_hit(&mut self, target: u16, part: BodyPart, damage: u32, from: Vec3) {
+        self.land_player_hit(target, part, damage, from, from);
+    }
+
+    /// Lands a player's hit of `damage` on `part` of target `target` at `point`, shot from
+    /// `from`: wounds the body, alerts a surviving enemy, counts a kill and reports the hit.
+    fn land_player_hit(
+        &mut self,
+        target: u16,
+        part: BodyPart,
+        damage: u32,
+        from: Vec3,
+        point: Vec3,
+    ) {
         let Some(struck) = self.targets.get_mut(usize::from(target)) else {
             tracing::warn!(target, "shot struck a target with no body, dropped");
             return;
@@ -810,6 +898,7 @@ impl SearchlightSim {
             target,
             part,
             report,
+            point,
         });
     }
 
@@ -921,6 +1010,7 @@ impl SearchlightSim {
             route: arena.route.clone(),
             covers: arena.covers.clone(),
             nav: Arc::clone(&arena.nav),
+            bounds: arena.flight_bounds(),
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -1024,7 +1114,7 @@ impl SearchlightSim {
     /// Rounds in flight, for tests that wait on them.
     #[cfg(test)]
     pub(crate) fn rounds_in_flight(&self) -> usize {
-        todo!("sim::rounds_in_flight")
+        self.rounds.len()
     }
 
     /// A sim started from `arena`: the player, one dummy per dummy spawn and one enemy per enemy
@@ -3423,7 +3513,8 @@ mod enemy_tests {
         run(&mut walking, &script(5, &[]));
         let before = walking.enemy_state(0).expect("alive unshot").position;
         let walked = run(&mut walking, &script(3, &[0]));
-        let killed = run(&mut walking, &script(1, &[0]));
+        // The round lands on the tick after the shot.
+        let killed = run(&mut walking, &script(2, &[0]));
         let after_death = run(&mut walking, &script(60, &[]));
         let shooting = run(&mut firing, &script(90, &[3]));
 
@@ -3435,7 +3526,7 @@ mod enemy_tests {
                 .any(|fb| hit_of(fb) == Some((0, BodyPart::Head)))
         );
         assert!(
-            killed[0].contains(&Feedback::EnemyDied { target: 0 }),
+            killed[1].contains(&Feedback::EnemyDied { target: 0 }),
             "{killed:?}"
         );
         assert!(walking.enemy_state(0).is_none());
@@ -3444,7 +3535,8 @@ mod enemy_tests {
         assert_eq!(ticks_where(&shooting, enemy_fired), [2]);
         assert_eq!(
             ticks_where(&shooting, |fb| *fb == Feedback::EnemyDied { target: 0 }),
-            [3]
+            [4],
+            "the round lands the tick after the shot"
         );
         assert_eq!(count(&shooting, player_hit), 1);
         assert_eq!(firing.player_body().health(), 90);
@@ -3463,13 +3555,13 @@ mod enemy_tests {
         config.damage = PLAYER_ONE_SHOT;
         let mut sim = SearchlightSim::start(arena, config);
 
-        let ticks = run(&mut sim, &script(4, &[0, 3]));
+        let ticks = run(&mut sim, &script(8, &[0, 3]));
 
         assert!(
-            ticks[0].contains(&Feedback::EnemyDied { target: 0 }),
+            ticks[1].contains(&Feedback::EnemyDied { target: 0 }),
             "{ticks:?}"
         );
-        let second: Vec<_> = ticks[3].iter().filter_map(hit_of).collect();
+        let second: Vec<_> = ticks[3..].iter().flatten().filter_map(hit_of).collect();
         assert_eq!(second, [(1, BodyPart::Head)], "{ticks:?}");
     }
 
@@ -3481,7 +3573,9 @@ mod enemy_tests {
         let mut contested = SearchlightSim::start(duel(&[]), config);
 
         let undisturbed = run(&mut control, &script(60, &[]));
-        let shot_down = run(&mut contested, &script(60, &[2]));
+        // Fired a tick before the enemy would shoot: the round lands on the enemy's tick, before
+        // enemies fire.
+        let shot_down = run(&mut contested, &script(60, &[1]));
 
         assert_eq!(ticks_where(&undisturbed, enemy_fired)[0], 2);
         assert!(
@@ -6080,7 +6174,7 @@ mod round_tests {
         );
         assert_eq!(
             sim.enemy_body(0).expect("an enemy").health(),
-            100,
+            1_000_000,
             "it was a near miss, not a hit"
         );
     }

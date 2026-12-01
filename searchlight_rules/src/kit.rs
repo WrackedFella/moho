@@ -1,5 +1,8 @@
 //! Starting kits: a rig, a rifle and magazines named by item id, resolved against item data.
 
+use std::collections::BTreeMap;
+
+use crate::ballistics::Ballistics;
 use crate::item::{ItemDef, ItemId, ItemKind};
 use crate::loadout::Loadout;
 use crate::magazine::Magazine;
@@ -44,6 +47,8 @@ pub struct Kit {
     pub weapon: RifleDef,
     /// The rifle and rig, ready to play.
     pub loadout: Loadout,
+    /// What every round the kit names does in the air.
+    pub rounds: BTreeMap<ItemId, Ballistics>,
 }
 
 /// Why a kit could not be resolved.
@@ -127,7 +132,8 @@ impl KitDef {
             return Err(wrong(&self.weapon, "weapon"));
         };
 
-        let build = |entry: &KitMagazine| -> Result<Magazine, KitError> {
+        let mut rounds = BTreeMap::new();
+        let mut build = |entry: &KitMagazine| -> Result<Magazine, KitError> {
             let ItemKind::Magazine(spec) = &find(&entry.magazine)?.kind else {
                 return Err(wrong(&entry.magazine, "magazine"));
             };
@@ -140,11 +146,18 @@ impl KitDef {
                     magazine: entry.magazine.clone(),
                 });
             }
-            let rounds = entry.rounds.unwrap_or(spec.capacity);
-            Magazine::filled(entry.magazine.clone(), spec, &entry.round, rounds).map_err(|_| {
+            rounds.insert(
+                entry.round.clone(),
+                Ballistics {
+                    muzzle_velocity: round.muzzle_velocity,
+                    drag: round.drag,
+                },
+            );
+            let count = entry.rounds.unwrap_or(spec.capacity);
+            Magazine::filled(entry.magazine.clone(), spec, &entry.round, count).map_err(|_| {
                 KitError::OverCapacity {
                     magazine: entry.magazine.clone(),
-                    rounds,
+                    rounds: count,
                     capacity: spec.capacity,
                 }
             })
@@ -169,6 +182,7 @@ impl KitDef {
         Ok(Kit {
             weapon: weapon.clone(),
             loadout: Loadout::new(rifle, rig),
+            rounds,
         })
     }
 }

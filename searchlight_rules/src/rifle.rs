@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Outcome of pulling the trigger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shot {
-    /// A round was spent.
-    Fired,
+    /// The round item that was spent.
+    Fired(ItemId),
     /// Nothing was chambered; no round was spent.
     Dry,
 }
@@ -92,11 +92,11 @@ impl Rifle {
 
     /// Spends the chambered round, then chambers the next from the magazine.
     pub fn fire(&mut self) -> Shot {
-        if self.chamber.take().is_none() {
+        let Some(round) = self.chamber.take() else {
             return Shot::Dry;
-        }
+        };
         self.feed();
-        Shot::Fired
+        Shot::Fired(round)
     }
 
     /// Swaps in `spare` and returns the ejected magazine.

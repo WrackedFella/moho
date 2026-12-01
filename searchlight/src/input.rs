@@ -6,7 +6,7 @@ use moho_input::bindings::{ActionBindings, Binding};
 use moho_input::key::{Key, MouseButton};
 use moho_input::{Action, LookSettings};
 use moho_physics::CharacterCommand;
-use searchlight_rules::{Grade, LeanSide};
+use searchlight_rules::{Grade, GravityScale, LeanSide};
 
 /// Everything the player can ask of the prototype.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -133,6 +133,12 @@ pub struct SearchlightCommand {
     pub restart: bool,
     /// God mode is on: a level, carried on every tick like a pause.
     pub god_mode: bool,
+    /// Simple is on: the player's shots are hitscan again. A level carried on every tick, a
+    /// host action like `god_mode`: once commands are per player slot, only slot 0's is read.
+    pub simple: bool,
+    /// How many times standard gravity pulls rounds in flight: a level carried on every tick,
+    /// a host action like `god_mode`.
+    pub round_gravity: GravityScale,
     /// The grade every enemy spawned this tick gets, or `None` for the normal grade: a level,
     /// carried on every tick. A host action like `god_mode`: once commands are per player
     /// slot, only slot 0's is read.
@@ -196,6 +202,8 @@ impl SearchlightCommand {
             check: frame.pressed(SearchlightAction::CheckMagazine),
             restart: frame.pressed(SearchlightAction::Restart),
             god_mode: false,
+            simple: false,
+            round_gravity: GravityScale::default(),
             forced_grade: None,
             lean: None,
             use_pressed: frame.pressed(SearchlightAction::Use),

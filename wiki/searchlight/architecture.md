@@ -56,7 +56,7 @@ flowchart LR
 
 `SearchlightSim` holds no renderer, audio or UI handle, so it runs under `moho_app::HeadlessLoop`.
 `Feedback` is the only output: `SearchlightSim::tick` queues it, the game drains it
-(`drain_feedback`) and reacts. `TICK_HZ` is 60. The rifle's numbers (damage, cooldown, reload, charge, range, magazine size) load from
+(`drain_feedback`) and reacts. `TICK_HZ` is 60. The rifle's numbers (damage, cooldown, reload, charge, magazine size) and its rounds' muzzle velocity and drag load from
 `content/items.toml` and the `start` kit in `content/kits.toml`, then the mods listed in prefs (`mods/<name>/…`), at start ([content format](../reference/content-format.md)); a load failure
 exits the binary. `tuning::tuning` combines them with the numbers still set in code (speeds, body
 profile, `EnemyTuning`, the player part enemies aim at) as a `SimConfig`.
@@ -114,7 +114,8 @@ The title status line appends `GOD MODE` (`hud::god_mode_text`).
 
 `SearchlightSim::tick(command, dt)` lets the enemies perceive and move, moves the player character
 (slower while a lean is held), steps the physics world, blends the player's lean ([posture](#8-posture)),
-applies weapon actions, then resolves the shots the enemies decided
+steps the player's rounds in flight ([ADR-0033](../../_todo/adr/0033-rounds-fly-as-stepped-segments.md)),
+applies weapon actions (a pull adds a round), then resolves the shots the enemies decided
 on and removes enemies that died. The rifle is in one state at a time (ready, cooling down
 after a shot, reloading); cooldown and reload are tick counts. A reload takes `reload_ticks`, plus
 `charge_ticks` when the chamber is empty. It swaps in the next fitting magazine from the `Rig`
@@ -153,8 +154,8 @@ bearing and off cooldown. Aim error comes from the `searchlight.enemy_spread` `S
 
 An enemy is put under fire by a non-lethal hit, or by near misses. Every player shot that
 passes within `EnemyTuning::near_miss_radius` of a living enemy's capsule centre
-(`shot::passes_within`, on the segment from the eye to the strike point or the rifle's range)
-counts a near miss on that enemy, except the enemy the shot hit. When the count reaches
+(`shot::passes_within`, on the segment a round travels in a tick, from its old position to its new one or the strike point)
+counts a near miss on that enemy, once per round, except the enemy the segment struck. The count lands on the tick the round passes. When the count reaches
 `Grade::near_misses_to_cover` (`None` for a rookie, so only a hit moves it) the count resets and
 the enemy is under fire. The sim then records the player's position on
 that enemy (`Target::under_fire`) and, from the `Arena` cover points, asks `cover::offer` for a
@@ -176,9 +177,15 @@ Each enemy has a `searchlight_rules::Grade` (`Rookie`, `Novice`, `Experienced`, 
 
 ## 6 Shot path
 
-Player and enemy shots go through one route:
+Player rounds fly (`round::step_round`): each tick a `RoundInFlight` steps under gravity and drag
+(`searchlight_rules::Flight::step`) and the segment from its old to its new position goes through
+the route below, so a hit lands on the tick the round arrives. A round ends when it strikes
+anything, drops to `MIN_SPEED` or leaves the `FlightBounds` box (the arena's meshes grown by
+`FLIGHT_MARGIN`). The `simple` console command turns the player's shots back into one
+same-tick ray as far as the box reaches; `round_gravity` scales the gravity rounds feel (1 at
+every launch). Enemy shots stay one ray of `sight_range` until enemies fire rounds too. Every shot, ray or segment, goes through one route:
 
-1. `ShotRay` from the eye with range and the shooter's `CharacterHandle` as `ignore`.
+1. `ShotRay` from the eye (or the round's old position) with range and the shooter's `CharacterHandle` as `ignore`.
 2. `PhysicsWorld::cast_ray` returns the first collider hit and its `HitTag`.
 3. `SurfaceTag::try_from` decodes the tag; an unknown tag is logged and counts as a miss.
 4. A `Part` strike (dummy or enemy) or a `Player` strike applies damage through `Body` in `searchlight_rules`.

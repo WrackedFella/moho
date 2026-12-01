@@ -4,7 +4,7 @@ use glam::Vec3;
 use moho_physics::{CharacterHandle, PhysicsWorld};
 use searchlight_rules::{Ballistics, Flight};
 
-use crate::shot::Strike;
+use crate::shot::{ShotRay, Strike, resolve_shot};
 
 /// A round that has left its muzzle and not yet struck anything or run out.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,8 +36,27 @@ pub struct RoundStep {
 /// new one through `world`.
 #[must_use]
 pub fn step_round(world: &PhysicsWorld, round: &RoundInFlight, gravity: f32, dt: f32) -> RoundStep {
-    let _ = (world, round, gravity, dt);
-    todo!("round::step_round")
+    let flight = round.flight.step(&round.ballistics, gravity, dt);
+    let travel = flight.position - round.flight.position;
+    let range = travel.length();
+    let strike = (range > 0.0)
+        .then(|| {
+            resolve_shot(
+                world,
+                ShotRay {
+                    origin: round.flight.position,
+                    direction: travel,
+                    range,
+                    ignore: round.shooter,
+                },
+            )
+        })
+        .flatten();
+    RoundStep {
+        flight,
+        end: strike.map_or(flight.position, |strike| strike.point),
+        strike,
+    }
 }
 
 #[cfg(test)]
@@ -70,21 +89,42 @@ mod tests {
         ])
     }
 
+    struct Case {
+        what: &'static str,
+        origin: Vec3,
+        direction: Vec3,
+        /// The struck coordinate of the strike point.
+        coordinate: fn(Vec3) -> f32,
+        expected: f32,
+    }
+
     #[test]
     fn a_step_into_a_wall_ends_at_the_wall() {
         let world = floor_and_wall();
-        // (what is struck, origin, direction, the struck coordinate and where it is struck)
-        let cases: [(&str, Vec3, Vec3, fn(Vec3) -> f32, f32); 2] = [
-            ("wall", Vec3::new(0.0, 1.5, 0.0), Vec3::Z, |p| p.z, 5.0),
-            (
-                "floor",
-                Vec3::new(0.0, 1.0, -20.0),
-                Vec3::new(0.0, -1.0, 1.0),
-                |p| p.y,
-                0.0,
-            ),
+        let cases = [
+            Case {
+                what: "wall",
+                origin: Vec3::new(0.0, 1.5, 0.0),
+                direction: Vec3::Z,
+                coordinate: |p| p.z,
+                expected: 5.0,
+            },
+            Case {
+                what: "floor",
+                origin: Vec3::new(0.0, 1.0, -20.0),
+                direction: Vec3::new(0.0, -1.0, 1.0),
+                coordinate: |p| p.y,
+                expected: 0.0,
+            },
         ];
-        for (what, origin, direction, coordinate, expected) in cases {
+        for Case {
+            what,
+            origin,
+            direction,
+            coordinate,
+            expected,
+        } in cases
+        {
             let round = rifle_round(origin, direction);
 
             let step = step_round(&world, &round, 0.0, DT);

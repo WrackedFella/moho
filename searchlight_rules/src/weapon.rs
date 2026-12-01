@@ -30,8 +30,6 @@ pub struct RifleDef {
     pub reload_ticks: u32,
     /// Ticks added to `reload_ticks` when the chamber is empty, to charge the rifle.
     pub charge_ticks: u32,
-    /// How far a shot reaches, in metres.
-    pub range: f32,
 }
 
 #[cfg(test)]

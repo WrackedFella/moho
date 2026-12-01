@@ -34,7 +34,11 @@ pub const SHIPPED_BODY: CharacterBody = CharacterBody {
 
 /// Builds the simulation tuning around the starting `kit`: its weapon's numbers and its loadout.
 pub fn tuning(kit: Kit) -> SimConfig {
-    let Kit { weapon, loadout } = kit;
+    let Kit {
+        weapon,
+        loadout,
+        rounds,
+    } = kit;
     SimConfig {
         move_settings: MoveSettings {
             max_speed: 6.0,
@@ -53,7 +57,7 @@ pub fn tuning(kit: Kit) -> SimConfig {
         },
         gravity: 18.0,
         character_body: SHIPPED_BODY,
-        range: weapon.range,
+        rounds,
         damage: weapon.damage,
         cooldown_ticks: weapon.cooldown_ticks,
         reload_ticks: weapon.reload_ticks,

@@ -36,21 +36,27 @@ impl Flight {
     /// A round leaving `origin` along `direction` (any length) at its muzzle velocity.
     #[must_use]
     pub fn fired(origin: Vec3, direction: Vec3, ballistics: &Ballistics) -> Self {
-        let _ = (origin, direction, ballistics);
-        todo!("ballistics::Flight::fired")
+        Self {
+            position: origin,
+            velocity: direction.normalize_or_zero() * ballistics.muzzle_velocity,
+        }
     }
 
     /// The flight one step of `dt` seconds later under `gravity` (m/s², positive down).
     #[must_use]
     pub fn step(&self, ballistics: &Ballistics, gravity: f32, dt: f32) -> Self {
-        let _ = (ballistics, gravity, dt);
-        todo!("ballistics::Flight::step")
+        let kept = (1.0 - ballistics.drag * dt).max(0.0);
+        let velocity = self.velocity * kept - Vec3::Y * gravity * dt;
+        Self {
+            position: self.position + velocity * dt,
+            velocity,
+        }
     }
 
     /// Whether the round is at or below [`MIN_SPEED`].
     #[must_use]
     pub fn is_spent(&self) -> bool {
-        todo!("ballistics::Flight::is_spent")
+        self.velocity.length() <= MIN_SPEED
     }
 }
 
@@ -76,20 +82,23 @@ impl GravityScale {
     /// [`GravityScaleError::OutOfRange`] when it is negative, not finite or above
     /// [`MAX_GRAVITY_SCALE`].
     pub fn new(scale: f32) -> Result<Self, GravityScaleError> {
-        let _ = scale;
-        todo!("ballistics::GravityScale::new")
+        if scale.is_finite() && (0.0..=MAX_GRAVITY_SCALE).contains(&scale) {
+            Ok(Self(scale))
+        } else {
+            Err(GravityScaleError::OutOfRange(scale))
+        }
     }
 
     /// The gravity a round feels, in m/s²: [`STANDARD_GRAVITY`] times the scale.
     #[must_use]
     pub fn gravity(self) -> f32 {
-        todo!("ballistics::GravityScale::gravity")
+        STANDARD_GRAVITY * self.0
     }
 }
 
 impl Default for GravityScale {
     fn default() -> Self {
-        todo!("ballistics::GravityScale::default is 1")
+        Self(1.0)
     }
 }
 
@@ -120,21 +129,26 @@ impl FlightBounds {
     /// The box around `points`, grown by `margin` metres on every side.
     #[must_use]
     pub fn around(points: &[Vec3], margin: f32) -> Self {
-        let _ = (points, margin);
-        todo!("ballistics::FlightBounds::around")
+        let (min, max) = points.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(min, max), &point| (min.min(point), max.max(point)),
+        );
+        Self {
+            min: min - Vec3::splat(margin),
+            max: max + Vec3::splat(margin),
+        }
     }
 
     /// Whether `point` is inside the box or on a face of it.
     #[must_use]
     pub fn contains(&self, point: Vec3) -> bool {
-        let _ = point;
-        todo!("ballistics::FlightBounds::contains")
+        point.cmpge(self.min).all() && point.cmple(self.max).all()
     }
 
     /// The length of the box diagonal: the longest straight line inside it.
     #[must_use]
     pub fn reach(&self) -> f32 {
-        todo!("ballistics::FlightBounds::reach")
+        (self.max - self.min).length()
     }
 }
 
