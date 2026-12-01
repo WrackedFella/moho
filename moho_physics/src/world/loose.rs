@@ -1582,8 +1582,7 @@ mod tests {
         assert!(a.linear_velocity.z > 1.9, "it is still rolling, {a:?}");
     }
 
-    /// Mutation-check this test in the implementation step: removing the `DEEP_CONTACT` guard
-    /// from the brake must make it fail.
+    /// Fails if the `DEEP_CONTACT` guard is removed from the brake.
     #[test]
     fn the_brake_spares_overlapping_bodies() {
         let mut world = world_with_floor(&floor_mesh(0.0));
@@ -1718,8 +1717,6 @@ mod tests {
 
         assert_rows_rejected(&rows, "half height and radius must be positive and finite");
     }
-
-    // Gap tests: gravity, boxes and other surfaces.
 
     /// Asserts `shape` lying across a `degrees` slope in `world` moves under 2 cm and sleeps.
     fn assert_rests_on_slope(world: &mut PhysicsWorld, shape: LooseShape, degrees: f32) {
