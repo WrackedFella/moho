@@ -1814,6 +1814,70 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_capsule_is_braked_on_a_box_whichever_was_spawned_first() {
+        for capsule_first in [false, true] {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let box_spawn = LooseSpawn {
+                position: Vec3::new(0.0, 0.1, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(1.0, 0.1, 1.0)), 5.0)
+            };
+            let capsule_spawn = LooseSpawn {
+                position: Vec3::new(0.0, 0.2 + CAPSULE_RADIUS, 0.0),
+                ..rolling_capsule(0.5)
+            };
+            let capsule = if capsule_first {
+                let capsule = world.spawn_loose(&capsule_spawn);
+                world.spawn_loose(&box_spawn);
+                capsule
+            } else {
+                world.spawn_loose(&box_spawn);
+                world.spawn_loose(&capsule_spawn)
+            };
+
+            run(&mut world, 300);
+
+            let state = read(&world, capsule);
+            assert!(
+                state.asleep,
+                "capsule first {capsule_first}: at rest, {state:?}"
+            );
+            assert!(
+                state.position.z.abs() <= 0.3,
+                "capsule first {capsule_first}: it rolled only a little, {state:?}"
+            );
+            assert!(
+                (state.position.y - (0.2 + CAPSULE_RADIUS)).abs() <= 0.005,
+                "capsule first {capsule_first}: it stayed on top, {state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_brake_cuts_spin_and_travel_at_matching_rates() {
+        const TICKS: u16 = 20;
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+
+        run(&mut world, u32::from(TICKS));
+
+        let state = read(&world, id);
+        let speed = state.linear_velocity.z;
+        let rolling_speed = state.angular_velocity.x.abs() * CAPSULE_RADIUS;
+        let pull = world.gravity() * DEFAULT_REST_SLOPE.tan();
+        let expected = 2.0 - pull * DT * f32::from(TICKS);
+        assert!(
+            (speed - expected).abs() <= 0.25,
+            "speed {speed} follows the pull down to about {expected}"
+        );
+        // The contact solver keeps the two within about 5 percent of each other while rolling.
+        assert!(
+            (speed - rolling_speed).abs() <= 0.1 * speed,
+            "speed {speed} and spin {} stay matched, rolling speed {rolling_speed}",
+            state.angular_velocity.x
+        );
+    }
+
     use crate::world::test_support::wall_mesh;
 
     fn is_finite(state: &LooseState) -> bool {
