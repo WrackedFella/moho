@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test chain-test progress-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -220,6 +220,17 @@ eval-score-test:
         [ "$got" = "$want" ] || { echo "eval-score paused: $p gave $got, want $want"; exit 1; }
     done
     echo "eval-score: OK"
+
+# Self-test of the eval queue's plan: tiers, drafts, sets already run, intent modes, one
+# standard-weight set a night (oldest PR first), paired controls and the model-change re-baseline.
+eval-queue-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/eval-queue
+    diff "$f/plan.jsonl" <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs.json" "$f/labels.txt" "$f/models-same.json")
+    diff "$f/plan-model.jsonl" <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs-empty.json" "$f/labels.txt" "$f/models-new.json")
+    diff /dev/null <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs-empty.json" "$f/labels.txt" "$f/models-same.json")
+    echo "eval-queue: OK"
 
 # Self-test of the eval branch sweep's selection rules against a fixture.
 eval-sweep-test:

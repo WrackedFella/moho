@@ -69,5 +69,53 @@
     "gate": "glue",
     "base": "f5a873bcf5e0177032bf6eb20a94a017aa698d5d",
     "reference": "bf5d7a283529a031ec8713bbdd32fbd172644914"
+  },
+  {
+    "id": "FPS-F6-04",
+    "issue": 598,
+    "gate": "domain",
+    "base": "9d2829041e98d7350ecc4148b9ce83cd6e9c7509",
+    "reference": "f67726f4c531f3c3f9f913af0a829dedee1d4485",
+    "heldout": true
+  },
+  {
+    "id": "FPS-F20-01",
+    "issue": 922,
+    "gate": "domain",
+    "base": "35e8850309d02e12fac087533b50be1941764d38",
+    "reference": "0ecfb8f344a9189c05f8f8e864f39422965cbce4",
+    "heldout": true
+  },
+  {
+    "id": "ENG-F39-13",
+    "issue": 1191,
+    "gate": "domain",
+    "base": "e1e1aafba45742c53926a1ed27dbe30f04a62eea",
+    "reference": "b1dca0528ffd190f3c2460e5293de247c8251dc3",
+    "heldout": true
+  },
+  {
+    "id": "ENG-F56-01",
+    "issue": 1200,
+    "gate": "domain",
+    "base": "484382cf900268e6a0a2f7305effba569a6bf0d9",
+    "reference": "8cdfe70efefd0c8bf863161138b786c8234f01a7",
+    "heldout": true
+  },
+  {
+    "id": "ENG-F18-23",
+    "issue": 935,
+    "gate": "glue",
+    "base": "1c2fe82865aa0453b07544a4b2f1128367b257af",
+    "reference": "6150f793923baf50c101fbdbb10ed86b6608852a",
+    "heldout": true
+  },
+  {
+    "id": "ENG-F18-26",
+    "issue": 1126,
+    "gate": "glue",
+    "base": "eaf0d5596f68cebf015811f034b5ffff81cd8ede",
+    "reference": "24851cdadadc0ed52a18238f70a4f68ce2bf12a4",
+    "heldout": true
   }
 ]
