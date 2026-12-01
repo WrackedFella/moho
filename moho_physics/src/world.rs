@@ -6,6 +6,10 @@ use std::collections::{BTreeMap, HashMap};
 /// Downward acceleration of a world that never calls [`PhysicsWorld::set_gravity`], m/s².
 const DEFAULT_GRAVITY: f32 = 18.0;
 
+/// Steepest ground, degrees from level, on which loose objects come to rest until a game
+/// calls [`PhysicsWorld::set_rest_slope`].
+const DEFAULT_REST_SLOPE_DEGREES: f32 = 5.0;
+
 mod character;
 mod loose;
 mod query;
@@ -35,6 +39,7 @@ pub struct PhysicsWorld {
     characters: HashMap<CharacterHandle, Character>,
     loose: BTreeMap<LooseId, RigidBodyHandle>,
     next_loose: u64,
+    rest_slope: f32,
 }
 
 impl std::fmt::Debug for PhysicsWorld {
@@ -77,6 +82,7 @@ impl PhysicsWorld {
             characters: HashMap::new(),
             loose: BTreeMap::new(),
             next_loose: 0,
+            rest_slope: DEFAULT_REST_SLOPE_DEGREES.to_radians(),
         }
     }
 
