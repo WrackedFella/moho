@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder};
+use rapier3d::prelude::{ColliderBuilder, ColliderHandle, Pose, RigidBodyBuilder};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -28,7 +28,7 @@ pub enum LooseShape {
 }
 
 /// The rest slope of a world that never calls [`PhysicsWorld::set_rest_slope`]: 5 degrees.
-pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
+pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 
 /// Depth, metres, past which a contact is an overlap being pushed apart, not ground to rest on.
 const DEEP_CONTACT: f32 = 0.005;
@@ -283,12 +283,12 @@ impl PhysicsWorld {
             let mut angular = body.angvel();
             let spin = angular.dot(axis);
             let spin_cut = deceleration * dt / radius;
-            angular -= axis * spin.signum() * spin_cut.min(spin.abs());
+            angular -= axis * spin.clamp(-spin_cut, spin_cut);
             let across = axis.cross(up);
             if let Some(direction) = across.try_normalize() {
                 let along = linear.dot(direction);
                 let cut = deceleration * dt;
-                linear -= direction * along.signum() * cut.min(along.abs());
+                linear -= direction * along.clamp(-cut, cut);
                 let sideways = linear - up * linear.dot(up);
                 if along.abs() <= cut && spin.abs() <= spin_cut && sideways.length() < STOP_SPEED {
                     linear -= sideways;
@@ -305,7 +305,7 @@ impl PhysicsWorld {
     }
 
     /// The radius of a capsule or cylinder collider; `None` for any other shape.
-    fn roll_radius(&self, collider: rapier3d::prelude::ColliderHandle) -> Option<f32> {
+    fn roll_radius(&self, collider: ColliderHandle) -> Option<f32> {
         let shape = self.collider_set.get(collider)?.shape();
         shape
             .as_capsule()
@@ -315,12 +315,7 @@ impl PhysicsWorld {
 
     /// Whether the collider touches some surface whose normal is within the rest slope of
     /// `up`, and no contact point is deeper than [`DEEP_CONTACT`].
-    fn rests_on_flat_ground(
-        &self,
-        collider: rapier3d::prelude::ColliderHandle,
-        up: Vec3,
-        min_flat: f32,
-    ) -> bool {
+    fn rests_on_flat_ground(&self, collider: ColliderHandle, up: Vec3, min_flat: f32) -> bool {
         let mut flat = false;
         for pair in self.narrow_phase.contact_pairs_with(collider) {
             let into_body = if pair.collider1 == collider {
