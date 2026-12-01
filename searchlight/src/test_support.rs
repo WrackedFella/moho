@@ -12,16 +12,16 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
-    MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
+    Ballistics, BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout,
+    Magazine, MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
 use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
-use crate::input::SearchlightAction;
+use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{Feedback, SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -154,6 +154,84 @@ pub(crate) fn test_profile() -> BodyProfile {
     }
 }
 
+/// The flight numbers of `test_round`: 940 m/s at the muzzle and 1 per second of drag, the
+/// shipped rifle ball's.
+pub(crate) fn test_rounds() -> BTreeMap<ItemId, Ballistics> {
+    BTreeMap::from([(
+        ItemId::new("test_round"),
+        Ballistics {
+            muzzle_velocity: 940.0,
+            drag: 1.0,
+        },
+    )])
+}
+
+/// Most ticks the `run_until_*` helpers wait; a round lives a few dozen at most.
+const MAX_WAIT_TICKS: usize = 600;
+
+/// Ticks `sim` with no input until no round is in flight, leaving its feedback undrained.
+pub(crate) fn settle(sim: &mut SearchlightSim) {
+    for _ in 0..MAX_WAIT_TICKS {
+        if sim.rounds_in_flight().is_empty() {
+            return;
+        }
+        sim.tick(&SearchlightCommand::default(), DT);
+    }
+}
+
+/// Ticks `sim` once with `first`, then on with no input until a hit has been reported, no round
+/// is left in flight, or [`MAX_WAIT_TICKS`] ticks pass. Returns each tick's feedback, the
+/// firing tick first.
+pub(crate) fn run_until_hit(
+    sim: &mut SearchlightSim,
+    first: &SearchlightCommand,
+) -> Vec<Vec<Feedback>> {
+    let rest = levels_of(first);
+    let mut ticks = Vec::new();
+    sim.tick(first, DT);
+    ticks.push(sim.drain_feedback());
+    while ticks.len() < MAX_WAIT_TICKS
+        && !sim.rounds_in_flight().is_empty()
+        && !ticks
+            .iter()
+            .flatten()
+            .any(|feedback| matches!(feedback, Feedback::Hit { .. }))
+    {
+        sim.tick(&rest, DT);
+        ticks.push(sim.drain_feedback());
+    }
+    ticks
+}
+
+/// A command with no input that carries the host levels of `command`: a gravity scale or Simple
+/// set for a shot holds for the ticks that follow it.
+pub(crate) fn levels_of(command: &SearchlightCommand) -> SearchlightCommand {
+    SearchlightCommand {
+        god_mode: command.god_mode,
+        simple: command.simple,
+        round_gravity: command.round_gravity,
+        forced_grade: command.forced_grade,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// Ticks `sim` once with `first`, then on with no input until no round is in flight, so a late
+/// hit or miss cannot pass unseen. Returns each tick's feedback, the firing tick first.
+pub(crate) fn run_until_settled(
+    sim: &mut SearchlightSim,
+    first: &SearchlightCommand,
+) -> Vec<Vec<Feedback>> {
+    let rest = levels_of(first);
+    let mut ticks = Vec::new();
+    sim.tick(first, DT);
+    ticks.push(sim.drain_feedback());
+    while ticks.len() < MAX_WAIT_TICKS && !sim.rounds_in_flight().is_empty() {
+        sim.tick(&rest, DT);
+        ticks.push(sim.drain_feedback());
+    }
+    ticks
+}
+
 /// Tuning with a 3-tick cooldown, 10-tick reload, 30 damage and the given rifle, with
 /// `spares` stowed in order on a rig that has one slot per spare.
 pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
@@ -171,7 +249,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         move_settings: test_move_settings(),
         gravity: 18.0,
         character_body: SHIPPED_BODY,
-        range: 100.0,
+        rounds: test_rounds(),
         damage: 30,
         cooldown_ticks: 3,
         reload_ticks: 10,
@@ -229,6 +307,17 @@ pub(crate) fn arena_with(
     arena_with_controls(boxes, player, enemies, route, &[])
 }
 
+/// Like [`arena_with`] on a square floor `floor_size` m across instead of 60 m.
+pub(crate) fn arena_sized(
+    floor_size: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+) -> Arc<Arena> {
+    arena_on_floor(floor_size, boxes, player, enemies, route, &[])
+}
+
 /// Like [`arena_with`], plus one next-wave control per `(min, max)` box in `controls`, in
 /// order, so control `i` is the `i`th box.
 pub(crate) fn arena_with_controls(
@@ -238,7 +327,19 @@ pub(crate) fn arena_with_controls(
     route: &[Vec3],
     controls: &[(Vec3, Vec3)],
 ) -> Arc<Arena> {
-    let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+    arena_on_floor(60.0, boxes, player, enemies, route, controls)
+}
+
+fn arena_on_floor(
+    floor_size: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[(Vec3, Vec3)],
+) -> Arc<Arena> {
+    let half = floor_size / 2.0;
+    let floor = (Vec3::new(-half, -1.0, -half), Vec3::new(half, 0.0, half));
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
         .chain(boxes)
         .map(|&(min, max)| box_mesh(min, max))
