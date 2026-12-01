@@ -1030,7 +1030,37 @@ mod tests {
         );
         assert!(x_axis(instance).dot(y_axis(instance)).abs() < EPS);
         assert_eq!(instance.material, 4);
-        assert_eq!(MARK_OFFSET, 0.01);
+        let ys: Vec<f32> = positions.iter().map(|p| p[1]).collect();
+        let y_span = ys.iter().copied().fold(f32::MIN, f32::max)
+            - ys.iter().copied().fold(f32::MAX, f32::min);
+        assert!(
+            (y_axis(instance).length() * y_span - 0.2).abs() < EPS,
+            "square"
+        );
+        for p in positions {
+            let world = translation(instance)
+                + x_axis(instance) * p[0]
+                + y_axis(instance) * p[1]
+                + z_axis(instance) * p[2];
+            assert!(
+                ((world - at).dot(normal) - MARK_OFFSET).abs() < EPS,
+                "every vertex sits one mark offset above the surface plane"
+            );
+        }
+
+        let mut turned = Rig::new();
+        turned.effects.mark(
+            at,
+            normal,
+            0.7 + std::f32::consts::FRAC_PI_2,
+            mark_style(0.2, 10_000, 1_000),
+        );
+        let quarter = turned.frame(EYE);
+        assert_eq!(quarter.len(), 1);
+        assert!(
+            x_axis(instance).dot(x_axis(&quarter[0])).abs() < EPS,
+            "a quarter-turn roll turns the mark in its plane"
+        );
     }
 
     #[test]
@@ -1111,21 +1141,25 @@ mod tests {
         rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, 50));
 
         assert_eq!(rig.effects.live(), 32);
-        for handle in &handles {
-            rig.effects.place_streak(*handle, Vec3::X, Vec3::X);
+        for (i, handle) in handles.iter().enumerate() {
+            let x = f32::from(u8::try_from(i).expect("few"));
+            rig.effects
+                .place_streak(*handle, Vec3::new(x, 0.0, 0.0), Vec3::X);
         }
-        let drawn = rig.frame_meshes(EYE);
+        let drawn = rig.frame(EYE);
         assert_eq!(
             drawn.len(),
             32,
             "every streak stays and no mark or flash draws"
         );
-        assert!(drawn.iter().all(|(positions, _)| positions.len() == 4));
-        assert_eq!(
-            rig.backend.registered.len(),
-            1,
-            "only the kite was uploaded"
+        assert!(
+            drawn.iter().all(|i| i.material == 0),
+            "every draw is a streak"
         );
+        let mut heads: Vec<f32> = drawn.iter().map(|i| head_of(i).x.round()).collect();
+        heads.sort_by(f32::total_cmp);
+        let expected: Vec<f32> = (0..32u8).map(f32::from).collect();
+        assert_eq!(heads, expected, "exactly the 32 streaks");
     }
 
     #[test]
@@ -1142,7 +1176,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_spawns_draw_the_same_instances() {
+    fn the_same_spawns_and_advances_draw_identical_frames_deterministically() {
         let run = || {
             let mut rig = Rig::new();
             rig.effects
@@ -1162,13 +1196,16 @@ mod tests {
         let first = run();
         let second = run();
 
+        assert_eq!(first.len(), second.len());
         assert_eq!(first[0].len(), 2, "a flash and a mark draw");
         assert_eq!(first[1].len(), 2);
-        for (a, b) in first.iter().flatten().zip(second.iter().flatten()) {
-            assert_eq!(a.model, b.model);
-            assert_eq!(a.material, b.material);
+        for (frame_a, frame_b) in first.iter().zip(&second) {
+            assert_eq!(frame_a.len(), frame_b.len());
+            for (a, b) in frame_a.iter().zip(frame_b) {
+                assert_eq!(a.model, b.model);
+                assert_eq!(a.material, b.material);
+            }
         }
-        assert_eq!(first.len(), second.len());
     }
 
     fn any_normal() -> impl Strategy<Value = Vec3> {
@@ -1210,6 +1247,163 @@ mod tests {
                 }
             }
             prop_assert!((basis[2] - normal).length() < 1e-3, "Z is the normal");
+            prop_assert!(
+                basis[0].cross(basis[1]).dot(normal) > 0.0,
+                "X x Y points along the normal"
+            );
         }
+    }
+
+    /// Whether `mesh` is flat in Z and every triangle is counter-clockwise seen from +Z.
+    fn assert_flat_and_ccw(positions: &[[f32; 3]], indices: &[u32]) {
+        assert!(
+            positions.iter().all(|p| p[2] == 0.0),
+            "every vertex has z = 0"
+        );
+        assert!(!indices.is_empty());
+        for triangle in indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(positions[triangle[i] as usize]));
+            assert!(
+                (b - a).cross(c - a).z > 0.0,
+                "triangle {triangle:?} is counter-clockwise seen from +Z"
+            );
+        }
+    }
+
+    #[test]
+    fn the_star_and_quad_meshes_are_flat_and_wound_toward_plus_z() {
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, 50));
+        rig.effects
+            .mark(Vec3::X, Vec3::Y, 0.0, mark_style(0.2, 10_000, 1_000));
+
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(drawn.len(), 2);
+        assert_eq!(rig.backend.registered.len(), 2, "a star and a quad");
+        let mut sizes: Vec<usize> = rig.backend.registered.iter().map(|m| m.0.len()).collect();
+        sizes.sort_unstable();
+        assert_eq!(sizes, [4, 8]);
+        for (positions, indices) in &rig.backend.registered {
+            assert_flat_and_ccw(positions, indices);
+        }
+    }
+
+    #[test]
+    fn each_effect_draws_against_its_own_mesh() {
+        let mut rig = Rig::new();
+        let handle = rig.effects.begin_streak(style(2.0, 0.1));
+        rig.effects
+            .place_streak(handle, Vec3::new(5.0, 0.0, 0.0), Vec3::X);
+        rig.effects
+            .flash(Vec3::new(0.0, 5.0, 0.0), 0.0, flash_style(0.4, 50));
+        rig.effects.mark(
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::Z,
+            0.0,
+            mark_style(0.2, 10_000, 1_000),
+        );
+
+        let drawn = rig.frame_meshes(EYE);
+
+        assert_eq!(drawn.len(), 3);
+        for (positions, instance) in &drawn {
+            let expected = match instance.material {
+                0 => 4,
+                3 => 8,
+                4 => 4,
+                other => panic!("unexpected material {other}"),
+            };
+            assert_eq!(positions.len(), expected, "material {}", instance.material);
+        }
+        let star = drawn
+            .iter()
+            .find(|(_, i)| i.material == 3)
+            .expect("a flash drew");
+        let quad = drawn
+            .iter()
+            .find(|(_, i)| i.material == 4)
+            .expect("a mark drew");
+        let kite = drawn
+            .iter()
+            .find(|(_, i)| i.material == 0)
+            .expect("a streak drew");
+        assert_near(translation(&star.1), Vec3::new(0.0, 5.0, 0.0));
+        assert_near(
+            world_centroid(&quad.0, &quad.1),
+            Vec3::new(0.0, 0.0, 5.0 + MARK_OFFSET),
+        );
+        assert_near(head_of(&kite.1), Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(rig.backend.registered.len(), 3, "three distinct meshes");
+    }
+
+    #[test]
+    fn a_full_cap_with_streaks_drops_the_oldest_fixed_lifetime_effect_and_keeps_every_streak() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let streaks: Vec<EffectHandle> = (0..3)
+            .map(|_| rig.effects.begin_streak(style(2.0, 0.1)))
+            .collect();
+        rig.effects
+            .flash(Vec3::new(0.0, 7.0, 0.0), 0.0, flash_style(0.4, 5_000));
+        for i in 0..28u8 {
+            rig.effects.mark(
+                Vec3::new(f32::from(i), 0.0, 0.0),
+                Vec3::Z,
+                0.0,
+                mark_style(0.2, 10_000, 1_000),
+            );
+        }
+        assert_eq!(rig.effects.live(), 32);
+
+        rig.effects.mark(
+            Vec3::new(100.0, 0.0, 0.0),
+            Vec3::Z,
+            0.0,
+            mark_style(0.2, 10_000, 1_000),
+        );
+
+        assert_eq!(rig.effects.live(), 32);
+        for (i, handle) in streaks.iter().enumerate() {
+            let head = Vec3::new(f32::from(u8::try_from(i).expect("few")), 0.0, 50.0);
+            rig.effects.place_streak(*handle, head, Vec3::X);
+        }
+        let drawn = rig.frame_meshes(EYE);
+        assert_eq!(drawn.len(), 32);
+        let streak_draws = drawn.iter().filter(|(_, i)| i.material == 0).count();
+        assert_eq!(streak_draws, 3, "every streak stays");
+        let flashes = drawn.iter().filter(|(_, i)| i.material == 3).count();
+        assert_eq!(
+            flashes, 0,
+            "the oldest fixed-lifetime effect, the flash, is dropped"
+        );
+        let mark_xs: Vec<f32> = drawn
+            .iter()
+            .filter(|(_, i)| i.material == 4)
+            .map(|(p, i)| world_centroid(p, i).x.round())
+            .collect();
+        assert_eq!(mark_xs.len(), 29);
+        assert!(mark_xs.contains(&0.0), "the older marks stay");
+        assert!(mark_xs.contains(&100.0), "the new mark is live");
+    }
+
+    #[test]
+    fn a_flash_drawn_from_a_second_eye_in_a_later_frame_faces_that_eye() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let second_eye = Vec3::new(-8.0, 1.0, 12.0);
+        let mut rig = Rig::new();
+        rig.effects.flash(at, 0.0, flash_style(0.4, 50));
+        let first = rig.frame(EYE);
+        rig.effects.advance(ms(10));
+
+        let later = rig.frame(second_eye);
+
+        assert_eq!(first.len(), 1);
+        assert_eq!(later.len(), 1);
+        assert_near(
+            x_axis(&later[0]).cross(y_axis(&later[0])).normalize(),
+            (second_eye - at).normalize(),
+        );
+        assert_near(translation(&later[0]), at);
     }
 }
