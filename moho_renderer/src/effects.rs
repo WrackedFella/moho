@@ -168,9 +168,7 @@ enum Shape {
 }
 
 impl Shape {
-    fn index(self) -> usize {
-        self as usize
-    }
+    const COUNT: usize = Shape::Quad as usize + 1;
 
     fn id(self) -> WorldMeshId {
         WorldMeshId(EFFECT_MESH_IDS_FROM + self as u64)
@@ -190,7 +188,7 @@ pub struct Effects {
     store: BTreeMap<EffectHandle, Effect>,
     next_handle: u64,
     cap: usize,
-    uploaded: [bool; 3],
+    uploaded: [bool; Shape::COUNT],
 }
 
 impl Default for Effects {
@@ -199,7 +197,7 @@ impl Default for Effects {
             store: BTreeMap::new(),
             next_handle: 0,
             cap: CAPS[DEFAULT_QUALITY],
-            uploaded: [false; 3],
+            uploaded: [false; Shape::COUNT],
         }
     }
 }
@@ -208,8 +206,7 @@ impl Effects {
     /// Start a streak. At the quality's cap the handle is inert: never stored, so placing
     /// or ending it does nothing. Streaks are never evicted to make room.
     pub fn begin_streak(&mut self, style: StreakStyle) -> EffectHandle {
-        let handle = EffectHandle(self.next_handle);
-        self.next_handle += 1;
+        let handle = self.alloc_handle();
         if self.store.len() < self.cap {
             self.store.insert(
                 handle,
@@ -232,12 +229,7 @@ impl Effects {
     /// Nothing spawns for a non-finite or non-positive size, a zero lifetime, a
     /// non-finite position or roll, or when the cap is full of streaks.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        let valid = at.is_finite()
-            && roll.is_finite()
-            && style.size.is_finite()
-            && style.size > 0.0
-            && !style.lifetime.is_zero();
-        if valid {
+        if is_spawnable(at, roll, style.size, style.lifetime) {
             self.spawn(Effect::Flash(Flash {
                 style,
                 at,
@@ -254,42 +246,49 @@ impl Effects {
     /// Nothing spawns for a zero or non-finite normal, a non-finite or non-positive size,
     /// a zero lifetime, a non-finite position or roll, or when the cap is full of streaks.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
-        let valid = at.is_finite()
-            && roll.is_finite()
-            && style.size.is_finite()
-            && style.size > 0.0
-            && !style.lifetime.is_zero();
-        if let (true, Some(normal)) = (valid, normal.try_normalize()) {
-            self.spawn(Effect::Mark(Mark {
-                style,
-                at,
-                normal,
-                roll,
-                age: Duration::ZERO,
-            }));
+        if !is_spawnable(at, roll, style.size, style.lifetime) {
+            return;
         }
+        let Some(normal) = normal.try_normalize() else {
+            return;
+        };
+        self.spawn(Effect::Mark(Mark {
+            style,
+            at,
+            normal,
+            roll,
+            age: Duration::ZERO,
+        }));
     }
 
     /// Store a fixed-lifetime effect. At the cap the oldest fixed-lifetime effect makes
     /// room; with none to drop the spawn is refused.
     fn spawn(&mut self, effect: Effect) {
-        if self.store.len() >= self.cap {
-            let oldest = self
-                .store
-                .iter()
-                .find(|(_, e)| !matches!(e, Effect::Streak(_)))
-                .map(|(handle, _)| *handle);
-            let Some(oldest) = oldest else {
-                return;
-            };
-            self.store.remove(&oldest);
-            if self.store.len() >= self.cap {
-                return;
-            }
+        if self.store.len() >= self.cap && !self.drop_oldest_fixed_lifetime() {
+            return;
         }
+        let handle = self.alloc_handle();
+        self.store.insert(handle, effect);
+    }
+
+    fn alloc_handle(&mut self) -> EffectHandle {
         let handle = EffectHandle(self.next_handle);
         self.next_handle += 1;
-        self.store.insert(handle, effect);
+        handle
+    }
+
+    /// Drop the lowest-handle flash or mark; whether that leaves room under the cap.
+    fn drop_oldest_fixed_lifetime(&mut self) -> bool {
+        let oldest = self
+            .store
+            .iter()
+            .find(|(_, effect)| !matches!(effect, Effect::Streak(_)))
+            .map(|(handle, _)| *handle);
+        let Some(oldest) = oldest else {
+            return false;
+        };
+        self.store.remove(&oldest);
+        self.store.len() < self.cap
     }
 
     /// Place the streak's head for this frame. A zero-length heading keeps the last one;
@@ -313,22 +312,22 @@ impl Effects {
     /// Age every effect by the frame time, start the fade of any streak past its
     /// `max_age` and drop the finished effects.
     pub fn advance(&mut self, dt: Duration) {
-        for effect in self.store.values_mut() {
-            match effect {
-                Effect::Streak(streak) => {
-                    streak.age += dt;
-                    if streak.age >= streak.style.max_age {
-                        streak.ended_at.get_or_insert(streak.style.max_age);
-                    }
-                }
-                Effect::Flash(flash) => flash.age += dt,
-                Effect::Mark(mark) => mark.age += dt,
-            }
-        }
         self.store.retain(|_, effect| match effect {
-            Effect::Streak(streak) => !streak.finished_fading(),
-            Effect::Flash(flash) => flash.age < flash.style.lifetime,
-            Effect::Mark(mark) => mark.age < mark.style.lifetime,
+            Effect::Streak(streak) => {
+                streak.age += dt;
+                if streak.age >= streak.style.max_age {
+                    streak.ended_at.get_or_insert(streak.style.max_age);
+                }
+                !streak.finished_fading()
+            }
+            Effect::Flash(flash) => {
+                flash.age += dt;
+                flash.age < flash.style.lifetime
+            }
+            Effect::Mark(mark) => {
+                mark.age += dt;
+                mark.age < mark.style.lifetime
+            }
         });
     }
 
@@ -372,13 +371,18 @@ impl Effects {
                 )),
             };
             if let Some((shape, transform, material)) = drawn {
-                if !std::mem::replace(&mut self.uploaded[shape.index()], true) {
+                if !std::mem::replace(&mut self.uploaded[shape as usize], true) {
                     meshes.upsert_movable(shape.id(), shape.mesh());
                 }
                 meshes.place_unshadowed(shape.id(), transform, material);
             }
         }
     }
+}
+
+/// Whether a flash or mark with these inputs can be drawn at all.
+fn is_spawnable(at: Vec3, roll: f32, size: f32, lifetime: Duration) -> bool {
+    at.is_finite() && roll.is_finite() && size.is_finite() && size > 0.0 && !lifetime.is_zero()
 }
 
 /// A four-point star in the XY plane, tips on the axes at unit distance, counter-clockwise
