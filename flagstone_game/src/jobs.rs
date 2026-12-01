@@ -138,11 +138,6 @@ pub fn step(
     };
     let mark = *mark;
 
-    if !marks.contains(mark.to_array()) || !grid.is_solid_at(mark) {
-        marks.release(mark.to_array());
-        *job = Job::Idle;
-        return JobAction::Wait;
-    }
     while *next < route.len()
         && horizontal_distance(pose.feet, centre_of(route[*next])) <= ARRIVE_RADIUS
     {
@@ -150,7 +145,10 @@ pub fn step(
         stall.reset();
     }
 
-    let action = if *next >= route.len() {
+    let mark_is_gone = !marks.contains(mark.to_array()) || !grid.is_solid_at(mark);
+    let action = if mark_is_gone {
+        None
+    } else if *next >= route.len() {
         exposed_face_nearest(grid, mark, pose.eye).map(|aim| JobAction::Dig { block: mark, aim })
     } else if route[*next..].iter().any(|cell| !standable(grid, *cell))
         || stall.stalled(horizontal_distance(pose.feet, centre_of(route[*next])))

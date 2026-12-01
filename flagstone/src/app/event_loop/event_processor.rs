@@ -395,7 +395,6 @@ impl EventProcessor {
     }
 }
 
-/// Camera position and forward direction read from a view matrix.
 /// Tells the world a block was mined: the removal, the chunks that must remesh, and the dig
 /// cue when the block was marked for mining. The marks drop and the chunks remesh when
 /// `process_world_events` reads the events later in the same tick. Used by the player's mine
@@ -426,6 +425,7 @@ pub(crate) fn publish_removal(app: &mut App, outcome: &MineOutcome) {
     }
 }
 
+/// Camera position and forward direction read from a view matrix.
 fn spawn_ray(view: &glam::Mat4) -> (glam::Vec3, glam::Vec3) {
     let camera_to_world = view.inverse();
     let origin = camera_to_world.col(3).truncate();

@@ -13,8 +13,8 @@ use std::time::Duration;
 /// The one pawn; #439 adds the store.
 const PAWN_ID: PawnId = PawnId(0);
 
-/// The pawn's capsule is 2.3 m tall, so its centre is this far above its feet.
-const BODY_HALF_HEIGHT: f32 = 1.15;
+/// The pawn's capsule centre is this far above its feet.
+const BODY_HALF_HEIGHT: f32 = flagstone_game::selection::PAWN_HALF_EXTENTS.y;
 
 /// Frame counter for tracking frame numbers
 static FRAME_COUNTER: AtomicU64 = AtomicU64::new(0);
