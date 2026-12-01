@@ -126,57 +126,51 @@ pub fn step(
     marks: &mut MineMarks,
     grid: &VoxelGrid,
 ) -> JobAction {
-    if matches!(job, Job::Idle) {
-        match claim_nearest(pawn_id, pose, marks, grid) {
-            Some(started) => {
-                pawn.select_slot(TOOL_SLOT);
-                *job = started;
-            }
-            None => return JobAction::Wait,
+    // The job is taken out, so every exit that leaves it idle just returns.
+    let (mark, route, mut next, mut stall) = match std::mem::take(job) {
+        Job::Mine {
+            mark,
+            route,
+            next,
+            stall,
+        } => (mark, route, next, stall),
+        Job::Idle => {
+            let Some((mark, route)) = claim_nearest(pawn_id, pose, marks, grid) else {
+                return JobAction::Wait;
+            };
+            pawn.select_slot(TOOL_SLOT);
+            (mark, route, 0, StallGuard::default())
         }
+    };
+
+    if !marks.contains(mark) {
+        return JobAction::Wait;
     }
-    let Job::Mine {
+    while next < route.len()
+        && horizontal_distance(pose.feet, waypoint(route[next])) <= ARRIVE_RADIUS
+    {
+        next += 1;
+        stall = StallGuard::default();
+    }
+    let Some(&cell) = route.get(next) else {
+        let block = BlockPos::from_array(mark);
+        let eye = pose.feet + Vec3::Y * EYE_HEIGHT;
+        marks.release(mark);
+        return nearest_exposed_face(grid, block, eye)
+            .map_or(JobAction::Wait, |aim| JobAction::Dig { block, aim });
+    };
+    let to = waypoint(cell);
+    if !standable(grid, cell) || stall.stalled(horizontal_distance(pose.feet, to)) {
+        marks.release(mark);
+        return JobAction::Wait;
+    }
+    *job = Job::Mine {
         mark,
         route,
         next,
         stall,
-    } = job
-    else {
-        return JobAction::Wait;
     };
-    let mark = *mark;
-
-    if !marks.contains(mark) {
-        return give_up(job, marks, mark);
-    }
-    while *next < route.len()
-        && horizontal_distance(pose.feet, waypoint(route[*next])) <= ARRIVE_RADIUS
-    {
-        *next += 1;
-        *stall = StallGuard::default();
-    }
-    let Some(&cell) = route.get(*next) else {
-        let block = BlockPos::from_array(mark);
-        let eye = pose.feet + Vec3::Y * EYE_HEIGHT;
-        let Some(aim) = nearest_exposed_face(grid, block, eye) else {
-            return give_up(job, marks, mark);
-        };
-        marks.release(mark);
-        *job = Job::Idle;
-        return JobAction::Dig { block, aim };
-    };
-    let to = waypoint(cell);
-    if !standable(grid, cell) || stall.stalled(horizontal_distance(pose.feet, to)) {
-        return give_up(job, marks, mark);
-    }
     JobAction::Walk { to }
-}
-
-/// Frees the claim on `mark` (which stays marked if it still exists) and idles the job.
-fn give_up(job: &mut Job, marks: &mut MineMarks, mark: [i32; 3]) -> JobAction {
-    marks.release(mark);
-    *job = Job::Idle;
-    JobAction::Wait
 }
 
 /// The standing place of `cell`: its centre, at the floor.
@@ -229,7 +223,7 @@ fn claim_nearest(
     pose: Pose,
     marks: &mut MineMarks,
     grid: &VoxelGrid,
-) -> Option<Job> {
+) -> Option<([i32; 3], Vec<BlockPos>)> {
     let start = feet_cell(pose.feet);
     let mut candidates: Vec<[i32; 3]> = marks
         .unclaimed()
@@ -249,12 +243,7 @@ fn claim_nearest(
             continue;
         };
         if marks.claim(pos, pawn_id) {
-            return Some(Job::Mine {
-                mark: pos,
-                route,
-                next: 0,
-                stall: StallGuard::default(),
-            });
+            return Some((pos, route));
         }
     }
     None
@@ -274,11 +263,7 @@ pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
     let most = TURN_RATE / crate::TICK_HZ as f32;
     WalkStep {
         yaw_delta: off_by.clamp(-most, most),
-        forward: if off_by.abs() <= FACING_LIMIT {
-            1.0
-        } else {
-            0.0
-        },
+        forward: f32::from(off_by.abs() <= FACING_LIMIT),
     }
 }
 

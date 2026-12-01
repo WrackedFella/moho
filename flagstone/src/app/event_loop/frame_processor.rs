@@ -109,7 +109,7 @@ impl FrameProcessor {
         else {
             return;
         };
-        let Some(light_system) = app.light_system.as_ref() else {
+        let Some(light_system) = app.light_system.as_mut() else {
             return;
         };
         let pose = Pose {
@@ -127,26 +127,21 @@ impl FrameProcessor {
         );
         app.pawn.job = job;
 
-        match action {
-            JobAction::Wait => {
-                if app.pawn_settling_ticks > 0 {
-                    app.pawn_settling_ticks -= 1;
-                    Self::move_pawn(app, &moho_physics::CharacterCommand::default(), dt);
-                }
+        let command = match action {
+            JobAction::Wait if app.pawn_settling_ticks > 0 => {
+                app.pawn_settling_ticks -= 1;
+                Some(moho_physics::CharacterCommand::default())
             }
+            JobAction::Wait => None,
             JobAction::Walk { to } => {
                 let walk = jobs::steer(pose, to);
-                let command = moho_physics::CharacterCommand {
+                Some(moho_physics::CharacterCommand {
                     forward: walk.forward,
                     yaw_delta: walk.yaw_delta,
                     ..moho_physics::CharacterCommand::default()
-                };
-                Self::move_pawn(app, &command, dt);
+                })
             }
             JobAction::Dig { block, aim } => {
-                let Some(light_system) = app.light_system.as_mut() else {
-                    return;
-                };
                 let dir = (aim - state.position).normalize_or_zero();
                 let Some(outcome) =
                     app.pawn
@@ -161,7 +156,11 @@ impl FrameProcessor {
                 crate::app::event_loop::event_processor::publish_pawn_dig(app, &outcome);
                 app.pawn_settling_ticks = PAWN_SETTLE_TICKS;
                 tracing::debug!(pos = ?outcome.block_pos, "Pawn dug a block");
+                None
             }
+        };
+        if let Some(command) = command {
+            Self::move_pawn(app, &command, dt);
         }
     }
 
