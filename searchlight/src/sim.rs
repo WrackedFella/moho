@@ -774,35 +774,48 @@ impl SearchlightSim {
     /// spent or left the bounds ends.
     fn step_rounds(&mut self, gravity: GravityScale, dt: f32) {
         let bounds = self.origin.0.bounds;
-        let mut flying = Vec::new();
-        for mut round in std::mem::take(&mut self.rounds) {
-            let step = step_round(&self.world, &round, gravity.gravity(), dt);
-            let hit = step.strike.and_then(|strike| match strike.tag {
-                SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
-                _ => None,
-            });
-            let struck = hit.map(|(target, _, _)| usize::from(target));
-            let mut near_missed = std::mem::take(&mut round.near_missed);
-            self.record_near_misses(
+        let gravity = gravity.gravity();
+        let mut rounds = std::mem::take(&mut self.rounds);
+        rounds.retain_mut(|round| {
+            let step = step_round(&self.world, round, gravity, dt);
+            self.land_strike(
                 round.flight.position,
                 step.end,
-                struck,
+                step.strike,
                 round.from,
-                &mut near_missed,
+                &mut round.near_missed,
             );
-            round.near_missed = near_missed;
-            if let Some((target, part, point)) = hit {
-                self.apply_player_hit(target, part, self.damage, round.from, point);
-            }
-            if step.strike.is_none()
+            let flies_on = step.strike.is_none()
                 && !step.flight.is_spent()
-                && bounds.contains(step.flight.position)
-            {
+                && bounds.contains(step.flight.position);
+            if flies_on {
                 round.flight = step.flight;
-                flying.push(round);
             }
+            flies_on
+        });
+        self.rounds = rounds;
+    }
+
+    /// Lands a player's shot that ran from `origin` to `end` and struck `strike`, if anything:
+    /// near misses for the living enemies it passed (each at most once per `already`), then the
+    /// hit on a body part, both from the spot `from` the player fired at.
+    fn land_strike(
+        &mut self,
+        origin: Vec3,
+        end: Vec3,
+        strike: Option<Strike>,
+        from: Vec3,
+        already: &mut Vec<u16>,
+    ) {
+        let hit = strike.and_then(|strike| match strike.tag {
+            SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
+            _ => None,
+        });
+        let struck = hit.map(|(target, _, _)| usize::from(target));
+        self.record_near_misses(origin, end, struck, from, already);
+        if let Some((target, part, point)) = hit {
+            self.apply_player_hit(target, part, self.damage, from, point);
         }
-        self.rounds = flying;
     }
 
     /// Simple: the shot lands on the tick it is fired, along the view as far as the bounds reach.
@@ -821,15 +834,7 @@ impl SearchlightSim {
             },
         );
         let end = strike.map_or(origin + view.forward * reach, |strike| strike.point);
-        let hit = strike.and_then(|strike| match strike.tag {
-            SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
-            _ => None,
-        });
-        let struck = hit.map(|(target, _, _)| usize::from(target));
-        self.record_near_misses(origin, end, struck, state.position, &mut Vec::new());
-        if let Some((target, part, point)) = hit {
-            self.apply_player_hit(target, part, self.damage, state.position, point);
-        }
+        self.land_strike(origin, end, strike, state.position, &mut Vec::new());
     }
 
     /// Counts a near miss for every living enemy but `struck` that the shot from `origin` to

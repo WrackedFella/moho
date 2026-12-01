@@ -39,19 +39,19 @@ pub fn step_round(world: &PhysicsWorld, round: &RoundInFlight, gravity: f32, dt:
     let flight = round.flight.step(&round.ballistics, gravity, dt);
     let path = flight.position - round.flight.position;
     let length = path.length();
-    let strike = (length > 0.0)
-        .then(|| {
-            resolve_shot(
-                world,
-                ShotRay {
-                    origin: round.flight.position,
-                    direction: path,
-                    range: length,
-                    ignore: round.shooter,
-                },
-            )
-        })
-        .flatten();
+    let strike = if length > 0.0 {
+        resolve_shot(
+            world,
+            ShotRay {
+                origin: round.flight.position,
+                direction: path,
+                range: length,
+                ignore: round.shooter,
+            },
+        )
+    } else {
+        None
+    };
     RoundStep {
         flight,
         end: strike.map_or(flight.position, |strike| strike.point),

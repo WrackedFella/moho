@@ -36,17 +36,19 @@ pub enum SimpleArg {
 
 /// Parses `simple [0|1]`; no argument toggles.
 pub fn parse_simple(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    let (set, text) = parse_toggle(args, "Simple", "simple [0|1]")?;
+    let arg = set.map_or(SimpleArg::Toggle, SimpleArg::Set);
+    Ok((ConsoleCommand::Simple(arg), text))
+}
+
+/// Reads the `[0|1]` argument of a toggle command: `None` to flip, `Some(on)` to set, with the
+/// reply naming `label`. Anything else is the `usage` error.
+fn parse_toggle(args: &[&str], label: &str, usage: &str) -> Result<(Option<bool>, String), String> {
     match args {
-        [] => Ok((ConsoleCommand::Simple(SimpleArg::Toggle), String::new())),
-        ["1"] => Ok((
-            ConsoleCommand::Simple(SimpleArg::Set(true)),
-            "Simple: on".to_owned(),
-        )),
-        ["0"] => Ok((
-            ConsoleCommand::Simple(SimpleArg::Set(false)),
-            "Simple: off".to_owned(),
-        )),
-        _ => Err("Usage: simple [0|1]".to_owned()),
+        [] => Ok((None, String::new())),
+        ["1"] => Ok((Some(true), format!("{label}: on"))),
+        ["0"] => Ok((Some(false), format!("{label}: off"))),
+        _ => Err(format!("Usage: {usage}")),
     }
 }
 
@@ -69,18 +71,9 @@ pub fn parse_round_gravity(args: &[&str]) -> Result<(ConsoleCommand, String), St
 
 /// Parses `tgm [0|1]`; no argument toggles.
 pub fn parse_tgm(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    match args {
-        [] => Ok((ConsoleCommand::GodMode(GodModeArg::Toggle), String::new())),
-        ["1"] => Ok((
-            ConsoleCommand::GodMode(GodModeArg::Set(true)),
-            "God mode: on".to_owned(),
-        )),
-        ["0"] => Ok((
-            ConsoleCommand::GodMode(GodModeArg::Set(false)),
-            "God mode: off".to_owned(),
-        )),
-        _ => Err("Usage: tgm [0|1]".to_owned()),
-    }
+    let (set, text) = parse_toggle(args, "God mode", "tgm [0|1]")?;
+    let arg = set.map_or(GodModeArg::Toggle, GodModeArg::Set);
+    Ok((ConsoleCommand::GodMode(arg), text))
 }
 
 /// Parses `fullscreen`; it takes no arguments.
