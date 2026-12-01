@@ -317,7 +317,7 @@ impl App {
         &mut self,
         clock: &moho_app::GameClock,
         lights: &[moho_render_api::LightDesc],
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> Result<bool, Box<dyn std::error::Error>> {
         let saves_dir = self.saves_dir.clone();
         crate::app::autosave::auto_save_on_shutdown(self, clock, &saves_dir, lights)
     }

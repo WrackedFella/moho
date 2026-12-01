@@ -116,7 +116,8 @@ The renderer is reachable only through the contexts, so ticks queue renderer cha
 Autosave timing is `AutosaveSchedule` (`flagstone/src/app/autosave.rs`), counted in simulation
 ticks: `App::tick` advances it only in `GameState::Playing`, and `process_world_events` marks it
 edited on `BlockPlaced`, `BlockRemoved` and `BlocksBatchModified` (not `ChunkMeshDirty`). It is
-due when edited and `App::autosave_interval` (default `DEFAULT_INTERVAL`, 120 s) has passed since
+due when edited and the schedule's interval (default `DEFAULT_INTERVAL`, 120 s, converted to ticks
+in `App::from_config`; `App::autosave_interval` only feeds the log line) has passed since
 the last save. Every save, the quit and main-menu paths included, resets the interval; a success
 clears the edited flag, a failure keeps it so the next interval retries. With no loaded world
 (`generation.last_spec` unset) a save does nothing.

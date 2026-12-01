@@ -304,8 +304,9 @@ mod tests {
             .collect()
     }
 
-    /// Removes `saves/<world>` under the working directory, where a streamer that
-    /// ignores its saves directory writes.
+    /// Removes `saves/<world>` under the working directory. Chunk files belong in the
+    /// streamer's saves directory; this keeps a regression to the working directory
+    /// from leaving files behind.
     struct RelativeSaves(std::path::PathBuf);
 
     impl Drop for RelativeSaves {

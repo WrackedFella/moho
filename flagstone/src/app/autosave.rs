@@ -53,15 +53,17 @@ impl AutosaveSchedule {
 /// Save the current scene to `saves_dir/scene.bin`, creating the directory
 /// if needed. Does nothing when no world is loaded, so a session that never
 /// started one cannot overwrite the player's save with an empty world.
+///
+/// Returns `true` when a save was written, `false` when it was skipped.
 pub fn auto_save_on_shutdown(
     app: &mut crate::App,
     clock: &moho_app::GameClock,
     saves_dir: &std::path::Path,
     lights: &[moho_render_api::LightDesc],
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<bool, Box<dyn std::error::Error>> {
     let Some(mut spec) = app.generation.last_spec.clone() else {
         tracing::debug!("No world loaded; autosave skipped");
-        return Ok(());
+        return Ok(false);
     };
     tracing::info!("Auto-saving...");
 
@@ -92,7 +94,7 @@ pub fn auto_save_on_shutdown(
         "Auto-saved scene (envelope)"
     );
 
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -113,8 +115,9 @@ mod tests {
         LoopConfig::new(TICK_HZ).tick_length()
     }
 
-    /// Removes the chunk files a world writes under the working directory's `saves/`
-    /// when its streamer ignores the configured saves directory.
+    /// Removes the chunk files a world would write under the working directory's `saves/`.
+    /// They belong in the configured saves directory; this keeps a regression to the
+    /// working directory from leaving files behind.
     struct RelativeChunkFiles(PathBuf);
 
     impl RelativeChunkFiles {

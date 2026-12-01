@@ -303,7 +303,8 @@ impl App {
         });
         let started = std::time::Instant::now();
         match self.auto_save_on_shutdown(clock, &lights) {
-            Ok(()) => {
+            Ok(false) => {}
+            Ok(true) => {
                 self.autosave_schedule.saved();
                 tracing::info!(
                     elapsed_ms = started.elapsed().as_millis() as u64,
