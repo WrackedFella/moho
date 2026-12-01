@@ -819,6 +819,36 @@ mod tests {
     }
 
     #[test]
+    fn a_pawn_hanging_in_the_air_claims_nothing() {
+        let mut rig = Rig::new(&[cell(6, 1, 1)], &[NEAR]);
+
+        let action = rig.step_at(standing_in(cell(1, 5, 1)));
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(rig.pawn.job, Job::Idle);
+        assert_eq!(rig.claimed_by(NEAR), None);
+        assert!(rig.marks.contains(NEAR));
+    }
+
+    #[test]
+    fn a_cancelled_mark_that_is_marked_again_is_claimed_afresh() {
+        let mut rig = Rig::new(&[cell(6, 1, 1)], &[NEAR]);
+        rig.step_at(start_feet());
+        assert_eq!(rig.claimed_by(NEAR), Some(ME), "setup: the pawn holds it");
+
+        rig.marks.toggle(NEAR);
+        let after_cancel = rig.step_at(standing_in(cell(2, 1, 1)));
+        rig.marks.toggle(NEAR);
+        let unclaimed_again = rig.claimed_by(NEAR);
+        rig.step_at(standing_in(cell(2, 1, 1)));
+
+        assert_eq!(after_cancel, JobAction::Wait);
+        assert_eq!(unclaimed_again, None, "the new mark starts free");
+        assert_eq!(rig.claimed_by(NEAR), Some(ME), "and the idle pawn takes it");
+        assert!(matches!(rig.pawn.job, Job::Mine { mark, .. } if mark == NEAR));
+    }
+
+    #[test]
     fn a_mark_buried_mid_walk_releases_the_pawn_and_keeps_the_mark() {
         let mut rig = Rig::new(&[cell(6, 1, 1)], &[NEAR]);
         rig.step_at(start_feet());

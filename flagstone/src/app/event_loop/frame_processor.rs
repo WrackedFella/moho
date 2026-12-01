@@ -1641,6 +1641,32 @@ mod tests {
         }
 
         #[test]
+        fn a_dig_that_finds_nothing_in_reach_deposits_nothing_and_frees_the_pawn() {
+            let block = [28, 27, 8];
+            let mut app = colony_app(false, block, Some(7));
+            assert!(app.colony.marks.claim(block, PawnId(0)));
+            // At the end of an empty route the pawn digs from where it stands: 20 m away.
+            app.pawn.job = Job::Mine {
+                mark: block,
+                route: Vec::new(),
+                next: 0,
+                stall: flagstone_game::jobs::StallGuard::default(),
+            };
+            let _ = app.audio_event_rx.try_iter().count();
+
+            FrameProcessor::new().update_game_state(&mut app, DT);
+
+            app.event_bus.process_deferred();
+            let cues = app.audio_event_rx.try_iter().count();
+            assert!(app.colony.stock.is_empty(), "nothing was dug");
+            assert_eq!(cues, 0, "no cue for a dig that hit nothing");
+            assert!(solid(&app, block));
+            assert_eq!(app.pawn.job, Job::Idle);
+            assert_eq!(claimed_by(&app, block), None, "the claim is released");
+            assert!(app.colony.marks.contains(block), "the mark stays");
+        }
+
+        #[test]
         fn a_possessed_pawn_runs_no_job() {
             let mut app = colony_app(false, NEAR_BLOCK, Some(7));
             app.simulation.set_camera_mode(CameraMode::FirstPerson);
