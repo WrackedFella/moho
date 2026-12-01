@@ -52,4 +52,5 @@ Invariants:
 - Loading a scene decodes fully before touching `SceneEntities`; a failed load leaves the
   grid or entities unchanged.
 - World and chunk files are written to a temporary file, synced, then renamed over the target.
+- Chunk paths are rooted at `App::saves_dir` (`saves/` by default), not the working directory.
 - A missing chunk file is not an error: the chunk is regenerated from terrain.

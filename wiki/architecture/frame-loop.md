@@ -109,8 +109,11 @@ The renderer is reachable only through the contexts, so ticks queue renderer cha
    camera (`Listener::from_view`); then drain audio events;
 3. if the UI asked to quit: auto-save, `request_exit`, stop;
 4. if the UI asked for the main menu (Exit to main menu): auto-save, then `show_menu`, and go on;
-5. `update_hud_data`, `update_cut_caps` (rebuild [cut-face caps](rendering.md#3-cut-face-caps)), then `update_lighting` (sun, moon, ambient) and `scene.render(...)`
+5. if `AutosaveSchedule::due` (`flagstone/src/app/autosave.rs`): autosave, in any game state;
+6. `update_hud_data`, `update_cut_caps` (rebuild [cut-face caps](rendering.md#3-cut-face-caps)), then `update_lighting` (sun, moon, ambient) and `scene.render(...)`
    with actors, the sphere and cube mesh handles and the frame camera (below).
+
+`AutosaveSchedule` counts simulation ticks, advanced only in `GameState::Playing`. It is due once a block edit event (`BlockPlaced`, `BlockRemoved`, `BlocksBatchModified`, seen in `process_world_events`) has marked the world edited and `App::autosave_interval` (default 120 s) of ticks has passed since the last save, so an unedited world is never rewritten. A write clears the edit and restarts the count; a failed write keeps the edit and waits a full interval. Loading or generating a world resets the schedule.
 
 A `FrameError` skips the frame with a `warn`. Pass order inside the renderer:
 [rendering](rendering.md#5-pass-order).
