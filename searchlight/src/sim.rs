@@ -15535,12 +15535,8 @@ mod tests {
             };
             let at_rest = scales[0].1;
             let last_settle = scales[scales.len() - 1].0;
-            // One shot on the last tick before each leg settles, and one after the last.
-            let shot_ticks: Vec<usize> = scales[1..]
-                .iter()
-                .map(|(settled_tick, _)| settled_tick - 1)
-                .chain([last_settle + 7])
-                .collect();
+            // The hands are busy through a leg, so the one shot comes after the last settles.
+            let shot_ticks = [last_settle + 7];
             let mut moving = settled_in(start, config.clone());
             let mut staying = settled_in(start, config.clone());
             stance_burst(&mut moving, 3);
@@ -15634,7 +15630,8 @@ mod tests {
         // Crouch down at tick 1, turn back up at tick 10, crouch again at tick 14: the legs
         // settle crouched at tick 26.
         let presses = [1, 10, 14];
-        let shots = [12, 20, 30];
+        // The hands are busy through a leg, so the one shot comes after the legs settle.
+        let shots = [30];
         let settled_tick = 26;
 
         for tick in 1..=31 {
@@ -15689,7 +15686,8 @@ mod tests {
             ..SearchlightCommand::default()
         };
         // Lie down at tick 1, turn back to crouched at tick 20, back and settled by tick 41.
-        let shots = [30, 50];
+        // The hands are busy through a leg, so the one shot comes after the body settles.
+        let shots = [50];
         let mut turned = false;
 
         for tick in 1..=60 {
