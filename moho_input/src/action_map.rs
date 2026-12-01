@@ -162,6 +162,19 @@ pub struct ActionMap<A: Action> {
     press_pointer: Option<(f32, f32)>,
 }
 
+/// Caller-owned storage that `ActionMap::peek_tick` reuses, so previewing allocates nothing
+/// once warm.
+#[derive(Debug)]
+pub struct TickPreview<A: Action> {
+    copy: Option<ActionMap<A>>,
+}
+
+impl<A: Action> Default for TickPreview<A> {
+    fn default() -> Self {
+        Self { copy: None }
+    }
+}
+
 impl<A: Action> ActionMap<A> {
     /// Raw look: no smoothing.
     pub fn new(bindings: ActionBindings<A>, look_per_count: f32) -> Self {
@@ -296,6 +309,92 @@ impl<A: Action> ActionMap<A> {
         self.pending
     }
 
+    /// The frame `end_tick` would return now; consumes nothing.
+    ///
+    /// Runs the real `end_tick` on a copy of this map held in `preview`. The first call
+    /// allocates that copy; later calls refill it in place, so a warm `preview` allocates
+    /// nothing while it keeps previewing the same map. The first preview after switching to
+    /// a map with other bindings, or after this map's tables grow, allocates once.
+    pub fn peek_tick(&self, preview: &mut TickPreview<A>) -> ActionFrame<A> {
+        let copy = match &mut preview.copy {
+            Some(copy) => {
+                self.copy_into(copy);
+                copy
+            }
+            empty => empty.insert(self.fork()),
+        };
+        copy.end_tick()
+    }
+
+    /// An independent copy of every field.
+    fn fork(&self) -> Self {
+        Self {
+            bindings: self.bindings.clone(),
+            down: self.down.clone(),
+            holds: self.holds.clone(),
+            doubles: self.doubles.clone(),
+            awaiting: self.awaiting.clone(),
+            toggled: self.toggled,
+            raw_held: self.raw_held,
+            latched: self.latched,
+            held: self.held,
+            pressed: self.pressed,
+            released: self.released,
+            look_accumulator: self.look_accumulator,
+            pending: self.pending,
+            sticks: self.sticks,
+            look: self.look,
+            smoothing: self.smoothing.clone(),
+            pointer: self.pointer,
+            press_pointer: self.press_pointer,
+        }
+    }
+
+    /// Makes `copy` equal to this map, reusing its tables. The destructure is exhaustive so
+    /// a new field cannot be forgotten.
+    fn copy_into(&self, copy: &mut Self) {
+        let Self {
+            bindings,
+            down,
+            holds,
+            doubles,
+            awaiting,
+            toggled,
+            raw_held,
+            latched,
+            held,
+            pressed,
+            released,
+            look_accumulator,
+            pending,
+            sticks,
+            look,
+            smoothing,
+            pointer,
+            press_pointer,
+        } = self;
+        if copy.bindings != *bindings {
+            copy.bindings.clone_from(bindings);
+        }
+        copy.down.clone_from(down);
+        copy.holds.clone_from(holds);
+        copy.doubles.clone_from(doubles);
+        copy.awaiting.clone_from(awaiting);
+        copy.toggled = *toggled;
+        copy.raw_held = *raw_held;
+        copy.latched = *latched;
+        copy.held = *held;
+        copy.pressed = *pressed;
+        copy.released = *released;
+        copy.look_accumulator = *look_accumulator;
+        copy.pending = *pending;
+        copy.sticks = *sticks;
+        copy.look = *look;
+        copy.smoothing.clone_from(smoothing);
+        copy.pointer = *pointer;
+        copy.press_pointer = *press_pointer;
+    }
+
     /// Forgets this tick's presses and releases; held actions and the pending look stay.
     pub fn discard_edges(&mut self) {
         self.pressed = 0;
@@ -311,17 +410,15 @@ impl<A: Action> ActionMap<A> {
         for waiting in self.awaiting.values_mut() {
             waiting.age = waiting.age.saturating_add(1);
         }
-        let closed: Vec<(Input, Modifiers)> = self
-            .awaiting
-            .iter()
-            .filter(|(_, waiting)| waiting.age >= A::DOUBLE_TICKS)
-            .map(|(&input, waiting)| (input, waiting.modifiers))
-            .collect();
+        let bindings = &self.bindings;
         let mut taps = 0;
-        for (input, modifiers) in closed {
-            self.awaiting.remove(&input);
-            taps |= self.actions_for(input, modifiers, Trigger::Press);
-        }
+        self.awaiting.retain(|&input, waiting| {
+            if waiting.age < A::DOUBLE_TICKS {
+                return true;
+            }
+            taps |= Self::actions_for_in(bindings, input, waiting.modifiers, Trigger::Press);
+            false
+        });
         self.refresh_held(taps);
         let frame = ActionFrame {
             held: self.held,
@@ -422,14 +519,31 @@ impl<A: Action> ActionMap<A> {
     }
 
     fn actions_for(&self, input: Input, modifiers: Modifiers, trigger: Trigger) -> u64 {
-        self.actions_where(|b| b.input == input && b.modifiers == modifiers && b.trigger == trigger)
+        Self::actions_for_in(&self.bindings, input, modifiers, trigger)
+    }
+
+    /// `actions_for` over `bindings` alone, for callers holding a borrow of another field.
+    fn actions_for_in(
+        bindings: &ActionBindings<A>,
+        input: Input,
+        modifiers: Modifiers,
+        trigger: Trigger,
+    ) -> u64 {
+        Self::actions_in(bindings, |b| {
+            b.input == input && b.modifiers == modifiers && b.trigger == trigger
+        })
     }
 
     fn actions_where(&self, matches: impl Fn(&Binding) -> bool) -> u64 {
+        Self::actions_in(&self.bindings, matches)
+    }
+
+    /// Mask of the actions with a binding in `bindings` that `matches`.
+    fn actions_in(bindings: &ActionBindings<A>, matches: impl Fn(&Binding) -> bool) -> u64 {
         A::ALL
             .iter()
             .enumerate()
-            .filter(|&(_, &action)| self.bindings.get(action).iter().any(&matches))
+            .filter(|&(_, &action)| bindings.get(action).iter().any(&matches))
             .fold(0, |mask, (index, _)| mask | 1 << index)
     }
 
@@ -4183,6 +4297,308 @@ mod tests {
                     prop_assert_eq!(a.pressed(*action), b.pressed(*action), "tick {} {:?}", tick, action);
                     prop_assert_eq!(a.released(*action), b.released(*action), "tick {} {:?}", tick, action);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_preview_shows_the_next_ticks_presses_without_consuming_them() {
+        let mut map = map(1.0);
+        map.key(Key::W, true);
+        map.key(Key::Space, true);
+        map.key(Key::Space, false);
+
+        let preview = map.peek_tick(&mut TickPreview::default());
+        let tick = map.end_tick();
+
+        assert!(preview.held(TestAction::MoveForward));
+        assert!(preview.pressed(TestAction::MoveForward));
+        assert!(preview.pressed(TestAction::Jump));
+        assert!(!preview.held(TestAction::Jump));
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_shows_a_tap_whose_window_closes_on_the_tick() {
+        let mut map = inspector_map();
+        tap(&mut map, Key::Y);
+        let early = ticks(&mut map, DOUBLE - 1);
+
+        let preview = map.peek_tick(&mut TickPreview::default());
+        let tick = map.end_tick();
+
+        assert_eq!(
+            pressed_at(&early, Inspector::Reload),
+            Vec::<usize>::new(),
+            "the window is still open before the closing tick"
+        );
+        assert!(preview.pressed(Inspector::Reload));
+        assert!(preview.released(Inspector::Reload));
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_shows_a_hold_maturing_on_the_tick() {
+        let mut map = weapon_map();
+        map.key(Key::R, true);
+        let early = ticks(&mut map, HOLD - 1);
+
+        let preview = map.peek_tick(&mut TickPreview::default());
+        let tick = map.end_tick();
+
+        assert_eq!(
+            pressed_at(&early, Weapon::Check),
+            Vec::<usize>::new(),
+            "the hold has not matured before the tick"
+        );
+        assert!(preview.pressed(Weapon::Check));
+        assert!(preview.held(Weapon::Check));
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_of_a_toggle_press_shows_the_latch_flip() {
+        let (mut bindings, _) = ActionBindings::<Mover>::load(&BTreeMap::new());
+        bindings.set_mode(Mover::Sprint, ActionMode::Toggle);
+        bindings.set(Mover::Sprint, vec![Binding::key(Key::R).held()]);
+        bindings.set(Mover::Check, vec![Binding::key(Key::T)]);
+        let mut map = ActionMap::new(bindings, 1.0);
+        map.key(Key::R, true);
+        let early = ticks(&mut map, HOLD - 1);
+
+        let preview = map.peek_tick(&mut TickPreview::default());
+        let tick = map.end_tick();
+
+        assert!(
+            early.iter().all(|frame| !frame.held(Mover::Sprint)),
+            "the hold has not matured before the tick"
+        );
+        assert!(preview.pressed(Mover::Sprint));
+        assert!(preview.held(Mover::Sprint), "the latch flips on the tick");
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_carries_the_pending_look() {
+        let mut map = map(1.0);
+        map.mouse_motion(5.0, -3.0);
+        map.sample_frame(FRAME);
+        let pending = map.pending_look();
+
+        let preview = map.peek_tick(&mut TickPreview::default());
+
+        assert_ne!(pending, (0.0, 0.0), "the arrange produced a look");
+        assert_eq!(preview.look(), pending);
+        assert_eq!(map.pending_look(), pending);
+        assert_eq!(map.end_tick().look(), pending);
+    }
+
+    /// Toggle on Shift and on Y, chord on Shift+Q, hold and press on R, double and press on Y
+    /// (a tap on Y resolves when its window closes), plain Space, and a mouse button and a
+    /// pad button on one action.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    enum Preview {
+        Sprint,
+        Chord,
+        Check,
+        Reload,
+        Inspect,
+        Jump,
+        Fire,
+    }
+
+    impl Action for Preview {
+        const ALL: &'static [Self] = &[
+            Preview::Sprint,
+            Preview::Chord,
+            Preview::Check,
+            Preview::Reload,
+            Preview::Inspect,
+            Preview::Jump,
+            Preview::Fire,
+        ];
+
+        fn name(self) -> &'static str {
+            match self {
+                Preview::Sprint => "sprint",
+                Preview::Chord => "chord",
+                Preview::Check => "check",
+                Preview::Reload => "reload",
+                Preview::Inspect => "inspect",
+                Preview::Jump => "jump",
+                Preview::Fire => "fire",
+            }
+        }
+
+        fn default_bindings(self) -> &'static [Binding] {
+            match self {
+                Preview::Sprint => const { &[Binding::key(Key::Shift), Binding::key(Key::Y)] },
+                Preview::Chord => const { &[Binding::key(Key::Q).with(Modifiers::SHIFT)] },
+                Preview::Check => const { &[Binding::key(Key::R).held()] },
+                Preview::Reload => const { &[Binding::key(Key::R), Binding::key(Key::Y)] },
+                Preview::Inspect => const { &[Binding::key(Key::Y).doubled()] },
+                Preview::Jump => const { &[Binding::key(Key::Space)] },
+                Preview::Fire => {
+                    const {
+                        &[
+                            Binding::mouse(MouseButton::Left),
+                            Binding::pad(PadInput::Button(PadButton::South)),
+                        ]
+                    }
+                }
+            }
+        }
+
+        fn toggleable(self) -> bool {
+            self == Preview::Sprint
+        }
+    }
+
+    fn preview_map() -> ActionMap<Preview> {
+        let (mut bindings, _) = ActionBindings::<Preview>::load(&BTreeMap::new());
+        bindings.set_mode(Preview::Sprint, ActionMode::Toggle);
+        ActionMap::new(bindings, 0.5)
+    }
+
+    fn apply_preview_event(map: &mut ActionMap<Preview>, (kind, down, a, b): (u8, bool, i8, i8)) {
+        const KEYS: [Key; 6] = [Key::Shift, Key::Q, Key::R, Key::Y, Key::Space, Key::Alt];
+        match kind % 8 {
+            0..=3 => map.key(KEYS[usize::from(a.unsigned_abs()) % KEYS.len()], down),
+            4 => map.mouse_button(MouseButton::Left, down),
+            5 => map.pad_button(PadButton::South, down),
+            6 => {
+                map.mouse_motion(f64::from(a), f64::from(b));
+                map.pad_axis(Stick::RightStick, StickAxis::X, f32::from(b) / 128.0);
+                map.pointer_moved(f32::from(a), f32::from(b));
+            }
+            _ => map.sample_frame(FRAME),
+        }
+    }
+
+    #[test]
+    fn a_preview_storage_reused_with_another_map_previews_that_map() {
+        let mut warmed_on = preview_map();
+        warmed_on.key(Key::Shift, true);
+        warmed_on.key(Key::R, true);
+        warmed_on.key(Key::Space, true);
+        warmed_on.key(Key::Y, true);
+        warmed_on.key(Key::Y, false);
+        warmed_on.mouse_motion(4.0, 2.0);
+        warmed_on.sample_frame(FRAME);
+        let mut storage = TickPreview::default();
+        let warm = warmed_on.peek_tick(&mut storage);
+        let (mut bindings, _) = ActionBindings::<Preview>::load(&BTreeMap::new());
+        bindings.set(Preview::Jump, vec![Binding::key(Key::Alt)]);
+        bindings.set(Preview::Fire, vec![Binding::key(Key::Space)]);
+        let mut other = ActionMap::new(bindings, 2.0);
+        other.key(Key::Alt, true);
+        other.key(Key::Space, true);
+        other.key(Key::Space, false);
+
+        let preview = other.peek_tick(&mut storage);
+        let tick = other.end_tick();
+
+        assert!(
+            warm.pressed(Preview::Jump),
+            "the storage was warmed on the other map"
+        );
+        assert!(
+            preview.pressed(Preview::Jump),
+            "the other map's Alt binding"
+        );
+        assert!(
+            preview.pressed(Preview::Fire),
+            "the other map's Space binding"
+        );
+        assert!(
+            !preview.held(Preview::Sprint),
+            "no state from the warmed map"
+        );
+        assert!(!preview.pressed(Preview::Check));
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_after_the_map_is_released_shows_nothing_of_the_warmed_state() {
+        let mut map = preview_map();
+        map.key(Key::Shift, true);
+        map.key(Key::R, true);
+        map.key(Key::Space, true);
+        tap(&mut map, Key::Y);
+        let settled = map.end_tick();
+        let mut storage = TickPreview::default();
+        let warm = map.peek_tick(&mut storage);
+        map.release_all();
+
+        let preview = map.peek_tick(&mut storage);
+        let tick = map.end_tick();
+
+        assert!(
+            settled.held(Preview::Sprint),
+            "the toggle was latched on before the release"
+        );
+        assert_ne!(warm, tick, "the warmed storage held other state");
+        for &action in Preview::ALL {
+            assert!(!preview.held(action), "{action:?} held");
+            assert!(!preview.pressed(action), "{action:?} pressed");
+        }
+        assert_eq!(preview, tick);
+    }
+
+    #[test]
+    fn a_preview_leaves_a_split_input_with_a_closing_window_unchanged() {
+        let build = || {
+            let (mut bindings, _) = ActionBindings::<Preview>::load(&BTreeMap::new());
+            bindings.set(Preview::Check, vec![Binding::key(Key::Y).held()]);
+            bindings.set(Preview::Reload, vec![Binding::key(Key::Y)]);
+            bindings.set(Preview::Inspect, vec![Binding::key(Key::Y).doubled()]);
+            bindings.set(Preview::Sprint, vec![]);
+            ActionMap::new(bindings, 1.0)
+        };
+        let mut map = build();
+        let mut control = build();
+        tap(&mut map, Key::Y);
+        tap(&mut control, Key::Y);
+        let mut storage = TickPreview::default();
+        let mut closed = false;
+
+        for tick in 0..=DOUBLE + 1 {
+            let preview = map.peek_tick(&mut storage);
+            let frame = map.end_tick();
+            let expected = control.end_tick();
+
+            closed |= frame.pressed(Preview::Reload);
+            assert_eq!(preview, frame, "preview at tick {tick}");
+            assert_eq!(frame, expected, "tick {tick} after previewing");
+        }
+
+        assert!(closed, "the tap's window closed and pressed Reload");
+    }
+
+    proptest! {
+        #[test]
+        fn a_preview_equals_the_tick_it_previews(
+            script in proptest::collection::vec(
+                proptest::collection::vec(
+                    (any::<u8>(), any::<bool>(), any::<i8>(), any::<i8>()),
+                    0..5,
+                ),
+                1..80,
+            ),
+        ) {
+            let mut map = preview_map();
+            let mut storage = TickPreview::default();
+
+            for (tick, events) in script.into_iter().enumerate() {
+                for event in events {
+                    apply_preview_event(&mut map, event);
+                }
+                let first = map.peek_tick(&mut storage);
+                let second = map.peek_tick(&mut storage);
+                let frame = map.end_tick();
+
+                prop_assert_eq!(first, frame, "tick {}", tick);
+                prop_assert_eq!(second, frame, "tick {}", tick);
             }
         }
     }
