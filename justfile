@@ -207,13 +207,16 @@ eval-score-test:
     #!/usr/bin/env bash
     set -euo pipefail
     f=scripts/fixtures/eval-score
-    diff "$f/reviews.jsonl" <(for r in approve defect conflict follow-up-decision; do
+    # Compare with carriage returns dropped: on Windows the fixtures check out and jq writes
+    # with CRLF, while a literal from echo has LF.
+    same() { diff <(tr -d '\r' < "$1") <(tr -d '\r' < "$2"); }
+    same "$f/reviews.jsonl" <(for r in approve defect conflict follow-up-decision; do
         scripts/eval-score.sh review < "$f/review-$r.md"; done)
-    diff "$f/context.json" <(scripts/eval-score.sh context "$f/execution.json")
-    diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
-    diff "$f/exposure.json" <(scripts/eval-score.sh exposure "$f/execution-exposed.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
-    diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution-brief.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
-    diff "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
+    same "$f/context.json" <(scripts/eval-score.sh context "$f/execution.json")
+    same <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    same "$f/exposure.json" <(scripts/eval-score.sh exposure "$f/execution-exposed.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    same <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution-brief.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    same "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
     for p in "$f"/paused/*.md; do
         case $(basename "$p") in real*) want=0 ;; *) want=1 ;; esac
         got=0; scripts/eval-score.sh paused < "$p" || got=1
