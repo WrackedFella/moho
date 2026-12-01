@@ -1746,6 +1746,154 @@ mod tests {
     }
 
     #[test]
+    fn an_upright_cylinder_spinning_on_its_axis_slows_and_sleeps_without_drifting() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, CYLINDER_HALF_HEIGHT, 0.0),
+            angular_velocity: Vec3::new(0.0, 6.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+
+        for tick in 1..=300 {
+            world.step(DT);
+
+            let state = read(&world, id);
+            assert!(
+                bits(&state)
+                    .iter()
+                    .all(|raw| f32::from_bits(*raw).is_finite()),
+                "tick {tick}: a float went non-finite, {state:?}"
+            );
+            // The solver wobbles an upright spinner by up to 0.03 m/s with the brake off;
+            // a stray linear cut or NaN would show as more, or as a position jump.
+            assert!(
+                horizontal_speed(&state) < 0.03 && state.position.with_y(0.0).length() < 0.01,
+                "tick {tick}: the cylinder drifted, {state:?}"
+            );
+            if tick == 60 {
+                assert!(
+                    state.angular_velocity.y < 6.0,
+                    "the spin did not drop, {state:?}"
+                );
+            }
+        }
+
+        assert!(read(&world, id).asleep, "the cylinder sleeps");
+    }
+
+    /// Rolls a capsule of `rotation` along `direction` at `speed` from the origin of a flat
+    /// floor and returns the distance it travels before resting.
+    fn roll_distance(rotation: Quat, direction: Vec3, speed: f32) -> (f32, bool) {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let up = Vec3::Y;
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, CAPSULE_RADIUS, 0.0),
+            rotation,
+            linear_velocity: direction * speed,
+            angular_velocity: up.cross(direction) * (speed / CAPSULE_RADIUS),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        (state.position.with_y(0.0).length(), state.asleep)
+    }
+
+    #[test]
+    fn a_capsule_stops_within_the_distance_whatever_axis_and_direction_it_rolls() {
+        let along_x = lying_across();
+        let along_z = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let rows = [
+            ("x axis rolling +z", along_x, Vec3::Z),
+            ("x axis rolling -z", along_x, Vec3::NEG_Z),
+            ("z axis rolling +x", along_z, Vec3::X),
+            ("z axis rolling -x", along_z, Vec3::NEG_X),
+        ];
+
+        for (name, rotation, direction) in rows {
+            let (travelled, asleep) = roll_distance(rotation, direction, 2.0);
+
+            assert!(travelled <= 1.5, "{name}: rolled {travelled} m");
+            assert!(asleep, "{name}: still awake after 300 ticks");
+        }
+    }
+
+    #[test]
+    fn a_sleeping_capsule_stays_asleep_and_unchanged() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = rolling_capsule(&mut world, 2.0);
+        run(&mut world, 300);
+        let mut previous = read(&world, id);
+        assert!(previous.asleep, "the capsule settled");
+
+        for tick in 1..=60 {
+            world.step(DT);
+
+            let state = read(&world, id);
+            assert!(state.asleep, "tick {tick}: the brake woke the capsule");
+            assert_eq!(bits(&state), bits(&previous), "tick {tick}: state changed");
+            previous = state;
+        }
+    }
+
+    #[test]
+    fn removing_a_body_mid_pile_leaves_the_rest_settling() {
+        let (mut world, objects) = pile_world(1);
+        run(&mut world, 120);
+
+        world
+            .remove_loose(objects[10].0)
+            .expect("the object is alive");
+        run(&mut world, 60);
+        run(&mut world, 540);
+
+        assert_eq!(world.loose_count(), objects.len() - 1);
+        for (index, (id, shape)) in objects.iter().enumerate() {
+            if index == 10 {
+                continue;
+            }
+            let state = read(&world, *id);
+            assert!(state.asleep, "{shape:?} {index} is awake, {state:?}");
+        }
+    }
+
+    #[test]
+    fn raising_the_rest_slope_mid_roll_brakes_from_the_next_tick() {
+        let expected = world_gravity_pull(degrees(5.0));
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(0.0);
+        let id = rolling_capsule(&mut world, 2.0);
+        run(&mut world, 30);
+        let mut previous = horizontal_speed(&read(&world, id));
+        assert!(
+            previous > 1.5,
+            "the unbraked capsule keeps rolling, {previous}"
+        );
+        world.set_rest_slope(degrees(5.0));
+
+        let mut braked_ticks = 0;
+        while previous > 0.1 {
+            world.step(DT);
+
+            let speed = horizontal_speed(&read(&world, id));
+            let drop = previous - speed;
+            assert!(
+                (drop - expected).abs() <= 0.1 * expected,
+                "tick {braked_ticks}: speed fell {drop}, expected {expected}"
+            );
+            previous = speed;
+            braked_ticks += 1;
+            assert!(braked_ticks < 200, "the capsule never stopped");
+        }
+    }
+
+    /// The speed the brake takes off in one tick at the default gravity.
+    fn world_gravity_pull(slope: f32) -> f32 {
+        PhysicsWorld::new().gravity() * slope.tan() * DT
+    }
+
+    #[test]
     fn without_gravity_nothing_is_braked() {
         let mut world = world_with_floor(&floor_mesh(0.0));
         world.set_gravity(0.0);
