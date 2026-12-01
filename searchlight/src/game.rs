@@ -1,6 +1,7 @@
 //! The prototype as a [`moho_app::Game`]: samples input, ticks the sim, and turns its
 //! feedback into sound, a title status line, a hit flash and a crosshair.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -9,7 +10,7 @@ use std::time::Duration;
 use glam::{Affine3A, Mat3, Mat4, Quat, Vec3};
 use moho_app::{Event, EventContext, FrameContext, Game, InitContext, TickContext, WindowMode};
 use moho_audio::AudioSystem;
-use moho_input::action_map::{ActionMap, handle_device_event, handle_window_event};
+use moho_input::action_map::{ActionMap, TickPreview, handle_device_event, handle_window_event};
 use moho_input::bindings::{Input, Modifiers, Trigger};
 use moho_input::key::Key;
 use moho_physics::{CharacterBody, CharacterState, HitVolume, first_person_view};
@@ -1328,6 +1329,9 @@ pub struct SearchlightGame {
     screen: Screen,
     mode: ArenaMode,
     input: ActionMap<SearchlightAction>,
+    /// The storage `input` previews the next tick into, so a drawn frame allocates nothing once
+    /// warm. Drawing reads the game through a shared reference, hence the cell.
+    tick_preview: RefCell<TickPreview<SearchlightAction>>,
     /// The player as the tick before the last left them, for blending the view.
     previous: CharacterState,
     /// The player's lean as the tick before the last left it, blended like `previous`.
@@ -1420,6 +1424,7 @@ impl SearchlightGame {
             screen: Screen::Playing,
             mode,
             input,
+            tick_preview: RefCell::new(TickPreview::default()),
             previous,
             previous_lean: Lean::default(),
             previous_lean_view,
@@ -2431,9 +2436,9 @@ impl SearchlightGame {
         let current = sim.player();
         let (turn_yaw, turn_pitch) =
             look_to_turn(scale_look(self.input.pending_look(), self.aim_look_scale()));
-        // The mapper cannot yet be asked what the next tick will see, so a stance press routed
-        // this frame is previewed one tick late.
-        let next = SearchlightCommand::default();
+        let next = SearchlightCommand::from_frame(
+            &self.input.peek_tick(&mut self.tick_preview.borrow_mut()),
+        );
         let turn_yaw = sim.previewed_turn(turn_yaw, 1.0 / crate::TICK_HZ as f32, &next);
         // The shots' kick lifts the drawn view and the body and rifle drawn from it.
         let kick = self.previous_kick + alpha * (sim.player_kick() - self.previous_kick);
@@ -5571,6 +5576,43 @@ mod tests {
         assert!(
             standing_turn.abs() > 2.9,
             "a standing view turns freely, drew {standing_turn}"
+        );
+    }
+
+    #[test]
+    fn the_drawn_view_before_a_routed_prone_press_turns_no_more_than_the_tick_will() {
+        let cap = crate::tuning::SHIPPED_STANCE.prone_turn_rate / crate::TICK_HZ as f32;
+        let mut game = settled_turning_game(false);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &crouch);
+        for _ in 0..60 {
+            tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        }
+        let state = game.sim().player();
+        assert_eq!(state.stance, moho_physics::Stance::Crouch);
+        assert_eq!(state.from, state.stance, "the crouch has not settled");
+        let start = state.yaw;
+        let mut renderer = SettingsRenderer::default();
+
+        game.input_mut().key(Key::Z, true);
+        game.input_mut().key(Key::Z, false);
+        mouse(&mut game, 750.0, 0.0);
+        let drawn = forward_of(draw_frame(&mut game, &mut renderer));
+        tick_once(&mut game);
+
+        let drawn_turn = yaw_turned(start, drawn.x.atan2(drawn.z));
+        let landed_turn = yaw_turned(start, game.sim().player().yaw);
+        assert!(
+            landed_turn.abs() <= cap + 1e-4,
+            "the tick landed {landed_turn}, the cap is {cap}"
+        );
+        assert!(
+            (drawn_turn - landed_turn).abs() < 1e-4,
+            "drawn {drawn_turn} rad, the tick landed {landed_turn}"
         );
     }
 
