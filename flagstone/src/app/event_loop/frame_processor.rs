@@ -5,8 +5,16 @@
 use crate::App;
 use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk};
 use crate::app::input_state::Designation;
+use flagstone_game::jobs::{Job, JobAction, Pose};
+use flagstone_game::pawn::{MINE_REACH, PawnId};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+/// The one pawn; #439 adds the store.
+const PAWN_ID: PawnId = PawnId(0);
+
+/// The pawn's capsule is 2.3 m tall, so its centre is this far above its feet.
+const BODY_HALF_HEIGHT: f32 = 1.15;
 
 /// Frame counter for tracking frame numbers
 static FRAME_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -77,6 +85,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +97,91 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// One tick of the unpossessed pawn's job: it walks or digs through the same character step
+    /// and mining action the player has. An idle pawn with nothing to do is not moved at all.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        let (Some(handle), Some(light_system)) = (app.physics.player, app.light_system.as_ref())
+        else {
+            return;
+        };
+        let Some(state) = app
+            .physics
+            .world
+            .as_ref()
+            .and_then(|world| world.character(handle))
+        else {
+            return;
+        };
+        let pose = Pose {
+            feet: state.position - glam::Vec3::Y * BODY_HALF_HEIGHT,
+            eye: state.position,
+            yaw: state.yaw,
+        };
+        let mut job = std::mem::take(&mut app.pawn.job);
+
+        let action = flagstone_game::jobs::step(
+            &mut job,
+            &mut app.pawn,
+            PAWN_ID,
+            pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        );
+
+        match action {
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = flagstone_game::jobs::steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                if let Some(moved) =
+                    app.physics
+                        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                {
+                    app.simulation
+                        .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+                }
+            }
+            JobAction::Dig { block, aim } => {
+                self.dig_for_the_colony(app, block, pose.eye, aim);
+                job = Job::Idle;
+            }
+        }
+        app.pawn.job = job;
+    }
+
+    /// Digs `block` from `eye` toward `aim`; the yield goes to the colony's stock, not the pawn.
+    /// A dig that removes nothing frees the mark for another try.
+    fn dig_for_the_colony(
+        &self,
+        app: &mut App,
+        block: flagstone_voxel::BlockPos,
+        eye: glam::Vec3,
+        aim: glam::Vec3,
+    ) {
+        let Some(light_system) = app.light_system.as_mut() else {
+            return;
+        };
+        let outcome = app.pawn.dig(
+            light_system.grid_mut(),
+            eye,
+            (aim - eye).normalize_or_zero(),
+            MINE_REACH,
+        );
+        let Some(outcome) = outcome else {
+            app.colony.marks.release(block.to_array());
+            tracing::debug!(?block, "Pawn dig found nothing within reach");
+            return;
+        };
+        if let Some(yield_) = outcome.yield_ {
+            app.colony.stock.add(yield_.resource_id, yield_.amount);
+        }
+        crate::app::event_loop::event_processor::publish_removal(app, &outcome);
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -393,6 +489,9 @@ impl FrameProcessor {
         let mut hotbar: Vec<(u32, u32)> = app.pawn.inventory.iter().collect();
         hotbar.sort_by_key(|(resource_id, _)| *resource_id);
 
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
+
         // Only one tool exists today (`flagstone_game::tools::STARTING_TOOL`); the
         // label is a fixed string until a real tool-name lookup exists.
         let equipped_tool_label = app.pawn.equipped_tool.map(|_| "Pickaxe".to_string());
@@ -436,7 +535,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
