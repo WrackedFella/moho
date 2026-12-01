@@ -5200,4 +5200,146 @@ mod tests {
         assert!(frame.released(Staged::MoveForward));
         assert!(!frame.held(Staged::MoveForward));
     }
+
+    #[test]
+    fn a_matured_hold_released_by_a_change_does_not_return_in_a_round_trip() {
+        let mut map = staged_map_in(Screen::Container);
+        map.key(Key::E, true);
+        let matured = ticks(&mut map, HOLD + 2);
+
+        map.set_state(Screen::Playing);
+        let change = map.end_tick();
+        let after = ticks(&mut map, 3);
+        map.set_state(Screen::Container);
+        let back = ticks(&mut map, 3);
+
+        assert!(matured.last().unwrap().held(Staged::Inspect));
+        assert!(change.released(Staged::Inspect));
+        assert!(!change.held(Staged::Inspect));
+        for frame in after.iter().chain(&back) {
+            assert!(!frame.held(Staged::Inspect));
+            assert!(!frame.pressed(Staged::Inspect));
+            assert!(!frame.released(Staged::Inspect));
+        }
+    }
+
+    #[test]
+    fn a_press_without_a_hold_split_keeps_its_plain_action_when_a_hold_goes_live() {
+        let mut bindings = staged_bindings();
+        bindings.set(Staged::Inspect, vec![]);
+        bindings.set(Staged::Lean, vec![Binding::key(Key::E).held()]);
+        let mut map = ActionMap::new(bindings, 1.0);
+        map.set_state(Screen::Container);
+        map.key(Key::E, true);
+        let press = map.end_tick();
+
+        map.set_state(Screen::Playing);
+        let frames = ticks(&mut map, HOLD + 3);
+
+        assert!(press.pressed(Staged::Use));
+        assert!(press.held(Staged::Use));
+        for (tick, frame) in frames.iter().enumerate() {
+            assert!(frame.held(Staged::Use), "tick {tick}");
+            assert!(!frame.released(Staged::Use), "tick {tick}");
+            assert!(!frame.pressed(Staged::Lean), "tick {tick}");
+            assert!(!frame.held(Staged::Lean), "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn a_preview_after_a_state_change_equals_the_tick_it_previews() {
+        let mut map = staged_map();
+        let mut storage = TickPreview::default();
+        map.key(Key::W, true);
+        map.key(Key::Tab, true);
+        map.end_tick();
+        map.peek_tick(&mut storage);
+
+        map.set_state(Screen::Container);
+        let preview = map.peek_tick(&mut storage);
+        let again = map.peek_tick(&mut storage);
+        let frame = map.end_tick();
+
+        assert_eq!(preview, frame);
+        assert_eq!(again, frame);
+        assert!(frame.released(Staged::MoveForward));
+        assert!(!frame.held(Staged::MoveForward));
+        assert!(frame.held(Staged::Inventory));
+    }
+
+    #[test]
+    fn release_all_after_a_change_keeps_the_state_and_resets_the_press_mask() {
+        let mut map = staged_map();
+        map.key(Key::W, true);
+        map.end_tick();
+        map.set_state(Screen::Container);
+        map.end_tick();
+
+        map.release_all();
+        let released = ticks(&mut map, 2);
+        map.key(Key::R, true);
+        let frame = map.end_tick();
+
+        assert_eq!(map.state(), Screen::Container);
+        for released in &released {
+            for &action in Staged::ALL {
+                assert!(!released.held(action), "{action:?}");
+            }
+        }
+        assert!(frame.pressed(Staged::LootAll));
+        assert!(frame.held(Staged::LootAll));
+        assert!(!frame.held(Staged::Reload));
+    }
+
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    enum ContainerLatch {
+        Scan,
+    }
+
+    impl Action for ContainerLatch {
+        type State = Screen;
+
+        const ALL: &'static [Self] = &[ContainerLatch::Scan];
+
+        fn name(self) -> &'static str {
+            "scan"
+        }
+
+        fn default_bindings(self) -> &'static [Binding] {
+            const { &[Binding::key(Key::Y)] }
+        }
+
+        fn states(self) -> &'static [Screen] {
+            &[Screen::Container]
+        }
+
+        fn toggleable(self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_latch_cleared_by_leaving_its_state_is_off_when_the_state_returns() {
+        let (mut bindings, _) = ActionBindings::<ContainerLatch>::load(&BTreeMap::new());
+        bindings.set_mode(ContainerLatch::Scan, ActionMode::Toggle);
+        let mut map = ActionMap::new(bindings, 1.0);
+        map.set_state(Screen::Container);
+        tap(&mut map, Key::Y);
+        let latched = map.end_tick();
+
+        map.set_state(Screen::Playing);
+        let left = map.end_tick();
+        map.set_state(Screen::Container);
+        let back = map.end_tick();
+        tap(&mut map, Key::Y);
+        let again = map.end_tick();
+
+        assert!(latched.held(ContainerLatch::Scan));
+        assert!(left.released(ContainerLatch::Scan));
+        assert!(!left.held(ContainerLatch::Scan));
+        assert!(!back.held(ContainerLatch::Scan));
+        assert!(!back.pressed(ContainerLatch::Scan));
+        assert!(again.pressed(ContainerLatch::Scan));
+        assert!(again.held(ContainerLatch::Scan));
+    }
 }
