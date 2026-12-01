@@ -91,7 +91,6 @@ pub(crate) fn is_solid(app: &App, at: [i32; 3]) -> bool {
         .is_solid_at(BlockPos::from_array(at))
 }
 
-/// Runs one tick of the game loop.
 pub(crate) fn tick(app: &mut App) {
     moho_app::HeadlessLoop::<App>::new(moho_app::LoopConfig::new(flagstone_game::TICK_HZ))
         .step(app, 1);

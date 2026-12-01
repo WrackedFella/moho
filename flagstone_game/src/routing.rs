@@ -25,7 +25,6 @@ pub fn feet_cell(feet: Vec3) -> BlockPos {
 
 const HORIZONTAL: [BlockPos; 4] = [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z];
 
-/// The cells one step from `at` that a pawn standing in `at` can walk to.
 fn steps(grid: &VoxelGrid, at: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
     let headroom_to_climb = !grid.is_solid_at(at + BlockPos::Y * 3);
     HORIZONTAL.into_iter().flat_map(move |side| {

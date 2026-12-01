@@ -319,7 +319,6 @@ mod tests {
         }
     }
 
-    /// Standing at the centre of `at`, facing +Z.
     fn standing_in(at: BlockPos) -> Pose {
         pose_at(at.x as f32 + 0.5, at.y as f32, at.z as f32 + 0.5, 0.0)
     }
@@ -375,7 +374,6 @@ mod tests {
             .claimed_by
     }
 
-    /// The pose of a pawn that has walked to the waypoint it was told to walk to.
     fn arrived_at(pawn: &Pawn, to: Vec3) -> Pose {
         let Job::Mine { route, next, .. } = &pawn.job else {
             panic!("the pawn is not mining: {:?}", pawn.job);
