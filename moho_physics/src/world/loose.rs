@@ -1726,4 +1726,123 @@ mod tests {
         );
         assert!(base.asleep, "the box rests on the floor, state {base:?}");
     }
+
+    #[test]
+    fn a_spinning_cylinder_on_its_end_comes_to_rest_without_nan() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.08, 0.0),
+            angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+
+        for tick in 1..=300 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(
+                bits(&state)
+                    .iter()
+                    .all(|&value| f32::from_bits(value).is_finite()),
+                "tick {tick}: state is not finite, {state:?}"
+            );
+        }
+
+        let state = read(&world, id);
+        assert!(state.asleep, "the standing cylinder sleeps, {state:?}");
+        assert!(
+            state.angular_velocity.length() <= 1e-3,
+            "the spin stopped, {state:?}"
+        );
+    }
+
+    #[test]
+    fn a_sleeping_rolling_shape_is_never_touched_by_the_brake() {
+        for (name, shape) in [("capsule", CAPSULE), ("cylinder", CYLINDER)] {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&drop_with_spin(shape, 1));
+            run(&mut world, 300);
+            let asleep = read(&world, id);
+            assert!(asleep.asleep, "{name} sleeps first, {asleep:?}");
+
+            run(&mut world, 300);
+
+            let later = read(&world, id);
+            assert_eq!(bits(&asleep), bits(&later), "{name}: state changed");
+            assert!(later.asleep, "{name}: woken, {later:?}");
+        }
+    }
+
+    #[test]
+    fn removing_a_touching_capsule_leaves_the_other_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let radius = radius_of(CAPSULE);
+        let beside = |z: f32| LooseSpawn {
+            position: Vec3::new(-9.0, radius, z),
+            ..rolling_capsule(-9.0, radius, 2.0)
+        };
+        let removed = world.spawn_loose(&beside(0.0));
+        let survivor = world.spawn_loose(&beside(2.0 * radius));
+        run(&mut world, 20);
+
+        world.remove_loose(removed).expect("the capsule is alive");
+        run(&mut world, 60);
+        run(&mut world, 300);
+
+        let state = read(&world, survivor);
+        assert!(state.asleep, "the survivor comes to rest, {state:?}");
+        assert_eq!(world.loose_count(), 1);
+    }
+
+    #[test]
+    fn a_frictionless_capsule_is_braked_to_a_stop_by_the_linear_cut() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let radius = radius_of(CAPSULE);
+        let speed = 2.0;
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(-9.0, radius, 0.0),
+            rotation: Quat::from_rotation_x(FRAC_PI_2),
+            linear_velocity: Vec3::new(speed, 0.0, 0.0),
+            friction: 0.0,
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        let decel = world.gravity() * world.rest_slope().tan();
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        let travelled = state.position.x + 9.0;
+        assert!(
+            travelled <= speed * speed / (2.0 * decel) + 0.01,
+            "slid {travelled} m, state {state:?}"
+        );
+        assert!(
+            state.linear_velocity.length() <= 1e-2,
+            "the capsule stopped, state {state:?}"
+        );
+    }
+
+    #[test]
+    fn the_rest_slope_boundary_splits_resting_from_rolling() {
+        let rest = world_on_slope(0.0).rest_slope();
+        let rows = [(rest - 1e-3, false), (rest + 1e-2, true)];
+
+        for (slope, rolls) in rows {
+            let degrees = slope.to_degrees();
+            let mut world = world_on_slope(degrees);
+            let spawn = lying_across_slope(CAPSULE, degrees);
+            let id = world.spawn_loose(&spawn);
+
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            let moved = state.position.distance(spawn.position);
+            let row = format!("capsule on {degrees} degrees (rest slope {rest} rad)");
+            if rolls {
+                assert!(moved > 1.0, "{row}: moved only {moved} m, state {state:?}");
+            } else {
+                assert!(moved < 0.02, "{row}: moved {moved} m, state {state:?}");
+                assert!(state.asleep, "{row}: not asleep, state {state:?}");
+            }
+        }
+    }
 }
