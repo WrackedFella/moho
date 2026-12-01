@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, ColliderHandle, Pose, RigidBodyBuilder};
+use rapier3d::prelude::{
+    ColliderBuilder, ColliderHandle, ColliderSet, NarrowPhase, Pose, RigidBodyBuilder,
+};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -162,6 +164,45 @@ pub struct LooseState {
 #[error("unknown loose object")]
 pub struct UnknownLoose;
 
+/// The radius of a capsule or cylinder collider; `None` for any other shape.
+fn roll_radius(colliders: &ColliderSet, collider: ColliderHandle) -> Option<f32> {
+    let shape = colliders.get(collider)?.shape();
+    shape
+        .as_capsule()
+        .map(|capsule| capsule.radius)
+        .or_else(|| shape.as_cylinder().map(|cylinder| cylinder.radius))
+}
+
+/// Whether the collider touches some surface whose normal is within the rest slope of `up`
+/// (`min_flat` is its cosine), and no contact point is deeper than [`DEEP_CONTACT`].
+fn rests_on_flat_ground(
+    narrow_phase: &NarrowPhase,
+    collider: ColliderHandle,
+    up: Vec3,
+    min_flat: f32,
+) -> bool {
+    let mut flat = false;
+    for pair in narrow_phase.contact_pairs_with(collider) {
+        let into_body = if pair.collider1 == collider {
+            -1.0
+        } else {
+            1.0
+        };
+        for manifold in pair.manifolds() {
+            let normal = manifold.data.normal * into_body;
+            for point in &manifold.points {
+                if point.dist < -DEEP_CONTACT {
+                    return false;
+                }
+                if point.dist <= 0.0 && normal.dot(up) >= min_flat {
+                    flat = true;
+                }
+            }
+        }
+    }
+    flat
+}
+
 impl PhysicsWorld {
     /// Drop a loose object into the world and return its id.
     ///
@@ -260,9 +301,8 @@ impl PhysicsWorld {
         let deceleration = pull * self.rest_slope.tan();
         let min_flat = self.rest_slope.cos();
 
-        let mut changes = Vec::new();
         for &handle in self.loose.values() {
-            let Some(body) = self.rigid_body_set.get(handle) else {
+            let Some(body) = self.rigid_body_set.get_mut(handle) else {
                 continue;
             };
             if body.is_sleeping() {
@@ -271,10 +311,10 @@ impl PhysicsWorld {
             let Some(&collider) = body.colliders().first() else {
                 continue;
             };
-            let Some(radius) = self.roll_radius(collider) else {
+            let Some(radius) = roll_radius(&self.collider_set, collider) else {
                 continue;
             };
-            if !self.rests_on_flat_ground(collider, up, min_flat) {
+            if !rests_on_flat_ground(&self.narrow_phase, collider, up, min_flat) {
                 continue;
             }
 
@@ -294,48 +334,9 @@ impl PhysicsWorld {
                     linear -= sideways;
                 }
             }
-            changes.push((handle, linear, angular));
+            body.set_linvel(linear, false);
+            body.set_angvel(angular, false);
         }
-        for (handle, linear, angular) in changes {
-            if let Some(body) = self.rigid_body_set.get_mut(handle) {
-                body.set_linvel(linear, false);
-                body.set_angvel(angular, false);
-            }
-        }
-    }
-
-    /// The radius of a capsule or cylinder collider; `None` for any other shape.
-    fn roll_radius(&self, collider: ColliderHandle) -> Option<f32> {
-        let shape = self.collider_set.get(collider)?.shape();
-        shape
-            .as_capsule()
-            .map(|capsule| capsule.radius)
-            .or_else(|| shape.as_cylinder().map(|cylinder| cylinder.radius))
-    }
-
-    /// Whether the collider touches some surface whose normal is within the rest slope of
-    /// `up`, and no contact point is deeper than [`DEEP_CONTACT`].
-    fn rests_on_flat_ground(&self, collider: ColliderHandle, up: Vec3, min_flat: f32) -> bool {
-        let mut flat = false;
-        for pair in self.narrow_phase.contact_pairs_with(collider) {
-            let into_body = if pair.collider1 == collider {
-                -1.0
-            } else {
-                1.0
-            };
-            for manifold in pair.manifolds() {
-                let normal = manifold.data.normal * into_body;
-                for point in &manifold.points {
-                    if point.dist < -DEEP_CONTACT {
-                        return false;
-                    }
-                    if point.dist <= 0.0 && normal.dot(up) >= min_flat {
-                        flat = true;
-                    }
-                }
-            }
-        }
-        flat
     }
 
     /// The rest slope in radians.
