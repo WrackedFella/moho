@@ -17,13 +17,13 @@ fi
 
 failed=0
 for crate in "${crates[@]}"; do
-    # Every resolved node whose package is `crate`, one line of features each.
-    nodes="$(jq -r --arg crate "$crate" '
+    # True only when the crate resolves at least once and every resolved version has the
+    # feature, matched as a whole array element.
+    ok="$(jq -r --arg crate "$crate" --arg feature "$feature" '
         (.packages | map({key: .id, value: .name}) | from_entries) as $names
-        | .resolve.nodes[]
-        | select($names[.id] == $crate)
-        | .features | join(" ")' <<<"$metadata")"
-    if ! grep -qwF -- "$feature" <<<"$nodes"; then
+        | [.resolve.nodes[] | select($names[.id] == $crate)]
+        | length > 0 and all(.[]; .features | index($feature) != null)' <<<"$metadata")"
+    if [[ "$ok" != "true" ]]; then
         echo "check-physics-features: $crate lacks $feature" >&2
         failed=1
     fi
