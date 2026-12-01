@@ -88,19 +88,15 @@ mod tests {
 
         let step = step_round(&world, &round, 9.81, DT);
 
+        // Drag 1/s over one tick leaves 600 * (1 - 1/60) = 590 m/s; gravity pulls the round
+        // down by 9.81 / 60 m/s, which moves it 9.81 / 3600 m on the new velocity.
+        let expected = Vec3::new(0.0, 1.6 - 9.81 / 3600.0, -20.0 + 590.0 / 60.0);
         assert_eq!(step.strike, None);
         assert_eq!(step.end, step.flight.position);
-        assert!((step.flight.position.z + 10.0).abs() < 0.1, "{step:?}");
-    }
-
-    #[test]
-    fn a_step_applies_gravity_and_drag_to_the_flight() {
-        let world = wall_at_10_m();
-        let round = round_from(Vec3::new(0.0, 3.0, -20.0), Vec3::new(0.0, 0.0, 600.0));
-
-        let step = step_round(&world, &round, 9.81, DT);
-
-        let expected = round.flight.step(&round.ballistics, 9.81, DT);
-        assert_eq!(step.flight, expected);
+        assert!(
+            step.flight.position.distance(expected) < 1e-3,
+            "expected {expected:?}, got {step:?}"
+        );
+        assert!((step.flight.velocity.z - 590.0).abs() < 1e-2, "{step:?}");
     }
 }

@@ -196,31 +196,14 @@ mod tests {
         };
         let before = Flight {
             position: Vec3::ZERO,
-            velocity: Vec3::new(0.0, 0.0, 100.0),
+            velocity: Vec3::new(3.0, 0.0, 100.0),
         };
 
         let after = before.step(&ballistics, 10.0, 0.1);
 
-        approx(after.velocity, Vec3::new(0.0, -1.0, 90.0), 1e-4);
-        approx(after.position, Vec3::new(0.0, -0.1, 9.0), 1e-4);
-    }
-
-    #[test]
-    fn gravity_changes_only_the_vertical_velocity() {
-        let ballistics = Ballistics {
-            muzzle_velocity: 500.0,
-            drag: 0.0,
-        };
-        let before = flying(Vec3::new(3.0, 4.0, 500.0));
-
-        let after = before.step(&ballistics, STANDARD_GRAVITY, 0.1);
-
-        assert_eq!(after.velocity.x, 3.0);
-        assert_eq!(after.velocity.z, 500.0);
-        assert!(
-            (after.velocity.y - (4.0 - STANDARD_GRAVITY * 0.1)).abs() < 1e-5,
-            "{after:?}"
-        );
+        // Drag scales every component; gravity then changes only the vertical one.
+        approx(after.velocity, Vec3::new(2.7, -1.0, 90.0), 1e-4);
+        approx(after.position, Vec3::new(0.27, -0.1, 9.0), 1e-4);
     }
 
     #[test]

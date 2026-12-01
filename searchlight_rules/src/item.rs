@@ -525,21 +525,15 @@ mod tests {
 
     #[test]
     fn a_round_with_a_muzzle_velocity_of_0_is_refused_naming_the_field() {
-        let text = error_text(round_with("muzzle_velocity", json!(0.0)));
+        for refused in [0.0, -940.0, 99.0, 100.0] {
+            let text = error_text(round_with("muzzle_velocity", json!(refused)));
 
-        assert!(text.contains("muzzle_velocity"), "{text}");
-        assert!(text.contains("100"), "the limit is named: {text}");
-    }
-
-    #[test]
-    fn a_round_at_the_minimum_speed_is_refused_naming_the_field() {
-        let at = error_text(round_with("muzzle_velocity", json!(100.0)));
-        let below = error_text(round_with("muzzle_velocity", json!(99.0)));
-        let negative = error_text(round_with("muzzle_velocity", json!(-940.0)));
-
-        assert!(at.contains("muzzle_velocity"), "{at}");
-        assert!(below.contains("muzzle_velocity"), "{below}");
-        assert!(negative.contains("muzzle_velocity"), "{negative}");
+            assert!(text.contains("muzzle_velocity"), "{refused}: {text}");
+            assert!(
+                text.contains("100"),
+                "{refused}: the limit is named: {text}"
+            );
+        }
         assert!(
             parse(round_with("muzzle_velocity", json!(100.5))).is_ok(),
             "a round just above the minimum speed loads"

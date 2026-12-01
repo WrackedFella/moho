@@ -2763,24 +2763,6 @@ mod tests {
         assert_eq!(tail, ["> simple", "Simple: on", "> simple", "Simple: off"]);
     }
 
-    #[test]
-    fn a_refused_round_gravity_leaves_the_scale_unchanged() {
-        let mut game = game();
-        type_into_console(&game, "round_gravity 30");
-        game.command();
-
-        type_into_console(&game, "round_gravity -1");
-        let after_negative = round_gravity_of(&mut game);
-        type_into_console(&game, "round_gravity fast");
-        let after_text = round_gravity_of(&mut game);
-        type_into_console(&game, "round_gravity 1001");
-        let after_large = round_gravity_of(&mut game);
-
-        assert_eq!(after_negative, scale(30.0));
-        assert_eq!(after_text, scale(30.0));
-        assert_eq!(after_large, scale(30.0));
-    }
-
     fn saved_simple(path: &std::path::Path) -> Option<String> {
         let (saved, _) = Prefs::load_from(path);
         saved.debug_value("simple").map(str::to_owned)

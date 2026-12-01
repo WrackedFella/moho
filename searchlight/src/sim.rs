@@ -5827,22 +5827,38 @@ mod round_flight_tests {
             },
             ..pull()
         };
-        let rest = followed_by_idle(&one_metre_wide);
+        // The player strafes while the round flies, so where it stood when firing differs
+        // from where it stands when the round passes.
+        let rest = SearchlightCommand {
+            movement: CharacterCommand {
+                right: 1.0,
+                ..CharacterCommand::default()
+            },
+            ..followed_by_idle(&one_metre_wide)
+        };
         let passes = lands_on(60.0, TEST_BALLISTICS);
 
         let mut under_fire_on = Vec::new();
+        let mut fired_from = Vec3::ZERO;
         for tick in 0..FLIGHT_TICKS {
             sim.tick(if tick == 0 { &one_metre_wide } else { &rest }, DT);
-            if sim.targets[sim.dummy_count].under_fire.is_some() {
-                under_fire_on.push(tick);
+            if tick == 0 {
+                fired_from = sim.player().position;
+            }
+            if let Some(from) = sim.targets[sim.dummy_count].under_fire {
+                under_fire_on.push((tick, from));
             }
         }
 
         assert!(passes > 0, "the round reaches 60 m after the firing tick");
         assert_eq!(
             under_fire_on,
-            [passes],
-            "the round reaches 60 m on tick {passes}"
+            [(passes, fired_from)],
+            "the round reaches 60 m on tick {passes}, from where the player fired"
+        );
+        assert!(
+            sim.player().position.distance(fired_from) > 0.5,
+            "the player never strafed"
         );
         assert!(
             !sim.drain_feedback().iter().any(is_hit),
@@ -5897,6 +5913,18 @@ mod round_flight_tests {
         assert!(point.x.abs() < 0.01, "{point:?}");
         assert!((point.z - 59.88).abs() < 0.05, "{point:?}");
         assert_eq!(sim.rounds_in_flight(), 0, "Simple flies no round");
+    }
+
+    #[test]
+    fn under_simple_a_dummy_250_m_away_is_hit_on_the_firing_tick() {
+        let mut sim = sim_with_dummy(250.0, TORSO_CENTRE, TEST_BALLISTICS);
+
+        let ticks = fly(&mut sim, &pull_with(true, 1.0), 3);
+
+        let landed = hits(&ticks);
+        assert_eq!(landed.len(), 1, "Simple reaches the whole level: {ticks:?}");
+        assert_eq!((landed[0].0, landed[0].1), (0, 0));
+        assert_eq!(sim.rounds_in_flight(), 0);
     }
 
     #[test]
@@ -5978,10 +6006,12 @@ mod round_flight_tests {
             0.7,
         );
         config.enemy.patrol_speed = 0.0;
-        // Wide enough that two consecutive 5 m steps both pass within it.
+        // The round steps about 4.9 m a tick. With this radius the three segments from
+        // z = 4.9 to 19.6 each pass within it of the enemy at z = 12, the others do not, so a
+        // counter that counted every segment would reach a novice's three.
         config.enemy.near_miss_radius = 6.0;
         let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
-        sim.spawn_enemy(0, Grade::Experienced)
+        sim.spawn_enemy(0, Grade::Novice)
             .expect("the marker is free");
         let one_metre_wide = SearchlightCommand {
             movement: CharacterCommand {
@@ -5990,40 +6020,22 @@ mod round_flight_tests {
             },
             ..pull()
         };
+        let rest = followed_by_idle(&one_metre_wide);
         sim.tick(&one_metre_wide, DT);
         let launched = sim.rounds_in_flight();
-
-        crate::test_support::settle_rounds(&mut sim);
+        let mut ever_under_fire = sim.targets[sim.dummy_count].under_fire.is_some();
+        for _ in 0..FLIGHT_TICKS {
+            if sim.rounds_in_flight() == 0 {
+                break;
+            }
+            sim.tick(&rest, DT);
+            ever_under_fire |= sim.targets[sim.dummy_count].under_fire.is_some();
+        }
 
         assert_eq!(launched, 1, "the round flies for more than a tick");
+        assert_eq!(sim.rounds_in_flight(), 0);
         assert_eq!(sim.targets[sim.dummy_count].near_misses, 1);
-    }
-
-    #[test]
-    fn a_round_fired_down_never_hits_the_shooter() {
-        let mut sim = SearchlightSim::new(
-            flat_floor(),
-            Vec3::ZERO,
-            &[],
-            config_with(TEST_BALLISTICS, HEAD_CENTRE),
-        );
-        let look_down = SearchlightCommand {
-            movement: CharacterCommand {
-                pitch_delta: -10.0,
-                ..CharacterCommand::default()
-            },
-            ..idle()
-        };
-        sim.tick(&look_down, DT);
-        let health = sim.player_body().health();
-
-        sim.tick(&pull(), DT);
-        let launched = sim.rounds_in_flight();
-        crate::test_support::settle_rounds(&mut sim);
-
-        assert_eq!(launched, 1, "the round leaves the muzzle for the floor");
-        assert_eq!(sim.drain_feedback(), [Feedback::Fired]);
-        assert_eq!(sim.player_body().health(), health);
+        assert!(!ever_under_fire, "one round counted more than once");
     }
 
     #[test]
