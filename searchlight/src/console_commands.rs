@@ -133,6 +133,8 @@ fn parse_grade_in_sandbox(_args: &[&str]) -> Result<(ConsoleCommand, String), St
 
 #[cfg(test)]
 mod tests {
+    use searchlight_rules::GravityScale;
+
     use super::*;
 
     fn last_line(console: &Console<ConsoleCommand>) -> String {
@@ -320,6 +322,131 @@ mod tests {
         let lines = printed(&console);
         let expected = format!("  {GRADE_USAGE} - force the grade of new enemies");
         assert!(lines.contains(&expected), "{lines:?}");
+    }
+
+    #[test]
+    fn simple_toggles_and_sets() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("simple");
+        let bare = (console.take_commands(), last_line(&console));
+        console.submit("simple 1");
+        let on = (console.take_commands(), last_line(&console));
+        console.submit("simple 0");
+        let off = (console.take_commands(), last_line(&console));
+
+        assert_eq!(
+            bare,
+            (
+                vec![ConsoleCommand::Simple(SimpleArg::Toggle)],
+                "> simple".to_owned()
+            )
+        );
+        assert_eq!(
+            on,
+            (
+                vec![ConsoleCommand::Simple(SimpleArg::Set(true))],
+                "Simple: on".to_owned()
+            )
+        );
+        assert_eq!(
+            off,
+            (
+                vec![ConsoleCommand::Simple(SimpleArg::Set(false))],
+                "Simple: off".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn simple_refuses_an_unusable_argument_and_queues_nothing() {
+        for line in ["simple 2", "simple on", "simple 1 0", "simple -1"] {
+            let (mut console, _) = console(&BTreeMap::new());
+
+            console.submit(line);
+
+            assert!(console.take_commands().is_empty(), "{line}");
+            let reply = last_line(&console);
+            assert!(reply.contains("simple [0|1]"), "{line}: {reply:?}");
+            assert!(!reply.starts_with("Simple:"), "{line}: {reply:?}");
+        }
+    }
+
+    #[test]
+    fn round_gravity_sets_a_valid_scale() {
+        for (line, scale) in [
+            ("round_gravity 30", 30.0),
+            ("round_gravity 0", 0.0),
+            ("round_gravity 1", 1.0),
+            ("round_gravity 2.5", 2.5),
+            ("round_gravity 1000", 1000.0),
+        ] {
+            let (mut console, _) = console(&BTreeMap::new());
+
+            console.submit(line);
+
+            let expected = GravityScale::new(scale).expect("the test scale is in range");
+            assert_eq!(
+                console.take_commands(),
+                vec![ConsoleCommand::RoundGravity(expected)],
+                "{line}"
+            );
+            let reply = last_line(&console);
+            assert!(reply.starts_with("Round gravity"), "{line}: {reply:?}");
+        }
+    }
+
+    #[test]
+    fn round_gravity_prints_the_scale_it_set() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("round_gravity 30");
+
+        let reply = last_line(&console);
+        assert!(reply.contains("30"), "{reply:?}");
+    }
+
+    #[test]
+    fn round_gravity_refuses_negative_and_non_numeric_values() {
+        for line in [
+            "round_gravity",
+            "round_gravity -1",
+            "round_gravity abc",
+            "round_gravity 1001",
+            "round_gravity nan",
+            "round_gravity inf",
+            "round_gravity 1 2",
+        ] {
+            let (mut console, _) = console(&BTreeMap::new());
+
+            console.submit(line);
+
+            assert!(console.take_commands().is_empty(), "{line}");
+            let reply = last_line(&console);
+            assert!(reply.contains("round_gravity <scale>"), "{line}: {reply:?}");
+            assert!(!reply.starts_with("Round gravity"), "{line}: {reply:?}");
+        }
+    }
+
+    #[test]
+    fn help_lists_simple_and_round_gravity() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("help");
+
+        let lines = printed(&console);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("  simple [0|1] - ")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("  round_gravity <scale> - ")),
+            "{lines:?}"
+        );
     }
 
     #[test]

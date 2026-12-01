@@ -1231,7 +1231,7 @@ mod tests {
         WaveScore, arena_with, arena_with_controls, mag, press, rifle_from, test_config,
         wave_tuning,
     };
-    use searchlight_rules::{Grade, LeanSide};
+    use searchlight_rules::{Grade, GravityScale, LeanSide};
 
     #[test]
     fn a_sandbox_title_line_has_no_wave() {
@@ -2759,6 +2759,152 @@ mod tests {
         assert!(command.god_mode);
         assert!(game.god_mode);
         assert_eq!(saved_god_mode(&path).as_deref(), Some("1"));
+    }
+
+    fn saved_simple(path: &std::path::Path) -> Option<String> {
+        let (saved, _) = Prefs::load_from(path);
+        saved.debug_value("simple").map(str::to_owned)
+    }
+
+    #[test]
+    fn a_saved_simple_starts_the_game_in_simple() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut settings, path) = settings_in(&dir);
+        settings.set_simple(true).unwrap();
+        let mut game = game().with_debug_settings(settings);
+
+        let command = game.command();
+
+        assert!(command.simple);
+        assert_eq!(saved_simple(&path).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_game_without_a_saved_simple_starts_with_it_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, _) = settings_in(&dir);
+        let mut game = game().with_debug_settings(settings);
+
+        let command = game.command();
+
+        assert!(!command.simple);
+    }
+
+    #[test]
+    fn the_simple_command_flips_simple_prints_it_and_saves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut game = game().with_debug_settings(settings);
+
+        type_into_console(&game, "simple");
+        let first = game.command().simple;
+        let on = saved_simple(&path);
+        type_into_console(&game, "simple");
+        let second = game.command().simple;
+        let off = saved_simple(&path);
+        type_into_console(&game, "simple 1");
+        let third = game.command().simple;
+
+        assert_eq!([first, second, third], [true, false, true]);
+        assert_eq!(on.as_deref(), Some("1"));
+        assert_eq!(off.as_deref(), Some("0"));
+        let lines = console_lines(&game);
+        assert!(
+            lines.contains(&"Simple: on".to_owned()) && lines.contains(&"Simple: off".to_owned()),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn the_command_carries_simple_every_tick() {
+        let mut game = game();
+        type_into_console(&game, "simple 1");
+
+        let later: Vec<bool> = (0..3).map(|_| game.command().simple).collect();
+        type_into_console(&game, "simple 0");
+        let after_off: Vec<bool> = (0..3).map(|_| game.command().simple).collect();
+
+        assert_eq!(later, [true, true, true]);
+        assert_eq!(after_off, [false, false, false]);
+    }
+
+    fn scale(value: f32) -> GravityScale {
+        GravityScale::new(value).expect("the test scale is in range")
+    }
+
+    #[test]
+    fn the_gravity_scale_starts_at_1_and_both_levels_survive_a_restart() {
+        let mode = ArenaMode::new(arena_arena(), arena_config(), wave_tuning(1));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let start = game.command();
+        type_into_console(&game, "simple 1");
+        type_into_console(&game, "round_gravity 30");
+        let set = game.command();
+        game.mode.sim_mut().kill_player();
+        assert!(game.sim().player_body().is_dead());
+
+        let restart = SearchlightCommand {
+            restart: true,
+            ..game.command()
+        };
+        tick_with(&mut game, &mut clock, &restart);
+        let after = game.command();
+
+        assert_eq!((start.simple, start.round_gravity), (false, scale(1.0)));
+        assert_eq!((set.simple, set.round_gravity), (true, scale(30.0)));
+        assert_eq!((restart.simple, restart.round_gravity), (true, scale(30.0)));
+        assert_eq!((after.simple, after.round_gravity), (true, scale(30.0)));
+        assert!(!game.sim().player_body().is_dead());
+    }
+
+    #[test]
+    fn the_command_carries_the_round_gravity_every_tick() {
+        let mut game = game();
+        type_into_console(&game, "round_gravity 30");
+
+        let later: Vec<GravityScale> = (0..3).map(|_| game.command().round_gravity).collect();
+        type_into_console(&game, "round_gravity 0");
+        let after_zero: Vec<GravityScale> = (0..3).map(|_| game.command().round_gravity).collect();
+
+        assert_eq!(later, [scale(30.0); 3]);
+        assert_eq!(after_zero, [scale(0.0); 3]);
+    }
+
+    #[test]
+    fn a_refused_round_gravity_leaves_the_scale_unchanged() {
+        let mut game = game();
+        type_into_console(&game, "round_gravity 30");
+        game.command();
+
+        for line in [
+            "round_gravity -1",
+            "round_gravity abc",
+            "round_gravity 5000",
+            "round_gravity",
+        ] {
+            type_into_console(&game, line);
+
+            assert_eq!(game.command().round_gravity, scale(30.0), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_gravity_scale_is_not_saved_and_a_new_launch_starts_at_1() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut first_launch = game().with_debug_settings(settings);
+
+        type_into_console(&first_launch, "round_gravity 30");
+        let during = first_launch.command().round_gravity;
+        let (saved, _) = Prefs::load_from(&path);
+        let (settings, _) = settings_in(&dir);
+        let mut relaunched = game().with_debug_settings(settings);
+
+        assert_eq!(during, scale(30.0));
+        assert_eq!(saved.debug_value("round_gravity"), None);
+        assert_eq!(relaunched.command().round_gravity, scale(1.0));
     }
 
     #[test]
@@ -4542,6 +4688,7 @@ mod presentation_tests {
                 leg_status: 10,
             })
             .hit(BodyPart::Head, 1),
+            point: Vec3::ZERO,
         };
 
         stage.react(&hit, None);
@@ -4648,6 +4795,7 @@ mod mutation_tests {
             target: 0,
             part: BodyPart::Head,
             report,
+            point: Vec3::ZERO,
         }
     }
 

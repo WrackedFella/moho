@@ -284,9 +284,29 @@ mod tests {
             "fire": "semi_auto",
             "cooldown_ticks": 6,
             "reload_ticks": 120,
-            "charge_ticks": 30,
-            "range": 100.0
+            "charge_ticks": 30
         })
+    }
+
+    fn round_section() -> Value {
+        json!({"caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0})
+    }
+
+    fn round_item(round: Value) -> Value {
+        json!({"class": "consumable", "size": [1, 1], "round": round})
+    }
+
+    fn without(mut round: Value, field: &str) -> Value {
+        round
+            .as_object_mut()
+            .expect("a round section is an object")
+            .remove(field);
+        round
+    }
+
+    fn with(mut round: Value, field: &str, value: Value) -> Value {
+        round[field] = value;
+        round
     }
 
     fn error_text(value: Value) -> String {
@@ -400,7 +420,6 @@ mod tests {
                 cooldown_ticks: 6,
                 reload_ticks: 120,
                 charge_ticks: 30,
-                range: 100.0,
             }
         );
     }
@@ -428,15 +447,169 @@ mod tests {
 
     #[test]
     fn a_round_section_loads_its_caliber() {
-        let item = parse(json!({
-            "class": "consumable", "size": [1, 1], "round": {"caliber": "5.56x45"}
-        }))
-        .expect("a consumable with a round section loads");
+        let item =
+            parse(round_item(round_section())).expect("a consumable with a round section loads");
 
         let ItemKind::Round(spec) = item.kind else {
             panic!("expected a round kind, got {:?}", item.kind);
         };
         assert_eq!(spec.caliber, Caliber::new("5.56x45"));
+        assert_eq!(spec.muzzle_velocity, 940.0);
+        assert_eq!(spec.drag, 1.0);
+    }
+
+    #[test]
+    fn a_round_without_muzzle_velocity_is_refused_naming_the_field() {
+        let text = error_text(round_item(without(round_section(), "muzzle_velocity")));
+
+        assert!(text.contains("muzzle_velocity"), "{text}");
+    }
+
+    #[test]
+    fn a_round_without_drag_is_refused_naming_the_field() {
+        let text = error_text(round_item(without(round_section(), "drag")));
+
+        assert!(text.contains("drag"), "{text}");
+    }
+
+    #[test]
+    fn a_round_with_a_muzzle_velocity_of_0_is_refused_naming_the_field() {
+        let text = error_text(round_item(with(
+            round_section(),
+            "muzzle_velocity",
+            json!(0.0),
+        )));
+
+        assert!(text.contains("muzzle_velocity"), "{text}");
+        assert!(text.contains("100"), "the message states the floor: {text}");
+    }
+
+    #[test]
+    fn a_round_with_a_negative_muzzle_velocity_is_refused_naming_the_field() {
+        let text = error_text(round_item(with(
+            round_section(),
+            "muzzle_velocity",
+            json!(-940.0),
+        )));
+
+        assert!(text.contains("muzzle_velocity"), "{text}");
+    }
+
+    #[test]
+    fn a_round_at_the_minimum_speed_is_refused_naming_the_field() {
+        let text = error_text(round_item(with(
+            round_section(),
+            "muzzle_velocity",
+            json!(100.0),
+        )));
+        let above = parse(round_item(with(
+            round_section(),
+            "muzzle_velocity",
+            json!(100.5),
+        )));
+
+        assert!(text.contains("muzzle_velocity"), "{text}");
+        assert!(above.is_ok(), "just above the minimum loads: {above:?}");
+    }
+
+    #[test]
+    fn a_round_with_negative_drag_is_refused_naming_the_field() {
+        let text = error_text(round_item(with(round_section(), "drag", json!(-0.5))));
+
+        assert!(text.contains("drag"), "{text}");
+        assert!(!text.contains("muzzle_velocity"), "{text}");
+    }
+
+    #[test]
+    fn a_round_with_drag_0_is_accepted() {
+        let item = parse(round_item(with(round_section(), "drag", json!(0.0))))
+            .expect("a round with no drag is valid");
+
+        let ItemKind::Round(spec) = item.kind else {
+            panic!("expected a round kind, got {:?}", item.kind);
+        };
+        assert_eq!(spec.drag, 0.0);
+    }
+
+    /// One field of a round section, as a deserializer can see it.
+    #[derive(Clone, Copy)]
+    enum Field {
+        Text(&'static str),
+        Number(f32),
+    }
+
+    impl<'de> serde::Deserializer<'de> for Field {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            match self {
+                Self::Text(text) => visitor.visit_str(text),
+                Self::Number(number) => visitor.visit_f32(number),
+            }
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+            byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map
+            struct enum identifier ignored_any
+        }
+    }
+
+    impl<'de> serde::de::IntoDeserializer<'de, serde::de::value::Error> for Field {
+        type Deserializer = Self;
+
+        fn into_deserializer(self) -> Self {
+            self
+        }
+    }
+
+    /// Deserializes a round section holding `muzzle_velocity` and `drag` as given, which JSON
+    /// cannot carry when they are not finite.
+    fn round_from_numbers(
+        muzzle_velocity: f32,
+        drag: f32,
+    ) -> Result<RoundSpec, serde::de::value::Error> {
+        use serde::Deserialize;
+        use serde::de::value::MapDeserializer;
+
+        RoundSpec::deserialize(MapDeserializer::new(
+            [
+                ("caliber", Field::Text("5.56x45")),
+                ("muzzle_velocity", Field::Number(muzzle_velocity)),
+                ("drag", Field::Number(drag)),
+            ]
+            .into_iter(),
+        ))
+    }
+
+    #[test]
+    fn a_round_with_non_finite_values_are_refused() {
+        let sound = round_from_numbers(940.0, 1.0);
+        assert!(
+            sound.is_ok(),
+            "the harness itself loads a sound round: {sound:?}"
+        );
+
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let velocity = round_from_numbers(bad, 1.0).expect_err("a non-finite velocity");
+            let drag = round_from_numbers(940.0, bad).expect_err("a non-finite drag");
+
+            assert!(
+                velocity.to_string().contains("muzzle_velocity"),
+                "{bad}: {velocity}"
+            );
+            assert!(drag.to_string().contains("drag"), "{bad}: {drag}");
+        }
+    }
+
+    #[test]
+    fn a_round_with_an_unknown_key_is_still_refused() {
+        let text = error_text(round_item(with(round_section(), "windage", json!(1.0))));
+
+        assert!(text.contains("windage"), "{text}");
     }
 
     #[test]
@@ -461,7 +634,11 @@ mod tests {
                 "magazine",
                 json!({"well": "w", "caliber": "c", "capacity": 1}),
             ),
-            ("gear", "round", json!({"caliber": "c"})),
+            (
+                "gear",
+                "round",
+                json!({"caliber": "c", "muzzle_velocity": 940.0, "drag": 1.0}),
+            ),
             ("consumable", "rig", json!({"magazine_slots": 1})),
             ("tool", "rig", json!({"magazine_slots": 1})),
         ];

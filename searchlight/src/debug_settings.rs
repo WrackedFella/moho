@@ -126,6 +126,61 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_prefs_file_has_simple_off() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let settings = settings_at(&dir.path().join("searchlight.ini"));
+
+        assert!(!settings.simple());
+    }
+
+    #[test]
+    fn an_unrecognised_simple_value_reads_as_off() {
+        for value in ["0", "2", "yes", "true", "on", "11"] {
+            let mut prefs = Prefs::default();
+            prefs.set_debug_value("simple", value).unwrap();
+
+            let settings = DebugSettings::new(prefs, PathBuf::from("unused.ini"));
+
+            assert!(!settings.simple(), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn simple_survives_save_and_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/searchlight.ini");
+        let mut settings = settings_at(&path);
+
+        settings.set_simple(true).unwrap();
+        let after_on = settings_at(&path).simple();
+        settings.set_simple(false).unwrap();
+        let after_off = settings_at(&path).simple();
+
+        assert!(after_on);
+        assert!(!after_off);
+        assert!(!settings.simple());
+    }
+
+    #[test]
+    fn simple_is_stored_under_debug_apart_from_god_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("searchlight.ini");
+        let mut settings = settings_at(&path);
+
+        settings.set_simple(true).unwrap();
+
+        let (saved, _) = Prefs::load_from(&path);
+        assert_eq!(saved.debug_value("simple"), Some("1"));
+        assert!(
+            !settings.god_mode(),
+            "turning Simple on leaves god mode off"
+        );
+        settings.set_god_mode(true).unwrap();
+        assert!(settings.simple(), "turning god mode on leaves Simple on");
+    }
+
+    #[test]
     fn setting_god_mode_reads_back_in_the_same_settings() {
         let dir = tempfile::tempdir().unwrap();
         let mut settings = settings_at(&dir.path().join("searchlight.ini"));

@@ -135,13 +135,16 @@ mod tests {
 
         let first = rifle.fire();
 
-        assert_eq!(first, Shot::Fired);
+        assert_eq!(first, Shot::Fired(id("ball")));
         assert!(rifle.is_chambered());
         assert_eq!(rifle.magazine().rounds(), 1);
 
         let rest: Vec<Shot> = (0..3).map(|_| rifle.fire()).collect();
 
-        assert_eq!(rest, [Shot::Fired, Shot::Fired, Shot::Dry]);
+        assert_eq!(
+            rest,
+            [Shot::Fired(id("ball")), Shot::Fired(id("ball")), Shot::Dry]
+        );
         assert!(!rifle.is_chambered());
         assert_eq!(rifle.magazine().rounds(), 0);
     }
@@ -156,12 +159,46 @@ mod tests {
         let mut rifle = loaded(magazine);
 
         assert_eq!(rifle.chamber(), Some(&id("c")));
-        assert_eq!(rifle.fire(), Shot::Fired);
+        assert_eq!(rifle.fire(), Shot::Fired(id("c")));
         assert_eq!(rifle.chamber(), Some(&id("b")));
-        assert_eq!(rifle.fire(), Shot::Fired);
+        assert_eq!(rifle.fire(), Shot::Fired(id("b")));
         assert_eq!(rifle.chamber(), Some(&id("a")));
-        assert_eq!(rifle.fire(), Shot::Fired);
+        assert_eq!(rifle.fire(), Shot::Fired(id("a")));
         assert_eq!(rifle.chamber(), None);
+    }
+
+    #[test]
+    fn a_round_chambered_before_a_reload_is_the_one_fired_after_it() {
+        let mut magazine = Magazine::empty(id("mag"), &spec("rifle", 5));
+        magazine.load(id("ball")).unwrap();
+        magazine.load(id("tracer")).unwrap();
+        let mut rifle = loaded(magazine);
+        assert_eq!(rifle.chamber(), Some(&id("tracer")));
+        rifle.reload(mag(30, 3)).expect("the spare fits");
+
+        let shot = rifle.fire();
+
+        assert_eq!(shot, Shot::Fired(id("tracer")));
+        assert_eq!(rifle.chamber(), Some(&id("ball")));
+    }
+
+    #[test]
+    fn firing_reports_the_round_that_was_chambered() {
+        let mut magazine = Magazine::empty(id("mag"), &spec("rifle", 5));
+        magazine.load(id("ball")).unwrap();
+        magazine.load(id("tracer")).unwrap();
+        let mut rifle = loaded(magazine);
+
+        let shots = [rifle.fire(), rifle.fire(), rifle.fire()];
+
+        assert_eq!(
+            shots,
+            [
+                Shot::Fired(id("tracer")),
+                Shot::Fired(id("ball")),
+                Shot::Dry
+            ]
+        );
     }
 
     #[test]
@@ -265,7 +302,7 @@ mod tests {
 
             let bound = capacity + 2;
             for _ in 0..before_reload {
-                if rifle.fire() == Shot::Fired { fired += 1; }
+                if matches!(rifle.fire(), Shot::Fired(_)) { fired += 1; }
             }
             if let Some(spare) = spare {
                 let spare = spare.min(capacity);
@@ -276,7 +313,7 @@ mod tests {
             }
             let mut drained = false;
             for _ in 0..bound {
-                if rifle.fire() == Shot::Fired {
+                if matches!(rifle.fire(), Shot::Fired(_)) {
                     fired += 1;
                 } else {
                     drained = true;

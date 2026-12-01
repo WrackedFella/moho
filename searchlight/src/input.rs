@@ -471,6 +471,21 @@ mod tests {
     }
 
     #[test]
+    fn a_command_starts_with_simple_off_and_round_gravity_1() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+
+        let sampled = SearchlightCommand::from_frame(&map.end_tick());
+
+        let standard = searchlight_rules::GravityScale::default();
+        assert!(!sampled.simple);
+        assert_eq!(sampled.round_gravity, standard);
+        assert!(!SearchlightCommand::default().simple);
+        assert_eq!(SearchlightCommand::default().round_gravity, standard);
+        assert_eq!(standard.gravity(), searchlight_rules::STANDARD_GRAVITY);
+    }
+
+    #[test]
     fn an_idle_tick_is_an_empty_command() {
         let mut map = fresh_map();
 

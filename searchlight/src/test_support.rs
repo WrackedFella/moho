@@ -12,16 +12,16 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
-    MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
+    Ballistics, BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout,
+    Magazine, MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
 use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
-use crate::input::SearchlightAction;
+use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{Feedback, SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -122,6 +122,17 @@ pub(crate) fn foreign_mag(capacity: u32, rounds: u32) -> Magazine {
     .expect("test rounds fit the capacity")
 }
 
+/// The ballistics of the `test_round` the test magazines hold: about 5.56 mm ball.
+pub(crate) const TEST_ROUND: Ballistics = Ballistics {
+    muzzle_velocity: 940.0,
+    drag: 1.0,
+};
+
+/// The rounds table of a test kit: `test_round` flying as [`TEST_ROUND`].
+pub(crate) fn test_rounds() -> BTreeMap<ItemId, Ballistics> {
+    BTreeMap::from([(ItemId::new("test_round"), TEST_ROUND)])
+}
+
 /// A rifle taking the `test` well, loaded from `magazine`.
 pub(crate) fn rifle_from(magazine: Magazine) -> Rifle {
     Rifle::loaded(MagazineWell::new("test"), magazine).expect("test magazines fit the test well")
@@ -171,7 +182,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         move_settings: test_move_settings(),
         gravity: 18.0,
         character_body: SHIPPED_BODY,
-        range: 100.0,
+        rounds: test_rounds(),
         damage: 30,
         cooldown_ticks: 3,
         reload_ticks: 10,
@@ -218,6 +229,9 @@ pub(crate) fn enemy_tuning() -> EnemyTuning {
     }
 }
 
+/// The side of the square floor [`arena_with`] lays, in metres.
+pub(crate) const DEFAULT_FLOOR: f32 = 60.0;
+
 /// An arena of a 60 m square floor (top at y = 0) plus one `World` box per `(min, max)` pair,
 /// with the given spawns and patrol route and no dummies.
 pub(crate) fn arena_with(
@@ -226,7 +240,18 @@ pub(crate) fn arena_with(
     enemies: &[Vec3],
     route: &[Vec3],
 ) -> Arc<Arena> {
-    arena_with_controls(boxes, player, enemies, route, &[])
+    arena_with_floor(DEFAULT_FLOOR, boxes, player, enemies, route)
+}
+
+/// Like [`arena_with`], with a square floor `floor` metres on a side centred on the origin.
+pub(crate) fn arena_with_floor(
+    floor: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+) -> Arc<Arena> {
+    arena_on_floor(floor, boxes, player, enemies, route, &[])
 }
 
 /// Like [`arena_with`], plus one next-wave control per `(min, max)` box in `controls`, in
@@ -238,7 +263,19 @@ pub(crate) fn arena_with_controls(
     route: &[Vec3],
     controls: &[(Vec3, Vec3)],
 ) -> Arc<Arena> {
-    let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+    arena_on_floor(DEFAULT_FLOOR, boxes, player, enemies, route, controls)
+}
+
+fn arena_on_floor(
+    floor: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[(Vec3, Vec3)],
+) -> Arc<Arena> {
+    let half = floor / 2.0;
+    let floor = (Vec3::new(-half, -1.0, -half), Vec3::new(half, 0.0, half));
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
         .chain(boxes)
         .map(|&(min, max)| box_mesh(min, max))
@@ -320,4 +357,82 @@ pub(crate) fn press(map: &mut ActionMap<SearchlightAction>, action: SearchlightA
         Input::Mouse(button) => map.mouse_button(button, true),
         Input::Pad(_) => panic!("the first default binding of {action:?} is a pad input"),
     }
+}
+
+/// The most ticks a test waits for a round to land or end: a round leaves any test arena well
+/// within this.
+pub(crate) const MAX_FLIGHT_TICKS: usize = 120;
+
+fn is_hit(feedback: &Feedback) -> bool {
+    matches!(feedback, Feedback::Hit { .. })
+}
+
+/// Everything `sim` has reported and not yet drained, then what it reports on idle ticks, until
+/// a hit is among it or [`MAX_FLIGHT_TICKS`] pass. Idle ticks carry the default levels.
+pub(crate) fn run_until_hit(sim: &mut SearchlightSim) -> Vec<Feedback> {
+    run_until_hit_under(sim, &SearchlightCommand::default())
+}
+
+/// [`run_until_hit`] with `levels` as the idle command, for a test that sets host levels such
+/// as the gravity scale, which ride on every tick.
+pub(crate) fn run_until_hit_under(
+    sim: &mut SearchlightSim,
+    levels: &SearchlightCommand,
+) -> Vec<Feedback> {
+    let mut seen = sim.drain_feedback();
+    for _ in 0..MAX_FLIGHT_TICKS {
+        if seen.iter().any(is_hit) {
+            break;
+        }
+        sim.tick(levels, DT);
+        seen.extend(sim.drain_feedback());
+    }
+    seen
+}
+
+/// Everything `sim` has reported and not yet drained, then what it reports on idle ticks, until
+/// no round is in flight, so a later hit or miss cannot pass unseen. Idle ticks carry the
+/// default levels.
+///
+/// # Panics
+/// If a round is still in flight after [`MAX_FLIGHT_TICKS`].
+pub(crate) fn run_until_settled(sim: &mut SearchlightSim) -> Vec<Feedback> {
+    run_until_settled_under(sim, &SearchlightCommand::default())
+}
+
+/// [`run_until_settled`] with `levels` as the idle command.
+///
+/// # Panics
+/// If a round is still in flight after [`MAX_FLIGHT_TICKS`].
+pub(crate) fn run_until_settled_under(
+    sim: &mut SearchlightSim,
+    levels: &SearchlightCommand,
+) -> Vec<Feedback> {
+    let mut seen = sim.drain_feedback();
+    for _ in 0..MAX_FLIGHT_TICKS {
+        if sim.rounds_in_flight() == 0 {
+            return seen;
+        }
+        sim.tick(levels, DT);
+        seen.extend(sim.drain_feedback());
+    }
+    panic!(
+        "{} round(s) still in flight after {MAX_FLIGHT_TICKS} ticks",
+        sim.rounds_in_flight()
+    );
+}
+
+/// Idle ticks run after the shot's own tick until a hit is pending: `Some(0)` when that tick
+/// already reported one. The feedback stays pending in `sim`.
+pub(crate) fn ticks_until_hit(
+    sim: &mut SearchlightSim,
+    levels: &SearchlightCommand,
+) -> Option<usize> {
+    for waited in 0..=MAX_FLIGHT_TICKS {
+        if sim.pending_feedback().iter().any(is_hit) {
+            return Some(waited);
+        }
+        sim.tick(levels, DT);
+    }
+    None
 }

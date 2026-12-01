@@ -176,11 +176,12 @@ impl KitDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ballistics::Ballistics;
     use crate::item::{ItemDef, ItemId, MagazineWell};
     use crate::test_support::id;
     use crate::weapon::{FireBehaviour, RifleDef};
     use serde_json::{Value, json};
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
 
     fn items() -> HashMap<ItemId, ItemDef> {
         let defs = json!({
@@ -188,7 +189,7 @@ mod tests {
                 "class": "weapon", "size": [2, 5], "condition": 100,
                 "weapon": {
                     "well": "rifle", "damage": 30, "fire": "semi_auto", "cooldown_ticks": 6,
-                    "reload_ticks": 120, "charge_ticks": 30, "range": 100.0
+                    "reload_ticks": 120, "charge_ticks": 30
                 }
             },
             "mag_rifle": {
@@ -199,8 +200,18 @@ mod tests {
                 "class": "gear", "size": [1, 1],
                 "magazine": {"well": "pistol", "caliber": "9mm", "capacity": 15}
             },
-            "round_ball": {"class": "consumable", "size": [1, 1], "round": {"caliber": "5.56x45"}},
-            "round_9mm": {"class": "consumable", "size": [1, 1], "round": {"caliber": "9mm"}},
+            "round_ball": {
+                "class": "consumable", "size": [1, 1],
+                "round": {"caliber": "5.56x45", "muzzle_velocity": 940.0, "drag": 1.0}
+            },
+            "round_9mm": {
+                "class": "consumable", "size": [1, 1],
+                "round": {"caliber": "9mm", "muzzle_velocity": 360.0, "drag": 2.5}
+            },
+            "round_unused": {
+                "class": "consumable", "size": [1, 1],
+                "round": {"caliber": "5.56x45", "muzzle_velocity": 800.0, "drag": 0.5}
+            },
             "rig_chest": {"class": "gear", "size": [3, 2], "rig": {"magazine_slots": 3}},
             "crowbar": {"class": "tool", "size": [1, 3], "condition": 100}
         });
@@ -277,8 +288,36 @@ mod tests {
                 cooldown_ticks: 6,
                 reload_ticks: 120,
                 charge_ticks: 30,
-                range: 100.0,
             }
+        );
+    }
+
+    #[test]
+    fn a_resolved_kit_carries_the_ballistics_of_every_round_it_names() {
+        let only_ball = resolve(&start(two_full())).expect("the starting kit resolves");
+        let mixed = resolve(&start(json!([
+            {"magazine": "mag_pistol", "round": "round_9mm"},
+            {"magazine": "mag_rifle", "round": "round_ball"}
+        ])))
+        .expect("rig magazines need not fit the weapon");
+
+        let ball = Ballistics {
+            muzzle_velocity: 940.0,
+            drag: 1.0,
+        };
+        let nine = Ballistics {
+            muzzle_velocity: 360.0,
+            drag: 2.5,
+        };
+        assert_eq!(only_ball.rounds, BTreeMap::from([(id("round_ball"), ball)]));
+        assert_eq!(
+            mixed.rounds,
+            BTreeMap::from([(id("round_ball"), ball), (id("round_9mm"), nine)]),
+            "a round only a stowed magazine holds is named too"
+        );
+        assert!(
+            !mixed.rounds.contains_key(&id("round_unused")),
+            "a round no magazine holds is not carried"
         );
     }
 

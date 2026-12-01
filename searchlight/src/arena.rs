@@ -8,6 +8,7 @@ use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{WorldMesh, WorldMeshId};
+use searchlight_rules::FlightBounds;
 
 use crate::control::ControlAction;
 use crate::sim::{CAPSULE_RADIUS, STAND_HEIGHT};
@@ -248,6 +249,9 @@ pub struct Arena {
     pub nav_fallback: bool,
 }
 
+/// How far past an arena's meshes a round may fly before it ends, in metres.
+pub const FLIGHT_MARGIN: f32 = 100.0;
+
 /// Extra metres of clearance on top of the capsule radius, so paths do not graze corners.
 const NAV_CLEARANCE: f32 = 0.1;
 
@@ -342,6 +346,11 @@ impl Arena {
             covers: positions(&markers.covers),
             controls,
         })
+    }
+
+    /// The box a round may fly in: the arena's meshes grown by [`FLIGHT_MARGIN`].
+    pub fn flight_bounds(&self) -> FlightBounds {
+        todo!("arena::Arena::flight_bounds")
     }
 
     /// A physics world whose static colliders are this arena's meshes, tagged
@@ -1247,6 +1256,58 @@ mod tests {
             }
         }
         assert_ne!(control_mesh_id(0), arena_mesh_id(0));
+    }
+
+    #[test]
+    fn flight_bounds_enclose_every_mesh_with_the_margin() {
+        let wing = (Vec3::new(-50.0, 0.0, 10.0), Vec3::new(20.0, 8.0, 12.0));
+        let arena = crate::test_support::arena_with(&[wing], Vec3::ZERO, &[], &[]);
+
+        let bounds = arena.flight_bounds();
+
+        assert_eq!(FLIGHT_MARGIN, 100.0);
+        // The test floor spans x and z in [-30, 30] and y in [-1, 0]; the wing reaches x -50
+        // and y 8.
+        assert!(
+            bounds
+                .min
+                .abs_diff_eq(Vec3::new(-150.0, -101.0, -130.0), 1e-3),
+            "{bounds:?}"
+        );
+        assert!(
+            bounds.max.abs_diff_eq(Vec3::new(130.0, 108.0, 130.0), 1e-3),
+            "{bounds:?}"
+        );
+        for mesh in &arena.meshes {
+            for position in mesh.positions() {
+                assert!(bounds.contains(Vec3::from_array(*position)), "{position:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn flight_bounds_of_the_shipped_arena_hold_its_spawns_and_end_a_margin_past_its_walls() {
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+
+        let bounds = arena.flight_bounds();
+
+        assert!(bounds.contains(arena.player_spawn));
+        for spawn in arena.dummy_spawns.iter().chain(&arena.enemy_spawns) {
+            assert!(bounds.contains(*spawn), "{spawn:?}");
+        }
+        let mesh_min = arena
+            .meshes
+            .iter()
+            .flat_map(|mesh| mesh.positions())
+            .map(|p| Vec3::from_array(*p))
+            .fold(Vec3::splat(f32::MAX), Vec3::min);
+        assert!(
+            bounds
+                .min
+                .abs_diff_eq(mesh_min - Vec3::splat(FLIGHT_MARGIN), 1e-3),
+            "{bounds:?} vs {mesh_min:?}"
+        );
     }
 
     #[test]
