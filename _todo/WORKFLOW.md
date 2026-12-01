@@ -62,6 +62,11 @@ issue implies. Agent-eligible is set by a human, through the card's board header
 - **`CI covers` (#106):** after the claude-skills change, set `CI covers: gate, mutation` in `CLAUDE.md`.
 - **Parallel parts eval:** add 1-2 closed cards with marked parts to `.github/eval/orchestrate-set.json`, so the `test-writer` and `implementer` path is measured as the builder path is (#101).
 - **Eval automation:** the change-gated eval queue (`eval-automation` proposal step c). Reopen lanes when the run-record digest has about 10 runs per gate class.
+- **Eval queue go-live:** after a held-out baseline and an A/A noise run (2026-12-02, after the usage-cap reset), set repository variable `EVAL_QUEUE` to `on` and secret `EVAL_QUEUE_TOKEN` (comment access to claude-skills).
+- **Builder cache rewrites (claude-skills D0073):** log per-command timing in the run record to confirm that a full gate longer than the 5-minute cache TTL causes the rewrites (~9% of spend); then run the full gate once, at the end.
+- **Run scoping (claude-skills D0075):** ranged builder reads and a changed-lines field in the step meter, after the eval freeze. Bundling small glue cards stays held until a canary run.
+- **Spend telemetry (claude-skills D0066, D0067):** set the OTLP secrets for Grafana Cloud Free and verify the first orchestrate run exports.
+- **Stop-hook evidence (claude-skills D0059):** on the next Orchestrate run, read the hook log in the job log to find why a Stop hook ended run 46335940553.
 - **Orchestrate eval:** measure each change to orchestrate's delegation (subagent folds, model or effort per role) on `.github/eval/orchestrate-set.json`; keep a change only if it scores no worse on gate, reference test names, review defects and skipped steps; conflicts score planning, not orchestrate. Grow the set toward 20 cards from real run failures.
 - Confirm in threads that the Skill-tool calls inside `orchestrate`
   (`/simplify`, `/devflow:comment-audit`, `/devflow:wiki`) succeed; `step-check` reports them present in Actions runs.
