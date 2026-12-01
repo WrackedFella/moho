@@ -26,7 +26,9 @@ pub fn apply_engine_command(command: &EngineCommand, ctx: &mut FrameContext<'_>)
         EngineCommand::BloomQuality(quality) => {
             with_renderer(command, ctx, |r| r.set_bloom_quality(*quality));
         }
-        EngineCommand::MirrorQuality(_) => {}
+        EngineCommand::MirrorQuality(quality) => {
+            with_renderer(command, ctx, |r| r.set_mirror_quality(*quality));
+        }
         EngineCommand::AutoExposure(on) => {
             with_renderer(command, ctx, |r| r.set_auto_exposure(*on));
         }

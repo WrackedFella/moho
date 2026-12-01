@@ -359,6 +359,14 @@ impl EventProcessor {
                 app.pending_render
                     .push(RenderRequest::BloomQuality(app.prefs.bloom() as u8));
             }
+            DebugEvent::SetMirrorQuality { quality } => {
+                tracing::info!(quality, "Setting mirror quality");
+                app.prefs.set_mirror_quality(quality);
+                app.save_prefs();
+                app.pending_render.push(RenderRequest::MirrorQuality(
+                    app.prefs.mirror_quality() as u8
+                ));
+            }
             DebugEvent::SetAutoExposure { on } => {
                 tracing::info!(on, "Setting auto-exposure");
                 app.prefs.set_auto_exposure(on);

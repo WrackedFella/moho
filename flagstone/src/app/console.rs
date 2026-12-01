@@ -82,6 +82,11 @@ pub fn apply_engine_command(app: &mut App, command: &EngineCommand) {
                 quality: u32::from(*quality),
             });
         }
+        EngineCommand::MirrorQuality(quality) => {
+            app.event_bus.publish(DebugEvent::SetMirrorQuality {
+                quality: u32::from(*quality),
+            });
+        }
         EngineCommand::AutoExposure(on) => {
             app.event_bus
                 .publish(DebugEvent::SetAutoExposure { on: *on });
