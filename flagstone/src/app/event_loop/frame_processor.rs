@@ -476,7 +476,12 @@ impl FrameProcessor {
         let mut hotbar: Vec<(u32, u32)> = app.pawn.inventory.iter().collect();
         hotbar.sort_by_key(|(resource_id, _)| *resource_id);
 
-        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        let mut colony_stock: Vec<(u32, u32)> = app
+            .colony
+            .stock
+            .iter()
+            .filter(|&(_, amount)| amount > 0)
+            .collect();
         colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
 
         // Only one tool exists today (`flagstone_game::tools::STARTING_TOOL`); the
@@ -1351,6 +1356,23 @@ mod tests {
             produced != produced_strategy_hud(&mut empty),
             "the totals are not drawn"
         );
+    }
+
+    #[test]
+    fn hud_colony_stock_is_sorted_by_resource_and_omits_empty_totals() {
+        let mut app = App::headless();
+        app.colony.stock.add(7, 3);
+        app.colony.stock.add(2, 1);
+        app.colony.stock.add(9, 0);
+        app.colony.stock.add(5, 4);
+
+        let produced = produced_strategy_hud(&mut app);
+
+        let expected = painted_strategy_hud(flagstone_ui::overlays::HudData {
+            colony_stock: vec![(2, 1), (5, 4), (7, 3)],
+            ..strategy_hud_data(&app)
+        });
+        assert!(produced == expected, "not the sorted, non-empty totals");
     }
 
     mod colony_jobs {

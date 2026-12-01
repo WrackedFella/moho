@@ -144,6 +144,10 @@ pub fn step(
     if !held {
         return JobAction::Wait;
     }
+    if !has_exposed_face(grid, BlockPos::from_array(mark)) {
+        marks.release(mark);
+        return JobAction::Wait;
+    }
 
     while route
         .get(next)
@@ -210,7 +214,8 @@ fn claim_nearest(
         let found = route(
             grid,
             here,
-            |cell| is_stand_cell(grid, block, cell),
+            // Never the cell on top of the block: digging it would drop the pawn.
+            |cell| cell != block + BlockPos::Y && is_stand_cell(grid, block, cell),
             block,
             ROUTE_NODE_BUDGET,
         );
@@ -786,5 +791,112 @@ mod tests {
         assert!(near(just_outside.forward, 0.0), "{just_outside:?}");
         assert!(near(to_the_left.forward, 0.0), "{to_the_left:?}");
         assert!(near(behind.forward, 0.0), "{behind:?}");
+    }
+
+    #[test]
+    fn a_pawn_on_top_of_its_marked_block_walks_to_another_stand_cell() {
+        let mut rig = Rig::new(&[cell(6, 1, 1)], &[NEAR]);
+        let on_top = cell(6, 2, 1);
+
+        let action = rig.step_at(standing_in(on_top));
+
+        let JobAction::Walk { to } = action else {
+            panic!("a pawn digging its own ground must walk off it first, got {action:?}");
+        };
+        let Job::Mine { route, .. } = &rig.pawn.job else {
+            panic!("the pawn took the mark: {:?}", rig.pawn.job);
+        };
+        assert_ne!(
+            route.last(),
+            Some(&on_top),
+            "the stand cell is not the block's top"
+        );
+        let start = standing_in(on_top);
+        assert!(
+            !(near(to.x, start.x) && near(to.z, start.z)),
+            "walks to a different cell, not {to}"
+        );
+    }
+
+    #[test]
+    fn a_mark_buried_mid_walk_releases_the_pawn_and_keeps_the_mark() {
+        let mut rig = Rig::new(&[cell(6, 1, 1)], &[NEAR]);
+        rig.step_at(start_feet());
+        let walking = rig.step_at(standing_in(cell(2, 1, 1)));
+        assert!(matches!(walking, JobAction::Walk { .. }), "{walking:?}");
+
+        for around in [
+            cell(5, 1, 1),
+            cell(7, 1, 1),
+            cell(6, 1, 0),
+            cell(6, 1, 2),
+            cell(6, 2, 1),
+        ] {
+            rig.grid.mutator().place(around, 1, None);
+        }
+        let after = rig.step_at(standing_in(cell(3, 1, 1)));
+
+        assert_eq!(after, JobAction::Wait);
+        assert_eq!(rig.pawn.job, Job::Idle);
+        assert!(rig.marks.contains(NEAR), "the mark stays");
+        assert_eq!(rig.claimed_by(NEAR), None, "but is free");
+    }
+
+    #[test]
+    fn steer_takes_the_short_way_across_the_seam_in_both_directions() {
+        let up_through_pi = steer(facing(3.0), bearing(-3.0, 5.0));
+        let down_through_pi = steer(facing(-3.0), bearing(3.0, 5.0));
+        let straight_behind = steer(facing(0.0), bearing(std::f32::consts::PI, 5.0));
+
+        assert!(near(up_through_pi.yaw_delta, MAX_TURN), "{up_through_pi:?}");
+        assert!(
+            near(down_through_pi.yaw_delta, -MAX_TURN),
+            "{down_through_pi:?}"
+        );
+        assert!(near(straight_behind.forward, 0.0), "{straight_behind:?}");
+        assert!(
+            near(straight_behind.yaw_delta.abs(), MAX_TURN),
+            "{straight_behind:?}"
+        );
+    }
+
+    #[test]
+    fn a_mark_that_was_unreachable_is_claimed_once_the_way_is_opened() {
+        let ring: Vec<BlockPos> = (3..=5)
+            .flat_map(|x| (7..=9).map(move |z| (x, z)))
+            .filter(|&(x, z)| (x, z) != (4, 8))
+            .flat_map(|(x, z)| [cell(x, 1, z), cell(x, 2, z)])
+            .collect();
+        let enclosed = [4, 1, 8];
+        let reachable = [12, 1, 1];
+        let mut built = ring;
+        built.extend([cell(4, 1, 8), cell(12, 1, 1)]);
+        let mut rig = Rig::new(&built, &[enclosed, reachable]);
+
+        rig.step_at(start_feet());
+        assert_eq!(
+            rig.claimed_by(reachable),
+            Some(ME),
+            "the reachable one is taken"
+        );
+        assert_eq!(rig.claimed_by(enclosed), None);
+        rig.grid.mutator().remove(cell(12, 1, 1));
+        rig.marks.block_removed(reachable);
+        rig.pawn.job = Job::Idle;
+        rig.step_at(start_feet());
+        assert_eq!(rig.claimed_by(enclosed), None, "still walled in");
+
+        rig.grid.mutator().remove(cell(3, 1, 8));
+        rig.grid.mutator().remove(cell(3, 2, 8));
+        let mut claimed_after = None;
+        for tick in 1..=3 {
+            rig.step_at(start_feet());
+            if rig.claimed_by(enclosed) == Some(ME) {
+                claimed_after = Some(tick);
+                break;
+            }
+        }
+
+        assert!(claimed_after.is_some(), "the opened mark is never taken");
     }
 }
