@@ -451,8 +451,10 @@ impl SearchlightSim {
     ///
     /// While the player is dead only `command.restart` is read, and it puts every character
     /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the enemies perceive and move, the player moves (slower while a lean is held), the
-    /// world steps, the player's lean blends within the room beside it, the player's weapon actions apply, then the enemies that decided to fire
-    /// do, and enemies that died leave the world.
+    /// world steps, the player's lean blends within the room beside it, the player's rounds in
+    /// flight step and land, the player's weapon actions apply (a pull sends a round that first
+    /// steps on the next tick, or under Simple resolves at once), then the enemies that decided
+    /// to fire do, and enemies that died leave the world.
     pub fn tick(&mut self, command: &SearchlightCommand, dt: f32) {
         if self.player_body.is_dead() {
             if command.restart {
@@ -814,8 +816,9 @@ impl SearchlightSim {
     /// Steps every round in flight once: counts near misses along the step, lands a strike on a
     /// part, and drops a round that struck anything, is spent or left the flight box.
     fn step_rounds(&mut self, gravity: f32, dt: f32) {
-        for mut round in std::mem::take(&mut self.rounds) {
-            let step = step_round(&self.world, &round, gravity, dt);
+        let mut flying = std::mem::take(&mut self.rounds);
+        flying.retain_mut(|round| {
+            let step = step_round(&self.world, round, gravity, dt);
             self.land_segment(
                 round.flight.position,
                 step.end,
@@ -823,15 +826,13 @@ impl SearchlightSim {
                 round.from,
                 &mut round.near_missed,
             );
-            if step.strike.is_some()
+            let ended = step.strike.is_some()
                 || step.flight.is_spent()
-                || !self.bounds.contains(step.flight.position)
-            {
-                continue;
-            }
+                || !self.bounds.contains(step.flight.position);
             round.flight = step.flight;
-            self.rounds.push(round);
-        }
+            !ended
+        });
+        self.rounds = flying;
     }
 
     /// Counts a near miss for every living enemy but `struck` that the shot from `origin` to
