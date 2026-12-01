@@ -113,8 +113,15 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 
 /// The prompt shown while the player looks at a control within reach: the use key's label,
 /// then what using it does, such as `[F] Next wave`.
-pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
-    String::new()
+pub fn use_prompt(key: &str, action: ControlAction) -> String {
+    format!("[{key}] {}", action_text(action))
+}
+
+/// What using a control does, as the prompt words it.
+pub fn action_text(action: ControlAction) -> &'static str {
+    match action {
+        ControlAction::NextWave => "Next wave",
+    }
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
