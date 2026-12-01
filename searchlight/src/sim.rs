@@ -28,6 +28,9 @@ use crate::tuning::SHIPPED_BODY;
 /// off a wall.
 const LEAN_CLEARANCE: f32 = 0.15;
 
+/// How far from the eye a control can be used, in metres.
+pub const USE_REACH: f32 = 2.0;
+
 /// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
 /// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
 pub const STAND_HEIGHT: f32 = SHIPPED_BODY.standing.hull.length / 2.0;
@@ -856,6 +859,12 @@ impl SearchlightSim {
         state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_tuning))
     }
 
+    /// The control the player is looking at within [`USE_REACH`]: the first surface of one ray
+    /// from the leaned eye along the view, as a shot would go; `None` while dead.
+    pub fn control_in_reach(&self) -> Option<u16> {
+        None
+    }
+
     /// How far the player leans after the last tick.
     pub fn player_lean(&self) -> Lean {
         self.lean
@@ -1071,7 +1080,9 @@ mod tests {
     fn part_of(volume: &HitVolume) -> BodyPart {
         match SurfaceTag::try_from(volume.tag).expect("a body volume carries a body tag") {
             SurfaceTag::Part { part, .. } | SurfaceTag::Player(part) => part,
-            other @ SurfaceTag::World => panic!("not a body part: {other:?}"),
+            other @ (SurfaceTag::World | SurfaceTag::Control(_)) => {
+                panic!("not a body part: {other:?}")
+            }
         }
     }
 
@@ -5331,5 +5342,185 @@ mod grade_tests {
             "a 5 m radius did not count a shot 4 m wide"
         );
         assert_eq!(ignored_at, None, "a 0.5 m radius counted a shot 1 m wide");
+    }
+}
+
+#[cfg(test)]
+mod control_tests {
+    use std::f32::consts::PI;
+
+    use moho_physics::CharacterCommand;
+
+    use super::*;
+    use crate::test_support::{DT, arena_with_controls, mag, rifle_from, test_config};
+
+    /// How far down the player looks to put a post 1.2 m tall in the middle of the view.
+    const LOOK_DOWN: f32 = -0.4;
+
+    fn config() -> SimConfig {
+        test_config(rifle_from(mag(30, 30)), vec![])
+    }
+
+    fn turn(yaw_delta: f32, pitch_delta: f32) -> SearchlightCommand {
+        SearchlightCommand {
+            movement: CharacterCommand {
+                yaw_delta,
+                pitch_delta,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// A sim whose player at the origin looks down at the floor ahead of them.
+    fn looking_down(boxes: &[(Vec3, Vec3)], controls: &[Vec3]) -> SearchlightSim {
+        let arena = arena_with_controls(boxes, Vec3::ZERO, &[], &[], controls);
+        let mut sim = SearchlightSim::start(arena, config());
+        sim.tick(&turn(0.0, LOOK_DOWN), DT);
+        sim
+    }
+
+    const NEAR_POST: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+
+    #[test]
+    fn a_control_in_view_and_reach_is_found() {
+        let off_to_the_side = Vec3::new(-6.0, 0.0, 8.0);
+        let sim = looking_down(&[], &[off_to_the_side, NEAR_POST]);
+
+        let found = sim.control_in_reach();
+
+        assert_eq!(found, Some(1));
+    }
+
+    #[test]
+    fn a_control_out_of_view_is_not_found() {
+        let mut sim = looking_down(&[], &[NEAR_POST]);
+        let facing_it = sim.control_in_reach();
+
+        sim.tick(&turn(PI, 0.0), DT);
+        let turned_away = sim.control_in_reach();
+        let mut over_it = looking_down(&[], &[NEAR_POST]);
+        over_it.tick(&turn(0.0, -LOOK_DOWN), DT);
+
+        assert_eq!(facing_it, Some(0));
+        assert_eq!(turned_away, None);
+        assert_eq!(
+            over_it.control_in_reach(),
+            None,
+            "a level view passes over a post below the eye"
+        );
+    }
+
+    #[test]
+    fn a_control_beyond_reach_is_not_found() {
+        let within = looking_down(&[], &[Vec3::new(0.0, 0.0, 1.9)]);
+        let beyond = looking_down(&[], &[Vec3::new(0.0, 0.0, 2.2)]);
+        let far = looking_down(&[], &[Vec3::new(0.0, 0.0, 6.0)]);
+
+        assert_eq!(USE_REACH, 2.0);
+        assert_eq!(within.control_in_reach(), Some(0));
+        assert_eq!(beyond.control_in_reach(), None);
+        assert_eq!(far.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_control_behind_a_wall_is_not_found() {
+        let wall = (Vec3::new(-2.0, 0.0, 0.8), Vec3::new(2.0, 3.0, 1.0));
+        let post = Vec3::new(0.0, 0.0, 1.9);
+        let open = looking_down(&[], &[post]);
+        let walled = looking_down(&[wall], &[post]);
+
+        assert_eq!(open.control_in_reach(), Some(0));
+        assert_eq!(walled.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_body_in_front_of_a_control_blocks_it() {
+        let post = Vec3::new(0.0, 0.0, 1.9);
+        let arena = arena_with_controls(&[], Vec3::ZERO, &[], &[], &[post]);
+        let mut clear = SearchlightSim::new(arena.physics_world(), Vec3::ZERO, &[], config());
+        let mut blocked = SearchlightSim::new(
+            arena.physics_world(),
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 1.0)],
+            config(),
+        );
+        clear.tick(&turn(0.0, LOOK_DOWN), DT);
+        blocked.tick(&turn(0.0, LOOK_DOWN), DT);
+
+        assert_eq!(clear.control_in_reach(), Some(0));
+        assert_eq!(blocked.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_control_is_not_found_while_the_player_is_dead() {
+        let mut sim = looking_down(&[], &[NEAR_POST]);
+        let alive = sim.control_in_reach();
+
+        sim.kill_player();
+        let dead = sim.control_in_reach();
+
+        assert_eq!(alive, Some(0));
+        assert_eq!(dead, None);
+    }
+
+    #[test]
+    fn a_leaned_eye_looks_from_where_the_shot_would_leave() {
+        let beside_the_upright_view = Vec3::new(0.35, 0.0, 1.5);
+        let mut sim = looking_down(&[], &[beside_the_upright_view]);
+        let upright = sim.control_in_reach();
+        let lean_left = SearchlightCommand {
+            lean: Some(LeanSide::Left),
+            ..turn(0.0, 0.0)
+        };
+
+        for _ in 0..30 {
+            sim.tick(&lean_left, DT);
+        }
+        let origin = sim.player_eye();
+        let found = sim.control_in_reach();
+
+        assert_eq!(upright, None, "the post is 0.35 m off the upright view");
+        assert!(
+            (origin.x - 0.35).abs() < 1e-3,
+            "the eye did not lean: {origin:?}"
+        );
+        assert_eq!(found, Some(0), "the leaned eye looks straight at the post");
+    }
+
+    #[test]
+    fn a_shot_at_a_control_damages_nothing() {
+        let torso = SurfaceTag::Part {
+            target: 0,
+            part: BodyPart::Torso,
+        };
+        let volume = dummy_hit_volumes(0)
+            .into_iter()
+            .find(|v| v.tag == torso.into())
+            .expect("a torso volume");
+        let mut aimed = config();
+        crate::test_support::set_eye_above_centre(&mut aimed, volume.offset.y);
+        let player = Vec3::new(volume.offset.x, 0.0, 0.0);
+        let dummy = [Vec3::new(0.0, 0.0, 8.0)];
+        let post = [Vec3::new(player.x, 0.0, 3.0)];
+        let shoot = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let hits = |controls: &[Vec3]| {
+            let arena = arena_with_controls(&[], player, &[], &[], controls);
+            let mut sim = SearchlightSim::new(arena.physics_world(), player, &dummy, aimed.clone());
+            sim.tick(&shoot, DT);
+            sim.drain_feedback()
+        };
+
+        let open = hits(&[]);
+        let behind_a_post = hits(&post);
+
+        assert!(
+            open.iter().any(|fb| matches!(fb, Feedback::Hit { .. })),
+            "the dummy must be in the line of fire: {open:?}"
+        );
+        assert_eq!(behind_a_post, [Feedback::Fired]);
     }
 }

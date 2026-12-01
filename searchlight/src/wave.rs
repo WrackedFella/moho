@@ -158,6 +158,12 @@ impl WaveState {
         spawn
     }
 
+    /// Starts the next wave when the running one is cleared (none to spawn, none of `alive`
+    /// standing) and says whether it did; otherwise changes nothing.
+    pub fn call_next(&mut self, _tuning: &WaveTuning, _alive: usize) -> bool {
+        false
+    }
+
     /// Gives back `count` enemies that [`step`](Self::step) asked for but that could not be
     /// spawned, so they stay to come.
     pub fn unspawned(&mut self, count: u32) {
@@ -211,7 +217,9 @@ mod tests {
         let mut state = WaveState::begin(&tuning);
         let first = state.step(&tuning, 0, 0, 2);
 
-        let second = state.step(&tuning, 2, 0, 10);
+        state.step(&tuning, 2, 0, 0);
+        state.call_next(&tuning, 0);
+        let second = state.step(&tuning, 0, 0, 10);
 
         assert_eq!(first, 2);
         assert_eq!(state.wave(), 2);
@@ -415,6 +423,7 @@ mod tests {
         state.step(&tuning, 0, 0, 100);
         while state.wave() < 8 {
             high.push(state.grades().experienced_and_above());
+            state.call_next(&tuning, 0);
             state.step(&tuning, 0, 0, 100);
         }
 
@@ -439,6 +448,7 @@ mod tests {
         let after_a_give_back = state.spawned();
         state.step(&tuning, 0, 2, 10);
         let all = state.spawned();
+        state.call_next(&tuning, 0);
         state.step(&tuning, 0, 0, 1);
 
         assert_eq!(
@@ -448,5 +458,71 @@ mod tests {
         assert_eq!(state.wave(), 2);
         assert_eq!(state.spawned(), 1);
         assert_eq!(state.grades().size(), 6);
+    }
+
+    #[test]
+    fn a_cleared_wave_does_not_advance_on_its_own() {
+        let tuning = tuning(2, 3, 10);
+        let mut state = WaveState::begin(&tuning);
+        state.step(&tuning, 0, 0, 2);
+
+        let handed_out: Vec<u32> = (0..1000).map(|_| state.step(&tuning, 0, 0, 10)).collect();
+
+        assert!(handed_out.iter().all(|&spawn| spawn == 0), "{handed_out:?}");
+        assert_eq!(state.wave(), 1);
+        assert_eq!(state.to_spawn(), 0);
+    }
+
+    #[test]
+    fn calling_a_cleared_wave_starts_the_next() {
+        let tuning = tuning(2, 3, 10);
+        let mut state = WaveState::begin(&tuning);
+        state.step(&tuning, 0, 0, 2);
+        state.step(&tuning, 2, 0, 0);
+
+        let called = state.call_next(&tuning, 0);
+
+        assert!(called);
+        assert_eq!(state.wave(), 2);
+        assert_eq!(state.score(), 20);
+        assert_eq!(state.to_spawn(), 5);
+        assert_eq!(state.spawned(), 0);
+        assert_eq!(state.grades().size(), 5);
+        assert_eq!(state.step(&tuning, 0, 0, 10), 5);
+    }
+
+    #[test]
+    fn calling_with_enemies_alive_or_to_come_does_nothing() {
+        let tuning = tuning(3, 2, 10);
+        let fresh = WaveState::begin(&tuning);
+        let mut some_to_come = WaveState::begin(&tuning);
+        some_to_come.step(&tuning, 0, 0, 1);
+        let mut some_alive = WaveState::begin(&tuning);
+        some_alive.step(&tuning, 0, 0, 3);
+        let before = (fresh, some_to_come, some_alive);
+        let (mut fresh, mut some_to_come, mut some_alive) = before;
+
+        let called = [
+            fresh.call_next(&tuning, 0),
+            some_to_come.call_next(&tuning, 0),
+            some_alive.call_next(&tuning, 1),
+        ];
+
+        assert_eq!(called, [false; 3]);
+        assert_eq!((fresh, some_to_come, some_alive), before);
+    }
+
+    #[test]
+    fn calling_twice_starts_one_wave_only() {
+        let tuning = tuning(1, 1, 10);
+        let mut state = WaveState::begin(&tuning);
+        state.step(&tuning, 0, 0, 1);
+
+        let first = state.call_next(&tuning, 0);
+        let second = state.call_next(&tuning, 0);
+
+        assert_eq!((first, second), (true, false));
+        assert_eq!(state.wave(), 2);
+        assert_eq!(state.to_spawn(), 2);
     }
 }

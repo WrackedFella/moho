@@ -3349,6 +3349,124 @@ mod tests {
         assert!(restart.restart, "F8 restarts once playing again");
         assert!(!ctx.exit_requested());
     }
+
+    /// How far down the player looks to have a post 1.2 m tall 1.5 m ahead in the view.
+    const LOOK_DOWN: f32 = -0.4;
+
+    const BUTTON: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+
+    /// A game in play on a floor with a post at each of `controls`, the player at the origin.
+    fn button_game(controls: &[Vec3]) -> SearchlightGame {
+        let arena = crate::test_support::arena_with_controls(&[], Vec3::ZERO, &[], &[], controls);
+        let mode = ArenaMode::new(
+            arena,
+            test_config(rifle_from(mag(30, 30)), vec![]),
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+    }
+
+    /// One tick turning the view by `yaw_delta` and `pitch_delta` radians.
+    fn turn(game: &mut SearchlightGame, yaw_delta: f32, pitch_delta: f32) {
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let command = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                yaw_delta,
+                pitch_delta,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        tick_with(game, &mut clock, &command);
+    }
+
+    /// Runs a frame and takes what the shell would paint over it: nothing while no text, menu
+    /// or console is up.
+    fn shell_frame(
+        game: &mut SearchlightGame,
+        headless: &mut HeadlessLoop<SearchlightGame>,
+    ) -> Option<UiFrame> {
+        headless.advance(game, Duration::ZERO);
+        game.stage.shell().ui_frame([1280, 720])
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = button_game(&[BUTTON]);
+        let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+        let level_view = shell_frame(&mut game, &mut headless);
+
+        turn(&mut game, 0.0, LOOK_DOWN);
+        let looking_at_it = shell_frame(&mut game, &mut headless);
+        let drawn_once = shell_frame(&mut game, &mut headless);
+
+        assert_eq!(level_view, None, "a level view passes over the post");
+        let frame = looking_at_it.expect("the prompt is painted");
+        assert!(!frame.meshes.is_empty());
+        assert!(drawn_once.is_some(), "the prompt stays while it is in view");
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = button_game(&[BUTTON]);
+        let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+        turn(&mut game, 0.0, LOOK_DOWN);
+        let before = shell_frame(&mut game, &mut headless);
+
+        turn(&mut game, std::f32::consts::PI, 0.0);
+        let after = shell_frame(&mut game, &mut headless);
+
+        assert!(before.is_some(), "the prompt must show to go");
+        assert_eq!(after, None);
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut dead = button_game(&[BUTTON]);
+        let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+        turn(&mut dead, 0.0, LOOK_DOWN);
+        let alive_frame = shell_frame(&mut dead, &mut headless);
+        dead.mode.sim_mut().kill_player();
+        let dead_frame = shell_frame(&mut dead, &mut headless);
+        let mut paused = button_game(&[BUTTON]);
+        let mut bare = button_game(&[]);
+        let mut paused_headless = HeadlessLoop::new(LoopConfig::new(60));
+        let mut bare_headless = HeadlessLoop::new(LoopConfig::new(60));
+        turn(&mut paused, 0.0, LOOK_DOWN);
+        turn(&mut bare, 0.0, LOOK_DOWN);
+        let playing_frame = shell_frame(&mut paused, &mut paused_headless);
+        paused.pause();
+        bare.pause();
+
+        let paused_frame = shell_frame(&mut paused, &mut paused_headless);
+        let bare_frame = shell_frame(&mut bare, &mut bare_headless);
+
+        assert!(alive_frame.is_some(), "the prompt must show to go");
+        assert_eq!(dead_frame, None);
+        assert!(playing_frame.is_some(), "the prompt must show to go");
+        let paused_frame = paused_frame.expect("the pause menu is painted");
+        let bare_frame = bare_frame.expect("the pause menu is painted");
+        assert_eq!(paused_frame.meshes, bare_frame.meshes);
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        let last_enemy = ENEMY_MESH_BASE + u64::from(u16::MAX) * ENEMY_MESH_SLOTS + 7;
+        let indices = [0, 1, 2, 1000, usize::from(u16::MAX)];
+
+        let ids: Vec<u64> = indices
+            .iter()
+            .map(|&index| crate::arena::control_mesh_id(index).0)
+            .collect();
+
+        assert!(DUMMY_MESH_BASE > u64::from(u32::MAX), "arena ids sit below");
+        assert!(ids.iter().all(|&id| id > last_enemy), "{ids:?}");
+        let mut distinct = ids.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), ids.len());
+    }
 }
 
 /// The menus, observed through the shell's screen stack and the game's outward behavior.
