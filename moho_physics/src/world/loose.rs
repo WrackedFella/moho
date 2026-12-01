@@ -320,18 +320,17 @@ impl PhysicsWorld {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
                 // The manifold normal points from the first collider to the second; turn it
                 // to point into this body.
-                let into_body = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
                 for manifold in pair.manifolds() {
+                    let into_body = if pair.collider1 == collider {
+                        -manifold.data.normal
+                    } else {
+                        manifold.data.normal
+                    };
                     for point in &manifold.points {
                         if point.dist < -DEEP_CONTACT {
                             return false;
                         }
-                        on_ground |= point.dist <= 0.0
-                            && manifold.data.normal.dot(up) * into_body >= cos_rest;
+                        on_ground |= point.dist <= 0.0 && into_body.dot(up) >= cos_rest;
                     }
                 }
             }
