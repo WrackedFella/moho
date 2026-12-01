@@ -49,7 +49,7 @@ pub enum LooseShape {
 
 /// Steepest ground, radians from level, on which a world brakes loose objects until it is
 /// told otherwise: 5 degrees.
-pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
+pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 
 impl LooseShape {
     fn collider(self) -> ColliderBuilder {
@@ -1687,6 +1687,105 @@ mod tests {
         }
 
         assert_rows_rejected(&rows, "half height and radius must be positive and finite");
+    }
+
+    #[test]
+    fn an_upright_spinning_cylinder_stays_finite_and_rests_in_place() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.08, 0.0),
+            angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+            ..LooseSpawn::new(cylinder_shape(), 0.2)
+        });
+
+        for tick in 1..=300 {
+            world.step(DT);
+
+            let state = read(&world, id);
+            assert!(
+                state.position.is_finite()
+                    && state.rotation.is_finite()
+                    && state.linear_velocity.is_finite()
+                    && state.angular_velocity.is_finite(),
+                "tick {tick}: state is not finite, {state:?}"
+            );
+        }
+
+        let state = read(&world, id);
+        assert!(
+            state.asleep,
+            "the cylinder stops spinning and sleeps, {state:?}"
+        );
+        let drift = state.position.x.hypot(state.position.z);
+        assert!(
+            drift <= 0.01,
+            "the cylinder stays in place, drifted {drift}"
+        );
+    }
+
+    #[test]
+    fn the_rest_slope_setter_accepts_its_bounds_and_defaults_to_five_degrees() {
+        let mut world = PhysicsWorld::new();
+        let default = world.rest_slope();
+
+        world.set_rest_slope(0.0);
+        let zero = world.rest_slope();
+        world.set_rest_slope(1.5);
+        let steep = world.rest_slope();
+
+        assert_eq!(default, 5.0f32.to_radians());
+        assert_eq!(zero, 0.0);
+        assert_eq!(steep, 1.5);
+    }
+
+    #[test]
+    fn removing_a_rolling_capsule_leaves_the_other_braked_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let at = |x: f32| LooseSpawn {
+            position: Vec3::new(x, CAPSULE_RADIUS, 0.0),
+            ..rolling_capsule(2.0)
+        };
+        let removed = world.spawn_loose(&at(-0.5));
+        let kept = world.spawn_loose(&at(0.5));
+        run(&mut world, 10);
+
+        world.remove_loose(removed).expect("the capsule is alive");
+        run(&mut world, 300);
+
+        assert_eq!(world.loose_count(), 1);
+        let state = read(&world, kept);
+        assert!(state.asleep, "the remaining capsule rests, {state:?}");
+        assert!(
+            world.loose(removed).is_none(),
+            "the removed id reads nothing"
+        );
+    }
+
+    #[test]
+    fn a_rolling_capsule_rests_within_the_same_distance_at_120_hz() {
+        const HALF_DT: f32 = 1.0 / 120.0;
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+        let mut previous = horizontal_speed(&read(&world, id));
+
+        for tick in 1..=600 {
+            world.step(HALF_DT);
+
+            let speed = horizontal_speed(&read(&world, id));
+            assert!(
+                speed <= previous + 1e-4,
+                "tick {tick}: speed rose from {previous} to {speed}"
+            );
+            previous = speed;
+        }
+
+        let state = read(&world, id);
+        let travelled = state.position.z;
+        assert!(
+            (1.0..=1.5).contains(&travelled),
+            "the capsule stops between 1 and 1.5 m at 120 Hz, travelled {travelled}"
+        );
+        assert!(state.asleep, "the capsule is at rest, {state:?}");
     }
 
     #[test]
