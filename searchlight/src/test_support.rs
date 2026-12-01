@@ -177,6 +177,17 @@ pub(crate) fn settle(sim: &mut SearchlightSim) {
         }
         sim.tick(&SearchlightCommand::default(), DT);
     }
+    assert_ended(sim);
+}
+
+/// Fails the test when a round is still in flight after [`MAX_WAIT_TICKS`] ticks of waiting.
+fn assert_ended(sim: &SearchlightSim) {
+    assert!(
+        sim.rounds_in_flight().is_empty(),
+        "{} round(s) still in flight after {MAX_WAIT_TICKS} ticks: {:?}",
+        sim.rounds_in_flight().len(),
+        sim.rounds_in_flight()
+    );
 }
 
 /// Ticks `sim` once with `first`, then on with no input until a hit has been reported, no round
@@ -199,6 +210,13 @@ pub(crate) fn run_until_hit(
     {
         sim.tick(&rest, DT);
         ticks.push(sim.drain_feedback());
+    }
+    let hit = ticks
+        .iter()
+        .flatten()
+        .any(|feedback| matches!(feedback, Feedback::Hit { .. }));
+    if !hit {
+        assert_ended(sim);
     }
     ticks
 }
@@ -229,6 +247,7 @@ pub(crate) fn run_until_settled(
         sim.tick(&rest, DT);
         ticks.push(sim.drain_feedback());
     }
+    assert_ended(sim);
     ticks
 }
 
