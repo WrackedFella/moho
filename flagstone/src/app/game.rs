@@ -307,7 +307,7 @@ impl App {
         match self.auto_save_on_shutdown(clock, &lights) {
             Ok(()) => {
                 self.autosave_schedule.saved();
-                tracing::debug!(elapsed_ms = started.elapsed().as_millis(), "Autosave took");
+                tracing::info!(elapsed_ms = started.elapsed().as_millis(), "Autosave took");
             }
             Err(e) => {
                 self.autosave_schedule.save_failed();
