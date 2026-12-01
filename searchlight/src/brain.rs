@@ -313,8 +313,9 @@ impl Tick<'_> {
         stalled: u32,
     ) -> (Brain, Intent) {
         let target = self.percept.target;
+        let give_up = || self.engage(Stance::fresh(next, None, last_seen), target);
         if ticks >= self.tuning.cover_ticks {
-            return self.engage(Stance::fresh(next, None, last_seen), target);
+            return give_up();
         }
         if flat_distance(self.percept.position, offer.position) <= self.tuning.arrive_radius {
             return self.engage(Stance::fresh(next, Some(offer.index), last_seen), target);
@@ -325,10 +326,10 @@ impl Tick<'_> {
             (anchor, stalled + 1)
         };
         if stalled >= self.tuning.cover_stall_ticks {
-            return self.engage(Stance::fresh(next, None, last_seen), target);
+            return give_up();
         }
         let Some(corner) = (self.steer)(offer.position) else {
-            return self.engage(Stance::fresh(next, None, last_seen), target);
+            return give_up();
         };
         let brain = Brain::Cover {
             next,
