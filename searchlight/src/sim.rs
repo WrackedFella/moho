@@ -3118,9 +3118,10 @@ mod tests {
                 }
             }
 
-            assert_eq!(kills_after[..3], [0, 0, 0], "the first hit is not lethal");
-            assert_eq!(kills_after.last(), Some(&1));
-            assert!(kills_after.windows(2).all(|pair| pair[0] <= pair[1]));
+            // A round is pushed on the tick of its pull and first steps on the next. The enemy
+            // stands 10 m out and the first step covers 15.4 m, so the round pulled on tick 0
+            // hits on tick 1 (not lethal) and the one pulled on tick 3 hits on tick 4.
+            assert_eq!(kills_after, [0, 0, 0, 0, 1, 1, 1, 1]);
             assert_eq!(sim.enemies_alive(), 0);
             assert_eq!(sim.enemy_count(), 1);
         }
@@ -4088,11 +4089,9 @@ mod enemy_tests {
         assert!(after_death.iter().all(Vec::is_empty), "{after_death:?}");
         assert_eq!(ticks_where(&shooting, enemy_fired), [2]);
         let died = ticks_where(&shooting, |fb| *fb == Feedback::EnemyDied { target: 0 });
-        assert_eq!(died.len(), 1, "{died:?}");
-        assert!(
-            died[0] >= 3,
-            "the kill cannot land before the pull: {died:?}"
-        );
+        // The pull on tick 3 puts a round in flight; its first step, 15.4 m past a target 10 m
+        // out, lands the kill on tick 4.
+        assert_eq!(died, [4]);
         assert_eq!(count(&shooting, player_hit), 1);
         assert_eq!(firing.player_body().health(), 90);
         assert!(firing.enemy_state(0).is_none());
