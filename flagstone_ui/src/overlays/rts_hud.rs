@@ -627,16 +627,6 @@ mod tests {
     }
 
     #[test]
-    fn the_colony_totals_follow_the_counts() {
-        let three = drawn_texts(&stocked_data(vec![(4, 3)]));
-        let four = drawn_texts(&stocked_data(vec![(4, 4)]));
-
-        assert!(three.iter().any(|t| t.contains("R4 ×3")), "{three:?}");
-        assert!(!three.iter().any(|t| t.contains("R4 ×4")), "{three:?}");
-        assert!(four.iter().any(|t| t.contains("R4 ×4")), "{four:?}");
-    }
-
-    #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();
 

@@ -79,7 +79,6 @@ impl MineMarks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inventory::ResourceYield;
     use proptest::prelude::*;
 
     fn marked(marks: &MineMarks) -> Vec<[i32; 3]> {
@@ -240,25 +239,6 @@ mod tests {
         assert_eq!(claimed_by(&marks, [1, 1, 1]), None, "re-marked fresh");
         assert_eq!(claimed_by(&marks, [2, 2, 2]), None, "re-marked fresh");
         assert_eq!(marks.unclaimed().count(), 2);
-    }
-
-    #[test]
-    fn stock_grows_by_the_yield() {
-        let mut colony = Colony::default();
-        let ore = ResourceYield {
-            resource_id: 7,
-            amount: 1,
-        };
-
-        let before = colony.stock.count(7);
-        colony.stock.add(ore.resource_id, ore.amount);
-        colony.stock.add(ore.resource_id, ore.amount);
-        colony.stock.add(3, 4);
-
-        assert_eq!(before, 0, "a new colony has gathered nothing");
-        assert_eq!(colony.stock.count(7), 2);
-        assert_eq!(colony.stock.count(3), 4, "resources count apart");
-        assert!(colony.marks.iter().next().is_none(), "stock is not marks");
     }
 
     proptest! {

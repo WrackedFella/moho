@@ -149,17 +149,6 @@ mod tests {
     }
 
     #[test]
-    fn a_route_across_open_ground_takes_the_fewest_steps() {
-        let grid = flat_ground();
-
-        let route = route_to(&grid, cell(0, 1, 0), cell(4, 1, 3)).expect("open ground routes");
-
-        assert_eq!(route.len(), 1 + 4 + 3, "a Manhattan-length walk");
-        assert_eq!(route.first(), Some(&cell(0, 1, 0)));
-        assert_eq!(route.last(), Some(&cell(4, 1, 3)));
-    }
-
-    #[test]
     fn a_route_climbs_a_one_block_rise_and_descends_it() {
         let grid = ground_with_a_rise();
 

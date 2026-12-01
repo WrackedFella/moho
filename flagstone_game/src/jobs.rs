@@ -204,22 +204,46 @@ mod tests {
         assert_eq!(job, Job::Idle);
     }
 
+    /// A block at `(x, 1, z)` with solid blocks on its four sides and above, on the floor: no
+    /// face is exposed, yet a stand cell such as `(x - 1, 2, z)` is reachable.
+    fn bury(grid: &mut VoxelGrid, x: i32, z: i32) -> [i32; 3] {
+        for (dx, dy, dz) in [
+            (0, 0, 0),
+            (-1, 0, 0),
+            (1, 0, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+            (0, 1, 0),
+        ] {
+            solid(grid, x + dx, 1 + dy, z + dz);
+        }
+        [x, 1, z]
+    }
+
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
+        let mut lone_grid = floor();
+        let lone = bury(&mut lone_grid, 6, 6);
+        let mut lone_marks = marks_on(&[lone]);
+        let (mut lone_job, mut lone_pawn) = (Job::default(), Pawn::default());
         let mut grid = floor();
-        for x in 5..=7 {
-            for y in 1..=3 {
-                for z in 5..=7 {
-                    solid(&mut grid, x, y, z);
-                }
-            }
-        }
-        solid(&mut grid, 12, 1, 2);
-        let buried = [6, 2, 6];
-        let open = [12, 1, 2];
-        let mut marks = marks_on(&[buried, open]);
+        let buried: Vec<[i32; 3]> = [(6, 6), (6, 10), (10, 6), (10, 10)]
+            .into_iter()
+            .map(|(x, z)| bury(&mut grid, x, z))
+            .collect();
+        solid(&mut grid, 14, 1, 1);
+        let open = [14, 1, 1];
+        let mut marks = marks_on(&[buried.clone(), vec![open]].concat());
         let (mut job, mut pawn) = (Job::default(), Pawn::default());
 
+        let alone = step(
+            &mut lone_job,
+            &mut lone_pawn,
+            ID,
+            standing(1, 1, 1),
+            &mut lone_marks,
+            &lone_grid,
+        );
         step(
             &mut job,
             &mut pawn,
@@ -229,36 +253,18 @@ mod tests {
             &grid,
         );
 
-        assert_eq!(mine_target(&job), Some(open), "the buried mark is nearer");
-        assert_eq!(claimed_by(&marks, buried), None);
-        assert_eq!(claimed_by(&marks, open), Some(ID));
-    }
-
-    #[test]
-    fn a_lone_buried_mark_leaves_the_pawn_waiting() {
-        let mut grid = floor();
-        for x in 5..=7 {
-            for y in 1..=3 {
-                for z in 5..=7 {
-                    solid(&mut grid, x, y, z);
-                }
-            }
-        }
-        let mut marks = marks_on(&[[6, 2, 6]]);
-        let (mut job, mut pawn) = (Job::default(), Pawn::default());
-
-        let action = step(
-            &mut job,
-            &mut pawn,
-            ID,
-            standing(1, 1, 1),
-            &mut marks,
-            &grid,
+        assert_eq!(alone, JobAction::Wait, "a buried block is not dug");
+        assert_eq!(lone_job, Job::Idle);
+        assert_eq!(unclaimed(&lone_marks), [lone]);
+        assert_eq!(
+            mine_target(&job),
+            Some(open),
+            "four nearer buried marks use no route attempt"
         );
-
-        assert_eq!(action, JobAction::Wait);
-        assert_eq!(job, Job::Idle);
-        assert_eq!(unclaimed(&marks), [[6, 2, 6]]);
+        for pos in buried {
+            assert_eq!(claimed_by(&marks, pos), None, "{pos:?}");
+        }
+        assert_eq!(claimed_by(&marks, open), Some(ID));
     }
 
     #[test]
@@ -298,9 +304,9 @@ mod tests {
     #[test]
     fn the_nearest_mark_by_distance_from_the_feet_is_claimed_first() {
         let mut grid = floor();
-        solid(&mut grid, 13, 1, 3);
+        solid(&mut grid, 3, 1, 12);
         solid(&mut grid, 8, 1, 3);
-        let mut marks = marks_on(&[[13, 1, 3], [8, 1, 3]]);
+        let mut marks = marks_on(&[[3, 1, 12], [8, 1, 3]]);
         let (mut job, mut pawn) = (Job::default(), Pawn::default());
 
         step(
@@ -313,7 +319,7 @@ mod tests {
         );
 
         assert_eq!(mine_target(&job), Some([8, 1, 3]));
-        assert_eq!(unclaimed(&marks), [[13, 1, 3]]);
+        assert_eq!(unclaimed(&marks), [[3, 1, 12]]);
     }
 
     #[test]
@@ -457,10 +463,97 @@ mod tests {
                         eye.distance(aim) <= MINE_REACH,
                         "eye {eye} to aim {aim} is out of reach"
                     );
+                    let on_exposed_face = (0..3).any(|axis| {
+                        let origin = [block.x, block.y, block.z][axis] as f32;
+                        [(origin, -1), (origin + 1.0, 1)].into_iter().any(|(plane, outward)| {
+                            let mut across = [0; 3];
+                            across[axis] = outward;
+                            let beyond = block + cell(across[0], across[1], across[2]);
+                            (aim[axis] - plane).abs() < 1e-4
+                                && !grid.is_solid_at(beyond)
+                                && (0..3).filter(|&other| other != axis).all(|other| {
+                                    let low = [block.x, block.y, block.z][other] as f32;
+                                    (low - 1e-4..=low + 1.0 + 1e-4).contains(&aim[other])
+                                })
+                        })
+                    });
+                    prop_assert!(on_exposed_face, "aim {aim} is not on an exposed face of {block:?}");
                 }
                 other => prop_assert!(false, "a pawn on a stand cell digs, not {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn a_waypoint_is_reached_within_the_arrive_radius_horizontally() {
+        let rows = [
+            ("0.3 m off and 0.5 m high", Vec3::new(0.3, 0.5, 0.0), 4.5),
+            ("0.3 m off to the side", Vec3::new(0.0, 0.0, -0.3), 4.5),
+            ("0.2 m off in both", Vec3::new(0.2, 0.0, 0.2), 4.5),
+            ("0.4 m off", Vec3::new(0.4, 0.0, 0.0), 3.5),
+            ("0.4 m off behind", Vec3::new(-0.4, 0.0, 0.0), 3.5),
+        ];
+
+        for (name, off, expected_x) in rows {
+            let mut grid = floor();
+            solid(&mut grid, 8, 1, 3);
+            let mut marks = marks_on(&[[8, 1, 3]]);
+            let (mut job, mut pawn) = (Job::default(), Pawn::default());
+            step(
+                &mut job,
+                &mut pawn,
+                ID,
+                standing(2, 1, 2),
+                &mut marks,
+                &grid,
+            );
+            let pose = Pose {
+                feet: Vec3::new(3.5, 1.0, 2.5) + off,
+                yaw: 0.0,
+            };
+
+            let action = step(&mut job, &mut pawn, ID, pose, &mut marks, &grid);
+
+            assert_eq!(
+                action,
+                JobAction::Walk {
+                    to: Vec3::new(expected_x, 1.0, 2.5)
+                },
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pawn_three_cells_above_the_block_walks_to_a_proper_stand_cell() {
+        let mut grid = floor();
+        solid(&mut grid, 8, 1, 2);
+        for y in 1..=3 {
+            solid(&mut grid, 7, y, 2);
+        }
+        for y in 1..=2 {
+            solid(&mut grid, 6, y, 2);
+        }
+        solid(&mut grid, 5, 1, 2);
+        let mut marks = marks_on(&[[8, 1, 2]]);
+        let (mut job, mut pawn) = (Job::default(), Pawn::default());
+
+        let action = step(
+            &mut job,
+            &mut pawn,
+            ID,
+            standing(7, 4, 2),
+            &mut marks,
+            &grid,
+        );
+
+        assert_eq!(
+            action,
+            JobAction::Walk {
+                to: Vec3::new(6.5, 3.0, 2.5)
+            },
+            "feet three above the block are outside the stand window"
+        );
     }
 
     #[test]

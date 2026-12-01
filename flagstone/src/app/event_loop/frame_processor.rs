@@ -1286,45 +1286,72 @@ mod tests {
 
     #[test]
     fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
-        let mut app = strategy_world(false);
-        let block = [12, 3, 8];
-        mark_block(&mut app, block, Some(ORE));
-        let start = app.simulation.position();
-        let marked = mark_markers(&mut app);
+        let rows = [
+            ("ore", Some(ORE), vec![(ORE, 1)]),
+            ("plain", None, Vec::new()),
+        ];
 
-        let took = run_until_removed(&mut app, block, 600);
+        for (name, resource, expected_stock) in rows {
+            let mut app = strategy_world(false);
+            let block = [12, 3, 8];
+            mark_block(&mut app, block, resource);
+            let start = app.simulation.position();
+            let marked = mark_markers(&mut app);
+            let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let dirty = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (removed_sink, dirty_sink) = (removed.clone(), dirty.clone());
+            app.event_bus.subscribe(move |e: &WorldEvent| match e {
+                WorldEvent::BlockRemoved { position, .. } => {
+                    removed_sink.lock().unwrap().push(position.to_array());
+                }
+                WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                    dirty_sink.lock().unwrap().push(*chunk_pos);
+                }
+                _ => {}
+            });
+            let _ = app.audio_event_rx.try_iter().count();
 
-        assert_eq!(marked, 1, "the mark is drawn before the dig");
-        assert!(took.is_some(), "the block is still there after 600 ticks");
-        assert!(
-            flat_distance(app.simulation.position(), start) > 2.0,
-            "the pawn walked from {start} to {}",
-            app.simulation.position()
-        );
-        assert_eq!(app.colony.marks.iter().count(), 0, "the mark is gone");
-        assert_eq!(mark_markers(&mut app), 0, "and so is its marker");
-        assert_eq!(app.colony.stock.iter().collect::<Vec<_>>(), [(ORE, 1)]);
-        assert!(
-            app.pawn.inventory.is_empty(),
-            "a job does not fill the pawn"
-        );
-        assert!(app.pawn.pickups.entries().is_empty(), "or show a pickup");
-        assert_eq!(app.pawn.job, Job::Idle);
-    }
+            let took = run_until_removed(&mut app, block, 600);
 
-    #[test]
-    fn a_plain_block_is_dug_and_the_stock_is_unchanged() {
-        let mut app = strategy_world(false);
-        let block = [12, 3, 8];
-        mark_block(&mut app, block, None);
-
-        let took = run_until_removed(&mut app, block, 600);
-
-        assert!(took.is_some(), "the block is still there after 600 ticks");
-        assert_eq!(app.colony.marks.iter().count(), 0, "the mark is gone");
-        assert_eq!(mark_markers(&mut app), 0, "and so is its marker");
-        assert!(app.colony.stock.is_empty(), "a plain block yields nothing");
-        assert!(app.pawn.inventory.is_empty());
+            assert_eq!(marked, 1, "{name}: the mark is drawn before the dig");
+            assert!(
+                took.is_some(),
+                "{name}: the block is still there after 600 ticks"
+            );
+            assert!(
+                flat_distance(app.simulation.position(), start) > 2.0,
+                "{name}: the pawn walked from {start} to {}",
+                app.simulation.position()
+            );
+            assert_eq!(app.colony.marks.iter().count(), 0, "{name}: mark is gone");
+            assert_eq!(mark_markers(&mut app), 0, "{name}: and so is its marker");
+            assert_eq!(
+                app.colony.stock.iter().collect::<Vec<_>>(),
+                expected_stock,
+                "{name}"
+            );
+            assert!(app.pawn.inventory.is_empty(), "{name}: pawn not filled");
+            assert!(app.pawn.pickups.entries().is_empty(), "{name}: no pickup");
+            assert_eq!(app.pawn.job, Job::Idle, "{name}");
+            assert_eq!(*removed.lock().unwrap(), [block], "{name}: one removal");
+            assert!(
+                dirty.lock().unwrap().contains(&glam::IVec3::ZERO),
+                "{name}: the chunk is remeshed"
+            );
+            let cues: Vec<_> = app
+                .audio_event_rx
+                .try_iter()
+                .filter_map(|event| match event {
+                    moho_core::events::AudioEvent::PlaySoundAt { path, position, .. } => {
+                        Some((path, position))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(cues.len(), 1, "{name}: one dig cue: {cues:?}");
+            assert!(cues[0].0.ends_with("dig.wav"), "{name}: {cues:?}");
+            assert_eq!(cues[0].1, glam::Vec3::new(12.5, 3.5, 8.5), "{name}");
+        }
     }
 
     #[test]
@@ -1363,14 +1390,19 @@ mod tests {
     #[test]
     fn the_pawn_digs_within_the_mining_reach() {
         let mut app = strategy_world(false);
-        let block = [12, 3, 8];
+        let block = [20, 3, 8];
         mark_block(&mut app, block, Some(ORE));
+        let centre = glam::Vec3::new(20.5, 3.5, 8.5);
+        let from_spawn = app.simulation.position().distance(centre);
 
         let took = run_until_removed(&mut app, block, 600);
 
+        assert!(
+            from_spawn > MINE_REACH,
+            "the block starts out of reach: {from_spawn} m"
+        );
         assert!(took.is_some(), "the block is still there after 600 ticks");
         let eye = app.simulation.position();
-        let centre = glam::Vec3::new(12.5, 3.5, 8.5);
         assert!(
             eye.distance(centre) <= MINE_REACH,
             "dug from {eye}, {} m away",
@@ -1398,6 +1430,12 @@ mod tests {
         let start = app.simulation.position();
         run_ticks(&mut app, 30);
         let walking_at = app.simulation.position();
+        assert!(is_solid(&app, block), "the block stands before the cancel");
+        assert!(
+            matches!(app.pawn.job, Job::Mine { .. }),
+            "the pawn is on the job before the cancel: {:?}",
+            app.pawn.job
+        );
         app.colony.marks.toggle(block);
 
         run_ticks(&mut app, 3);

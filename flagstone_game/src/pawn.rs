@@ -329,33 +329,24 @@ mod tests {
 
     #[test]
     fn dig_removes_the_block_without_depositing() {
-        let (mut grid, pos) = grid_with_block(Some(7));
-        let pawn = Pawn::default();
+        let rows = [(Some(7), Some((7, 1))), (None, None)];
 
-        let outcome = pawn
-            .dig(&mut grid, Vec3::new(0.5, 0.5, -5.0), Vec3::Z, 10.0)
-            .expect("ray should hit the placed block");
+        for (resource, expected) in rows {
+            let (mut grid, pos) = grid_with_block(resource);
+            let pawn = Pawn::default();
 
-        assert_eq!(outcome.block_pos, pos);
-        assert_eq!(outcome.old_material_id, 1);
-        let yielded = outcome.yield_.expect("an ore block yields");
-        assert_eq!((yielded.resource_id, yielded.amount), (7, 1));
-        assert!(grid.material_at(pos).is_none(), "the block is removed");
-        assert!(pawn.inventory.is_empty(), "nothing is deposited");
-        assert!(pawn.pickups.entries().is_empty(), "and no pickup shows");
-    }
+            let outcome = pawn
+                .dig(&mut grid, Vec3::new(0.5, 0.5, -5.0), Vec3::Z, 10.0)
+                .expect("ray should hit the placed block");
 
-    #[test]
-    fn dig_on_a_plain_block_yields_nothing() {
-        let (mut grid, pos) = grid_with_block(None);
-        let pawn = Pawn::default();
-
-        let outcome = pawn
-            .dig(&mut grid, Vec3::new(0.5, 0.5, -5.0), Vec3::Z, 10.0)
-            .expect("ray should hit the placed block");
-
-        assert!(outcome.yield_.is_none());
-        assert!(grid.material_at(pos).is_none());
+            assert_eq!(outcome.block_pos, pos, "{resource:?}");
+            assert_eq!(outcome.old_material_id, 1, "{resource:?}");
+            let yielded = outcome.yield_.map(|y| (y.resource_id, y.amount));
+            assert_eq!(yielded, expected, "{resource:?}");
+            assert!(grid.material_at(pos).is_none(), "{resource:?}: removed");
+            assert!(pawn.inventory.is_empty(), "{resource:?}: nothing deposited");
+            assert!(pawn.pickups.entries().is_empty(), "{resource:?}: no pickup");
+        }
     }
 
     #[test]

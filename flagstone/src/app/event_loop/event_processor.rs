@@ -1711,6 +1711,16 @@ mod tests {
     }
 
     #[test]
+    fn hand_mining_fills_the_pawn_and_leaves_the_colony_stock() {
+        let mut app = app_aimed_at_block_with(Some(7));
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+
+        assert_eq!(app.pawn.inventory.count(7), 1, "the pawn carries the yield");
+        assert!(app.colony.stock.is_empty(), "the colony total is untouched");
+    }
+
+    #[test]
     fn mining_plain_block_publishes_no_cue() {
         let mut app = app_aimed_at_block_with(None);
 
