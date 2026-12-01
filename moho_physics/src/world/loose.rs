@@ -1683,6 +1683,113 @@ mod tests {
         }
 
         #[test]
+        fn a_capsule_spawned_before_a_heavy_box_lands_on_it_and_sleeps() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.2 + CAPSULE_RADIUS + 0.3, -0.8),
+                ..rolling_capsule(0.3, -0.8)
+            });
+            world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.1, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(1.0, 0.1, 1.0)), 50.0)
+            });
+
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            assert!(state.asleep, "the capsule sleeps on the box, {state:?}");
+            assert!(
+                (state.position.y - (0.2 + CAPSULE_RADIUS)).abs() <= 0.002,
+                "it is on the box top, {state:?}"
+            );
+            assert!(
+                state.position.z < -0.6,
+                "it stopped soon after landing, {state:?}"
+            );
+        }
+
+        #[test]
+        fn a_capsule_touching_only_a_ceiling_is_not_braked() {
+            use crate::world::test_support::ceiling_mesh;
+            let spawn = LooseSpawn {
+                position: Vec3::new(0.0, 0.3, 0.0),
+                linear_velocity: Vec3::new(0.0, 8.0, 2.0),
+                ..rolling_capsule(2.0, 0.0)
+            };
+            let build = |rest_slope: Option<f32>| {
+                let mut world = PhysicsWorld::new();
+                world.set_world_mesh(WorldMeshId(0), &ceiling_mesh(0.5, -10.0, 10.0), TEST_TAG);
+                if let Some(slope) = rest_slope {
+                    world.set_rest_slope(slope);
+                }
+                let id = world.spawn_loose(&spawn);
+                (world, id)
+            };
+            let (mut braked, braked_id) = build(None);
+            let (mut free, free_id) = build(Some(0.0));
+            let mut highest = 0.0f32;
+
+            for tick in 1..=8 {
+                braked.step(DT);
+                free.step(DT);
+                let (with, without) = (read(&braked, braked_id), read(&free, free_id));
+                highest = highest.max(without.position.y);
+                assert_eq!(bits(&with), bits(&without), "tick {tick}: state differs");
+            }
+
+            assert!(
+                highest >= 0.5 - CAPSULE_RADIUS - 0.005,
+                "the capsule reached the ceiling, highest {highest}"
+            );
+        }
+
+        #[test]
+        fn the_largest_valid_rest_slope_stays_finite_and_stops_a_roll() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let steepest = FRAC_PI_2 - 1e-6;
+            assert!(steepest < FRAC_PI_2, "the test value is below pi/2 in f32");
+            world.set_rest_slope(steepest);
+            let id = world.spawn_loose(&rolling_capsule(2.0, 0.0));
+
+            run(&mut world, 120);
+
+            let state = read(&world, id);
+            assert!(
+                state.position.is_finite()
+                    && state.rotation.is_finite()
+                    && state.linear_velocity.is_finite()
+                    && state.angular_velocity.is_finite(),
+                "the state is finite, {state:?}"
+            );
+            assert!(
+                horizontal_speed(&state) < 0.01,
+                "the roll has stopped, {state:?}"
+            );
+        }
+
+        #[test]
+        fn removing_one_awake_capsule_mid_run_leaves_the_other_braked_to_rest() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let removed = world.spawn_loose(&rolling_capsule(2.0, -2.0));
+            let kept = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(1.0, CAPSULE_RADIUS, -2.0),
+                ..rolling_capsule(2.0, -2.0)
+            });
+            run(&mut world, 10);
+
+            world.remove_loose(removed).expect("the capsule is alive");
+            run(&mut world, 300);
+
+            let state = read(&world, kept);
+            assert!(state.asleep, "the remaining capsule rests, {state:?}");
+            assert!(
+                state.position.z < -0.4,
+                "it rolled and stopped within about 1.3 m of its start, {state:?}"
+            );
+            assert_eq!(world.loose_count(), 1);
+        }
+
+        #[test]
         fn a_pile_of_every_shape_settles() {
             for seed in [1, 2, 3, 4] {
                 let (mut world, objects) = pile(seed);
