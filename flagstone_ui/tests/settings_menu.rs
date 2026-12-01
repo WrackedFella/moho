@@ -643,6 +643,69 @@ fn conflicting_key_names_key_and_holder() {
     assert!(!menu.is_listening());
 }
 
+/// A conflicting lone Ctrl names its holder, ends listening, and a later lone Alt binds nothing.
+#[test]
+fn lone_ctrl_conflict_names_holder_and_ignores_a_later_alt() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_staged(&menu);
+    menu.start_listening(0);
+
+    modifiers_frame(&mut menu, egui::Modifiers::CTRL);
+
+    assert!(menu.conflict_modal().is_visible());
+    assert_eq!(menu.conflict_modal().conflict_key_name(), "Move Down");
+    assert_eq!(menu.conflict_modal().conflict_binding_desc(), "Ctrl");
+    assert!(!menu.is_listening());
+
+    press_stray_alt(&mut menu);
+
+    assert_eq!(all_staged(&menu), before);
+    assert_eq!(holders_of(&menu, Key::Alt), 0);
+}
+
+/// After cancelling the prompt, a fresh capture of a free lone modifier binds it.
+#[test]
+fn lone_alt_binds_after_a_cancelled_shift_prompt() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_shift_prompt_open();
+    Screen::on_modal_cancel(&mut menu);
+    menu.start_listening(0);
+
+    press_stray_alt(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Alt), pad_stick(StickDir::Up)]
+    );
+    assert!(!menu.is_listening());
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+}
+
+/// After confirming, the key's new holder is the one a later conflict names.
+#[test]
+fn shift_conflict_after_confirm_names_the_new_holder() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_shift_prompt_open();
+    Screen::on_modal_confirm(&mut menu);
+    menu.start_listening(1);
+
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+    modifiers_frame(&mut menu, egui::Modifiers::SHIFT);
+
+    assert!(menu.conflict_modal().is_visible());
+    assert_eq!(menu.conflict_modal().conflict_key_name(), "Move Forward");
+    assert_eq!(menu.conflict_modal().conflict_binding_desc(), "Shift");
+    assert!(!menu.is_listening());
+}
+
 /// With the prompt open, a later lone modifier binds nothing.
 #[test]
 fn keys_pressed_while_prompt_open_bind_nothing() {

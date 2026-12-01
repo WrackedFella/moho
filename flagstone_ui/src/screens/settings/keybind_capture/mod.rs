@@ -247,6 +247,31 @@ mod tests {
     }
 
     #[test]
+    fn lone_ctrl_conflict_ends_listening_and_ignores_a_later_alt() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Move Down holds Ctrl
+        let mut changed = vec![];
+        handler.start_listening(0);
+
+        handler.capture_modifier_if_listening(1, &bindings, |a, b| changed.push((a, b)));
+        let released = handler.capture_modifier_if_listening(0, &bindings, |a, b| {
+            changed.push((a, b));
+        });
+        let alt = handler.capture_modifier_if_listening(4, &bindings, |a, b| {
+            changed.push((a, b));
+        });
+
+        assert!(!released);
+        assert!(!alt);
+        assert_eq!(handler.listening_id(), None);
+        assert!(changed.is_empty());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Move Down".to_string(), "Ctrl".to_string()))
+        );
+    }
+
+    #[test]
     fn lone_modifier_conflict_ends_listening() {
         let mut handler = KeybindCaptureHandler::new();
         let bindings = registry(); // Sprint holds Shift
