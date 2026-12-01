@@ -182,7 +182,8 @@ jobs:
             git push --force origin "$base:refs/heads/eval-base/$ID" \
               || [ "$(git ls-remote origin "refs/heads/eval-base/$ID" | cut -f1)" = "$base" ]
           fi
-          git fetch origin "eval-base/$ID:refs/remotes/origin/eval-base/$ID"
+          # Forced: the checkout may hold an older eval-base that another replay replaced.
+          git fetch origin "+eval-base/$ID:refs/remotes/origin/eval-base/$ID"
       # The replay must not reach the merged answer: drop every ref and object that is not
       # history of the base, so `dev`, the reference and other replays' branches are gone
       # from the checkout. Fetching is denied to the agent below; the Score step fetches
