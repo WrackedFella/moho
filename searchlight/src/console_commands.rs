@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use moho_input::bindings::BindingWarning;
 use moho_ui_shell::Console;
 use moho_ui_shell::console::registry::{CommandSpec, ParseFn};
-use searchlight_rules::{Grade, GravityScale};
+use searchlight_rules::{Grade, GravityScale, MAX_GRAVITY_SCALE};
 
 use crate::arena::LevelMode;
 
@@ -48,6 +48,40 @@ pub fn parse_tgm(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
         )),
         _ => Err("Usage: tgm [0|1]".to_owned()),
     }
+}
+
+/// Parses `simple [0|1]`; no argument toggles.
+pub fn parse_simple(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        [] => Ok((ConsoleCommand::Simple(SimpleArg::Toggle), String::new())),
+        ["1"] => Ok((
+            ConsoleCommand::Simple(SimpleArg::Set(true)),
+            "Simple: on".to_owned(),
+        )),
+        ["0"] => Ok((
+            ConsoleCommand::Simple(SimpleArg::Set(false)),
+            "Simple: off".to_owned(),
+        )),
+        _ => Err("Usage: simple [0|1]".to_owned()),
+    }
+}
+
+/// Parses `round_gravity <scale>`; a missing, non-numeric, negative or too large scale
+/// prints the usage.
+pub fn parse_round_gravity(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    let usage = || format!("Usage: round_gravity <scale> (0 to {MAX_GRAVITY_SCALE})");
+    let [text] = args else {
+        return Err(usage());
+    };
+    let scale = text
+        .parse::<f32>()
+        .ok()
+        .and_then(|value| GravityScale::new(value).ok())
+        .ok_or_else(usage)?;
+    Ok((
+        ConsoleCommand::RoundGravity(scale),
+        format!("Round gravity: {text}"),
+    ))
 }
 
 /// Parses `fullscreen`; it takes no arguments.
@@ -105,6 +139,22 @@ fn console_with_grade(
             parse: parse_tgm,
         })
         .expect("\"tgm\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "simple".to_owned(),
+            usage: "simple [0|1]".to_owned(),
+            help: "shoot rays that land at once instead of rounds".to_owned(),
+            parse: parse_simple,
+        })
+        .expect("\"simple\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "round_gravity".to_owned(),
+            usage: "round_gravity <scale>".to_owned(),
+            help: "scale the gravity that pulls the player's rounds".to_owned(),
+            parse: parse_round_gravity,
+        })
+        .expect("\"round_gravity\" is not an engine command and is registered once");
     console
         .register(CommandSpec {
             name: "fullscreen".to_owned(),

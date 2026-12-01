@@ -12,15 +12,16 @@ use moho_physics::{
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
-    Ballistics, Body, BodyPart, BodyProfile, Grade, HitReport, ItemId, Lean, LeanReach, LeanSide,
-    LeanTuning, Loadout, MagazineLevel, Rifle, Rig, Shot,
+    Ballistics, Body, BodyPart, BodyProfile, Flight, FlightBounds, Grade, HitReport, ItemId, Lean,
+    LeanReach, LeanSide, LeanTuning, Loadout, MagazineLevel, Rifle, Rig, Shot,
 };
 
-use crate::arena::{Arena, SETTLE_DT};
+use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::{Brain, EnemyTuning, Percept};
 use crate::cover::{self, Threat};
 use crate::input::SearchlightCommand;
 use crate::lean::lean_offset;
+use crate::round::{RoundInFlight, step_round};
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
@@ -39,9 +40,6 @@ pub const STAND_HEIGHT: f32 = SHIPPED_BODY.standing.hull.length / 2.0;
 fn standing_centre(body: &CharacterBody, floor: Vec3) -> Vec3 {
     floor + Vec3::Y * (body.standing.hull.length / 2.0)
 }
-
-/// How far a player's shot reaches until rounds fly, in metres.
-const HITSCAN_REACH: f32 = 100.0;
 
 /// The target number of the dummy at `index` in a spawn list.
 ///
@@ -271,6 +269,12 @@ pub struct SearchlightSim {
     reload_ticks: u32,
     charge_ticks: u32,
     loadout: Loadout,
+    /// How every round the kit names flies.
+    ballistics: BTreeMap<ItemId, Ballistics>,
+    /// The box a round may fly in; also how far Simple's ray reaches.
+    bounds: FlightBounds,
+    /// The player's rounds in the air, oldest first.
+    flying: Vec<RoundInFlight>,
     /// Indexed by target number: the dummies, then the enemies.
     targets: Vec<Target>,
     dummy_count: usize,
@@ -307,6 +311,8 @@ struct Spawns {
     route: Vec<Vec3>,
     covers: Vec<Vec3>,
     nav: Arc<NavMesh>,
+    /// The box a round may fly in.
+    bounds: FlightBounds,
 }
 
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
@@ -371,6 +377,10 @@ impl SearchlightSim {
             route: Vec::new(),
             covers: Vec::new(),
             nav: Arc::default(),
+            bounds: FlightBounds::around(
+                std::iter::once(player_spawn).chain(dummy_spawns.iter().copied()),
+                FLIGHT_MARGIN,
+            ),
         };
         Self::assemble(world, spawns, config)
     }
@@ -415,6 +425,9 @@ impl SearchlightSim {
             reload_ticks: config.reload_ticks,
             charge_ticks: config.charge_ticks,
             loadout: config.loadout.clone(),
+            ballistics: config.rounds.clone(),
+            bounds: spawns.bounds,
+            flying: Vec::new(),
             targets,
             dummy_count: spawns.dummies.len(),
             player_body: Body::new(config.body),
@@ -437,9 +450,11 @@ impl SearchlightSim {
     /// Runs one tick of `dt` seconds.
     ///
     /// While the player is dead only `command.restart` is read, and it puts every character
-    /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the enemies perceive and move, the player moves (slower while a lean is held), the
-    /// world steps, the player's lean blends within the room beside it, the player's weapon actions apply, then the enemies that decided to fire
-    /// do, and enemies that died leave the world.
+    /// back at its spawn, as a fresh sim over the same world would have them, with no rounds in
+    /// flight. Otherwise the enemies perceive and move, the player moves (slower while a lean
+    /// is held), the world steps, the player's lean blends within the room beside it, the
+    /// rounds in flight step, the player's weapon actions apply (a pull adds a round), then
+    /// the enemies that decided to fire do, and enemies that died leave the world.
     pub fn tick(&mut self, command: &SearchlightCommand, dt: f32) {
         if self.player_body.is_dead() {
             if command.restart {
@@ -462,10 +477,11 @@ impl SearchlightSim {
             .expect("the sim never removes the player");
         self.world.step(dt);
         self.step_lean(command.lean, dt);
+        self.step_rounds(command.round_gravity.gravity(), dt);
 
         self.advance_weapon();
         if command.fire {
-            self.pull_trigger();
+            self.pull_trigger(command.simple);
         }
         if command.reload {
             self.begin_reload();
@@ -720,23 +736,81 @@ impl SearchlightSim {
         };
     }
 
-    fn pull_trigger(&mut self) {
+    /// Pulls the trigger: under `simple` the shot is a ray that lands at once, otherwise the
+    /// spent round flies from the eye and is stepped from the next tick on.
+    fn pull_trigger(&mut self, simple: bool) {
         if self.weapon != Weapon::Ready {
             return;
         }
         match self.loadout.fire() {
             Shot::Dry => self.outbox.push(Feedback::Dry),
-            Shot::Fired(_) => {
+            Shot::Fired(round) => {
                 self.outbox.push(Feedback::Fired);
                 if self.cooldown_ticks > 0 {
                     self.weapon = Weapon::Cooling(self.cooldown_ticks);
                 }
-                self.resolve_player_shot();
+                if simple {
+                    self.resolve_player_shot();
+                } else {
+                    self.launch_round(&round);
+                }
             }
         }
     }
 
+    /// Sends `round` from the leaned eye along the view, if the kit says how it flies.
+    fn launch_round(&mut self, round: &ItemId) {
+        let Some(&ballistics) = self.ballistics.get(round) else {
+            tracing::warn!(%round, "a round with no ballistics entry flies nothing");
+            return;
+        };
+        let state = self.player();
+        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
+        self.flying.push(RoundInFlight {
+            flight: Flight::fired(self.leaned_eye(&state), view.forward, &ballistics),
+            ballistics,
+            shooter: Some(self.player),
+            from: state.position,
+            near_missed: Vec::new(),
+        });
+    }
+
+    /// Steps every round in flight once. A round that struck anything, is spent or left the
+    /// bounds is gone; the others fly on.
+    fn step_rounds(&mut self, gravity: f32, dt: f32) {
+        for mut round in std::mem::take(&mut self.flying) {
+            let step = step_round(&self.world, &round, gravity, dt);
+            let part_hit = step.strike.and_then(|strike| match strike.tag {
+                SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
+                _ => None,
+            });
+            let struck = part_hit.map(|(target, ..)| usize::from(target));
+            let mut passed = std::mem::take(&mut round.near_missed);
+            self.record_near_misses(
+                round.flight.position,
+                step.end,
+                struck,
+                round.from,
+                &mut passed,
+            );
+            round.near_missed = passed;
+            if let Some((target, part, point)) = part_hit {
+                self.apply_player_hit(target, part, self.damage, round.from, point);
+            }
+            let gone = step.strike.is_some()
+                || step.flight.is_spent()
+                || !self.bounds.contains(step.flight.position);
+            if !gone {
+                round.flight = step.flight;
+                self.flying.push(round);
+            }
+        }
+    }
+
+    /// The ray Simple shoots: a shot that lands on the tick it is fired, as far as the bounds
+    /// reach.
     fn resolve_player_shot(&mut self) {
+        let reach = self.bounds.reach();
         let state = self.player();
         let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
         let origin = self.leaned_eye(&state);
@@ -745,17 +819,17 @@ impl SearchlightSim {
             ShotRay {
                 origin,
                 direction: view.forward,
-                range: HITSCAN_REACH,
+                range: reach,
                 ignore: Some(self.player),
             },
         );
-        let end = strike.map_or(origin + view.forward * HITSCAN_REACH, |strike| strike.point);
+        let end = strike.map_or(origin + view.forward * reach, |strike| strike.point);
         let hit = strike.and_then(|strike| match strike.tag {
             SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
             _ => None,
         });
         let struck = hit.map(|(target, ..)| usize::from(target));
-        self.record_near_misses(origin, end, struck, state.position);
+        self.record_near_misses(origin, end, struck, state.position, &mut Vec::new());
         if let Some((target, part, point)) = hit {
             self.apply_player_hit(target, part, self.damage, state.position, point);
         }
@@ -764,13 +838,23 @@ impl SearchlightSim {
     /// Counts a near miss for every living enemy but `struck` that the shot from `origin` to
     /// `end` passed within the near-miss radius of, and puts those whose count reached their
     /// grade's under fire from `from`.
-    fn record_near_misses(&mut self, origin: Vec3, end: Vec3, struck: Option<usize>, from: Vec3) {
+    ///
+    /// `passed` lists the targets the same round already counted; each is counted once per
+    /// round, and the ones counted now are added to it.
+    fn record_near_misses(
+        &mut self,
+        origin: Vec3,
+        end: Vec3,
+        struck: Option<usize>,
+        from: Vec3,
+        passed: &mut Vec<u16>,
+    ) {
         let radius = self.enemy.near_miss_radius;
         for (index, target) in self.targets.iter_mut().enumerate().skip(self.dummy_count) {
             let (Some(handle), Some(enemy)) = (target.handle, target.enemy) else {
                 continue;
             };
-            if struck == Some(index) {
+            if struck == Some(index) || passed.contains(&target_number(index)) {
                 continue;
             }
             let Some(needed) = enemy.grade.near_misses_to_cover() else {
@@ -784,6 +868,7 @@ impl SearchlightSim {
             if !passes_within(origin, end, centre, radius) {
                 continue;
             }
+            passed.push(target_number(index));
             target.near_misses += 1;
             if target.near_misses >= needed {
                 target.near_misses = 0;
@@ -933,6 +1018,7 @@ impl SearchlightSim {
             route: arena.route.clone(),
             covers: arena.covers.clone(),
             nav: Arc::clone(&arena.nav),
+            bounds: arena.flight_bounds(),
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -1081,8 +1167,8 @@ impl SearchlightSim {
 
     /// The player's rounds still in the air.
     #[cfg(test)]
-    pub(crate) fn rounds_in_flight(&self) -> &[crate::round::RoundInFlight] {
-        &[]
+    pub(crate) fn rounds_in_flight(&self) -> &[RoundInFlight] {
+        &self.flying
     }
 
     /// Feedback produced and not yet drained.
@@ -2377,7 +2463,8 @@ mod tests {
             for tick in 0..120 {
                 let command = SearchlightCommand {
                     movement: CharacterCommand {
-                        jump: tick == 0,
+                        // A freshly spawned player is still settling onto the floor.
+                        jump: tick == 10,
                         ..CharacterCommand::default()
                     },
                     round_gravity: scale(gravity_scale),
@@ -2464,10 +2551,14 @@ mod tests {
         let shot = fire_past_enemy(&sim, ENEMY, 0.8);
 
         let mut under_fire = Vec::new();
+        let mut fired_from = Vec3::ZERO;
         for tick in 0..8 {
             let command = if tick == 0 { shot } else { idle() };
             sim.tick(&command, DT);
             sim.drain_feedback();
+            if tick == 0 {
+                fired_from = sim.player().position;
+            }
             under_fire.push(sim.targets[0].under_fire);
         }
 
@@ -2475,7 +2566,7 @@ mod tests {
         // 14.65 m on steps 1 to 4: 15.4, 30.6, 45.5 and 60.1 m from the muzzle. The enemy is
         // 60 m out, so the fourth step, on tick 4, is the first to pass within 1.5 m of it.
         let mut expected = vec![None; 8];
-        expected[4] = Some(sim.player().position);
+        expected[4] = Some(fired_from);
         assert_eq!(under_fire, expected);
     }
 
