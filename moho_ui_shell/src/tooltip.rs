@@ -177,7 +177,6 @@ impl Block {
         (!lines.is_empty()).then_some(Self { lines, width })
     }
 
-    /// The panel width, text included.
     fn panel_width(&self) -> f32 {
         self.width + 2.0 * PANEL_GROW
     }
@@ -252,9 +251,7 @@ mod tests {
     use crate::text::Anchor;
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
-    /// The pitch of a tooltip's lines.
     const PITCH: f32 = 24.0;
-    /// What a panel grows past its lines on every side.
     const GROW: f32 = 8.0;
 
     /// A fixed-advance stand-in for the shell's text measure: 10 points a character.
