@@ -261,12 +261,25 @@ impl<G, A> UiShell<G, A> {
         if self.menu.is_open() {
             let screen = ctx.content_rect().size();
             let size = [screen.x, screen.y];
-            backdrop::paint_menu(
+            let measure = |text: &str, text_size: f32| {
+                ctx.fonts_mut(|fonts| {
+                    fonts
+                        .layout_no_wrap(
+                            text.to_owned(),
+                            egui::FontId::proportional(text_size),
+                            egui::Color32::WHITE,
+                        )
+                        .size()
+                        .x
+                })
+            };
+            backdrop::paint_screen(
                 ctx,
                 self.menu.palette(),
                 &self.menu.texts(size),
                 &self.menu.visible_rows(size),
                 &self.menu.cells(size),
+                &self.menu.tooltips(size, &measure),
                 &self.menu.bar_cells(size),
             );
             expose_rows(ctx, &self.menu.row_nodes(size));
@@ -601,6 +614,7 @@ mod tests {
             label: label.to_owned(),
             count: None,
             tooltip: None,
+            compared: None,
             item,
             actions,
             cell: None,
@@ -2233,6 +2247,7 @@ mod tests {
                         label: "Magazine".to_owned(),
                         count: None,
                         tooltip: None,
+                        compared: None,
                         item: Choice::Play,
                         actions: vec![RowAction {
                             label: "Unload".to_owned(),
@@ -2396,5 +2411,104 @@ mod tests {
         assert!(closed.contains("UiShell"), "{closed}");
         assert!(closed.contains("console_open: false"), "{closed}");
         assert!(open.contains("console_open: true"), "{open}");
+    }
+
+    fn flat_shapes(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| flat_shapes(s, out)),
+            egui::Shape::Noop => {}
+            other => out.push(other.clone()),
+        }
+    }
+
+    #[test]
+    fn tooltip_panels_hold_their_painted_text() {
+        const PANEL: [u8; 4] = [7, 8, 9, 255];
+        let tipped = |label: &str, item: Choice| ListRow {
+            tooltip: Some("Stops bleeding while it is worn, wide as it is.".into()),
+            compared: Some(crate::tooltip::Compared {
+                caption: "Equipped (primary)".to_owned(),
+                tooltip: "WWWW iiii Gauze".into(),
+            }),
+            ..self::item(label, item, vec![])
+        };
+        let list = |id, rows| ItemList {
+            id: ListId(id),
+            title: String::new(),
+            layout: ListLayout::Rows,
+            rows,
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(1, vec![tipped("Medkit", Choice::Play)]),
+                list(2, vec![self::item("Stone", Choice::Quit, vec![])]),
+            ],
+            back: None,
+            bar: Vec::new(),
+        });
+        shell
+            .menu_mut()
+            .palette_mut()
+            .set(crate::paint_role::PaintRole::TooltipPanel, PANEL);
+        shell
+            .menu_mut()
+            .hover(MEDKIT.map(|c| c as f32), [1280.0, 720.0]);
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0),
+            )),
+            ..egui::RawInput::default()
+        };
+
+        let mut output = ctx.run_ui(input, |ui| shell.paint(ui.ctx()));
+        output.textures_delta.clear();
+
+        let mut shapes = Vec::new();
+        for clipped in &output.shapes {
+            flat_shapes(&clipped.shape, &mut shapes);
+        }
+        let fill = egui::Color32::from_rgba_unmultiplied(PANEL[0], PANEL[1], PANEL[2], PANEL[3]);
+        let panels: Vec<egui::Rect> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
+                _ => None,
+            })
+            .collect();
+        let painted: Vec<(String, egui::Rect)> = shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                egui::Shape::Text(text) => {
+                    Some((text.galley.job.text.clone(), shape.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .filter(|(text, _)| {
+                [
+                    "Stops bleeding while it is worn, wide as it is.",
+                    "Equipped (primary)",
+                    "WWWW iiii Gauze",
+                ]
+                .contains(&text.as_str())
+            })
+            .collect();
+        assert_eq!(panels.len(), 2, "a panel for each tooltip: {panels:?}");
+        assert_eq!(painted.len(), 3, "the row's line, the caption and its line");
+        for (text, rect) in &painted {
+            let holders = panels
+                .iter()
+                .filter(|panel| panel.contains_rect(*rect))
+                .count();
+            assert_eq!(holders, 1, "{text:?} at {rect:?} is in one of {panels:?}");
+        }
+        for panel in &panels {
+            assert!(
+                painted.iter().any(|(_, rect)| panel.contains_rect(*rect)),
+                "{panel:?} holds no text"
+            );
+        }
     }
 }

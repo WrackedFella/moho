@@ -13,6 +13,7 @@ use crate::lists::{CellPaint, Corners, ItemLists, ListId, OpenLists, Place, RowR
 use crate::paint_role::{PaintRole, Palette};
 use crate::settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 use crate::text::{Anchor, ScreenText};
+use crate::tooltip::TooltipPaint;
 
 /// One screen: an optional title, a column of items and the action Escape chooses.
 #[derive(Clone, Debug, PartialEq)]
@@ -1219,6 +1220,17 @@ impl<A> MenuStack<A> {
             Some(Layer::Lists(open)) => open.cells(&self.palette, size),
             _ => Vec::new(),
         }
+    }
+
+    /// The tooltips of the focused row of the top lists screen on a window `size` points across,
+    /// the row's own first; `measure` is the width the shell draws a line of text at. Empty on
+    /// any other screen, while an action list is open and when the focused row has none.
+    pub(crate) fn tooltips(
+        &self,
+        _size: [f32; 2],
+        _measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Vec<TooltipPaint> {
+        Vec::new()
     }
 
     /// What each row fully in view of the top menu screen is to a reader, in row order, then
@@ -5523,6 +5535,7 @@ mod tests {
                     label: format!("{title} {i}"),
                     count: Some(1),
                     tooltip: None,
+                    compared: None,
                     item,
                     actions: vec![],
                     cell: None,
@@ -5678,6 +5691,7 @@ mod tests {
                     label: "Magazine".to_owned(),
                     count: Some(2),
                     tooltip: None,
+                    compared: None,
                     item: Act::Play,
                     actions: vec![action("Unload", Act::Quit), action("Load", Act::Settings)],
                     cell: None,
