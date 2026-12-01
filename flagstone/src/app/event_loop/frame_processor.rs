@@ -1519,4 +1519,46 @@ mod tests {
         );
         assert!(produced != hud(Vec::new()), "the totals are not drawn");
     }
+
+    #[test]
+    fn a_dig_that_removes_nothing_leaves_the_stock_alone_and_frees_the_mark() {
+        let mut app = colony_app(false, NEAR_BLOCK, Some(ORE));
+        let mut swapped = false;
+        let mut failed_dig_tick = false;
+
+        for _ in 0..JOB_TICKS {
+            let at_the_last_waypoint = match &app.pawn.job {
+                flagstone_game::jobs::Job::Mine { route, next, .. } => {
+                    route.last().is_some_and(|stand| {
+                        let centre =
+                            glam::Vec3::new(stand.x as f32 + 0.5, 0.0, stand.z as f32 + 0.5);
+                        let feet = fixture::feet(&app);
+                        *next + 1 == route.len()
+                            && glam::Vec2::new(feet.x - centre.x, feet.z - centre.z).length() < 1.0
+                    })
+                }
+                flagstone_game::jobs::Job::Idle => false,
+            };
+            if at_the_last_waypoint {
+                // The player swaps the pickaxe away, so the pawn's dig finds no tool.
+                app.pawn.select_slot(3);
+                swapped = true;
+            }
+            run(&mut app, 1);
+            if swapped && app.pawn.job == Job::Idle {
+                failed_dig_tick = true;
+                break;
+            }
+        }
+
+        assert!(failed_dig_tick, "the pawn never gave up its dig");
+        assert!(is_solid(&app, NEAR_BLOCK), "nothing was dug");
+        assert!(app.colony.stock.is_empty(), "nothing was yielded");
+        assert!(app.colony.marks.contains(NEAR_BLOCK), "the mark stays");
+        assert!(
+            app.colony.marks.unclaimed().any(|pos| pos == NEAR_BLOCK),
+            "the mark is free again"
+        );
+        assert_eq!(app.pawn.job, Job::Idle);
+    }
 }

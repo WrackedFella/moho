@@ -203,8 +203,11 @@ fn take_a_mark(
     candidates.sort_by_key(|block| (*block - start).length_squared());
 
     for block in candidates.into_iter().take(ROUTE_ATTEMPTS) {
+        // The cell on top of the mark is standable only because the mark is its ground:
+        // digging it would drop the pawn.
         let is_stand_cell = |cell: BlockPos| {
-            (cell.x - block.x).abs() <= 1
+            cell != block + BlockPos::Y
+                && (cell.x - block.x).abs() <= 1
                 && (cell.z - block.z).abs() <= 1
                 && (block.y - 1..=block.y + 2).contains(&cell.y)
                 && standable(grid, cell)
@@ -737,5 +740,99 @@ mod tests {
             walk.yaw_delta.is_finite() && walk.forward.is_finite(),
             "{walk:?}"
         );
+    }
+
+    #[test]
+    fn a_pawn_standing_on_its_mark_walks_off_it_before_digging() {
+        let mut rig = Rig::new(flat());
+        let block = cell(8, 1, 2);
+        rig.mark_block(block);
+        let on_top = block + BlockPos::Y;
+
+        let action = rig.tick(pose_at(on_top));
+
+        assert_eq!(rig.mined(), Some(block));
+        assert!(
+            matches!(action, JobAction::Walk { .. }),
+            "dug the block underfoot: {action:?}"
+        );
+        let route = rig.route();
+        assert_eq!(route.first(), Some(&on_top));
+        assert!(route.len() > 1, "{route:?}");
+        assert_ne!(route.last(), Some(&on_top));
+    }
+
+    #[test]
+    fn a_mark_whose_only_stand_cell_is_on_top_of_it_is_not_claimed() {
+        let mut rig = Rig::new(flat());
+        let block = cell(8, 1, 2);
+        rig.grid
+            .mutator()
+            .fill_region(cell(7, 1, 1), cell(9, 3, 3), 1);
+        rig.grid.mutator().remove(cell(8, 2, 2));
+        rig.grid.mutator().remove(cell(8, 3, 2));
+        rig.marks.toggle(block.to_array());
+        let on_top = block + BlockPos::Y;
+        assert!(standable(&rig.grid, on_top), "the only stand cell");
+
+        let action = rig.tick(pose_at(on_top));
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(rig.job, Job::Idle);
+        assert_eq!(rig.claim_of(block), None);
+    }
+
+    #[test]
+    fn a_pawn_already_in_a_stand_cell_digs_on_the_claim_tick() {
+        let mut rig = Rig::new(flat());
+        let block = cell(8, 1, 2);
+        rig.mark_block(block);
+
+        let action = rig.tick(pose_at(cell(7, 1, 2)));
+
+        assert!(
+            matches!(action, JobAction::Dig { block: dug, .. } if dug == block),
+            "{action:?}"
+        );
+        assert_eq!(rig.claim_of(block), Some(ID));
+    }
+
+    /// Whether a pawn standing alone on a one-block platform at `offset` from the floating
+    /// mark takes the mark: only that cell is standable, so the stand window decides.
+    fn claims_from_a_platform_at(offset: BlockPos) -> bool {
+        let mark = cell(8, 10, 8);
+        let mut rig = Rig::new(VoxelGrid::new(16));
+        rig.mark_block(mark);
+        let stand = mark + offset;
+        rig.grid.mutator().place(stand - BlockPos::Y, 1, None);
+        assert!(standable(&rig.grid, stand), "the platform cell stands");
+
+        rig.tick(pose_at(stand));
+
+        rig.mined() == Some(mark)
+    }
+
+    #[test]
+    fn the_stand_window_runs_from_one_block_below_to_two_above_within_one_column() {
+        let cases = [
+            ((1, -2, 0), false),
+            ((1, -1, 0), true),
+            ((1, 0, 0), true),
+            ((1, 2, 0), true),
+            ((1, 3, 0), false),
+            ((1, 0, 1), true),
+            ((-1, 0, -1), true),
+            ((2, 0, 0), false),
+            ((0, 0, 2), false),
+            ((-2, 0, 1), false),
+        ];
+
+        for ((dx, dy, dz), expected) in cases {
+            assert_eq!(
+                claims_from_a_platform_at(BlockPos::new(dx, dy, dz)),
+                expected,
+                "stand cell at offset ({dx}, {dy}, {dz})"
+            );
+        }
     }
 }
