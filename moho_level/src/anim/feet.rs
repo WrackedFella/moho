@@ -5,6 +5,7 @@ use glam::{Affine3A, Mat3A, Quat, Vec3};
 
 use crate::Model;
 use crate::anim::Pose;
+use crate::anim::limb::{LEG, at, mark_subtree, move_marked, reach, unit};
 
 /// One leg's node indices into [`Model::nodes`], resolved once by the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,41 +40,6 @@ pub struct FootTarget {
     pub point: Vec3,
     /// The surface's up in the model's frame; it need not be unit length.
     pub up: Vec3,
-}
-
-/// Where `node` sits in `nodes`.
-fn at(nodes: &[Affine3A], node: usize) -> Vec3 {
-    Vec3::from(nodes[node].translation)
-}
-
-/// `v` scaled to unit length, or `fallback` when it has none.
-fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
-    let length = v.length();
-    if length > 1e-12 { v / length } else { fallback }
-}
-
-/// Mark in `mask` the node `root` and every node below it. Parents precede children in walk
-/// order, so one pass finds them all.
-fn mark_subtree(model: &Model, root: usize, mask: &mut [bool]) {
-    mask.fill(false);
-    mask[root] = true;
-    for (index, node) in model.nodes().iter().enumerate().skip(root + 1) {
-        mask[index] = node.parent.is_some_and(|parent| mask[parent]);
-    }
-}
-
-/// Apply `motion` to every node of `nodes` that `mask` marks.
-fn move_marked(nodes: &mut [Affine3A], mask: &[bool], motion: Affine3A) {
-    for (node, _) in nodes.iter_mut().zip(mask).filter(|(_, marked)| **marked) {
-        *node = motion * *node;
-    }
-}
-
-/// `pivot` stays put while `turn` rotates everything else.
-fn turn_about(pivot: Vec3, turn: Quat) -> Affine3A {
-    Affine3A::from_translation(pivot)
-        * Affine3A::from_quat(turn)
-        * Affine3A::from_translation(-pivot)
 }
 
 /// How far the pelvis moves along Y when `pose`'s feet are planted: `weight` times the lowest
@@ -159,12 +125,7 @@ fn plant_leg(
     target: &FootTarget,
     weight: f32,
 ) {
-    let (hip, knee, ankle, sole) = (
-        at(nodes, leg.thigh),
-        at(nodes, leg.calf),
-        at(nodes, leg.foot),
-        at(nodes, leg.sole),
-    );
+    let (ankle, sole) = (at(nodes, leg.foot), at(nodes, leg.sole));
     let dropped_foot = nodes[leg.foot];
     let sole_up = unit(Vec3::from(nodes[leg.sole].matrix3.y_axis), Vec3::Y);
     let target_up = unit(target.up, Vec3::Y);
@@ -174,33 +135,13 @@ fn plant_leg(
     let foot_turn = Quat::from_rotation_arc(sole_up, surface);
     let ankle_goal = goal - foot_turn * (sole - ankle);
 
-    let (thigh_len, calf_len) = (knee.distance(hip), ankle.distance(knee));
-    let wanted = ankle_goal - hip;
-    let reach = clamped_reach(wanted.length(), thigh_len, calf_len);
-    let along = unit(wanted, unit(ankle - hip, Vec3::NEG_Y));
-    let pole = bend_pole(hip, knee, ankle, along);
-
-    let forward = (reach * reach + thigh_len * thigh_len - calf_len * calf_len) / (2.0 * reach);
-    let bend = (thigh_len * thigh_len - forward * forward).max(0.0).sqrt();
-    let new_knee = hip + along * forward + pole * bend;
-    let new_ankle = hip + along * reach;
-
-    turn_subtree(
+    let new_ankle = reach(
         model,
         nodes,
         mask,
-        leg.thigh,
-        hip,
-        (knee - hip, new_knee - hip),
-    );
-    let swung_ankle = at(nodes, leg.foot);
-    turn_subtree(
-        model,
-        nodes,
-        mask,
-        leg.calf,
-        new_knee,
-        (swung_ankle - new_knee, new_ankle - new_knee),
+        [leg.thigh, leg.calf, leg.foot],
+        ankle_goal,
+        LEG,
     );
 
     mark_subtree(model, leg.foot, mask);
@@ -222,46 +163,11 @@ fn surface_up(sole_up: Vec3, target_up: Vec3, weight: f32) -> Vec3 {
     }
 }
 
-/// The hip-to-ankle distance a leg of segments `thigh_len` and `calf_len` can take nearest to
-/// `wanted`: never beyond straight, never inside the folded leg, and never 0.
-fn clamped_reach(wanted: f32, thigh_len: f32, calf_len: f32) -> f32 {
-    wanted
-        .max((thigh_len - calf_len).abs())
-        .min(thigh_len + calf_len)
-        .max(1e-6)
-}
-
-/// The unit direction the knee bends away from the hip-to-ankle direction `along`: the clip
-/// knee's own side, or forward (+Z) when the clip leg is straight and has no plane.
+/// The unit direction a knee bends away from the hip-to-ankle direction `along`, as
+/// [`crate::anim::limb::bend_pole`] with the leg's fallbacks.
+#[cfg(test)]
 fn bend_pole(hip: Vec3, knee: Vec3, ankle: Vec3, along: Vec3) -> Vec3 {
-    let clip_dir = unit(ankle - hip, Vec3::NEG_Y);
-    let knee_offset = knee - hip;
-    let clip_side = knee_offset - clip_dir * knee_offset.dot(clip_dir);
-    let side = if clip_side.length() > 1e-4 * knee.distance(hip) {
-        knee_offset
-    } else {
-        Vec3::Z
-    };
-    let mut pole = side - along * side.dot(along);
-    if pole.length_squared() <= 1e-12 {
-        pole = Vec3::X - along * Vec3::X.dot(along);
-    }
-    unit(pole, Vec3::Z)
-}
-
-/// Turn the subtree at `root` about `pivot` by the shortest arc from the first direction of
-/// `arc` to the second.
-fn turn_subtree(
-    model: &Model,
-    nodes: &mut [Affine3A],
-    mask: &mut [bool],
-    root: usize,
-    pivot: Vec3,
-    arc: (Vec3, Vec3),
-) {
-    mark_subtree(model, root, mask);
-    let turn = Quat::from_rotation_arc(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
-    move_marked(nodes, mask, turn_about(pivot, turn));
+    crate::anim::limb::bend_pole(hip, knee, ankle, along, LEG)
 }
 
 #[cfg(test)]

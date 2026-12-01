@@ -1,10 +1,11 @@
 //! Hands on a held item: after the clip, the aim and the feet pose a humanoid, each arm reaches
 //! its hand target, a point anchored to a posed node.
 
-use glam::Affine3A;
+use glam::{Affine3A, Mat3A, Quat, Vec3};
 
 use crate::Model;
 use crate::anim::Pose;
+use crate::anim::limb::{ARM, at, mark_subtree, move_marked, reach};
 
 /// One arm's node indices into [`Model::nodes`], resolved once by the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,15 +38,69 @@ pub struct HandTarget {
     pub offset: Affine3A,
 }
 
-/// `pose` with each targeted hand's grip on its target; see [`crate::anim::Animator::pose`].
+/// `pose` with each targeted hand's grip on its target; see [`crate::anim::Animator::pose`]
+/// for the contract.
+///
+/// With no target, or a `weight` of exactly 0, the pose comes back untouched. Both target
+/// globals are resolved on `pose` before either arm moves, so a target anchored inside one arm
+/// does not follow the other's reach.
+///
+/// # Panics
+/// When an arm's or a target's node index is not a node of `model`.
 pub(crate) fn grip(
-    _model: &Model,
+    model: &Model,
     pose: Pose,
-    _arms: &Arms,
-    _targets: [Option<HandTarget>; 2],
-    _weight: f32,
+    arms: &Arms,
+    targets: [Option<HandTarget>; 2],
+    weight: f32,
 ) -> Pose {
-    pose
+    if weight == 0.0 || targets.iter().all(Option::is_none) {
+        return pose;
+    }
+    let globals = targets.map(|target| target.map(|t| pose.nodes[t.anchor] * t.offset));
+    let mut nodes = pose.nodes;
+    let mut mask = vec![false; nodes.len()];
+
+    for (arm, goal) in [(&arms.right, globals[1]), (&arms.left, globals[0])] {
+        if let Some(goal) = goal {
+            reach_arm(model, &mut nodes, &mut mask, arm, &goal, weight);
+        }
+    }
+    Pose::new(nodes)
+}
+
+/// Reach one arm of `nodes` toward the target global `goal` at `weight`.
+fn reach_arm(
+    model: &Model,
+    nodes: &mut [Affine3A],
+    mask: &mut [bool],
+    arm: &Arm,
+    goal: &Affine3A,
+    weight: f32,
+) {
+    let (wrist, grip) = (at(nodes, arm.hand), at(nodes, arm.grip));
+    let clip_turn = Quat::from_mat3a(&nodes[arm.grip].matrix3);
+    let target_turn = Quat::from_mat3a(&goal.matrix3);
+    let turn = Quat::IDENTITY.slerp(target_turn * clip_turn.inverse(), weight);
+    let grip_goal = grip.lerp(Vec3::from(goal.translation), weight);
+    let wrist_goal = grip_goal - turn * (grip - wrist);
+    let dropped_hand = nodes[arm.hand];
+
+    let new_wrist = reach(
+        model,
+        nodes,
+        mask,
+        [arm.upper, arm.lower, arm.hand],
+        wrist_goal,
+        ARM,
+    );
+
+    mark_subtree(model, arm.hand, mask);
+    let turned_hand = Affine3A {
+        matrix3: Mat3A::from_quat(turn) * dropped_hand.matrix3,
+        translation: new_wrist.into(),
+    };
+    move_marked(nodes, mask, turned_hand * nodes[arm.hand].inverse());
 }
 
 #[cfg(test)]

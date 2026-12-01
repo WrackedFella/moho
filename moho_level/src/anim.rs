@@ -472,7 +472,10 @@ impl ClipPlayer {
 ///
 /// It holds the legs, a target per foot and a weight too, set the same way each tick; see
 /// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch, look pitch and aim
-/// yaw, then the feet.
+/// yaw, then the feet, then the hands.
+///
+/// The arms, a target per hand and a hand weight are held the same way; the targets ride a
+/// posed node, so a held item moves with the aimed and dropped torso (see [`HandTarget`]).
 /// Nothing interpolates between ticks: `pose` poses the held tick state only. Presentation
 /// interpolation, when it lands, blends the target points (lerp), the target ups (nlerp) and
 /// the weight beside clip time, never the posed bones, which would let a sole drift off the
@@ -734,7 +737,7 @@ impl Animator {
 
     /// The base's pose, with the action's clip posing its region if one is running (see
     /// [`Model::layered_pose`]), then the aim pitch, look pitch and aim yaw applied. The order
-    /// is: clip, upper-body layer, aim pitch, look pitch and aim yaw, feet.
+    /// is: clip, upper-body layer, aim pitch, look pitch and aim yaw, feet, hands.
     ///
     /// The look pitch joins the aim pitch in one angle per link, `pitch × pitch_share + look ×
     /// look_share`, the look term added only when the link's look share is non-zero. Everywhere
@@ -770,6 +773,16 @@ impl Animator {
     /// knee bends in the plane of the clip's thigh and calf (forward, +Z, for a straight clip
     /// leg), and a goal out of reach straightens the leg toward it without stretching. With no
     /// legs, no target or a weight of exactly 0 the pose is the unplanted one, bit for bit.
+    ///
+    /// Last, with arms set, a hand weight above 0 and a target on a hand, the hands reach their
+    /// targets on the planted globals. A target's global is its anchor node's posed global (after
+    /// the aim and the feet, before the hands) times its offset; both are resolved before either
+    /// arm moves. Each targeted grip's goal is the clip grip blended toward the target point by
+    /// the hand weight, and the hand turns toward the target's rotation by the same blend. The
+    /// elbow bends in the plane of the clip's upper arm and forearm (down, -Y, then back, -Z,
+    /// for a straight clip arm), and a goal out of reach straightens the arm toward it without
+    /// stretching. With no arms, no target or a hand weight of exactly 0 the pose is the
+    /// unheld one, bit for bit.
     ///
     /// # Panics
     /// When `model` has fewer clips than a player was made on, or when a link's node is not a

@@ -1,6 +1,8 @@
 moho_level/src/anim.rs
 moho_level/src/anim/eye.rs
 moho_level/src/anim/feet.rs
+moho_level/src/anim/hands.rs
+moho_level/src/anim/limb.rs
 moho_level/src/model.rs
 moho_physics/src/movement.rs
 moho_physics/src/world.rs
