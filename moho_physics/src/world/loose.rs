@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
+};
 use std::f32::consts::FRAC_PI_2;
 
 /// Stable, engine-issued name of a loose object.
@@ -59,9 +61,9 @@ pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 /// Contact depth, m, past which a body is being pushed out of another and is not braked, so
 /// the brake never freezes an overlap.
 ///
-/// 7 mm because the manifold depth of a capsule rolling on a surface sits near g·dt², 5 mm at
-/// gravity 18 and 60 Hz (5.8 mm on a loose box), and a smaller limit would take a rolling body
-/// for one being pushed apart.
+/// 7 mm because a capsule rolling on a surface sinks 4 to 6 mm into it in the solver's
+/// manifold (5.8 mm on a loose box at gravity 18 and 60 Hz; under 6 mm at gravity 60), and a
+/// smaller limit would take a rolling body for one being pushed apart.
 const DEEP_CONTACT: f32 = 0.007;
 
 /// `value` moved toward zero by `amount`, stopping at zero.
@@ -96,6 +98,38 @@ fn braked_velocity(
         linear += roll * (cut_toward_zero(along, linear_cut) - along);
     }
     (linear, angular)
+}
+
+/// Whether the body touches ground within the rest slope of level (`cos_rest` is its cosine)
+/// and is not being pushed out of an overlap.
+fn rests_on_near_flat_ground(
+    narrow_phase: &NarrowPhase,
+    bodies: &RigidBodySet,
+    handle: RigidBodyHandle,
+    up: Vec3,
+    cos_rest: f32,
+) -> bool {
+    let mut on_ground = false;
+    for &collider in bodies[handle].colliders() {
+        for pair in narrow_phase.contact_pairs_with(collider) {
+            // The manifold normal points from the first collider to the second; turn it to
+            // point into this body.
+            for manifold in pair.manifolds() {
+                let into_body = if pair.collider1 == collider {
+                    -manifold.data.normal
+                } else {
+                    manifold.data.normal
+                };
+                for point in &manifold.points {
+                    if point.dist < -DEEP_CONTACT {
+                        return false;
+                    }
+                    on_ground |= point.dist <= 0.0 && into_body.dot(up) >= cos_rest;
+                }
+            }
+        }
+    }
+    on_ground
 }
 
 /// A loose object's engine-side record.
@@ -291,51 +325,29 @@ impl PhysicsWorld {
         }
         let cos_rest = self.rest_slope.cos();
 
-        let mut braked = Vec::new();
         for loose in self.loose.values() {
             let Some(radius) = loose.roll_radius else {
                 continue;
             };
             let body = &self.rigid_body_set[loose.body];
-            if body.is_sleeping() || !self.rests_on_near_flat_ground(loose.body, up, cos_rest) {
+            if body.is_sleeping()
+                || !rests_on_near_flat_ground(
+                    &self.narrow_phase,
+                    &self.rigid_body_set,
+                    loose.body,
+                    up,
+                    cos_rest,
+                )
+            {
                 continue;
             }
             let axis = body.rotation() * Vec3::Y;
             let (linear, angular) =
                 braked_velocity(body.linvel(), body.angvel(), axis, up, radius, decel * dt);
-            braked.push((loose.body, linear, angular));
-        }
-        for (handle, linear, angular) in braked {
-            let body = &mut self.rigid_body_set[handle];
+            let body = &mut self.rigid_body_set[loose.body];
             body.set_linvel(linear, false);
             body.set_angvel(angular, false);
         }
-    }
-
-    /// Whether the body touches ground within the rest slope of level and is not being pushed
-    /// out of an overlap.
-    fn rests_on_near_flat_ground(&self, handle: RigidBodyHandle, up: Vec3, cos_rest: f32) -> bool {
-        let mut on_ground = false;
-        for &collider in self.rigid_body_set[handle].colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                // The manifold normal points from the first collider to the second; turn it
-                // to point into this body.
-                for manifold in pair.manifolds() {
-                    let into_body = if pair.collider1 == collider {
-                        -manifold.data.normal
-                    } else {
-                        manifold.data.normal
-                    };
-                    for point in &manifold.points {
-                        if point.dist < -DEEP_CONTACT {
-                            return false;
-                        }
-                        on_ground |= point.dist <= 0.0 && into_body.dot(up) >= cos_rest;
-                    }
-                }
-            }
-        }
-        on_ground
     }
 
     /// The steepest ground, radians from level, on which loose objects are braked to rest.
@@ -1805,12 +1817,9 @@ mod tests {
     fn removing_a_touching_capsule_leaves_the_other_to_rest() {
         let mut world = world_with_floor(&floor_mesh(0.0));
         let radius = radius_of(CAPSULE);
-        let beside = |z: f32| LooseSpawn {
-            position: Vec3::new(-9.0, radius, z),
-            ..rolling_capsule(-9.0, radius, 2.0)
-        };
-        let removed = world.spawn_loose(&beside(0.0));
-        let survivor = world.spawn_loose(&beside(2.0 * radius));
+        let beside = |x: f32| rolling_capsule(x, radius, 2.0);
+        let removed = world.spawn_loose(&beside(-9.0));
+        let survivor = world.spawn_loose(&beside(-9.0 + 2.0 * radius));
         run(&mut world, 20);
 
         world.remove_loose(removed).expect("the capsule is alive");
@@ -1820,6 +1829,23 @@ mod tests {
         let state = read(&world, survivor);
         assert!(state.asleep, "the survivor comes to rest, {state:?}");
         assert_eq!(world.loose_count(), 1);
+    }
+
+    #[test]
+    fn a_rolling_capsule_stops_under_strong_gravity_too() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_gravity(30.0);
+        let id = world.spawn_loose(&rolling_capsule(-9.0, radius_of(CAPSULE), 2.0));
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        let travelled = state.position.x + 9.0;
+        assert!(
+            travelled <= 1.5,
+            "the capsule rolled {travelled} m at gravity 30, state {state:?}"
+        );
+        assert!(state.asleep, "the capsule rests, state {state:?}");
     }
 
     #[test]
