@@ -1904,6 +1904,21 @@ mod tests {
     }
 
     #[test]
+    fn a_capsule_spawned_before_the_floor_is_braked_to_rest() {
+        let mut world = PhysicsWorld::new();
+        let id = rolling_capsule(&mut world, 2.0);
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+        let start = read(&world, id).position;
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        let travelled = (state.position - start).length();
+        assert!(travelled <= 1.5, "rolled {travelled} m before stopping");
+        assert!(state.asleep, "the capsule rests, {state:?}");
+    }
+
+    #[test]
     fn without_gravity_nothing_is_braked() {
         let mut world = world_with_floor(&floor_mesh(0.0));
         world.set_gravity(0.0);
