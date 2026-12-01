@@ -136,3 +136,21 @@ band `EDGE_PAN_MARGIN_PX`) added only while Playing, focused and isometric, then
 ground under the focus, then the focus is raised so the eye stays `CAMERA_CLEARANCE` above
 the surface under the eye. A column that is not loaded skips its rule. Pan speed scales with
 the zoom height (`rts_height`).
+
+### 4.2 Pawn job
+
+Each tick in the isometric view, `FrameProcessor::run_pawn_job` (`flagstone/src/app/event_loop/frame_processor.rs`)
+runs the job of the pawn nobody possesses; first person runs none. It reads the character's pose,
+calls `flagstone_game::jobs::step` with the pawn, the colony's `MineMarks` and the light grid, and
+carries out the returned `JobAction`:
+
+| Action | Effect |
+|---|---|
+| `Wait` | nothing, or one zero-input character step while `pawn_settling_ticks` remain (a dig can remove the pawn's ground, so it falls to rest) |
+| `Walk { to }` | one `PhysicsController::move_character` step, steered by `jobs::steer` |
+| `Dig { block, aim }` | the pawn's mining action (the one a possessed pawn uses), yield added to `Colony::stock` rather than the pawn's inventory, then the usual block-removal event and dig cue |
+
+Every character step is followed by `set_position_yaw_pitch` on the simulation, so possession
+resumes where the pawn stands. `jobs::step` claims an unclaimed mark (`MineMarks::claim`), and a
+cancelled or removed mark drops the job and its claim. `update_hud_data` fills
+`HudData::colony_stock`, which `rts_hud` draws.

@@ -178,7 +178,8 @@ flowchart LR
 | Voxel grid, light | `flagstone_voxel::LightSystem` (owns the grid) |
 | Chunk meshes | `ChunkStore` in `flagstone_voxel`; the renderer holds its own copy as `WorldMeshes` ([rendering](rendering.md#2-world-geometry)) |
 | Actors (spheres, cubes) | `ActorStore` in `flagstone_game` |
-| Player orders (mining marks) | `Colony` in `flagstone_game::colony`, independent of any pawn; the binary holds it on `App` |
+| Player orders (mining marks) and colony stock | `Colony` in `flagstone_game::colony`, independent of any pawn; the binary holds it on `App`. A `MineMark` carries `claimed_by`, the pawn that took the order; `Colony::stock` totals what pawn jobs mined (a possessed pawn's own mining goes to its inventory). |
+| Pawn job | `Job` in `flagstone_game::jobs` (`pawn.job`): routing in `flagstone_game::routing` picks and paths to an unclaimed mark; `jobs::step` returns a `JobAction` (`Wait`, `Walk`, `Dig`) and the binary carries it out |
 | Time of day | `moho_app::GameClock`, owned by the loop and advanced after each `Game::tick` |
 | App mode | `flagstone_ui::GameState` ([input-and-state](input-and-state.md#3-gamestate)) |
 | GPU resources | `moho_renderer`; game types reach it only through `moho_render_api` ([rendering](rendering.md)) |
