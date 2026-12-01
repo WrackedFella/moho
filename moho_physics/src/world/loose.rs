@@ -43,9 +43,7 @@ impl LooseShape {
             } => ColliderBuilder::cylinder(half_height, radius),
         }
     }
-}
 
-impl LooseShape {
     /// The radius a shape rolls on; `None` for a box, which does not roll.
     fn roll_radius(self) -> Option<f32> {
         match self {
@@ -193,9 +191,9 @@ impl PhysicsWorld {
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass, half extent, half height or radius
-    /// that is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// that is not positive and finite, a friction, restitution or damping that is negative or
+    /// not finite, a position or velocity that is not finite, or a rotation that is not finite
+    /// or whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -330,13 +328,15 @@ impl PhysicsWorld {
         let mut on_ground = false;
         for &collider in self.rigid_body_set[body].colliders() {
             for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let sign = if pair.collider1 == collider {
+                // A manifold normal points from collider 1 to collider 2, so it points out of
+                // the body when the body is collider 1: flip it to point into the body.
+                let into_body_sign = if pair.collider1 == collider {
                     -1.0
                 } else {
                     1.0
                 };
                 for manifold in pair.manifolds() {
-                    let into_body = manifold.data.normal * sign;
+                    let into_body = manifold.data.normal * into_body_sign;
                     let flat = into_body.dot(up) >= min_alignment;
                     for point in &manifold.points {
                         if point.dist < -DEEP_CONTACT {
