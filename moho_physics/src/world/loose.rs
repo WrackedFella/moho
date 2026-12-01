@@ -1763,6 +1763,28 @@ mod tests {
     }
 
     #[test]
+    fn a_capsule_spawned_before_its_loose_ground_comes_to_rest_on_it() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let capsule = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.2 + CAPSULE_RADIUS + 0.05, 0.0),
+            ..rolling_capsule(0.5)
+        });
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1, 0.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(1.0, 0.1, 1.0)), 20.0)
+        });
+
+        run(&mut world, 400);
+
+        let state = read(&world, capsule);
+        assert!(
+            (state.position.y - (0.2 + CAPSULE_RADIUS)).abs() <= 0.005,
+            "the capsule stays on the box, {state:?}"
+        );
+        assert!(state.asleep, "the capsule is at rest on the box, {state:?}");
+    }
+
+    #[test]
     fn a_rolling_capsule_rests_within_the_same_distance_at_120_hz() {
         const HALF_DT: f32 = 1.0 / 120.0;
         let mut world = world_with_floor(&floor_mesh(0.0));
