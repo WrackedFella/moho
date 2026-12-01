@@ -2191,6 +2191,7 @@ impl SearchlightGame {
                     self.zoom = zoom;
                     self.save_zoom();
                 }
+                ConsoleCommand::Observer => {}
                 ConsoleCommand::HitVolumes => {
                     self.hit_volumes = !self.hit_volumes;
                     let text = if self.hit_volumes {
@@ -12595,6 +12596,396 @@ mod tests {
             .find(|placed| (*placed * grip).abs_diff_eq(hold, 1e-3))
             .expect("a placed mesh has its grip_r on the hand's hold_r");
         (rifle_at * muzzle).translation.into()
+    }
+
+    /// [`held_game`] with `boxes` standing in the arena, the player at the origin facing +Z.
+    fn observer_game(boxes: &[(Vec3, Vec3)]) -> (SearchlightGame, crate::fp_body::HeldModels) {
+        let models = held_models();
+        let mode = ArenaMode::without_waves(
+            arena_with(boxes, Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, 5)), vec![]),
+        )
+        .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        (game, models)
+    }
+
+    fn run_observer(game: &mut SearchlightGame) {
+        type_into_console(game, "observer");
+        game.command();
+    }
+
+    /// The direction the frame's camera looks along.
+    fn camera_forward(renderer: &HeldRenderer) -> Vec3 {
+        let (view, _, _) = renderer.camera.expect("a frame began");
+        view.inverse().transform_vector3(Vec3::NEG_Z)
+    }
+
+    /// The camera's eye in the last frame.
+    fn camera_eye(renderer: &HeldRenderer) -> Vec3 {
+        renderer.camera.expect("a frame began").2
+    }
+
+    /// Where a body stands that is turned by the frame's drawn yaw and on the player's feet,
+    /// with no pin under the camera.
+    fn unpinned_root(game: &SearchlightGame, renderer: &HeldRenderer) -> Affine3A {
+        let forward = camera_forward(renderer);
+        let feet = standing_floor(game.sim().character_body(), game.sim().player().position);
+        Affine3A::from_rotation_translation(Quat::from_rotation_y(forward.x.atan2(forward.z)), feet)
+    }
+
+    fn skinned_meshes_of(model: &moho_level::Model) -> usize {
+        model
+            .meshes()
+            .iter()
+            .filter(|mesh| mesh.skin.is_some())
+            .count()
+    }
+
+    /// Where `model`'s joint `name` stands in the world in `draw`.
+    fn joint_in_world(model: &moho_level::Model, draw: &HeldSkinned, name: &str) -> Affine3A {
+        let node = model
+            .nodes()
+            .iter()
+            .position(|node| node.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the body has no node {name}"));
+        let skin = &model.skins()[0];
+        let joint = skin
+            .joints
+            .iter()
+            .position(|&joint| joint == node)
+            .unwrap_or_else(|| panic!("{name} is not a joint"));
+        placement(&draw.instance)
+            * rows_to_affine(&draw.palette[joint])
+            * skin.inverse_binds[joint].inverse()
+    }
+
+    /// Whether every draw in `a` is the draw at the same place in `b`: its root and each joint.
+    fn same_draws(a: &[HeldSkinned], b: &[HeldSkinned]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| {
+                placement(&a.instance).abs_diff_eq(placement(&b.instance), 1e-4)
+                    && a.palette.len() == b.palette.len()
+                    && a.palette
+                        .iter()
+                        .zip(&b.palette)
+                        .all(|(a, b)| rows_to_affine(a).abs_diff_eq(rows_to_affine(b), 1e-4))
+            })
+    }
+
+    /// Whether `draw`'s joint palette is `animator`'s pose of `model`, joint for joint.
+    fn palette_is_pose_of(
+        model: &moho_level::Model,
+        draw: &HeldSkinned,
+        animator: &moho_level::anim::Animator,
+    ) -> bool {
+        let pose = animator.pose(model);
+        let skin = &model.skins()[0];
+        draw.palette.len() == skin.joints.len()
+            && skin
+                .joints
+                .iter()
+                .zip(&skin.inverse_binds)
+                .zip(&draw.palette)
+                .all(|((&node, inverse_bind), rows)| {
+                    rows_to_affine(rows).abs_diff_eq(pose.nodes()[node] * *inverse_bind, 1e-3)
+                })
+    }
+
+    #[test]
+    fn the_observer_command_draws_the_full_body_and_not_the_first_person_body_from_behind() {
+        let (mut game, models) = observer_game(&[]);
+        let (mut control, _) = observer_game(&[]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        settle(&mut control, &mut control_clock);
+        let (mut renderer, mut first_person) = (HeldRenderer::default(), HeldRenderer::default());
+        held_frame(&mut control, &mut first_person, 1.0);
+        let pivot = camera_eye(&first_person);
+
+        run_observer(&mut game);
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let forward = camera_forward(&renderer);
+        assert!(
+            forward.abs_diff_eq(camera_forward(&first_person), 1e-4),
+            "the camera looks where the player looks: {forward:?}"
+        );
+        let eye = camera_eye(&renderer);
+        assert!(
+            eye.abs_diff_eq(pivot - forward * 3.0, 1e-3),
+            "the eye stands 3 m behind {pivot:?} on open ground: {eye:?}"
+        );
+        let meshes = skinned_meshes_of(&models.full_body);
+        assert!(meshes > 0);
+        assert_eq!(
+            renderer.skinned.len(),
+            meshes,
+            "one skinned draw per mesh of the full body and none of the first-person body"
+        );
+        let root = unpinned_root(&game, &renderer);
+        let joints = models.full_body.skins()[0].joints.len();
+        for draw in &renderer.skinned {
+            assert!(
+                placement(&draw.instance).abs_diff_eq(root, 1e-3),
+                "the body stands at the drawn yaw and the feet, not pinned under the camera"
+            );
+            assert_eq!(draw.palette.len(), joints, "the full body's skin");
+        }
+        assert!(
+            first_person
+                .skinned
+                .iter()
+                .all(|draw| !placement(&draw.instance).abs_diff_eq(root, 1e-3)),
+            "the first-person body is pinned under the camera"
+        );
+        let hand = joint_in_world(&models.full_body, &renderer.skinned[0], "hand_r");
+        let hold = hand
+            * (models
+                .full_body
+                .node("hand_r")
+                .expect("hand_r")
+                .rest
+                .inverse()
+                * models.full_body.node("hold_r").expect("hold_r").rest);
+        let grip = models.rifle.node("grip_r").expect("grip_r").rest;
+        assert!(
+            renderer
+                .placed
+                .iter()
+                .any(|instance| (placement(instance) * grip).abs_diff_eq(hold, 1e-3)),
+            "no rifle has its grip_r on the full body's hold_r"
+        );
+    }
+
+    #[test]
+    fn the_observer_camera_backed_against_a_wall_stays_clear_of_it() {
+        let wall = [(Vec3::new(-5.0, 0.0, -1.5), Vec3::new(5.0, 4.0, -1.0))];
+        let (mut game, models) = observer_game(&wall);
+        let (mut control, _) = observer_game(&wall);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        settle(&mut control, &mut control_clock);
+        let (mut renderer, mut first_person) = (HeldRenderer::default(), HeldRenderer::default());
+        held_frame(&mut control, &mut first_person, 1.0);
+        let pivot = camera_eye(&first_person);
+
+        run_observer(&mut game);
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let eye = camera_eye(&renderer);
+        assert!(
+            eye.z >= -1.0 + 0.2 - 1e-3,
+            "the eye is at least the probe's radius off the wall: {eye:?}"
+        );
+        assert!(eye.z < pivot.z, "the eye stays behind the pivot: {eye:?}");
+        assert!(
+            (eye.distance(pivot) - 0.8).abs() < 0.02,
+            "the wall pulls the eye in to its 0.8 m of free reach: {eye:?} from {pivot:?}"
+        );
+        assert_eq!(
+            renderer.skinned.len(),
+            skinned_meshes_of(&models.full_body),
+            "the full body, as the wall is not nearer than the minimum"
+        );
+    }
+
+    #[test]
+    fn an_observer_held_at_its_minimum_draws_that_frame_in_first_person() {
+        let wall = [(Vec3::new(-5.0, 0.0, -1.0), Vec3::new(5.0, 4.0, -0.45))];
+        let (mut game, models) = observer_game(&wall);
+        let (mut control, _) = observer_game(&wall);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        settle(&mut control, &mut control_clock);
+        let (mut renderer, mut first_person) = (HeldRenderer::default(), HeldRenderer::default());
+        held_frame(&mut control, &mut first_person, 1.0);
+
+        run_observer(&mut game);
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let (view, _, _) = renderer.camera.expect("a frame began");
+        let (first_view, _, _) = first_person.camera.expect("a frame began");
+        assert!(
+            camera_eye(&renderer).abs_diff_eq(camera_eye(&first_person), 1e-4),
+            "the camera is at the eye, not in the wall: {:?}",
+            camera_eye(&renderer)
+        );
+        assert!(view.abs_diff_eq(first_view, 1e-4), "the first-person view");
+        assert_eq!(
+            renderer.skinned.len(),
+            skinned_meshes_of(&models.body),
+            "the first-person body's meshes"
+        );
+        assert!(
+            same_draws(&renderer.skinned, &first_person.skinned),
+            "the frame draws the first-person body"
+        );
+        let pivot = camera_eye(&first_person);
+        let about_face = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                yaw_delta: std::f32::consts::PI,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &about_face);
+        held_frame(&mut game, &mut renderer, 1.0);
+        assert!(
+            (camera_eye(&renderer).distance(pivot) - 3.0).abs() < 0.05,
+            "with the wall in front and open ground behind, the observer view was on: {:?}",
+            camera_eye(&renderer)
+        );
+    }
+
+    /// The commands of the observer session: walk, fire twice, then reload.
+    fn observer_script(tick: usize) -> SearchlightCommand {
+        let firing = tick == 10 || tick == 20;
+        SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: if tick < 30 { 1.0 } else { 0.0 },
+                ..moho_physics::CharacterCommand::default()
+            },
+            fire: firing,
+            fire_held: firing,
+            reload: tick == 35,
+            ..SearchlightCommand::default()
+        }
+    }
+
+    /// A game on the range with a dummy 20 m ahead, in the simple hitscan mode.
+    fn observer_range_game(models: &crate::fp_body::HeldModels) -> SearchlightGame {
+        let mut arena = (*arena_with(&[], Vec3::ZERO, &[], &[])).clone();
+        arena.dummy_spawns = vec![Vec3::new(0.0, 0.0, 20.0)];
+        let mode = ArenaMode::without_waves(
+            Arc::new(arena),
+            test_config(rifle_from(mag(30, 30)), vec![]),
+        )
+        .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        game.simple = true;
+        game
+    }
+
+    #[test]
+    fn shots_and_sim_state_match_with_the_observer_view_on_and_off() {
+        let models = held_models();
+        let mut watched = observer_range_game(&models);
+        let mut plain = observer_range_game(&models);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut plain_clock = GameClock::new(0.0, 1.0, 1.0);
+        let (mut renderer, mut plain_renderer) = (HeldRenderer::default(), HeldRenderer::default());
+        run_observer(&mut watched);
+        let (mut feedback, mut plain_feedback) = (Vec::new(), Vec::new());
+
+        for tick in 0..60 {
+            let command = observer_script(tick);
+            tick_with(&mut watched, &mut clock, &command);
+            tick_with(&mut plain, &mut plain_clock, &command);
+            feedback.extend(watched.mode.drain_feedback());
+            plain_feedback.extend(plain.mode.drain_feedback());
+            held_frame(&mut watched, &mut renderer, 1.0);
+            held_frame(&mut plain, &mut plain_renderer, 1.0);
+        }
+
+        assert!(
+            plain_feedback
+                .iter()
+                .any(|feedback| matches!(feedback, Feedback::Hit { .. })),
+            "the script never hit the dummy: {plain_feedback:?}"
+        );
+        assert_eq!(feedback, plain_feedback, "the strikes");
+        assert_eq!(watched.sim().player(), plain.sim().player());
+        assert_eq!(
+            watched.sim().player_kick().to_bits(),
+            plain.sim().player_kick().to_bits()
+        );
+        assert_eq!(watched.sim().player_lean(), plain.sim().player_lean());
+        assert!(
+            (camera_eye(&renderer).distance(camera_eye(&plain_renderer)) - 3.0).abs() < 0.05,
+            "the view really was the observer's: {:?}",
+            camera_eye(&renderer)
+        );
+    }
+
+    #[test]
+    fn the_observer_body_plays_the_player_animators_clip() {
+        let (mut game, models) = observer_game(&[]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        let walk = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..25 {
+            tick_with(&mut game, &mut clock, &walk);
+        }
+        run_observer(&mut game);
+        let mut renderer = HeldRenderer::default();
+
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let animator = game.sim().player_animator().expect("the player animates");
+        let idle = crate::fp_body::idle_animator(&models.full_body);
+        assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.full_body));
+        let root = unpinned_root(&game, &renderer);
+        for draw in &renderer.skinned {
+            assert!(
+                placement(&draw.instance).abs_diff_eq(root, 1e-3),
+                "the observer's full body stands at the drawn yaw and the feet"
+            );
+            assert!(
+                palette_is_pose_of(&models.full_body, draw, animator),
+                "the palette is not the player animator's pose"
+            );
+            assert!(
+                !palette_is_pose_of(&models.full_body, draw, &idle),
+                "the player is walking, so the body is not in its idle pose"
+            );
+        }
+    }
+
+    #[test]
+    fn running_observer_again_restores_the_first_person_camera_and_body() {
+        let (mut game, models) = observer_game(&[]);
+        let (mut control, _) = observer_game(&[]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        settle(&mut control, &mut control_clock);
+        let (mut renderer, mut first_person) = (HeldRenderer::default(), HeldRenderer::default());
+        held_frame(&mut control, &mut first_person, 1.0);
+        run_observer(&mut game);
+        held_frame(&mut game, &mut renderer, 1.0);
+        assert!(
+            (camera_eye(&renderer).distance(camera_eye(&first_person)) - 3.0).abs() < 1e-3,
+            "the observer view was on: {:?}",
+            camera_eye(&renderer)
+        );
+
+        run_observer(&mut game);
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        assert!(
+            camera_eye(&renderer).abs_diff_eq(camera_eye(&first_person), 1e-4),
+            "the camera is back at the eye: {:?}",
+            camera_eye(&renderer)
+        );
+        assert_eq!(renderer.skinned.len(), skinned_meshes_of(&models.body));
+        assert!(
+            same_draws(&renderer.skinned, &first_person.skinned),
+            "the first-person body is drawn again"
+        );
     }
 
     /// [`held_game`] with the shipped crouch and prone legs.

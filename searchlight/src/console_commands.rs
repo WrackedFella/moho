@@ -24,6 +24,8 @@ pub enum ConsoleCommand {
     HeadBob(HeadBobArg),
     /// Show or hide the outlines of every character's hit volumes.
     HitVolumes,
+    /// Switch between the first-person view and a view of the player's own body from behind.
+    Observer,
     /// Set how much a held Aim magnifies the view.
     Zoom(Magnification),
 }
@@ -719,5 +721,35 @@ mod tests {
             lines.iter().any(|line| line.starts_with("  hitvolumes - ")),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn observer_takes_no_arguments() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("observer");
+        let queued = (console.take_commands(), last_line(&console));
+        console.submit("observer");
+        let again = console.take_commands();
+        for line in ["observer 1", "observer on", "observer off now"] {
+            console.submit(line);
+
+            assert_eq!(
+                (console.take_commands(), last_line(&console)),
+                (vec![], "Usage: observer".to_owned()),
+                "{line}"
+            );
+        }
+        console.submit("help");
+
+        assert_eq!(
+            queued,
+            (vec![ConsoleCommand::Observer], "> observer".to_owned()),
+            "a bare observer queues the toggle and prints nothing itself"
+        );
+        assert_eq!(again, vec![ConsoleCommand::Observer]);
+        let lines = printed(&console);
+        let expected = "  observer - watch your own body from behind (test tool)".to_owned();
+        assert!(lines.contains(&expected), "{lines:?}");
     }
 }

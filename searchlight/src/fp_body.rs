@@ -246,6 +246,18 @@ pub fn frame_pose(
     FramePose { root, nodes }
 }
 
+/// Stub: the pitched and leaned nodes of [`frame_pose`], before the pin.
+#[cfg(test)]
+pub(crate) fn drawn_nodes(
+    _model: &Model,
+    _animator: &Animator,
+    _drawn: &Drawn,
+    _held: &HeldBodyTuning,
+    _lean: &LeanTuning,
+) -> Vec<Affine3A> {
+    Vec::new()
+}
+
 /// The unit view direction at `yaw` and `pitch` (positive up); the body faces +Z at yaw 0.
 fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
     Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch) * Vec3::Z
@@ -1163,6 +1175,45 @@ mod tests {
             eye: Vec3::new(1.0, 1.63, 2.0),
             feet: Vec3::new(1.0, 0.0, 2.0),
             lean: lean_toward(LeanSide::Right, 10.0),
+        }
+    }
+
+    #[test]
+    fn frame_pose_is_unchanged_by_the_drawn_nodes_split() {
+        let model = load(PLAYER_BODY);
+        let mut animator = animator(&model);
+        animator.set_aim_pitch(0.1);
+        for drawn in [busy(), drawn(-1.2, Lean::default())] {
+            let mut pitched = animator.clone();
+            pitched.set_aim_pitch(body_pitch(drawn.pitch, &held()));
+            let unleaned = pitched.pose(&model);
+
+            let nodes = drawn_nodes(&model, &animator, &drawn, &held(), &lean_tuning());
+            let pose = posed(&model, &animator, &drawn);
+
+            assert_eq!(nodes.len(), model.nodes().len(), "one transform per node");
+            assert_eq!(pose.nodes().len(), nodes.len());
+            for (i, (got, want)) in pose.nodes().iter().zip(&nodes).enumerate() {
+                assert!(got.abs_diff_eq(*want, 1e-6), "node {i} of {drawn:?}");
+            }
+            let pelvis = node(&model, "pelvis");
+            let spine = node(&model, "spine_01");
+            let head = node(&model, "head");
+            assert!(
+                nodes[pelvis].abs_diff_eq(unleaned.nodes()[pelvis], 1e-6),
+                "the pelvis keeps the pitched pose"
+            );
+            assert_eq!(
+                nodes[spine].abs_diff_eq(unleaned.nodes()[spine], 1e-4),
+                drawn.lean.amount() == 0.0,
+                "the lean moves the upper body and only then"
+            );
+            let standing =
+                Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
+            let at = standing.transform_point3(nodes[head].translation.into());
+            let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), &held());
+            let root = Affine3A::from_translation(pin_offset(at, spot)) * standing;
+            assert!(pose.root().abs_diff_eq(root, 1e-5), "the pin of {drawn:?}");
         }
     }
 
