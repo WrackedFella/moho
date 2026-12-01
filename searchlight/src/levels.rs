@@ -291,8 +291,11 @@ mod tests {
             .next()
             .expect("the shipped start kit names a round");
         let mut flight = searchlight_rules::Flight::fired(Vec3::ZERO, Vec3::Z, &ballistics);
+        let mut steps = 0;
         while !flight.is_spent() {
+            assert!(steps < 600, "the round is not spent after {steps} steps");
             flight = flight.step(&ballistics, 0.0, crate::test_support::DT);
+            steps += 1;
         }
         let range = flight.position.z;
         let (_, markers) = shipped("proving_ground.glb");

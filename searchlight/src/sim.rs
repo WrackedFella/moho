@@ -2461,45 +2461,22 @@ mod tests {
         let mut sim = SearchlightSim::with_start(arena, standing_still_config(), Start::Empty);
         sim.spawn_enemy(0, Grade::Veteran)
             .expect("the marker is free");
-        let centre = sim.enemy_state(0).expect("the enemy spawned").position;
-        let radius = sim.enemy.near_miss_radius;
         let shot = fire_past_enemy(&sim, ENEMY, 0.8);
 
-        let mut under_fire_at = None;
-        let mut from = None;
-        for tick in 0..20 {
+        let mut under_fire = Vec::new();
+        for tick in 0..8 {
             let command = if tick == 0 { shot } else { idle() };
             sim.tick(&command, DT);
             sim.drain_feedback();
-            if under_fire_at.is_none() && sim.targets[0].under_fire.is_some() {
-                under_fire_at = Some(tick);
-                from = sim.targets[0].under_fire;
-            }
-            if tick == 0 {
-                assert_eq!(
-                    sim.targets[0].under_fire, None,
-                    "put under fire on the tick the round was fired"
-                );
-            }
+            under_fire.push(sim.targets[0].under_fire);
         }
 
-        // The tick of the step whose segment first comes within the radius of the enemy.
-        let player = sim.player();
-        let round = test_round();
-        let direction = Vec3::new(player.yaw.sin(), 0.0, player.yaw.cos());
-        let mut flight = Flight::fired(player.eye_position(), direction, &round);
-        let mut passing_tick = 0;
-        for step in 1..20 {
-            let next = flight.step(&round, STANDARD_GRAVITY, DT);
-            if crate::shot::passes_within(flight.position, next.position, centre, radius) {
-                passing_tick = step;
-                break;
-            }
-            flight = next;
-        }
-        assert!(passing_tick > 0, "the round never passed the enemy");
-        assert_eq!(under_fire_at, Some(passing_tick));
-        assert_eq!(from, Some(player.position));
+        // At 940 m/s losing 1/60 of its speed a step, the round covers 15.41, 15.15, 14.90 and
+        // 14.65 m on steps 1 to 4: 15.4, 30.6, 45.5 and 60.1 m from the muzzle. The enemy is
+        // 60 m out, so the fourth step, on tick 4, is the first to pass within 1.5 m of it.
+        let mut expected = vec![None; 8];
+        expected[4] = Some(sim.player().position);
+        assert_eq!(under_fire, expected);
     }
 
     #[test]
@@ -2694,13 +2671,67 @@ mod tests {
 
         assert_eq!(in_flight, 1, "the round flies after the tick it was fired");
         assert!(sim.rounds_in_flight().is_empty());
-        // 100 m of margin past the spawns at 15 m a tick: gone on the seventh step.
-        assert!(
-            (7..=10).contains(&ticks.len()),
+        // The player and dummy stand at z = 0 and 8, so the box ends 100 m behind the player.
+        // Steps of 15.41, 15.15, 14.90, 14.65, 14.41, 14.17 and 13.93 m reach 15.4, 30.6, 45.5,
+        // 60.1, 74.5, 88.7 and 102.6 m: the round leaves on step 7, tick 7, after eight ticks.
+        assert_eq!(
+            ticks.len(),
+            8,
             "the round was in the air for {} ticks",
             ticks.len()
         );
         assert!(!ticks.iter().flatten().any(is_hit), "{ticks:?}");
+    }
+
+    #[test]
+    fn under_simple_a_dummy_150_m_away_is_hit_on_the_firing_tick() {
+        let mut sim = range_sim(aimed_at(BodyPart::Torso, test_round()), 150.0);
+        let shot = SearchlightCommand {
+            fire: true,
+            simple: true,
+            ..SearchlightCommand::default()
+        };
+
+        let ticks = run(&mut sim, &[shot]);
+
+        let (tick, target, part, _) = first_hit(&ticks);
+        assert_eq!((tick, target, part), (0, 0, BodyPart::Torso));
+        assert!(sim.rounds_in_flight().is_empty());
+    }
+
+    #[test]
+    fn a_round_that_goes_spent_inside_the_bounds_is_gone_with_no_hit() {
+        // 150 m/s losing half its speed a step is 75 m/s after the first step, below the
+        // 100 m/s minimum, and would crawl on to the dummy 2 m away if it were kept.
+        let config = aimed_at(BodyPart::Torso, ball(150.0, 30.0));
+        let mut sim = range_sim(config, 2.0);
+
+        sim.tick(&pull(), DT);
+        let in_flight = sim.rounds_in_flight().len();
+        let mut ticks = vec![sim.drain_feedback()];
+        ticks.extend(run_until_settled(&mut sim, &[]));
+
+        assert_eq!(in_flight, 1, "the round flies after the tick it was fired");
+        assert!(sim.rounds_in_flight().is_empty());
+        assert_eq!(ticks.len(), 2, "gone on its first step: {ticks:?}");
+        assert!(!ticks.iter().flatten().any(is_hit), "{ticks:?}");
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
+    }
+
+    #[test]
+    fn nothing_steps_while_the_player_is_dead() {
+        let mut sim = range_sim(aimed_at(BodyPart::Torso, test_round()), 60.0);
+        sim.tick(&pull(), DT);
+        let in_flight = sim.rounds_in_flight().len();
+        sim.drain_feedback();
+        sim.kill_player();
+
+        let ticks = run(&mut sim, &[idle(); 10]);
+
+        assert_eq!(in_flight, 1, "the round flies after the tick it was fired");
+        assert_eq!(sim.rounds_in_flight().len(), in_flight);
+        assert!(!ticks.iter().flatten().any(is_hit), "{ticks:?}");
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
     }
 
     #[test]

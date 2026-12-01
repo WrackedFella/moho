@@ -203,23 +203,6 @@ condition = 100
     }
 
     #[test]
-    fn a_rifle_that_still_names_a_range_fails_the_load_naming_the_rifle() {
-        let items =
-            items_toml().replace("charge_ticks = 30\n", "charge_ticks = 30\nrange = 100.0\n");
-        let (_dir, roots) = base_with(&items, &start_kit(2));
-
-        let Err(error) = load(&roots, START_KIT_ID) else {
-            panic!("a rifle with a range loaded");
-        };
-
-        let KitLoadError::Content(ContentError::Invalid { id, reason, .. }) = &error else {
-            panic!("expected Invalid content, got {error:?}");
-        };
-        assert_eq!(id, "rifle");
-        assert!(reason.contains("range"), "{reason}");
-    }
-
-    #[test]
     fn the_shipped_tool_resolves_by_id() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
 

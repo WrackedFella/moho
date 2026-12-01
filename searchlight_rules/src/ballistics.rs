@@ -161,6 +161,24 @@ mod tests {
     }
 
     #[test]
+    fn a_step_with_drag_takes_one_minus_drag_times_dt_of_the_speed() {
+        let ballistics = ball(940.0, 1.0);
+        let flight = Flight::fired(Vec3::ZERO, Vec3::Z, &ballistics);
+
+        let next = flight.step(&ballistics, 0.0, DT);
+
+        // 940 * 59 / 60: not the 940 * e^(-1/60) = 924.43 of an exponential decay.
+        assert!(
+            (next.velocity.z - 924.3333).abs() < 1e-3,
+            "{}",
+            next.velocity
+        );
+        assert_eq!(next.velocity.x, 0.0);
+        assert_eq!(next.velocity.y, 0.0);
+        assert_eq!(next.position, flight.position + next.velocity * DT);
+    }
+
+    #[test]
     fn gravity_changes_only_the_vertical_velocity() {
         let ballistics = ball(940.0, 0.0);
         let flight = Flight::fired(Vec3::ZERO, Vec3::new(1.0, 0.5, 2.0), &ballistics);

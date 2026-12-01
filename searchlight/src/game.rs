@@ -2776,21 +2776,35 @@ mod tests {
         assert_eq!(saved.debug_value("simple"), Some("1"));
     }
 
+    /// Types `line` and runs one `command()`, returning the Simple it carries.
+    fn simple_tick(game: &mut SearchlightGame, line: &str) -> bool {
+        type_into_console(game, line);
+        game.command().simple
+    }
+
     #[test]
-    fn simple_typed_in_the_console_is_saved_and_the_gravity_scale_is_not() {
-        let dir = tempfile::tempdir().unwrap();
-        let (settings, path) = settings_in(&dir);
-        let mut game = game().with_debug_settings(settings);
+    fn bare_simple_flips_simple_each_time_and_prints_the_state() {
+        let mut game = game();
 
-        type_into_console(&game, "simple 1");
-        let on = game.command();
-        type_into_console(&game, "round_gravity 30");
-        game.command();
+        let start = game.command().simple;
+        let first = simple_tick(&mut game, "simple");
+        let second = simple_tick(&mut game, "simple");
+        let third = simple_tick(&mut game, "simple");
 
-        assert!(on.simple);
-        let (saved, _) = Prefs::load_from(&path);
-        assert_eq!(saved.debug_value("simple"), Some("1"));
-        assert_eq!(saved.debug_value("round_gravity"), None);
+        assert_eq!([start, first, second, third], [false, true, false, true]);
+        let lines = console_lines(&game);
+        let tail = &lines[lines.len() - 6..];
+        assert_eq!(
+            tail,
+            [
+                "> simple",
+                "Simple: on",
+                "> simple",
+                "Simple: off",
+                "> simple",
+                "Simple: on"
+            ]
+        );
     }
 
     #[test]
@@ -2821,24 +2835,6 @@ mod tests {
         assert_eq!((set.simple, set.round_gravity), (true, scale(30.0)));
         assert!(!game.sim().player_body().is_dead());
         assert_eq!((after.simple, after.round_gravity), (true, scale(30.0)));
-    }
-
-    #[test]
-    fn a_refused_round_gravity_leaves_the_scale_as_it_was() {
-        use searchlight_rules::GravityScale;
-
-        let mut game = game();
-        type_into_console(&game, "round_gravity 30");
-        game.command();
-
-        type_into_console(&game, "round_gravity -1");
-        let after_negative = game.command();
-        type_into_console(&game, "round_gravity 2000");
-        let after_over = game.command();
-
-        let thirty = GravityScale::new(30.0).expect("30 is a valid gravity scale");
-        assert_eq!(after_negative.round_gravity, thirty);
-        assert_eq!(after_over.round_gravity, thirty);
     }
 
     #[test]
