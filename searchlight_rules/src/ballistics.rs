@@ -327,6 +327,20 @@ mod tests {
     }
 
     #[test]
+    fn a_gravity_scale_writes_its_number_and_converts_back_to_it() {
+        let scale = GravityScale::new(7.5).expect("in range");
+
+        let written = serde_json::to_value(scale).expect("a scale serialises");
+
+        assert_eq!(written, json!(7.5));
+        assert_eq!(f32::from(scale), 7.5);
+        assert_eq!(
+            serde_json::from_value::<GravityScale>(written).expect("reads back"),
+            scale
+        );
+    }
+
+    #[test]
     fn a_gravity_scale_reads_through_the_same_check_as_new() {
         let thirty: GravityScale = serde_json::from_value(json!(30.0)).expect("30 is valid");
         let negative = serde_json::from_value::<GravityScale>(json!(-1.0));
