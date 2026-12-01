@@ -255,6 +255,38 @@ mod tests {
     }
 
     #[test]
+    fn keys_after_a_conflict_prompt_change_nothing_and_keep_the_pending_binding() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Sprint holds Shift
+        let no_change = |_, _| panic!("no binding may change while the prompt is open");
+        handler.start_listening(0);
+        handler.capture_modifier_if_listening(2, &bindings, |_, _| {});
+
+        let ordinary = handler.apply_key_while_listening(Key::Q, &bindings, no_change);
+        let release = handler.capture_modifier_if_listening(0, &bindings, no_change);
+        let alt = handler.capture_modifier_if_listening(4, &bindings, no_change);
+
+        assert!(!ordinary);
+        assert!(!release);
+        assert!(!alt);
+        assert!(!handler.is_listening());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Sprint".to_string(), "Shift".to_string()))
+        );
+        let mut applied = vec![];
+        handler.apply_pending(&bindings, |action, b| applied.push((action, b)));
+        assert!(applied.contains(&(
+            StrategyAction::MoveForward,
+            vec![
+                Binding::key(Key::Shift),
+                Binding::pad(PadInput::Stick(Stick::LeftStick, StickDir::Up))
+            ]
+        )));
+        assert_eq!(applied.len(), 2);
+    }
+
+    #[test]
     fn take_conflict_modal_returns_holder_name_then_key_description() {
         let mut handler = KeybindCaptureHandler::new();
         let bindings = registry();
