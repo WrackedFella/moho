@@ -4269,4 +4269,50 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        let mut app = crate::app::cut_caps::tests::ground_app();
+        app.game_state = GameState::Playing;
+        app.simulation.set_camera_mode(CameraMode::Isometric);
+        let spawn = glam::Vec3::new(8.5, 29.2, 8.5);
+        app.simulation.set_position_yaw_pitch(spawn, 0.0, 0.0);
+        app.physics.step(1.0 / 60.0);
+        app.physics.spawn_player(spawn);
+        // Possessed, the pawn settles onto the ground; the possess key then hands it back.
+        app.simulation.set_camera_mode(CameraMode::FirstPerson);
+        for _ in 0..90 {
+            step_once(&mut app);
+        }
+        tap_possess(&mut app);
+        step_once(&mut app);
+        assert_eq!(app.simulation.camera_mode(), CameraMode::Isometric);
+        let spawn = app.simulation.position();
+        app.colony.marks.toggle([24, 27, 8]);
+        for _ in 0..60 {
+            step_once(&mut app);
+        }
+        let walked_to = app.simulation.position();
+        let (walked_yaw, _) = app.simulation.yaw_pitch();
+        let away = glam::Vec2::new(walked_to.x - spawn.x, walked_to.z - spawn.z).length();
+        assert!(
+            away > 1.5,
+            "setup: the pawn walked {away} m toward the mark"
+        );
+
+        tap_possess(&mut app);
+        step_once(&mut app);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let (resumed_yaw, _) = app.simulation.yaw_pitch();
+        assert!(
+            app.simulation.position().distance(walked_to) < 0.15,
+            "resumes at {}, the pawn stood at {walked_to}",
+            app.simulation.position()
+        );
+        assert!(
+            (resumed_yaw - walked_yaw).abs() < 1e-3,
+            "faces {resumed_yaw}, the pawn faced {walked_yaw}"
+        );
+    }
 }

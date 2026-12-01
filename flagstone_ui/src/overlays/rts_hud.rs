@@ -469,6 +469,51 @@ mod tests {
         assert!(!drawn.contains(&"Strategy".to_string()), "{drawn:?}");
     }
 
+    fn stock_data(is_fps_mode: bool, stock: &[(u32, u32)]) -> HudData {
+        HudData {
+            is_fps_mode,
+            colony_stock: stock.to_vec(),
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let drawn = drawn_texts(&stock_data(false, &[(1, 3), (7, 12)]));
+        let after_one_more = drawn_texts(&stock_data(false, &[(1, 4), (7, 12)]));
+        let empty = drawn_texts(&stock_data(false, &[]));
+
+        let at = |texts: &[String], label: &str| texts.iter().position(|t| t == label);
+        assert!(at(&drawn, "R1 ×3").is_some(), "{drawn:?}");
+        assert!(at(&drawn, "R7 ×12").is_some(), "{drawn:?}");
+        assert!(
+            at(&drawn, "R1 ×3") < at(&drawn, "R7 ×12"),
+            "listed in resource order: {drawn:?}"
+        );
+        assert!(at(&after_one_more, "R1 ×4").is_some(), "{after_one_more:?}");
+        assert!(at(&after_one_more, "R1 ×3").is_none(), "{after_one_more:?}");
+        assert!(
+            !empty.iter().any(|t| t.starts_with('R')),
+            "no totals, no rows: {empty:?}"
+        );
+    }
+
+    #[test]
+    fn no_totals_in_first_person() {
+        let in_strategy = drawn_texts(&stock_data(false, &[(1, 3)]));
+
+        let in_first_person = drawn_texts(&stock_data(true, &[(1, 3)]));
+
+        assert!(
+            in_strategy.contains(&"R1 ×3".to_string()),
+            "the totals show in strategy: {in_strategy:?}"
+        );
+        assert!(
+            !in_first_person.contains(&"R1 ×3".to_string()),
+            "{in_first_person:?}"
+        );
+    }
+
     fn pawn_panel(tool: Option<&str>, carried: &[(&str, u32)]) -> Option<SelectionHud> {
         Some(SelectionHud {
             title: "Pawn".to_owned(),

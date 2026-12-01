@@ -31,6 +31,13 @@ const DEFAULT_POINT_LIGHT_RANGE: f32 = 20.0;
 /// Console markers' colour: translucent amber, linear RGBA with straight alpha.
 const MARKER_COLOR: [f32; 4] = [1.0, 0.55, 0.0, 0.35];
 
+/// Announces a block a pawn's job dug: the mark on it drops now, `BlockRemoved` and the dirty
+/// chunks are published as for the player's mining, and the dig cue plays at the block's
+/// centre. Shared by every digger that publishes its removals.
+pub(crate) fn publish_pawn_dig(_app: &mut App, _outcome: flagstone_game::pawn::MineOutcome) {
+    todo!("SG-F4-03: publish a pawn's dig")
+}
+
 /// Handles processing of all event types
 pub struct EventProcessor;
 
@@ -1720,5 +1727,93 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        let yields = [
+            None,
+            Some(flagstone_game::inventory::ResourceYield {
+                resource_id: 7,
+                amount: 1,
+            }),
+        ];
+
+        for yield_ in yields {
+            let mut app = App::headless();
+            // Local x 0 of chunk (1, 4, 0): its removal remeshes the negative-x neighbour too.
+            let block = flagstone_voxel::BlockPos::new(16, 70, 3);
+            app.colony.marks.toggle(block.to_array());
+            app.colony.marks.toggle([4, 70, 3]);
+            let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let dirty = std::sync::Arc::new(std::sync::Mutex::new(HashSet::new()));
+            let removed_sink = std::sync::Arc::clone(&removed);
+            let dirty_sink = std::sync::Arc::clone(&dirty);
+            app.event_bus.subscribe(move |e: &WorldEvent| match e {
+                WorldEvent::BlockRemoved { position, .. } => {
+                    removed_sink.lock().unwrap().push(*position);
+                }
+                WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                    dirty_sink.lock().unwrap().insert(*chunk_pos);
+                }
+                _ => {}
+            });
+            let _ = app.audio_event_rx.try_iter().count();
+            let outcome = flagstone_game::pawn::MineOutcome {
+                block_pos: block,
+                old_material_id: 1,
+                distance: 3.0,
+                yield_,
+            };
+
+            publish_pawn_dig(&mut app, outcome);
+
+            app.event_bus.process_deferred();
+            let cues: Vec<_> = app
+                .audio_event_rx
+                .try_iter()
+                .filter_map(|event| match event {
+                    AudioEvent::PlaySoundAt {
+                        path,
+                        volume,
+                        position,
+                    } => Some((path, volume, position)),
+                    _ => None,
+                })
+                .collect();
+            let marked: Vec<_> = app.colony.marks.iter().map(|(pos, _)| pos).collect();
+            assert_eq!(*removed.lock().unwrap(), vec![block], "yield {yield_:?}");
+            let expected_dirty: HashSet<glam::IVec3> =
+                [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
+                    .into_iter()
+                    .collect();
+            assert_eq!(*dirty.lock().unwrap(), expected_dirty, "yield {yield_:?}");
+            assert_eq!(
+                marked,
+                [[4, 70, 3]],
+                "the mark drops with the removal, before any world event is processed"
+            );
+            assert_eq!(cues.len(), 1, "one cue per dig: {cues:?}");
+            assert_eq!(std::path::Path::new(&cues[0].0), dig_asset_path().as_path());
+            assert!(cues[0].1 > 0.0, "audible: {cues:?}");
+            assert_eq!(
+                cues[0].2,
+                glam::Vec3::new(16.5, 70.5, 3.5),
+                "at the block's centre"
+            );
+        }
     }
 }
