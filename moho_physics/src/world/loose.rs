@@ -58,7 +58,45 @@ pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 
 /// Contact depth, m, past which a body is being pushed out of another and is not braked, so
 /// the brake never freezes an overlap.
+///
+/// 7 mm because the manifold depth of a capsule rolling on a surface sits near g·dt², 5 mm at
+/// gravity 18 and 60 Hz (5.8 mm on a loose box), and a smaller limit would take a rolling body
+/// for one being pushed apart.
 const DEEP_CONTACT: f32 = 0.007;
+
+/// `value` moved toward zero by `amount`, stopping at zero.
+fn cut_toward_zero(value: f32, amount: f32) -> f32 {
+    value.signum() * (value.abs() - amount).max(0.0)
+}
+
+/// The velocities of a rolling body after one brake tick that removes `linear_cut` m/s.
+///
+/// Two cuts keep `v = ωr`, so the body keeps rolling while it slows and both reach zero
+/// together:
+/// - the spin cut takes `linear_cut / radius` rad/s off the spin about the shape's `axis`;
+/// - the roll cut takes `linear_cut` m/s off the travel along `axis × up`, skipped when the
+///   axis is parallel to `up` (a standing cylinder has no rolling direction).
+///
+/// Travel along the axis and up, and spin about any other axis, are left alone, so a shape
+/// tipping over an edge, falling or bouncing is not braked.
+fn braked_velocity(
+    linvel: Vec3,
+    angvel: Vec3,
+    axis: Vec3,
+    up: Vec3,
+    radius: f32,
+    linear_cut: f32,
+) -> (Vec3, Vec3) {
+    let spin = angvel.dot(axis);
+    let angular = angvel + axis * (cut_toward_zero(spin, linear_cut / radius) - spin);
+
+    let mut linear = linvel;
+    if let Some(roll) = axis.cross(up).try_normalize() {
+        let along = linear.dot(roll);
+        linear += roll * (cut_toward_zero(along, linear_cut) - along);
+    }
+    (linear, angular)
+}
 
 /// A loose object's engine-side record.
 pub(super) struct Loose {
@@ -188,9 +226,9 @@ impl PhysicsWorld {
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass, half extent, half height or radius
-    /// that is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// that is not positive and finite, a friction, restitution or damping that is negative or
+    /// not finite, a position or velocity that is not finite, or a rotation that is not finite
+    /// or whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -262,17 +300,8 @@ impl PhysicsWorld {
                 continue;
             }
             let axis = body.rotation() * Vec3::Y;
-            let spin = body.angvel();
-            let spin_along = spin.dot(axis);
-            let spin_cut = spin_along.signum() * (spin_along.abs() - decel * dt / radius).max(0.0);
-            let angular = spin + axis * (spin_cut - spin_along);
-
-            let mut linear = body.linvel();
-            if let Some(roll) = axis.cross(up).try_normalize() {
-                let along = linear.dot(roll);
-                let cut = along.signum() * (along.abs() - decel * dt).max(0.0);
-                linear += roll * (cut - along);
-            }
+            let (linear, angular) =
+                braked_velocity(body.linvel(), body.angvel(), axis, up, radius, decel * dt);
             braked.push((loose.body, linear, angular));
         }
         for (handle, linear, angular) in braked {
