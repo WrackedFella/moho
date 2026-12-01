@@ -28,6 +28,9 @@ use crate::tuning::SHIPPED_BODY;
 /// off a wall.
 const LEAN_CLEARANCE: f32 = 0.15;
 
+/// How far the player reaches to use a control, in metres.
+pub const USE_REACH: f32 = 2.0;
+
 /// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
 /// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
 pub const STAND_HEIGHT: f32 = SHIPPED_BODY.standing.hull.length / 2.0;
@@ -856,6 +859,13 @@ impl SearchlightSim {
         state.eye_position() + lean_offset(state.yaw, self.lean.shift(&self.lean_tuning))
     }
 
+    /// The control the player looks at and can reach, as the index in the arena's controls: the
+    /// first surface along the view from the leaned eye, within [`USE_REACH`], is that control's.
+    /// `None` while the player is dead.
+    pub fn control_in_reach(&self) -> Option<u16> {
+        None
+    }
+
     /// How far the player leans after the last tick.
     pub fn player_lean(&self) -> Lean {
         self.lean
@@ -1071,7 +1081,9 @@ mod tests {
     fn part_of(volume: &HitVolume) -> BodyPart {
         match SurfaceTag::try_from(volume.tag).expect("a body volume carries a body tag") {
             SurfaceTag::Part { part, .. } | SurfaceTag::Player(part) => part,
-            other @ SurfaceTag::World => panic!("not a body part: {other:?}"),
+            other @ (SurfaceTag::World | SurfaceTag::Control(_)) => {
+                panic!("not a body part: {other:?}")
+            }
         }
     }
 
@@ -2337,6 +2349,125 @@ mod tests {
 
             assert_eq!(sim.kills(), 1);
         }
+    }
+
+    /// A sim whose player stands at the origin facing +Z in a 60 m arena holding `boxes` and a
+    /// control post on each of `controls`.
+    fn control_sim(boxes: &[(Vec3, Vec3)], controls: &[Vec3]) -> SearchlightSim {
+        let arena = crate::test_support::arena_with_controls(boxes, Vec3::ZERO, &[], &[], controls);
+        SearchlightSim::with_start(arena, test_config(rifle_with(5), vec![]), Start::Empty)
+    }
+
+    /// Turns the view of `sim` by `yaw` and `pitch` radians in one tick.
+    fn turn(sim: &mut SearchlightSim, yaw: f32, pitch: f32) {
+        sim.tick(&crate::test_support::look_command(yaw, pitch), DT);
+    }
+
+    /// A post at `z` m ahead, looked at from the origin.
+    fn looking_at_a_post_ahead(z: f32) -> SearchlightSim {
+        let mut sim = control_sim(&[], &[Vec3::new(0.0, 0.0, z)]);
+        turn(&mut sim, 0.0, crate::test_support::LOOK_AT_POST);
+        sim
+    }
+
+    #[test]
+    fn a_control_in_view_and_reach_is_found() {
+        let post_ahead = crate::test_support::POST_AHEAD;
+        let off_to_the_left = Vec3::new(-3.0, 0.0, 1.5);
+        let mut sim = control_sim(&[], &[off_to_the_left, post_ahead]);
+
+        turn(&mut sim, 0.0, crate::test_support::LOOK_AT_POST);
+
+        assert_eq!(sim.control_in_reach(), Some(1));
+    }
+
+    #[test]
+    fn a_control_out_of_view_is_not_found() {
+        let looks_away = [
+            (
+                "turns aside",
+                crate::test_support::look_command(FRAC_PI_2, 0.0),
+            ),
+            (
+                "looks up over it",
+                crate::test_support::look_command(0.0, 0.5),
+            ),
+        ];
+
+        for (how, command) in looks_away {
+            let mut sim = looking_at_a_post_ahead(1.5);
+            let before = sim.control_in_reach();
+
+            sim.tick(&command, DT);
+
+            assert_eq!(before, Some(0), "{how}: it was in view first");
+            assert_eq!(sim.control_in_reach(), None, "{how}");
+        }
+    }
+
+    #[test]
+    fn a_control_beyond_reach_is_not_found() {
+        let near = looking_at_a_post_ahead(1.5);
+        let far = looking_at_a_post_ahead(2.8);
+
+        assert_eq!(USE_REACH, 2.0);
+        assert_eq!(near.control_in_reach(), Some(0));
+        assert_eq!(
+            far.control_in_reach(),
+            None,
+            "the far post is struck 2.96 m out"
+        );
+    }
+
+    #[test]
+    fn a_control_is_found_just_inside_reach_and_not_just_outside() {
+        let inside = looking_at_a_post_ahead(1.911);
+        let outside = looking_at_a_post_ahead(1.999);
+
+        assert_eq!(inside.control_in_reach(), Some(0), "struck 1.95 m out");
+        assert_eq!(outside.control_in_reach(), None, "struck 2.05 m out");
+    }
+
+    #[test]
+    fn a_control_behind_a_wall_is_not_found() {
+        let wall = (Vec3::new(-2.0, 0.0, 0.6), Vec3::new(2.0, 3.0, 0.8));
+        let mut open = control_sim(&[], &[crate::test_support::POST_AHEAD]);
+        let mut walled = control_sim(&[wall], &[crate::test_support::POST_AHEAD]);
+
+        turn(&mut open, 0.0, crate::test_support::LOOK_AT_POST);
+        turn(&mut walled, 0.0, crate::test_support::LOOK_AT_POST);
+
+        assert_eq!(open.control_in_reach(), Some(0), "the post is in reach");
+        assert_eq!(walled.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_control_is_not_found_while_the_player_is_dead() {
+        let mut sim = looking_at_a_post_ahead(1.5);
+        let alive = sim.control_in_reach();
+
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+
+        assert_eq!(alive, Some(0));
+        assert_eq!(sim.control_in_reach(), None);
+    }
+
+    #[test]
+    fn a_shot_at_a_control_damages_nothing() {
+        let mut sim = looking_at_a_post_ahead(1.5);
+        let in_sight = sim.control_in_reach();
+
+        sim.tick(&pull(), DT);
+        let feedback = sim.drain_feedback();
+
+        assert_eq!(in_sight, Some(0));
+        assert!(feedback.contains(&Feedback::Fired), "{feedback:?}");
+        assert!(
+            !feedback.iter().any(|f| matches!(f, Feedback::Hit { .. })),
+            "{feedback:?}"
+        );
+        assert_eq!(sim.kills(), 0);
     }
 }
 

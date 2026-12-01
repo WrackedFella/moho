@@ -3349,6 +3349,157 @@ mod tests {
         assert!(restart.restart, "F8 restarts once playing again");
         assert!(!ctx.exit_requested());
     }
+
+    /// A game on the playing screen whose player faces +Z in an arena with no enemy marker and
+    /// the next-wave button 1.5 m ahead.
+    fn button_game() -> SearchlightGame {
+        let arena = crate::test_support::arena_with_controls(
+            &[],
+            Vec3::ZERO,
+            &[],
+            &[],
+            &[crate::test_support::POST_AHEAD],
+        );
+        let mode = ArenaMode::new(
+            arena,
+            test_config(rifle_from(mag(30, 30)), vec![]),
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+    }
+
+    /// Turns the view of `game` by `yaw` and `pitch` radians in one tick.
+    fn turn(game: &mut SearchlightGame, yaw: f32, pitch: f32) {
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        tick_with(
+            game,
+            &mut clock,
+            &crate::test_support::look_command(yaw, pitch),
+        );
+    }
+
+    fn look_at_the_button(game: &mut SearchlightGame) {
+        turn(game, 0.0, crate::test_support::LOOK_AT_POST);
+    }
+
+    fn frame_without_a_renderer(game: &mut SearchlightGame) {
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(TICK, &clock, None, None);
+        game.frame(&mut ctx, 0.5);
+    }
+
+    /// The vertices the shell paints for the frame just run; painting clears the frame's texts.
+    fn shell_vertices(game: &SearchlightGame) -> usize {
+        game.stage.shell().ui_frame([1280, 720]).map_or(0, |frame| {
+            frame.meshes.iter().map(|mesh| mesh.vertices.len()).sum()
+        })
+    }
+
+    /// The vertices a shell with nothing else to show paints for the one line `text`.
+    fn vertices_of_text(text: &str) -> usize {
+        use moho_ui_shell::{Anchor, ScreenText};
+
+        let mut shell = UiShell::<ConsoleCommand, MenuAction>::new(
+            console_commands::console(&BTreeMap::new()).0,
+        );
+        shell
+            .set_texts(vec![ScreenText {
+                text: text.to_owned(),
+                anchor: Anchor::Bottom,
+                offset: [0.0, -120.0],
+                size: 20.0,
+                color: [255; 4],
+            }])
+            .expect("a valid text");
+        shell.ui_frame([1280, 720]).map_or(0, |frame| {
+            frame.meshes.iter().map(|mesh| mesh.vertices.len()).sum()
+        })
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = button_game();
+        look_at_the_button(&mut game);
+
+        frame_without_a_renderer(&mut game);
+        let shown = shell_vertices(&game);
+
+        let expected = vertices_of_text("[F] Next wave");
+        assert!(expected > 0, "the reference prompt paints something");
+        assert_eq!(shown, expected, "the frame paints the prompt and only it");
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut aside = button_game();
+        let mut over_it = button_game();
+        look_at_the_button(&mut aside);
+        look_at_the_button(&mut over_it);
+        frame_without_a_renderer(&mut aside);
+        frame_without_a_renderer(&mut over_it);
+        let before = (shell_vertices(&aside), shell_vertices(&over_it));
+
+        turn(&mut aside, std::f32::consts::FRAC_PI_2, 0.0);
+        turn(&mut over_it, 0.0, 0.5);
+        frame_without_a_renderer(&mut aside);
+        frame_without_a_renderer(&mut over_it);
+        let after = (shell_vertices(&aside), shell_vertices(&over_it));
+
+        let prompt = vertices_of_text("[F] Next wave");
+        assert_eq!(before, (prompt, prompt), "the prompt showed first");
+        assert_eq!(after, (0, 0));
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut dead = button_game();
+        let mut paused = button_game();
+        let mut menu_alone = button_game();
+        look_at_the_button(&mut dead);
+        look_at_the_button(&mut paused);
+        frame_without_a_renderer(&mut dead);
+        let alive = shell_vertices(&dead);
+        dead.mode.sim_mut().kill_player();
+        paused.pause();
+        menu_alone.pause();
+
+        frame_without_a_renderer(&mut dead);
+        let while_dead = shell_vertices(&dead);
+        frame_without_a_renderer(&mut paused);
+        let while_paused = shell_vertices(&paused);
+        frame_without_a_renderer(&mut menu_alone);
+        let menu_only = shell_vertices(&menu_alone);
+
+        assert_eq!(alive, vertices_of_text("[F] Next wave"));
+        assert_eq!(while_dead, 0);
+        assert!(menu_only > 0, "the pause menu paints");
+        assert_eq!(
+            while_paused, menu_only,
+            "the menu is all the paused frame paints"
+        );
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        use crate::arena::control_mesh_id;
+
+        let past_every_enemy_id = ENEMY_MESH_BASE + (u64::from(u16::MAX) + 1) * ENEMY_MESH_SLOTS;
+        let indices = [0, 1, 2, 63, 1000, usize::from(u16::MAX)];
+        let ids: Vec<u64> = indices.map(|index| control_mesh_id(index).0).to_vec();
+
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+        for id in ids {
+            assert!(
+                id >= past_every_enemy_id,
+                "{id} is in the enemy range or below"
+            );
+        }
+    }
 }
 
 /// The menus, observed through the shell's screen stack and the game's outward behavior.

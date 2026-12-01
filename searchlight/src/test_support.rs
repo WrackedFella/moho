@@ -16,9 +16,10 @@ use searchlight_rules::{
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
-use crate::input::SearchlightAction;
+use crate::control::ControlAction;
+use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
 use crate::sim::SimConfig;
 use crate::tag::SurfaceTag;
@@ -225,13 +226,37 @@ pub(crate) fn arena_with(
     enemies: &[Vec3],
     route: &[Vec3],
 ) -> Arc<Arena> {
+    arena_with_controls(boxes, player, enemies, route, &[])
+}
+
+/// [`arena_with`] plus one `next_wave` control post (0.4 x 1.2 x 0.4 m) standing on each of
+/// the floor points `controls`, in order. The navmesh is built round the posts.
+pub(crate) fn arena_with_controls(
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[Vec3],
+) -> Arc<Arena> {
     let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
         .chain(boxes)
         .map(|&(min, max)| box_mesh(min, max))
         .collect();
-    let nav = Arc::new(NavMesh::build(&meshes, nav_profile()).expect("box worlds build a navmesh"));
+    let posts: Vec<WorldMesh> = controls
+        .iter()
+        .map(|&at| box_mesh(at - Vec3::new(0.2, 0.0, 0.2), at + Vec3::new(0.2, 1.2, 0.2)))
+        .collect();
+    let solid: Vec<WorldMesh> = meshes.iter().chain(&posts).cloned().collect();
+    let nav = Arc::new(NavMesh::build(&solid, nav_profile()).expect("box worlds build a navmesh"));
     Arc::new(Arena {
+        controls: posts
+            .into_iter()
+            .map(|mesh| ArenaControl {
+                action: ControlAction::NextWave,
+                mesh,
+            })
+            .collect(),
         material_names: vec![None; meshes.len()],
         meshes,
         nav,
@@ -250,6 +275,27 @@ pub(crate) fn wave_tuning(first_size: u32) -> WaveTuning {
     WaveTuning::new(first_size, 1, 100)
         .expect("a positive first wave and growth are valid")
         .with_mix(GradeMix::only(Grade::Experienced))
+}
+
+/// The floor point of a control post 1.5 m ahead of a player standing at the origin and
+/// facing +Z.
+pub(crate) const POST_AHEAD: Vec3 = Vec3::new(0.0, 0.0, 1.5);
+
+/// The pitch, in radians below the horizon, that points the standing eye (1.63 m up) at the
+/// middle of a control post anywhere from 1.5 m to 2.8 m ahead: the 1.2 m post is below the
+/// level view.
+pub(crate) const LOOK_AT_POST: f32 = -0.5;
+
+/// A command that only turns the view by `yaw_delta` and `pitch_delta` radians.
+pub(crate) fn look_command(yaw_delta: f32, pitch_delta: f32) -> SearchlightCommand {
+    SearchlightCommand {
+        movement: moho_physics::CharacterCommand {
+            yaw_delta,
+            pitch_delta,
+            ..moho_physics::CharacterCommand::default()
+        },
+        ..SearchlightCommand::default()
+    }
 }
 
 /// A level marker named `name` at `position`, with no properties.

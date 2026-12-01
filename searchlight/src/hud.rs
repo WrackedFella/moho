@@ -3,6 +3,7 @@
 use glam::Vec3;
 use searchlight_rules::{BodyPart, MagazineLevel};
 
+use crate::control::ControlAction;
 use crate::mode::Tally;
 use crate::sim::Feedback;
 
@@ -105,6 +106,12 @@ pub fn god_mode_text(vitals: &str, god_mode: bool) -> String {
     }
 }
 
+/// The prompt for a control the player looks at: the key to press and what it does, such as
+/// `[F] Next wave`.
+pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
+    String::new()
+}
+
 /// What the dead player reads in the title, or `None` while alive.
 pub fn death_text(dead: bool) -> Option<&'static str> {
     dead.then_some("Dead - press F8 to restart")
@@ -130,6 +137,17 @@ pub fn death_overlay(dead: bool, screen: [u32; 2]) -> Option<Overlay> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_use_prompt_names_the_key_and_next_wave() {
+        let on_f = use_prompt("F", ControlAction::NextWave);
+        let on_another_key = use_prompt("Mouse Right", ControlAction::NextWave);
+        let unbound = use_prompt("unbound", ControlAction::NextWave);
+
+        assert_eq!(on_f, "[F] Next wave");
+        assert_eq!(on_another_key, "[Mouse Right] Next wave");
+        assert_eq!(unbound, "[unbound] Next wave");
+    }
 
     #[test]
     fn magazine_levels_read_as_the_acceptance_wording() {
