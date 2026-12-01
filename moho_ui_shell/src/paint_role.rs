@@ -33,17 +33,27 @@ pub enum PaintRole {
     SlotFocused,
     /// The text of an empty slot.
     SlotEmptyText,
+    /// The panel behind a tooltip.
+    TooltipPanel,
+    /// A tooltip's text.
+    TooltipText,
+    /// The caption that heads a compared tooltip.
+    TooltipCaption,
 }
 
 impl PaintRole {
     /// The flat look, straight-alpha sRGBA like `ScreenText::color`.
     pub const fn default_color(self) -> [u8; 4] {
         match self {
-            Self::Text | Self::Cell | Self::KeyBarEntry | Self::Slot => [220, 220, 220, 255],
-            Self::TextFocused | Self::CellFocused | Self::SlotFocused => [255, 220, 80, 255],
+            Self::Text | Self::Cell | Self::KeyBarEntry | Self::Slot | Self::TooltipText => {
+                [220, 220, 220, 255]
+            }
+            Self::TextFocused | Self::CellFocused | Self::SlotFocused | Self::TooltipCaption => {
+                [255, 220, 80, 255]
+            }
             Self::TextWarning => [255, 120, 80, 255],
             Self::Dim => [0, 0, 0, 153],
-            Self::Panel | Self::KeyBarPanel => [16, 16, 24, 240],
+            Self::Panel | Self::KeyBarPanel | Self::TooltipPanel => [16, 16, 24, 240],
             Self::KeyBarEntryGreyed | Self::SlotEmptyText => [150, 150, 150, 255],
         }
     }
@@ -180,5 +190,41 @@ mod tests {
         palette.reset(PaintRole::Text);
 
         assert_eq!(palette, Palette::default());
+    }
+
+    #[test]
+    fn the_tooltip_roles_default_to_the_panel_text_and_focused_text_looks() {
+        let defaults = [
+            PaintRole::TooltipPanel,
+            PaintRole::TooltipText,
+            PaintRole::TooltipCaption,
+        ]
+        .map(PaintRole::default_color);
+
+        assert_eq!(
+            defaults,
+            [
+                PaintRole::Panel.default_color(),
+                PaintRole::Text.default_color(),
+                PaintRole::TextFocused.default_color(),
+            ]
+        );
+    }
+
+    #[test]
+    fn setting_a_tooltip_role_changes_that_role_only() {
+        let mut palette = Palette::default();
+
+        palette.set(PaintRole::TooltipText, [1, 2, 3, 4]);
+
+        assert_eq!(palette.color(PaintRole::TooltipText), [1, 2, 3, 4]);
+        assert_eq!(
+            palette.color(PaintRole::Text),
+            PaintRole::Text.default_color()
+        );
+        assert_eq!(
+            palette.color(PaintRole::TooltipCaption),
+            PaintRole::TextFocused.default_color()
+        );
     }
 }
