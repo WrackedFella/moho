@@ -94,8 +94,14 @@ impl Pawn {
         };
     }
 
-    /// The tool gate, surface raycast and removal of [`Pawn::mine`], with the yield computed
-    /// and nothing deposited: the caller decides whose stock it joins.
+    /// Raycast from `origin` along `dir`, break the first solid voxel within `reach`, and
+    /// return it with the yield computed and nothing deposited: the caller decides whose stock
+    /// it joins. Returns `None` if nothing was in range, or if no tool is currently equipped
+    /// (a no-op — the world is left unchanged).
+    ///
+    /// Takes plain `glam` types rather than any player-input or camera type,
+    /// so AI-controlled pawns can call this identically with their own aim
+    /// (per the cross-cutting Controller/Pawn design goal).
     pub fn dig(
         &mut self,
         grid: &mut VoxelGrid,
@@ -125,22 +131,15 @@ impl Pawn {
         })
     }
 
-    /// Raycast from `origin` along `dir`, break the first solid voxel within
-    /// `max_distance`, and deposit its resource (if any) into this pawn's
-    /// inventory. Returns `None` if nothing was in range, or if no tool is
-    /// currently equipped (a no-op — the world is left unchanged).
-    ///
-    /// Takes plain `glam` types rather than any player-input or camera type,
-    /// so AI-controlled pawns can call this identically with their own aim
-    /// (per the cross-cutting Controller/Pawn design goal).
+    /// [`Pawn::dig`] and deposit the yield (if any) into this pawn's inventory.
     pub fn mine(
         &mut self,
         grid: &mut VoxelGrid,
         origin: Vec3,
         dir: Vec3,
-        max_distance: f32,
+        reach: f32,
     ) -> Option<MineOutcome> {
-        let outcome = self.dig(grid, origin, dir, max_distance)?;
+        let outcome = self.dig(grid, origin, dir, reach)?;
         if let Some(yield_) = outcome.yield_ {
             self.deposit(yield_);
         }

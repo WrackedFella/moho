@@ -43,8 +43,7 @@ fn steps(grid: &VoxelGrid, at: BlockPos) -> impl Iterator<Item = BlockPos> + '_ 
 }
 
 fn manhattan(a: BlockPos, b: BlockPos) -> i32 {
-    let d = (a - b).abs();
-    d.x + d.y + d.z
+    (a - b).abs().element_sum()
 }
 
 /// The cells to walk through to reach the nearest cell satisfying `is_goal`, in order: `start`
@@ -67,7 +66,7 @@ pub fn route(
         .find(|&c| standable(grid, c))?;
 
     // Nodes in insertion order; the heap orders them by (f, g, insertion index).
-    let mut nodes = vec![(start, usize::MAX)];
+    let mut nodes: Vec<(BlockPos, Option<usize>)> = vec![(start, None)];
     let mut open = BinaryHeap::from([Reverse((manhattan(start, toward), 0_i32, 0_usize))]);
     let mut best: HashMap<BlockPos, i32> = HashMap::from([(start, 0)]);
     let mut closed: HashSet<BlockPos> = HashSet::new();
@@ -81,9 +80,9 @@ pub fn route(
         if is_goal(at) {
             let mut path = Vec::new();
             let mut walk = index;
-            while nodes[walk].1 != usize::MAX {
-                path.push(nodes[walk].0);
-                walk = nodes[walk].1;
+            while let (cell, Some(parent)) = nodes[walk] {
+                path.push(cell);
+                walk = parent;
             }
             path.reverse();
             return Some(path);
@@ -98,7 +97,7 @@ pub fn route(
                 continue;
             }
             best.insert(next, next_cost);
-            nodes.push((next, index));
+            nodes.push((next, Some(index)));
             open.push(Reverse((
                 next_cost + manhattan(next, toward),
                 next_cost,

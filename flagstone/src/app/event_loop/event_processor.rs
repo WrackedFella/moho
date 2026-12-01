@@ -38,12 +38,11 @@ pub(crate) fn publish_removal(
     event_bus: &moho_core::EventBus,
     chunk_size: i32,
     outcome: &MineOutcome,
-    reason: BlockChangeReason,
 ) {
     event_bus.publish(WorldEvent::BlockRemoved {
         position: outcome.block_pos,
         old_material_id: outcome.old_material_id,
-        reason,
+        reason: BlockChangeReason::Player,
     });
     for chunk_pos in flagstone_voxel::chunks_meshed_from(outcome.block_pos, chunk_size) {
         event_bus.publish(WorldEvent::ChunkMeshDirty {
@@ -61,7 +60,7 @@ pub(crate) fn publish_pawn_dig(
     chunk_size: i32,
     outcome: &MineOutcome,
 ) {
-    publish_removal(event_bus, chunk_size, outcome, BlockChangeReason::Player);
+    publish_removal(event_bus, chunk_size, outcome);
     event_bus.publish(AudioEvent::PlaySoundAt {
         path: DIG_SOUND.to_string(),
         volume: DIG_VOLUME,
@@ -279,12 +278,7 @@ impl EventProcessor {
             return;
         };
 
-        publish_removal(
-            &app.event_bus,
-            grid.chunk_size(),
-            &outcome,
-            BlockChangeReason::Player,
-        );
+        publish_removal(&app.event_bus, grid.chunk_size(), &outcome);
 
         if let Some(y) = outcome.yield_ {
             app.event_bus.publish(AudioEvent::PlaySound {

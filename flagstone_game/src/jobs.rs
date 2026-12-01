@@ -1,13 +1,14 @@
 //! What an idle pawn does on its own: take a marked block, walk to it and dig it.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_3, PI, TAU};
 
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
 use crate::TICK_HZ;
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::inventory::Inventory;
+use crate::pawn::{MineOutcome, Pawn, PawnId, TOOL_SLOT};
 use crate::routing;
 
 /// How close, horizontally, the feet must be to a waypoint's centre to have reached it, in metres.
@@ -17,13 +18,13 @@ pub const ARRIVE_RADIUS: f32 = 0.35;
 pub const STALL_TICKS: u32 = 120;
 
 /// The fastest a pawn turns, in radians per second: one full turn a second.
-pub const TURN_RATE: f32 = std::f32::consts::TAU;
+pub const TURN_RATE: f32 = TAU;
 
 /// Marks tried for a route in one tick; the rest wait for the next.
 const MAX_ROUTE_ATTEMPTS: usize = 4;
 
 /// Within this angle of facing the target a pawn walks; beyond it, it turns in place.
-const FACING_CONE: f32 = std::f32::consts::FRAC_PI_3;
+const FACING_CONE: f32 = FRAC_PI_3;
 
 /// The least a walk must close on its waypoint, in metres, to count as progress.
 const PROGRESS: f32 = 1e-4;
@@ -184,6 +185,28 @@ fn nearest_exposed_face(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<
         .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)))
 }
 
+/// Ends the dig `block`'s job just made: the pawn goes idle and lets go of the mark. A dig
+/// that removed something puts its yield into the colony's `stock` and drops the mark of the
+/// block it removed, which may be a neighbour of `block` on a slope, directly rather than
+/// waiting for the removal event to drain.
+pub fn finish_dig(
+    pawn: &mut Pawn,
+    marks: &mut MineMarks,
+    stock: &mut Inventory,
+    block: BlockPos,
+    outcome: Option<&MineOutcome>,
+) {
+    pawn.job = Job::Idle;
+    marks.release(block.to_array());
+    let Some(outcome) = outcome else {
+        return;
+    };
+    if let Some(yielded) = outcome.yield_ {
+        stock.add(yielded.resource_id, yielded.amount);
+    }
+    marks.block_removed(outcome.block_pos.to_array());
+}
+
 /// Takes the nearest unclaimed mark with an exposed face that routes to a cell it can be dug
 /// from, trying at most [`MAX_ROUTE_ATTEMPTS`] marks; true when a job started.
 fn claim_nearest(
@@ -194,14 +217,14 @@ fn claim_nearest(
     grid: &VoxelGrid,
 ) -> bool {
     let here = routing::feet_cell(pose.feet);
-    let mut candidates: Vec<[i32; 3]> = marks
+    let mut candidates: Vec<BlockPos> = marks
         .unclaimed()
         .into_iter()
-        .filter(|&key| is_exposed(grid, BlockPos::from_array(key)))
+        .map(BlockPos::from_array)
+        .filter(|&block| is_exposed(grid, block))
         .collect();
-    candidates.sort_by_key(|&key| (here - BlockPos::from_array(key)).length_squared());
-    for key in candidates.into_iter().take(MAX_ROUTE_ATTEMPTS) {
-        let block = BlockPos::from_array(key);
+    candidates.sort_by_key(|&block| (here - block).length_squared());
+    for block in candidates.into_iter().take(MAX_ROUTE_ATTEMPTS) {
         let Some(route) = routing::route(
             grid,
             here,
@@ -211,7 +234,7 @@ fn claim_nearest(
         ) else {
             continue;
         };
-        marks.claim(key, id);
+        marks.claim(block.to_array(), id);
         pawn.select_slot(TOOL_SLOT);
         pawn.job = Job::Mine {
             mark: block,
@@ -875,5 +898,83 @@ mod tests {
         assert_eq!(pawn.job, Job::Idle);
         assert_eq!(claimed_by(&marks, block), None);
         assert!(marks.contains(block));
+    }
+
+    #[test]
+    fn finishing_a_dig_ends_the_job_stocks_the_yield_and_drops_the_removed_mark() {
+        use crate::inventory::ResourceYield;
+        let mark = [6, 1, 2];
+        let neighbour = [6, 0, 2];
+        let removed = |at: [i32; 3], resource: Option<u32>| MineOutcome {
+            block_pos: BlockPos::from_array(at),
+            old_material_id: 1,
+            distance: 2.0,
+            yield_: resource.map(|resource_id| ResourceYield {
+                resource_id,
+                amount: 1,
+            }),
+        };
+        let claimed = || {
+            let mut pawn = Pawn::default();
+            let mut marks = marked(&[mark, neighbour]);
+            marks.claim(mark, ME);
+            pawn.job = Job::Mine {
+                mark: BlockPos::from_array(mark),
+                route: Vec::new(),
+                next: 0,
+                stall: StallGuard::default(),
+            };
+            (pawn, marks)
+        };
+
+        let (mut pawn, mut marks) = claimed();
+        let mut stock = Inventory::default();
+        finish_dig(
+            &mut pawn,
+            &mut marks,
+            &mut stock,
+            BlockPos::from_array(mark),
+            Some(&removed(mark, Some(7))),
+        );
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(stock.count(7), 1);
+        assert!(!marks.contains(mark), "the dug block's mark is dropped");
+        assert!(marks.contains(neighbour));
+        assert!(pawn.inventory.is_empty(), "the colony gets the yield");
+
+        let (mut pawn, mut marks) = claimed();
+        let mut stock = Inventory::default();
+        finish_dig(
+            &mut pawn,
+            &mut marks,
+            &mut stock,
+            BlockPos::from_array(mark),
+            Some(&removed(neighbour, None)),
+        );
+        assert_eq!(pawn.job, Job::Idle);
+        assert!(stock.is_empty(), "a plain block yields nothing");
+        assert!(
+            !marks.contains(neighbour),
+            "the block that went loses its mark"
+        );
+        assert_eq!(
+            claimed_by(&marks, mark),
+            None,
+            "the surviving mark is freed"
+        );
+
+        let (mut pawn, mut marks) = claimed();
+        let mut stock = Inventory::default();
+        finish_dig(
+            &mut pawn,
+            &mut marks,
+            &mut stock,
+            BlockPos::from_array(mark),
+            None,
+        );
+        assert_eq!(pawn.job, Job::Idle);
+        assert!(stock.is_empty());
+        assert!(marks.contains(mark) && marks.contains(neighbour));
+        assert_eq!(claimed_by(&marks, mark), None);
     }
 }

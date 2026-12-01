@@ -131,12 +131,10 @@ impl FrameProcessor {
                     yaw_delta: walk.yaw_delta,
                     ..moho_physics::CharacterCommand::default()
                 };
-                let settings = moho_physics::MoveSettings {
-                    max_speed: MOVE_SPEED,
-                    air_speed_cap: MOVE_SPEED,
-                    ..STRATEGY_MOVE_SETTINGS
-                };
-                if let Some(moved) = app.physics.move_character(&command, &settings, dt) {
+                if let Some(moved) =
+                    app.physics
+                        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                {
                     app.simulation
                         .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
                 }
@@ -150,16 +148,14 @@ impl FrameProcessor {
                     aim - pose.eye,
                     flagstone_game::pawn::MINE_REACH,
                 );
-                // The dig is over either way; a mark whose block survived is free to take again.
-                app.pawn.job = flagstone_game::jobs::Job::Idle;
-                app.colony.marks.release(block.to_array());
+                jobs::finish_dig(
+                    &mut app.pawn,
+                    &mut app.colony.marks,
+                    &mut app.colony.stock,
+                    block,
+                    outcome.as_ref(),
+                );
                 if let Some(outcome) = outcome {
-                    if let Some(yielded) = outcome.yield_ {
-                        app.colony.stock.add(yielded.resource_id, yielded.amount);
-                    }
-                    // Dropped here, not only when the removal event drains, so the job does not
-                    // depend on bus timing.
-                    app.colony.marks.block_removed(outcome.block_pos.to_array());
                     crate::app::event_loop::event_processor::publish_pawn_dig(
                         &app.event_bus,
                         chunk_size,
