@@ -297,7 +297,7 @@ impl PhysicsWorld {
             let Some(radius) = loose.roll_radius else {
                 continue;
             };
-            let Some(body) = self.rigid_body_set.get_mut(loose.body) else {
+            let Some(body) = self.rigid_body_set.get(loose.body) else {
                 continue;
             };
             if body.is_sleeping()
@@ -305,6 +305,9 @@ impl PhysicsWorld {
             {
                 continue;
             }
+            let Some(body) = self.rigid_body_set.get_mut(loose.body) else {
+                continue;
+            };
 
             let axis = *body.rotation() * Vec3::Y;
             let spin = body.angvel();
