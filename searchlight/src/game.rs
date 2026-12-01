@@ -1641,8 +1641,7 @@ impl SearchlightGame {
         if !self.can_queue_pick("put in a slot") {
             return;
         }
-        if list == inventory::BODY && self.mode.sim().looted_out_of_reach() {
-            inventory::OUT_OF_REACH.clone_into(&mut self.stage.status);
+        if self.refuse_out_of_reach_body_pick(list) {
             return;
         }
         let sim = self.mode.sim();
@@ -1668,8 +1667,7 @@ impl SearchlightGame {
         if !self.can_queue_pick("equip") {
             return;
         }
-        if list == inventory::BODY && self.mode.sim().looted_out_of_reach() {
-            inventory::OUT_OF_REACH.clone_into(&mut self.stage.status);
+        if self.refuse_out_of_reach_body_pick(list) {
             return;
         }
         let sim = self.mode.sim();
@@ -1710,6 +1708,16 @@ impl SearchlightGame {
             return;
         };
         self.queued_inventory = Some(InventoryCommand::Wear { from });
+    }
+
+    /// Whether a pick on `list` must be refused because it is the body's list and the body moved
+    /// out of reach; if so the status line says so.
+    fn refuse_out_of_reach_body_pick(&mut self, list: ListId) -> bool {
+        let refuse = list == inventory::BODY && self.mode.sim().looted_out_of_reach();
+        if refuse {
+            inventory::OUT_OF_REACH.clone_into(&mut self.stage.status);
+        }
+        refuse
     }
 
     /// Whether a pick on the inventory screen (`what` names it for the log) may queue a command:
