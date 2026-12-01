@@ -25,39 +25,45 @@ impl AutosaveSchedule {
 
     /// One simulation tick has passed.
     pub fn tick(&mut self) {
-        todo!("count a tick since the last save")
+        self.ticks_since_save = self.ticks_since_save.saturating_add(1);
     }
 
     /// The world changed since the last save.
     pub fn mark_edited(&mut self) {
-        todo!("remember the world is edited")
+        self.edited = true;
     }
 
     /// Whether the world is edited and a full interval has passed since the last save.
     pub fn due(&self) -> bool {
-        todo!("edited and the interval has passed")
+        self.edited && self.ticks_since_save >= self.interval_ticks
     }
 
     /// A save succeeded: nothing is pending and the interval starts again.
     pub fn saved(&mut self) {
-        todo!("reset the tick count and the edited flag")
+        self.ticks_since_save = 0;
+        self.edited = false;
     }
 
     /// A save failed: the interval starts again but the edit stays pending.
     pub fn save_failed(&mut self) {
-        todo!("reset the tick count, keep the edited flag")
+        self.ticks_since_save = 0;
     }
 }
 
 /// Save the current scene to `saves_dir/scene.bin`, creating the directory
-/// if needed.
+/// if needed. Does nothing when no world is loaded, so a session that never
+/// started one cannot overwrite the player's save with an empty world.
 pub fn auto_save_on_shutdown(
     app: &mut crate::App,
     clock: &moho_app::GameClock,
     saves_dir: &std::path::Path,
     lights: &[moho_render_api::LightDesc],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!("Auto-saving on shutdown...");
+    let Some(mut spec) = app.generation.last_spec.clone() else {
+        tracing::debug!("No world loaded; autosave skipped");
+        return Ok(());
+    };
+    tracing::info!("Auto-saving...");
 
     std::fs::create_dir_all(saves_dir)?;
 
@@ -67,18 +73,6 @@ pub fn auto_save_on_shutdown(
 
     let scene_bytes =
         flagstone_game::scene_persistence::encode_to_bytes(&app.entities, camera_data, lights)?;
-    let mut spec =
-        app.generation
-            .last_spec
-            .clone()
-            .unwrap_or(flagstone_game::scene_builders::WorldSpec {
-                name: "autosave".to_string(),
-                seed: None,
-                size_xz: 64,
-                day_length_seconds: 600.0,
-                night_length_seconds: 420.0,
-                initial_time_of_day: 6.0,
-            });
     spec.initial_time_of_day = clock.time_of_day();
     let block_records: Vec<crate::save::BlockRecord> = app
         .light_system
