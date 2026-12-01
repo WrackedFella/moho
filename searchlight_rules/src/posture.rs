@@ -375,6 +375,29 @@ pub struct StanceTuning {
     pub crouch_speed_factor: f32,
     /// Fraction of walking speed while prone.
     pub crawl_speed_factor: f32,
+    /// Fastest the view turns about the up axis while prone or in a prone leg, in radians per
+    /// second.
+    pub prone_turn_rate: f32,
+}
+
+/// The yaw turn, in radians, a body going from `from` to `to` may take in `dt` seconds out of
+/// `yaw_delta`: the turn itself, capped at the prone turn rate when either end is prone. The
+/// excess is dropped.
+#[must_use]
+pub fn cap_turn(yaw_delta: f32, from: Stance, to: Stance, dt: f32, tuning: &StanceTuning) -> f32 {
+    if from == Stance::Prone || to == Stance::Prone {
+        let room = tuning.prone_turn_rate * dt;
+        yaw_delta.abs().min(room).copysign(yaw_delta)
+    } else {
+        yaw_delta
+    }
+}
+
+/// Whether the hands are busy getting the body from `from` to `to`: true through a crouch or
+/// prone leg, false once `settled`.
+#[must_use]
+pub fn hands_busy(from: Stance, to: Stance, settled: bool) -> bool {
+    from != to && !settled
 }
 
 impl StanceTuning {
@@ -1101,11 +1124,100 @@ mod tests {
             prone_seconds: 0.7,
             crouch_speed_factor: 0.5,
             crawl_speed_factor: 0.2,
+            prone_turn_rate: 90.0_f32.to_radians(),
         };
 
         assert_eq!(tuning.speed_factor(Stance::Standing), None);
         assert_eq!(tuning.speed_factor(Stance::Crouched), Some(0.5));
         assert_eq!(tuning.speed_factor(Stance::Prone), Some(0.2));
+    }
+
+    fn any_stance() -> impl Strategy<Value = Stance> {
+        prop_oneof![
+            Just(Stance::Standing),
+            Just(Stance::Crouched),
+            Just(Stance::Prone)
+        ]
+    }
+
+    fn turning_tuning(rate_degrees: f32) -> StanceTuning {
+        StanceTuning {
+            crouch_seconds: 0.3,
+            prone_seconds: 0.7,
+            crouch_speed_factor: 0.5,
+            crawl_speed_factor: 0.2,
+            prone_turn_rate: rate_degrees.to_radians(),
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn cap_turn_never_exceeds_the_rate_and_keeps_the_sign(
+            yaw_delta in -10.0f32..10.0,
+            from in any_stance(),
+            to in any_stance(),
+            dt in 0.001f32..0.2,
+            rate_degrees in 10.0f32..400.0,
+        ) {
+            let tuning = turning_tuning(rate_degrees);
+            let room = tuning.prone_turn_rate * dt;
+
+            let turn = cap_turn(yaw_delta, from, to, dt, &tuning);
+
+            prop_assert!(turn.abs() <= yaw_delta.abs() + 1e-6, "{turn} from {yaw_delta}");
+            prop_assert!(turn == 0.0 || turn.signum() == yaw_delta.signum(), "{turn} from {yaw_delta}");
+            if from == Stance::Prone || to == Stance::Prone {
+                prop_assert!(turn.abs() <= room + 1e-6, "{turn} over {room} for {from:?}->{to:?}");
+                prop_assert!(
+                    (turn.abs() - yaw_delta.abs().min(room)).abs() < 1e-5,
+                    "{turn} from {yaw_delta}, room {room}"
+                );
+            } else {
+                prop_assert_eq!(turn, yaw_delta);
+            }
+        }
+    }
+
+    #[test]
+    fn a_swing_prone_at_60_hz_is_cut_to_a_degree_and_a_half() {
+        let tuning = turning_tuning(90.0);
+
+        let turn = cap_turn(3.0, Stance::Prone, Stance::Prone, 1.0 / 60.0, &tuning);
+
+        assert!(
+            (turn - 1.5_f32.to_radians()).abs() < 1e-6,
+            "turned {turn} rad"
+        );
+    }
+
+    #[test]
+    fn the_hands_are_busy_through_a_crouch_or_prone_leg_and_free_once_settled() {
+        use Stance::{Crouched, Prone, Standing};
+        // (the leg's start, where it heads, settled, whether the hands are busy)
+        let rows = [
+            (Standing, Crouched, false, true),
+            (Crouched, Standing, false, true),
+            (Crouched, Prone, false, true),
+            (Prone, Crouched, false, true),
+            (Prone, Standing, false, true),
+            (Standing, Prone, false, true),
+            (Standing, Standing, false, false),
+            (Crouched, Crouched, false, false),
+            (Prone, Prone, false, false),
+            (Standing, Standing, true, false),
+            (Crouched, Crouched, true, false),
+            (Prone, Prone, true, false),
+            (Standing, Crouched, true, false),
+            (Crouched, Prone, true, false),
+        ];
+
+        for (from, to, settled, expected) in rows {
+            assert_eq!(
+                hands_busy(from, to, settled),
+                expected,
+                "leg {from:?} to {to:?}, settled {settled}"
+            );
+        }
     }
 
     fn any_posed_stance() -> impl Strategy<Value = Stance> {

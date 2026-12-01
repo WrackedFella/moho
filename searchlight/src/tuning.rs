@@ -84,6 +84,7 @@ pub const SHIPPED_STANCE: StanceTuning = StanceTuning {
     prone_seconds: 0.7,
     crouch_speed_factor: 0.5,
     crawl_speed_factor: 0.2,
+    prone_turn_rate: 90.0_f32.to_radians(),
 };
 
 /// The ticks a leg of `seconds` takes.
