@@ -15,6 +15,7 @@ pub(crate) mod test_support;
 
 use character::Character;
 pub use character::{CharacterHandle, CharacterSpawn, CharacterState, HitVolume, UnknownCharacter};
+use loose::Loose;
 pub use loose::{LooseId, LooseShape, LooseSpawn, LooseState, UnknownLoose, DEFAULT_REST_SLOPE};
 pub use query::{HitTag, RayHit, RayQuery};
 
@@ -33,7 +34,7 @@ pub struct PhysicsWorld {
     ccd_solver: CCDSolver,
     world_mesh_colliders: HashMap<WorldMeshId, ColliderHandle>,
     characters: HashMap<CharacterHandle, Character>,
-    loose: BTreeMap<LooseId, RigidBodyHandle>,
+    loose: BTreeMap<LooseId, Loose>,
     next_loose: u64,
     rest_slope: f32,
 }
@@ -100,6 +101,7 @@ impl PhysicsWorld {
             &(),
             &(),
         );
+        self.brake_rolling(dt);
     }
 
     /// Set the downward acceleration, m/s², positive down, that pulls rigid bodies and
