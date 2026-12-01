@@ -266,7 +266,7 @@ pub(crate) fn drawn_nodes(
 }
 
 /// The unit view direction at `yaw` and `pitch` (positive up); the body faces +Z at yaw 0.
-fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
+pub(crate) fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
     Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch) * Vec3::Z
 }
 

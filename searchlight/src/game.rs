@@ -42,6 +42,7 @@ use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
 use crate::fp_body::{
     Drawn, FramePose, HeldModels, drawn_nodes, frame_pose, magazine_transform, rifle_transform,
+    view_forward,
 };
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
@@ -1288,13 +1289,6 @@ const OBSERVER_ORBIT: Orbit = Orbit {
     min_distance: 0.5,
     radius: 0.2,
 };
-
-/// The unit direction the drawn view looks along.
-fn view_direction(drawn: &Drawn) -> Vec3 {
-    let (yaw_sin, yaw_cos) = drawn.yaw.sin_cos();
-    let (pitch_sin, pitch_cos) = drawn.pitch.sin_cos();
-    Vec3::new(yaw_sin * pitch_cos, pitch_sin, yaw_cos * pitch_cos)
-}
 
 /// Draws `scene` from `eye` with a view `fov_degrees` tall; the renderer gives it the aspect
 /// of its surface.
@@ -2885,7 +2879,7 @@ impl Game for SearchlightGame {
                     orbit_eye(
                         sim.world(),
                         drawn.eye,
-                        view_direction(&drawn),
+                        view_forward(drawn.yaw, drawn.pitch),
                         &OBSERVER_ORBIT,
                     )
                 })
