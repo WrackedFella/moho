@@ -42,6 +42,12 @@ const RIFLE_HAND: Grip = Grip {
     grip: "grip_r",
 };
 
+/// The left hand's point on the body and on the rifle: the support hand's grip on the handguard.
+const LEFT_HAND: Grip = Grip {
+    hold: "hold_l",
+    grip: "grip_l",
+};
+
 /// The rifle's point the magazine sits on, and the magazine's point that sits there.
 const MAGAZINE_SOCKET: &str = "magazine";
 const MAGAZINE_ATTACH: &str = "attach";
@@ -79,8 +85,9 @@ pub struct HeldModels {
 }
 
 impl HeldModels {
-    /// Checks that each model has the points the rifle and magazine are placed by: the body's
-    /// `hold_r`, the rifle's `grip_r` and `magazine`, the magazine's `attach`.
+    /// Checks that each model has the points the rifle and magazine are placed and held by: the
+    /// bodies' `hold_r` and `hold_l`, the rifle's `grip_r`, `grip_l` and `magazine`, the
+    /// magazine's `attach`.
     ///
     /// # Errors
     /// [`BodyError::NoPoint`] naming the asset and the first point it lacks.
@@ -88,7 +95,10 @@ impl HeldModels {
         let required = [
             (PLAYER_BODY, &self.body, RIFLE_HAND.hold),
             (BODY, &self.full_body, RIFLE_HAND.hold),
+            (PLAYER_BODY, &self.body, LEFT_HAND.hold),
+            (BODY, &self.full_body, LEFT_HAND.hold),
             (RIFLE, &self.rifle, RIFLE_HAND.grip),
+            (RIFLE, &self.rifle, LEFT_HAND.grip),
             (RIFLE, &self.rifle, MAGAZINE_SOCKET),
             (MAGAZINE, &self.magazine, MAGAZINE_ATTACH),
         ];
@@ -483,9 +493,65 @@ pub const BORE_TOLERANCE_DEGREES: f32 = 2.0;
 /// sway the sim's fixed muzzle offset cannot follow.
 pub const MUZZLE_SWAY: f32 = 0.02;
 
-/// The base rifle clips the game plays: the shouldered, aimed pose that low-ready and every other
-/// held pose layers over. A gait joins this list when a [`HeldClip`] plays it.
-const BORE_CLIPS: [HeldClip; 2] = [HeldClip::Idle, HeldClip::Walk];
+/// A rifle clip the checks play, by the name the art gives it.
+#[derive(Clone, Copy, Debug)]
+struct ListedClip {
+    name: &'static str,
+    /// Whether the body must have the clip; a body without an optional one is not refused.
+    required: bool,
+}
+
+const fn needed(name: &'static str) -> ListedClip {
+    ListedClip {
+        name,
+        required: true,
+    }
+}
+
+const fn if_present(name: &'static str) -> ListedClip {
+    ListedClip {
+        name,
+        required: false,
+    }
+}
+
+/// The base rifle clips the bore and the grip are checked over: the shouldered, aimed pose that
+/// low-ready and every other held pose layers over. The gaits are checked when the body has them.
+const BORE_CLIPS: [ListedClip; 5] = [
+    needed("rifle_idle"),
+    needed("rifle_walk"),
+    if_present("rifle_jog_slow"),
+    if_present("rifle_jog"),
+    if_present("rifle_run"),
+];
+
+/// The shouldered clips checked for the grip only: the crouch holds the rifle shouldered, but its
+/// muzzle is not what the sim fires from. Low-ready, raise and lower are not listed: they leave the
+/// shouldered pose on purpose.
+const CROUCH_CLIPS: [ListedClip; 2] = [
+    if_present("rifle_crouch_idle"),
+    if_present("rifle_crouch_walk"),
+];
+
+/// The limits the clips are checked against.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    /// How far the bore may point off the view, in degrees.
+    degrees: f32,
+    /// How far the muzzle may move within one clip, in metres.
+    sway: f32,
+    /// How far `hold_l` may be from `grip_l`, in metres.
+    grip: f32,
+}
+
+#[cfg(test)]
+impl Limits {
+    const SHIPPED: Self = Self {
+        degrees: BORE_TOLERANCE_DEGREES,
+        sway: MUZZLE_SWAY,
+        grip: GRIP_TOLERANCE,
+    };
+}
 
 /// What the bore check found wrong with the held rifle.
 #[derive(Debug, Error, PartialEq)]
@@ -520,34 +586,103 @@ pub enum BoreFault {
         /// How far apart the muzzle is at the two moments, in metres.
         distance: f32,
     },
+    /// The left hand's `hold_l` is more than [`GRIP_TOLERANCE`] off the rifle's `grip_l`.
+    #[error(
+        "{clip} at {time:.2} s: the left hand is {:.1} cm off its grip on the rifle, over {} cm",
+        distance * 100.0,
+        GRIP_TOLERANCE * 100.0
+    )]
+    HandOffGrip {
+        /// The clip's name.
+        clip: &'static str,
+        /// The time in the clip, in seconds.
+        time: f32,
+        /// The distance between `hold_l` and `grip_l`, in metres.
+        distance: f32,
+    },
 }
 
-/// Plays each base rifle clip of `held.body` through its loop at level pitch, standing, with no
-/// lean and no bob, and checks the rifle placed in the hand: the bore (the muzzle's +Z) never
-/// points more than [`BORE_TOLERANCE_DEGREES`] off the view, and the muzzle never moves more than
-/// [`MUZZLE_SWAY`] from where it was at another moment of the clip. The sim fires from one fixed
-/// muzzle offset, so a clip that breaks either draws rounds leaving somewhere other than the
-/// rifle.
+/// How far the left hand's `hold_l` may be from the rifle's `grip_l`, in metres, at any moment of
+/// a shouldered rifle clip.
+pub const GRIP_TOLERANCE: f32 = 0.02;
+
+/// [`bore_check`]'s checks over the clips as arguments, with the shipped limits: the clips of
+/// `required` the body must have, and those of `optional` it is checked for only when it has them.
+#[cfg(test)]
+fn check_clips(
+    held: &HeldModels,
+    run: &BobRun,
+    required: &[&'static str],
+    optional: &[&'static str],
+) -> Result<(), BoreFault> {
+    let listed: Vec<ListedClip> = required
+        .iter()
+        .map(|&name| needed(name))
+        .chain(optional.iter().map(|&name| if_present(name)))
+        .collect();
+    check_listed(held, run, Limits::SHIPPED, &listed, &[])
+}
+
+/// Plays each rifle clip of `held.body` through its loop at level pitch, standing, with no lean
+/// and no bob, and checks the rifle placed in the hand. On `rifle_idle`, `rifle_walk` and the gait
+/// clips the body has (`rifle_jog_slow`, `rifle_jog`, `rifle_run`): the bore (the muzzle's +Z)
+/// never points more than [`BORE_TOLERANCE_DEGREES`] off the view, and the muzzle never moves more
+/// than [`MUZZLE_SWAY`] from where it was at another moment of the clip. The sim fires from one
+/// fixed muzzle offset, so a clip that breaks either draws rounds leaving somewhere other than the
+/// rifle. On those and the crouch clips the body has (`rifle_crouch_idle`, `rifle_crouch_walk`):
+/// the left hand's `hold_l` never strays more than [`GRIP_TOLERANCE`] from the rifle's `grip_l`.
+/// The right hand needs no check: the rifle is placed by it. A body without a gait or crouch clip
+/// is not refused.
 ///
 /// # Errors
 /// The first [`BoreFault`], naming the clip and the time.
 ///
 /// # Panics
-/// When the body lacks `rifle_idle`, `rifle_walk`, a humanoid bone or `hold_r`, or the rifle lacks
-/// `grip_r`; [`crate::body::check`] and [`HeldModels::check`] refuse such models.
+/// When the body lacks `rifle_idle`, `rifle_walk`, a humanoid bone, `hold_r` or `hold_l`, or the
+/// rifle lacks `grip_r` or `grip_l`; [`crate::body::check`] and [`HeldModels::check`] refuse such
+/// models.
 pub fn bore_check(held: &HeldModels, run: &BobRun) -> Result<(), BoreFault> {
     check_bore(held, run, BORE_TOLERANCE_DEGREES, MUZZLE_SWAY)
 }
 
-/// [`bore_check`] with the limits as arguments: the bore's angle in degrees, the sway in metres.
+/// [`bore_check`] with the bore's angle in degrees and the sway in metres as arguments.
 fn check_bore(
     held: &HeldModels,
     run: &BobRun,
     max_degrees: f32,
     max_sway: f32,
 ) -> Result<(), BoreFault> {
+    let limits = Limits {
+        degrees: max_degrees,
+        sway: max_sway,
+        grip: GRIP_TOLERANCE,
+    };
+    check_listed(held, run, limits, &BORE_CLIPS, &CROUCH_CLIPS)
+}
+
+/// Plays the clips of `bored` and of `grip_only` that `held.body` has, one pass over each: the
+/// bore, the sway and the grip for `bored`, the grip alone for `grip_only`.
+fn check_listed(
+    held: &HeldModels,
+    run: &BobRun,
+    limits: Limits,
+    bored: &[ListedClip],
+    grip_only: &[ListedClip],
+) -> Result<(), BoreFault> {
+    let Limits {
+        degrees: max_degrees,
+        sway: max_sway,
+        grip: max_grip,
+    } = limits;
     let body = &*held.body;
     let muzzle = held.rifle.node("muzzle").ok_or(BoreFault::NoMuzzle)?.rest;
+    let hold_l = node_index(body, LEFT_HAND.hold)
+        .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.hold));
+    let grip_l = held
+        .rifle
+        .node(LEFT_HAND.grip)
+        .unwrap_or_else(|| panic!("the models were checked for {}", LEFT_HAND.grip))
+        .rest;
     let level = Drawn {
         yaw: 0.0,
         pitch: 0.0,
@@ -556,8 +691,16 @@ fn check_bore(
         lean: Lean::default(),
     };
     let dt = 1.0 / TICK_HZ as f32;
-    for clip in BORE_CLIPS.map(clip_name) {
-        let index = body.clip(clip).expect("the body was checked for its clips");
+    let listed = bored
+        .iter()
+        .map(|listed| (listed, true))
+        .chain(grip_only.iter().map(|listed| (listed, false)));
+    for (listed, bore_checked) in listed {
+        let clip = listed.name;
+        let Some(index) = body.clip(clip) else {
+            assert!(!listed.required, "the body was checked for {clip}");
+            continue;
+        };
         let player = ClipPlayer::new(body, clip, Playback::Loop)
             .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
         let mut animator = Animator::new(player);
@@ -570,17 +713,28 @@ fn check_bore(
             let placed = rifle_transform(body, &pose, &held.rifle).unwrap_or_else(|error| {
                 panic!("the models were checked for their points: {error}")
             });
-            let at = placed * muzzle;
-            let bore = at.transform_vector3(Vec3::Z).normalize_or_zero();
-            let degrees = bore.dot(Vec3::Z).clamp(-1.0, 1.0).acos().to_degrees();
-            if degrees > max_degrees {
-                return Err(BoreFault::OffView {
+            if bore_checked {
+                let at = placed * muzzle;
+                let bore = at.transform_vector3(Vec3::Z).normalize_or_zero();
+                let degrees = bore.dot(Vec3::Z).clamp(-1.0, 1.0).acos().to_degrees();
+                if degrees > max_degrees {
+                    return Err(BoreFault::OffView {
+                        clip,
+                        time,
+                        degrees,
+                    });
+                }
+                spots.push(Vec3::from(at.translation));
+            }
+            let distance = Vec3::from(pose.world(hold_l).translation)
+                .distance(Vec3::from((placed * grip_l).translation));
+            if distance > max_grip {
+                return Err(BoreFault::HandOffGrip {
                     clip,
                     time,
-                    degrees,
+                    distance,
                 });
             }
-            spots.push(Vec3::from(at.translation));
             animator.advance(body, dt);
         }
         if let Some((from, to, distance)) =
@@ -1405,6 +1559,368 @@ mod tests {
         let result = bore_check(&held, &BobRun::shipped());
 
         assert_eq!(result, Err(BoreFault::NoMuzzle));
+    }
+
+    fn model_from(bytes: &[u8], file: &str) -> Model {
+        let dir = tempfile::tempdir().expect("temp folder");
+        let path = dir.path().join(file);
+        std::fs::write(&path, bytes).expect("temp model");
+        load_model(&path).expect("the edited model loads")
+    }
+
+    /// The placeholder rifle with `grip_l` moved `metres` along the rifle's length.
+    fn rifle_with_grip_l_moved(metres: f64) -> Model {
+        let bytes = std::fs::read(assets_root().join(RIFLE)).expect("the placeholder rifle");
+        let edited = edit_glb_json(&bytes, |json| {
+            let grip = json["nodes"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|node| node["name"] == "grip_l")
+                .expect("the rifle has grip_l");
+            let at = grip["translation"][2].as_f64().expect("grip_l is placed");
+            grip["translation"][2] = serde_json::json!(at + metres);
+        });
+        model_from(&edited, "rifle.glb")
+    }
+
+    /// The placeholder body whose clips in `names` leave the left arm unkeyed, so the hand stays
+    /// at the rest pose. A clip the body has is edited in place; a name it lacks becomes a copy of
+    /// `rifle_walk` with the same edit.
+    fn body_with_a_loose_left_arm_in(names: &[&str]) -> Model {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let arm: Vec<usize> = ["upperarm_l", "lowerarm_l", "hand_l"]
+                .iter()
+                .map(|name| {
+                    json["nodes"]
+                        .as_array()
+                        .expect("nodes")
+                        .iter()
+                        .position(|node| node["name"] == *name)
+                        .unwrap_or_else(|| panic!("the body has {name}"))
+                })
+                .collect();
+            let animations = json["animations"].as_array_mut().expect("animations");
+            let walk = animations
+                .iter()
+                .find(|clip| clip["name"] == "rifle_walk")
+                .expect("the body walks with the rifle")
+                .clone();
+            for name in names {
+                let existing = animations.iter().position(|clip| clip["name"] == *name);
+                let mut clip = existing.map_or_else(|| walk.clone(), |at| animations[at].clone());
+                clip["name"] = serde_json::json!(name);
+                clip["channels"]
+                    .as_array_mut()
+                    .expect("channels")
+                    .retain(|channel| {
+                        let target = channel["target"]["node"].as_u64().expect("a target node");
+                        !arm.contains(&(target as usize))
+                    });
+                match existing {
+                    Some(at) => animations[at] = clip,
+                    None => animations.push(clip),
+                }
+            }
+        });
+        model_from(&edited, "body.glb")
+    }
+
+    fn held_with_body(body: Model) -> HeldModels {
+        HeldModels {
+            body: Arc::new(body),
+            ..held_models()
+        }
+    }
+
+    #[test]
+    fn a_rifle_whose_left_grip_is_four_centimetres_off_names_the_clip_and_the_moment() {
+        let held = HeldModels {
+            rifle: Arc::new(rifle_with_grip_l_moved(0.04)),
+            ..held_models()
+        };
+
+        let result = bore_check(&held, &BobRun::shipped());
+
+        let Err(
+            fault @ BoreFault::HandOffGrip {
+                clip,
+                time,
+                distance,
+            },
+        ) = result
+        else {
+            panic!("expected the left hand off its grip, got {result:?}");
+        };
+        assert_eq!(clip, "rifle_idle");
+        assert_eq!(time, 0.0);
+        assert!((distance - 0.04).abs() < 0.01, "{distance}");
+        let message = fault.to_string();
+        assert!(message.contains("rifle_idle"), "{message}");
+        assert!(message.contains("left hand"), "{message}");
+    }
+
+    #[test]
+    fn a_left_grip_one_and_a_half_centimetres_off_passes() {
+        let held = HeldModels {
+            rifle: Arc::new(rifle_with_grip_l_moved(0.015)),
+            ..held_models()
+        };
+
+        let result = bore_check(&held, &BobRun::shipped());
+
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn a_left_hand_that_misses_only_in_the_walk_clip_names_the_walk_clip() {
+        let held = held_with_body(body_with_a_loose_left_arm_in(&["rifle_walk"]));
+
+        let result = bore_check(&held, &BobRun::shipped());
+
+        let Err(BoreFault::HandOffGrip { clip, distance, .. }) = result else {
+            panic!("expected the left hand off its grip in the walk, got {result:?}");
+        };
+        assert_eq!(clip, "rifle_walk");
+        assert!(distance > GRIP_TOLERANCE, "{distance}");
+    }
+
+    #[test]
+    fn a_listed_clip_the_body_has_is_checked_for_its_grip() {
+        let held = held_with_body(body_with_a_loose_left_arm_in(&["rifle_walk"]));
+
+        let only_idle = check_clips(&held, &BobRun::shipped(), &["rifle_idle"], &[]);
+        let with_walk = check_clips(&held, &BobRun::shipped(), &["rifle_idle"], &["rifle_walk"]);
+
+        assert_eq!(only_idle, Ok(()));
+        assert!(
+            matches!(
+                with_walk,
+                Err(BoreFault::HandOffGrip {
+                    clip: "rifle_walk",
+                    ..
+                })
+            ),
+            "{with_walk:?}"
+        );
+    }
+
+    #[test]
+    fn a_listed_clip_the_body_lacks_is_skipped() {
+        let held = held_models();
+
+        let result = check_clips(
+            &held,
+            &BobRun::shipped(),
+            &["rifle_idle"],
+            &["rifle_jog_not_in_this_body"],
+        );
+
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn a_body_without_a_gait_clip_is_not_refused() {
+        for name in [
+            "rifle_jog_slow",
+            "rifle_jog",
+            "rifle_run",
+            "rifle_crouch_idle",
+            "rifle_crouch_walk",
+        ] {
+            let held = held_models();
+            assert!(held.body.clip(name).is_none(), "the placeholder has {name}");
+
+            let result = bore_check(&held, &BobRun::shipped());
+
+            assert_eq!(result, Ok(()), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_body_with_a_gait_clip_gets_it_checked_for_its_grip() {
+        for name in [
+            "rifle_jog_slow",
+            "rifle_jog",
+            "rifle_run",
+            "rifle_crouch_idle",
+            "rifle_crouch_walk",
+        ] {
+            let held = held_with_body(body_with_a_loose_left_arm_in(&[name]));
+
+            let result = bore_check(&held, &BobRun::shipped());
+
+            assert!(
+                matches!(&result, Err(BoreFault::HandOffGrip { clip, .. }) if *clip == name),
+                "{name}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_body_with_a_low_ready_clip_is_not_checked_for_its_grip() {
+        let held = held_with_body(body_with_a_loose_left_arm_in(&["rifle_low_ready"]));
+
+        let result = bore_check(&held, &BobRun::shipped());
+
+        assert_eq!(result, Ok(()));
+    }
+
+    #[test]
+    fn the_placeholder_holds_the_grip_within_one_centimetre() {
+        let limits = Limits {
+            grip: 0.01,
+            ..Limits::SHIPPED
+        };
+
+        let result = check_listed(
+            &held_models(),
+            &BobRun::shipped(),
+            limits,
+            &BORE_CLIPS,
+            &CROUCH_CLIPS,
+        );
+
+        assert_eq!(result, Ok(()));
+    }
+
+    /// The placeholder body whose clips `names` are copies of `rifle_walk` (or `rifle_walk` itself)
+    /// with the rotation of `bone` unkeyed, so the bone stays at its rest rotation in them.
+    fn body_with_an_unkeyed_bone_in(names: &[&str], bone: &str) -> Model {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let bone = json["nodes"]
+                .as_array()
+                .expect("nodes")
+                .iter()
+                .position(|node| node["name"] == bone)
+                .unwrap_or_else(|| panic!("the body has {bone}"));
+            let animations = json["animations"].as_array_mut().expect("animations");
+            let walk = animations
+                .iter()
+                .find(|clip| clip["name"] == "rifle_walk")
+                .expect("the body walks with the rifle")
+                .clone();
+            for name in names {
+                let mut clip = walk.clone();
+                clip["name"] = serde_json::json!(name);
+                clip["channels"]
+                    .as_array_mut()
+                    .expect("channels")
+                    .retain(|channel| channel["target"]["node"].as_u64() != Some(bone as u64));
+                animations.push(clip);
+            }
+        });
+        model_from(&edited, "body.glb")
+    }
+
+    #[test]
+    fn a_gait_clip_that_turns_the_bore_off_the_view_is_refused_naming_it() {
+        for name in ["rifle_jog_slow", "rifle_jog", "rifle_run"] {
+            let held = held_with_body(body_with_an_unkeyed_bone_in(&[name], "hand_r"));
+
+            let result = bore_check(&held, &BobRun::shipped());
+
+            assert!(
+                matches!(&result, Err(BoreFault::OffView { clip, .. }) if *clip == name),
+                "{name}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crouch_clip_with_a_loose_left_hand_is_refused_naming_it() {
+        let held = held_with_body(body_with_a_loose_left_arm_in(&["rifle_crouch_idle"]));
+
+        let result = bore_check(&held, &BobRun::shipped());
+
+        let Err(BoreFault::HandOffGrip { clip, .. }) = result else {
+            panic!("expected the left hand off its grip, got {result:?}");
+        };
+        assert_eq!(clip, "rifle_crouch_idle");
+    }
+
+    #[test]
+    #[should_panic(expected = "checked for rifle_walk")]
+    fn a_body_without_a_required_clip_panics_naming_it() {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let edited = edit_glb_json(&bytes, |json| {
+            let clip = json["animations"]
+                .as_array_mut()
+                .expect("animations")
+                .iter_mut()
+                .find(|clip| clip["name"] == "rifle_walk")
+                .expect("the body walks with the rifle");
+            clip["name"] = serde_json::json!("rifle_stroll");
+        });
+        let held = held_with_body(model_from(&edited, "body.glb"));
+
+        let _ = bore_check(&held, &BobRun::shipped());
+    }
+
+    fn model_without_point(file: &str, point: &str) -> Model {
+        let bytes = std::fs::read(assets_root().join(file)).expect("the model");
+        let edited = edit_glb_json(&bytes, |json| {
+            let node = json["nodes"]
+                .as_array_mut()
+                .expect("nodes")
+                .iter_mut()
+                .find(|node| node["name"] == point)
+                .unwrap_or_else(|| panic!("{file} has {point}"));
+            node["name"] = serde_json::json!("point_elsewhere");
+        });
+        model_from(&edited, "model.glb")
+    }
+
+    #[test]
+    fn a_body_without_hold_l_is_refused() {
+        let headless = HeldModels {
+            body: Arc::new(model_without_point(PLAYER_BODY, "hold_l")),
+            ..held_models()
+        };
+        let full = HeldModels {
+            full_body: Arc::new(model_without_point(crate::body::BODY, "hold_l")),
+            ..held_models()
+        };
+
+        let intact = held_models().check();
+        let headless = headless.check();
+        let full = full.check();
+
+        assert!(intact.is_ok(), "{intact:?}");
+        assert!(
+            matches!(
+                headless,
+                Err(BodyError::NoPoint { file, point: "hold_l" }) if file == PLAYER_BODY
+            ),
+            "{headless:?}"
+        );
+        assert!(
+            matches!(
+                full,
+                Err(BodyError::NoPoint { file, point: "hold_l" }) if file == crate::body::BODY
+            ),
+            "{full:?}"
+        );
+    }
+
+    #[test]
+    fn a_rifle_without_grip_l_is_refused() {
+        let held = HeldModels {
+            rifle: Arc::new(model_without_point(RIFLE, "grip_l")),
+            ..held_models()
+        };
+
+        let refused = held.check();
+
+        assert!(
+            matches!(
+                refused,
+                Err(BodyError::NoPoint { file, point: "grip_l" }) if file == RIFLE
+            ),
+            "{refused:?}"
+        );
     }
 
     #[test]

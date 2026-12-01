@@ -125,8 +125,8 @@ pub fn load_start_kit_with_gives(
 /// # Errors
 /// The failure of the body check, naming the file; of resolving or loading the rifle or the
 /// magazine, naming theirs; a point one of the three lacks ([`crate::fp_body::HeldModels::check`]);
-/// or a base rifle clip whose bore points off the view or whose muzzle sways
-/// ([`crate::fp_body::bore_check`]).
+/// or a shouldered rifle clip whose bore points off the view, whose muzzle sways or whose left
+/// hand misses its grip ([`crate::fp_body::bore_check`]).
 pub fn load_held_models(
     assets: &AssetRoots,
     eye_height: f32,
