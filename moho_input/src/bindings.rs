@@ -475,6 +475,8 @@ mod tests {
     }
 
     impl Action for TestAction {
+        type State = ();
+
         const ALL: &'static [Self] = &[TestAction::MoveForward, TestAction::Jump];
 
         fn name(self) -> &'static str {
@@ -1052,6 +1054,8 @@ mod tests {
         }
 
         impl Action for PlainAction {
+            type State = ();
+
             const ALL: &'static [Self] = &[PlainAction::Fire, PlainAction::Reload];
 
             fn name(self) -> &'static str {
@@ -1396,5 +1400,116 @@ mod tests {
             );
             assert_defaults_except(&bindings, &[]);
         }
+    }
+
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    enum Screen {
+        Playing,
+        Container,
+    }
+
+    impl ActionState for Screen {
+        const ALL: &'static [Self] = &[Screen::Playing, Screen::Container];
+    }
+
+    /// Reload in Playing, `LootAll` in Container, Lean in Playing, Inventory in both.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    enum Staged {
+        Reload,
+        LootAll,
+        Lean,
+        Inventory,
+    }
+
+    impl Action for Staged {
+        type State = Screen;
+
+        const ALL: &'static [Self] = &[
+            Staged::Reload,
+            Staged::LootAll,
+            Staged::Lean,
+            Staged::Inventory,
+        ];
+
+        fn name(self) -> &'static str {
+            match self {
+                Staged::Reload => "reload",
+                Staged::LootAll => "loot_all",
+                Staged::Lean => "lean",
+                Staged::Inventory => "inventory",
+            }
+        }
+
+        fn default_bindings(self) -> &'static [Binding] {
+            match self {
+                Staged::Reload | Staged::LootAll | Staged::Lean => {
+                    const { &[Binding::key(Key::R)] }
+                }
+                Staged::Inventory => const { &[Binding::key(Key::Tab)] },
+            }
+        }
+
+        fn states(self) -> &'static [Screen] {
+            match self {
+                Staged::Reload | Staged::Lean => &[Screen::Playing],
+                Staged::LootAll => &[Screen::Container],
+                Staged::Inventory => &[Screen::Playing, Screen::Container],
+            }
+        }
+    }
+
+    #[test]
+    fn live_together_only_where_states_overlap() {
+        let cases = [
+            (Staged::Reload, Staged::LootAll, false),
+            (Staged::Reload, Staged::Lean, true),
+            (Staged::Inventory, Staged::LootAll, true),
+            (Staged::Inventory, Staged::Reload, true),
+            (Staged::Lean, Staged::LootAll, false),
+        ];
+
+        for (a, b, together) in cases {
+            assert_eq!(live_together(a, b), together, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn live_together_is_true_for_a_stateless_game() {
+        for &a in TestAction::ALL {
+            for &b in TestAction::ALL {
+                assert!(live_together(a, b), "{a:?} {b:?}");
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn live_together_is_symmetric(
+            a in 0..Staged::ALL.len(),
+            b in 0..Staged::ALL.len(),
+        ) {
+            let (a, b) = (Staged::ALL[a], Staged::ALL[b]);
+
+            proptest::prop_assert_eq!(live_together(a, b), live_together(b, a));
+        }
+    }
+
+    #[test]
+    fn a_section_saved_before_states_loads_unchanged() {
+        let saved = section(&[
+            ("reload", "F, Hold G"),
+            ("loot_all", "Ctrl+R"),
+            ("lean", "Q"),
+            ("inventory", "Double Tab"),
+        ]);
+
+        let (bindings, warnings) = ActionBindings::<Staged>::load(&saved);
+
+        assert_eq!(warnings, vec![]);
+        assert_eq!(
+            bindings.get(Staged::Reload),
+            [Binding::key(Key::F), Binding::key(Key::G).held()]
+        );
+        assert_eq!(bindings.to_section(), saved);
     }
 }
