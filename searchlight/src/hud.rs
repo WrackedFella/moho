@@ -113,8 +113,15 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 
 /// The prompt for the control the player looks at: the `key` to press and what it does, such
 /// as `[F] Next wave`.
-pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
-    todo!("hud::use_prompt")
+pub fn use_prompt(key: &str, action: ControlAction) -> String {
+    format!("[{key}] {}", action_text(action))
+}
+
+/// What the player reads for the action of a control.
+fn action_text(action: ControlAction) -> &'static str {
+    match action {
+        ControlAction::NextWave => "Next wave",
+    }
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.

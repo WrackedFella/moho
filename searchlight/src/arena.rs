@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{WorldMesh, WorldMeshId};
@@ -22,6 +22,15 @@ const DUMMY_PREFIX: &str = "dummy_";
 const ENEMY_SPAWN_PREFIX: &str = "enemy_spawn_";
 const WAYPOINT_PREFIX: &str = "waypoint_";
 const COVER_PREFIX: &str = "cover_";
+const CONTROL_PREFIX: &str = "control_";
+const CONTROL_ACTION: &str = "action";
+/// Half the width and depth, and half the height, of a control post.
+const CONTROL_HALF: Vec3 = Vec3::new(0.2, 0.6, 0.2);
+/// What the navmesh sees of a control post: a 1 m square column. The builder rejects some
+/// posts as thin as the real 0.4 m one, depending on where they fall on its grid.
+const NAV_POST_HALF: Vec3 = Vec3::new(0.5, 0.6, 0.5);
+/// First id of the range control meshes use, clear of arena, dummy and enemy ids.
+const CONTROL_MESH_BASE: u64 = 3 << 32;
 
 /// Why an arena level cannot be used.
 #[derive(Debug, thiserror::Error)]
@@ -75,6 +84,8 @@ pub struct ArenaMarkers {
     pub waypoints: Vec<LevelMarker>,
     /// `cover_NN`.
     pub covers: Vec<LevelMarker>,
+    /// `control_NN` with the action each names, in file order.
+    pub controls: Vec<(LevelMarker, ControlAction)>,
 }
 
 impl ArenaMarkers {
@@ -89,7 +100,8 @@ impl ArenaMarkers {
     /// [`ArenaError::BadMode`] when the `searchlight_level` marker's `mode` is missing or unknown.
     /// In an arena also: [`ArenaError::MissingMarker`] naming `player_spawn`, `dummy_NN` or
     /// `waypoint_NN`; [`ArenaError::BadWaypoint`] naming a waypoint whose suffix is not
-    /// a number or repeats an earlier one's value.
+    /// a number or repeats an earlier one's value. In either mode, [`ArenaError::BadControl`]
+    /// naming a `control_NN` whose `action` is missing or unknown.
     pub fn from_level(level: &Level) -> Result<Self, ArenaError> {
         let mode = level_mode(level)?;
         let mut spawns = Vec::new();
@@ -97,8 +109,20 @@ impl ArenaMarkers {
         let mut enemy_spawns = Vec::new();
         let mut waypoints = Vec::new();
         let mut covers = Vec::new();
+        let mut controls = Vec::new();
         for marker in &level.markers {
             let name = marker.name.as_str();
+            if name.starts_with(CONTROL_PREFIX) {
+                let action = marker
+                    .properties
+                    .get(CONTROL_ACTION)
+                    .and_then(|value| ControlAction::parse(value))
+                    .ok_or_else(|| ArenaError::BadControl {
+                        marker: marker.name.clone(),
+                    })?;
+                controls.push((marker.clone(), action));
+                continue;
+            }
             let kind = if name == PLAYER_SPAWN {
                 &mut spawns
             } else if name.starts_with(DUMMY_PREFIX) {
@@ -133,6 +157,7 @@ impl ArenaMarkers {
             enemy_spawns,
             waypoints,
             covers,
+            controls,
         })
     }
 }
@@ -264,7 +289,22 @@ impl Arena {
         let positions = |list: &[LevelMarker]| list.iter().map(|marker| marker.position).collect();
         let meshes: Vec<WorldMesh> = level.meshes.iter().map(|m| m.mesh.clone()).collect();
         let material_names = level.meshes.iter().map(|m| m.material.clone()).collect();
-        let (nav, nav_fallback) = match NavMesh::build(&meshes, nav_profile()) {
+        let controls: Vec<ArenaControl> = markers
+            .controls
+            .iter()
+            .map(|(marker, action)| ArenaControl {
+                action: *action,
+                mesh: box_mesh(marker.position + Vec3::Y * CONTROL_HALF.y, CONTROL_HALF),
+            })
+            .collect();
+        let solids: Vec<WorldMesh> = meshes
+            .iter()
+            .cloned()
+            .chain(markers.controls.iter().map(|(marker, _)| {
+                box_mesh(marker.position + Vec3::Y * CONTROL_HALF.y, NAV_POST_HALF)
+            }))
+            .collect();
+        let (nav, nav_fallback) = match NavMesh::build(&solids, nav_profile()) {
             Ok(nav) => (nav, false),
             Err(error) if markers.mode == LevelMode::Sandbox => {
                 tracing::warn!(%error, "no walkable area; the sandbox runs without a navmesh");
@@ -305,7 +345,7 @@ impl Arena {
             enemy_spawns,
             route,
             covers: positions(&markers.covers),
-            controls: Vec::new(),
+            controls,
         })
     }
 
@@ -315,6 +355,12 @@ impl Arena {
         let mut world = PhysicsWorld::new();
         for (index, mesh) in self.meshes.iter().enumerate() {
             world.set_world_mesh(arena_mesh_id(index), mesh, SurfaceTag::World.into());
+        }
+        for (index, control) in self.controls.iter().enumerate() {
+            let tag = SurfaceTag::Control(
+                u16::try_from(index).expect("an arena has fewer than 65536 controls"),
+            );
+            world.set_world_mesh(control_mesh_id(index), &control.mesh, tag.into());
         }
         world.step(SETTLE_DT);
         world
@@ -354,8 +400,51 @@ pub fn arena_mesh_id(index: usize) -> WorldMeshId {
 }
 
 /// The id under which the physics world and the renderer both know control `index`.
-pub fn control_mesh_id(_index: usize) -> WorldMeshId {
-    todo!("control_mesh_id")
+pub fn control_mesh_id(index: usize) -> WorldMeshId {
+    WorldMeshId(CONTROL_MESH_BASE + index as u64)
+}
+
+/// A closed box with outward-facing triangles and a normal per face.
+pub(crate) fn box_mesh(centre: Vec3, half: Vec3) -> WorldMesh {
+    oriented_box_mesh(centre, half, Quat::IDENTITY)
+}
+
+/// [`box_mesh`] with its axes turned by `rotation` about its centre.
+pub(crate) fn oriented_box_mesh(centre: Vec3, half: Vec3, rotation: Quat) -> WorldMesh {
+    // (normal, u, v) with u x v = normal, so (-u-v, +u-v, +u+v, -u+v) winds counter-clockwise
+    // seen from outside.
+    const FACES: [(Vec3, Vec3, Vec3); 6] = [
+        (Vec3::X, Vec3::Y, Vec3::Z),
+        (Vec3::NEG_X, Vec3::Z, Vec3::Y),
+        (Vec3::Y, Vec3::Z, Vec3::X),
+        (Vec3::NEG_Y, Vec3::X, Vec3::Z),
+        (Vec3::Z, Vec3::X, Vec3::Y),
+        (Vec3::NEG_Z, Vec3::Y, Vec3::X),
+    ];
+    let mut positions = Vec::with_capacity(24);
+    let mut normals = Vec::with_capacity(24);
+    let mut indices = Vec::with_capacity(36);
+    for (normal, u, v) in FACES {
+        let first = positions.len() as u32;
+        let (du, dv) = (u * half, v * half);
+        let face_centre = centre + rotation * (normal * half);
+        for corner in [-du - dv, du - dv, du + dv, -du + dv] {
+            positions.push((face_centre + rotation * corner).to_array());
+            normals.push((rotation * normal).to_array());
+        }
+        indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    let count = positions.len();
+    WorldMesh::new(
+        positions,
+        normals,
+        vec![1.0; count],
+        vec![[0.0; 3]; count],
+        vec![1.0; count],
+        vec![0; count],
+        indices,
+    )
+    .expect("a box has matching channels and whole triangles")
 }
 
 #[cfg(test)]
