@@ -785,25 +785,24 @@ impl SearchlightSim {
                 _ => None,
             });
             let struck = part_hit.map(|(target, ..)| usize::from(target));
-            let mut passed = std::mem::take(&mut round.near_missed);
             self.record_near_misses(
                 round.flight.position,
                 step.end,
                 struck,
                 round.from,
-                &mut passed,
+                &mut round.near_missed,
             );
-            round.near_missed = passed;
             if let Some((target, part, point)) = part_hit {
                 self.apply_player_hit(target, part, self.damage, round.from, point);
             }
             let gone = step.strike.is_some()
                 || step.flight.is_spent()
                 || !self.bounds.contains(step.flight.position);
-            if !gone {
-                round.flight = step.flight;
-                self.flying.push(round);
+            if gone {
+                continue;
             }
+            round.flight = step.flight;
+            self.flying.push(round);
         }
     }
 
