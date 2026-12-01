@@ -845,6 +845,7 @@ mod tests {
     fn app_with_saves_dir() -> (App, tempfile::TempDir) {
         let temp = tempfile::tempdir().expect("temp dir");
         let mut app = playing_app();
+        app.generation.last_spec = Some(flagstone_game::scene_builders::WorldSpec::default());
         app.saves_dir = temp.path().join("saves");
         (app, temp)
     }
@@ -2998,6 +2999,32 @@ mod tests {
 
             assert_eq!(app.game_state, GameState::Paused);
             assert_eq!(screen_shown(&adapter).as_deref(), Some("settings"));
+        }
+
+        #[test]
+        fn paused_game_does_not_advance_the_autosave_schedule() {
+            let mut app = playing_app();
+            for _ in 0..5 {
+                tick_app(&mut app, &StrategyCommand::default());
+            }
+            assert_eq!(
+                app.autosave_schedule.ticks_since_save(),
+                5,
+                "playing ticks count toward the interval"
+            );
+
+            for state in [GameState::Paused, GameState::Menu, GameState::ConsoleOpen] {
+                app.game_state = state;
+                for _ in 0..10 {
+                    tick_app(&mut app, &StrategyCommand::default());
+                }
+
+                assert_eq!(
+                    app.autosave_schedule.ticks_since_save(),
+                    5,
+                    "ticks in {state:?} count toward the interval"
+                );
+            }
         }
 
         /// egui swallows Escape once a pause-window button has keyboard focus (Tab),

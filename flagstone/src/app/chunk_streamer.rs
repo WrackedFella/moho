@@ -29,6 +29,8 @@ pub struct ChunkStreamer {
     terrain_config: TerrainConfig,
     streaming_config: StreamingConfig,
     world_name: String,
+    /// Where chunk files live: `<saves_dir>/<world_name>/chunks`.
+    saves_dir: std::path::PathBuf,
     last_player_chunk_xz: (i32, i32),
 }
 
@@ -37,11 +39,13 @@ impl ChunkStreamer {
         terrain_config: TerrainConfig,
         streaming_config: StreamingConfig,
         world_name: impl Into<String>,
+        saves_dir: impl Into<std::path::PathBuf>,
     ) -> Self {
         Self {
             terrain_config,
             streaming_config,
             world_name: world_name.into(),
+            saves_dir: saves_dir.into(),
             last_player_chunk_xz: (i32::MAX, i32::MAX),
         }
     }
@@ -225,6 +229,7 @@ mod tests {
                 chunks_per_frame: budget,
             },
             WORLD,
+            "saves",
         )
     }
 
@@ -286,6 +291,7 @@ mod tests {
                 chunks_per_frame: budget,
             },
             WORLD,
+            "saves",
         )
     }
 
@@ -340,6 +346,64 @@ mod tests {
             origin_column,
             vec![IVec3::ZERO],
             "the occupied column is left as it was"
+        );
+    }
+
+    #[test]
+    fn evicted_chunk_is_written_under_the_streamers_saves_dir() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut streamer = ChunkStreamer::new(
+            TerrainConfig::default(),
+            StreamingConfig {
+                load_radius_chunks: 0,
+                unload_radius_chunks: 1,
+                chunks_per_frame: 1,
+            },
+            "evicted_world",
+            temp.path(),
+        );
+        let mut grid = VoxelGrid::new(16);
+        let edited = IVec3::new(10, 4, 10);
+        grid.mutator().place(IVec3::new(165, 70, 165), 1, None);
+
+        let (_, evicted) = streamer.update(&mut grid, Vec3::new(8.0, 64.0, 8.0));
+
+        assert_eq!(evicted, vec![edited]);
+        let file = temp
+            .path()
+            .join("evicted_world")
+            .join("chunks")
+            .join("10_4_10.bin");
+        let written = std::fs::read(&file).expect("the evicted chunk file is under the saves dir");
+        assert!(!written.is_empty());
+    }
+
+    #[test]
+    fn chunk_evicted_to_the_saves_dir_is_loaded_back_from_it() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let make = || {
+            ChunkStreamer::new(
+                TerrainConfig::default(),
+                StreamingConfig {
+                    load_radius_chunks: 0,
+                    unload_radius_chunks: 1,
+                    chunks_per_frame: 1,
+                },
+                "round_trip_world",
+                temp.path(),
+            )
+        };
+        let mut grid = VoxelGrid::new(16);
+        let block = IVec3::new(165, 70, 165);
+        grid.mutator().place(block, 1, None);
+        make().update(&mut grid, Vec3::new(8.0, 64.0, 8.0));
+        assert!(!grid.is_solid_at(block), "the chunk was evicted");
+
+        make().update(&mut grid, Vec3::new(168.0, 64.0, 168.0));
+
+        assert!(
+            grid.is_solid_at(block),
+            "the edited chunk comes back from the saves dir"
         );
     }
 }

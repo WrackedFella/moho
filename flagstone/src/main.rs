@@ -108,6 +108,10 @@ struct App {
 
     saves_dir: std::path::PathBuf,
 
+    /// How often a world with unsaved edits is autosaved.
+    autosave_interval: std::time::Duration,
+    autosave_schedule: app::autosave::AutosaveSchedule,
+
     // Set when the UI asks to quit; `frame` autosaves and leaves the loop
     exit_requested: bool,
 
@@ -253,6 +257,8 @@ impl App {
             pending_frame_cap: None,
             frame_cap_changed: false,
             saves_dir: std::path::PathBuf::from("saves"),
+            autosave_interval: app::autosave::DEFAULT_AUTOSAVE_INTERVAL,
+            autosave_schedule: app::autosave::AutosaveSchedule::new(0),
             exit_requested: false,
             main_menu_requested: false,
             event_bus: initialized.event_bus,

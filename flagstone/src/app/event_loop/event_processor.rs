@@ -924,6 +924,53 @@ mod tests {
         }
     }
 
+    fn edited_after(event: WorldEvent) -> bool {
+        let mut app = App::headless();
+        let _ = app.world_event_rx.try_iter().count();
+        assert!(!app.autosave_schedule.edited(), "a fresh world is unedited");
+        app.event_bus.publish(event);
+
+        EventProcessor::new().process_world_events(&mut app);
+
+        app.autosave_schedule.edited()
+    }
+
+    #[test]
+    fn block_edit_events_mark_the_world_edited() {
+        let position = glam::IVec3::new(3, 70, 3);
+
+        let placed = edited_after(WorldEvent::BlockPlaced {
+            position,
+            material_id: 1,
+            reason: BlockChangeReason::Player,
+        });
+        let removed = edited_after(WorldEvent::BlockRemoved {
+            position,
+            old_material_id: 1,
+            reason: BlockChangeReason::Player,
+        });
+        let batch = edited_after(WorldEvent::BlocksBatchModified {
+            chunk_pos: glam::IVec3::ZERO,
+            positions: vec![position],
+            reason: BlockChangeReason::Explosion,
+        });
+
+        assert!(placed, "BlockPlaced");
+        assert!(removed, "BlockRemoved");
+        assert!(batch, "BlocksBatchModified");
+    }
+
+    #[test]
+    fn mesh_dirty_events_alone_do_not_mark_the_world_edited() {
+        let streamed = edited_after(WorldEvent::ChunkMeshDirty {
+            chunk_pos: glam::IVec3::ZERO,
+            terrain_dirty: true,
+            structure_dirty: true,
+        });
+
+        assert!(!streamed, "streaming a chunk in is not a player edit");
+    }
+
     #[test]
     fn duplicate_mesh_dirty_events_mesh_a_chunk_once() {
         let chunk_pos = glam::IVec3::new(0, 4, 0);
