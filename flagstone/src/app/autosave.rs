@@ -470,6 +470,87 @@ mod tests {
     }
 
     #[test]
+    fn failed_autosave_retries_after_a_full_interval_not_every_frame() {
+        let world = "autosave_unit_test_failed_retry";
+        let _chunk_files = RelativeChunkFiles::of(world);
+        let temp = tempfile::tempdir().expect("temp dir");
+        let blocker = temp.path().join("not_a_dir");
+        std::fs::write(&blocker, b"file").expect("regular file");
+        let mut app = playing_world(world, &blocker.join("saves"));
+        set_autosave_interval(&mut app, 10);
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+        let mined = surface_block(&app, 8, 8);
+        mine(&mut app, mined);
+        run_ticks(&mut sim, &mut app, 10 * TICK_HZ);
+        assert!(!app.autosave_schedule.due(), "the failure resets the wait");
+        let good = temp.path().join("good");
+        app.saves_dir = good.clone();
+
+        run_ticks(&mut sim, &mut app, 1);
+        assert!(
+            !good.join("scene.bin").exists(),
+            "no retry on the next frame"
+        );
+        run_ticks(&mut sim, &mut app, 10 * TICK_HZ - 1);
+
+        assert!(
+            good.join("scene.bin").is_file(),
+            "the edit is retried a full interval later"
+        );
+        let mut loaded = load_save(&good);
+        assert!(is_mined_in(&mut loaded, mined), "the retry holds the edit");
+    }
+
+    #[test]
+    fn idle_world_is_never_autosaved() {
+        let world = "autosave_unit_test_idle";
+        let _chunk_files = RelativeChunkFiles::of(world);
+        let temp = tempfile::tempdir().expect("temp dir");
+        let saves = temp.path().join("saves");
+        let mut app = playing_world(world, &saves);
+        set_autosave_interval(&mut app, 10);
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+
+        run_ticks(&mut sim, &mut app, 30 * TICK_HZ + 5);
+
+        assert!(!saves.join("scene.bin").exists(), "nothing was edited");
+    }
+
+    #[test]
+    fn edits_made_while_paused_wait_for_a_full_interval_of_play() {
+        let world = "autosave_unit_test_paused_edit";
+        let _chunk_files = RelativeChunkFiles::of(world);
+        let temp = tempfile::tempdir().expect("temp dir");
+        let saves = temp.path().join("saves");
+        let mut app = playing_world(world, &saves);
+        set_autosave_interval(&mut app, 10);
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+        app.game_state = GameState::Paused;
+        let mined = surface_block(&app, 8, 8);
+        mine(&mut app, mined);
+
+        run_ticks(&mut sim, &mut app, 30 * TICK_HZ);
+        assert!(
+            !saves.join("scene.bin").exists(),
+            "paused time does not count"
+        );
+        app.game_state = GameState::Playing;
+        run_ticks(&mut sim, &mut app, 10 * TICK_HZ - 1);
+        assert!(
+            !saves.join("scene.bin").exists(),
+            "play time is one tick short"
+        );
+        run_ticks(&mut sim, &mut app, 1);
+
+        assert!(
+            saves.join("scene.bin").is_file(),
+            "saved after a full interval of play"
+        );
+        let mut loaded = load_save(&saves);
+        assert!(is_mined_in(&mut loaded, mined), "the save holds the edit");
+    }
+
+    #[test]
     fn schedule_is_due_only_after_the_interval_and_an_edit() {
         let mut idle = AutosaveSchedule::new(3);
         for _ in 0..10 {
