@@ -165,6 +165,8 @@ impl FrameProcessor {
                 // stays, free, when the dig hit nothing or another block.
                 if outcome.is_none_or(|dug| dug.block_pos != block) {
                     app.colony.marks.release(block.to_array());
+                    // Try the other marks before this one again.
+                    app.pawn.unroutable.push(block.to_array());
                 }
                 let Some(outcome) = outcome else {
                     tracing::debug!(?block, "Pawn dig found nothing in reach");
@@ -1671,6 +1673,37 @@ mod tests {
             assert_eq!(app.pawn.job, Job::Idle);
             assert_eq!(claimed_by(&app, block), None, "the claim is released");
             assert!(app.colony.marks.contains(block), "the mark stays");
+        }
+
+        #[test]
+        fn after_a_dig_that_misses_the_pawn_tries_another_mark_first() {
+            let missed = [17, 27, 8];
+            let other = [24, 27, 8];
+            let mut app = colony_app(false, missed, None);
+            app.colony.marks.toggle(other);
+            assert!(app.colony.marks.claim(missed, PawnId(0)));
+            // Out of reach from where the pawn stands, and nearer to it than the other mark.
+            app.pawn.job = Job::Mine {
+                mark: missed,
+                route: Vec::new(),
+                next: 0,
+                stall: flagstone_game::jobs::StallGuard::default(),
+            };
+            let frame_processor = FrameProcessor::new();
+            frame_processor.update_game_state(&mut app, DT);
+            assert!(solid(&app, missed), "setup: the dig missed");
+            assert_eq!(app.pawn.job, Job::Idle, "setup: the miss ended the job");
+
+            for _ in 0..3 {
+                frame_processor.update_game_state(&mut app, DT);
+            }
+
+            assert_eq!(claimed_by(&app, other), Some(PawnId(0)));
+            assert_eq!(
+                claimed_by(&app, missed),
+                None,
+                "not the one that just missed"
+            );
         }
 
         #[test]
