@@ -154,9 +154,9 @@ pub struct ActionMap<A: Action> {
     /// Inputs some live action binds with `Hold`, per modifier set. Together with `doubles`
     /// these are the split inputs: their `Press` bindings with that set wait to see which kind
     /// the input turns out to be. Consulted at press time only.
-    holds: HashSet<(Input, Modifiers)>,
+    holds: SplitSet,
     /// Inputs some live action binds with `Double`, per modifier set.
-    doubles: HashSet<(Input, Modifiers)>,
+    doubles: SplitSet,
     /// Inputs released inside their window, waiting for a second press.
     awaiting: HashMap<Input, Awaiting>,
     /// Actions in toggle mode, fixed at construction.
@@ -244,14 +244,20 @@ impl<A: Action> ActionMap<A> {
             .fold(0, |mask, (index, _)| mask | 1 << index)
     }
 
+    /// The actions whose bit is set in `live`.
+    fn live_actions(live: u64) -> impl Iterator<Item = A> {
+        A::ALL
+            .iter()
+            .enumerate()
+            .filter(move |&(index, _)| (live >> index) & 1 == 1)
+            .map(|(_, &action)| action)
+    }
+
     /// The `Hold` and `Double` input sets of the actions in `live`.
     fn split_sets(bindings: &ActionBindings<A>, live: u64) -> (SplitSet, SplitSet) {
-        let bound = |trigger| -> HashSet<(Input, Modifiers)> {
-            A::ALL
-                .iter()
-                .enumerate()
-                .filter(|&(index, _)| (live >> index) & 1 == 1)
-                .flat_map(|(_, &action)| bindings.get(action))
+        let bound = |trigger| -> SplitSet {
+            Self::live_actions(live)
+                .flat_map(|action| bindings.get(action))
                 .filter(|binding| binding.trigger == trigger)
                 .map(|binding| (binding.input, binding.modifiers))
                 .collect()
@@ -597,11 +603,8 @@ impl<A: Action> ActionMap<A> {
                 Input::Mouse(_) | Input::Pad(_) => set,
             },
         );
-        A::ALL
-            .iter()
-            .enumerate()
-            .filter(|&(index, _)| (self.live >> index) & 1 == 1)
-            .flat_map(|(_, &action)| self.bindings.get(action))
+        Self::live_actions(self.live)
+            .flat_map(|action| self.bindings.get(action))
             .filter(|b| b.input == input && held.contains(b.modifiers))
             .map(|b| b.modifiers)
             .max_by_key(|modifiers| modifiers.rank())
