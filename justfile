@@ -65,6 +65,11 @@ deny:
     reject physics-features-no-rapier rapier3d
     reject physics-features-no-parry parry3d
     accept physics-features-good
+    reject physics-features-none rapier3d
+    reject physics-features-none parry3d
+    reject physics-features-absent-parry parry3d
+    reject physics-features-two-parry parry3d
+    reject physics-features-substring rapier3d
 
 # LCOV coverage report at lcov.info.
 cov:

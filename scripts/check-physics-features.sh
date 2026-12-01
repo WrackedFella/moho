@@ -16,11 +16,10 @@ missing=$(jq -r '
     (reduce .packages[] as $p ({}; .[$p.id] = $p.name)) as $names
     | . as $root
     | ["rapier3d", "parry3d"][] as $crate
+    | [$root.resolve.nodes[] | select($names[.id] == $crate)] as $resolved
     | select(
-        [$root.resolve.nodes[]
-         | select($names[.id] == $crate)
-         | select(.features | index("enhanced-determinism"))]
-        | length == 0)
+        ($resolved | length == 0)
+        or any($resolved[]; (.features | any(. == "enhanced-determinism")) | not))
     | $crate' <<<"$metadata")
 
 if [[ -n "$missing" ]]; then
