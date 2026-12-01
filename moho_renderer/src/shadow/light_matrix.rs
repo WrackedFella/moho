@@ -6,8 +6,8 @@ use glam::Vec3;
 use super::cascades::CascadeFit;
 use super::tier::ShadowTier;
 use super::{
-    ActiveShadowLight, CASCADE_BLEND, CASCADE_LAYERS, DEFAULT_LIGHT_ANGULAR_RADIUS,
-    MIN_SHADOW_LIGHT_INTENSITY, MOON_CASCADES, SUN_CASCADES,
+    ActiveShadowLight, CASCADE_BLEND, CASCADE_LAYERS, MIN_SHADOW_LIGHT_INTENSITY, MOON_CASCADES,
+    SUN_CASCADES,
 };
 use crate::gpu_types::ShadowGpu;
 
@@ -58,6 +58,7 @@ pub(super) fn shadow_gpu(
     camera_forward: Vec3,
     (sun_intensity, moon_intensity): (f32, f32),
     tier: ShadowTier,
+    angular_radius: f32,
 ) -> ShadowGpu {
     let mut matrices = [[[0.0; 4]; 4]; CASCADE_LAYERS];
     for (matrix, fit) in matrices.iter_mut().zip(sun.iter().chain(moon)) {
@@ -90,12 +91,7 @@ pub(super) fn shadow_gpu(
             CASCADE_BLEND,
         ],
         light_intensities: [sun_intensity, moon_intensity, 0.0, 0.0],
-        metadata: [
-            splits.0[SUN_CASCADES - 1],
-            DEFAULT_LIGHT_ANGULAR_RADIUS.tan(),
-            0.0,
-            0.0,
-        ],
+        metadata: [splits.0[SUN_CASCADES - 1], angular_radius.tan(), 0.0, 0.0],
         depth_range,
         pcss: [0.0; 4],
     };

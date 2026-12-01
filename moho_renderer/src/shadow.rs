@@ -88,6 +88,8 @@ pub struct ShadowSystem {
     csm_logged_once: bool,
     /// Furthest view depth, in metres, the cascades are fitted over.
     shadow_distance: f32,
+    /// Angular radius, in radians, both lights are filtered as.
+    light_angular_radius: f32,
 }
 
 impl ShadowSystem {
@@ -129,6 +131,7 @@ impl ShadowSystem {
             shadow_sampler,
             csm_logged_once: false,
             shadow_distance: SHADOW_DISTANCE,
+            light_angular_radius: DEFAULT_LIGHT_ANGULAR_RADIUS,
         })
     }
 
@@ -482,6 +485,7 @@ impl ShadowSystem {
             camera_forward,
             (active_intensity(0), active_intensity(1)),
             self.tier,
+            self.light_angular_radius,
         );
 
         if !self.csm_logged_once {
