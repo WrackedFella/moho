@@ -5,7 +5,8 @@ run-name: Orchestrate eval ${{ inputs.label }}
 # started at, to measure the workflow before and after a change to it. Each replay pushes
 # only to eval/<label>/<ID>-r<n> and never touches the issue, the board or a PR: the
 # allow-list leaves out every tracker write, and the job token can only read them. The set is .github/eval/orchestrate-set.json;
-# each entry's reference commit is the merged result, kept for comparison. The replay's
+# each entry's reference commit is the merged result, kept for comparison. Entries marked
+# `heldout` run only when named in `cards`: a confirmation set nothing is tuned against. The replay's
 # checkout holds only the base's history, the agent may not fetch or read pull requests,
 # and a replay whose log still names the reference or its PR is flagged `exposure`.
 #
@@ -101,7 +102,7 @@ jobs:
                 [ .[] | . as $c | $only[] | select(startswith($c.id + "-r"))
                   | $c + {run: (ltrimstr($c.id + "-r") | tonumber)} ]
               else
-                [ .[] | select(($want | length) == 0 or (.id as $id | $want | index($id)))
+                [ .[] | select((($want | length) == 0 and (.heldout | not)) or (.id as $id | $want | index($id)))
                   | . as $c | range(1; $runs + 1) | $c + {run: .} ]
               end' .github/eval/orchestrate-set.json)
           [ "$(jq length <<<"$matrix")" -gt 0 ] || { echo "::error::no card in the set matches"; exit 1; }
