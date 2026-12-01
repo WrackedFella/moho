@@ -12,16 +12,16 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
-    MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
+    Ballistics, BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout,
+    Magazine, MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
 use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
-use crate::input::SearchlightAction;
+use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{Feedback, SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -90,6 +90,11 @@ pub(crate) fn flat_floor() -> PhysicsWorld {
     world_with(&[(Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0))])
 }
 
+/// A floor only, top at y = 0, running 300 m ahead along +z: room for a dummy 60 m or 200 m away.
+pub(crate) fn long_floor() -> PhysicsWorld {
+    world_with(&[(Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 300.0))])
+}
+
 /// A magazine of the `test` well holding `rounds` of `test_round`.
 pub(crate) fn mag(capacity: u32, rounds: u32) -> Magazine {
     let spec = MagazineSpec {
@@ -104,6 +109,18 @@ pub(crate) fn mag(capacity: u32, rounds: u32) -> Magazine {
         rounds,
     )
     .expect("test rounds fit the capacity")
+}
+
+/// The ballistics of `test_round`: 940 m/s and 1/s of drag, above the minimum speed to 60 m and
+/// beyond.
+pub(crate) const TEST_BALLISTICS: Ballistics = Ballistics {
+    muzzle_velocity: 940.0,
+    drag: 1.0,
+};
+
+/// The rounds table of a kit that names only `test_round`, flying with `ballistics`.
+pub(crate) fn rounds_table(ballistics: Ballistics) -> BTreeMap<ItemId, Ballistics> {
+    BTreeMap::from([(ItemId::new("test_round"), ballistics)])
 }
 
 /// A magazine of a well the `test` rifle does not take.
@@ -171,7 +188,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         move_settings: test_move_settings(),
         gravity: 18.0,
         character_body: SHIPPED_BODY,
-        range: 100.0,
+        rounds: rounds_table(TEST_BALLISTICS),
         damage: 30,
         cooldown_ticks: 3,
         reload_ticks: 10,
@@ -226,7 +243,21 @@ pub(crate) fn arena_with(
     enemies: &[Vec3],
     route: &[Vec3],
 ) -> Arc<Arena> {
-    arena_with_controls(boxes, player, enemies, route, &[])
+    arena_with_floor(FLOOR_SIZE, boxes, player, enemies, route)
+}
+
+/// The side of the square floor [`arena_with`] lays, in metres.
+pub(crate) const FLOOR_SIZE: f32 = 60.0;
+
+/// Like [`arena_with`] on a square floor `floor_size` metres on a side, centred on the origin.
+pub(crate) fn arena_with_floor(
+    floor_size: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+) -> Arc<Arena> {
+    arena_on_floor(floor_size, boxes, player, enemies, route, &[])
 }
 
 /// Like [`arena_with`], plus one next-wave control per `(min, max)` box in `controls`, in
@@ -238,7 +269,19 @@ pub(crate) fn arena_with_controls(
     route: &[Vec3],
     controls: &[(Vec3, Vec3)],
 ) -> Arc<Arena> {
-    let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+    arena_on_floor(FLOOR_SIZE, boxes, player, enemies, route, controls)
+}
+
+fn arena_on_floor(
+    floor_size: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[(Vec3, Vec3)],
+) -> Arc<Arena> {
+    let half = floor_size / 2.0;
+    let floor = (Vec3::new(-half, -1.0, -half), Vec3::new(half, 0.0, half));
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
         .chain(boxes)
         .map(|&(min, max)| box_mesh(min, max))
@@ -311,6 +354,82 @@ impl WaveScore for ArenaMode {
     fn score(&self) -> u32 {
         self.tally().expect("this mode runs waves").score
     }
+}
+
+/// The most ticks [`run_until_hit`] and [`run_until_settled`] wait for a round to land or end.
+const MAX_FLIGHT_TICKS: usize = 120;
+
+/// `command` with every edge released: no movement, fire, reload, check, restart, use or lean.
+/// The levels it carries (god mode, Simple, round gravity, forced grade) stay.
+pub(crate) fn followed_by_idle(command: &SearchlightCommand) -> SearchlightCommand {
+    SearchlightCommand {
+        movement: moho_physics::CharacterCommand::default(),
+        fire: false,
+        reload: false,
+        check: false,
+        restart: false,
+        lean: None,
+        use_pressed: false,
+        ..*command
+    }
+}
+
+/// Ticks `sim` with `first`, then with `first`'s levels and no edges, until a tick reports a
+/// [`Feedback::Hit`]. The feedback stays pending in `sim`.
+///
+/// # Panics
+/// If no hit is reported within [`MAX_FLIGHT_TICKS`] ticks.
+pub(crate) fn run_until_hit(sim: &mut SearchlightSim, first: &SearchlightCommand) {
+    let idle = followed_by_idle(first);
+    let mut command = *first;
+    for _ in 0..MAX_FLIGHT_TICKS {
+        let before = sim.pending_feedback().len();
+        sim.tick(&command, DT);
+        if sim.pending_feedback()[before..]
+            .iter()
+            .any(|feedback| matches!(feedback, Feedback::Hit { .. }))
+        {
+            return;
+        }
+        command = idle;
+    }
+    panic!(
+        "no hit within {MAX_FLIGHT_TICKS} ticks: {:?}",
+        sim.pending_feedback()
+    );
+}
+
+/// Ticks `sim` with `first`, then with `first`'s levels and no edges, until none of the
+/// player's rounds is in flight, so a later hit or near miss cannot pass unseen. The feedback
+/// stays pending in `sim`.
+///
+/// # Panics
+/// If a round is still in flight after [`MAX_FLIGHT_TICKS`] ticks.
+pub(crate) fn run_until_settled(sim: &mut SearchlightSim, first: &SearchlightCommand) {
+    sim.tick(first, DT);
+    settle_with(sim, &followed_by_idle(first));
+}
+
+/// Ticks `sim` with the default command until none of the player's rounds is in flight.
+///
+/// # Panics
+/// If a round is still in flight after [`MAX_FLIGHT_TICKS`] ticks.
+pub(crate) fn settle_rounds(sim: &mut SearchlightSim) {
+    settle_with(sim, &SearchlightCommand::default());
+}
+
+fn settle_with(sim: &mut SearchlightSim, idle: &SearchlightCommand) {
+    for _ in 0..MAX_FLIGHT_TICKS {
+        if sim.rounds_in_flight() == 0 {
+            return;
+        }
+        sim.tick(idle, DT);
+    }
+    assert_eq!(
+        sim.rounds_in_flight(),
+        0,
+        "a round is still in flight after {MAX_FLIGHT_TICKS} ticks"
+    );
 }
 
 /// Presses the first default binding of `action` on `map`.

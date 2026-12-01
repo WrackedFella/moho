@@ -47,7 +47,10 @@ mod tests {
     use super::*;
     use crate::content_root;
     use moho_core::content::{ContentError, ContentRoots, load_kind};
-    use searchlight_rules::{ItemClass, ItemDef, ItemId, ItemKind, KitError, MagazineWell, Shot};
+    use searchlight_rules::{
+        Ballistics, ItemClass, ItemDef, ItemId, ItemKind, KitError, MagazineWell, Shot,
+    };
+    use std::collections::BTreeMap;
     use std::path::Path;
 
     const RIFLE: &str = r#"
@@ -62,7 +65,6 @@ fire = "semi_auto"
 cooldown_ticks = 6
 reload_ticks = 120
 charge_ticks = 30
-range = 100.0
 "#;
 
     const OTHER_ITEMS: &str = r#"
@@ -74,7 +76,7 @@ magazine = { well = "rifle", caliber = "5.56x45", capacity = 30 }
 [round_ball]
 class = "consumable"
 size = [1, 1]
-round = { caliber = "5.56x45" }
+round = { caliber = "5.56x45", muzzle_velocity = 940.0, drag = 1.0 }
 
 [rig_chest]
 class = "gear"
@@ -159,8 +161,46 @@ condition = 100
         assert_eq!(kit.weapon.cooldown_ticks, 6);
         assert_eq!(kit.weapon.reload_ticks, 120);
         assert_eq!(kit.weapon.charge_ticks, 30);
-        assert!((kit.weapon.range - 200.0).abs() < f32::EPSILON);
+        assert_eq!(
+            kit.rounds,
+            BTreeMap::from([(
+                ItemId::new("round_rifle_ball"),
+                Ballistics {
+                    muzzle_velocity: 940.0,
+                    drag: 1.0,
+                },
+            )])
+        );
         assert_eq!(kit.weapon.well, MagazineWell::new("rifle"));
+    }
+
+    #[test]
+    fn a_bad_round_fails_the_load_naming_the_round_and_the_field() {
+        let cases = [
+            (
+                items_toml().replace("muzzle_velocity = 940.0, ", ""),
+                "muzzle_velocity",
+            ),
+            (
+                items_toml().replace("muzzle_velocity = 940.0", "muzzle_velocity = 0.0"),
+                "muzzle_velocity",
+            ),
+            (items_toml().replace("drag = 1.0", "drag = -1.0"), "drag"),
+        ];
+        for (items, field) in cases {
+            let (dir, roots) = base_with(&items, &start_kit(2));
+
+            let Err(error) = load(&roots, START_KIT_ID) else {
+                panic!("a round with a bad {field} loaded");
+            };
+
+            let KitLoadError::Content(ContentError::Invalid { file, id, reason }) = &error else {
+                panic!("{field}: expected Invalid content, got {error:?}");
+            };
+            assert_eq!(file, &dir.path().join("items.toml"));
+            assert_eq!(id, "round_ball");
+            assert!(reason.contains(field), "{field}: {reason}");
+        }
     }
 
     #[test]
@@ -287,7 +327,10 @@ magazine = { well = "rifle", caliber = "5.56x45", capacity = 20 }
 
         let shots: Vec<Shot> = (0..21).map(|_| kit.loadout.fire()).collect();
         let (fired, dry) = shots.split_at(20);
-        assert!(fired.iter().all(|shot| *shot == Shot::Fired), "{shots:?}");
+        assert!(
+            fired.iter().all(|shot| matches!(shot, Shot::Fired(_))),
+            "{shots:?}"
+        );
         assert_eq!(dry, [Shot::Dry]);
     }
 }
