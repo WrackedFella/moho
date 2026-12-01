@@ -109,8 +109,17 @@ The renderer is reachable only through the contexts, so ticks queue renderer cha
    camera (`Listener::from_view`); then drain audio events;
 3. if the UI asked to quit: auto-save, `request_exit`, stop;
 4. if the UI asked for the main menu (Exit to main menu): auto-save, then `show_menu`, and go on;
-5. `update_hud_data`, `update_cut_caps` (rebuild [cut-face caps](rendering.md#3-cut-face-caps)), then `update_lighting` (sun, moon, ambient) and `scene.render(...)`
+5. if the world is edited and an autosave interval has passed: autosave (below);
+6. `update_hud_data`, `update_cut_caps` (rebuild [cut-face caps](rendering.md#3-cut-face-caps)), then `update_lighting` (sun, moon, ambient) and `scene.render(...)`
    with actors, the sphere and cube mesh handles and the frame camera (below).
+
+Autosave timing is `AutosaveSchedule` (`flagstone/src/app/autosave.rs`), counted in simulation
+ticks: `App::tick` advances it only in `GameState::Playing`, and `process_world_events` marks it
+edited on `BlockPlaced`, `BlockRemoved` and `BlocksBatchModified` (not `ChunkMeshDirty`). It is
+due when edited and `App::autosave_interval` (default `DEFAULT_INTERVAL`, 120 s) has passed since
+the last save. Every save, the quit and main-menu paths included, resets the interval; a success
+clears the edited flag, a failure keeps it so the next interval retries. With no loaded world
+(`generation.last_spec` unset) a save does nothing.
 
 A `FrameError` skips the frame with a `warn`. Pass order inside the renderer:
 [rendering](rendering.md#5-pass-order).
