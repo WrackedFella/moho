@@ -309,12 +309,23 @@ model, a clip and a time; it never changes the model.
   `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per
   foot, and `set_foot_weight` holds a weight in `[0, 1]`. Like the aim pitch, `advance` leaves
   them alone and the sim sets them each tick, so the drawn pose, bone riders and hit volumes
-  read the same targets. The pose order is clip, upper-body layer, aim pitch, look pitch and yaw, then feet. The
+  read the same targets. The pose order is clip, upper-body layer, aim pitch, look pitch and yaw, feet, then hands. The
   pelvis and everything below it drop by `weight x` the lowest target's offset below its clip
   sole (at most `max_drop`, never up); each targeted sole goes to the clip sole blended toward
   its target by the weight and tilts to the target up; a two-bone solve bends the knee in the
   clip's thigh and calf plane and straightens an out-of-reach leg without stretching. No legs,
-  no target or weight 0 give the unplanted pose bit for bit.
+  no target or weight 0 give the unplanted pose bit for bit. The two-bone solve and its
+  helpers are shared with the hands (`moho_level/src/anim/limb.rs`).
+- Hands on a held item (`moho_level/src/anim/hands.rs`): `set_arms` takes `Arms` (an `Arm` per
+  side with shoulder, elbow, wrist and grip node indices), `set_hand_targets` holds a
+  `HandTarget` (an anchor node and a rigid offset in its frame) per hand, and `set_hand_weight`
+  holds a weight in `[0, 1]`. They are set each tick like the feet. Hands pose last, after the
+  feet, so a target anchored on a posed node (the rifle's grip on the aimed, dropped torso)
+  carries the aim and the pelvis drop. Both target globals resolve before either arm moves.
+  Each grip goes to the clip grip blended toward the target point by the weight and turns
+  toward the target's rotation by the same blend; the elbow bends in the clip's upper-arm and
+  forearm plane and an out-of-reach arm straightens without stretching. No arms, no target or
+  hand weight 0 give the unheld pose bit for bit.
 - `Eye` (`moho_level/src/anim/eye.rs`) places a character's eye: a pivot node (the head bone
   origin) and an offset in the view's frame. `Eye::point(nodes, root, view)` is the pivot's
   posed origin placed by `root` plus the offset turned by `view`; only the pivot's translation
