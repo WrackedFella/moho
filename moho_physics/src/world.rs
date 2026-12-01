@@ -101,6 +101,7 @@ impl PhysicsWorld {
             &(),
             &(),
         );
+        self.brake_rolling(dt);
     }
 
     /// Set the downward acceleration, m/s², positive down, that pulls rigid bodies and

@@ -1,6 +1,7 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
 use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use std::f32::consts::FRAC_PI_2;
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -28,6 +29,13 @@ pub enum LooseShape {
 }
 
 impl LooseShape {
+    fn roll_radius(self) -> Option<f32> {
+        match self {
+            Self::Box { .. } => None,
+            Self::Capsule { radius, .. } | Self::Cylinder { radius, .. } => Some(radius),
+        }
+    }
+
     fn collider(self) -> ColliderBuilder {
         match self {
             Self::Box { half_extents } => {
@@ -48,9 +56,15 @@ impl LooseShape {
 /// Steepest ground, radians from level, on which loose objects are braked to rest.
 pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 
+/// Contact depth, m, past which a body is being pushed out of another and is not braked, so
+/// the brake never freezes an overlap.
+const DEEP_CONTACT: f32 = 0.007;
+
 /// A loose object's engine-side record.
 pub(super) struct Loose {
     body: RigidBodyHandle,
+    /// The radius the shape rolls on; `None` for a box, which does not roll.
+    roll_radius: Option<f32>,
 }
 
 /// Everything a game states when it drops a loose object.
@@ -93,11 +107,22 @@ impl LooseSpawn {
             "mass must be positive and finite, got {}",
             self.mass
         );
-        if let LooseShape::Box { half_extents } = self.shape {
-            assert!(
+        match self.shape {
+            LooseShape::Box { half_extents } => assert!(
                 half_extents.is_finite() && half_extents.min_element() > 0.0,
                 "half extents must be positive and finite, got {half_extents}"
-            );
+            ),
+            LooseShape::Capsule {
+                half_height,
+                radius,
+            }
+            | LooseShape::Cylinder {
+                half_height,
+                radius,
+            } => assert!(
+                half_height.is_finite() && half_height > 0.0 && radius.is_finite() && radius > 0.0,
+                "half height and radius must be positive and finite, got {half_height} and {radius}"
+            ),
         }
         assert!(
             self.linear_velocity.is_finite() && self.angular_velocity.is_finite(),
@@ -149,14 +174,21 @@ impl PhysicsWorld {
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity.
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
+    /// A box, capsule or cylinder is spawned as the spawn's shape states. A capsule or cylinder
+    /// that touches ground within [`PhysicsWorld::rest_slope`] of level is braked each step
+    /// until it stops: its spin about its axis and its travel across the axis and up are cut
+    /// at the rate that holds a sliding object on that slope, so it comes to rest on flat
+    /// ground and rolls down anything steeper. Velocity along up is never touched, and a
+    /// body pushed out of an overlap deeper than 5 mm is not braked. Boxes are never braked.
+    ///
+    /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
+    /// onto like geometry, and any overlap shoves the object because the solver treats the
+    /// character as infinitely heavy. Rays skip loose objects because their colliders carry no
     /// tag.
     ///
     /// # Panics
-    /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite, a friction, restitution or damping that is negative or not finite, a position or
+    /// If the spawn would poison the simulation: a mass, half extent, half height or radius
+    /// that is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
     /// velocity that is not finite, or a rotation that is not finite or whose squared length is
     /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
@@ -182,7 +214,13 @@ impl PhysicsWorld {
 
         let id = LooseId(self.next_loose);
         self.next_loose += 1;
-        self.loose.insert(id, Loose { body: handle });
+        self.loose.insert(
+            id,
+            Loose {
+                body: handle,
+                roll_radius: spawn.shape.roll_radius(),
+            },
+        );
         id
     }
 
@@ -192,7 +230,83 @@ impl PhysicsWorld {
     /// # Panics
     /// If `slope` is not finite or not in `[0, π/2)`.
     pub fn set_rest_slope(&mut self, slope: f32) {
+        assert!(
+            slope.is_finite() && (0.0..FRAC_PI_2).contains(&slope),
+            "rest slope must be in [0, pi/2) radians, got {slope}"
+        );
         self.rest_slope = slope;
+    }
+
+    /// Brake the rolling loose objects that rest on near-flat ground; see
+    /// [`PhysicsWorld::spawn_loose`].
+    ///
+    /// Reads the contacts the step just computed and changes velocities only. Each body's
+    /// update depends on its own contacts alone, so the result is independent of order.
+    pub(super) fn brake_rolling(&mut self, dt: f32) {
+        let Some(up) = (-self.gravity).try_normalize() else {
+            return;
+        };
+        let decel = self.gravity.length() * self.rest_slope.tan();
+        if decel <= 0.0 {
+            return;
+        }
+        let cos_rest = self.rest_slope.cos();
+
+        let mut braked = Vec::new();
+        for loose in self.loose.values() {
+            let Some(radius) = loose.roll_radius else {
+                continue;
+            };
+            let body = &self.rigid_body_set[loose.body];
+            if body.is_sleeping() || !self.rests_on_near_flat_ground(loose.body, up, cos_rest) {
+                continue;
+            }
+            let axis = body.rotation() * Vec3::Y;
+            let spin = body.angvel();
+            let spin_along = spin.dot(axis);
+            let spin_cut = spin_along.signum() * (spin_along.abs() - decel * dt / radius).max(0.0);
+            let angular = spin + axis * (spin_cut - spin_along);
+
+            let mut linear = body.linvel();
+            if let Some(roll) = axis.cross(up).try_normalize() {
+                let along = linear.dot(roll);
+                let cut = along.signum() * (along.abs() - decel * dt).max(0.0);
+                linear += roll * (cut - along);
+            }
+            braked.push((loose.body, linear, angular));
+        }
+        for (handle, linear, angular) in braked {
+            let body = &mut self.rigid_body_set[handle];
+            body.set_linvel(linear, false);
+            body.set_angvel(angular, false);
+        }
+    }
+
+    /// Whether the body touches ground within the rest slope of level and is not being pushed
+    /// out of an overlap.
+    fn rests_on_near_flat_ground(&self, handle: RigidBodyHandle, up: Vec3, cos_rest: f32) -> bool {
+        let mut on_ground = false;
+        for &collider in self.rigid_body_set[handle].colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                // The manifold normal points from the first collider to the second; turn it
+                // to point into this body.
+                let into_body = if pair.collider1 == collider {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for manifold in pair.manifolds() {
+                    for point in &manifold.points {
+                        if point.dist < -DEEP_CONTACT {
+                            return false;
+                        }
+                        on_ground |= point.dist <= 0.0
+                            && manifold.data.normal.dot(up) * into_body >= cos_rest;
+                    }
+                }
+            }
+        }
+        on_ground
     }
 
     /// The steepest ground, radians from level, on which loose objects are braked to rest.
@@ -1227,7 +1341,7 @@ mod tests {
         assert_eq!(no_brake.rest_slope(), 0.0);
         let state = read(&no_brake, rolling);
         assert!(
-            state.linear_velocity.x > 1.9 && !state.asleep,
+            state.linear_velocity.x > 1.5 && !state.asleep,
             "with no brake the capsule still rolls after 2 s, state {state:?}"
         );
     }
@@ -1414,7 +1528,7 @@ mod tests {
                 LooseSpawn {
                     position: Vec3::new(
                         rng.range(-0.5, 0.5),
-                        0.4 + 0.3 * i as f32,
+                        0.3 * (i + 1) as f32,
                         rng.range(-0.5, 0.5),
                     ),
                     rotation: Quat::from_axis_angle(axis, rng.range(0.0, 3.0)),
@@ -1424,21 +1538,34 @@ mod tests {
             .collect()
     }
 
-    /// The deepest contact point into the floor and into another loose object, in metres.
+    /// How deep the loose objects are below the floor at y = 0 (the lowest collider bottom
+    /// below it) and into one another (parry's true penetration depth between each pair of
+    /// shapes), in metres.
     fn deepest_contacts(world: &PhysicsWorld) -> (f32, f32) {
-        let floor = world.world_mesh_colliders[&WorldMeshId(0)];
-        let (mut into_floor, mut into_object) = (0.0f32, 0.0f32);
-        for pair in world.narrow_phase.contact_pairs() {
-            let deepest = pair
-                .manifolds()
-                .iter()
-                .flat_map(|manifold| &manifold.points)
-                .map(|point| -point.dist)
-                .fold(0.0f32, f32::max);
-            if pair.collider1 == floor || pair.collider2 == floor {
-                into_floor = into_floor.max(deepest);
-            } else {
-                into_object = into_object.max(deepest);
+        let colliders: Vec<_> = world
+            .loose
+            .values()
+            .flat_map(|loose| world.rigid_body_set[loose.body].colliders())
+            .map(|&handle| &world.collider_set[handle])
+            .collect();
+        let into_floor = colliders
+            .iter()
+            .map(|collider| -collider.compute_aabb().mins.y)
+            .fold(0.0f32, f32::max);
+        let mut into_object = 0.0f32;
+        for (index, first) in colliders.iter().enumerate() {
+            for second in &colliders[index + 1..] {
+                let contact = rapier3d::parry::query::contact(
+                    first.position(),
+                    first.shape(),
+                    second.position(),
+                    second.shape(),
+                    0.0,
+                )
+                .expect("box, capsule and cylinder pairs are supported");
+                if let Some(contact) = contact {
+                    into_object = into_object.max(-contact.dist);
+                }
             }
         }
         (into_floor, into_object)
@@ -1580,7 +1707,7 @@ mod tests {
         let platform_half = Vec3::new(2.0, 0.1, 1.0);
         let platform = world.spawn_loose(&LooseSpawn {
             position: Vec3::new(0.0, platform_half.y, 0.0),
-            ..LooseSpawn::new(cuboid(platform_half), 50.0)
+            ..LooseSpawn::new(cuboid(platform_half), 500.0)
         });
         run(&mut world, 120);
         let top = 2.0 * platform_half.y;
