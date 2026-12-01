@@ -1850,6 +1850,45 @@ mod tests {
     }
 
     #[test]
+    fn a_capsule_spawned_before_the_floor_still_rolls_to_rest() {
+        let mut world = PhysicsWorld::new();
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        assert!(state.asleep, "the capsule came to rest, {state:?}");
+        assert!(
+            state.position.z <= 1.5,
+            "it stopped within 1.5 m, z={}",
+            state.position.z
+        );
+    }
+
+    #[test]
+    fn a_capsule_spawned_before_the_box_it_rolls_on_still_rolls_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let capsule = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1 + CAPSULE_RADIUS + 0.001, 0.0),
+            ..rolling_capsule(1.0)
+        });
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.05, 0.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(2.0, 0.05, 2.5)), 50.0)
+        });
+
+        run(&mut world, 300);
+
+        let state = read(&world, capsule);
+        assert!(state.asleep, "the capsule came to rest, {state:?}");
+        assert!(
+            state.position.z <= 1.5 && state.position.y > 0.1,
+            "it stopped on the box within 1.5 m, {state:?}"
+        );
+    }
+
+    #[test]
     fn a_sleeping_capsule_is_left_asleep_while_another_body_slides_past() {
         let mut world = world_with_floor(&floor_mesh(0.0));
         let sleeper = world.spawn_loose(&LooseSpawn {
