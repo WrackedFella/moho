@@ -1852,6 +1852,60 @@ mod tests {
     }
 
     #[test]
+    fn the_brake_removes_about_the_rest_slope_pull_each_tick() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_capsule(-9.0, radius_of(CAPSULE), 2.0));
+        let along_ground =
+            |world: &PhysicsWorld| read(world, id).linear_velocity.with_y(0.0).length();
+        run(&mut world, 20);
+        let before = along_ground(&world);
+
+        run(&mut world, 20);
+
+        let per_tick = (before - along_ground(&world)) / 20.0;
+        let pull = world.gravity() * world.rest_slope().tan() * DT;
+        assert!(
+            (0.8 * pull..=1.3 * pull).contains(&per_tick),
+            "the speed fell {per_tick} m/s per tick, the pull is {pull}"
+        );
+    }
+
+    #[test]
+    fn a_rolling_capsule_rolls_most_of_the_theoretical_stopping_distance() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_capsule(-9.0, radius_of(CAPSULE), 2.0));
+
+        run(&mut world, 300);
+
+        let travelled = read(&world, id).position.x + 9.0;
+        assert!(
+            travelled >= 1.0,
+            "the capsule stopped after only {travelled} m, theory is 1.27 m"
+        );
+    }
+
+    #[test]
+    fn a_capsule_landing_on_a_platform_spawned_after_it_comes_to_rest_on_it() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let radius = radius_of(CAPSULE);
+        let capsule = world.spawn_loose(&rolling_capsule(-1.5, 1.0, 2.0));
+        let platform_half = Vec3::new(2.0, 0.1, 1.0);
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, platform_half.y, 0.0),
+            ..LooseSpawn::new(cuboid(platform_half), 500.0)
+        });
+
+        run(&mut world, 400);
+
+        let state = read(&world, capsule);
+        assert!(
+            (state.position.y - (2.0 * platform_half.y + radius)).abs() <= 0.005,
+            "the capsule stays on the platform, state {state:?}"
+        );
+        assert!(state.asleep, "the capsule rests on the platform, {state:?}");
+    }
+
+    #[test]
     fn the_rest_slope_boundary_splits_resting_from_rolling() {
         let rest = world_on_slope(0.0).rest_slope();
         let rows = [(rest - 1e-3, false), (rest + 1e-2, true)];
