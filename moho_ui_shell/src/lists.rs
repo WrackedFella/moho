@@ -7404,6 +7404,40 @@ mod tests {
         }
 
         #[test]
+        fn a_multi_line_tooltip_draws_every_line_of_the_focused_row_only() {
+            let mut stack = stack_of(vec![
+                list(
+                    0,
+                    "Carried",
+                    vec![
+                        row("Bandage", None, Some("Clean cloth.\nStops bleeding."), 1),
+                        row("Rounds", None, Some("Loose rounds."), 2),
+                    ],
+                ),
+                list(1, "Container", rows_named("c", 1, 10)),
+            ]);
+
+            let on_bandage = shown(&stack);
+            press(&mut stack, Key::ArrowDown);
+            let on_rounds = shown(&stack);
+
+            assert_eq!(on_bandage.len(), 1);
+            let texts = &on_bandage[0].texts;
+            assert_eq!(
+                texts.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
+                ["Clean cloth.", "Stops bleeding."]
+            );
+            assert_eq!(texts[0].offset, [288.0 - 16.0 - SIZE[0], row_y(0) - 360.0]);
+            assert_eq!(
+                (texts[1].anchor, texts[1].offset[0]),
+                (texts[0].anchor, texts[0].offset[0])
+            );
+            assert_eq!(texts[1].offset[1] - texts[0].offset[1], 24.0);
+            assert_eq!(lines(&on_rounds[0]), ["Loose rounds."]);
+            assert_eq!(on_rounds.len(), 1);
+        }
+
+        #[test]
         fn a_tooltip_with_no_parts_and_no_compared_one_shows_nothing() {
             let empty = ListRow {
                 tooltip: Some(Tooltip::default()),

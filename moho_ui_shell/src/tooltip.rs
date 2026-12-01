@@ -151,6 +151,7 @@ impl Block {
     fn new(tip: &Shown<'_>, measure: &dyn Fn(&str, f32) -> f32, palette: &Palette) -> Option<Self> {
         let caption = tip
             .caption
+            .filter(|caption| !caption.is_empty())
             .map(|caption| (caption.to_owned(), palette.color(PaintRole::TooltipCaption)));
         let body = palette.color(PaintRole::TooltipText);
         let lines: Vec<(String, [u8; 4])> = caption
@@ -674,6 +675,27 @@ mod tests {
             height <= 5.0 * PITCH + 2.0 * GROW,
             "the panel holds the five lines shown: {height}"
         );
+    }
+
+    #[test]
+    fn an_empty_caption_places_nothing_alone_and_draws_no_blank_line_over_a_body() {
+        let empty = Tooltip::default();
+        let body = plain(&["Gauze", "Wrap"]);
+        let item = item_at(480.0, 300.0);
+
+        let alone = placed(item, Side::Right, &[compared("", &empty)]);
+        let over_body = placed(item, Side::Right, &[compared("", &body)]);
+
+        assert_eq!(alone, []);
+        assert_eq!(over_body.len(), 1);
+        let lines: Vec<_> = over_body[0]
+            .texts
+            .iter()
+            .map(|text| (text.text.as_str(), centre_y(text)))
+            .collect();
+        assert_eq!(lines, [("Gauze", 300.0), ("Wrap", 300.0 + PITCH)]);
+        let height = over_body[0].panel.max[1] - over_body[0].panel.min[1];
+        assert!(height <= 2.0 * PITCH + 2.0 * GROW, "{height}");
     }
 
     #[test]
