@@ -304,14 +304,10 @@ impl PhysicsWorld {
             let spin = body.angvel();
             let velocity = body.linvel();
 
-            let spin_along = spin.dot(axis);
-            let spin_cut = spin_along.signum() * (decel * dt / radius).min(spin_along.abs());
-            let new_spin = spin - axis * spin_cut;
-
+            let new_spin = spin - axis * cut_toward_zero(spin.dot(axis), decel * dt / radius);
             let across = axis.cross(up).normalize_or_zero();
-            let speed_along = velocity.dot(across);
-            let speed_cut = speed_along.signum() * (decel * dt).min(speed_along.abs());
-            let new_velocity = velocity - across * speed_cut;
+            let new_velocity =
+                velocity - across * cut_toward_zero(velocity.dot(across), decel * dt);
 
             let body = &mut self.rigid_body_set[handle];
             body.set_angvel(new_spin, false);
@@ -349,6 +345,11 @@ impl PhysicsWorld {
         }
         on_ground
     }
+}
+
+/// How much to subtract from `value` to move it `by` toward zero without passing it.
+fn cut_toward_zero(value: f32, by: f32) -> f32 {
+    value.signum() * by.min(value.abs())
 }
 
 #[cfg(test)]
