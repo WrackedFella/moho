@@ -5,9 +5,9 @@ pub const DEFAULT_AUTOSAVE_INTERVAL: Duration = Duration::from_secs(120);
 
 /// The whole simulation ticks in `interval`, rounded up.
 pub fn interval_ticks(interval: Duration) -> u64 {
-    let milli_ticks = interval.as_millis() * u128::from(flagstone_game::TICK_HZ);
+    let nano_ticks = interval.as_nanos() * u128::from(flagstone_game::TICK_HZ);
     // An interval too long for u64 ticks is effectively never.
-    u64::try_from(milli_ticks.div_ceil(1000)).unwrap_or(u64::MAX)
+    u64::try_from(nano_ticks.div_ceil(1_000_000_000)).unwrap_or(u64::MAX)
 }
 
 /// When the world is next due an autosave, counted in simulation ticks (ADR-0009).
@@ -760,5 +760,41 @@ mod tests {
         play(&mut app, &mut sim, 1);
 
         assert!(!saved_blocks(&saves).contains(&FIRST));
+    }
+
+    #[test]
+    fn interval_ticks_rounds_up_to_whole_ticks() {
+        let hz = u64::from(TICK_HZ);
+        assert_eq!(hz, 60, "the cases below assume 60 ticks a second");
+
+        let whole_second = interval_ticks(secs(1));
+        let half_second = interval_ticks(Duration::from_millis(500));
+        let zero = interval_ticks(Duration::ZERO);
+        let ten_ms_over = interval_ticks(Duration::from_millis(1010));
+        let just_over_a_tick = interval_ticks(Duration::from_millis(17));
+        let just_under_a_tick = interval_ticks(Duration::from_millis(16));
+        let one_ms = interval_ticks(Duration::from_millis(1));
+        let sub_millisecond_over = interval_ticks(Duration::from_micros(1_000_500));
+        let nanosecond_over = interval_ticks(Duration::new(1, 1));
+        let default = interval_ticks(DEFAULT_AUTOSAVE_INTERVAL);
+        let never = interval_ticks(Duration::MAX);
+
+        assert_eq!(whole_second, 60);
+        assert_eq!(half_second, 30);
+        assert_eq!(zero, 0);
+        assert_eq!(ten_ms_over, 61, "60.6 ticks rounds up");
+        assert_eq!(just_over_a_tick, 2, "1.02 ticks rounds up");
+        assert_eq!(just_under_a_tick, 1, "0.96 ticks rounds up");
+        assert_eq!(one_ms, 1);
+        assert_eq!(
+            sub_millisecond_over, 61,
+            "a fraction of a millisecond counts"
+        );
+        assert_eq!(
+            nanosecond_over, 61,
+            "a nanosecond over a whole tick count counts"
+        );
+        assert_eq!(default, 7200);
+        assert_eq!(never, u64::MAX);
     }
 }
