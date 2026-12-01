@@ -28,6 +28,13 @@ impl AutosaveSchedule {
         self.edited = false;
     }
 
+    /// A different world is now loaded: the old world's edits and elapsed time do not carry
+    /// over. The interval stays.
+    pub fn reset(&mut self) {
+        self.ticks_since_save = 0;
+        self.edited = false;
+    }
+
     /// A save failed: wait a full interval before trying again, keeping the edit.
     pub fn save_failed(&mut self) {
         self.ticks_since_save = 0;
@@ -577,6 +584,109 @@ mod tests {
 
         assert!(!idle_saved, "an unedited world was saved");
         assert!(saves.join("scene.bin").is_file(), "the edit was not saved");
+    }
+
+    /// A saves directory that cannot be created: a plain file stands where it should be.
+    fn blocked_saves_dir(temp: &Path) -> std::path::PathBuf {
+        let blocker = temp.join("not_a_directory");
+        std::fs::write(&blocker, b"in the way").expect("blocker file");
+        blocker
+    }
+
+    #[test]
+    fn failed_autosave_keeps_the_edit_and_waits_a_full_interval() {
+        let world = "autosave_unit_test_failed_save";
+        let _cleanup = CwdChunkFiles(world.to_string());
+        let temp = tempfile::tempdir().expect("temp dir");
+        let mut app = world_app(&blocked_saves_dir(temp.path()), world);
+        app.autosave_interval = Duration::from_secs(10);
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+        let mined = surface_block(&mut app, 4, 4);
+        mine(&mut app, mined);
+
+        play(&mut sim, &mut app, ticks_for(10));
+
+        assert!(
+            app.autosave_schedule.edited,
+            "a failed save cleared the edit"
+        );
+        assert_eq!(
+            app.autosave_schedule.ticks_since_save, 0,
+            "the retry waits a full interval"
+        );
+        assert!(!app.autosave_schedule.due());
+    }
+
+    #[test]
+    fn loading_a_world_clears_the_previous_worlds_unsaved_edit() {
+        let world = "autosave_unit_test_stale_load";
+        let _cleanup = CwdChunkFiles(world.to_string());
+        let temp = tempfile::tempdir().expect("temp dir");
+        let good = temp.path().join("good");
+        previous_save(&good, "autosave_unit_test_stale_load_b");
+        let (mut app, mut sim) = edited_world_mid_interval(&blocked_saves_dir(temp.path()), world);
+        app.main_menu_requested = true;
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(tick_length(), &clock, None, None);
+        Game::frame(&mut app, &mut ctx, 0.5);
+        assert!(
+            app.autosave_schedule.edited,
+            "the failed save keeps the edit"
+        );
+        app.saves_dir = good.clone();
+
+        let mut load_clock = GameClock::default();
+        crate::app::scene_loader::load_scene(&mut app, &mut load_clock, &good.join("scene.bin"))
+            .expect("world B loads");
+
+        assert!(!app.autosave_schedule.edited && app.autosave_schedule.ticks_since_save == 0);
+        assert_eq!(
+            app.autosave_schedule.interval_ticks, 600,
+            "the interval stays"
+        );
+        std::fs::remove_file(good.join("scene.bin")).expect("the save exists");
+        play(&mut sim, &mut app, ticks_for(25));
+        assert!(
+            !good.join("scene.bin").exists(),
+            "the idle world B was rewritten"
+        );
+    }
+
+    #[test]
+    fn generating_a_world_clears_the_previous_worlds_unsaved_edit() {
+        let world = "autosave_unit_test_stale_generate";
+        let _cleanup = CwdChunkFiles(world.to_string());
+        let temp = tempfile::tempdir().expect("temp dir");
+        let (mut app, _sim) = edited_world_mid_interval(&blocked_saves_dir(temp.path()), world);
+        app.main_menu_requested = true;
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(tick_length(), &clock, None, None);
+        Game::frame(&mut app, &mut ctx, 0.5);
+        assert!(
+            app.autosave_schedule.edited,
+            "the failed save keeps the edit"
+        );
+        app.saves_dir = temp.path().join("good");
+        app.generate_new_world(WorldSpec {
+            name: "autosave_unit_test_stale_generate_b".to_string(),
+            seed: Some(7),
+            ..WorldSpec::default()
+        })
+        .expect("generation starts");
+        let _cleanup_b = CwdChunkFiles("autosave_unit_test_stale_generate_b".to_string());
+        let processor = crate::app::event_loop::GenerationProcessor::new();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while app.generation.receiver.is_some() {
+            assert!(std::time::Instant::now() < deadline, "generation timed out");
+            processor.poll_generation(&mut app);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert!(!app.autosave_schedule.edited && app.autosave_schedule.ticks_since_save == 0);
+        assert_eq!(
+            app.autosave_schedule.interval_ticks, 600,
+            "the interval stays"
+        );
     }
 
     #[test]
