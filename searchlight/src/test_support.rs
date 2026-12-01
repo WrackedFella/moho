@@ -9,18 +9,19 @@ use moho_input::Action;
 use moho_input::action_map::ActionMap;
 use moho_input::bindings::Input;
 use moho_level::{LevelMarker, NavMesh};
-use moho_physics::{MoveSettings, PhysicsWorld};
+use moho_physics::{CharacterCommand, MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
     BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
+use crate::control::ControlAction;
 use crate::input::SearchlightAction;
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -241,7 +242,38 @@ pub(crate) fn arena_with(
         enemy_spawns: enemies.to_vec(),
         route: route.to_vec(),
         covers: Vec::new(),
+        controls: Vec::new(),
     })
+}
+
+/// [`arena_with`] plus a next-wave post (0.4 x 1.2 x 0.4 m) standing on each of `posts`.
+pub(crate) fn arena_with_controls(
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    posts: &[Vec3],
+) -> Arc<Arena> {
+    let mut arena = (*arena_with(boxes, player, enemies, route)).clone();
+    arena.controls = posts
+        .iter()
+        .map(|&at| ArenaControl {
+            action: ControlAction::NextWave,
+            mesh: box_mesh(at - Vec3::new(0.2, 0.0, 0.2), at + Vec3::new(0.2, 1.2, 0.2)),
+        })
+        .collect();
+    Arc::new(arena)
+}
+
+/// A command that turns the player's view onto `point` this tick, from the eye as it is now.
+pub(crate) fn look_at(sim: &SearchlightSim, point: Vec3) -> CharacterCommand {
+    let state = sim.player();
+    let offset = point - sim.player_eye();
+    CharacterCommand {
+        yaw_delta: offset.x.atan2(offset.z) - state.yaw,
+        pitch_delta: (offset.y / offset.x.hypot(offset.z)).atan() - state.pitch,
+        ..CharacterCommand::default()
+    }
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100
