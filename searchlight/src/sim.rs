@@ -770,14 +770,27 @@ impl SearchlightSim {
             },
         );
         let end = strike.map_or(origin + view.forward * range, |strike| strike.point);
+        self.land_segment(origin, end, strike, state.position, &mut Vec::new());
+    }
+
+    /// Settles one cast of the player's shot from `start` to `end`: counts the near misses along
+    /// it, then lands the hit if it struck a part. `from` is where the shooter stood.
+    fn land_segment(
+        &mut self,
+        start: Vec3,
+        end: Vec3,
+        strike: Option<Strike>,
+        from: Vec3,
+        near_missed: &mut Vec<u16>,
+    ) {
         let hit = strike.and_then(|strike| match strike.tag {
             SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
             _ => None,
         });
         let struck = hit.map(|(target, ..)| usize::from(target));
-        self.record_near_misses(origin, end, struck, state.position, &mut Vec::new());
+        self.record_near_misses(start, end, struck, from, near_missed);
         if let Some((target, part, point)) = hit {
-            self.land_player_hit(target, part, self.damage, state.position, point);
+            self.land_player_hit(target, part, self.damage, from, point);
         }
     }
 
@@ -803,17 +816,13 @@ impl SearchlightSim {
     fn step_rounds(&mut self, gravity: f32, dt: f32) {
         for mut round in std::mem::take(&mut self.rounds) {
             let step = step_round(&self.world, &round, gravity, dt);
-            let hit = step.strike.and_then(|strike| match strike.tag {
-                SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
-                _ => None,
-            });
-            let struck = hit.map(|(target, ..)| usize::from(target));
-            let from = round.from;
-            let start = round.flight.position;
-            self.record_near_misses(start, step.end, struck, from, &mut round.near_missed);
-            if let Some((target, part, point)) = hit {
-                self.land_player_hit(target, part, self.damage, from, point);
-            }
+            self.land_segment(
+                round.flight.position,
+                step.end,
+                step.strike,
+                round.from,
+                &mut round.near_missed,
+            );
             if step.strike.is_some()
                 || step.flight.is_spent()
                 || !self.bounds.contains(step.flight.position)
