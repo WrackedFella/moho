@@ -13,7 +13,7 @@ use moho_audio::AudioSystem;
 use moho_input::action_map::{ActionMap, TickPreview, handle_device_event, handle_window_event};
 use moho_input::bindings::{Input, Modifiers, Trigger};
 use moho_input::key::Key;
-use moho_physics::{CharacterBody, CharacterState, HitVolume, first_person_view};
+use moho_physics::{CharacterBody, CharacterState, HitVolume, Orbit, first_person_view, orbit_eye};
 use moho_render_api::{
     InstanceGpu, Lens, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, RenderMaterial,
     Renderable, TextureId, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource,
@@ -41,7 +41,7 @@ use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
 use crate::fp_body::{
-    Drawn, FramePose, HeldModels, frame_pose, magazine_transform, rifle_transform,
+    Drawn, FramePose, HeldModels, drawn_nodes, frame_pose, magazine_transform, rifle_transform,
 };
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
@@ -915,6 +915,28 @@ impl Stage {
         held.place_rifle_and_magazine(&held.body.model, &pose, world, None);
     }
 
+    /// Places the player's full body for the observer view: the sim's player animator pitched and
+    /// leaned as the first-person body is, standing at the drawn yaw and feet with no pin under
+    /// the camera, and the rifle on its hand. Nothing without a held body or a sim posing one.
+    fn place_observer_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
+        let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
+            return;
+        };
+        let nodes = drawn_nodes(
+            &held.enemy_body.model,
+            animator,
+            drawn,
+            sim.held_body_tuning(),
+            &sim.lean_view_tuning(),
+        );
+        let root =
+            Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
+        let pose = FramePose::from_nodes(root, nodes);
+        let world = self.scene.world_meshes_mut();
+        place_skinned_body(&held.enemy_body, &pose, &mut held.palette, world);
+        held.place_rifle_and_magazine(&held.enemy_body.model, &pose, world, None);
+    }
+
     /// Captures the cursor for mouse look, if there is a window to capture it in.
     fn capture_cursor(&mut self) {
         #[cfg(test)]
@@ -1259,6 +1281,21 @@ impl Stage {
     }
 }
 
+/// How the observer view stands back from the player's eye: 3 m on open ground, never nearer
+/// than 0.5 m, and 0.2 m off a wall.
+const OBSERVER_ORBIT: Orbit = Orbit {
+    distance: 3.0,
+    min_distance: 0.5,
+    radius: 0.2,
+};
+
+/// The unit direction the drawn view looks along.
+fn view_direction(drawn: &Drawn) -> Vec3 {
+    let (yaw_sin, yaw_cos) = drawn.yaw.sin_cos();
+    let (pitch_sin, pitch_cos) = drawn.pitch.sin_cos();
+    Vec3::new(yaw_sin * pitch_cos, pitch_sin, yaw_cos * pitch_cos)
+}
+
 /// Draws `scene` from `eye` with a view `fov_degrees` tall; the renderer gives it the aspect
 /// of its surface.
 fn draw_scene(
@@ -1391,6 +1428,8 @@ pub struct SearchlightGame {
     strip_ticks_left: u32,
     /// Outlines of every character's hit volumes are drawn; session state, off at every launch.
     hit_volumes: bool,
+    /// The camera orbits behind the player's own body; session state, off at every launch.
+    observer: bool,
     /// How the player reads their ammunition.
     ammo_readout: hud::AmmoReadout,
     /// Whether a reading takes its band's colour.
@@ -1441,6 +1480,7 @@ impl SearchlightGame {
             refused: None,
             strip_ticks_left: 0,
             hit_volumes: false,
+            observer: false,
             ammo_readout: hud::AmmoReadout::CheckPips,
             colour_coding: true,
             check_reading: None,
@@ -2191,7 +2231,15 @@ impl SearchlightGame {
                     self.zoom = zoom;
                     self.save_zoom();
                 }
-                ConsoleCommand::Observer => {}
+                ConsoleCommand::Observer => {
+                    self.observer = !self.observer;
+                    let text = if self.observer {
+                        "Observer: on"
+                    } else {
+                        "Observer: off"
+                    };
+                    self.stage.shell().console_mut().print(text);
+                }
                 ConsoleCommand::HitVolumes => {
                     self.hit_volumes = !self.hit_volumes;
                     let text = if self.hit_volumes {
@@ -2830,9 +2878,27 @@ impl Game for SearchlightGame {
         self.stage.show_tracers(alpha);
         self.stage.scene.effects_mut().advance(ctx.frame_dt);
         if let Some(renderer) = ctx.renderer() {
-            self.stage.place_held_body(self.mode.sim(), &drawn);
+            let sim = self.mode.sim();
+            let orbit = self
+                .observer
+                .then(|| {
+                    orbit_eye(
+                        sim.world(),
+                        drawn.eye,
+                        view_direction(&drawn),
+                        &OBSERVER_ORBIT,
+                    )
+                })
+                .filter(|orbit| !orbit.held_at_min);
             let fov = self.play_fov_degrees();
-            self.stage.draw_at(renderer, (view, drawn.eye), fov);
+            if let Some(orbit) = orbit {
+                self.stage.place_observer_body(sim, &drawn);
+                let behind = view * Mat4::from_translation(drawn.eye - orbit.eye);
+                self.stage.draw_at(renderer, (behind, orbit.eye), fov);
+            } else {
+                self.stage.place_held_body(sim, &drawn);
+                self.stage.draw_at(renderer, (view, drawn.eye), fov);
+            }
         }
     }
 }

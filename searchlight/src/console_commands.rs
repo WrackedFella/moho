@@ -38,6 +38,14 @@ pub fn parse_hitvolumes(args: &[&str]) -> Result<(ConsoleCommand, String), Strin
     }
 }
 
+/// Parses `observer`; it takes no arguments.
+pub fn parse_observer(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        [] => Ok((ConsoleCommand::Observer, String::new())),
+        _ => Err("Usage: observer".to_owned()),
+    }
+}
+
 /// Parses `zoom <factor>`.
 pub fn parse_zoom(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
     let usage = || "Usage: zoom <factor> (1 to 12)".to_owned();
@@ -238,6 +246,14 @@ fn console_with_grade(
             parse: parse_hitvolumes,
         })
         .expect("\"hitvolumes\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "observer".to_owned(),
+            usage: "observer".to_owned(),
+            help: "watch your own body from behind (test tool)".to_owned(),
+            parse: parse_observer,
+        })
+        .expect("\"observer\" is not an engine command and is registered once");
     console
         .register(CommandSpec {
             name: "zoom".to_owned(),

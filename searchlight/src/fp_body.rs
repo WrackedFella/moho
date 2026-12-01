@@ -196,10 +196,12 @@ impl FramePose {
 
     /// `pose`'s nodes of a body that stands at `root` in the world, not pinned under a camera.
     pub(crate) fn standing(root: Affine3A, pose: &Pose) -> Self {
-        Self {
-            root,
-            nodes: pose.nodes().to_vec(),
-        }
+        Self::from_nodes(root, pose.nodes().to_vec())
+    }
+
+    /// `nodes` of a body that stands at `root` in the world, not pinned under a camera.
+    pub(crate) fn from_nodes(root: Affine3A, nodes: Vec<Affine3A>) -> Self {
+        Self { root, nodes }
     }
 
     /// Writes the joint palette of skin `skin` of `model`, in the body's own frame, into
@@ -233,29 +235,34 @@ pub fn frame_pose(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> FramePose {
-    let mut pitched = animator.clone();
-    pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
-    let mut nodes = pitched.pose(model).nodes().to_vec();
-    let head = bone(model, Bone::Head);
-    lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    let nodes = drawn_nodes(model, animator, drawn, held, lean);
     let standing =
         Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
-    let head = standing.transform_point3(nodes[head].translation.into());
+    let head = standing.transform_point3(nodes[bone(model, Bone::Head)].translation.into());
     let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), held);
     let root = Affine3A::from_translation(pin_offset(head, spot)) * standing;
     FramePose { root, nodes }
 }
 
-/// Stub: the pitched and leaned nodes of [`frame_pose`], before the pin.
-#[cfg(test)]
+/// The nodes of a clone of `animator` at `drawn.pitch` through the body's pitch limit, with
+/// `drawn.lean` laid over the upper body: [`frame_pose`] before the pin. `animator` is not
+/// changed.
+///
+/// # Panics
+/// When `model` lacks `pelvis`, `spine_01` or `head`.
 pub(crate) fn drawn_nodes(
-    _model: &Model,
-    _animator: &Animator,
-    _drawn: &Drawn,
-    _held: &HeldBodyTuning,
-    _lean: &LeanTuning,
+    model: &Model,
+    animator: &Animator,
+    drawn: &Drawn,
+    held: &HeldBodyTuning,
+    lean: &LeanTuning,
 ) -> Vec<Affine3A> {
-    Vec::new()
+    let mut pitched = animator.clone();
+    pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
+    let mut nodes = pitched.pose(model).nodes().to_vec();
+    let head = bone(model, Bone::Head);
+    lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    nodes
 }
 
 /// The unit view direction at `yaw` and `pitch` (positive up); the body faces +Z at yaw 0.
