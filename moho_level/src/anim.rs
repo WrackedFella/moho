@@ -740,9 +740,10 @@ impl Animator {
     /// pelvis drop is applied.
     ///
     /// With legs, a target and a weight above 0 the pelvis and everything below it move by the
-    /// same drop `pose` computes; the legs are not planted. The legs are averaged too, so this
-    /// is not a pose to draw or to ride hit volumes on: it is for reading the steady eye and
-    /// anything else that must not bob.
+    /// drop `pose`'s rule gives for this pose's own averaged soles, not the clip's: those bob,
+    /// so a drop measured on them would carry the bob into the steady eye. The legs are not
+    /// planted and are averaged too, so this is not a pose to draw or to ride hit volumes on:
+    /// it is for reading the steady eye and anything else that must not bob.
     ///
     /// The sim reads its eye from the steady pose and presentation draws a share of the clip's
     /// head motion on top, a per-player setting the sim never reads:
@@ -761,20 +762,18 @@ impl Animator {
     /// # Panics
     /// As [`Animator::pose`].
     pub fn steady_pose(&self, model: &Model) -> Pose {
-        let averaged = matches!(self.base.playback(), Playback::Loop);
-        let steady = if averaged {
-            let locals = model.steady_locals(self.base.clip(), self.action_source());
-            Some(self.turned(model, locals))
-        } else {
-            None
+        let locals = match self.base.playback() {
+            Playback::Loop => model.steady_locals(self.base.clip(), self.action_source()),
+            Playback::Once | Playback::Ticks(_) => self.locals(model),
         };
-        let Some(feet) = &self.feet else {
-            return steady.unwrap_or_else(|| self.turned(model, self.locals(model)));
-        };
-        // The posed pose is the steady one when the base clip is not averaged.
-        let posed = self.turned(model, self.locals(model));
-        let drop = feet::pelvis_drop(&posed, feet, self.targets, self.weight);
-        feet::lower(model, steady.unwrap_or(posed), feet.pelvis, drop)
+        let steady = self.turned(model, locals);
+        match &self.feet {
+            Some(feet) => {
+                let drop = feet::pelvis_drop(&steady, feet, self.targets, self.weight);
+                feet::lower(model, steady, feet.pelvis, drop)
+            }
+            None => steady,
+        }
     }
 
     /// The running action's (clip, time) and region, as the model's locals take them.

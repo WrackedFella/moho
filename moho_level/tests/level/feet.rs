@@ -242,7 +242,7 @@ fn steady_eye(animator: &Animator, model: &Model) -> Vec3 {
 }
 
 /// Every tick of one bob cycle: the steady eye with both soles' targets `below` metres under
-/// their posed soles, less the steady eye with no targets, at `weight`.
+/// their steady soles, less the steady eye with no targets, at `weight`.
 fn steady_eye_lowering(weight: f32, below: f32) -> Vec<Vec3> {
     let (_dir, model) = load_bob();
     let feet = feet_for(&model, 0.3);
@@ -250,9 +250,9 @@ fn steady_eye_lowering(weight: f32, below: f32) -> Vec<Vec3> {
     let mut lowerings = Vec::new();
     for _ in 0..60 {
         unplanted.advance(&model, TICK);
-        let posed = unplanted.pose(&model);
+        let steady = unplanted.steady_pose(&model);
         let under =
-            |sole: usize| target(origin(&posed, sole) - Vec3::new(0.0, below, 0.0), Vec3::Y);
+            |sole: usize| target(origin(&steady, sole) - Vec3::new(0.0, below, 0.0), Vec3::Y);
         let planted = planting(
             &unplanted,
             feet,

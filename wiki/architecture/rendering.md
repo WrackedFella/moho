@@ -323,8 +323,9 @@ model, a clip and a time; it never changes the model.
   its average over one loop (`Model::steady_locals`, `Clip::mean_locals`), so an eye read from
   it has none of the clip's head motion (a walk's bob). It still follows what is not bob: a
   `Once` or `Ticks` base clip plays as sampled, a running action keeps its motion in its
-  region, the aim, look and yaw turn the body as in `pose`, and the feet's pelvis drop applies
-  (the legs are not planted, so it is not a pose to draw or to ride hit volumes on). The sim
+  region, the aim, look and yaw turn the body as in `pose`, and the feet's pelvis drop applies,
+  measured on the steady pose's own averaged soles so it carries no bob (the legs are not
+  planted, so it is not a pose to draw or to ride hit volumes on). The sim
   reads its eye from the steady pose. `Eye::bobbed(steady, posed, share)` is the drawn eye:
   `steady` plus `share` of the way to the eye read from `pose`, `share` clamped to `[0, 1]`
   and exact at both ends. The share is a per-player presentation setting the sim never reads.
