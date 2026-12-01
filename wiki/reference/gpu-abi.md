@@ -27,6 +27,7 @@ vertex buffers, so they are packed with no padding (`UiVertex`: `Float32x2`, `Fl
 | `DynamicLightsGpu` | 2064 B (16 + 64 × 32) | storage, group 0 binding 5 |
 | `ShadowGpu` | 544 B (6 × mat4 + 10 × vec4) | uniform, group 1 binding 0 (`Shadow` in `common.wgsl`) |
 | `PointLightGpu` | 32 B (2 × vec4) | element of `DynamicLightsGpu` |
+| `PlaneSurfaceGpu` | 64 B (4 × vec4: origin, right × half extent, up × half extent, params with `x` = source, 0 sky or 1 planar texture) | uniform, mirror surface pass group 1 (`shaders/mirror_surface.wgsl`); group 0 is the main camera bind group |
 | `ToneMapGpu` | 16 B (f32 exposure, u32 enabled, f32 bloom_intensity, u32 pad) | uniform, tone-map pass group 0 binding 1 (`ToneMap` in `shaders/tonemap.wgsl`); binding 0 is the HDR texture, 2 the bloom texture (mip 0, or 1×1 black when Off), 3 its linear clamp sampler |
 | `InstanceGpu` | 80 B (mat4 + 4 × u32) | per-instance vertex buffer |
 | `MarkerGpu` | 48 B (3 × vec4) | per-instance vertex buffer, marker pass |
