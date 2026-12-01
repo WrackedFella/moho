@@ -56,6 +56,10 @@ impl fmt::Display for ReflectivePlaneError {
 
 impl std::error::Error for ReflectivePlaneError {}
 
+/// How far from 1 an axis length, or from 0 the axes' dot product, may be and still count
+/// as unit or perpendicular: room for an axis built from rounded `f32` maths.
+const AXIS_TOLERANCE: f32 = 1e-4;
+
 impl ReflectivePlane {
     /// A plane, refusing non-finite values, non-unit or non-perpendicular axes and
     /// extents that are not positive.
@@ -66,18 +70,47 @@ impl ReflectivePlane {
         up: Vec3,
         half_extents: [f32; 2],
     ) -> Result<Self, ReflectivePlaneError> {
-        let _ = (kind, origin, normal, up, half_extents);
-        todo!("validate the plane")
+        let finite = origin.is_finite()
+            && normal.is_finite()
+            && up.is_finite()
+            && half_extents.iter().all(|e| e.is_finite());
+        if !finite {
+            return Err(ReflectivePlaneError::NotFinite);
+        }
+        let is_unit = |axis: Vec3| (axis.length() - 1.0).abs() <= AXIS_TOLERANCE;
+        if !is_unit(normal) || !is_unit(up) {
+            return Err(ReflectivePlaneError::NonUnitAxis);
+        }
+        if normal.dot(up).abs() > AXIS_TOLERANCE {
+            return Err(ReflectivePlaneError::SkewedAxes);
+        }
+        if half_extents.iter().any(|e| *e <= 0.0) {
+            return Err(ReflectivePlaneError::EmptyExtent);
+        }
+        Ok(Self {
+            kind,
+            origin,
+            normal,
+            up,
+            half_extents,
+        })
     }
 
     /// The in-plane axis `up x normal` the first half extent runs along.
     pub fn right(&self) -> Vec3 {
-        todo!("up cross normal")
+        self.up.cross(self.normal)
     }
 
     /// The rectangle's four corners, in no promised order.
     pub fn corners(&self) -> [Vec3; 4] {
-        todo!("origin +- right * half_u +- up * half_v")
+        let u = self.right() * self.half_extents[0];
+        let v = self.up * self.half_extents[1];
+        [
+            self.origin - u - v,
+            self.origin + u - v,
+            self.origin + u + v,
+            self.origin - u + v,
+        ]
     }
 }
 

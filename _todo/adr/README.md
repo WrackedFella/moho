@@ -33,6 +33,7 @@ ADRs written before ENG-F27 (2026-10-15) keep the crate names of their day. Read
 | [0017](0017-ui-shell-and-debug-values-are-engine-seams.md) | The UI shell and debug values are engine seams | Accepted; amended by 0026 |
 | [0018](0018-paused-commands-apply-at-the-tick-boundary.md) | While paused, a command applies at the next tick boundary without a tick; pause and speed are loop state | Accepted |
 | [0019](0019-navigation-is-an-engine-seam.md) | Navigation over static levels is engine seam 11: a navmesh from world meshes, path queries answered by engine code | Accepted; extended by 0044 |
+| [0020](0020-reflective-planes-are-an-engine-seam.md) | Reflective planes are engine seam 12: a game declares a rectangle and its kind under its own id; the engine draws it and the scene reflected in it, a fixed number per frame nearest first, one reflection level, detail a player setting | Accepted; extends 0010 and 0012 |
 | [0021](0021-game-ai-lives-in-the-lines.md) | Game AI lives in the lines; the engine answers queries, and AI acts through player commands, sim-only perception and seeded randomness | Accepted |
 | [0022](0022-character-changes-are-tick-input.md) | Every change to a character from outside the step is a queued effect, plain data applied in order at the start of its next step | Accepted |
 | [0023](0023-pawn-kinds-share-components.md) | Pawn kinds are component sets driven by one controller; flagstone moves pawns into `hecs` with the second pawn kind | Accepted |

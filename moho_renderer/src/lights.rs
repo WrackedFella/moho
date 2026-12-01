@@ -144,8 +144,8 @@ impl LightManager {
             }
 
             if view_projs
-                .first()
-                .is_some_and(|view_proj| light.is_in_frustum(view_proj))
+                .iter()
+                .any(|view_proj| light.is_in_frustum(view_proj))
             {
                 self.culled_lights.push(idx);
             }

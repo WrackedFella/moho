@@ -1,8 +1,8 @@
 //! Which reflective planes get a planar pass this frame.
 
 use super::MirrorQuality;
-use glam::{Mat4, Vec3};
-use moho_render_api::ReflectivePlane;
+use glam::{Mat4, Vec3, Vec4};
+use moho_render_api::{ReflectiveKind, ReflectivePlane};
 
 /// The most planar passes a frame draws.
 pub(crate) const MAX_PLANAR_PASSES: usize = 2;
@@ -19,8 +19,39 @@ pub(crate) fn select_planes(
     view_proj: Mat4,
     quality: MirrorQuality,
 ) -> Vec<usize> {
-    let _ = (eye, view_proj, quality);
-    (0..planes.len()).collect()
+    if quality == MirrorQuality::Off {
+        return Vec::new();
+    }
+    let mut candidates: Vec<(f32, usize)> = planes
+        .iter()
+        .enumerate()
+        .filter(|(_, plane)| matches!(plane.kind, ReflectiveKind::Mirror))
+        .filter(|(_, plane)| plane.normal.dot(eye - plane.origin) > 0.0)
+        .filter(|(_, plane)| !outside_frustum(&plane.corners(), view_proj))
+        .map(|(index, plane)| (plane.origin.distance_squared(eye), index))
+        .collect();
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    candidates
+        .into_iter()
+        .take(MAX_PLANAR_PASSES)
+        .map(|(_, index)| index)
+        .collect()
+}
+
+/// Whether every one of `corners` is outside the same side of the reversed-Z frustum
+/// `view_proj` describes: left, right, bottom, top, near (`z > w`, which a point behind the
+/// camera also fails) or far (`z < 0`).
+fn outside_frustum(corners: &[Vec3; 4], view_proj: Mat4) -> bool {
+    let clip = corners.map(|c| view_proj * c.extend(1.0));
+    let sides: [fn(Vec4) -> bool; 6] = [
+        |c| c.x < -c.w,
+        |c| c.x > c.w,
+        |c| c.y < -c.w,
+        |c| c.y > c.w,
+        |c| c.z > c.w,
+        |c| c.z < 0.0,
+    ];
+    sides.iter().any(|outside| clip.iter().all(|c| outside(*c)))
 }
 
 #[cfg(test)]

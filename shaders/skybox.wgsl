@@ -57,14 +57,11 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     // For a perspective projection, we can compute the inverse
     let inv_vp = inverse_mat4(vp);
     
-    // Transform the clip position (at far plane) to world space
-    // With no far plane, depth 0 unprojects to infinity: take the near plane (depth 1) and a
-    // finite point behind it (depth 0.5).
-    let world_pos_far = inv_vp * vec4<f32>(in.position.xy, 0.5, 1.0);
+    // The view direction runs from the eye through the near-plane point (depth 1). No deeper
+    // depth is safe to unproject: under a mirror's oblique projection a ray's depth may never
+    // fall to 0.5, and a point past infinity comes back reversed.
     let world_pos_near = inv_vp * vec4<f32>(in.position.xy, 1.0, 1.0);
-
-    // Compute view direction from near to far plane
-    out.world_pos = normalize((world_pos_far.xyz / world_pos_far.w) - (world_pos_near.xyz / world_pos_near.w));
+    out.world_pos = normalize((world_pos_near.xyz / world_pos_near.w) - camera.cam_pos.xyz);
     
     return out;
 }

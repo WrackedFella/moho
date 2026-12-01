@@ -140,6 +140,8 @@ impl Scene {
         // Render transparent instances (back-to-front sorted)
         Self::enqueue_transparent(renderer, prepared.transparent_entries, camera.eye);
 
+        renderer.enqueue_reflective_planes(&self.reflective_planes.planes());
+
         let markers = self.markers.draws(camera.eye);
         renderer.enqueue_markers(&markers.fills, &markers.outlines);
 
