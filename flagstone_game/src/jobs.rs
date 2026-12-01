@@ -977,4 +977,128 @@ mod tests {
         assert!(marks.contains(mark) && marks.contains(neighbour));
         assert_eq!(claimed_by(&marks, mark), None);
     }
+
+    #[test]
+    fn a_step_closer_by_exactly_the_progress_margin_is_not_progress() {
+        let mut guard = StallGuard::default();
+        assert!(!guard.stalled(1.0));
+
+        let verdicts: Vec<bool> = (0..STALL_TICKS)
+            .map(|_| guard.stalled(1.0 - PROGRESS))
+            .collect();
+
+        assert_eq!(
+            verdicts.iter().filter(|&&stalled| stalled).count(),
+            1,
+            "only the last tick of the window stalls"
+        );
+        assert!(verdicts[STALL_TICKS as usize - 1]);
+    }
+
+    #[test]
+    fn steer_aims_from_the_pawn_not_from_the_origin() {
+        let facing_x = Pose {
+            yaw: std::f32::consts::FRAC_PI_2,
+            ..pose_at(5.0, 1.0, 5.0, 0.0)
+        };
+        let along_x = steer(facing_x, Vec3::new(8.0, 1.0, 5.0));
+        let along_z = steer(pose_at(5.0, 1.0, 5.0, 0.0), Vec3::new(5.0, 1.0, 9.0));
+        let on_the_spot = steer(pose_at(5.0, 1.0, 5.0, 1.0), Vec3::new(5.0, 2.0, 5.0));
+        let a_hair_away = steer(
+            pose_at(0.0, 1.0, 0.0, 0.0),
+            Vec3::new(f32::EPSILON, 1.0, 0.0),
+        );
+
+        assert!(along_x.yaw_delta.abs() < 1e-4, "{along_x:?}");
+        assert_eq!(along_x.forward, 1.0);
+        assert!(along_z.yaw_delta.abs() < 1e-4, "{along_z:?}");
+        assert_eq!(along_z.forward, 1.0);
+        assert_eq!(
+            on_the_spot,
+            WalkStep {
+                yaw_delta: 0.0,
+                forward: 0.0
+            },
+            "nothing to turn toward"
+        );
+        assert!(
+            a_hair_away.yaw_delta > 0.0,
+            "a target one epsilon away is still a direction: {a_hair_away:?}"
+        );
+    }
+
+    #[test]
+    fn a_block_one_below_the_feet_is_dug_from_the_floor() {
+        let mut grid = floor(16);
+        place(&mut grid, cell(8, 1, 8));
+        let top = [8, 2, 8];
+        place(&mut grid, cell(8, 2, 8));
+        let mut marks = marked(&[top]);
+        let mut pawn = Pawn::default();
+
+        let action = step(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
+
+        assert!(matches!(action, JobAction::Walk { .. }), "{action:?}");
+        assert_eq!(claimed_by(&marks, top), Some(ME));
+    }
+
+    #[test]
+    fn a_block_two_below_the_feet_is_dug_from_a_platform() {
+        let mut grid = VoxelGrid::new(16);
+        for x in 0..=7 {
+            for y in 0..=2 {
+                for z in 0..16 {
+                    place(&mut grid, cell(x, y, z));
+                }
+            }
+        }
+        let low = pillar(&mut grid, 8, 8);
+        let mut marks = marked(&[low]);
+        let mut pawn = Pawn::default();
+
+        let action = step(&mut pawn, ME, standing_in(cell(3, 3, 8)), &mut marks, &grid);
+
+        assert!(matches!(action, JobAction::Walk { .. }), "{action:?}");
+        let Job::Mine { route, .. } = &pawn.job else {
+            panic!("not mining: {:?}", pawn.job);
+        };
+        assert_eq!(route.last().map(|c| c.y), Some(3));
+    }
+
+    #[test]
+    fn the_dig_aims_only_at_faces_that_are_open() {
+        let mut grid = floor(16);
+        let block = pillar(&mut grid, 8, 8);
+        place(&mut grid, cell(9, 1, 8));
+        let mut marks = marked(&[block]);
+        let mut pawn = Pawn::default();
+
+        let (_, aim, _) = walk_to_the_dig(&mut pawn, standing_in(cell(2, 1, 8)), &mut marks, &grid)
+            .expect("the pillar can be dug");
+
+        assert!(
+            aim.distance(Vec3::new(8.0, 1.5, 8.5)) < 1e-4,
+            "the west face, with the east one walled: {aim}"
+        );
+    }
+
+    #[test]
+    fn nearness_is_measured_from_the_pawn_wherever_it_stands() {
+        let mut grid = floor(16);
+        let near = pillar(&mut grid, 14, 12);
+        let far = pillar(&mut grid, 3, 3);
+        let mut marks = marked(&[far, near]);
+        let mut pawn = Pawn::default();
+
+        step(
+            &mut pawn,
+            ME,
+            standing_in(cell(12, 1, 12)),
+            &mut marks,
+            &grid,
+        );
+
+        assert_eq!(claimed_by(&marks, near), Some(ME));
+        assert_eq!(claimed_by(&marks, far), None);
+    }
 }

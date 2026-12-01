@@ -470,6 +470,49 @@ mod tests {
     }
 
     #[test]
+    fn a_block_in_the_cell_above_the_feet_stops_standing() {
+        let mut grid = floor(8);
+        grid.mutator().place(cell(3, 2, 3), 1, None);
+
+        assert!(!standable(&grid, cell(3, 1, 3)), "the knee-high block");
+        assert!(standable(&grid, cell(4, 1, 3)), "its neighbour is clear");
+    }
+
+    #[test]
+    fn equal_routes_are_broken_by_insertion_order() {
+        let grid = floor(16);
+        let goals = [cell(4, 1, 6), cell(8, 1, 6)];
+
+        let path = route(
+            &grid,
+            cell(6, 1, 6),
+            |c| goals.contains(&c),
+            cell(6, 1, 6),
+            ROUTE_NODE_BUDGET,
+        );
+
+        assert_eq!(
+            path,
+            Some(vec![cell(7, 1, 6), cell(8, 1, 6)]),
+            "+x is tried before -x"
+        );
+    }
+
+    #[test]
+    fn the_heuristic_steers_a_far_search_within_a_small_budget() {
+        let mut grid = VoxelGrid::new(16);
+        fill(&mut grid, 0..40, 0..1, 0..40);
+
+        let path = route(&grid, cell(0, 1, 0), to(30, 1, 0), cell(30, 1, 0), 40);
+
+        assert_eq!(
+            path.map(|p| p.len()),
+            Some(30),
+            "an informed search expands only the line to the goal, not the whole disc around it"
+        );
+    }
+
+    #[test]
     fn routes_and_cells_work_in_negative_coordinates() {
         let mut grid = VoxelGrid::new(16);
         fill(&mut grid, -4..4, 0..1, -4..4);
