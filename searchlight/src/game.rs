@@ -1621,9 +1621,13 @@ impl SearchlightGame {
 
     /// Queues the move of the magazine on row `row` of list `list` to a free slot, or says on the
     /// status line why it cannot be. One command is sent per tick and a second request before it
-    /// is sent is dropped.
+    /// is sent is dropped. A pick on the body list after the body moved out of reach says so and
+    /// queues nothing.
     fn queue_put_in_slot(&mut self, row: u32, list: ListId) {
         if !self.can_queue_pick("put in a slot") {
+            return;
+        }
+        if self.refuse_out_of_reach_body_pick(list) {
             return;
         }
         let sim = self.mode.sim();
@@ -1643,9 +1647,13 @@ impl SearchlightGame {
 
     /// Queues putting the weapon on row `row` of list `list` in a free slot, or says on the status
     /// line why it cannot be. One command is sent per tick and a second request before it is sent
-    /// is dropped.
+    /// is dropped. A pick on the body list after the body moved out of reach says so and queues
+    /// nothing.
     fn queue_equip(&mut self, row: u32, list: ListId) {
         if !self.can_queue_pick("equip") {
+            return;
+        }
+        if self.refuse_out_of_reach_body_pick(list) {
             return;
         }
         let sim = self.mode.sim();
@@ -1686,6 +1694,16 @@ impl SearchlightGame {
             return;
         };
         self.queued_inventory = Some(InventoryCommand::Wear { from });
+    }
+
+    /// Whether a pick on `list` must be refused because it is the body's list and the body moved
+    /// out of reach; if so the status line says so.
+    fn refuse_out_of_reach_body_pick(&mut self, list: ListId) -> bool {
+        let refuse = list == inventory::BODY && self.mode.sim().looted_out_of_reach();
+        if refuse {
+            inventory::OUT_OF_REACH.clone_into(&mut self.stage.status);
+        }
+        refuse
     }
 
     /// Whether a pick on the inventory screen (`what` names it for the log) may queue a command:
@@ -11820,6 +11838,97 @@ mod tests {
             }),
             "the pack's weapon, on the loot screen's own inventory list"
         );
+    }
+
+    /// Backs the player away for 90 ticks, the loot screen staying open, and lets a frame follow.
+    fn back_away_from_the_body(game: &mut SearchlightGame, clock: &mut GameClock) {
+        let backing = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                forward: -1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..90 {
+            tick_with(game, clock, &backing);
+        }
+        HeadlessLoop::new(LoopConfig::new(60)).advance(game, Duration::ZERO);
+        assert_eq!(game.screen, Screen::Inventory);
+        assert!(game.sim().looting().is_some(), "the screen stays open");
+    }
+
+    /// A loot-screen config whose body carries a submachine gun and whose pack holds another.
+    fn body_and_pack_each_with_a_submachine_gun() -> crate::sim::SimConfig {
+        let mut config = knowing_the_submachine_gun(weighed_loot_config(1.0, 0.0));
+        config.enemy_remains = Remains {
+            carried: vec![Item::Weapon(a_submachine_gun())],
+            ..Remains::default()
+        };
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Weapon(a_submachine_gun())]);
+        config
+    }
+
+    #[test]
+    fn equip_from_a_body_out_of_reach_says_so_and_changes_nothing() {
+        use crate::inventory::{BODY, OUT_OF_REACH};
+
+        let (mut game, mut clock) = game_looting(body_and_pack_each_with_a_submachine_gun());
+        let loadout = game.sim().loadout().clone();
+        back_away_from_the_body(&mut game, &mut clock);
+        assert!(game.sim().looted_out_of_reach(), "the body is out of reach");
+
+        game.queue_equip(0, BODY);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, OUT_OF_REACH);
+        assert_eq!(game.sim().loadout(), &loadout);
+    }
+
+    #[test]
+    fn equip_from_the_pack_with_the_body_out_of_reach_still_queues() {
+        use crate::inventory::INVENTORY;
+
+        let (mut game, mut clock) = game_looting(body_and_pack_each_with_a_submachine_gun());
+        back_away_from_the_body(&mut game, &mut clock);
+
+        game.queue_equip(0, INVENTORY);
+        let command = game.command();
+
+        assert_eq!(
+            command.inventory,
+            Some(InventoryCommand::Equip {
+                from: Source::Inventory(0),
+            })
+        );
+        assert_ne!(game.stage.status, crate::inventory::OUT_OF_REACH);
+    }
+
+    #[test]
+    fn put_in_slot_from_a_body_out_of_reach_says_so() {
+        use crate::inventory::{BODY, OUT_OF_REACH};
+
+        let mut config = config_with_free_slots(1, vec![]);
+        config.enemy_remains = Remains {
+            carried: vec![Item::Magazine(mag(30, 30))],
+            ..Remains::default()
+        };
+        let (mut game, mut clock) = game_looting(config);
+        game.queue_put_in_slot(0, BODY);
+        assert!(
+            game.command().inventory.is_some(),
+            "in reach, the magazine goes to the free slot"
+        );
+        back_away_from_the_body(&mut game, &mut clock);
+        assert!(game.sim().looted_out_of_reach(), "the body is out of reach");
+
+        game.queue_put_in_slot(0, BODY);
+        let command = game.command();
+
+        assert_eq!(command.inventory, None);
+        assert_eq!(game.stage.status, OUT_OF_REACH);
     }
 
     /// A gear-screen game with a free slot and the inventory [box of one round, empty magazine,

@@ -1505,6 +1505,11 @@ impl SearchlightSim {
         })
     }
 
+    /// Whether a body screen is open on a body that lies beyond the search reach.
+    pub fn looted_out_of_reach(&self) -> bool {
+        self.looting().is_some() && self.looted_in_reach().is_none()
+    }
+
     /// Moves one item for the player, the body being looted taking part only while it lies
     /// within the search reach. A refused move changes nothing.
     fn move_item(&mut self, from: Source, to: Place) {
@@ -8401,6 +8406,27 @@ mod tests {
 
         assert_eq!(sim.loadout(), &loadout);
         assert_eq!(sim.bodies()[&0], body);
+    }
+
+    #[test]
+    fn looted_out_of_reach_is_true_only_while_a_body_screen_is_open_beyond_reach() {
+        let mut in_reach = looting_sim(loot_config(two_magazines()));
+        let mut closed = looting_sim(loot_config(two_magazines()));
+        let mut beyond = looting_sim(loot_config(two_magazines()));
+        let before_any_search = sim_with_a_body(loot_config(two_magazines()), &[]);
+        in_reach.tick(&idle(), DT);
+        closed.tick(&asking(InventoryCommand::Close), DT);
+        for _ in 0..90 {
+            closed.tick(&backing_away(), DT);
+            beyond.tick(&backing_away(), DT);
+        }
+
+        assert_eq!(beyond.looting(), Some(0), "the screen stays open");
+        assert_eq!(closed.looting(), None);
+        assert!(!in_reach.looted_out_of_reach(), "open and in reach");
+        assert!(!before_any_search.looted_out_of_reach(), "no screen yet");
+        assert!(!closed.looted_out_of_reach(), "closed, then out of reach");
+        assert!(beyond.looted_out_of_reach(), "open and out of reach");
     }
 
     #[test]
