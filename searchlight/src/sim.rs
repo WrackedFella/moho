@@ -12567,7 +12567,10 @@ mod tests {
 
         let struck = struck_from_above(&sim, Vec3::new(0.0, 0.0, -0.2));
 
-        assert_ne!(struck, Some(SurfaceTag::Player(BodyPart::Torso)));
+        assert!(
+            !matches!(struck, Some(SurfaceTag::Player(_))),
+            "the gap between the lying legs: {struck:?}"
+        );
     }
 
     #[test]
