@@ -35,7 +35,36 @@ comment-refs base=base:
 
 # Licenses, advisories, banned and duplicate crates, crate sources.
 deny:
+    #!/usr/bin/env bash
+    set -euo pipefail
     cargo deny check
+    scripts/check-physics-features.sh
+    reject() {
+        local fixture="$1" expected="$2" out status=0
+        out=$(MOHO_PHYSICS_METADATA="scripts/fixtures/$fixture.metadata.json" scripts/check-physics-features.sh 2>&1) || status=$?
+        if [ "$status" -ne 0 ] && grep -qF -- "$expected" <<<"$out"; then
+            return 0
+        fi
+        echo "physics-features self-test failed: $fixture" >&2
+        echo "  expected: non-zero exit and output naming: $expected" >&2
+        echo "  got: exit $status, output:" >&2
+        sed 's/^/    /' <<<"$out" >&2
+        exit 1
+    }
+    accept() {
+        local fixture="$1" out status=0
+        out=$(MOHO_PHYSICS_METADATA="scripts/fixtures/$fixture.metadata.json" scripts/check-physics-features.sh 2>&1) || status=$?
+        if [ "$status" -eq 0 ]; then
+            return 0
+        fi
+        echo "physics-features self-test failed: $fixture" >&2
+        echo "  expected: exit 0, got: exit $status, output:" >&2
+        sed 's/^/    /' <<<"$out" >&2
+        exit 1
+    }
+    reject physics-features-no-rapier rapier3d
+    reject physics-features-no-parry parry3d
+    accept physics-features-good
 
 # LCOV coverage report at lcov.info.
 cov:
