@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, ColliderHandle, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, ColliderHandle, NarrowPhase, Pose, RigidBodyBuilder, RigidBodyHandle,
+};
 
 /// A loose object's engine handle and what the rolling brake needs to know about its shape.
 #[derive(Clone, Copy, Debug)]
@@ -289,26 +291,25 @@ impl PhysicsWorld {
     pub(super) fn brake_rolling(&mut self, dt: f32) {
         let gravity = self.gravity;
         let pull = gravity.length();
-        if pull <= 0.0 {
+        if pull <= 0.0 || self.rest_slope <= 0.0 {
             return;
         }
         let up = -gravity / pull;
         let rate = pull * self.rest_slope.tan();
         let min_alignment = self.rest_slope.cos();
 
-        let mut braked = Vec::new();
         for loose in self.loose.values() {
             let Some(radius) = loose.roll_radius else {
                 continue;
             };
-            let body = &self.rigid_body_set[loose.body];
+            let body = &mut self.rigid_body_set[loose.body];
             if body.is_sleeping() {
                 continue;
             }
             let Some(&collider) = body.colliders().first() else {
                 continue;
             };
-            if !self.on_near_flat_ground(collider, up, min_alignment) {
+            if !on_near_flat_ground(&self.narrow_phase, collider, up, min_alignment) {
                 continue;
             }
 
@@ -321,37 +322,9 @@ impl PhysicsWorld {
             let along_across = velocity.dot(across);
             let velocity =
                 velocity + across * (toward_zero(along_across, rate * dt) - along_across);
-            braked.push((loose.body, velocity, spin));
-        }
-
-        for (handle, velocity, spin) in braked {
-            let body = &mut self.rigid_body_set[handle];
             body.set_linvel(velocity, false);
             body.set_angvel(spin, false);
         }
-    }
-
-    /// Whether `collider` rests on ground within the rest slope of level and is not being
-    /// pushed out of an overlap deeper than [`DEEP_CONTACT`].
-    fn on_near_flat_ground(&self, collider: ColliderHandle, up: Vec3, min_alignment: f32) -> bool {
-        let mut grounded = false;
-        for pair in self.narrow_phase.contact_pairs_with(collider) {
-            let into_body_sign = if pair.collider1 == collider {
-                -1.0
-            } else {
-                1.0
-            };
-            for manifold in pair.manifolds() {
-                let normal = manifold.data.normal * into_body_sign;
-                for point in &manifold.points {
-                    if point.dist < -DEEP_CONTACT {
-                        return false;
-                    }
-                    grounded |= point.dist <= 0.0 && normal.dot(up) >= min_alignment;
-                }
-            }
-        }
-        grounded
     }
 
     /// Steepest ground, radians from level against gravity, on which loose objects are
@@ -371,6 +344,34 @@ impl PhysicsWorld {
     pub fn rest_slope(&self) -> f32 {
         self.rest_slope
     }
+}
+
+/// Whether `collider` rests on ground within the rest slope of level and is not being
+/// pushed out of an overlap deeper than [`DEEP_CONTACT`].
+fn on_near_flat_ground(
+    narrow_phase: &NarrowPhase,
+    collider: ColliderHandle,
+    up: Vec3,
+    min_alignment: f32,
+) -> bool {
+    let mut grounded = false;
+    for pair in narrow_phase.contact_pairs_with(collider) {
+        let into_body_sign = if pair.collider1 == collider {
+            -1.0
+        } else {
+            1.0
+        };
+        for manifold in pair.manifolds() {
+            let normal = manifold.data.normal * into_body_sign;
+            for point in &manifold.points {
+                if point.dist < -DEEP_CONTACT {
+                    return false;
+                }
+                grounded |= point.dist <= 0.0 && normal.dot(up) >= min_alignment;
+            }
+        }
+    }
+    grounded
 }
 
 #[cfg(test)]
