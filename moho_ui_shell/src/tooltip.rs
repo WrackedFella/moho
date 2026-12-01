@@ -160,7 +160,12 @@ impl Block {
                     .parts
                     .iter()
                     .flat_map(|TooltipPart::Text(text)| {
-                        text.split('\n').map(move |line| (line.to_owned(), body))
+                        // Line breaks at the end of a part end its last line; they add no blank one.
+                        let shown = text.trim_end_matches('\n');
+                        (!shown.is_empty())
+                            .then(|| shown.split('\n').map(move |line| (line.to_owned(), body)))
+                            .into_iter()
+                            .flatten()
                     }),
             )
             .collect();
@@ -577,6 +582,108 @@ mod tests {
     #[test]
     fn no_tooltips_place_nothing() {
         assert_eq!(placed(item_at(480.0, 300.0), Side::Right, &[]), []);
+    }
+
+    #[test]
+    fn an_empty_own_tooltip_leaves_the_compared_one_in_the_inner_place() {
+        let own = Tooltip::default();
+        let other = Tooltip::default();
+        let item = item_at(480.0, 300.0);
+        let tips = [inner(&own), compared("Worn", &other)];
+
+        let shown = placed(item, Side::Right, &tips);
+
+        assert_eq!(shown.len(), 1, "one panel, for the caption");
+        assert_eq!(shown[0].texts.len(), 1);
+        let caption = &shown[0].texts[0];
+        assert_eq!(caption.text, "Worn");
+        assert_eq!(
+            (caption.anchor, caption.offset[0]),
+            (Anchor::Left, item.max[0] + TOOLTIP_GAP),
+            "nearest the item, as the row's own tooltip would be"
+        );
+    }
+
+    #[test]
+    fn tooltips_with_no_line_at_all_place_nothing() {
+        let own = Tooltip::default();
+        let other = Tooltip::default();
+        let tips = [
+            inner(&own),
+            Shown {
+                role: Role::Compared,
+                caption: None,
+                tooltip: &other,
+            },
+        ];
+
+        assert_eq!(placed(item_at(480.0, 300.0), Side::Right, &tips), []);
+    }
+
+    #[test]
+    fn a_pair_that_fits_on_neither_side_is_shifted_inside_and_keeps_its_order() {
+        let wide = "w".repeat(40);
+        let own = plain(&[&wide]);
+        let other = plain(&[&wide]);
+        let tips = [inner(&own), compared("Cap", &other)];
+
+        for side in [Side::Right, Side::Left] {
+            let shown = placed(item_at(480.0, 300.0), side, &tips);
+
+            assert_eq!(shown.len(), 2, "{side:?}");
+            for paint in &shown {
+                assert!(
+                    contains(window(), paint.panel),
+                    "{side:?}: {:?}",
+                    paint.panel
+                );
+                for text in &paint.texts {
+                    assert!(contains(paint.panel, text_rect(text)), "{side:?}: {text:?}");
+                }
+            }
+            assert!(apart(shown[0].panel, shown[1].panel), "{side:?}");
+            let compared_is_beyond = match side {
+                Side::Right => shown[1].panel.min[0] >= shown[0].panel.max[0],
+                Side::Left => shown[1].panel.max[0] <= shown[0].panel.min[0],
+            };
+            assert!(
+                compared_is_beyond,
+                "{side:?}: the order along the side holds"
+            );
+        }
+    }
+
+    #[test]
+    fn a_trailing_line_break_or_an_empty_part_adds_no_line() {
+        let tip = plain(&["Clean cloth.\n", "", "Stops bleeding.\n\n", "A\n\nB"]);
+
+        let shown = placed(item_at(480.0, 300.0), Side::Right, &[inner(&tip)]);
+
+        let lines: Vec<_> = shown[0]
+            .texts
+            .iter()
+            .map(|text| text.text.as_str())
+            .collect();
+        assert_eq!(
+            lines,
+            ["Clean cloth.", "Stops bleeding.", "A", "", "B"],
+            "only trailing breaks go; a blank line inside a part stays"
+        );
+        let height = shown[0].panel.max[1] - shown[0].panel.min[1];
+        assert!(
+            height <= 5.0 * PITCH + 2.0 * GROW,
+            "the panel holds the five lines shown: {height}"
+        );
+    }
+
+    #[test]
+    fn a_tooltip_of_only_empty_parts_places_nothing() {
+        let tip = plain(&["", "\n"]);
+
+        assert_eq!(
+            placed(item_at(480.0, 300.0), Side::Right, &[inner(&tip)]),
+            []
+        );
     }
 
     proptest! {

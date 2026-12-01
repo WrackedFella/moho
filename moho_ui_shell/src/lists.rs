@@ -7404,6 +7404,32 @@ mod tests {
         }
 
         #[test]
+        fn a_tooltip_with_no_parts_and_no_compared_one_shows_nothing() {
+            let empty = ListRow {
+                tooltip: Some(Tooltip::default()),
+                ..row("Bandage", None, None, 1)
+            };
+            let mut stack = bandage_stack(empty);
+
+            stack.hover(on_bandage(), SIZE);
+
+            assert_eq!(shown(&stack), [], "no empty panel");
+        }
+
+        #[test]
+        fn a_slots_row_with_a_tooltip_with_no_parts_shows_nothing() {
+            let empty = ListRow {
+                tooltip: Some(Tooltip::default()),
+                ..in_slot("Carbine", 11, 2)
+            };
+            let mut stack = gear_stack_with(vec![empty]);
+
+            stack.hover(over_slot(0, 1), SIZE);
+
+            assert_eq!(shown(&stack), []);
+        }
+
+        #[test]
         fn a_cell_without_a_compared_tooltip_shows_only_its_own() {
             let mut stack = bandage_stack(bandage(None));
 
