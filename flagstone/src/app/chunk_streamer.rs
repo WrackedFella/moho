@@ -29,6 +29,8 @@ pub struct ChunkStreamer {
     terrain_config: TerrainConfig,
     streaming_config: StreamingConfig,
     world_name: String,
+    /// Where chunk files live: `<saves_dir>/<world_name>/chunks`.
+    saves_dir: std::path::PathBuf,
     last_player_chunk_xz: (i32, i32),
 }
 
@@ -42,12 +44,15 @@ impl ChunkStreamer {
             terrain_config,
             streaming_config,
             world_name: world_name.into(),
+            saves_dir: std::path::PathBuf::from("saves"),
             last_player_chunk_xz: (i32::MAX, i32::MAX),
         }
     }
 
-    /// Stub: evicted chunks are still written under the working directory.
-    pub fn with_saves_dir(self, _saves_dir: impl Into<std::path::PathBuf>) -> Self {
+    /// Keeps this streamer's chunk files under `saves_dir` instead of `saves/` in the
+    /// working directory.
+    pub fn with_saves_dir(mut self, saves_dir: impl Into<std::path::PathBuf>) -> Self {
+        self.saves_dir = saves_dir.into();
         self
     }
 
@@ -111,7 +116,9 @@ impl ChunkStreamer {
 
         for &pos in &to_evict {
             if let Some(data) = grid.serialize_chunk(pos) {
-                if let Err(e) = save::write_chunk_file(&self.world_name, pos, &data) {
+                if let Err(e) =
+                    save::write_chunk_file_in(&self.saves_dir, &self.world_name, pos, &data)
+                {
                     tracing::warn!(chunk = ?pos, error = %e, "Failed to save evicted chunk");
                 } else {
                     tracing::debug!(chunk = ?pos, "Saved evicted chunk");
@@ -171,11 +178,12 @@ impl ChunkStreamer {
     /// Returns `true` if the chunk has any blocks (not all-air).
     fn load_chunk(&self, grid: &mut VoxelGrid, pos: IVec3) -> bool {
         // Try disk first (player-modified chunk saved on a previous eviction).
-        let loaded = save::read_chunk_file(&self.world_name, pos).and_then(|data| {
-            data.map_or(Ok(false), |data| {
-                grid.deserialize_chunk_into(pos, &data).map(|()| true)
-            })
-        });
+        let loaded =
+            save::read_chunk_file_in(&self.saves_dir, &self.world_name, pos).and_then(|data| {
+                data.map_or(Ok(false), |data| {
+                    grid.deserialize_chunk_into(pos, &data).map(|()| true)
+                })
+            });
         match loaded {
             Ok(true) => {
                 tracing::trace!(chunk = ?pos, "Loaded chunk from disk");

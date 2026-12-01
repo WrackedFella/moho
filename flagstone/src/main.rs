@@ -212,6 +212,13 @@ impl App {
         self.prefs = config.prefs;
     }
 
+    /// Restarts the autosave count at `autosave_interval`, with nothing unsaved: for a world
+    /// that has just been loaded or generated, and so matches what is on disk.
+    fn reset_autosave_schedule(&mut self) {
+        self.autosave_schedule =
+            app::autosave::AutosaveSchedule::for_interval(self.autosave_interval);
+    }
+
     fn set_pending_frame_cap(&mut self, cap: Option<std::num::NonZeroU32>) {
         self.pending_frame_cap = cap;
         self.frame_cap_changed = true;

@@ -1,12 +1,19 @@
 /// Save the current scene to `saves_dir/scene.bin`, creating the directory
 /// if needed.
+///
+/// Writes nothing, and succeeds, while no world is loaded: an app still at the start
+/// menu holds an empty grid that would overwrite the player's save.
 pub fn auto_save_on_shutdown(
     app: &mut crate::App,
     clock: &moho_app::GameClock,
     saves_dir: &std::path::Path,
     lights: &[moho_render_api::LightDesc],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!("Auto-saving on shutdown...");
+    let Some(mut spec) = app.generation.last_spec.clone() else {
+        tracing::debug!("No world loaded; autosave skipped");
+        return Ok(());
+    };
+    tracing::info!("Auto-saving...");
 
     std::fs::create_dir_all(saves_dir)?;
 
@@ -16,18 +23,6 @@ pub fn auto_save_on_shutdown(
 
     let scene_bytes =
         flagstone_game::scene_persistence::encode_to_bytes(&app.entities, camera_data, lights)?;
-    let mut spec =
-        app.generation
-            .last_spec
-            .clone()
-            .unwrap_or(flagstone_game::scene_builders::WorldSpec {
-                name: "autosave".to_string(),
-                seed: None,
-                size_xz: 64,
-                day_length_seconds: 600.0,
-                night_length_seconds: 420.0,
-                initial_time_of_day: 6.0,
-            });
     spec.initial_time_of_day = clock.time_of_day();
     let block_records: Vec<crate::save::BlockRecord> = app
         .light_system
@@ -53,9 +48,10 @@ pub fn auto_save_on_shutdown(
 /// How long a world goes between autosaves unless configured otherwise.
 pub const DEFAULT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// When the world is next due an autosave, counted in simulation ticks.
+/// When the world is next due an autosave, counted in simulation ticks (ADR-0009).
 ///
-/// Stub: every operation is inert until the schedule is implemented.
+/// Due once the world has been edited and a full interval has passed since the last
+/// save, so an idle world is never rewritten.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutosaveSchedule {
     pub(crate) interval_ticks: u32,
@@ -78,17 +74,30 @@ impl AutosaveSchedule {
         Self::new(u32::try_from(ticks).unwrap_or(u32::MAX))
     }
 
-    pub fn tick(&mut self) {}
-
-    pub fn mark_edited(&mut self) {}
-
-    pub fn due(&self) -> bool {
-        false
+    /// One simulation tick has passed.
+    pub fn tick(&mut self) {
+        self.ticks_since_save = self.ticks_since_save.saturating_add(1);
     }
 
-    pub fn saved(&mut self) {}
+    /// The world changed since the last save.
+    pub fn mark_edited(&mut self) {
+        self.edited = true;
+    }
 
-    pub fn save_failed(&mut self) {}
+    pub fn due(&self) -> bool {
+        self.edited && self.ticks_since_save >= self.interval_ticks
+    }
+
+    /// The world was written: nothing is unsaved and the interval starts over.
+    pub fn saved(&mut self) {
+        self.ticks_since_save = 0;
+        self.edited = false;
+    }
+
+    /// The write failed: the edit stays unsaved, and the next try is a full interval away.
+    pub fn save_failed(&mut self) {
+        self.ticks_since_save = 0;
+    }
 }
 
 #[cfg(test)]

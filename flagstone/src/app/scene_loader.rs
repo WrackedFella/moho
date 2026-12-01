@@ -98,7 +98,8 @@ pub fn load_scene(
             terrain_config,
             streaming,
             spec.name.clone(),
-        );
+        )
+        .with_saves_dir(&app.saves_dir);
 
         // Reconstruct VoxelGrid from persisted block records, then initialize LightSystem.
         let mut grid = flagstone_voxel::VoxelGrid::new(16);
@@ -149,6 +150,8 @@ pub fn load_scene(
             crate::app::world_geometry::insert_chunk(app, chunk);
         }
         app.chunk_streamer = Some(chunk_streamer);
+        // What was loaded is what is on disk; only later edits are unsaved.
+        app.reset_autosave_schedule();
     }
 
     // Initialize physics for loaded world.

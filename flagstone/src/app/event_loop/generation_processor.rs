@@ -84,7 +84,7 @@ impl GenerationProcessor {
 
         // Clear stale chunk files so saved data from a previous world cannot
         // override freshly generated terrain.
-        if let Err(e) = crate::save::clear_chunk_files(&spec.name) {
+        if let Err(e) = crate::save::clear_chunk_files(&app.saves_dir, &spec.name) {
             tracing::warn!(world = %spec.name, error = %e, "Failed to clear chunk files");
         }
 
@@ -113,11 +113,16 @@ impl GenerationProcessor {
             unload_radius_chunks: app.prefs.world_unload_radius(),
             chunks_per_frame: app.prefs.world_chunks_per_frame(),
         };
-        app.chunk_streamer = Some(crate::app::chunk_streamer::ChunkStreamer::new(
-            terrain_config,
-            streaming,
-            spec.name.clone(),
-        ));
+        app.chunk_streamer = Some(
+            crate::app::chunk_streamer::ChunkStreamer::new(
+                terrain_config,
+                streaming,
+                spec.name.clone(),
+            )
+            .with_saves_dir(&app.saves_dir),
+        );
+        // The new world is on disk already; only later edits are unsaved.
+        app.reset_autosave_schedule();
 
         // Complete progress UI
         if let Some(ui_adapter) = &app.ui_adapter
