@@ -171,6 +171,9 @@ struct App {
 
     /// The orders the player has given the world.
     colony: flagstone_game::colony::Colony,
+    /// Ticks left in which an idle pawn is still stepped so gravity settles it after its dig
+    /// took the ground from under it; an idle pawn is otherwise never moved.
+    pawn_settling_ticks: u32,
     /// The markers drawn for the colony's mining marks.
     designation_markers: app::designation_markers::DesignationMarkers,
 }
@@ -313,6 +316,7 @@ impl App {
             selection: flagstone_game::selection::Selection::default(),
 
             colony: flagstone_game::colony::Colony::default(),
+            pawn_settling_ticks: 0,
             designation_markers: app::designation_markers::DesignationMarkers::default(),
         }
     }

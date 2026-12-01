@@ -34,6 +34,10 @@ const STRATEGY_MOVE_SETTINGS: moho_physics::MoveSettings = moho_physics::MoveSet
     lean_ticks: 0,
 };
 
+/// Ticks after a dig in which the idle pawn is stepped so it falls to rest if the dig took the
+/// ground from under it (a fall of a few blocks takes well under a second).
+const PAWN_SETTLE_TICKS: u32 = 90;
+
 /// Handles frame timing and game state updates
 pub struct FrameProcessor;
 
@@ -124,7 +128,12 @@ impl FrameProcessor {
         app.pawn.job = job;
 
         match action {
-            JobAction::Wait => {}
+            JobAction::Wait => {
+                if app.pawn_settling_ticks > 0 {
+                    app.pawn_settling_ticks -= 1;
+                    Self::move_pawn(app, &moho_physics::CharacterCommand::default(), dt);
+                }
+            }
             JobAction::Walk { to } => {
                 let walk = jobs::steer(pose, to);
                 let command = moho_physics::CharacterCommand {
@@ -132,12 +141,7 @@ impl FrameProcessor {
                     yaw_delta: walk.yaw_delta,
                     ..moho_physics::CharacterCommand::default()
                 };
-                let state = app
-                    .physics
-                    .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
-                    .expect("the pawn's character was read above");
-                app.simulation
-                    .set_position_yaw_pitch(state.position, state.yaw, state.pitch);
+                Self::move_pawn(app, &command, dt);
             }
             JobAction::Dig { block, aim } => {
                 let Some(light_system) = app.light_system.as_mut() else {
@@ -155,9 +159,21 @@ impl FrameProcessor {
                     app.colony.stock.add(yield_.resource_id, yield_.amount);
                 }
                 crate::app::event_loop::event_processor::publish_pawn_dig(app, &outcome);
+                app.pawn_settling_ticks = PAWN_SETTLE_TICKS;
                 tracing::debug!(pos = ?outcome.block_pos, "Pawn dug a block");
             }
         }
+    }
+
+    /// Moves the pawn's character for one tick and carries the result to the simulation, so
+    /// possession later resumes where the pawn stands.
+    fn move_pawn(app: &mut App, command: &moho_physics::CharacterCommand, dt: f32) {
+        let state = app
+            .physics
+            .move_character(command, &STRATEGY_MOVE_SETTINGS, dt)
+            .expect("the pawn's character exists while its job runs");
+        app.simulation
+            .set_position_yaw_pitch(state.position, state.yaw, state.pitch);
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -1483,6 +1499,33 @@ mod tests {
             "dug from {eye}, {} m away",
             eye.distance(centre)
         );
+    }
+
+    #[test]
+    fn a_pawn_that_dug_its_own_ground_settles_onto_what_is_below() {
+        let mut app = strategy_world(false);
+        let block = [8, 3, 8];
+        mark_block(&mut app, block, Some(ORE));
+        let before = app.simulation.position();
+
+        let took = run_until_removed(&mut app, block, 60);
+        run_ticks(&mut app, 40);
+        let mid = character(&app);
+        run_ticks(&mut app, 40);
+
+        assert!(took.is_some(), "the pawn digs the block it stands on");
+        let after = character(&app);
+        assert!(
+            after.position.y < before.y - 0.3,
+            "the pawn hangs at {} from {}",
+            after.position.y,
+            before.y
+        );
+        assert!(
+            after.position.distance(mid.position) < 1e-3,
+            "and comes to rest: {mid:?} then {after:?}"
+        );
+        assert_eq!(app.simulation.position(), after.position);
     }
 
     #[test]

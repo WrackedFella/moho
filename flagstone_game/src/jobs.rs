@@ -1000,4 +1000,108 @@ mod tests {
         assert_eq!(underfoot.yaw_delta, 0.0);
         assert!(underfoot.forward.is_finite());
     }
+
+    /// Steps a pawn, moving it onto each waypoint it is sent to, until it digs; the block it
+    /// dug and the feet it dug from.
+    fn walk_until_dig(
+        job: &mut Job,
+        pawn: &mut Pawn,
+        mut pose: Pose,
+        marks: &mut MineMarks,
+        grid: &VoxelGrid,
+    ) -> Option<(BlockPos, Vec3)> {
+        for _ in 0..80 {
+            match step(job, pawn, ID, pose, marks, grid) {
+                JobAction::Wait => {}
+                JobAction::Walk { to } => pose.feet = to,
+                JobAction::Dig { block, .. } => return Some((block, pose.feet)),
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn marks_at_the_edge_of_the_ground_are_dug_from_cells_on_the_ground() {
+        let mut grid = floor();
+        solid(&mut grid, 0, 1, 0);
+        solid(&mut grid, 0, 1, 7);
+        let mut marks = marks_on(&[[0, 1, 0], [0, 1, 7]]);
+        let (mut job, mut pawn) = (Job::default(), Pawn::default());
+        let mut pose = standing(5, 1, 5);
+        let mut dug = Vec::new();
+
+        for _ in 0..2 {
+            let (block, from) = walk_until_dig(&mut job, &mut pawn, pose, &mut marks, &grid)
+                .expect("the pawn digs the edge block");
+            grid.mutator().remove(block);
+            marks.block_removed(block.to_array());
+            pose.feet = from;
+            dug.push((block, feet_cell(from)));
+        }
+
+        assert_eq!(dug.len(), 2);
+        for (block, from) in dug {
+            assert!(
+                from.x >= 0 && from.z >= 0 && from.y == 1,
+                "{block:?} dug from {from:?}, off the ground"
+            );
+            assert!(
+                crate::routing::standable(&floor(), from),
+                "{from:?} is not a place to stand"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ground_level_mark_is_dug_from_the_surface() {
+        let grid = floor();
+        let mut marks = marks_on(&[[4, 0, 4]]);
+        let (mut job, mut pawn) = (Job::default(), Pawn::default());
+
+        let dug = walk_until_dig(&mut job, &mut pawn, standing(1, 1, 1), &mut marks, &grid);
+
+        let (block, from) = dug.expect("the pawn digs the ground block");
+        let from = feet_cell(from);
+        assert_eq!(block, cell(4, 0, 4));
+        assert_eq!(from.y, 1);
+        assert!((0..WIDTH).contains(&from.x) && (0..WIDTH).contains(&from.z));
+    }
+
+    #[test]
+    fn steer_takes_the_short_way_round_the_yaw_wrap() {
+        let walk = steer(facing(3.0), target_at(-3.0));
+
+        assert!(
+            (walk.yaw_delta - most_per_tick()).abs() < 1e-6,
+            "turned {} not the clamped +{}",
+            walk.yaw_delta,
+            most_per_tick()
+        );
+        assert_eq!(
+            walk.forward, 1.0,
+            "0.28 rad off is within the 60 degree rule"
+        );
+    }
+
+    #[test]
+    fn steer_gives_the_same_turn_for_yaws_beyond_a_full_turn() {
+        let tau = std::f32::consts::TAU;
+        for bearing in [1.0_f32, -2.0, 0.05] {
+            for (yaw, wrapped) in [(7.0, 7.0 - tau), (-7.0, -7.0 + tau)] {
+                let beyond = steer(facing(yaw), target_at(bearing));
+                let within = steer(facing(wrapped), target_at(bearing));
+
+                assert!(
+                    (beyond.yaw_delta - within.yaw_delta).abs() < 1e-4,
+                    "yaw {yaw}, bearing {bearing}: {} vs {}",
+                    beyond.yaw_delta,
+                    within.yaw_delta
+                );
+                assert_eq!(
+                    beyond.forward, within.forward,
+                    "yaw {yaw}, bearing {bearing}"
+                );
+            }
+        }
+    }
 }
