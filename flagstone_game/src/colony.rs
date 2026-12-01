@@ -15,8 +15,8 @@ pub struct Colony {
 
 impl Colony {
     /// Adds a mined yield to the colony's stock.
-    pub fn deposit(&mut self, _yield: ResourceYield) {
-        todo!("SG-F4-03: add the yield to the stock")
+    pub fn deposit(&mut self, yield_: ResourceYield) {
+        self.stock.add(yield_.resource_id, yield_.amount);
     }
 }
 
@@ -66,19 +66,29 @@ impl MineMarks {
 
     /// Gives the mark on `pos` to `pawn`. `false`, changing nothing, when the block is not
     /// marked or another pawn already holds it.
-    pub fn claim(&mut self, _pos: [i32; 3], _pawn: PawnId) -> bool {
-        todo!("SG-F4-03: claim a mark")
+    pub fn claim(&mut self, pos: [i32; 3], pawn: PawnId) -> bool {
+        match self.marks.get_mut(&pos) {
+            Some(mark) if mark.claimed_by.is_none_or(|holder| holder == pawn) => {
+                mark.claimed_by = Some(pawn);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Takes the claim off the mark on `pos`; the mark stays. Does nothing for an unmarked block.
-    pub fn release(&mut self, _pos: [i32; 3]) {
-        todo!("SG-F4-03: release a claim")
+    pub fn release(&mut self, pos: [i32; 3]) {
+        if let Some(mark) = self.marks.get_mut(&pos) {
+            mark.claimed_by = None;
+        }
     }
 
     /// The marks no pawn holds, in key order.
     pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> {
-        // Stub: lists every mark, claimed or not.
-        self.marks.keys().copied()
+        self.marks
+            .iter()
+            .filter(|(_, mark)| mark.claimed_by.is_none())
+            .map(|(pos, _)| *pos)
     }
 }
 

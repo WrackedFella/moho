@@ -3,6 +3,9 @@
 //! Strategy-line domain code (ADR-0019): what a pawn can stand on is a pawn rule, so the
 //! router reads the grid through `is_solid_at` and lives here, not in `flagstone_voxel`.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -11,13 +14,16 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 
 /// Whether a pawn can stand with its feet in `cell`: solid ground in the cell below and three
 /// cells of air from the feet up (the capsule is 2.3 m tall).
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    todo!("SG-F4-03: standable cells")
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y)
+        && !grid.is_solid_at(cell)
+        && !grid.is_solid_at(cell + BlockPos::Y)
+        && !grid.is_solid_at(cell + BlockPos::Y * 2)
 }
 
 /// The cell holding a pawn's feet: each axis floored.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    todo!("SG-F4-03: feet cell")
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
 }
 
 /// The cheapest walk over standable cells from `start` to the first cell `is_goal` accepts,
@@ -31,13 +37,81 @@ pub fn feet_cell(_feet: Vec3) -> BlockPos {
 /// grid always gives the same route. `None` when no goal is reachable within `budget`
 /// expansions.
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!("SG-F4-03: A* over standable cells")
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    let heuristic = |cell: BlockPos| (cell.x - toward.x).abs() + (cell.z - toward.z).abs();
+
+    // Each node is a cell, its cost so far and the node it was reached from; a node's index
+    // is its insertion order.
+    let mut nodes: Vec<(BlockPos, i32, Option<usize>)> = vec![(start, 0, None)];
+    let mut best_cost: HashMap<BlockPos, i32> = HashMap::from([(start, 0)]);
+    let mut open = BinaryHeap::from([Reverse((heuristic(start), 0, 0usize))]);
+    let mut expanded = 0;
+
+    while let Some(Reverse((_, cost, index))) = open.pop() {
+        let (cell, _, _) = nodes[index];
+        if best_cost.get(&cell).is_some_and(|&best| cost > best) {
+            continue;
+        }
+        if is_goal(cell) {
+            let mut path = vec![cell];
+            let mut at = nodes[index].2;
+            while let Some(parent) = at {
+                path.push(nodes[parent].0);
+                at = nodes[parent].2;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        if expanded >= budget {
+            return None;
+        }
+        expanded += 1;
+        for next in steps(grid, cell) {
+            let next_cost = cost + 1;
+            if best_cost.get(&next).is_some_and(|&best| best <= next_cost) {
+                continue;
+            }
+            best_cost.insert(next, next_cost);
+            nodes.push((next, next_cost, Some(index)));
+            open.push(Reverse((
+                next_cost + heuristic(next),
+                next_cost,
+                nodes.len() - 1,
+            )));
+        }
+    }
+    None
+}
+
+/// The cells a pawn standing in `cell` can walk to in one move.
+fn steps(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> {
+    const HORIZONTAL: [BlockPos; 4] = [
+        BlockPos::new(1, 0, 0),
+        BlockPos::new(-1, 0, 0),
+        BlockPos::new(0, 0, 1),
+        BlockPos::new(0, 0, -1),
+    ];
+    let headroom = !grid.is_solid_at(cell + BlockPos::Y * 3);
+    HORIZONTAL.into_iter().filter_map(move |offset| {
+        let level = cell + offset;
+        if standable(grid, level) {
+            return Some(level);
+        }
+        let up = level + BlockPos::Y;
+        if headroom && standable(grid, up) {
+            return Some(up);
+        }
+        let down = level - BlockPos::Y;
+        (standable(grid, down) && !grid.is_solid_at(level + BlockPos::Y * 2)).then_some(down)
+    })
 }
 
 #[cfg(test)]
