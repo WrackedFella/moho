@@ -1797,4 +1797,140 @@ mod tests {
             "it stopped on top of the box, {state:?}"
         );
     }
+
+    use crate::world::test_support::wall_mesh;
+
+    fn is_finite(state: &LooseState) -> bool {
+        state.position.is_finite()
+            && state.rotation.is_finite()
+            && state.linear_velocity.is_finite()
+            && state.angular_velocity.is_finite()
+    }
+
+    #[test]
+    fn a_cylinder_standing_on_its_cap_comes_to_rest_without_nan() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.08 + 0.002, 0.0),
+            linear_velocity: Vec3::X,
+            angular_velocity: Vec3::new(0.0, 5.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+
+        for tick in 1..=600 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(is_finite(&state), "tick {tick}: not finite, {state:?}");
+        }
+
+        let state = read(&world, id);
+        assert!(state.asleep, "the cylinder is at rest, {state:?}");
+    }
+
+    #[test]
+    fn a_rest_slope_just_under_a_right_angle_stops_a_roll_at_once() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(1.5);
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+
+        for tick in 1..=5 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(is_finite(&state), "tick {tick}: not finite, {state:?}");
+        }
+
+        let speed = read(&world, id).linear_velocity.with_y(0.0).length();
+        assert!(
+            speed <= 0.01,
+            "the roll stopped within 5 ticks, speed {speed}"
+        );
+    }
+
+    #[test]
+    fn a_falling_capsule_is_not_braked_at_any_rest_slope() {
+        let states = |rest_slope: f32| {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            world.set_rest_slope(rest_slope);
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 3.0, 0.0),
+                linear_velocity: Vec3::new(1.0, 0.0, 2.0),
+                angular_velocity: Vec3::new(5.0, 2.0, 1.0),
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            });
+            (0..20)
+                .map(|_| {
+                    world.step(DT);
+                    bits(&read(&world, id))
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let braked = states(1.5);
+        let free = states(0.0);
+
+        assert_eq!(braked, free);
+    }
+
+    #[test]
+    fn removing_a_loose_object_mid_run_leaves_the_rest_to_settle() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let ids: Vec<_> = pile(5)
+            .iter()
+            .take(3)
+            .map(|spawn| world.spawn_loose(spawn))
+            .collect();
+        run(&mut world, 30);
+
+        world.remove_loose(ids[1]).expect("the capsule is alive");
+        run(&mut world, 120);
+
+        for id in [ids[0], ids[2]] {
+            let state = read(&world, id);
+            assert!(state.asleep, "{id:?} is awake, {state:?}");
+        }
+    }
+
+    #[test]
+    fn a_capsule_rolling_into_a_wall_ends_on_the_floor_asleep() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_world_mesh(WorldMeshId(1), &wall_mesh(1.0), TEST_TAG);
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+
+        for tick in 1..=600 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(is_finite(&state), "tick {tick}: not finite, {state:?}");
+        }
+
+        let state = read(&world, id);
+        assert!(state.asleep, "the capsule is at rest, {state:?}");
+        assert!(
+            state.position.y <= CAPSULE_RADIUS + 0.005,
+            "it rests on the floor, not in the air, {state:?}"
+        );
+    }
+
+    #[test]
+    fn a_capsule_lying_along_the_fall_line_still_slides_down_a_steep_slope() {
+        let degrees = 5.5_f32;
+        let mut world = slope_world(degrees);
+        let angle = degrees.to_radians();
+        let up = Vec3::new(0.0, angle.cos(), angle.sin());
+        let fall_line = Vec3::new(0.0, -angle.sin(), angle.cos());
+        let spawn = LooseSpawn {
+            position: up * CAPSULE_RADIUS,
+            rotation: Quat::from_rotation_arc(Vec3::Y, fall_line),
+            // The floor's own friction (averaged in) holds a still capsule on 5.5 degrees, so it
+            // is thrown down the fall line and has to keep going on its own: about 2.9 m.
+            friction: 0.0,
+            linear_velocity: fall_line * 4.0,
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        };
+        let id = world.spawn_loose(&spawn);
+
+        run(&mut world, 270);
+
+        let moved = read(&world, id).position.distance(spawn.position);
+        assert!(moved > 1.0, "the capsule slid only {moved} m");
+    }
 }
