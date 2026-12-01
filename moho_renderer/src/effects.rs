@@ -154,6 +154,11 @@ impl Mark {
     }
 }
 
+/// Whether a flash or mark with these inputs can ever draw a finite, non-empty instance.
+fn drawable(at: Vec3, roll: f32, size: f32, lifetime: Duration) -> bool {
+    at.is_finite() && roll.is_finite() && size.is_finite() && size > 0.0 && !lifetime.is_zero()
+}
+
 /// `1` at `age` zero falling linearly to `0` at `lifetime`.
 fn remaining_fraction(age: Duration, lifetime: Duration) -> f32 {
     if lifetime.is_zero() {
@@ -333,8 +338,12 @@ impl Effects {
     /// Start a flash at `at`: a star facing the eye, turned by `roll` radians, that shrinks
     /// linearly from `style.size` to nothing over `style.lifetime`. Nothing to place or
     /// end. At the cap it replaces the oldest flash or mark; if only streaks are live, or
-    /// quality is off, it is refused.
+    /// quality is off, it is refused. A non-finite point, roll or size, a size of zero or
+    /// less, or a zero lifetime is refused too.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
+        if !drawable(at, roll, style.size, style.lifetime) {
+            return;
+        }
         self.spawn(Effect::Flash(Flash {
             at,
             roll,
@@ -346,11 +355,16 @@ impl Effects {
     /// Start a mark at `at`: a square `style.size` across lying along `normal` (any
     /// length; a zero or non-finite one refuses the spawn), lifted off the surface by
     /// [`MARK_OFFSET`] and turned by `roll` radians. It holds full size until `style.fade`
-    /// before `style.lifetime`, then shrinks to nothing. The cap rules are the flash's.
+    /// before `style.lifetime`, then shrinks to nothing; a fade longer than the lifetime
+    /// starts already shrunk, at `lifetime / fade` of its size. The cap and refusal rules
+    /// are the flash's.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
         let Some(normal) = normal.try_normalize() else {
             return;
         };
+        if !drawable(at, roll, style.size, style.lifetime) {
+            return;
+        }
         self.spawn(Effect::Mark(Mark {
             at,
             normal,
@@ -1762,5 +1776,128 @@ mod tests {
             prop_assert!(x.cross(y).dot(normal) > 0.0, "front face along the normal");
             prop_assert!((translation(&drawn[0]) - (at + normal * 0.01)).length() < 1e-3);
         }
+    }
+
+    #[test]
+    fn a_flash_or_mark_with_non_finite_input_or_a_non_positive_size_is_refused() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let bad_points = [
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, f32::INFINITY, 0.0),
+        ];
+        let bad_sizes = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.4, 0.0];
+        let mut rig = Rig::new();
+
+        for point in bad_points {
+            rig.effects.flash(point, 0.0, flash_style(0.4, ms(50)));
+            rig.effects.mark(point, Vec3::Y, 0.0, quick_mark());
+        }
+        rig.effects.flash(at, f32::NAN, flash_style(0.4, ms(50)));
+        rig.effects.mark(at, Vec3::Y, f32::NAN, quick_mark());
+        rig.effects
+            .flash(at, f32::INFINITY, flash_style(0.4, ms(50)));
+        for size in bad_sizes {
+            rig.effects.flash(at, 0.0, flash_style(size, ms(50)));
+            rig.effects.mark(
+                at,
+                Vec3::Y,
+                0.0,
+                mark_style(size, Duration::from_secs(10), Duration::from_secs(1)),
+            );
+        }
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn a_flash_or_mark_with_a_zero_lifetime_is_refused() {
+        let mut rig = Rig::new();
+
+        rig.effects
+            .flash(Vec3::ZERO, 0.0, flash_style(0.4, Duration::ZERO));
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::ZERO, Duration::ZERO),
+        );
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn a_mark_whose_fade_exceeds_its_lifetime_shrinks_by_remaining_over_fade() {
+        let mut rig = Rig::new();
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::from_secs(1), Duration::from_secs(4)),
+        );
+
+        let start = rig.frame(EYE);
+        rig.effects.advance(ms(500));
+        let middle = rig.frame(EYE);
+        rig.effects.advance(ms(500));
+        let gone = rig.frame(EYE);
+
+        assert_len(x_axis(&start[0]).length(), 0.05, "a quarter at spawn");
+        assert_len(x_axis(&middle[0]).length(), 0.025, "an eighth at 0.5 s");
+        assert!(gone.is_empty());
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn a_flash_basis_stays_finite_with_the_eye_on_the_point_or_straight_above_or_below() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        for eye in [
+            at,
+            at + Vec3::Y * 10.0,
+            at - Vec3::Y * 10.0,
+            at + Vec3::X * 10.0,
+            at - Vec3::Z * 10.0,
+        ] {
+            for roll in [0.0, 1.0] {
+                let mut rig = Rig::new();
+                rig.effects.flash(at, roll, flash_style(0.4, ms(50)));
+
+                let drawn = rig.frame(eye);
+
+                assert_eq!(drawn.len(), 1, "eye {eye}");
+                assert!(drawn[0].model.iter().flatten().all(|v| v.is_finite()));
+                let (x, y, z) = (x_axis(&drawn[0]), y_axis(&drawn[0]), z_axis(&drawn[0]));
+                assert_len(x.length(), 0.4, "width");
+                assert_len(y.length(), 0.4, "height");
+                assert_len(z.length(), 1.0, "Z is a unit column");
+                assert!(x.dot(y).abs() < EPS && x.dot(z).abs() < EPS);
+                assert_near(translation(&drawn[0]), at);
+            }
+        }
+    }
+
+    #[test]
+    fn a_hundred_flashes_at_the_cap_keep_the_newest_thirty_two() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        for i in 0..32_i16 {
+            let at = Vec3::new(f32::from(i), 0.0, 0.0);
+            rig.effects.mark(at, Vec3::Y, 0.0, quick_mark());
+        }
+
+        for i in 0..100_i16 {
+            let at = Vec3::new(1000.0 + f32::from(i), 0.0, 0.0);
+            rig.effects.flash(at, 0.0, flash_style(0.4, ms(500)));
+            assert!(rig.effects.live() <= 32, "after flash {i}");
+        }
+        let mut xs: Vec<f32> = rig.frame(EYE).iter().map(|d| translation(d).x).collect();
+        xs.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+
+        let expected: Vec<f32> = (68..100_i16).map(|i| 1000.0 + f32::from(i)).collect();
+        assert_eq!(
+            xs, expected,
+            "the newest thirty-two, oldest dropped in order"
+        );
     }
 }
