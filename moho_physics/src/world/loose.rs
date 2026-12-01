@@ -1806,4 +1806,129 @@ mod tests {
 
         assert_rows_rejected(&rows, "half height and radius must be positive and finite");
     }
+
+    #[test]
+    fn a_slowly_rolling_capsule_stops_without_reversing() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_capsule(0.0, 0.01));
+        let mut stopped_at = None;
+
+        for tick in 1..=300 {
+            world.step(DT);
+            let along = read(&world, id).linear_velocity.z;
+            assert!(along >= -1e-6, "tick {tick}: the roll reversed, v={along}");
+            if along.abs() <= 1e-6 && stopped_at.is_none() {
+                stopped_at = Some(tick);
+            }
+        }
+
+        let state = read(&world, id);
+        assert!(
+            stopped_at.is_some(),
+            "the roll reaches exactly 0, {state:?}"
+        );
+        assert_eq!(state.linear_velocity.z, 0.0);
+        assert!(state.asleep, "the capsule sleeps, {state:?}");
+    }
+
+    #[test]
+    fn a_standing_cylinder_loses_its_spin_every_tick_and_sleeps() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.08, 0.0),
+            angular_velocity: Vec3::new(0.0, 20.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+        let mut previous = 20.0f32;
+
+        for tick in 1..=300 {
+            world.step(DT);
+            let state = read(&world, id);
+            let spin = (state.rotation * Vec3::Y).dot(state.angular_velocity).abs();
+            assert!(
+                spin.is_finite() && state.position.is_finite(),
+                "tick {tick}: not finite, {state:?}"
+            );
+            assert!(
+                spin <= previous + 1e-4,
+                "tick {tick}: spin rose from {previous} to {spin}"
+            );
+            previous = spin;
+        }
+
+        assert!(read(&world, id).asleep, "the cylinder sleeps");
+    }
+
+    #[test]
+    fn a_sleeping_capsule_is_left_alone() {
+        let radius = rolling_radius(CAPSULE);
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let sleeper = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, radius, 0.0),
+            rotation: axis_along_x(),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        run(&mut world, 120);
+        let before = read(&world, sleeper);
+        assert!(before.asleep, "the capsule sleeps first, {before:?}");
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(5.0, radius, 0.0),
+            ..rolling_capsule(0.0, 2.0)
+        });
+
+        run(&mut world, 60);
+
+        let after = read(&world, sleeper);
+        assert_eq!(bits(&before), bits(&after));
+        assert!(after.asleep, "it is still asleep, {after:?}");
+    }
+
+    #[test]
+    fn extreme_rest_slopes_keep_every_state_finite() {
+        for slope in [1e-6f32, 1.5] {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            world.set_rest_slope(slope);
+            let id = world.spawn_loose(&rolling_capsule(0.0, 2.0));
+
+            for tick in 1..=120 {
+                world.step(DT);
+                let state = read(&world, id);
+                assert!(
+                    state.position.is_finite()
+                        && state.rotation.is_finite()
+                        && state.linear_velocity.is_finite()
+                        && state.angular_velocity.is_finite(),
+                    "rest slope {slope}, tick {tick}: not finite, {state:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_capsule_rolling_off_a_slope_brakes_to_rest_on_the_flat() {
+        let radius = rolling_radius(CAPSULE);
+        let (sin, cos) = 10.0f32.to_radians().sin_cos();
+        let mut world = PhysicsWorld::new();
+        world.set_world_mesh(
+            WorldMeshId(0),
+            &slope_mesh(-3.0, 3.0 * sin / cos, 0.0, 0.0),
+            TEST_TAG,
+        );
+        world.set_world_mesh(WorldMeshId(1), &slope_mesh(0.0, 0.0, 10.0, 0.0), TEST_TAG);
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 2.0 * sin / cos, -2.0) + Vec3::new(0.0, cos, sin) * radius,
+            rotation: axis_along_x(),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+
+        run(&mut world, 600);
+
+        let state = read(&world, id);
+        assert!(state.position.z > 0.5, "it rolled onto the flat, {state:?}");
+        assert!(
+            (state.position.y - radius).abs() <= 0.002,
+            "it rests at its radius above the flat, {state:?}"
+        );
+        assert!(state.asleep, "it sleeps on the flat, {state:?}");
+    }
 }
