@@ -192,14 +192,14 @@ impl PhysicsWorld {
     /// A capsule or cylinder lying on ground within [`PhysicsWorld::rest_slope`] of level is
     /// braked until it stops rolling; a box is not braked.
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
+    /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
+    /// onto like geometry, and any overlap shoves the object because the solver treats the
+    /// character as infinitely heavy. Rays skip loose objects because their colliders carry no
     /// tag.
     ///
     /// # Panics
-    /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite, a friction, restitution or damping that is negative or not finite, a position or
+    /// If the spawn would poison the simulation: a mass, half extent, half height or radius that
+    /// is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
     /// velocity that is not finite, or a rotation that is not finite or whose squared length is
     /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
@@ -306,9 +306,10 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let Some(&collider) = body.colliders().first() else {
-                continue;
-            };
+            let collider = *body
+                .colliders()
+                .first()
+                .expect("spawn_loose attaches one collider to every loose body");
             if !on_near_flat_ground(&self.narrow_phase, collider, up, min_alignment) {
                 continue;
             }
