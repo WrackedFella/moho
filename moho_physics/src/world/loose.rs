@@ -351,7 +351,9 @@ impl PhysicsWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::test_support::{floor_mesh, slab_mesh, slope_mesh, TEST_TAG};
+    use crate::world::test_support::{
+        floor_mesh, seam_floor_meshes, slab_mesh, slope_mesh, wall_mesh, TEST_TAG,
+    };
     use crate::world::RayQuery;
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;
@@ -1687,6 +1689,178 @@ mod tests {
                 "seed {seed:#x}: two objects overlap by {overlap} m"
             );
         }
+    }
+
+    fn along_floor(state: &LooseState) -> f32 {
+        Vec3::new(state.linear_velocity.x, 0.0, state.linear_velocity.z).length()
+    }
+
+    fn assert_finite(state: &LooseState, tick: u32) {
+        assert!(
+            state.position.is_finite()
+                && state.rotation.is_finite()
+                && state.linear_velocity.is_finite()
+                && state.angular_velocity.is_finite(),
+            "tick {tick}: non-finite state {state:?}"
+        );
+    }
+
+    #[test]
+    fn a_rest_slope_just_under_a_right_angle_stops_a_capsule_without_blowing_up() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(FRAC_PI_2 - 1e-3);
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+
+        for tick in 1..=300 {
+            world.step(DT);
+            assert_finite(&read(&world, id), tick);
+        }
+
+        let state = read(&world, id);
+        assert!(state.asleep, "the capsule stopped and slept, {state:?}");
+        assert!(
+            state.position.z < 0.5,
+            "a near-vertical rest slope stops it almost at once, z={}",
+            state.position.z
+        );
+    }
+
+    #[test]
+    fn an_upright_capsule_spinning_on_the_floor_stops_spinning() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1 + CAPSULE_RADIUS, 0.0),
+            angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        let mut previous = 10.0f32;
+
+        for tick in 1..=60 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert_finite(&state, tick);
+            let spin = state.angular_velocity.length();
+            assert!(
+                spin <= previous + 1e-5,
+                "tick {tick}: spin rose from {previous} to {spin}"
+            );
+            previous = spin;
+        }
+
+        assert!(previous < 0.01, "the spin stopped within 1 s, {previous}");
+    }
+
+    #[test]
+    fn removing_a_braked_body_mid_roll_leaves_the_other_to_stop() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let removed = world.spawn_loose(&rolling_capsule(2.0));
+        let other = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(1.0, CAPSULE_RADIUS, 0.0),
+            ..rolling_capsule(2.0)
+        });
+        run(&mut world, 20);
+
+        world.remove_loose(removed).expect("the capsule is alive");
+        run(&mut world, 300);
+
+        let state = read(&world, other);
+        assert!(state.asleep, "the other capsule slept, {state:?}");
+        assert!(
+            state.position.z <= 1.5,
+            "it stopped within 1.5 m, z={}",
+            state.position.z
+        );
+    }
+
+    #[test]
+    fn a_capsule_keeps_braking_across_a_seam_in_the_floor() {
+        let mut world = PhysicsWorld::new();
+        for (index, mesh) in seam_floor_meshes(0.005).iter().enumerate() {
+            world.set_world_mesh(WorldMeshId(index as u64), mesh, TEST_TAG);
+        }
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, CAPSULE_RADIUS, -0.3),
+            ..rolling_capsule(2.0)
+        });
+        let mut previous = 2.0f32;
+        let mut crossed = false;
+
+        for tick in 1..=300 {
+            world.step(DT);
+            let state = read(&world, id);
+            crossed |= state.position.z > 0.02;
+            let speed = along_floor(&state);
+            // The capsule hops over the seam and is airborne for a few ticks, so the brake
+            // is off there by design and the landing can add speed; it must brake again once
+            // it is 0.2 m past the seam.
+            let clear = state.position.z > 0.2;
+            assert!(
+                !clear || previous <= 1e-3 || speed <= previous + 1e-5,
+                "tick {tick}: speed rose from {previous} to {speed}"
+            );
+            previous = speed;
+        }
+
+        let state = read(&world, id);
+        assert!(crossed, "the capsule rolled over the seam, {state:?}");
+        assert!(state.asleep, "it came to rest, {state:?}");
+        assert!(
+            state.position.z <= 1.4,
+            "it stopped within 1.7 m of where it started, z={}",
+            state.position.z
+        );
+    }
+
+    #[test]
+    fn a_sleeping_capsule_is_left_asleep_while_another_body_slides_past() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let sleeper = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, CAPSULE_RADIUS, 0.0),
+            rotation: Quat::from_rotation_z(FRAC_PI_2),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        run(&mut world, 300);
+        assert!(read(&world, sleeper).asleep, "the capsule fell asleep");
+        let before = bits(&read(&world, sleeper));
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(1.0, 0.05, -3.0),
+            linear_velocity: Vec3::new(0.0, 0.0, 3.0),
+            ..LooseSpawn::new(BOX, 0.2)
+        });
+
+        for tick in 1..=120 {
+            world.step(DT);
+            let state = read(&world, sleeper);
+            assert!(state.asleep, "tick {tick}: the sleeper woke, {state:?}");
+            assert_eq!(bits(&state), before, "tick {tick}: the sleeper changed");
+        }
+    }
+
+    #[test]
+    fn a_capsule_rolling_into_a_wall_is_braked_by_the_floor_and_stops_at_it() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_world_mesh(WorldMeshId(1), &wall_mesh(1.25), TEST_TAG);
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+        let mut previous = 2.0f32;
+
+        for tick in 1..=300 {
+            world.step(DT);
+            let speed = along_floor(&read(&world, id));
+            assert!(
+                previous <= 1e-3 || speed <= previous + 1e-5,
+                "tick {tick}: speed rose from {previous} to {speed}"
+            );
+            previous = speed;
+        }
+
+        let state = read(&world, id);
+        let body = &world.rigid_body_set[world.loose[&id].body];
+        let front = world.collider_set[body.colliders()[0]]
+            .compute_aabb()
+            .maxs
+            .z;
+        assert!(state.asleep, "the capsule came to rest, {state:?}");
+        assert!(front <= 1.255, "it is {} m into the wall", front - 1.25);
     }
 
     #[test]
