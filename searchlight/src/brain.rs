@@ -169,6 +169,9 @@ pub enum Brain {
     },
 }
 
+/// Metres a running enemy must move from its anchor to count as making progress.
+const STALL_RADIUS: f32 = 0.25;
+
 struct Tick<'a> {
     route: &'a [Vec3],
     percept: &'a Percept,
@@ -316,6 +319,17 @@ impl Tick<'_> {
         if flat_distance(self.percept.position, offer.position) <= self.tuning.arrive_radius {
             return self.engage(Stance::fresh(next, Some(offer.index), last_seen), target);
         }
+        let (anchor, stalled) = if flat_distance(self.percept.position, anchor) > STALL_RADIUS {
+            (self.percept.position, 0)
+        } else {
+            (anchor, stalled + 1)
+        };
+        if stalled >= self.tuning.cover_stall_ticks {
+            return self.engage(Stance::fresh(next, None, last_seen), target);
+        }
+        let Some(corner) = (self.steer)(offer.position) else {
+            return self.engage(Stance::fresh(next, None, last_seen), target);
+        };
         let brain = Brain::Cover {
             next,
             offer,
@@ -324,7 +338,7 @@ impl Tick<'_> {
             anchor,
             stalled,
         };
-        (brain, self.walk_to(offer.position, 1.0))
+        (brain, self.walk_to(corner, 1.0))
     }
 }
 

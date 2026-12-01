@@ -69,7 +69,6 @@ pub fn offer(
         threat,
         enemy_eye,
     } = seeker;
-    let _ = &reaches;
     pick(points, taken, from, tuning.cover_range, |index| {
         let point = points[index];
         let hidden = world_blocks(
@@ -77,7 +76,7 @@ pub fn offer(
             threat.eye,
             point + Vec3::Y * tuning.cover_hide_height,
         );
-        hidden && !world_blocks(world, point + Vec3::Y * enemy_eye, threat.aim)
+        hidden && !world_blocks(world, point + Vec3::Y * enemy_eye, threat.aim) && reaches(point)
     })
 }
 
