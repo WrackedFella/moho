@@ -37,20 +37,22 @@ comment-refs base=base:
 deny:
     cargo deny check
     scripts/check-physics-features.sh
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects
+    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-metadata-missing 'rapier3d lacks enhanced-determinism'
+    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-metadata-missing 'parry3d lacks enhanced-determinism'
+    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-metadata-duplicate 'parry3d lacks enhanced-determinism'
 
-# Fails unless the physics feature check exits non-zero on the fixture and names the crate.
+# Fails unless the physics feature check exits non-zero on the fixture and prints the expected line.
 [private]
-_physics-features-rejects:
+_physics-features-rejects fixture expected:
     #!/usr/bin/env bash
     set -uo pipefail
-    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/physics-metadata-missing.json scripts/check-physics-features.sh 2>&1)
+    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json scripts/check-physics-features.sh 2>&1)
     status=$?
-    if [ "$status" -ne 0 ] && grep -qF -- 'rapier3d lacks enhanced-determinism' <<<"$out" && grep -qF -- 'parry3d lacks enhanced-determinism' <<<"$out"; then
+    if [ "$status" -ne 0 ] && grep -qF -- '{{expected}}' <<<"$out"; then
         exit 0
     fi
-    echo "physics-features self-test failed" >&2
-    echo "  expected: non-zero exit naming rapier3d and parry3d" >&2
+    echo "physics-features self-test failed: {{fixture}}" >&2
+    echo "  expected: non-zero exit and line: {{expected}}" >&2
     echo "  got: exit $status, output:" >&2
     sed 's/^/    /' <<<"$out" >&2
     exit 1
