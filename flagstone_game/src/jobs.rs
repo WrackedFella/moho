@@ -211,11 +211,18 @@ mod tests {
 
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
-        let cube: Vec<BlockPos> = (5..=7)
-            .flat_map(|x| (1..=3).flat_map(move |y| (5..=7).map(move |z| cell(x, y, z))))
-            .collect();
-        let buried = [6, 2, 6];
-        let mut rig = Rig::new(&cube, &[buried]);
+        // (6, 1, 6) under a plus of blocks and the floor: (5, 1, 5) is a reachable stand cell
+        // for it, so only an exposed-face check keeps it unclaimed.
+        let plus = [
+            cell(6, 1, 6),
+            cell(5, 1, 6),
+            cell(7, 1, 6),
+            cell(6, 1, 5),
+            cell(6, 1, 7),
+            cell(6, 2, 6),
+        ];
+        let buried = [6, 1, 6];
+        let mut rig = Rig::new(&plus, &[buried]);
 
         let action = rig.step_at(standing_in(cell(1, 1, 6)));
 
@@ -238,8 +245,8 @@ mod tests {
 
     #[test]
     fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
-        let built = [cell(6, 1, 1), cell(12, 1, 1), cell(3, 5, 1)];
-        let floating = [3, 5, 1];
+        let built = [cell(6, 1, 1), cell(12, 1, 1), cell(2, 4, 1)];
+        let floating = [2, 4, 1];
         let far = [12, 1, 1];
         let mut rig = Rig::new(&built, &[floating, NEAR, far]);
         rig.pawn.select_slot(3);
@@ -374,34 +381,67 @@ mod tests {
 
     #[test]
     fn a_cancelled_mark_releases_the_pawn_mid_walk() {
-        let mut rig = Rig::new(&[cell(6, 1, 1)], &[NEAR]);
-        rig.step_at(start_feet());
-        let walking = rig.step_at(standing_in(cell(2, 1, 1)));
-        assert!(matches!(walking, JobAction::Walk { .. }), "{walking:?}");
+        let gone: [(&str, fn(&mut Rig)); 2] = [
+            ("cancelled by the player", |rig| {
+                rig.marks.toggle(NEAR);
+            }),
+            ("dug by another pawn", |rig| {
+                rig.grid.mutator().remove(cell(6, 1, 1));
+                rig.marks.block_removed(NEAR);
+            }),
+        ];
 
-        rig.marks.toggle(NEAR);
-        let after = rig.step_at(standing_in(cell(3, 1, 1)));
+        for (name, make_it_go) in gone {
+            let mut rig = Rig::new(&[cell(6, 1, 1)], &[NEAR]);
+            rig.step_at(start_feet());
+            let walking = rig.step_at(standing_in(cell(2, 1, 1)));
+            assert!(
+                matches!(walking, JobAction::Walk { .. }),
+                "{name}: {walking:?}"
+            );
 
-        assert_eq!(after, JobAction::Wait);
-        assert_eq!(rig.pawn.job, Job::Idle);
-        assert!(
-            !rig.marks.contains(NEAR),
-            "the cancelled mark stays cancelled"
-        );
+            make_it_go(&mut rig);
+            let after = rig.step_at(standing_in(cell(3, 1, 1)));
+
+            assert_eq!(after, JobAction::Wait, "{name}");
+            assert_eq!(rig.pawn.job, Job::Idle, "{name}");
+            assert!(!rig.marks.contains(NEAR), "{name}: the mark stays gone");
+        }
     }
 
     #[test]
-    fn a_mark_dug_by_another_pawn_releases_the_claim() {
-        let mut rig = Rig::new(&[cell(6, 1, 1)], &[NEAR]);
-        rig.step_at(start_feet());
-        rig.step_at(standing_in(cell(2, 1, 1)));
+    fn at_most_the_route_attempt_cap_of_unreachable_marks_is_tried_per_tick() {
+        let unreachable = [[1, 4, 1], [3, 4, 1], [2, 4, 0], [2, 4, 2], [0, 4, 1]];
+        assert!(unreachable.len() > MAX_ROUTE_ATTEMPTS_PER_TICK);
+        let mut built: Vec<BlockPos> = unreachable.iter().map(|&[x, y, z]| cell(x, y, z)).collect();
+        built.push(cell(6, 1, 1));
+        let mut marked = unreachable.to_vec();
+        marked.push(NEAR);
+        let mut rig = Rig::new(&built, &marked);
 
-        rig.grid.mutator().remove(cell(6, 1, 1));
-        rig.marks.block_removed(NEAR);
-        let after = rig.step_at(standing_in(cell(3, 1, 1)));
+        let first = rig.step_at(start_feet());
 
-        assert_eq!(after, JobAction::Wait);
+        assert_eq!(first, JobAction::Wait, "the cap ends the first tick");
+        assert_eq!(
+            rig.claimed_by(NEAR),
+            None,
+            "the reachable mark is not reached yet"
+        );
         assert_eq!(rig.pawn.job, Job::Idle);
+
+        let mut claimed_after = None;
+        for tick in 2..=4 {
+            rig.step_at(start_feet());
+            if rig.claimed_by(NEAR) == Some(ME) {
+                claimed_after = Some(tick);
+                break;
+            }
+        }
+
+        assert!(
+            claimed_after.is_some(),
+            "later ticks reach the reachable mark"
+        );
     }
 
     #[test]

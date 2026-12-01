@@ -1385,9 +1385,25 @@ mod tests {
         fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
             let mut app = colony_app(false, NEAR_BLOCK, Some(7));
             let start = pawn_state(&app).position;
+            let _ = app.audio_event_rx.try_iter().count();
 
             let (_, at_the_dig) = tick_until_dug(&mut app, NEAR_BLOCK, 900, |_, _| {});
 
+            let cues: Vec<_> = app
+                .audio_event_rx
+                .try_iter()
+                .filter_map(|event| match event {
+                    moho_core::events::AudioEvent::PlaySoundAt { path, position, .. } => {
+                        Some((path, position))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let dig_cue =
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav");
+            assert_eq!(cues.len(), 1, "one dig cue: {cues:?}");
+            assert_eq!(std::path::Path::new(&cues[0].0), dig_cue.as_path());
+            assert_eq!(cues[0].1, Vec3::new(12.5, 27.5, 8.5), "at the block");
             assert_eq!(app.colony.stock.iter().collect::<Vec<_>>(), [(7, 1)]);
             assert!(
                 !app.colony.marks.contains(NEAR_BLOCK),
@@ -1444,11 +1460,17 @@ mod tests {
 
         #[test]
         fn the_pawn_digs_within_the_mining_reach() {
-            let mut app = colony_app(false, NEAR_BLOCK, None);
+            let block = [20, 27, 8];
+            let mut app = colony_app(false, block, None);
+            let block_centre = Vec3::new(20.5, 27.5, 8.5);
+            let from_the_start = pawn_state(&app).position.distance(block_centre);
+            assert!(
+                from_the_start > MINE_REACH,
+                "setup: the block starts {from_the_start} m away, out of reach"
+            );
 
-            let (_, at_the_dig) = tick_until_dug(&mut app, NEAR_BLOCK, 900, |_, _| {});
+            let (_, at_the_dig) = tick_until_dug(&mut app, block, 1200, |_, _| {});
 
-            let block_centre = Vec3::new(12.5, 27.5, 8.5);
             let distance = at_the_dig.position.distance(block_centre);
             assert!(
                 distance <= MINE_REACH,
