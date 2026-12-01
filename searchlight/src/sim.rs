@@ -2826,6 +2826,125 @@ mod tests {
     }
 
     #[test]
+    fn two_rounds_fired_on_consecutive_ticks_land_on_consecutive_ticks() {
+        let mut config = aimed_at(BodyPart::Torso, test_round());
+        config.cooldown_ticks = 0;
+        let mut sim = range_sim(config, 60.0);
+
+        let ticks = run_until_settled(&mut sim, &[pull(), pull()]);
+
+        let hit_ticks: Vec<usize> = ticks
+            .iter()
+            .enumerate()
+            .filter(|(_, feedback)| feedback.iter().any(is_hit))
+            .map(|(tick, _)| tick)
+            .collect();
+        let first = *hit_ticks.first().expect("the first round hit");
+        assert!(first > 0, "{ticks:?}");
+        assert_eq!(hit_ticks, [first, first + 1], "{ticks:?}");
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 40);
+    }
+
+    #[test]
+    fn two_rounds_passing_an_enemy_on_different_ticks_count_two_near_misses() {
+        const ENEMY: Vec3 = Vec3::new(0.0, 0.0, 30.0);
+        let arena = arena_on_floor(
+            70.0,
+            &[],
+            Vec3::new(0.0, 0.0, -30.0),
+            &[ENEMY],
+            &[Vec3::new(0.0, 0.0, 29.0)],
+            &[],
+        );
+        let mut config = standing_still_config();
+        config.cooldown_ticks = 0;
+        let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+        // A novice needs three near misses to take cover, so none is reset by the count.
+        sim.spawn_enemy(0, Grade::Novice)
+            .expect("the marker is free");
+        let first = fire_past_enemy(&sim, ENEMY, 0.8);
+        let second = SearchlightCommand {
+            fire: true,
+            ..idle()
+        };
+
+        run_until_settled(&mut sim, &[first, second]);
+
+        assert_eq!(sim.targets[0].near_misses, 2);
+    }
+
+    #[test]
+    fn a_round_that_strikes_a_wall_counts_near_misses_only_up_to_the_wall() {
+        let wall = (Vec3::new(-5.0, 0.0, -12.0), Vec3::new(5.0, 4.0, -11.5));
+        let before = Vec3::new(0.8, 0.0, -14.0);
+        let beyond = Vec3::new(0.8, 0.0, -10.5);
+        let arena = arena_on_floor(
+            70.0,
+            &[wall],
+            Vec3::new(0.0, 0.0, -25.0),
+            &[before, beyond],
+            &[Vec3::new(0.8, 0.0, -13.0)],
+            &[],
+        );
+        let mut sim = SearchlightSim::with_start(arena, standing_still_config(), Start::Empty);
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+        sim.spawn_enemy(1, Grade::Experienced)
+            .expect("the marker is free");
+
+        run_until_settled(&mut sim, &[pull()]);
+
+        assert_eq!(sim.targets[0].near_misses, 1, "the enemy before the wall");
+        assert_eq!(sim.targets[1].near_misses, 0, "the enemy beyond the wall");
+    }
+
+    #[test]
+    fn a_round_that_is_spent_on_the_step_it_strikes_a_dummy_still_hits() {
+        // 150 m/s losing half its speed a step is 75 m/s after the first step, below the
+        // minimum, and that step carries it 1.25 m into the dummy's face 0.88 m away.
+        let config = aimed_at(BodyPart::Torso, ball(150.0, 30.0));
+        let mut sim = range_sim(config, 1.0);
+
+        let ticks = run_until_settled(&mut sim, &[pull()]);
+
+        let (tick, target, part, _) = first_hit(&ticks);
+        assert_eq!((tick, target, part), (1, 0, BodyPart::Torso));
+        assert!(sim.rounds_in_flight().is_empty());
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 70);
+    }
+
+    #[test]
+    fn simple_switched_on_in_flight_neither_scans_again_nor_drops_the_round() {
+        let mut config = aimed_at(BodyPart::Torso, test_round());
+        config.cooldown_ticks = 0;
+        let mut baseline = range_sim(config.clone(), 60.0);
+        let landing = first_hit(&run_until_hit(&mut baseline, &[pull()])).0;
+        let mut sim = range_sim(config, 60.0);
+        let simple_idle = SearchlightCommand {
+            simple: true,
+            ..idle()
+        };
+
+        let mut ticks = run(&mut sim, &[pull()]);
+        ticks.extend(run(&mut sim, &[simple_idle]));
+        let in_flight_after_switch = sim.rounds_in_flight().len();
+        ticks.extend(run(&mut sim, &[simple_idle; 10]));
+
+        assert_eq!(in_flight_after_switch, 1);
+        assert_eq!(first_hit(&ticks).0, landing);
+        assert_eq!(ticks.iter().flatten().filter(|fb| is_hit(fb)).count(), 1);
+        let simple_pull = SearchlightCommand {
+            fire: true,
+            simple: true,
+            ..idle()
+        };
+        let after = run(&mut sim, &[simple_pull]);
+        assert_eq!(first_hit(&after).0, 0);
+        assert!(sim.rounds_in_flight().is_empty());
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 40);
+    }
+
+    #[test]
     fn a_round_with_no_ballistics_entry_flies_nothing() {
         let mut config = aimed_at(BodyPart::Torso, test_round());
         config.rounds.clear();

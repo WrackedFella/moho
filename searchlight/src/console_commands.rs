@@ -478,6 +478,52 @@ mod tests {
     }
 
     #[test]
+    fn round_gravity_refuses_non_finite_overflowing_and_missing_scales_with_the_usage() {
+        for line in [
+            "round_gravity nan",
+            "round_gravity inf",
+            "round_gravity 1e39",
+            "round_gravity 1000.5",
+            "round_gravity",
+        ] {
+            let (mut console, _) = console(&BTreeMap::new());
+
+            console.submit(line);
+
+            assert!(console.take_commands().is_empty(), "{line}");
+            let reply = last_line(&console);
+            assert!(
+                reply.starts_with("Usage: round_gravity <scale>"),
+                "{line}: {reply:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn round_gravity_accepts_exactly_the_largest_scale() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("round_gravity 1000");
+
+        assert_eq!(
+            console.take_commands(),
+            vec![ConsoleCommand::RoundGravity(scale(1000.0))]
+        );
+    }
+
+    #[test]
+    fn simple_2_and_simple_on_are_refused_with_the_usage_and_queue_nothing() {
+        for line in ["simple 2", "simple on"] {
+            let (mut console, _) = console(&BTreeMap::new());
+
+            console.submit(line);
+
+            assert!(console.take_commands().is_empty(), "{line}");
+            assert_eq!(last_line(&console), "Usage: simple [0|1]", "{line}");
+        }
+    }
+
+    #[test]
     fn help_lists_simple_and_round_gravity() {
         let (mut console, _) = console(&BTreeMap::new());
 
