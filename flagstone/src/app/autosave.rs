@@ -494,6 +494,91 @@ mod tests {
         assert!(schedule.due(), "retries once the interval has passed");
     }
 
+    /// An edited world, five seconds into a ten second interval, with the edit not yet saved.
+    fn edited_world_mid_interval(saves: &Path, world: &str) -> (App, HeadlessLoop<App>) {
+        let mut app = world_app(saves, world);
+        app.autosave_interval = Duration::from_secs(10);
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+        let mined = surface_block(&mut app, 4, 4);
+        mine(&mut app, mined);
+        play(&mut sim, &mut app, ticks_for(5));
+        assert!(
+            app.autosave_schedule.edited,
+            "the edit is waiting to be saved"
+        );
+        (app, sim)
+    }
+
+    fn assert_idle_world_is_not_rewritten(
+        app: &mut App,
+        sim: &mut HeadlessLoop<App>,
+        saves: &Path,
+    ) {
+        assert!(
+            !app.autosave_schedule.edited && app.autosave_schedule.ticks_since_save == 0,
+            "a successful save resets the schedule: {:?}",
+            app.autosave_schedule
+        );
+        std::fs::remove_file(saves.join("scene.bin")).expect("the save was written");
+        app.game_state = GameState::Playing;
+
+        play(sim, app, ticks_for(25));
+
+        assert!(
+            !saves.join("scene.bin").exists(),
+            "an unedited world was rewritten"
+        );
+    }
+
+    #[test]
+    fn returning_to_the_menu_saves_the_edit_and_leaves_the_idle_world_alone() {
+        let world = "autosave_unit_test_menu_resets_schedule";
+        let _cleanup = CwdChunkFiles(world.to_string());
+        let temp = tempfile::tempdir().expect("temp dir");
+        let saves = temp.path().join("saves");
+        let (mut app, mut sim) = edited_world_mid_interval(&saves, world);
+        app.main_menu_requested = true;
+        let clock = GameClock::default();
+        let mut ctx = FrameContext::new(tick_length(), &clock, None, None);
+
+        Game::frame(&mut app, &mut ctx, 0.5);
+
+        assert_idle_world_is_not_rewritten(&mut app, &mut sim, &saves);
+    }
+
+    #[test]
+    fn exit_saves_the_edit_and_resets_the_schedule() {
+        let world = "autosave_unit_test_exit_resets_schedule";
+        let _cleanup = CwdChunkFiles(world.to_string());
+        let temp = tempfile::tempdir().expect("temp dir");
+        let saves = temp.path().join("saves");
+        let (mut app, mut sim) = edited_world_mid_interval(&saves, world);
+
+        close_window(&mut app);
+
+        assert_idle_world_is_not_rewritten(&mut app, &mut sim, &saves);
+    }
+
+    #[test]
+    fn zero_interval_saves_an_edit_on_the_next_frame_and_an_idle_world_never() {
+        let world = "autosave_unit_test_zero_interval";
+        let _cleanup = CwdChunkFiles(world.to_string());
+        let temp = tempfile::tempdir().expect("temp dir");
+        let saves = temp.path().join("saves");
+        let mut app = world_app(&saves, world);
+        app.autosave_interval = Duration::ZERO;
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+        play(&mut sim, &mut app, 5);
+        let idle_saved = saves.join("scene.bin").exists();
+        let mined = surface_block(&mut app, 4, 4);
+        mine(&mut app, mined);
+
+        play(&mut sim, &mut app, 1);
+
+        assert!(!idle_saved, "an unedited world was saved");
+        assert!(saves.join("scene.bin").is_file(), "the edit was not saved");
+    }
+
     #[test]
     fn autosave_then_load_restores_actors_camera_time_and_blocks() {
         let temp = tempfile::tempdir().expect("temp dir");

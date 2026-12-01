@@ -303,7 +303,10 @@ impl App {
             r.all_lights_as_descs()
         });
         match self.auto_save_on_shutdown(clock, &lights) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.autosave_schedule.saved();
+                true
+            }
             Err(e) => {
                 tracing::warn!(error = %e, "Failed to auto-save");
                 false
@@ -321,9 +324,7 @@ impl App {
         if !self.autosave_schedule.due() {
             return;
         }
-        if self.autosave(clock, renderer) {
-            self.autosave_schedule.saved();
-        } else {
+        if !self.autosave(clock, renderer) {
             self.autosave_schedule.save_failed();
         }
     }
