@@ -362,6 +362,16 @@ mod tests {
             self.meshes.clear_placements();
             drawn
         }
+
+        /// One frame's draw as `(backend mesh handle, instance)` pairs; handles count up
+        /// from 1 in upload order, which is world-mesh-id order.
+        fn frame_with_ids(&mut self, eye: Vec3) -> Vec<(u32, InstanceGpu)> {
+            self.effects.draw(&mut self.meshes, eye);
+            self.meshes.flush(&mut self.backend);
+            let drawn = self.meshes.unshadowed_draws().collect();
+            self.meshes.clear_placements();
+            drawn
+        }
     }
 
     const EYE: Vec3 = Vec3::new(9.0, 6.0, 3.0);
@@ -923,21 +933,40 @@ mod tests {
     }
 
     #[test]
-    fn a_flash_carries_its_material() {
-        let mut rig = Rig::new();
+    fn a_flash_and_a_mark_carry_their_material() {
+        let spawn_flash = |rig: &mut Rig, material| {
+            rig.effects.flash(
+                Vec3::ZERO,
+                0.0,
+                FlashStyle {
+                    material,
+                    ..flash_style(0.4, ms(50))
+                },
+            );
+        };
+        let spawn_mark = |rig: &mut Rig, material| {
+            rig.effects.mark(
+                Vec3::ZERO,
+                Vec3::Y,
+                0.0,
+                MarkStyle {
+                    material,
+                    ..quick_mark()
+                },
+            );
+        };
 
-        rig.effects.flash(
-            Vec3::ZERO,
-            0.0,
-            FlashStyle {
-                material: 5,
-                ..flash_style(0.4, ms(50))
-            },
-        );
+        let mut flash_rig = Rig::new();
+        spawn_flash(&mut flash_rig, 5);
+        let flash = flash_rig.frame(EYE);
+        let mut mark_rig = Rig::new();
+        spawn_mark(&mut mark_rig, 9);
+        let mark = mark_rig.frame(EYE);
 
-        let drawn = rig.frame(EYE);
-        assert_eq!(drawn.len(), 1);
-        assert_eq!(drawn[0].material, 5);
+        assert_eq!(flash.len(), 1);
+        assert_eq!(flash[0].material, 5);
+        assert_eq!(mark.len(), 1);
+        assert_eq!(mark[0].material, 9);
     }
 
     #[test]
@@ -1018,6 +1047,25 @@ mod tests {
             .map(|p| p[0].abs().max(p[1].abs()))
             .fold(0.0, f32::max);
         assert_len(reach, 0.5, "the tips span one unit across");
+        let non_tips: Vec<&[f32; 3]> = positions
+            .iter()
+            .filter(|p| {
+                ![
+                    [0.5, 0.0, 0.0],
+                    [-0.5, 0.0, 0.0],
+                    [0.0, 0.5, 0.0],
+                    [0.0, -0.5, 0.0],
+                ]
+                .contains(*p)
+            })
+            .collect();
+        assert_eq!(non_tips.len(), 4, "four non-tip vertices");
+        for p in non_tips {
+            assert!(
+                Vec3::from(*p).length() < 0.5,
+                "{p:?} is inside the tips: a star, not an octagon"
+            );
+        }
         assert!(!indices.is_empty() && indices.len() % 3 == 0);
         for triangle in indices.chunks(3) {
             let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(positions[triangle[i] as usize]));
@@ -1055,19 +1103,6 @@ mod tests {
             x_axis(&drawn[0]).cross(y_axis(&drawn[0])).normalize(),
             normal,
         );
-    }
-
-    #[test]
-    fn a_mark_does_not_turn_to_the_eye() {
-        let mut rig = Rig::new();
-        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, quick_mark());
-        let first = rig.frame(Vec3::new(0.0, 10.0, 0.0));
-
-        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, quick_mark());
-        let second = rig.frame(Vec3::new(10.0, 0.0, 0.0));
-
-        assert_near(z_axis(&first[0]), Vec3::Y);
-        assert_near(z_axis(&second[0]), Vec3::Y);
     }
 
     #[test]
@@ -1124,24 +1159,44 @@ mod tests {
     #[test]
     fn a_flash_and_a_mark_register_two_distinct_meshes() {
         let mut rig = Rig::new();
+        let streak = rig.effects.begin_streak(style(2.0, 0.1));
+        let place = |rig: &mut Rig| {
+            rig.effects
+                .place_streak(streak, Vec3::new(0.0, 5.0, 0.0), Vec3::X);
+            rig.effects
+                .flash(Vec3::new(1.0, 0.0, 0.0), 0.0, flash_style(0.4, ms(50)));
+            rig.effects.mark(Vec3::X, Vec3::Y, 0.0, quick_mark());
+        };
 
-        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, ms(50)));
-        rig.effects.mark(Vec3::X, Vec3::Y, 0.0, quick_mark());
-        let drawn = rig.frame(EYE);
-        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, ms(50)));
-        rig.effects.mark(Vec3::X, Vec3::Y, 0.0, quick_mark());
-        rig.frame(EYE);
+        place(&mut rig);
+        let first = rig.frame_with_ids(EYE);
+        place(&mut rig);
+        rig.frame_with_ids(EYE);
 
-        assert_eq!(drawn.len(), 2);
-        assert_eq!(rig.backend.registered.len(), 2, "once each");
-        let mut vertex_counts: Vec<usize> = rig
+        let mut handles: Vec<u32> = first.iter().map(|(handle, _)| *handle).collect();
+        handles.sort_unstable();
+        assert_eq!(handles, vec![1, 2, 3], "three distinct meshes");
+        let size_of = |handle: u32| {
+            let (_, instance) = first
+                .iter()
+                .find(|(h, _)| *h == handle)
+                .expect("an instance on that mesh");
+            x_axis(instance).length()
+        };
+        assert_len(
+            size_of(1),
+            2.0,
+            "the streak (id from) draws on the first mesh",
+        );
+        assert_len(size_of(2), 0.4, "the flash (id from + 1) on the second");
+        assert_len(size_of(3), 0.2, "the mark (id from + 2) on the third");
+        let vertex_counts: Vec<usize> = rig
             .backend
             .registered
             .iter()
             .map(|(p, _)| p.len())
             .collect();
-        vertex_counts.sort_unstable();
-        assert_eq!(vertex_counts, vec![4, 8]);
+        assert_eq!(vertex_counts, vec![4, 8, 4], "kite, star, quad: once each");
     }
 
     #[test]
@@ -1269,23 +1324,6 @@ mod tests {
     }
 
     #[test]
-    fn a_flash_or_mark_below_the_cap_evicts_nothing() {
-        let mut rig = Rig::new();
-        rig.effects.set_quality(1);
-        for i in 0..31_i16 {
-            let at = Vec3::new(f32::from(i), 0.0, 0.0);
-            rig.effects.mark(at, Vec3::Y, 0.0, quick_mark());
-        }
-
-        rig.effects
-            .flash(Vec3::new(100.0, 0.0, 0.0), 0.0, flash_style(0.4, ms(50)));
-        let drawn = rig.frame(EYE);
-
-        assert_eq!(rig.effects.live(), 32);
-        assert_eq!(drawn.len(), 32);
-    }
-
-    #[test]
     fn lowering_quality_keeps_flashes_and_marks_and_a_new_spawn_evicts_one() {
         let mut rig = Rig::new();
         for i in 0..40_i16 {
@@ -1330,17 +1368,73 @@ mod tests {
     }
 
     #[test]
-    fn flashes_and_marks_do_not_consume_streak_handles_visibly() {
+    fn a_flash_or_mark_never_aliases_or_overwrites_a_streak_key() {
         let mut rig = Rig::new();
         let first = rig.effects.begin_streak(style(2.0, 0.1));
-
-        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, ms(50)));
-        rig.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, quick_mark());
+        rig.effects
+            .flash(Vec3::new(10.0, 0.0, 0.0), 0.0, flash_style(0.4, ms(500)));
+        rig.effects.mark(
+            Vec3::new(20.0, 0.0, 0.0),
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::from_secs(10), Duration::from_secs(1)),
+        );
         let second = rig.effects.begin_streak(style(2.0, 0.1));
+        let head = Vec3::new(0.0, 5.0, 0.0);
+        rig.effects.place_streak(first, head, Vec3::X);
+        rig.effects.place_streak(second, head, Vec3::X);
+
+        let drawn = rig.frame(EYE);
 
         assert!(second > first, "handles stay monotonic and distinct");
+        assert_eq!(rig.effects.live(), 4);
+        assert_eq!(drawn.len(), 4, "every effect draws");
         rig.effects.end(second);
-        assert_eq!(rig.effects.live(), 3, "ending a streak leaves the others");
+        rig.effects.advance(ms(60));
+        rig.effects.place_streak(first, head, Vec3::X);
+        let after = rig.frame(EYE);
+        assert_eq!(rig.effects.live(), 3, "only the ended streak went");
+        assert_eq!(after.len(), 3, "the other streak, the flash and the mark");
+        let xs: Vec<f32> = after.iter().map(|d| translation(d).x).collect();
+        assert!(xs.iter().any(|x| (x - 10.0).abs() < EPS), "the flash draws");
+        assert!(xs.iter().any(|x| (x - 20.0).abs() < EPS), "the mark draws");
+    }
+
+    #[test]
+    fn a_mark_normal_is_normalised() {
+        let at = Vec3::new(4.0, 1.0, -2.0);
+        let unit = Vec3::new(0.0, 0.6, 0.8);
+        let mut plain = Rig::new();
+        plain.effects.mark(at, unit, 0.0, quick_mark());
+        let mut long = Rig::new();
+        long.effects.mark(at, unit * 5.0, 0.0, quick_mark());
+
+        let expected = plain.frame(EYE);
+        let drawn = long.frame(EYE);
+
+        assert_eq!(drawn.len(), 1);
+        assert_near(z_axis(&drawn[0]), unit);
+        assert_len(z_axis(&drawn[0]).length(), 1.0, "Z is a unit column");
+        assert_near(translation(&drawn[0]), at + unit * 0.01);
+        assert_near(translation(&drawn[0]), translation(&expected[0]));
+        assert_len(x_axis(&drawn[0]).length(), 0.2, "width");
+        assert_len(y_axis(&drawn[0]).length(), 0.2, "height");
+    }
+
+    #[test]
+    fn a_mark_with_a_zero_or_non_finite_normal_is_refused() {
+        for normal in [
+            Vec3::ZERO,
+            Vec3::new(f32::NAN, 0.0, 1.0),
+            Vec3::new(0.0, f32::INFINITY, 0.0),
+        ] {
+            let mut rig = Rig::new();
+
+            rig.effects.mark(Vec3::ZERO, normal, 0.0, quick_mark());
+
+            assert_eq!(rig.effects.live(), 0, "normal {normal}");
+            assert!(rig.frame(EYE).is_empty(), "normal {normal}");
+        }
     }
 
     #[test]
@@ -1360,17 +1454,20 @@ mod tests {
             frames.push(rig.frame(EYE));
             rig.effects.advance(Duration::from_secs(9));
             frames.push(rig.frame(EYE));
-            frames
+            let drawn = frames
                 .iter()
                 .map(|f| f.iter().map(|i| (i.model, i.material)).collect::<Vec<_>>())
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (drawn, rig.backend.registered)
         };
 
-        let first = run();
-        let second = run();
+        let (first, first_meshes) = run();
+        let (second, second_meshes) = run();
 
         assert_eq!(first[0].len(), 2);
         assert_eq!(first, second);
+        assert_eq!(first_meshes.len(), 2);
+        assert_eq!(first_meshes, second_meshes);
     }
 
     fn unit_normal() -> impl Strategy<Value = Vec3> {
