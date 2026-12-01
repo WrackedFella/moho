@@ -846,6 +846,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let mut app = playing_app();
         app.saves_dir = temp.path().join("saves");
+        app.generation.last_spec = Some(flagstone_game::scene_builders::WorldSpec::default());
         (app, temp)
     }
 
@@ -987,6 +988,24 @@ mod tests {
         run_frame(&mut app, &mut fake);
 
         assert_eq!(fake.cameras.last().copied(), Some(app.camera));
+    }
+
+    #[test]
+    fn paused_game_does_not_advance_the_autosave_schedule() {
+        let mut playing = playing_app();
+        let mut paused = playing_app();
+        paused.game_state = GameState::Paused;
+        let mut menu = playing_app();
+        menu.game_state = GameState::Menu;
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+
+        sim.step(&mut playing, 60);
+        sim.step(&mut paused, 60);
+        sim.step(&mut menu, 60);
+
+        assert_eq!(playing.autosave_schedule.ticks_since_save, 60);
+        assert_eq!(paused.autosave_schedule.ticks_since_save, 0);
+        assert_eq!(menu.autosave_schedule.ticks_since_save, 0);
     }
 
     mod command_axes {

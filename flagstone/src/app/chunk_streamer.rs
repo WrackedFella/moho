@@ -29,6 +29,8 @@ pub struct ChunkStreamer {
     terrain_config: TerrainConfig,
     streaming_config: StreamingConfig,
     world_name: String,
+    /// The directory that holds the saved worlds; chunk files go under it.
+    saves_dir: std::path::PathBuf,
     last_player_chunk_xz: (i32, i32),
 }
 
@@ -37,11 +39,13 @@ impl ChunkStreamer {
         terrain_config: TerrainConfig,
         streaming_config: StreamingConfig,
         world_name: impl Into<String>,
+        saves_dir: impl Into<std::path::PathBuf>,
     ) -> Self {
         Self {
             terrain_config,
             streaming_config,
             world_name: world_name.into(),
+            saves_dir: saves_dir.into(),
             last_player_chunk_xz: (i32::MAX, i32::MAX),
         }
     }
@@ -225,6 +229,7 @@ mod tests {
                 chunks_per_frame: budget,
             },
             WORLD,
+            "saves",
         )
     }
 
@@ -286,6 +291,7 @@ mod tests {
                 chunks_per_frame: budget,
             },
             WORLD,
+            "saves",
         )
     }
 
@@ -340,6 +346,59 @@ mod tests {
             origin_column,
             vec![IVec3::ZERO],
             "the occupied column is left as it was"
+        );
+    }
+
+    /// Removes the chunk folder a streamer built with the working-directory `saves/` writes to.
+    struct CwdSavesGuard(&'static str);
+
+    impl Drop for CwdSavesGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(std::path::Path::new("saves").join(self.0));
+            let _ = std::fs::remove_dir("saves");
+        }
+    }
+
+    #[test]
+    fn evicted_chunk_is_written_under_the_streamers_saves_dir() {
+        const EVICTION_WORLD: &str = "chunk_streamer_unit_test_eviction_dir_world";
+        let _cleanup = CwdSavesGuard(EVICTION_WORLD);
+        let temp = tempfile::tempdir().expect("temp dir");
+        let saves = temp.path().join("custom_saves");
+        let mut streamer = ChunkStreamer::new(
+            TerrainConfig::default(),
+            StreamingConfig {
+                load_radius_chunks: 0,
+                unload_radius_chunks: 0,
+                chunks_per_frame: 1,
+            },
+            EVICTION_WORLD,
+            saves.clone(),
+        );
+        let mut grid = VoxelGrid::new(16);
+        streamer.update(&mut grid, Vec3::new(8.0, 64.0, 8.0));
+        grid.mutator().place(IVec3::new(1, 70, 1), 1, None);
+        let edited_chunk = IVec3::new(0, 4, 0);
+        assert!(
+            grid.chunk_positions().any(|p| p == edited_chunk),
+            "the edited chunk is loaded before the player leaves"
+        );
+
+        let (_, evicted) = streamer.update(&mut grid, Vec3::new(800.0, 64.0, 800.0));
+
+        assert!(
+            evicted.contains(&edited_chunk),
+            "the edited chunk is evicted"
+        );
+        let expected = saves.join(EVICTION_WORLD).join("chunks").join("0_4_0.bin");
+        assert!(
+            expected.is_file(),
+            "the evicted chunk is at {}",
+            expected.display()
+        );
+        assert!(
+            !std::path::Path::new("saves").join(EVICTION_WORLD).exists(),
+            "nothing is written under the working directory"
         );
     }
 }
