@@ -4269,4 +4269,44 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::mining_fixture::{GROUND_TOP, flat_distance, pawn_body};
+        use crate::app::mining_fixture::{spawn_pawn_at, strategy_world};
+        let target = flagstone_voxel::BlockPos::new(10, GROUND_TOP, 8);
+        let mut app = strategy_world(false, target, Some(1));
+        spawn_pawn_at(&mut app, 1.5, 8.5);
+        app.colony.marks.toggle(target.to_array());
+        let start = app.simulation.position();
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(TICK_HZ));
+        for _ in 0..120 {
+            sim.step(&mut app, 1);
+        }
+        let walked_to = pawn_body(&app).position;
+        assert!(
+            flat_distance(walked_to, start) > 2.0,
+            "the pawn walked on its own: {walked_to:?} from {start:?}"
+        );
+        assert!(
+            flat_distance(app.simulation.position(), walked_to) < 0.01,
+            "the strategy view's pawn is where its body is"
+        );
+        let key = default_key(&app, StrategyAction::Possess);
+        app.input.actions.key(key, true);
+        app.input.actions.key(key, false);
+
+        sim.step(&mut app, 1);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let resumed = app.simulation.position();
+        assert!(
+            flat_distance(resumed, walked_to) < 0.05,
+            "possession resumes at {resumed:?}, not where the pawn walked to {walked_to:?}"
+        );
+        assert!(
+            flat_distance(resumed, start) > 2.0,
+            "{resumed:?} is where it started"
+        );
+    }
 }

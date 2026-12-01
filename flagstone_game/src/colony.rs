@@ -2,10 +2,15 @@
 
 use std::collections::BTreeSet;
 
-/// The orders a colony holds.
+use crate::inventory::Inventory;
+use crate::pawn::PawnId;
+
+/// The orders a colony holds, and what its pawns have gathered.
 #[derive(Debug, Default)]
 pub struct Colony {
     pub marks: MineMarks,
+    /// The colony's total of each resource.
+    pub stock: Inventory,
 }
 
 /// What a mark order does to a block that is, or is not, marked.
@@ -17,7 +22,10 @@ pub enum MarkChange {
 
 /// An order to dig one block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MineMark;
+pub struct MineMark {
+    /// The pawn on its way to dig this block, if any.
+    pub claimed_by: Option<PawnId>,
+}
 
 /// The blocks marked for mining, keyed by block position.
 ///
@@ -45,7 +53,24 @@ impl MineMarks {
 
     /// The marked blocks in key order.
     pub fn iter(&self) -> impl Iterator<Item = ([i32; 3], &MineMark)> {
-        self.marks.iter().map(|pos| (*pos, &MineMark))
+        self.marks
+            .iter()
+            .map(|pos| (*pos, &MineMark { claimed_by: None }))
+    }
+
+    /// Gives a marked, unclaimed block to `pawn`; `false` when it is unmarked or already claimed.
+    pub fn claim(&mut self, _pos: [i32; 3], _pawn: PawnId) -> bool {
+        todo!("MineMarks::claim")
+    }
+
+    /// Frees the claim on a block; the mark stays. Does nothing for an unmarked or unclaimed one.
+    pub fn release(&mut self, _pos: [i32; 3]) {
+        todo!("MineMarks::release")
+    }
+
+    /// The marked blocks nobody has claimed, in key order.
+    pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> {
+        std::iter::from_fn(|| todo!("MineMarks::unclaimed"))
     }
 
     /// Drops the mark on a block that no longer exists; does nothing for an unmarked one.
@@ -124,6 +149,104 @@ mod tests {
             order,
             [[-1, 9, 9], [0, 0, 0], [5, -3, 2], [5, 0, -1], [5, 0, 0]]
         );
+    }
+
+    fn claimed_by(marks: &MineMarks, pos: [i32; 3]) -> Option<PawnId> {
+        marks
+            .iter()
+            .find(|&(marked, _)| marked == pos)
+            .and_then(|(_, mark)| mark.claimed_by)
+    }
+
+    fn unclaimed(marks: &MineMarks) -> Vec<[i32; 3]> {
+        marks.unclaimed().collect()
+    }
+
+    #[test]
+    fn stock_grows_by_the_yield() {
+        let mut colony = Colony::default();
+        assert!(colony.stock.is_empty(), "a new colony owns nothing");
+
+        colony.stock.add(7, 2);
+        colony.stock.add(7, 1);
+        colony.stock.add(3, 1);
+
+        assert_eq!(colony.stock.count(7), 3);
+        assert_eq!(colony.stock.count(3), 1);
+        assert_eq!(colony.stock.count(4), 0);
+    }
+
+    #[test]
+    fn claim_and_release_round_trip() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.toggle([4, 5, 6]);
+        assert_eq!(unclaimed(&marks), [[1, 2, 3], [4, 5, 6]]);
+
+        let claimed = marks.claim([1, 2, 3], PawnId(5));
+        let taken_again = marks.claim([1, 2, 3], PawnId(9));
+        let unmarked = marks.claim([8, 8, 8], PawnId(5));
+
+        assert!(claimed);
+        assert!(!taken_again, "a claimed mark is not claimed twice");
+        assert!(!unmarked, "nothing to claim at an unmarked block");
+        assert_eq!(claimed_by(&marks, [1, 2, 3]), Some(PawnId(5)));
+        assert_eq!(claimed_by(&marks, [4, 5, 6]), None);
+        assert_eq!(unclaimed(&marks), [[4, 5, 6]]);
+        assert!(!marks.contains([8, 8, 8]), "a failed claim marks nothing");
+
+        marks.release([1, 2, 3]);
+
+        assert!(marks.contains([1, 2, 3]), "releasing keeps the mark");
+        assert_eq!(claimed_by(&marks, [1, 2, 3]), None);
+        assert_eq!(unclaimed(&marks), [[1, 2, 3], [4, 5, 6]]);
+        assert!(marks.claim([1, 2, 3], PawnId(9)), "free to claim again");
+    }
+
+    #[test]
+    fn a_removed_block_takes_its_claim_with_it() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.claim([1, 2, 3], PawnId(5));
+
+        marks.block_removed([1, 2, 3]);
+
+        assert!(!marks.contains([1, 2, 3]));
+        assert_eq!(unclaimed(&marks), Vec::<[i32; 3]>::new());
+        marks.toggle([1, 2, 3]);
+        assert_eq!(
+            claimed_by(&marks, [1, 2, 3]),
+            None,
+            "a new mark starts free"
+        );
+    }
+
+    #[test]
+    fn cancelling_a_claimed_mark_drops_the_claim() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.claim([1, 2, 3], PawnId(5));
+
+        let change = marks.toggle([1, 2, 3]);
+        marks.toggle([1, 2, 3]);
+
+        assert_eq!(change, MarkChange::Cancelled);
+        assert_eq!(
+            claimed_by(&marks, [1, 2, 3]),
+            None,
+            "a new mark starts free"
+        );
+    }
+
+    #[test]
+    fn releasing_an_unmarked_block_changes_nothing() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+
+        marks.release([9, 9, 9]);
+
+        assert!(!marks.contains([9, 9, 9]));
+        assert_eq!(unclaimed(&marks), [[1, 2, 3]]);
     }
 
     proptest! {

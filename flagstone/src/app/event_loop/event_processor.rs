@@ -16,6 +16,8 @@ use std::collections::HashSet;
 /// Cue played when a mined block yields a resource.
 const PICKUP_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pickup.wav");
 const PICKUP_VOLUME: f32 = 0.6;
+/// Cue played where a pawn's dig breaks a marked block.
+const DIG_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dig.wav");
 
 // ── Spawn / interaction constants ──────────────────────────────────────
 const MOUSE_WHEEL_ZOOM_FACTOR: f32 = 0.5;
@@ -1720,5 +1722,110 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = std::path::Path::new(DIG_SOUND);
+
+        let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+        assert_eq!(&bytes[8..12], b"WAVE", "not a WAV file");
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        use crate::app::mining_fixture::{GROUND_TOP, block_centre, is_solid};
+        use crate::app::mining_fixture::{spawn_pawn_at, strategy_world};
+        let target = flagstone_voxel::BlockPos::new(10, GROUND_TOP, 8);
+        let mut app = strategy_world(false, target, Some(1));
+        spawn_pawn_at(&mut app, 6.5, 8.5);
+        app.colony.marks.toggle(target.to_array());
+        let _ = app.world_event_rx.try_iter().count();
+        let frames = crate::app::event_loop::FrameProcessor::new();
+
+        // The frame stage alone: nothing here runs the world-event consumer.
+        let mut ticks = 0;
+        while is_solid(&app, target) && ticks < 600 {
+            frames.update_game_state(&mut app, 1.0 / 60.0);
+            ticks += 1;
+        }
+
+        assert!(!is_solid(&app, target), "the pawn never dug the block");
+        let events: Vec<WorldEvent> = app.world_event_rx.try_iter().collect();
+        let removed: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                WorldEvent::BlockRemoved { position, .. } => Some(*position),
+                _ => None,
+            })
+            .collect();
+        let dirty: HashSet<glam::IVec3> = events
+            .iter()
+            .filter_map(|event| match event {
+                WorldEvent::ChunkMeshDirty { chunk_pos, .. } => Some(*chunk_pos),
+                _ => None,
+            })
+            .collect();
+        let grid_chunk_size = app
+            .light_system
+            .as_ref()
+            .expect("light system")
+            .grid()
+            .chunk_size();
+        let expected_dirty: HashSet<glam::IVec3> =
+            flagstone_voxel::chunks_meshed_from(target, grid_chunk_size).collect();
+        assert_eq!(removed, vec![target], "one removal, at the dug block");
+        assert_eq!(dirty, expected_dirty, "the chunks the removal reshapes");
+        assert!(
+            app.colony.marks.iter().next().is_none(),
+            "the mark and its claim are gone without the bus consumer"
+        );
+        assert_eq!(app.colony.stock.count(1), 1);
+        app.event_bus.process_deferred();
+        let cues: Vec<_> = app
+            .audio_event_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                AudioEvent::PlaySoundAt {
+                    path,
+                    volume,
+                    position,
+                } => Some((path, volume, position)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cues.len(), 1, "one cue for one dig: {cues:?}");
+        assert_eq!(
+            std::path::Path::new(&cues[0].0),
+            std::path::Path::new(DIG_SOUND)
+        );
+        assert!(cues[0].1 > 0.0, "audible: {cues:?}");
+        assert!(
+            cues[0].2.distance(block_centre(target)) < 1e-4,
+            "the cue sounds at the block: {:?}",
+            cues[0].2
+        );
+    }
+
+    #[test]
+    fn a_players_mine_drops_the_mark_without_the_bus_consumer() {
+        let mut app = app_aimed_at_block_with(None);
+        let aimed = [4, 70, 3];
+        app.colony.marks.toggle(aimed);
+        app.colony
+            .marks
+            .claim(aimed, flagstone_game::pawn::PawnId(0));
+        app.colony.marks.toggle([2, 68, 1]);
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+
+        let marked: Vec<_> = app.colony.marks.iter().map(|(pos, _)| pos).collect();
+        assert_eq!(
+            marked,
+            [[2, 68, 1]],
+            "only the mined block's mark is dropped"
+        );
     }
 }

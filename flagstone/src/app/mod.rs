@@ -16,6 +16,8 @@ pub mod game;
 pub mod generation_job;
 pub mod initializer;
 pub mod input_state;
+#[cfg(test)]
+pub(crate) mod mining_fixture;
 pub mod physics_controller;
 pub mod renderer_setup;
 pub mod scene_loader;
