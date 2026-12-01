@@ -10,7 +10,7 @@ use super::{
 };
 use crate::input::InventoryCommand;
 use crate::menu::MenuAction;
-use crate::test_support::{mag, test_items};
+use crate::test_support::{mag, rifle_from, test_items};
 
 #[test]
 fn the_loot_screens_inventory_list_is_the_one_the_gear_screen_shows() {
@@ -139,7 +139,7 @@ fn every_row_maps_to_the_source_it_shows() {
 
 fn every_kind_of_item() -> Vec<Item> {
     vec![
-        Item::Weapon(crate::test_support::rifle_from(mag(30, 30))),
+        Item::Weapon(rifle_from(mag(30, 30))),
         Item::Magazine(mag(30, 12)),
         Item::AmmoBox(
             searchlight_rules::AmmoBox::new(
