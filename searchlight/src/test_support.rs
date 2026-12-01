@@ -9,15 +9,16 @@ use moho_input::Action;
 use moho_input::action_map::ActionMap;
 use moho_input::bindings::Input;
 use moho_level::{LevelMarker, NavMesh};
-use moho_physics::{MoveSettings, PhysicsWorld};
+use moho_physics::{CharacterCommand, CharacterState, MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
     BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
     MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
-use crate::arena::{Arena, nav_profile};
+use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
+use crate::control::ControlAction;
 use crate::input::SearchlightAction;
 use crate::mode::ArenaMode;
 use crate::sim::SimConfig;
@@ -241,7 +242,61 @@ pub(crate) fn arena_with(
         enemy_spawns: enemies.to_vec(),
         route: route.to_vec(),
         covers: Vec::new(),
+        controls: Vec::new(),
     })
+}
+
+/// The post a control stands as: 0.4 m by 1.2 m by 0.4 m on the floor point `at`.
+pub(crate) fn control_post(at: Vec3) -> WorldMesh {
+    box_mesh(
+        at + Vec3::new(-0.2, 0.0, -0.2),
+        at + Vec3::new(0.2, 1.2, 0.2),
+    )
+}
+
+/// The middle of the post on `at`, a point to look at.
+pub(crate) fn post_centre(at: Vec3) -> Vec3 {
+    at + Vec3::Y * 0.6
+}
+
+/// [`arena_with`] plus a next-wave control on each of `controls`, floor points; the navmesh
+/// takes the posts as obstacles.
+pub(crate) fn arena_with_controls(
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[Vec3],
+) -> Arc<Arena> {
+    let mut arena = (*arena_with(boxes, player, enemies, route)).clone();
+    arena.controls = controls
+        .iter()
+        .map(|&at| ArenaControl {
+            action: ControlAction::NextWave,
+            mesh: control_post(at),
+        })
+        .collect();
+    let solids: Vec<WorldMesh> = arena
+        .meshes
+        .iter()
+        .cloned()
+        .chain(arena.controls.iter().map(|control| control.mesh.clone()))
+        .collect();
+    arena.nav =
+        Arc::new(NavMesh::build(&solids, nav_profile()).expect("box worlds build a navmesh"));
+    Arc::new(arena)
+}
+
+/// The look that turns `state`'s eye to face `point`; applied in one tick it lands exactly.
+pub(crate) fn look_at(state: &CharacterState, point: Vec3) -> CharacterCommand {
+    let offset = point - state.eye_position();
+    let yaw = offset.x.atan2(offset.z);
+    let pitch = offset.y.atan2(offset.x.hypot(offset.z));
+    CharacterCommand {
+        yaw_delta: yaw - state.yaw,
+        pitch_delta: pitch - state.pitch,
+        ..CharacterCommand::default()
+    }
 }
 
 /// Waves of experienced enemies that open with `first_size` enemies, grow by one and score 100

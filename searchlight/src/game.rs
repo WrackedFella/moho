@@ -3349,6 +3349,131 @@ mod tests {
         assert!(restart.restart, "F8 restarts once playing again");
         assert!(!ctx.exit_requested());
     }
+
+    use crate::test_support::{arena_with_controls, look_at, post_centre};
+
+    /// The floor point of the next-wave button, a little over a metre ahead of the player.
+    const BUTTON: Vec3 = Vec3::new(0.0, 0.0, 1.2);
+
+    fn game_with_a_button() -> SearchlightGame {
+        let mode = ArenaMode::new(
+            arena_with_controls(&[], Vec3::ZERO, &[], &[], &[BUTTON]),
+            test_config(rifle_from(mag(30, 30)), vec![]),
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+    }
+
+    /// Turns the player to `point` in one tick.
+    fn look_at_point(game: &mut SearchlightGame, clock: &mut GameClock, point: Vec3) {
+        let command = SearchlightCommand {
+            movement: look_at(&game.sim().player(), point),
+            ..SearchlightCommand::default()
+        };
+        tick_with(game, clock, &command);
+    }
+
+    /// Draws one headless frame and takes what the shell has to paint for it.
+    fn painted_after_a_frame(game: &mut SearchlightGame) -> Option<UiFrame> {
+        let mut headless = HeadlessLoop::new(LoopConfig::new(60));
+        headless.advance(game, Duration::ZERO);
+        game.stage.shell().ui_frame([800, 600])
+    }
+
+    fn has_text(frame: Option<UiFrame>) -> bool {
+        frame.is_some_and(|frame| !frame.meshes.is_empty())
+    }
+
+    #[test]
+    fn the_prompt_shows_while_the_button_is_in_reach() {
+        let mut game = game_with_a_button();
+        let mut clock = GameClock::default();
+        let level_look = painted_after_a_frame(&mut game);
+
+        look_at_point(&mut game, &mut clock, post_centre(BUTTON));
+        let looking = painted_after_a_frame(&mut game);
+
+        assert!(!has_text(level_look), "nothing to use in a level look");
+        assert!(has_text(looking), "the shell has no prompt to paint");
+    }
+
+    #[test]
+    fn no_prompt_when_looking_away() {
+        let mut game = game_with_a_button();
+        let mut clock = GameClock::default();
+        look_at_point(&mut game, &mut clock, post_centre(BUTTON));
+        let looking = painted_after_a_frame(&mut game);
+
+        look_at_point(&mut game, &mut clock, Vec3::new(5.0, 1.0, 0.0));
+        let turned_away = painted_after_a_frame(&mut game);
+        look_at_point(&mut game, &mut clock, post_centre(BUTTON));
+        let back = painted_after_a_frame(&mut game);
+
+        assert!(has_text(looking));
+        assert!(
+            !has_text(turned_away),
+            "the prompt stayed after looking away"
+        );
+        assert!(has_text(back));
+    }
+
+    #[test]
+    fn no_prompt_while_dead_or_paused() {
+        let mut dead = game_with_a_button();
+        let mut clock = GameClock::default();
+        look_at_point(&mut dead, &mut clock, post_centre(BUTTON));
+        let alive = painted_after_a_frame(&mut dead);
+        dead.mode.sim_mut().kill_player();
+        tick_with(&mut dead, &mut clock, &SearchlightCommand::default());
+        let after_death = painted_after_a_frame(&mut dead);
+
+        let mut near = game_with_a_button();
+        let mut away = game_with_a_button();
+        look_at_point(&mut near, &mut clock, post_centre(BUTTON));
+        look_at_point(&mut away, &mut clock, Vec3::new(5.0, 1.0, 0.0));
+        let event_clock = GameClock::default();
+        let mut ctx = EventContext::new(&event_clock, None, None);
+        pause(&mut near, &mut ctx);
+        pause(&mut away, &mut ctx);
+        let paused_near = painted_after_a_frame(&mut near).expect("the pause menu paints");
+        let paused_away = painted_after_a_frame(&mut away).expect("the pause menu paints");
+
+        assert!(has_text(alive), "the prompt shows while alive");
+        assert!(dead.sim().player_body().is_dead());
+        assert!(!has_text(after_death), "the prompt stayed after death");
+        assert_eq!(
+            paused_near.meshes, paused_away.meshes,
+            "the pause menu shows the prompt too"
+        );
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
+        use crate::arena::{arena_mesh_id, control_mesh_id};
+        let indices = [0, 1, 2, 7, 255, usize::from(u16::MAX)];
+        let mut controls: Vec<u64> = indices.map(|index| control_mesh_id(index).0).to_vec();
+        let enemy_ids = (0..=u64::from(u16::MAX))
+            .map(|enemy| ENEMY_MESH_BASE + enemy * ENEMY_MESH_SLOTS + ENEMY_MESH_SLOTS - 1);
+        let highest_enemy = enemy_ids.max().expect("there are enemy ids");
+        let mut stage = Stage::new();
+        stage.add_arena(
+            vec![crate::test_support::box_mesh(Vec3::ZERO, Vec3::ONE)],
+            &[Vec3::new(5.0, 0.0, 5.0)],
+        );
+        let dummies: Vec<u64> = stage.segments.iter().map(|segment| segment.id.0).collect();
+
+        let lowest = *controls.iter().min().expect("some controls");
+        controls.sort_unstable();
+        controls.dedup();
+
+        assert_eq!(controls.len(), indices.len(), "one id per control");
+        assert_eq!(control_mesh_id(0), WorldMeshId(3 << 32));
+        assert!(lowest > highest_enemy, "{lowest} vs enemy {highest_enemy}");
+        assert!(lowest > DUMMY_MESH_BASE + 1_000_000, "{lowest}");
+        assert!(dummies.iter().all(|id| !controls.contains(id)));
+        assert!(controls.iter().all(|&id| id > arena_mesh_id(100_000).0));
+    }
 }
 
 /// The menus, observed through the shell's screen stack and the game's outward behavior.
