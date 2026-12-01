@@ -22,32 +22,35 @@ pub enum ConsoleCommand {
     RoundGravity(GravityScale),
 }
 
+/// What a `[0|1]` switch command asks for: flip the switch, or set it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GodModeArg {
+pub enum SwitchArg {
     Toggle,
     Set(bool),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SimpleArg {
-    Toggle,
-    Set(bool),
+pub type GodModeArg = SwitchArg;
+pub type SimpleArg = SwitchArg;
+
+/// Parses the arguments of the switch command `name` (`name [0|1]`): no argument toggles, and
+/// `0` or `1` sets it, replying `label: off` or `label: on`.
+fn parse_switch(
+    args: &[&str],
+    name: &str,
+    label: &str,
+    command: fn(SwitchArg) -> ConsoleCommand,
+) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        [] => Ok((command(SwitchArg::Toggle), String::new())),
+        ["1"] => Ok((command(SwitchArg::Set(true)), format!("{label}: on"))),
+        ["0"] => Ok((command(SwitchArg::Set(false)), format!("{label}: off"))),
+        _ => Err(format!("Usage: {name} [0|1]")),
+    }
 }
 
 /// Parses `simple [0|1]`; no argument toggles.
 pub fn parse_simple(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    match args {
-        [] => Ok((ConsoleCommand::Simple(SimpleArg::Toggle), String::new())),
-        ["1"] => Ok((
-            ConsoleCommand::Simple(SimpleArg::Set(true)),
-            "Simple: on".to_owned(),
-        )),
-        ["0"] => Ok((
-            ConsoleCommand::Simple(SimpleArg::Set(false)),
-            "Simple: off".to_owned(),
-        )),
-        _ => Err("Usage: simple [0|1]".to_owned()),
-    }
+    parse_switch(args, "simple", "Simple", ConsoleCommand::Simple)
 }
 
 /// Parses `round_gravity <scale>`; the scale is not negative and at most 1000.
@@ -70,18 +73,7 @@ pub fn parse_round_gravity(args: &[&str]) -> Result<(ConsoleCommand, String), St
 
 /// Parses `tgm [0|1]`; no argument toggles.
 pub fn parse_tgm(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    match args {
-        [] => Ok((ConsoleCommand::GodMode(GodModeArg::Toggle), String::new())),
-        ["1"] => Ok((
-            ConsoleCommand::GodMode(GodModeArg::Set(true)),
-            "God mode: on".to_owned(),
-        )),
-        ["0"] => Ok((
-            ConsoleCommand::GodMode(GodModeArg::Set(false)),
-            "God mode: off".to_owned(),
-        )),
-        _ => Err("Usage: tgm [0|1]".to_owned()),
-    }
+    parse_switch(args, "tgm", "God mode", ConsoleCommand::GodMode)
 }
 
 /// Parses `fullscreen`; it takes no arguments.

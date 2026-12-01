@@ -30,7 +30,7 @@ use moho_ui_shell::{
 };
 
 use crate::arena::{box_mesh, control_mesh_id, oriented_box_mesh};
-use crate::console_commands::{self, ConsoleCommand, GodModeArg, SimpleArg};
+use crate::console_commands::{self, ConsoleCommand, SwitchArg};
 use crate::debug_settings::DebugSettings;
 use crate::hud::Edge;
 use crate::input::{SearchlightAction, SearchlightCommand, look_from, look_to_turn, resolve_lean};
@@ -865,6 +865,23 @@ impl SearchlightGame {
         }
     }
 
+    /// The value of the switch called `label` after `arg`; a bare toggle also prints the new
+    /// state to the console.
+    fn switched(&mut self, value: bool, arg: SwitchArg, label: &str) -> bool {
+        match arg {
+            SwitchArg::Set(on) => on,
+            SwitchArg::Toggle => {
+                let on = !value;
+                let state = if on { "on" } else { "off" };
+                self.stage
+                    .shell()
+                    .console_mut()
+                    .print(&format!("{label}: {state}"));
+                on
+            }
+        }
+    }
+
     /// Applies the console's queued commands in order, saves god mode once if they changed it,
     /// and reports the value after each bare `tgm`.
     fn apply_console_commands(&mut self) {
@@ -876,28 +893,14 @@ impl SearchlightGame {
         let simple_before = self.simple;
         for command in queued {
             match command {
-                ConsoleCommand::GodMode(GodModeArg::Toggle) => {
-                    self.god_mode = !self.god_mode;
-                    let text = if self.god_mode {
-                        "God mode: on"
-                    } else {
-                        "God mode: off"
-                    };
-                    self.stage.shell().console_mut().print(text);
+                ConsoleCommand::GodMode(arg) => {
+                    self.god_mode = self.switched(self.god_mode, arg, "God mode");
                 }
-                ConsoleCommand::GodMode(GodModeArg::Set(on)) => self.god_mode = on,
                 ConsoleCommand::Fullscreen => self.flip_window_pending = true,
                 ConsoleCommand::ForceGrade(grade) => self.forced_grade = grade,
-                ConsoleCommand::Simple(SimpleArg::Toggle) => {
-                    self.simple = !self.simple;
-                    let text = if self.simple {
-                        "Simple: on"
-                    } else {
-                        "Simple: off"
-                    };
-                    self.stage.shell().console_mut().print(text);
+                ConsoleCommand::Simple(arg) => {
+                    self.simple = self.switched(self.simple, arg, "Simple");
                 }
-                ConsoleCommand::Simple(SimpleArg::Set(on)) => self.simple = on,
                 ConsoleCommand::RoundGravity(scale) => self.round_gravity = scale,
             }
         }

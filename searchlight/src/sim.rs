@@ -758,10 +758,9 @@ impl SearchlightSim {
             tracing::warn!(round = %round, "the fired round has no ballistics, so it flies nothing");
             return;
         };
-        let state = self.player();
-        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
+        let (state, eye, forward) = self.aim();
         self.rounds.push(RoundInFlight {
-            flight: Flight::fired(self.leaned_eye(&state), view.forward, &ballistics),
+            flight: Flight::fired(eye, forward, &ballistics),
             ballistics,
             shooter: Some(self.player),
             from: state.position,
@@ -769,32 +768,25 @@ impl SearchlightSim {
         });
     }
 
+    /// The player's state, the leaned eye a shot leaves from and the direction it goes.
+    fn aim(&self) -> (CharacterState, Vec3, Vec3) {
+        let state = self.player();
+        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
+        (state, self.leaned_eye(&state), view.forward)
+    }
+
     /// Steps every round in flight once, in the order they were fired. A round that struck
     /// anything, is spent or left the bounds is dropped.
     fn step_rounds(&mut self, gravity: f32, dt: f32) {
         for mut round in std::mem::take(&mut self.rounds) {
             let step = step_round(&self.world, &round, gravity, dt);
-            let part = match step.strike {
-                Some(Strike {
-                    tag: SurfaceTag::Part { target, part },
-                    point,
-                    ..
-                }) => Some((target, part, point)),
-                _ => None,
-            };
-            let struck = part.map(|(target, _, _)| usize::from(target));
-            self.record_near_misses(
+            self.settle_player_shot(
                 round.flight.position,
                 step.end,
-                struck,
+                step.strike,
                 round.from,
                 &mut round.near_missed,
             );
-            if let Some((target, part, point)) = part {
-                self.land_player_hit(target, part, self.damage, round.from, point);
-                // A round stepping after this one in the same tick flies through the body.
-                self.remove_dead_enemies();
-            }
             let ends = step.strike.is_some()
                 || step.flight.is_spent()
                 || !self.bounds.contains(step.flight.position);
@@ -808,28 +800,46 @@ impl SearchlightSim {
     /// Resolves the player's shot on the tick it is fired, along the view as far as the bounds
     /// reach.
     fn resolve_player_shot(&mut self) {
-        let state = self.player();
-        let view = first_person_view(&state, &state, 1.0, (0.0, 0.0));
-        let origin = self.leaned_eye(&state);
+        let (state, origin, forward) = self.aim();
         let reach = self.bounds.reach();
         let strike = resolve_shot(
             &self.world,
             ShotRay {
                 origin,
-                direction: view.forward,
+                direction: forward,
                 range: reach,
                 ignore: Some(self.player),
             },
         );
-        let end = strike.map_or(origin + view.forward * reach, |strike| strike.point);
-        let hit = strike.and_then(|strike| match strike.tag {
-            SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
+        let end = strike.map_or(origin + forward * reach, |strike| strike.point);
+        self.settle_player_shot(origin, end, strike, state.position, &mut Vec::new());
+    }
+
+    /// What a player's shot or round does between `origin` and `end`, where it ended on
+    /// `strike`: near misses for enemies it passed (not those in `counted`), then a hit on a
+    /// body part it struck. Anything stepping after it in the same tick flies through a body
+    /// that died.
+    fn settle_player_shot(
+        &mut self,
+        origin: Vec3,
+        end: Vec3,
+        strike: Option<Strike>,
+        from: Vec3,
+        counted: &mut Vec<u16>,
+    ) {
+        let part = match strike {
+            Some(Strike {
+                tag: SurfaceTag::Part { target, part },
+                point,
+                ..
+            }) => Some((target, part, point)),
             _ => None,
-        });
-        let struck = hit.map(|(target, _, _)| usize::from(target));
-        self.record_near_misses(origin, end, struck, state.position, &mut Vec::new());
-        if let Some((target, part, point)) = hit {
-            self.land_player_hit(target, part, self.damage, state.position, point);
+        };
+        let struck = part.map(|(target, _, _)| usize::from(target));
+        self.record_near_misses(origin, end, struck, from, counted);
+        if let Some((target, part, point)) = part {
+            self.land_player_hit(target, part, self.damage, from, point);
+            self.remove_dead_enemies();
         }
     }
 
