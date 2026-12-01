@@ -611,4 +611,152 @@ mod tests {
             "no edit, so no write"
         );
     }
+
+    fn secs(n: u64) -> std::time::Duration {
+        std::time::Duration::from_secs(n)
+    }
+
+    fn scene_bytes(saves: &Path) -> Vec<u8> {
+        std::fs::read(saves.join("scene.bin")).expect("the save is there")
+    }
+
+    #[test]
+    fn loaded_world_with_events_drained_is_not_rewritten_after_the_interval() {
+        let (_temp, saves) = saved_wall("autosave_unit_idle_drained");
+        let before = scene_bytes(&saves);
+        let mut app = load_world(&saves);
+        let _ = app.world_event_rx.try_iter().count();
+        app.autosave_interval = secs(5);
+        let mut sim = new_loop();
+
+        play(&mut app, &mut sim, 30 * TICK_HZ);
+
+        assert_eq!(scene_bytes(&saves), before, "loading is not an edit");
+    }
+
+    #[test]
+    fn generated_world_is_not_rewritten_after_the_interval() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let saves = temp.path().join("saves");
+        let mut app = App::headless();
+        app.saves_dir.clone_from(&saves);
+        app.autosave_interval = secs(5);
+        let mut sim = new_loop();
+        app.generate_new_world(spec("autosave_unit_generated"))
+            .expect("generation starts");
+        for _ in 0..1000 {
+            play(&mut app, &mut sim, 1);
+            if app.generation.last_spec.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            app.generation.last_spec.is_some(),
+            "generation completed in time"
+        );
+        let before = scene_bytes(&saves);
+
+        play(&mut app, &mut sim, 30 * TICK_HZ);
+
+        assert_eq!(scene_bytes(&saves), before, "generating is not an edit");
+    }
+
+    #[test]
+    fn failed_autosave_is_retried_once_per_interval_and_keeps_the_edit() {
+        let (temp, saves) = saved_wall("autosave_unit_failing");
+        let mut app = mining_session(&saves);
+        app.autosave_interval = secs(10);
+        let blocker = temp.path().join("not_a_directory");
+        std::fs::write(&blocker, b"in the way").expect("blocker file");
+        app.saves_dir = blocker;
+        let mut sim = new_loop();
+        mine_next_block(&mut app);
+
+        play(&mut app, &mut sim, 10 * TICK_HZ);
+        play(&mut app, &mut sim, 10);
+
+        assert_eq!(
+            app.autosave_schedule.ticks_since_save(),
+            10,
+            "the failed save is not retried on the frames after it"
+        );
+        assert!(app.autosave_schedule.edited(), "the edit is still unsaved");
+        app.saves_dir.clone_from(&saves);
+        play(&mut app, &mut sim, 10 * TICK_HZ - 11);
+        assert!(
+            saved_blocks(&saves).contains(&FIRST),
+            "not retried before a full interval has passed"
+        );
+        play(&mut app, &mut sim, 1);
+        assert!(
+            !saved_blocks(&saves).contains(&FIRST),
+            "the next interval saves the edit"
+        );
+    }
+
+    #[test]
+    fn edit_after_a_save_waits_a_full_interval_and_is_then_saved() {
+        let (_temp, saves) = saved_wall("autosave_unit_after_save");
+        let mut app = mining_session(&saves);
+        app.autosave_interval = secs(10);
+        let mut sim = new_loop();
+        mine_next_block(&mut app);
+        play(&mut app, &mut sim, 10 * TICK_HZ);
+        assert!(!saved_blocks(&saves).contains(&FIRST), "the first save ran");
+        play(&mut app, &mut sim, 1);
+
+        mine_next_block(&mut app);
+        play(&mut app, &mut sim, 10 * TICK_HZ - 2);
+        let early = saved_blocks(&saves).contains(&SECOND);
+        play(&mut app, &mut sim, 2);
+
+        assert!(early, "no immediate re-save of the new edit");
+        assert!(
+            !saved_blocks(&saves).contains(&SECOND),
+            "the edit is saved a full interval after the save"
+        );
+    }
+
+    #[test]
+    fn shortening_the_interval_saves_a_pending_edit_on_the_next_frame() {
+        let (_temp, saves) = saved_wall("autosave_unit_shorten");
+        let mut app = mining_session(&saves);
+        app.autosave_interval = secs(40);
+        let mut sim = new_loop();
+        mine_next_block(&mut app);
+        play(&mut app, &mut sim, 20 * TICK_HZ);
+        assert!(saved_blocks(&saves).contains(&FIRST), "not saved yet");
+
+        app.autosave_interval = secs(10);
+        play(&mut app, &mut sim, 1);
+
+        assert!(!saved_blocks(&saves).contains(&FIRST));
+    }
+
+    #[test]
+    fn zero_interval_does_not_save_an_unedited_world() {
+        let (_temp, saves) = saved_wall("autosave_unit_zero");
+        let before = scene_bytes(&saves);
+        let mut app = load_world(&saves);
+        app.autosave_interval = secs(0);
+        let mut sim = new_loop();
+
+        play(&mut app, &mut sim, 120);
+
+        assert_eq!(scene_bytes(&saves), before, "no edit, so no write");
+    }
+
+    #[test]
+    fn zero_interval_saves_an_edit_on_the_next_frame() {
+        let (_temp, saves) = saved_wall("autosave_unit_zero_edit");
+        let mut app = mining_session(&saves);
+        app.autosave_interval = secs(0);
+        let mut sim = new_loop();
+        mine_next_block(&mut app);
+
+        play(&mut app, &mut sim, 1);
+
+        assert!(!saved_blocks(&saves).contains(&FIRST));
+    }
 }
