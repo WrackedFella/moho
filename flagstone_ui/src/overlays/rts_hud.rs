@@ -514,6 +514,24 @@ mod tests {
     }
 
     #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let data = HudData {
+            colony_stock: vec![(1, 12), (7, 3)],
+            ..strategy_data(TOP)
+        };
+
+        let drawn = drawn_texts(&data);
+
+        assert!(drawn.iter().any(|t| t == "R1 ×12"), "{drawn:?}");
+        assert!(drawn.iter().any(|t| t == "R7 ×3"), "{drawn:?}");
+        let line = |label: &str| drawn.iter().position(|t| t == label);
+        assert!(
+            line("R1 ×12") < line("R7 ×3"),
+            "listed in the order given: {drawn:?}"
+        );
+    }
+
+    #[test]
     fn selection_panel_omits_the_tool_line_when_nothing_is_equipped() {
         let data = HudData {
             selection: pawn_panel(None, &[("Iron ore", 12)]),

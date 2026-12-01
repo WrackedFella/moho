@@ -1721,4 +1721,81 @@ mod tests {
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        use crate::app::colony_fixture::{NEAR_BLOCK, ORE, centre_of, colony_app, run};
+        let mut app = colony_app(false, NEAR_BLOCK, Some(ORE));
+        let (world_tx, world_rx) = std::sync::mpsc::channel();
+        app.event_bus.subscribe(move |event: &WorldEvent| {
+            let _ = world_tx.send(event.clone());
+        });
+        let (audio_tx, audio_rx) = std::sync::mpsc::channel();
+        app.event_bus.subscribe(move |event: &AudioEvent| {
+            let _ = audio_tx.send(event.clone());
+        });
+
+        run(&mut app, 900);
+        app.event_bus.process_deferred();
+
+        let world: Vec<WorldEvent> = world_rx.try_iter().collect();
+        let removed: Vec<_> = world
+            .iter()
+            .filter_map(|event| match event {
+                WorldEvent::BlockRemoved {
+                    position,
+                    old_material_id,
+                    ..
+                } => Some((position.to_array(), *old_material_id)),
+                _ => None,
+            })
+            .collect();
+        let dirtied: Vec<glam::IVec3> = world
+            .iter()
+            .filter_map(|event| match event {
+                WorldEvent::ChunkMeshDirty { chunk_pos, .. } => Some(*chunk_pos),
+                _ => None,
+            })
+            .collect();
+        let cues: Vec<(String, f32, glam::Vec3)> = audio_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                AudioEvent::PlaySoundAt {
+                    path,
+                    volume,
+                    position,
+                } => Some((path, volume, position)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            removed,
+            [(NEAR_BLOCK, 1)],
+            "one removal, of the marked block"
+        );
+        assert!(
+            dirtied.contains(&glam::IVec3::new(0, 0, 1)),
+            "the block's chunk is remeshed: {dirtied:?}"
+        );
+        assert_eq!(cues.len(), 1, "one cue for one dig: {cues:?}");
+        assert_eq!(std::path::Path::new(&cues[0].0), dig_asset_path().as_path());
+        assert!(cues[0].1 > 0.0, "audible: {cues:?}");
+        assert!(
+            cues[0].2.distance(centre_of(NEAR_BLOCK)) < 1e-4,
+            "played at the block: {cues:?}"
+        );
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
 }

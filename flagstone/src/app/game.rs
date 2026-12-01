@@ -884,6 +884,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::colony_fixture::{
+            BODY_HALF_HEIGHT, NEAR_BLOCK, SPAWN_FEET, colony_app, is_solid, pawn_state, run,
+        };
+        let mut app = colony_app(false, NEAR_BLOCK, None);
+
+        run(&mut app, 900);
+        let walked_to = pawn_state(&app).position;
+        let key = default_key(&app, StrategyAction::Possess);
+        app.input.actions.key(key, true);
+        app.input.actions.key(key, false);
+        let before_possessing = app.simulation.position();
+        let command = Game::command(&mut app);
+        tick_app(&mut app, &command);
+
+        let started_at = SPAWN_FEET + glam::Vec3::Y * BODY_HALF_HEIGHT;
+        assert!(!is_solid(&app, NEAR_BLOCK), "the pawn dug its block");
+        assert!(
+            walked_to.distance(started_at) > 2.0,
+            "the pawn walked from {started_at} to {walked_to}"
+        );
+        assert_eq!(
+            before_possessing, walked_to,
+            "the strategy view keeps the pawn's pose current"
+        );
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        assert!(
+            app.simulation.position().distance(walked_to) < 0.1,
+            "first person starts at {} not {walked_to}",
+            app.simulation.position()
+        );
+    }
+
     use moho_app::{EventContext, FrameContext};
     use moho_renderer::{FrameError, InstanceGpu, LightingGpu, MaterialGpu, RendererBackend};
 

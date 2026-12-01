@@ -436,6 +436,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
+            colony_stock: Vec::new(),
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
@@ -1241,5 +1242,170 @@ mod tests {
             produced == painted_with(vec![(7, 2, 0.25)]),
             "a pickup with 30 of 120 ticks left is drawn at a quarter life"
         );
+    }
+
+    use crate::app::colony_fixture::{
+        self as fixture, FAR_BLOCK, NEAR_BLOCK, ORE, SPAWN_FEET, centre_of, colony_app, is_solid,
+        pawn_state, run,
+    };
+    use flagstone_game::pawn::MINE_REACH;
+
+    /// Fifteen seconds: time for the pawn to turn, walk across the ground and dig.
+    const JOB_TICKS: u32 = 900;
+
+    #[test]
+    fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
+        let mut app = colony_app(false, NEAR_BLOCK, Some(ORE));
+
+        run(&mut app, JOB_TICKS);
+
+        assert!(!is_solid(&app, NEAR_BLOCK), "the block is removed");
+        assert!(!app.colony.marks.contains(NEAR_BLOCK), "the marker is gone");
+        assert_eq!(app.colony.stock.count(ORE), 1);
+        assert!(
+            app.pawn.inventory.is_empty(),
+            "a pawn's job feeds the colony, not the pawn's own inventory"
+        );
+    }
+
+    #[test]
+    fn a_plain_block_is_dug_and_the_stock_is_unchanged() {
+        let mut app = colony_app(false, NEAR_BLOCK, None);
+
+        run(&mut app, JOB_TICKS);
+
+        assert!(!is_solid(&app, NEAR_BLOCK), "the block is removed");
+        assert!(!app.colony.marks.contains(NEAR_BLOCK), "the marker is gone");
+        assert!(app.colony.stock.is_empty(), "a plain block yields nothing");
+        assert!(app.pawn.inventory.is_empty());
+    }
+
+    #[test]
+    fn the_pawn_crosses_a_one_block_rise_without_leaving_the_ground() {
+        let mut app = colony_app(true, FAR_BLOCK, None);
+        let mut highest_feet = f32::MIN;
+        let mut airborne_ticks = Vec::new();
+
+        for tick in 0..JOB_TICKS {
+            run(&mut app, 1);
+            highest_feet = highest_feet.max(fixture::feet(&app).y);
+            if tick > 0 && !pawn_state(&app).grounded {
+                airborne_ticks.push(tick);
+            }
+            if !is_solid(&app, FAR_BLOCK) {
+                break;
+            }
+        }
+
+        assert!(!is_solid(&app, FAR_BLOCK), "the block is removed");
+        assert!(
+            highest_feet > SPAWN_FEET.y + 0.9,
+            "the pawn went over the rise, highest feet {highest_feet}"
+        );
+        assert!(
+            airborne_ticks.is_empty(),
+            "off the ground on ticks {airborne_ticks:?}"
+        );
+    }
+
+    #[test]
+    fn the_pawn_digs_within_the_mining_reach() {
+        let mut app = colony_app(false, FAR_BLOCK, None);
+        let start = pawn_state(&app).position.distance(centre_of(FAR_BLOCK));
+        let mut at_removal = None;
+
+        for _ in 0..JOB_TICKS {
+            run(&mut app, 1);
+            if !is_solid(&app, FAR_BLOCK) {
+                at_removal = Some(pawn_state(&app).position.distance(centre_of(FAR_BLOCK)));
+                break;
+            }
+        }
+
+        assert!(start > MINE_REACH, "the pawn starts out of reach: {start}");
+        let distance = at_removal.expect("the block is removed");
+        assert!(
+            distance <= MINE_REACH,
+            "dug from {distance} m, reach is {MINE_REACH}"
+        );
+    }
+
+    #[test]
+    fn nothing_marked_leaves_the_pawn_where_it_was() {
+        let mut app = colony_app(false, NEAR_BLOCK, Some(ORE));
+        app.colony.marks.toggle(NEAR_BLOCK);
+        let body = pawn_state(&app).position;
+        let sim = app.simulation.position();
+
+        run(&mut app, 120);
+
+        assert!(
+            app.colony.marks.iter().next().is_none(),
+            "nothing is marked"
+        );
+        assert_eq!(pawn_state(&app).position, body);
+        assert_eq!(app.simulation.position(), sim);
+        assert!(is_solid(&app, NEAR_BLOCK));
+    }
+
+    #[test]
+    fn cancelling_the_mark_stops_the_pawn_and_keeps_the_block() {
+        let mut app = colony_app(false, FAR_BLOCK, Some(ORE));
+        run(&mut app, 30);
+        let walking = fixture::feet(&app).distance(SPAWN_FEET);
+
+        app.colony.marks.toggle(FAR_BLOCK);
+        run(&mut app, 2);
+        let stopped_at = pawn_state(&app).position;
+        run(&mut app, 120);
+
+        assert!(walking > 0.5, "the pawn was on its way: moved {walking}");
+        assert!(
+            pawn_state(&app).position.distance(stopped_at) < 1e-3,
+            "the pawn kept walking"
+        );
+        assert!(is_solid(&app, FAR_BLOCK), "the block is not removed");
+        assert!(app.colony.stock.is_empty());
+    }
+
+    #[test]
+    fn a_possessed_pawn_runs_no_job() {
+        let mut app = colony_app(false, NEAR_BLOCK, Some(ORE));
+        app.simulation
+            .set_camera_mode(flagstone_game::controller::CameraMode::FirstPerson);
+        let before = fixture::feet(&app);
+
+        run(&mut app, JOB_TICKS);
+
+        let after = fixture::feet(&app);
+        assert!(
+            glam::Vec2::new(after.x - before.x, after.z - before.z).length() < 1e-2,
+            "the possessed pawn walked from {before} to {after}"
+        );
+        assert!(is_solid(&app, NEAR_BLOCK), "nobody dug");
+        assert!(app.colony.marks.contains(NEAR_BLOCK), "the mark waits");
+        assert!(app.colony.stock.is_empty());
+    }
+
+    #[test]
+    fn hud_data_carries_the_colony_stock() {
+        let mut app = App::headless();
+        app.colony.stock.add(7, 3);
+        app.colony.stock.add(1, 12);
+
+        let produced = produced_strategy_hud(&mut app);
+
+        let hud = |colony_stock: Vec<(u32, u32)>| {
+            painted_strategy_hud(flagstone_ui::overlays::HudData {
+                equipped_tool_label: Some("Pickaxe".to_string()),
+                colony_stock,
+                ..strategy_hud_data(&app)
+            })
+        };
+        assert!(
+            produced == hud(vec![(1, 12), (7, 3)]),
+            "not the totals sorted by resource id"
+        );
+        assert!(produced != hud(Vec::new()), "the totals are not drawn");
     }
 }
