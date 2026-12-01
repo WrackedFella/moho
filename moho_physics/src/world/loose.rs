@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBodyBuilder, RigidBodyHandle, RigidBodySet,
+};
 
 /// Steepest ground, radians from level, on which a world brakes loose objects until a game
 /// calls [`PhysicsWorld::set_rest_slope`].
@@ -151,13 +153,14 @@ impl PhysicsWorld {
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity.
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
+    /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
+    /// onto like geometry, and any overlap shoves the object because the solver treats the
+    /// character as infinitely heavy. Rays skip loose objects because their colliders carry no
     /// tag.
     ///
     /// # Panics
-    /// If the spawn would poison the simulation: a mass or half extent that is not positive and
+    /// If the spawn would poison the simulation: a mass that is not positive and finite, a box
+    /// half extent, or a capsule or cylinder half height or radius, that is not positive and
     /// finite, a friction, restitution or damping that is negative or not finite, a position or
     /// velocity that is not finite, or a rotation that is not finite or whose squared length is
     /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
@@ -289,15 +292,23 @@ impl PhysicsWorld {
         }
         let up = -self.gravity / gravity;
         let decel = gravity * self.rest_slope.tan();
-        let rolling: Vec<(RigidBodyHandle, f32)> = self
-            .loose
-            .values()
-            .filter_map(|loose| Some((loose.body, loose.roll_radius?)))
-            .collect();
+        let min_alignment = self.rest_slope.cos();
 
-        for (handle, radius) in rolling {
+        for loose in self.loose.values() {
+            let Some(radius) = loose.roll_radius else {
+                continue;
+            };
+            let handle = loose.body;
             let body = &self.rigid_body_set[handle];
-            if body.is_sleeping() || !self.on_near_flat_ground(handle, up) {
+            if body.is_sleeping()
+                || !on_near_flat_ground(
+                    &self.rigid_body_set,
+                    &self.narrow_phase,
+                    handle,
+                    up,
+                    min_alignment,
+                )
+            {
                 continue;
             }
             let axis = *body.rotation() * Vec3::Y;
@@ -314,37 +325,42 @@ impl PhysicsWorld {
             body.set_linvel(new_velocity, false);
         }
     }
+}
 
-    /// Whether the body touches ground within the rest slope of level and no contact is
-    /// deeper than [`DEEP_CONTACT`].
-    ///
-    /// Only points at or inside the surface count as ground: rapier also reports contacts
-    /// within its prediction distance, which a body just above the floor must not be braked
-    /// on. Any collider counts, loose or world.
-    fn on_near_flat_ground(&self, handle: RigidBodyHandle, up: Vec3) -> bool {
-        let min_alignment = self.rest_slope.cos();
-        let mut on_ground = false;
-        for &collider in self.rigid_body_set[handle].colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                // A manifold normal points from the first collider to the second.
-                let into_body = if pair.collider2 == collider {
-                    1.0
-                } else {
-                    -1.0
-                };
-                for manifold in pair.manifolds() {
-                    let normal = manifold.data.normal * into_body;
-                    for point in &manifold.points {
-                        if point.dist < -DEEP_CONTACT {
-                            return false;
-                        }
-                        on_ground |= point.dist <= 0.0 && normal.dot(up) >= min_alignment;
+/// Whether the body touches ground whose normal is within `acos(min_alignment)` of `up` and no
+/// contact is deeper than [`DEEP_CONTACT`].
+///
+/// Only points at or inside the surface count as ground: rapier also reports contacts within
+/// its prediction distance, which a body just above the floor must not be braked on. Any
+/// collider counts, loose or world.
+fn on_near_flat_ground(
+    bodies: &RigidBodySet,
+    narrow_phase: &NarrowPhase,
+    handle: RigidBodyHandle,
+    up: Vec3,
+    min_alignment: f32,
+) -> bool {
+    let mut on_ground = false;
+    for &collider in bodies[handle].colliders() {
+        for pair in narrow_phase.contact_pairs_with(collider) {
+            // A manifold normal points from the first collider to the second.
+            let into_body = if pair.collider2 == collider {
+                1.0
+            } else {
+                -1.0
+            };
+            for manifold in pair.manifolds() {
+                let normal = manifold.data.normal * into_body;
+                for point in &manifold.points {
+                    if point.dist < -DEEP_CONTACT {
+                        return false;
                     }
+                    on_ground |= point.dist <= 0.0 && normal.dot(up) >= min_alignment;
                 }
             }
         }
-        on_ground
     }
+    on_ground
 }
 
 /// How much to subtract from `value` to move it `by` toward zero without passing it.
