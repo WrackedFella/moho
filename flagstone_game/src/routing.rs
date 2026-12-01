@@ -34,7 +34,10 @@ fn steps(grid: &VoxelGrid, at: BlockPos) -> impl Iterator<Item = BlockPos> + '_ 
         [
             Some(level).filter(|&c| standable(grid, c)),
             Some(up).filter(|&c| headroom_to_climb && standable(grid, c)),
-            Some(down).filter(|&c| standable(grid, c)),
+            // The body walks off the edge at its current height, so the source's head cell
+            // in the neighbour column must be clear too.
+            Some(down)
+                .filter(|&c| !grid.is_solid_at(level + BlockPos::Y * 2) && standable(grid, c)),
         ]
         .into_iter()
         .flatten()
@@ -568,6 +571,39 @@ mod tests {
         );
 
         assert_eq!(path.map(|p| p.len()), Some(8 + 2 * 5 + 2));
+    }
+
+    #[test]
+    fn descending_needs_headroom() {
+        let ledge = |roofed: bool| {
+            let mut grid = floor(12);
+            fill(&mut grid, 0..5, 1..2, 0..12);
+            if roofed {
+                fill(&mut grid, 5..6, 4..5, 0..12);
+            }
+            grid
+        };
+
+        let free = route(
+            &ledge(false),
+            cell(2, 2, 2),
+            to(8, 1, 2),
+            cell(8, 1, 2),
+            ROUTE_NODE_BUDGET,
+        );
+        let roofed = route(
+            &ledge(true),
+            cell(2, 2, 2),
+            to(8, 1, 2),
+            cell(8, 1, 2),
+            ROUTE_NODE_BUDGET,
+        );
+
+        assert!(free.is_some(), "the drop is walkable without the roof");
+        assert_eq!(
+            roofed, None,
+            "the head would hit the roof stepping off the ledge"
+        );
     }
 
     #[test]

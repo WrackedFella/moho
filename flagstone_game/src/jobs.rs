@@ -166,11 +166,13 @@ fn is_exposed(grid: &VoxelGrid, block: BlockPos) -> bool {
     FACES.iter().any(|&face| !grid.is_solid_at(block + face))
 }
 
-/// Whether a pawn standing in `cell` can dig `block`: a cell within one column of it and from
-/// one below to two above it, so the dig is always inside the mining reach.
+/// Whether a pawn standing in `cell` can dig `block`: a cell in one of the eight columns
+/// around it, never its own, and from one below to two above it, so the dig is always inside
+/// the mining reach and the pawn never digs the ground out from under itself.
 fn can_dig_from(grid: &VoxelGrid, cell: BlockPos, block: BlockPos) -> bool {
     (cell.x - block.x).abs() <= 1
         && (cell.z - block.z).abs() <= 1
+        && (cell.x != block.x || cell.z != block.z)
         && (block.y - 1..=block.y + 2).contains(&cell.y)
         && routing::standable(grid, cell)
 }
@@ -235,6 +237,7 @@ fn claim_nearest(
             continue;
         };
         marks.claim(block.to_array(), id);
+        tracing::info!(pawn = id.0, block = ?block.to_array(), waypoints = route.len(), "pawn claimed mark");
         pawn.select_slot(TOOL_SLOT);
         pawn.job = Job::Mine {
             mark: block,
@@ -261,6 +264,7 @@ fn follow(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) 
     };
     let key = mark.to_array();
     if !marks.contains(key) {
+        tracing::debug!(block = ?key, "mark is gone; the job ends");
         return JobAction::Wait;
     }
     while let Some(&waypoint) = route.get(next)
@@ -270,9 +274,13 @@ fn follow(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) 
         stall = StallGuard::default();
     }
     let action = if let Some(&waypoint) = route.get(next) {
-        let gone = !routing::standable(grid, waypoint)
-            || stall.stalled(horizontal(pose.feet, centre(waypoint)));
-        if gone {
+        if !routing::standable(grid, waypoint) {
+            tracing::warn!(block = ?key, waypoint = ?waypoint.to_array(), "waypoint no longer standable; releasing mark");
+            marks.release(key);
+            return JobAction::Wait;
+        }
+        if stall.stalled(horizontal(pose.feet, centre(waypoint))) {
+            tracing::warn!(block = ?key, waypoint = ?waypoint.to_array(), "walk stalled; releasing mark");
             marks.release(key);
             return JobAction::Wait;
         }
@@ -281,6 +289,7 @@ fn follow(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) 
         }
     } else {
         let Some(aim) = nearest_exposed_face(grid, mark, pose.eye) else {
+            tracing::debug!(block = ?key, "mark has no exposed face; releasing it");
             marks.release(key);
             return JobAction::Wait;
         };
@@ -1098,5 +1107,49 @@ mod tests {
 
         assert_eq!(claimed_by(&marks, near), Some(ME));
         assert_eq!(claimed_by(&marks, far), None);
+    }
+
+    #[test]
+    fn the_block_under_the_pawn_is_dug_from_the_next_column() {
+        let grid = floor(16);
+        let under = [8, 0, 8];
+        let mut marks = marked(&[under]);
+        let mut pawn = Pawn::default();
+        let start = standing_in(cell(8, 1, 8));
+
+        let first = step(&mut pawn, ME, start, &mut marks, &grid);
+
+        assert!(
+            matches!(first, JobAction::Walk { .. }),
+            "the pawn must step off first: {first:?}"
+        );
+        let Job::Mine { route, .. } = &pawn.job else {
+            panic!("not mining: {:?}", pawn.job);
+        };
+        assert_eq!(route.len(), 1, "one cell over: {route:?}");
+        let (dug, _, stood) =
+            walk_to_the_dig(&mut Pawn::default(), start, &mut marks_for(under), &grid)
+                .expect("the block can be dug");
+        let stood_in = routing::feet_cell(stood.feet);
+        assert_eq!(dug, cell(8, 0, 8));
+        assert!(
+            (stood_in.x, stood_in.z) != (8, 8),
+            "the pawn dug from its own column: {stood_in}"
+        );
+    }
+
+    #[test]
+    fn a_pillar_is_dug_from_the_next_column() {
+        let mut grid = floor(16);
+        let block = pillar(&mut grid, 8, 8);
+        let mut marks = marked(&[block]);
+        let mut pawn = Pawn::default();
+
+        let (_, _, stood) =
+            walk_to_the_dig(&mut pawn, standing_in(cell(2, 1, 8)), &mut marks, &grid)
+                .expect("the pillar can be dug");
+
+        let stood_in = routing::feet_cell(stood.feet);
+        assert_eq!((stood_in.x - 8).abs().max((stood_in.z - 8).abs()), 1);
     }
 }
