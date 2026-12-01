@@ -1494,6 +1494,82 @@ mod tests {
         );
     }
 
+    fn is_finite(state: &LooseState) -> bool {
+        state.position.is_finite()
+            && state.rotation.is_finite()
+            && state.linear_velocity.is_finite()
+            && state.angular_velocity.is_finite()
+    }
+
+    #[test]
+    fn a_capsule_sliding_along_its_own_axis_is_stopped_by_friction() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, radius_of(CAPSULE), 0.0),
+            rotation: lying(),
+            linear_velocity: Vec3::new(2.0, 0.0, 0.0),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        assert!(is_finite(&state), "{state:?}");
+        assert!(state.asleep, "friction stops the slide, {state:?}");
+        assert!(
+            state.position.length() < 2.0,
+            "it slid less than 2 m, {state:?}"
+        );
+    }
+
+    #[test]
+    fn removing_a_braked_body_mid_run_leaves_the_other_rolling_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let at = |x: f32| LooseSpawn {
+            position: Vec3::new(x, radius_of(CAPSULE), 0.0),
+            ..rolling_capsule(2.0)
+        };
+        let removed = world.spawn_loose(&at(-0.5));
+        let survivor = world.spawn_loose(&at(0.5));
+        run(&mut world, 10);
+
+        world
+            .remove_loose(removed)
+            .expect("the capsule is still alive");
+        run(&mut world, 300);
+
+        let state = read(&world, survivor);
+        assert!(is_finite(&state), "{state:?}");
+        assert!(state.asleep, "the survivor came to rest, {state:?}");
+        let travelled = (state.position - at(0.5).position).length();
+        assert!(travelled <= 1.5, "it stopped within 1.5 m, {state:?}");
+        assert_eq!(world.loose_count(), 1);
+    }
+
+    #[test]
+    fn an_upright_spinning_capsule_stays_upright_and_stops_spinning() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1 + radius_of(CAPSULE), 0.0),
+            angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+
+        for tick in 1..=120 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(is_finite(&state), "tick {tick}: {state:?}");
+        }
+
+        let state = read(&world, id);
+        let upright = (state.rotation * Vec3::Y).dot(Vec3::Y);
+        assert!(upright > 0.999, "still upright, axis.up={upright}");
+        assert!(
+            state.asleep || state.angular_velocity.length() < 0.05,
+            "the spin decayed, {state:?}"
+        );
+    }
+
     #[test]
     fn a_sliding_box_is_not_braked() {
         let mut braked = world_with_floor(&floor_mesh(0.0));
