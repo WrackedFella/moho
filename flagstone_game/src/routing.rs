@@ -450,6 +450,66 @@ mod tests {
         }
     }
 
+    /// Side of the walled patch the shortest-route property runs on.
+    const SIDE: usize = 9;
+
+    /// Fewest steps between two columns of a flat patch where `walled` columns are two blocks
+    /// high, by breadth-first search; `None` when the walls cut them apart.
+    fn fewest_steps(walled: &[bool], from: (usize, usize), to: (usize, usize)) -> Option<usize> {
+        let mut steps = vec![None; SIDE * SIDE];
+        steps[from.0 * SIDE + from.1] = Some(0);
+        let mut queue = std::collections::VecDeque::from([from]);
+        while let Some((x, z)) = queue.pop_front() {
+            let here = steps[x * SIDE + z].expect("queued columns have a distance");
+            for (nx, nz) in [
+                (x + 1, z),
+                (x.wrapping_sub(1), z),
+                (x, z + 1),
+                (x, z.wrapping_sub(1)),
+            ] {
+                if nx < SIDE
+                    && nz < SIDE
+                    && !walled[nx * SIDE + nz]
+                    && steps[nx * SIDE + nz].is_none()
+                {
+                    steps[nx * SIDE + nz] = Some(here + 1);
+                    queue.push_back((nx, nz));
+                }
+            }
+        }
+        steps[to.0 * SIDE + to.1]
+    }
+
+    proptest! {
+        #[test]
+        fn a_route_around_walls_is_as_short_as_any(
+            walled in proptest::collection::vec(proptest::bool::weighted(0.3), SIDE * SIDE),
+            from in (0..SIDE, 0..SIDE),
+            goal in (0..SIDE, 0..SIDE),
+        ) {
+            prop_assume!(!walled[from.0 * SIDE + from.1] && !walled[goal.0 * SIDE + goal.1]);
+            let mut grid = floor(SIDE as i32);
+            for x in 0..SIDE {
+                for z in 0..SIDE {
+                    if walled[x * SIDE + z] {
+                        fill(&mut grid, x as i32..x as i32 + 1, 1..3, z as i32..z as i32 + 1);
+                    }
+                }
+            }
+            let end = cell(goal.0 as i32, 1, goal.1 as i32);
+
+            let path = route(
+                &grid,
+                cell(from.0 as i32, 1, from.1 as i32),
+                |c| c == end,
+                end,
+                ROUTE_NODE_BUDGET,
+            );
+
+            prop_assert_eq!(path.map(|p| p.len()), fewest_steps(&walled, from, goal));
+        }
+    }
+
     #[test]
     fn open_ground_routes_are_shortest_in_steps() {
         let grid = floor(12);
@@ -467,6 +527,48 @@ mod tests {
             Some(6 + 4),
             "Manhattan distance, no detours"
         );
+    }
+
+    #[test]
+    fn the_way_round_a_wall_is_the_shortest_one() {
+        let mut grid = floor(16);
+        fill(&mut grid, 6..7, 1..3, 0..13);
+
+        let path = route(
+            &grid,
+            cell(2, 1, 8),
+            to(10, 1, 8),
+            cell(10, 1, 8),
+            ROUTE_NODE_BUDGET,
+        )
+        .expect("the gap at z = 13 is open");
+
+        assert_eq!(
+            path.len(),
+            8 + 2 * 5,
+            "straight to the gap, through it, and back"
+        );
+        assert_eq!(path.last(), Some(&cell(10, 1, 8)));
+    }
+
+    #[test]
+    fn a_dead_end_pocket_does_not_lengthen_the_route() {
+        let mut grid = floor(16);
+        // A box open to the west in front of the goal, and a wall with a gap at the far end.
+        fill(&mut grid, 6..7, 1..3, 0..13);
+        fill(&mut grid, 8..9, 1..3, 3..14);
+        fill(&mut grid, 7..8, 1..3, 3..4);
+        fill(&mut grid, 7..8, 1..3, 13..14);
+
+        let path = route(
+            &grid,
+            cell(2, 1, 8),
+            to(10, 1, 8),
+            cell(10, 1, 8),
+            ROUTE_NODE_BUDGET,
+        );
+
+        assert_eq!(path.map(|p| p.len()), Some(8 + 2 * 5 + 2));
     }
 
     #[test]
