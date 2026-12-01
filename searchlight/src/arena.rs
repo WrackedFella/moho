@@ -8,6 +8,7 @@ use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{WorldMesh, WorldMeshId};
+use searchlight_rules::FlightBounds;
 
 use crate::control::ControlAction;
 use crate::sim::{CAPSULE_RADIUS, STAND_HEIGHT};
@@ -248,6 +249,9 @@ pub struct Arena {
     pub nav_fallback: bool,
 }
 
+/// How far past the arena's meshes a round may fly before it is gone, in metres.
+pub const FLIGHT_MARGIN: f32 = 100.0;
+
 /// Extra metres of clearance on top of the capsule radius, so paths do not graze corners.
 const NAV_CLEARANCE: f32 = 0.1;
 
@@ -342,6 +346,11 @@ impl Arena {
             covers: positions(&markers.covers),
             controls,
         })
+    }
+
+    /// The box a round may fly in: every mesh vertex, grown by [`FLIGHT_MARGIN`] on every side.
+    pub fn flight_bounds(&self) -> FlightBounds {
+        todo!("arena::Arena::flight_bounds")
     }
 
     /// A physics world whose static colliders are this arena's meshes, tagged
@@ -494,6 +503,25 @@ mod tests {
 
     fn shipped_arena() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb")
+    }
+
+    #[test]
+    fn flight_bounds_enclose_every_mesh_with_the_margin() {
+        let far = (Vec3::new(200.0, 5.0, -80.0), Vec3::new(210.0, 9.0, -70.0));
+        let arena = crate::test_support::arena_with(&[far], Vec3::ZERO, &[], &[]);
+
+        let bounds = arena.flight_bounds();
+
+        assert_eq!(FLIGHT_MARGIN, 100.0);
+        assert_eq!(bounds.min, Vec3::new(-130.0, -101.0, -180.0));
+        assert_eq!(bounds.max, Vec3::new(310.0, 109.0, 130.0));
+        for mesh in &arena.meshes {
+            for &[x, y, z] in mesh.positions() {
+                assert!(bounds.contains(Vec3::new(x, y, z)), "{x} {y} {z}");
+            }
+        }
+        assert!(!bounds.contains(Vec3::new(310.5, 0.0, 0.0)));
+        assert!(!bounds.contains(Vec3::new(0.0, 0.0, -180.5)));
     }
 
     #[test]

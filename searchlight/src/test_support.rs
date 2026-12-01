@@ -12,16 +12,16 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
-    MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
+    Ballistics, BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout,
+    Magazine, MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
 use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
-use crate::input::SearchlightAction;
+use crate::input::{SearchlightAction, SearchlightCommand};
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{Feedback, SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -154,6 +154,105 @@ pub(crate) fn test_profile() -> BodyProfile {
     }
 }
 
+/// How `test_round` flies: the shipped round's 940 m/s and 1/s drag.
+pub(crate) fn test_ballistics() -> Ballistics {
+    Ballistics {
+        muzzle_velocity: 940.0,
+        drag: 1.0,
+    }
+}
+
+/// A floor whose top is at y = 0, spanning x in [-30, 30] and z in [-30, 130].
+pub(crate) fn long_floor() -> PhysicsWorld {
+    world_with(&[(Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 130.0))])
+}
+
+/// Most ticks a test lets a round fly before it calls the round stuck.
+pub(crate) const MAX_FLIGHT_TICKS: usize = 600;
+
+/// The command that carries `first`'s levels into the ticks after it and presses nothing.
+fn levels_of(first: &SearchlightCommand) -> SearchlightCommand {
+    SearchlightCommand {
+        god_mode: first.god_mode,
+        forced_grade: first.forced_grade,
+        simple: first.simple,
+        round_gravity: first.round_gravity,
+        lean: first.lean,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// Ticks `sim` once with `first`, then with nothing pressed until a tick reports a hit or no
+/// round is in flight. Returns each tick's feedback, oldest first.
+///
+/// # Panics
+/// If a round is still in flight after [`MAX_FLIGHT_TICKS`].
+pub(crate) fn run_until_hit(
+    sim: &mut SearchlightSim,
+    first: &SearchlightCommand,
+) -> Vec<Vec<Feedback>> {
+    run_while_flying(sim, first, |feedback| {
+        feedback.iter().any(|fb| matches!(fb, Feedback::Hit { .. }))
+    })
+}
+
+/// Ticks `sim` once with `first`, then with nothing pressed until no round is in flight, so a
+/// later hit or miss cannot pass unseen. Returns each tick's feedback, oldest first.
+///
+/// # Panics
+/// If a round is still in flight after [`MAX_FLIGHT_TICKS`].
+pub(crate) fn run_until_settled(
+    sim: &mut SearchlightSim,
+    first: &SearchlightCommand,
+) -> Vec<Vec<Feedback>> {
+    run_while_flying(sim, first, |_| false)
+}
+
+fn run_while_flying(
+    sim: &mut SearchlightSim,
+    first: &SearchlightCommand,
+    stop_on: impl Fn(&[Feedback]) -> bool,
+) -> Vec<Vec<Feedback>> {
+    let later = levels_of(first);
+    let mut ticks = Vec::new();
+    for tick in 0..MAX_FLIGHT_TICKS {
+        sim.tick(if tick == 0 { first } else { &later }, DT);
+        let feedback = sim.drain_feedback();
+        let done = stop_on(&feedback) || sim.rounds_in_flight() == 0;
+        ticks.push(feedback);
+        if done {
+            return ticks;
+        }
+    }
+    panic!("a round was still in flight after {MAX_FLIGHT_TICKS} ticks");
+}
+
+/// Ticks `sim` with `command` while a round is in flight and no hit is waiting in its pending
+/// feedback, leaving that feedback undrained.
+///
+/// # Panics
+/// If a round is still in flight after [`MAX_FLIGHT_TICKS`].
+pub(crate) fn fly_on(sim: &mut SearchlightSim, command: &SearchlightCommand) {
+    for _ in 0..MAX_FLIGHT_TICKS {
+        let hit_pending = sim
+            .pending_feedback()
+            .iter()
+            .any(|fb| matches!(fb, Feedback::Hit { .. }));
+        if hit_pending || sim.rounds_in_flight() == 0 {
+            return;
+        }
+        sim.tick(command, DT);
+    }
+    panic!("a round was still in flight after {MAX_FLIGHT_TICKS} ticks");
+}
+
+/// The index in `ticks` of the first tick that reports a hit.
+pub(crate) fn first_hit_tick(ticks: &[Vec<Feedback>]) -> Option<usize> {
+    ticks
+        .iter()
+        .position(|feedback| feedback.iter().any(|fb| matches!(fb, Feedback::Hit { .. })))
+}
+
 /// Tuning with a 3-tick cooldown, 10-tick reload, 30 damage and the given rifle, with
 /// `spares` stowed in order on a rig that has one slot per spare.
 pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
@@ -171,7 +270,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         move_settings: test_move_settings(),
         gravity: 18.0,
         character_body: SHIPPED_BODY,
-        range: 100.0,
+        rounds: BTreeMap::from([(ItemId::new("test_round"), test_ballistics())]),
         damage: 30,
         cooldown_ticks: 3,
         reload_ticks: 10,
@@ -229,6 +328,17 @@ pub(crate) fn arena_with(
     arena_with_controls(boxes, player, enemies, route, &[])
 }
 
+/// Like [`arena_with`] on a floor `side` metres square, centred on the origin.
+pub(crate) fn arena_with_floor(
+    side: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+) -> Arc<Arena> {
+    arena_on(side, boxes, player, enemies, route, &[])
+}
+
 /// Like [`arena_with`], plus one next-wave control per `(min, max)` box in `controls`, in
 /// order, so control `i` is the `i`th box.
 pub(crate) fn arena_with_controls(
@@ -238,7 +348,19 @@ pub(crate) fn arena_with_controls(
     route: &[Vec3],
     controls: &[(Vec3, Vec3)],
 ) -> Arc<Arena> {
-    let floor = (Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 30.0));
+    arena_on(60.0, boxes, player, enemies, route, controls)
+}
+
+fn arena_on(
+    side: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[(Vec3, Vec3)],
+) -> Arc<Arena> {
+    let half = side / 2.0;
+    let floor = (Vec3::new(-half, -1.0, -half), Vec3::new(half, 0.0, half));
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
         .chain(boxes)
         .map(|&(min, max)| box_mesh(min, max))
