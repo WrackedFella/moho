@@ -579,7 +579,7 @@ are fire-and-forget, with no handle, and expire on their own ([10.2](#102-flashe
 - Fade tapers the width linearly over `StreakStyle::fade`; draws are opaque.
 - `advance(dt)` ages effects by frame time, not sim time, so pause and time scale do not slow them.
 - `set_quality(0..=4)` sets the live cap (0/32/64/128/256), shared by all kinds; at the cap
-  `begin_streak` returns an inert handle, lowering keeps live effects, 0 clears them. A game hands the saved
+  `begin_streak` replaces the oldest flash or mark, or returns an inert handle if only streaks are live; lowering keeps live effects, 0 clears them. A game hands the saved
   `effects_quality` pref to it on start and on apply.
 
 ### 10.2 Flashes and marks
@@ -590,7 +590,7 @@ are fire-and-forget, with no handle, and expire on their own ([10.2](#102-flashe
   `MARK_OFFSET`. It holds full size until `fade` before `lifetime`, then shrinks to nothing.
   A `fade` longer than the lifetime starts already shrunk.
 - Both age in `advance(dt)` and are dropped at `lifetime`; draws are unshadowed.
-- At the cap a spawn replaces the oldest flash or mark; if only streaks are live, or quality is
+- At the cap a spawn (of any kind) replaces the oldest flash or mark; if only streaks are live, or quality is
   0, it is refused. A non-finite point, roll or size, a size of zero or less, a zero lifetime or
   (for a mark) a zero or non-finite normal is refused.
 

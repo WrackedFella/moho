@@ -1,5 +1,6 @@
-//! Engine-drawn effects, placed by handle: a game starts one, places it every frame and
-//! ends it; the engine owns its life, fade, cap and unshadowed draw.
+//! Engine-drawn effects: streaks a game starts, places by handle every frame and ends, and
+//! fire-and-forget flashes and marks it only spawns. The engine owns their life, fade,
+//! cap and unshadowed draw.
 
 use crate::WorldMeshes;
 use glam::{Affine3A, Vec3};
@@ -282,9 +283,10 @@ impl Effects {
         }
     }
 
-    /// Store a flash or mark. At the cap the oldest fixed-lifetime effect makes room;
-    /// with none to drop, the spawn is refused.
-    fn spawn(&mut self, effect: Effect) {
+    /// Issue a handle and store `effect` under it. At the cap the oldest fixed-lifetime
+    /// effect makes room; with none to drop, the effect is refused and the handle is
+    /// inert: never stored.
+    fn spawn(&mut self, effect: Effect) -> EffectHandle {
         let handle = self.next_handle();
         if self.store.len() >= self.cap {
             let oldest = self
@@ -293,31 +295,26 @@ impl Effects {
                 .find(|(_, effect)| effect.is_fixed_lifetime())
                 .map(|(handle, _)| *handle);
             let Some(oldest) = oldest else {
-                return;
+                return handle;
             };
             self.store.remove(&oldest);
         }
         self.store.insert(handle, effect);
+        handle
     }
 
-    /// Start a streak. At the quality's cap the handle is inert: never stored, so placing
-    /// or ending it does nothing.
+    /// Start a streak. At the quality's cap the oldest flash or mark makes room; with only
+    /// streaks live the handle is inert: never stored, so placing or ending it does
+    /// nothing.
     pub fn begin_streak(&mut self, style: StreakStyle) -> EffectHandle {
-        let handle = self.next_handle();
-        if self.store.len() < self.cap {
-            self.store.insert(
-                handle,
-                Effect::Streak(Streak {
-                    style,
-                    head: Vec3::ZERO,
-                    heading: None,
-                    placed_this_frame: false,
-                    age: Duration::ZERO,
-                    ended_at: None,
-                }),
-            );
-        }
-        handle
+        self.spawn(Effect::Streak(Streak {
+            style,
+            head: Vec3::ZERO,
+            heading: None,
+            placed_this_frame: false,
+            age: Duration::ZERO,
+            ended_at: None,
+        }))
     }
 
     /// Place the streak's head for this frame. A zero-length heading keeps the last one;
@@ -1871,6 +1868,69 @@ mod tests {
                 assert_near(translation(&drawn[0]), at);
             }
         }
+    }
+
+    #[test]
+    fn a_streak_at_a_cap_full_of_marks_evicts_the_oldest_mark_and_is_stored() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        for i in 0..32_i16 {
+            let at = Vec3::new(f32::from(i), 0.0, 0.0);
+            rig.effects.mark(at, Vec3::Y, 0.0, quick_mark());
+        }
+
+        let streak = rig.effects.begin_streak(style(2.0, 0.1));
+        rig.effects
+            .place_streak(streak, Vec3::new(500.0, 5.0, 0.0), Vec3::X);
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 32);
+        assert_eq!(drawn.len(), 32, "the streak and thirty-one marks");
+        let streaks = drawn
+            .iter()
+            .filter(|d| (x_axis(d).length() - 2.0).abs() < EPS)
+            .count();
+        assert_eq!(streaks, 1, "the streak draws");
+        let marks: Vec<f32> = drawn
+            .iter()
+            .filter(|d| (x_axis(d).length() - 0.2).abs() < EPS)
+            .map(|d| translation(d).x)
+            .collect();
+        assert_eq!(marks.len(), 31);
+        assert!(!marks.contains(&0.0), "the oldest mark went");
+    }
+
+    #[test]
+    fn a_streak_at_a_cap_of_marks_and_one_streak_evicts_a_mark_not_the_streak() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let first = rig.effects.begin_streak(style(2.0, 0.1));
+        for i in 0..31_i16 {
+            let at = Vec3::new(f32::from(i), 0.0, 0.0);
+            rig.effects.mark(at, Vec3::Y, 0.0, quick_mark());
+        }
+        assert_eq!(rig.effects.live(), 32);
+
+        let second = rig.effects.begin_streak(style(2.0, 0.1));
+        rig.effects
+            .place_streak(first, Vec3::new(500.0, 5.0, 0.0), Vec3::X);
+        rig.effects
+            .place_streak(second, Vec3::new(600.0, 5.0, 0.0), Vec3::X);
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 32);
+        let streak_count = drawn
+            .iter()
+            .filter(|d| (x_axis(d).length() - 2.0).abs() < EPS)
+            .count();
+        assert_eq!(streak_count, 2, "both streaks are kept and draw");
+        let marks: Vec<f32> = drawn
+            .iter()
+            .filter(|d| (x_axis(d).length() - 0.2).abs() < EPS)
+            .map(|d| translation(d).x)
+            .collect();
+        assert_eq!(marks.len(), 30);
+        assert!(!marks.contains(&0.0), "the oldest mark went");
     }
 
     #[test]
