@@ -15,9 +15,9 @@ pub struct StaminaTuning {
 pub struct SprintIntent {
     /// The sprint input is held.
     pub held: bool,
-    /// Forward move input; above 0 is forward.
+    /// Forward move input; below 0 is a backward part, which cannot sprint.
     pub forward: f32,
-    /// Sideways move input; any non-zero value is a strafe.
+    /// Sideways move input; with no backward part, a strafe or forward diagonal can sprint.
     pub right: f32,
     /// A lean is held or the body is still leaned.
     pub leaning: bool,
@@ -62,13 +62,14 @@ impl Stamina {
     }
 
     /// Whether the player may sprint this tick, the one predicate over every sprint condition:
-    /// the key is held, the move is straight forward, the player is standing and not leaning,
-    /// `pool` (the resolved pool) is above 0, and stamina allows it.
+    /// the key is held, the move has no backward part and some movement (forward, sideways or a
+    /// forward diagonal), the player is standing and not leaning, `pool` (the resolved pool) is
+    /// above 0, and stamina allows it.
     #[must_use]
     pub fn may_sprint(&self, pool: f32, intent: &SprintIntent) -> bool {
         intent.held
-            && intent.forward > 0.0
-            && intent.right == 0.0
+            && intent.forward >= 0.0
+            && (intent.forward > 0.0 || intent.right != 0.0)
             && !intent.leaning
             && intent.standing
             && pool > 0.0

@@ -3,16 +3,29 @@
 /// The pace of a move on the ground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gait {
+    /// Any move with a backward part.
     Walk,
+    /// The default pace of a move with no backward part.
     Jog,
+    /// A jog with sprint allowed and asked for.
     Sprint,
 }
 
 impl Gait {
-    /// The gait of a move with `forward` and `right` input while `sprinting`.
-    pub fn of(forward: f32, right: f32, sprinting: bool) -> Gait {
-        let _ = (forward, right, sprinting);
-        Gait::Jog
+    /// The gait of a move with `forward` and `right` input (forward positive, right positive)
+    /// while `sprinting`: a negative `forward` is a [`Gait::Walk`] whatever else holds, so
+    /// back-diagonals walk; otherwise `sprinting` makes it a [`Gait::Sprint`] and else a
+    /// [`Gait::Jog`]. `right` does not change the gait. `sprinting` is the already-permitted
+    /// sprint, not the raw key.
+    #[must_use]
+    pub fn of(forward: f32, _right: f32, sprinting: bool) -> Gait {
+        if forward < 0.0 {
+            Gait::Walk
+        } else if sprinting {
+            Gait::Sprint
+        } else {
+            Gait::Jog
+        }
     }
 }
 
@@ -26,9 +39,13 @@ pub struct GaitSpeeds {
 
 impl GaitSpeeds {
     /// The speed of `gait`.
+    #[must_use]
     pub fn speed(self, gait: Gait) -> f32 {
-        let _ = gait;
-        0.0
+        match gait {
+            Gait::Walk => self.walk,
+            Gait::Jog => self.jog,
+            Gait::Sprint => self.sprint,
+        }
     }
 }
 

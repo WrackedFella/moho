@@ -760,7 +760,8 @@ pub struct SearchlightSim {
     world: PhysicsWorld,
     player: CharacterHandle,
     move_settings: MoveSettings,
-    sprint_speed: f32,
+    /// The speed of each gait before load and lean scale it.
+    gait_speeds: GaitSpeeds,
     /// Simulation state.
     stamina: Stamina,
     /// The hull and eye of the player and every target.
@@ -1048,7 +1049,11 @@ impl SearchlightSim {
             world,
             player,
             move_settings: config.move_settings,
-            sprint_speed: config.sprint_speed,
+            gait_speeds: GaitSpeeds {
+                walk: config.backpedal_speed,
+                jog: config.move_settings.max_speed,
+                sprint: config.sprint_speed,
+            },
             stamina: Stamina::full(config.carry.player.baseline(Stat::Stamina)),
             body: config.character_body,
             round_stats: config.rounds.clone(),
@@ -1250,12 +1255,10 @@ impl SearchlightSim {
         movement.yaw_delta = self.capped_turn(movement.yaw_delta, dt);
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
-        let sprinting = self.sprint_permitted(command, pool);
-        let gait = if sprinting {
-            self.sprint_speed
-        } else {
-            self.move_settings.max_speed
-        };
+        let sprinting = self.sprint_permitted(command.sprint, &movement, pool);
+        let gait = self
+            .gait_speeds
+            .speed(Gait::of(movement.forward, movement.right, sprinting));
         let settings = MoveSettings {
             max_speed: gait * sheet.stat(Stat::MovementSpeed),
             ..self.move_settings
@@ -2856,13 +2859,14 @@ impl SearchlightSim {
         self.stamina.current()
     }
 
-    /// Whether this tick's `command` sprints, by the stamina rules over what the command asks and
-    /// whether a lean is held or still blending out, and whether the player stands and wants to.
-    fn sprint_permitted(&self, command: &SearchlightCommand, pool: f32) -> bool {
+    /// Whether this tick sprints, by the stamina rules over the `sprint` key, the `movement` the
+    /// character gets after stance input, whether a lean is held or still blending out, and
+    /// whether the player stands and wants to.
+    fn sprint_permitted(&self, sprint: bool, movement: &CharacterCommand, pool: f32) -> bool {
         let intent = SprintIntent {
-            held: command.sprint,
-            forward: command.movement.forward,
-            right: command.movement.right,
+            held: sprint,
+            forward: movement.forward,
+            right: movement.right,
             leaning: self.leaning_held || self.lean.amount() != 0.0,
             standing: self.stance_input.intent.wants() == Posture::Standing && self.is_standing(),
         };
