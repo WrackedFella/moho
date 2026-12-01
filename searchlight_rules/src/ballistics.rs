@@ -36,23 +36,31 @@ pub struct Flight {
 impl Flight {
     /// A round leaving `origin` along `direction` (need not be normalised) at the muzzle
     /// velocity of `ballistics`.
-    pub fn fired(origin: Vec3, _direction: Vec3, _ballistics: &Ballistics) -> Self {
+    pub fn fired(origin: Vec3, direction: Vec3, ballistics: &Ballistics) -> Self {
         Self {
             position: origin,
-            velocity: Vec3::ZERO,
+            velocity: direction.normalize_or_zero() * ballistics.muzzle_velocity,
         }
     }
 
     /// The flight `dt` seconds on, under `gravity` m/s² downward.
+    ///
+    /// Drag takes a fraction of the velocity per second but never reverses it, and only
+    /// correctly rounded IEEE operations are used, so a replay is exact on one platform.
     #[must_use]
-    pub fn step(&self, _ballistics: &Ballistics, _gravity: f32, _dt: f32) -> Flight {
-        *self
+    pub fn step(&self, ballistics: &Ballistics, gravity: f32, dt: f32) -> Flight {
+        let kept = (1.0 - ballistics.drag * dt).max(0.0);
+        let velocity = self.velocity * kept - Vec3::Y * gravity * dt;
+        Flight {
+            position: self.position + velocity * dt,
+            velocity,
+        }
     }
 
     /// Whether the round has slowed to [`MIN_SPEED`] or below.
     #[must_use]
     pub fn is_spent(&self) -> bool {
-        false
+        self.velocity.length() <= MIN_SPEED
     }
 }
 
@@ -72,8 +80,15 @@ pub enum GravityScaleError {
 }
 
 /// How many times standard gravity pulls rounds; 1 by default, 0 for none.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "f32", into = "f32")]
 pub struct GravityScale(f32);
+
+impl Default for GravityScale {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
 
 impl GravityScale {
     /// A scale of `scale`.
@@ -82,13 +97,35 @@ impl GravityScale {
     ///
     /// [`GravityScaleError`] for a negative, non-finite or too large `scale`.
     pub fn new(scale: f32) -> Result<Self, GravityScaleError> {
-        Ok(Self(scale))
+        if !scale.is_finite() {
+            Err(GravityScaleError::NotFinite)
+        } else if scale < 0.0 {
+            Err(GravityScaleError::Negative)
+        } else if scale > MAX_GRAVITY_SCALE {
+            Err(GravityScaleError::TooLarge)
+        } else {
+            Ok(Self(scale))
+        }
     }
 
     /// The downward acceleration this scale gives a round, in m/s².
     #[must_use]
     pub fn gravity(self) -> f32 {
-        0.0
+        STANDARD_GRAVITY * self.0
+    }
+}
+
+impl TryFrom<f32> for GravityScale {
+    type Error = GravityScaleError;
+
+    fn try_from(scale: f32) -> Result<Self, Self::Error> {
+        Self::new(scale)
+    }
+}
+
+impl From<GravityScale> for f32 {
+    fn from(scale: GravityScale) -> Self {
+        scale.0
     }
 }
 
@@ -103,23 +140,30 @@ pub struct FlightBounds {
 
 impl FlightBounds {
     /// The smallest box holding every one of `points`, grown by `margin` metres on every side.
-    pub fn around(_points: impl IntoIterator<Item = Vec3>, _margin: f32) -> Self {
+    ///
+    /// With no points the box is the origin grown by `margin`.
+    pub fn around(points: impl IntoIterator<Item = Vec3>, margin: f32) -> Self {
+        let mut points = points.into_iter();
+        let first = points.next().unwrap_or(Vec3::ZERO);
+        let (min, max) = points.fold((first, first), |(min, max), point| {
+            (min.min(point), max.max(point))
+        });
         Self {
-            min: Vec3::ZERO,
-            max: Vec3::ZERO,
+            min: min - Vec3::splat(margin),
+            max: max + Vec3::splat(margin),
         }
     }
 
     /// Whether `point` is inside the box or on a face of it.
     #[must_use]
-    pub fn contains(&self, _point: Vec3) -> bool {
-        false
+    pub fn contains(&self, point: Vec3) -> bool {
+        point.cmpge(self.min).all() && point.cmple(self.max).all()
     }
 
     /// The length of the box's diagonal, in metres: a ray this long crosses the whole box.
     #[must_use]
     pub fn reach(&self) -> f32 {
-        0.0
+        (self.max - self.min).length()
     }
 }
 

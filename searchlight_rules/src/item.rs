@@ -1,5 +1,6 @@
 //! Items defined in data: one model for weapons, magazines, rounds, rigs and tools.
 
+use crate::ballistics::MIN_SPEED;
 use crate::weapon::RifleDef;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -95,16 +96,61 @@ pub enum Lifecycle {
 
 /// The round section of an item definition.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "RawRoundSpec")]
 pub struct RoundSpec {
     /// Caliber of the round.
     pub caliber: Caliber,
     /// Speed at the muzzle, in m/s; above [`crate::MIN_SPEED`].
-    #[serde(default)]
     pub muzzle_velocity: f32,
     /// Fraction of the velocity lost per second, in 1/s; not negative.
-    #[serde(default)]
     pub drag: f32,
+}
+
+/// Why a round section was refused.
+#[derive(Debug, Clone, PartialEq, Error)]
+#[non_exhaustive]
+pub enum RoundSpecError {
+    /// The muzzle velocity is not a number above the minimum speed.
+    #[error("muzzle_velocity must be above {min} m/s, got {got}", min = MIN_SPEED)]
+    MuzzleVelocity {
+        /// The value given.
+        got: f32,
+    },
+    /// The drag is negative or not a number.
+    #[error("drag must be 0 or more and finite, got {got}")]
+    Drag {
+        /// The value given.
+        got: f32,
+    },
+}
+
+/// Unvalidated wire form of a [`RoundSpec`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRoundSpec {
+    caliber: Caliber,
+    muzzle_velocity: f32,
+    drag: f32,
+}
+
+impl TryFrom<RawRoundSpec> for RoundSpec {
+    type Error = RoundSpecError;
+
+    fn try_from(raw: RawRoundSpec) -> Result<Self, Self::Error> {
+        if !(raw.muzzle_velocity.is_finite() && raw.muzzle_velocity > MIN_SPEED) {
+            return Err(RoundSpecError::MuzzleVelocity {
+                got: raw.muzzle_velocity,
+            });
+        }
+        if !(raw.drag.is_finite() && raw.drag >= 0.0) {
+            return Err(RoundSpecError::Drag { got: raw.drag });
+        }
+        Ok(Self {
+            caliber: raw.caliber,
+            muzzle_velocity: raw.muzzle_velocity,
+            drag: raw.drag,
+        })
+    }
 }
 
 /// The magazine section of an item definition.

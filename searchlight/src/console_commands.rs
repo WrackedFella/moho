@@ -35,13 +35,37 @@ pub enum SimpleArg {
 }
 
 /// Parses `simple [0|1]`; no argument toggles.
-pub fn parse_simple(_args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    Err("simple is not built".to_owned())
+pub fn parse_simple(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        [] => Ok((ConsoleCommand::Simple(SimpleArg::Toggle), String::new())),
+        ["1"] => Ok((
+            ConsoleCommand::Simple(SimpleArg::Set(true)),
+            "Simple: on".to_owned(),
+        )),
+        ["0"] => Ok((
+            ConsoleCommand::Simple(SimpleArg::Set(false)),
+            "Simple: off".to_owned(),
+        )),
+        _ => Err("Usage: simple [0|1]".to_owned()),
+    }
 }
 
 /// Parses `round_gravity <scale>`; the scale is not negative and at most 1000.
-pub fn parse_round_gravity(_args: &[&str]) -> Result<(ConsoleCommand, String), String> {
-    Err("round_gravity is not built".to_owned())
+pub fn parse_round_gravity(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    let usage = || "Usage: round_gravity <scale>".to_owned();
+    let [text] = args else {
+        return Err(usage());
+    };
+    text.parse::<f32>()
+        .ok()
+        .and_then(|scale| GravityScale::new(scale).ok())
+        .map(|scale| {
+            (
+                ConsoleCommand::RoundGravity(scale),
+                format!("Round gravity: {text}"),
+            )
+        })
+        .ok_or_else(usage)
 }
 
 /// Parses `tgm [0|1]`; no argument toggles.

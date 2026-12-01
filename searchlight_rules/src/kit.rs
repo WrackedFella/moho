@@ -171,10 +171,25 @@ impl KitDef {
                     magazines: self.magazines.len(),
                 })?;
         }
+        let rounds = std::iter::once(&self.loaded)
+            .chain(&self.magazines)
+            .map(|entry| {
+                let ItemKind::Round(spec) = &find(&entry.round)?.kind else {
+                    return Err(wrong(&entry.round, "round"));
+                };
+                Ok((
+                    entry.round.clone(),
+                    Ballistics {
+                        muzzle_velocity: spec.muzzle_velocity,
+                        drag: spec.drag,
+                    },
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>, KitError>>()?;
         Ok(Kit {
             weapon: weapon.clone(),
             loadout: Loadout::new(rifle, rig),
-            rounds: BTreeMap::new(),
+            rounds,
         })
     }
 }
