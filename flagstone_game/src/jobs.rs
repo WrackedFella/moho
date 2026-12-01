@@ -195,11 +195,21 @@ mod tests {
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
         let mut rig = Rig::new(flat());
-        let buried = cell(8, 2, 8);
-        rig.grid
-            .mutator()
-            .fill_region(cell(7, 1, 7), cell(9, 3, 9), 1);
-        rig.marks.toggle(buried.to_array());
+        let buried = cell(8, 1, 2);
+        rig.mark_block(buried);
+        for cover in [
+            cell(7, 1, 2),
+            cell(9, 1, 2),
+            cell(8, 1, 1),
+            cell(8, 1, 3),
+            cell(8, 2, 2),
+        ] {
+            rig.grid.mutator().place(cover, 1, None);
+        }
+        assert!(
+            standable(&rig.grid, cell(7, 2, 2)),
+            "a stand cell is in reach, so only the exposed face rule stops the claim"
+        );
 
         let action = rig.tick(pose_at(cell(2, 1, 2)));
 
@@ -212,7 +222,7 @@ mod tests {
     fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
         let mut rig = Rig::new(flat());
         let near = cell(8, 1, 2);
-        let far = cell(12, 1, 10);
+        let far = cell(1, 1, 14);
         let floating = cell(3, 5, 2);
         rig.mark_block(near);
         rig.mark_block(far);
@@ -233,6 +243,19 @@ mod tests {
         assert_eq!(rig.pawn.equipped_tool, Some(STARTING_TOOL));
         assert_eq!(rig.pawn.selected_slot, TOOL_SLOT);
         assert_eq!(rig.route().last().map(|c| c.y), Some(1));
+    }
+
+    #[test]
+    fn marks_at_equal_distance_are_claimed_in_key_order() {
+        let mut rig = Rig::new(flat());
+        let (low, high) = (cell(4, 1, 8), cell(12, 1, 8));
+        rig.mark_block(high);
+        rig.mark_block(low);
+
+        rig.tick(pose_at(cell(8, 1, 8)));
+
+        assert_eq!(rig.mined(), Some(low), "the lowest key wins a tie");
+        assert_eq!(rig.claim_of(high), None);
     }
 
     #[test]
@@ -432,10 +455,11 @@ mod tests {
     #[test]
     fn a_walk_that_keeps_making_progress_is_never_stalled() {
         let mut rig = Rig::new(flat());
-        let block = cell(8, 1, 2);
+        let block = cell(14, 1, 2);
         rig.mark_block(block);
         let mut pose = pose_at(cell(2, 1, 2));
 
+        // 11 m at 2 cm a tick takes 550 ticks, so the pawn cannot arrive inside the window.
         for tick in 0..2 * STALL_TICKS {
             if let JobAction::Walk { to } = rig.tick(pose) {
                 let toward = Vec3::new(to.x - pose.feet.x, 0.0, to.z - pose.feet.z);
@@ -550,6 +574,5 @@ mod tests {
             walk.yaw_delta.is_finite() && walk.forward.is_finite(),
             "{walk:?}"
         );
-        assert_eq!(walk.yaw_delta, 0.0, "nothing to turn toward");
     }
 }

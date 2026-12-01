@@ -401,4 +401,18 @@ mod tests {
         assert!(outcome.is_none());
         assert!(grid.material_at(pos).is_some());
     }
+
+    #[test]
+    fn dig_honours_the_reach_it_is_given_not_the_mining_reach() {
+        let mut grid = VoxelGrid::new(16);
+        let pos = BlockPos::new(0, 0, 12);
+        grid.mutator().place(pos, 1, Some(7));
+        let mut pawn = Pawn::default();
+
+        let outcome = pawn.dig(&mut grid, Vec3::new(0.5, 0.5, 0.0), Vec3::Z, 13.0);
+
+        let outcome = outcome.expect("12 m is inside a reach of 13");
+        assert_eq!(outcome.block_pos, pos);
+        assert!(grid.material_at(pos).is_none());
+    }
 }

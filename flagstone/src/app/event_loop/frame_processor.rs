@@ -1253,12 +1253,23 @@ mod tests {
     /// Fifteen seconds: time for the pawn to turn, walk across the ground and dig.
     const JOB_TICKS: u32 = 900;
 
+    /// The pawn's feet are within one column of `block` in x and z: it walked up to it.
+    fn assert_stands_beside(app: &App, block: [i32; 3]) {
+        let feet = fixture::feet(app);
+        assert!(
+            (feet.x.floor() as i32 - block[0]).abs() <= 1
+                && (feet.z.floor() as i32 - block[2]).abs() <= 1,
+            "the pawn is at {feet}, not beside {block:?}"
+        );
+    }
+
     #[test]
     fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
         let mut app = colony_app(false, NEAR_BLOCK, Some(ORE));
 
         run(&mut app, JOB_TICKS);
 
+        assert_stands_beside(&app, NEAR_BLOCK);
         assert!(!is_solid(&app, NEAR_BLOCK), "the block is removed");
         assert!(!app.colony.marks.contains(NEAR_BLOCK), "the marker is gone");
         assert_eq!(app.colony.stock.count(ORE), 1);
@@ -1274,6 +1285,7 @@ mod tests {
 
         run(&mut app, JOB_TICKS);
 
+        assert_stands_beside(&app, NEAR_BLOCK);
         assert!(!is_solid(&app, NEAR_BLOCK), "the block is removed");
         assert!(!app.colony.marks.contains(NEAR_BLOCK), "the marker is gone");
         assert!(app.colony.stock.is_empty(), "a plain block yields nothing");
