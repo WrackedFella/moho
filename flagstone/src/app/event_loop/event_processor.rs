@@ -1810,20 +1810,20 @@ mod tests {
     }
 
     #[test]
-    fn a_removal_publishes_the_block_and_remeshes_the_chunks_it_touches() {
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
         let app = App::headless();
         let _ = published_world_events(&app);
-        let edge = flagstone_voxel::BlockPos::new(16, 70, 3);
+        let _ = app.audio_event_rx.try_iter().count();
+        let block = flagstone_voxel::BlockPos::new(16, 70, 3);
 
-        publish_removal(
-            &app.event_bus,
-            16,
-            &dug_block(edge),
-            BlockChangeReason::Explosion,
-        );
+        publish_pawn_dig(&app.event_bus, 16, &dug_block(block));
 
         let (removed, dirty) = published_world_events(&app);
-        assert_eq!(removed, vec![(edge, 1, BlockChangeReason::Explosion)]);
+        assert_eq!(
+            removed,
+            vec![(block, 1, BlockChangeReason::Player)],
+            "a pawn digs on the player's orders"
+        );
         let chunks: HashSet<glam::IVec3> = dirty.iter().map(|&(chunk, _, _)| chunk).collect();
         let expected: HashSet<glam::IVec3> = [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
             .into_iter()
@@ -1837,25 +1837,6 @@ mod tests {
                 .iter()
                 .all(|&(_, terrain, structure)| terrain && structure),
             "{dirty:?}"
-        );
-    }
-
-    #[test]
-    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
-        let app = App::headless();
-        let _ = published_world_events(&app);
-        let _ = app.audio_event_rx.try_iter().count();
-        let block = flagstone_voxel::BlockPos::new(8, 72, 8);
-
-        publish_pawn_dig(&app.event_bus, 16, &dug_block(block));
-
-        let (removed, dirty) = published_world_events(&app);
-        assert_eq!(removed.len(), 1, "{removed:?}");
-        assert_eq!((removed[0].0, removed[0].1), (block, 1));
-        assert_eq!(
-            dirty.iter().map(|&(chunk, _, _)| chunk).collect::<Vec<_>>(),
-            [glam::IVec3::new(0, 4, 0)],
-            "the chunk remeshes"
         );
         let cues: Vec<_> = app.audio_event_rx.try_iter().collect();
         let [
@@ -1871,7 +1852,7 @@ mod tests {
         assert_eq!(std::path::Path::new(path), asset("dig.wav").as_path());
         assert!(*volume > 0.0, "audible: {volume}");
         assert!(
-            position.distance(glam::Vec3::new(8.5, 72.5, 8.5)) < 1e-4,
+            position.distance(glam::Vec3::new(16.5, 70.5, 3.5)) < 1e-4,
             "the cue sounds at the block's centre: {position}"
         );
     }

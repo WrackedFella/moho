@@ -178,18 +178,42 @@ mod tests {
 
     #[test]
     fn a_two_block_wall_blocks_the_route() {
-        let mut grid = floor(12);
-        fill(&mut grid, 5..6, 1..3, 0..12);
+        let mut wall = floor(12);
+        fill(&mut wall, 5..6, 1..3, 0..12);
+        let mut enclosed = floor(16);
+        for dx in -2..=2_i32 {
+            for dz in -2..=2_i32 {
+                if dx.abs().max(dz.abs()) == 2 {
+                    fill(&mut enclosed, 8 + dx..9 + dx, 1..3, 8 + dz..9 + dz);
+                }
+            }
+        }
+        let cases = [
+            (
+                "a wall across the ground",
+                wall,
+                cell(2, 1, 2),
+                cell(8, 1, 2),
+            ),
+            (
+                "a goal ringed by wall",
+                enclosed,
+                cell(1, 1, 1),
+                cell(8, 1, 8),
+            ),
+        ];
 
-        let path = route(
-            &grid,
-            cell(2, 1, 2),
-            to(8, 1, 2),
-            cell(8, 1, 2),
-            ROUTE_NODE_BUDGET,
-        );
+        for (name, grid, start, goal) in cases {
+            let path = route(
+                &grid,
+                start,
+                to(goal.x, goal.y, goal.z),
+                goal,
+                ROUTE_NODE_BUDGET,
+            );
 
-        assert_eq!(path, None);
+            assert_eq!(path, None, "{name}");
+        }
     }
 
     #[test]
@@ -220,28 +244,6 @@ mod tests {
             blocked, None,
             "no fourth cell of air above the feet to climb into"
         );
-    }
-
-    #[test]
-    fn an_enclosed_goal_has_no_route() {
-        let mut grid = floor(16);
-        for dx in -2..=2_i32 {
-            for dz in -2..=2_i32 {
-                if dx.abs().max(dz.abs()) == 2 {
-                    fill(&mut grid, 8 + dx..9 + dx, 1..3, 8 + dz..9 + dz);
-                }
-            }
-        }
-
-        let path = route(
-            &grid,
-            cell(1, 1, 1),
-            to(8, 1, 8),
-            cell(8, 1, 8),
-            ROUTE_NODE_BUDGET,
-        );
-
-        assert_eq!(path, None);
     }
 
     #[test]
@@ -299,14 +301,15 @@ mod tests {
 
     #[test]
     fn the_nearest_of_several_goals_wins() {
-        let grid = floor(16);
-        let goals = [cell(10, 1, 2), cell(5, 1, 2)];
+        let mut grid = floor(16);
+        fill(&mut grid, 6..7, 1..2, 2..3);
+        let goals = [cell(5, 1, 2), cell(7, 1, 2)];
 
         let path = route(
             &grid,
             cell(2, 1, 2),
             |c| goals.contains(&c),
-            cell(5, 1, 2),
+            cell(6, 1, 2),
             ROUTE_NODE_BUDGET,
         );
 

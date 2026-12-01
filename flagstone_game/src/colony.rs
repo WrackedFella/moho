@@ -188,23 +188,6 @@ mod tests {
     }
 
     #[test]
-    fn stock_grows_by_the_yield() {
-        let mut colony = Colony::default();
-        let ore = crate::inventory::ResourceYield {
-            resource_id: 7,
-            amount: 1,
-        };
-
-        colony.stock.add(ore.resource_id, ore.amount);
-        colony.stock.add(ore.resource_id, ore.amount);
-        colony.stock.add(2, 5);
-
-        assert_eq!(colony.stock.count(7), 2);
-        assert_eq!(colony.stock.count(2), 5);
-        assert_eq!(colony.stock.count(1), 0);
-    }
-
-    #[test]
     fn claim_and_release_round_trip() {
         let mut marks = MineMarks::default();
         marks.toggle([3, 4, 5]);

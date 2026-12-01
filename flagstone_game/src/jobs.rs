@@ -211,19 +211,19 @@ mod tests {
 
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
-        let mut grid = floor(16);
-        for x in 6..=10 {
-            for y in 1..=3 {
-                for z in 6..=10 {
+        let mut grid = VoxelGrid::new(16);
+        for x in 0..16 {
+            for y in 0..=2 {
+                for z in 0..16 {
                     place(&mut grid, cell(x, y, z));
                 }
             }
         }
-        let buried = [8, 2, 8];
+        let buried = [8, 1, 8];
         let mut marks = marked(&[buried]);
         let mut pawn = Pawn::default();
 
-        let action = step(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
+        let action = step(&mut pawn, ME, standing_in(cell(2, 3, 2)), &mut marks, &grid);
 
         assert_eq!(action, JobAction::Wait);
         assert_eq!(pawn.job, Job::Idle);
@@ -234,7 +234,8 @@ mod tests {
     fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
         let mut grid = floor(16);
         let near = pillar(&mut grid, 6, 2);
-        let far = pillar(&mut grid, 12, 12);
+        let far = pillar(&mut grid, 1, 14);
+        assert!(far < near, "the far mark has the smaller key");
         let mut marks = marked(&[far, near]);
         let mut pawn = Pawn::default();
         pawn.select_slot(3);
@@ -265,6 +266,20 @@ mod tests {
     }
 
     #[test]
+    fn equally_near_marks_go_to_the_lower_key() {
+        let mut grid = floor(16);
+        let lower = pillar(&mut grid, 4, 2);
+        let higher = pillar(&mut grid, 12, 2);
+        let mut marks = marked(&[higher, lower]);
+        let mut pawn = Pawn::default();
+
+        step(&mut pawn, ME, standing_in(cell(8, 1, 2)), &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, lower), Some(ME));
+        assert_eq!(claimed_by(&marks, higher), None);
+    }
+
+    #[test]
     fn an_unroutable_nearer_mark_is_skipped_for_a_reachable_one() {
         let mut grid = floor(24);
         let walled = walled_pillar(&mut grid, 8, 8);
@@ -285,18 +300,34 @@ mod tests {
         let walled =
             [(7, 7), (7, 15), (15, 7), (15, 15)].map(|(x, z)| walled_pillar(&mut grid, x, z));
         let open = pillar(&mut grid, 28, 28);
-        let mut marks = marked(&[walled[0], walled[1], walled[2], walled[3], open]);
-        let mut pawn = Pawn::default();
 
-        let action = step(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
-
-        assert_eq!(
-            action,
-            JobAction::Wait,
-            "four routes failed, the fifth waits"
+        let mut three_then_open = marked(&[walled[0], walled[1], walled[2], open]);
+        let mut early = Pawn::default();
+        let found = step(
+            &mut early,
+            ME,
+            standing_in(cell(2, 1, 2)),
+            &mut three_then_open,
+            &grid,
         );
-        assert_eq!(pawn.job, Job::Idle);
-        assert_eq!(claimed_by(&marks, open), None);
+        let mut four_then_open = marked(&[walled[0], walled[1], walled[2], walled[3], open]);
+        let mut late = Pawn::default();
+        let starved = step(
+            &mut late,
+            ME,
+            standing_in(cell(2, 1, 2)),
+            &mut four_then_open,
+            &grid,
+        );
+
+        assert!(
+            matches!(found, JobAction::Walk { .. }),
+            "the fourth route is still tried: {found:?}"
+        );
+        assert_eq!(claimed_by(&three_then_open, open), Some(ME));
+        assert_eq!(starved, JobAction::Wait, "the fifth route waits a tick");
+        assert_eq!(late.job, Job::Idle);
+        assert_eq!(claimed_by(&four_then_open, open), None);
     }
 
     #[test]
@@ -353,36 +384,30 @@ mod tests {
 
     #[test]
     fn a_cancelled_mark_releases_the_pawn_mid_walk() {
-        let mut grid = floor(16);
-        let block = pillar(&mut grid, 12, 2);
-        let mut marks = marked(&[block]);
-        let mut pawn = Pawn::default();
-        let first = step(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
-        assert!(matches!(first, JobAction::Walk { .. }), "{first:?}");
-        marks.toggle(block);
+        type Vanish = fn(&mut MineMarks, &mut VoxelGrid, [i32; 3]);
+        let cancelled: Vanish = |marks, _, block| {
+            marks.toggle(block);
+        };
+        let dug_by_another: Vanish = |marks, grid, block| {
+            grid.mutator().remove(cell(block[0], block[1], block[2]));
+            marks.block_removed(block);
+        };
 
-        let action = step(&mut pawn, ME, standing_in(cell(3, 1, 2)), &mut marks, &grid);
+        for (name, vanish) in [("cancelled", cancelled), ("dug by another", dug_by_another)] {
+            let mut grid = floor(16);
+            let block = pillar(&mut grid, 12, 2);
+            let mut marks = marked(&[block]);
+            let mut pawn = Pawn::default();
+            let first = step(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
+            assert!(matches!(first, JobAction::Walk { .. }), "{name}: {first:?}");
+            vanish(&mut marks, &mut grid, block);
 
-        assert_eq!(action, JobAction::Wait, "the pawn stops walking");
-        assert_eq!(pawn.job, Job::Idle);
-        assert!(!marks.contains(block), "the cancelled mark stays cancelled");
-    }
+            let action = step(&mut pawn, ME, standing_in(cell(3, 1, 2)), &mut marks, &grid);
 
-    #[test]
-    fn a_mark_dug_by_another_pawn_releases_the_claim() {
-        let mut grid = floor(16);
-        let block = pillar(&mut grid, 12, 2);
-        let mut marks = marked(&[block]);
-        let mut pawn = Pawn::default();
-        step(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
-        grid.mutator().remove(cell(12, 1, 2));
-        marks.block_removed(block);
-
-        let action = step(&mut pawn, ME, standing_in(cell(4, 1, 2)), &mut marks, &grid);
-
-        assert_eq!(action, JobAction::Wait);
-        assert_eq!(pawn.job, Job::Idle);
-        assert_eq!(marks.iter().count(), 0);
+            assert_eq!(action, JobAction::Wait, "{name}: the pawn stops walking");
+            assert_eq!(pawn.job, Job::Idle, "{name}");
+            assert!(!marks.contains(block), "{name}: the mark stays gone");
+        }
     }
 
     #[test]
@@ -439,18 +464,14 @@ mod tests {
         let mut pose = standing_in(cell(2, 1, 2));
         let mut ticks = 0;
 
-        // A slow walker: each waypoint takes most of the stall window to reach.
+        // A slow walker: 0.005 m a tick, so every waypoint takes more than the stall window.
         let dug = loop {
             ticks += 1;
             match step(&mut pawn, ME, pose, &mut marks, &grid) {
                 JobAction::Walk { to } => {
-                    if ticks % (STALL_TICKS - 20) == 0 {
-                        pose = arrived_at(&pawn, to);
-                    } else {
-                        let toward = (to - pose.feet) * 0.02;
-                        pose.feet += Vec3::new(toward.x, 0.0, toward.z);
-                        pose.eye = pose.feet + Vec3::Y * EYE;
-                    }
+                    let toward = Vec3::new(to.x - pose.feet.x, 0.0, to.z - pose.feet.z);
+                    pose.feet += toward.normalize_or_zero() * 0.005;
+                    pose.eye = pose.feet + Vec3::Y * EYE;
                 }
                 JobAction::Dig { block, .. } => break block,
                 JobAction::Wait => {
@@ -461,6 +482,38 @@ mod tests {
         };
 
         assert_eq!(dug, cell(12, 1, 2));
+        assert!(
+            ticks > 3 * STALL_TICKS,
+            "each waypoint took longer than the stall window: {ticks} ticks"
+        );
+    }
+
+    #[test]
+    fn a_waypoint_counts_as_reached_inside_the_arrive_radius_only() {
+        let first_action = |distance: f32| {
+            let mut grid = floor(16);
+            let block = pillar(&mut grid, 12, 2);
+            let mut marks = marked(&[block]);
+            let mut pawn = Pawn::default();
+            step(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
+            let near_the_waypoint = pose_at(3.5 - distance, 1.0, 2.5, 0.0);
+            step(&mut pawn, ME, near_the_waypoint, &mut marks, &grid)
+        };
+
+        let inside = first_action(0.3);
+        let outside = first_action(0.4);
+
+        let JobAction::Walk { to: onward } = inside else {
+            panic!("{inside:?}");
+        };
+        let JobAction::Walk { to: same } = outside else {
+            panic!("{outside:?}");
+        };
+        assert!(
+            (onward.x - 4.5).abs() < 1e-4,
+            "0.3 m away has arrived: {onward:?}"
+        );
+        assert!((same.x - 3.5).abs() < 1e-4, "0.4 m away has not: {same:?}");
     }
 
     #[test]
@@ -562,9 +615,17 @@ mod tests {
         let off_by_30 = steer_from_yaw(0.0, Vec3::new(5.0, 1.0, 5.0 * 3.0_f32.sqrt()));
         let off_by_90 = steer_from_yaw(0.0, Vec3::new(10.0, 1.0, 0.0));
         let behind = steer_from_yaw(0.0, Vec3::new(0.0, 1.0, -10.0));
+        let at = |degrees: f32| {
+            let angle = degrees.to_radians();
+            steer_from_yaw(0.0, Vec3::new(10.0 * angle.sin(), 1.0, 10.0 * angle.cos()))
+        };
 
         assert_eq!(straight.forward, 1.0);
         assert_eq!(off_by_30.forward, 1.0);
+        assert_eq!(at(55.0).forward, 1.0, "inside the 60 degree cone");
+        assert_eq!(at(65.0).forward, 0.0, "outside the cone, turns in place");
+        assert_eq!(at(-55.0).forward, 1.0, "the cone is symmetric");
+        assert_eq!(at(-65.0).forward, 0.0);
         assert_eq!(off_by_90.forward, 0.0, "turns in place");
         assert_eq!(behind.forward, 0.0, "turns in place");
         assert!(

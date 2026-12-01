@@ -1277,42 +1277,83 @@ mod tests {
     #[test]
     fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
         let block = [6, 1, 2];
-        let mut app = marked_block_world(block, Some(ORE));
-        let start = world::pawn_state(&app).position;
-        assert_eq!(marker_fills(&mut app), 1, "the mark shows a marker");
 
-        let ran = world::run_until(&mut app, 600, |app| !world::is_solid(app, block));
+        for (resource, gain) in [(Some(ORE), 1), (None, 0)] {
+            let mut app = marked_block_world(block, resource);
+            let start = world::pawn_state(&app).position;
+            assert_eq!(marker_fills(&mut app), 1, "{resource:?}: the mark shows");
+            let _ = app.audio_event_rx.try_iter().count();
 
-        assert!(ran.is_some(), "the pawn never removed the block");
-        let end = world::pawn_state(&app).position;
-        assert!(
-            horizontal(start, end) > 1.0,
-            "the pawn walked to the block: {start} to {end}"
-        );
-        assert!(!app.colony.marks.contains(block), "the mark is gone");
-        assert_eq!(marker_fills(&mut app), 0, "and its marker");
-        assert_eq!(app.colony.stock.count(ORE), 1);
-        assert!(
-            app.pawn.inventory.is_empty(),
-            "a pawn job feeds the colony, not the pawn's own inventory"
-        );
-        world::run_until(&mut app, 120, |_| false);
-        assert_eq!(app.colony.stock.count(ORE), 1, "one block, one yield");
+            let ran = world::run_until(&mut app, 600, |app| !world::is_solid(app, block));
+
+            assert!(ran.is_some(), "{resource:?}: the block was never removed");
+            let end = world::pawn_state(&app).position;
+            assert!(
+                horizontal(start, end) > 1.0,
+                "{resource:?}: the pawn walked to the block: {start} to {end}"
+            );
+            assert!(!app.colony.marks.contains(block), "{resource:?}: mark gone");
+            assert_eq!(marker_fills(&mut app), 0, "{resource:?}: marker gone");
+            assert_eq!(app.colony.stock.count(ORE), gain, "{resource:?}");
+            assert_eq!(
+                app.colony.stock.iter().map(|(_, n)| n).sum::<u32>(),
+                gain,
+                "{resource:?}: nothing else was stocked"
+            );
+            assert!(
+                app.pawn.inventory.is_empty(),
+                "{resource:?}: a pawn job feeds the colony, not the pawn's own inventory"
+            );
+            world::run_until(&mut app, 120, |_| false);
+            assert_eq!(app.colony.stock.count(ORE), gain, "one block, one yield");
+            if resource.is_some() {
+                let cues: Vec<_> = app
+                    .audio_event_rx
+                    .try_iter()
+                    .filter_map(|event| match event {
+                        moho_core::events::AudioEvent::PlaySoundAt { path, position, .. } => {
+                            Some((path, position))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let dig =
+                    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav");
+                assert_eq!(cues.len(), 1, "one dig cue: {cues:?}");
+                assert_eq!(std::path::Path::new(&cues[0].0), dig.as_path());
+                assert!(
+                    cues[0].1.distance(centre_of(block)) < 1e-4,
+                    "the cue sounds at the block: {:?}",
+                    cues[0].1
+                );
+            }
+        }
     }
 
     #[test]
-    fn a_plain_block_is_dug_and_the_stock_is_unchanged() {
-        let block = [6, 1, 2];
-        let mut app = marked_block_world(block, None);
-        assert_eq!(marker_fills(&mut app), 1, "the mark shows a marker");
+    fn a_possessed_pawn_mining_by_hand_fills_its_own_inventory_not_the_colony() {
+        let mut app = world::world(|grid| {
+            for x in 2..=6 {
+                for y in 68..=72 {
+                    for z in 1..=3 {
+                        grid.mutator().place(BlockPos::new(x, y, z), 1, Some(ORE));
+                    }
+                }
+            }
+        });
+        app.simulation
+            .set_camera_mode(flagstone_game::controller::CameraMode::FirstPerson);
+        app.pawn.select_slot(flagstone_game::pawn::TOOL_SLOT);
+        app.camera.0 = glam::Mat4::from_translation(Vec3::new(4.5, 70.5, 6.5)).inverse();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.input.unconsumed_rx = Some(rx);
+        tx.send(crate::input_event::InputEvent::MineRequested)
+            .expect("the receiver is alive");
 
-        let ran = world::run_until(&mut app, 600, |app| !world::is_solid(app, block));
+        crate::app::event_loop::EventProcessor::new().process_input_events(&mut app);
 
-        assert!(ran.is_some(), "the pawn never removed the block");
-        assert!(!app.colony.marks.contains(block), "the mark is gone");
-        assert_eq!(marker_fills(&mut app), 0, "and its marker");
-        assert!(app.colony.stock.is_empty(), "plain blocks yield nothing");
-        assert!(app.pawn.inventory.is_empty());
+        assert_eq!(app.pawn.inventory.count(ORE), 1);
+        assert!(app.colony.stock.is_empty(), "hand mining is not a job");
     }
 
     #[test]
