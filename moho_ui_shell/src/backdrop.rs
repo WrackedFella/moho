@@ -47,7 +47,7 @@ pub(crate) fn paint_screen(
     texts: &[ScreenText],
     rows: &[Rect],
     cells: &[CellPaint],
-    _tooltips: &[TooltipPaint],
+    tooltips: &[TooltipPaint],
     bar: &[CellPaint],
 ) {
     let painter = ctx.layer_painter(crate::text::screen_layer());
@@ -71,6 +71,12 @@ pub(crate) fn paint_screen(
     }
     for cell in cells {
         paint_cell(&painter, cell);
+    }
+    for tooltip in tooltips {
+        let rect = egui::Rect::from_min_max(tooltip.panel.min.into(), tooltip.panel.max.into());
+        let fill = color_of(palette, PaintRole::TooltipPanel);
+        painter.rect_filled(rect, PANEL_ROUNDING, fill);
+        crate::text::paint(ctx, &tooltip.texts);
     }
     // The panel's top stops at the band the screens keep clear, so it never covers their content;
     // the boxes themselves always stay inside it.

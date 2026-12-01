@@ -1,8 +1,9 @@
 //! Tooltips: what the shell shows beside a focused row, cell or slot, and where it puts them.
 
-use crate::menu::Rect;
-use crate::paint_role::Palette;
-use crate::text::ScreenText;
+use crate::lists::TOOLTIP_GAP;
+use crate::menu::{Rect, SETTING_SIZE};
+use crate::paint_role::{PaintRole, Palette};
+use crate::text::{Anchor, ScreenText};
 
 /// What the shell shows beside a focused row, cell or slot: parts top to bottom.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -71,15 +72,167 @@ pub(crate) struct TooltipPaint {
 /// Lays out the focused row's tooltips beside `item` (the row's or box's rect), away from it on
 /// `side`, inside a window `size` points across; `measure` is the width the shell draws a line
 /// at, and `palette` gives the colours.
+///
+/// The row's own tooltip sits [`TOOLTIP_GAP`] from the item and the compared one that far beyond
+/// it. When the pair would leave the window on `side` it goes to the other side of the item; when
+/// neither side fits it is shifted inward. Each panel is then moved up to stay inside the window.
 pub(crate) fn place(
-    _item: Rect,
-    _side: Side,
-    _tips: &[Shown<'_>],
-    _size: [f32; 2],
-    _measure: &dyn Fn(&str, f32) -> f32,
-    _palette: &Palette,
+    item: Rect,
+    side: Side,
+    tips: &[Shown<'_>],
+    size: [f32; 2],
+    measure: &dyn Fn(&str, f32) -> f32,
+    palette: &Palette,
 ) -> Vec<TooltipPaint> {
-    Vec::new()
+    let blocks: Vec<Block> = [Role::Inner, Role::Compared]
+        .into_iter()
+        .flat_map(|role| tips.iter().filter(move |tip| tip.role == role))
+        .filter_map(|tip| Block::new(tip, measure, palette))
+        .collect();
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    let inside = |spans: &[(f32, f32)]| {
+        spans
+            .iter()
+            .all(|(min, max)| *min >= 0.0 && *max <= size[0])
+    };
+    let other = side.opposite();
+    let (side, spans) = [side, other]
+        .into_iter()
+        .map(|side| (side, spans_beside(item, side, &blocks)))
+        .find(|(_, spans)| inside(spans))
+        .unwrap_or_else(|| {
+            let spans = spans_beside(item, side, &blocks);
+            let low = spans.iter().map(|span| span.0).fold(f32::MAX, f32::min);
+            let high = spans.iter().map(|span| span.1).fold(f32::MIN, f32::max);
+            let shift = if low < 0.0 {
+                -low
+            } else {
+                (size[0] - high).min(0.0)
+            };
+            let shifted = spans
+                .into_iter()
+                .map(|(min, max)| (min + shift, max + shift))
+                .collect();
+            (side, shifted)
+        });
+    let centre = (item.min[1] + item.max[1]) / 2.0;
+    blocks
+        .iter()
+        .zip(spans)
+        .map(|(block, span)| block.paint(side, span, centre, size))
+        .collect()
+}
+
+impl Side {
+    fn opposite(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Right => Self::Left,
+        }
+    }
+}
+
+/// Distance between two lines' centres, in points.
+const LINE_PITCH: f32 = 24.0;
+/// How far a panel reaches past its lines on every side, in points.
+const PANEL_GROW: f32 = 8.0;
+
+/// One tooltip's lines, each with its colour, and the width of the widest.
+struct Block {
+    lines: Vec<(String, [u8; 4])>,
+    width: f32,
+}
+
+impl Block {
+    /// The lines of `tip`: its caption, then each text part split at line breaks; `None` when it
+    /// has no line.
+    fn new(tip: &Shown<'_>, measure: &dyn Fn(&str, f32) -> f32, palette: &Palette) -> Option<Self> {
+        let caption = tip
+            .caption
+            .map(|caption| (caption.to_owned(), palette.color(PaintRole::TooltipCaption)));
+        let body = palette.color(PaintRole::TooltipText);
+        let lines: Vec<(String, [u8; 4])> = caption
+            .into_iter()
+            .chain(
+                tip.tooltip
+                    .parts
+                    .iter()
+                    .flat_map(|TooltipPart::Text(text)| {
+                        text.split('\n').map(move |line| (line.to_owned(), body))
+                    }),
+            )
+            .collect();
+        let width = lines
+            .iter()
+            .map(|(line, _)| measure(line, SETTING_SIZE))
+            .fold(0.0, f32::max);
+        (!lines.is_empty()).then_some(Self { lines, width })
+    }
+
+    /// The panel width, text included.
+    fn panel_width(&self) -> f32 {
+        self.width + 2.0 * PANEL_GROW
+    }
+
+    /// This tooltip on the horizontal `span` of its panel, its first line level with `centre`
+    /// and the panel moved up to stay inside a window `size` points across.
+    fn paint(&self, side: Side, span: (f32, f32), centre: f32, size: [f32; 2]) -> TooltipPaint {
+        let height = self.lines.len() as f32 * LINE_PITCH + 2.0 * PANEL_GROW;
+        let top = (centre - LINE_PITCH / 2.0 - PANEL_GROW)
+            .min(size[1] - height)
+            .max(0.0);
+        let first = top + PANEL_GROW + LINE_PITCH / 2.0;
+        let (anchor, x) = match side {
+            Side::Right => (Anchor::Left, span.0 + PANEL_GROW),
+            Side::Left => (Anchor::Right, span.1 - PANEL_GROW - size[0]),
+        };
+        let texts = self
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(at, (text, color))| ScreenText {
+                text: text.clone(),
+                anchor,
+                offset: [x, first + LINE_PITCH * at as f32 - size[1] / 2.0],
+                size: SETTING_SIZE,
+                color: *color,
+                clip: None,
+            })
+            .collect();
+        TooltipPaint {
+            panel: Rect {
+                min: [span.0, top],
+                max: [span.1, top + height],
+            },
+            texts,
+        }
+    }
+}
+
+/// The horizontal extent of each block's panel when they sit beside `item` on `side`, the first
+/// nearest, each the gap beyond the last.
+fn spans_beside(item: Rect, side: Side, blocks: &[Block]) -> Vec<(f32, f32)> {
+    let mut edge = match side {
+        Side::Right => item.max[0] + TOOLTIP_GAP - PANEL_GROW,
+        Side::Left => item.min[0] - TOOLTIP_GAP + PANEL_GROW,
+    };
+    blocks
+        .iter()
+        .map(|block| {
+            let width = block.panel_width();
+            let span = match side {
+                Side::Right => (edge, edge + width),
+                Side::Left => (edge - width, edge),
+            };
+            edge = match side {
+                Side::Right => span.1 + TOOLTIP_GAP,
+                Side::Left => span.0 - TOOLTIP_GAP,
+            };
+            span
+        })
+        .collect()
 }
 
 #[cfg(test)]

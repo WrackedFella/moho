@@ -45,13 +45,16 @@ impl PaintRole {
     /// The flat look, straight-alpha sRGBA like `ScreenText::color`.
     pub const fn default_color(self) -> [u8; 4] {
         match self {
-            Self::Text | Self::Cell | Self::KeyBarEntry | Self::Slot => [220, 220, 220, 255],
-            Self::TextFocused | Self::CellFocused | Self::SlotFocused => [255, 220, 80, 255],
+            Self::Text | Self::Cell | Self::KeyBarEntry | Self::Slot | Self::TooltipText => {
+                [220, 220, 220, 255]
+            }
+            Self::TextFocused | Self::CellFocused | Self::SlotFocused | Self::TooltipCaption => {
+                [255, 220, 80, 255]
+            }
             Self::TextWarning => [255, 120, 80, 255],
             Self::Dim => [0, 0, 0, 153],
-            Self::Panel | Self::KeyBarPanel => [16, 16, 24, 240],
+            Self::Panel | Self::KeyBarPanel | Self::TooltipPanel => [16, 16, 24, 240],
             Self::KeyBarEntryGreyed | Self::SlotEmptyText => [150, 150, 150, 255],
-            Self::TooltipPanel | Self::TooltipText | Self::TooltipCaption => [0, 0, 0, 0],
         }
     }
 }

@@ -14,7 +14,7 @@ use crate::menu::{
 };
 use crate::paint_role::{PaintRole, Palette};
 use crate::text::{Anchor, ScreenText};
-use crate::tooltip::{Compared, Tooltip, TooltipPart};
+use crate::tooltip::{self, Compared, Role, Shown, Side, Tooltip, TooltipPaint};
 
 mod grid;
 mod slots;
@@ -380,15 +380,6 @@ impl ListLayout {
         self.is_slots()
             .then(|| slots::extent(self.slots().map(|place| &place.cell)))
     }
-}
-
-/// The text of `tip`, its parts one per line.
-fn joined(tip: &Tooltip) -> String {
-    tip.parts
-        .iter()
-        .map(|TooltipPart::Text(text)| text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// The row of `list` that sits in slot `id`: the last one naming it, which is drawn on top.
@@ -1141,8 +1132,68 @@ impl<A> OpenLists<A> {
         }
     }
 
-    /// The text of every list on a window `size` points across: each title in the top band, the
-    /// visible rows and the focused row's tooltip.
+    /// The tooltips of the focused row on a window `size` points across, the row's own first and
+    /// its compared one beyond it; none while an action list is open or when the row has none.
+    /// `measure` is the width the shell draws a line of text at.
+    pub(crate) fn tooltips(
+        &self,
+        palette: &Palette,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
+    ) -> Vec<TooltipPaint> {
+        self.settle_all(size);
+        let index = self.focus;
+        let (Some(list), None) = (self.data.lists.get(index), self.actions) else {
+            return Vec::new();
+        };
+        let Some(row) = self.focus_row(index).map(|row| &list.rows[row]) else {
+            return Vec::new();
+        };
+        let columns = self.columns(size);
+        let view = &self.views[index];
+        let (left, width) = (columns.lefts[index], columns.widths[index]);
+        let centre = if list.layout.is_slots() {
+            let Some(place) = self.focused_place(index) else {
+                return Vec::new();
+            };
+            let at = self.cell_box(index, &place.cell, &columns);
+            crosses(at, self.slots_band(index, size, &columns))
+                .then(|| at.min[1].max(BAND) + ROW_HEIGHT / 2.0)
+        } else if list.layout.is_grid() {
+            row.cell.as_ref().and_then(|cell| {
+                let at = self.cell_box(index, cell, &columns);
+                crosses(at, self.grid_band(index, size, &columns))
+                    .then(|| at.min[1].max(BAND) + ROW_HEIGHT / 2.0)
+            })
+        } else {
+            self.visible(index, size).contains(&view.focus).then(|| {
+                BAND + ROW_HEIGHT * (view.focus - view.scroll.get()) as f32 + ROW_HEIGHT / 2.0
+            })
+        };
+        let Some(centre) = centre else {
+            return Vec::new();
+        };
+        let item = rect_of(
+            [left, centre - ROW_HEIGHT / 2.0],
+            [left + width, centre + ROW_HEIGHT / 2.0],
+        );
+        let own = row.tooltip.as_ref().map(|tooltip| Shown {
+            role: Role::Inner,
+            caption: None,
+            tooltip,
+        });
+        let compared = row.compared.as_ref().map(|compared| Shown {
+            role: Role::Compared,
+            caption: Some(&compared.caption),
+            tooltip: &compared.tooltip,
+        });
+        let tips: Vec<Shown<'_>> = own.into_iter().chain(compared).collect();
+        let side = if index == 0 { Side::Left } else { Side::Right };
+        tooltip::place(item, side, &tips, size, measure, palette)
+    }
+
+    /// The text of every list on a window `size` points across: each title in the top band and
+    /// the visible rows.
     pub(crate) fn texts(&self, palette: &Palette, size: [f32; 2]) -> Vec<ScreenText> {
         self.settle_all(size);
         let columns = self.columns(size);
@@ -1157,7 +1208,6 @@ impl<A> OpenLists<A> {
             clip: None,
         };
         let mut texts = Vec::new();
-        let mut tooltip = None;
         for (index, list) in self.data.lists.iter().enumerate() {
             let left = columns.lefts[index];
             let width = columns.widths[index];
@@ -1170,34 +1220,7 @@ impl<A> OpenLists<A> {
                 ROW_SIZE,
                 normal,
             ));
-            if list.layout.is_grid() {
-                if index == self.focus
-                    && self.actions.is_none()
-                    && let Some(row) = list.rows.get(view.focus)
-                    && let Some(tip) = &row.tooltip
-                    && let Some(cell) = &row.cell
-                {
-                    let at = self.cell_box(index, cell, &columns);
-                    if crosses(at, self.grid_band(index, size, &columns)) {
-                        let y = at.min[1].max(BAND) + ROW_HEIGHT / 2.0;
-                        tooltip = Some((index == 0, left, width, y, joined(tip)));
-                    }
-                }
-                continue;
-            }
-            if list.layout.is_slots() {
-                if index == self.focus
-                    && self.actions.is_none()
-                    && let Some(row) = self.focus_row(index).map(|row| &list.rows[row])
-                    && let Some(tip) = &row.tooltip
-                    && let Some(place) = self.focused_place(index)
-                {
-                    let at = self.cell_box(index, &place.cell, &columns);
-                    if crosses(at, self.slots_band(index, size, &columns)) {
-                        let y = at.min[1].max(BAND) + ROW_HEIGHT / 2.0;
-                        tooltip = Some((index == 0, left, width, y, joined(tip)));
-                    }
-                }
+            if list.layout.is_grid() || list.layout.is_slots() {
                 continue;
             }
             for row in self.visible(index, size) {
@@ -1217,21 +1240,7 @@ impl<A> OpenLists<A> {
                         color,
                     ));
                 }
-                if focused
-                    && self.actions.is_none()
-                    && let Some(tip) = &item.tooltip
-                {
-                    tooltip = Some((index == 0, left, width, y, joined(tip)));
-                }
             }
-        }
-        if let Some((first, left, width, y, tip)) = tooltip {
-            let (anchor, x) = if first {
-                (Anchor::Right, left - TOOLTIP_GAP - size[0])
-            } else {
-                (Anchor::Left, left + width + TOOLTIP_GAP)
-            };
-            texts.push(text(tip, anchor, x, y, SETTING_SIZE, normal));
         }
         if let (Some(open), Some((x, top, _))) = (self.actions, self.action_layout(size))
             && let Some((index, list)) = list_by_id(&self.data.lists, open.list)
@@ -7326,18 +7335,19 @@ mod tests {
 
         #[test]
         fn hovering_a_cell_with_a_compared_tooltip_shows_both() {
-            let mut stack = bandage_stack(bandage(versus("Equipped (primary)", "Gauze")));
+            let short = tipped(
+                row("Bandage", None, None, 1),
+                "Wrap",
+                versus("Worn", "Gauze"),
+            );
+            let mut stack = bandage_stack(short);
 
             stack.hover(on_bandage(), SIZE);
             let both = shown(&stack);
 
             assert_eq!(both.len(), 2, "the cell's tooltip and the compared one");
-            assert_eq!(lines(&both[0]), ["Stops bleeding."]);
-            assert_eq!(
-                lines(&both[1]),
-                ["Equipped (primary)", "Gauze"],
-                "headed by the caption"
-            );
+            assert_eq!(lines(&both[0]), ["Wrap"]);
+            assert_eq!(lines(&both[1]), ["Worn", "Gauze"], "headed by the caption");
             let own = &both[0].texts[0];
             assert_eq!(
                 (own.anchor, own.offset[0]),
@@ -7361,6 +7371,36 @@ mod tests {
                 both[0].panel
             );
             assert!(both[1].panel.max[0] <= both[0].panel.min[0]);
+        }
+
+        #[test]
+        fn a_pair_too_wide_for_the_left_of_the_first_list_goes_right_of_the_cell() {
+            let mut stack = bandage_stack(bandage(versus("Equipped (primary)", "Gauze")));
+
+            stack.hover(on_bandage(), SIZE);
+            let both = shown(&stack);
+
+            assert_eq!(both.len(), 2);
+            assert_eq!(lines(&both[0]), ["Stops bleeding."]);
+            assert_eq!(lines(&both[1]), ["Equipped (primary)", "Gauze"]);
+            let own = &both[0].texts[0];
+            let grid_right = 224.0 + 8.0 * CELL;
+            assert_eq!(
+                (own.anchor, own.offset[0]),
+                (Anchor::Left, grid_right + 16.0),
+                "both go to the other side of the grid, the row's own first"
+            );
+            let caption = &both[1].texts[0];
+            assert_eq!(caption.anchor, Anchor::Left);
+            assert!(
+                caption.offset[0] >= both[0].panel.max[0],
+                "the compared tooltip is beyond the row's own, away from the cell"
+            );
+            assert!(both[0].panel.max[0] <= both[1].panel.min[0]);
+            assert_eq!(y_of(caption), y_of(own), "the first lines are level");
+            for paint in &both {
+                assert!(paint.panel.min[0] >= 0.0 && paint.panel.max[0] <= SIZE[0]);
+            }
         }
 
         #[test]

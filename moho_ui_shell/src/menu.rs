@@ -1227,10 +1227,13 @@ impl<A> MenuStack<A> {
     /// any other screen, while an action list is open and when the focused row has none.
     pub(crate) fn tooltips(
         &self,
-        _size: [f32; 2],
-        _measure: &dyn Fn(&str, f32) -> f32,
+        size: [f32; 2],
+        measure: &dyn Fn(&str, f32) -> f32,
     ) -> Vec<TooltipPaint> {
-        Vec::new()
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.tooltips(&self.palette, size, measure),
+            _ => Vec::new(),
+        }
     }
 
     /// What each row fully in view of the top menu screen is to a reader, in row order, then
