@@ -54,7 +54,7 @@ impl LooseShape {
 }
 
 /// Steepest ground, radians from level, on which loose objects are braked to rest.
-pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
+pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 
 /// Contact depth, m, past which a body is being pushed out of another and is not braked, so
 /// the brake never freezes an overlap.
@@ -217,7 +217,8 @@ impl PhysicsWorld {
     /// until it stops: its spin about its axis and its travel across the axis and up are cut
     /// at the rate that holds a sliding object on that slope, so it comes to rest on flat
     /// ground and rolls down anything steeper. Velocity along up is never touched, and a
-    /// body pushed out of an overlap deeper than 5 mm is not braked. Boxes are never braked.
+    /// body pushed out of an overlap deeper than `DEEP_CONTACT` (7 mm) is not braked. Boxes are
+    /// never braked.
     ///
     /// Characters do not ignore loose objects: a loose object blocks a character or is stepped
     /// onto like geometry, and any overlap shoves the object because the solver treats the
