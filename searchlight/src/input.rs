@@ -40,6 +40,8 @@ pub enum SearchlightAction {
 }
 
 impl Action for SearchlightAction {
+    type State = ();
+
     const ALL: &'static [Self] = &[
         SearchlightAction::MoveForward,
         SearchlightAction::MoveBack,

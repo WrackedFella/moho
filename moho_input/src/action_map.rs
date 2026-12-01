@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use winit::event::{DeviceEvent, ElementState, WindowEvent};
 
-use crate::bindings::{Action, ActionBindings, ActionMode, Binding, Input, Modifiers, Trigger};
+use crate::bindings::{
+    Action, ActionBindings, ActionMode, ActionState, Binding, Input, Modifiers, Trigger,
+};
 use crate::filter::{DeadzoneFilter, MouseSmoothing};
 use crate::key::{Key, MouseButton};
 use crate::pad::{PadButton, PadInput, Stick, StickAxis, StickDir};
@@ -116,7 +118,16 @@ struct Down {
     modifiers: Modifiers,
     /// The second press of a double: it already fired, so neither its press nor its hold does.
     spent: bool,
+    /// Actions live at the press and in every state since: all this input may drive.
+    live: u64,
+    /// Whether some live action bound `Hold` on this input and modifier set at the press.
+    holds: bool,
+    /// Whether some live action bound `Double` on this input and modifier set at the press.
+    doubles: bool,
 }
+
+/// Inputs bound with one trigger, per modifier set.
+type SplitSet = HashSet<(Input, Modifiers)>;
 
 /// An input released inside its double-press window, waiting for a second press.
 #[derive(Copy, Clone, Debug)]
@@ -125,20 +136,26 @@ struct Awaiting {
     age: u32,
     /// Fixed at the first press; the second press acts under it.
     modifiers: Modifiers,
+    /// The actions the first press could drive; the double and the closing tap reach only these.
+    live: u64,
 }
 
 /// Collects input events; frames sample look, and each tick reports it with the edges.
 #[derive(Debug)]
 pub struct ActionMap<A: Action> {
     bindings: ActionBindings<A>,
+    /// The state whose actions are live.
+    state: A::State,
+    /// Mask of the actions whose `states()` contain `state`; resolution reads only these.
+    live: u64,
     /// Inputs now down, each with the ticks it has been down and the modifier set its press
     /// resolved to.
     down: HashMap<Input, Down>,
-    /// Inputs some action binds with `Hold`, per modifier set. Together with `doubles` these
-    /// are the split inputs: their `Press` bindings with that set wait to see which kind the
-    /// input turns out to be.
+    /// Inputs some live action binds with `Hold`, per modifier set. Together with `doubles`
+    /// these are the split inputs: their `Press` bindings with that set wait to see which kind
+    /// the input turns out to be. Consulted at press time only.
     holds: HashSet<(Input, Modifiers)>,
-    /// Inputs some action binds with `Double`, per modifier set.
+    /// Inputs some live action binds with `Double`, per modifier set.
     doubles: HashSet<(Input, Modifiers)>,
     /// Inputs released inside their window, waiting for a second press.
     awaiting: HashMap<Input, Awaiting>,
@@ -181,22 +198,23 @@ impl<A: Action> ActionMap<A> {
         const { assert!(A::ALL.len() <= 64, "frame masks hold at most 64 actions") };
         const { assert!(A::HOLD_TICKS >= 1, "a hold lasts at least one tick") };
         const { assert!(A::DOUBLE_TICKS >= 1, "a window lasts at least one tick") };
-        let bound = |trigger| -> HashSet<(Input, Modifiers)> {
-            A::ALL
-                .iter()
-                .flat_map(|&action| bindings.get(action))
-                .filter(|binding| binding.trigger == trigger)
-                .map(|binding| (binding.input, binding.modifiers))
-                .collect()
+        const {
+            assert!(
+                !<A::State as ActionState>::ALL.is_empty(),
+                "a game has at least one state"
+            );
         };
-        let holds = bound(Trigger::Hold);
-        let doubles = bound(Trigger::Double);
+        let state = <A::State as ActionState>::ALL[0];
+        let live = Self::live_mask(state);
+        let (holds, doubles) = Self::split_sets(&bindings, live);
         let toggled = A::ALL
             .iter()
             .filter(|&&action| bindings.mode(action) == ActionMode::Toggle)
             .fold(0, |mask, &action| mask | bit(action));
         Self {
             bindings,
+            state,
+            live,
             down: HashMap::new(),
             holds,
             doubles,
@@ -217,8 +235,58 @@ impl<A: Action> ActionMap<A> {
         }
     }
 
+    /// Mask of the actions that act in `state`.
+    fn live_mask(state: A::State) -> u64 {
+        A::ALL
+            .iter()
+            .enumerate()
+            .filter(|&(_, &action)| action.states().contains(&state))
+            .fold(0, |mask, (index, _)| mask | 1 << index)
+    }
+
+    /// The `Hold` and `Double` input sets of the actions in `live`.
+    fn split_sets(bindings: &ActionBindings<A>, live: u64) -> (SplitSet, SplitSet) {
+        let bound = |trigger| -> HashSet<(Input, Modifiers)> {
+            A::ALL
+                .iter()
+                .enumerate()
+                .filter(|&(index, _)| (live >> index) & 1 == 1)
+                .flat_map(|(_, &action)| bindings.get(action))
+                .filter(|binding| binding.trigger == trigger)
+                .map(|binding| (binding.input, binding.modifiers))
+                .collect()
+        };
+        (bound(Trigger::Hold), bound(Trigger::Double))
+    }
+
     pub fn bindings(&self) -> &ActionBindings<A> {
         &self.bindings
+    }
+
+    /// The state whose actions are live.
+    pub fn state(&self) -> A::State {
+        self.state
+    }
+
+    /// Makes `state` the live one; only its actions fire from now on.
+    ///
+    /// The same state is a no-op. Otherwise every held action no longer live reports a
+    /// `released` edge this tick, its toggle latch clears, and a pending double is dropped. An
+    /// action live in both states stays held, and an input held through the change keeps
+    /// driving only the actions live since its press. Edges already recorded this tick stay.
+    pub fn set_state(&mut self, state: A::State) {
+        if state == self.state {
+            return;
+        }
+        self.state = state;
+        self.live = Self::live_mask(state);
+        (self.holds, self.doubles) = Self::split_sets(&self.bindings, self.live);
+        self.awaiting.clear();
+        self.latched &= self.live;
+        for down in self.down.values_mut() {
+            down.live &= self.live;
+        }
+        self.refresh_held(0);
     }
 
     pub fn key(&mut self, key: Key, down: bool) {
@@ -330,6 +398,8 @@ impl<A: Action> ActionMap<A> {
     fn fork(&self) -> Self {
         Self {
             bindings: self.bindings.clone(),
+            state: self.state,
+            live: self.live,
             down: self.down.clone(),
             holds: self.holds.clone(),
             doubles: self.doubles.clone(),
@@ -355,6 +425,8 @@ impl<A: Action> ActionMap<A> {
     fn copy_into(&self, copy: &mut Self) {
         let Self {
             bindings,
+            state,
+            live,
             down,
             holds,
             doubles,
@@ -376,6 +448,8 @@ impl<A: Action> ActionMap<A> {
         if copy.bindings != *bindings {
             copy.bindings.clone_from(bindings);
         }
+        copy.state = *state;
+        copy.live = *live;
         copy.down.clone_from(down);
         copy.holds.clone_from(holds);
         copy.doubles.clone_from(doubles);
@@ -411,12 +485,19 @@ impl<A: Action> ActionMap<A> {
             waiting.age = waiting.age.saturating_add(1);
         }
         let bindings = &self.bindings;
+        let live = self.live;
         let mut taps = 0;
         self.awaiting.retain(|&input, waiting| {
             if waiting.age < A::DOUBLE_TICKS {
                 return true;
             }
-            taps |= Self::actions_for_in(bindings, input, waiting.modifiers, Trigger::Press);
+            taps |= Self::actions_for_in(
+                bindings,
+                live & waiting.live,
+                input,
+                waiting.modifiers,
+                Trigger::Press,
+            );
             false
         });
         self.refresh_held(taps);
@@ -447,53 +528,60 @@ impl<A: Action> ActionMap<A> {
             if self.down.contains_key(&input) {
                 return None;
             }
-            if let Some(Awaiting { modifiers, .. }) = self.awaiting.remove(&input) {
-                self.down.insert(
-                    input,
-                    Down {
-                        ticks: 0,
-                        modifiers,
-                        spent: true,
-                    },
-                );
-                return Some(self.actions_for(input, modifiers, Trigger::Double));
+            if let Some(Awaiting {
+                modifiers, live, ..
+            }) = self.awaiting.remove(&input)
+            {
+                self.press(input, modifiers, true, live);
+                return Some(self.actions_for(input, modifiers, Trigger::Double) & live);
             }
             let modifiers = self.resolve_modifiers(input);
-            self.down.insert(
-                input,
-                Down {
-                    ticks: 0,
-                    modifiers,
-                    spent: false,
-                },
-            );
+            self.press(input, modifiers, false, self.live);
             return Some(0);
         }
         let Down {
             ticks,
             modifiers,
             spent,
+            live,
+            holds,
+            doubles,
         } = self.down.remove(&input)?;
-        let set = (input, modifiers);
-        let holds = self.holds.contains(&set);
         if spent || (holds && ticks >= A::HOLD_TICKS) {
             return Some(0);
         }
-        if self.doubles.contains(&set) && ticks < A::DOUBLE_TICKS {
+        if doubles && ticks < A::DOUBLE_TICKS {
             self.awaiting.insert(
                 input,
                 Awaiting {
                     age: ticks,
                     modifiers,
+                    live,
                 },
             );
             return Some(0);
         }
         Some(if holds {
-            self.actions_for(input, modifiers, Trigger::Press)
+            self.actions_for(input, modifiers, Trigger::Press) & live
         } else {
             0
         })
+    }
+
+    /// Records `input` down under `modifiers`, with the split it presses under now.
+    fn press(&mut self, input: Input, modifiers: Modifiers, spent: bool, live: u64) {
+        let set = (input, modifiers);
+        self.down.insert(
+            input,
+            Down {
+                ticks: 0,
+                modifiers,
+                spent,
+                live,
+                holds: self.holds.contains(&set),
+                doubles: self.doubles.contains(&set),
+            },
+        );
     }
 
     /// The bound modifier set that `input` pressed now acts under: of the sets bound on it
@@ -511,7 +599,9 @@ impl<A: Action> ActionMap<A> {
         );
         A::ALL
             .iter()
-            .flat_map(|&action| self.bindings.get(action))
+            .enumerate()
+            .filter(|&(index, _)| (self.live >> index) & 1 == 1)
+            .flat_map(|(_, &action)| self.bindings.get(action))
             .filter(|b| b.input == input && held.contains(b.modifiers))
             .map(|b| b.modifiers)
             .max_by_key(|modifiers| modifiers.rank())
@@ -519,42 +609,50 @@ impl<A: Action> ActionMap<A> {
     }
 
     fn actions_for(&self, input: Input, modifiers: Modifiers, trigger: Trigger) -> u64 {
-        Self::actions_for_in(&self.bindings, input, modifiers, trigger)
+        Self::actions_for_in(&self.bindings, self.live, input, modifiers, trigger)
     }
 
-    /// `actions_for` over `bindings` alone, for callers holding a borrow of another field.
+    /// `actions_for` over `bindings` and the `live` mask alone, for callers holding a borrow
+    /// of another field.
     fn actions_for_in(
         bindings: &ActionBindings<A>,
+        live: u64,
         input: Input,
         modifiers: Modifiers,
         trigger: Trigger,
     ) -> u64 {
-        Self::actions_in(bindings, |b| {
+        Self::actions_in(bindings, live, |_, b| {
             b.input == input && b.modifiers == modifiers && b.trigger == trigger
         })
     }
 
-    fn actions_where(&self, matches: impl Fn(&Binding) -> bool) -> u64 {
-        Self::actions_in(&self.bindings, matches)
+    /// Mask of the live actions with a binding that `matches`, given the action's own bit.
+    fn actions_where(&self, matches: impl Fn(u64, &Binding) -> bool) -> u64 {
+        Self::actions_in(&self.bindings, self.live, matches)
     }
 
-    /// Mask of the actions with a binding in `bindings` that `matches`.
-    fn actions_in(bindings: &ActionBindings<A>, matches: impl Fn(&Binding) -> bool) -> u64 {
+    /// Mask of the actions in `live` with a binding in `bindings` that `matches`, given the
+    /// action's own bit.
+    fn actions_in(
+        bindings: &ActionBindings<A>,
+        live: u64,
+        matches: impl Fn(u64, &Binding) -> bool,
+    ) -> u64 {
         A::ALL
             .iter()
             .enumerate()
-            .filter(|&(_, &action)| bindings.get(action).iter().any(&matches))
+            .filter(|&(index, _)| (live >> index) & 1 == 1)
+            .filter(|&(index, &action)| bindings.get(action).iter().any(|b| matches(1 << index, b)))
             .fold(0, |mask, (index, _)| mask | 1 << index)
     }
 
-    fn binding_down(&self, binding: &Binding) -> bool {
-        let set = (binding.input, binding.modifiers);
+    fn binding_down(&self, bit: u64, binding: &Binding) -> bool {
         self.down.get(&binding.input).is_some_and(|down| {
-            down.modifiers == binding.modifiers
+            down.live & bit != 0
+                && down.modifiers == binding.modifiers
                 && match binding.trigger {
                     Trigger::Press => {
-                        !(self.holds.contains(&set) || self.doubles.contains(&set))
-                            || (!down.spent && self.window_closed(set, down))
+                        !(down.holds || down.doubles) || (!down.spent && Self::window_closed(down))
                     }
                     Trigger::Hold => !down.spent && down.ticks >= A::HOLD_TICKS,
                     Trigger::Double => false,
@@ -564,8 +662,8 @@ impl<A: Action> ActionMap<A> {
 
     /// A key with a double binding and no hold binding that is still down once its window
     /// closes: its `Press` actions are held until it is released.
-    fn window_closed(&self, set: (Input, Modifiers), down: &Down) -> bool {
-        self.doubles.contains(&set) && !self.holds.contains(&set) && down.ticks >= A::DOUBLE_TICKS
+    fn window_closed(down: &Down) -> bool {
+        down.doubles && !down.holds && down.ticks >= A::DOUBLE_TICKS
     }
 
     /// Recomputes the held mask; `taps` are actions that press and release in this tick.
@@ -573,7 +671,7 @@ impl<A: Action> ActionMap<A> {
     /// A toggle-mode action's reported bit is its latch, flipped by a rising edge or a tap
     /// of the resolved mask, so its edges come from the latch changing.
     fn refresh_held(&mut self, taps: u64) {
-        let raw = self.actions_where(|b| self.binding_down(b));
+        let raw = self.actions_where(|bit, b| self.binding_down(bit, b));
         let taps = taps & !raw;
         let rising = raw & !self.raw_held;
         self.latched ^= (rising | taps) & self.toggled;

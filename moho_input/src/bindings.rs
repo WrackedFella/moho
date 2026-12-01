@@ -210,9 +210,35 @@ pub const DEFAULT_HOLD_TICKS: u32 = 18;
 /// the game overrides it.
 pub const DEFAULT_DOUBLE_TICKS: u32 = 15;
 
+/// The states a game's actions act in; exactly one is live at a time.
+pub trait ActionState: Copy + Eq + Debug + 'static {
+    /// Every state; the first is the one an `ActionMap` starts in. Never empty.
+    const ALL: &'static [Self];
+}
+
+/// A game with one state: every action is always live.
+impl ActionState for () {
+    const ALL: &'static [Self] = &[()];
+}
+
+/// Whether `a` and `b` share a state, so one input bound to both would clash.
+///
+/// The rule `ActionMap` resolves by; a game's conflict check asks this instead of copying it.
+pub fn live_together<A: Action>(a: A, b: A) -> bool {
+    a.states().iter().any(|state| b.states().contains(state))
+}
+
 /// A game's action enum: stable names and default bindings, as data.
 pub trait Action: Copy + Eq + Hash + Debug + 'static {
+    /// The game's states; `()` for a game whose actions are always live.
+    type State: ActionState;
+
     const ALL: &'static [Self];
+
+    /// The states this action acts in; every state unless the game narrows it.
+    fn states(self) -> &'static [Self::State] {
+        <Self::State as ActionState>::ALL
+    }
 
     /// Stable id used as the persisted key; never renamed once shipped. Lowercase
     /// `snake_case`: the INI reader lowercases keys, so other ids would not load back.
