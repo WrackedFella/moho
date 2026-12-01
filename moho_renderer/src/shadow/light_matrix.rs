@@ -6,8 +6,8 @@ use glam::Vec3;
 use super::cascades::CascadeFit;
 use super::tier::ShadowTier;
 use super::{
-    ActiveShadowLight, CASCADE_BLEND, CASCADE_LAYERS, MIN_SHADOW_LIGHT_INTENSITY, MOON_CASCADES,
-    SUN_CASCADES,
+    ActiveShadowLight, CASCADE_BLEND, CASCADE_LAYERS, DEFAULT_LIGHT_ANGULAR_RADIUS,
+    MIN_SHADOW_LIGHT_INTENSITY, MOON_CASCADES, SUN_CASCADES,
 };
 use crate::gpu_types::ShadowGpu;
 
@@ -66,13 +66,18 @@ pub(super) fn shadow_gpu(
     let mut split_far = [[0.0; 4]; 2];
     split_far[0] = splits.0;
     split_far[1][..MOON_CASCADES].copy_from_slice(&splits.1);
-    let mut texel_world = [[0.0; 4]; 2];
-    for (slot, fit) in texel_world[0].iter_mut().zip(sun) {
-        *slot = fit.texel_world;
-    }
-    for (slot, fit) in texel_world[1].iter_mut().zip(moon) {
-        *slot = fit.texel_world;
-    }
+    let pack = |field: fn(&CascadeFit) -> f32| {
+        let mut packed = [[0.0; 4]; 2];
+        for (slot, fit) in packed[0].iter_mut().zip(sun) {
+            *slot = field(fit);
+        }
+        for (slot, fit) in packed[1].iter_mut().zip(moon) {
+            *slot = field(fit);
+        }
+        packed
+    };
+    let texel_world = pack(|fit| fit.texel_world);
+    let depth_range = pack(|fit| fit.depth_range);
 
     let block = ShadowGpu {
         matrices,
@@ -85,7 +90,14 @@ pub(super) fn shadow_gpu(
             CASCADE_BLEND,
         ],
         light_intensities: [sun_intensity, moon_intensity, 0.0, 0.0],
-        metadata: [splits.0[SUN_CASCADES - 1], 0.0, 0.0, 0.0],
+        metadata: [
+            splits.0[SUN_CASCADES - 1],
+            DEFAULT_LIGHT_ANGULAR_RADIUS.tan(),
+            0.0,
+            0.0,
+        ],
+        depth_range,
+        pcss: [0.0; 4],
     };
     retier(block, tier)
 }
@@ -97,6 +109,14 @@ pub(super) fn retier(mut block: ShadowGpu, tier: ShadowTier) -> ShadowGpu {
         block.metadata[0] = 0.0;
     }
     block.metadata[2] = tier.pcf_radius() as f32;
+    block.pcss = tier.pcss_params().map_or([0.0; 4], |p| {
+        [
+            p.blocker_taps as f32,
+            p.filter_taps as f32,
+            p.max_radius_texels as f32,
+            0.0,
+        ]
+    });
     block
 }
 
@@ -105,7 +125,7 @@ mod tests {
     use glam::Mat4;
 
     use super::*;
-    use crate::shadow::{CASCADE_BLEND, MIN_SHADOW_LIGHT_INTENSITY};
+    use crate::shadow::{CASCADE_BLEND, DEFAULT_LIGHT_ANGULAR_RADIUS, MIN_SHADOW_LIGHT_INTENSITY};
 
     #[test]
     fn only_lights_above_the_floor_are_active() {
@@ -163,6 +183,7 @@ mod tests {
         let fit = |i: u32| CascadeFit {
             view_proj: Mat4::from_translation(Vec3::new(i as f32, 2.0 * i as f32, 3.0)),
             texel_world: 0.01 * (i + 1) as f32,
+            depth_range: 100.0 * (i + 1) as f32,
         };
         (
             std::array::from_fn(|i| fit(i as u32)),
@@ -206,17 +227,24 @@ mod tests {
         let off = retier(kept, ShadowTier::Off);
         let low = retier(kept, ShadowTier::Low);
 
+        let tangent = DEFAULT_LIGHT_ANGULAR_RADIUS.tan();
         assert_eq!(
             off.metadata,
-            [0.0, 0.0, 0.0, 42.0],
+            [0.0, tangent, 0.0, 42.0],
             "Off disables the kept block"
         );
         assert_eq!(
             low.metadata,
-            [700.0, 0.0, 1.0, 42.0],
+            [700.0, tangent, 1.0, 42.0],
             "Low keeps the distance"
         );
         assert_eq!(off.matrices, kept.matrices);
+        assert_eq!(low.pcss, [0.0; 4], "Low drops the kept High block's search");
+        assert_eq!(
+            retier(low, ShadowTier::Ultra).pcss,
+            [24.0, 48.0, 7.0, 0.0],
+            "Ultra refills the search"
+        );
     }
 
     #[test]
@@ -233,9 +261,99 @@ mod tests {
             let gpu = shadow_gpu(&sun, &moon, splits, Vec3::NEG_Z, (0.9, 0.3), tier);
 
             assert_eq!(gpu.metadata[2], radius, "{tier:?}");
-            assert_eq!(gpu.metadata[1], 0.0, "{tier:?}: y is unused");
             assert_eq!(gpu.metadata[0], 700.0, "{tier:?}: distance stays on");
         }
+    }
+
+    #[test]
+    fn gpu_block_carries_pcss_taps_per_tier() {
+        let (sun, moon) = fits();
+        let splits = ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]);
+        let expected = [
+            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0],
+            [16.0, 32.0, 6.0, 0.0],
+            [24.0, 48.0, 7.0, 0.0],
+        ];
+
+        for (level, pcss) in expected.into_iter().enumerate() {
+            let tier = ShadowTier::from_level(level as u8);
+
+            let gpu = shadow_gpu(&sun, &moon, splits, Vec3::NEG_Z, (0.9, 0.3), tier);
+
+            assert_eq!(gpu.pcss, pcss, "level {level}");
+        }
+    }
+
+    #[test]
+    fn low_and_medium_blocks_differ_from_high_only_in_the_filter_fields() {
+        let (sun, moon) = fits();
+        let splits = ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]);
+        let build = |tier| shadow_gpu(&sun, &moon, splits, Vec3::NEG_Z, (0.9, 0.3), tier);
+        let high = build(ShadowTier::High);
+
+        for tier in [ShadowTier::Low, ShadowTier::Medium] {
+            let gpu = build(tier);
+
+            assert_eq!(gpu.matrices, high.matrices, "{tier:?}");
+            assert_eq!(gpu.split_far, high.split_far, "{tier:?}");
+            assert_eq!(gpu.texel_world, high.texel_world, "{tier:?}");
+            assert_eq!(gpu.depth_range, high.depth_range, "{tier:?}");
+            assert_eq!(gpu.camera_forward, high.camera_forward, "{tier:?}");
+            assert_eq!(gpu.light_intensities, high.light_intensities, "{tier:?}");
+            assert_eq!(gpu.metadata[0], high.metadata[0], "{tier:?}");
+            assert_eq!(gpu.metadata[1], high.metadata[1], "{tier:?}");
+            assert_eq!(gpu.metadata[3], high.metadata[3], "{tier:?}");
+            assert_eq!(gpu.metadata[2], 1.0, "{tier:?}: fixed filter radius");
+            assert_eq!(gpu.pcss, [0.0; 4], "{tier:?}: no blocker search");
+        }
+    }
+
+    #[test]
+    fn gpu_block_carries_the_light_angular_tangent() {
+        let (sun, moon) = fits();
+        let splits = ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]);
+
+        let gpu = shadow_gpu(
+            &sun,
+            &moon,
+            splits,
+            Vec3::NEG_Z,
+            (0.9, 0.3),
+            ShadowTier::High,
+        );
+
+        assert_eq!(DEFAULT_LIGHT_ANGULAR_RADIUS, 0.02);
+        assert_eq!(gpu.metadata[1], 0.02f32.tan());
+    }
+
+    #[test]
+    fn gpu_block_packs_depth_ranges_for_both_lights() {
+        let (sun, moon) = fits();
+        let splits = ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]);
+
+        let gpu = shadow_gpu(
+            &sun,
+            &moon,
+            splits,
+            Vec3::NEG_Z,
+            (0.9, 0.3),
+            ShadowTier::High,
+        );
+
+        assert_eq!(
+            gpu.depth_range,
+            [
+                [
+                    sun[0].depth_range,
+                    sun[1].depth_range,
+                    sun[2].depth_range,
+                    sun[3].depth_range
+                ],
+                [moon[0].depth_range, moon[1].depth_range, 0.0, 0.0]
+            ]
+        );
     }
 
     #[test]
@@ -243,6 +361,7 @@ mod tests {
         let fit = |i: u32| CascadeFit {
             view_proj: Mat4::from_translation(Vec3::new(i as f32, 2.0 * i as f32, 3.0)),
             texel_world: 0.01 * (i + 1) as f32,
+            depth_range: 100.0 * (i + 1) as f32,
         };
         let sun: [CascadeFit; SUN_CASCADES] = std::array::from_fn(|i| fit(i as u32));
         let moon: [CascadeFit; MOON_CASCADES] = std::array::from_fn(|i| fit(4 + i as u32));
@@ -284,7 +403,7 @@ mod tests {
         assert_eq!(gpu.light_intensities, [0.9, 0.3, 0.0, 0.0]);
         assert_eq!(
             gpu.metadata,
-            [700.0, 0.0, 2.0, 0.0],
+            [700.0, DEFAULT_LIGHT_ANGULAR_RADIUS.tan(), 2.0, 0.0],
             "the effective shadow distance is the sun's last split"
         );
     }

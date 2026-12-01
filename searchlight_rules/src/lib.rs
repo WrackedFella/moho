@@ -63,7 +63,7 @@ pub use load::{
     LoadState, LoadThresholds, LoadThresholdsError, load, load_contributions, load_state, weigh,
 };
 pub use loadout::{LoadRefused, LoadStep, Loadout, WeaponSlot, Worn};
-pub use magazine::{Magazine, MagazineError, MagazineLevel};
+pub use magazine::{Magazine, MagazineError, MagazineLevel, MagazineReading};
 pub use mix::{GradeMix, GradeMixError, WaveGrades};
 pub use muzzle::{Convergence, MuzzleError, MuzzleOffset, aim_point};
 pub use posture::{

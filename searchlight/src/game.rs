@@ -1,7 +1,7 @@
 //! The prototype as a [`moho_app::Game`]: samples input, ticks the sim, and turns its
 //! feedback into sound, a title status line, a hit flash and a crosshair.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -14,9 +14,9 @@ use moho_input::bindings::{Input, Modifiers, Trigger};
 use moho_input::key::Key;
 use moho_physics::{CharacterBody, CharacterState, HitVolume, first_person_view};
 use moho_render_api::{
-    InstanceGpu, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, RenderMaterial,
+    InstanceGpu, Lens, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, RenderMaterial,
     Renderable, TextureId, UiFrame, UiFrameSource, UiImage, UiMesh, UiRect, UiSampler, UiSource,
-    UiTextureId, UiTextureSet, UiVertex, WorldMesh, WorldMeshId,
+    UiTextureId, UiTextureSet, UiVertex, ViewCamera, WorldMesh, WorldMeshId,
 };
 use moho_renderer::{
     EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
@@ -39,7 +39,9 @@ use crate::console_commands::{self, ConsoleCommand, GodModeArg, HeadBobArg, Simp
 use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
-use crate::fp_body::{Drawn, HeldModels, frame_pose, magazine_transform, rifle_transform};
+use crate::fp_body::{
+    Drawn, FramePose, HeldModels, frame_pose, magazine_transform, rifle_transform,
+};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
 use crate::input::{
@@ -60,7 +62,7 @@ use crate::sim::{
     standing_floor,
 };
 use crate::tag::SurfaceTag;
-use crate::tuning::{SHIPPED_BODY, STRIP_FADE_TICKS};
+use crate::tuning::{CHECK_SHOW_TICKS, SHIPPED_BODY, STRIP_FADE_TICKS};
 use crate::{TICK_HZ, hud};
 
 /// The note on a Controls row whose edit was refused as reserved.
@@ -69,17 +71,6 @@ const REFUSED_NOTE: &str = "That input can't be bound";
 const FLASH_TICKS: u32 = TICK_HZ / 6;
 /// Dummy segment mesh ids start here, clear of the arena's (which count up from 0).
 const DUMMY_MESH_BASE: u64 = 1 << 32;
-/// The unit box every enemy segment is placed from, clear of the arena's, the dummies' and the
-/// controls' ids.
-const ENEMY_BOX_MESH_ID: WorldMeshId = WorldMeshId(2 << 32);
-/// Body box mesh ids start here, clear of the enemies'; a body's id is its target number.
-const BODY_MESH_BASE: u64 = 3 << 32;
-/// Half extents of the box a dead enemy is drawn as, lying on the floor.
-const BODY_BOX_HALF: Vec3 = Vec3::new(0.9, 0.15, 0.3);
-
-fn body_mesh_id(number: u16) -> WorldMeshId {
-    WorldMeshId(BODY_MESH_BASE + u64::from(number))
-}
 /// Ticks a damage edge bar takes to fade out.
 const EDGE_TICKS: u32 = TICK_HZ / 4;
 /// Width of a damage edge bar, in pixels.
@@ -87,9 +78,6 @@ const EDGE_THICKNESS: f32 = 28.0;
 /// Opacity of a damage edge bar at the moment of the hit.
 const EDGE_ALPHA: u32 = 190;
 const EDGE_RGB: [u8; 3] = [200, 20, 20];
-/// The enemy's gun in its body frame: a long box in the right hand, pointing forward.
-const GUN_OFFSET: Vec3 = Vec3::new(-0.3, 0.25, 0.4);
-const GUN_HALF: Vec3 = Vec3::new(0.04, 0.04, 0.3);
 /// A mesh handle the renderer never issues, so the empty actor draws are skipped.
 const NO_MESH: u32 = u32::MAX;
 /// The window title before any status line is appended.
@@ -97,7 +85,8 @@ pub const WINDOW_TITLE: &str = "Searchlight";
 /// The vertical field of view before a saved one is applied.
 const FOV_DEGREES: f32 = 75.0;
 const NEAR: f32 = 0.05;
-const FAR: f32 = 500.0;
+/// How far cascaded shadows reach, in metres.
+const SHADOW_DISTANCE: f32 = 500.0;
 const SHOT_VOLUME: f32 = 0.8;
 /// The use prompt's distance below the crosshair, in logical points, and its size and colour.
 const PROMPT_OFFSET_Y: f32 = 48.0;
@@ -107,6 +96,9 @@ const PROMPT_COLOR: [u8; 4] = [255, 255, 255, 230];
 const STRIP_OFFSET_Y: f32 = -96.0;
 const STRIP_SIZE: f32 = 20.0;
 const STRIP_COLOR: [u8; 4] = [220, 220, 220, 230];
+/// The ammunition line's distance from the bottom right corner, in logical points, and its size.
+const AMMO_OFFSET: [f32; 2] = [-24.0, -24.0];
+const AMMO_SIZE: f32 = 24.0;
 /// The load icon's distance from the bottom left corner, in logical points. It is drawn at the
 /// strip's size.
 const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
@@ -126,6 +118,15 @@ fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
         hud::LoadIcon::White => [255, 255, 255, 230],
         hud::LoadIcon::Yellow => [255, 214, 51, 230],
         hud::LoadIcon::Red => [230, 51, 51, 230],
+    }
+}
+
+/// The colour the ammunition line is drawn in.
+fn ammo_color(colour: hud::AmmoColour) -> [u8; 4] {
+    match colour {
+        hud::AmmoColour::White => [255, 255, 255, 230],
+        hud::AmmoColour::Yellow => [255, 214, 51, 230],
+        hud::AmmoColour::Red => [230, 51, 51, 230],
     }
 }
 
@@ -185,6 +186,7 @@ fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> 
 }
 
 /// Width over height, treating a zero height as one so a minimised window cannot divide by zero.
+#[cfg(test)]
 fn aspect_ratio(width: u32, height: u32) -> f32 {
     width as f32 / height.max(1) as f32
 }
@@ -238,7 +240,6 @@ enum Paint {
     Arena,
     ArenaFloor,
     Dummy,
-    Enemy,
     Struck,
     Control,
     ArenaMark,
@@ -261,7 +262,6 @@ impl RenderMaterial for Paint {
                 ARENA_FLOOR_GLOSS,
             ),
             Paint::Dummy => ([0.85, 0.6, 0.2], [0.7, 0.48, 0.16], 0.0, 0.0),
-            Paint::Enemy => ([0.3, 0.4, 0.62], [0.22, 0.3, 0.5], 0.0, 0.0),
             Paint::Struck => ([1.0, 0.15, 0.1], [1.0, 0.15, 0.1], 1.0, 0.0),
             Paint::Control => ([0.25, 0.75, 0.35], [0.18, 0.55, 0.26], 0.0, 0.0),
             Paint::ArenaMark => ([0.95, 0.9, 0.2], [0.8, 0.75, 0.15], 0.0, 0.0),
@@ -351,27 +351,12 @@ const DUMMY_OUTLINE: [f32; 4] = [1.0, 0.9, 0.2, 1.0];
 /// because the markers are cleared before each placement.
 const OUTLINE_ID_BASE: u64 = 1 << 32;
 
-/// One enemy's gun flash: its box segments are placed each frame, the gun struck while it flashes.
+/// One enemy's gun flash: its rifle and magazine are placed in the struck material while it
+/// flashes.
 #[derive(Debug)]
 struct EnemyRig {
     target: u16,
     gun_flash: u32,
-}
-
-/// The six body parts and the gun.
-const ENEMY_SEGMENT_COUNT: usize = 7;
-
-/// The gun's place in [`enemy_segments`].
-const GUN_SLOT: usize = ENEMY_SEGMENT_COUNT - 1;
-
-/// The enemy's segments as `(offset, half extents)` in its body frame, gun last.
-fn enemy_segments(body: &CharacterBody) -> [(Vec3, Vec3); ENEMY_SEGMENT_COUNT] {
-    let volumes = dummy_hit_volumes_of(body, 0);
-    let mut segments = [(GUN_OFFSET, GUN_HALF); ENEMY_SEGMENT_COUNT];
-    for (segment, volume) in segments.iter_mut().zip(volumes) {
-        *segment = (volume.offset, volume.half_extents);
-    }
-    segments
 }
 
 fn push_quad(
@@ -538,8 +523,8 @@ fn grab_cursor(window: &Window) {
     }
 }
 
-/// The player's body, the rifle and the magazine take mesh ids counting up from here, clear of
-/// the arena's, the dummies', the enemies', the controls' and the bodies'.
+/// The player's body, the full body, the rifle and the magazine take mesh ids counting up from
+/// here, clear of the arena's, the dummies' and the controls'.
 const HELD_MESH_BASE: u64 = 5 << 32;
 
 /// The next mesh and texture ids a staged model takes.
@@ -575,10 +560,77 @@ struct StagedModel {
 }
 
 impl StagedModel {
-    /// Places every mesh at rest under `root`.
-    fn place(&self, world: &mut WorldMeshes, root: Affine3A) {
+    /// Places every mesh at rest under `root`, in `material` instead of its own when one is
+    /// given.
+    fn place_in(&self, world: &mut WorldMeshes, root: Affine3A, material: Option<u32>) {
         for (index, transform) in self.model.placements(root) {
-            self.meshes[index].place(world, transform);
+            let mesh = StagedMesh {
+                material: material.unwrap_or(self.meshes[index].material),
+                ..self.meshes[index]
+            };
+            mesh.place(world, transform);
+        }
+    }
+}
+
+impl HeldStage {
+    /// Places the full body standing at `root` in `pose`, skinned meshes with their palette,
+    /// and the rifle on its hand with the magazine in it, both in `flash` when it is set.
+    fn place_enemy(
+        &mut self,
+        world: &mut WorldMeshes,
+        root: Affine3A,
+        pose: &moho_level::anim::Pose,
+        flash: Option<u32>,
+    ) {
+        let frame = FramePose::standing(root, pose);
+        place_skinned_body(&self.enemy_body, &frame, &mut self.palette, world);
+        self.place_rifle_and_magazine(&self.enemy_body.model, &frame, world, flash);
+    }
+
+    /// Places the rifle on the hand of `body` as `frame` poses it, and the magazine in the rifle,
+    /// both in `flash` when it is set.
+    fn place_rifle_and_magazine(
+        &self,
+        body: &moho_level::Model,
+        frame: &FramePose,
+        world: &mut WorldMeshes,
+        flash: Option<u32>,
+    ) {
+        let rifle_root = rifle_transform(body, frame, &self.rifle.model)
+            .expect("with_held_body checked the body's hold and the rifle's grip");
+        self.rifle.place_in(world, rifle_root, flash);
+        let magazine_root = magazine_transform(rifle_root, &self.rifle.model, &self.magazine.model)
+            .expect("with_held_body checked the rifle's socket and the magazine's attach");
+        self.magazine.place_in(world, magazine_root, flash);
+    }
+}
+
+/// Places every mesh of `body` as `frame` poses it: skinned meshes with their joint palette
+/// (written to `palette` once per run of meshes on one skin), the rest at their node.
+fn place_skinned_body(
+    body: &StagedModel,
+    frame: &FramePose,
+    palette: &mut Vec<Affine3A>,
+    world: &mut WorldMeshes,
+) {
+    let mut written = None;
+    for (mesh, staged) in body.model.meshes().iter().zip(&body.meshes) {
+        match &mesh.skin {
+            Some(skin) => {
+                if written != Some(skin.skin) {
+                    frame.write_palette(&body.model, skin.skin, palette);
+                    written = Some(skin.skin);
+                }
+                world.place_skinned(
+                    staged.id,
+                    frame.root(),
+                    staged.material,
+                    staged.texture,
+                    palette,
+                );
+            }
+            None => staged.place(world, frame.world(mesh.node)),
         }
     }
 }
@@ -587,6 +639,8 @@ impl StagedModel {
 #[derive(Debug)]
 struct HeldStage {
     body: StagedModel,
+    /// The full body every enemy and dead body is placed from.
+    enemy_body: StagedModel,
     rifle: StagedModel,
     magazine: StagedModel,
     /// The body's joint palette, refilled each frame.
@@ -622,7 +676,6 @@ struct Stage {
     segments: Vec<Segment>,
     dummy_material: u32,
     struck_material: u32,
-    enemy_material: u32,
     tracer_material: u32,
     impact_material: u32,
     impact_roll: f32,
@@ -637,8 +690,6 @@ struct Stage {
     body: CharacterBody,
     dummy_count: usize,
     enemies: Vec<EnemyRig>,
-    /// The numbers of the bodies whose placeholder box is in the scene.
-    shown_bodies: BTreeSet<u16>,
     edge_left: [u32; 4],
     crosshair: Arc<Mutex<Crosshair>>,
     /// Vertical field of view in degrees of every scene drawn.
@@ -740,19 +791,14 @@ impl Stage {
         let mut scene = Scene::new();
         let dummy_material = scene.material_table.find_or_push(&Paint::Dummy);
         let struck_material = scene.material_table.find_or_push(&Paint::Struck);
-        let enemy_material = scene.material_table.find_or_push(&Paint::Enemy);
         let tracer_material = scene.material_table.find_or_push(&Paint::Tracer);
         let impact_material = scene.material_table.find_or_push(&Paint::ImpactMark);
-        scene
-            .world_meshes_mut()
-            .upsert_movable(ENEMY_BOX_MESH_ID, box_mesh(Vec3::ZERO, Vec3::splat(0.5)));
         Self {
             scene,
             backdrop: Scene::new(),
             segments: Vec::new(),
             dummy_material,
             struck_material,
-            enemy_material,
             tracer_material,
             impact_material,
             impact_roll: 0.0,
@@ -762,7 +808,6 @@ impl Stage {
             body: SHIPPED_BODY,
             dummy_count: 0,
             enemies: Vec::new(),
-            shown_bodies: BTreeSet::new(),
             edge_left: [0; 4],
             crosshair: Arc::new(Mutex::new(Crosshair::default())),
             fov_degrees: FOV_DEGREES,
@@ -791,10 +836,12 @@ impl Stage {
             texture: 0,
         };
         let body = self.stage_model(held.body, &mut next);
+        let enemy_body = self.stage_model(held.full_body, &mut next);
         let rifle = self.stage_model(held.rifle, &mut next);
         let magazine = self.stage_model(held.magazine, &mut next);
         self.held = Some(HeldStage {
             body,
+            enemy_body,
             rifle,
             magazine,
             palette: Vec::new(),
@@ -859,9 +906,8 @@ impl Stage {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
         };
-        let body = &held.body.model;
         let pose = frame_pose(
-            body,
+            &held.body.model,
             animator,
             drawn,
             sim.held_body_tuning(),
@@ -869,28 +915,9 @@ impl Stage {
         );
         let world = self.scene.world_meshes_mut();
         if sim.is_standing() {
-            for (mesh, staged) in body.meshes().iter().zip(&held.body.meshes) {
-                match &mesh.skin {
-                    Some(skin) => {
-                        pose.write_palette(body, skin.skin, &mut held.palette);
-                        world.place_skinned(
-                            staged.id,
-                            pose.root(),
-                            staged.material,
-                            staged.texture,
-                            &held.palette,
-                        );
-                    }
-                    None => staged.place(world, pose.world(mesh.node)),
-                }
-            }
+            place_skinned_body(&held.body, &pose, &mut held.palette, world);
         }
-        let rifle_root = rifle_transform(body, &pose, &held.rifle.model)
-            .expect("with_held_body checked the body's hold and the rifle's grip");
-        held.rifle.place(world, rifle_root);
-        let magazine_root = magazine_transform(rifle_root, &held.rifle.model, &held.magazine.model)
-            .expect("with_held_body checked the rifle's socket and the magazine's attach");
-        held.magazine.place(world, magazine_root);
+        held.place_rifle_and_magazine(&held.body.model, &pose, world, None);
     }
 
     /// Captures the cursor for mouse look, if there is a window to capture it in.
@@ -1022,10 +1049,10 @@ impl Stage {
         self.edge_left[edge as usize] = EDGE_TICKS;
     }
 
-    /// Places every living enemy's segments where the sim has it for this frame; a dead or
-    /// missing enemy is not placed.
+    /// Places every living enemy as the full body at its floor point and yaw, in its animator's
+    /// pose, with the rifle on its hand and the magazine in it; a dead or missing enemy is not
+    /// placed, and without a staged full body none are.
     fn sync_enemies(&mut self, sim: &SearchlightSim) {
-        let segments = enemy_segments(sim.character_body());
         let known = self.dummy_count + sim.enemy_count();
         for rig in &mut self.enemies {
             if usize::from(rig.target) >= known {
@@ -1041,44 +1068,31 @@ impl Stage {
                 rig.gun_flash = 0;
                 continue;
             };
-            let gun_flash = rig.gun_flash;
-            let facing = Quat::from_rotation_y(state.yaw);
-            let meshes = self.scene.world_meshes_mut();
-            for (slot, (offset, half)) in segments.into_iter().enumerate() {
-                let material = if slot == GUN_SLOT && gun_flash > 0 {
-                    self.struck_material
-                } else {
-                    self.enemy_material
-                };
-                let transform = Affine3A::from_scale_rotation_translation(
-                    half * 2.0,
-                    facing,
-                    state.position + facing * offset,
-                );
-                meshes.place(ENEMY_BOX_MESH_ID, transform, material);
-            }
+            let flash = (rig.gun_flash > 0).then_some(self.struck_material);
+            let (Some(held), Some(animator)) = (&mut self.held, sim.enemy_animator(index)) else {
+                continue;
+            };
+            let floor = standing_floor(sim.character_body(), state.position);
+            let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
+            let pose = animator.pose(&held.enemy_body.model);
+            held.place_enemy(self.scene.world_meshes_mut(), root, &pose, flash);
         }
     }
 
-    /// Draws each body the sim holds as one box lying at its point in the enemy material, and
-    /// takes out the boxes of bodies a restart cleared.
+    /// Places each body the sim holds as the full body at its point and yaw, in the pose of its
+    /// death animator.
     fn sync_bodies(&mut self, sim: &SearchlightSim) {
-        let meshes = self.scene.world_meshes_mut();
-        self.shown_bodies.retain(|number| {
-            let kept = sim.bodies().contains_key(number);
-            if !kept {
-                meshes.remove(body_mesh_id(*number));
-            }
-            kept
-        });
-        for (&number, body) in sim.bodies() {
-            if self.shown_bodies.insert(number) {
-                meshes.upsert(
-                    body_mesh_id(number),
-                    box_mesh(body.point + Vec3::Y * BODY_BOX_HALF.y, BODY_BOX_HALF),
-                    self.enemy_material,
-                );
-            }
+        let Some(held) = &mut self.held else {
+            return;
+        };
+        for body in sim.bodies().values() {
+            let Some(animator) = &body.animator else {
+                continue;
+            };
+            let root =
+                Affine3A::from_rotation_translation(Quat::from_rotation_y(body.yaw), body.point);
+            let pose = animator.pose(&held.enemy_body.model);
+            held.place_enemy(self.scene.world_meshes_mut(), root, &pose, None);
         }
     }
 
@@ -1231,6 +1245,7 @@ impl Stage {
         }
     }
 
+    #[cfg(test)]
     fn aspect(&self) -> f32 {
         self.window.as_ref().map_or(16.0 / 9.0, |window| {
             let size = window.inner_size();
@@ -1244,41 +1259,39 @@ impl Stage {
 
     /// Draws the arena from `eye` with a view `fov_degrees` tall.
     fn draw_at(&mut self, renderer: &mut dyn RendererBackend, eye: (Mat4, Vec3), fov_degrees: f32) {
-        let aspect = self.aspect();
-        draw_scene(&mut self.scene, renderer, eye, (fov_degrees, aspect));
+        draw_scene(&mut self.scene, renderer, eye, fov_degrees);
     }
 
     fn draw_backdrop(&mut self, renderer: &mut dyn RendererBackend) {
-        let aspect = self.aspect();
         draw_scene(
             &mut self.backdrop,
             renderer,
             (Mat4::IDENTITY, Vec3::ZERO),
-            (self.fov_degrees, aspect),
+            self.fov_degrees,
         );
     }
 }
 
-/// Draws `scene` from `eye` with a view `fov_degrees` tall and `aspect` wide per tall.
+/// Draws `scene` from `eye` with a view `fov_degrees` tall; the renderer gives it the aspect
+/// of its surface.
 fn draw_scene(
     scene: &mut Scene,
     renderer: &mut dyn RendererBackend,
     eye: (Mat4, Vec3),
-    (fov_degrees, aspect): (f32, f32),
+    fov_degrees: f32,
 ) {
     renderer.update_lighting(lighting());
     let (view, eye) = eye;
-    let projection =
-        glam::camera::rh::proj::directx::perspective(fov_degrees.to_radians(), aspect, NEAR, FAR);
+    let camera = ViewCamera {
+        view,
+        eye,
+        lens: Lens {
+            vertical_fov: fov_degrees.to_radians(),
+            near: NEAR,
+        },
+    };
     let no_actors: &[NoActor] = &[];
-    if let Err(error) = scene.render(
-        renderer,
-        no_actors,
-        no_actors,
-        NO_MESH,
-        NO_MESH,
-        (view, projection, eye),
-    ) {
+    if let Err(error) = scene.render(renderer, no_actors, no_actors, NO_MESH, NO_MESH, camera) {
         tracing::warn!(%error, "skipped frame");
     }
 }
@@ -1388,6 +1401,14 @@ pub struct SearchlightGame {
     strip_ticks_left: u32,
     /// Outlines of every character's hit volumes are drawn; session state, off at every launch.
     hit_volumes: bool,
+    /// How the player reads their ammunition.
+    ammo_readout: hud::AmmoReadout,
+    /// Whether a reading takes its band's colour.
+    colour_coding: bool,
+    /// The last magazine check, shown while `check_ticks_left` runs.
+    check_reading: Option<MagazineReading>,
+    /// Ticks the last check's reading stays up.
+    check_ticks_left: u32,
 }
 
 impl SearchlightGame {
@@ -1429,7 +1450,27 @@ impl SearchlightGame {
             refused: None,
             strip_ticks_left: 0,
             hit_volumes: false,
+            ammo_readout: hud::AmmoReadout::CheckPips,
+            colour_coding: true,
+            check_reading: None,
+            check_ticks_left: 0,
         }
+    }
+
+    /// The ammunition line the HUD shows now: the constant counter while it is the readout, or a
+    /// check's reading for the ticks it stays up; `None` when nothing shows.
+    fn ammo_text(&self) -> Option<hud::AmmoText> {
+        if self.screen != Screen::Playing {
+            return None;
+        }
+        if self.ammo_readout == hud::AmmoReadout::Counter {
+            return Some(hud::AmmoText {
+                text: hud::counter_text(&self.mode.sim().magazine_reading()),
+                colour: hud::AmmoColour::White,
+            });
+        }
+        let reading = self.check_reading.filter(|_| self.check_ticks_left > 0)?;
+        hud::check_text(&reading, self.ammo_readout, self.colour_coding)
     }
 
     #[must_use]
@@ -1826,6 +1867,7 @@ impl SearchlightGame {
                 } => self.queue_load((list, row), &target),
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Chosen(MenuAction::Item(_) | MenuAction::ItemAction(_)) => {}
             }
         }
@@ -1945,11 +1987,15 @@ impl SearchlightGame {
             crosshair_opacity: opacity,
             head_bob: self.head_bob,
             load_time: self.load_time.unwrap_or(LoadTime::DEFAULT),
+            ammo_readout: self.ammo_readout,
+            colour_coding: self.colour_coding,
         }
     }
 
     /// Makes `rows` live.
     fn apply_game_rows(&mut self, rows: GameRows) {
+        self.ammo_readout = rows.ammo_readout;
+        self.colour_coding = rows.colour_coding;
         self.head_bob = rows.head_bob;
         self.load_time = Some(rows.load_time);
         self.stage.set_view_rows(rows.fov, rows.crosshair_opacity);
@@ -1973,6 +2019,18 @@ impl SearchlightGame {
         }
         if let Some(&ms) = values.get(LoadTime::KEY) {
             rows.load_time = LoadTime::clamped(ms);
+        }
+        if let Some(readout) = values
+            .get(hud::AmmoReadout::KEY)
+            .and_then(|&position| hud::AmmoReadout::from_position(position))
+        {
+            rows.ammo_readout = readout;
+        }
+        if let Some(on) = values
+            .get(GameRows::COLOUR_CODING_KEY)
+            .and_then(|&position| GameRows::colour_coding_from_position(position))
+        {
+            rows.colour_coding = on;
         }
         self.apply_game_rows(rows);
         if let Some(saved) = &mut self.debug_settings
@@ -2059,9 +2117,22 @@ impl SearchlightGame {
         }
     }
 
+    /// Caps the cascaded shadows at `SHADOW_DISTANCE`: with no far plane they would otherwise
+    /// stretch to the engine maximum and thin out the near cascades.
+    fn apply_shadow_distance(&self, renderer: &mut dyn RendererBackend) {
+        renderer.set_shadow_distance(SHADOW_DISTANCE);
+    }
+
     fn apply_saved_bloom(&self, renderer: &mut dyn RendererBackend) {
         if let Some(settings) = &self.debug_settings {
             renderer.set_bloom_quality(settings.prefs().bloom() as u8);
+        }
+    }
+
+    /// Hands the renderer the Auto-exposure setting the debug settings' prefs hold.
+    fn apply_saved_auto_exposure(&self, renderer: &mut dyn RendererBackend) {
+        if let Some(settings) = &self.debug_settings {
+            renderer.set_auto_exposure(settings.prefs().auto_exposure());
         }
     }
 
@@ -2236,6 +2307,14 @@ impl SearchlightGame {
                     .first()
                     .map_or_else(|| "unbound".to_owned(), |binding| binding.label());
                 match prompt {
+                    Prompt::Use(ControlAction::Give { item, count }) => {
+                        let kind = match sim.item_def(&item).map(|def| &def.kind) {
+                            Some(ItemKind::Magazine(_)) => hud::GiveKind::Magazine,
+                            Some(ItemKind::Round(_)) => hud::GiveKind::RoundBox,
+                            _ => hud::GiveKind::Other,
+                        };
+                        hud::give_prompt(&key, &item, count, kind)
+                    }
                     Prompt::Use(action) => hud::use_prompt(&key, action),
                     Prompt::Search { steps } => hud::search_prompt(&key, steps),
                 }
@@ -2263,6 +2342,16 @@ impl SearchlightGame {
         }
         if live {
             texts.push(stance_marker(sim.player_stance()));
+            if let Some(ammo) = self.ammo_text() {
+                texts.push(ScreenText {
+                    text: ammo.text,
+                    anchor: Anchor::BottomRight,
+                    offset: AMMO_OFFSET,
+                    size: AMMO_SIZE,
+                    color: ammo_color(ammo.colour),
+                    clip: None,
+                });
+            }
         }
         if let Some(sheet) = sheet
             .as_ref()
@@ -2552,6 +2641,7 @@ impl Game for SearchlightGame {
         self.previous_kick = self.mode.sim().player_kick();
         let was_dead = self.mode.sim().player_body().is_dead();
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
+        self.check_ticks_left = self.check_ticks_left.saturating_sub(1);
         let dt = ctx.tick_length.as_secs_f32();
         self.mode.tick(command, dt);
         self.previous_bob = self.bob;
@@ -2576,6 +2666,7 @@ impl Game for SearchlightGame {
             self.bob = Bob::REST;
             self.stage.status.clear();
             self.strip_ticks_left = 0;
+            self.check_ticks_left = 0;
         }
         // A dead player's rounds are frozen and a restart numbers rounds from 0 again, so the
         // tracers of either end rather than keep a trace to place.
@@ -2599,6 +2690,8 @@ impl Game for SearchlightGame {
         ctx.renderer.set_ui_source(Some(layers));
         self.apply_saved_brightness(&mut *ctx.renderer);
         self.apply_saved_bloom(&mut *ctx.renderer);
+        self.apply_shadow_distance(&mut *ctx.renderer);
+        self.apply_saved_auto_exposure(&mut *ctx.renderer);
     }
 
     fn window_mode_changed(&mut self, _ctx: &mut EventContext<'_>, mode: WindowMode) {
@@ -2667,6 +2760,9 @@ impl Game for SearchlightGame {
             self.window_mode_applied(mode);
         }
         self.stage.weapon_name = self.mode.sim().held_weapon_name().to_owned();
+        if self.screen != Screen::Playing {
+            self.check_ticks_left = 0;
+        }
         for feedback in feedback {
             if let Feedback::PlayerHit { from, .. } = feedback {
                 let player = self.mode.sim().player();
@@ -2675,6 +2771,16 @@ impl Game for SearchlightGame {
             }
             if hud::shows_strip(&feedback) {
                 self.strip_ticks_left = STRIP_FADE_TICKS;
+            }
+            if let Feedback::MagazineCheck(reading) = &feedback {
+                // Only a check under a Check style is shown; switching style must not reveal
+                // one made under the counter or None.
+                let shown = matches!(
+                    self.ammo_readout,
+                    hud::AmmoReadout::CheckPips | hud::AmmoReadout::CheckWords
+                );
+                self.check_reading = shown.then_some(*reading);
+                self.check_ticks_left = if shown { CHECK_SHOW_TICKS } else { 0 };
             }
             self.stage.react(&feedback, ctx.audio());
         }
@@ -2723,7 +2829,7 @@ impl Game for SearchlightGame {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::time::Duration;
 
     use glam::Vec3;
@@ -3346,10 +3452,7 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            _camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
+        fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
             self.tracers.clear();
             Ok(())
         }
@@ -4139,6 +4242,8 @@ mod tests {
         debug_view: Vec<Option<u32>>,
         brightness: Vec<f32>,
         bloom: Vec<u8>,
+        shadow_distance: Vec<f32>,
+        auto_exposure: Vec<bool>,
         /// The view matrix of every frame begun.
         views: Vec<Mat4>,
     }
@@ -4163,11 +4268,8 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
-            self.views.push(camera.0);
+        fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
+            self.views.push(camera.view);
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -4197,6 +4299,40 @@ mod tests {
         }
         fn set_bloom_quality(&mut self, quality: u8) {
             self.bloom.push(quality);
+        }
+        fn set_shadow_distance(&mut self, metres: f32) {
+            self.shadow_distance.push(metres);
+        }
+        fn set_auto_exposure(&mut self, on: bool) {
+            self.auto_exposure.push(on);
+        }
+    }
+
+    /// `Game::init` needs a window, so this drives the shadow-distance step it runs.
+    #[test]
+    fn init_sets_the_shadow_distance_to_500_m() {
+        let game = game();
+        let mut renderer = SettingsRenderer::default();
+
+        game.apply_shadow_distance(&mut renderer);
+
+        assert_eq!(renderer.shadow_distance, vec![500.0]);
+    }
+
+    /// `Game::init` needs a window, so this drives the Auto-exposure step it runs.
+    #[test]
+    fn init_applies_the_saved_auto_exposure() {
+        for on in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut prefs = Prefs::default();
+            prefs.set_auto_exposure(on);
+            let settings = DebugSettings::new(prefs, dir.path().join("searchlight.ini"));
+            let game = game().with_debug_settings(settings);
+            let mut renderer = SettingsRenderer::default();
+
+            game.apply_saved_auto_exposure(&mut renderer);
+
+            assert_eq!(renderer.auto_exposure, vec![on]);
         }
     }
 
@@ -4773,6 +4909,365 @@ mod tests {
         assert_eq!(long_after, None);
     }
 
+    /// A game whose rifle holds a magazine of 14 of 30 rounds and a chambered round, reading
+    /// `readout` with colour coding `colour_coding`.
+    fn game_reading(readout: hud::AmmoReadout, colour_coding: bool) -> SearchlightGame {
+        game_reading_with(15, readout, colour_coding)
+    }
+
+    /// [`game_reading`] with a 30-round magazine of `loaded` rounds, one of which is chambered.
+    fn game_reading_with(
+        loaded: u32,
+        readout: hud::AmmoReadout,
+        colour_coding: bool,
+    ) -> SearchlightGame {
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, loaded)), vec![]),
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let rows = GameRows {
+            ammo_readout: readout,
+            colour_coding,
+            ..game.game_rows()
+        };
+        game.apply_game_rows(rows);
+        game
+    }
+
+    /// Ticks `game` through one magazine check and draws the frame that sees it.
+    fn check_the_magazine(game: &mut SearchlightGame, clock: &mut GameClock) {
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(game, clock, &check);
+        draw_frame(game, &mut SettingsRenderer::default());
+    }
+
+    fn ammo_words(game: &SearchlightGame) -> Option<String> {
+        game.ammo_text().map(|shown| shown.text)
+    }
+
+    #[test]
+    fn the_counter_reads_13_plus_1_after_a_shot_and_a_check_adds_nothing() {
+        let mut game = game_reading(hud::AmmoReadout::Counter, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &fire);
+        idle_ticks(&mut game, &mut clock, 3);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        let after_the_shot = game.ammo_text();
+
+        check_the_magazine(&mut game, &mut clock);
+        let after_the_check = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS + 10);
+        let long_after = game.ammo_text();
+
+        assert_eq!(
+            after_the_shot.as_ref().map(|shown| shown.text.as_str()),
+            Some("13 + 1")
+        );
+        assert_eq!(after_the_check, after_the_shot, "a check adds nothing");
+        assert_eq!(long_after, after_the_shot, "the counter stays on screen");
+    }
+
+    #[test]
+    fn a_check_reading_clears_after_check_show_ticks() {
+        let mut game = game_reading(hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let before = game.ammo_text();
+
+        check_the_magazine(&mut game, &mut clock);
+        let shown = ammo_words(&game);
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 1);
+        let just_before = ammo_words(&game);
+        idle_ticks(&mut game, &mut clock, 1);
+        let at_the_end = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, 30);
+        let long_after = game.ammo_text();
+
+        assert_eq!(before, None, "nothing shows before a check");
+        assert_eq!(shown.as_deref(), Some("•••○○○ +"));
+        assert_eq!(
+            just_before.as_deref(),
+            Some("•••○○○ +"),
+            "hidden one tick early"
+        );
+        assert_eq!(at_the_end, None, "still showing at the time");
+        assert_eq!(long_after, None);
+    }
+
+    #[test]
+    fn a_second_check_renews_the_reading_time_in_full() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 40);
+
+        check_the_magazine(&mut game, &mut clock);
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 1);
+        let just_before = ammo_words(&game);
+        idle_ticks(&mut game, &mut clock, 1);
+        let at_the_end = game.ammo_text();
+
+        assert_eq!(just_before.as_deref(), Some("About half + 1"));
+        assert_eq!(at_the_end, None, "the times added up");
+    }
+
+    #[test]
+    fn a_words_check_reads_yellow_with_colour_coding_and_white_without() {
+        let mut coded = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut plain = game_reading(hud::AmmoReadout::CheckWords, false);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+
+        check_the_magazine(&mut coded, &mut clock);
+        check_the_magazine(&mut plain, &mut clock);
+
+        assert_eq!(
+            coded.ammo_text(),
+            Some(hud::AmmoText {
+                text: "About half + 1".to_owned(),
+                colour: hud::AmmoColour::Yellow,
+            })
+        );
+        assert_eq!(
+            plain.ammo_text(),
+            Some(hud::AmmoText {
+                text: "About half + 1".to_owned(),
+                colour: hud::AmmoColour::White,
+            })
+        );
+    }
+
+    #[test]
+    fn a_check_under_none_shows_nothing() {
+        let mut game = game_reading(hud::AmmoReadout::None, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+
+        check_the_magazine(&mut game, &mut clock);
+        let under_none = game.ammo_text();
+        let rows = GameRows {
+            ammo_readout: hud::AmmoReadout::CheckWords,
+            ..game.game_rows()
+        };
+        game.apply_game_rows(rows);
+        check_the_magazine(&mut game, &mut clock);
+
+        assert_eq!(under_none, None);
+        assert_eq!(ammo_words(&game).as_deref(), Some("About half + 1"));
+    }
+
+    #[test]
+    fn game_settings_applied_with_ammo_readout_1_and_colour_coding_1_reads_words_in_white() {
+        let mut game = game_reading(hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let values = BTreeMap::from([
+            ("ammo_readout".to_owned(), 1),
+            ("colour_coding".to_owned(), 1),
+        ]);
+
+        game.game_settings_applied(&values);
+        check_the_magazine(&mut game, &mut clock);
+
+        assert_eq!(
+            game.ammo_text(),
+            Some(hud::AmmoText {
+                text: "About half + 1".to_owned(),
+                colour: hud::AmmoColour::White,
+            })
+        );
+        assert_eq!(game.game_rows().ammo_readout, hud::AmmoReadout::CheckWords);
+        assert!(!game.game_rows().colour_coding);
+    }
+
+    #[test]
+    fn a_check_made_under_the_counter_is_not_shown_by_switching_to_a_check_style() {
+        let mut game = game_reading(hud::AmmoReadout::Counter, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        game.game_settings_applied(&BTreeMap::from([("ammo_readout".to_owned(), 0)]));
+        idle_ticks(&mut game, &mut clock, 1);
+
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_check_made_under_none_is_not_shown_by_switching_to_words() {
+        let mut game = game_reading(hud::AmmoReadout::None, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        game.game_settings_applied(&BTreeMap::from([("ammo_readout".to_owned(), 1)]));
+
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_colour_coding_position_no_option_has_leaves_the_setting_alone() {
+        for before in [true, false] {
+            let mut game = game_reading(hud::AmmoReadout::CheckWords, before);
+
+            game.game_settings_applied(&BTreeMap::from([("colour_coding".to_owned(), 2)]));
+            game.game_settings_applied(&BTreeMap::from([("colour_coding".to_owned(), -1)]));
+
+            assert_eq!(game.game_rows().colour_coding, before, "before {before}");
+        }
+    }
+
+    #[test]
+    fn a_restart_hides_a_check_reading_the_last_life_left_up() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+        let showing = game.ammo_text().is_some();
+        game.mode.sim_mut().kill_player();
+        idle_ticks(&mut game, &mut clock, 1);
+        let restart = SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        };
+
+        tick_with(&mut game, &mut clock, &restart);
+
+        assert!(showing, "no reading to take away");
+        assert!(
+            !game.sim().player_body().is_dead(),
+            "the restart did not run"
+        );
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn a_check_reading_does_not_come_back_after_leaving_play_within_the_window() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+        let showing = game.ammo_text().is_some();
+
+        game.screen = Screen::Paused;
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        game.screen = Screen::Playing;
+
+        assert!(showing, "no reading to take away");
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn game_settings_applied_without_the_ammo_rows_keeps_them() {
+        let mut game = game_reading(hud::AmmoReadout::Counter, false);
+
+        game.game_settings_applied(&BTreeMap::from([("fov".to_owned(), 60)]));
+
+        assert_eq!(game.game_rows().ammo_readout, hud::AmmoReadout::Counter);
+        assert!(!game.game_rows().colour_coding);
+    }
+
+    /// The ammunition screen text bottom right in `colour`.
+    fn ammo_screen_text(text: &str, colour: [u8; 4]) -> ScreenText {
+        ScreenText {
+            text: text.to_owned(),
+            anchor: Anchor::BottomRight,
+            offset: AMMO_OFFSET,
+            size: AMMO_SIZE,
+            color: colour,
+            clip: None,
+        }
+    }
+
+    const WHITE: [u8; 4] = [255, 255, 255, 230];
+    const YELLOW: [u8; 4] = [255, 214, 51, 230];
+    const RED: [u8; 4] = [230, 51, 51, 230];
+
+    #[test]
+    fn a_words_check_is_painted_bottom_right_in_its_band_colour() {
+        let mut game = game_reading(hud::AmmoReadout::CheckWords, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let before = painted(&mut game);
+        check_the_magazine(&mut game, &mut clock);
+
+        let paint = painted(&mut game);
+
+        let expected = painted_texts(vec![
+            load_text(hud::LoadIcon::White),
+            ammo_screen_text("About half + 1", YELLOW),
+        ]);
+        assert!(expected.as_ref().is_some_and(|meshes| !meshes.is_empty()));
+        assert_eq!(paint, expected);
+        assert_ne!(paint, before, "the check painted nothing");
+        assert_ne!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("About half + 1", WHITE),
+            ]),
+            "the reading is not yellow"
+        );
+    }
+
+    #[test]
+    fn a_pips_check_is_painted_in_red_when_almost_empty() {
+        let mut game = game_reading_with(5, hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        check_the_magazine(&mut game, &mut clock);
+
+        let paint = painted(&mut game);
+
+        assert_eq!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("•○○○○○ +", RED),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_counter_is_painted_bottom_right_in_white_whatever_the_band() {
+        let mut game = game_reading_with(5, hud::AmmoReadout::Counter, true);
+
+        let paint = painted(&mut game);
+
+        assert_eq!(
+            paint,
+            painted_texts(vec![
+                load_text(hud::LoadIcon::White),
+                ammo_screen_text("4 + 1", WHITE),
+            ])
+        );
+    }
+
+    #[test]
+    fn the_inventory_magazine_row_reads_14_of_30_with_the_readout_none() {
+        let game = game_reading(hud::AmmoReadout::None, true);
+
+        let lists = game.inventory_lists();
+
+        let weapons = lists
+            .lists
+            .iter()
+            .find(|list| list.id == inventory::WEAPONS)
+            .expect("the weapons list is on the inventory screen");
+        assert!(
+            weapons
+                .rows
+                .iter()
+                .any(|row| row.label.contains("Magazine 14/30")),
+            "{:?}",
+            weapons
+                .rows
+                .iter()
+                .map(|row| &row.label)
+                .collect::<Vec<_>>()
+        );
+    }
+
     /// What a fresh shell paints for the rig strip reading `text`, on a twin game's shell.
     fn painted_strip_reading(text: &str) -> Option<Vec<UiMesh>> {
         painted_texts(vec![
@@ -4860,29 +5355,6 @@ mod tests {
             "the second reload did not renew the fade"
         );
         assert_eq!(at_the_fade, None, "the fades added up");
-    }
-
-    #[test]
-    fn control_mesh_ids_share_no_id_with_arena_dummy_or_enemy_meshes() {
-        use crate::arena::{arena_mesh_id, control_mesh_id};
-
-        let controls: Vec<u64> = (0..16).map(|i| control_mesh_id(i).0).collect();
-        let arena: Vec<u64> = (0..4096).map(|i| arena_mesh_id(i).0).collect();
-        let dummies: Vec<u64> = dummy_segments(&SHIPPED_BODY, &[Vec3::ZERO; 8])
-            .iter()
-            .map(|segment| segment.id.0)
-            .collect();
-        let enemies: Vec<u64> = vec![ENEMY_BOX_MESH_ID.0];
-
-        for (name, others) in [("arena", &arena), ("dummy", &dummies), ("enemy", &enemies)] {
-            let shared: Vec<&u64> = controls.iter().filter(|id| others.contains(id)).collect();
-            assert!(shared.is_empty(), "control ids {shared:?} are {name} ids");
-        }
-        let mut distinct = controls.clone();
-        distinct.sort_unstable();
-        distinct.dedup();
-        assert_eq!(distinct.len(), controls.len());
-        assert!(controls.iter().all(|&id| id >= 3 << 32), "{controls:?}");
     }
 
     /// The view a frame must draw: the sim's player turned by the look shown but not yet ticked.
@@ -5803,6 +6275,7 @@ mod tests {
                 | MenuEvent::DetailsToggled { .. }
                 | MenuEvent::Picked { .. }
                 | MenuEvent::ModeChosen { .. }
+                | MenuEvent::BarChosen { .. }
                 | MenuEvent::Cleared { .. } => None,
                 MenuEvent::MoveRequested { .. } => None,
                 MenuEvent::ActionPicked { .. } => None,
@@ -7047,6 +7520,7 @@ mod tests {
                 ],
                 back: None,
                 settings: None,
+                bar: Vec::new(),
             });
 
         focus_apply(&game);
@@ -7096,7 +7570,7 @@ mod tests {
     /// Records the projection of every frame begun; the draw calls do nothing.
     #[derive(Default)]
     struct ProjectionRenderer {
-        projections: Vec<Mat4>,
+        lenses: Vec<Lens>,
     }
 
     impl RendererBackend for ProjectionRenderer {
@@ -7119,11 +7593,8 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
-            self.projections.push(camera.1);
+        fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
+            self.lenses.push(camera.lens);
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -7148,8 +7619,8 @@ mod tests {
     fn drawn_fov_degrees(game: &mut SearchlightGame) -> f32 {
         let mut renderer = ProjectionRenderer::default();
         game.stage.draw(&mut renderer, (Mat4::IDENTITY, Vec3::ZERO));
-        let projection = renderer.projections.pop().expect("a frame began");
-        (1.0 / projection.y_axis.y).atan().to_degrees() * 2.0
+        let lens = renderer.lenses.pop().expect("a frame began");
+        lens.vertical_fov.to_degrees()
     }
 
     #[test]
@@ -8944,8 +9415,8 @@ mod tests {
         let clock = GameClock::default();
         let mut ctx = FrameContext::new(TICK, &clock, Some(renderer), None);
         game.frame(&mut ctx, ALPHA);
-        let projection = *renderer.projections.last().expect("a frame began");
-        (1.0 / projection.y_axis.y).atan().to_degrees() * 2.0
+        let lens = *renderer.lenses.last().expect("a frame began");
+        lens.vertical_fov.to_degrees()
     }
 
     #[test]
@@ -9352,9 +9823,9 @@ mod tests {
             .enumerate()
             .flat_map(|(hop, at)| {
                 let held_at = if hop == 0 { column } else { 0 };
-                let (key, presses) = match (rightwards, lists[at].layout) {
+                let (key, presses) = match (rightwards, &lists[at].layout) {
                     (true, moho_ui_shell::ListLayout::Grid { width }) => {
-                        (Key::ArrowRight, usize::from(width) - held_at)
+                        (Key::ArrowRight, usize::from(*width) - held_at)
                     }
                     (true, _) => (Key::ArrowRight, 1),
                     (false, _) => (Key::ArrowLeft, held_at + 1),
@@ -11765,11 +12236,8 @@ mod tests {
             self.skins.insert(mesh);
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
-            self.camera = Some(camera);
+        fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
+            self.camera = Some((camera.view, camera.lens.projection(16.0 / 9.0), camera.eye));
             self.skinned.clear();
             self.placed.clear();
             Ok(())
@@ -11820,6 +12288,7 @@ mod tests {
         };
         crate::fp_body::HeldModels {
             body: load(crate::body::PLAYER_BODY),
+            full_body: load(crate::body::BODY),
             rifle: load(crate::body::RIFLE),
             magazine: load(crate::body::MAGAZINE),
         }
@@ -12762,10 +13231,7 @@ mod settings_tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(
-            &mut self,
-            _camera: (Mat4, Mat4, Vec3),
-        ) -> Result<(), moho_renderer::FrameError> {
+        fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), moho_renderer::FrameError> {
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -13490,8 +13956,8 @@ mod mutation_tests {
             self.next_handle
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(&mut self, camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
-            self.camera = Some(camera);
+        fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), FrameError> {
+            self.camera = Some((camera.view, camera.lens.projection(16.0 / 9.0), camera.eye));
             self.draws.clear();
             Ok(())
         }
@@ -13887,7 +14353,7 @@ mod mutation_tests {
     }
 
     #[test]
-    fn the_arena_and_crosshair_appear_on_the_first_frame_after_play() {
+    fn the_arena_and_crosshair_appear_on_the_first_frame_after_play_with_no_enemy_boxes() {
         let mut game = game_with_an_arena_on_the_main_menu();
         let mut renderer = FakeRenderer::default();
         frame_with(&mut game, &mut renderer);
@@ -13899,14 +14365,14 @@ mod mutation_tests {
 
         assert_eq!(
             renderer.draws.len(),
-            1 + 6 + 7,
-            "arena, dummy and enemy boxes"
+            1 + 6,
+            "arena and dummy boxes only: enemies are drawn as bodies"
         );
         assert_eq!(crosshair_vertices(&game), 16);
     }
 
     #[test]
-    fn a_paused_frame_still_draws_the_world_but_not_the_crosshair() {
+    fn a_paused_frame_still_draws_the_world_with_no_enemy_boxes_but_not_the_crosshair() {
         let mut game = game_with_an_arena_on_the_main_menu();
         let mut renderer = FakeRenderer::default();
         let clock = moho_app::GameClock::default();
@@ -13923,8 +14389,8 @@ mod mutation_tests {
         assert_eq!(game.screen, Screen::Paused);
         assert_eq!(
             renderer.draws.len(),
-            1 + 6 + 7,
-            "arena, dummy and enemy boxes"
+            1 + 6,
+            "arena and dummy boxes only: enemies are drawn as bodies"
         );
         assert_eq!(shown, 1);
         assert_eq!(crosshair_vertices(&game), 0, "crosshair drawn while paused");
@@ -14051,7 +14517,7 @@ mod mutation_tests {
     }
 
     #[test]
-    fn play_from_a_camera_view_starts_at_the_player_spawn() {
+    fn play_from_a_camera_view_starts_at_the_player_spawn_with_no_enemy_boxes() {
         let mut game = game_with_an_arena_on_the_main_menu().with_menu_cameras(two_cameras());
         let mut renderer = FakeRenderer::default();
         let clock = moho_app::GameClock::default();
@@ -14075,7 +14541,7 @@ mod mutation_tests {
             (eye.x - player.x).abs() < 1e-3 && (eye.z - player.z).abs() < 1e-3,
             "{eye} is not over the player at {player}"
         );
-        assert_eq!(renderer.draws.len(), 1 + 6 + 7);
+        assert_eq!(renderer.draws.len(), 1 + 6);
     }
 }
 
@@ -14161,9 +14627,8 @@ mod enemy_and_hud_tests {
     use moho_renderer::FrameError;
 
     use super::*;
-    use crate::arena::{Arena, ArenaMarkers, oriented_box_mesh};
-    use crate::sim::{Start, dummy_hit_volumes};
-    use crate::test_support::{arena_with, level_marker, mag, rifle_from, test_config};
+    use crate::arena::{Arena, ArenaMarkers};
+    use crate::test_support::{level_marker, mag, rifle_from, test_config};
 
     /// Keeps the vertices of every mesh uploaded, the draws of the last frame, and counts what
     /// crosses the backend seam: uploads over the renderer's life, draw calls and instances in
@@ -14189,49 +14654,6 @@ mod enemy_and_hud_tests {
                 self.draw_calls += 1;
                 self.instances += instances.len();
             }
-        }
-
-        /// The handles uploaded with exactly the unit box `box_mesh(ZERO, splat(0.5))`.
-        fn unit_box_handles(&self) -> Vec<u32> {
-            let unit = box_mesh(Vec3::ZERO, Vec3::splat(0.5));
-            self.uploads
-                .iter()
-                .filter(|(_, vertices)| vertices.as_slice() == unit.positions())
-                .map(|(handle, _)| *handle)
-                .collect()
-        }
-
-        /// Every instance of the unit box in the last frame, in draw order.
-        fn unit_box_instances(&self) -> Vec<InstanceGpu> {
-            let handles = self.unit_box_handles();
-            self.draws
-                .iter()
-                .filter(|(handle, _)| handles.contains(handle))
-                .map(|(_, instance)| *instance)
-                .collect()
-        }
-
-        /// Each instance of the unit box as its vertices' world position and unit normal, the
-        /// model applied to the uploaded mesh.
-        fn placed_vertices(&self) -> Vec<Vec<(Vec3, Vec3)>> {
-            let handles = self.unit_box_handles();
-            self.draws
-                .iter()
-                .filter(|(handle, _)| handles.contains(handle))
-                .map(|(handle, instance)| {
-                    let model = Mat4::from_cols_array_2d(&instance.model);
-                    self.uploads[handle]
-                        .iter()
-                        .zip(&self.normals[handle])
-                        .map(|(&point, &normal)| {
-                            (
-                                model.transform_point3(Vec3::from(point)),
-                                model.transform_vector3(Vec3::from(normal)).normalize(),
-                            )
-                        })
-                        .collect()
-                })
-                .collect()
         }
 
         /// Each draw as its mesh's world-space centre and half extents, then its material, in
@@ -14281,7 +14703,7 @@ mod enemy_and_hud_tests {
             self.next_handle
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(&mut self, _camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
+        fn begin_frame(&mut self, _camera: ViewCamera) -> Result<(), FrameError> {
             self.draws.clear();
             self.draw_calls = 0;
             self.instances = 0;
@@ -14312,31 +14734,6 @@ mod enemy_and_hud_tests {
             quality
         }
         fn set_ssao_quality(&mut self, _quality: u8) {}
-    }
-
-    fn sim_of(arena: Arc<crate::arena::Arena>) -> SearchlightSim {
-        SearchlightSim::start(arena, test_config(rifle_from(mag(30, 30)), vec![]))
-    }
-
-    /// One enemy at (3, 0, 4) whose only waypoint is ten metres to +X, so it faces +X.
-    fn lone_enemy() -> SearchlightSim {
-        sim_of(arena_with(
-            &[],
-            Vec3::new(0.0, 0.0, -20.0),
-            &[Vec3::new(3.0, 0.0, 4.0)],
-            &[Vec3::new(13.0, 0.0, 4.0)],
-        ))
-    }
-
-    /// The backend keeps its material table between frames, so one renderer serves a whole test.
-    fn drawn_after_sync(
-        stage: &mut Stage,
-        renderer: &mut RecordingRenderer,
-        sim: &SearchlightSim,
-    ) -> Vec<(Vec3, Vec3, MaterialGpu)> {
-        stage.sync_enemies(sim);
-        stage.draw(renderer, (Mat4::IDENTITY, Vec3::ZERO));
-        renderer.drawn()
     }
 
     fn is_paint(material: MaterialGpu, paint: Paint) -> bool {
@@ -14377,239 +14774,6 @@ mod enemy_and_hud_tests {
         assert_eq!(floor.albedo[..3], flat.albedo[..3], "floor top colour");
         assert_eq!(floor.params, flat.params, "floor side colour");
         assert!(is_paint(wall, Paint::Arena));
-    }
-
-    #[test]
-    fn the_enemy_segment_table_is_the_six_body_volumes_then_the_gun() {
-        let segments = enemy_segments(&SHIPPED_BODY);
-
-        for (segment, volume) in segments.iter().zip(dummy_hit_volumes(0)) {
-            assert_eq!(*segment, (volume.offset, volume.half_extents));
-        }
-        assert_eq!(
-            segments[6],
-            (Vec3::new(-0.3, 0.25, 0.4), Vec3::new(0.04, 0.04, 0.3))
-        );
-    }
-
-    #[test]
-    fn syncing_draws_each_living_enemy_as_seven_boxes_at_its_pose() {
-        let sim = lone_enemy();
-        let state = sim.enemy_state(0).expect("the enemy spawned");
-        let mut stage = Stage::new();
-        let mut renderer = RecordingRenderer::default();
-
-        let drawn = drawn_after_sync(&mut stage, &mut renderer, &sim);
-
-        assert_eq!(drawn.len(), 7);
-        let facing = Quat::from_rotation_y(state.yaw);
-        let mut offsets: Vec<Vec3> = dummy_hit_volumes(0).iter().map(|v| v.offset).collect();
-        offsets.push(Vec3::new(-0.3, 0.25, 0.4));
-        for (slot, (centre, _, material)) in drawn.iter().enumerate() {
-            let want = state.position + facing * offsets[slot];
-            assert!(centre.abs_diff_eq(want, 1e-4), "slot {slot}: {centre:?}");
-            assert!(is_paint(*material, Paint::Enemy), "slot {slot}");
-        }
-        // Facing +X turns the gun's long axis from Z onto X.
-        assert!(drawn[6].1.abs_diff_eq(Vec3::new(0.3, 0.04, 0.04), 1e-4));
-    }
-
-    #[test]
-    fn syncing_numbers_enemy_rigs_after_the_dummies() {
-        let mut arena = (*arena_with(
-            &[],
-            Vec3::new(0.0, 0.0, -20.0),
-            &[Vec3::new(3.0, 0.0, 4.0), Vec3::new(8.0, 0.0, 4.0)],
-            &[Vec3::new(13.0, 0.0, 4.0)],
-        ))
-        .clone();
-        arena.dummy_spawns = vec![Vec3::new(-8.0, 0.0, 4.0), Vec3::new(-4.0, 0.0, 4.0)];
-        let sim = sim_of(Arc::new(arena));
-        let mut stage = Stage::new();
-        let mut renderer = RecordingRenderer::default();
-        stage.add_arena(Vec::new(), &sim_dummy_spawns());
-
-        let drawn = drawn_after_sync(&mut stage, &mut renderer, &sim);
-
-        let targets: Vec<u16> = stage.enemies.iter().map(|rig| rig.target).collect();
-        assert_eq!(targets, [2, 3]);
-        assert_eq!(drawn.len(), 12 + 14);
-    }
-
-    #[test]
-    fn restarting_removes_the_drawn_models_of_enemies_that_no_longer_exist() {
-        let markers = [
-            Vec3::new(-3.0, 0.0, 4.0),
-            Vec3::new(3.0, 0.0, 4.0),
-            Vec3::new(9.0, 0.0, 4.0),
-        ];
-        let arena = arena_with(
-            &[],
-            Vec3::new(0.0, 0.0, -20.0),
-            &markers,
-            &[Vec3::new(13.0, 0.0, 4.0)],
-        );
-        let config = test_config(rifle_from(mag(30, 30)), vec![]);
-        let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
-        for marker in 0..markers.len() {
-            sim.spawn_enemy(marker, Grade::default())
-                .expect("the marker is free");
-        }
-        let mut stage = Stage::new();
-        let mut renderer = RecordingRenderer::default();
-        let before = drawn_after_sync(&mut stage, &mut renderer, &sim).len();
-        sim.kill_player();
-        sim.tick(
-            &SearchlightCommand {
-                restart: true,
-                ..SearchlightCommand::default()
-            },
-            1.0 / 60.0,
-        );
-        sim.spawn_enemy(0, Grade::default())
-            .expect("the restart emptied the markers");
-        assert_eq!(sim.enemy_count(), 1);
-
-        let after = drawn_after_sync(&mut stage, &mut renderer, &sim).len();
-
-        assert_eq!(before, 3 * 7);
-        assert_eq!(after, 7, "stale enemy models are still drawn");
-    }
-
-    /// Syncs the enemies and the bodies of `sim` onto `stage` and draws them.
-    fn drawn_with_bodies(
-        stage: &mut Stage,
-        renderer: &mut RecordingRenderer,
-        sim: &SearchlightSim,
-    ) -> Vec<(Vec3, Vec3, MaterialGpu)> {
-        stage.sync_enemies(sim);
-        stage.sync_bodies(sim);
-        stage.draw(renderer, (Mat4::IDENTITY, Vec3::ZERO));
-        renderer.drawn()
-    }
-
-    fn tick_once(sim: &mut SearchlightSim, command: SearchlightCommand) {
-        sim.tick(&command, 1.0 / 60.0);
-    }
-
-    #[test]
-    fn a_dead_enemys_body_is_a_box_in_the_scene_at_its_point() {
-        let mut sim = lone_enemy();
-        let mut stage = Stage::new();
-        let mut renderer = RecordingRenderer::default();
-        let alive = drawn_with_bodies(&mut stage, &mut renderer, &sim);
-        sim.kill_enemy(0);
-        tick_once(&mut sim, SearchlightCommand::default());
-        let point = sim.bodies()[&0].point;
-
-        let dead = drawn_with_bodies(&mut stage, &mut renderer, &sim);
-
-        assert_eq!(alive.len(), 7, "the living enemy is seven segments");
-        assert!(stage.shown_bodies.contains(&0));
-        assert_eq!(dead.len(), 1, "only the body box remains: {dead:?}");
-        let (centre, half, material) = dead[0];
-        assert!(
-            centre.distance(point + Vec3::Y * BODY_BOX_HALF.y) < 1e-4,
-            "the box is at {centre}, not on the body at {point}"
-        );
-        assert!(half.distance(BODY_BOX_HALF) < 1e-4, "{half}");
-        assert!(is_paint(material, Paint::Enemy), "not the enemy material");
-    }
-
-    #[test]
-    fn restarting_removes_the_boxes_of_bodies_that_no_longer_exist() {
-        let mut sim = lone_enemy();
-        let mut stage = Stage::new();
-        let mut renderer = RecordingRenderer::default();
-        sim.kill_enemy(0);
-        tick_once(&mut sim, SearchlightCommand::default());
-        let with_body = drawn_with_bodies(&mut stage, &mut renderer, &sim);
-        sim.kill_player();
-        tick_once(&mut sim, SearchlightCommand::default());
-        tick_once(
-            &mut sim,
-            SearchlightCommand {
-                restart: true,
-                ..SearchlightCommand::default()
-            },
-        );
-        assert!(sim.bodies().is_empty());
-
-        let after = drawn_with_bodies(&mut stage, &mut renderer, &sim);
-
-        assert_eq!(with_body.len(), 1, "no body box to take away");
-        assert!(stage.shown_bodies.is_empty());
-        assert_eq!(
-            after.len(),
-            7,
-            "only the standing enemy is drawn: {after:?}"
-        );
-        assert!(
-            after.iter().all(|(_, half, _)| *half != BODY_BOX_HALF),
-            "a stale body box is still drawn"
-        );
-    }
-
-    #[test]
-    fn syncing_keeps_the_gun_flash_of_a_shown_living_enemy_numbered_after_the_dummies() {
-        let mut arena = (*arena_with(
-            &[],
-            Vec3::new(0.0, 0.0, -20.0),
-            &[Vec3::new(3.0, 0.0, 4.0)],
-            &[Vec3::new(13.0, 0.0, 4.0)],
-        ))
-        .clone();
-        arena.dummy_spawns = vec![Vec3::new(-8.0, 0.0, 4.0), Vec3::new(-4.0, 0.0, 4.0)];
-        let sim = sim_of(Arc::new(arena));
-        let mut stage = Stage::new();
-        let mut renderer = RecordingRenderer::default();
-        stage.add_arena(Vec::new(), &sim_dummy_spawns());
-        drawn_after_sync(&mut stage, &mut renderer, &sim);
-
-        stage.react(
-            &Feedback::EnemyFired {
-                target: 2,
-                from: Vec3::ZERO,
-            },
-            None,
-        );
-        let drawn = drawn_after_sync(&mut stage, &mut renderer, &sim);
-
-        assert_eq!(stage.enemies[0].gun_flash, FLASH_TICKS);
-        let enemy_draws = &drawn[drawn.len() - 7..];
-        assert!(is_paint(enemy_draws[6].2, Paint::Struck));
-    }
-
-    fn sim_dummy_spawns() -> [Vec3; 2] {
-        [Vec3::new(-8.0, 0.0, 4.0), Vec3::new(-4.0, 0.0, 4.0)]
-    }
-
-    #[test]
-    fn an_enemy_shot_lights_only_its_gun_until_the_flash_runs_out() {
-        let sim = lone_enemy();
-        let mut stage = Stage::new();
-        let mut renderer = RecordingRenderer::default();
-
-        stage.react(
-            &Feedback::EnemyFired {
-                target: 0,
-                from: Vec3::ZERO,
-            },
-            None,
-        );
-        let flashing = drawn_after_sync(&mut stage, &mut renderer, &sim);
-        for _ in 0..FLASH_TICKS {
-            stage.tick_flashes();
-        }
-        let settled = drawn_after_sync(&mut stage, &mut renderer, &sim);
-
-        assert_eq!(stage.enemies[0].gun_flash, 0);
-        let lit: Vec<bool> = flashing
-            .iter()
-            .map(|d| is_paint(d.2, Paint::Struck))
-            .collect();
-        assert_eq!(lit, [false, false, false, false, false, false, true]);
-        assert!(settled.iter().all(|d| is_paint(d.2, Paint::Enemy)));
     }
 
     #[test]
@@ -14678,18 +14842,6 @@ mod enemy_and_hud_tests {
     }
 
     /// One enemy at (3, 0, 4) whose only waypoint is ten metres to +X, so it faces +X.
-    fn lone_game() -> SearchlightGame {
-        game_on(
-            arena_with(
-                &[],
-                Vec3::new(0.0, 0.0, -20.0),
-                &[Vec3::new(3.0, 0.0, 4.0)],
-                &[Vec3::new(13.0, 0.0, 4.0)],
-            ),
-            1,
-        )
-    }
-
     fn play_tick(game: &mut SearchlightGame) {
         let mut clock = GameClock::new(0.0, 1.0, 1.0);
         let mut ctx = TickContext {
@@ -14705,177 +14857,6 @@ mod enemy_and_hud_tests {
         let backend: &mut dyn RendererBackend = renderer;
         let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, Some(backend), None);
         game.frame(&mut ctx, 0.5);
-    }
-
-    fn translation_of(instance: &InstanceGpu) -> Vec3 {
-        Mat4::from_cols_array_2d(&instance.model).w_axis.truncate()
-    }
-
-    #[test]
-    fn an_enemy_draws_each_segment_at_its_old_box() {
-        let mut game = lone_game();
-        let state = game.sim().enemy_state(0).expect("the enemy spawned");
-        let mut renderer = RecordingRenderer::default();
-
-        play_frame(&mut game, &mut renderer);
-        let placed = renderer.placed_vertices();
-
-        let segments = enemy_segments(game.sim().character_body());
-        assert_eq!(placed.len(), segments.len(), "one placed box per segment");
-        let facing = Quat::from_rotation_y(state.yaw);
-        for (slot, ((offset, half), got)) in segments.into_iter().zip(&placed).enumerate() {
-            let want = oriented_box_mesh(state.position + facing * offset, half, facing);
-            let want: Vec<Vec3> = want.positions().iter().map(|&p| Vec3::from(p)).collect();
-            assert_eq!(got.len(), want.len(), "slot {slot}");
-            for corner in &want {
-                let placed_there = got.iter().any(|(at, _)| at.abs_diff_eq(*corner, 1e-4));
-                assert!(placed_there, "slot {slot}: nothing placed at {corner:?}");
-            }
-            for (at, _) in got {
-                let wanted = want.iter().any(|corner| corner.abs_diff_eq(*at, 1e-4));
-                assert!(wanted, "slot {slot}: a corner strays to {at:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_placed_segment_keeps_outward_normals_under_scale() {
-        let mut game = lone_game();
-        let state = game.sim().enemy_state(0).expect("the enemy spawned");
-        let mut renderer = RecordingRenderer::default();
-
-        play_frame(&mut game, &mut renderer);
-        let placed = renderer.placed_vertices();
-
-        let segments = enemy_segments(game.sim().character_body());
-        assert_eq!(placed.len(), segments.len(), "one placed box per segment");
-        let facing = Quat::from_rotation_y(state.yaw);
-        for (slot, ((offset, half), got)) in segments.into_iter().zip(&placed).enumerate() {
-            let want = oriented_box_mesh(state.position + facing * offset, half, facing);
-            assert_eq!(got.len(), want.normals().len(), "slot {slot}");
-            for (&point, &normal) in want.positions().iter().zip(want.normals()) {
-                let (point, normal) = (Vec3::from(point), Vec3::from(normal));
-                let kept = got
-                    .iter()
-                    .any(|(at, n)| at.abs_diff_eq(point, 1e-4) && n.abs_diff_eq(normal, 1e-4));
-                assert!(kept, "slot {slot}: no normal {normal:?} at {point:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_firing_enemy_places_its_gun_struck_and_its_body_plain() {
-        let mut game = lone_game();
-        let mut renderer = RecordingRenderer::default();
-        let (struck, plain) = (game.stage.struck_material, game.stage.enemy_material);
-
-        game.stage.react(
-            &Feedback::EnemyFired {
-                target: 0,
-                from: Vec3::ZERO,
-            },
-            None,
-        );
-        play_frame(&mut game, &mut renderer);
-        let flashing: Vec<u32> = renderer
-            .unit_box_instances()
-            .iter()
-            .map(|instance| instance.material)
-            .collect();
-        for _ in 0..FLASH_TICKS {
-            game.stage.tick_flashes();
-        }
-        play_frame(&mut game, &mut renderer);
-        let settled: Vec<u32> = renderer
-            .unit_box_instances()
-            .iter()
-            .map(|instance| instance.material)
-            .collect();
-
-        assert_eq!(flashing, [plain, plain, plain, plain, plain, plain, struck]);
-        assert_eq!(settled, [plain; 7]);
-    }
-
-    #[test]
-    fn a_killed_enemy_is_not_placed() {
-        let mut game = game_on(
-            arena_with(
-                &[],
-                Vec3::new(0.0, 0.0, -20.0),
-                &[Vec3::new(-3.0, 0.0, 4.0), Vec3::new(3.0, 0.0, 4.0)],
-                &[Vec3::new(13.0, 0.0, 4.0)],
-            ),
-            2,
-        );
-        let mut renderer = RecordingRenderer::default();
-        play_frame(&mut game, &mut renderer);
-        let before = renderer.unit_box_instances().len();
-
-        game.mode.sim_mut().kill_enemy(0);
-        play_tick(&mut game);
-        let survivor = game.sim().enemy_state(1).expect("the second enemy lives");
-        assert!(
-            game.sim().enemy_state(0).is_none(),
-            "the first enemy is out"
-        );
-        play_frame(&mut game, &mut renderer);
-        let after = renderer.unit_box_instances();
-
-        assert_eq!(before, 2 * 7);
-        assert_eq!(after.len(), 7);
-        let (torso_offset, _) = enemy_segments(game.sim().character_body())[0];
-        let facing = Quat::from_rotation_y(survivor.yaw);
-        let want = survivor.position + facing * torso_offset;
-        assert!(
-            translation_of(&after[0]).abs_diff_eq(want, 1e-4),
-            "the placed boxes are the survivor's"
-        );
-    }
-
-    #[test]
-    fn a_turned_enemy_places_its_segments_around_its_position() {
-        let mut game = game_on(
-            arena_with(
-                &[],
-                Vec3::new(0.0, 0.0, -20.0),
-                &[Vec3::new(3.0, 0.0, 4.0)],
-                &[Vec3::new(10.0, 0.0, 11.0)],
-            ),
-            1,
-        );
-        let state = game.sim().enemy_state(0).expect("the enemy spawned");
-        let facing = Quat::from_rotation_y(state.yaw);
-        assert!(
-            !(facing * GUN_OFFSET).abs_diff_eq(GUN_OFFSET, 0.1),
-            "the enemy must be turned for the offsets to move: yaw {}",
-            state.yaw
-        );
-        let mut renderer = RecordingRenderer::default();
-
-        play_frame(&mut game, &mut renderer);
-        let placed = renderer.unit_box_instances();
-
-        let segments = enemy_segments(game.sim().character_body());
-        assert_eq!(placed.len(), segments.len(), "one placed box per segment");
-        for (slot, ((offset, half), instance)) in segments.into_iter().zip(&placed).enumerate() {
-            let model = Mat4::from_cols_array_2d(&instance.model);
-            let (scale, rotation, at) = model.to_scale_rotation_translation();
-            assert!(
-                scale.abs_diff_eq(half * 2.0, 1e-4),
-                "slot {slot}: {scale:?}"
-            );
-            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
-                assert!(
-                    (rotation * axis).abs_diff_eq(facing * axis, 1e-4),
-                    "slot {slot}: axis {axis:?} is not turned to the enemy's facing"
-                );
-            }
-            let want = state.position + facing * offset;
-            assert!(
-                at.abs_diff_eq(want, 1e-4),
-                "slot {slot}: {at:?} not {want:?}"
-            );
-        }
     }
 
     /// The shipped arena with fifty enemy spawn markers added on a grid over its open floor,
@@ -14925,229 +14906,6 @@ mod enemy_and_hud_tests {
             renderer.registered, first,
             "meshes uploaded after frame one"
         );
-    }
-
-    #[test]
-    fn fifty_moving_enemies_draw_once_per_distinct_mesh() {
-        let (mut game, statics) = fifty_enemy_game();
-        let mut renderer = RecordingRenderer::default();
-        for _ in 0..5 {
-            play_tick(&mut game);
-        }
-        play_frame(&mut game, &mut renderer);
-
-        play_tick(&mut game);
-        play_frame(&mut game, &mut renderer);
-
-        let dummies = game.stage.segments.len();
-        assert_eq!(renderer.draw_calls, statics + dummies + 1);
-    }
-
-    #[test]
-    fn fifty_moving_enemies_place_seven_segments_each() {
-        let (mut game, statics) = fifty_enemy_game();
-        let mut renderer = RecordingRenderer::default();
-        for _ in 0..5 {
-            play_tick(&mut game);
-        }
-        let dummies = game.stage.segments.len();
-
-        play_frame(&mut game, &mut renderer);
-
-        assert_eq!(renderer.unit_box_instances().len(), 50 * 7);
-        assert_eq!(renderer.instances, statics + dummies + 50 * 7);
-
-        for index in 0..10 {
-            game.mode.sim_mut().kill_enemy(index);
-        }
-        play_tick(&mut game);
-        play_frame(&mut game, &mut renderer);
-
-        assert_eq!(renderer.unit_box_instances().len(), 40 * 7);
-        // Each of the ten dead leaves one body box.
-        assert_eq!(game.mode.sim().bodies().len(), 10);
-        assert_eq!(renderer.instances, statics + dummies + 40 * 7 + 10);
-    }
-
-    #[test]
-    fn a_paused_frame_still_places_living_enemies() {
-        let mut game = lone_game();
-        let mut renderer = RecordingRenderer::default();
-        game.pause();
-
-        play_frame(&mut game, &mut renderer);
-
-        assert_eq!(game.screen, Screen::Paused);
-        assert_eq!(renderer.unit_box_instances().len(), 7);
-    }
-
-    fn materials_placed(renderer: &RecordingRenderer) -> Vec<u32> {
-        renderer
-            .unit_box_instances()
-            .iter()
-            .map(|instance| instance.material)
-            .collect()
-    }
-
-    #[test]
-    fn an_enemy_respawned_into_a_dead_enemys_slot_does_not_inherit_its_gun_flash() {
-        let mut game = lone_game();
-        let mut renderer = RecordingRenderer::default();
-        let plain = game.stage.enemy_material;
-        game.stage.react(
-            &Feedback::EnemyFired {
-                target: 0,
-                from: Vec3::ZERO,
-            },
-            None,
-        );
-        play_frame(&mut game, &mut renderer);
-        assert!(
-            game.stage.enemies[0].gun_flash > 0,
-            "the flash must be running when the enemy dies"
-        );
-
-        game.mode.sim_mut().kill_enemy(0);
-        play_tick(&mut game);
-        play_frame(&mut game, &mut renderer);
-        game.mode.sim_mut().kill_player();
-        game.mode.sim_mut().tick(
-            &SearchlightCommand {
-                restart: true,
-                ..SearchlightCommand::default()
-            },
-            1.0 / 60.0,
-        );
-        game.mode
-            .sim_mut()
-            .spawn_enemy(0, Grade::default())
-            .expect("the restart emptied the markers");
-        play_frame(&mut game, &mut renderer);
-
-        assert_eq!(materials_placed(&renderer), [plain; 7]);
-    }
-
-    #[test]
-    fn an_enemy_spawned_after_a_restart_into_a_vanished_index_does_not_inherit_its_gun_flash() {
-        let mut game = game_on(
-            arena_with(
-                &[],
-                Vec3::new(0.0, 0.0, -20.0),
-                &[Vec3::new(-3.0, 0.0, 4.0), Vec3::new(3.0, 0.0, 4.0)],
-                &[Vec3::new(13.0, 0.0, 4.0)],
-            ),
-            2,
-        );
-        let mut renderer = RecordingRenderer::default();
-        let plain = game.stage.enemy_material;
-        game.stage.react(
-            &Feedback::EnemyFired {
-                target: 1,
-                from: Vec3::ZERO,
-            },
-            None,
-        );
-        play_frame(&mut game, &mut renderer);
-        assert!(
-            game.stage.enemy_rig(1).gun_flash > 0,
-            "the flash must be running at the restart"
-        );
-
-        game.mode.sim_mut().kill_player();
-        game.mode.sim_mut().tick(
-            &SearchlightCommand {
-                restart: true,
-                ..SearchlightCommand::default()
-            },
-            1.0 / 60.0,
-        );
-        assert_eq!(
-            game.sim().enemy_count(),
-            0,
-            "the restart emptied the markers"
-        );
-        play_frame(&mut game, &mut renderer);
-        for marker in 0..2 {
-            game.mode
-                .sim_mut()
-                .spawn_enemy(marker, Grade::default())
-                .expect("the restart emptied the markers");
-        }
-        play_frame(&mut game, &mut renderer);
-
-        assert_eq!(materials_placed(&renderer), [plain; 14]);
-    }
-
-    #[test]
-    fn only_the_firing_enemys_gun_is_struck() {
-        let mut game = game_on(
-            arena_with(
-                &[],
-                Vec3::new(0.0, 0.0, -20.0),
-                &[Vec3::new(-3.0, 0.0, 4.0), Vec3::new(3.0, 0.0, 4.0)],
-                &[Vec3::new(13.0, 0.0, 4.0)],
-            ),
-            2,
-        );
-        let mut renderer = RecordingRenderer::default();
-        let (struck, plain) = (game.stage.struck_material, game.stage.enemy_material);
-        game.stage.react(
-            &Feedback::EnemyFired {
-                target: 1,
-                from: Vec3::ZERO,
-            },
-            None,
-        );
-
-        play_frame(&mut game, &mut renderer);
-        let materials = materials_placed(&renderer);
-
-        assert_eq!(materials.len(), 14);
-        assert_eq!(materials.iter().filter(|&&m| m == struck).count(), 1);
-        assert_eq!(materials.iter().filter(|&&m| m == plain).count(), 13);
-        assert_eq!(
-            materials[13], struck,
-            "the second enemy's gun is the last placed"
-        );
-    }
-
-    #[test]
-    fn a_gun_at_yaw_ninety_degrees_is_offset_in_the_enemys_frame() {
-        let mut game = lone_game();
-        let state = game.sim().enemy_state(0).expect("the enemy spawned");
-        let mut renderer = RecordingRenderer::default();
-        assert!(
-            (state.yaw - std::f32::consts::FRAC_PI_2).abs() < 1e-3,
-            "yaw {}",
-            state.yaw
-        );
-
-        play_frame(&mut game, &mut renderer);
-        let placed = renderer.unit_box_instances();
-
-        let gun = translation_of(&placed[6]);
-        let facing = Quat::from_rotation_y(state.yaw);
-        assert!(gun.abs_diff_eq(state.position + facing * GUN_OFFSET, 1e-4));
-        assert!(!gun.abs_diff_eq(state.position + GUN_OFFSET, 0.1));
-    }
-
-    #[test]
-    fn an_enemy_whose_state_vanished_places_nothing() {
-        let mut game = lone_game();
-        let mut renderer = RecordingRenderer::default();
-        play_frame(&mut game, &mut renderer);
-        game.mode.sim_mut().kill_enemy(0);
-        play_tick(&mut game);
-        assert_eq!(
-            game.sim().enemy_count(),
-            1,
-            "the dead enemy keeps its index"
-        );
-        assert!(game.sim().enemy_state(0).is_none());
-
-        play_frame(&mut game, &mut renderer);
-
-        assert!(renderer.unit_box_instances().is_empty());
     }
 
     #[test]
@@ -15417,5 +15175,770 @@ mod crosshair_spread_tests {
         assert!(third > first + 1.0, "{third} is not wider than {first}");
         assert!(fifth > third, "{fifth} is not wider than {third}");
         assert_eq!(paused, 400.0 + Crosshair::GAP);
+    }
+}
+
+#[cfg(test)]
+mod enemy_body_tests {
+    use std::collections::{BTreeSet, HashMap};
+
+    use moho_app::GameClock;
+    use moho_input::bindings::ActionBindings;
+    use moho_renderer::FrameError;
+
+    use super::*;
+    use crate::test_support::{arena_with, mag, rifle_from, test_config};
+
+    /// Half extents of the retired placeholder box; tests check no body is drawn as it.
+    const BODY_BOX_HALF: Vec3 = Vec3::new(0.9, 0.15, 0.3);
+
+    /// One skinned draw a frame made: its joint palette and where the body stands.
+    struct BodyDraw {
+        palette: Vec<[[f32; 4]; 3]>,
+        instance: InstanceGpu,
+    }
+
+    /// Keeps what the last frame drew: the skinned draws, the textured placements and any plain
+    /// draw with the vertices of its mesh.
+    #[derive(Default)]
+    struct BodyRenderer {
+        next_handle: u32,
+        skins: BTreeSet<u32>,
+        uploads: HashMap<u32, Vec<[f32; 3]>>,
+        skinned: Vec<BodyDraw>,
+        placed: Vec<InstanceGpu>,
+        placed_meshes: Vec<u32>,
+        plain: Vec<(u32, InstanceGpu)>,
+    }
+
+    impl BodyRenderer {
+        /// Whether the last frame placed or drew any instance of the mesh whose vertices are
+        /// `positions`, plain or textured.
+        fn drew_mesh_with(&self, positions: &[[f32; 3]]) -> bool {
+            let handles: Vec<u32> = self
+                .uploads
+                .iter()
+                .filter(|(_, vertices)| vertices.as_slice() == positions)
+                .map(|(handle, _)| *handle)
+                .collect();
+            self.placed_meshes
+                .iter()
+                .chain(self.plain.iter().map(|(handle, _)| handle))
+                .any(|handle| handles.contains(handle))
+        }
+    }
+
+    impl RendererBackend for BodyRenderer {
+        fn resize(&mut self, _width: u32, _height: u32) {}
+        fn register_mesh(&mut self, _vertices: &[[f32; 3]]) -> u32 {
+            self.next_handle += 1;
+            self.next_handle
+        }
+        fn register_indexed_mesh(
+            &mut self,
+            vertices: &[[f32; 3]],
+            _normals: &[[f32; 3]],
+            _ao: &[f32],
+            _geometry_type: &[u32],
+            _light_level: &[f32],
+            _block_light_rgb: &[[f32; 3]],
+            _sky_exposed: &[f32],
+            _material: &[u32],
+            _indices: &[u32],
+        ) -> u32 {
+            self.next_handle += 1;
+            self.uploads.insert(self.next_handle, vertices.to_vec());
+            self.next_handle
+        }
+        fn register_skin(&mut self, mesh: u32, _joints: &[[u16; 4]], _weights: &[[f32; 4]]) {
+            self.skins.insert(mesh);
+        }
+        fn unregister_mesh(&mut self, _mesh: u32) {}
+        fn begin_frame(&mut self, _camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
+            self.skinned.clear();
+            self.placed.clear();
+            self.placed_meshes.clear();
+            self.plain.clear();
+            Ok(())
+        }
+        fn enqueue_draw(&mut self, mesh: u32, instances: &[InstanceGpu]) {
+            self.plain
+                .extend(instances.iter().map(|instance| (mesh, *instance)));
+        }
+        fn enqueue_textured_draw(&mut self, mesh: u32, _texture: u32, instances: &[InstanceGpu]) {
+            self.placed.extend_from_slice(instances);
+            self.placed_meshes
+                .extend(std::iter::repeat_n(mesh, instances.len()));
+        }
+        fn enqueue_skinned_draw(
+            &mut self,
+            mesh: u32,
+            _texture: u32,
+            palette: &[[[f32; 4]; 3]],
+            instance: InstanceGpu,
+        ) {
+            assert!(
+                self.skins.contains(&mesh),
+                "a skinned draw of an unskinned mesh"
+            );
+            self.skinned.push(BodyDraw {
+                palette: palette.to_vec(),
+                instance,
+            });
+        }
+        fn submit_frame(&mut self) {}
+        fn set_materials(&mut self, _materials: &[MaterialGpu]) {}
+        fn update_lighting(&mut self, _lighting: LightingGpu) {}
+        fn add_point_light(&mut self, _p: Vec3, _c: Vec3, _intensity: f32, _range: f32) -> u32 {
+            0
+        }
+        fn remove_light(&mut self, _id: u32) -> bool {
+            true
+        }
+        fn set_light_position(&mut self, _id: u32, _position: Vec3) {}
+        fn set_light_enabled(&mut self, _id: u32, _enabled: bool) {}
+        fn set_shadow_quality(&mut self, quality: u8) -> u8 {
+            quality
+        }
+        fn set_ssao_quality(&mut self, _quality: u8) {}
+    }
+
+    fn models() -> HeldModels {
+        let load = |name: &str| {
+            Arc::new(
+                moho_level::load_model(&crate::assets_root().join(name))
+                    .unwrap_or_else(|error| panic!("{name}: {error}")),
+            )
+        };
+        HeldModels {
+            body: load(crate::body::PLAYER_BODY),
+            full_body: load(crate::body::BODY),
+            rifle: load(crate::body::RIFLE),
+            magazine: load(crate::body::MAGAZINE),
+        }
+    }
+
+    /// A game on an empty floor with one enemy at (3, 0, 4) walking towards +X, which never
+    /// notices the player, drawn as the full body in `models`. The player has no body, so
+    /// every skinned draw is the enemy's.
+    fn enemy_game(models: &HeldModels) -> SearchlightGame {
+        let arena = arena_with(
+            &[],
+            Vec3::new(0.0, 0.0, -20.0),
+            &[Vec3::new(3.0, 0.0, 4.0)],
+            &[Vec3::new(13.0, 0.0, 4.0)],
+        );
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.enemy.sight_range = 0.5;
+        game_on(models, arena, config)
+    }
+
+    /// A game on `arena` with an enemy on each of its spawn markers, drawn as the full body in
+    /// `models`; the player has no body.
+    fn game_on(
+        models: &HeldModels,
+        arena: Arc<crate::arena::Arena>,
+        config: crate::sim::SimConfig,
+    ) -> SearchlightGame {
+        let markers = arena.enemy_spawns.len();
+        let mode =
+            ArenaMode::without_waves(arena, config).with_enemy_body(Arc::clone(&models.full_body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        for marker in 0..markers {
+            game.mode
+                .sim_mut()
+                .spawn_enemy(marker, Grade::default())
+                .expect("the marker is free");
+        }
+        game
+    }
+
+    fn tick(game: &mut SearchlightGame, ticks: usize) {
+        tick_as(game, &SearchlightCommand::default(), ticks);
+    }
+
+    fn tick_as(game: &mut SearchlightGame, command: &SearchlightCommand, ticks: usize) {
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        for _ in 0..ticks {
+            let mut ctx = TickContext {
+                tick: 0,
+                tick_length: Duration::from_secs_f32(1.0 / 60.0),
+                clock: &mut clock,
+            };
+            game.tick(&mut ctx, command);
+        }
+    }
+
+    fn frame(game: &mut SearchlightGame, renderer: &mut BodyRenderer) {
+        let clock = GameClock::default();
+        let backend: &mut dyn RendererBackend = renderer;
+        let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, Some(backend), None);
+        game.frame(&mut ctx, 1.0);
+    }
+
+    fn rows_to_affine(rows: &[[f32; 4]; 3]) -> Affine3A {
+        Affine3A::from_cols(
+            Vec3::new(rows[0][0], rows[1][0], rows[2][0]).into(),
+            Vec3::new(rows[0][1], rows[1][1], rows[2][1]).into(),
+            Vec3::new(rows[0][2], rows[1][2], rows[2][2]).into(),
+            Vec3::new(rows[0][3], rows[1][3], rows[2][3]).into(),
+        )
+    }
+
+    fn placement(instance: &InstanceGpu) -> Affine3A {
+        Affine3A::from_mat4(Mat4::from_cols_array_2d(&instance.model))
+    }
+
+    /// Where `body`'s bone `name` stands in the world in `draw`.
+    fn bone_in_world(body: &moho_level::Model, draw: &BodyDraw, name: &str) -> Affine3A {
+        let node = body
+            .nodes()
+            .iter()
+            .position(|node| node.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the body has no node {name}"));
+        let skin = &body.skins()[0];
+        let joint = skin
+            .joints
+            .iter()
+            .position(|&joint| joint == node)
+            .unwrap_or_else(|| panic!("{name} is not a joint"));
+        placement(&draw.instance)
+            * rows_to_affine(&draw.palette[joint])
+            * skin.inverse_binds[joint].inverse()
+    }
+
+    /// Where the body's `hold_r` point stands in the world in `draw`: its hand moved by the
+    /// point's offset.
+    fn hold_in_world(body: &moho_level::Model, draw: &BodyDraw) -> Affine3A {
+        let hand = body.node("hand_r").expect("hand_r").rest;
+        let hold = body.node("hold_r").expect("hold_r").rest;
+        bone_in_world(body, draw, "hand_r") * (hand.inverse() * hold)
+    }
+
+    fn skinned_mesh_count(model: &moho_level::Model) -> usize {
+        model
+            .meshes()
+            .iter()
+            .filter(|mesh| mesh.skin.is_some())
+            .count()
+    }
+
+    /// The textured placements whose `grip_r` sits on the first draw's `hold_r`: the rifle's
+    /// meshes.
+    fn rifle_placements(models: &HeldModels, renderer: &BodyRenderer) -> Vec<InstanceGpu> {
+        let draw = renderer
+            .skinned
+            .first()
+            .expect("the full body was drawn skinned");
+        rifle_placements_on(models, renderer, draw)
+    }
+
+    /// The textured placements whose `grip_r` sits on `draw`'s `hold_r`.
+    fn rifle_placements_on(
+        models: &HeldModels,
+        renderer: &BodyRenderer,
+        draw: &BodyDraw,
+    ) -> Vec<InstanceGpu> {
+        let hold = hold_in_world(&models.full_body, draw);
+        let grip = models.rifle.node("grip_r").expect("grip_r").rest;
+        renderer
+            .placed
+            .iter()
+            .filter(|instance| (placement(instance) * grip).abs_diff_eq(hold, 1e-3))
+            .copied()
+            .collect()
+    }
+
+    /// The textured placements whose `attach` sits on the rifle's `magazine` point.
+    fn magazine_placements(
+        models: &HeldModels,
+        renderer: &BodyRenderer,
+        rifle: &[InstanceGpu],
+    ) -> Vec<InstanceGpu> {
+        let rifle_at = placement(rifle.first().expect("the rifle was placed"));
+        let socket = rifle_at * models.rifle.node("magazine").expect("magazine point").rest;
+        let attach = models.magazine.node("attach").expect("attach").rest;
+        renderer
+            .placed
+            .iter()
+            .filter(|instance| (placement(instance) * attach).abs_diff_eq(socket, 1e-3))
+            .copied()
+            .collect()
+    }
+
+    /// Whether every joint of every draw in `a` is where it is in `b`.
+    fn same_palettes(a: &[BodyDraw], b: &[BodyDraw]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| {
+                a.palette.len() == b.palette.len()
+                    && a.palette
+                        .iter()
+                        .zip(&b.palette)
+                        .all(|(a, b)| rows_to_affine(a).abs_diff_eq(rows_to_affine(b), 1e-4))
+            })
+    }
+
+    /// Whether `draw`'s joint palette is `animator`'s pose of `body`, joint for joint.
+    fn palette_is_pose_of(
+        body: &moho_level::Model,
+        draw: &BodyDraw,
+        animator: &moho_level::anim::Animator,
+    ) -> bool {
+        let pose = animator.pose(body);
+        let skin = &body.skins()[0];
+        draw.palette.len() == skin.joints.len()
+            && skin
+                .joints
+                .iter()
+                .zip(&skin.inverse_binds)
+                .zip(&draw.palette)
+                .all(|((&node, inverse_bind), rows)| {
+                    rows_to_affine(rows).abs_diff_eq(pose.nodes()[node] * *inverse_bind, 1e-3)
+                })
+    }
+
+    fn draws_at(renderer: &BodyRenderer, root: Affine3A) -> Vec<&BodyDraw> {
+        renderer
+            .skinned
+            .iter()
+            .filter(|draw| placement(&draw.instance).abs_diff_eq(root, 1e-3))
+            .collect()
+    }
+
+    #[test]
+    fn a_living_enemy_is_placed_as_the_skinned_full_body_with_the_rifle_on_its_hand() {
+        let models = models();
+        let arena = arena_with(
+            &[],
+            Vec3::new(0.0, 0.0, -20.0),
+            &[Vec3::new(3.0, 0.0, 4.0), Vec3::new(-3.0, 0.0, 4.0)],
+            &[Vec3::new(13.0, 0.0, 4.0), Vec3::new(-13.0, 0.0, 4.0)],
+        );
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.enemy.sight_range = 0.5;
+        let mut game = game_on(&models, arena, config);
+        tick(&mut game, 30);
+        let mut renderer = BodyRenderer::default();
+
+        frame(&mut game, &mut renderer);
+
+        let meshes = skinned_mesh_count(&models.full_body);
+        assert!(meshes > 0);
+        let unskinned = models.full_body.meshes().len() - meshes;
+        assert_eq!(game.sim().enemy_count(), 2);
+        assert_eq!(
+            renderer.skinned.len(),
+            2 * meshes,
+            "one skinned draw per mesh of the full body, per enemy"
+        );
+        let mut yaws = Vec::new();
+        let mut accounted = 0;
+        for index in 0..2 {
+            let state = game.sim().enemy_state(index).expect("the enemy lives");
+            yaws.push(state.yaw);
+            let floor = standing_floor(game.sim().character_body(), state.position);
+            let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
+            let draws = draws_at(&renderer, root);
+            assert_eq!(
+                draws.len(),
+                meshes,
+                "enemy {index}: one skinned set at its own floor and yaw"
+            );
+            let animator = game.sim().enemy_animator(index).expect("an enemy animator");
+            for draw in &draws {
+                assert!(
+                    palette_is_pose_of(&models.full_body, draw, animator),
+                    "enemy {index}: the palette is not its animator's pose"
+                );
+                assert!(
+                    draw.palette
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .all(|v| v.is_finite())
+                );
+            }
+            let rifle = rifle_placements_on(&models, &renderer, draws[0]);
+            assert!(!rifle.is_empty(), "enemy {index}: no rifle on its hold_r");
+            let magazine = magazine_placements(&models, &renderer, &rifle);
+            assert!(
+                !magazine.is_empty(),
+                "enemy {index}: no magazine in the rifle"
+            );
+            accounted += rifle.len() + magazine.len() + unskinned;
+        }
+        assert!(
+            (yaws[0] - yaws[1]).abs() > 1.0,
+            "the enemies face apart: {yaws:?}"
+        );
+        assert_eq!(
+            renderer.placed.len(),
+            accounted,
+            "every textured placement is a body part, a rifle or a magazine"
+        );
+        let unit_box = box_mesh(Vec3::ZERO, Vec3::splat(0.5));
+        assert!(
+            !renderer.drew_mesh_with(unit_box.positions()),
+            "an enemy is drawn as a box"
+        );
+    }
+
+    #[test]
+    fn an_enemy_aiming_up_at_a_ledge_draws_its_pose_and_a_rifle_tilted_up() {
+        let models = models();
+        let level = {
+            let mut game = enemy_game(&models);
+            tick(&mut game, 30);
+            let mut renderer = BodyRenderer::default();
+            frame(&mut game, &mut renderer);
+            rifle_forward(&models, &renderer)
+        };
+        let arena = arena_with(
+            &[(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 4.0, 1.0))],
+            Vec3::new(0.0, 4.0, 0.0),
+            &[Vec3::new(0.0, 0.0, 10.0)],
+            &[Vec3::new(0.0, 0.0, -6.0)],
+        );
+        let mut game = game_on(&models, arena, test_config(rifle_from(mag(30, 30)), vec![]));
+        let god_mode = SearchlightCommand {
+            god_mode: true,
+            ..SearchlightCommand::default()
+        };
+        tick_as(&mut game, &god_mode, 40);
+        let mut renderer = BodyRenderer::default();
+
+        frame(&mut game, &mut renderer);
+
+        let state = game.sim().enemy_state(0).expect("the enemy lives");
+        assert!(state.pitch > 0.2, "the enemy aims up: {}", state.pitch);
+        assert_eq!(
+            renderer.skinned.len(),
+            skinned_mesh_count(&models.full_body)
+        );
+        let animator = game.sim().enemy_animator(0).expect("an enemy animator");
+        assert!(animator.aim_pitch() > 0.2);
+        for draw in &renderer.skinned {
+            assert!(
+                palette_is_pose_of(&models.full_body, draw, animator),
+                "the palette is not the pitched animator's pose"
+            );
+        }
+        let forward = rifle_forward(&models, &renderer);
+        assert!(
+            forward.y > 0.0,
+            "the rifle points above horizontal: {forward:?}"
+        );
+        assert!(
+            forward.y > level.y + 0.1,
+            "the rifle tilts up from its level hold: {forward:?} against {level:?}"
+        );
+    }
+
+    /// The unit direction from the drawn rifle's `grip_r` to its `muzzle`, in the world.
+    fn rifle_forward(models: &HeldModels, renderer: &BodyRenderer) -> Vec3 {
+        let rifle = rifle_placements(models, renderer);
+        let at = placement(rifle.first().expect("the rifle was placed"));
+        let point = |name: &str| -> Vec3 {
+            (at * models
+                .rifle
+                .node(name)
+                .unwrap_or_else(|| panic!("{name}"))
+                .rest)
+                .translation
+                .into()
+        };
+        (point("muzzle") - point("grip_r")).normalize()
+    }
+
+    #[test]
+    fn a_dead_body_is_drawn_skinned_from_its_death_pose_and_holds_the_last_frame() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 5);
+        game.mode.sim_mut().kill_enemy(0);
+        tick(&mut game, 1);
+        let mut renderer = BodyRenderer::default();
+
+        frame(&mut game, &mut renderer);
+
+        let meshes = skinned_mesh_count(&models.full_body);
+        assert_eq!(game.sim().enemies_alive(), 0);
+        assert_eq!(renderer.skinned.len(), meshes, "the body is drawn skinned");
+        let body = game.sim().bodies()[&0].clone();
+        let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(body.yaw), body.point);
+        let pose = body
+            .animator
+            .as_ref()
+            .expect("the body plays its death")
+            .pose(&models.full_body);
+        let skin = &models.full_body.skins()[0];
+        for draw in &renderer.skinned {
+            assert!(
+                placement(&draw.instance).abs_diff_eq(root, 1e-3),
+                "the body lies at its point and yaw"
+            );
+            for (joint, (&node, inverse_bind)) in
+                skin.joints.iter().zip(&skin.inverse_binds).enumerate()
+            {
+                let want = pose.nodes()[node] * *inverse_bind;
+                assert!(
+                    rows_to_affine(&draw.palette[joint]).abs_diff_eq(want, 1e-3),
+                    "joint {joint} is not from the death pose"
+                );
+            }
+        }
+        let early = std::mem::take(&mut renderer.skinned);
+
+        let mut ended = false;
+        for _ in 0..600 {
+            tick(&mut game, 1);
+            let body = &game.sim().bodies()[&0];
+            let animator = body.animator.as_ref().expect("the body plays");
+            if animator.base().is_finished(&models.full_body) {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "the death never ended");
+        frame(&mut game, &mut renderer);
+        let last = std::mem::take(&mut renderer.skinned);
+        tick(&mut game, 30);
+        frame(&mut game, &mut renderer);
+
+        assert_eq!(last.len(), meshes);
+        assert!(
+            same_palettes(&last, &renderer.skinned),
+            "the body holds its last pose"
+        );
+        assert!(
+            !same_palettes(&early, &last),
+            "the death moved the body between its first and last frame"
+        );
+        let body_box = box_mesh(body.point + Vec3::Y * BODY_BOX_HALF.y, BODY_BOX_HALF);
+        assert!(
+            !renderer.drew_mesh_with(body_box.positions()),
+            "the body is drawn as a box"
+        );
+    }
+
+    #[test]
+    fn a_firing_enemy_draws_its_rifle_struck_for_the_flash_ticks() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 5);
+        let mut renderer = BodyRenderer::default();
+        let struck = game.stage.struck_material;
+        let materials = |placed: &[InstanceGpu]| -> Vec<u32> {
+            placed.iter().map(|instance| instance.material).collect()
+        };
+
+        frame(&mut game, &mut renderer);
+        let rifle = rifle_placements(&models, &renderer);
+        let magazine = magazine_placements(&models, &renderer, &rifle);
+        let (rifle_before, magazine_before) = (materials(&rifle), materials(&magazine));
+        let body_before: Vec<u32> = renderer
+            .skinned
+            .iter()
+            .map(|d| d.instance.material)
+            .collect();
+        game.stage.react(
+            &Feedback::EnemyFired {
+                target: 0,
+                from: Vec3::ZERO,
+            },
+            None,
+        );
+        frame(&mut game, &mut renderer);
+        let flashing_rifle = materials(&rifle_placements(&models, &renderer));
+        let flashing_magazine = {
+            let rifle = rifle_placements(&models, &renderer);
+            materials(&magazine_placements(&models, &renderer, &rifle))
+        };
+        let body_flashing: Vec<u32> = renderer
+            .skinned
+            .iter()
+            .map(|d| d.instance.material)
+            .collect();
+        for _ in 0..FLASH_TICKS {
+            game.stage.tick_flashes();
+        }
+        frame(&mut game, &mut renderer);
+        let rifle_after = rifle_placements(&models, &renderer);
+        let magazine_after = magazine_placements(&models, &renderer, &rifle_after);
+
+        assert!(!rifle_before.is_empty() && !magazine_before.is_empty());
+        assert!(!rifle_before.contains(&struck), "{rifle_before:?}");
+        assert!(!magazine_before.contains(&struck), "{magazine_before:?}");
+        assert!(
+            flashing_rifle.iter().all(|&material| material == struck),
+            "the rifle is struck: {flashing_rifle:?} for {struck}"
+        );
+        assert!(
+            flashing_magazine.iter().all(|&material| material == struck),
+            "the magazine is struck: {flashing_magazine:?} for {struck}"
+        );
+        assert!(!flashing_rifle.is_empty() && !flashing_magazine.is_empty());
+        assert_eq!(body_flashing, body_before, "only the rifle flashes");
+        assert_eq!(materials(&rifle_after), rifle_before, "the flash runs out");
+        assert_eq!(materials(&magazine_after), magazine_before);
+    }
+
+    #[test]
+    fn an_enemy_respawned_after_a_restart_does_not_inherit_the_flash_of_the_one_before() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        let mut renderer = BodyRenderer::default();
+        let struck = game.stage.struck_material;
+        game.stage.react(
+            &Feedback::EnemyFired {
+                target: 0,
+                from: Vec3::ZERO,
+            },
+            None,
+        );
+        frame(&mut game, &mut renderer);
+        assert!(game.stage.enemies[0].gun_flash > 0, "the flash is running");
+
+        game.mode.sim_mut().kill_player();
+        game.mode.sim_mut().tick(
+            &SearchlightCommand {
+                restart: true,
+                ..SearchlightCommand::default()
+            },
+            1.0 / 60.0,
+        );
+        frame(&mut game, &mut renderer);
+        game.mode
+            .sim_mut()
+            .spawn_enemy(0, Grade::default())
+            .expect("the restart emptied the markers");
+        frame(&mut game, &mut renderer);
+
+        let rifle = rifle_placements(&models, &renderer);
+        assert!(!rifle.is_empty(), "the respawned enemy holds a rifle");
+        assert!(
+            rifle.iter().all(|instance| instance.material != struck),
+            "the new enemy's rifle is struck"
+        );
+    }
+
+    /// The enemy at `index`'s skinned draws, the materials of its rifle's textured placements and
+    /// of its magazine's.
+    fn rifle_and_magazine_materials(
+        game: &SearchlightGame,
+        models: &HeldModels,
+        renderer: &BodyRenderer,
+        index: usize,
+    ) -> (Vec<u32>, Vec<u32>) {
+        let state = game.sim().enemy_state(index).expect("the enemy lives");
+        let floor = standing_floor(game.sim().character_body(), state.position);
+        let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
+        let draws = draws_at(renderer, root);
+        let draw = draws.first().expect("the enemy is drawn skinned");
+        let rifle = rifle_placements_on(models, renderer, draw);
+        let magazine = magazine_placements(models, renderer, &rifle);
+        let materials = |placed: &[InstanceGpu]| placed.iter().map(|i| i.material).collect();
+        (materials(&rifle), materials(&magazine))
+    }
+
+    #[test]
+    fn a_shot_by_the_second_enemy_of_an_arena_with_dummies_flashes_only_its_rifle() {
+        let models = models();
+        let mut arena = (*arena_with(
+            &[],
+            Vec3::new(0.0, 0.0, -20.0),
+            &[Vec3::new(3.0, 0.0, 4.0), Vec3::new(-3.0, 0.0, 4.0)],
+            &[Vec3::new(13.0, 0.0, 4.0), Vec3::new(-13.0, 0.0, 4.0)],
+        ))
+        .clone();
+        arena.dummy_spawns = vec![Vec3::new(10.0, 0.0, -8.0), Vec3::new(12.0, 0.0, -8.0)];
+        let dummies = arena.dummy_spawns.clone();
+        let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+        config.enemy.sight_range = 0.5;
+        let mut game = game_on(&models, Arc::new(arena), config).with_arena(Vec::new(), &dummies);
+        tick(&mut game, 5);
+        let struck = game.stage.struck_material;
+        let mut renderer = BodyRenderer::default();
+
+        game.stage.react(
+            &Feedback::EnemyFired {
+                target: 3,
+                from: Vec3::ZERO,
+            },
+            None,
+        );
+        frame(&mut game, &mut renderer);
+
+        assert_eq!(game.sim().enemy_count(), 2);
+        let flashing: Vec<u16> = game
+            .stage
+            .enemies
+            .iter()
+            .filter(|rig| rig.gun_flash > 0)
+            .map(|rig| rig.target)
+            .collect();
+        assert_eq!(flashing, [3]);
+        let (first_rifle, first_magazine) =
+            rifle_and_magazine_materials(&game, &models, &renderer, 0);
+        let (second_rifle, second_magazine) =
+            rifle_and_magazine_materials(&game, &models, &renderer, 1);
+        assert!(!first_rifle.is_empty() && !first_magazine.is_empty());
+        assert!(
+            !first_rifle.contains(&struck) && !first_magazine.contains(&struck),
+            "enemy 0 is plain: {first_rifle:?} {first_magazine:?}"
+        );
+        assert!(!second_rifle.is_empty() && !second_magazine.is_empty());
+        assert!(
+            second_rifle
+                .iter()
+                .chain(&second_magazine)
+                .all(|&m| m == struck),
+            "enemy 1 is struck: {second_rifle:?} {second_magazine:?} for {struck}"
+        );
+    }
+
+    #[test]
+    fn a_paused_frame_still_draws_the_living_enemies_skinned() {
+        let models = models();
+        let mut game = enemy_game(&models);
+        tick(&mut game, 5);
+        game.screen = Screen::Paused;
+        let mut renderer = BodyRenderer::default();
+
+        frame(&mut game, &mut renderer);
+
+        let meshes = skinned_mesh_count(&models.full_body);
+        assert!(meshes > 0);
+        assert_eq!(renderer.skinned.len(), meshes);
+        let animator = game.sim().enemy_animator(0).expect("an enemy animator");
+        for draw in &renderer.skinned {
+            assert!(palette_is_pose_of(&models.full_body, draw, animator));
+        }
+        let rifle = rifle_placements(&models, &renderer);
+        assert!(!rifle.is_empty(), "the paused enemy still holds its rifle");
+    }
+
+    #[test]
+    fn control_mesh_ids_share_no_id_with_arena_or_dummy_meshes() {
+        use crate::arena::{arena_mesh_id, control_mesh_id};
+
+        let controls: Vec<u64> = (0..16).map(|i| control_mesh_id(i).0).collect();
+        let arena: Vec<u64> = (0..4096).map(|i| arena_mesh_id(i).0).collect();
+        let dummies: Vec<u64> = dummy_segments(&SHIPPED_BODY, &[Vec3::ZERO; 8])
+            .iter()
+            .map(|segment| segment.id.0)
+            .collect();
+
+        for (name, others) in [("arena", &arena), ("dummy", &dummies)] {
+            let shared: Vec<&u64> = controls.iter().filter(|id| others.contains(id)).collect();
+            assert!(shared.is_empty(), "control ids {shared:?} are {name} ids");
+        }
+        let mut distinct = controls.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), controls.len());
+        assert!(controls.iter().all(|&id| id >= 3 << 32), "{controls:?}");
     }
 }

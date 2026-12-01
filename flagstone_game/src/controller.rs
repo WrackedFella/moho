@@ -1,5 +1,6 @@
-use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
-use glam::{Mat4, UVec2, Vec2, Vec3};
+use glam::camera::rh::view::look_at_mat4;
+use glam::{UVec2, Vec2, Vec3};
+use moho_render_api::{Lens, ViewCamera};
 
 // ── Camera / movement defaults ─────────────────────────────────────────
 /// Least vertical gap the strategy camera keeps above the surface under its eye, in metres.
@@ -18,10 +19,11 @@ const RTS_DEFAULT_HEIGHT: f32 = 20.0;
 const RTS_FOLLOW_RATE: f32 = 6.0;
 
 const DEFAULT_FOV_DEG: f32 = 45.0;
-const DEFAULT_ASPECT_RATIO: f32 = 16.0 / 9.0;
 const NEAR_CLIP: f32 = 0.1;
-/// Extended to keep the skybox visible.
-const FAR_CLIP: f32 = 1500.0;
+const LENS: Lens = Lens {
+    vertical_fov: DEFAULT_FOV_DEG.to_radians(),
+    near: NEAR_CLIP,
+};
 
 /// Camera mode for different viewing styles
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,9 +232,9 @@ pub fn edge_pan_axes(pointer: Option<(f32, f32)>, viewport: UVec2, margin_px: f3
     Vec2::new(band(x, w), -band(y, h))
 }
 
-/// Convert a PlayerController into a camera (view, proj, cam_pos).
-pub fn controller_to_camera(pc: &PlayerController) -> (Mat4, Mat4, Vec3) {
-    match pc.camera_mode {
+/// Convert a PlayerController into the camera the renderer draws.
+pub fn controller_to_camera(pc: &PlayerController) -> ViewCamera {
+    let (eye, center) = match pc.camera_mode {
         CameraMode::FirstPerson => {
             // FPS-style camera: build a forward direction from yaw (around Y)
             // and pitch (up/down) and look along that direction from the eye.
@@ -243,32 +245,18 @@ pub fn controller_to_camera(pc: &PlayerController) -> (Mat4, Mat4, Vec3) {
             let cp = pc.pitch.cos();
             let sp = pc.pitch.sin();
             let forward = Vec3::new(sy * cp, sp, cy * cp).normalize_or_zero();
-            let center = eye + forward;
-            let up = Vec3::Y;
-            let view = look_at_mat4(eye, center, up);
-            let proj = perspective(
-                DEFAULT_FOV_DEG.to_radians(),
-                DEFAULT_ASPECT_RATIO,
-                NEAR_CLIP,
-                FAR_CLIP,
-            );
-            (view, proj, eye)
+            (eye, eye + forward)
         }
         CameraMode::Isometric => {
             // RTS camera: birds-eye view with zoomable height
             // Camera distance scales with height for consistent zoom feel
-            let eye = pc.isometric_eye();
-            let center = pc.rts_look_target;
-            let up = Vec3::Y;
-            let view = look_at_mat4(eye, center, up);
-            let proj = perspective(
-                DEFAULT_FOV_DEG.to_radians(),
-                DEFAULT_ASPECT_RATIO,
-                NEAR_CLIP,
-                FAR_CLIP,
-            );
-            (view, proj, eye)
+            (pc.isometric_eye(), pc.rts_look_target)
         }
+    };
+    ViewCamera {
+        view: look_at_mat4(eye, center, Vec3::Y),
+        eye,
+        lens: LENS,
     }
 }
 
@@ -276,16 +264,12 @@ pub fn controller_to_camera(pc: &PlayerController) -> (Mat4, Mat4, Vec3) {
 mod tests {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, SQRT_2};
 
+    use glam::Mat4;
+
     use super::*;
 
-    /// Golden matrices from glam 0.30 (`Mat4::look_at_rh`, `Mat4::perspective_rh`);
+    /// Golden matrices from glam 0.30 (`Mat4::look_at_rh`);
     /// camera output must not drift across glam upgrades.
-    const PREVIOUS_PERSPECTIVE: [[f32; 4]; 4] = [
-        [1.357_995, 0.0, 0.0, 0.0],
-        [0.0, 2.414_213_4, 0.0, 0.0],
-        [0.0, 0.0, -1.000_066_6, -1.0],
-        [0.0, 0.0, -0.100_006_66, 0.0],
-    ];
     const PREVIOUS_FIRST_PERSON_VIEW: [[f32; 4]; 4] = [
         [-0.764_842_33, 0.190_379_28, -0.615_444_6, 0.0],
         [0.0, 0.955_336_63, 0.295_520_16, 0.0],
@@ -315,18 +299,18 @@ mod tests {
         let mut first_person = PlayerController::new(Vec3::new(3.0, 2.0, -5.0));
         first_person.yaw = 0.7;
         first_person.pitch = -0.3;
-        let (view, proj, eye) = controller_to_camera(&first_person);
+        let ViewCamera { view, eye, lens } = controller_to_camera(&first_person);
         assert_matrix(view, PREVIOUS_FIRST_PERSON_VIEW);
-        assert_matrix(proj, PREVIOUS_PERSPECTIVE);
+        assert_eq!(lens, LENS);
         assert_eq!(eye, Vec3::new(3.0, 2.0, -5.0));
 
         let mut isometric = PlayerController::new(Vec3::ZERO);
         isometric.camera_mode = CameraMode::Isometric;
         isometric.rts_height = 30.0;
         isometric.rts_look_target = Vec3::new(4.0, 0.0, -2.0);
-        let (view, proj, eye) = controller_to_camera(&isometric);
+        let ViewCamera { view, eye, lens } = controller_to_camera(&isometric);
         assert_matrix(view, PREVIOUS_ISOMETRIC_VIEW);
-        assert_matrix(proj, PREVIOUS_PERSPECTIVE);
+        assert_eq!(lens, LENS);
         assert_eq!(eye, Vec3::new(19.0, 15.0, 13.0));
     }
 
@@ -806,7 +790,7 @@ mod tests {
         }
 
         fn eye_of(pc: &PlayerController) -> Vec3 {
-            controller_to_camera(pc).2
+            controller_to_camera(pc).eye
         }
 
         fn sign(v: f32) -> f32 {

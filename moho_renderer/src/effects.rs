@@ -545,10 +545,7 @@ mod tests {
         fn unregister_mesh(&mut self, mesh: u32) {
             self.unregistered.push(mesh);
         }
-        fn begin_frame(
-            &mut self,
-            _camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-        ) -> Result<(), crate::FrameError> {
+        fn begin_frame(&mut self, _camera: crate::ViewCamera) -> Result<(), crate::FrameError> {
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}

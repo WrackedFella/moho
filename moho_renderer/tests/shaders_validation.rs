@@ -573,6 +573,34 @@ fn gtao_shader_parses_and_validates() {
 }
 
 #[test]
+fn gtao_skips_sky_at_the_centre_and_at_every_sample_on_one_threshold() {
+    let source = read_shader("gtao.wgsl");
+
+    let declared = source.matches("const SKY_DEPTH").count();
+    let centre_guard = source.matches("center_depth <= SKY_DEPTH").count();
+    let sample_guard = source.find("sample_depth <= SKY_DEPTH");
+    let sample_unproject = source.find("reconstruct_view_position(sample_uv, sample_depth)");
+    let neighbour_guards = source.matches("> SKY_DEPTH").count();
+
+    assert_eq!(declared, 1, "one threshold constant");
+    assert_eq!(centre_guard, 1, "the centre pixel is guarded");
+    assert_eq!(
+        source.matches("0.0001").count(),
+        1,
+        "the threshold literal is written once, in the constant"
+    );
+    assert_eq!(neighbour_guards, 2, "both normal neighbours are guarded");
+    let (guard, unproject) = (
+        sample_guard.expect("every sample is guarded on the threshold"),
+        sample_unproject.expect("the sample is unprojected"),
+    );
+    assert!(
+        guard < unproject,
+        "the sample guard comes before the sample is unprojected"
+    );
+}
+
+#[test]
 fn ssao_blur_shader_parses_and_validates() {
     validate_file("ssao_blur.wgsl", Capabilities::empty());
 }
@@ -716,6 +744,47 @@ fn bloom_shader_declares_threshold_and_knee_overrides() {
                     .iter()
                     .any(|(_, e)| matches!(e, naga::Expression::Override(h) if *h == handle))),
             "the prefilter reads {name}"
+        );
+    }
+}
+
+#[test]
+fn histogram_shader_declares_bin_count_and_range_overrides() {
+    let source = read_shader("luminance_histogram.wgsl");
+
+    let module = validate("luminance_histogram.wgsl", &source, Capabilities::empty());
+
+    let entry = module
+        .entry_points
+        .iter()
+        .find(|e| e.name == "cs_histogram")
+        .expect("cs_histogram entry point");
+    assert_eq!(entry.stage, naga::ShaderStage::Compute);
+    assert_eq!(entry.workgroup_size, [16, 16, 1], "16x16 threads per group");
+    for (name, scalar) in [
+        ("histogram_bins", naga::Scalar::U32),
+        ("histogram_min_log2", naga::Scalar::F32),
+        ("histogram_max_log2", naga::Scalar::F32),
+    ] {
+        let (handle, declared) = module
+            .overrides
+            .iter()
+            .find(|(_, o)| o.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("luminance_histogram.wgsl declares `override {name}`"));
+        assert_eq!(
+            module.types[declared.ty].inner,
+            naga::TypeInner::Scalar(scalar),
+            "{name} type"
+        );
+        assert!(declared.init.is_none(), "the pipeline supplies {name}");
+        assert!(
+            std::iter::once(&entry.function)
+                .chain(module.functions.iter().map(|(_, f)| f))
+                .any(|f| f
+                    .expressions
+                    .iter()
+                    .any(|(_, e)| matches!(e, naga::Expression::Override(h) if *h == handle))),
+            "the shader reads {name}"
         );
     }
 }
@@ -1105,6 +1174,74 @@ fn shadow_layout(
 }
 
 #[test]
+fn shadow_filter_takes_its_taps_from_the_block_not_from_tables() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shaders/shadow_filter.wgsl");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read shader {}: {e}", path.display()));
+    let lower = source.to_lowercase();
+
+    assert!(
+        source.contains("fn shadow_pcss("),
+        "the filter holds the blocker-search path"
+    );
+    assert!(
+        source.contains("2.39996323"),
+        "the search and filter discs are Vogel discs"
+    );
+    assert!(!lower.contains("poisson"), "a Poisson tap table remains");
+    for count in ["16u", "24u", "32u", "48u"] {
+        assert!(
+            !source.contains(count),
+            "tap count {count} is hard-coded; it comes from `pcss`"
+        );
+    }
+}
+
+#[test]
+fn shadow_lookup_dispatches_on_the_search_taps_and_uses_the_right_reads() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../shaders/shadow_filter.wgsl");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("failed to read shader {}: {e}", path.display()));
+    let body = |name: &str| -> String {
+        let start = source
+            .find(&format!("fn {name}("))
+            .unwrap_or_else(|| panic!("shadow_filter.wgsl declares {name}"));
+        let rest = &source[start..];
+        let end = rest[3..].find("\nfn ").map_or(rest.len(), |i| i + 3);
+        rest[..end].to_string()
+    };
+
+    let lookup = body("sample_light_shadow");
+    let pcss = body("shadow_pcss");
+
+    let gate = lookup
+        .find("if (shadow_data.pcss.x > 0.0)")
+        .expect("the lookup branches on the blocker-search taps");
+    let pcss_call = lookup
+        .find("shadow_pcss(")
+        .expect("the lookup calls shadow_pcss");
+    let pcf_call = lookup
+        .find("shadow_pcf(")
+        .expect("the lookup keeps the fixed filter");
+    assert!(
+        gate < pcss_call && pcss_call < pcf_call,
+        "shadow_pcss sits inside the gate and shadow_pcf is the fallthrough"
+    );
+    assert!(
+        pcss.contains("textureLoad("),
+        "the blocker search reads raw depths"
+    );
+    assert!(
+        pcss.contains("textureSampleCompareLevel("),
+        "the filter uses compare taps"
+    );
+    assert!(
+        !pcss.contains("textureSample("),
+        "no implicit-derivative sampling in a divergent path"
+    );
+}
+
+#[test]
 fn shadow_struct_matches_shadow_gpu_in_both_shaders() {
     use moho_renderer::ShadowGpu;
     use std::mem::{offset_of, size_of};
@@ -1123,6 +1260,8 @@ fn shadow_struct_matches_shadow_gpu_in_both_shaders() {
             offset_of!(ShadowGpu, light_intensities),
         ),
         ("metadata", offset_of!(ShadowGpu, metadata)),
+        ("depth_range", offset_of!(ShadowGpu, depth_range)),
+        ("pcss", offset_of!(ShadowGpu, pcss)),
     ];
 
     for (label, source, capabilities) in [

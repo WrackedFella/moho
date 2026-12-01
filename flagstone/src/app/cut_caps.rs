@@ -196,7 +196,7 @@ pub(crate) mod tests {
         }
         fn begin_frame(
             &mut self,
-            _camera: (glam::Mat4, glam::Mat4, glam::Vec3),
+            _camera: moho_renderer::ViewCamera,
         ) -> Result<(), moho_renderer::FrameError> {
             Ok(())
         }

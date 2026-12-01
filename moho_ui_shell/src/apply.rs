@@ -26,6 +26,9 @@ pub fn apply_engine_command(command: &EngineCommand, ctx: &mut FrameContext<'_>)
         EngineCommand::BloomQuality(quality) => {
             with_renderer(command, ctx, |r| r.set_bloom_quality(*quality));
         }
+        EngineCommand::AutoExposure(on) => {
+            with_renderer(command, ctx, |r| r.set_auto_exposure(*on));
+        }
         EngineCommand::ToneMap(enabled) => {
             with_renderer(command, ctx, |r| r.set_tone_map(*enabled));
         }
@@ -114,7 +117,7 @@ fn with_renderer(
 mod tests {
     use std::time::Duration;
 
-    use glam::{Mat4, Vec3};
+    use glam::Vec3;
     use moho_app::GameClock;
     use moho_render_api::{InstanceGpu, MaterialGpu};
     use moho_renderer::{FrameError, LightingGpu, RendererBackend};
@@ -131,6 +134,7 @@ mod tests {
         debug_view: Vec<Option<u32>>,
         tone_map: Vec<bool>,
         bloom: Vec<u8>,
+        auto_exposure: Vec<bool>,
     }
 
     impl RendererBackend for FakeRenderer {
@@ -153,7 +157,7 @@ mod tests {
             0
         }
         fn unregister_mesh(&mut self, _mesh: u32) {}
-        fn begin_frame(&mut self, _camera: (Mat4, Mat4, Vec3)) -> Result<(), FrameError> {
+        fn begin_frame(&mut self, _camera: moho_renderer::ViewCamera) -> Result<(), FrameError> {
             Ok(())
         }
         fn enqueue_draw(&mut self, _mesh: u32, _instances: &[InstanceGpu]) {}
@@ -184,6 +188,27 @@ mod tests {
         fn set_bloom_quality(&mut self, quality: u8) {
             self.bloom.push(quality);
         }
+        fn set_auto_exposure(&mut self, on: bool) {
+            self.auto_exposure.push(on);
+        }
+    }
+
+    #[test]
+    fn auto_exposure_reaches_the_renderer() {
+        let clock = GameClock::default();
+        let mut renderer = FakeRenderer::default();
+        {
+            let backend: &mut dyn RendererBackend = &mut renderer;
+            let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, Some(backend), None);
+
+            apply_engine_command(&EngineCommand::AutoExposure(false), &mut ctx);
+            apply_engine_command(&EngineCommand::AutoExposure(true), &mut ctx);
+        }
+
+        assert_eq!(renderer.auto_exposure, vec![false, true]);
+        assert!(renderer.bloom.is_empty());
+        assert!(renderer.tone_map.is_empty());
+        assert!(renderer.shadow.is_empty());
     }
 
     #[test]

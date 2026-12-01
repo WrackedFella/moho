@@ -25,7 +25,7 @@ vertex buffers, so they are packed with no padding (`UiVertex`: `Float32x2`, `Fl
 | `MaterialGpu` | 32 B (2 × vec4) | storage array, group 0 binding 1 |
 | `LightingGpu` | 144 B (9 × vec4) | uniform, group 0 binding 2 |
 | `DynamicLightsGpu` | 2064 B (16 + 64 × 32) | storage, group 0 binding 5 |
-| `ShadowGpu` | 496 B (6 × mat4 + 7 × vec4) | uniform, group 1 binding 0 (`Shadow` in `common.wgsl`) |
+| `ShadowGpu` | 544 B (6 × mat4 + 10 × vec4) | uniform, group 1 binding 0 (`Shadow` in `common.wgsl`) |
 | `PointLightGpu` | 32 B (2 × vec4) | element of `DynamicLightsGpu` |
 | `ToneMapGpu` | 16 B (f32 exposure, u32 enabled, f32 bloom_intensity, u32 pad) | uniform, tone-map pass group 0 binding 1 (`ToneMap` in `shaders/tonemap.wgsl`); binding 0 is the HDR texture, 2 the bloom texture (mip 0, or 1×1 black when Off), 3 its linear clamp sampler |
 | `InstanceGpu` | 80 B (mat4 + 4 × u32) | per-instance vertex buffer |
@@ -34,6 +34,7 @@ vertex buffers, so they are packed with no padding (`UiVertex`: `Float32x2`, `Fl
 | `UiVertex` | 20 B (f32×2 pos, f32×2 uv, u8×4 colour) | UI pass vertex buffer |
 | `SkinVertexGpu` | 32 B (4 × u32 joints, 4 × f32 weights) | storage, skinning compute group 0 binding 1 |
 | `SkinParamsGpu` | 16 B (4 × u32) | uniform, skinning compute group 1 binding 2 |
+| luminance histogram (`[u32; 64]`, `exposure_pass.rs`) | 256 B (64 × u32 counts) | storage `array<atomic<u32>>`, histogram compute group 0 binding 1 (`shaders/luminance_histogram.wgsl`); binding 0 is the HDR texture (unfilterable). Bin count and `log2` range are pipeline overrides set from `exposure.rs` |
 
 Group 0 also binds the SSAO texture and sampler (bindings 3, 4). Group 1 binds the
 shadow map array (`texture_depth_2d_array`, binding 1), and a comparison sampler (2). Group 2 (main pass only) binds the draw's
@@ -60,7 +61,9 @@ untextured draws bind a 1×1 white texture (handle 0).
 | | `texel_world` | world size of one texel per cascade, packed like `split_far` |
 | | `camera_forward` | xyz camera forward, w cascade blend fraction |
 | | `light_intensities` | x sun, y moon |
-| | `metadata` | x effective shadow distance (0 = shadows off), y unused (0), z filter radius in texels 0–3, w view-height cut |
+| | `metadata` | x effective shadow distance (0 = shadows off), y tan of the light's angular radius, z filter radius in texels 0–3, w view-height cut |
+| | `depth_range` | metres the orthographic depth 0..1 spans per cascade, packed like `split_far` |
+| | `pcss` | x blocker-search taps, y filter taps (both 0 = fixed grid filter), z widest penumbra radius in texels, w padding |
 | `PointLightGpu` | `position_range` | xyz position, w range |
 | | `color_intensity` | xyz colour, w intensity |
 | `DynamicLightsGpu` | `light_count` | x active count |

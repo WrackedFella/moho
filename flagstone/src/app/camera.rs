@@ -5,20 +5,17 @@
 //! - Eye position (camera location)
 //! - Center/look-at target
 //! - Field of view (FOV)
-//! - Aspect ratio
-//! - Near and far clipping planes
+//! - Near clipping plane
 //!
 //! # Design
 //!
-//! The camera is represented as a tuple of (view_matrix, projection_matrix, eye_position)
-//! which matches the existing App structure. This can be refactored later to use a
-//! dedicated Camera type if needed.
+//! The camera is a [`ViewCamera`]: the view matrix, the eye position and the lens. The
+//! renderer builds the projection from the lens and its own surface, so there is no aspect
+//! ratio or far plane here.
 
-use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
-use glam::{Mat4, Vec3};
-
-/// Camera configuration result: (view_matrix, projection_matrix, eye_position)
-pub type CameraSetup = (Mat4, Mat4, Vec3);
+use glam::Vec3;
+use glam::camera::rh::view::look_at_mat4;
+use moho_render_api::{Lens, ViewCamera};
 
 /// Builder for camera configuration with sensible defaults.
 ///
@@ -50,30 +47,22 @@ pub struct CameraBuilder {
     /// Field of view in degrees
     fov_degrees: f32,
 
-    /// Aspect ratio (width / height)
-    aspect_ratio: f32,
-
     /// Near clipping plane
     near: f32,
-
-    /// Far clipping plane
-    far: f32,
 }
 
 impl Default for CameraBuilder {
     /// Create a camera with default settings for voxel terrain viewing.
     ///
     /// Default position: (40, 25, 40) looking at (0, 8, 0)
-    /// FOV: 45 degrees, Aspect: 16:9, Near: 0.1, Far: 1500
+    /// FOV: 45 degrees, Near: 0.1
     fn default() -> Self {
         Self {
             eye: Vec3::new(40.0, 25.0, 40.0),
             center: Vec3::new(0.0, 8.0, 0.0),
             up: Vec3::new(0.0, 1.0, 0.0),
             fov_degrees: 45.0,
-            aspect_ratio: 16.0 / 9.0,
             near: 0.1,
-            far: 1500.0, // Increased for skybox visibility
         }
     }
 }
@@ -109,44 +98,29 @@ impl CameraBuilder {
         self
     }
 
-    /// Set the aspect ratio (width / height).
-    pub fn with_aspect_ratio(mut self, aspect_ratio: f32) -> Self {
-        self.aspect_ratio = aspect_ratio;
-        self
-    }
-
     /// Set the near clipping plane.
     pub fn with_near(mut self, near: f32) -> Self {
         self.near = near;
         self
     }
 
-    /// Set the far clipping plane.
-    pub fn with_far(mut self, far: f32) -> Self {
-        self.far = far;
-        self
-    }
-
-    /// Build the camera setup.
-    ///
-    /// Returns: (view_matrix, projection_matrix, eye_position)
-    pub fn build(self) -> CameraSetup {
-        let view = look_at_mat4(self.eye, self.center, self.up);
-        let proj = perspective(
-            self.fov_degrees.to_radians(),
-            self.aspect_ratio,
-            self.near,
-            self.far,
-        );
-
-        (view, proj, self.eye)
+    /// Build the camera.
+    pub fn build(self) -> ViewCamera {
+        ViewCamera {
+            view: look_at_mat4(self.eye, self.center, self.up),
+            eye: self.eye,
+            lens: Lens {
+                vertical_fov: self.fov_degrees.to_radians(),
+                near: self.near,
+            },
+        }
     }
 }
 
 /// Create a camera with default settings.
 ///
 /// This is a convenience function equivalent to `CameraBuilder::default().build()`.
-pub fn create_default_camera() -> CameraSetup {
+pub fn create_default_camera() -> ViewCamera {
     CameraBuilder::default().build()
 }
 
@@ -156,7 +130,8 @@ mod tests {
 
     #[test]
     fn test_camera_build_creates_matrices() {
-        let (view, proj, eye) = CameraBuilder::default().build();
+        let ViewCamera { view, eye, lens } = CameraBuilder::default().build();
+        let proj = lens.projection(16.0 / 9.0);
 
         // Verify matrices are not NaN or infinite
         assert!(!view.is_nan(), "View matrix should be valid");
@@ -172,11 +147,12 @@ mod tests {
         let custom_center = Vec3::ZERO;
         let fov_degrees = 60.0_f32;
 
-        let (view, proj, eye) = CameraBuilder::default()
+        let ViewCamera { view, eye, lens } = CameraBuilder::default()
             .with_eye(custom_eye)
             .with_center(custom_center)
             .with_fov_degrees(fov_degrees)
             .build();
+        let proj = lens.projection(16.0 / 9.0);
 
         assert_eq!(eye, custom_eye);
         let center_in_view = view.transform_point3(custom_center);
@@ -195,7 +171,7 @@ mod tests {
 
     #[test]
     fn default_camera_looks_from_eye_at_center() {
-        let (view, _, eye) = create_default_camera();
+        let ViewCamera { view, eye, .. } = create_default_camera();
         let center = Vec3::new(0.0, 8.0, 0.0);
 
         let eye_in_view = view.transform_point3(eye);

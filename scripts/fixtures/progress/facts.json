@@ -1,0 +1,227 @@
+{
+  "now": "2026-11-30T18:00:00Z",
+  "repo": "o/r",
+  "issues": [
+    {
+      "number": 1,
+      "title": "Running card",
+      "state": "open",
+      "html_url": "u/1",
+      "closed_at": null,
+      "updated_at": "2026-11-30T17:00:00Z",
+      "labels": [
+        "agent-ready"
+      ]
+    },
+    {
+      "number": 2,
+      "title": "Paused card",
+      "state": "open",
+      "html_url": "u/2",
+      "closed_at": null,
+      "updated_at": "2026-11-30T16:00:00Z",
+      "labels": [
+        "agent-paused"
+      ]
+    },
+    {
+      "number": 3,
+      "title": "In review card",
+      "state": "open",
+      "html_url": "u/3",
+      "closed_at": null,
+      "updated_at": "2026-11-30T15:00:00Z",
+      "labels": [
+        "agent-ready"
+      ]
+    },
+    {
+      "number": 4,
+      "title": "Queued card",
+      "state": "open",
+      "html_url": "u/4",
+      "closed_at": null,
+      "updated_at": "2026-11-30T14:00:00Z",
+      "labels": [
+        "agent-queued"
+      ]
+    },
+    {
+      "number": 5,
+      "title": "Human card",
+      "state": "open",
+      "html_url": "u/5",
+      "closed_at": null,
+      "updated_at": "2026-11-30T13:00:00Z",
+      "labels": [
+        "agent-ready"
+      ]
+    },
+    {
+      "number": 6,
+      "title": "Done recently",
+      "state": "closed",
+      "html_url": "u/6",
+      "closed_at": "2026-11-29T12:00:00Z",
+      "updated_at": "2026-11-29T12:00:00Z",
+      "labels": [
+        "agent-ready"
+      ]
+    },
+    {
+      "number": 7,
+      "title": "Done long ago",
+      "state": "closed",
+      "html_url": "u/7",
+      "closed_at": "2026-11-01T12:00:00Z",
+      "updated_at": "2026-11-30T12:00:00Z",
+      "labels": [
+        "agent-ready"
+      ]
+    },
+    {
+      "number": 8,
+      "title": "Unrelated",
+      "state": "open",
+      "html_url": "u/8",
+      "closed_at": null,
+      "updated_at": "2026-11-30T12:00:00Z",
+      "labels": [
+        "bug"
+      ]
+    }
+  ],
+  "prs": [
+    {
+      "number": 30,
+      "title": "Card 3",
+      "html_url": "p/30",
+      "draft": false,
+      "state": "open",
+      "merged_at": null,
+      "updated_at": "2026-11-30T15:30:00Z",
+      "body": "Closes #3",
+      "sha": "aaa",
+      "base": "dev",
+      "labels": []
+    },
+    {
+      "number": 31,
+      "title": "Card 5",
+      "html_url": "p/31",
+      "draft": false,
+      "state": "open",
+      "merged_at": null,
+      "updated_at": "2026-11-30T13:30:00Z",
+      "body": "Fixes #5",
+      "sha": "bbb",
+      "base": "dev",
+      "labels": [
+        "needs-human"
+      ]
+    },
+    {
+      "number": 32,
+      "title": "Card 6",
+      "html_url": "p/32",
+      "draft": false,
+      "state": "closed",
+      "merged_at": "2026-11-29T12:00:00Z",
+      "updated_at": "2026-11-29T12:00:00Z",
+      "body": "Closes #6",
+      "sha": "ccc",
+      "base": "dev",
+      "labels": []
+    },
+    {
+      "number": 33,
+      "title": "Human PR",
+      "html_url": "p/33",
+      "draft": true,
+      "state": "open",
+      "merged_at": null,
+      "updated_at": "2026-11-30T11:00:00Z",
+      "body": "no link",
+      "sha": "ddd",
+      "base": "dev",
+      "labels": []
+    }
+  ],
+  "pr_extra": [
+    {
+      "number": 30,
+      "checks": [
+        {
+          "name": "Gate",
+          "status": "completed",
+          "conclusion": "success"
+        },
+        {
+          "name": "Mutants",
+          "status": "in_progress",
+          "conclusion": null
+        }
+      ],
+      "reviews": [
+        {
+          "submitted_at": "2026-11-30T15:00:00Z",
+          "commit_id": "old",
+          "body": "Verdict: reject\nRoute: fix"
+        },
+        {
+          "submitted_at": "2026-11-30T15:20:00Z",
+          "commit_id": "aaa",
+          "body": "Verdict: approve\nRoute: none\nSign-off: agent"
+        }
+      ]
+    },
+    {
+      "number": 31,
+      "checks": [
+        {
+          "name": "Gate",
+          "status": "completed",
+          "conclusion": "failure"
+        }
+      ],
+      "reviews": []
+    },
+    {
+      "number": 33,
+      "checks": [],
+      "reviews": []
+    }
+  ],
+  "runs": [
+    {
+      "display_title": "Claude #1",
+      "status": "in_progress",
+      "conclusion": null,
+      "html_url": "r/1",
+      "run_started_at": "2026-11-30T17:30:00Z"
+    },
+    {
+      "display_title": "Claude #3",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "r/3",
+      "run_started_at": "2026-11-30T14:00:00Z"
+    }
+  ],
+  "automation": [
+    {
+      "workflow": "pr-review",
+      "status": "in_progress",
+      "html_url": "a/1",
+      "run_started_at": "2026-11-30T17:50:00Z",
+      "pr": 30
+    },
+    {
+      "workflow": "conflicts",
+      "status": "queued",
+      "html_url": "a/2",
+      "run_started_at": "2026-11-30T17:55:00Z",
+      "pr": null
+    }
+  ]
+}

@@ -6,7 +6,8 @@ use glam::{Mat4, Vec3};
 
 use super::light_matrix::light_up;
 use super::{
-    CASCADE_BLEND, CASTER_REACH, FILTER_MARGIN_TEXELS, SHADOW_DISTANCE, SPLIT_LAMBDA, SPLIT_NEAR,
+    CASCADE_BLEND, CASTER_REACH, FILTER_MARGIN_TEXELS, MOON_CASCADES, SHADOW_DISTANCE,
+    SPLIT_LAMBDA, SPLIT_NEAR, SUN_CASCADES,
 };
 
 /// Perspective camera shape the cascades are cut from.
@@ -20,6 +21,16 @@ pub(super) struct CameraFrustum {
 }
 
 impl CameraFrustum {
+    /// The frustum of `lens` at `aspect`: its near plane, no far plane.
+    pub(super) fn from_lens(lens: moho_render_api::Lens, aspect: f32) -> Self {
+        Self {
+            near: lens.near,
+            far: f32::INFINITY,
+            corner_slope: (lens.vertical_fov * 0.5).tan() * aspect.hypot(1.0),
+        }
+    }
+
+    #[cfg(test)]
     /// The frustum of a perspective `proj`, or `None` when `proj` is not a perspective projection.
     pub(super) fn from_projection(proj: Mat4) -> Option<Self> {
         if proj.w_axis.w != 0.0 {
@@ -44,6 +55,19 @@ impl CameraFrustum {
                 .fold(0.0, f32::max),
         })
     }
+}
+
+/// The sun's and the moon's cascade splits for `frustum`, ending at `shadow_distance` or the
+/// frustum's far plane, whichever is nearer.
+pub(super) fn cascade_splits(
+    frustum: CameraFrustum,
+    shadow_distance: f32,
+) -> ([f32; SUN_CASCADES], [f32; MOON_CASCADES]) {
+    let far = frustum.far.min(shadow_distance);
+    (
+        practical_splits(frustum.near, far),
+        practical_splits(frustum.near, far),
+    )
 }
 
 /// Far end of each of `N` slices over `near..min(far, SHADOW_DISTANCE)`.
@@ -73,6 +97,8 @@ pub(super) fn slice_sphere(near: f32, far: f32, corner_slope: f32) -> (f32, f32)
 pub(super) struct CascadeFit {
     pub(super) view_proj: Mat4,
     pub(super) texel_world: f32,
+    /// Metres the orthographic depth 0..1 spans.
+    pub(super) depth_range: f32,
 }
 
 /// Fit an orthographic light view around the sphere (`centre`, `radius`); `light_dir` points
@@ -81,14 +107,8 @@ pub(super) fn fit_cascade(light_dir: Vec3, centre: Vec3, radius: f32, map_size: 
     let light_dir = light_dir.normalize();
     let light_pos = centre + light_dir * (radius + CASTER_REACH);
     let light_view = look_at_mat4(light_pos, centre, light_up(light_dir));
-    let light_proj = orthographic(
-        -radius,
-        radius,
-        -radius,
-        radius,
-        0.0,
-        2.0 * radius + CASTER_REACH,
-    );
+    let depth_range = 2.0 * radius + CASTER_REACH;
+    let light_proj = orthographic(-radius, radius, -radius, radius, 0.0, depth_range);
     let texel_world = 2.0 * radius / map_size as f32;
 
     // Snap the world origin to the texel grid so the map doesn't shimmer as the camera moves.
@@ -102,6 +122,7 @@ pub(super) fn fit_cascade(light_dir: Vec3, centre: Vec3, radius: f32, map_size: 
     CascadeFit {
         view_proj: light_proj * snap * light_view,
         texel_world,
+        depth_range,
     }
 }
 
@@ -201,6 +222,34 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn depth_range_spans_the_cascade_depth(
+            light in above_horizon(),
+            centre in any_position(),
+            radius in 1.0f32..400.0,
+            fraction in 0.0f32..1.0,
+        ) {
+            let fit = fit_cascade(light, centre, radius, map_size());
+            let near_plane_point = centre + light * (radius + CASTER_REACH);
+            let metres = fraction * fit.depth_range;
+
+            let clip = fit
+                .view_proj
+                .project_point3(near_plane_point - light * metres);
+
+            prop_assert!(
+                fit.depth_range.is_finite() && fit.depth_range > 0.0,
+                "depth range {}",
+                fit.depth_range
+            );
+            prop_assert!(
+                (clip.z - metres / fit.depth_range).abs() < 1e-4,
+                "{metres} m maps to depth {}, expected {}",
+                clip.z,
+                metres / fit.depth_range
+            );
+        }
+
         #[test]
         fn splits_rise_and_end_at_the_shadow_distance(near in 0.01f32..1.0, far in splits_far()) {
             let splits = practical_splits::<4>(near, far);
@@ -306,6 +355,19 @@ mod tests {
     }
 
     #[test]
+    fn depth_range_is_twice_the_radius_plus_caster_reach() {
+        for radius in [1.0f32, 12.5, 80.0, 400.0] {
+            let fit = fit_cascade(Vec3::Y, Vec3::ZERO, radius, map_size());
+
+            assert_eq!(
+                fit.depth_range,
+                2.0 * radius + CASTER_REACH,
+                "radius {radius}"
+            );
+        }
+    }
+
+    #[test]
     fn first_sun_cascade_is_under_3_cm_per_texel_past_20_m() {
         let light = Vec3::new(0.3, 0.8, 0.2).normalize();
 
@@ -382,6 +444,88 @@ mod tests {
         let proj = orthographic(-10.0, 10.0, -10.0, 10.0, 0.1, 100.0);
 
         assert_eq!(CameraFrustum::from_projection(proj), None);
+    }
+
+    fn lens(fov_degrees: f32, near: f32) -> moho_render_api::Lens {
+        moho_render_api::Lens {
+            vertical_fov: fov_degrees.to_radians(),
+            near,
+        }
+    }
+
+    #[test]
+    fn splits_from_a_lens_match_the_old_projections_up_to_the_shadow_distance() {
+        let world = camera_world(Vec3::new(3.0, 2.0, -5.0), 0.7, -0.2);
+        let light = Vec3::new(0.3, 0.9, 0.2).normalize();
+
+        for ((fov, near, old_far), shadow_distance) in
+            [(SEARCHLIGHT, 500.0f32), (FLAGSTONE, SHADOW_DISTANCE)]
+        {
+            for aspect in [SIXTEEN_NINE, TWENTY_ONE_NINE] {
+                let old = frustum(fov, aspect, near, old_far);
+                let new = CameraFrustum::from_lens(lens(fov, near), aspect);
+
+                // The far recovered from an f32 matrix at 0.05 m / 500 m is off by up to 0.25 %
+                // (501.2 m at 21:9), so the reference splits use the far the matrix was built with.
+                let old_splits = practical_splits::<4>(old.near, old_far.min(shadow_distance));
+                let old_moon_splits = practical_splits::<2>(old.near, old_far.min(shadow_distance));
+                let (new_splits, new_moon_splits) = cascade_splits(new, shadow_distance);
+
+                for (o, n) in old_splits.iter().zip(&new_splits) {
+                    assert!(
+                        close(*o, *n, 1e-4),
+                        "{fov} {aspect}: {old_splits:?} vs {new_splits:?}"
+                    );
+                }
+                for (o, n) in old_moon_splits.iter().zip(&new_moon_splits) {
+                    assert!(
+                        close(*o, *n, 1e-4),
+                        "{fov} {aspect}: moon {old_moon_splits:?} vs {new_moon_splits:?}"
+                    );
+                }
+                assert!(
+                    close(old.corner_slope, new.corner_slope, 1e-4),
+                    "{fov} {aspect}: slope {} vs {}",
+                    old.corner_slope,
+                    new.corner_slope
+                );
+                let old_fits = fit_cascades::<4>(light, old, world, &old_splits, map_size());
+                let new_fits = fit_cascades::<4>(light, new, world, &new_splits, map_size());
+                for (o, n) in old_fits.iter().zip(&new_fits) {
+                    assert!(
+                        close(o.texel_world, n.texel_world, 1e-4),
+                        "{fov} {aspect}: texel {} vs {}",
+                        o.texel_world,
+                        n.texel_world
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_lens_frustum_has_its_near_an_infinite_far_and_the_corner_slope() {
+        for (fov, aspect, near) in [
+            (75.0f32, SIXTEEN_NINE, 0.05f32),
+            (45.0, TWENTY_ONE_NINE, 0.1),
+            (90.0, 1.0, 0.01),
+        ] {
+            let slope = (fov.to_radians() / 2.0).tan() * (1.0 + aspect * aspect).sqrt();
+
+            let frustum = CameraFrustum::from_lens(lens(fov, near), aspect);
+
+            assert!(close(frustum.near, near, 1e-6), "near {}", frustum.near);
+            assert!(
+                frustum.far.is_infinite() && frustum.far > 0.0,
+                "far {}",
+                frustum.far
+            );
+            assert!(
+                close(frustum.corner_slope, slope, 1e-4),
+                "slope {} vs {slope}",
+                frustum.corner_slope
+            );
+        }
     }
 
     #[test]

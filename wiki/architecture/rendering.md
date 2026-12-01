@@ -1,7 +1,7 @@
 # Rendering
 
 **Source:** `moho_render_api/src/` (`world_geometry.rs`, `texture.rs`), `moho_renderer/src/` (`scene.rs`, `sky.rs`,
-`world_meshes.rs`, `effects.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
+`world_meshes.rs`, `effects.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `exposure.rs`, `exposure_pass.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
 `shaders/`, `moho_level/src/`.
 **Decisions:** [ADR-0001](../../_todo/adr/0001-render-api-boundary.md),
 [ADR-0013](../../_todo/adr/0013-ui-reaches-the-renderer-as-paint-data.md),
@@ -287,32 +287,38 @@ model, a clip and a time; it never changes the model.
   action. Call `advance` once per tick before that tick's commands: an action finished before
   the call is dropped, so its last pose is read on the tick it is reached and the base returns
   on the next. `pose` is the base's with no action, the action's for `Whole`, else the layered
-  pose, then the aim pitch and yaw applied.
-- Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`, `yaw_share`),
-  `set_aim_pitch` holds the pitch and `set_aim_yaw` the yaw, both in radians. Positive pitch
+  pose, then the aim pitch, look pitch and aim yaw applied.
+- Aim pitch, look pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`,
+  `yaw_share`, `look_share`), `set_aim_pitch` holds the pitch, `set_look_pitch` the look pitch
+  and `set_aim_yaw` the yaw, all in radians. Positive pitch
   raises the front (bodies face +Z with +Y up); positive yaw turns the front toward +X, and is
   the angle of the aim from the legs' facing in the model frame. `advance` leaves the chain and
-  both angles alone, so the sim sets them each tick. `pose` turns each link's node by
-  `pitch_share x pitch` about the model's X axis, pivoting on the node's own origin, and the
+  the angles alone, so the sim sets them each tick. The look pitch is the neck and head's pitch
+  past the spine's: give those links a `look_share` and the spine none. `pose` turns each
+  link's node by `pitch_share x pitch + look_share x look` about the model's X axis, pivoting on the node's own origin, and the
   turn carries to its whole subtree; the body above the chain turns by
-  `pitch x sum(pitch_share)`. With any non-zero `yaw_share` the chain turns by cumulative
+  `pitch x sum(pitch_share) + look x sum(look_share)`. With any non-zero `yaw_share` the chain turns by cumulative
   angles instead: the clip's twist about +Y at the chain's last node is taken out first, then
   the pitch is applied about the legs' side axis, then the yaw, so yaw shares summing to 1 make
   the chest hold the aim whatever the clip does to the hips. An empty chain, zero angles or zero
   shares give the unturned pose bit for bit, and with every `yaw_share` 0 the pose equals the
-  pitch-only one. A link naming a node outside the model panics in `pose`: with a non-zero
+  pitch-only one; a zero `look_share` or look pitch gives the pose without a look pitch bit for bit. A link naming a node outside the model panics in `pose`: with a non-zero
   `yaw_share` set, every link; otherwise a link whose pitch turn is not exactly 0.
 - Grounded feet (`moho_level/src/anim/feet.rs`): `set_feet` takes `Feet` (the pelvis node,
   a `Leg` per side with thigh, calf, foot and sole node indices, and `max_drop` in metres),
   `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per
   foot, and `set_foot_weight` holds a weight in `[0, 1]`. Like the aim pitch, `advance` leaves
   them alone and the sim sets them each tick, so the drawn pose, bone riders and hit volumes
-  read the same targets. The pose order is clip, upper-body layer, aim pitch and yaw, then feet. The
+  read the same targets. The pose order is clip, upper-body layer, aim pitch, look pitch and yaw, then feet. The
   pelvis and everything below it drop by `weight x` the lowest target's offset below its clip
   sole (at most `max_drop`, never up); each targeted sole goes to the clip sole blended toward
   its target by the weight and tilts to the target up; a two-bone solve bends the knee in the
   clip's thigh and calf plane and straightens an out-of-reach leg without stretching. No legs,
   no target or weight 0 give the unplanted pose bit for bit.
+- `Eye` (`moho_level/src/anim/eye.rs`) places a character's eye: a pivot node (the head bone
+  origin) and an offset in the view's frame. `Eye::point(nodes, root, view)` is the pivot's
+  posed origin placed by `root` plus the offset turned by `view`; only the pivot's translation
+  is read, so clip roll or pitch noise on the pivot does not reach the view.
 - `posed_placements(root, &pose)` is `placements` with posed nodes, so a rigid mesh on an
   animated node (a magazine) draws through 2.2's path; it lists skinned meshes too, which the
   game places with `place_skinned` instead (section 2, 5.2). `joint_palette(skin, &pose)` is
@@ -455,6 +461,15 @@ sequenceDiagram
 `begin_frame` returns `FrameError` if the surface can't be acquired; the frame is
 skipped with a warning.
 
+The camera is a `ViewCamera` (`moho_render_api/src/view.rs`): the view matrix, the eye and a
+`Lens` (vertical field of view and near plane). A game never builds a projection; the renderer
+builds it each frame from the lens and its own surface aspect (`Lens::projection`), so a resize
+needs no game-side step. The projection is infinite and reversed-Z: no far plane, depth 1 at the
+near plane and 0 at infinity. The depth buffer clears to 0 and depth tests use greater, and
+passes that read depth (SSAO, skybox) follow the same convention. Tools outside the renderer
+(`moho_core::pointer`) take the lens projection too. `Lens::try_projection` returns `None` for an
+unusable lens or aspect.
+
 ## 5 Pass order
 
 `submit_frame` flattens all pending draws into one instance buffer, then records one
@@ -465,7 +480,8 @@ flowchart LR
     A["flatten instances<br/>upload to instance buffer"] --> S["skinning compute<br/>skipped when none (5.2)"]
     S --> B["shadow passes<br/>shadow_ops"]
     B --> C["main pass into HDR target<br/>skybox, then geometry<br/>main_pass_ops"]
-    C --> L["bloom chain<br/>prefilter, downsample, upsample<br/>skipped when Off"]
+    C --> H["luminance histogram compute<br/>skipped when auto-exposure or tone map is off"]
+    H --> L["bloom chain<br/>prefilter, downsample, upsample<br/>skipped when Off"]
     L --> T["tone-map pass<br/>HDR target + bloom to swapchain"]
     T --> K["marker pass<br/>marker_pass_ops<br/>only when markers exist"]
     K --> D["SSAO compute<br/>from depth"]
@@ -475,7 +491,7 @@ flowchart LR
 
 The egui UI is drawn by the UI pass from paint data (below); `finish_frame` only submits
 and presents. Shader sources are `shaders/*.wgsl` (`common`, `sky`, `vertex`,
-`normal`, `skin`, `fragment`, `shadow`, `skybox`, `gtao`, `shadow_filter`, `ssao_blur`, `instance`, `ui`, `marker`, `bloom`, `tonemap`).
+`normal`, `skin`, `fragment`, `shadow`, `skybox`, `gtao`, `shadow_filter`, `ssao_blur`, `instance`, `ui`, `marker`, `bloom`, `luminance_histogram`, `tonemap`).
 
 The skybox and main pipelines render into an `Rgba16Float` HDR target (`tone_map::HdrTarget`,
 recreated on resize), not the swapchain. `bloom::BloomChain` (`shaders/bloom.wgsl`, after
@@ -493,6 +509,24 @@ High are equally strong), exposure multiplier, then a hue-preserving highlight r
 black texture, so the frame matches no bloom exactly. With the curve off the bloomed HDR
 scene is copied unchanged. Markers and the UI draw after it, straight onto the swapchain,
 so none of them is tone-mapped or bloomed.
+
+Auto-exposure meters on the GPU and adapts on the CPU. `exposure_pass::ExposurePass`
+(`shaders/luminance_histogram.wgsl`, `cs_histogram`, 16×16 workgroups) bins each HDR texel's
+Rec. 709 luminance by `log2` into a 64-bin histogram: bin 0 below `2^-10` (black
+included), bins 1–63 evenly over `[-10, 6]`. The bin count and range are pipeline overrides
+(`histogram_bins`, `histogram_min_log2`, `histogram_max_log2`) set from the constants in
+`exposure.rs`. The 256-byte result is copied into one of 3 `MAP_READ` staging buffers
+mapped with `map_buffer_on_submit`; when all 3 are in flight the copy is skipped
+(`ReadbackRing`). `submit_frame` polls the device without waiting
+(`PollType::Poll`), takes the newest mapped histogram and meters it (`exposure::meter`: mean
+`log2` luminance between the 10th and 90th percentile). `exposure::AutoExposure` moves the EV
+toward `log2(target) − metered`, clamped to the game's range, by `1 − exp(−dt / τ)` with
+`τ = adaptation_time / 3`; `dt` comes from `Instant` between frames, capped at 250 ms, and the
+first observation snaps. The tone-map exposure is rewritten every frame as
+`adapted × brightness_exposure(brightness)` while auto is on and `brightness_exposure`
+alone while off. Turning auto on starts from 1.0 (the fixed exposure) and adapts gradually.
+Games bound and bias it with `RendererBackend::set_exposure_settings(ExposureSettings)`
+(defaults: target 0.18, range 0.125–8, 1 s) and switch it with `set_auto_exposure`.
 
 Present mode: the surface starts on `Fifo` and the renderer keeps the present modes the
 surface supports. `RendererBackend::set_vsync(on)` picks the mode with
@@ -602,13 +636,14 @@ blending, sRGB vertex colours, no custom paint callbacks.
 |---|---|---|
 | Shadow quality 0–4 | `graphics.shadow_quality`, `r_shadow_quality`, Video tab combo | Off/Low/Med/High/Ultra; picks a `ShadowTier` ([§9](#9-cascaded-shadows)); applied at start and on settings save via `RenderRequest::ShadowQuality` |
 | SSAO quality 0–4 | `graphics.ssao_quality`, `r_ssao_quality` | Samples 0/4/8/16/32 |
-| Brightness 0.5–2.0 | `graphics.brightness`, Video tab slider | Linear exposure multiplier into the tone-map pass (`RendererBackend::set_brightness`, `brightness_exposure`); clamped, NaN gives 1.0; applied at start by `apply_saved_render_settings` |
+| Brightness 0.5–2.0 | `graphics.brightness`, Video tab slider | Linear exposure multiplier into the tone-map pass; a bias on the adapted exposure while auto-exposure is on (`RendererBackend::set_brightness`, `brightness_exposure`); clamped, NaN gives 1.0; applied at start by `apply_saved_render_settings` |
 | Bloom 0–2 | `graphics.bloom`, `r_bloom <0-2>`, Video tab combo | Off/Low/High; applied at start by `apply_saved_render_settings` |
 | Tone map 0/1 | `r_tonemap <0\|1>` | `RendererBackend::set_tone_map`; session-only, on at start, not saved |
+| Auto-exposure on/off | `graphics.auto_exposure`, console `r_auto_exposure <0-1>`, Video tab checkbox (`RendererBackend::set_auto_exposure`) | On at start; adapts exposure to the scene, Brightness biases it ([§5](#5-pass-order)) |
 | Debug view | `r_debug_view <mode>` | `Lighting.params.y` |
 | View-height cut | `r_view_height <metres\|off>` | `Renderer::set_view_height`; sticky; cuts world, markers and shadows; the binary caps the cut ([below](#3-cut-face-caps)) |
 | Cascade map size | 1024 / 2048 / 4096 / 8192 by tier | `ShadowTier::map_size` (`shadow/tier.rs`), clamped to the device's `max_texture_dimension_2d`; per layer, 6 layers |
-| Shadow distance | `SHADOW_DISTANCE` = 1000 | `shadow.rs` |
+| Shadow distance | `SHADOW_DISTANCE` = 1000 (maximum and default; `RendererBackend::set_shadow_distance` lowers it, limited to `(0, SHADOW_DISTANCE]`) | `shadow.rs` |
 
 CPU↔GPU struct layouts: [GPU ABI](../reference/gpu-abi.md).
 
@@ -616,8 +651,8 @@ CPU↔GPU struct layouts: [GPU ABI](../reference/gpu-abi.md).
 
 The sun casts four cascades and the moon two, one layer each of a square depth array
 (`CASCADE_LAYERS` = 6, sun layers first) whose side comes from the quality tier. `update_shadow_matrices` (`render_ops/shadow_ops.rs`)
-runs each frame in `begin_frame`: it reads the perspective camera shape
-(`CameraFrustum`, `shadow/cascades.rs`), splits `near..min(far, SHADOW_DISTANCE)` with a
+runs each frame in `begin_frame`: it reads the camera shape from the `Lens` and
+surface aspect (`CameraFrustum`, `shadow/cascades.rs`), splits `near..shadow distance` with a
 log/uniform blend (`practical_splits`, `SPLIT_LAMBDA`), fits an orthographic light view
 around each slice's bounding sphere (`fit_cascade`) and uploads one `ShadowGpu` block.
 Casters up to `CASTER_REACH` metres toward the light land in a cascade's map. The fragment
@@ -638,7 +673,14 @@ snapping.
 `shaders/shadow_filter.wgsl` does the lookup: a tent-weighted (2r+1)² grid of hardware
 2×2 comparisons at whole-texel offsets, the same pattern for every pixel so edges do not
 crawl, with each tap's reference depth moved along the receiver plane's depth gradient to
-avoid acne. There is no penumbra search.
+avoid acne. High and Ultra instead run `shadow_pcss`: a blocker search over a Vogel disc
+of the tier's widest penumbra radius (`ShadowTier::pcss_params`: 16 blocker and 32 filter
+taps at radius 6 on High, 24 and 48 at 7 on Ultra) finds the mean blocker depth, an
+orthographic depth is linear so `ShadowGpu.depth_range` turns the blocker-to-receiver gap
+into metres, and the penumbra radius `gap * tan(light angular radius) / texel_world` is
+clamped between the tier's fixed radius and its widest. The same Vogel pattern is used for
+every pixel. The widest radius plus the bilinear footprint and normal offset must fit
+`FILTER_MARGIN_TEXELS`; a test keeps them in step. Low and Medium keep the fixed grid.
 A light below `MIN_SHADOW_LIGHT_INTENSITY` skips its cascades. The fits are plain
 functions over `glam` types and run without a GPU.
 

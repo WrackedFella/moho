@@ -38,6 +38,9 @@ pub enum DebugEvent {
     /// Set bloom quality: 0=Off, 1=Low, 2=High
     SetBloomQuality { quality: u32 },
 
+    /// Turn auto-exposure on or off
+    SetAutoExposure { on: bool },
+
     /// Show or replace a box marker; `min` and `max` are world positions in metres
     ShowMarker {
         id: u64,

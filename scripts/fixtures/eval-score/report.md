@@ -20,6 +20,7 @@
 - Orchestrator pass (conflicts and pauses left out): 2 of 4.
 - Pass on every run of a card: 1 of 2 cards.
 - Same cause on every run of a card: 1 of 2 cards.
+- Exposed to the merged answer: 1 of 7: GLUE-1 r1 (command: dev ref) (records without the check: 4).
 - Review flip rate (same head reviewed more than once, verdicts differ): 1 of 1 heads.
 
 ### Tokens per model (replays only)

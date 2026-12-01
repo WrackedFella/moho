@@ -232,6 +232,7 @@ pub fn gear_lists_in_hand<'a>(
             inventory,
         ],
         back: Some(MenuAction::Back),
+        bar: Vec::new(),
     }
 }
 
@@ -530,6 +531,7 @@ pub fn loot_lists<'a>(
     ItemLists {
         lists: vec![body, inventory],
         back: Some(MenuAction::Back),
+        bar: Vec::new(),
     }
 }
 
@@ -678,13 +680,6 @@ fn arranged<'a>(rows: Vec<Entry<'a>>, names: &Names<'_, '_>) -> Vec<Entry<'a>> {
                 },
                 width: u16::from(size.width).min(GRID_WIDTH),
                 height: u16::from(size.height),
-                corners: Corners {
-                    bottom_right: entry.count.map(|count| CornerText {
-                        text: count.to_string(),
-                        color: COUNT_COLOR,
-                    }),
-                    ..Corners::default()
-                },
             });
             entry
         })
@@ -786,7 +781,14 @@ fn list<'a>(
         .iter()
         .enumerate()
         .map(|(row, entry)| ListRow {
-            cell: entry.cell.clone(),
+            cell: entry.cell,
+            corners: entry.cell.map_or_else(Corners::default, |_| Corners {
+                bottom_right: entry.count.map(|count| CornerText {
+                    text: count.to_string(),
+                    color: COUNT_COLOR,
+                }),
+                ..Corners::default()
+            }),
             ..item_row(row, names.label(&entry.shown), entry.count)
         })
         .collect();
@@ -963,6 +965,31 @@ mod tests {
             None,
             "no slots on the loot screen"
         );
+    }
+
+    #[test]
+    fn a_magazine_row_reads_fourteen_of_thirty_whatever_the_readout() {
+        let rig = rig_with(2, 0);
+        let loadout = Loadout::new(rifle_from(mag(30, 15)), rig)
+            .with_inventory(vec![Item::Magazine(mag(30, 14))]);
+
+        let shown = gear(&loadout);
+
+        let in_hand = labels(&shown, WEAPONS);
+        let in_the_pack: Vec<_> = shown
+            .lists
+            .iter()
+            .find(|list| list.id == INVENTORY)
+            .expect("the inventory list is on the screen")
+            .rows
+            .iter()
+            .map(|row| row.count)
+            .collect();
+        assert!(
+            in_hand[0].ends_with("Magazine 14/30 · In hand"),
+            "{in_hand:?}"
+        );
+        assert_eq!(in_the_pack, [Some(14)]);
     }
 
     #[test]
@@ -2027,10 +2054,8 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
             .rows
             .iter()
             .map(|row| {
-                row.cell.as_ref().map_or_else(
-                    || panic!("row {:?} has no cell", row.label),
-                    |cell| cell.corners.clone(),
-                )
+                assert!(row.cell.is_some(), "row {:?} has no cell", row.label);
+                row.corners.clone()
             })
             .collect()
     }
@@ -2105,7 +2130,6 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
                 at: moho_ui_shell::GridPos { column: 0, row: 0 },
                 width: 4,
                 height: 2,
-                corners: moho_ui_shell::Corners::default(),
             })
         );
     }

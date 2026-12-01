@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test chain-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -171,6 +171,14 @@ chain-test:
     done < "$f/cases.txt"
     echo "chain: OK"
 
+# Self-test of the progress snapshot: facts fixture in, expected progress.json out.
+progress-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/progress
+    diff <(scripts/progress.sh build "$f/facts.json") "$f/expected.json" >&2
+    echo "progress: OK"
+
 # Self-test of the replay hash comparison against fixtures.
 replay-hashes-test:
     scripts/compare-replay-hashes.sh --self-test
@@ -194,7 +202,7 @@ assets-fetch-test:
 
 # Self-test of the orchestrate eval scoring against fixtures: review cause classes (a
 # needs-decision outside the Blockers section doesn't count), main-loop context per call,
-# and the report.
+# exposure to the merged answer, and the report.
 eval-score-test:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -202,8 +210,27 @@ eval-score-test:
     diff "$f/reviews.jsonl" <(for r in approve defect conflict follow-up-decision; do
         scripts/eval-score.sh review < "$f/review-$r.md"; done)
     diff "$f/context.json" <(scripts/eval-score.sh context "$f/execution.json")
+    diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    diff "$f/exposure.json" <(scripts/eval-score.sh exposure "$f/execution-exposed.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution-brief.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
     diff "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
+    for p in "$f"/paused/*.md; do
+        case $(basename "$p") in real*) want=0 ;; *) want=1 ;; esac
+        got=0; scripts/eval-score.sh paused < "$p" || got=1
+        [ "$got" = "$want" ] || { echo "eval-score paused: $p gave $got, want $want"; exit 1; }
+    done
     echo "eval-score: OK"
+
+# Self-test of the eval queue's plan: tiers, drafts, sets already run, intent modes, one
+# standard-weight set a night (oldest PR first), paired controls and the model-change re-baseline.
+eval-queue-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/eval-queue
+    diff "$f/plan.jsonl" <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs.json" "$f/labels.txt" "$f/models-same.json")
+    diff "$f/plan-model.jsonl" <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs-empty.json" "$f/labels.txt" "$f/models-new.json")
+    diff /dev/null <(EVAL_QUEUE_DATE=20261202 scripts/eval-queue.sh plan "$f/prs-empty.json" "$f/labels.txt" "$f/models-same.json")
+    echo "eval-queue: OK"
 
 # Self-test of the eval branch sweep's selection rules against a fixture.
 eval-sweep-test:
@@ -359,6 +386,10 @@ run-record-test:
             scripts/run-record.sh record "$f/execution-meter.json" | jq -c 'del(.at)')
     diff "$f/table-meter.md" <(scripts/run-record.sh table < "$f/record-meter.jsonl")
     diff "$f/digest-meter.md" <(cat "$f/records.jsonl" "$f/record-meter.jsonl" | scripts/run-record.sh digest)
+    # Outcome: the PR that closes the issue (not one closing #70 for #7), its first pr-review
+    # verdict, rounds and state; an issue with no PR gets null, and the digest counts by issue.
+    diff "$f/records-outcome.jsonl" <(cat "$f/records.jsonl" "$f/record-meter.jsonl" | scripts/run-record.sh outcome "$f/pulls.json")
+    diff "$f/digest-outcome.md" <(scripts/run-record.sh digest < "$f/records-outcome.jsonl")
     # A record from before the meter has no meter: the table skips it and the digest shows `-`.
     jq -c 'del(.steps[].meter)' "$f/records.jsonl" | scripts/run-record.sh table | grep -q 'Context and cache' \
         && { echo "run-record: a record without a meter must print no meter table"; exit 1; }

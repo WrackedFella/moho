@@ -1,0 +1,5 @@
+[
+  {"type": "assistant", "message": {"id": "m1", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "git log --oneline origin/dev -5"}}]}},
+  {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "aa080e94cc feat: the merged answer (#941)\nsee https://github.com/WrackedFella/moho/pull/941"}]}},
+  {"type": "assistant", "parent_tool_use_id": "t0", "message": {"id": "m2", "content": [{"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "git fetch origin dev"}}]}}
+]

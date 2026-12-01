@@ -53,6 +53,8 @@ pub enum EngineCommand {
     SsaoQuality(u8),
     /// Bloom level: 0=Off, 1=Low, 2=High.
     BloomQuality(u8),
+    /// Auto-exposure on or off.
+    AutoExposure(bool),
     /// Tone-map curve on or off, for this session only.
     ToneMap(bool),
     PlaySoundAt {
@@ -163,6 +165,21 @@ fn parse_bloom(args: &[&str]) -> Result<(EngineCommand, String), String> {
     ))
 }
 
+fn parse_auto_exposure(args: &[&str]) -> Result<(EngineCommand, String), String> {
+    match args.first().copied() {
+        Some("0") => Ok((
+            EngineCommand::AutoExposure(false),
+            "Auto-exposure off".to_owned(),
+        )),
+        Some("1") => Ok((
+            EngineCommand::AutoExposure(true),
+            "Auto-exposure on".to_owned(),
+        )),
+        None => Err("Usage: r_auto_exposure <0-1> (0=Off, 1=On)".to_owned()),
+        Some(_) => Err("Auto-exposure must be 0 or 1".to_owned()),
+    }
+}
+
 fn parse_tone_map(args: &[&str]) -> Result<(EngineCommand, String), String> {
     match args.first().copied() {
         Some("0") => Ok((EngineCommand::ToneMap(false), "Tone map off".to_owned())),
@@ -246,6 +263,12 @@ impl<G> Registry<G> {
                     "r_bloom <0-2>",
                     "set bloom quality (Off/Low/High)",
                     Handler::Engine(parse_bloom),
+                ),
+                engine(
+                    "r_auto_exposure",
+                    "r_auto_exposure <0-1>",
+                    "turn auto-exposure off or on (0=Off, 1=On)",
+                    Handler::Engine(parse_auto_exposure),
                 ),
                 engine(
                     "r_tonemap",
@@ -401,6 +424,34 @@ mod tests {
     }
 
     #[test]
+    fn r_auto_exposure_parses_0_and_1_and_refuses_2() {
+        for (line, expected) in [
+            ("r_auto_exposure 0", EngineCommand::AutoExposure(false)),
+            ("r_auto_exposure 1", EngineCommand::AutoExposure(true)),
+        ] {
+            let (engine, game, printed) = run_line(line);
+
+            assert_eq!(engine, [expected], "{line}");
+            assert!(game.is_empty(), "{line}");
+            assert_eq!(printed.len(), 1, "{line}: {printed:?}");
+        }
+        for line in [
+            "r_auto_exposure 2",
+            "r_auto_exposure x",
+            "r_auto_exposure -1",
+            "r_auto_exposure",
+        ] {
+            let (engine, game, printed) = run_line(line);
+
+            assert!(engine.is_empty(), "{line}: {engine:?}");
+            assert!(game.is_empty(), "{line}");
+            assert_eq!(printed.len(), 1, "{line}: {printed:?}");
+        }
+        let (_, _, usage) = run_line("r_auto_exposure");
+        assert!(usage[0].starts_with("Usage: r_auto_exposure"), "{usage:?}");
+    }
+
+    #[test]
     fn debug_view_accepts_zero_through_eight_and_refuses_nine() {
         for mode in 0..=8u32 {
             let (engine, game, printed) = run_line(&format!("r_debug_view {mode}"));
@@ -481,12 +532,13 @@ mod tests {
         console.submit("help");
 
         let help = help_lines(&console);
-        assert_eq!(help.len(), 10, "{help:?}");
+        assert_eq!(help.len(), 11, "{help:?}");
         for prefix in [
             "  r_debug_view <0-8> - ",
             "  r_shadow_quality <0-4> - ",
             "  r_ssao_quality <0-4> - ",
             "  r_bloom <0-2> - ",
+            "  r_auto_exposure <0-1> - ",
             "  r_tonemap <0|1> - ",
             "  audio_cue <path> <x> <y> <z> [volume] - ",
         ] {
@@ -497,7 +549,7 @@ mod tests {
             );
         }
         assert_eq!(
-            help[9], "  tgm [0|1] - toggle god mode",
+            help[10], "  tgm [0|1] - toggle god mode",
             "game rows stay last"
         );
     }
@@ -749,9 +801,9 @@ mod tests {
             })
         );
         let help = help_lines(&console);
-        assert_eq!(help.len(), 10, "{help:?}");
+        assert_eq!(help.len(), 11, "{help:?}");
         assert_eq!(help.iter().filter(|l| l.starts_with("  quit")).count(), 1);
-        assert_eq!(help[9], "  tgm [0|1] - toggle god mode");
+        assert_eq!(help[10], "  tgm [0|1] - toggle god mode");
     }
 
     #[test]

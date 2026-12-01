@@ -51,12 +51,17 @@ fn camera_uniform_data(view_mat: Mat4, proj_mat: Mat4, cam_pos: Vec3, cut: f32) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
+    use glam::camera::rh::view::look_at_mat4;
+    use moho_render_api::Lens;
 
     #[test]
     fn camera_uniform_carries_the_cut_in_cam_pos_w() {
         let view = look_at_mat4(Vec3::new(1.0, 2.0, 3.0), Vec3::ZERO, Vec3::Y);
-        let proj = perspective(1.0, 1.5, 0.1, 100.0);
+        let proj = Lens {
+            vertical_fov: 1.0,
+            near: 0.1,
+        }
+        .projection(1.5);
 
         let data = camera_uniform_data(view, proj, Vec3::new(1.0, 2.0, 3.0), 12.5);
 

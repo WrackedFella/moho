@@ -265,7 +265,7 @@ mod tests {
             .get_height(x, z)
             .expect("terrain under the column");
         let eye = Vec3::new(x as f32 + 0.5, height as f32 + 3.0, z as f32 + 0.5);
-        app.camera.0 = glam::camera::rh::view::look_to_mat4(eye, Vec3::NEG_Y, Vec3::Z);
+        app.camera.view = glam::camera::rh::view::look_to_mat4(eye, Vec3::NEG_Y, Vec3::Z);
         app.simulation.set_camera_mode(CameraMode::FirstPerson);
         let removed = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&removed);

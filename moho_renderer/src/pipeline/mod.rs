@@ -29,11 +29,21 @@ mod marker;
 mod shaders;
 
 pub use shaders::{
-    bloom_shader_source, main_shader_source, skin_shader_source, skybox_shader_source,
-    tonemap_shader_source, ui_shader_source,
+    bloom_shader_source, luminance_histogram_shader_source, main_shader_source, skin_shader_source,
+    skybox_shader_source, tonemap_shader_source, ui_shader_source,
 };
 
 use crate::types::{GpuInstance, Vertex};
+
+/// Format of the main depth texture: 32-bit float, reversed (near at 1, infinity at 0).
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// Value the main depth texture is cleared to each frame: the far value.
+pub(crate) const DEPTH_CLEAR: f32 = 0.0;
+/// Depth test of the main pass.
+pub(crate) const DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::Greater;
+/// Depth test of the skybox and markers, which draw at the cleared depth.
+pub(crate) const DEPTH_COMPARE_INCLUSIVE: wgpu::CompareFunction =
+    wgpu::CompareFunction::GreaterEqual;
 
 /// Per-vertex attributes of the main pipeline; order must match `types::Vertex`.
 pub const MAIN_VERTEX_ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
@@ -155,7 +165,7 @@ impl PipelineSetup {
         let skybox_pipeline_layout = layouts::create_skybox_pipeline_layout(device, &camera_bgl);
 
         // 4. Create render pipelines
-        let depth_format = wgpu::TextureFormat::Depth24Plus;
+        let depth_format = DEPTH_FORMAT;
         let main_pipeline = Self::create_main_render_pipeline(
             device,
             &main_shader,
@@ -207,7 +217,7 @@ impl PipelineSetup {
     /// - Uses vertex and instance buffers (positions, normals, model matrices, materials)
     /// - Enables alpha blending for transparency
     /// - Enables back-face culling
-    /// - Writes to depth buffer with Less comparison
+    /// - Writes to depth buffer with the reversed-Z `Greater` comparison
     fn create_main_render_pipeline(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
@@ -273,7 +283,7 @@ impl PipelineSetup {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: depth_format,
                 depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
+                depth_compare: Some(DEPTH_COMPARE),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -332,7 +342,7 @@ impl PipelineSetup {
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: depth_format,
                 depth_write_enabled: Some(false), // Don't write depth for skybox
-                depth_compare: Some(wgpu::CompareFunction::LessEqual), // Render at far plane
+                depth_compare: Some(DEPTH_COMPARE_INCLUSIVE),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
@@ -381,5 +391,43 @@ impl PipelineSetup {
     /// Get the depth texture format.
     pub fn depth_format(&self) -> wgpu::TextureFormat {
         self.depth_format
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn depth_state_is_reversed_as_a_set() {
+        let state = (
+            DEPTH_FORMAT,
+            DEPTH_CLEAR,
+            DEPTH_COMPARE,
+            DEPTH_COMPARE_INCLUSIVE,
+        );
+
+        assert_eq!(
+            state,
+            (
+                wgpu::TextureFormat::Depth32Float,
+                0.0,
+                wgpu::CompareFunction::Greater,
+                wgpu::CompareFunction::GreaterEqual,
+            )
+        );
+        assert_eq!(
+            (
+                crate::shadow::SHADOW_DEPTH_FORMAT,
+                crate::shadow::SHADOW_DEPTH_CLEAR,
+                crate::shadow::SHADOW_DEPTH_COMPARE,
+            ),
+            (
+                wgpu::TextureFormat::Depth32Float,
+                1.0,
+                wgpu::CompareFunction::Less,
+            ),
+            "the shadow pass keeps forward depth"
+        );
     }
 }

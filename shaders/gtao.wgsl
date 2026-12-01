@@ -27,6 +27,10 @@ struct CameraUniforms {
 @group(0) @binding(3) var<uniform> settings: SsaoSettings;
 @group(0) @binding(4) var<uniform> camera: CameraUniforms;
 
+// Depth at or below this is sky: depth is reversed, so the sky is at the cleared value 0, and
+// unprojecting it gives a point at infinity.
+const SKY_DEPTH: f32 = 0.0001;
+
 // Reconstruct view-space position from depth
 fn reconstruct_view_position(uv: vec2<f32>, depth: f32) -> vec3<f32> {
     // Convert UV and depth to clip space
@@ -82,8 +86,8 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     // Sample center depth using textureLoad (compute shader compatible)
     let center_depth = textureLoad(depth_texture, pixel_coord, 0);
     
-    // Skip skybox/far plane
-    if (center_depth >= 0.9999) {
+    // Skip skybox: depth is reversed, so the sky is at the cleared value 0
+    if (center_depth <= SKY_DEPTH) {
         textureStore(ao_output, pixel_coord, vec4<f32>(1.0));
         return;
     }
@@ -93,8 +97,11 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     
     // Simple normal estimation from depth derivatives
     let texel_size = vec2<f32>(1.0) / vec2<f32>(texture_dims);
-    let depth_right = textureLoad(depth_texture, pixel_coord + vec2<i32>(1, 0), 0);
-    let depth_up = textureLoad(depth_texture, pixel_coord + vec2<i32>(0, 1), 0);
+    // A sky neighbour unprojects to infinity: reuse the centre depth, as for a flat surface.
+    let neighbour_right = textureLoad(depth_texture, pixel_coord + vec2<i32>(1, 0), 0);
+    let neighbour_up = textureLoad(depth_texture, pixel_coord + vec2<i32>(0, 1), 0);
+    let depth_right = select(center_depth, neighbour_right, neighbour_right > SKY_DEPTH);
+    let depth_up = select(center_depth, neighbour_up, neighbour_up > SKY_DEPTH);
     
     let pos_right = reconstruct_view_position(uv + vec2<f32>(texel_size.x, 0.0), depth_right);
     let pos_up = reconstruct_view_position(uv + vec2<f32>(0.0, texel_size.y), depth_up);
@@ -131,6 +138,12 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
         // Convert UV to pixel coordinates for textureLoad
         let sample_pixel = vec2<i32>(sample_uv * vec2<f32>(texture_dims));
         let sample_depth = textureLoad(depth_texture, sample_pixel, 0);
+
+        // A sky sample unprojects to infinity and would turn the pixel's AO into NaN: it
+        // occludes nothing, and still counts in the divisor.
+        if (sample_depth <= SKY_DEPTH) {
+            continue;
+        }
         let sample_pos = reconstruct_view_position(sample_uv, sample_depth);
         
         // Compute occlusion contribution

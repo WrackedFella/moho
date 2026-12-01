@@ -71,6 +71,7 @@ enum RenderRequest {
     ShadowQuality(u8),
     SsaoQuality(u8),
     BloomQuality(u8),
+    AutoExposure(bool),
     ViewHeight(Option<f32>),
     Vsync(bool),
     Brightness(f32),
@@ -86,7 +87,7 @@ struct App {
     cut_face_material_idx: u32,
     cut_caps: app::cut_caps::CutCaps,
     view_level: app::view_level::ViewLevel,
-    camera: (glam::Mat4, glam::Mat4, glam::Vec3),
+    camera: moho_render_api::ViewCamera,
 
     // Light propagation system (owns the voxel grid internally)
     light_system: Option<flagstone_voxel::LightSystem>,
@@ -274,6 +275,10 @@ impl App {
         if config.prefs.bloom() != self.prefs.bloom() {
             self.pending_render
                 .push(RenderRequest::BloomQuality(config.prefs.bloom() as u8));
+        }
+        if config.prefs.auto_exposure() != self.prefs.auto_exposure() {
+            self.pending_render
+                .push(RenderRequest::AutoExposure(config.prefs.auto_exposure()));
         }
         if config.prefs.shadow_quality() != self.prefs.shadow_quality() {
             self.pending_render.push(RenderRequest::ShadowQuality(
@@ -856,6 +861,27 @@ mod tests {
             .collect();
         assert_eq!(queued, vec![1]);
         assert_eq!(app.prefs.bloom(), 1);
+    }
+
+    #[test]
+    fn adopting_settings_queues_auto_exposure() {
+        let mut app = App::headless();
+        app.prefs.set_auto_exposure(true);
+        let mut fixed = app.prefs.clone();
+        fixed.set_auto_exposure(false);
+
+        app.adopt_settings(fixed);
+
+        let queued: Vec<bool> = app
+            .pending_render
+            .iter()
+            .filter_map(|request| match request {
+                RenderRequest::AutoExposure(on) => Some(*on),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(queued, vec![false]);
+        assert!(!app.prefs.auto_exposure());
     }
 
     fn queued_shadow_quality(app: &App) -> Vec<u8> {

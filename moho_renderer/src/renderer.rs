@@ -3,7 +3,7 @@ use crate::shadow::ShadowSystem;
 use crate::types::{
     DrawKey, GpuInstance, MeshEntry, NO_VERTEX_MATERIAL, Passes, Vertex, VertexSource,
 };
-use moho_render_api::WorldMesh;
+use moho_render_api::{ViewCamera, WorldMesh};
 use wgpu::util::DeviceExt;
 
 pub struct Renderer<'a> {
@@ -53,8 +53,16 @@ pub struct Renderer<'a> {
     hdr_target: crate::tone_map::HdrTarget,
     bloom: crate::bloom::BloomChain,
     tone_map: crate::tone_map::ToneMapPass,
-    exposure: f32,
+    /// The Brightness setting; the tone-map exposure is derived from it every frame.
+    brightness: f32,
     tone_map_enabled: bool,
+    exposure_pass: crate::exposure_pass::ExposurePass,
+    auto_exposure: crate::exposure::AutoExposure,
+    auto_exposure_on: bool,
+    /// The latest metered `log2` luminance, held between histogram readbacks so every
+    /// frame's `dt` counts toward adaptation.
+    metered_log2: Option<f32>,
+    last_submit: Option<std::time::Instant>,
     skinning: crate::skinning::Skinning,
 }
 
@@ -124,6 +132,8 @@ impl<'a> Renderer<'a> {
             bloom.output(),
         );
         tone_map.set_params(&device_setup.queue, 1.0, true, bloom.intensity());
+        let exposure_pass =
+            crate::exposure_pass::ExposurePass::new(&device_setup.device, hdr_target.view());
         let skinning = crate::skinning::Skinning::new(&device_setup.device);
         let textures = crate::textures::TextureTable::new(
             &device_setup.device,
@@ -174,8 +184,15 @@ impl<'a> Renderer<'a> {
             hdr_target,
             bloom,
             tone_map,
-            exposure: 1.0,
+            brightness: 1.0,
             tone_map_enabled: true,
+            exposure_pass,
+            auto_exposure: crate::exposure::AutoExposure::new(
+                crate::exposure::ExposureSettings::default(),
+            ),
+            auto_exposure_on: true,
+            metered_log2: None,
+            last_submit: None,
             skinning,
         };
 
@@ -299,6 +316,8 @@ impl<'a> Renderer<'a> {
             .resize(&self.device, self.hdr_target.view(), (width, height));
         self.tone_map
             .rebind(&self.device, &self.hdr_target, self.bloom.output());
+        self.exposure_pass
+            .rebind(&self.device, self.hdr_target.view());
 
         if let Some(ssao) = &mut self.ssao {
             ssao.resize(&self.device, width, height);
@@ -533,11 +552,11 @@ impl<'a> Renderer<'a> {
 
     /// Begin a new frame: uploads the camera, culls/updates dynamic lights,
     /// updates shadow matrices, and acquires the swapchain surface texture.
-    pub fn begin_frame(
-        &mut self,
-        camera: (glam::Mat4, glam::Mat4, glam::Vec3),
-    ) -> Result<(), crate::FrameError> {
-        let (view_mat, proj_mat, cam_pos) = camera;
+    pub fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), crate::FrameError> {
+        let aspect = surface_aspect(self.config.width, self.config.height);
+        let view_mat = camera.view;
+        let proj_mat = camera.lens.projection(aspect);
+        let cam_pos = camera.eye;
         let cut = crate::gpu_types::view_height_uniform(self.view_height);
         crate::render_ops::camera_ops::update_camera_uniforms(
             &self.queue,
@@ -567,7 +586,8 @@ impl<'a> Renderer<'a> {
             &mut self.shadow,
             &self.queue,
             view_mat,
-            proj_mat,
+            camera.lens,
+            aspect,
             cut,
         );
 
@@ -710,12 +730,57 @@ impl<'a> Renderer<'a> {
         self.view_height = height;
     }
 
-    /// Set the tone-map exposure from a Brightness value (see [`brightness_exposure`]).
+    /// Set the tone-map exposure from a Brightness value (see [`brightness_exposure`]);
+    /// while auto-exposure is on it biases the adapted exposure.
     ///
     /// [`brightness_exposure`]: crate::brightness_exposure
     pub fn set_brightness(&mut self, brightness: f32) {
-        self.exposure = crate::tone_map::brightness_exposure(brightness);
+        self.brightness = brightness;
         self.write_tone_map_params();
+    }
+
+    /// Turn auto-exposure on or off. Turning it on starts from the fixed Brightness
+    /// exposure and adapts gradually; turning it off returns to that exposure at once.
+    pub fn set_auto_exposure(&mut self, on: bool) {
+        if on == self.auto_exposure_on {
+            return;
+        }
+        if on {
+            self.auto_exposure.resume_from_fixed();
+            self.metered_log2 = None;
+        }
+        self.auto_exposure_on = on;
+        self.write_tone_map_params();
+    }
+
+    /// Set the game's bounds and target for auto-exposure; the current exposure is
+    /// clamped into the new range at once.
+    pub fn set_exposure_settings(&mut self, settings: crate::ExposureSettings) {
+        self.auto_exposure.set_settings(settings);
+        self.write_tone_map_params();
+    }
+
+    /// Whether the histogram pass runs: auto-exposure on and the tone-map curve on.
+    fn metering(&self) -> bool {
+        self.auto_exposure_on && self.tone_map_enabled
+    }
+
+    /// Reads back the newest histogram and adapts exposure over the `dt` since the last
+    /// frame. Never blocks: the device poll only fires map callbacks already due.
+    fn adapt_exposure(&mut self, dt: std::time::Duration) {
+        if let Err(error) = self.device.poll(wgpu::PollType::Poll) {
+            tracing::warn!(%error, "device poll for the exposure histogram failed");
+        }
+        let histogram = self.exposure_pass.take_histogram();
+        if !self.metering() {
+            return;
+        }
+        if let Some(metered) = histogram.as_ref().and_then(crate::exposure::meter) {
+            self.metered_log2 = Some(metered);
+        }
+        if let Some(metered) = self.metered_log2 {
+            self.auto_exposure.observe(metered, dt);
+        }
     }
 
     /// Turn the tone-map curve on or off; off skips the curve and passes the HDR scene
@@ -739,12 +804,19 @@ impl<'a> Renderer<'a> {
     }
 
     fn write_tone_map_params(&self) {
+        let adapted = self.auto_exposure_on.then(|| self.auto_exposure.exposure());
         self.tone_map.set_params(
             &self.queue,
-            self.exposure,
+            crate::exposure::tone_map_exposure(adapted, self.brightness),
             self.tone_map_enabled,
             self.bloom.intensity(),
         );
+    }
+
+    /// Reach the cascaded shadows over `metres` from the camera; see
+    /// [`ShadowSystem::set_shadow_distance`].
+    pub fn set_shadow_distance(&mut self, metres: f32) {
+        self.shadow.set_shadow_distance(metres);
     }
 
     pub fn set_ssao_quality(&mut self, quality: u8) {
@@ -797,14 +869,22 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Flush all queued draws (shadow passes, main pass into the HDR target, bloom chain,
-    /// tone-map pass, markers, SSAO, UI) and present
+    /// Flush all queued draws (shadow passes, main pass into the HDR target, luminance
+    /// histogram, bloom chain, tone-map pass, markers, SSAO, UI) and present
     /// the frame. No-op if `begin_frame` wasn't called or didn't acquire a
     /// surface texture.
     pub fn submit_frame(&mut self) {
         if self.pending_frame_view.is_none() {
             return;
         }
+
+        let now = std::time::Instant::now();
+        let dt = self
+            .last_submit
+            .map_or(std::time::Duration::ZERO, |last| now.duration_since(last));
+        self.last_submit = Some(now);
+        self.adapt_exposure(dt);
+        self.write_tone_map_params();
 
         let mut encoder = self
             .device
@@ -860,6 +940,10 @@ impl<'a> Renderer<'a> {
             arena,
         );
 
+        if self.metering() {
+            self.exposure_pass
+                .record(&mut encoder, (self.config.width, self.config.height));
+        }
         self.bloom.render(&mut encoder);
         self.tone_map.render(&mut encoder, frame_view);
 
@@ -1009,11 +1093,34 @@ pub(crate) fn world_mesh_channels<'a>(
     }
 }
 
+/// Width over height of a surface, with a zero side counted as one pixel.
+pub(crate) fn surface_aspect(width: u32, height: u32) -> f32 {
+    width.max(1) as f32 / height.max(1) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use crate::gpu_types::LightingGpu;
 
     use super::*;
+
+    #[test]
+    fn a_surface_has_its_width_over_height_as_aspect() {
+        assert!((surface_aspect(1920, 1080) - 16.0 / 9.0).abs() < 1e-6);
+        assert_eq!(surface_aspect(1000, 1000), 1.0);
+    }
+
+    #[test]
+    fn a_zero_sided_surface_still_has_a_finite_positive_aspect() {
+        for (width, height) in [(0, 0), (1920, 0), (0, 1080)] {
+            let aspect = surface_aspect(width, height);
+
+            assert!(
+                aspect.is_finite() && aspect > 0.0,
+                "{width}x{height}: {aspect}"
+            );
+        }
+    }
 
     fn game_lighting() -> LightingGpu {
         LightingGpu {

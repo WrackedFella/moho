@@ -1,0 +1,9 @@
+[
+  {"number": 10, "body": "## Issue\nCloses #7\n", "state": "closed", "merged_at": "2026-11-30T12:00:00Z", "created_at": "2026-11-30T09:00:00Z",
+   "reviews": [
+     {"login": "moho-reviewer[bot]", "body": "Verdict: reject\nRoute: fix\nSign-off: agent\nHead: abc   Tier: full   Round: 1", "at": "2026-11-30T10:00:00Z"},
+     {"login": "copilot-pull-request-reviewer[bot]", "body": "Looks fine.", "at": "2026-11-30T10:05:00Z"},
+     {"login": "moho-reviewer[bot]", "body": "Verdict: approve\nRoute: none\nSign-off: agent\nHead: abd   Tier: full   Round: 2", "at": "2026-11-30T11:00:00Z"}
+   ]},
+  {"number": 11, "body": "Closes #70", "state": "open", "merged_at": null, "created_at": "2026-11-30T09:30:00Z", "reviews": []}
+]
