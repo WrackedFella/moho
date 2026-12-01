@@ -186,12 +186,6 @@ fn weight_line(text: String, index: usize, count: usize, lines_below: usize) -> 
     }
 }
 
-/// Width over height, treating a zero height as one so a minimised window cannot divide by zero.
-#[cfg(test)]
-fn aspect_ratio(width: u32, height: u32) -> f32 {
-    width as f32 / height.max(1) as f32
-}
-
 fn window_title(status: &str) -> String {
     if status.is_empty() {
         WINDOW_TITLE.to_owned()
@@ -1244,14 +1238,6 @@ impl Stage {
             window.set_title(&title);
             self.title = title;
         }
-    }
-
-    #[cfg(test)]
-    fn aspect(&self) -> f32 {
-        self.window.as_ref().map_or(16.0 / 9.0, |window| {
-            let size = window.inner_size();
-            aspect_ratio(size.width, size.height)
-        })
     }
 
     fn draw(&mut self, renderer: &mut dyn RendererBackend, eye: (Mat4, Vec3)) {
@@ -14588,50 +14574,8 @@ mod mutation_tests {
 }
 
 #[cfg(test)]
-mod title_and_aspect_tests {
+mod title_tests {
     use super::*;
-
-    const EPSILON: f32 = 1e-6;
-
-    fn assert_close(actual: f32, expected: f32) {
-        assert!(
-            (actual - expected).abs() < EPSILON,
-            "expected {expected}, got {actual}"
-        );
-    }
-
-    #[test]
-    fn aspect_ratio_of_full_hd_is_sixteen_ninths() {
-        assert_close(aspect_ratio(1920, 1080), 16.0 / 9.0);
-    }
-
-    #[test]
-    fn aspect_ratio_of_800_by_600_is_four_thirds() {
-        assert_close(aspect_ratio(800, 600), 4.0 / 3.0);
-    }
-
-    #[test]
-    fn aspect_ratio_of_a_tall_non_square_window_is_below_one() {
-        assert_close(aspect_ratio(101, 333), 101.0 / 333.0);
-    }
-
-    #[test]
-    fn aspect_ratio_with_zero_width_is_zero() {
-        assert_close(aspect_ratio(0, 480), 0.0);
-    }
-
-    #[test]
-    fn aspect_ratio_with_zero_height_is_finite_and_equals_the_width() {
-        let ratio = aspect_ratio(7, 0);
-
-        assert!(ratio.is_finite());
-        assert_close(ratio, 7.0);
-    }
-
-    #[test]
-    fn aspect_ratio_with_height_one_equals_the_width() {
-        assert_close(aspect_ratio(9, 1), 9.0);
-    }
 
     #[test]
     fn window_title_is_searchlight() {
@@ -14650,13 +14594,6 @@ mod title_and_aspect_tests {
 
         assert_eq!(title, "Searchlight | Ammo 12/30");
         assert!(title.starts_with(WINDOW_TITLE));
-    }
-
-    #[test]
-    fn stage_without_a_window_reports_the_default_sixteen_ninths_aspect() {
-        let stage = Stage::new();
-
-        assert_close(stage.aspect(), 16.0 / 9.0);
     }
 }
 
