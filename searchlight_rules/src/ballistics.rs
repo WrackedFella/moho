@@ -5,6 +5,8 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::item::RoundSpec;
+
 /// Acceleration of gravity in m/s², the unit a [`GravityScale`] multiplies.
 pub const STANDARD_GRAVITY: f32 = 9.81;
 
@@ -21,6 +23,15 @@ pub struct Ballistics {
     pub muzzle_velocity: f32,
     /// Fraction of its velocity a round loses per second, in 1/s.
     pub drag: f32,
+}
+
+impl From<&RoundSpec> for Ballistics {
+    fn from(spec: &RoundSpec) -> Self {
+        Self {
+            muzzle_velocity: spec.muzzle_velocity,
+            drag: spec.drag,
+        }
+    }
 }
 
 /// Where a round is and where it is going.

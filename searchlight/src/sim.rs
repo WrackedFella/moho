@@ -49,6 +49,14 @@ fn target_number(index: usize) -> u16 {
     u16::try_from(index).expect("an arena has fewer than 65536 dummies")
 }
 
+/// The target, part and point of a strike on a body part; `None` for any other surface.
+fn part_strike(strike: Strike) -> Option<(u16, BodyPart, Vec3)> {
+    match strike.tag {
+        SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
+        _ => None,
+    }
+}
+
 /// The target number and capsule centre of the `body` dummy at `index` in a spawn list,
 /// for a dummy standing on the floor point `spawn`.
 ///
@@ -781,43 +789,55 @@ impl SearchlightSim {
     /// the step, a strike on a body part lands its hit, and a round that struck anything, is
     /// spent or left the flight bounds is gone.
     fn step_rounds(&mut self, gravity: f32, dt: f32) {
-        for mut round in std::mem::take(&mut self.rounds) {
-            let step = step_round(&self.world, &round, gravity, dt);
-            let hit = step.strike.and_then(|strike| match strike.tag {
-                SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
-                _ => None,
-            });
-            let struck = hit.map(|(target, ..)| usize::from(target));
-            // An enemy an earlier round killed this tick is still in the world until the tick
-            // ends; a later round that reaches it is spent without a second hit.
-            let hit = hit.filter(|&(target, ..)| {
-                !self
-                    .targets
-                    .get(usize::from(target))
-                    .is_some_and(|struck| struck.enemy.is_some() && struck.body.is_dead())
-            });
-            let mut near_missed = std::mem::take(&mut round.near_missed);
-            self.record_near_misses(
-                round.flight.position,
-                step.end,
-                struck,
-                round.from,
-                &mut near_missed,
-            );
-            if let Some((target, part, point)) = hit {
-                self.land_player_hit(target, part, self.damage, round.from, point);
-            }
-            if step.strike.is_none()
-                && !step.flight.is_spent()
-                && self.bounds.contains(step.flight.position)
-            {
-                self.rounds.push(RoundInFlight {
-                    flight: step.flight,
-                    near_missed,
-                    ..round
-                });
+        for round in std::mem::take(&mut self.rounds) {
+            if let Some(round) = self.step_round_once(round, gravity, dt) {
+                self.rounds.push(round);
             }
         }
+    }
+
+    /// Steps `round` once: counts its near misses, then lands a hit on a body part it struck.
+    /// Returns the round still in flight, or `None` when it struck anything, is spent or left
+    /// the flight bounds.
+    fn step_round_once(
+        &mut self,
+        mut round: RoundInFlight,
+        gravity: f32,
+        dt: f32,
+    ) -> Option<RoundInFlight> {
+        let step = step_round(&self.world, &round, gravity, dt);
+        let hit = step.strike.and_then(part_strike);
+        let struck = hit.map(|(target, ..)| usize::from(target));
+        let mut near_missed = std::mem::take(&mut round.near_missed);
+        self.record_near_misses(
+            round.flight.position,
+            step.end,
+            struck,
+            round.from,
+            &mut near_missed,
+        );
+        if let Some((target, part, point)) = hit
+            && !self.is_dead_enemy(target)
+        {
+            self.land_player_hit(target, part, self.damage, round.from, point);
+        }
+        let flying = step.strike.is_none()
+            && !step.flight.is_spent()
+            && self.bounds.contains(step.flight.position);
+        flying.then_some(RoundInFlight {
+            flight: step.flight,
+            near_missed,
+            ..round
+        })
+    }
+
+    /// Whether `target` is an enemy whose body is dead. An enemy an earlier round killed this
+    /// tick is still in the world until the tick ends; a later round that reaches it is spent
+    /// without a second hit.
+    fn is_dead_enemy(&self, target: u16) -> bool {
+        self.targets
+            .get(usize::from(target))
+            .is_some_and(|target| target.enemy.is_some() && target.body.is_dead())
     }
 
     /// Simple's shot: lands at once, reaching as far as the flight bounds do.
@@ -836,10 +856,7 @@ impl SearchlightSim {
             },
         );
         let end = strike.map_or(origin + view.forward * range, |strike| strike.point);
-        let hit = strike.and_then(|strike| match strike.tag {
-            SurfaceTag::Part { target, part } => Some((target, part, strike.point)),
-            _ => None,
-        });
+        let hit = strike.and_then(part_strike);
         let struck = hit.map(|(target, ..)| usize::from(target));
         self.record_near_misses(origin, end, struck, state.position, &mut Vec::new());
         if let Some((target, part, point)) = hit {

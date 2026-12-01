@@ -131,7 +131,8 @@ impl KitDef {
             return Err(wrong(&self.weapon, "weapon"));
         };
 
-        let build = |entry: &KitMagazine| -> Result<Magazine, KitError> {
+        let mut rounds = BTreeMap::new();
+        let mut build = |entry: &KitMagazine| -> Result<Magazine, KitError> {
             let ItemKind::Magazine(spec) = &find(&entry.magazine)?.kind else {
                 return Err(wrong(&entry.magazine, "magazine"));
             };
@@ -144,11 +145,12 @@ impl KitDef {
                     magazine: entry.magazine.clone(),
                 });
             }
-            let rounds = entry.rounds.unwrap_or(spec.capacity);
-            Magazine::filled(entry.magazine.clone(), spec, &entry.round, rounds).map_err(|_| {
+            rounds.insert(entry.round.clone(), Ballistics::from(round));
+            let count = entry.rounds.unwrap_or(spec.capacity);
+            Magazine::filled(entry.magazine.clone(), spec, &entry.round, count).map_err(|_| {
                 KitError::OverCapacity {
                     magazine: entry.magazine.clone(),
-                    rounds,
+                    rounds: count,
                     capacity: spec.capacity,
                 }
             })
@@ -169,19 +171,6 @@ impl KitDef {
                     slots: rig_spec.magazine_slots,
                     magazines: self.magazines.len(),
                 })?;
-        }
-        let mut rounds = BTreeMap::new();
-        for entry in std::iter::once(&self.loaded).chain(&self.magazines) {
-            // `build` above checked every entry's round is a round item.
-            if let ItemKind::Round(spec) = &find(&entry.round)?.kind {
-                rounds.insert(
-                    entry.round.clone(),
-                    Ballistics {
-                        muzzle_velocity: spec.muzzle_velocity,
-                        drag: spec.drag,
-                    },
-                );
-            }
         }
         Ok(Kit {
             weapon: weapon.clone(),
