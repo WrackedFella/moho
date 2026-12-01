@@ -13,7 +13,7 @@ use crate::menu::MenuAction;
 /// player's flat inventory. This is the shape every container takes; today the only one is a
 /// dead enemy's body, whose list shows its rig, the magazines in the rig (not its free slots),
 /// its backpack, then its carried items. The header is the body's `grade`, capitalised, or
-/// "Body" when it had none. Rows read display names as on [`gear_lists`].
+/// "Body" when it had none. Rows read display names as on [`gear_lists`](super::gear_lists).
 ///
 /// # Panics
 /// If `lookup` has no definition of an item shown.
