@@ -2012,6 +2012,64 @@ mod tests {
             assert!(world.loose(doomed).is_none());
         }
 
+        /// Whether `id`'s collider is the first collider of some pair that has contact points.
+        fn is_first_collider_of_a_touching_pair(world: &PhysicsWorld, id: LooseId) -> bool {
+            let collider = collider_of(world, id);
+            world.narrow_phase.contact_pairs_with(collider).any(|pair| {
+                pair.collider1 == collider && pair.manifolds().iter().any(|m| !m.points.is_empty())
+            })
+        }
+
+        #[test]
+        fn a_capsule_spawned_before_the_floor_is_still_braked() {
+            let mut world = PhysicsWorld::new();
+            let id = spawn_rolling_capsule(&mut world, CAPSULE_RADIUS, 2.0);
+            world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+            world.step(DT);
+            assert!(
+                is_first_collider_of_a_touching_pair(&world, id),
+                "the capsule is not collider1 of its ground pair, so this test covers nothing"
+            );
+
+            run(&mut world, 299);
+
+            let state = read(&world, id);
+            let travelled = horizontal_distance(Vec3::ZERO, state.position);
+            assert!(state.asleep, "the capsule is still awake, {state:?}");
+            assert!(travelled <= 1.5, "rolled {travelled} m before resting");
+            assert!(travelled >= 0.5, "rolled only {travelled} m");
+        }
+
+        #[test]
+        fn a_capsule_spawned_before_the_box_it_rolls_on_is_still_braked() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let capsule = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.1 + CAPSULE_RADIUS, -0.2),
+                rotation: lying(),
+                linear_velocity: Vec3::new(0.0, 0.0, 1.0),
+                angular_velocity: Vec3::new(1.0 / CAPSULE_RADIUS, 0.0, 0.0),
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            });
+            world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.05, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(0.5, 0.05, 0.5)), 5.0)
+            });
+            world.step(DT);
+            assert!(
+                is_first_collider_of_a_touching_pair(&world, capsule),
+                "the capsule is not collider1 of its box pair, so this test covers nothing"
+            );
+
+            run(&mut world, 299);
+
+            let state = read(&world, capsule);
+            assert!(state.asleep, "the capsule is awake on the box, {state:?}");
+            assert!(
+                state.position.z < 0.5 && state.position.y > 0.1,
+                "the capsule left the box top, {state:?}"
+            );
+        }
+
         #[test]
         fn a_standing_cylinder_spins_down_in_place() {
             let mut world = world_with_floor(&floor_mesh(0.0));
