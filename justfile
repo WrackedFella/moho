@@ -33,7 +33,8 @@ test-doc:
 comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
 
-# Licenses, advisories, banned and duplicate crates, crate sources.
+# Licenses, advisories, banned and duplicate crates, crate sources; the physics
+# determinism feature check and its self-tests.
 deny:
     #!/usr/bin/env bash
     set -euo pipefail
