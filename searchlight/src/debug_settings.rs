@@ -184,25 +184,24 @@ mod tests {
     }
 
     #[test]
-    fn the_stored_one_reads_simple_as_on() {
-        let mut prefs = Prefs::default();
-        prefs.set_debug_value("simple", "1").unwrap();
-
-        let settings = DebugSettings::new(prefs, PathBuf::from("unused.ini"));
-
-        assert!(settings.simple());
-        assert!(!settings.god_mode());
-    }
-
-    #[test]
-    fn an_unrecognised_simple_value_reads_as_off() {
-        for value in ["0", "2", "yes", "true", "on", "11"] {
+    fn only_a_stored_one_reads_simple_as_on() {
+        let table = [
+            ("1", true),
+            ("0", false),
+            ("2", false),
+            ("yes", false),
+            ("true", false),
+            ("on", false),
+            ("11", false),
+        ];
+        for (value, expected) in table {
             let mut prefs = Prefs::default();
             prefs.set_debug_value("simple", value).unwrap();
 
             let settings = DebugSettings::new(prefs, PathBuf::from("unused.ini"));
 
-            assert!(!settings.simple(), "{value:?}");
+            assert_eq!(settings.simple(), expected, "{value:?}");
+            assert!(!settings.god_mode(), "{value:?}");
         }
     }
 

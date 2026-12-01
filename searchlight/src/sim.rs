@@ -2367,8 +2367,9 @@ mod tests {
         );
         assert_eq!(standard_part, BodyPart::Head);
         let drop = standard_aim - standard_point.y;
-        assert!(drop > 0.005 && drop < 0.1, "a drop of {drop} m at scale 1");
-        let head_bottom = heavy_aim - 0.12;
+        // Stepping the flight by hand gives about 0.027 m by the time it reaches the head.
+        assert!(drop > 0.02 && drop < 0.035, "a drop of {drop} m at scale 1");
+        let head_bottom = heavy_aim - dummy_volume(BodyPart::Head).half_extents.y;
         assert_ne!(heavy_part, BodyPart::Head);
         assert!(
             heavy_point.y < head_bottom - 0.2,
@@ -2395,6 +2396,45 @@ mod tests {
         assert!((point.y - aim_y).abs() < 0.01, "{point:?} aimed at {aim_y}");
         assert!((point.z - 59.88).abs() < 0.05, "{point:?}");
         assert_eq!(sim.rounds_in_flight(), 0);
+    }
+
+    #[test]
+    fn under_simple_a_dummy_150_m_away_is_hit_on_the_firing_tick() {
+        let mut sim = dummy_ahead(150.0, BodyPart::Torso, test_config(rifle_with(5), vec![]));
+        let shot = SearchlightCommand {
+            fire: true,
+            simple: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&shot, DT);
+
+        let ticks = [sim.drain_feedback()];
+        let (tick, target, part, point) = first_hit(&ticks);
+        assert_eq!((tick, target, part), (0, 0, BodyPart::Torso));
+        assert!((point.z - 149.88).abs() < 0.05, "{point:?}");
+    }
+
+    #[test]
+    fn a_spent_round_ends_before_it_reaches_a_dummy_10_m_away() {
+        // At a drag of 50 a step keeps a sixth of the speed: 940, 157, then 26 m/s.
+        let mut sim = dummy_ahead(10.0, BodyPart::Torso, config_with_round(940.0, 50.0));
+
+        sim.tick(&pull(), DT);
+        let after_firing = sim.rounds_in_flight();
+        sim.tick(&idle(), DT);
+        let after_one_step = sim.rounds_in_flight();
+        let rest = run_until_settled(&mut sim, &[idle()]);
+
+        assert_eq!(after_firing, 1);
+        assert_eq!(
+            after_one_step, 1,
+            "157 m/s is still above the minimum speed"
+        );
+        assert_eq!(sim.rounds_in_flight(), 0, "26 m/s is spent");
+        assert!(rest.len() <= 2, "{} more ticks", rest.len());
+        assert!(!rest.iter().flatten().any(is_hit), "{rest:?}");
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
     }
 
     #[test]
@@ -5924,10 +5964,10 @@ mod grade_tests {
             !under_fire[0],
             "the veteran was put under fire when the shot was fired"
         );
-        assert!(
-            (2..=6).contains(&passing),
-            "59.4 m at 940 m/s is about 4 ticks, it was put under fire on tick {passing}"
-        );
+        // The round is pushed on tick 0 and steps from tick 1. Stepping the flight by hand, the
+        // segments end 15.41, 30.56, 45.45 and 60.10 m past the muzzle, so the enemy 59.4 m out
+        // is first passed by the fourth segment, on tick 4.
+        assert_eq!(passing, 4, "{under_fire:?}");
         assert_eq!(
             under_fire.iter().filter(|&&flag| flag).count(),
             1,

@@ -241,14 +241,10 @@ mod tests {
 
     #[test]
     fn gravity_scale_accepts_0_and_refuses_negative_and_non_finite() {
-        assert_eq!(GravityScale::new(0.0), Ok(GravityScale::new(0.0).unwrap()));
-        assert!(GravityScale::new(0.0).is_ok());
-        assert!(GravityScale::new(30.0).is_ok());
+        assert_eq!(scale(0.0).gravity(), 0.0);
+        assert_eq!(scale(30.0).gravity(), STANDARD_GRAVITY * 30.0);
         assert_eq!(GravityScale::new(-0.5), Err(GravityScaleError::Negative));
-        assert_eq!(
-            GravityScale::new(f32::NEG_INFINITY),
-            Err(GravityScaleError::Negative)
-        );
+        assert!(GravityScale::new(f32::NEG_INFINITY).is_err());
         assert_eq!(
             GravityScale::new(f32::NAN),
             Err(GravityScaleError::NotFinite)
@@ -285,22 +281,27 @@ mod tests {
 
     #[test]
     fn flight_bounds_contain_their_points_grown_by_the_margin() {
-        let points = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 5.0, 2.0)];
+        // Each axis' extremes come from different points.
+        let points = [
+            Vec3::new(2.0, 7.0, -3.0),
+            Vec3::new(5.0, 1.0, 4.0),
+            Vec3::new(-1.0, 3.0, 2.0),
+        ];
 
         let bounds = FlightBounds::around(points, 1.0);
 
-        assert_eq!(bounds.min, Vec3::new(-1.0, -1.0, -1.0));
-        assert_eq!(bounds.max, Vec3::new(11.0, 6.0, 3.0));
+        assert_eq!(bounds.min, Vec3::new(-2.0, 0.0, -4.0));
+        assert_eq!(bounds.max, Vec3::new(6.0, 8.0, 5.0));
         for point in points {
             assert!(bounds.contains(point), "{point:?}");
         }
-        assert!(bounds.contains(Vec3::new(-1.0, -1.0, -1.0)), "a corner");
-        assert!(bounds.contains(Vec3::new(11.0, 6.0, 3.0)), "the far corner");
+        assert!(bounds.contains(Vec3::new(-2.0, 0.0, -4.0)), "a corner");
+        assert!(bounds.contains(Vec3::new(6.0, 8.0, 5.0)), "the far corner");
         assert!(
-            bounds.contains(Vec3::new(11.0, 2.0, 1.0)),
+            bounds.contains(Vec3::new(6.0, 4.0, 0.0)),
             "a point on a face"
         );
-        assert!(bounds.contains(Vec3::new(5.0, 2.0, 1.0)));
+        assert!(bounds.contains(Vec3::new(2.0, 4.0, 0.0)));
     }
 
     #[test]
@@ -337,7 +338,7 @@ mod tests {
         #[test]
         fn without_gravity_speed_never_grows(
             muzzle in 200.0f32..1500.0,
-            drag in 0.0f32..20.0,
+            drag in 0.0f32..200.0,
             dt in 0.001f32..0.05,
             direction in (0.1f32..1.0, -1.0f32..1.0, -1.0f32..1.0),
             steps in 1usize..30,

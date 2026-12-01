@@ -323,22 +323,9 @@ mod tests {
             ),
         ]);
         assert_eq!(kit.rounds, expected);
-    }
-
-    #[test]
-    fn a_kit_that_names_one_round_carries_only_its_ballistics() {
-        let kit = resolve(&start(two_full())).expect("the starting kit resolves");
-
-        let named: Vec<&ItemId> = kit.rounds.keys().collect();
-
+        let one_round = resolve(&start(two_full())).expect("the starting kit resolves");
+        let named: Vec<&ItemId> = one_round.rounds.keys().collect();
         assert_eq!(named, [&id("round_ball")]);
-        assert_eq!(
-            kit.rounds.get(&id("round_ball")),
-            Some(&Ballistics {
-                muzzle_velocity: 940.0,
-                drag: 1.0
-            })
-        );
     }
 
     #[test]

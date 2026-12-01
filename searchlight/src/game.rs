@@ -2770,19 +2770,29 @@ mod tests {
             game.command().simple
         };
 
+        let last_line = |game: &SearchlightGame| console_lines(game).pop().unwrap_or_default();
+
         let on = after("simple 1", &mut game);
+        let on_line = last_line(&game);
         let saved_on = saved_simple(&path);
         let toggled_off = after("simple", &mut game);
+        let off_line = last_line(&game);
         let saved_off = saved_simple(&path);
         let toggled_on = after("simple", &mut game);
+        let back_on_line = last_line(&game);
         let refused = after("simple 2", &mut game);
+        let refused_line = last_line(&game);
 
-        assert!(on && !toggled_off && toggled_on && refused);
+        assert!(on);
+        assert_eq!(on_line, "Simple: on");
         assert_eq!(saved_on.as_deref(), Some("1"));
+        assert!(!toggled_off);
+        assert_eq!(off_line, "Simple: off");
         assert_eq!(saved_off.as_deref(), Some("0"));
-        let lines = console_lines(&game);
-        assert!(lines.contains(&"Simple: off".to_owned()), "{lines:?}");
-        assert!(lines.contains(&"Simple: on".to_owned()), "{lines:?}");
+        assert!(toggled_on);
+        assert_eq!(back_on_line, "Simple: on");
+        assert!(refused, "a refused argument leaves Simple as it was");
+        assert!(refused_line.contains("simple [0|1]"), "{refused_line:?}");
     }
 
     #[test]
