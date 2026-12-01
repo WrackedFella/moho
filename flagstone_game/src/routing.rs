@@ -1,5 +1,8 @@
 //! Where a pawn can stand and how it walks between standing places over the voxel grid.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -8,13 +11,45 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 
 /// Whether a pawn can stand with its feet in `cell`: a solid block below and three cells of
 /// air from the feet up (the capsule is 2.3 m tall).
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    todo!("routing::standable")
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..CAPSULE_CELLS).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell holding `feet`: each coordinate floored.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    todo!("routing::feet_cell")
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
+}
+
+/// Cells of air a standing pawn needs from its feet up.
+const CAPSULE_CELLS: i32 = 3;
+
+const HORIZONTAL_STEPS: [BlockPos; 4] =
+    [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z];
+
+/// The cells a pawn standing in `cell` can step to.
+fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    let can_climb = !grid.is_solid_at(cell + BlockPos::Y * CAPSULE_CELLS);
+    HORIZONTAL_STEPS.into_iter().flat_map(move |step| {
+        let level = cell + step;
+        let up = level + BlockPos::Y;
+        let down = level - BlockPos::Y;
+        let down_clear = !grid.is_solid_at(down + BlockPos::Y * CAPSULE_CELLS);
+        [
+            standable(grid, level).then_some(level),
+            (can_climb && standable(grid, up)).then_some(up),
+            (down_clear && standable(grid, down)).then_some(down),
+        ]
+        .into_iter()
+        .flatten()
+    })
+}
+
+/// A search frontier entry: (f, g, insertion order, cell).
+type OpenEntry = (u32, u32, u64, [i32; 3]);
+
+fn horizontal_distance(a: BlockPos, b: BlockPos) -> u32 {
+    a.x.abs_diff(b.x) + a.z.abs_diff(b.z)
 }
 
 /// A shortest walk over standable cells from `start` to the first cell `is_goal` accepts.
@@ -27,13 +62,68 @@ pub fn feet_cell(_feet: Vec3) -> BlockPos {
 /// lower cell. The search is A* with a Manhattan heuristic towards `toward`, ties broken by
 /// (f, g, insertion order), and gives up with `None` after `budget` expansions.
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!("routing::route")
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    // Per cell: the cheapest known cost and the cell it was reached from.
+    let mut reached: HashMap<BlockPos, (u32, Option<BlockPos>)> = HashMap::new();
+    // Ordered by (f, g, insertion order); the cell rides along.
+    let mut open: BinaryHeap<Reverse<OpenEntry>> = BinaryHeap::new();
+    let mut inserted = 0_u64;
+    reached.insert(start, (0, None));
+    open.push(Reverse((
+        horizontal_distance(start, toward),
+        0,
+        inserted,
+        start.to_array(),
+    )));
+    let mut expansions = 0;
+
+    while let Some(Reverse((_, g, _, cell))) = open.pop() {
+        let cell = BlockPos::from_array(cell);
+        if reached.get(&cell).is_some_and(|&(best, _)| g > best) {
+            continue;
+        }
+        if is_goal(cell) {
+            return Some(path_to(&reached, cell));
+        }
+        if expansions >= budget {
+            return None;
+        }
+        expansions += 1;
+        for next in neighbours(grid, cell) {
+            let cost = g + 1;
+            if reached.get(&next).is_some_and(|&(best, _)| best <= cost) {
+                continue;
+            }
+            reached.insert(next, (cost, Some(cell)));
+            inserted += 1;
+            open.push(Reverse((
+                cost + horizontal_distance(next, toward),
+                cost,
+                inserted,
+                next.to_array(),
+            )));
+        }
+    }
+    None
+}
+
+fn path_to(reached: &HashMap<BlockPos, (u32, Option<BlockPos>)>, goal: BlockPos) -> Vec<BlockPos> {
+    let mut path = vec![goal];
+    let mut cell = goal;
+    while let Some(&(_, Some(parent))) = reached.get(&cell) {
+        path.push(parent);
+        cell = parent;
+    }
+    path.reverse();
+    path
 }
 
 #[cfg(test)]
