@@ -112,6 +112,15 @@ The renderer is reachable only through the contexts, so ticks queue renderer cha
 5. `update_hud_data`, `update_cut_caps` (rebuild [cut-face caps](rendering.md#3-cut-face-caps)), then `update_lighting` (sun, moon, ambient) and `scene.render(...)`
    with actors, the sphere and cube mesh handles and the frame camera (below).
 
+Before step 5, an edited world is autosaved once it has gone a full interval without a
+save. `AutosaveSchedule` (`flagstone/src/app/autosave.rs`) counts simulation ticks, only
+while Playing, so pause, menu and console time do not count. `process_world_events` marks
+the world edited on `BlockPlaced`, `BlockRemoved` and `BlocksBatchModified`; streaming a
+chunk in does not. A save resets the schedule; a failed save retries after another
+interval; an exit or main-menu autosave with no world loaded is skipped and leaves the
+schedule alone. The interval is `App::autosave_interval` (default 120 s, rounded up to
+whole ticks).
+
 A `FrameError` skips the frame with a `warn`. Pass order inside the renderer:
 [rendering](rendering.md#5-pass-order).
 
