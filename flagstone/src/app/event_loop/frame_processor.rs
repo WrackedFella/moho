@@ -10,7 +10,7 @@ use flagstone_game::pawn::{MINE_REACH, PawnId};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-/// The one pawn; #439 adds the store.
+/// The one pawn.
 const PAWN_ID: PawnId = PawnId(0);
 
 /// The pawn's capsule centre is this far above its feet.
