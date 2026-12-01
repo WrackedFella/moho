@@ -109,7 +109,7 @@ and carried on every tick as `SearchlightCommand::god_mode`. While on, enemy hit
 `Feedback::PlayerHit` but do not damage the player's `Body`; it does not revive a dead player.
 The title status line appends `GOD MODE` (`hud::god_mode_text`).
 
-`simple` and `round_gravity` change how the player's shots fly. A round steps each tick under the sim's gravity times the `GravityScale`, with drag (`searchlight_rules::ballistics`), and strikes the first surface on the segment it travelled; one that strikes, is spent or leaves the flight bounds is gone. A round whose item has no ballistics in the kit flies nothing. With Simple on, the shot is one ray across the bounds that lands the same tick. Near misses count along each round's travelled segments.
+`simple` and `round_gravity` change how the player's shots fly. A round steps each tick under standard gravity (9.81 m/s²) times the `GravityScale`, never the character gravity, with drag (`searchlight_rules::ballistics`), and strikes the first surface on the segment it travelled; one that strikes, is spent or leaves the flight bounds is gone. A round whose item has no ballistics in the kit flies nothing. With Simple on, the shot is one ray across the bounds that lands the same tick. Near misses count along each round's travelled segments.
 
 `grade` sets `SearchlightGame`'s forced grade, carried on every tick as `SearchlightCommand::forced_grade`. It is not saved to prefs ([enemies](#5-enemies)).
 

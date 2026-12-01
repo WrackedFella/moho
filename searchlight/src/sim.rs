@@ -274,6 +274,8 @@ pub struct SearchlightSim {
     rounds: BTreeMap<ItemId, Ballistics>,
     /// Player rounds in the air, oldest first.
     in_flight: Vec<RoundInFlight>,
+    /// The buffer `in_flight` swaps with while its rounds step, kept so a tick allocates none.
+    stepping: Vec<RoundInFlight>,
     /// The box rounds may fly in; one that leaves it is gone, and Simple's ray reaches across it.
     bounds: FlightBounds,
     /// Indexed by target number: the dummies, then the enemies.
@@ -428,6 +430,7 @@ impl SearchlightSim {
             loadout: config.loadout.clone(),
             rounds: config.rounds.clone(),
             in_flight: Vec::new(),
+            stepping: Vec::new(),
             bounds: spawns.bounds,
             targets,
             dummy_count: spawns.dummies.len(),
@@ -778,7 +781,11 @@ impl SearchlightSim {
     /// Steps every round in flight once. A round that struck something, is spent or left the
     /// bounds is gone; the rest fly on.
     fn step_rounds(&mut self, gravity: f32, dt: f32) {
-        for mut round in std::mem::take(&mut self.in_flight) {
+        // The rounds move into the spare buffer and the survivors come back, so the two
+        // buffers keep their capacity from tick to tick.
+        let mut stepping = std::mem::take(&mut self.stepping);
+        std::mem::swap(&mut stepping, &mut self.in_flight);
+        for mut round in stepping.drain(..) {
             let step = step_round(&self.world, &round, gravity, dt);
             let hit = step.strike.and_then(|strike| match strike.tag {
                 SurfaceTag::Part { target, part } => Some((target, part)),
@@ -805,6 +812,7 @@ impl SearchlightSim {
                 self.in_flight.push(round);
             }
         }
+        self.stepping = stepping;
     }
 
     /// Fires the player's shot as a ray across the flight bounds, landing at once.
@@ -888,6 +896,11 @@ impl SearchlightSim {
             tracing::warn!(target, "shot struck a target with no body, dropped");
             return;
         };
+        // A dead enemy's hit volumes stay until it leaves at the end of the tick, so a second
+        // round landing the same tick strikes a body that is already gone as far as play goes.
+        if struck.enemy.is_some() && struck.body.is_dead() {
+            return;
+        }
         let was_dead = struck.body.is_dead();
         let report = struck.body.hit(part, damage);
         let is_dead = struck.body.is_dead();
@@ -5596,7 +5609,7 @@ mod grade_tests {
 #[cfg(test)]
 mod round_tests {
     use moho_physics::{CharacterCommand, PITCH_LIMIT};
-    use searchlight_rules::{Caliber, GravityScale, Magazine, MagazineSpec, MagazineWell};
+    use searchlight_rules::{Caliber, GravityScale, Magazine, MagazineSpec, MagazineWell, RigSpec};
 
     use super::*;
     use crate::test_support::{
@@ -6372,5 +6385,74 @@ mod round_tests {
 
         assert_eq!(under_fire_ticks, [1, 1]);
         assert!(hits_in(&[sim.drain_feedback()]).is_empty());
+    }
+
+    #[test]
+    fn two_rounds_landing_on_one_enemy_the_same_tick_hit_it_only_once_when_the_first_kills() {
+        let spec = MagazineSpec {
+            well: MagazineWell::new("test"),
+            caliber: Caliber::new("test"),
+            capacity: 5,
+        };
+        let mut magazine = Magazine::empty(ItemId::new("test_mag"), &spec);
+        magazine.load(ItemId::new("fast_round")).unwrap();
+        magazine.load(ItemId::new("slow_round")).unwrap();
+        let mut config = standing_config();
+        config.loadout = Loadout::new(
+            rifle_from(magazine),
+            Rig::new(ItemId::new("test_rig"), &RigSpec { magazine_slots: 0 }),
+        );
+        set_eye_above_centre(&mut config, HEAD_HEIGHT);
+        config.cooldown_ticks = 0;
+        config.damage = 60;
+        config.rounds = BTreeMap::from([
+            (
+                ItemId::new("fast_round"),
+                Ballistics {
+                    muzzle_velocity: 940.0,
+                    drag: 1.0,
+                },
+            ),
+            (
+                ItemId::new("slow_round"),
+                Ballistics {
+                    muzzle_velocity: 400.0,
+                    drag: 1.0,
+                },
+            ),
+        ]);
+        let arena = arena_with(
+            &[],
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 30.0)],
+            &[Vec3::new(0.0, 0.0, 28.0)],
+        );
+        let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+        sim.spawn_enemy(0, Grade::Experienced)
+            .expect("the marker is free");
+
+        // The slow round, older, and the fast one fired three ticks later both reach the
+        // enemy on tick 5.
+        let mut ticks = Vec::new();
+        let mut in_flight_before = 0;
+        for tick in 0..10 {
+            sim.tick(
+                &if tick == 0 || tick == 3 {
+                    pull()
+                } else {
+                    idle()
+                },
+                DT,
+            );
+            if tick == 4 {
+                in_flight_before = sim.rounds_in_flight();
+            }
+            ticks.push(sim.drain_feedback());
+        }
+
+        assert_eq!(in_flight_before, 2, "{ticks:?}");
+        assert_eq!(hits_in(&ticks).len(), 1, "{ticks:?}");
+        assert_eq!(sim.kills(), 1);
+        assert_eq!(sim.rounds_in_flight(), 0);
     }
 }
