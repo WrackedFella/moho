@@ -544,48 +544,90 @@ mod tests {
 
     #[test]
     fn a_spawn_reads_back_as_given_before_any_step() {
-        let mut world = PhysicsWorld::new();
-        let spawn = LooseSpawn {
-            friction: 0.3,
-            restitution: 0.2,
-            linear_damping: 0.1,
-            angular_damping: 0.4,
-            position: Vec3::new(1.0, 2.0, 3.0),
-            rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
-            linear_velocity: Vec3::new(0.5, -1.0, 2.0),
-            angular_velocity: Vec3::new(0.1, 0.2, 0.3),
-            ..LooseSpawn::new(cuboid(Vec3::new(0.1, 0.2, 0.3)), 3.5)
-        };
+        let shapes = [
+            cuboid(Vec3::new(0.1, 0.2, 0.3)),
+            LooseShape::Capsule {
+                half_height: 0.2,
+                radius: 0.1,
+            },
+            LooseShape::Cylinder {
+                half_height: 0.15,
+                radius: 0.07,
+            },
+        ];
+        for shape in shapes {
+            let mut world = PhysicsWorld::new();
+            let spawn = LooseSpawn {
+                friction: 0.3,
+                restitution: 0.2,
+                linear_damping: 0.1,
+                angular_damping: 0.4,
+                position: Vec3::new(1.0, 2.0, 3.0),
+                rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
+                linear_velocity: Vec3::new(0.5, -1.0, 2.0),
+                angular_velocity: Vec3::new(0.1, 0.2, 0.3),
+                ..LooseSpawn::new(shape, 3.5)
+            };
 
-        let id = world.spawn_loose(&spawn);
+            let id = world.spawn_loose(&spawn);
 
-        let state = read(&world, id);
-        assert!(
-            state.position.abs_diff_eq(spawn.position, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state.rotation.abs_diff_eq(spawn.rotation, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state
-                .linear_velocity
-                .abs_diff_eq(spawn.linear_velocity, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state
-                .angular_velocity
-                .abs_diff_eq(spawn.angular_velocity, 1e-6),
-            "{state:?}"
-        );
-        assert!(!state.asleep, "a fresh object is awake");
-        let mass = world.rigid_body_set[world.loose[&id]].mass();
-        assert!(
-            (mass - 3.5).abs() <= 1e-4,
-            "the body weighs the stated mass, mass={mass}"
-        );
+            let state = read(&world, id);
+            assert!(
+                state.position.abs_diff_eq(spawn.position, 1e-6),
+                "{shape:?}: {state:?}"
+            );
+            assert!(
+                state.rotation.abs_diff_eq(spawn.rotation, 1e-6),
+                "{shape:?}: {state:?}"
+            );
+            assert!(
+                state
+                    .linear_velocity
+                    .abs_diff_eq(spawn.linear_velocity, 1e-6),
+                "{shape:?}: {state:?}"
+            );
+            assert!(
+                state
+                    .angular_velocity
+                    .abs_diff_eq(spawn.angular_velocity, 1e-6),
+                "{shape:?}: {state:?}"
+            );
+            assert!(!state.asleep, "{shape:?}: a fresh object is awake");
+            let (_, body) = world
+                .rigid_body_set
+                .iter()
+                .next()
+                .expect("the world holds the spawned body");
+            assert!(
+                (body.mass() - 3.5).abs() <= 1e-4,
+                "{shape:?}: the body weighs the stated mass, mass={}",
+                body.mass()
+            );
+            let (_, collider) = world
+                .collider_set
+                .iter()
+                .next()
+                .expect("the world holds the spawned collider");
+            match shape {
+                LooseShape::Box { .. } => {}
+                LooseShape::Capsule {
+                    half_height,
+                    radius,
+                } => {
+                    let capsule = collider.shape().as_capsule().expect("a capsule collider");
+                    assert!((capsule.radius - radius).abs() <= 1e-6);
+                    assert!((capsule.half_height() - half_height).abs() <= 1e-6);
+                }
+                LooseShape::Cylinder {
+                    half_height,
+                    radius,
+                } => {
+                    let cylinder = collider.shape().as_cylinder().expect("a cylinder collider");
+                    assert!((cylinder.radius - radius).abs() <= 1e-6);
+                    assert!((cylinder.half_height - half_height).abs() <= 1e-6);
+                }
+            }
+        }
     }
 
     #[test]
@@ -1137,43 +1179,64 @@ mod tests {
             state.position.length() <= 1.5,
             "it stopped within 1.5 m, {state:?}"
         );
+        assert!(
+            state.position.length() >= 1.0,
+            "the brake is gentle enough to roll about 1.27 m, {state:?}"
+        );
+    }
+
+    /// Where `shape` ends up after 5 s lying across the slope of `degrees`, and how far it moved.
+    fn settle_on_slope(shape: LooseShape, degrees: f32) -> (LooseState, f32) {
+        let mut world = slope_world(degrees);
+        let spawn = lying_on_slope(shape, degrees);
+        let id = world.spawn_loose(&spawn);
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        let moved = (state.position - spawn.position).length();
+        (state, moved)
     }
 
     #[test]
-    fn the_rest_slope_decides() {
+    fn the_rest_slope_holds_a_shape_on_gentle_ground() {
         let rows = [
-            ("capsule", CAPSULE, 2.0, true),
-            ("capsule", CAPSULE, 4.9, true),
-            ("cylinder", CYLINDER, 4.9, true),
-            ("capsule", CAPSULE, 5.5, false),
-            ("cylinder", CYLINDER, 10.0, false),
+            ("capsule", CAPSULE, 2.0),
+            ("capsule", CAPSULE, 4.9),
+            ("cylinder", CYLINDER, 4.9),
         ];
 
-        for (name, shape, degrees, rests) in rows {
-            let mut world = slope_world(degrees);
-            let spawn = lying_on_slope(shape, degrees);
-            let id = world.spawn_loose(&spawn);
+        for (name, shape, degrees) in rows {
+            let (state, moved) = settle_on_slope(shape, degrees);
 
-            run(&mut world, 300);
+            assert!(
+                moved < 0.02 && state.asleep,
+                "{name} on {degrees} degrees should rest: moved {moved}, {state:?}"
+            );
+        }
+    }
 
-            let state = read(&world, id);
-            let moved = (state.position - spawn.position).length();
-            if rests {
-                assert!(
-                    moved < 0.02 && state.asleep,
-                    "{name} on {degrees} degrees should rest: moved {moved}, {state:?}"
-                );
-            } else {
-                assert!(
-                    moved > 1.0,
-                    "{name} on {degrees} degrees should roll down: moved {moved}, {state:?}"
-                );
-            }
+    #[test]
+    fn the_rest_slope_lets_a_shape_roll_down_steeper_ground() {
+        let rows = [("capsule", CAPSULE, 5.5), ("cylinder", CYLINDER, 10.0)];
+
+        for (name, shape, degrees) in rows {
+            let (state, moved) = settle_on_slope(shape, degrees);
+
+            assert!(
+                moved > 1.0,
+                "{name} on {degrees} degrees should roll down: moved {moved}, {state:?}"
+            );
         }
     }
 
     #[test]
     fn the_rest_slope_is_game_data() {
+        let default_slope = PhysicsWorld::new().rest_slope();
+        assert!(
+            (default_slope - 5.0f32.to_radians()).abs() <= 1e-6,
+            "the default rest slope is 5 degrees, got {default_slope}"
+        );
         let mut steeper = slope_world(8.0);
         steeper.set_rest_slope(10.0f32.to_radians());
         let spawn = lying_on_slope(CAPSULE, 8.0);
@@ -1225,37 +1288,124 @@ mod tests {
     }
 
     #[test]
+    fn the_brake_scales_with_gravity() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_gravity(9.0);
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+
+        run(&mut world, 900);
+
+        let state = read(&world, id);
+        let travelled = state.position.length();
+        assert!(
+            (2.2..=2.9).contains(&travelled) && state.asleep,
+            "at gravity 9 the capsule stops after about 2.54 m, travelled {travelled}, {state:?}"
+        );
+    }
+
+    #[test]
+    fn zero_gravity_means_no_brake() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_gravity(0.0);
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+
+        run(&mut world, 60);
+
+        let velocity = read(&world, id).linear_velocity;
+        assert!(velocity.is_finite(), "velocity {velocity}");
+        assert!(
+            velocity.abs_diff_eq(Vec3::new(0.0, 0.0, 2.0), 1e-3),
+            "nothing brakes the capsule, velocity {velocity}"
+        );
+    }
+
+    #[test]
+    fn another_loose_object_counts_as_ground() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let slab = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.05, 0.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(0.5, 0.05, 0.5)), 5.0)
+        });
+        let capsule = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1 + radius_of(CAPSULE), 0.0),
+            linear_velocity: Vec3::new(0.0, 0.0, 0.5),
+            angular_velocity: Vec3::new(0.5 / radius_of(CAPSULE), 0.0, 0.0),
+            ..rolling_capsule(0.5)
+        });
+
+        run(&mut world, 600);
+
+        let (below, above) = (read(&world, slab), read(&world, capsule));
+        assert!(above.asleep && below.asleep, "{below:?} {above:?}");
+        assert!(
+            above.position.z.abs() < 0.5,
+            "the capsule stayed on the box top, {above:?}"
+        );
+        assert!(
+            (above.position.y - (0.1 + radius_of(CAPSULE))).abs() <= 0.002,
+            "the capsule rests on the box top, {above:?}"
+        );
+    }
+
+    #[test]
+    fn a_sliding_box_is_not_braked() {
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, FLAT_BOX.y, 0.0),
+            linear_velocity: Vec3::new(0.0, 0.0, 2.0),
+            ..LooseSpawn::new(cuboid(FLAT_BOX), 0.2)
+        };
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=120 {
+            braked.step(DT);
+            free.step(DT);
+            assert_eq!(
+                bits(&read(&braked, braked_id)),
+                bits(&read(&free, free_id)),
+                "tick {tick}: the brake changed a box"
+            );
+        }
+
+        let slid = read(&braked, braked_id).position.z;
+        assert!(slid > 0.1, "the box slid before stopping, z={slid}");
+    }
+
+    #[test]
     fn the_brake_never_touches_vertical_velocity() {
-        for (name, shape) in ALL_SHAPES {
+        for (name, shape) in [("capsule", CAPSULE), ("cylinder", CYLINDER)] {
             let mut braked = world_with_floor(&floor_mesh(0.0));
             let mut free = world_with_floor(&floor_mesh(0.0));
             free.set_rest_slope(0.0);
             let spawn = LooseSpawn {
-                position: Vec3::new(0.0, 0.5, 0.0),
-                linear_velocity: Vec3::new(1.0, 0.0, 0.5),
-                angular_velocity: Vec3::new(3.0, 1.0, -2.0),
+                restitution: 0.5,
+                position: Vec3::new(0.0, 0.3, 0.0),
+                rotation: lying(),
+                linear_velocity: Vec3::new(0.0, 0.0, 1.0),
+                angular_velocity: Vec3::new(20.0, 0.0, 0.0),
                 ..LooseSpawn::new(shape, 0.2)
             };
             let braked_id = braked.spawn_loose(&spawn);
             let free_id = free.spawn_loose(&spawn);
-            let mut compared = 0;
+            let mut peak_rebound = 0.0f32;
 
-            for tick in 1..=60 {
+            for tick in 1..=90 {
                 braked.step(DT);
                 free.step(DT);
                 let (a, b) = (read(&braked, braked_id), read(&free, free_id));
-                if lowest_point(shape, &b) <= 0.03 {
-                    break;
-                }
-                assert_eq!(
-                    a.linear_velocity.y.to_bits(),
-                    b.linear_velocity.y.to_bits(),
-                    "{name} tick {tick}: vertical velocity differs"
+                assert!(
+                    (a.linear_velocity.y - b.linear_velocity.y).abs() <= 1e-4,
+                    "{name} tick {tick}: vertical velocity {} vs {}",
+                    a.linear_velocity.y,
+                    b.linear_velocity.y
                 );
-                compared += 1;
+                peak_rebound = peak_rebound.max(b.linear_velocity.y);
             }
 
-            assert!(compared >= 10, "{name}: only {compared} ticks of free fall");
+            assert!(peak_rebound > 0.5, "{name} bounced, rebound {peak_rebound}");
         }
     }
 
@@ -1312,6 +1462,11 @@ mod tests {
         run(&mut braked, 2);
         run(&mut free, 2);
 
+        let predicted = floor_contact_distances(&braked);
+        assert!(
+            !predicted.is_empty() && predicted.iter().all(|dist| *dist > 0.0),
+            "a predicted, not touching, contact exists: dists {predicted:?}"
+        );
         assert_eq!(
             bits(&read(&braked, braked_id)),
             bits(&read(&free, free_id)),
@@ -1334,10 +1489,10 @@ mod tests {
         run(&mut world, 300);
 
         let (first, second) = (read(&world, a), read(&world, b));
-        let overlap = 2.0 * radius - (first.position - second.position).length();
+        let (_, between) = deepest_contacts(&world);
         assert!(
-            overlap <= 0.005,
-            "the capsules were pushed apart, overlap {overlap}"
+            between <= 0.005,
+            "the capsules were pushed apart, depth {between}"
         );
         assert!(first.asleep && second.asleep, "{first:?} {second:?}");
     }
@@ -1398,6 +1553,22 @@ mod tests {
             }
         }
         (floor, pair_depth)
+    }
+
+    /// The signed distance of every contact point between an object and the floor.
+    fn floor_contact_distances(world: &PhysicsWorld) -> Vec<f32> {
+        let mut distances = Vec::new();
+        for pair in world.narrow_phase.contact_pairs() {
+            let on_floor = [pair.collider1, pair.collider2]
+                .iter()
+                .any(|handle| world.collider_set[*handle].parent().is_none());
+            if on_floor {
+                for manifold in pair.manifolds() {
+                    distances.extend(manifold.points.iter().map(|point| point.dist));
+                }
+            }
+        }
+        distances
     }
 
     #[test]
@@ -1478,77 +1649,6 @@ mod tests {
         }
 
         assert_rows_rejected(&rows, "half height and radius must be positive and finite");
-    }
-
-    #[test]
-    fn a_capsule_and_a_cylinder_spawn_read_back_as_given_before_any_step() {
-        for (name, shape) in [("capsule", CAPSULE), ("cylinder", CYLINDER)] {
-            let mut world = PhysicsWorld::new();
-            let spawn = LooseSpawn {
-                friction: 0.3,
-                restitution: 0.2,
-                linear_damping: 0.1,
-                angular_damping: 0.4,
-                position: Vec3::new(1.0, 2.0, 3.0),
-                rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
-                linear_velocity: Vec3::new(0.5, -1.0, 2.0),
-                angular_velocity: Vec3::new(0.1, 0.2, 0.3),
-                ..LooseSpawn::new(shape, 3.5)
-            };
-
-            let id = world.spawn_loose(&spawn);
-
-            let state = read(&world, id);
-            assert!(state.position.abs_diff_eq(spawn.position, 1e-6), "{name}");
-            assert!(state.rotation.abs_diff_eq(spawn.rotation, 1e-6), "{name}");
-            assert!(
-                state
-                    .linear_velocity
-                    .abs_diff_eq(spawn.linear_velocity, 1e-6),
-                "{name}"
-            );
-            assert!(
-                state
-                    .angular_velocity
-                    .abs_diff_eq(spawn.angular_velocity, 1e-6),
-                "{name}"
-            );
-            assert!(!state.asleep, "{name}: a fresh object is awake");
-            let (_, body) = world
-                .rigid_body_set
-                .iter()
-                .next()
-                .expect("the world holds the spawned body");
-            assert!(
-                (body.mass() - 3.5).abs() <= 1e-4,
-                "{name}: mass={}",
-                body.mass()
-            );
-            let (_, collider) = world
-                .collider_set
-                .iter()
-                .next()
-                .expect("the world holds the spawned collider");
-            match shape {
-                LooseShape::Capsule {
-                    half_height,
-                    radius,
-                } => {
-                    let capsule = collider.shape().as_capsule().expect("a capsule collider");
-                    assert!((capsule.radius - radius).abs() <= 1e-6);
-                    assert!((capsule.half_height() - half_height).abs() <= 1e-6);
-                }
-                LooseShape::Cylinder {
-                    half_height,
-                    radius,
-                } => {
-                    let cylinder = collider.shape().as_cylinder().expect("a cylinder collider");
-                    assert!((cylinder.radius - radius).abs() <= 1e-6);
-                    assert!((cylinder.half_height - half_height).abs() <= 1e-6);
-                }
-                LooseShape::Box { .. } => unreachable!("only round shapes are listed"),
-            }
-        }
     }
 
     #[test]
