@@ -3,6 +3,7 @@
 **Source:** `searchlight/src/`, `searchlight_rules/src/posture.rs`, `moho_level/src/nav.rs`, `searchlight/assets/`, `searchlight/content/`, `moho_ui_shell/src/`.
 **Decisions:** [ADR-0015](../../_todo/adr/0015-fps-rules-are-a-platform-free-crate.md),
 [ADR-0017](../../_todo/adr/0017-ui-shell-and-debug-values-are-engine-seams.md),
+[ADR-0033](../../_todo/adr/0033-rounds-fly-as-stepped-segments.md),
 [ADR-0019](../../_todo/adr/0019-navigation-is-an-engine-seam.md).
 
 `searchlight` is the FPS line's engine adapter: a library and the `searchlight` binary. Rules
@@ -42,6 +43,7 @@ flowchart LR
 | `input` | `SearchlightAction` set and default bindings; `build_action_map` builds the `ActionMap` at startup, with mouse look (`look_settings`: sensitivity, smoothing, invert Y) taken from `Prefs`, and a sensitivity not above zero falling back to the default 3.0; `SearchlightCommand::from_frame` builds the per-tick command from an `ActionFrame` (fire, reload, check magazine, restart on F8); `Use` (default F) sets `SearchlightCommand::use_pressed` on the tick it goes down; `resolve_lean` turns the held `LeanLeft` and `LeanRight` actions (Q, E) into one `LeanSide` |
 | `lean` | `lean_offset` (horizontal eye shift for a lean at a yaw) and `rolled_view_matrix` (view with up tipped about forward); pure `glam` maths the game and sim share ([posture](#8-posture)) |
 | `tag` | `SurfaceTag` (`World`, `Part { target, part }`, `Player(part)` or `Control(index)`) and its lossless round trip through the engine's opaque `moho_physics::HitTag` |
+| `round` | `RoundInFlight` (position, velocity, ballistics, shooter, origin, near misses already counted) and `step_round`: one tick of a round and the segment cast it makes |
 | `shot` | `resolve_shot`: first tagged surface along a `ShotRay` in the `PhysicsWorld`; `passes_within`: whether a shot segment comes within a radius of a point |
 | `brain` | `Brain`: the enemy state machine (`Patrol`, `Engage`, `Cover`, `Chase`), pure over `glam` types; `Percept` and a `steer` function in, `Intent` out; `EnemyTuning` holds its numbers; `EnemyTuning::graded` scales reaction, cooldown and aim error by a `Grade` ([enemies](#5-enemies)) |
 | `cover` | `pick` and `offer`: choose the nearest free cover point an enemy under fire should run to, using world-only rays (level geometry and placed controls count as world) against the player (`Threat`) |
@@ -114,7 +116,7 @@ The title status line appends `GOD MODE` (`hud::god_mode_text`).
 
 `SearchlightSim::tick(command, dt)` lets the enemies perceive and move, moves the player character
 (slower while a lean is held), steps the physics world, blends the player's lean ([posture](#8-posture)),
-applies weapon actions, then resolves the shots the enemies decided
+steps the rounds in flight ([shot path](#6-shot-path)), applies weapon actions, then resolves the shots the enemies decided
 on and removes enemies that died. The rifle is in one state at a time (ready, cooling down
 after a shot, reloading); cooldown and reload are tick counts. A reload takes `reload_ticks`, plus
 `charge_ticks` when the chamber is empty. It swaps in the next fitting magazine from the `Rig`
@@ -189,6 +191,8 @@ Tag encoding: `0` is `World`; a `Part` is `1 + ((target << 3) | part_index)`, wi
 (`dummy_hit_volumes`), one per `BodyPart`, tagged with the target number; the player carries the
 same boxes tagged `Player` (`player_hit_volumes`). The leg volumes reach the feet of the configured
 hull, and the game draws dummies and enemies from the sim's own `character_body()`.
+
+The player's shot is the exception to the one ray ([ADR-0033](../../_todo/adr/0033-rounds-fly-as-stepped-segments.md)): `fire` adds a `round::RoundInFlight` to the sim, and a round fired on a tick first moves on the next. Each tick `round::step_round` advances it with `searchlight_rules::ballistics` (`Flight::step`: drag, then gravity, using only correctly rounded IEEE operations so replays are exact), casts the segment from the old position to the new through steps 2 to 4 above, and drops the round when it strikes, is spent (`MIN_SPEED`) or leaves the `FlightBounds` of the level. A near miss counts once per round per enemy, and damage is judged from where the shooter stood when firing. A restart clears the rounds, and none step while the player is dead. Enemy shots stay rays. The tester levels `SearchlightCommand::simple` (the ray, reaching the bounds' diagonal) and `round_gravity` (a `GravityScale`) ride on the command like `god_mode`.
 
 ## 7 Arena contract
 

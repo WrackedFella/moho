@@ -25,7 +25,6 @@ fire = "semi_auto"
 cooldown_ticks = 6
 reload_ticks = 120
 charge_ticks = 30
-range = 200.0
 
 [mag_rifle]
 class = "gear"
@@ -77,9 +76,9 @@ Item sections (`ItemKind`), each valid only on its class:
 
 | Section | Class | Fields |
 |---|---|---|
-| `weapon` | `weapon` | `well`, `damage`, `fire` (`semi_auto`), `cooldown_ticks`, `reload_ticks`, `charge_ticks` (ticks added to a reload when the chamber is empty), `range` (metres); `searchlight_rules::RifleDef` |
+| `weapon` | `weapon` | `well`, `damage`, `fire` (`semi_auto`), `cooldown_ticks`, `reload_ticks`, `charge_ticks` (ticks added to a reload when the chamber is empty); `searchlight_rules::RifleDef`. A `range` field is refused: a round flies until it strikes, slows to `MIN_SPEED` or leaves the level ([ADR-0033](../../_todo/adr/0033-rounds-fly-as-stepped-segments.md)) |
 | `magazine` | `gear` | `well` (the weapon's `well` it fits), `caliber`, `capacity` |
-| `round` | `consumable` | `caliber` |
+| `round` | `consumable` | `caliber`, `muzzle_velocity` (metres per second), `drag` (per second); both required, they become `searchlight_rules::Ballistics` |
 | `rig` | `gear` | `magazine_slots` |
 
 A kit entry in `loaded` or `magazines` is `{ magazine, round, rounds }`; `rounds` defaults to a

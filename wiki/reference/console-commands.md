@@ -59,5 +59,7 @@ Out-of-range quality values are rejected with a message. Unknown commands print 
 | Command | Args | Effect |
 |---|---|---|
 | `tgm` | `[0\|1]` | God mode: no argument toggles, `1` on, `0` off. Enemy hits stop damaging the player. Stored as `god_mode` under `[debug]` in the game's prefs file, so it persists across runs |
+| `simple` | `[0\|1]` | Simple: no argument toggles. On, the player's shot is a ray that hits on the tick it is fired, and `round_gravity` has no effect. Stored as `simple` under `[debug]` |
+| `round_gravity` | `<scale>` | Multiples of standard gravity that pull the player's rounds; the world's gravity is untouched. A missing, non-numeric, negative or too large scale (above `MAX_GRAVITY_SCALE`) prints the usage. Not saved |
 | `fullscreen` | none | Flips between windowed and borderless fullscreen and prints the new mode. Saved like the F11 and Alt+Enter flips |
 | `grade` | `<rookie\|novice\|experienced\|veteran\|professional\|off>` | Forces the grade of enemies spawned from then on; `off` clears the force. Not saved; applies to later waves and restarts, not to enemies already alive |
