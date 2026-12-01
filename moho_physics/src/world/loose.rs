@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -274,7 +276,6 @@ impl PhysicsWorld {
         let flat = self.rest_slope.cos();
         let deceleration = gravity * self.rest_slope.tan();
 
-        let mut braked = Vec::new();
         for loose in self.loose.values() {
             let Some(radius) = loose.roll_radius else {
                 continue;
@@ -285,15 +286,12 @@ impl PhysicsWorld {
             if body.is_sleeping() {
                 continue;
             }
-            let ground = self.ground_contact(body, up, flat);
-            if ground.near_flat && !ground.being_separated {
-                let (linear, angular) = braked_velocities(body, up, radius, deceleration * dt);
-                braked.push((loose.body, linear, angular));
+            let ground = Self::ground_contact(&self.narrow_phase, body, up, flat);
+            if !ground.near_flat || ground.being_separated {
+                continue;
             }
-        }
-
-        for (handle, linear, angular) in braked {
-            if let Some(body) = self.rigid_body_set.get_mut(handle) {
+            let (linear, angular) = braked_velocities(body, up, radius, deceleration * dt);
+            if let Some(body) = self.rigid_body_set.get_mut(loose.body) {
                 body.set_linvel(linear, false);
                 body.set_angvel(angular, false);
             }
@@ -303,13 +301,18 @@ impl PhysicsWorld {
     /// What the contacts of the last step say about `body`: whether it touches ground within
     /// the rest slope of level (`flat` is that slope's cosine) and whether any contact is deep
     /// enough that the solver is still pushing it out of another body.
-    fn ground_contact(&self, body: &RigidBody, up: Vec3, flat: f32) -> GroundContact {
+    fn ground_contact(
+        narrow_phase: &NarrowPhase,
+        body: &RigidBody,
+        up: Vec3,
+        flat: f32,
+    ) -> GroundContact {
         let mut ground = GroundContact {
             near_flat: false,
             being_separated: false,
         };
         for &collider in body.colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
+            for pair in narrow_phase.contact_pairs_with(collider) {
                 for manifold in pair.manifolds() {
                     let into_body = if pair.collider2 == collider {
                         manifold.data.normal
