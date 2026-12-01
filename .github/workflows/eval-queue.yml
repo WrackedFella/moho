@@ -1,6 +1,7 @@
 name: Eval queue
 
-# Nightly change-gated evals of devflow (claude-skills D0010, D0069, D0070). The plan job
+# Nightly change-gated evals of devflow releases and hotfixes (claude-skills D0010, D0069,
+# D0070, D0079): only PRs into claude-skills main, never into dev. The plan job
 # reads open claude-skills PRs, their `eval:` tier labels and `Eval intent:` lines, and the
 # eval sets already run, and picks tonight's paired sets (scripts/eval-queue.sh). With
 # nothing new it ends without a model call. It dispatches only while the repository

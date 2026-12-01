@@ -1,7 +1,7 @@
 // Shadow mapping shader - renders scene from a cascade's light view
 // Outputs depth values to one layer of the shadow map array
 
-// Cascaded shadow block (496 bytes): sun layers 0-3, moon layers 4-5. Mirrors `ShadowGpu`.
+// Cascaded shadow block (544 bytes): sun layers 0-3, moon layers 4-5. Mirrors `ShadowGpu`.
 struct Shadow {
     // Light view-projection per layer
     matrices: array<mat4x4<f32>, 6>,
@@ -13,8 +13,12 @@ struct Shadow {
     camera_forward: vec4<f32>,
     // x = sun, y = moon
     light_intensities: vec4<f32>,
-    // x = effective shadow distance (0 = off), y = unused, z = filter radius in texels, w = view-height cut (world y above it is discarded)
+    // x = effective shadow distance (0 = off), y = tan(light angular radius), z = filter radius in texels, w = view-height cut (world y above it is discarded)
     metadata: vec4<f32>,
+    // Metres the orthographic depth 0..1 spans per cascade, packed like split_far
+    depth_range: array<vec4<f32>, 2>,
+    // x = blocker-search taps, y = filter taps, z = widest penumbra radius in texels, w = unused
+    pcss: vec4<f32>,
 }
 
 @group(0) @binding(0)

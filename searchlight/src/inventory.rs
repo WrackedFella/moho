@@ -133,6 +133,8 @@ pub const PICK_A_MAGAZINE: &str = "Pick a magazine";
 pub const NO_FREE_SLOT: &str = "No free slot";
 /// The status line for an Equip on a row that is not a weapon.
 pub const PICK_A_WEAPON: &str = "Pick a weapon";
+/// The status line when a pick on the body list is made after the body moved out of reach.
+pub const OUT_OF_REACH: &str = "Body out of reach";
 
 /// The gear screen, left to right: equipment, magazine slots and inventory. Escape is back.
 ///

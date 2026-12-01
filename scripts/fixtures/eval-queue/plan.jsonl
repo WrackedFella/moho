@@ -2,5 +2,9 @@
 {"label":"q171-ccccccc-ctl","cards":"ENG-F1-10,FPS-F9-01","runs":1,"devflow_ref":"bbbbbbb2222","intake_only":false,"why":"control for PR #171: its base"}
 {"label":"q176-2222222","cards":"ENG-F1-10,ENG-F40-02,ENG-F45-02,ENG-F48-07,SG-F4-03","runs":2,"devflow_ref":"2222222999","intake_only":true,"why":"PR #176 eval:smoke, intent intake"}
 {"label":"q176-2222222-ctl","cards":"ENG-F1-10,ENG-F40-02,ENG-F45-02,ENG-F48-07,SG-F4-03","runs":2,"devflow_ref":"bbbbbbb2222","intake_only":true,"why":"control for PR #176: its base"}
+{"label":"q177-3333333","cards":"ENG-F1-10,FPS-F9-01","runs":1,"devflow_ref":"3333333aaa","intake_only":false,"why":"PR #177 hotfix (eval:standard): smoke set"}
+{"label":"q177-3333333-ctl","cards":"ENG-F1-10,FPS-F9-01","runs":1,"devflow_ref":"bbbbbbb2222","intake_only":false,"why":"control for PR #177: its base"}
+{"label":"q178-4444444","cards":"ENG-F1-10,FPS-F9-01","runs":1,"devflow_ref":"4444444bbb","intake_only":false,"why":"PR #178 hotfix (eval:full): smoke set"}
+{"label":"q178-4444444-ctl","cards":"ENG-F1-10,FPS-F9-01","runs":1,"devflow_ref":"bbbbbbb2222","intake_only":false,"why":"control for PR #178: its base"}
 {"label":"q170-aaaaaaa","cards":"ENG-F1-10,ENG-F40-02,ENG-F45-02,ENG-F48-07,SG-F4-03","runs":2,"devflow_ref":"aaaaaaa1111","intake_only":false,"why":"PR #170 eval:standard, intent quality"}
 {"label":"q170-aaaaaaa-ctl","cards":"ENG-F1-10,ENG-F40-02,ENG-F45-02,ENG-F48-07,SG-F4-03","runs":2,"devflow_ref":"bbbbbbb2222","intake_only":false,"why":"control for PR #170: its base"}

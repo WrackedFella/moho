@@ -43,18 +43,32 @@ pub fn pick(
         .map(|(index, position, _)| CoverOffer { index, position })
 }
 
-/// The nearest free firing position among `points` for an enemy at `from`: a point the
-/// player cannot see an enemy's body at, and from which an enemy whose eye is `enemy_eye`
-/// metres above the point can shoot the player.
+/// The enemy and the threat a cover search is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Seeker {
+    /// Where the enemy stands.
+    pub from: Vec3,
+    pub threat: Threat,
+    /// Metres from a firing position to the enemy's eye there.
+    pub enemy_eye: f32,
+}
+
+/// The nearest free firing position among `points` for `seeker`: a point the player cannot
+/// see an enemy's body at, from which the enemy can shoot the player, and that `reaches`
+/// says the enemy can walk to.
 pub fn offer(
     world: &PhysicsWorld,
     points: &[Vec3],
     taken: &[usize],
-    from: Vec3,
-    threat: Threat,
-    enemy_eye: f32,
+    seeker: Seeker,
     tuning: &EnemyTuning,
+    reaches: impl Fn(Vec3) -> bool,
 ) -> Option<CoverOffer> {
+    let Seeker {
+        from,
+        threat,
+        enemy_eye,
+    } = seeker;
     pick(points, taken, from, tuning.cover_range, |index| {
         let point = points[index];
         let hidden = world_blocks(
@@ -62,7 +76,7 @@ pub fn offer(
             threat.eye,
             point + Vec3::Y * tuning.cover_hide_height,
         );
-        hidden && !world_blocks(world, point + Vec3::Y * enemy_eye, threat.aim)
+        hidden && !world_blocks(world, point + Vec3::Y * enemy_eye, threat.aim) && reaches(point)
     })
 }
 
@@ -264,11 +278,26 @@ mod tests {
             &world,
             &[MARKER],
             taken,
-            Vec3::new(0.0, 0.915, 12.0),
-            PLAYER,
-            enemy_eye,
+            Seeker {
+                from: Vec3::new(0.0, 0.915, 12.0),
+                threat: PLAYER,
+                enemy_eye,
+            },
             tuning,
+            reachable,
         )
+    }
+
+    fn reachable(_: Vec3) -> bool {
+        true
+    }
+
+    fn seeker_at(from: Vec3) -> Seeker {
+        Seeker {
+            from,
+            threat: PLAYER,
+            enemy_eye: ENEMY_EYE,
+        }
     }
 
     #[test]
@@ -357,19 +386,17 @@ mod tests {
             &world,
             &[MARKER],
             &[],
-            from(15.0),
-            PLAYER,
-            ENEMY_EYE,
+            seeker_at(from(15.0)),
             &tuning,
+            reachable,
         );
         let far = offer(
             &world,
             &[MARKER],
             &[],
-            from(15.5),
-            PLAYER,
-            ENEMY_EYE,
+            seeker_at(from(15.5)),
             &tuning,
+            reachable,
         );
 
         assert_eq!(near, offered(0, MARKER));
@@ -565,10 +592,9 @@ mod tests {
             &world,
             &[MARKER],
             &[],
-            Vec3::new(0.0, 0.915, 12.0),
-            PLAYER,
-            ENEMY_EYE,
+            seeker_at(Vec3::new(0.0, 0.915, 12.0)),
             &enemy_tuning(),
+            reachable,
         );
 
         assert_eq!(picked, offered(0, MARKER));
@@ -606,12 +632,40 @@ mod tests {
             &world,
             &points,
             &[],
-            Vec3::new(0.0, 0.915, 12.0),
-            PLAYER,
-            ENEMY_EYE,
+            seeker_at(Vec3::new(0.0, 0.915, 12.0)),
             &enemy_tuning(),
+            reachable,
         );
 
         assert_eq!(picked, offered(1, points[1]));
+    }
+
+    #[test]
+    fn offer_skips_a_point_that_is_not_reachable() {
+        let boxes = [FLOOR, wall_of_height(1.2)];
+        let world = world_with(&boxes);
+        let near = Vec3::new(1.0, 0.0, 10.0);
+        let far = Vec3::new(4.0, 0.0, 10.0);
+        let walkable = |point: Vec3| point != near;
+
+        let picked = offer(
+            &world,
+            &[near, far],
+            &[],
+            seeker_at(Vec3::new(0.0, 0.915, 12.0)),
+            &enemy_tuning(),
+            walkable,
+        );
+        let none_reachable = offer(
+            &world,
+            &[near, far],
+            &[],
+            seeker_at(Vec3::new(0.0, 0.915, 12.0)),
+            &enemy_tuning(),
+            |_| false,
+        );
+
+        assert_eq!(picked, offered(1, far));
+        assert_eq!(none_reachable, None);
     }
 }
