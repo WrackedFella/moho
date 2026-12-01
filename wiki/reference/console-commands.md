@@ -59,5 +59,7 @@ Out-of-range quality values are rejected with a message. Unknown commands print 
 | Command | Args | Effect |
 |---|---|---|
 | `tgm` | `[0\|1]` | God mode: no argument toggles, `1` on, `0` off. Enemy hits stop damaging the player. Stored as `god_mode` under `[debug]` in the game's prefs file, so it persists across runs |
+| `simple` | `[0\|1]` | Hitscan for the player's shots: no argument toggles, `1` on, `0` off. On, a shot is one same-tick ray instead of a round in flight ([architecture](../searchlight/architecture.md#6-shot-path)). Stored as `simple` under `[debug]` in the game's prefs file |
+| `round_gravity` | `<scale>` | Scales the gravity the player's rounds feel; `0` up to `searchlight_rules::MAX_GRAVITY_SCALE`, 1 is real gravity. Not saved: 1 at every launch. The player and the world are not scaled |
 | `fullscreen` | none | Flips between windowed and borderless fullscreen and prints the new mode. Saved like the F11 and Alt+Enter flips |
 | `grade` | `<rookie\|novice\|experienced\|veteran\|professional\|off>` | Forces the grade of enemies spawned from then on; `off` clears the force. Not saved; applies to later waves and restarts, not to enemies already alive |
