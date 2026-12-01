@@ -26,6 +26,20 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(300);
 /// Pixel-delta wheel distance that scrolls one row, in logical points.
 const WHEEL_ROW_POINTS: f32 = 32.0;
 
+/// The width of `text` laid out on one line at `size`, as the shell draws it.
+fn line_width(ctx: &egui::Context, text: &str, size: f32) -> f32 {
+    ctx.fonts_mut(|fonts| {
+        fonts
+            .layout_no_wrap(
+                text.to_owned(),
+                egui::FontId::proportional(size),
+                egui::Color32::WHITE,
+            )
+            .size()
+            .x
+    })
+}
+
 /// Owns the egui context, the console it draws and the menu screens a game with actions `A`
 /// pushes.
 pub struct UiShell<G, A> {
@@ -202,14 +216,7 @@ impl<G, A> UiShell<G, A> {
             return Err(TextWidthError::BadSize { size });
         }
         self.warm_up_fonts();
-        let galley = self.context.fonts_mut(|fonts| {
-            fonts.layout_no_wrap(
-                text.to_owned(),
-                egui::FontId::proportional(size),
-                egui::Color32::WHITE,
-            )
-        });
-        Ok(galley.size().x)
+        Ok(line_width(&self.context, text, size))
     }
 
     /// egui has no fonts until a pass has run, and `ui_frame` runs none while nothing is queued,
@@ -261,18 +268,7 @@ impl<G, A> UiShell<G, A> {
         if self.menu.is_open() {
             let screen = ctx.content_rect().size();
             let size = [screen.x, screen.y];
-            let measure = |text: &str, text_size: f32| {
-                ctx.fonts_mut(|fonts| {
-                    fonts
-                        .layout_no_wrap(
-                            text.to_owned(),
-                            egui::FontId::proportional(text_size),
-                            egui::Color32::WHITE,
-                        )
-                        .size()
-                        .x
-                })
-            };
+            let measure = |text: &str, text_size: f32| line_width(ctx, text, text_size);
             backdrop::paint_screen(
                 ctx,
                 self.menu.palette(),

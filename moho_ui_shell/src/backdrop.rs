@@ -72,9 +72,9 @@ pub(crate) fn paint_screen(
     for cell in cells {
         paint_cell(&painter, cell);
     }
+    let fill = color_of(palette, PaintRole::TooltipPanel);
     for tooltip in tooltips {
         let rect = egui::Rect::from_min_max(tooltip.panel.min.into(), tooltip.panel.max.into());
-        let fill = color_of(palette, PaintRole::TooltipPanel);
         painter.rect_filled(rect, PANEL_ROUNDING, fill);
         crate::text::paint(ctx, &tooltip.texts);
     }

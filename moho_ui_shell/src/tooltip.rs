@@ -119,7 +119,7 @@ pub(crate) fn place(
         });
     let centre = (item.min[1] + item.max[1]) / 2.0;
     blocks
-        .iter()
+        .into_iter()
         .zip(spans)
         .map(|(block, span)| block.paint(side, span, centre, size))
         .collect()
@@ -183,7 +183,7 @@ impl Block {
 
     /// This tooltip on the horizontal `span` of its panel, its first line level with `centre`
     /// and the panel moved up to stay inside a window `size` points across.
-    fn paint(&self, side: Side, span: (f32, f32), centre: f32, size: [f32; 2]) -> TooltipPaint {
+    fn paint(self, side: Side, span: (f32, f32), centre: f32, size: [f32; 2]) -> TooltipPaint {
         let height = self.lines.len() as f32 * LINE_PITCH + 2.0 * PANEL_GROW;
         let top = (centre - LINE_PITCH / 2.0 - PANEL_GROW)
             .min(size[1] - height)
@@ -195,14 +195,14 @@ impl Block {
         };
         let texts = self
             .lines
-            .iter()
+            .into_iter()
             .enumerate()
             .map(|(at, (text, color))| ScreenText {
-                text: text.clone(),
+                text,
                 anchor,
                 offset: [x, first + LINE_PITCH * at as f32 - size[1] / 2.0],
                 size: SETTING_SIZE,
-                color: *color,
+                color,
                 clip: None,
             })
             .collect();
