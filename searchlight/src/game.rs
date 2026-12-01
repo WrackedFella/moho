@@ -879,6 +879,7 @@ impl SearchlightGame {
                 ConsoleCommand::GodMode(GodModeArg::Set(on)) => self.god_mode = on,
                 ConsoleCommand::Fullscreen => self.flip_window_pending = true,
                 ConsoleCommand::ForceGrade(grade) => self.forced_grade = grade,
+                ConsoleCommand::Simple(_) | ConsoleCommand::RoundGravity(_) => {}
             }
         }
         if self.god_mode != before
@@ -1231,7 +1232,7 @@ mod tests {
         WaveScore, arena_with, arena_with_controls, mag, press, rifle_from, test_config,
         wave_tuning,
     };
-    use searchlight_rules::{Grade, LeanSide};
+    use searchlight_rules::{Grade, GravityScale, LeanSide};
 
     #[test]
     fn a_sandbox_title_line_has_no_wave() {
@@ -2683,6 +2684,119 @@ mod tests {
             game.sim().player_body().health(),
             game.sim().player_max_health()
         );
+    }
+
+    fn standard_gravity_scale() -> GravityScale {
+        GravityScale::new(1.0).expect("1 is a valid scale")
+    }
+
+    fn saved_simple(path: &std::path::Path) -> Option<String> {
+        let (saved, _) = Prefs::load_from(path);
+        saved.debug_value("simple").map(str::to_owned)
+    }
+
+    #[test]
+    fn the_gravity_scale_starts_at_1_and_both_levels_survive_a_restart() {
+        let mode = ArenaMode::new(arena_arena(), arena_config(), wave_tuning(1));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let at_launch = game.command();
+        type_into_console(&game, "round_gravity 30");
+        type_into_console(&game, "simple 1");
+        let thirty = GravityScale::new(30.0).expect("30 is a valid scale");
+        game.mode.sim_mut().kill_player();
+        assert!(game.sim().player_body().is_dead());
+
+        let restart = SearchlightCommand {
+            restart: true,
+            ..game.command()
+        };
+        let carried_into_the_restart = (restart.simple, restart.round_gravity);
+        tick_with(&mut game, &mut clock, &restart);
+        let after: Vec<SearchlightCommand> = (0..3).map(|_| game.command()).collect();
+
+        assert_eq!(at_launch.round_gravity, standard_gravity_scale());
+        assert!(!at_launch.simple);
+        assert_eq!(carried_into_the_restart, (true, thirty));
+        assert!(!game.sim().player_body().is_dead());
+        for command in after {
+            assert_eq!((command.simple, command.round_gravity), (true, thirty));
+        }
+    }
+
+    #[test]
+    fn a_refused_round_gravity_leaves_the_scale_unchanged() {
+        let mut game = game();
+        type_into_console(&game, "round_gravity 30");
+        let thirty = game.command().round_gravity;
+
+        type_into_console(&game, "round_gravity -2");
+        let after_negative = game.command().round_gravity;
+        type_into_console(&game, "round_gravity fast");
+        let after_word = game.command().round_gravity;
+        type_into_console(&game, "round_gravity 0");
+        let after_zero = game.command().round_gravity;
+
+        assert_eq!(thirty, GravityScale::new(30.0).unwrap());
+        assert_eq!(after_negative, thirty);
+        assert_eq!(after_word, thirty);
+        assert_eq!(after_zero, GravityScale::new(0.0).unwrap());
+    }
+
+    #[test]
+    fn the_gravity_scale_is_not_saved_and_the_next_launch_starts_at_1() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut first = game().with_debug_settings(settings);
+        type_into_console(&first, "round_gravity 30");
+        first.command();
+
+        let (reloaded, _) = Prefs::load_from(&path);
+        let mut second =
+            game().with_debug_settings(DebugSettings::new(reloaded.clone(), path.clone()));
+
+        assert_eq!(second.command().round_gravity, standard_gravity_scale());
+        assert_eq!(reloaded.debug_value("round_gravity"), None);
+    }
+
+    #[test]
+    fn the_simple_command_sets_toggles_prints_and_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut game = game().with_debug_settings(settings);
+        let after = |line: &str, game: &mut SearchlightGame| {
+            type_into_console(game, line);
+            game.command().simple
+        };
+
+        let on = after("simple 1", &mut game);
+        let saved_on = saved_simple(&path);
+        let toggled_off = after("simple", &mut game);
+        let saved_off = saved_simple(&path);
+        let toggled_on = after("simple", &mut game);
+        let refused = after("simple 2", &mut game);
+
+        assert!(on && !toggled_off && toggled_on && refused);
+        assert_eq!(saved_on.as_deref(), Some("1"));
+        assert_eq!(saved_off.as_deref(), Some("0"));
+        let lines = console_lines(&game);
+        assert!(lines.contains(&"Simple: off".to_owned()), "{lines:?}");
+        assert!(lines.contains(&"Simple: on".to_owned()), "{lines:?}");
+    }
+
+    #[test]
+    fn a_saved_simple_starts_the_game_in_simple() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut settings, path) = settings_in(&dir);
+        settings.set_simple(true).unwrap();
+        let mut game = game().with_debug_settings(settings);
+
+        let command = game.command();
+
+        assert!(command.simple);
+        assert!(!command.god_mode, "god mode is a separate setting");
+        assert_eq!(saved_simple(&path).as_deref(), Some("1"));
     }
 
     fn saved_window_mode(path: &std::path::Path) -> Option<moho_core::prefs::WindowMode> {
@@ -4542,6 +4656,7 @@ mod presentation_tests {
                 leg_status: 10,
             })
             .hit(BodyPart::Head, 1),
+            point: Vec3::ZERO,
         };
 
         stage.react(&hit, None);
@@ -4648,6 +4763,7 @@ mod mutation_tests {
             target: 0,
             part: BodyPart::Head,
             report,
+            point: Vec3::ZERO,
         }
     }
 

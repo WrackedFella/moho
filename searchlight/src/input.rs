@@ -6,7 +6,7 @@ use moho_input::bindings::{ActionBindings, Binding};
 use moho_input::key::{Key, MouseButton};
 use moho_input::{Action, LookSettings};
 use moho_physics::CharacterCommand;
-use searchlight_rules::{Grade, LeanSide};
+use searchlight_rules::{Grade, GravityScale, LeanSide};
 
 /// Everything the player can ask of the prototype.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -137,6 +137,12 @@ pub struct SearchlightCommand {
     /// carried on every tick. A host action like `god_mode`: once commands are per player
     /// slot, only slot 0's is read.
     pub forced_grade: Option<Grade>,
+    /// Simple is on: the player's shots land the tick they are fired, as hitscan. A level
+    /// carried on every tick, and a host action like `god_mode`.
+    pub simple: bool,
+    /// How hard gravity pulls the player's rounds; a level carried on every tick, and a host
+    /// action like `god_mode`. It moves rounds only, never the player.
+    pub round_gravity: GravityScale,
     /// The side the player holds a lean toward, after key resolution.
     pub lean: Option<LeanSide>,
     /// The use input went down this tick.
@@ -197,6 +203,8 @@ impl SearchlightCommand {
             restart: frame.pressed(SearchlightAction::Restart),
             god_mode: false,
             forced_grade: None,
+            simple: false,
+            round_gravity: GravityScale::default(),
             lean: None,
             use_pressed: frame.pressed(SearchlightAction::Use),
         }
@@ -397,6 +405,24 @@ mod tests {
             [true, false, false, true]
         );
         assert!(!pressed.fire && !pressed.reload && !pressed.check);
+    }
+
+    #[test]
+    fn a_command_starts_with_simple_off_and_round_gravity_1() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+
+        let from_frame = SearchlightCommand::from_frame(&map.end_tick());
+
+        let standard = GravityScale::new(1.0).expect("1 is a valid scale");
+        assert!(!from_frame.simple);
+        assert_eq!(from_frame.round_gravity, standard);
+        assert_eq!(
+            from_frame.round_gravity.gravity(),
+            searchlight_rules::STANDARD_GRAVITY
+        );
+        assert!(!SearchlightCommand::default().simple);
+        assert_eq!(SearchlightCommand::default().round_gravity, standard);
     }
 
     #[test]

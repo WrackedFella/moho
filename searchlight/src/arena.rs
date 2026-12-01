@@ -8,6 +8,7 @@ use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
 use moho_render_api::{WorldMesh, WorldMeshId};
+use searchlight_rules::FlightBounds;
 
 use crate::control::ControlAction;
 use crate::sim::{CAPSULE_RADIUS, STAND_HEIGHT};
@@ -248,6 +249,9 @@ pub struct Arena {
     pub nav_fallback: bool,
 }
 
+/// How far past the arena's geometry a round may fly before it is dropped, in metres.
+pub const FLIGHT_MARGIN: f32 = 100.0;
+
 /// Extra metres of clearance on top of the capsule radius, so paths do not graze corners.
 const NAV_CLEARANCE: f32 = 0.1;
 
@@ -342,6 +346,11 @@ impl Arena {
             covers: positions(&markers.covers),
             controls,
         })
+    }
+
+    /// The box a round may fly in: every mesh of the arena, grown by [`FLIGHT_MARGIN`].
+    pub fn flight_bounds(&self) -> FlightBounds {
+        FlightBounds::around(std::iter::empty(), FLIGHT_MARGIN)
     }
 
     /// A physics world whose static colliders are this arena's meshes, tagged
@@ -1247,6 +1256,32 @@ mod tests {
             }
         }
         assert_ne!(control_mesh_id(0), arena_mesh_id(0));
+    }
+
+    #[test]
+    fn flight_bounds_enclose_every_mesh_with_the_margin() {
+        let wall = (Vec3::new(-5.0, 0.0, 40.0), Vec3::new(5.0, 4.0, 45.0));
+        let pit = (Vec3::new(-50.0, -3.0, -2.0), Vec3::new(-40.0, 1.0, 2.0));
+        let arena = crate::test_support::arena_with(&[wall, pit], Vec3::ZERO, &[], &[]);
+
+        let bounds = arena.flight_bounds();
+
+        // The floor spans [-30, 30] on x and z and [-1, 0] on y.
+        assert_eq!(FLIGHT_MARGIN, 100.0);
+        assert_eq!(
+            bounds.min,
+            Vec3::new(-50.0, -3.0, -30.0) - Vec3::splat(FLIGHT_MARGIN)
+        );
+        assert_eq!(
+            bounds.max,
+            Vec3::new(30.0, 4.0, 45.0) + Vec3::splat(FLIGHT_MARGIN)
+        );
+        for (min, max) in [wall, pit] {
+            assert!(bounds.contains(min), "{min:?}");
+            assert!(bounds.contains(max), "{max:?}");
+        }
+        assert!(!bounds.contains(Vec3::new(0.0, 0.0, 145.01)));
+        assert!(!bounds.contains(Vec3::new(-150.01, 0.0, 0.0)));
     }
 
     #[test]

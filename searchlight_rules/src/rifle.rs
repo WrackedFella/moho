@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// Outcome of pulling the trigger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Shot {
-    /// A round was spent.
-    Fired,
+    /// This round was spent.
+    Fired(ItemId),
     /// Nothing was chambered; no round was spent.
     Dry,
 }
@@ -96,7 +96,7 @@ impl Rifle {
             return Shot::Dry;
         }
         self.feed();
-        Shot::Fired
+        Shot::Fired(ItemId::new(""))
     }
 
     /// Swaps in `spare` and returns the ejected magazine.
@@ -127,6 +127,10 @@ mod tests {
         Rifle::loaded(rifle_well(), magazine).expect("the test magazine fits the rifle")
     }
 
+    fn fired(shot: &Shot) -> bool {
+        matches!(shot, Shot::Fired(_))
+    }
+
     #[test]
     fn firing_consumes_the_chamber_then_feeds_from_the_magazine() {
         let mut rifle = loaded(mag(30, 3));
@@ -135,13 +139,13 @@ mod tests {
 
         let first = rifle.fire();
 
-        assert_eq!(first, Shot::Fired);
+        assert!(fired(&first), "{first:?}");
         assert!(rifle.is_chambered());
         assert_eq!(rifle.magazine().rounds(), 1);
 
-        let rest: Vec<Shot> = (0..3).map(|_| rifle.fire()).collect();
+        let rest: Vec<bool> = (0..3).map(|_| fired(&rifle.fire())).collect();
 
-        assert_eq!(rest, [Shot::Fired, Shot::Fired, Shot::Dry]);
+        assert_eq!(rest, [true, true, false]);
         assert!(!rifle.is_chambered());
         assert_eq!(rifle.magazine().rounds(), 0);
     }
@@ -156,12 +160,33 @@ mod tests {
         let mut rifle = loaded(magazine);
 
         assert_eq!(rifle.chamber(), Some(&id("c")));
-        assert_eq!(rifle.fire(), Shot::Fired);
+        assert!(fired(&rifle.fire()));
         assert_eq!(rifle.chamber(), Some(&id("b")));
-        assert_eq!(rifle.fire(), Shot::Fired);
+        assert!(fired(&rifle.fire()));
         assert_eq!(rifle.chamber(), Some(&id("a")));
-        assert_eq!(rifle.fire(), Shot::Fired);
+        assert!(fired(&rifle.fire()));
         assert_eq!(rifle.chamber(), None);
+    }
+
+    #[test]
+    fn firing_reports_the_round_that_was_chambered() {
+        let mut magazine = Magazine::empty(id("mag"), &spec("rifle", 5));
+        magazine.load(id("a")).unwrap();
+        magazine.load(id("b")).unwrap();
+        magazine.load(id("c")).unwrap();
+        let mut rifle = loaded(magazine);
+
+        let shots: Vec<Shot> = (0..4).map(|_| rifle.fire()).collect();
+
+        assert_eq!(
+            shots,
+            [
+                Shot::Fired(id("c")),
+                Shot::Fired(id("b")),
+                Shot::Fired(id("a")),
+                Shot::Dry
+            ]
+        );
     }
 
     #[test]
@@ -265,7 +290,7 @@ mod tests {
 
             let bound = capacity + 2;
             for _ in 0..before_reload {
-                if rifle.fire() == Shot::Fired { fired += 1; }
+                if matches!(rifle.fire(), Shot::Fired(_)) { fired += 1; }
             }
             if let Some(spare) = spare {
                 let spare = spare.min(capacity);
@@ -276,7 +301,7 @@ mod tests {
             }
             let mut drained = false;
             for _ in 0..bound {
-                if rifle.fire() == Shot::Fired {
+                if matches!(rifle.fire(), Shot::Fired(_)) {
                     fired += 1;
                 } else {
                     drained = true;

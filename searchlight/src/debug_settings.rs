@@ -41,6 +41,19 @@ impl DebugSettings {
         self.prefs.save_to(&self.path)
     }
 
+    /// Whether Simple is stored as on; an absent or unrecognised value reads as off.
+    pub fn simple(&self) -> bool {
+        false
+    }
+
+    /// Stores Simple and saves the prefs file.
+    ///
+    /// # Errors
+    /// The I/O error if the file cannot be written.
+    pub fn set_simple(&mut self, _on: bool) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Stores the engine's settings rows and saves the prefs file; every other value in the
     /// file is kept, and the rows are kept for the session if the save fails.
     ///
@@ -123,6 +136,74 @@ mod tests {
         assert!(after_on);
         assert!(!after_off);
         assert!(!settings.god_mode());
+    }
+
+    #[test]
+    fn a_fresh_prefs_file_has_simple_off() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let settings = settings_at(&dir.path().join("searchlight.ini"));
+
+        assert!(!settings.simple());
+    }
+
+    #[test]
+    fn simple_survives_save_and_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/searchlight.ini");
+        let mut settings = settings_at(&path);
+
+        settings.set_simple(true).unwrap();
+        let after_on = settings_at(&path);
+        settings.set_simple(false).unwrap();
+        let after_off = settings_at(&path);
+
+        assert!(after_on.simple());
+        assert_eq!(after_on.prefs.debug_value("simple"), Some("1"));
+        assert!(!after_off.simple());
+        assert_eq!(after_off.prefs.debug_value("simple"), Some("0"));
+        assert!(!settings.simple());
+    }
+
+    #[test]
+    fn simple_and_god_mode_are_stored_apart_and_keep_other_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("searchlight.ini");
+        let mut prefs = Prefs::default().with_mouse_sensitivity(2.5);
+        prefs.set_debug_value("other_value", "kept").unwrap();
+        let mut settings = DebugSettings::new(prefs, path.clone());
+
+        settings.set_simple(true).unwrap();
+        settings.set_god_mode(false).unwrap();
+
+        let saved = settings_at(&path);
+        assert!(saved.simple());
+        assert!(!saved.god_mode());
+        assert_eq!(saved.prefs.debug_value("other_value"), Some("kept"));
+        assert_eq!(saved.prefs.mouse_sensitivity(), 2.5);
+    }
+
+    #[test]
+    fn the_stored_one_reads_simple_as_on() {
+        let mut prefs = Prefs::default();
+        prefs.set_debug_value("simple", "1").unwrap();
+
+        let settings = DebugSettings::new(prefs, PathBuf::from("unused.ini"));
+
+        assert!(settings.simple());
+        assert!(!settings.god_mode());
+    }
+
+    #[test]
+    fn an_unrecognised_simple_value_reads_as_off() {
+        for value in ["0", "2", "yes", "true", "on", "11"] {
+            let mut prefs = Prefs::default();
+            prefs.set_debug_value("simple", value).unwrap();
+
+            let settings = DebugSettings::new(prefs, PathBuf::from("unused.ini"));
+
+            assert!(!settings.simple(), "{value:?}");
+        }
     }
 
     #[test]

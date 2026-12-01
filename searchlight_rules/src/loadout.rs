@@ -229,9 +229,11 @@ mod tests {
     fn fire_spends_the_chambered_round_and_runs_dry() {
         let mut loadout = loadout(mag_of("m", "rifle", 30, 2), &[]);
 
-        let shots: Vec<Shot> = (0..3).map(|_| loadout.fire()).collect();
+        let shots: Vec<bool> = (0..3)
+            .map(|_| matches!(loadout.fire(), Shot::Fired(_)))
+            .collect();
 
-        assert_eq!(shots, [Shot::Fired, Shot::Fired, Shot::Dry]);
+        assert_eq!(shots, [true, true, false]);
         assert_eq!(loadout.rifle().magazine().rounds(), 0);
     }
 

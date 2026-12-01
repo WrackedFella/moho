@@ -12,16 +12,17 @@ use moho_level::{LevelMarker, NavMesh};
 use moho_physics::{MoveSettings, PhysicsWorld};
 use moho_render_api::{WorldMesh, WorldMeshId};
 use searchlight_rules::{
-    BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout, Magazine,
-    MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
+    Ballistics, BodyPart, BodyProfile, Caliber, Grade, GradeMix, ItemId, LeanTuning, Loadout,
+    Magazine, MagazineSpec, MagazineWell, Rifle, Rig, RigSpec,
 };
 
 use crate::arena::{Arena, ArenaControl, nav_profile};
 use crate::brain::EnemyTuning;
 use crate::control::ControlAction;
 use crate::input::SearchlightAction;
+use crate::input::SearchlightCommand;
 use crate::mode::ArenaMode;
-use crate::sim::SimConfig;
+use crate::sim::{Feedback, SearchlightSim, SimConfig};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
 use crate::wave::WaveTuning;
@@ -154,6 +155,86 @@ pub(crate) fn test_profile() -> BodyProfile {
     }
 }
 
+/// The ballistics of `test_round`, the round every test magazine holds: 940 m/s and a drag of
+/// 1 per second, which leaves it above the minimum speed for 840 m.
+pub(crate) fn test_rounds() -> BTreeMap<ItemId, Ballistics> {
+    BTreeMap::from([(
+        ItemId::new("test_round"),
+        Ballistics {
+            muzzle_velocity: 940.0,
+            drag: 1.0,
+        },
+    )])
+}
+
+/// A floor whose top is at y = 0, 60 m wide and running from z = -30 to z = 300.
+pub(crate) fn long_floor() -> PhysicsWorld {
+    world_with(&[(Vec3::new(-30.0, -1.0, -30.0), Vec3::new(30.0, 0.0, 300.0))])
+}
+
+/// Most ticks the `run_until` helpers wait for rounds to land or end.
+const SETTLE_LIMIT: usize = 600;
+
+/// A command that does nothing but carry the host levels of `command`.
+fn levels_of(command: &SearchlightCommand) -> SearchlightCommand {
+    SearchlightCommand {
+        god_mode: command.god_mode,
+        forced_grade: command.forced_grade,
+        simple: command.simple,
+        round_gravity: command.round_gravity,
+        ..SearchlightCommand::default()
+    }
+}
+
+/// Ticks `sim` once per command of `script`, then on idle ticks that keep the last command's
+/// levels for as long as `waiting` holds; every tick's feedback is drained and returned in order.
+fn run_while(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+    waiting: impl Fn(&SearchlightSim, &[Vec<Feedback>]) -> bool,
+) -> Vec<Vec<Feedback>> {
+    let mut ticks = Vec::new();
+    for command in script {
+        sim.tick(command, DT);
+        ticks.push(sim.drain_feedback());
+    }
+    if script.is_empty() {
+        ticks.push(sim.drain_feedback());
+    }
+    let idle = script.last().map(levels_of).unwrap_or_default();
+    for _ in 0..SETTLE_LIMIT {
+        if sim.player_body().is_dead() || sim.rounds_in_flight() == 0 || !waiting(sim, &ticks) {
+            return ticks;
+        }
+        sim.tick(&idle, DT);
+        ticks.push(sim.drain_feedback());
+    }
+    panic!("rounds were still in flight after {SETTLE_LIMIT} idle ticks");
+}
+
+/// Ticks `sim` through `script`, then idles until a hit has been reported or no round is left
+/// in flight, so a hit that lands on a later tick than its shot is seen.
+pub(crate) fn run_until_hit(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+) -> Vec<Vec<Feedback>> {
+    run_while(sim, script, |_, ticks| {
+        !ticks
+            .iter()
+            .flatten()
+            .any(|feedback| matches!(feedback, Feedback::Hit { .. }))
+    })
+}
+
+/// Ticks `sim` through `script`, then idles until no round is left in flight, so every hit,
+/// miss and near miss of the shots has happened before the caller reads.
+pub(crate) fn run_until_settled(
+    sim: &mut SearchlightSim,
+    script: &[SearchlightCommand],
+) -> Vec<Vec<Feedback>> {
+    run_while(sim, script, |_, _| true)
+}
+
 /// Tuning with a 3-tick cooldown, 10-tick reload, 30 damage and the given rifle, with
 /// `spares` stowed in order on a rig that has one slot per spare.
 pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
@@ -171,7 +252,7 @@ pub(crate) fn test_config(rifle: Rifle, spares: Vec<Magazine>) -> SimConfig {
         move_settings: test_move_settings(),
         gravity: 18.0,
         character_body: SHIPPED_BODY,
-        range: 100.0,
+        rounds: test_rounds(),
         damage: 30,
         cooldown_ticks: 3,
         reload_ticks: 10,

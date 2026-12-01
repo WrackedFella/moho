@@ -1,6 +1,7 @@
 //! The fixed-tick simulation: player, rifle, dummies and the feedback they produce.
 //! It holds no renderer, audio or UI handle.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
@@ -11,15 +12,16 @@ use moho_physics::{
     MoveSettings, PhysicsWorld, first_person_view,
 };
 use searchlight_rules::{
-    Body, BodyPart, BodyProfile, Grade, HitReport, Lean, LeanReach, LeanSide, LeanTuning, Loadout,
-    MagazineLevel, Rifle, Rig, Shot,
+    Ballistics, Body, BodyPart, BodyProfile, FlightBounds, Grade, HitReport, ItemId, Lean,
+    LeanReach, LeanSide, LeanTuning, Loadout, MagazineLevel, Rifle, Rig, Shot,
 };
 
-use crate::arena::{Arena, SETTLE_DT};
+use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::{Brain, EnemyTuning, Percept};
 use crate::cover::{self, Threat};
 use crate::input::SearchlightCommand;
 use crate::lean::lean_offset;
+use crate::round::RoundInFlight;
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
@@ -29,6 +31,8 @@ use crate::tuning::SHIPPED_BODY;
 const LEAN_CLEARANCE: f32 = 0.15;
 /// How far from the eye a control can be used, in metres.
 pub const USE_REACH: f32 = 2.0;
+/// How far the player's shot reaches before rounds fly, in metres.
+const HITSCAN_RANGE: f32 = 100.0;
 
 /// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
 /// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
@@ -103,8 +107,8 @@ pub struct SimConfig {
     pub gravity: f32,
     /// The hull and eye of the player and every target. Named apart from `body`, the pools.
     pub character_body: CharacterBody,
-    /// How far a shot reaches, in metres.
-    pub range: f32,
+    /// How every round the loadout can fire flies, by round item.
+    pub rounds: BTreeMap<ItemId, Ballistics>,
     /// Damage of one hit.
     pub damage: u32,
     /// Ticks between one shot and the next allowed pull: shots on ticks `t` and
@@ -140,6 +144,8 @@ pub enum Feedback {
         target: u16,
         part: BodyPart,
         report: HitReport,
+        /// Where the shot struck.
+        point: Vec3,
     },
     /// The player checked the magazine.
     MagazineLevel(MagazineLevel),
@@ -261,7 +267,10 @@ pub struct SearchlightSim {
     move_settings: MoveSettings,
     /// The hull and eye of the player and every target.
     body: CharacterBody,
-    range: f32,
+    /// The box a round may fly in.
+    bounds: FlightBounds,
+    /// The player's rounds in the air.
+    rounds: Vec<RoundInFlight>,
     damage: u32,
     cooldown_ticks: u32,
     reload_ticks: u32,
@@ -303,6 +312,8 @@ struct Spawns {
     route: Vec<Vec3>,
     covers: Vec<Vec3>,
     nav: Arc<NavMesh>,
+    /// Where a round may fly.
+    bounds: FlightBounds,
 }
 
 /// A target standing on the floor point `spawn` as target number `index`. With a route and a
@@ -367,6 +378,10 @@ impl SearchlightSim {
             route: Vec::new(),
             covers: Vec::new(),
             nav: Arc::default(),
+            bounds: FlightBounds::around(
+                std::iter::once(player_spawn).chain(dummy_spawns.iter().copied()),
+                FLIGHT_MARGIN,
+            ),
         };
         Self::assemble(world, spawns, config)
     }
@@ -406,7 +421,8 @@ impl SearchlightSim {
             player,
             move_settings: config.move_settings,
             body: config.character_body,
-            range: config.range,
+            bounds: spawns.bounds,
+            rounds: Vec::new(),
             damage: config.damage,
             cooldown_ticks: config.cooldown_ticks,
             reload_ticks: config.reload_ticks,
@@ -462,7 +478,7 @@ impl SearchlightSim {
 
         self.advance_weapon();
         if command.fire {
-            self.pull_trigger();
+            self.pull_trigger(command.simple);
         }
         if command.reload {
             self.begin_reload();
@@ -717,18 +733,20 @@ impl SearchlightSim {
         };
     }
 
-    fn pull_trigger(&mut self) {
+    fn pull_trigger(&mut self, simple: bool) {
         if self.weapon != Weapon::Ready {
             return;
         }
         match self.loadout.fire() {
             Shot::Dry => self.outbox.push(Feedback::Dry),
-            Shot::Fired => {
+            Shot::Fired(_round) => {
                 self.outbox.push(Feedback::Fired);
                 if self.cooldown_ticks > 0 {
                     self.weapon = Weapon::Cooling(self.cooldown_ticks);
                 }
-                self.resolve_player_shot();
+                if !simple {
+                    self.resolve_player_shot();
+                }
             }
         }
     }
@@ -742,11 +760,11 @@ impl SearchlightSim {
             ShotRay {
                 origin,
                 direction: view.forward,
-                range: self.range,
+                range: HITSCAN_RANGE,
                 ignore: Some(self.player),
             },
         );
-        let end = strike.map_or(origin + view.forward * self.range, |strike| strike.point);
+        let end = strike.map_or(origin + view.forward * HITSCAN_RANGE, |strike| strike.point);
         let hit = strike.and_then(|strike| match strike.tag {
             SurfaceTag::Part { target, part } => Some((target, part)),
             _ => None,
@@ -810,6 +828,7 @@ impl SearchlightSim {
             target,
             part,
             report,
+            point: Vec3::ZERO,
         });
     }
 
@@ -921,6 +940,7 @@ impl SearchlightSim {
             route: arena.route.clone(),
             covers: arena.covers.clone(),
             nav: Arc::clone(&arena.nav),
+            bounds: arena.flight_bounds(),
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -1015,6 +1035,12 @@ impl SearchlightSim {
         self.apply_player_hit(target, BodyPart::Torso, 1_000_000, from);
     }
 
+    /// How many of the player's rounds are in the air.
+    #[cfg(test)]
+    pub(crate) fn rounds_in_flight(&self) -> usize {
+        self.rounds.len()
+    }
+
     /// Kills the player outright.
     #[cfg(test)]
     pub(crate) fn kill_player(&mut self) {
@@ -1088,7 +1114,8 @@ mod tests {
     use super::*;
     use crate::tag::SurfaceTag;
     use crate::test_support::{
-        DT, arena_with_controls, flat_floor, foreign_mag, mag, rifle_from, room, test_config,
+        DT, arena_with_controls, flat_floor, foreign_mag, long_floor, mag, rifle_from, room,
+        run_until_hit, run_until_settled, test_config,
     };
 
     fn rifle_with(rounds: u32) -> Rifle {
@@ -1397,16 +1424,19 @@ mod tests {
         let health = shielded.dummy_body(0).expect("a dummy stands").health();
         let player_health = shielded.player_body().health();
 
-        let open_ticks = run(&mut open, &[pull()]);
-        let shielded_ticks = run(&mut shielded, &[pull()]);
+        let open_ticks = run_until_hit(&mut open, &[pull()]);
+        let shielded_ticks = run_until_settled(&mut shielded, &[pull()]);
 
         let is_hit = |feedback: &Feedback| matches!(feedback, Feedback::Hit { .. });
         assert!(
-            open_ticks[0].iter().any(is_hit),
+            open_ticks.iter().flatten().any(is_hit),
             "the dummy is shootable without the post: {open_ticks:?}"
         );
         assert!(shielded_ticks[0].contains(&Feedback::Fired));
-        assert!(!shielded_ticks[0].iter().any(is_hit), "{shielded_ticks:?}");
+        assert!(
+            !shielded_ticks.iter().flatten().any(is_hit),
+            "{shielded_ticks:?}"
+        );
         assert_eq!(
             shielded.dummy_body(0).expect("a dummy stands").health(),
             health
@@ -1742,9 +1772,7 @@ mod tests {
                 config,
             );
 
-            sim.tick(&pull(), DT);
-
-            let feedback = sim.drain_feedback();
+            let feedback: Vec<Feedback> = run_until_hit(&mut sim, &[pull()]).concat();
             let hit = feedback
                 .iter()
                 .find_map(|fb| match fb {
@@ -1752,6 +1780,7 @@ mod tests {
                         target,
                         part,
                         report,
+                        ..
                     } => Some((*target, *part, *report)),
                     _ => None,
                 })
@@ -1794,41 +1823,10 @@ mod tests {
             config,
         );
 
-        sim.tick(&pull(), DT);
+        let ticks = run_until_settled(&mut sim, &[pull()]);
 
-        assert_eq!(sim.drain_feedback(), [Feedback::Fired]);
+        assert_eq!(ticks.concat(), [Feedback::Fired]);
         assert_eq!(sim.dummy_body(0).expect("dummy 0 exists").health(), 100);
-    }
-
-    #[test]
-    fn a_dummy_beyond_the_range_is_not_hit() {
-        let torso = SurfaceTag::Part {
-            target: 0,
-            part: BodyPart::Torso,
-        };
-        let volume = dummy_hit_volumes(0)
-            .into_iter()
-            .find(|v| v.tag == torso.into())
-            .expect("a torso volume");
-        let shoot_with_range = |range: f32| {
-            let mut config = test_config(rifle_with(5), vec![]);
-            crate::test_support::set_eye_above_centre(&mut config, volume.offset.y);
-            config.range = range;
-            let mut sim = SearchlightSim::new(
-                flat_floor(),
-                Vec3::new(volume.offset.x, 0.0, 0.0),
-                &[Vec3::new(0.0, 0.0, 8.0)],
-                config,
-            );
-            sim.tick(&pull(), DT);
-            sim.dummy_body(0).expect("dummy 0 exists").health()
-        };
-
-        let short = shoot_with_range(5.0);
-        let long = shoot_with_range(12.0);
-
-        assert_eq!(short, 100);
-        assert_eq!(long, 70);
     }
 
     #[test]
@@ -2066,18 +2064,19 @@ mod tests {
         )
     }
 
-    fn fire_while(sim: &mut SearchlightSim, side: Option<LeanSide>) {
+    /// Holds `side`, fires, and returns the feedback of the shot until it has landed or ended.
+    fn fire_while(sim: &mut SearchlightSim, side: Option<LeanSide>) -> Vec<Feedback> {
         hold(sim, &leaning(side), SETTLE_TICKS);
         let shot = SearchlightCommand {
             fire: true,
             lean: side,
             ..SearchlightCommand::default()
         };
-        sim.tick(&shot, DT);
+        run_until_settled(sim, &[shot]).concat()
     }
 
-    fn hit(sim: &mut SearchlightSim) -> bool {
-        sim.drain_feedback()
+    fn hit(feedback: &[Feedback]) -> bool {
+        feedback
             .iter()
             .any(|fb| matches!(fb, Feedback::Hit { target: 0, .. }))
     }
@@ -2086,9 +2085,9 @@ mod tests {
     fn without_the_corner_the_same_upright_shot_hits_the_dummy() {
         let mut upright = corner_sim(false);
 
-        fire_while(&mut upright, None);
+        let feedback = fire_while(&mut upright, None);
 
-        assert!(hit(&mut upright), "the dummy should stand in the open line");
+        assert!(hit(&feedback), "the dummy should stand in the open line");
         assert!(upright.dummy_body(0).expect("a dummy").health() < 100);
     }
 
@@ -2097,15 +2096,15 @@ mod tests {
         let mut upright = corner_sim(true);
         let mut leaned = corner_sim(true);
 
-        fire_while(&mut upright, None);
-        fire_while(&mut leaned, Some(LeanSide::Right));
+        let upright_feedback = fire_while(&mut upright, None);
+        let leaned_feedback = fire_while(&mut leaned, Some(LeanSide::Right));
 
         assert!(
-            !hit(&mut upright),
+            !hit(&upright_feedback),
             "the corner should cover the upright eye"
         );
         assert_eq!(upright.dummy_body(0).expect("a dummy").health(), 100);
-        assert!(hit(&mut leaned), "the leaned eye sees past the corner");
+        assert!(hit(&leaned_feedback), "the leaned eye sees past the corner");
         assert!(leaned.dummy_body(0).expect("a dummy").health() < 100);
     }
 
@@ -2200,9 +2199,319 @@ mod tests {
             sideways > 0.01 + 1e-3 && sideways < 0.05,
             "the first tick should lean a little: {sideways}"
         );
+        let feedback = run_until_settled(&mut sim, &[]).concat();
         assert!(
-            hit(&mut sim),
+            hit(&feedback),
             "the shot should leave from the eye as leaned that tick"
+        );
+    }
+
+    use searchlight_rules::GravityScale;
+
+    fn dummy_volume(part: BodyPart) -> HitVolume {
+        let tag = SurfaceTag::Part { target: 0, part };
+        dummy_hit_volumes(0)
+            .into_iter()
+            .find(|v| v.tag == tag.into())
+            .expect("a volume per part")
+    }
+
+    /// A sim on a long floor: the player at the origin, facing +Z with the eye level with the
+    /// middle of `aim`'s volume, and one dummy `distance` m ahead.
+    fn dummy_ahead(distance: f32, aim: BodyPart, mut config: SimConfig) -> SearchlightSim {
+        crate::test_support::set_eye_above_centre(&mut config, dummy_volume(aim).offset.y);
+        SearchlightSim::new(
+            long_floor(),
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, distance)],
+            config,
+        )
+    }
+
+    /// `test_config` whose round has the given ballistics.
+    fn config_with_round(muzzle_velocity: f32, drag: f32) -> SimConfig {
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.rounds = BTreeMap::from([(
+            ItemId::new("test_round"),
+            Ballistics {
+                muzzle_velocity,
+                drag,
+            },
+        )]);
+        config
+    }
+
+    fn is_hit(feedback: &Feedback) -> bool {
+        matches!(feedback, Feedback::Hit { .. })
+    }
+
+    /// The first tick reporting a hit, with the dummy, part and point it reports.
+    fn first_hit(ticks: &[Vec<Feedback>]) -> (usize, u16, BodyPart, Vec3) {
+        ticks
+            .iter()
+            .enumerate()
+            .find_map(|(tick, feedback)| {
+                feedback.iter().find_map(|fb| match fb {
+                    Feedback::Hit {
+                        target,
+                        part,
+                        point,
+                        ..
+                    } => Some((tick, *target, *part, *point)),
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| panic!("nothing was hit: {ticks:?}"))
+    }
+
+    /// Ticks from the pull to the hit on a dummy `distance` m ahead, shot with `config`.
+    fn ticks_to_hit(distance: f32, config: SimConfig) -> usize {
+        let mut sim = dummy_ahead(distance, BodyPart::Torso, config);
+
+        let ticks = run_until_hit(&mut sim, &[pull()]);
+
+        first_hit(&ticks).0
+    }
+
+    #[test]
+    fn a_round_at_a_dummy_60_m_away_hits_its_torso_only_on_a_later_tick() {
+        let mut sim = dummy_ahead(60.0, BodyPart::Torso, test_config(rifle_with(5), vec![]));
+
+        let ticks = run_until_hit(&mut sim, &[pull()]);
+
+        assert!(ticks[0].contains(&Feedback::Fired), "{:?}", ticks[0]);
+        assert!(
+            !ticks[0].iter().any(is_hit),
+            "a round is not a same-tick hit: {:?}",
+            ticks[0]
+        );
+        let (tick, target, part, point) = first_hit(&ticks);
+        assert!(
+            (3..=5).contains(&tick),
+            "60 m at 940 m/s is about 4 ticks: {tick}"
+        );
+        assert_eq!((target, part), (0, BodyPart::Torso));
+        assert!((point.z - 59.88).abs() < 0.05, "{point:?}");
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 70);
+    }
+
+    #[test]
+    fn a_round_at_a_dummy_1_m_away_still_hits_on_the_next_tick() {
+        let mut sim = dummy_ahead(1.0, BodyPart::Torso, test_config(rifle_with(5), vec![]));
+
+        let ticks = run_until_hit(&mut sim, &[pull()]);
+
+        assert!(!ticks[0].iter().any(is_hit), "{:?}", ticks[0]);
+        let (tick, target, part, _) = first_hit(&ticks);
+        assert_eq!(tick, 1);
+        assert_eq!((target, part), (0, BodyPart::Torso));
+    }
+
+    #[test]
+    fn a_round_takes_more_ticks_to_a_dummy_60_m_away_than_to_one_20_m_away() {
+        let near = ticks_to_hit(20.0, test_config(rifle_with(5), vec![]));
+        let far = ticks_to_hit(60.0, test_config(rifle_with(5), vec![]));
+
+        assert!(near >= 1, "{near}");
+        assert!(far > near, "near {near} ticks, far {far} ticks");
+    }
+
+    #[test]
+    fn the_faster_of_two_rounds_hits_a_dummy_60_m_away_first() {
+        let fast = ticks_to_hit(60.0, config_with_round(940.0, 1.0));
+        let slow = ticks_to_hit(60.0, config_with_round(400.0, 1.0));
+
+        assert!(
+            fast < slow,
+            "940 m/s took {fast} ticks, 400 m/s took {slow}"
+        );
+    }
+
+    #[test]
+    fn the_round_with_more_drag_hits_a_dummy_60_m_away_later() {
+        let free = ticks_to_hit(60.0, config_with_round(940.0, 0.0));
+        let slowed = ticks_to_hit(60.0, config_with_round(940.0, 5.0));
+
+        assert!(
+            free < slowed,
+            "no drag took {free} ticks, drag 5 took {slowed}"
+        );
+    }
+
+    #[test]
+    fn a_level_round_at_a_head_60_m_away_strikes_by_gravity_scale() {
+        let strike_at = |scale: f32| {
+            let mut sim = dummy_ahead(60.0, BodyPart::Head, test_config(rifle_with(5), vec![]));
+            let aim_y = sim.player_eye().y;
+            let shot = SearchlightCommand {
+                fire: true,
+                round_gravity: GravityScale::new(scale).expect("a valid scale"),
+                ..SearchlightCommand::default()
+            };
+
+            let ticks = run_until_hit(&mut sim, &[shot]);
+
+            let (_, target, part, point) = first_hit(&ticks);
+            assert_eq!(target, 0, "scale {scale}");
+            (part, aim_y, point)
+        };
+
+        let (flat_part, flat_aim, flat_point) = strike_at(0.0);
+        let (standard_part, standard_aim, standard_point) = strike_at(1.0);
+        let (heavy_part, heavy_aim, heavy_point) = strike_at(30.0);
+
+        assert_eq!(flat_part, BodyPart::Head);
+        assert!(
+            (flat_point.y - flat_aim).abs() < 0.01,
+            "{flat_point:?} aimed at {flat_aim}"
+        );
+        assert_eq!(standard_part, BodyPart::Head);
+        let drop = standard_aim - standard_point.y;
+        assert!(drop > 0.005 && drop < 0.1, "a drop of {drop} m at scale 1");
+        let head_bottom = heavy_aim - 0.12;
+        assert_ne!(heavy_part, BodyPart::Head);
+        assert!(
+            heavy_point.y < head_bottom - 0.2,
+            "{heavy_point:?} should be well below the head, whose bottom is {head_bottom}"
+        );
+    }
+
+    #[test]
+    fn under_simple_a_head_60_m_away_is_hit_on_the_firing_tick_at_the_aim_point_at_scale_30() {
+        let mut sim = dummy_ahead(60.0, BodyPart::Head, test_config(rifle_with(5), vec![]));
+        let aim_y = sim.player_eye().y;
+        let shot = SearchlightCommand {
+            fire: true,
+            simple: true,
+            round_gravity: GravityScale::new(30.0).expect("a valid scale"),
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&shot, DT);
+
+        let ticks = [sim.drain_feedback()];
+        let (tick, target, part, point) = first_hit(&ticks);
+        assert_eq!((tick, target, part), (0, 0, BodyPart::Head));
+        assert!((point.y - aim_y).abs() < 0.01, "{point:?} aimed at {aim_y}");
+        assert!((point.z - 59.88).abs() < 0.05, "{point:?}");
+        assert_eq!(sim.rounds_in_flight(), 0);
+    }
+
+    #[test]
+    fn a_gravity_scale_of_30_leaves_the_world_gravity_and_jump_height_unchanged() {
+        let jump = |scale: f32| {
+            let mut sim = arena_sim(rifle_with(5), vec![]);
+            let command = |jump: bool| SearchlightCommand {
+                movement: CharacterCommand {
+                    jump,
+                    ..CharacterCommand::default()
+                },
+                round_gravity: GravityScale::new(scale).expect("a valid scale"),
+                ..SearchlightCommand::default()
+            };
+            hold(&mut sim, &command(false), 10);
+            let mut top = sim.player().position.y;
+            sim.tick(&command(true), DT);
+            for _ in 0..90 {
+                sim.tick(&command(false), DT);
+                top = top.max(sim.player().position.y);
+            }
+            (top - STAND_HEIGHT, sim.world.gravity())
+        };
+
+        let standard = jump(1.0);
+        let scaled = jump(30.0);
+
+        assert!(standard.0 > 1.0, "the player never jumped: {}", standard.0);
+        assert_eq!(scaled, standard);
+        assert_eq!(scaled.1, 18.0);
+    }
+
+    #[test]
+    fn a_round_into_open_sky_ends_and_none_stays_in_flight() {
+        let mut sim = arena_sim(rifle_with(5), vec![]);
+        let skyward = SearchlightCommand {
+            movement: CharacterCommand {
+                pitch_delta: 0.7,
+                ..CharacterCommand::default()
+            },
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&skyward, DT);
+        let after_firing = sim.rounds_in_flight();
+        let rest = run_until_settled(&mut sim, &[]);
+
+        assert_eq!(
+            after_firing, 1,
+            "the round flies, it is not resolved at once"
+        );
+        assert_eq!(sim.rounds_in_flight(), 0);
+        assert!(rest.len() <= 30, "the round lived {} ticks", rest.len());
+        assert!(!rest.iter().flatten().any(is_hit), "{rest:?}");
+    }
+
+    #[test]
+    fn a_round_leaving_the_flight_bounds_ends() {
+        // The bounds of a sim built with `new` are its spawns grown by 100 m.
+        let mut sim = arena_sim(rifle_with(5), vec![]);
+
+        sim.tick(&pull(), DT);
+        let after_firing = sim.rounds_in_flight();
+        let rest = run_until_settled(&mut sim, &[]);
+
+        assert_eq!(after_firing, 1);
+        assert_eq!(sim.rounds_in_flight(), 0);
+        let steps = rest.len() - 1;
+        assert!(
+            (6..=8).contains(&steps),
+            "a round at 940 m/s crosses 100 m in about 7 ticks, took {steps}"
+        );
+        assert!(!rest.iter().flatten().any(is_hit), "{rest:?}");
+    }
+
+    #[test]
+    fn rounds_in_flight_when_the_player_dies_hit_nothing_after_the_restart() {
+        let mut sim = dummy_ahead(60.0, BodyPart::Torso, test_config(rifle_with(5), vec![]));
+        let restart = SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        };
+        sim.tick(&pull(), DT);
+        let in_flight = sim.rounds_in_flight();
+        sim.drain_feedback();
+        sim.kill_player();
+        sim.tick(&idle(), DT);
+        let while_dead = sim.rounds_in_flight();
+
+        sim.tick(&restart, DT);
+        let after_restart = sim.rounds_in_flight();
+        let later = run(&mut sim, &[idle(); 30]);
+
+        assert_eq!(in_flight, 1);
+        assert_eq!(while_dead, 1, "nothing steps while the player is dead");
+        assert_eq!(after_restart, 0);
+        assert_eq!(sim.rounds_in_flight(), 0);
+        assert!(!later.iter().flatten().any(is_hit), "{later:?}");
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
+    }
+
+    #[test]
+    fn a_round_with_no_ballistics_entry_flies_nothing() {
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.rounds.clear();
+        let mut sim = dummy_ahead(8.0, BodyPart::Torso, config);
+
+        let ticks = run_until_settled(&mut sim, &[pull()]);
+
+        assert_eq!(ticks.concat(), [Feedback::Fired]);
+        assert_eq!(sim.rounds_in_flight(), 0);
+        assert_eq!(sim.dummy_body(0).expect("a dummy").health(), 100);
+        assert_eq!(
+            sim.rifle().magazine().rounds(),
+            3,
+            "the round was still spent"
         );
     }
 
@@ -2243,11 +2552,12 @@ mod tests {
             )
         }
 
-        fn hits(sim: &mut SearchlightSim) -> Vec<u16> {
-            sim.drain_feedback()
-                .into_iter()
+        fn hits(ticks: &[Vec<Feedback>]) -> Vec<u16> {
+            ticks
+                .iter()
+                .flatten()
                 .filter_map(|feedback| match feedback {
-                    Feedback::Hit { target, .. } => Some(target),
+                    Feedback::Hit { target, .. } => Some(*target),
                     _ => None,
                 })
                 .collect()
@@ -2300,9 +2610,9 @@ mod tests {
             sim.spawn_enemy(0, Grade::Experienced)
                 .expect("the marker is free");
 
-            sim.tick(&pull(), DT);
+            let ticks = run_until_hit(&mut sim, &[pull()]);
 
-            assert_eq!(hits(&mut sim), [2]);
+            assert_eq!(hits(&ticks), [2]);
         }
 
         #[test]
@@ -2316,13 +2626,13 @@ mod tests {
             sim.drain_feedback();
 
             let respawned = sim.spawn_enemy(0, Grade::Experienced);
-            sim.tick(&pull(), DT);
+            let ticks = run_until_hit(&mut sim, &[pull()]);
 
             assert_eq!(respawned, Ok(()));
             assert_eq!(sim.enemy_count(), 2);
             assert!(sim.enemy_state(0).is_none());
             assert!(sim.enemy_state(1).is_some());
-            assert_eq!(hits(&mut sim), [1]);
+            assert_eq!(hits(&ticks), [1]);
         }
 
         #[test]
@@ -2460,9 +2770,9 @@ mod tests {
             config.damage = 1_000;
             let mut sim = SearchlightSim::with_start(Arc::new(arena), config, Start::AtMarkers);
 
-            sim.tick(&pull(), DT);
+            let ticks = run_until_hit(&mut sim, &[pull()]);
 
-            assert_eq!(hits(&mut sim), [0]);
+            assert_eq!(hits(&ticks), [0]);
             assert!(sim.dummy_body(0).expect("a dummy").is_dead());
             assert_eq!(sim.kills(), 0);
         }
@@ -2473,7 +2783,7 @@ mod tests {
             sim.spawn_enemy(0, Grade::Experienced).expect("free");
             // The 3-tick cooldown allows the second pull on tick 3; two 30-damage head hits kill.
             let mut kills_after = Vec::new();
-            for tick in 0..4 {
+            for tick in 0..8 {
                 sim.tick(
                     &if tick == 0 || tick == 3 {
                         pull()
@@ -2489,7 +2799,9 @@ mod tests {
                 }
             }
 
-            assert_eq!(kills_after, [0, 0, 0, 1]);
+            assert_eq!(kills_after[..3], [0, 0, 0], "the first hit is not lethal");
+            assert_eq!(kills_after.last(), Some(&1));
+            assert!(kills_after.windows(2).all(|pair| pair[0] <= pair[1]));
             assert_eq!(sim.enemies_alive(), 0);
             assert_eq!(sim.enemy_count(), 1);
         }
@@ -2514,7 +2826,7 @@ mod dummy_pose_tests {
     use searchlight_rules::BodyPart;
 
     use super::*;
-    use crate::test_support::{DT, flat_floor, mag, rifle_from, test_config};
+    use crate::test_support::{DT, flat_floor, mag, rifle_from, run_until_hit, test_config};
 
     #[test]
     fn a_dummy_still_takes_hits_where_it_stood_after_many_ticks() {
@@ -2538,12 +2850,12 @@ mod dummy_pose_tests {
             sim.tick(&SearchlightCommand::default(), DT);
         }
 
-        sim.tick(
-            &SearchlightCommand {
+        run_until_hit(
+            &mut sim,
+            &[SearchlightCommand {
                 fire: true,
                 ..SearchlightCommand::default()
-            },
-            DT,
+            }],
         );
 
         assert_eq!(sim.dummy_body(0).expect("dummy 0 exists").health(), 70);
@@ -2556,7 +2868,9 @@ mod adversarial_tests {
     use searchlight_rules::{BodyPart, MagazineLevel};
 
     use super::*;
-    use crate::test_support::{DT, flat_floor, mag, rifle_from, test_config};
+    use crate::test_support::{
+        DT, flat_floor, mag, rifle_from, run_until_hit, run_until_settled, test_config,
+    };
 
     fn rifle_with(rounds: u32) -> Rifle {
         rifle_from(mag(30, rounds))
@@ -2610,9 +2924,7 @@ mod adversarial_tests {
             config,
         );
 
-        sim.tick(&pull(), DT);
-
-        let feedback = sim.drain_feedback();
+        let feedback: Vec<Feedback> = run_until_hit(&mut sim, &[pull()]).concat();
         let hits: Vec<_> = feedback
             .iter()
             .filter_map(|fb| match fb {
@@ -2829,7 +3141,7 @@ mod adversarial_tests {
             config,
         );
 
-        let ticks = run(&mut sim, &[pull(); 7]);
+        let ticks = run_until_settled(&mut sim, &[pull(); 7]);
 
         let hits = ticks
             .iter()
@@ -2883,7 +3195,7 @@ mod hit_volume_and_cooldown_tests {
     use moho_physics::HitTag;
 
     use super::*;
-    use crate::test_support::{DT, flat_floor, mag, rifle_from, test_config};
+    use crate::test_support::{DT, flat_floor, mag, rifle_from, run_until_hit, test_config};
 
     fn offset_of(volumes: &[HitVolume; 6], part: BodyPart) -> Vec3 {
         let tag = HitTag::from(SurfaceTag::Part { target: 4, part });
@@ -2962,9 +3274,8 @@ mod hit_volume_and_cooldown_tests {
             ..SearchlightCommand::default()
         };
 
-        sim.tick(&pull, DT);
-
-        sim.drain_feedback()
+        run_until_hit(&mut sim, &[pull])
+            .concat()
             .iter()
             .any(|fb| matches!(fb, Feedback::Hit { target: 0, .. }))
     }
@@ -3023,7 +3334,7 @@ mod enemy_tests {
 
     use super::*;
     use crate::arena;
-    use crate::test_support::{DT, arena_with, mag, rifle_from, test_config};
+    use crate::test_support::{DT, arena_with, mag, rifle_from, run_until_settled, test_config};
 
     /// Height of the head volume's centre above the capsule centre: a level shot from here
     /// strikes a standing body's head.
@@ -3435,7 +3746,7 @@ mod enemy_tests {
         run(&mut walking, &script(5, &[]));
         let before = walking.enemy_state(0).expect("alive unshot").position;
         let walked = run(&mut walking, &script(3, &[0]));
-        let killed = run(&mut walking, &script(1, &[0]));
+        let killed = run(&mut walking, &script(2, &[0]));
         let after_death = run(&mut walking, &script(60, &[]));
         let shooting = run(&mut firing, &script(90, &[3]));
 
@@ -3447,16 +3758,21 @@ mod enemy_tests {
                 .any(|fb| hit_of(fb) == Some((0, BodyPart::Head)))
         );
         assert!(
-            killed[0].contains(&Feedback::EnemyDied { target: 0 }),
+            killed
+                .iter()
+                .flatten()
+                .any(|fb| *fb == Feedback::EnemyDied { target: 0 }),
             "{killed:?}"
         );
         assert!(walking.enemy_state(0).is_none());
         assert!(walking.enemy_body(0).is_some_and(Body::is_dead));
         assert!(after_death.iter().all(Vec::is_empty), "{after_death:?}");
         assert_eq!(ticks_where(&shooting, enemy_fired), [2]);
-        assert_eq!(
-            ticks_where(&shooting, |fb| *fb == Feedback::EnemyDied { target: 0 }),
-            [3]
+        let died = ticks_where(&shooting, |fb| *fb == Feedback::EnemyDied { target: 0 });
+        assert_eq!(died.len(), 1, "{died:?}");
+        assert!(
+            died[0] >= 3,
+            "the kill cannot land before the pull: {died:?}"
         );
         assert_eq!(count(&shooting, player_hit), 1);
         assert_eq!(firing.player_body().health(), 90);
@@ -3475,13 +3791,21 @@ mod enemy_tests {
         config.damage = PLAYER_ONE_SHOT;
         let mut sim = SearchlightSim::start(arena, config);
 
-        let ticks = run(&mut sim, &script(4, &[0, 3]));
+        let ticks = run_until_settled(&mut sim, &script(4, &[0, 3]));
 
         assert!(
-            ticks[0].contains(&Feedback::EnemyDied { target: 0 }),
+            ticks
+                .iter()
+                .flatten()
+                .any(|fb| *fb == Feedback::EnemyDied { target: 0 }),
             "{ticks:?}"
         );
-        let second: Vec<_> = ticks[3].iter().filter_map(hit_of).collect();
+        let second: Vec<_> = ticks
+            .iter()
+            .flatten()
+            .filter_map(hit_of)
+            .filter(|(target, _)| *target == 1)
+            .collect();
         assert_eq!(second, [(1, BodyPart::Head)], "{ticks:?}");
     }
 
@@ -3493,11 +3817,14 @@ mod enemy_tests {
         let mut contested = SearchlightSim::start(duel(&[]), config);
 
         let undisturbed = run(&mut control, &script(60, &[]));
-        let shot_down = run(&mut contested, &script(60, &[2]));
+        let shot_down = run(&mut contested, &script(60, &[1]));
 
         assert_eq!(ticks_where(&undisturbed, enemy_fired)[0], 2);
         assert!(
-            shot_down[2].contains(&Feedback::EnemyDied { target: 0 }),
+            shot_down
+                .iter()
+                .flatten()
+                .any(|fb| *fb == Feedback::EnemyDied { target: 0 }),
             "{shot_down:?}"
         );
         assert_eq!(count(&shot_down, enemy_fired), 0);
@@ -3873,8 +4200,8 @@ mod enemy_tests {
 
         let ticks = run(&mut sim, &script(300, &[0]));
 
-        let hits: Vec<_> = ticks[0].iter().filter_map(hit_of).collect();
-        assert_eq!(hits, [(0, BodyPart::Head)], "{:?}", ticks[0]);
+        let hits: Vec<_> = ticks.iter().flatten().filter_map(hit_of).collect();
+        assert_eq!(hits, [(0, BodyPart::Head)], "{ticks:?}");
         let at = enemy_at(&sim, 0);
         assert!(
             horizontal(at, SHIELDED) < 1.0,
@@ -3911,8 +4238,8 @@ mod enemy_tests {
 
         let ticks = run(&mut sim, &script(400, &[0]));
 
-        let hits: Vec<_> = ticks[0].iter().filter_map(hit_of).collect();
-        assert_eq!(hits, [(first_enemy, BodyPart::Head)], "{:?}", ticks[0]);
+        let hits: Vec<_> = ticks.iter().flatten().filter_map(hit_of).collect();
+        assert_eq!(hits, [(first_enemy, BodyPart::Head)], "{ticks:?}");
         let at = enemy_at(&sim, 0);
         assert!(
             horizontal(at, nearest) < 1.0,
@@ -4021,9 +4348,9 @@ mod enemy_tests {
 
         let finisher = shoot_at(&sim, 0);
         sim.tick(&finisher, DT);
-        let killed = sim.drain_feedback();
         let second = shoot_at(&sim, 1);
         sim.tick(&second, DT);
+        let killed = sim.drain_feedback();
         run(&mut sim, &script(300, &[]));
 
         assert!(
@@ -4396,7 +4723,13 @@ mod enemy_tests {
         let hit = sim.drain_feedback();
         let ticks = run(&mut sim, &script(400, &[]));
 
-        assert!(hit.iter().filter_map(hit_of).any(|h| h.0 == 1), "{hit:?}");
+        assert!(
+            hit.iter()
+                .chain(ticks.iter().flatten())
+                .filter_map(hit_of)
+                .any(|h| h.0 == 1),
+            "{hit:?}"
+        );
         assert!(
             count(&ticks, fired_by(1)) >= 30,
             "the second enemy fired {} times",
@@ -4421,8 +4754,8 @@ mod enemy_tests {
             farthest = farthest.max(horizontal(enemy_at(&sim, 0), ENEMY_SPAWN));
         }
 
-        let hits: Vec<_> = ticks[0].iter().filter_map(hit_of).collect();
-        assert_eq!(hits.len(), 1, "{:?}", ticks[0]);
+        let hits: Vec<_> = ticks.iter().flatten().filter_map(hit_of).collect();
+        assert_eq!(hits.len(), 1, "{ticks:?}");
         assert!(
             count(&ticks, enemy_fired) >= 5,
             "{} shots",
@@ -4488,6 +4821,56 @@ mod enemy_tests {
             "the enemy ran to a point the player can see: {at:?}"
         );
         assert!(count(&ticks[1..], enemy_fired) >= 30);
+    }
+
+    #[test]
+    fn a_fight_with_rounds_in_flight_replays_every_feedback_tick_for_tick() {
+        let arena = arena_with(
+            &[],
+            Vec3::ZERO,
+            &[ENEMY_SPAWN, Vec3::new(3.0, 0.0, 10.0)],
+            &[TOWARD_PLAYER],
+        );
+        let mut config = sturdy(config());
+        config.enemy.aim_error = 0.05;
+        config.enemy.damage = 1;
+        let pulls: Vec<usize> = (0..300).step_by(6).collect();
+        let fight = || {
+            let mut sim = SearchlightSim::start(arena.clone(), config.clone());
+            run(&mut sim, &script(300, &pulls))
+        };
+
+        let first = fight();
+        let second = fight();
+
+        assert_eq!(first, second);
+        let is_hit = |fb: &Feedback| matches!(fb, Feedback::Hit { .. });
+        let landed: Vec<Vec3> = first
+            .iter()
+            .flatten()
+            .filter_map(|fb| match fb {
+                Feedback::Hit { point, .. } => Some(*point),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            landed.len() >= 5,
+            "the player's rounds hit {} times",
+            landed.len()
+        );
+        assert!(
+            landed
+                .iter()
+                .all(|point| point.is_finite() && point.length() > 1.0),
+            "{landed:?}"
+        );
+        assert!(
+            first
+                .iter()
+                .all(|tick| !(tick.contains(&Feedback::Fired) && tick.iter().any(is_hit))),
+            "a round landed on the tick it was fired"
+        );
+        assert!(count(&first, enemy_fired) > 0, "the enemies never fired");
     }
 }
 
@@ -4784,7 +5167,7 @@ mod grade_tests {
     use moho_physics::CharacterCommand;
 
     use super::*;
-    use crate::test_support::{DT, arena_with, mag, rifle_from, test_config};
+    use crate::test_support::{DT, arena_with, mag, rifle_from, run_until_settled, test_config};
 
     const ENEMY_SPAWN: Vec3 = Vec3::new(0.0, 0.0, 10.0);
     const TOWARD_PLAYER: Vec3 = Vec3::new(0.0, 0.0, 6.0);
@@ -5420,7 +5803,7 @@ mod grade_tests {
         for _ in 0..3 {
             let at = enemy_at(&sim, 0);
             let shot = fire_past(&sim, at, NEAR);
-            tick_with(&mut sim, &shot);
+            run_until_settled(&mut sim, &[shot]);
             near_misses_after_shot.push(enemy_target(&sim, 0).near_misses);
             idle_for(&mut sim, 10);
         }
@@ -5435,14 +5818,14 @@ mod grade_tests {
         let mut sim = cover_duel(Grade::Professional, &[LOW_WALL, beside]);
 
         let shot = fire_wide(&sim, NEAR);
-        tick_with(&mut sim, &shot);
+        run_until_settled(&mut sim, &[shot]);
         let player = sim.player();
         let strike = resolve_shot(
             &sim.world,
             ShotRay {
                 origin: player.eye_position(),
                 direction: Vec3::new(player.yaw.sin(), 0.0, player.yaw.cos()),
-                range: sim.range,
+                range: 100.0,
                 ignore: Some(sim.player),
             },
         )
@@ -5500,5 +5883,118 @@ mod grade_tests {
             "a 5 m radius did not count a shot 4 m wide"
         );
         assert_eq!(ignored_at, None, "a 0.5 m radius counted a shot 1 m wide");
+    }
+
+    /// A sim with the player at `player` and one enemy of `grade` at `enemy` that stands still
+    /// and sees nothing, so only the player's rounds act on it.
+    fn passive_enemy(
+        player: Vec3,
+        enemy: Vec3,
+        grade: Grade,
+        mut config: SimConfig,
+    ) -> SearchlightSim {
+        config.enemy.sight_range = 0.5;
+        let arena = arena_with(&[], player, &[enemy], &[Vec3::new(0.0, 0.0, 25.0)]);
+        let mut sim = SearchlightSim::with_start(arena, config, Start::Empty);
+        sim.spawn_enemy(0, grade).expect("the marker is free");
+        sim
+    }
+
+    #[test]
+    fn a_round_passing_a_veteran_60_m_away_puts_it_under_fire_on_the_passing_tick() {
+        let enemy = Vec3::new(0.0, 0.0, 29.7);
+        let mut sim = passive_enemy(
+            Vec3::new(0.0, 0.0, -29.7),
+            enemy,
+            Grade::Veteran,
+            cover_config(),
+        );
+        let shot = fire_past(&sim, enemy, NEAR);
+
+        sim.tick(&shot, DT);
+        let mut under_fire = vec![enemy_target(&sim, 0).under_fire.is_some()];
+        for _ in 0..9 {
+            sim.tick(&SearchlightCommand::default(), DT);
+            under_fire.push(enemy_target(&sim, 0).under_fire.is_some());
+        }
+
+        let passing = under_fire.iter().position(|&flag| flag);
+        let passing = passing.unwrap_or_else(|| panic!("the round never put it under fire"));
+        assert!(
+            !under_fire[0],
+            "the veteran was put under fire when the shot was fired"
+        );
+        assert!(
+            (2..=6).contains(&passing),
+            "59.4 m at 940 m/s is about 4 ticks, it was put under fire on tick {passing}"
+        );
+        assert_eq!(
+            under_fire.iter().filter(|&&flag| flag).count(),
+            1,
+            "{under_fire:?}"
+        );
+    }
+
+    #[test]
+    fn a_round_near_missing_one_enemy_over_two_steps_counts_once() {
+        // The first step of the round ends about 15.4 m out, where the enemy stands 1 m to the
+        // side, so the segments before and after that point both pass within the radius.
+        let mut sim = passive_enemy(
+            Vec3::ZERO,
+            Vec3::new(1.0, 0.0, 15.4),
+            Grade::Experienced,
+            cover_config(),
+        );
+        let straight = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&straight, DT);
+        let after_firing = sim.rounds_in_flight();
+        run_until_settled(&mut sim, &[]);
+
+        assert_eq!(after_firing, 1);
+        assert_eq!(
+            enemy_target(&sim, 0).near_misses,
+            1,
+            "two segments within the radius are one near miss"
+        );
+    }
+
+    #[test]
+    fn a_round_fired_down_never_hits_the_shooter() {
+        let mut config = cover_config();
+        config.enemy.near_miss_radius = 1.2;
+        let mut sim = passive_enemy(Vec3::ZERO, Vec3::new(1.1, 0.0, 0.0), Grade::Novice, config);
+        let health = sim.player_body().health();
+        let straight_down = SearchlightCommand {
+            movement: CharacterCommand {
+                pitch_delta: -10.0,
+                ..CharacterCommand::default()
+            },
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+
+        sim.tick(&straight_down, DT);
+        let after_firing = sim.rounds_in_flight();
+        let ticks = run_until_settled(&mut sim, &[]);
+
+        assert_eq!(after_firing, 1);
+        assert_eq!(sim.rounds_in_flight(), 0);
+        assert_eq!(sim.player_body().health(), health);
+        assert!(
+            !ticks
+                .iter()
+                .flatten()
+                .any(|fb| matches!(fb, Feedback::Hit { .. } | Feedback::PlayerHit { .. })),
+            "{ticks:?}"
+        );
+        assert_eq!(
+            enemy_target(&sim, 0).near_misses,
+            1,
+            "the round ran on down past its shooter to the floor beside the enemy"
+        );
     }
 }

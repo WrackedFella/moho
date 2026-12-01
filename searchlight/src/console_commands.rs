@@ -6,22 +6,42 @@ use std::collections::BTreeMap;
 use moho_input::bindings::BindingWarning;
 use moho_ui_shell::Console;
 use moho_ui_shell::console::registry::{CommandSpec, ParseFn};
-use searchlight_rules::Grade;
+use searchlight_rules::{Grade, GravityScale};
 
 use crate::arena::LevelMode;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ConsoleCommand {
     GodMode(GodModeArg),
     Fullscreen,
     /// Force the grade of new enemies, or with `None` clear the force.
     ForceGrade(Option<Grade>),
+    /// Turn Simple, the hitscan shot, on or off.
+    Simple(SimpleArg),
+    /// Scale the gravity that pulls the player's rounds.
+    RoundGravity(GravityScale),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GodModeArg {
     Toggle,
     Set(bool),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SimpleArg {
+    Toggle,
+    Set(bool),
+}
+
+/// Parses `simple [0|1]`; no argument toggles.
+pub fn parse_simple(_args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    Err("simple is not built".to_owned())
+}
+
+/// Parses `round_gravity <scale>`; the scale is not negative and at most 1000.
+pub fn parse_round_gravity(_args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    Err("round_gravity is not built".to_owned())
 }
 
 /// Parses `tgm [0|1]`; no argument toggles.
@@ -111,6 +131,22 @@ fn console_with_grade(
             parse: parse_grade,
         })
         .expect("\"grade\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "simple".to_owned(),
+            usage: "simple [0|1]".to_owned(),
+            help: "toggle hitscan shots".to_owned(),
+            parse: parse_simple,
+        })
+        .expect("\"simple\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "round_gravity".to_owned(),
+            usage: "round_gravity <scale>".to_owned(),
+            help: "scale the gravity on rounds".to_owned(),
+            parse: parse_round_gravity,
+        })
+        .expect("\"round_gravity\" is not an engine command and is registered once");
     (console, warnings)
 }
 
@@ -320,6 +356,104 @@ mod tests {
         let lines = printed(&console);
         let expected = format!("  {GRADE_USAGE} - force the grade of new enemies");
         assert!(lines.contains(&expected), "{lines:?}");
+    }
+
+    #[test]
+    fn simple_toggles_and_sets() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("simple");
+        let toggled = (console.take_commands(), last_line(&console));
+        console.submit("simple 1");
+        let on = (console.take_commands(), last_line(&console));
+        console.submit("simple 0");
+        let off = (console.take_commands(), last_line(&console));
+
+        assert_eq!(
+            toggled,
+            (
+                vec![ConsoleCommand::Simple(SimpleArg::Toggle)],
+                "> simple".to_owned()
+            )
+        );
+        assert_eq!(
+            on,
+            (
+                vec![ConsoleCommand::Simple(SimpleArg::Set(true))],
+                "Simple: on".to_owned()
+            )
+        );
+        assert_eq!(
+            off,
+            (
+                vec![ConsoleCommand::Simple(SimpleArg::Set(false))],
+                "Simple: off".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn simple_refuses_an_unusable_argument_and_queues_nothing() {
+        for line in [
+            "simple 2",
+            "simple on",
+            "simple 1 0",
+            "simple 01",
+            "simple -1",
+        ] {
+            let (mut console, _) = console(&BTreeMap::new());
+
+            console.submit(line);
+
+            assert!(console.take_commands().is_empty(), "{line}");
+            let reply = last_line(&console);
+            assert!(reply.contains("simple [0|1]"), "{line}: {reply:?}");
+            assert!(!reply.starts_with("Simple"), "{line}: {reply:?}");
+        }
+    }
+
+    #[test]
+    fn round_gravity_sets_a_valid_scale() {
+        for text in ["0", "0.5", "1", "30", "1000"] {
+            let (mut console, _) = console(&BTreeMap::new());
+            let scale = GravityScale::new(text.parse().unwrap()).expect("a valid scale");
+
+            console.submit(&format!("round_gravity {text}"));
+
+            assert_eq!(
+                console.take_commands(),
+                vec![ConsoleCommand::RoundGravity(scale)],
+                "{text}"
+            );
+            let reply = last_line(&console);
+            assert!(reply.contains(text), "{text}: {reply:?}");
+            assert!(
+                reply.to_lowercase().starts_with("round gravity"),
+                "{text}: {reply:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn round_gravity_refuses_negative_and_non_numeric_values() {
+        for line in [
+            "round_gravity",
+            "round_gravity -1",
+            "round_gravity abc",
+            "round_gravity 1000.5",
+            "round_gravity 1001",
+            "round_gravity inf",
+            "round_gravity NaN",
+            "round_gravity 1 2",
+        ] {
+            let (mut console, _) = console(&BTreeMap::new());
+
+            console.submit(line);
+
+            assert!(console.take_commands().is_empty(), "{line}");
+            let reply = last_line(&console);
+            assert!(reply.contains("round_gravity <scale>"), "{line}: {reply:?}");
+        }
     }
 
     #[test]
