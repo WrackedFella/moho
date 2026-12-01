@@ -112,8 +112,11 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 }
 
 /// The prompt for a usable object: the use `key` and the words for `action`.
-pub fn use_prompt(_key: &str, _action: ControlAction) -> String {
-    String::new()
+pub fn use_prompt(key: &str, action: ControlAction) -> String {
+    let words = match action {
+        ControlAction::NextWave => "Next wave",
+    };
+    format!("[{key}] {words}")
 }
 
 /// A translucent rectangle in screen pixels, colour as straight RGBA.
