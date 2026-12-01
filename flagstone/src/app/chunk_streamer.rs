@@ -29,7 +29,7 @@ pub struct ChunkStreamer {
     terrain_config: TerrainConfig,
     streaming_config: StreamingConfig,
     world_name: String,
-    /// Directory the world's chunk files live under: `<saves_dir>/<world>/chunks`.
+    /// Saves directory; chunk files go to `<saves_dir>/<world>/chunks`.
     saves_dir: std::path::PathBuf,
     last_player_chunk_xz: (i32, i32),
 }
