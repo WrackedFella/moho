@@ -1207,6 +1207,83 @@ mod tests {
     }
 
     #[test]
+    fn the_rest_slope_decides_at_any_gravity() {
+        let rows = [(4.9f32, true), (5.5, false)];
+
+        for (degrees, rests) in rows {
+            let mut world = slope_world(degrees);
+            world.set_gravity(9.0);
+            let spawn = lying_on_slope(capsule_shape(), CAPSULE_RADIUS, degrees);
+            let id = world.spawn_loose(&spawn);
+
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            let moved = (state.position - spawn.position).length();
+            if rests {
+                assert!(moved < 0.02, "on {degrees} degrees moved {moved} m");
+                assert!(state.asleep, "on {degrees} degrees is awake");
+            } else {
+                assert!(moved > 1.0, "on {degrees} degrees moved only {moved} m");
+            }
+        }
+    }
+
+    #[test]
+    fn zero_gravity_means_no_brake() {
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        braked.set_gravity(0.0);
+        free.set_gravity(0.0);
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&rolling_capsule(0.0));
+        let free_id = free.spawn_loose(&rolling_capsule(0.0));
+
+        for tick in 1..=60 {
+            braked.step(DT);
+            free.step(DT);
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert!(
+                bits(&a)
+                    .iter()
+                    .all(|float| f32::from_bits(*float).is_finite()),
+                "tick {tick}: non-finite state {a:?}"
+            );
+            assert_eq!(bits(&a), bits(&b), "tick {tick}: {a:?} vs {b:?}");
+        }
+
+        let state = read(&braked, braked_id);
+        assert!(
+            state.linear_velocity.length() > 1.9,
+            "nothing slows it in zero gravity, {state:?}"
+        );
+    }
+
+    #[test]
+    fn a_capsule_on_a_resting_box_is_braked_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1, 0.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(0.5, 0.1, 0.5)), 5.0)
+        });
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, 0.2 + CAPSULE_RADIUS, 0.0),
+            rotation: lying(),
+            linear_velocity: Vec3::new(0.0, 0.0, 0.1),
+            angular_velocity: Vec3::new(0.1 / CAPSULE_RADIUS, 0.0, 0.0),
+            ..LooseSpawn::new(capsule_shape(), 0.2)
+        };
+        let id = world.spawn_loose(&spawn);
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        let moved = (state.position - spawn.position).length();
+        assert!(moved < 0.02, "it rolled {moved} m on the box, {state:?}");
+        assert!(state.asleep, "it sleeps on the box, {state:?}");
+    }
+
+    #[test]
     fn the_rest_slope_is_game_data() {
         let mut steep = slope_world(8.0);
         steep.set_rest_slope(10.0f32.to_radians());
@@ -1269,40 +1346,70 @@ mod tests {
 
     #[test]
     fn the_brake_never_touches_vertical_velocity() {
-        let shapes = [
-            ("box", cube(0.05), Quat::IDENTITY),
-            ("capsule", capsule_shape(), lying()),
+        let slope = 3.0f32;
+        let angle = slope.to_radians();
+        let downhill = Vec3::new(0.0, -angle.sin(), -angle.cos());
+        let bouncing = |shape, rotation| LooseSpawn {
+            restitution: 0.8,
+            position: Vec3::new(0.0, 1.0, 0.0),
+            rotation,
+            ..LooseSpawn::new(shape, 0.2)
+        };
+        let rows = [
+            ("box", 0.0, false, bouncing(cube(0.05), Quat::IDENTITY)),
+            ("capsule", 0.0, false, bouncing(capsule_shape(), lying())),
+            (
+                "capsule rolling down 3 degrees",
+                slope,
+                true,
+                LooseSpawn {
+                    linear_velocity: downhill * 2.0,
+                    angular_velocity: Vec3::new(-2.0 / CAPSULE_RADIUS, 0.0, 0.0),
+                    ..lying_on_slope(capsule_shape(), CAPSULE_RADIUS, slope)
+                },
+            ),
         ];
 
-        for (name, shape, rotation) in shapes {
-            let spawn = LooseSpawn {
-                restitution: 0.8,
-                position: Vec3::new(0.0, 1.0, 0.0),
-                rotation,
-                ..LooseSpawn::new(shape, 0.2)
-            };
-            let mut braked = world_with_floor(&floor_mesh(0.0));
-            let mut free = world_with_floor(&floor_mesh(0.0));
+        for (name, degrees, brake_fires, spawn) in rows {
+            let mut braked = slope_world(degrees);
+            let mut free = slope_world(degrees);
             free.set_rest_slope(0.0);
             let braked_id = braked.spawn_loose(&spawn);
             let free_id = free.spawn_loose(&spawn);
             let mut highest_bounce = 0.0f32;
+            let mut fired = false;
 
             for tick in 1..=90 {
                 braked.step(DT);
                 free.step(DT);
-                let (a, b) = (
-                    read(&braked, braked_id).linear_velocity.y,
-                    read(&free, free_id).linear_velocity.y,
+                let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+                assert_eq!(
+                    a.linear_velocity.y.to_bits(),
+                    b.linear_velocity.y.to_bits(),
+                    "{name} tick {tick}: {} vs {}",
+                    a.linear_velocity.y,
+                    b.linear_velocity.y
                 );
-                assert_eq!(a.to_bits(), b.to_bits(), "{name} tick {tick}: {a} vs {b}");
-                highest_bounce = highest_bounce.max(a);
+                highest_bounce = highest_bounce.max(a.linear_velocity.y);
+                if a.linear_velocity.x.to_bits() != b.linear_velocity.x.to_bits()
+                    || a.linear_velocity.z.to_bits() != b.linear_velocity.z.to_bits()
+                {
+                    fired = true;
+                    break;
+                }
             }
 
-            assert!(
-                highest_bounce > 0.5,
-                "{name} bounced, up to {highest_bounce}"
-            );
+            if brake_fires {
+                assert!(
+                    fired,
+                    "{name}: the brake never changed the horizontal velocity"
+                );
+            } else {
+                assert!(
+                    highest_bounce > 0.5,
+                    "{name} bounced, up to {highest_bounce}"
+                );
+            }
         }
     }
 
@@ -1335,6 +1442,25 @@ mod tests {
         }
     }
 
+    /// Distance, m, of every contact point between a loose body and static geometry; positive
+    /// means a predicted contact that does not touch yet.
+    fn floor_contact_gaps(world: &PhysicsWorld) -> Vec<f32> {
+        world
+            .narrow_phase
+            .contact_pairs()
+            .filter(|pair| {
+                let parented = [pair.collider1, pair.collider2]
+                    .iter()
+                    .filter(|handle| world.collider_set[**handle].parent().is_some())
+                    .count();
+                parented == 1
+            })
+            .flat_map(|pair| pair.manifolds().iter())
+            .flat_map(|manifold| manifold.points.iter())
+            .map(|point| point.dist)
+            .collect()
+    }
+
     #[test]
     fn a_shape_just_above_the_floor_is_not_braked() {
         let mut braked = world_with_floor(&floor_mesh(0.0));
@@ -1346,6 +1472,11 @@ mod tests {
         run(&mut braked, 2);
         run(&mut free, 2);
 
+        let gaps = floor_contact_gaps(&braked);
+        assert!(
+            !gaps.is_empty() && gaps.iter().all(|gap| *gap > 0.0),
+            "the capsule is held in a predicted, not touching, contact: {gaps:?}"
+        );
         let (a, b) = (read(&braked, braked_id), read(&free, free_id));
         assert_eq!(bits(&a), bits(&b), "{a:?} vs {b:?}");
     }
