@@ -15,6 +15,8 @@ pub struct Renderer<'a> {
     config: wgpu::SurfaceConfiguration,
     present_modes: Vec<wgpu::PresentMode>,
     pipeline: wgpu::RenderPipeline,
+    /// The main pipeline with clockwise front faces, for the planar passes.
+    mirrored_pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     camera_bind_group_layout: wgpu::BindGroupLayout,
@@ -64,6 +66,11 @@ pub struct Renderer<'a> {
     metered_log2: Option<f32>,
     last_submit: Option<std::time::Instant>,
     skinning: crate::skinning::Skinning,
+    planar: crate::planar::PlanarSystem,
+    /// This frame's main camera, from `begin_frame`; the planar cameras derive from it.
+    frame_view: Option<crate::planar::FrameView>,
+    /// This frame's reflective planes, in id order.
+    pending_planes: Vec<moho_render_api::ReflectivePlane>,
 }
 
 impl<'a> Renderer<'a> {
@@ -140,6 +147,17 @@ impl<'a> Renderer<'a> {
             &device_setup.queue,
             pipeline_setup.texture_bind_group_layout().clone(),
         );
+        let planar = crate::planar::PlanarSystem::new(
+            &device_setup.device,
+            &device_setup.queue,
+            pipeline_setup.camera_bind_group_layout(),
+            crate::planar::SharedCameraBuffers {
+                material: &resources.material_buffer,
+                lighting: &resources.lighting_buffer,
+                dynamic_lights: &dynamic_lights_buffer,
+            },
+            (device_setup.config.width, device_setup.config.height),
+        );
 
         let mut renderer = Self {
             window,
@@ -149,6 +167,7 @@ impl<'a> Renderer<'a> {
             config: device_setup.config,
             present_modes: device_setup.present_modes,
             pipeline: pipeline_setup.main_pipeline().clone(),
+            mirrored_pipeline: pipeline_setup.mirrored_main_pipeline().clone(),
             camera_buffer: resources.camera_buffer,
             camera_bind_group: resources.camera_bind_group,
             camera_bind_group_layout: pipeline_setup.camera_bind_group_layout().clone(),
@@ -194,6 +213,9 @@ impl<'a> Renderer<'a> {
             metered_log2: None,
             last_submit: None,
             skinning,
+            planar,
+            frame_view: None,
+            pending_planes: Vec::new(),
         };
 
         // Recreate camera bind group with SSAO textures if available
@@ -284,6 +306,15 @@ impl<'a> Renderer<'a> {
                 contents: bytes,
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
+        self.planar.rebind_cameras(
+            &self.device,
+            &self.camera_bind_group_layout,
+            crate::planar::SharedCameraBuffers {
+                material: &mat_buf,
+                lighting: &self.lighting_buffer,
+                dynamic_lights: &self.dynamic_lights_buffer,
+            },
+        );
         self.material_buffer = Some(mat_buf);
         self.recreate_camera_bind_group();
     }
@@ -318,6 +349,7 @@ impl<'a> Renderer<'a> {
             .rebind(&self.device, &self.hdr_target, self.bloom.output());
         self.exposure_pass
             .rebind(&self.device, self.hdr_target.view());
+        self.planar.resize(&self.device, (width, height));
 
         if let Some(ssao) = &mut self.ssao {
             ssao.resize(&self.device, width, height);
@@ -550,8 +582,9 @@ impl<'a> Renderer<'a> {
         self.instance_buffer.as_ref()
     }
 
-    /// Begin a new frame: uploads the camera, culls/updates dynamic lights,
-    /// updates shadow matrices, and acquires the swapchain surface texture.
+    /// Begin a new frame: uploads the camera, updates shadow matrices, and acquires the
+    /// swapchain surface texture. Dynamic lights are culled in `submit_frame`, once the
+    /// frame's mirrors are known.
     pub fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), crate::FrameError> {
         let aspect = surface_aspect(self.config.width, self.config.height);
         let view_mat = camera.view;
@@ -573,14 +606,12 @@ impl<'a> Renderer<'a> {
             ssao.update_camera(&self.queue, &inv_proj_array);
         }
 
-        let view_proj = proj_mat * view_mat;
-        self.light_manager.cull_lights(&[view_proj]);
-        self.light_manager.update_gpu_data();
-        self.queue.write_buffer(
-            &self.dynamic_lights_buffer,
-            0,
-            bytemuck::bytes_of(self.light_manager.gpu_data()),
-        );
+        self.frame_view = Some(crate::planar::FrameView {
+            view: view_mat,
+            proj: proj_mat,
+            eye: cam_pos,
+            cut,
+        });
 
         crate::render_ops::shadow_ops::update_shadow_matrices(
             &mut self.shadow,
@@ -847,6 +878,37 @@ impl<'a> Renderer<'a> {
         self.pending_fill_count = fills.len();
     }
 
+    /// Store this frame's reflective planes for `submit_frame` to pick mirrors from.
+    pub fn enqueue_reflective_planes(&mut self, planes: &[moho_render_api::ReflectivePlane]) {
+        self.pending_planes.clear();
+        self.pending_planes.extend_from_slice(planes);
+    }
+
+    /// Set the mirror detail: 0 Off, 1 Half resolution, 2 Full; any other value gives Full.
+    pub fn set_mirror_quality(&mut self, quality: u8) {
+        self.planar.set_quality(&self.device, quality);
+    }
+
+    /// Pick this frame's mirrors, write their cameras, then cull the dynamic lights against
+    /// the main view and every planar one and upload them once.
+    fn prepare_mirrors_and_lights(&mut self) {
+        let Some(frame) = self.frame_view else {
+            return;
+        };
+        let mut view_projs = vec![frame.proj * frame.view];
+        view_projs.extend(
+            self.planar
+                .prepare(&self.queue, &self.pending_planes, &frame),
+        );
+        self.light_manager.cull_lights(&view_projs);
+        self.light_manager.update_gpu_data();
+        self.queue.write_buffer(
+            &self.dynamic_lights_buffer,
+            0,
+            bytemuck::bytes_of(self.light_manager.gpu_data()),
+        );
+    }
+
     /// Set the provider of UI paint data; `None` clears it.
     pub fn set_ui_source(&mut self, source: Option<crate::UiSource>) {
         self.ui_source = source;
@@ -869,10 +931,10 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Flush all queued draws (shadow passes, main pass into the HDR target, luminance
-    /// histogram, bloom chain, tone-map pass, markers, SSAO, UI) and present
-    /// the frame. No-op if `begin_frame` wasn't called or didn't acquire a
-    /// surface texture.
+    /// Flush all queued draws (shadow passes, planar reflection passes, main pass into the
+    /// HDR target, mirror surfaces, luminance histogram, bloom chain, tone-map pass,
+    /// markers, SSAO, UI) and present the frame. No-op if `begin_frame` wasn't called or
+    /// didn't acquire a surface texture.
     pub fn submit_frame(&mut self) {
         if self.pending_frame_view.is_none() {
             return;
@@ -885,6 +947,7 @@ impl<'a> Renderer<'a> {
         self.last_submit = Some(now);
         self.adapt_exposure(dt);
         self.write_tone_map_params();
+        self.prepare_mirrors_and_lights();
 
         let mut encoder = self
             .device
@@ -922,6 +985,24 @@ impl<'a> Renderer<'a> {
             arena,
         );
 
+        crate::render_ops::planar_pass_ops::render_planar_passes(
+            &mut encoder,
+            self.planar.pass_targets(),
+            &self.mirrored_pipeline,
+            &crate::render_ops::planar_pass_ops::SceneDraws {
+                skybox_pipeline: &self.skybox_pipeline,
+                skybox_vertex_buffer: &self.skybox_vertex_buffer,
+                skybox_vertex_count: self.skybox_vertex_count,
+                shadow: &self.shadow,
+                instance_buffer: ibuf,
+                pending_draws: &self.pending_draws,
+                textures: &self.textures,
+                mesh_table: &self.mesh_table,
+                offsets: &offsets,
+                arena,
+            },
+        );
+
         crate::render_ops::main_pass_ops::render_main_pass(
             &mut encoder,
             self.hdr_target.view(),
@@ -938,6 +1019,12 @@ impl<'a> Renderer<'a> {
             &self.mesh_table,
             &offsets,
             arena,
+        );
+
+        self.planar.render_surfaces(
+            &mut encoder,
+            [self.hdr_target.view(), &self.depth_texture_view],
+            &self.camera_bind_group,
         );
 
         if self.metering() {
@@ -988,6 +1075,9 @@ impl<'a> Renderer<'a> {
         self.skinning.end_frame();
         self.pending_markers.clear();
         self.pending_fill_count = 0;
+        self.pending_planes.clear();
+        self.planar.end_frame();
+        self.frame_view = None;
     }
 }
 
