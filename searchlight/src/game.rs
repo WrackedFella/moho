@@ -13022,6 +13022,122 @@ mod tests {
     }
 
     #[test]
+    fn a_leaning_observer_view_stands_at_the_orbit_eye_with_the_first_person_roll() {
+        let (mut game, _) = observer_game(&[]);
+        let (mut control, _) = observer_game(&[]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut control_clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        settle(&mut control, &mut control_clock);
+        let lean = SearchlightCommand {
+            lean: Some(LeanSide::Right),
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &lean);
+            tick_with(&mut control, &mut control_clock, &lean);
+        }
+        assert!(game.sim().player_lean().amount() > 0.99);
+        let (mut renderer, mut first_person) = (HeldRenderer::default(), HeldRenderer::default());
+        held_frame(&mut control, &mut first_person, 1.0);
+        let pivot = camera_eye(&first_person);
+        let (first_view, _, _) = first_person.camera.expect("a frame began");
+
+        run_observer(&mut game);
+        held_frame(&mut game, &mut renderer, 1.0);
+
+        let (view, _, eye) = renderer.camera.expect("a frame began");
+        let placed_at = view.inverse().w_axis.truncate();
+        assert!(placed_at.abs_diff_eq(eye, 1e-4), "{placed_at:?} vs {eye:?}");
+        assert!((eye.distance(pivot) - 3.0).abs() < 1e-3, "{eye:?}");
+        assert!(camera_forward(&renderer).abs_diff_eq(camera_forward(&first_person), 1e-4));
+        let up = |view: Mat4| view.inverse().transform_vector3(Vec3::Y);
+        assert!(
+            (up(first_view).x).abs() > 0.05,
+            "the lean rolls the first-person view"
+        );
+        assert!(up(view).abs_diff_eq(up(first_view), 1e-4), "the same roll");
+    }
+
+    /// Whether each skinned draw of the frame is the observer's full body (at the unpinned
+    /// root) and not the first-person body, as `(full body draws, other draws)`.
+    fn body_sets(game: &SearchlightGame, renderer: &HeldRenderer) -> (usize, usize) {
+        let root = unpinned_root(game, renderer);
+        let full = renderer
+            .skinned
+            .iter()
+            .filter(|draw| placement(&draw.instance).abs_diff_eq(root, 1e-3))
+            .count();
+        (full, renderer.skinned.len() - full)
+    }
+
+    #[test]
+    fn toggling_the_observer_across_frames_places_exactly_one_body_set_per_frame() {
+        let (mut game, models) = observer_game(&[]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        let meshes = skinned_meshes_of(&models.full_body);
+        let mut renderer = HeldRenderer::default();
+
+        for (frame, observing) in [false, true, true, false, true, false]
+            .into_iter()
+            .enumerate()
+        {
+            if frame > 0 && observing != (body_sets(&game, &renderer).0 > 0) {
+                run_observer(&mut game);
+            }
+            held_frame(&mut game, &mut renderer, 1.0);
+
+            let (full, other) = body_sets(&game, &renderer);
+            let expected = if observing { (meshes, 0) } else { (0, meshes) };
+            assert_eq!((full, other), expected, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn an_observer_view_of_a_dead_or_crouched_player_draws_one_body_and_does_not_panic() {
+        let (mut crouched, models) = observer_game(&[]);
+        let (mut dead, _) = observer_game(&[]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut crouched, &mut clock);
+        settle(&mut dead, &mut clock);
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut crouched, &mut clock, &crouch);
+        for _ in 0..90 {
+            tick_with(&mut crouched, &mut clock, &SearchlightCommand::default());
+        }
+        assert!(!crouched.sim().is_standing());
+        dead.mode.sim_mut().kill_player();
+        assert!(dead.sim().player_body().is_dead());
+        let meshes = skinned_meshes_of(&models.full_body);
+
+        for (name, game) in [("crouched", &mut crouched), ("dead", &mut dead)] {
+            let mut renderer = HeldRenderer::default();
+            held_frame(game, &mut renderer, 1.0);
+            let first_person = renderer.skinned.len();
+            run_observer(game);
+            held_frame(game, &mut renderer, 1.0);
+
+            let (full, other) = body_sets(game, &renderer);
+            assert_eq!(
+                (full, other),
+                (meshes, 0),
+                "{name}: the observer draws the full body only (first person drew {first_person})"
+            );
+            run_observer(game);
+            held_frame(game, &mut renderer, 1.0);
+            assert_eq!(
+                body_sets(game, &renderer).0,
+                0,
+                "{name}: back in first person"
+            );
+        }
+    }
+
+    #[test]
     fn running_observer_again_restores_the_first_person_camera_and_body() {
         let (mut game, models) = observer_game(&[]);
         let (mut control, _) = observer_game(&[]);
