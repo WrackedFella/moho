@@ -1572,6 +1572,63 @@ mod tests {
     }
 
     #[test]
+    fn a_tilted_capsule_loses_exactly_the_brake_along_its_travel_direction() {
+        let LooseShape::Capsule {
+            half_height,
+            radius,
+        } = CAPSULE
+        else {
+            unreachable!("CAPSULE is a capsule");
+        };
+        let decel = 18.0 * DEFAULT_REST_SLOPE.tan() * DT;
+
+        for degrees in [45.0f32, 60.0] {
+            let tilt = degrees.to_radians();
+            let rotation = Quat::from_rotation_z(tilt);
+            let travel = (rotation * Vec3::Y).cross(Vec3::Y).normalize();
+            let spawn = LooseSpawn {
+                position: Vec3::new(0.0, half_height * tilt.cos() + radius - 0.001, 0.0),
+                rotation,
+                linear_velocity: travel,
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            };
+            let mut braked = world_with_floor(&floor_mesh(0.0));
+            let mut free = world_with_floor(&floor_mesh(0.0));
+            free.set_rest_slope(0.0);
+            let braked_id = braked.spawn_loose(&spawn);
+            let free_id = free.spawn_loose(&spawn);
+
+            run(&mut braked, 1);
+            run(&mut free, 1);
+
+            let lost = (read(&free, free_id).linear_velocity
+                - read(&braked, braked_id).linear_velocity)
+                .dot(travel);
+            assert!(
+                (lost - decel).abs() <= 1e-4,
+                "{degrees} degrees: the brake removed {lost} m/s, expected {decel}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_body_that_is_the_first_collider_of_its_contact_is_still_braked() {
+        let mut world = PhysicsWorld::new();
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+
+        run(&mut world, 600);
+
+        let state = read(&world, id);
+        assert!(state.asleep, "the capsule came to rest, {state:?}");
+        let travelled = state.position.length();
+        assert!(
+            (1.0..=1.5).contains(&travelled),
+            "it stopped within 1.5 m after rolling about 1 m, {state:?}"
+        );
+    }
+
+    #[test]
     fn a_sliding_box_is_not_braked() {
         let mut braked = world_with_floor(&floor_mesh(0.0));
         let mut free = world_with_floor(&floor_mesh(0.0));
