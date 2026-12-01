@@ -1501,6 +1501,64 @@ mod tests {
     }
 
     #[test]
+    fn a_capsule_spawned_before_the_box_under_it_still_comes_to_rest_on_it() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let capsule = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.2 + CAPSULE_RADIUS, -0.3),
+            rotation: Quat::from_rotation_z(-FRAC_PI_2),
+            linear_velocity: Vec3::new(0.0, 0.0, 1.0),
+            angular_velocity: Vec3::new(1.0 / CAPSULE_RADIUS, 0.0, 0.0),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        let slab = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1, 0.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(0.5, 0.1, 0.5)), 5.0)
+        });
+
+        run(&mut world, 300);
+
+        let (on, under) = (read(&world, capsule), read(&world, slab));
+        assert!(on.asleep && under.asleep, "both rest, {on:?} {under:?}");
+        assert!(
+            on.position.z.abs() < 0.5 && (on.position.y - (0.2 + CAPSULE_RADIUS)).abs() <= 0.003,
+            "the capsule rests on the box top, {on:?}"
+        );
+    }
+
+    #[test]
+    fn a_braked_roller_keeps_rolling_without_slipping() {
+        for (name, shape, radius) in [
+            ("capsule", CAPSULE, CAPSULE_RADIUS),
+            ("cylinder", CYLINDER, CYLINDER_RADIUS),
+        ] {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, radius, 0.0),
+                rotation: Quat::from_rotation_z(-FRAC_PI_2),
+                linear_velocity: Vec3::new(0.0, 0.0, 2.0),
+                angular_velocity: Vec3::new(2.0 / radius, 0.0, 0.0),
+                ..LooseSpawn::new(shape, 0.2)
+            });
+
+            for tick in 1..=40 {
+                world.step(DT);
+
+                let state = read(&world, id);
+                let speed = state.linear_velocity.z;
+                let surface = state.angular_velocity.x * radius;
+                assert!(
+                    tick < 10 || (surface - speed).abs() <= 0.15 * speed,
+                    "{name} tick {tick}: speed {speed} but spin gives {surface}"
+                );
+            }
+            assert!(
+                read(&world, id).linear_velocity.z < 1.7,
+                "{name} slowed down"
+            );
+        }
+    }
+
+    #[test]
     fn a_capsule_sliding_along_its_axis_is_not_braked() {
         let spawn = lying_capsule(0.04, 0.0);
         let mut braked = world_with_floor(&floor_mesh(0.0));
