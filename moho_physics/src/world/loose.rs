@@ -1618,8 +1618,9 @@ mod tests {
             world.set_rest_slope(slope);
             let id = world.spawn_loose(&LooseSpawn {
                 position: Vec3::new(0.0, 0.05, 0.0),
+                rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
                 linear_velocity: Vec3::new(0.0, 0.0, 2.0),
-                ..LooseSpawn::new(cube(0.05), 0.2)
+                ..LooseSpawn::new(cuboid(Vec3::new(0.05, 0.1, 0.07)), 0.2)
             });
             run(&mut world, 20);
             read(&world, id)
