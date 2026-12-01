@@ -925,6 +925,53 @@ mod tests {
     }
 
     #[test]
+    fn block_edit_events_mark_the_world_edited() {
+        let placed = WorldEvent::BlockPlaced {
+            position: flagstone_voxel::BlockPos::new(3, 70, 3),
+            material_id: 1,
+            reason: BlockChangeReason::Player,
+        };
+        let removed = WorldEvent::BlockRemoved {
+            position: flagstone_voxel::BlockPos::new(3, 70, 3),
+            old_material_id: 1,
+            reason: BlockChangeReason::Player,
+        };
+        let batch = WorldEvent::BlocksBatchModified {
+            chunk_pos: glam::IVec3::new(0, 4, 0),
+            positions: vec![flagstone_voxel::BlockPos::new(3, 70, 3)],
+            reason: BlockChangeReason::Explosion,
+        };
+
+        for (name, event) in [
+            ("BlockPlaced", placed),
+            ("BlockRemoved", removed),
+            ("BlocksBatchModified", batch),
+        ] {
+            let mut app = App::headless();
+            assert!(!app.autosave_schedule.edited, "{name}: edited at start");
+            app.event_bus.publish(event);
+
+            EventProcessor::new().process_world_events(&mut app);
+
+            assert!(app.autosave_schedule.edited, "{name} did not mark an edit");
+        }
+    }
+
+    #[test]
+    fn mesh_dirty_events_alone_do_not_mark_the_world_edited() {
+        let mut app = App::headless();
+        app.event_bus.publish(WorldEvent::ChunkMeshDirty {
+            chunk_pos: glam::IVec3::new(0, 4, 0),
+            terrain_dirty: true,
+            structure_dirty: true,
+        });
+
+        EventProcessor::new().process_world_events(&mut app);
+
+        assert!(!app.autosave_schedule.edited);
+    }
+
+    #[test]
     fn duplicate_mesh_dirty_events_mesh_a_chunk_once() {
         let chunk_pos = glam::IVec3::new(0, 4, 0);
         let meshed_collider = |dirty_flags: &[(bool, bool)]| {

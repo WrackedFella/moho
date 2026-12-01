@@ -468,6 +468,7 @@ pub(crate) mod tests {
     fn loading_a_scene_stops_drawing_the_previous_worlds_chunks() {
         let temp = tempfile::tempdir().expect("temp dir");
         let mut saved = App::headless();
+        saved.generation.last_spec = Some(flagstone_game::scene_builders::WorldSpec::default());
         saved.entities.chunks.insert(chunk_at(IVec3::new(7, 0, 7)));
         crate::app::autosave::auto_save_on_shutdown(
             &mut saved,
@@ -974,6 +975,7 @@ pub(crate) mod tests {
     fn chunk_from_scene_file_draws_without_materials() {
         let temp = tempfile::tempdir().expect("temp dir");
         let mut saved = App::headless();
+        saved.generation.last_spec = Some(flagstone_game::scene_builders::WorldSpec::default());
         saved.entities.chunks.insert(chunk_at(IVec3::new(7, 0, 7)));
         crate::app::autosave::auto_save_on_shutdown(
             &mut saved,

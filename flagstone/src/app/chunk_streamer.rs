@@ -46,6 +46,11 @@ impl ChunkStreamer {
         }
     }
 
+    /// Stub: evicted chunks are still written under the working directory.
+    pub fn with_saves_dir(self, _saves_dir: impl Into<std::path::PathBuf>) -> Self {
+        self
+    }
+
     /// Per-frame streaming update.
     ///
     /// 1. Evicts chunks beyond `unload_radius`, saving modified ones to disk.
@@ -319,6 +324,37 @@ mod tests {
                 "column {column:?} holds its terrain chunks, got {ys:?}"
             );
         }
+    }
+
+    #[test]
+    fn evicted_chunk_is_written_under_the_streamers_saves_dir() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let world = temp
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("temp dir name")
+            .to_owned();
+        let mut streamer = ChunkStreamer::new(
+            TerrainConfig::default(),
+            StreamingConfig {
+                load_radius_chunks: 0,
+                unload_radius_chunks: 1,
+                chunks_per_frame: 1,
+            },
+            world.clone(),
+        )
+        .with_saves_dir(temp.path());
+        let mut grid = VoxelGrid::new(16);
+        let far = IVec3::new(10, 4, 10);
+        grid.mutator().place(IVec3::new(165, 70, 165), 1, None);
+        assert!(grid.has_chunk(far));
+
+        let (_, evicted) = streamer.update(&mut grid, Vec3::new(8.0, 80.0, 8.0));
+
+        assert_eq!(evicted, vec![far]);
+        let file = temp.path().join(&world).join("chunks").join("10_4_10.bin");
+        assert!(file.is_file(), "no chunk file at {}", file.display());
     }
 
     #[test]

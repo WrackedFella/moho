@@ -732,6 +732,29 @@ mod tests {
     }
 
     #[test]
+    fn paused_game_does_not_advance_the_autosave_schedule() {
+        let mut app = playing_app();
+        let command = StrategyCommand::default();
+
+        for _ in 0..3 {
+            tick_app(&mut app, &command);
+        }
+        let while_playing = app.autosave_schedule.ticks_since_save;
+        for state in [GameState::Paused, GameState::Menu, GameState::ConsoleOpen] {
+            app.game_state = state;
+            for _ in 0..3 {
+                tick_app(&mut app, &command);
+            }
+        }
+
+        assert_eq!(while_playing, 3, "each playing tick counts");
+        assert_eq!(
+            app.autosave_schedule.ticks_since_save, 3,
+            "ticks outside play counted"
+        );
+    }
+
+    #[test]
     fn walking_and_jumping_end_at_the_same_position_at_30_60_and_144_fps() {
         let (at_60, highest) = drive_at(60);
 
@@ -846,6 +869,7 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp dir");
         let mut app = playing_app();
         app.saves_dir = temp.path().join("saves");
+        app.generation.last_spec = Some(flagstone_game::scene_builders::WorldSpec::default());
         (app, temp)
     }
 
