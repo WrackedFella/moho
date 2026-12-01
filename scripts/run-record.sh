@@ -32,8 +32,17 @@
 #                                           runs and tokens per model, and per step the runs
 #                                           that used it and the runs where it left nothing
 #   run-record.sh collect                   RUN-RECORD lines of recent `claude.yml` runs
-#                                           (RUN_RECORD_RUNS, default 50) -> JSONL. Logs are
-#                                           cached in RUN_RECORD_CACHE.
+#                                           (RUN_RECORD_RUNS, default 50; with
+#                                           RUN_RECORD_SINCE=<date>, every run created since,
+#                                           skipped runs left out) -> JSONL. Logs are cached
+#                                           in RUN_RECORD_CACHE.
+#   run-record.sh pulls                     PRs into the base branch (RUN_RECORD_BASE, default
+#                                           dev) updated since RUN_RECORD_SINCE, with their
+#                                           reviews -> JSON, for `outcome`
+#   run-record.sh outcome <pulls-file>      records on stdin -> the same records, each with
+#                                           `outcome`: the PR whose body closes its issue,
+#                                           the first review verdict, review rounds, and
+#                                           merged, closed or open (null: no PR)
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -249,7 +258,14 @@ digest() {
           "| Step | Runs | Left nothing | Median calls | Median context peak | Runs with a cache miss |", "|---|--:|--:|--:|--:|--:|",
           ([$g[] | .steps[]] | group_by(.step)[]
            | "| \(.[0].step) | \(length) | \(if .[0].step == "orchestrator" then "-" else map(select(.edits.files == 0)) | length end) | \(map(.calls) | median) | \(map(.meter.context_peak // empty) | median | k) | \(if any(.[]; .meter != null) then map(select((.meter.cache_misses // 0) > 0)) | length else "-" end) |"),
-          "", "Mutation: \([$g[] | select(.mutants != null)] | length) of \($g | length) runs read a result; survivors in \([$g[] | select(.mutants != null and .mutants.missed > 0)] | length).", ""
+          "", "Mutation: \([$g[] | select(.mutants != null)] | length) of \($g | length) runs read a result; survivors in \([$g[] | select(.mutants != null and .mutants.missed > 0)] | length).", "",
+          (if any($g[]; has("outcome")) then
+             ([$g | group_by(.issue)[] | last] | . as $items
+              | [.[] | .outcome | select(. != null)] as $o
+              | [$o[] | select(.first_verdict != null)] as $v
+              | "Outcome by issue (its last run): \($items | length) issues, \($o | length) with a PR, \($items | map(select(.outcome == null)) | length) without.",
+                "First review approved \($v | map(select(.first_verdict == "approve")) | length) of \($v | length); median review rounds \([$v[] | .rounds] | median // "-"); merged \($o | map(select(.state == "merged")) | length), closed unmerged \($o | map(select(.state == "closed")) | length), open \($o | map(select(.state == "open")) | length).", "")
+           else empty end)
         end'
 }
 
@@ -259,11 +275,66 @@ gha() {
     return 1
 }
 
+# Completed runs to read: the latest RUN_RECORD_RUNS, or with RUN_RECORD_SINCE every run
+# created since, page by page. Most `claude.yml` runs are skipped (an event no job takes),
+# so a fixed count of the latest runs can hold no orchestrate run at all.
+run_ids() {
+    local page=1 ids
+    if [[ -z ${RUN_RECORD_SINCE:-} ]]; then
+        gha "repos/$(repo)/actions/workflows/claude.yml/runs?per_page=${RUN_RECORD_RUNS:-50}" \
+            --jq '.workflow_runs[] | select(.status == "completed") | .id'
+        return
+    fi
+    while :; do
+        ids=$(gha "repos/$(repo)/actions/workflows/claude.yml/runs?per_page=100&page=$page&created=>=$RUN_RECORD_SINCE" \
+            --jq '.workflow_runs[] | select(.status == "completed" and .conclusion != "skipped") | .id')
+        n=$(gha "repos/$(repo)/actions/workflows/claude.yml/runs?per_page=100&page=$page&created=>=$RUN_RECORD_SINCE" --jq '.workflow_runs | length')
+        [[ -n $ids ]] && echo "$ids"
+        (( n < 100 )) && break
+        page=$((page + 1))
+    done
+}
+
+# PRs into the base branch updated since RUN_RECORD_SINCE, newest first, each with the
+# bodies of its reviews.
+pulls() {
+    local base=${RUN_RECORD_BASE:-dev} since=${RUN_RECORD_SINCE:?RUN_RECORD_SINCE} page=1 batch
+    {
+        while :; do
+            batch=$(gha "repos/$(repo)/pulls?state=all&base=$base&sort=updated&direction=desc&per_page=100&page=$page" \
+                --jq "[.[] | select(.updated_at >= \"$since\") | {number, body, state, merged_at, created_at}]")
+            jq -c '.[]' <<<"$batch"
+            (( $(jq length <<<"$batch") < 100 )) && break
+            page=$((page + 1))
+        done
+    } | while read -r pr; do
+        n=$(jq -r .number <<<"$pr")
+        reviews=$(gha "repos/$(repo)/pulls/$n/reviews?per_page=100" --jq '[.[] | {login: .user.login, body, at: .submitted_at}]')
+        jq -c --argjson r "$reviews" '. + {reviews: $r}' <<<"$pr"
+    done | jq -s .
+}
+
+# Joins each record to the PR that closes its issue. A review counts when its body opens
+# with pr-review's verdict line; rounds are its highest `Round:`.
+outcome() {
+    jq -c --slurpfile pulls "$1" '
+        def verdict: (.body // "") | capture("Verdict: (?<v>[a-z-]+)").v;
+        def round: (.body // "") | capture("Round: (?<r>[0-9]+)").r | tonumber;
+        . as $rec
+        | ([$pulls[0][] | select((.body // "") | test("(?i)(closes|fixes|resolves) #\($rec.issue)\\b"))]
+           | sort_by(.created_at) | last) as $pr
+        | . + {outcome: (if $pr == null then null else
+            ([$pr.reviews[] | select(verdict != null)] | sort_by(.at)) as $rv
+            | {pr: $pr.number,
+               first_verdict: ($rv | first | if . == null then null else verdict end),
+               rounds: ([$rv[] | round] | max),
+               state: (if $pr.merged_at != null then "merged" else $pr.state end)} end)}'
+}
+
 collect() {
     local cache=${RUN_RECORD_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/run-record} job
     mkdir -p "$cache"
-    gha "repos/$(repo)/actions/workflows/claude.yml/runs?per_page=${RUN_RECORD_RUNS:-50}" \
-        --jq '.workflow_runs[] | select(.status == "completed") | .id' |
+    run_ids |
     while read -r r; do
         [[ -n $r ]] || continue
         gha "repos/$(repo)/actions/runs/$r/jobs?per_page=100" --jq '.jobs[] | select(.name == "Orchestrate") | .id' |
@@ -281,5 +352,7 @@ case "${1:-}" in
     table) table ;;
     digest) digest ;;
     collect) collect ;;
-    *) sed -n '2,28p' "$0" >&2; exit 2 ;;
+    pulls) pulls ;;
+    outcome) outcome "${2:?pulls file}" ;;
+    *) sed -n '2,38p' "$0" >&2; exit 2 ;;
 esac

@@ -25,8 +25,26 @@ pub(crate) const CASCADE_BLEND: f32 = 0.1;
 /// How far toward the light, in metres, casters outside a cascade's sphere still land in its map.
 pub(crate) const CASTER_REACH: f32 = 500.0;
 
+/// Angular radius, in radians, of the sun and the moon as the shadow filter sees them.
+pub(crate) const DEFAULT_LIGHT_ANGULAR_RADIUS: f32 = 0.02;
+
 /// Furthest view depth, in metres, that casts or receives a cascaded shadow.
 pub const SHADOW_DISTANCE: f32 = 1000.0;
+
+/// `metres` limited to `(0, SHADOW_DISTANCE]`: the distance the cascades are fitted over.
+///
+/// A distance below [`SPLIT_NEAR`], or zero or negative, gives `SPLIT_NEAR`, where the split scheme
+/// starts; NaN gives [`SHADOW_DISTANCE`].
+pub(crate) fn clamp_shadow_distance(metres: f32) -> f32 {
+    if metres.is_nan() {
+        return SHADOW_DISTANCE;
+    }
+    metres.clamp(SPLIT_NEAR, SHADOW_DISTANCE)
+}
+
+pub(crate) const SHADOW_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const SHADOW_DEPTH_CLEAR: f32 = 1.0;
+pub(crate) const SHADOW_DEPTH_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::Less;
 
 const CSM_VERBOSE_LOGGING: bool = false;
 
@@ -68,9 +86,8 @@ pub struct ShadowSystem {
     shadow_bind_group_layout: wgpu::BindGroupLayout,
     shadow_sampler: wgpu::Sampler,
     csm_logged_once: bool,
-    /// The block uploaded last frame, kept when a frame's projection has no cascades.
-    last_block: ShadowGpu,
-    projection_warned: bool,
+    /// Furthest view depth, in metres, the cascades are fitted over.
+    shadow_distance: f32,
 }
 
 impl ShadowSystem {
@@ -111,8 +128,7 @@ impl ShadowSystem {
             shadow_bind_group_layout: shadow_bind_group_layout.clone(),
             shadow_sampler,
             csm_logged_once: false,
-            last_block: ShadowGpu::default(),
-            projection_warned: false,
+            shadow_distance: SHADOW_DISTANCE,
         })
     }
 
@@ -153,7 +169,7 @@ impl ShadowSystem {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
+            format: SHADOW_DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -181,7 +197,7 @@ impl ShadowSystem {
             .map(|i| {
                 csm_texture.create_view(&wgpu::TextureViewDescriptor {
                     label: Some(&format!("shadow-layer-{i}-view")),
-                    format: Some(wgpu::TextureFormat::Depth32Float),
+                    format: Some(SHADOW_DEPTH_FORMAT),
                     dimension: Some(wgpu::TextureViewDimension::D2),
                     aspect: wgpu::TextureAspect::DepthOnly,
                     base_mip_level: 0,
@@ -199,7 +215,7 @@ impl ShadowSystem {
         // Full-array view consumed by the fragment shader sampler
         let csm_array_view = csm_texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some("cascade-shadow-array-view"),
-            format: Some(wgpu::TextureFormat::Depth32Float),
+            format: Some(SHADOW_DEPTH_FORMAT),
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             aspect: wgpu::TextureAspect::All,
             base_mip_level: 0,
@@ -326,7 +342,6 @@ impl ShadowSystem {
             self.map_size = map_size;
             self.tier = tier;
         }
-        self.last_block = light_matrix::retier(self.last_block, self.tier);
         self.tier
     }
 
@@ -397,9 +412,9 @@ impl ShadowSystem {
                 conservative: false,
             },
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
+                format: SHADOW_DEPTH_FORMAT,
                 depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
+                depth_compare: Some(SHADOW_DEPTH_COMPARE),
                 stencil: wgpu::StencilState::default(),
                 // Enable Hardware Depth Bias (Exp 17)
                 bias: wgpu::DepthBiasState {
@@ -416,20 +431,26 @@ impl ShadowSystem {
         Ok(pipeline)
     }
 
+    /// Reach the cascades over `metres` from the camera, limited to `(0, SHADOW_DISTANCE]`.
+    pub fn set_shadow_distance(&mut self, metres: f32) {
+        self.shadow_distance = clamp_shadow_distance(metres);
+    }
+
     /// The shadow-map layers to render this frame, from `active_lights`.
     pub fn layers_to_render(&self) -> Vec<u32> {
         light_matrix::shadow_passes(&self.active_lights, self.tier)
     }
 
     /// Fit the sun's and moon's cascades to the camera and return the block to upload.
-    /// Also refreshes `active_lights`. A projection with no cascades (not a perspective one)
-    /// keeps last frame's block.
+    /// Also refreshes `active_lights`. The cascades reach the shadow distance set by
+    /// [`Self::set_shadow_distance`].
     pub fn update_cascades(
         &mut self,
         sun_dir: glam::Vec3,
         moon_dir: glam::Vec3,
         view: glam::Mat4,
-        proj: glam::Mat4,
+        lens: moho_render_api::Lens,
+        aspect: f32,
     ) -> ShadowGpu {
         // Intensities come from current_lighting (set by update_lighting), which the frame
         // processor derives from the time of day.
@@ -437,19 +458,9 @@ impl ShadowSystem {
         let moon_intensity = self.current_lighting.moon_direction[3];
         self.active_lights = light_matrix::active_shadow_lights(sun_intensity, moon_intensity);
 
-        let Some(frustum) = cascades::CameraFrustum::from_projection(proj) else {
-            if !self.projection_warned {
-                tracing::warn!(
-                    "camera projection is not a perspective one; shadows keep last frame's cascades"
-                );
-                self.projection_warned = true;
-            }
-            return self.last_block;
-        };
-
+        let frustum = cascades::CameraFrustum::from_lens(lens, aspect);
         let camera_world = view.inverse();
-        let sun_splits = cascades::practical_splits::<SUN_CASCADES>(frustum.near, frustum.far);
-        let moon_splits = cascades::practical_splits::<MOON_CASCADES>(frustum.near, frustum.far);
+        let (sun_splits, moon_splits) = cascades::cascade_splits(frustum, self.shadow_distance);
         let sun =
             cascades::fit_cascades(sun_dir, frustum, camera_world, &sun_splits, self.map_size);
         let moon =
@@ -483,7 +494,6 @@ impl ShadowSystem {
             self.csm_logged_once = true;
         }
 
-        self.last_block = block;
         block
     }
 }
@@ -491,7 +501,29 @@ impl ShadowSystem {
 #[cfg(test)]
 mod tests {
     /// The value `fragment.wgsl` declares for `NORMAL_OFFSET_TEXELS`.
-    const NORMAL_OFFSET_TEXELS: f32 = 2.0;
+    pub(super) const NORMAL_OFFSET_TEXELS: f32 = 2.0;
+
+    #[test]
+    fn shadow_distance_clamps_to_the_engine_maximum() {
+        let max = super::SHADOW_DISTANCE;
+
+        assert_eq!(super::clamp_shadow_distance(500.0), 500.0);
+        assert_eq!(super::clamp_shadow_distance(max), max);
+        assert_eq!(super::clamp_shadow_distance(max * 5.0), max);
+        assert_eq!(super::clamp_shadow_distance(f32::INFINITY), max);
+        for unusable in [0.0, -25.0] {
+            let clamped = super::clamp_shadow_distance(unusable);
+            assert!(clamped > 0.0 && clamped <= max, "{unusable} gave {clamped}");
+        }
+    }
+
+    #[test]
+    fn a_nan_shadow_distance_falls_back_to_the_engine_maximum() {
+        assert_eq!(
+            super::clamp_shadow_distance(f32::NAN),
+            super::SHADOW_DISTANCE
+        );
+    }
 
     #[test]
     fn main_shader_declares_the_normal_offset_the_card_chose() {

@@ -341,6 +341,11 @@ impl Loadout {
         &self.inventory
     }
 
+    /// Puts `item` at the end of the inventory. Nothing refuses an item for room.
+    pub fn take_in(&mut self, item: Item) {
+        self.inventory.push(item);
+    }
+
     /// Moves one item from `from` to `to`, `body` being the dead enemy being looted, if any.
     ///
     /// Nothing refuses a move for weight or room: the inventory and the body take any number
@@ -2749,6 +2754,35 @@ mod tests {
                 prop_assert_eq!(every_weapon(&loadout, &remains), expected.clone());
                 prop_assert!(loadout.weapon(loadout.held_slot()).is_some());
             }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn take_in_appends_to_the_inventory_at_any_carried_weight(
+            kinds in proptest::collection::vec(0u8..5, 0..60),
+            incoming in 0u8..5,
+        ) {
+            let carried: Vec<Item> = kinds
+                .iter()
+                .enumerate()
+                .map(|(n, kind)| inventory_item(*kind, n))
+                .collect();
+            let mut loadout = loadout(full("rifle_mag"), &[Some(full("slotted")), None])
+                .with_backpack(id("pack"))
+                .with_inventory(carried.clone());
+            let before = loadout.clone();
+            let item = inventory_item(incoming, 99);
+
+            loadout.take_in(item.clone());
+
+            let mut expected = carried;
+            expected.push(item);
+            prop_assert_eq!(loadout.inventory(), expected.as_slice());
+            prop_assert_eq!(loadout.rifle(), before.rifle());
+            prop_assert_eq!(loadout.rig(), before.rig());
+            prop_assert_eq!(loadout.rig().free_slots(), 1);
+            prop_assert_eq!(loadout.backpack(), before.backpack());
         }
     }
 

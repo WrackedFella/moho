@@ -91,6 +91,8 @@ fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
         egui::StrokeKind::Inside,
     );
     if let Some(label) = &cell.label {
+        let [r, g, b, a] = cell.text_color;
+        let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
         let mut job = egui::text::LayoutJob::simple_singleline(
             label.clone(),
             egui::FontId::proportional(LABEL_SIZE),
@@ -172,7 +174,7 @@ mod tests {
     use crate::text::Anchor;
 
     /// Every role a text is drawn in.
-    const TEXT_ROLES: [PaintRole; 7] = [
+    const TEXT_ROLES: [PaintRole; 8] = [
         PaintRole::Text,
         PaintRole::TextFocused,
         PaintRole::TextWarning,
@@ -180,6 +182,7 @@ mod tests {
         PaintRole::CellFocused,
         PaintRole::KeyBarEntry,
         PaintRole::KeyBarEntryGreyed,
+        PaintRole::SlotEmptyText,
     ];
 
     /// The default colour of `role` as egui holds it.
@@ -655,6 +658,7 @@ mod tests {
             rect,
             clip,
             color,
+            text_color: color,
             width,
             label: label.map(str::to_owned),
             corners: Corners::default(),
@@ -1002,6 +1006,39 @@ mod tests {
             assert!(egui_rect(rect).contains_rect(bounds), "{bounds:?}");
             assert!(bounds.center().x > egui_rect(rect).center().x, "{bounds:?}");
         }
+    }
+
+    #[test]
+    fn a_label_is_drawn_in_the_text_colour_and_the_stroke_in_the_box_colour() {
+        let window = screen(1280.0, 720.0);
+        let stroke = [200, 40, 40, 255];
+        let label = [40, 200, 40, 255];
+        let band = row([60.0, 56.0], [460.0, 664.0]);
+        let slot = CellPaint {
+            text_color: label,
+            ..cell(
+                row([100.0, 100.0], [196.0, 196.0]),
+                band,
+                stroke,
+                1.0,
+                Some("Empty"),
+            )
+        };
+
+        let (shapes, _) = shapes_of(window, |ctx| {
+            paint_menu(
+                ctx,
+                &Palette::default(),
+                &[],
+                &[],
+                std::slice::from_ref(&slot),
+                &[],
+            );
+        });
+
+        let strokes: Vec<_> = shapes.iter().filter_map(stroked).map(|s| s.1).collect();
+        assert_eq!(strokes, [color32(stroke)], "the box");
+        assert_eq!(painted(&shapes, "Empty").1, color32(label), "the label");
     }
 
     #[test]

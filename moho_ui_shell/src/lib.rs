@@ -31,7 +31,7 @@ pub use key_bar::KeyBarEntry;
 pub use layers::UiLayers;
 pub use lists::{
     ActionTarget, CornerText, Corners, GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout,
-    ListRow, RowAction, RowRef,
+    ListRow, PanelPart, Place, RowAction, RowRef, SlotId, SlotPlace,
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
 pub use paint_role::{PaintRole, Palette};

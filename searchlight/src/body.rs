@@ -55,12 +55,20 @@ pub struct BodyReport {
     eye_height: f32,
     /// The checked first-person body, so the game need not load it again.
     player_model: Model,
+    /// The checked full body, which enemies are drawn as.
+    full_model: Model,
 }
 
 impl BodyReport {
     /// The checked first-person body, [`PLAYER_BODY`].
     pub fn into_player_body(self) -> Model {
         self.player_model
+    }
+
+    /// The checked bodies, so the game need not load them again: the first-person body
+    /// ([`PLAYER_BODY`]) and the full body ([`BODY`]).
+    pub fn into_bodies(self) -> (Model, Model) {
+        (self.player_model, self.full_model)
     }
 }
 
@@ -209,6 +217,7 @@ pub fn check(assets: &AssetRoots, eye_height: f32) -> Result<BodyReport, BodyErr
         head_height,
         eye_height,
         player_model,
+        full_model: model,
     })
 }
 

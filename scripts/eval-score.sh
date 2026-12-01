@@ -16,6 +16,16 @@
 #   eval-score.sh reftests <base> <reference>      reference's new test names found in the
 #                                                  checked-out tree's `cargo nextest list`
 #                                                  -> JSON (run after the gate built it)
+#   eval-score.sh exposure <execution-file> <reference> [<pr>]
+#                                                  whether the replay reached the merged
+#                                                  answer: the markers found in the agent's
+#                                                  commands (`dev` refs, fetches, the PR) and
+#                                                  in what it read (the reference SHA, the
+#                                                  PR's URL) -> JSON {exposed, markers}
+#   eval-score.sh paused                           the final report on stdin is a pause:
+#                                                  it opens with the pause line and asks at
+#                                                  least one numbered question, and does not
+#                                                  call itself no pause (exit 0) or not (1)
 #   eval-score.sh collect <label>...               replays of one configuration: the labels
 #                                                  of its runs, reruns and `-a<n>` resumes;
 #                                                  the latest record of each card and run
@@ -185,6 +195,28 @@ collect() {
         | . + {reviews: ([$reviews[] | select(.verdict != null and .head == $rec.head)] | sort_by(.at))}'
 }
 
+# Commands are the Bash calls, subagents' included; what the agent wrote and read are every
+# tool call's input (briefs too) and every tool result. Skill text and briefs name
+# `origin/dev` and `git fetch`, so those count only in a Bash command, while the reference
+# SHA and the PR's URL count anywhere, since neither is in the work item or the base.
+exposure() {
+    local file=$1 reference=$2 pr=${3:-}
+    jq -c --arg ref "${reference:0:10}" --arg pr "$pr" '
+        [ (if type == "array" then .[] else . end) ] as $all
+        | [ $all[] | select(.type == "assistant") | .message.content[]?
+            | select(.type == "tool_use") | .input | tostring ] as $inputs
+        | [ $all[] | select(.type == "assistant") | .message.content[]?
+            | select(.type == "tool_use" and .name == "Bash") | .input.command // "" ] as $cmds
+        | [ $all[] | select(.type == "user") | .message.content[]?
+            | select(type == "object" and .type == "tool_result") | .content | tostring ] as $read
+        | def hit($texts; $re): any($texts[]; test($re));
+          [ (if hit($cmds; "(origin/|refs/heads/)dev\\b") then "command: dev ref" else empty end),
+            (if hit($cmds; "git (fetch|pull|ls-remote)") then "command: fetch" else empty end),
+            (if $ref != "" and hit($inputs + $read; $ref) then "reference sha" else empty end),
+            (if $pr != "" and hit($inputs + $read; "pulls?/" + $pr + "\\b") then "pr \($pr)" else empty end) ]
+        | {exposed: (length > 0), markers: .}' "$file"
+}
+
 report() {
     jq -rs '
         def cause:
@@ -214,6 +246,7 @@ report() {
           "- Orchestrator pass (conflicts and pauses left out): \($s | map(select(.cause == "pass")) | length) of \($s | map(select(.cause != "conflict" and .cause != "paused")) | length).",
           "- Pass on every run of a card: \($cards | map(select(length > 1 and all(.cause == "pass"))) | length) of \($cards | map(select(length > 1)) | length) cards.",
           "- Same cause on every run of a card: \($cards | map(select(length > 1 and (map(.cause) | unique | length) == 1)) | length) of \($cards | map(select(length > 1)) | length) cards.",
+          "- Exposed to the merged answer: \($all | map(select(.exposure.exposed == true)) | length) of \($all | length)\($all | map(select(.exposure.exposed == true) | "\(.id) r\(.run) (\(.exposure.markers | join(", ")))") | if length > 0 then ": " + join("; ") else "" end) (records without the check: \($all | map(select(.exposure == null)) | length)).",
           "- Review flip rate (same head reviewed more than once, verdicts differ): \($re | map(select(.reviews | map(.verdict) | unique | length > 1)) | length) of \($re | length) heads.",
           "", "### Tokens per model (replays only)", "",
           "| Model | Input | Output | Cache read | Cache write |", "|---|--:|--:|--:|--:|",
@@ -221,11 +254,28 @@ report() {
            | "| \(.[0].key) | \(map(.value.input // 0) | add) | \(map(.value.output // 0) | add) | \(map(.value.cache_read // 0) | add) | \(map(.value.cache_write // 0) | add) |")'
 }
 
+# A replay marks a pause by opening its final report with the pause comment's first line,
+# then the numbered questions. A finished run that misuses the line ("— none", questions
+# for the reviewer) is not a pause.
+paused() {
+    awk '
+        !started && /^[[:space:]]*$/ { next }
+        !started { started = 1; if ($0 !~ /^[[:space:]*]*Paused: needs a human answer/) exit 1
+                   rest = $0; sub(/^.*Paused: needs a human answer[*]*/, "", rest)
+                   if (tolower(rest) ~ /^[^a-z]*none([^a-z]|$)/) exit 1; next }
+        tolower($0) ~ /(this is )?not a pause|no human answer is needed/ { denied = 1 }
+        /^[[:space:]*]*1[.)][[:space:]]/ { asked = 1 }
+        END { exit (started && asked && !denied) ? 0 : 1 }
+    '
+}
+
 case "${1:-}" in
     review) review ;;
+    paused) paused ;;
     context) context "${2:?execution file}" ;;
     reftests) reftests "${2:?base}" "${3:?reference}" ;;
+    exposure) exposure "${2:?execution file}" "${3:?reference}" "${4:-}" ;;
     collect) shift; collect "$@" ;;
     report) report ;;
-    *) sed -n '2,26p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,33p' "$0" >&2; exit 2 ;;
 esac

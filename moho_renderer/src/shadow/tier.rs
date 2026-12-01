@@ -10,6 +10,15 @@ pub(crate) enum ShadowTier {
     Ultra,
 }
 
+/// Tap counts and widest penumbra of a tier that sizes its filter from the blocker distance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PcssParams {
+    pub(crate) blocker_taps: u32,
+    pub(crate) filter_taps: u32,
+    /// Widest penumbra radius in texels.
+    pub(crate) max_radius_texels: u32,
+}
+
 impl ShadowTier {
     /// The tier for a 0-4 level; anything above 4 is Medium.
     pub(crate) fn from_level(level: u8) -> Self {
@@ -41,6 +50,23 @@ impl ShadowTier {
             Self::Low | Self::Medium => 1,
             Self::High => 2,
             Self::Ultra => 3,
+        }
+    }
+
+    /// The blocker-search filter of this tier, or `None` when it uses the fixed filter.
+    pub(crate) fn pcss_params(self) -> Option<PcssParams> {
+        match self {
+            Self::Off | Self::Low | Self::Medium => None,
+            Self::High => Some(PcssParams {
+                blocker_taps: 16,
+                filter_taps: 32,
+                max_radius_texels: 6,
+            }),
+            Self::Ultra => Some(PcssParams {
+                blocker_taps: 24,
+                filter_taps: 48,
+                max_radius_texels: 7,
+            }),
         }
     }
 
@@ -99,6 +125,62 @@ mod tests {
             assert_eq!(from_level, tier, "level {level}");
             assert_eq!(from_level.map_size(u32::MAX), size, "level {level} size");
             assert_eq!(from_level.pcf_radius(), radius, "level {level} radius");
+        }
+    }
+
+    use crate::shadow::tests::NORMAL_OFFSET_TEXELS;
+
+    #[test]
+    fn pcss_runs_on_high_and_ultra_only() {
+        for tier in [ShadowTier::Off, ShadowTier::Low, ShadowTier::Medium] {
+            assert_eq!(tier.pcss_params(), None, "{tier:?}");
+        }
+
+        assert_eq!(
+            ShadowTier::High.pcss_params(),
+            Some(PcssParams {
+                blocker_taps: 16,
+                filter_taps: 32,
+                max_radius_texels: 6
+            })
+        );
+        assert_eq!(
+            ShadowTier::Ultra.pcss_params(),
+            Some(PcssParams {
+                blocker_taps: 24,
+                filter_taps: 48,
+                max_radius_texels: 7
+            })
+        );
+    }
+
+    #[test]
+    fn widest_penumbra_leaves_filter_margin() {
+        for tier in [ShadowTier::High, ShadowTier::Ultra] {
+            let params = tier
+                .pcss_params()
+                .unwrap_or_else(|| panic!("{tier:?} runs the blocker search"));
+
+            let reach = params.max_radius_texels as f32 + 1.0 + NORMAL_OFFSET_TEXELS;
+
+            assert!(
+                reach <= crate::shadow::FILTER_MARGIN_TEXELS,
+                "{tier:?}: penumbra, bilinear footprint and normal offset reach {reach} texels"
+            );
+        }
+    }
+
+    #[test]
+    fn every_pcss_tier_widest_radius_is_at_least_its_fixed_radius() {
+        for (_, tier, _, _) in LEVELS {
+            let Some(params) = tier.pcss_params() else {
+                continue;
+            };
+
+            assert!(
+                tier.pcf_radius() <= params.max_radius_texels,
+                "{tier:?}: the shader clamps from the fixed radius up to the widest"
+            );
         }
     }
 

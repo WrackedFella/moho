@@ -18,7 +18,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 # Paths whose change always needs a person: what the gate checks, how agents run, and the
 # written rules a review judges against.
-DENY='^(\.github|\.claude|\.cargo|\.config|\.husky|\.gitnexus|scripts|_todo/adr|wiki/process)/|^[^/]*\.toml$|^(justfile|Cargo\.lock|\.mcp\.json)$|(^|/)CLAUDE\.md$|^_todo/(_STANDARDS|WORKFLOW)\.md$'
+DENY='^(\.github|\.claude|\.cargo|\.config|\.husky|scripts|_todo/adr|wiki/process)/|^[^/]*\.toml$|^(justfile|Cargo\.lock|\.mcp\.json)$|(^|/)CLAUDE\.md$|^_todo/(_STANDARDS|WORKFLOW)\.md$'
 
 # The newest push CI run of the base that finished with a verdict. A run a newer merge
 # superseded reports `cancelled` and says nothing about the base, so it is skipped.

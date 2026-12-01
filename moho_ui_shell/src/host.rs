@@ -604,6 +604,8 @@ mod tests {
             item,
             actions,
             cell: None,
+            slot: None,
+            corners: crate::lists::Corners::default(),
         }
     }
 
@@ -2238,6 +2240,8 @@ mod tests {
                             target: ActionTarget::Itself,
                         }],
                         cell: None,
+                        slot: None,
+                        corners: crate::lists::Corners::default(),
                     }],
                 }],
                 back: None,

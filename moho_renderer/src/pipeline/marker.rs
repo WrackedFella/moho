@@ -11,6 +11,18 @@ pub(super) fn marker_constants() -> [(&'static str, f64); 1] {
     [("marker_inflate", f64::from(MARKER_INFLATE))]
 }
 
+/// Depth state of the marker pass: tested against the reversed main depth, inclusive so a
+/// marker at the cleared depth still draws, and never written.
+pub(crate) fn marker_depth_stencil() -> wgpu::DepthStencilState {
+    wgpu::DepthStencilState {
+        format: super::DEPTH_FORMAT,
+        depth_write_enabled: Some(false),
+        depth_compare: Some(super::DEPTH_COMPARE_INCLUSIVE),
+        stencil: wgpu::StencilState::default(),
+        bias: wgpu::DepthBiasState::default(),
+    }
+}
+
 /// Alpha-blended, back-face-culled, depth-tested but depth-write-free pipeline
 /// drawing a unit cube instanced by [`MarkerGpu`]: solid triangles for
 /// `TriangleList`, one-pixel edges for `LineList`.
@@ -21,7 +33,6 @@ pub(super) fn create_marker_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     surface_format: wgpu::TextureFormat,
-    depth_format: wgpu::TextureFormat,
     topology: wgpu::PrimitiveTopology,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -80,13 +91,7 @@ pub(super) fn create_marker_pipeline(
             polygon_mode: wgpu::PolygonMode::Fill,
             conservative: false,
         },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: depth_format,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
+        depth_stencil: Some(marker_depth_stencil()),
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,
@@ -102,5 +107,17 @@ mod tests {
         let constants = marker_constants();
 
         assert_eq!(constants, [("marker_inflate", f64::from(MARKER_INFLATE))]);
+    }
+
+    #[test]
+    fn markers_test_reversed_depth_inclusively_and_never_write_it() {
+        let state = marker_depth_stencil();
+
+        assert_eq!(state.format, wgpu::TextureFormat::Depth32Float);
+        assert_eq!(
+            state.depth_compare,
+            Some(wgpu::CompareFunction::GreaterEqual)
+        );
+        assert_eq!(state.depth_write_enabled, Some(false));
     }
 }
