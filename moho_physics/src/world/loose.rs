@@ -1847,6 +1847,24 @@ mod tests {
     }
 
     #[test]
+    fn a_capsule_spawned_before_the_floor_is_braked_to_rest() {
+        let mut world = PhysicsWorld::new();
+        let id = world.spawn_loose(&rolling_capsule(0.0, 2.0));
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+        let start = read(&world, id).position;
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        let travelled = (state.position - start).length();
+        assert!(
+            travelled > 0.5 && travelled < 1.5,
+            "it rolls a while and rests within 1.5 m, travelled {travelled}"
+        );
+        assert!(state.asleep, "the capsule sleeps, {state:?}");
+    }
+
+    #[test]
     fn a_slowly_rolling_capsule_stops_without_reversing() {
         let mut world = world_with_floor(&floor_mesh(0.0));
         let id = world.spawn_loose(&rolling_capsule(0.0, 0.01));
