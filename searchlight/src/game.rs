@@ -1635,9 +1635,14 @@ impl SearchlightGame {
 
     /// Queues the move of the magazine on row `row` of list `list` to a free slot, or says on the
     /// status line why it cannot be. One command is sent per tick and a second request before it
-    /// is sent is dropped.
+    /// is sent is dropped. A pick on the body list after the body moved out of reach says so and
+    /// queues nothing.
     fn queue_put_in_slot(&mut self, row: u32, list: ListId) {
         if !self.can_queue_pick("put in a slot") {
+            return;
+        }
+        if list == inventory::BODY && self.mode.sim().looted_out_of_reach() {
+            inventory::OUT_OF_REACH.clone_into(&mut self.stage.status);
             return;
         }
         let sim = self.mode.sim();
@@ -1657,9 +1662,14 @@ impl SearchlightGame {
 
     /// Queues putting the weapon on row `row` of list `list` in a free slot, or says on the status
     /// line why it cannot be. One command is sent per tick and a second request before it is sent
-    /// is dropped.
+    /// is dropped. A pick on the body list after the body moved out of reach says so and queues
+    /// nothing.
     fn queue_equip(&mut self, row: u32, list: ListId) {
         if !self.can_queue_pick("equip") {
+            return;
+        }
+        if list == inventory::BODY && self.mode.sim().looted_out_of_reach() {
+            inventory::OUT_OF_REACH.clone_into(&mut self.stage.status);
             return;
         }
         let sim = self.mode.sim();

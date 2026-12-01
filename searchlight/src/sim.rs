@@ -1507,7 +1507,7 @@ impl SearchlightSim {
 
     /// Whether a body screen is open on a body that lies beyond the search reach.
     pub fn looted_out_of_reach(&self) -> bool {
-        false
+        self.looting().is_some() && self.looted_in_reach().is_none()
     }
 
     /// Moves one item for the player, the body being looted taking part only while it lies
