@@ -1833,4 +1833,121 @@ mod tests {
             "the pile fell"
         );
     }
+
+    fn is_finite(state: &LooseState) -> bool {
+        state.position.is_finite()
+            && state.rotation.is_finite()
+            && state.linear_velocity.is_finite()
+            && state.angular_velocity.is_finite()
+    }
+
+    #[test]
+    fn a_spinning_cylinder_standing_on_its_end_settles() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.081, 0.0),
+            linear_velocity: Vec3::new(1.0, 0.0, 0.0),
+            angular_velocity: Vec3::new(0.0, 6.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+
+        run(&mut world, 600);
+
+        let state = read(&world, id);
+        assert!(is_finite(&state), "{state:?}");
+        let bottom = lowest_point(CYLINDER, &state);
+        assert!(bottom.abs() <= 0.001, "bottom {bottom}, {state:?}");
+        assert!(state.asleep, "not asleep, {state:?}");
+    }
+
+    #[test]
+    fn a_rest_slope_just_under_a_right_angle_stays_finite_and_sleeps() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_rest_slope(1.5);
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.04, 0.0),
+            rotation: lying(),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+
+        for tick in 1..=120 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(is_finite(&state), "tick {tick}: {state:?}");
+        }
+        run(&mut world, 180);
+
+        let state = read(&world, id);
+        assert!(is_finite(&state), "{state:?}");
+        assert!(state.asleep, "not asleep, {state:?}");
+    }
+
+    #[test]
+    fn a_sleeping_capsule_is_not_woken_by_the_brake() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.04, 0.0),
+            rotation: lying(),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        run(&mut world, 300);
+        let asleep = read(&world, id);
+        assert!(asleep.asleep, "it sleeps first, {asleep:?}");
+
+        run(&mut world, 60);
+
+        let after = read(&world, id);
+        assert!(after.asleep, "it stays asleep, {after:?}");
+        assert_eq!(bits(&asleep), bits(&after));
+    }
+
+    #[test]
+    fn two_capsules_rolling_head_on_come_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let starts = [Vec3::new(0.0, 0.04, -0.5), Vec3::new(0.0, 0.04, 0.5)];
+        let ids: Vec<_> = [1.5f32, -1.5]
+            .into_iter()
+            .zip(starts)
+            .map(|(speed, position)| {
+                world.spawn_loose(&LooseSpawn {
+                    position,
+                    ..rolling_capsule_spawn(speed)
+                })
+            })
+            .collect();
+
+        run(&mut world, 300);
+
+        for (id, start) in ids.iter().zip(starts) {
+            let state = read(&world, *id);
+            assert!(is_finite(&state), "{state:?}");
+            assert!(state.asleep, "not asleep, {state:?}");
+            assert!(
+                state.position.distance(start) < 1.5,
+                "moved too far, {state:?}"
+            );
+        }
+        let overlap = deepest_overlap(&world);
+        assert!(overlap <= 0.005, "the capsules overlap by {overlap} m");
+    }
+
+    #[test]
+    fn removing_a_neighbour_mid_roll_leaves_the_other_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let [removed, kept] = [-0.5f32, 0.5].map(|x| {
+            world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(x, 0.04, 0.0),
+                ..rolling_capsule_spawn(1.5)
+            })
+        });
+        run(&mut world, 10);
+
+        world.remove_loose(removed).expect("it is alive");
+        run(&mut world, 290);
+
+        let state = read(&world, kept);
+        assert!(is_finite(&state), "{state:?}");
+        assert!(state.asleep, "not asleep, {state:?}");
+        assert!(state.position.z <= 1.5, "rolled too far, {state:?}");
+    }
 }
