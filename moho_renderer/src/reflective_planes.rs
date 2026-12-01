@@ -32,7 +32,7 @@ impl ReflectivePlanes {
 
     /// The declared planes in id order.
     pub fn planes(&self) -> Vec<ReflectivePlane> {
-        Vec::new()
+        self.live.values().copied().collect()
     }
 }
 

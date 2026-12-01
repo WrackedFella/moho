@@ -17,8 +17,18 @@ pub(crate) enum SurfaceSource {
 /// `up * half_v`, and `params.x` set to 0 for [`SurfaceSource::Sky`], 1 for
 /// [`SurfaceSource::Planar`].
 pub(crate) fn surface_uniform(plane: &ReflectivePlane, source: SurfaceSource) -> PlaneSurfaceGpu {
-    let _ = (plane, source);
-    PlaneSurfaceGpu::zeroed()
+    let flag = match source {
+        SurfaceSource::Sky => 0.0,
+        SurfaceSource::Planar => 1.0,
+    };
+    PlaneSurfaceGpu {
+        origin: plane.origin.extend(0.0).to_array(),
+        right_half: (plane.right() * plane.half_extents[0])
+            .extend(0.0)
+            .to_array(),
+        up_half: (plane.up * plane.half_extents[1]).extend(0.0).to_array(),
+        params: [flag, 0.0, 0.0, 0.0],
+    }
 }
 
 #[cfg(test)]

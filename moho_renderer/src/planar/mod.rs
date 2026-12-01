@@ -18,15 +18,22 @@ pub(crate) enum MirrorQuality {
 impl MirrorQuality {
     /// The quality a `set_mirror_quality` level names: 0 Off, 1 Half, 2 Full, others Full.
     pub(crate) fn from_level(level: u8) -> Self {
-        let _ = level;
-        Self::Off
+        match level {
+            0 => Self::Off,
+            1 => Self::Half,
+            _ => Self::Full,
+        }
     }
 
     /// The reflection texture size for a surface of `surface` pixels; `None` when Off.
     /// Half rounds down and never gives a zero dimension.
     pub(crate) fn slot_size(self, surface: (u32, u32)) -> Option<(u32, u32)> {
-        let _ = surface;
-        None
+        let (width, height) = surface;
+        match self {
+            Self::Off => None,
+            Self::Half => Some(((width / 2).max(1), (height / 2).max(1))),
+            Self::Full => Some((width, height)),
+        }
     }
 }
 

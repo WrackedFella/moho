@@ -1,19 +1,32 @@
 //! The pure maths of a planar reflection: the mirrored camera and its oblique projection.
 
-use glam::{Mat4, Vec4};
+use glam::{Mat3, Mat4, Vec3, Vec4};
 use moho_render_api::ReflectivePlane;
 
 /// The Householder reflection across `plane`: it fixes the plane's points and swaps the
 /// two sides. It flips winding, so what is drawn through it needs front faces clockwise.
 pub(crate) fn reflection(plane: &ReflectivePlane) -> Mat4 {
-    let _ = plane;
-    Mat4::IDENTITY
+    let n = plane.normal;
+    let linear = Mat3::from_cols(
+        Vec3::X - n * (2.0 * n.x),
+        Vec3::Y - n * (2.0 * n.y),
+        Vec3::Z - n * (2.0 * n.z),
+    );
+    let translation = n * (2.0 * n.dot(plane.origin));
+    Mat4::from_mat3_translation(linear, translation)
 }
 
 /// `view` as seen by a camera mirrored in `plane`: `view * reflection(plane)`.
 pub(crate) fn mirrored_view(view: Mat4, plane: &ReflectivePlane) -> Mat4 {
-    let _ = plane;
-    view
+    view * reflection(plane)
+}
+
+/// `plane` as `(normal, d)` in the view space of `mirrored`, the view
+/// [`mirrored_view`] gives for it: the clip plane [`oblique_projection`] takes, with the
+/// mirrored camera (behind the plane) on its negative side.
+pub(crate) fn clip_plane_in_view(mirrored: Mat4, plane: &ReflectivePlane) -> Vec4 {
+    let world = plane.normal.extend(-plane.normal.dot(plane.origin));
+    mirrored.inverse().transpose() * world
 }
 
 /// `proj`, an infinite reversed-Z projection, with its near plane replaced by `clip_plane`
@@ -23,8 +36,13 @@ pub(crate) fn mirrored_view(view: Mat4, plane: &ReflectivePlane) -> Mat4 {
 /// away from the camera so the camera (the origin) has `d < 0`. Points on the plane map to
 /// depth 1 and everything on the camera's side of it is clipped.
 pub(crate) fn oblique_projection(proj: Mat4, clip_plane: Vec4) -> Mat4 {
-    let _ = clip_plane;
-    proj
+    let far_corner =
+        proj.inverse() * Vec4::new(clip_plane.x.signum(), clip_plane.y.signum(), 0.0, 1.0);
+    let w_row = proj.row(3);
+    let scale = w_row.dot(far_corner) / clip_plane.dot(far_corner);
+    let mut rows = proj.transpose();
+    rows.z_axis = w_row - clip_plane * scale;
+    rows.transpose()
 }
 
 #[cfg(test)]
