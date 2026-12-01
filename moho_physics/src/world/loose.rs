@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -36,6 +38,33 @@ struct Contact {
     on_ground: bool,
     /// Pressed into something deeper than [`DEEP_CONTACT`], so the solver is pushing it out.
     separating: bool,
+}
+
+/// What `body` touches: whether a contact point at or inside the surface has a normal, turned
+/// into the body, within the rest slope of `up` (`cos_slope` is that angle's cosine), and
+/// whether any such point is deeper than [`DEEP_CONTACT`].
+fn contact_of(narrow_phase: &NarrowPhase, body: &RigidBody, up: Vec3, cos_slope: f32) -> Contact {
+    let mut contact = Contact::default();
+    for &collider in body.colliders() {
+        for pair in narrow_phase.contact_pairs_with(collider) {
+            let into_body = if pair.collider1 == collider {
+                -1.0
+            } else {
+                1.0
+            };
+            for manifold in pair.manifolds() {
+                let normal = manifold.data.normal * into_body;
+                for point in &manifold.points {
+                    if point.dist > 0.0 {
+                        continue;
+                    }
+                    contact.on_ground |= normal.dot(up) >= cos_slope;
+                    contact.separating |= -point.dist > DEEP_CONTACT;
+                }
+            }
+        }
+    }
+    contact
 }
 
 /// The collision shape of a loose object.
@@ -273,33 +302,6 @@ impl PhysicsWorld {
         self.rest_slope
     }
 
-    /// What `body` touches: whether a contact point at or inside the surface has a normal,
-    /// turned into the body, within the rest slope of `up` (`cos_slope` is that angle's
-    /// cosine), and whether any such point is deeper than [`DEEP_CONTACT`].
-    fn contact_of(&self, body: &RigidBody, up: Vec3, cos_slope: f32) -> Contact {
-        let mut contact = Contact::default();
-        for &collider in body.colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let into_body = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
-                for manifold in pair.manifolds() {
-                    let normal = manifold.data.normal * into_body;
-                    for point in &manifold.points {
-                        if point.dist > 0.0 {
-                            continue;
-                        }
-                        contact.on_ground |= normal.dot(up) >= cos_slope;
-                        contact.separating |= -point.dist > DEEP_CONTACT;
-                    }
-                }
-            }
-        }
-        contact
-    }
-
     /// Rolling resistance on near-flat ground; see the rest slope. Changes velocities only,
     /// after the step has resolved contacts, and never wakes a sleeping body.
     pub(super) fn brake_rolling(&mut self, dt: f32) {
@@ -310,20 +312,16 @@ impl PhysicsWorld {
         }
         let cos_slope = self.rest_slope.cos();
 
-        let ids: Vec<LooseId> = self.loose.keys().copied().collect();
-        for id in ids {
-            let Loose {
-                body: handle,
-                roll_radius,
-            } = self.loose[&id];
-            let Some(radius) = roll_radius else {
+        for loose in self.loose.values() {
+            let Some(radius) = loose.roll_radius else {
                 continue;
             };
+            let handle = loose.body;
             let body = &self.rigid_body_set[handle];
             if body.is_sleeping() {
                 continue;
             }
-            let contact = self.contact_of(body, up, cos_slope);
+            let contact = contact_of(&self.narrow_phase, body, up, cos_slope);
             if !contact.on_ground || contact.separating {
                 continue;
             }
