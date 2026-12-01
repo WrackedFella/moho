@@ -7577,6 +7577,76 @@ mod tests {
     }
 
     #[test]
+    fn a_crouched_player_backs_up_at_half_the_backpedal_speed() {
+        let mut sim = crouched_on(long_floor());
+
+        hold(&mut sim, &moving(-1.0, 0.0, None, false), 60);
+
+        assert!(
+            (ground_speed(&sim) - 1.15).abs() < 0.1,
+            "half of the 2.3 m/s backpedal speed, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn a_prone_player_backs_up_at_a_fifth_of_the_backpedal_speed() {
+        let mut sim = prone_on(long_floor());
+
+        hold(&mut sim, &moving(-1.0, 0.0, None, false), 60);
+
+        assert!(
+            (ground_speed(&sim) - 0.46).abs() < 0.05,
+            "a fifth of the 2.3 m/s backpedal speed, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn sprint_held_forward_and_left_while_crouched_does_not_sprint_until_standing() {
+        let mut sim = crouched_on(long_floor());
+
+        hold(&mut sim, &moving(1.0, -1.0, None, true), 10);
+
+        assert!(!sim.is_standing(), "still in the stand-up leg");
+        assert_eq!(sim.stamina(), 5.0, "a sprint drained while not standing");
+    }
+
+    #[test]
+    fn a_sprint_held_with_no_pool_strafes_at_the_slowed_jog_not_the_sprint() {
+        let mut sim = stamina_sim(25.0);
+
+        hold(&mut sim, &moving(0.0, 1.0, None, true), 60);
+
+        assert_eq!(sim.stat(Stat::Stamina), 0.0, "the load emptied the pool");
+        assert!(
+            (ground_speed(&sim) - 2.8).abs() < 0.1,
+            "0.7 of the 4 m/s jog, not of the 7 m/s sprint, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn a_forward_diagonal_sprint_that_runs_dry_drops_to_the_jog() {
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.carry.player.recovery_per_second = 0.1;
+        config.carry.player.restart_fraction = 0.5;
+        let mut sim = SearchlightSim::new(long_floor(), Vec3::new(25.0, 0.0, 0.0), &[], config);
+
+        hold(&mut sim, &moving(1.0, 1.0, None, true), 400);
+
+        assert!(sim.stamina() < 0.5, "the sprint never ran dry");
+        for _ in 0..10 {
+            hold(&mut sim, &moving(1.0, 1.0, None, true), 1);
+            assert!(
+                (ground_speed(&sim) - 4.0).abs() < 0.1,
+                "winded is the 4 m/s jog, not a walk or a stall, got {}",
+                ground_speed(&sim)
+            );
+        }
+    }
+
+    #[test]
     fn no_sprint_load_keeps_the_slowed_speed() {
         let mut slowed_walker = stamina_sim(25.0);
         let mut slowed_runner = stamina_sim(25.0);
