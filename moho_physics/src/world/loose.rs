@@ -1831,6 +1831,106 @@ mod tests {
         );
     }
 
+    /// A capsule rolling at 2 m/s on flat ground, stepped three ticks so it has contacts, then
+    /// braked once by hand: the states just before and just after.
+    fn one_brake(gravity: f32, degrees: f32, dt: f32) -> (LooseState, LooseState) {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        world.set_gravity(gravity);
+        world.set_rest_slope(degrees.to_radians());
+        let id = world.spawn_loose(&rolling_capsule_spawn(2.0));
+        run(&mut world, 3);
+        let before = read(&world, id);
+
+        world.brake_rolling(dt);
+
+        (before, read(&world, id))
+    }
+
+    #[test]
+    fn one_brake_cuts_travel_by_the_pull_and_spin_by_the_pull_over_the_radius() {
+        for (gravity, degrees) in [(18.0f32, 5.0f32), (9.0, 10.0), (18.0, 2.0), (30.0, 3.0)] {
+            let pull = gravity * degrees.to_radians().tan() * DT;
+
+            let (before, after) = one_brake(gravity, degrees, DT);
+
+            let (axis, travel) = rolling_axes(&before);
+            let along = |state: &LooseState| state.linear_velocity.dot(travel);
+            let spin = |state: &LooseState| state.angular_velocity.dot(axis);
+            let slowed = along(&before).abs() - along(&after).abs();
+            assert!(
+                (slowed - pull).abs() <= 1e-5,
+                "g {gravity}, {degrees} degrees: travel cut {slowed}, expected {pull}"
+            );
+            assert_eq!(along(&before).signum(), along(&after).signum());
+            let unspun = spin(&before).abs() - spin(&after).abs();
+            assert!(
+                (unspun - pull / 0.04).abs() <= 1e-3,
+                "g {gravity}, {degrees} degrees: spin cut {unspun}, expected {}",
+                pull / 0.04
+            );
+            assert_eq!(spin(&before).signum(), spin(&after).signum());
+            let rest_of = |state: &LooseState| {
+                (
+                    state.linear_velocity - travel * along(state),
+                    state.angular_velocity - axis * spin(state),
+                )
+            };
+            let ((linear_before, angular_before), (linear_after, angular_after)) =
+                (rest_of(&before), rest_of(&after));
+            assert!(linear_before.abs_diff_eq(linear_after, 1e-5));
+            assert!(angular_before.abs_diff_eq(angular_after, 1e-4));
+        }
+    }
+
+    /// The shape's axis and the direction it rolls along on flat ground.
+    fn rolling_axes(state: &LooseState) -> (Vec3, Vec3) {
+        let axis = state.rotation * Vec3::Y;
+        (axis, axis.cross(Vec3::Y).normalize())
+    }
+
+    #[test]
+    fn a_brake_larger_than_the_motion_stops_it_exactly() {
+        let (before, after) = one_brake(18.0, 5.0, 10.0);
+
+        let (axis, travel) = rolling_axes(&before);
+        assert!(before.linear_velocity.dot(travel).abs() > 1.0);
+        assert!(before.angular_velocity.dot(axis).abs() > 1.0);
+        assert!(after.linear_velocity.dot(travel).abs() <= 1e-4, "{after:?}");
+        assert!(after.angular_velocity.dot(axis).abs() <= 1e-4, "{after:?}");
+    }
+
+    #[test]
+    fn a_capsule_is_braked_on_a_box_whichever_collider_comes_first() {
+        for capsule_first in [true, false] {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let capsule = LooseSpawn {
+                position: Vec3::new(0.0, 0.44, -0.9),
+                ..rolling_capsule_spawn(1.0)
+            };
+            let support = LooseSpawn {
+                position: Vec3::new(0.0, 0.2, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(1.5, 0.2, 2.0)), 500.0)
+            };
+            let id = if capsule_first {
+                let id = world.spawn_loose(&capsule);
+                world.spawn_loose(&support);
+                id
+            } else {
+                world.spawn_loose(&support);
+                world.spawn_loose(&capsule)
+            };
+
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            assert!(
+                state.position.distance(capsule.position) <= 1.5 && state.position.y > 0.4,
+                "capsule first {capsule_first}: it rests on the box, {state:?}"
+            );
+            assert!(state.asleep, "capsule first {capsule_first}: {state:?}");
+        }
+    }
+
     fn is_finite(state: &LooseState) -> bool {
         state.position.is_finite()
             && state.rotation.is_finite()
