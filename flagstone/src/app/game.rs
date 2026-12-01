@@ -292,17 +292,39 @@ impl App {
     }
 
     /// Autosaves with the renderer's lights, queued ones included, logging a failure.
+    /// Returns whether the save succeeded.
     fn autosave(
         &mut self,
         clock: &moho_app::GameClock,
         renderer: Option<&mut (dyn moho_renderer::RendererBackend + 'static)>,
-    ) {
+    ) -> bool {
         let lights = renderer.map_or_else(Vec::new, |r| {
             self.apply_pending_render(r);
             r.all_lights_as_descs()
         });
-        if let Err(e) = self.auto_save_on_shutdown(clock, &lights) {
-            tracing::warn!(error = %e, "Failed to auto-save on exit");
+        match self.auto_save_on_shutdown(clock, &lights) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "Failed to auto-save");
+                false
+            }
+        }
+    }
+
+    /// Autosaves an edited world once its interval has passed. A failure waits a full
+    /// interval before the next try, so a full disk is not retried every frame.
+    fn autosave_when_due(
+        &mut self,
+        clock: &moho_app::GameClock,
+        renderer: Option<&mut (dyn moho_renderer::RendererBackend + 'static)>,
+    ) {
+        if !self.autosave_schedule.due() {
+            return;
+        }
+        if self.autosave(clock, renderer) {
+            self.autosave_schedule.saved();
+        } else {
+            self.autosave_schedule.save_failed();
         }
     }
 
@@ -431,6 +453,9 @@ impl moho_app::Game for App {
         let frame_number = frame_processor.publish_frame_start(self, dt);
         if self.game_state == GameState::Playing {
             self.apply_command(command);
+            self.autosave_schedule.interval_ticks =
+                crate::app::autosave::interval_ticks(self.autosave_interval);
+            self.autosave_schedule.tick();
         }
         for console_command in &command.console {
             crate::app::console::apply_console_command(self, console_command);
@@ -516,6 +541,7 @@ impl moho_app::Game for App {
             self.show_menu();
         }
 
+        self.autosave_when_due(ctx.clock(), ctx.renderer());
         let clock = ctx.clock();
         frame_processor.update_hud_data(self, clock, ctx.tick_length);
         frame_processor.update_cut_caps(self);

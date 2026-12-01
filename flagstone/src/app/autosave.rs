@@ -8,32 +8,52 @@ pub struct AutosaveSchedule {
 
 impl AutosaveSchedule {
     /// One tick of play passes.
-    pub fn tick(&mut self) {}
+    pub fn tick(&mut self) {
+        self.ticks_since_save = self.ticks_since_save.saturating_add(1);
+    }
 
     /// The world changed since the last save.
-    pub fn mark_edited(&mut self) {}
+    pub fn mark_edited(&mut self) {
+        self.edited = true;
+    }
 
     /// Whether the world is edited and a full interval has passed since the last save.
     pub fn due(&self) -> bool {
-        false
+        self.edited && self.ticks_since_save >= self.interval_ticks
     }
 
     /// A save succeeded: nothing is waiting to be saved.
-    pub fn saved(&mut self) {}
+    pub fn saved(&mut self) {
+        self.ticks_since_save = 0;
+        self.edited = false;
+    }
 
     /// A save failed: wait a full interval before trying again, keeping the edit.
-    pub fn save_failed(&mut self) {}
+    pub fn save_failed(&mut self) {
+        self.ticks_since_save = 0;
+    }
+}
+
+/// The ticks that make up `interval` at the simulation's tick rate (ADR-0009).
+pub fn interval_ticks(interval: std::time::Duration) -> u64 {
+    (interval.as_secs_f64() * f64::from(flagstone_game::TICK_HZ)).round() as u64
 }
 
 /// Save the current scene to `saves_dir/scene.bin`, creating the directory
-/// if needed.
+/// if needed. Writes nothing and succeeds when no world is loaded, so a session that
+/// never left the start menu cannot overwrite an earlier save.
 pub fn auto_save_on_shutdown(
     app: &mut crate::App,
     clock: &moho_app::GameClock,
     saves_dir: &std::path::Path,
     lights: &[moho_render_api::LightDesc],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    tracing::info!("Auto-saving on shutdown...");
+    let Some(mut spec) = app.generation.last_spec.clone() else {
+        tracing::info!("No world is loaded; nothing to auto-save");
+        return Ok(());
+    };
+    let started = std::time::Instant::now();
+    tracing::info!("Auto-saving...");
 
     std::fs::create_dir_all(saves_dir)?;
 
@@ -43,18 +63,6 @@ pub fn auto_save_on_shutdown(
 
     let scene_bytes =
         flagstone_game::scene_persistence::encode_to_bytes(&app.entities, camera_data, lights)?;
-    let mut spec =
-        app.generation
-            .last_spec
-            .clone()
-            .unwrap_or(flagstone_game::scene_builders::WorldSpec {
-                name: "autosave".to_string(),
-                seed: None,
-                size_xz: 64,
-                day_length_seconds: 600.0,
-                night_length_seconds: 420.0,
-                initial_time_of_day: 6.0,
-            });
     spec.initial_time_of_day = clock.time_of_day();
     let block_records: Vec<crate::save::BlockRecord> = app
         .light_system
@@ -71,6 +79,7 @@ pub fn auto_save_on_shutdown(
         path = %save_path.display(),
         spec = ?spec.name,
         count = block_records.len(),
+        duration_ms = started.elapsed().as_millis() as u64,
         "Auto-saved scene (envelope)"
     );
 
