@@ -105,9 +105,10 @@ impl KeybindCaptureHandler {
                 let Some(target) = row_action(listen_id) else {
                     return false;
                 };
-                if self.place_key(target, key, bindings, on_binding_changed) {
-                    self.listening = None;
-                }
+                // A conflict prompt also ends listening, so later keys cannot
+                // bind past the pending modal.
+                self.place_key(target, key, bindings, on_binding_changed);
+                self.listening = None;
                 return true;
             }
         }
