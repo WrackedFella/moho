@@ -5256,6 +5256,86 @@ mod tests {
     }
 
     #[test]
+    fn the_played_frame_paints_the_counter_in_the_bottom_right() {
+        let mut game = game_holding(rifle_from(mag(30, 15)));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        read_ammo_as(&mut game, hud::AmmoReadout::Counter, true);
+
+        let before = texts_painted_at(&mut game, [800.0, 600.0]);
+        fire_and_draw(&mut game, &mut clock);
+        let after = texts_painted_at(&mut game, [800.0, 600.0]);
+
+        assert!(is_painted(&before, "14 + 1"));
+        let counter = text_named(&after, "13 + 1");
+        assert!(!is_painted(&after, "14 + 1"), "the old count stayed up");
+        assert!(
+            counter.rect.center().x > 400.0 && counter.rect.center().y > 300.0,
+            "not in the bottom right: {:?}",
+            counter.rect
+        );
+    }
+
+    #[test]
+    fn the_played_frame_paints_a_pips_check_until_it_times_out() {
+        let mut game = game_holding(rifle_from(mag(30, 15)));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let before = texts_painted_at(&mut game, [800.0, 600.0]);
+
+        check_and_draw(&mut game, &mut clock);
+        let during = texts_painted_at(&mut game, [800.0, 600.0]);
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS);
+        let after = texts_painted_at(&mut game, [800.0, 600.0]);
+
+        assert!(!is_painted(&before, "●●●○○○ +"));
+        let pips = text_named(&during, "●●●○○○ +");
+        assert!(
+            pips.rect.center().x > 400.0 && pips.rect.center().y > 300.0,
+            "not in the bottom right: {:?}",
+            pips.rect
+        );
+        assert!(!is_painted(&after, "●●●○○○ +"), "the check never left");
+    }
+
+    #[test]
+    fn the_readout_is_not_painted_to_a_dead_player_or_off_the_playing_screen() {
+        let readings = [
+            (hud::AmmoReadout::Counter, "14 + 1"),
+            (hud::AmmoReadout::CheckPips, "●●●○○○ +"),
+        ];
+
+        for (readout, text) in readings {
+            let build = || {
+                let mut game = game_holding(rifle_from(mag(30, 15)));
+                let mut clock = GameClock::new(0.0, 1.0, 1.0);
+                read_ammo_as(&mut game, readout, true);
+                check_and_draw(&mut game, &mut clock);
+                (game, clock)
+            };
+            let (mut alive, _) = build();
+            let (mut dead, mut dead_clock) = build();
+            let (mut paused, _) = build();
+            let (mut gear, _) = build();
+            dead.mode.sim_mut().kill_player();
+            idle_ticks(&mut dead, &mut dead_clock, 1);
+            paused.pause();
+            open_gear_screen(&mut gear);
+
+            let shown = texts_painted_at(&mut alive, [800.0, 600.0]);
+            let dead_texts = texts_painted_at(&mut dead, [800.0, 600.0]);
+            let paused_texts = texts_painted_at(&mut paused, [800.0, 600.0]);
+            let gear_texts = texts_painted_at(&mut gear, [800.0, 600.0]);
+
+            assert!(
+                is_painted(&shown, text),
+                "{readout:?}: nothing to take away"
+            );
+            assert!(!is_painted(&dead_texts, text), "{readout:?}: dead");
+            assert!(!is_painted(&paused_texts, text), "{readout:?}: paused");
+            assert!(!is_painted(&gear_texts, text), "{readout:?}: gear screen");
+        }
+    }
+
+    #[test]
     fn a_second_check_restarts_the_show_time_in_full() {
         let mut game = game_holding(rifle_from(mag(30, 15)));
         let mut clock = GameClock::new(0.0, 1.0, 1.0);
