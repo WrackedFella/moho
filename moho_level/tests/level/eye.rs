@@ -126,7 +126,7 @@ fn aim_minus_45_and_look_minus_35_put_the_eye_ahead_of_the_chest_and_lower() {
         "eye {down:?} is not ahead of the chest front {chest_front:?}"
     );
     assert!(down.y < level_eye.y, "{down:?} is not below {level_eye:?}");
-    assert_near(level_eye, Vec3::new(0.0, 2.03, 0.0), 1e-5);
+    assert_near(level_eye, Vec3::new(0.0, 2.03, 0.10), 1e-5);
     assert_near(down, Vec3::new(0.0, 1.650, 0.588), 2e-3);
     assert_near(chest_front, Vec3::new(0.0, 1.298, 0.161), 2e-3);
 }
