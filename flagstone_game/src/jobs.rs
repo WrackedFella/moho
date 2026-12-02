@@ -213,7 +213,12 @@ pub fn step(
         return JobAction::Wait;
     };
 
-    if !marks.contains(mark.to_array()) {
+    // A mark that is gone, or was cancelled and made again, or now belongs to another pawn,
+    // is no longer ours: drop the job without touching a claim that is not ours.
+    let still_ours = marks
+        .iter()
+        .any(|(pos, order)| pos == mark.to_array() && order.claimed_by == Some(id));
+    if !still_ours {
         return JobAction::Wait;
     }
     let feet = pose.feet();
@@ -690,6 +695,58 @@ mod tests {
         assert!(is_idle(&pawn));
         assert!(marks.contains(block.to_array()), "the mark stays");
         assert_eq!(claimed_by(&marks, block), None);
+    }
+
+    const OTHER: PawnId = PawnId(1);
+
+    #[test]
+    fn a_mark_cancelled_and_marked_again_is_not_the_pawns_any_more() {
+        let grid = ground();
+        let block = cell(8, 0, 0);
+        // Walking, and already standing at the stand cell, ready to dig.
+        for start in [cell(0, 1, 0), cell(7, 1, 0)] {
+            let mut marks = marked(&[block]);
+            let mut pawn = Pawn::default();
+            let mut other = Pawn::default();
+            let pose = pose_in(start);
+            step(ID, &mut pawn, &pose, &mut marks, &grid);
+            step(ID, &mut pawn, &pose, &mut marks, &grid);
+
+            marks.toggle(block.to_array());
+            marks.toggle(block.to_array());
+            let action = step(ID, &mut pawn, &pose, &mut marks, &grid);
+
+            assert_eq!(action, JobAction::Wait, "from {start}");
+            assert!(is_idle(&pawn), "from {start}");
+            assert_eq!(claimed_by(&marks, block), None, "from {start}");
+            step(OTHER, &mut other, &pose, &mut marks, &grid);
+            assert_eq!(claimed_by(&marks, block), Some(OTHER), "from {start}");
+            assert!(matches!(other.job, Job::Mine { mark, .. } if mark == block));
+        }
+    }
+
+    #[test]
+    fn a_mark_claimed_by_another_pawn_is_not_dug_or_released_by_the_old_holder() {
+        let grid = ground();
+        let block = cell(8, 0, 0);
+        let mut marks = marked(&[block]);
+        let mut pawn = Pawn::default();
+        let pose = pose_in(cell(0, 1, 0));
+        step(ID, &mut pawn, &pose, &mut marks, &grid);
+        marks.release(block.to_array());
+        marks.claim(block.to_array(), OTHER);
+
+        let action = step(ID, &mut pawn, &pose, &mut marks, &grid);
+        let again = step(ID, &mut pawn, &pose, &mut marks, &grid);
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(again, JobAction::Wait, "and does not take it either");
+        assert!(is_idle(&pawn));
+        assert_eq!(
+            claimed_by(&marks, block),
+            Some(OTHER),
+            "their claim is untouched"
+        );
     }
 
     fn facing(yaw: f32) -> Pose {
