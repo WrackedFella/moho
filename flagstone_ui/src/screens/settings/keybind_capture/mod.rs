@@ -347,6 +347,55 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_conflict_ends_listening_and_later_modifiers_bind_nothing() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Descend holds Ctrl
+        let mut bindings_changed = vec![];
+        handler.start_listening(0);
+
+        let consumed = handler.capture_modifier_if_listening(1, &bindings, |action, b| {
+            bindings_changed.push((action, b));
+        });
+        let listening_after_conflict = handler.is_listening();
+        let later = [0, 4].map(|mods| {
+            handler.capture_modifier_if_listening(mods, &bindings, |action, b| {
+                bindings_changed.push((action, b));
+            })
+        });
+
+        assert!(consumed);
+        assert!(!listening_after_conflict);
+        assert_eq!(later, [false, false]);
+        assert!(bindings_changed.is_empty());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Move Down".to_string(), "Ctrl".to_string()))
+        );
+    }
+
+    #[test]
+    fn escape_after_modifier_conflict_keeps_the_pending_modal() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Sprint holds Shift
+        let mut bindings_changed = vec![];
+        handler.start_listening(0);
+        handler.capture_modifier_if_listening(2, &bindings, |_, _| {});
+
+        let consumed = handler.apply_key_while_listening(Key::Escape, &bindings, |action, b| {
+            bindings_changed.push((action, b));
+        });
+
+        assert!(!consumed);
+        assert!(!handler.is_listening());
+        assert!(bindings_changed.is_empty());
+        assert!(handler.has_pending_binding());
+        assert_eq!(
+            handler.take_conflict_modal(),
+            Some(("Sprint".to_string(), "Shift".to_string()))
+        );
+    }
+
+    #[test]
     fn new_handler_has_no_pending_binding() {
         assert!(!KeybindCaptureHandler::new().has_pending_binding());
     }
