@@ -72,9 +72,12 @@ gets that tick's advance on top.
 
 All gameplay steps early-return unless `GameState::Playing`. `dt` is the fixed tick length.
 
-Mining publishes its block event while `process_input_events` drains, after
-`process_world_events`, so the light system queues the edit on the next tick and lights it in
-the tick after (two ticks, about 33 ms at 60 Hz).
+A possessed player's mining publishes its block event while `process_input_events` drains,
+after `process_world_events`, so the light system queues the edit on the next tick and lights it
+in the tick after (two ticks, about 33 ms at 60 Hz). A pawn's dig in the strategy view publishes
+`BlockRemoved`, `ChunkMeshDirty` and the `AudioEvent::PlaySoundAt` dig cue during
+`update_game_state` (`run_pawn_job`), before `process_world_events` drains them in the same tick,
+so the light system queues the edit that tick and lights it in the next.
 
 ## 3 Event drain
 
@@ -84,7 +87,7 @@ The tick drains one channel per event family, in this order:
 |---|---|---|
 | 1 | `process_ui_events` | load/new world, exit and main-menu requests (their auto-save runs in `frame`), resume, menus |
 | 2 | `process_graphics_events` | time of day, debug view |
-| 3 | `process_world_events` | every world event → `LightSystem::handle_event`; each `ChunkMeshDirty` chunk → remesh once (draw + collider); `BlockPlaced`, `BlockRemoved` and `BlocksBatchModified` mark the autosave schedule edited |
+| 3 | `process_world_events` | every world event → `LightSystem::handle_event`; each `ChunkMeshDirty` chunk → remesh once (draw + collider); `BlockPlaced`, `BlockRemoved` and `BlocksBatchModified` mark the autosave schedule edited; a pawn's dig (published during `update_game_state`) arrives here with its `AudioEvent::PlaySoundAt` dig cue queued for `Game::frame` |
 | 4 | `process_input_events` | wheel zoom, mine action (a mined resource is deposited in the pawn, which lists it in its `PickupFeed`; the handler then publishes `AudioEvent::PlaySound` for `flagstone/assets/pickup.wav`) |
 | 5 | `process_debug_events` | spawn, noclip; point lights and shadow/SSAO quality are queued as `RenderRequest`s |
 
@@ -136,3 +139,8 @@ band `EDGE_PAN_MARGIN_PX`) added only while Playing, focused and isometric, then
 ground under the focus, then the focus is raised so the eye stays `CAMERA_CLEARANCE` above
 the surface under the eye. A column that is not loaded skips its rule. Pan speed scales with
 the zoom height (`rts_height`).
+
+In that non-KCC branch, after the camera input and only in the strategy view
+(`CameraMode::Isometric`), `FrameProcessor::run_pawn_job` runs the pawn's job for the tick: it
+walks through the physics character step or digs, and a dig publishes its events as above
+([pawn jobs](input-and-state.md#21-pawn-jobs)).
