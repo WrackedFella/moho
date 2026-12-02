@@ -743,7 +743,10 @@ impl<A> OpenLists<A> {
                 if index == self.focus
                     && self.actions.is_none()
                     && let Some(row) = list.rows.get(view.focus)
-                    && row.cell.is_some()
+                    && let Some(cell) = &row.cell
+                    && let span = Span::of(cell)
+                    && span.bottom as usize > view.scroll.get()
+                    && (span.row as usize) < view.scroll.get() + fitting_grid(size, geometry.pitch)
                     && let Some(tip) = &row.tooltip
                 {
                     let y = self.row_top(index, view.focus, &geometry).max(BAND) + ROW_HEIGHT / 2.0;
@@ -823,8 +826,18 @@ impl<A> OpenLists<A> {
             if !list.layout.is_grid() {
                 continue;
             }
-            let band = self.band(index, size, &geometry);
             let left = geometry.lefts[index];
+            let mut band = self.band(index, size, &geometry);
+            // Items past the grid's width are drawn where the game put them, so the clip is
+            // widened to the furthest item; only its rows limit what shows.
+            let furthest = list
+                .rows
+                .iter()
+                .filter_map(|row| row.cell.as_ref())
+                .map(|cell| Span::of(cell).right)
+                .max()
+                .map_or(0.0, |right| left + geometry.pitch * right as f32);
+            band.max[0] = band.max[0].max(furthest);
             let scroll = self.views[index].scroll.get() as f32;
             let box_of = |span: Span| span.rect(left, BAND, geometry.pitch, scroll);
             for (row, item) in list.rows.iter().enumerate() {
@@ -4526,6 +4539,81 @@ mod tests {
         assert_eq!(left_returns, held);
         assert_eq!(beyond_the_one_column, []);
         assert_eq!(stack.take_events(), [move_to(1, 1, 1, Some(at(0, 1)))]);
+    }
+
+    #[test]
+    fn items_past_the_grids_width_lie_inside_their_clip() {
+        let stack = stack_of(vec![grid_list(
+            1,
+            "Grid",
+            4,
+            vec![
+                gridded("Edge", 1, (3, 0), (2, 1)),
+                gridded("Far", 2, (5, 1), (1, 1)),
+                gridded("In", 3, (0, 0), (1, 1)),
+            ],
+        )]);
+
+        let cells = stack.cells(SIZE);
+
+        assert_eq!(box_labels(&stack), ["Edge", "Far", "In"]);
+        for cell in cells {
+            assert!(
+                cell.clip.min[0] <= cell.rect.min[0] && cell.rect.max[0] <= cell.clip.max[0],
+                "{cell:?} is cut off sideways"
+            );
+            assert!(cell.clip.min[1] <= cell.rect.min[1] && cell.rect.max[1] <= cell.clip.max[1]);
+        }
+    }
+
+    #[test]
+    fn a_grid_tooltip_shows_only_while_its_item_is_in_view() {
+        let tipped = |i: u16| {
+            let mut item = gridded(&format!("I{i:02}"), u32::from(i), (0, i), (1, 1));
+            item.tooltip = Some(format!("tip {i:02}"));
+            item
+        };
+        let mut stack = stack_of(vec![grid_list(1, "Tall", 1, (0..40).map(tipped).collect())]);
+        let at_the_top = stack.texts(SIZE);
+
+        stack.scroll(20.0);
+        let scrolled_away = stack.texts(SIZE);
+        stack.scroll(-100.0);
+        presses(&mut stack, Key::ArrowDown, 30);
+        let on_i30 = stack.texts(SIZE);
+        stack.scroll(-100.0);
+        let back_at_the_top = stack.texts(SIZE);
+
+        assert!(is_shown(&at_the_top, "tip 00"));
+        assert!(!is_shown(&scrolled_away, "tip 00"));
+        assert!(is_shown(&on_i30, "tip 30"));
+        assert!(!is_shown(&back_at_the_top, "tip 30"));
+    }
+
+    #[test]
+    fn a_click_on_a_cell_covered_by_two_items_picks_up_the_later_one() {
+        let mut stack = stack_of(vec![
+            grid_list(
+                1,
+                "Grid",
+                4,
+                vec![
+                    gridded("A", 1, (0, 0), (2, 2)),
+                    gridded("B", 2, (1, 1), (2, 2)),
+                ],
+            ),
+            list(2, "Slots", vec![row("Slot", None, None, 9)]),
+        ]);
+        let left = 352.0;
+
+        stack.click(over_cell(left, 1, 1), SIZE);
+        stack.click([608.0 + 160.0, row_y(0)], SIZE);
+        let on_the_overlap = stack.take_events();
+        stack.click(over_cell(left, 0, 0), SIZE);
+        stack.click([608.0 + 160.0, row_y(0)], SIZE);
+
+        assert_eq!(on_the_overlap, [move_to(2, 1, 2, None)]);
+        assert_eq!(stack.take_events(), [move_to(1, 1, 2, None)]);
     }
 
     #[test]
