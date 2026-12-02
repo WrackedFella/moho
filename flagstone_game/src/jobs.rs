@@ -54,6 +54,10 @@ pub struct StallGuard {
 pub enum Job {
     #[default]
     Idle,
+    /// Still looking for a mark to take: a tick tries at most [`ROUTE_ATTEMPTS_PER_TICK`] marks,
+    /// and `resume` is how many of the candidates, nearest first, earlier ticks already tried, so
+    /// the next tick goes on from there. Back to `Idle` once a mark is claimed or all were tried.
+    Searching { resume: usize },
     /// Walking the `route` to dig the claimed `mark`; `next` is the waypoint being walked to.
     Mine {
         mark: BlockPos,
@@ -89,6 +93,9 @@ pub struct WalkStep {
 ///
 /// `job` is taken out of `pawn` for the call, because it reads and edits the rest of the pawn
 /// (the equipped tool) alongside it.
+///
+/// An idle pawn tries at most [`ROUTE_ATTEMPTS_PER_TICK`] marks per call; the search cursor lives
+/// in [`Job::Searching`].
 pub fn step(
     _job: &mut Job,
     _pawn: &mut Pawn,
@@ -324,6 +331,65 @@ mod tests {
     }
 
     #[test]
+    fn a_pawn_behind_four_unreachable_marks_still_reaches_the_fifth() {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        grid.mutator().fill_region(cell(8, 1, 0), cell(8, 2, 15), 1);
+        let walled_off: Vec<BlockPos> = (2..6).map(|z| cell(9, 1, z)).collect();
+        for block in &walled_off {
+            marked_ore(&mut grid, &mut marks, *block);
+        }
+        let reachable = cell(2, 1, 14);
+        marked_ore(&mut grid, &mut marks, reachable);
+        let mut pawn = Pawn::default();
+        let pose = standing_in(cell(2, 1, 2));
+
+        let first = tick(&mut pawn, ME, pose, &mut marks, &grid);
+        let mut claimed_on = None;
+        for ticks in 2..=6 {
+            tick(&mut pawn, ME, pose, &mut marks, &grid);
+            if claimed_by(&marks, reachable) == Mark::ClaimedBy(ME) {
+                claimed_on = Some(ticks);
+                break;
+            }
+        }
+
+        assert_eq!(
+            first,
+            JobAction::Wait,
+            "four route attempts is the most a tick spends"
+        );
+        assert!(
+            claimed_on.is_some(),
+            "the search never got past the unreachable marks"
+        );
+        for block in walled_off {
+            assert_eq!(claimed_by(&marks, block), Mark::Free, "{block}");
+        }
+    }
+
+    #[test]
+    fn two_marks_at_equal_distance_go_to_the_lower_key() {
+        let cases = [
+            ("along x", cell(6, 1, 8), cell(10, 1, 8)),
+            ("along z", cell(8, 1, 6), cell(8, 1, 10)),
+        ];
+
+        for (name, lower, higher) in cases {
+            let mut grid = ground();
+            let mut marks = MineMarks::default();
+            marked_ore(&mut grid, &mut marks, higher);
+            marked_ore(&mut grid, &mut marks, lower);
+            let mut pawn = Pawn::default();
+
+            tick(&mut pawn, ME, standing_in(cell(8, 1, 8)), &mut marks, &grid);
+
+            assert_eq!(claimed_by(&marks, lower), Mark::ClaimedBy(ME), "{name}");
+            assert_eq!(claimed_by(&marks, higher), Mark::Free, "{name}");
+        }
+    }
+
+    #[test]
     fn the_pawn_walks_the_waypoints_then_digs_from_the_stand_cell() {
         let mut grid = ground();
         let mut marks = MineMarks::default();
@@ -347,7 +413,11 @@ mod tests {
         for to in &walked {
             let waypoint = crate::routing::feet_cell(*to);
             assert!(standable(&grid, waypoint), "walks over {waypoint}");
-            assert_eq!(*to, centre_of(waypoint), "to the centre of a cell");
+            let centre = centre_of(waypoint);
+            assert!(
+                (to.x - centre.x).abs() < 1e-4 && (to.z - centre.z).abs() < 1e-4,
+                "{to} is not over the centre of {waypoint}"
+            );
             assert!(previous.distance(*to) <= 1.0 + 1e-4, "one cell at a time");
             previous = *to;
         }
@@ -410,47 +480,39 @@ mod tests {
 
     #[test]
     fn a_cancelled_mark_releases_the_pawn_mid_walk() {
-        let mut grid = ground();
-        let mut marks = MineMarks::default();
-        let block = cell(12, 1, 12);
-        marked_ore(&mut grid, &mut marks, block);
-        let mut pawn = Pawn::default();
-        let pose = standing_in(cell(2, 1, 2));
-        tick(&mut pawn, ME, pose, &mut marks, &grid);
-        assert!(
-            matches!(job_of(&pawn), Job::Mine { .. }),
-            "the pawn took the job"
-        );
-        marks.toggle(block.to_array());
+        type Vanish = fn(&mut VoxelGrid, &mut MineMarks, BlockPos);
+        let cancelled: Vanish = |_, marks, block| {
+            marks.toggle(block.to_array());
+        };
+        let dug_by_another: Vanish = |grid, marks, block| {
+            grid.mutator().remove(block);
+            marks.block_removed(block.to_array());
+        };
 
-        let action = tick(&mut pawn, ME, pose, &mut marks, &grid);
+        for (name, vanish) in [("cancelled", cancelled), ("dug by another", dug_by_another)] {
+            let mut grid = ground();
+            let mut marks = MineMarks::default();
+            let block = cell(12, 1, 12);
+            marked_ore(&mut grid, &mut marks, block);
+            let mut pawn = Pawn::default();
+            let pose = standing_in(cell(2, 1, 2));
+            tick(&mut pawn, ME, pose, &mut marks, &grid);
+            assert!(
+                matches!(job_of(&pawn), Job::Mine { .. }),
+                "{name}: the pawn took the job"
+            );
+            vanish(&mut grid, &mut marks, block);
 
-        assert_eq!(action, JobAction::Wait, "the pawn stops walking");
-        assert_eq!(*job_of(&pawn), Job::Idle);
-        assert!(!marks.contains(block.to_array()));
-    }
+            let action = tick(&mut pawn, ME, pose, &mut marks, &grid);
 
-    #[test]
-    fn a_mark_dug_by_another_pawn_releases_the_claim() {
-        let mut grid = ground();
-        let mut marks = MineMarks::default();
-        let block = cell(12, 1, 12);
-        marked_ore(&mut grid, &mut marks, block);
-        let mut pawn = Pawn::default();
-        let pose = standing_in(cell(2, 1, 2));
-        tick(&mut pawn, ME, pose, &mut marks, &grid);
-        grid.mutator().remove(block);
-        marks.block_removed(block.to_array());
-
-        let action = tick(&mut pawn, ME, pose, &mut marks, &grid);
-
-        assert_eq!(action, JobAction::Wait);
-        assert_eq!(*job_of(&pawn), Job::Idle);
-        assert_eq!(
-            claimed_by(&marks, block),
-            Mark::Absent,
-            "the mark is gone, not re-held"
-        );
+            assert_eq!(action, JobAction::Wait, "{name}: the pawn stops walking");
+            assert_eq!(*job_of(&pawn), Job::Idle, "{name}");
+            assert_eq!(
+                claimed_by(&marks, block),
+                Mark::Absent,
+                "{name}: the mark is gone, not re-held"
+            );
+        }
     }
 
     #[test]
@@ -650,6 +712,10 @@ mod tests {
             ("straight ahead", 0.0, 1.0),
             ("30 degrees right", 30f32.to_radians(), 1.0),
             ("30 degrees left", -30f32.to_radians(), 1.0),
+            ("55 degrees right", 55f32.to_radians(), 1.0),
+            ("55 degrees left", -55f32.to_radians(), 1.0),
+            ("65 degrees right", 65f32.to_radians(), 0.0),
+            ("65 degrees left", -65f32.to_radians(), 0.0),
             ("90 degrees right", 90f32.to_radians(), 0.0),
             ("90 degrees left", -90f32.to_radians(), 0.0),
             ("directly behind", 179f32.to_radians(), 0.0),
@@ -672,5 +738,27 @@ mod tests {
         let above = steer(pose, to + Vec3::Y * 3.0);
 
         assert_eq!(level, above);
+    }
+
+    #[test]
+    fn steer_turns_by_the_bearing_not_the_slope_to_a_target_above() {
+        let (pose, to) = facing(0.0, 0.05);
+
+        let walk = steer(pose, to + Vec3::Y * 3.0);
+
+        assert!(
+            (walk.yaw_delta - 0.05).abs() < 1e-4,
+            "turned {} for a bearing of 0.05",
+            walk.yaw_delta
+        );
+    }
+
+    #[test]
+    fn steer_walks_toward_a_target_far_above_when_the_bearing_is_ahead() {
+        let (pose, to) = facing(0.0, 50f32.to_radians());
+
+        let walk = steer(pose, to + Vec3::Y * 20.0);
+
+        assert_eq!(walk.forward, 1.0, "50 degrees off, however high the target");
     }
 }

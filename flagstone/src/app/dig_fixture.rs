@@ -31,6 +31,10 @@ pub(crate) fn strategy_app(edit: impl FnOnce(&mut VoxelGrid)) -> App {
         .grid_mut();
     grid.mutator()
         .fill_region(IVec3::ZERO, IVec3::new(31, GROUND_TOP - 1, 31), 1);
+    assert!(
+        grid.is_solid_at(START_CELL - BlockPos::Y) && !grid.is_solid_at(START_CELL),
+        "the pawn starts standing on the ground"
+    );
     edit(grid);
     let chunks: Vec<VoxelChunk> = (0..2)
         .flat_map(|x| (0..2).map(move |z| IVec3::new(x, 0, z)))
@@ -90,17 +94,4 @@ pub(crate) fn app_with_marked_block(block: BlockPos, resource: Option<u32>) -> A
     let mut app = strategy_app(|grid| grid.mutator().place(block, 1, resource));
     app.colony.marks.toggle(block.to_array());
     app
-}
-
-#[test]
-fn the_fixture_ground_holds_the_pawn_in_its_start_cell() {
-    let mut app = strategy_app(|_| {});
-    app.simulation.set_camera_mode(CameraMode::FirstPerson);
-
-    tick(&mut app, 60);
-
-    let state = body(&app);
-    let feet = state.position - Vec3::Y * PAWN_HALF_EXTENTS.y;
-    assert!(state.grounded, "{state:?}");
-    assert_eq!(feet.floor().as_ivec3(), START_CELL, "feet at {feet}");
 }

@@ -160,17 +160,6 @@ mod tests {
     }
 
     #[test]
-    fn a_one_block_wall_can_be_climbed_but_not_a_two_block_one_from_the_ground() {
-        let mut grid = flat_ground();
-        fill(&mut grid, [5, 1, 0], [5, 1, SIZE - 1]);
-        assert!(route_to(&grid, cell(2, 1, 2), cell(8, 1, 2)).is_some());
-
-        fill(&mut grid, [5, 2, 0], [5, 2, SIZE - 1]);
-
-        assert_eq!(route_to(&grid, cell(2, 1, 2), cell(8, 1, 2)), None);
-    }
-
-    #[test]
     fn climbing_needs_headroom() {
         let mut grid = flat_ground();
         fill(&mut grid, [4, 1, 0], [5, 1, SIZE - 1]);

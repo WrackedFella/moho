@@ -1679,6 +1679,17 @@ mod tests {
         app
     }
 
+    /// A guard that passes against today's code: only pawn jobs feed the colony total.
+    #[test]
+    fn mining_ore_by_hand_fills_the_pawns_inventory_and_not_the_colony_stock() {
+        let mut app = app_aimed_at_block_with(Some(7));
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+
+        assert_eq!(app.pawn.inventory.count(7), 1);
+        assert!(app.colony.stock.is_empty(), "the colony total is untouched");
+    }
+
     fn sounds_after_mining(app: &mut App) -> Vec<(String, f32)> {
         let _ = app.audio_event_rx.try_iter().count();
         EventProcessor::new().handle_input_event(app, InputEvent::MineRequested);

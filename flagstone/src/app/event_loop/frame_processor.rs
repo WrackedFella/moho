@@ -1371,14 +1371,18 @@ mod tests {
 
         #[test]
         fn the_pawn_digs_within_the_mining_reach() {
-            let block = block_east();
+            let block = BlockPos::new(START_CELL.x + 14, GROUND_TOP, START_CELL.z);
             let mut app = app_with_marked_block(block, Some(ORE));
+            let centre = block.as_vec3() + glam::Vec3::splat(0.5);
+            assert!(
+                body(&app).position.distance(centre) > MINE_REACH,
+                "the pawn starts out of reach, so it has to walk"
+            );
 
             let dug_after = ticks_until_gone(&mut app, block);
 
             assert!(dug_after.is_some(), "the pawn never dug the block");
             let eye = body(&app).position;
-            let centre = block.as_vec3() + glam::Vec3::splat(0.5);
             assert!(
                 eye.distance(centre) <= MINE_REACH,
                 "the eye at {eye} is {} m from the block",
