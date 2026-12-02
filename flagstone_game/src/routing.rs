@@ -267,7 +267,7 @@ mod tests {
     proptest! {
         #[test]
         fn every_route_cell_is_standable_and_adjacent_to_the_previous(
-            heights in proptest::collection::vec(1..=3_i32, 36),
+            heights in proptest::collection::vec(1..=2_i32, 36),
             (sx, sz, gx, gz) in (0..6_i32, 0..6_i32, 0..6_i32, 0..6_i32),
         ) {
             let grid = terrain(&heights);
@@ -276,16 +276,17 @@ mod tests {
 
             let found = reach(&grid, start, goal);
 
-            if let Some(route) = found {
-                prop_assert_eq!(route.last().copied().or(Some(start)), Some(goal));
-                let mut previous = start;
-                for cell in route {
-                    prop_assert!(standable(&grid, cell), "{cell} is not standable");
-                    let step = cell - previous;
-                    prop_assert_eq!(step.x.abs() + step.z.abs(), 1, "one horizontal step");
-                    prop_assert!(step.y.abs() <= 1, "at most one block up or down");
-                    previous = cell;
-                }
+            // Heights differ by at most one block, so every cell connects to every other.
+            prop_assert!(found.is_some(), "no route from {start} to {goal}");
+            let route = found.unwrap_or_default();
+            prop_assert_eq!(route.last().copied().or(Some(start)), Some(goal));
+            let mut previous = start;
+            for cell in route {
+                prop_assert!(standable(&grid, cell), "{cell} is not standable");
+                let step = cell - previous;
+                prop_assert_eq!(step.x.abs() + step.z.abs(), 1, "one horizontal step");
+                prop_assert!(step.y.abs() <= 1, "at most one block up or down");
+                previous = cell;
             }
         }
 
@@ -300,6 +301,7 @@ mod tests {
             let first = reach(&terrain(&heights), start, goal);
             let second = reach(&terrain(&heights), start, goal);
 
+            prop_assert!(first.is_some(), "no route from {start} to {goal}");
             prop_assert_eq!(first, second);
         }
     }

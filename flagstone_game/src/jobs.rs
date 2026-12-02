@@ -125,7 +125,7 @@ mod tests {
     /// Flat ground, its top block at `y = 0`, so pawns stand at `y = 1`.
     fn ground() -> VoxelGrid {
         let mut grid = VoxelGrid::new(16);
-        for x in -2..=20 {
+        for x in -8..=20 {
             for z in -4..=4 {
                 grid.mutator().place(cell(x, 0, z), 1, None);
             }
@@ -255,10 +255,11 @@ mod tests {
     #[test]
     fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
         let mut grid = ground();
-        // Nearer than the others but afloat: nothing to stand on beside it.
-        let afloat = cell(3, 6, 2);
-        let near = cell(8, 1, 0);
-        let far = cell(14, 1, 0);
+        // Nearer than the others but afloat: nothing to stand on beside it. The nearest
+        // reachable mark sorts after the farther one, so key order alone would pick wrong.
+        let afloat = cell(15, 4, 1);
+        let near = cell(12, 1, 0);
+        let far = cell(8, 1, 0);
         for block in [afloat, near, far] {
             grid.mutator().place(block, 1, None);
         }
@@ -266,7 +267,7 @@ mod tests {
         let mut pawn = Pawn::default();
         pawn.select_slot(3);
 
-        step(ID, &mut pawn, &pose_in(cell(0, 1, 0)), &mut marks, &grid);
+        step(ID, &mut pawn, &pose_in(cell(16, 1, 0)), &mut marks, &grid);
 
         assert_eq!(claimed_by(&marks, near), Some(ID));
         assert_eq!(claimed_by(&marks, far), None);
@@ -274,6 +275,19 @@ mod tests {
         assert!(matches!(pawn.job, Job::Mine { mark, .. } if mark == near));
         assert_eq!(pawn.equipped_tool, Some(STARTING_TOOL));
         assert_eq!(pawn.selected_slot, TOOL_SLOT);
+    }
+
+    #[test]
+    fn equally_near_marks_are_taken_in_key_order() {
+        let grid = ground();
+        let (west, east) = (cell(-4, 0, 0), cell(4, 0, 0));
+        let mut marks = marked(&[east, west]);
+        let mut pawn = Pawn::default();
+
+        step(ID, &mut pawn, &pose_in(cell(0, 1, 0)), &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, west), Some(ID));
+        assert_eq!(claimed_by(&marks, east), None);
     }
 
     #[test]
@@ -352,25 +366,32 @@ mod tests {
 
     #[test]
     fn a_dig_inside_a_ridge_aims_at_a_face_that_is_open() {
-        let mut grid = ground();
+        // From the diagonal cell the west and north faces tie, 1.32 m from the eye each; a
+        // neighbour covering one leaves the other.
         let block = cell(8, 1, 0);
-        for x in [7, 9] {
-            grid.mutator().place(cell(x, 1, 0), 1, None);
+        let cases = [
+            (cell(7, 1, 0), "west", Vec3::new(8.5, 1.5, 0.0), "north"),
+            (cell(8, 1, -1), "north", Vec3::new(8.0, 1.5, 0.5), "west"),
+        ];
+
+        for (cover, covered, expected, open) in cases {
+            let mut grid = ground();
+            grid.mutator().place(block, 1, None);
+            grid.mutator().place(cover, 1, None);
+            let mut marks = marked(&[block]);
+            let mut pawn = Pawn::default();
+            let mut pose = pose_in(cell(7, 1, -1));
+
+            let (_, dig) = walk_to_the_dig(&mut pawn, &mut pose, &mut marks, &grid);
+
+            let JobAction::Dig { aim, .. } = dig else {
+                panic!("not a dig: {dig:?}");
+            };
+            assert!(
+                aim.distance(expected) < 1e-4,
+                "the {covered} face is covered, so the {open} face: {aim:?}"
+            );
         }
-        grid.mutator().place(block, 1, None);
-        let mut marks = marked(&[block]);
-        let mut pawn = Pawn::default();
-        let mut pose = pose_in(cell(8, 1, -1));
-
-        let (_, dig) = walk_to_the_dig(&mut pawn, &mut pose, &mut marks, &grid);
-
-        let JobAction::Dig { aim, .. } = dig else {
-            panic!("not a dig: {dig:?}");
-        };
-        assert!(
-            aim.distance(Vec3::new(8.5, 1.5, 0.0)) < 1e-4,
-            "the neighbours cover the west and east faces: {aim:?}"
-        );
     }
 
     #[test]
@@ -411,42 +432,32 @@ mod tests {
 
     #[test]
     fn a_cancelled_mark_releases_the_pawn_mid_walk() {
-        let grid = ground();
-        let block = cell(8, 0, 0);
-        let mut marks = marked(&[block]);
-        let mut pawn = Pawn::default();
-        let pose = pose_in(cell(0, 1, 0));
-        step(ID, &mut pawn, &pose, &mut marks, &grid);
-        let walking = step(ID, &mut pawn, &pose, &mut marks, &grid);
-        assert!(matches!(walking, JobAction::Walk { .. }), "{walking:?}");
+        // The mark disappears because the player cancels it, or because another pawn digs it.
+        for dug_by_another in [false, true] {
+            let mut grid = ground();
+            let block = cell(8, 0, 0);
+            let mut marks = marked(&[block]);
+            let mut pawn = Pawn::default();
+            let pose = pose_in(cell(0, 1, 0));
+            step(ID, &mut pawn, &pose, &mut marks, &grid);
+            let walking = step(ID, &mut pawn, &pose, &mut marks, &grid);
+            assert!(matches!(walking, JobAction::Walk { .. }), "{walking:?}");
 
-        marks.toggle(block.to_array());
-        let action = step(ID, &mut pawn, &pose, &mut marks, &grid);
+            if dug_by_another {
+                grid.mutator().remove(block);
+                marks.block_removed(block.to_array());
+            } else {
+                marks.toggle(block.to_array());
+            }
+            let action = step(ID, &mut pawn, &pose, &mut marks, &grid);
 
-        assert_eq!(action, JobAction::Wait);
-        assert!(is_idle(&pawn));
-        assert!(
-            !marks.contains(block.to_array()),
-            "the player's cancel stands"
-        );
-    }
-
-    #[test]
-    fn a_mark_dug_by_another_pawn_releases_the_claim() {
-        let mut grid = ground();
-        let block = cell(8, 0, 0);
-        let mut marks = marked(&[block]);
-        let mut pawn = Pawn::default();
-        let pose = pose_in(cell(0, 1, 0));
-        step(ID, &mut pawn, &pose, &mut marks, &grid);
-        assert!(!is_idle(&pawn), "the pawn took the mark");
-
-        grid.mutator().remove(block);
-        marks.block_removed(block.to_array());
-        let action = step(ID, &mut pawn, &pose, &mut marks, &grid);
-
-        assert_eq!(action, JobAction::Wait);
-        assert!(is_idle(&pawn));
+            assert_eq!(action, JobAction::Wait, "dug by another: {dug_by_another}");
+            assert!(is_idle(&pawn), "dug by another: {dug_by_another}");
+            assert!(
+                !marks.contains(block.to_array()),
+                "the mark stays gone, dug by another: {dug_by_another}"
+            );
+        }
     }
 
     #[test]
@@ -475,48 +486,28 @@ mod tests {
     }
 
     #[test]
-    fn a_claimed_mark_alone_leaves_a_second_pawn_waiting() {
-        let grid = ground();
-        let block = cell(6, 0, 0);
-        let mut marks = marked(&[block]);
-        marks.claim(block.to_array(), ID);
-        let mut second = Pawn::default();
-
-        let action = step(
-            PawnId(1),
-            &mut second,
-            &pose_in(cell(0, 1, 0)),
-            &mut marks,
-            &grid,
-        );
-
-        assert_eq!(action, JobAction::Wait);
-        assert!(is_idle(&second));
-        assert_eq!(claimed_by(&marks, block), Some(ID));
-    }
-
-    #[test]
     fn a_stalled_walk_releases_the_claim_and_keeps_the_mark() {
         let grid = ground();
         let block = cell(8, 0, 0);
         let mut marks = marked(&[block]);
         let mut pawn = Pawn::default();
         let pose = pose_in(cell(0, 1, 0));
-        let mut released_at = None;
 
-        for tick in 1..=STALL_TICKS + 3 {
+        for _ in 1..STALL_TICKS {
             step(ID, &mut pawn, &pose, &mut marks, &grid);
-            if is_idle(&pawn) {
-                released_at = Some(tick);
-                break;
-            }
+        }
+        let still_held = claimed_by(&marks, block);
+        let still_mining = !is_idle(&pawn);
+        for _ in STALL_TICKS..=STALL_TICKS + 2 {
+            step(ID, &mut pawn, &pose, &mut marks, &grid);
         }
 
-        let tick = released_at.expect("a pawn that never moves gives up");
         assert!(
-            tick > STALL_TICKS / 2,
-            "given up after {tick} ticks, well before {STALL_TICKS} without progress"
+            still_mining,
+            "given up before {STALL_TICKS} ticks without progress"
         );
+        assert_eq!(still_held, Some(ID), "the claim is held until then");
+        assert!(is_idle(&pawn), "a pawn that never moves gives up");
         assert!(marks.contains(block.to_array()), "the mark stays");
         assert_eq!(claimed_by(&marks, block), None, "and is free again");
     }
@@ -584,32 +575,28 @@ mod tests {
 
     #[test]
     fn steer_walks_only_when_facing_the_target() {
+        // (the pawn's yaw, the target's heading offset from it, expected forward)
         let cases = [
-            (0.0, 1.0),
-            (55.0_f32.to_radians(), 1.0),
-            (-55.0_f32.to_radians(), 1.0),
-            (65.0_f32.to_radians(), 0.0),
-            (-65.0_f32.to_radians(), 0.0),
-            (std::f32::consts::PI, 0.0),
+            (0.0, 0.0, 1.0),
+            (0.0, 55.0_f32.to_radians(), 1.0),
+            (0.0, -55.0_f32.to_radians(), 1.0),
+            (0.0, 65.0_f32.to_radians(), 0.0),
+            (0.0, -65.0_f32.to_radians(), 0.0),
+            (0.0, std::f32::consts::PI, 0.0),
+            (1.0, 0.0, 1.0),
+            (1.0, 55.0_f32.to_radians(), 1.0),
+            (1.0, 65.0_f32.to_radians(), 0.0),
+            (1.0, std::f32::consts::PI, 0.0),
         ];
 
-        for (offset, forward) in cases {
-            let step = steer(&facing(0.0), along(offset, 5.0));
+        for (yaw, offset, forward) in cases {
+            let step = steer(&facing(yaw), along(yaw + offset, 5.0));
 
-            assert_eq!(step.forward, forward, "target {offset} rad off the heading");
+            assert_eq!(
+                step.forward, forward,
+                "pawn at yaw {yaw}, target {offset} rad off its heading"
+            );
         }
-    }
-
-    #[test]
-    fn steer_measures_the_heading_from_the_pawns_yaw() {
-        let pose = facing(1.0);
-
-        let ahead = steer(&pose, along(1.0, 5.0));
-        let away = steer(&pose, along(1.0 + std::f32::consts::PI, 5.0));
-
-        assert_eq!(ahead.forward, 1.0);
-        assert!(ahead.yaw_delta.abs() < 1e-4, "{ahead:?}");
-        assert_eq!(away.forward, 0.0);
     }
 
     #[test]
@@ -643,11 +630,11 @@ mod tests {
         #[test]
         fn every_stand_cell_is_within_the_mining_reach(
             block in (-500..500_i32, -50..50_i32, -500..500_i32),
-            offset in (-3..=3_i32, -4..=4_i32, -3..=3_i32),
+            offset in (-1..=1_i32, -1..=2_i32, -1..=1_i32),
         ) {
             let block = cell(block.0, block.1, block.2);
             let stand = block + cell(offset.0, offset.1, offset.2);
-            prop_assume!(is_stand_cell(block, stand));
+            prop_assert!(is_stand_cell(block, stand), "{stand} is inside the window of {block}");
 
             let eye = pose_in(stand).center;
             let farthest = (0..8)

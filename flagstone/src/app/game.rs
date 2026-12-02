@@ -1210,6 +1210,16 @@ mod tests {
         })
         .expect("the pawn set out for the block");
         let walked_to = app.simulation.position();
+        let walking_body = body(&app);
+        assert!(
+            walked_to.distance(walking_body.position) < 1e-4,
+            "the strategy view's pawn {walked_to:?} is not at its body {:?}",
+            walking_body.position
+        );
+        assert!(
+            (app.simulation.yaw_pitch().0 - walking_body.yaw).abs() < 1e-4,
+            "the pawn faces the way its body does"
+        );
         let key = default_key(&app, StrategyAction::Possess);
         app.input.actions.key(key, true);
         app.input.actions.key(key, false);

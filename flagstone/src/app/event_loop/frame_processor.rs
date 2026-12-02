@@ -1288,6 +1288,19 @@ mod tests {
             1,
             "nothing else was dug and counted"
         );
+        assert!(matches!(app.pawn.job, Job::Idle), "{:?}", app.pawn.job);
+        for (name, offset) in [
+            ("west", BlockPos::NEG_X),
+            ("east", BlockPos::X),
+            ("north", BlockPos::NEG_Z),
+            ("south", BlockPos::Z),
+            ("below", BlockPos::NEG_Y),
+        ] {
+            assert!(
+                is_solid(&app, BLOCK + offset),
+                "the block {name} of the dug one was dug too"
+            );
+        }
         assert!(
             app.pawn.inventory.is_empty(),
             "the yield joins the colony, not the pawn's pockets"
@@ -1412,32 +1425,6 @@ mod tests {
         );
         assert!(matches!(app.pawn.job, Job::Idle));
         assert!(app.colony.stock.is_empty());
-    }
-
-    #[test]
-    fn the_pawns_position_follows_its_body_as_it_walks() {
-        let far = BlockPos::new(16, GROUND_TOP - 1, 8);
-        let mut app = dig_world(|_| {});
-        mark(&mut app, far);
-        let mut sim = ticker();
-
-        run_until(&mut app, &mut sim, GIVE_UP, |app| {
-            app.simulation.position().x > PAWN_START.x + 2.0
-        })
-        .expect("the pawn set out");
-
-        let pawn = body(&app);
-        assert!(
-            app.simulation.position().distance(pawn.position) < 1e-4,
-            "the strategy view's pawn {:?} is not at its body {:?}",
-            app.simulation.position(),
-            pawn.position
-        );
-        assert!(
-            (app.simulation.yaw_pitch().0 - pawn.yaw).abs() < 1e-4,
-            "the pawn faces the way its body does"
-        );
-        assert!(pawn.yaw > 0.0, "it turned toward the block, east of it");
     }
 
     #[test]

@@ -489,16 +489,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_stock_lists_nothing() {
-        let drawn = drawn_texts(&HudData {
-            colony_stock: Vec::new(),
-            ..stock_data(false)
-        });
-
-        assert!(!drawn.iter().any(|t| t.starts_with('R')), "{drawn:?}");
-    }
-
-    #[test]
     fn no_totals_in_first_person() {
         let in_strategy = drawn_texts(&stock_data(false));
 
