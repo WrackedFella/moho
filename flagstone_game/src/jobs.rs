@@ -3,12 +3,19 @@
 //! Runs inside the tick from sim state alone, and answers with plain actions; the caller applies
 //! them through the pawn's own physics step and mining action, the ones a possessed pawn uses.
 
+use std::f32::consts::{PI, TAU};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
+use crate::TICK_HZ;
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId};
+use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::routing;
 use crate::selection::PAWN_HALF_EXTENTS;
+
+/// A pawn walks only once its target is within this angle of dead ahead: 60 degrees.
+const WALK_CONE: f32 = PI / 3.0;
 
 /// How close, horizontally, the feet must come to a waypoint's centre to have reached it, in metres.
 pub const ARRIVE_RADIUS: f32 = 0.35;
@@ -19,10 +26,43 @@ pub const STALL_TICKS: u32 = 120;
 /// The fastest a pawn turns, in radians per second: one full turn a second.
 pub const TURN_RATE: f32 = std::f32::consts::TAU;
 
+/// The marks one idle pawn tries to route to in a tick; the rest wait for the next.
+const ROUTE_ATTEMPTS_PER_TICK: usize = 4;
+
+/// How much closer to a waypoint counts as progress, in metres.
+const PROGRESS_STEP: f32 = 0.01;
+
+/// A target within this many metres has no heading worth turning to.
+const HEADING_DEADZONE: f32 = 1e-4;
+
 /// Counts the ticks a walk has gone without getting closer to its waypoint.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct StallGuard {
     ticks: u32,
+    closest: f32,
+}
+
+impl Default for StallGuard {
+    fn default() -> Self {
+        Self {
+            ticks: 0,
+            closest: f32::INFINITY,
+        }
+    }
+}
+
+impl StallGuard {
+    /// Records the distance left to the waypoint; `true` once more than `STALL_TICKS` ticks
+    /// have passed without it getting shorter.
+    fn stalled(&mut self, distance: f32) -> bool {
+        if distance < self.closest - PROGRESS_STEP {
+            self.closest = distance;
+            self.ticks = 0;
+        } else {
+            self.ticks += 1;
+        }
+        self.ticks > STALL_TICKS
+    }
 }
 
 /// A pawn's current job.
@@ -79,8 +119,72 @@ pub struct WalkStep {
 /// Whether a pawn standing in `cell` digs `block` from inside the mining reach: at most one
 /// column away in x and z, with its feet from one cell below the block to two above it.
 pub fn is_stand_cell(block: BlockPos, cell: BlockPos) -> bool {
-    let _ = (block, cell);
-    todo!("SG-F4-03: the stand cell window")
+    let offset = cell - block;
+    offset.x.abs() <= 1 && offset.z.abs() <= 1 && (-1..=2).contains(&offset.y)
+}
+
+const FACES: [BlockPos; 6] = [
+    BlockPos::X,
+    BlockPos::NEG_X,
+    BlockPos::Y,
+    BlockPos::NEG_Y,
+    BlockPos::Z,
+    BlockPos::NEG_Z,
+];
+
+fn has_exposed_face(grid: &VoxelGrid, block: BlockPos) -> bool {
+    FACES.iter().any(|&face| !grid.is_solid_at(block + face))
+}
+
+/// The centre of the exposed face of `block` nearest `eye`.
+fn nearest_exposed_face(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
+    let centre = block.as_vec3() + Vec3::splat(0.5);
+    FACES
+        .iter()
+        .filter(|&&face| !grid.is_solid_at(block + face))
+        .map(|&face| centre + face.as_vec3() * 0.5)
+        .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+}
+
+fn horizontal_distance(a: Vec3, b: Vec3) -> f32 {
+    (a - b).with_y(0.0).length()
+}
+
+fn cell_centre(cell: BlockPos) -> Vec3 {
+    Vec3::new(cell.x as f32 + 0.5, cell.y as f32, cell.z as f32 + 0.5)
+}
+
+/// Takes the nearest unclaimed mark that has an exposed face and a route to a stand cell.
+fn take_a_mark(id: PawnId, pawn: &mut Pawn, pose: &Pose, marks: &mut MineMarks, grid: &VoxelGrid) {
+    let feet = routing::feet_cell(pose.feet());
+    let mut candidates: Vec<BlockPos> = marks
+        .unclaimed()
+        .map(BlockPos::from_array)
+        .filter(|&block| grid.is_solid_at(block) && has_exposed_face(grid, block))
+        .collect();
+    // Stable, so equally near marks stay in key order.
+    candidates.sort_by_key(|&block| (block - feet).length_squared());
+    for block in candidates.into_iter().take(ROUTE_ATTEMPTS_PER_TICK) {
+        let Some(route) = routing::route(
+            grid,
+            feet,
+            |cell| is_stand_cell(block, cell),
+            block,
+            routing::ROUTE_NODE_BUDGET,
+        ) else {
+            continue;
+        };
+        if marks.claim(block.to_array(), id) {
+            pawn.select_slot(TOOL_SLOT);
+            pawn.job = Job::Mine {
+                mark: block,
+                route,
+                next: 0,
+                stall: StallGuard::default(),
+            };
+            return;
+        }
+    }
 }
 
 /// Advances the job of the pawn `id` by one tick.
@@ -96,15 +200,69 @@ pub fn step(
     marks: &mut MineMarks,
     grid: &VoxelGrid,
 ) -> JobAction {
-    let _ = (id, pawn, pose, marks, grid);
-    todo!("SG-F4-03: the job loop")
+    if matches!(pawn.job, Job::Idle) {
+        take_a_mark(id, pawn, pose, marks, grid);
+    }
+    let Job::Mine {
+        mark,
+        route,
+        mut next,
+        mut stall,
+    } = std::mem::take(&mut pawn.job)
+    else {
+        return JobAction::Wait;
+    };
+
+    if !marks.contains(mark.to_array()) {
+        return JobAction::Wait;
+    }
+    let feet = pose.feet();
+    if let Some(&waypoint) = route.get(next)
+        && horizontal_distance(feet, cell_centre(waypoint)) <= ARRIVE_RADIUS
+    {
+        next += 1;
+        stall = StallGuard::default();
+    }
+
+    let action = match route.get(next) {
+        Some(&waypoint) => {
+            let to = cell_centre(waypoint);
+            (routing::standable(grid, waypoint) && !stall.stalled(horizontal_distance(feet, to)))
+                .then_some(JobAction::Walk { to })
+        }
+        None => nearest_exposed_face(grid, mark, pose.center)
+            .map(|aim| JobAction::Dig { block: mark, aim }),
+    };
+    if let Some(action) = action {
+        pawn.job = Job::Mine {
+            mark,
+            route,
+            next,
+            stall,
+        };
+        action
+    } else {
+        marks.release(mark.to_array());
+        JobAction::Wait
+    }
 }
 
 /// The walk that gets a pawn at `pose` toward `to`: turn toward it at [`TURN_RATE`] and walk at
 /// full speed once it is within 60 degrees of dead ahead, otherwise turn in place.
 pub fn steer(pose: &Pose, to: Vec3) -> WalkStep {
-    let _ = (pose, to);
-    todo!("SG-F4-03: steering")
+    let (dx, dz) = (to.x - pose.center.x, to.z - pose.center.z);
+    if dx.hypot(dz) < HEADING_DEADZONE {
+        return WalkStep {
+            yaw_delta: 0.0,
+            forward: 0.0,
+        };
+    }
+    let off = (dx.atan2(dz) - pose.yaw + PI).rem_euclid(TAU) - PI;
+    let per_tick = TURN_RATE / TICK_HZ as f32;
+    WalkStep {
+        yaw_delta: off.clamp(-per_tick, per_tick),
+        forward: if off.abs() < WALK_CONE { 1.0 } else { 0.0 },
+    }
 }
 
 #[cfg(test)]

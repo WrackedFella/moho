@@ -1,6 +1,6 @@
 //! Colony state: the orders the player has given the world, independent of any pawn.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use crate::inventory::{Inventory, ResourceYield};
 use crate::selection::PawnId;
@@ -16,8 +16,7 @@ pub struct Colony {
 impl Colony {
     /// Adds a yield to the colony total.
     pub fn deposit(&mut self, yield_: ResourceYield) {
-        let _ = yield_;
-        todo!("SG-F4-03: add the yield to the stock")
+        self.stock.add(yield_.resource_id, yield_.amount);
     }
 }
 
@@ -36,53 +35,55 @@ pub struct MineMark {
 }
 
 /// The blocks marked for mining, keyed by block position.
-///
-/// A set while a mark carries no data (`clippy::zero_sized_map_values`); it becomes a map
-/// from position to [`MineMark`] when a mark gains a claim.
 #[derive(Debug, Default)]
 pub struct MineMarks {
-    marks: BTreeSet<[i32; 3]>,
+    marks: BTreeMap<[i32; 3], MineMark>,
 }
 
 impl MineMarks {
     /// Marks an unmarked block and cancels a marked one.
     pub fn toggle(&mut self, pos: [i32; 3]) -> MarkChange {
-        if self.marks.remove(&pos) {
+        if self.marks.remove(&pos).is_some() {
             MarkChange::Cancelled
         } else {
-            self.marks.insert(pos);
+            self.marks.insert(pos, MineMark::default());
             MarkChange::Marked
         }
     }
 
     pub fn contains(&self, pos: [i32; 3]) -> bool {
-        self.marks.contains(&pos)
+        self.marks.contains_key(&pos)
     }
 
     /// The marked blocks in key order.
     pub fn iter(&self) -> impl Iterator<Item = ([i32; 3], &MineMark)> {
-        self.marks
-            .iter()
-            .map(|pos| (*pos, &MineMark { claimed_by: None }))
+        self.marks.iter().map(|(pos, mark)| (*pos, mark))
     }
 
     /// Takes the order on `pos` for `pawn`. `false` when the block is not marked or another
     /// pawn already holds it; a pawn re-claiming its own mark is not a failure.
     pub fn claim(&mut self, pos: [i32; 3], pawn: PawnId) -> bool {
-        let _ = (pos, pawn);
-        todo!("SG-F4-03: claim a mark")
+        match self.marks.get_mut(&pos) {
+            Some(mark) if mark.claimed_by.is_none_or(|holder| holder == pawn) => {
+                mark.claimed_by = Some(pawn);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Frees the order on `pos`; the mark stays. Does nothing for an unmarked or unclaimed block.
     pub fn release(&mut self, pos: [i32; 3]) {
-        let _ = pos;
-        todo!("SG-F4-03: release a claim")
+        if let Some(mark) = self.marks.get_mut(&pos) {
+            mark.claimed_by = None;
+        }
     }
 
     /// The marked blocks nobody has claimed, in key order.
     pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> {
-        let _ = self;
-        std::iter::from_fn(|| todo!("SG-F4-03: the unclaimed marks"))
+        self.iter()
+            .filter(|(_, mark)| mark.claimed_by.is_none())
+            .map(|(pos, _)| pos)
     }
 
     /// Drops the mark on a block that no longer exists; does nothing for an unmarked one.

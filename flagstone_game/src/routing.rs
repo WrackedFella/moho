@@ -3,6 +3,9 @@
 //! Strategy-line domain code reading the voxel grid. What a pawn can stand on is a pawn rule,
 //! so it lives here and not in `flagstone_voxel`.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -12,14 +15,38 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 /// Whether a pawn can stand with its feet in `cell`: solid ground in the cell below and air in
 /// the cell and the two above it, the capsule's height.
 pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
-    let _ = (grid, cell);
-    todo!("SG-F4-03: standable cells")
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..CAPSULE_CELLS).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell holding a pawn's feet: each coordinate rounded down.
 pub fn feet_cell(feet: Vec3) -> BlockPos {
-    let _ = feet;
-    todo!("SG-F4-03: the feet cell")
+    feet.floor().as_ivec3()
+}
+
+/// Cells of air a standing pawn needs, from its feet up: the capsule is 2.3 m tall.
+const CAPSULE_CELLS: i32 = 3;
+
+/// The four horizontal steps.
+const STEPS: [BlockPos; 4] = [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z];
+
+/// A cell reached by the search, and the node it was reached from.
+struct Node {
+    cell: BlockPos,
+    parent: Option<usize>,
+    cost: i32,
+}
+
+/// The standable cells one step from `cell`: level, one block up (with headroom) or one down.
+fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    let headroom = !grid.is_solid_at(cell + BlockPos::Y * CAPSULE_CELLS);
+    STEPS.into_iter().flat_map(move |step| {
+        [0, 1, -1]
+            .into_iter()
+            .filter(move |&rise| rise != 1 || headroom)
+            .map(move |rise| cell + step + BlockPos::Y * rise)
+            .filter(|&next| standable(grid, next))
+    })
 }
 
 /// The shortest walk from `start` to the nearest cell `is_goal` accepts, over standable cells.
@@ -39,8 +66,59 @@ pub fn route(
     toward: BlockPos,
     budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    let _ = (grid, start, &is_goal, toward, budget);
-    todo!("SG-F4-03: route search")
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    let estimate = |cell: BlockPos| (cell - toward).abs().element_sum();
+    let mut nodes = vec![Node {
+        cell: start,
+        parent: None,
+        cost: 0,
+    }];
+    // Ordered by estimated total, then cost so far, then insertion order: no ties are left.
+    let mut open = BinaryHeap::from([Reverse((estimate(start), 0, 0_usize))]);
+    let mut best: HashMap<BlockPos, i32> = HashMap::from([(start, 0)]);
+    let mut closed: HashSet<BlockPos> = HashSet::new();
+    let mut expansions = 0;
+
+    while let Some(Reverse((_, _, index))) = open.pop() {
+        let (cell, cost) = (nodes[index].cell, nodes[index].cost);
+        if !closed.insert(cell) {
+            continue;
+        }
+        if is_goal(cell) {
+            let mut cells = Vec::new();
+            let mut at = index;
+            while let Some(parent) = nodes[at].parent {
+                cells.push(nodes[at].cell);
+                at = parent;
+            }
+            cells.reverse();
+            return Some(cells);
+        }
+        if expansions == budget {
+            return None;
+        }
+        expansions += 1;
+        for next in neighbours(grid, cell) {
+            let next_cost = cost + 1;
+            if closed.contains(&next) || best.get(&next).is_some_and(|&known| known <= next_cost) {
+                continue;
+            }
+            best.insert(next, next_cost);
+            open.push(Reverse((
+                next_cost + estimate(next),
+                next_cost,
+                nodes.len(),
+            )));
+            nodes.push(Node {
+                cell: next,
+                parent: Some(index),
+                cost: next_cost,
+            });
+        }
+    }
+    None
 }
 
 #[cfg(test)]

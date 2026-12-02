@@ -3,8 +3,12 @@
 //! Handles per-tick game state updates and per-frame lighting and HUD data.
 
 use crate::App;
-use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk};
+use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk, publish_pawn_dig};
 use crate::app::input_state::Designation;
+use flagstone_game::controller::CameraMode;
+use flagstone_game::jobs;
+use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::selection::PLAYER_PAWN;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -77,6 +81,7 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            self.run_pawn_job(app, dt);
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +91,82 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// Runs the job of the pawn the player does not possess: one walk step or one dig, through
+    /// the same physics step and mining action a possessed pawn uses. Only in the strategy view.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        if app.simulation.camera_mode() != CameraMode::Isometric || !app.physics.is_kcc_active() {
+            return;
+        }
+        let Some(body) = app
+            .physics
+            .player
+            .zip(app.physics.world.as_ref())
+            .and_then(|(handle, world)| world.character(handle))
+        else {
+            return;
+        };
+        let pose = jobs::Pose {
+            center: body.position,
+            yaw: body.yaw,
+        };
+        let Some(light_system) = app.light_system.as_ref() else {
+            return;
+        };
+        let action = jobs::step(
+            PLAYER_PAWN,
+            &mut app.pawn,
+            &pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        );
+        match action {
+            jobs::JobAction::Wait => {}
+            jobs::JobAction::Walk { to } => {
+                let walk = jobs::steer(&pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                let state = app
+                    .physics
+                    .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                    .expect("KCC active but move_character returned None");
+                app.simulation
+                    .set_position_yaw_pitch(state.position, state.yaw, state.pitch);
+            }
+            jobs::JobAction::Dig { block, aim } => self.dig_with_pawn(app, &pose, block, aim),
+        }
+    }
+
+    /// Digs `block` from the pawn's eye toward `aim`. The dig ends the job whatever it removed;
+    /// the yield joins the colony's stock, not the pawn's inventory.
+    fn dig_with_pawn(
+        &self,
+        app: &mut App,
+        pose: &jobs::Pose,
+        block: flagstone_voxel::BlockPos,
+        aim: glam::Vec3,
+    ) {
+        let Some(light_system) = app.light_system.as_mut() else {
+            return;
+        };
+        let dir = (aim - pose.center).normalize_or_zero();
+        let outcome = app
+            .pawn
+            .dig(light_system.grid_mut(), pose.center, dir, MINE_REACH);
+        app.pawn.job = jobs::Job::Idle;
+        app.colony.marks.release(block.to_array());
+        let Some(outcome) = outcome else {
+            tracing::debug!(?block, "Pawn dig found nothing solid within range");
+            return;
+        };
+        if let Some(yield_) = outcome.yield_ {
+            app.colony.deposit(yield_);
+        }
+        publish_pawn_dig(app, &outcome);
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -392,6 +473,8 @@ impl FrameProcessor {
 
         let mut hotbar: Vec<(u32, u32)> = app.pawn.inventory.iter().collect();
         hotbar.sort_by_key(|(resource_id, _)| *resource_id);
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
 
         // Only one tool exists today (`flagstone_game::tools::STARTING_TOOL`); the
         // label is a fixed string until a real tool-name lookup exists.
@@ -436,7 +519,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
