@@ -1,18 +1,42 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, ColliderHandle, Pose, RigidBodyBuilder, RigidBodyHandle};
 use std::f32::consts::FRAC_PI_2;
 
 /// The rest slope of a world that never calls [`PhysicsWorld::set_rest_slope`]: 5 degrees.
-pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
+pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 
 /// A contact deeper than this, in metres, means two bodies are still being pushed apart, and
 /// braking them would freeze the overlap.
 const DEEP_CONTACT: f32 = 0.005;
 
+/// The velocities after one tick's brake on a body rolling on `radius` about `axis`.
+///
+/// Spin about `axis` falls by `brake / radius` and travel along `axis` x `up` by `brake`, each
+/// stopping at zero rather than reversing. Velocity along `up` and tipping spin are untouched.
+fn cut_rolling(
+    linear: Vec3,
+    angular: Vec3,
+    axis: Vec3,
+    up: Vec3,
+    radius: f32,
+    brake: f32,
+) -> (Vec3, Vec3) {
+    let spin = angular.dot(axis);
+    let angular = angular - axis * spin.signum() * (brake / radius).min(spin.abs());
+    let linear = match axis.cross(up).try_normalize() {
+        Some(across) => {
+            let travel = linear.dot(across);
+            linear - across * travel.signum() * brake.min(travel.abs())
+        }
+        None => linear,
+    };
+    (linear, angular)
+}
+
 /// A loose object's body and what the brake needs to know about its shape.
 pub(super) struct Loose {
-    pub(super) body: RigidBodyHandle,
+    body: RigidBodyHandle,
     /// The radius it rolls on about its local Y; `None` for a box, which is not braked.
     roll_radius: Option<f32>,
 }
@@ -284,46 +308,47 @@ impl PhysicsWorld {
                 continue;
             };
             let body = &self.rigid_body_set[loose.body];
-            let Some(&collider) = body.colliders().first() else {
-                continue;
-            };
             if body.is_sleeping() {
                 continue;
             }
+            let Some(&collider) = body.colliders().first() else {
+                continue;
+            };
 
-            let mut on_flat_ground = false;
-            let mut separating = false;
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let into_body = if pair.collider2 == collider {
-                    1.0
-                } else {
-                    -1.0
-                };
-                for manifold in pair.manifolds() {
-                    let faces_up = (manifold.data.normal * into_body).dot(up) >= flat;
-                    for point in &manifold.points {
-                        separating |= point.dist < -DEEP_CONTACT;
-                        on_flat_ground |= faces_up && point.dist <= 0.0;
-                    }
-                }
-            }
-            if !on_flat_ground || separating {
+            if !self.resting_on_flat_ground(collider, up, flat) {
                 continue;
             }
 
             let axis = body.rotation() * Vec3::Y;
-            let (mut linear, mut angular) = (body.linvel(), body.angvel());
-            let spin = angular.dot(axis);
-            angular -= axis * spin.signum() * (brake / radius).min(spin.abs());
-            if let Some(across) = axis.cross(up).try_normalize() {
-                let travel = linear.dot(across);
-                linear -= across * travel.signum() * brake.min(travel.abs());
-            }
+            let (linear, angular) =
+                cut_rolling(body.linvel(), body.angvel(), axis, up, radius, brake);
             if let Some(body) = self.rigid_body_set.get_mut(loose.body) {
                 body.set_linvel(linear, false);
                 body.set_angvel(angular, false);
             }
         }
+    }
+
+    /// Whether the collider has a contact point at or inside a surface that faces within
+    /// `flat_cos` (a cosine) of `up`, and none deeper than [`DEEP_CONTACT`].
+    fn resting_on_flat_ground(&self, collider: ColliderHandle, up: Vec3, flat_cos: f32) -> bool {
+        let mut on_flat_ground = false;
+        let mut separating = false;
+        for pair in self.narrow_phase.contact_pairs_with(collider) {
+            let into_body = if pair.collider2 == collider {
+                1.0
+            } else {
+                -1.0
+            };
+            for manifold in pair.manifolds() {
+                let faces_up = (manifold.data.normal * into_body).dot(up) >= flat_cos;
+                for point in &manifold.points {
+                    separating |= point.dist < -DEEP_CONTACT;
+                    on_flat_ground |= faces_up && point.dist <= 0.0;
+                }
+            }
+        }
+        on_flat_ground && !separating
     }
 
     /// How many loose objects are alive.
