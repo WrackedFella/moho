@@ -261,7 +261,7 @@ pub fn leaned_parts(lean: Lean, tuning: &LeanTuning, head_rise: f32) -> [PartOff
 /// a prone body slides head, torso and arms sideways by the prone shift, without turning.
 #[cfg(test)]
 #[must_use]
-pub fn leaned_parts_in(
+pub(crate) fn leaned_parts_in(
     lean: Lean,
     stance: Stance,
     tuning: &LeanTuning,
