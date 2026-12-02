@@ -968,6 +968,161 @@ mod tests {
     }
 
     #[test]
+    fn the_eye_is_the_capsule_centre_above_the_feet() {
+        let pose = Pose {
+            feet: Vec3::new(2.0, 3.0, 4.0),
+            yaw: 0.3,
+        };
+
+        let eye = pose.eye();
+
+        assert!(
+            eye.distance(Vec3::new(2.0, 3.0 + 1.15, 4.0)) < 1e-5,
+            "{eye}"
+        );
+    }
+
+    #[test]
+    fn a_pawn_that_keeps_closing_in_never_gives_up() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(4, 1, 0));
+        let mut marks = marks_at(&[[4, 1, 0]]);
+        let mut pawn = Pawn::default();
+        let mut pose = standing(0, 1, 0);
+        let mut went_idle = false;
+
+        for _ in 0..3 * STALL_TICKS {
+            pose.feet.x += 0.002;
+            step(A, &mut pawn, pose, &mut marks, &grid);
+            went_idle |= is_idle(&pawn);
+        }
+
+        assert!(
+            !went_idle,
+            "a pawn getting nearer every tick is not stalled"
+        );
+    }
+
+    #[test]
+    fn a_pawn_that_backs_away_gives_up() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(4, 1, 0));
+        let mut marks = marks_at(&[[4, 1, 0]]);
+        let mut pawn = Pawn::default();
+        let mut pose = standing(0, 1, 0);
+        let mut went_idle = false;
+
+        for _ in 0..2 * STALL_TICKS {
+            pose.feet.x -= 0.01;
+            step(A, &mut pawn, pose, &mut marks, &grid);
+            went_idle |= is_idle(&pawn);
+        }
+
+        assert!(went_idle, "walking away from the waypoint is no progress");
+    }
+
+    #[test]
+    fn the_nearest_mark_is_nearest_to_where_the_pawn_stands() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(3, 1, 0));
+        place_ore(&mut grid, at(-5, 1, 0));
+        let mut marks = marks_at(&[[3, 1, 0], [-5, 1, 0]]);
+        let mut pawn = Pawn::default();
+
+        step(A, &mut pawn, standing(6, 1, 0), &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, [3, 1, 0]), Some(A));
+        assert_eq!(claimed_by(&marks, [-5, 1, 0]), None);
+    }
+
+    const FLOATING: [[i32; 3]; 5] = [[1, 3, 1], [2, 3, 1], [1, 3, -1], [2, 3, -1], [3, 3, 0]];
+
+    #[test]
+    fn a_search_cursor_past_the_end_of_a_shrunken_list_starts_over() {
+        let mut grid = flat_world();
+        for [x, y, z] in FLOATING {
+            place_ore(&mut grid, at(x, y, z));
+        }
+        place_ore(&mut grid, at(7, 1, 0));
+        let mut all = FLOATING.to_vec();
+        all.push([7, 1, 0]);
+        let mut marks = marks_at(&all);
+        let mut pawn = Pawn::default();
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+        marks.toggle([3, 3, 0]);
+        marks.toggle([2, 3, -1]);
+
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+
+        assert_eq!(
+            claimed_by(&marks, [7, 1, 0]),
+            Some(A),
+            "the four marks left are tried from the first"
+        );
+    }
+
+    #[test]
+    fn a_full_pass_of_failures_starts_the_next_search_from_the_nearest() {
+        let mut grid = flat_world();
+        for [x, y, z] in &FLOATING[..4] {
+            place_ore(&mut grid, at(*x, *y, *z));
+        }
+        let mut marks = marks_at(&FLOATING[..4]);
+        let mut pawn = Pawn::default();
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+        place_ore(&mut grid, at(2, 1, 0));
+        marks.toggle([2, 1, 0]);
+
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+
+        assert_eq!(
+            claimed_by(&marks, [2, 1, 0]),
+            Some(A),
+            "a new nearest mark is not skipped by an old cursor"
+        );
+    }
+
+    #[test]
+    fn steer_aims_from_the_feet_wherever_they_are() {
+        let feet = Vec3::new(10.0, 1.0, -4.0);
+
+        let step = steer(Pose { feet, yaw: 0.95 }, target_along(feet, 1.0));
+
+        assert!((step.yaw_delta - 0.05).abs() < 1e-4, "{step:?}");
+    }
+
+    #[test]
+    fn steer_stands_still_for_a_target_straight_above_or_below() {
+        let feet = Vec3::new(0.0, 1.0, 0.0);
+
+        let above = steer(Pose { feet, yaw: 1.0 }, Vec3::new(0.0, 5.0, 0.0));
+
+        assert_eq!(
+            above,
+            WalkStep {
+                yaw_delta: 0.0,
+                forward: 0.0
+            }
+        );
+    }
+
+    #[test]
+    fn steer_turns_toward_a_target_on_an_axis() {
+        let feet = Vec3::new(0.0, 1.0, 0.0);
+        let limit = per_tick_turn();
+
+        let along_x = steer(Pose { feet, yaw: 0.0 }, Vec3::new(5.0, 1.0, 0.0));
+        let along_z = steer(Pose { feet, yaw: 0.5 }, Vec3::new(0.0, 1.0, 5.0));
+
+        assert!((along_x.yaw_delta - limit).abs() < 1e-5, "{along_x:?}");
+        assert!(
+            (along_z.yaw_delta + 0.5_f32.min(limit)).abs() < 1e-5,
+            "{along_z:?}"
+        );
+        assert_eq!(along_z.forward, 1.0);
+    }
+
+    #[test]
     fn steer_takes_the_short_way_across_the_yaw_wrap() {
         let feet = Vec3::new(0.0, 1.0, 0.0);
         let limit = per_tick_turn();

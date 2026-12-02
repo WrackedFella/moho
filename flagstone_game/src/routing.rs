@@ -219,6 +219,82 @@ mod tests {
         );
     }
 
+    /// Open ground with a two-high wall across x = 4 that can be walked round at z = 6 or -6.
+    fn walled_ground() -> VoxelGrid {
+        let mut grid = ground((-4, 12), (-8, 8));
+        for y in 1..=2 {
+            fill(&mut grid, slab((4, 4), y, (-5, 5)));
+        }
+        grid
+    }
+
+    #[test]
+    fn a_route_round_a_wall_costs_exactly_the_expansions_of_the_search() {
+        let grid = walled_ground();
+        let goal = |c: BlockPos| c.x == 8 && c.z == 0;
+
+        let enough = route(&grid, at(0, 1, 0), goal, at(8, 1, 0), 137);
+        let one_short = route(&grid, at(0, 1, 0), goal, at(8, 1, 0), 136);
+
+        assert_eq!(enough.map(|cells| cells.len()), Some(20));
+        assert_eq!(one_short, None);
+    }
+
+    #[test]
+    fn a_straight_route_expands_only_the_cells_on_it() {
+        let grid = ground((-2, 30), (-30, 30));
+
+        let route = route(
+            &grid,
+            at(0, 1, 0),
+            |c| c.x == 20 && c.z == 0,
+            at(20, 1, 0),
+            25,
+        );
+
+        assert_eq!(route.map(|cells| cells.len()), Some(20));
+    }
+
+    #[test]
+    fn a_blocked_straight_line_is_walked_round_on_the_positive_x_side() {
+        let mut grid = ground((-3, 3), (-2, 6));
+        fill(&mut grid, slab((0, 0), 1, (2, 2)));
+        fill(&mut grid, slab((0, 0), 2, (2, 2)));
+
+        let route = route(
+            &grid,
+            at(0, 1, 0),
+            |c| c.x == 0 && c.z == 4,
+            at(0, 1, 4),
+            4096,
+        )
+        .expect("a way round");
+
+        assert_eq!(route.len(), 6);
+        assert!(
+            route.iter().all(|cell| cell.x >= 0),
+            "two equal ways round: the one found first, through +x: {route:?}"
+        );
+    }
+
+    #[test]
+    fn a_diagonal_route_takes_the_steps_in_the_order_they_were_found() {
+        let grid = ground((-2, 6), (-2, 6));
+
+        let route = route(
+            &grid,
+            at(0, 1, 0),
+            |c| c.x == 2 && c.z == 2,
+            at(2, 1, 2),
+            4096,
+        );
+
+        assert_eq!(
+            route,
+            Some(vec![at(1, 1, 0), at(2, 1, 0), at(2, 1, 1), at(2, 1, 2)])
+        );
+    }
+
     #[test]
     fn a_two_block_wall_blocks_the_route() {
         let mut grid = ground((0, 6), (-5, 5));
