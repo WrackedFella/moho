@@ -618,46 +618,65 @@ impl Animator {
         }
     }
 
-    /// One turn per node that has links, from the cumulative shares: the telescoped form of
-    /// the module docs on [`Animator::pose`]. `locals` are the unturned locals.
+    /// One turn per node that has links: the telescoped form of the cumulative turn documented
+    /// on [`Animator::pose`]. `locals` are the unturned locals.
     fn yaw_turns(&self, model: &Model, locals: &[Affine3A]) -> Vec<(usize, Quat)> {
         let nodes = model.nodes();
-        let count = nodes.len();
-        let mut own = vec![(0.0_f32, 0.0_f32, false); count];
+        let own = self.own_shares(nodes.len());
+        let hold = self.hold_angle_at_chain_end(model, locals);
+        let cumulative = |(yaw_sum, pitch_sum): (f32, f32)| {
+            Quat::from_rotation_y(yaw_sum * self.yaw)
+                * Quat::from_rotation_x(-pitch_sum * self.pitch)
+                * Quat::from_rotation_y(-yaw_sum * hold)
+        };
+        let mut sums = vec![(0.0_f32, 0.0_f32); nodes.len()];
+        let mut turns = Vec::new();
+        for (index, node) in nodes.iter().enumerate() {
+            let parent = node.parent.map_or((0.0, 0.0), |p| sums[p]);
+            if let Some((yaw_own, pitch_own)) = own[index] {
+                sums[index] = (parent.0 + yaw_own, parent.1 + pitch_own);
+                turns.push((
+                    index,
+                    cumulative(sums[index]) * cumulative(parent).inverse(),
+                ));
+            } else {
+                sums[index] = parent;
+            }
+        }
+        turns
+    }
+
+    /// Per node, the `(yaw, pitch)` shares of the links on it summed, or `None` with no link.
+    ///
+    /// # Panics
+    /// When a link's node is not one of `count` nodes.
+    fn own_shares(&self, count: usize) -> Vec<Option<(f32, f32)>> {
+        let mut own = vec![None; count];
         for link in &self.aim {
             assert!(
                 link.node < count,
                 "aim link node {} is not a node (count {count})",
                 link.node
             );
-            let sums = &mut own[link.node];
-            sums.0 += link.yaw_share;
-            sums.1 += link.pitch_share;
-            sums.2 = true;
+            let (yaw, pitch) = own[link.node].unwrap_or((0.0, 0.0));
+            own[link.node] = Some((yaw + link.yaw_share, pitch + link.pitch_share));
         }
+        own
+    }
+
+    /// The twist about +Y of the clip rotation, relative to rest, of the last link in node
+    /// order, on the unturned `locals`.
+    fn hold_angle_at_chain_end(&self, model: &Model, locals: &[Affine3A]) -> f32 {
         let last = self.aim.iter().map(|link| link.node).max().unwrap_or(0);
-        let clip = model.compose(locals.to_vec(), &[]);
-        let delta = Quat::from_mat3a(&clip.nodes()[last].matrix3)
-            * Quat::from_mat3a(&nodes[last].rest.matrix3).inverse();
-        let hold = hold_angle(delta);
-        let cumulative = |yaw_sum: f32, pitch_sum: f32| {
-            Quat::from_rotation_y(yaw_sum * self.yaw)
-                * Quat::from_rotation_x(-pitch_sum * self.pitch)
-                * Quat::from_rotation_y(-yaw_sum * hold)
-        };
-        let mut sums = vec![(0.0_f32, 0.0_f32); count];
-        let mut turns = Vec::new();
-        for (index, node) in nodes.iter().enumerate() {
-            let (parent_yaw, parent_pitch) = node.parent.map_or((0.0, 0.0), |p| sums[p]);
-            let (yaw_own, pitch_own, linked) = own[index];
-            sums[index] = (parent_yaw + yaw_own, parent_pitch + pitch_own);
-            if linked {
-                let turn = cumulative(sums[index].0, sums[index].1)
-                    * cumulative(parent_yaw, parent_pitch).inverse();
-                turns.push((index, turn));
-            }
+        let nodes = model.nodes();
+        let mut global = locals[last].matrix3;
+        let mut ancestor = nodes[last].parent;
+        while let Some(index) = ancestor {
+            global = locals[index].matrix3 * global;
+            ancestor = nodes[index].parent;
         }
-        turns
+        let rest = Quat::from_mat3a(&nodes[last].rest.matrix3);
+        hold_angle(Quat::from_mat3a(&global) * rest.inverse())
     }
 
     /// One `(node, turn)` per aim link whose angle is not exactly 0.
