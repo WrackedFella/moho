@@ -13,9 +13,48 @@ pub fn magazine_level_text(level: MagazineLevel) -> &'static str {
         MagazineLevel::Full => "full",
         MagazineLevel::MostlyFull => "mostly full",
         MagazineLevel::AboutHalf => "about half",
-        MagazineLevel::NearlyEmpty => "nearly empty",
+        MagazineLevel::AlmostEmpty => "nearly empty",
         MagazineLevel::Empty => "empty",
     }
+}
+
+/// How the player reads their ammunition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AmmoReadout {
+    /// A magazine check reads as filled and empty pips.
+    CheckPips,
+    /// A magazine check reads as words.
+    CheckWords,
+    /// The rounds in the magazine and chamber are always shown.
+    Counter,
+    /// Nothing but the inventory count.
+    None,
+}
+
+/// The colour a readout is shown in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadoutColour {
+    White,
+    Yellow,
+    Red,
+}
+
+/// A readout's text and colour.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadoutText {
+    pub text: String,
+    pub colour: ReadoutColour,
+}
+
+/// What a magazine check shows under `readout`, coloured by its band unless `colour_coding` is
+/// off; `None` when the readout shows no check.
+pub fn check_readout(
+    reading: &MagazineReading,
+    readout: AmmoReadout,
+    colour_coding: bool,
+) -> Option<ReadoutText> {
+    let _ = (reading, readout, colour_coding);
+    None
 }
 
 /// The name of the body part a hit reports.
@@ -41,9 +80,9 @@ pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
             part_text(*part),
             report.damage
         )),
-        Feedback::MagazineLevel(level) => {
-            Some(format!("magazine is {}", magazine_level_text(*level)))
-        }
+        Feedback::MagazineCheck(reading) => reading
+            .band
+            .map(|level| format!("magazine is {}", magazine_level_text(level))),
         Feedback::ReloadDone => Some("reloaded".to_owned()),
         Feedback::Drawn
         | Feedback::EnemyFired { .. }
@@ -220,7 +259,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         Feedback::Fired
         | Feedback::Dry
         | Feedback::Hit { .. }
-        | Feedback::MagazineLevel(_)
+        | Feedback::MagazineCheck(_)
         | Feedback::Drawn
         | Feedback::EnemyFired { .. }
         | Feedback::PlayerHit { .. }
@@ -327,7 +366,7 @@ mod tests {
             (MagazineLevel::Full, "full"),
             (MagazineLevel::MostlyFull, "mostly full"),
             (MagazineLevel::AboutHalf, "about half"),
-            (MagazineLevel::NearlyEmpty, "nearly empty"),
+            (MagazineLevel::AlmostEmpty, "nearly empty"),
             (MagazineLevel::Empty, "empty"),
         ];
 
@@ -451,6 +490,198 @@ mod tests {
             ]
         );
         assert_eq!(unbound, "[unbound] Take mag_rifle");
+    }
+
+    fn reading(band: MagazineLevel, pips: u8, rounds: u32, chambered: bool) -> MagazineReading {
+        MagazineReading {
+            band: Some(band),
+            pips,
+            rounds: Some(rounds),
+            chambered,
+        }
+    }
+
+    fn no_magazine(chambered: bool) -> MagazineReading {
+        MagazineReading {
+            band: None,
+            pips: 0,
+            rounds: None,
+            chambered,
+        }
+    }
+
+    fn shown(text: &str, colour: ReadoutColour) -> Option<ReadoutText> {
+        Some(ReadoutText {
+            text: text.to_owned(),
+            colour,
+        })
+    }
+
+    /// One reading per band of a 30-round magazine, in band order, with the colour each wears.
+    fn each_band(chambered: bool) -> [(MagazineReading, ReadoutColour); 5] {
+        [
+            (
+                reading(MagazineLevel::Full, 6, 30, chambered),
+                ReadoutColour::White,
+            ),
+            (
+                reading(MagazineLevel::MostlyFull, 5, 25, chambered),
+                ReadoutColour::White,
+            ),
+            (
+                reading(MagazineLevel::AboutHalf, 3, 14, chambered),
+                ReadoutColour::Yellow,
+            ),
+            (
+                reading(MagazineLevel::AlmostEmpty, 1, 4, chambered),
+                ReadoutColour::Red,
+            ),
+            (
+                reading(MagazineLevel::Empty, 0, 0, chambered),
+                ReadoutColour::Red,
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_14_of_30_chambered_check_reads_about_half_plus_one_three_pips_or_nothing() {
+        let check = reading(MagazineLevel::AboutHalf, 3, 14, true);
+
+        let words = check_readout(&check, AmmoReadout::CheckWords, true);
+        let pips = check_readout(&check, AmmoReadout::CheckPips, true);
+        let none = check_readout(&check, AmmoReadout::None, true);
+
+        assert_eq!(words, shown("About half + 1", ReadoutColour::Yellow));
+        assert_eq!(pips, shown("●●●○○○ +", ReadoutColour::Yellow));
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn a_check_adds_nothing_under_the_constant_counter() {
+        let check = reading(MagazineLevel::AboutHalf, 3, 14, true);
+
+        let shown_by_a_check = check_readout(&check, AmmoReadout::Counter, true);
+
+        assert_eq!(shown_by_a_check, None);
+    }
+
+    #[test]
+    fn each_band_reads_its_words_and_a_chambered_round_adds_plus_one() {
+        let words = ["Full", "Mostly full", "About half", "Almost empty", "Empty"];
+
+        for ((bare, _), word) in each_band(false).iter().zip(words) {
+            let read = check_readout(bare, AmmoReadout::CheckWords, true);
+
+            assert_eq!(read.map(|r| r.text), Some(word.to_owned()), "{bare:?}");
+        }
+        for ((chambered, _), word) in each_band(true).iter().zip(words) {
+            let read = check_readout(chambered, AmmoReadout::CheckWords, true);
+
+            assert_eq!(
+                read.map(|r| r.text),
+                Some(format!("{word} + 1")),
+                "{chambered:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pips_fill_from_the_left_and_a_plus_marks_the_chamber() {
+        let rows = [
+            (reading(MagazineLevel::Full, 6, 30, false), "●●●●●●"),
+            (reading(MagazineLevel::Full, 6, 30, true), "●●●●●● +"),
+            (reading(MagazineLevel::MostlyFull, 5, 29, true), "●●●●●○ +"),
+            (reading(MagazineLevel::AlmostEmpty, 1, 1, false), "●○○○○○"),
+            (reading(MagazineLevel::Empty, 0, 0, false), "○○○○○○"),
+            (reading(MagazineLevel::Empty, 0, 0, true), "○○○○○○ +"),
+        ];
+
+        for (check, expected) in rows {
+            let read = check_readout(&check, AmmoReadout::CheckPips, true);
+
+            assert_eq!(read.map(|r| r.text), Some(expected.to_owned()), "{check:?}");
+        }
+    }
+
+    #[test]
+    fn a_reading_with_no_magazine_and_a_chambered_round_reads_no_magazine_plus_one() {
+        let check = no_magazine(true);
+
+        let words = check_readout(&check, AmmoReadout::CheckWords, true);
+
+        assert_eq!(words, shown("No magazine + 1", ReadoutColour::Red));
+    }
+
+    #[test]
+    fn a_reading_with_no_magazine_and_no_chambered_round_reads_no_magazine_or_x() {
+        let check = no_magazine(false);
+
+        let words = check_readout(&check, AmmoReadout::CheckWords, true);
+        let pips = check_readout(&check, AmmoReadout::CheckPips, true);
+
+        assert_eq!(words, shown("No magazine", ReadoutColour::Red));
+        assert_eq!(pips, shown("X", ReadoutColour::Red));
+    }
+
+    #[test]
+    fn band_colours_are_white_white_yellow_red_red() {
+        for readout in [AmmoReadout::CheckWords, AmmoReadout::CheckPips] {
+            let colours: Vec<Option<ReadoutColour>> = each_band(true)
+                .iter()
+                .map(|(check, _)| check_readout(check, readout, true).map(|r| r.colour))
+                .collect();
+
+            assert_eq!(
+                colours,
+                [
+                    Some(ReadoutColour::White),
+                    Some(ReadoutColour::White),
+                    Some(ReadoutColour::Yellow),
+                    Some(ReadoutColour::Red),
+                    Some(ReadoutColour::Red),
+                ],
+                "{readout:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn with_colour_coding_off_an_almost_empty_check_is_white() {
+        let check = reading(MagazineLevel::AlmostEmpty, 1, 4, false);
+
+        let words = check_readout(&check, AmmoReadout::CheckWords, false);
+        let pips = check_readout(&check, AmmoReadout::CheckPips, false);
+
+        assert_eq!(words, shown("Almost empty", ReadoutColour::White));
+        assert_eq!(pips, shown("●○○○○○", ReadoutColour::White));
+    }
+
+    #[test]
+    fn with_colour_coding_off_every_band_and_no_magazine_is_white() {
+        let mut checks: Vec<MagazineReading> =
+            each_band(false).iter().map(|&(check, _)| check).collect();
+        checks.push(no_magazine(false));
+
+        for check in checks {
+            let read = check_readout(&check, AmmoReadout::CheckWords, false);
+
+            assert_eq!(read.map(|r| r.colour), Some(ReadoutColour::White));
+        }
+    }
+
+    #[test]
+    fn a_check_leaves_the_window_title_alone() {
+        let checks = [
+            reading(MagazineLevel::AboutHalf, 3, 14, true),
+            reading(MagazineLevel::Empty, 0, 0, false),
+            no_magazine(true),
+        ];
+
+        for check in checks {
+            let status = status_text(&Feedback::MagazineCheck(check), "Rifle");
+
+            assert_eq!(status, None, "{check:?}");
+        }
     }
 }
 

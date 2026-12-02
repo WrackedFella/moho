@@ -371,10 +371,12 @@ mod tests {
         Action, ActionBindings, ActionMode, Binding, Input, Modifiers, Trigger,
     };
     use moho_input::key::{Key, MouseButton};
+    use moho_ui_shell::GameChoice;
     use moho_ui_shell::{Chevron, GameSlider, Slot};
 
     use super::*;
     use crate::controls::label;
+    use crate::hud::AmmoReadout;
     use crate::input::SearchlightAction;
 
     fn level(percent: i32) -> HeadBobLevel {
@@ -583,6 +585,8 @@ mod tests {
             crosshair_opacity: 30,
             head_bob: level(25),
             load_time: LoadTime::clamped(1250),
+            ammo_readout: AmmoReadout::CheckPips,
+            colour_coding: true,
         };
         let settings = EngineSettings::from_prefs(&Prefs::default());
 
@@ -606,6 +610,92 @@ mod tests {
         );
         assert_eq!(screen.title.as_deref(), Some("Game"));
         assert_eq!(screen.back, Some(MenuAction::Back));
+    }
+
+    fn game_choice(key: &str, label: &str, options: &[&str], value: i32) -> MenuItem<MenuAction> {
+        MenuItem::GameChoice(GameChoice {
+            key: key.to_owned(),
+            label: label.to_owned(),
+            options: options.iter().map(|&name| name.to_owned()).collect(),
+            value,
+        })
+    }
+
+    fn ammo_choice(value: i32) -> MenuItem<MenuAction> {
+        game_choice(
+            "ammo_readout",
+            "Ammo readout",
+            &["Check: pips", "Check: words", "Constant counter", "None"],
+            value,
+        )
+    }
+
+    fn colour_choice(value: i32) -> MenuItem<MenuAction> {
+        game_choice("colour_coding", "Colour coding", &["On", "Off"], value)
+    }
+
+    #[test]
+    fn the_game_page_lists_ammo_readout_and_colour_coding() {
+        let settings = EngineSettings::from_prefs(&Prefs::default());
+
+        let screen = settings_page(SettingsPage::Game, settings, &GameRows::default());
+
+        let at = |row: &MenuItem<MenuAction>| screen.items.iter().position(|item| item == row);
+        let ammo = at(&ammo_choice(0));
+        let colour = at(&colour_choice(0));
+        let apply = at(&MenuItem::Apply);
+        assert!(ammo.is_some(), "no Ammo readout row: {:?}", screen.items);
+        assert!(colour.is_some(), "no Colour coding row: {:?}", screen.items);
+        assert!(ammo < colour, "Ammo readout comes before Colour coding");
+        assert!(colour < apply, "both rows come before Apply");
+    }
+
+    #[test]
+    fn the_game_page_starts_the_choice_rows_at_the_saved_positions() {
+        let settings = EngineSettings::from_prefs(&Prefs::default());
+        let cases = [
+            (AmmoReadout::CheckPips, true, 0, 0),
+            (AmmoReadout::CheckWords, false, 1, 1),
+            (AmmoReadout::Counter, true, 2, 0),
+            (AmmoReadout::None, false, 3, 1),
+        ];
+
+        for (readout, colour_coding, ammo_position, colour_position) in cases {
+            let rows = GameRows {
+                ammo_readout: readout,
+                colour_coding,
+                ..GameRows::default()
+            };
+
+            let screen = settings_page(SettingsPage::Game, settings, &rows);
+
+            assert!(
+                screen.items.contains(&ammo_choice(ammo_position)),
+                "{readout:?}: {:?}",
+                screen.items
+            );
+            assert!(
+                screen.items.contains(&colour_choice(colour_position)),
+                "colour coding {colour_coding}: {:?}",
+                screen.items
+            );
+        }
+    }
+
+    #[test]
+    fn the_choice_rows_are_on_the_game_page_only() {
+        let others = [
+            SettingsPage::Mouse,
+            SettingsPage::Audio,
+            SettingsPage::Graphics,
+            SettingsPage::Display,
+        ]
+        .map(|at| {
+            let items = page(at).items;
+            items.contains(&ammo_choice(0)) || items.contains(&colour_choice(0))
+        });
+
+        assert_eq!(others, [false; 4]);
     }
 
     #[test]

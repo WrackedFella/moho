@@ -10,6 +10,7 @@ use moho_ui_shell::{CONSOLE_BINDING, EngineSettings};
 
 use crate::aim::Magnification;
 use crate::head_bob::HeadBobLevel;
+use crate::hud::AmmoReadout;
 use crate::input::SearchlightAction;
 use crate::load_time::LoadTime;
 
@@ -27,9 +28,14 @@ pub struct GameRows {
     pub head_bob: HeadBobLevel,
     /// Load time per round, 250 to 2000 ms.
     pub load_time: LoadTime,
+    pub ammo_readout: AmmoReadout,
+    /// Whether a magazine check is coloured by its band.
+    pub colour_coding: bool,
 }
 
 impl GameRows {
+    pub const AMMO_READOUT_KEY: &'static str = "ammo_readout";
+    pub const COLOUR_CODING_KEY: &'static str = "colour_coding";
     pub const FOV_KEY: &'static str = "fov";
     pub const FOV_MIN: i32 = 50;
     pub const FOV_MAX: i32 = 90;
@@ -45,6 +51,8 @@ impl Default for GameRows {
             crosshair_opacity: 100,
             head_bob: HeadBobLevel::DEFAULT,
             load_time: LoadTime::DEFAULT,
+            ammo_readout: AmmoReadout::CheckPips,
+            colour_coding: true,
         }
     }
 }
@@ -184,7 +192,19 @@ impl DebugSettings {
             ),
             head_bob: self.head_bob(),
             load_time: self.load_time(),
+            ammo_readout: defaults.ammo_readout,
+            colour_coding: defaults.colour_coding,
         }
+    }
+
+    /// The ammo readout the prefs hold under `[game]`: Check: pips when absent or unrecognised.
+    pub fn ammo_readout(&self) -> AmmoReadout {
+        todo!("read the saved ammo readout position")
+    }
+
+    /// Whether the prefs hold colour coding on under `[game]`: on when absent or unrecognised.
+    pub fn colour_coding(&self) -> bool {
+        todo!("read the saved colour coding position")
     }
 
     /// Stores the game rows under `[game]` and saves the prefs file; the values are kept if the
@@ -665,6 +685,8 @@ mod tests {
             crosshair_opacity: 40,
             head_bob: level(25),
             load_time: LoadTime::clamped(1250),
+            ammo_readout: AmmoReadout::CheckPips,
+            colour_coding: true,
         };
 
         settings.set_game_rows(rows).unwrap();
@@ -878,6 +900,113 @@ mod tests {
                 .map(String::as_str),
             Some("Backslash"),
             "the session keeps the console key too"
+        );
+    }
+
+    #[test]
+    fn ammo_readout_reads_check_pips_on_a_fresh_install() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let settings = settings_at(&dir.path().join("searchlight.ini"));
+
+        assert_eq!(settings.ammo_readout(), AmmoReadout::CheckPips);
+        assert!(settings.colour_coding(), "colour coding starts on");
+        assert_eq!(settings.game_rows().ammo_readout, AmmoReadout::CheckPips);
+        assert!(settings.game_rows().colour_coding);
+    }
+
+    #[test]
+    fn ammo_readout_round_trips_through_the_prefs_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/searchlight.ini");
+        let mut settings = settings_at(&path);
+        settings.set_god_mode(true).unwrap();
+        let choices = [
+            (AmmoReadout::CheckPips, "0"),
+            (AmmoReadout::CheckWords, "1"),
+            (AmmoReadout::Counter, "2"),
+            (AmmoReadout::None, "3"),
+        ];
+
+        for (readout, position) in choices {
+            let rows = GameRows {
+                ammo_readout: readout,
+                colour_coding: false,
+                ..GameRows::default()
+            };
+
+            settings.set_game_rows(rows).unwrap();
+            let reloaded = settings_at(&path);
+
+            assert_eq!(reloaded.ammo_readout(), readout, "{readout:?}");
+            assert_eq!(reloaded.game_rows(), rows, "{readout:?}");
+            assert_eq!(reloaded.prefs().game_value("ammo_readout"), Some(position));
+            assert_eq!(reloaded.prefs().game_value("colour_coding"), Some("1"));
+            assert_eq!(reloaded.prefs().debug_value("ammo_readout"), None);
+            assert!(!reloaded.colour_coding());
+            assert!(reloaded.god_mode(), "saving game rows keeps other values");
+        }
+    }
+
+    #[test]
+    fn colour_coding_is_saved_as_the_position_of_on_then_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config/searchlight.ini");
+        let mut settings = settings_at(&path);
+
+        settings
+            .set_game_rows(GameRows {
+                colour_coding: true,
+                ..GameRows::default()
+            })
+            .unwrap();
+        let on = settings_at(&path);
+        settings
+            .set_game_rows(GameRows {
+                colour_coding: false,
+                ..GameRows::default()
+            })
+            .unwrap();
+        let off = settings_at(&path);
+
+        assert_eq!(on.prefs().game_value("colour_coding"), Some("0"));
+        assert!(on.colour_coding());
+        assert_eq!(off.prefs().game_value("colour_coding"), Some("1"));
+        assert!(!off.colour_coding());
+    }
+
+    #[test]
+    fn an_unknown_ammo_readout_or_colour_coding_value_reads_as_the_default() {
+        let read = |readout: Option<&str>, colour: Option<&str>| {
+            let mut prefs = Prefs::default();
+            if let Some(readout) = readout {
+                prefs.set_game_value("ammo_readout", readout).unwrap();
+            }
+            if let Some(colour) = colour {
+                prefs.set_game_value("colour_coding", colour).unwrap();
+            }
+            let settings = DebugSettings::new(prefs, PathBuf::from("unused.ini"));
+            (settings.ammo_readout(), settings.colour_coding())
+        };
+
+        assert_eq!(read(None, None), (AmmoReadout::CheckPips, true));
+        assert_eq!(
+            read(Some("3"), Some("1")),
+            (AmmoReadout::None, false),
+            "stored positions are read"
+        );
+        for unknown in ["4", "-1", "9", "x", "", "words", "1.5"] {
+            assert_eq!(
+                read(Some(unknown), None).0,
+                AmmoReadout::CheckPips,
+                "ammo readout {unknown:?}"
+            );
+            assert!(read(None, Some(unknown)).1, "colour coding {unknown:?}");
+        }
+        assert_eq!(
+            read(Some("2"), Some("x")),
+            (AmmoReadout::Counter, true),
+            "each value is read on its own"
         );
     }
 

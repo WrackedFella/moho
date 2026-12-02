@@ -2635,6 +2635,19 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
+    fn a_magazine_row_reads_fourteen_of_thirty_whatever_the_readout() {
+        let defs = weapon_defs();
+        let loadout = Loadout::new(gun("test_rifle", "test", 15), rig_with(2, 0));
+
+        let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));
+
+        assert_eq!(
+            weapon_labels(&shown)[0],
+            "Primary · Service rifle · Magazine 14/30 · In hand"
+        );
+    }
+
+    #[test]
     fn a_weapon_row_in_the_pack_or_a_body_is_named_by_its_own_item() {
         let defs = weapon_defs();
         let loadout = rifle_and_pistol()

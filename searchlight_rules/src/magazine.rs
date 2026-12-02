@@ -30,7 +30,7 @@ pub enum MagazineLevel {
     /// No rounds.
     Empty,
     /// Above zero, up to and including 25% of capacity.
-    NearlyEmpty,
+    AlmostEmpty,
     /// Above 25%, up to and including 75% of capacity.
     AboutHalf,
     /// Above 75% of capacity but not full.
@@ -209,13 +209,29 @@ impl Magazine {
         } else if rounds == self.capacity {
             MagazineLevel::Full
         } else if scaled <= capacity {
-            MagazineLevel::NearlyEmpty
+            MagazineLevel::AlmostEmpty
         } else if scaled <= capacity * 3 {
             MagazineLevel::AboutHalf
         } else {
             MagazineLevel::MostlyFull
         }
     }
+
+    /// Fill in sixths for a pip readout, 0 to 6.
+    #[must_use]
+    pub fn pips(&self) -> u8 {
+        todo!("one pip per sixth of capacity, rounded up, the sixth only when full")
+    }
+}
+
+/// What a magazine check reports: the band, the pips, the exact count and whether a round is
+/// chambered. A `band` of `None` means no magazine is inserted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MagazineReading {
+    pub band: Option<MagazineLevel>,
+    pub pips: u8,
+    pub rounds: Option<u32>,
+    pub chambered: bool,
 }
 
 #[cfg(test)]
@@ -230,32 +246,34 @@ mod tests {
     }
 
     #[test]
-    fn level_names_the_approximate_fill() {
-        use MagazineLevel::{AboutHalf, Empty, Full, MostlyFull, NearlyEmpty};
+    fn band_edges_at_0_1_10_11_20_21_29_30_of_30_and_small_capacities() {
+        use MagazineLevel::{AboutHalf, AlmostEmpty, Empty, Full, MostlyFull};
         let table = [
-            (100, 0, Empty),
-            (100, 1, NearlyEmpty),
-            (100, 24, NearlyEmpty),
-            (100, 25, NearlyEmpty),
-            (100, 26, AboutHalf),
-            (100, 50, AboutHalf),
-            (100, 75, AboutHalf),
-            (100, 76, MostlyFull),
-            (100, 99, MostlyFull),
-            (100, 100, Full),
-            (8, 2, NearlyEmpty),
-            (8, 3, AboutHalf),
-            (8, 6, AboutHalf),
-            (8, 7, MostlyFull),
-            (8, 8, Full),
-            (30, 7, NearlyEmpty),
-            (30, 8, AboutHalf),
-            (30, 22, AboutHalf),
-            (30, 23, MostlyFull),
-            (101, 26, AboutHalf),
-            (101, 76, MostlyFull),
+            (30, 0, Empty),
+            (30, 1, AlmostEmpty),
+            (30, 10, AlmostEmpty),
+            (30, 11, AboutHalf),
+            (30, 20, AboutHalf),
+            (30, 21, MostlyFull),
+            (30, 29, MostlyFull),
+            (30, 30, Full),
             (1, 0, Empty),
             (1, 1, Full),
+            (2, 0, Empty),
+            (2, 1, AboutHalf),
+            (2, 2, Full),
+            (3, 0, Empty),
+            (3, 1, AlmostEmpty),
+            (3, 2, AboutHalf),
+            (3, 3, Full),
+            (8, 0, Empty),
+            (8, 1, AlmostEmpty),
+            (8, 2, AlmostEmpty),
+            (8, 3, AboutHalf),
+            (8, 5, AboutHalf),
+            (8, 6, MostlyFull),
+            (8, 7, MostlyFull),
+            (8, 8, Full),
         ];
 
         for (capacity, rounds, expected) in table {
@@ -265,6 +283,60 @@ mod tests {
                 "capacity {capacity}, rounds {rounds}"
             );
         }
+    }
+
+    #[test]
+    fn pips_fill_one_per_sixth_rounded_up() {
+        let table = [
+            (0, 0),
+            (1, 1),
+            (5, 1),
+            (6, 2),
+            (10, 2),
+            (11, 3),
+            (14, 3),
+            (15, 3),
+            (16, 4),
+            (20, 4),
+            (21, 5),
+            (25, 5),
+            (26, 5),
+            (29, 5),
+            (30, 6),
+        ];
+
+        for (rounds, expected) in table {
+            assert_eq!(mag(30, rounds).pips(), expected, "rounds {rounds} of 30");
+        }
+    }
+
+    #[test]
+    fn pips_follow_the_fraction_for_small_capacities() {
+        let table = [
+            (1, 0, 0),
+            (1, 1, 6),
+            (2, 1, 3),
+            (2, 2, 6),
+            (3, 1, 2),
+            (3, 2, 4),
+            (3, 3, 6),
+            (8, 1, 1),
+            (8, 7, 5),
+            (8, 8, 6),
+        ];
+
+        for (capacity, rounds, expected) in table {
+            assert_eq!(
+                mag(capacity, rounds).pips(),
+                expected,
+                "capacity {capacity}, rounds {rounds}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_capacity_magazine_shows_no_pips_without_dividing_by_zero() {
+        assert_eq!(mag(0, 0).pips(), 0);
     }
 
     #[test]
@@ -420,6 +492,23 @@ mod tests {
             prop_assert!(low_level <= high_level);
             prop_assert_eq!(low_level == MagazineLevel::Empty, lo == 0);
             prop_assert_eq!(high_level == MagazineLevel::Full, hi == capacity);
+        }
+
+        #[test]
+        fn pips_are_zero_only_when_empty_and_six_only_when_full(
+            capacity in 1u32..500,
+            a in 0u32..500,
+            b in 0u32..500,
+        ) {
+            let (lo, hi) = (a.min(b).min(capacity), a.max(b).min(capacity));
+
+            let low_pips = mag(capacity, lo).pips();
+            let high_pips = mag(capacity, hi).pips();
+
+            prop_assert!(low_pips <= high_pips);
+            prop_assert!(high_pips <= 6);
+            prop_assert_eq!(low_pips == 0, lo == 0);
+            prop_assert_eq!(high_pips == 6, hi == capacity);
         }
 
         #[test]
