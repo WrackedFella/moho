@@ -287,7 +287,7 @@ model, a clip and a time; it never changes the model.
   action. Call `advance` once per tick before that tick's commands: an action finished before
   the call is dropped, so its last pose is read on the tick it is reached and the base returns
   on the next. `pose` is the base's with no action, the action's for `Whole`, else the layered
-  pose, then the aim pitch and yaw applied.
+  pose, then the aim pitch, look pitch and yaw applied.
 - Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`, `yaw_share`,
   `look_share`),
   `set_aim_pitch` holds the pitch and `set_aim_yaw` the yaw, both in radians. Positive pitch

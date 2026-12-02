@@ -617,8 +617,8 @@ impl Animator {
     /// The order is: clip, upper-body layer, aim pitch, look pitch and aim yaw, then feet.
     ///
     /// While any link has a non-zero yaw share the chain turns by cumulative angles instead:
-    /// a node whose links at or above it sum to `Y` (yaw) and `P` (pitch) turns by
-    /// `Ry(Y·yaw) · Rx(−P·pitch) · Ry(−Y·ψ)`, and each link by that over its parent's. `ψ` is
+    /// a node whose links at or above it sum to `Y` (yaw), `P` (pitch) and `L` (look) turns by
+    /// `Ry(Y·yaw) · Rx(−(P·pitch + L·look)) · Ry(−Y·ψ)`, and each link by that over its parent's. `ψ` is
     /// the twist about model +Y of the chain's last node (the highest index) in the clip and
     /// layer pose, from its rest, so with yaw shares summing to 1 the chest holds the aim
     /// whatever the clip does to the hips: the clip's twist is taken out first, then the pitch
