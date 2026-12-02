@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -54,6 +56,14 @@ impl LooseShape {
                 half_height,
                 radius,
             } => ColliderBuilder::cylinder(half_height, radius),
+        }
+    }
+
+    /// The radius the shape rolls on; `None` for a box, which does not roll.
+    fn roll_radius(self) -> Option<f32> {
+        match self {
+            Self::Box { .. } => None,
+            Self::Capsule { radius, .. } | Self::Cylinder { radius, .. } => Some(radius),
         }
     }
 }
@@ -198,17 +208,11 @@ impl PhysicsWorld {
 
         let id = LooseId(self.next_loose);
         self.next_loose += 1;
-        let roll_radius = match spawn.shape {
-            LooseShape::Box { .. } => None,
-            LooseShape::Capsule { radius, .. } | LooseShape::Cylinder { radius, .. } => {
-                Some(radius)
-            }
-        };
         self.loose.insert(
             id,
             Loose {
                 body: handle,
-                roll_radius,
+                roll_radius: spawn.shape.roll_radius(),
             },
         );
         id
@@ -269,10 +273,15 @@ impl PhysicsWorld {
     /// whose normal, turned to point into the body, is within the slope of `up`. A point deeper
     /// than [`DEEP_CONTACT`] means the solver is separating two bodies, so there is no ground
     /// for the brake to hold the body on.
-    fn on_near_flat_ground(&self, body: &RigidBody, up: Vec3, cos_slope: f32) -> bool {
+    fn on_near_flat_ground(
+        narrow_phase: &NarrowPhase,
+        body: &RigidBody,
+        up: Vec3,
+        cos_slope: f32,
+    ) -> bool {
         let mut ground = false;
         for &collider in body.colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
+            for pair in narrow_phase.contact_pairs_with(collider) {
                 let into_body = if pair.collider1 == collider {
                     -1.0
                 } else {
@@ -307,16 +316,16 @@ impl PhysicsWorld {
         let up = -self.gravity / gravity;
         let cos_slope = self.rest_slope.cos();
         let cut = gravity * self.rest_slope.tan() * dt;
-        let rollers: Vec<(RigidBodyHandle, f32)> = self
-            .loose
-            .values()
-            .filter_map(|loose| Some((loose.body, loose.roll_radius?)))
-            .collect();
-        for (handle, radius) in rollers {
-            let Some(body) = self.rigid_body_set.get(handle) else {
+        for loose in self.loose.values() {
+            let Some(radius) = loose.roll_radius else {
                 continue;
             };
-            if body.is_sleeping() || !self.on_near_flat_ground(body, up, cos_slope) {
+            let Some(body) = self.rigid_body_set.get_mut(loose.body) else {
+                continue;
+            };
+            if body.is_sleeping()
+                || !Self::on_near_flat_ground(&self.narrow_phase, body, up, cos_slope)
+            {
                 continue;
             }
             let axis = *body.rotation() * Vec3::Y;
@@ -326,10 +335,8 @@ impl PhysicsWorld {
             let spin = angular.dot(axis);
             let linear = linear - roll * travel.clamp(-cut, cut);
             let angular = angular - axis * spin.clamp(-cut / radius, cut / radius);
-            if let Some(body) = self.rigid_body_set.get_mut(handle) {
-                body.set_linvel(linear, false);
-                body.set_angvel(angular, false);
-            }
+            body.set_linvel(linear, false);
+            body.set_angvel(angular, false);
         }
     }
 
