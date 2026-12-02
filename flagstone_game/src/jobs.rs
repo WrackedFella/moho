@@ -183,9 +183,11 @@ fn exposed_faces(grid: &VoxelGrid, block: BlockPos) -> impl Iterator<Item = Vec3
 }
 
 /// A cell a pawn digs `block` from: within one column of it and with its feet between one below
-/// and two above it, so the dig is always inside the mining reach.
+/// and two above it, so the dig is always inside the mining reach. Never the cell on top of the
+/// block: digging it would take the pawn's own floor.
 fn is_stand_cell(cell: BlockPos, block: BlockPos) -> bool {
-    (cell.x - block.x).abs() <= 1
+    cell != block + BlockPos::Y
+        && (cell.x - block.x).abs() <= 1
         && (cell.z - block.z).abs() <= 1
         && (-1..=2).contains(&(cell.y - block.y))
 }
@@ -863,6 +865,72 @@ mod tests {
                 "the eye at {} is too far from {aim}",
                 at.eye()
             );
+        }
+    }
+
+    #[test]
+    fn a_pawn_on_top_of_its_marked_block_steps_off_before_digging() {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        let block = cell(6, 1, 2);
+        marked_ore(&mut grid, &mut marks, block);
+        let on_top = block + BlockPos::Y;
+        assert!(standable(&grid, on_top), "the block is a place to stand");
+        let mut pawn = Pawn::default();
+
+        let (at, walked, dug) = walk_and_dig(&mut pawn, &mut marks, &grid, standing_in(on_top));
+
+        let stand = crate::routing::feet_cell(at.feet);
+        assert_ne!(stand, on_top, "dug its own floor out from under it");
+        assert!(!walked.is_empty(), "the pawn stepped off the block first");
+        assert!(
+            matches!(dug, JobAction::Dig { block: b, .. } if b == block),
+            "{dug:?}"
+        );
+    }
+
+    #[test]
+    fn a_search_cursor_past_a_shrunken_list_starts_again_from_the_nearest() {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        grid.mutator().fill_region(cell(8, 1, 0), cell(8, 2, 15), 1);
+        let walled_off = cell(10, 1, 2);
+        let reachable = cell(2, 1, 12);
+        marked_ore(&mut grid, &mut marks, walled_off);
+        marked_ore(&mut grid, &mut marks, reachable);
+        let mut pawn = Pawn {
+            job: Job::Searching { resume: 3 },
+            ..Pawn::default()
+        };
+
+        tick(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, reachable), Mark::ClaimedBy(ME));
+        assert_eq!(claimed_by(&marks, walled_off), Mark::Free);
+    }
+
+    #[test]
+    fn steer_turns_the_short_way_across_the_seam_under_the_turn_rate() {
+        let cases = [
+            ("positive side", 3.1, -3.1, 2.0 * PI - 6.2),
+            ("negative side", -3.1, 3.1, -(2.0 * PI - 6.2)),
+        ];
+
+        for (name, yaw, bearing, expected) in cases {
+            let (pose, to) = facing(yaw, bearing);
+
+            let walk = steer(pose, to);
+
+            assert!(
+                expected.abs() < max_turn(),
+                "{name}: the case is under the max"
+            );
+            assert!(
+                (walk.yaw_delta - expected).abs() < 1e-3,
+                "{name}: turned {} instead of {expected}",
+                walk.yaw_delta
+            );
+            assert_eq!(walk.forward, 1.0, "{name}");
         }
     }
 
