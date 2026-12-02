@@ -519,10 +519,11 @@ impl<A> OpenLists<A> {
             return;
         };
         let row = self.views[self.focus].focus;
+        let shown = |item: &ListRow<A>| !is_grid(list) || item.cell.is_some();
         if list
             .rows
             .get(row)
-            .is_some_and(|row| !row.actions.is_empty())
+            .is_some_and(|item| shown(item) && !item.actions.is_empty())
         {
             self.actions = Some(OpenActions {
                 list: list.id,
@@ -4415,5 +4416,72 @@ mod tests {
             [],
             "Up from row 0 stays on the own cell"
         );
+    }
+
+    #[test]
+    fn actions_do_not_open_on_a_grid_row_without_a_cell() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Bag",
+            4,
+            vec![acting(row("Hidden", None, None, 9), vec![unload()])],
+        )]);
+
+        press(&mut stack, Key::Space);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(stack.take_events(), []);
+        assert!(!is_shown(&stack.texts(SIZE), "Unload"));
+    }
+
+    #[test]
+    fn set_lists_clamps_the_marker_to_a_smaller_grid_while_holding() {
+        let grid = |width, far: (u16, u16)| {
+            lists_of(vec![grid_list(
+                1,
+                "Bag",
+                width,
+                vec![
+                    cell_row("A", 1, 0, 0, 1, 1),
+                    cell_row("B", 2, far.0, far.1, 1, 1),
+                ],
+            )])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(grid(8, (7, 5)));
+        stack.click(over_cell(448.0, 7, 5), SIZE);
+
+        stack.set_lists(grid(4, (3, 1)));
+
+        // 4 columns of 48 start at 544; the grid is now 3 rows tall with the spare one.
+        let marker = markers(&stack);
+        assert_eq!(marker.len(), 1);
+        assert_eq!(marker[0].rect, rect_of([688.0, 152.0], [736.0, 200.0]));
+        press(&mut stack, Key::Enter);
+        assert_eq!(
+            placements(&mut stack),
+            [(2, ListId(1), ListId(1), Some(pos(3, 2)))],
+            "the clamped marker is where Enter places"
+        );
+    }
+
+    #[test]
+    fn while_holding_the_marker_is_kept_in_view_by_scrolling() {
+        let mut stack = forty_row_grid();
+        press(&mut stack, Key::Enter);
+        let _ = stack.cells(SIZE);
+
+        presses(&mut stack, Key::ArrowDown, 15);
+        let down = markers(&stack);
+        presses(&mut stack, Key::ArrowUp, 15);
+        let up = markers(&stack);
+
+        assert_eq!(down.len(), 1);
+        assert_eq!(
+            down[0].rect,
+            rect_of([544.0, 584.0], [592.0, 632.0]),
+            "row 15 is on the bottom row of the 12 in view"
+        );
+        assert_eq!(up[0].rect, rect_of([544.0, 56.0], [592.0, 104.0]));
     }
 }

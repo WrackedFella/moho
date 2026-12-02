@@ -1229,6 +1229,45 @@ mod tests {
         assert_eq!(on_the_row.menu_mut().take_events(), []);
     }
 
+    #[test]
+    fn a_grid_items_box_reaches_the_painted_frame() {
+        use crate::lists::{GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout, ListRow};
+        let focus = crate::menu::TEXT_COLORS[1];
+        let frame_with = |cell: Option<GridCell>| {
+            let mut shell = shell();
+            shell.menu_mut().push_lists(ItemLists {
+                lists: vec![ItemList {
+                    id: ListId(1),
+                    title: "Bag".to_owned(),
+                    rows: vec![ListRow {
+                        label: "Rifle".to_owned(),
+                        count: None,
+                        tooltip: None,
+                        item: Choice::Play,
+                        actions: vec![],
+                        cell,
+                    }],
+                    layout: ListLayout::Grid { width: 8 },
+                }],
+                back: None,
+            });
+            vertex_colours(&shell.ui_frame([1280, 720]).expect("an open menu draws"))
+        };
+
+        let shown = frame_with(Some(GridCell {
+            at: GridPos { column: 0, row: 0 },
+            width: 2,
+            height: 1,
+        }));
+        let hidden = frame_with(None);
+
+        assert!(shown.contains(&focus), "the focused box is stroked");
+        assert!(
+            !hidden.contains(&focus),
+            "a row without a cell draws no box"
+        );
+    }
+
     fn dim_colour() -> [u8; 4] {
         egui::Color32::from_rgba_unmultiplied(0, 0, 0, 153).to_array()
     }
