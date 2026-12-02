@@ -1,0 +1,1 @@
+{"packages":[{"id":"rapier3d 0.1.0","name":"rapier3d"},{"id":"parry3d 0.1.0","name":"parry3d"}],"resolve":{"nodes":[{"id":"rapier3d 0.1.0","features":["default","enhanced-determinism"]},{"id":"parry3d 0.1.0","features":["enhanced-determinism"]}]}}
