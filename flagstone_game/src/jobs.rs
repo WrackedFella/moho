@@ -935,6 +935,260 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_eye_is_the_eye_height_above_the_feet() {
+        let pose = Pose {
+            feet: Vec3::new(1.0, 2.0, 3.0),
+            yaw: 0.7,
+        };
+
+        assert_eq!(pose.eye(), Vec3::new(1.0, 2.0 + EYE_HEIGHT, 3.0));
+    }
+
+    #[test]
+    fn steer_toward_its_own_feet_neither_turns_nor_walks() {
+        let pose = Pose {
+            feet: Vec3::new(4.0, 1.0, 4.0),
+            yaw: 1.0,
+        };
+
+        for offset in [
+            Vec3::ZERO,
+            Vec3::new(1e-5, 0.0, 0.0),
+            Vec3::new(0.0, 5.0, 1e-5),
+        ] {
+            let walk = steer(pose, pose.feet + offset);
+
+            assert_eq!(
+                walk,
+                WalkStep {
+                    yaw_delta: 0.0,
+                    forward: 0.0
+                },
+                "{offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn stand_cells_are_one_column_around_and_from_one_below_to_two_above() {
+        let block = cell(6, 3, 2);
+        let cases = [
+            ("beside, level", cell(5, 3, 2), true),
+            ("one below", cell(5, 2, 2), true),
+            ("two above", cell(7, 5, 3), true),
+            ("two above, same column", cell(6, 5, 2), true),
+            ("two below", cell(5, 1, 2), false),
+            ("three above", cell(5, 6, 2), false),
+            ("two columns away in x", cell(8, 3, 2), false),
+            ("two columns away in z", cell(6, 3, 4), false),
+            ("two columns the other way in x", cell(4, 3, 2), false),
+            ("two columns the other way in z", cell(6, 3, 0), false),
+            ("directly on top", cell(6, 4, 2), false),
+        ];
+
+        for (name, stand, expected) in cases {
+            assert_eq!(is_stand_cell(stand, block), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_search_that_tried_four_marks_goes_on_with_the_fifth_on_the_next_tick() {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        grid.mutator().fill_region(cell(8, 1, 0), cell(8, 2, 15), 1);
+        for z in 2..6 {
+            marked_ore(&mut grid, &mut marks, cell(9, 1, z));
+        }
+        let reachable = cell(2, 1, 14);
+        marked_ore(&mut grid, &mut marks, reachable);
+        let mut pawn = Pawn::default();
+        let pose = standing_in(cell(2, 1, 2));
+
+        tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, reachable), Mark::Free, "not on tick 1");
+        assert_eq!(*job_of(&pawn), Job::Searching { resume: 4 });
+
+        tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert_eq!(
+            claimed_by(&marks, reachable),
+            Mark::ClaimedBy(ME),
+            "on tick 2"
+        );
+    }
+
+    #[test]
+    fn four_unreachable_marks_are_all_tried_in_one_tick_and_then_the_search_ends() {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        grid.mutator().fill_region(cell(8, 1, 0), cell(8, 2, 15), 1);
+        for z in 2..6 {
+            marked_ore(&mut grid, &mut marks, cell(9, 1, z));
+        }
+        let mut pawn = Pawn::default();
+
+        let action = tick(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(*job_of(&pawn), Job::Idle, "nothing left to try");
+    }
+
+    #[test]
+    fn a_search_cursor_at_the_end_of_the_list_starts_again_from_the_nearest() {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        let near = cell(3, 1, 3);
+        let far = cell(2, 1, 12);
+        marked_ore(&mut grid, &mut marks, near);
+        marked_ore(&mut grid, &mut marks, far);
+        let mut pawn = Pawn {
+            job: Job::Searching { resume: 2 },
+            ..Pawn::default()
+        };
+
+        tick(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, near), Mark::ClaimedBy(ME));
+    }
+
+    /// A pawn already walking to a block, at the start of a long route, with `stall` as its
+    /// progress record, and the pose that is `distance` from its waypoint.
+    fn walking_with(stall: StallGuard, distance: f32) -> (Pawn, Pose, MineMarks, VoxelGrid) {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        let block = cell(12, 1, 12);
+        marked_ore(&mut grid, &mut marks, block);
+        marks.claim(block.to_array(), ME);
+        let waypoint = cell(5, 1, 2);
+        let pawn = Pawn {
+            job: Job::Mine {
+                mark: block,
+                route: vec![waypoint],
+                next: 0,
+                stall,
+            },
+            ..Pawn::default()
+        };
+        let mut pose = standing_in(waypoint);
+        pose.feet.x -= distance;
+        (pawn, pose, marks, grid)
+    }
+
+    fn stall_of(pawn: &Pawn) -> StallGuard {
+        match job_of(pawn) {
+            Job::Mine { stall, .. } => *stall,
+            other => panic!("not walking: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_first_walking_tick_records_the_distance_without_counting_a_stall() {
+        let (mut pawn, pose, mut marks, grid) = walking_with(StallGuard::default(), 3.0);
+
+        let action = tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert!(matches!(action, JobAction::Walk { .. }), "{action:?}");
+        assert_eq!(
+            stall_of(&pawn),
+            StallGuard {
+                best: 3.0,
+                ticks: 0
+            }
+        );
+    }
+
+    #[test]
+    fn progress_beyond_the_epsilon_resets_the_stall_count() {
+        let record = StallGuard {
+            best: 3.5,
+            ticks: 50,
+        };
+        let (mut pawn, pose, mut marks, grid) = walking_with(record, 3.0);
+
+        tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert_eq!(
+            stall_of(&pawn),
+            StallGuard {
+                best: 3.0,
+                ticks: 0
+            }
+        );
+    }
+
+    #[test]
+    fn progress_within_the_epsilon_counts_a_stall_tick() {
+        let record = StallGuard {
+            best: 3.005,
+            ticks: 50,
+        };
+        let (mut pawn, pose, mut marks, grid) = walking_with(record, 3.0);
+
+        tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert_eq!(
+            stall_of(&pawn),
+            StallGuard {
+                best: 3.005,
+                ticks: 51
+            }
+        );
+    }
+
+    #[test]
+    fn no_progress_counts_a_stall_tick() {
+        let record = StallGuard {
+            best: 3.0,
+            ticks: 7,
+        };
+        let (mut pawn, pose, mut marks, grid) = walking_with(record, 3.0);
+
+        tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert_eq!(
+            stall_of(&pawn),
+            StallGuard {
+                best: 3.0,
+                ticks: 8
+            }
+        );
+    }
+
+    #[test]
+    fn progress_of_exactly_the_epsilon_is_not_progress() {
+        let found = [1.0f32, 2.0, 3.0, 4.0, 0.5, 1.5, 2.5]
+            .into_iter()
+            .map(|distance| (distance, distance + PROGRESS_EPSILON))
+            .find(|&(distance, best)| best - PROGRESS_EPSILON == distance);
+        let (distance, best) = found.expect("some distance round-trips through the epsilon");
+        let record = StallGuard { best, ticks: 5 };
+        let (mut pawn, pose, mut marks, grid) = walking_with(record, distance);
+
+        tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert_eq!(stall_of(&pawn), StallGuard { best, ticks: 6 });
+    }
+
+    #[test]
+    fn a_walk_without_progress_is_given_up_at_exactly_the_stall_limit() {
+        let record = StallGuard {
+            best: 3.0,
+            ticks: STALL_TICKS - 2,
+        };
+        let (mut pawn, pose, mut marks, grid) = walking_with(record, 3.0);
+
+        let one_short = tick(&mut pawn, ME, pose, &mut marks, &grid);
+        let still_walking = matches!(job_of(&pawn), Job::Mine { .. });
+        let at_the_limit = tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert!(matches!(one_short, JobAction::Walk { .. }), "{one_short:?}");
+        assert!(still_walking, "one tick under the limit keeps walking");
+        assert_eq!(at_the_limit, JobAction::Wait);
+        assert_eq!(*job_of(&pawn), Job::Idle);
+    }
+
     fn facing(yaw: f32, bearing: f32) -> (Pose, Vec3) {
         let pose = Pose {
             feet: Vec3::new(4.0, 1.0, 4.0),

@@ -289,6 +289,84 @@ mod tests {
     }
 
     #[test]
+    fn a_step_down_needs_the_capsules_height_clear_at_the_current_level() {
+        let mut grid = flat_ground();
+        fill(&mut grid, [0, 1, 0], [3, 1, SIZE - 1]);
+        let (start, goal) = (cell(0, 2, 2), cell(6, 1, 2));
+        let down = route_to(&grid, start, goal).expect("the way down is open");
+        assert!(
+            down.contains(&cell(4, 1, 2)),
+            "down off the plateau: {down:?}"
+        );
+
+        fill(&mut grid, [4, 4, 0], [4, 4, SIZE - 1]);
+
+        assert!(standable(&grid, cell(3, 2, 2)), "the plateau edge is open");
+        assert!(standable(&grid, cell(4, 1, 2)), "so is the way below");
+        assert_eq!(
+            route_to(&grid, start, goal),
+            None,
+            "the step down would put the head into the block over the lower column"
+        );
+    }
+
+    #[test]
+    fn a_straight_search_spends_one_expansion_per_cell_walked() {
+        let grid = flat_ground();
+        let (start, goal) = (cell(0, 1, 8), cell(15, 1, 8));
+
+        let walked = route(&grid, start, |c| c == goal, goal, 15 + 2);
+
+        let expected: Vec<BlockPos> = (0..=15).map(|x| cell(x, 1, 8)).collect();
+        assert_eq!(walked, Some(expected));
+    }
+
+    /// The fewest steps from `start` to `goal` by breadth-first search over the same step rule.
+    fn fewest_cells(grid: &VoxelGrid, start: BlockPos, goal: BlockPos) -> Option<usize> {
+        let mut seen = std::collections::HashMap::from([(start, 1usize)]);
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(at) = queue.pop_front() {
+            if at == goal {
+                return seen.get(&at).copied();
+            }
+            for side in HORIZONTAL {
+                if let Some(next) = step_over(grid, at, side)
+                    && !seen.contains_key(&next)
+                {
+                    seen.insert(next, seen[&at] + 1);
+                    queue.push_back(next);
+                }
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn a_route_around_a_pocket_facing_the_start_is_the_shortest() {
+        let mut grid = flat_ground();
+        fill(&mut grid, [8, 1, 4], [8, 2, 12]);
+        fill(&mut grid, [4, 1, 4], [8, 2, 4]);
+        fill(&mut grid, [4, 1, 12], [8, 2, 12]);
+        let (start, goal) = (cell(2, 1, 8), cell(12, 1, 8));
+        let shortest = fewest_cells(&grid, start, goal).expect("a way round exists");
+        assert!(shortest > 11, "the pocket is in the way: {shortest}");
+
+        let walked = route_to(&grid, start, goal).expect("a way round exists");
+
+        assert_eq!(walked.len(), shortest);
+    }
+
+    #[test]
+    fn equal_length_routes_go_by_the_order_the_steps_were_found() {
+        let grid = flat_ground();
+
+        let walked = route_to(&grid, cell(5, 1, 5), cell(7, 1, 7)).expect("open ground");
+
+        assert_eq!(walked.len(), 5);
+        assert_eq!(walked[1], cell(6, 1, 5), "east is tried before north");
+    }
+
+    #[test]
     fn the_node_budget_ends_a_search_with_none() {
         let grid = flat_ground();
         let (start, goal) = (cell(0, 1, 0), cell(15, 1, 15));
@@ -408,6 +486,32 @@ mod tests {
             let second = route_to(&terrain(&heights), start, goal);
 
             prop_assert_eq!(first, second);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(400))]
+
+        #[test]
+        fn a_route_over_ground_with_pillars_is_as_short_as_any_walk(
+            pillars in proptest::collection::vec(0..3u8, 144),
+            from in 0..144usize,
+            to in 0..144usize,
+        ) {
+            let at = |index: usize| cell((index / 12) as i32, 1, (index % 12) as i32);
+            prop_assume!(pillars[from] != 0 && pillars[to] != 0);
+            let mut grid = VoxelGrid::new(16);
+            grid.mutator().fill_region(cell(0, 0, 0), cell(11, 0, 11), 1);
+            for (index, pillar) in pillars.iter().enumerate() {
+                if *pillar == 0 {
+                    let base = at(index);
+                    grid.mutator().fill_region(base, base + BlockPos::Y, 1);
+                }
+            }
+
+            let walked = route_to(&grid, at(from), at(to));
+
+            prop_assert_eq!(walked.map(|w| w.len()), fewest_cells(&grid, at(from), at(to)));
         }
     }
 }
