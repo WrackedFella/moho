@@ -149,6 +149,9 @@ struct Held<A> {
     purpose: Purpose<A>,
     /// Set while the left button that picked the item up may still be dragging it.
     grab: Option<Grab>,
+    /// Whether the previous left press picked the item up and no press since has touched it, so
+    /// a press on it now is the second of a double-click.
+    fresh: bool,
 }
 
 /// Where the left button went down on the item now held: on a grid, the cell pressed and how far
@@ -1088,6 +1091,7 @@ impl<A: Clone> OpenLists<A> {
         }
         if let Some(held) = &mut self.held {
             held.grab = None;
+            held.fresh = false;
         }
         let hit = self.hit(point, size)?;
         let picking_up = self.held.is_none();
@@ -1099,6 +1103,7 @@ impl<A: Clone> OpenLists<A> {
             let grab = self.grab_at(&hit);
             if let Some(held) = &mut self.held {
                 held.grab = grab;
+                held.fresh = true;
             }
         }
         event
@@ -1123,7 +1128,7 @@ impl<A: Clone> OpenLists<A> {
         if self.actions.is_some() || !self.holding_to_move() {
             return None;
         }
-        let held = self.held.as_ref()?;
+        let held = self.held.as_ref().filter(|held| held.fresh)?;
         let hit = self.hit(point, size)?;
         let over = self.data.lists.get(hit.list)?;
         (over.id == held.list && hit.row == Some(held.row)).then_some((held.list, held.row))
@@ -1220,6 +1225,7 @@ impl<A: Clone> OpenLists<A> {
                         label: picked.label.clone(),
                     },
                     grab: None,
+                    fresh: false,
                 });
                 None
             }
@@ -1332,6 +1338,7 @@ impl<A: Clone> OpenLists<A> {
                 row,
                 purpose: Purpose::Move,
                 grab: None,
+                fresh: false,
             });
             return None;
         };
@@ -5277,6 +5284,47 @@ mod tests {
             "no stale grab turns the release into a move"
         );
         assert_eq!(marked_cells(&stack), ["» Rifle"]);
+    }
+
+    #[test]
+    fn a_double_press_needs_the_previous_press_to_have_picked_the_item_up() {
+        let magazine_at = over(0, 2, 0);
+        let mut held_by_key = acting_rig(vec![unload(), load()]);
+        let mut after_a_press_on_nothing = acting_rig(vec![unload(), load()]);
+        let mut picked_up_another = acting_rig(vec![unload(), load()]);
+
+        press(&mut held_by_key, Key::Enter);
+        held_by_key.click_with(magazine_at, SIZE, true);
+        press(&mut after_a_press_on_nothing, Key::Enter);
+        after_a_press_on_nothing.click_with([5.0, 5.0], SIZE, false);
+        let still_held = marked(&after_a_press_on_nothing);
+        after_a_press_on_nothing.click_with(magazine_at, SIZE, true);
+        picked_up_another.click_with(over(0, 2, 1), SIZE, false);
+        picked_up_another.click_with(magazine_at, SIZE, true);
+
+        assert_eq!(held_by_key.take_events(), [], "Enter was not a press");
+        assert_eq!(marked(&held_by_key), Vec::<String>::new());
+        assert_eq!(
+            still_held,
+            ["» Magazine"],
+            "a press on nothing keeps the hold"
+        );
+        assert_eq!(after_a_press_on_nothing.take_events(), []);
+        assert_eq!(marked(&after_a_press_on_nothing), Vec::<String>::new());
+        assert_eq!(picked_up_another.take_events(), []);
+        assert_eq!(marked(&picked_up_another), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_release_between_two_presses_on_one_item_still_makes_a_double_click() {
+        let mut stack = acting_rig(vec![unload(), load()]);
+
+        stack.click_with(over(0, 2, 0), SIZE, false);
+        stack.left_release(over(0, 2, 0), SIZE);
+        stack.click_with(over(0, 2, 0), SIZE, true);
+
+        assert_eq!(stack.take_events(), [action_picked(UNLOAD, 10, 7, None)]);
+        assert_eq!(marked(&stack), Vec::<String>::new());
     }
 
     #[test]

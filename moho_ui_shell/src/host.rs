@@ -1357,6 +1357,59 @@ mod tests {
         assert_eq!(second, []);
     }
 
+    #[test]
+    fn two_quick_left_presses_through_route_pick_the_items_first_action() {
+        use crate::lists::{
+            ActionTarget, ItemList, ItemLists, ListId, ListLayout, ListRow, RowAction,
+        };
+        let left = Input::Mouse(MouseButton::Left);
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![ItemList {
+                id: ListId(1),
+                title: "Rig".to_owned(),
+                layout: ListLayout::Rows,
+                rows: vec![ListRow {
+                    label: "Magazine".to_owned(),
+                    count: None,
+                    tooltip: None,
+                    item: Choice::Play,
+                    actions: vec![RowAction {
+                        label: "Unload".to_owned(),
+                        action: Choice::Quit,
+                        target: ActionTarget::Itself,
+                    }],
+                    cell: None,
+                }],
+            }],
+            back: None,
+        });
+        cursor_at(&mut shell, [640.0, 72.0]);
+
+        shell.route(left, true, false);
+        let after_first = shell.menu_mut().take_events();
+        shell.route(left, false, false);
+        shell.route(left, true, false);
+        let after_second = shell.menu_mut().take_events();
+        let held = shell
+            .menu_mut()
+            .texts([1280.0, 720.0])
+            .iter()
+            .any(|text| text.text.starts_with("» "));
+
+        assert_eq!(after_first, []);
+        assert_eq!(
+            after_second,
+            [MenuEvent::ActionPicked {
+                action: Choice::Quit,
+                item: Choice::Play,
+                list: ListId(1),
+                target: None,
+            }]
+        );
+        assert!(!held, "nothing is left picked up");
+    }
+
     fn dim_colour() -> [u8; 4] {
         egui::Color32::from_rgba_unmultiplied(0, 0, 0, 153).to_array()
     }
