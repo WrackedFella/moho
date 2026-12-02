@@ -603,6 +603,51 @@ mod tests {
         );
     }
 
+    fn stocked_data(is_fps_mode: bool) -> HudData {
+        HudData {
+            is_fps_mode,
+            colony_stock: vec![(1, 3), (7, 12)],
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let ctx = egui::Context::default();
+        let mut hud = RtsHud::new();
+        let stocked = stocked_data(false);
+
+        let output = settled_frame(&ctx, &mut hud, &stocked);
+
+        let drawn = texts(&output);
+        assert!(drawn.contains(&"R1 \u{d7}3".to_string()), "{drawn:?}");
+        assert!(drawn.contains(&"R7 \u{d7}12".to_string()), "{drawn:?}");
+        let first = rect_of(&output, "R1 \u{d7}3");
+        let second = rect_of(&output, "R7 \u{d7}12");
+        assert!(first.min.y < second.min.y, "listed in id order");
+        let empty = drawn_texts(&strategy_data(TOP));
+        assert!(
+            !empty.iter().any(|t| t.starts_with('R')),
+            "an empty stock lists nothing: {empty:?}"
+        );
+    }
+
+    #[test]
+    fn no_totals_in_first_person() {
+        let in_strategy = drawn_texts(&stocked_data(false));
+
+        let in_first_person = drawn_texts(&stocked_data(true));
+
+        assert!(
+            in_strategy.iter().any(|t| t.starts_with("R1")),
+            "the totals show in strategy: {in_strategy:?}"
+        );
+        assert!(
+            !in_first_person.iter().any(|t| t.starts_with('R')),
+            "{in_first_person:?}"
+        );
+    }
+
     #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();

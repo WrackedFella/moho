@@ -1,11 +1,23 @@
 //! Colony state: the orders the player has given the world, independent of any pawn.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-/// The orders a colony holds.
+use crate::inventory::{Inventory, ResourceYield};
+use crate::pawn::PawnId;
+
+/// The orders a colony holds, and what its pawns have brought in.
 #[derive(Debug, Default)]
 pub struct Colony {
     pub marks: MineMarks,
+    /// The colony's total of each resource.
+    pub stock: Inventory,
+}
+
+impl Colony {
+    /// Adds a pawn job's yield to the colony's stock.
+    pub fn deposit(&mut self, _yield: ResourceYield) {
+        todo!("Colony::deposit")
+    }
 }
 
 /// What a mark order does to a block that is, or is not, marked.
@@ -17,40 +29,56 @@ pub enum MarkChange {
 
 /// An order to dig one block.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MineMark;
+pub struct MineMark {
+    /// The pawn walking to dig this block, if one has taken it.
+    pub claimed_by: Option<PawnId>,
+}
 
 /// The blocks marked for mining, keyed by block position.
-///
-/// A set while a mark carries no data (`clippy::zero_sized_map_values`); it becomes a map
-/// from position to [`MineMark`] when a mark gains a claim.
 #[derive(Debug, Default)]
 pub struct MineMarks {
-    marks: BTreeSet<[i32; 3]>,
+    marks: BTreeMap<[i32; 3], MineMark>,
 }
 
 impl MineMarks {
     /// Marks an unmarked block and cancels a marked one.
     pub fn toggle(&mut self, pos: [i32; 3]) -> MarkChange {
-        if self.marks.remove(&pos) {
+        if self.marks.remove(&pos).is_some() {
             MarkChange::Cancelled
         } else {
-            self.marks.insert(pos);
+            self.marks.insert(pos, MineMark::default());
             MarkChange::Marked
         }
     }
 
     pub fn contains(&self, pos: [i32; 3]) -> bool {
-        self.marks.contains(&pos)
+        self.marks.contains_key(&pos)
     }
 
     /// The marked blocks in key order.
     pub fn iter(&self) -> impl Iterator<Item = ([i32; 3], &MineMark)> {
-        self.marks.iter().map(|pos| (*pos, &MineMark))
+        self.marks.iter().map(|(pos, mark)| (*pos, mark))
     }
 
     /// Drops the mark on a block that no longer exists; does nothing for an unmarked one.
     pub fn block_removed(&mut self, pos: [i32; 3]) {
         self.marks.remove(&pos);
+    }
+
+    /// Gives the mark on `pos` to `pawn`. `false`, changing nothing, when the block is not
+    /// marked or another pawn holds the mark.
+    pub fn claim(&mut self, _pos: [i32; 3], _pawn: PawnId) -> bool {
+        todo!("MineMarks::claim")
+    }
+
+    /// Frees the claim on `pos`; does nothing for an unmarked or unclaimed block.
+    pub fn release(&mut self, _pos: [i32; 3]) {
+        todo!("MineMarks::release")
+    }
+
+    /// The marked blocks nobody has claimed, in key order.
+    pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> {
+        self.marks.keys().copied()
     }
 }
 
@@ -124,6 +152,104 @@ mod tests {
             order,
             [[-1, 9, 9], [0, 0, 0], [5, -3, 2], [5, 0, -1], [5, 0, 0]]
         );
+    }
+
+    fn claimed_by(marks: &MineMarks, pos: [i32; 3]) -> Option<PawnId> {
+        marks
+            .iter()
+            .find(|(at, _)| *at == pos)
+            .expect("the block is marked")
+            .1
+            .claimed_by
+    }
+
+    fn unclaimed(marks: &MineMarks) -> Vec<[i32; 3]> {
+        marks.unclaimed().collect()
+    }
+
+    #[test]
+    fn stock_grows_by_the_yield() {
+        let mut colony = Colony::default();
+
+        colony.deposit(ResourceYield {
+            resource_id: 7,
+            amount: 1,
+        });
+        colony.deposit(ResourceYield {
+            resource_id: 7,
+            amount: 2,
+        });
+        colony.deposit(ResourceYield {
+            resource_id: 3,
+            amount: 5,
+        });
+
+        assert_eq!(colony.stock.count(7), 3);
+        assert_eq!(colony.stock.count(3), 5);
+        assert_eq!(colony.stock.count(4), 0);
+    }
+
+    #[test]
+    fn claim_and_release_round_trip() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.toggle([4, 5, 6]);
+        assert_eq!(unclaimed(&marks), [[1, 2, 3], [4, 5, 6]]);
+
+        let taken = marks.claim([1, 2, 3], PawnId(0));
+        let stolen = marks.claim([1, 2, 3], PawnId(1));
+
+        assert!(taken);
+        assert!(!stolen, "a claimed mark is not up for a second claim");
+        assert_eq!(claimed_by(&marks, [1, 2, 3]), Some(PawnId(0)));
+        assert_eq!(claimed_by(&marks, [4, 5, 6]), None);
+        assert_eq!(unclaimed(&marks), [[4, 5, 6]]);
+        assert!(marks.contains([1, 2, 3]), "a claim leaves the mark");
+
+        marks.release([1, 2, 3]);
+
+        assert_eq!(claimed_by(&marks, [1, 2, 3]), None);
+        assert_eq!(unclaimed(&marks), [[1, 2, 3], [4, 5, 6]]);
+    }
+
+    #[test]
+    fn claiming_an_unmarked_block_is_refused() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+
+        let taken = marks.claim([9, 9, 9], PawnId(0));
+
+        assert!(!taken);
+        assert!(!marks.contains([9, 9, 9]), "a claim does not mark");
+        assert_eq!(unclaimed(&marks), [[1, 2, 3]]);
+    }
+
+    #[test]
+    fn releasing_a_block_nobody_claimed_changes_nothing() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+
+        marks.release([1, 2, 3]);
+        marks.release([9, 9, 9]);
+
+        assert_eq!(marked(&marks), [[1, 2, 3]]);
+        assert_eq!(claimed_by(&marks, [1, 2, 3]), None);
+    }
+
+    #[test]
+    fn a_cancelled_or_removed_mark_takes_its_claim_with_it() {
+        let mut marks = MineMarks::default();
+        marks.toggle([1, 2, 3]);
+        marks.toggle([4, 5, 6]);
+        assert!(marks.claim([1, 2, 3], PawnId(0)));
+        assert!(marks.claim([4, 5, 6], PawnId(0)));
+
+        marks.toggle([1, 2, 3]);
+        marks.block_removed([4, 5, 6]);
+        marks.toggle([1, 2, 3]);
+        marks.toggle([4, 5, 6]);
+
+        assert_eq!(unclaimed(&marks), [[1, 2, 3], [4, 5, 6]]);
     }
 
     proptest! {

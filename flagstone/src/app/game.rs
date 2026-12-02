@@ -4269,4 +4269,39 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::colony_world::{
+            DIG_TICKS, FLOOR_TOP, ROW_Z, START_X, colony_world, grid_of, pawn_state, run_until,
+        };
+        let block = flagstone_voxel::BlockPos::new(START_X + 6, FLOOR_TOP, ROW_Z);
+        let mut app = colony_world(|grid| grid.mutator().place(block, 0, None));
+        app.colony.marks.toggle(block.to_array());
+        let start = app.simulation.position();
+        let dug = run_until(&mut app, DIG_TICKS, |app| !grid_of(app).is_solid_at(block));
+        let walked_to = app.simulation.position();
+        assert!(dug.is_some(), "the pawn digs the block");
+        assert!(
+            walked_to.distance(start) > 1.5,
+            "the pawn walked from {start} to {walked_to}"
+        );
+        let key = default_key(&app, StrategyAction::Possess);
+        app.input.actions.key(key, true);
+        app.input.actions.key(key, false);
+
+        let command = Game::command(&mut app);
+        tick_app(&mut app, &command);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        assert!(
+            app.simulation.position().distance(walked_to) < 0.05,
+            "possession starts at {}, the pawn stood at {walked_to}",
+            app.simulation.position()
+        );
+        assert!(
+            pawn_state(&app).position.distance(walked_to) < 0.05,
+            "the body is where the pawn walked to, not where it started"
+        );
+    }
 }
