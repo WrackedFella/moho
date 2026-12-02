@@ -144,13 +144,13 @@ pub(crate) fn grid_rows<'a>(cells: impl IntoIterator<Item = &'a GridCell>) -> u3
 }
 
 /// How many whole grid rows fit in `viewport` points; at least one.
-pub(crate) fn fit_rows(viewport: f32, pitch: f32) -> u32 {
-    (viewport / pitch).floor().max(1.0) as u32
+pub(crate) fn fit_rows(viewport: f32, pitch: f32) -> usize {
+    (viewport / pitch).floor().max(1.0) as usize
 }
 
 /// The first visible row after bringing rows `top..bottom` into view of `fit` rows from `scroll`:
 /// the top first, then as much of the bottom as fits.
-pub(crate) fn reveal(scroll: u32, top: u32, bottom: u32, fit: u32) -> u32 {
+pub(crate) fn reveal(scroll: usize, top: usize, bottom: usize, fit: usize) -> usize {
     if top < scroll {
         top
     } else if bottom > scroll + fit {

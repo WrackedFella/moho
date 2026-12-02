@@ -283,7 +283,7 @@ fn expose_rows(ctx: &egui::Context, nodes: &[RowNode]) {
         .fixed_pos(egui::Pos2::ZERO)
         .show(ctx, |ui| {
             for (index, node) in nodes.iter().enumerate() {
-                let rect = egui::Rect::from_min_max(node.rect.min.into(), node.rect.max.into());
+                let rect = egui::Rect::from(node.rect);
                 let response =
                     ui.interact(rect, egui::Id::new(("row", index)), egui::Sense::hover());
                 response.widget_info(|| info_of(node));

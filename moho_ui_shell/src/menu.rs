@@ -120,6 +120,12 @@ pub struct Rect {
     pub max: [f32; 2],
 }
 
+impl From<Rect> for egui::Rect {
+    fn from(rect: Rect) -> Self {
+        Self::from_min_max(rect.min.into(), rect.max.into())
+    }
+}
+
 /// One box of a grid list to stroke: where it is, what clips it, how it is stroked and what it
 /// says. The place marker is a box with an empty label.
 #[derive(Clone, Debug, PartialEq)]

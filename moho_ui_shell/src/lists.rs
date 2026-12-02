@@ -199,12 +199,12 @@ struct Hit {
 
 /// How many whole rows fit in a window `size` points tall; at least one.
 fn fitting(size: [f32; 2]) -> usize {
-    (viewport(size) / ROW_HEIGHT).floor().max(1.0) as usize
+    grid::fit_rows(viewport(size), ROW_HEIGHT)
 }
 
 /// How many whole grid rows of `pitch` points fit in a window `size` points tall.
 fn fitting_grid(size: [f32; 2], pitch: f32) -> usize {
-    grid::fit_rows(viewport(size), pitch) as usize
+    grid::fit_rows(viewport(size), pitch)
 }
 
 /// The cells of a list's rows, `None` for a row without one.
@@ -221,7 +221,7 @@ fn rows_of_grid<A>(list: &ItemList<A>) -> u32 {
 /// with one does instead.
 fn focusable<A>(list: &ItemList<A>, row: usize) -> usize {
     let hidden = |row: usize| list.rows.get(row).is_some_and(|r| r.cell.is_none());
-    if matches!(list.layout, ListLayout::Grid { .. }) && hidden(row) {
+    if list.layout.is_grid() && hidden(row) {
         list.rows
             .iter()
             .position(|r| r.cell.is_some())
@@ -297,7 +297,7 @@ impl<A> OpenLists<A> {
                 Some((at, before_list)) => {
                     let before = &old_views[at];
                     let clamped = before.focus.min(list.rows.len().saturating_sub(1));
-                    let is_grid = matches!(list.layout, ListLayout::Grid { .. });
+                    let is_grid = list.layout.is_grid();
                     let by_item = || {
                         let item = &before_list.rows.get(before.focus)?.item;
                         list.rows.iter().position(|row| row.item == *item)
@@ -521,17 +521,21 @@ impl<A> OpenLists<A> {
             .is_some_and(|held| matches!(held.purpose, Purpose::Move))
     }
 
-    /// The rows that bring into view: the place marker while holding to move over a grid, else the
-    /// focused item, as a `top..bottom` range of grid rows.
-    fn reveal_rows(&self, index: usize) -> Option<(u32, u32)> {
+    /// The rows to bring into view in list `index`, as a `top..bottom` range: the focused row of a
+    /// rows list; of a grid, the place marker while holding to move, else the focused item.
+    fn reveal_rows(&self, index: usize) -> Option<(usize, usize)> {
         let list = self.data.lists.get(index)?;
+        let focus = self.views[index].focus;
+        if !list.layout.is_grid() {
+            return Some((focus, focus + 1));
+        }
         if index == self.focus && self.holding_to_move() {
             let height = self.held_span().map_or(1, |span| span.bottom - span.row);
-            let top = u32::from(self.marker.row);
-            return Some((top, top + height));
+            let top = usize::from(self.marker.row);
+            return Some((top, top + height as usize));
         }
-        let span = Span::of(list.rows.get(self.views[index].focus)?.cell.as_ref()?);
-        Some((span.row, span.bottom))
+        let span = Span::of(list.rows.get(focus)?.cell.as_ref()?);
+        Some((span.row as usize, span.bottom as usize))
     }
 
     /// The span of the held item's cell, if it has one.
@@ -544,34 +548,34 @@ impl<A> OpenLists<A> {
     /// Clamps the scroll of list `index` for a window `size` points across, then brings its
     /// focused row into view if the focus moved.
     fn settle(&self, index: usize, size: [f32; 2]) {
-        let (Some(list), Some(view)) = (self.data.lists.get(index), self.views.get(index)) else {
+        let Some(view) = self.views.get(index) else {
             return;
         };
-        if self.layout_of(index).is_grid() {
-            let fit = fitting_grid(size, self.geometry(size).pitch) as u32;
-            let last = rows_of_grid(list).saturating_sub(fit);
-            let mut scroll = u32::try_from(view.scroll.get())
-                .unwrap_or(u32::MAX)
-                .min(last);
-            if view.reveal.take()
-                && let Some((top, bottom)) = self.reveal_rows(index)
-            {
-                scroll = grid::reveal(scroll, top, bottom, fit).min(last);
-            }
-            view.scroll.set(scroll as usize);
+        let Some((fit, last)) = self.scroll_range(index, size) else {
             return;
-        }
-        let fit = fitting(size);
-        let last = list.rows.len().saturating_sub(fit);
+        };
         let mut scroll = view.scroll.get().min(last);
-        if view.reveal.take() {
-            if view.focus < scroll {
-                scroll = view.focus;
-            } else if view.focus >= scroll + fit {
-                scroll = view.focus + 1 - fit;
-            }
+        if view.reveal.take()
+            && let Some((top, bottom)) = self.reveal_rows(index)
+        {
+            scroll = grid::reveal(scroll, top, bottom, fit).min(last);
         }
         view.scroll.set(scroll);
+    }
+
+    /// How many rows of list `index` fit in view on a window `size` points across, and the
+    /// largest first visible row; rows for a rows list, grid rows for a grid.
+    fn scroll_range(&self, index: usize, size: [f32; 2]) -> Option<(usize, usize)> {
+        let list = self.data.lists.get(index)?;
+        let (fit, total) = if list.layout.is_grid() {
+            (
+                fitting_grid(size, self.geometry(size).pitch),
+                rows_of_grid(list) as usize,
+            )
+        } else {
+            (fitting(size), list.rows.len())
+        };
+        Some((fit, total.saturating_sub(fit)))
     }
 
     fn settle_all(&self, size: [f32; 2]) {
@@ -616,25 +620,31 @@ impl<A> OpenLists<A> {
         );
         let rows = rows_of_grid(&self.data.lists[list]);
         let fit = fitting_grid(size, geometry.pitch) as u32;
-        let shown = (scroll as u32..rows.min(scroll as u32 + fit)).contains(&line);
-        let cell = shown
-            .then(|| {
-                Some(GridPos {
-                    column: u16::try_from(column).ok()?,
-                    row: u16::try_from(line).ok()?,
-                })
-            })
-            .flatten();
-        let row = cell.and_then(|at| {
-            let rows = &self.data.lists[list].rows;
-            // The later of overlapping items is drawn on top, so it is the one hit.
-            rows.iter().rposition(|row| {
-                row.cell
-                    .as_ref()
-                    .is_some_and(|cell| Span::of(cell).contains(column, u32::from(at.row)))
-            })
+        let outside = Hit {
+            list,
+            row: None,
+            cell: None,
+        };
+        if !(scroll as u32..rows.min(scroll as u32 + fit)).contains(&line) {
+            return Some(outside);
+        }
+        let (Ok(column16), Ok(row16)) = (u16::try_from(column), u16::try_from(line)) else {
+            return Some(outside);
+        };
+        // The later of overlapping items is drawn on top, so it is the one hit.
+        let row = self.data.lists[list].rows.iter().rposition(|row| {
+            row.cell
+                .as_ref()
+                .is_some_and(|cell| Span::of(cell).contains(column, line))
         });
-        Some(Hit { list, row, cell })
+        Some(Hit {
+            list,
+            row,
+            cell: Some(GridPos {
+                column: column16,
+                row: row16,
+            }),
+        })
     }
 
     fn set_focus(&mut self, list: usize, row: usize) {
@@ -660,9 +670,8 @@ impl<A> OpenLists<A> {
         };
         if let Some(row) = hit.row {
             self.set_focus(hit.list, row);
-            if hit.cell.is_some() {
-                self.views[hit.list].reveal.set(false);
-            }
+            // A grid item partly in view is not scrolled to by the pointer resting on it.
+            self.views[hit.list].reveal.set(hit.cell.is_none());
         }
         self.hover_marker(hit);
     }
@@ -684,17 +693,11 @@ impl<A> OpenLists<A> {
         }
         let size = self.size.get();
         self.settle(self.focus, size);
-        let pitch = self.geometry(size).pitch;
-        let (Some(list), Some(view)) = (
-            self.data.lists.get(self.focus),
-            self.views.get_mut(self.focus),
-        ) else {
+        let Some((_, last)) = self.scroll_range(self.focus, size) else {
             return;
         };
-        let last = if list.layout.is_grid() {
-            (rows_of_grid(list) as usize).saturating_sub(fitting_grid(size, pitch))
-        } else {
-            list.rows.len().saturating_sub(fitting(size))
+        let Some(view) = self.views.get_mut(self.focus) else {
+            return;
         };
         let (scroll, remainder) = wheel(view.scroll.get(), view.remainder, rows, last);
         view.scroll.set(scroll);

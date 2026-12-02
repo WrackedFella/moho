@@ -34,7 +34,7 @@ pub(crate) fn paint_menu(
     let painted = crate::text::paint(ctx, texts);
     let bounds = rows
         .iter()
-        .map(|r| egui::Rect::from_min_max(r.min.into(), r.max.into()))
+        .map(|r| egui::Rect::from(*r))
         .chain(painted)
         .reduce(egui::Rect::union);
     // Clamping to the window leaves nothing to draw when everything lies off screen or the window
@@ -53,8 +53,8 @@ pub(crate) fn paint_menu(
 fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
     let [r, g, b, a] = cell.color;
     let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
-    let rect = egui::Rect::from_min_max(cell.rect.min.into(), cell.rect.max.into());
-    let band = egui::Rect::from_min_max(cell.clip.min.into(), cell.clip.max.into());
+    let rect = egui::Rect::from(cell.rect);
+    let band = egui::Rect::from(cell.clip);
     let painter = painter.with_clip_rect(band);
     painter.rect_stroke(
         rect,
