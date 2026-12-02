@@ -1339,6 +1339,56 @@ mod tests {
         assert_eq!(STATE_TABLE.len(), SearchlightAction::ALL.len());
     }
 
+    /// A map in `state` with `binding`'s input pressed, and the frame of the tick that follows.
+    fn frame_after_pressing(
+        binding: Binding,
+        state: SearchlightState,
+    ) -> ActionFrame<SearchlightAction> {
+        let mut map = fresh_map();
+        map.set_state(state);
+        match binding.input {
+            Input::Key(key) => map.key(key, true),
+            Input::Mouse(button) => map.mouse_button(button, true),
+            Input::Pad(_) => panic!("pad binding"),
+        }
+        map.end_tick()
+    }
+
+    #[test]
+    fn in_container_the_playing_only_default_keys_do_nothing_and_tab_opens_the_inventory() {
+        for &action in SearchlightAction::ALL {
+            if action == SearchlightAction::Inventory {
+                continue;
+            }
+            for &binding in action.default_bindings() {
+                let over_container = frame_after_pressing(binding, SearchlightState::Container);
+                let in_play = frame_after_pressing(binding, SearchlightState::Playing);
+
+                assert!(
+                    !over_container.pressed(action) && !over_container.held(action),
+                    "{action:?} on {binding:?} fired over a container"
+                );
+                let input_is_shared = SearchlightAction::ALL.iter().any(|&other| {
+                    other != action
+                        && other
+                            .default_bindings()
+                            .iter()
+                            .any(|b| b.input == binding.input)
+                });
+                if !input_is_shared {
+                    assert!(
+                        in_play.pressed(action),
+                        "{action:?} on {binding:?} fires in play"
+                    );
+                }
+            }
+        }
+
+        let tab = frame_after_pressing(Binding::key(Key::Tab), SearchlightState::Container);
+
+        assert!(tab.pressed(SearchlightAction::Inventory));
+    }
+
     #[test]
     fn a_new_map_starts_in_playing() {
         let fresh = fresh_map();

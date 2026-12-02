@@ -1305,6 +1305,100 @@ mod tests {
     }
 
     #[test]
+    fn a_hold_of_a_key_does_not_clash_with_its_plain_press_under_the_real_rule() {
+        let mut draft = draft();
+        draft.clear(SearchlightAction::CheckMagazine, Slot::Primary);
+        draft.pick(
+            SearchlightAction::LeanLeft,
+            Slot::Primary,
+            Trigger::Hold,
+            Modifiers::NONE,
+        );
+
+        let outcome = draft.capture(
+            SearchlightAction::LeanLeft,
+            Slot::Primary,
+            Input::Key(Key::R),
+        );
+
+        assert_eq!(outcome, Capture::Set);
+        assert_eq!(
+            draft.slots(SearchlightAction::LeanLeft),
+            [Some(Binding::key(Key::R).held()), None]
+        );
+        assert_eq!(
+            draft.slots(SearchlightAction::Reload),
+            [Some(Binding::key(Key::R)), None]
+        );
+    }
+
+    #[test]
+    fn an_action_capturing_an_input_it_already_holds_is_unchanged_never_a_conflict() {
+        let mut draft = draft();
+
+        let outcome = draft.capture(
+            SearchlightAction::Inventory,
+            Slot::Primary,
+            Input::Key(Key::Tab),
+        );
+
+        assert_eq!(outcome, Capture::Unchanged);
+        assert_eq!(draft.bindings(), defaults());
+    }
+
+    #[test]
+    fn a_binding_held_beyond_two_slots_clashes_only_when_the_actions_live_together() {
+        let mut bindings = defaults();
+        bindings.set(
+            SearchlightAction::CheckMagazine,
+            vec![
+                Binding::key(Key::V),
+                Binding::key(Key::X),
+                Binding::key(Key::Y),
+            ],
+        );
+        let mut draft = ControlsDraft::new(&bindings);
+        let y = Binding::key(Key::Y);
+
+        let together = draft
+            .clashing_holder(SearchlightAction::Reload, y, |_, _| true)
+            .map(|row| row.action);
+        let apart = draft
+            .clashing_holder(SearchlightAction::Reload, y, |_, _| false)
+            .map(|row| row.action);
+        let outcome = draft.capture(SearchlightAction::Reload, Slot::Primary, Input::Key(Key::Y));
+
+        assert_eq!(together, Some(SearchlightAction::CheckMagazine));
+        assert_eq!(apart, None);
+        assert_eq!(
+            outcome,
+            Capture::Conflict {
+                by: SearchlightAction::CheckMagazine,
+                slot: None
+            }
+        );
+    }
+
+    #[test]
+    fn a_closure_that_says_never_together_finds_no_holder_for_any_default_binding() {
+        let mut draft = draft();
+        draft.reset_all();
+
+        for &action in SearchlightAction::ALL {
+            for &other in SearchlightAction::ALL {
+                for &binding in other.default_bindings() {
+                    let holder = draft.clashing_holder(action, binding, |_, _| false);
+
+                    assert!(
+                        holder.is_none(),
+                        "{action:?} onto {other:?}'s {binding:?}: {holder:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn reset_restores_one_action_and_keeps_the_others() {
         let mut draft = draft();
         draft.capture(SearchlightAction::Reload, Slot::Primary, Input::Key(Key::T));
