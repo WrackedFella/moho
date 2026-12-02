@@ -928,10 +928,12 @@ mod tests {
             (AmmoReadout::None, "3"),
         ];
 
-        for (readout, position) in choices {
+        for (index, (readout, position)) in choices.into_iter().enumerate() {
+            let colour_on = index % 2 == 0;
+            let colour_position = if colour_on { "0" } else { "1" };
             let rows = GameRows {
                 ammo_readout: readout,
-                colour_coding: false,
+                colour_coding: colour_on,
                 ..GameRows::default()
             };
 
@@ -941,38 +943,15 @@ mod tests {
             assert_eq!(reloaded.ammo_readout(), readout, "{readout:?}");
             assert_eq!(reloaded.game_rows(), rows, "{readout:?}");
             assert_eq!(reloaded.prefs().game_value("ammo_readout"), Some(position));
-            assert_eq!(reloaded.prefs().game_value("colour_coding"), Some("1"));
+            assert_eq!(
+                reloaded.prefs().game_value("colour_coding"),
+                Some(colour_position),
+                "{readout:?}"
+            );
             assert_eq!(reloaded.prefs().debug_value("ammo_readout"), None);
-            assert!(!reloaded.colour_coding());
+            assert_eq!(reloaded.colour_coding(), colour_on, "{readout:?}");
             assert!(reloaded.god_mode(), "saving game rows keeps other values");
         }
-    }
-
-    #[test]
-    fn colour_coding_is_saved_as_the_position_of_on_then_off() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config/searchlight.ini");
-        let mut settings = settings_at(&path);
-
-        settings
-            .set_game_rows(GameRows {
-                colour_coding: true,
-                ..GameRows::default()
-            })
-            .unwrap();
-        let on = settings_at(&path);
-        settings
-            .set_game_rows(GameRows {
-                colour_coding: false,
-                ..GameRows::default()
-            })
-            .unwrap();
-        let off = settings_at(&path);
-
-        assert_eq!(on.prefs().game_value("colour_coding"), Some("0"));
-        assert!(on.colour_coding());
-        assert_eq!(off.prefs().game_value("colour_coding"), Some("1"));
-        assert!(!off.colour_coding());
     }
 
     #[test]

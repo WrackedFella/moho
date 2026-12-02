@@ -550,19 +550,15 @@ mod tests {
         let words = check_readout(&check, AmmoReadout::CheckWords, true);
         let pips = check_readout(&check, AmmoReadout::CheckPips, true);
         let none = check_readout(&check, AmmoReadout::None, true);
+        let counter = check_readout(&check, AmmoReadout::Counter, true);
 
         assert_eq!(words, shown("About half + 1", ReadoutColour::Yellow));
         assert_eq!(pips, shown("●●●○○○ +", ReadoutColour::Yellow));
         assert_eq!(none, None);
-    }
-
-    #[test]
-    fn a_check_adds_nothing_under_the_constant_counter() {
-        let check = reading(MagazineLevel::AboutHalf, 3, 14, true);
-
-        let shown_by_a_check = check_readout(&check, AmmoReadout::Counter, true);
-
-        assert_eq!(shown_by_a_check, None);
+        assert_eq!(
+            counter, None,
+            "a check adds nothing to the constant counter"
+        );
     }
 
     #[test]
@@ -608,8 +604,10 @@ mod tests {
         let check = no_magazine(true);
 
         let words = check_readout(&check, AmmoReadout::CheckWords, true);
+        let pips = check_readout(&check, AmmoReadout::CheckPips, true);
 
         assert_eq!(words, shown("No magazine + 1", ReadoutColour::Red));
+        assert_eq!(pips, shown("X +", ReadoutColour::Red));
     }
 
     #[test]
@@ -654,18 +652,19 @@ mod tests {
 
         assert_eq!(words, shown("Almost empty", ReadoutColour::White));
         assert_eq!(pips, shown("●○○○○○", ReadoutColour::White));
-    }
-
-    #[test]
-    fn with_colour_coding_off_every_band_and_no_magazine_is_white() {
         let mut checks: Vec<MagazineReading> =
             each_band(false).iter().map(|&(check, _)| check).collect();
         checks.push(no_magazine(false));
+        for readout in [AmmoReadout::CheckWords, AmmoReadout::CheckPips] {
+            for check in &checks {
+                let read = check_readout(check, readout, false);
 
-        for check in checks {
-            let read = check_readout(&check, AmmoReadout::CheckWords, false);
-
-            assert_eq!(read.map(|r| r.colour), Some(ReadoutColour::White));
+                assert_eq!(
+                    read.map(|r| r.colour),
+                    Some(ReadoutColour::White),
+                    "{readout:?} {check:?}"
+                );
+            }
         }
     }
 

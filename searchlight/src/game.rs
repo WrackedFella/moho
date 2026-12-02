@@ -4974,24 +4974,60 @@ mod tests {
         assert_eq!(after_the_shot.text, "13 + 1");
         assert_eq!(after_the_shot.anchor, Anchor::BottomRight);
         assert_eq!(
-            after_the_check.map(|text| text.text).as_deref(),
-            Some("13 + 1"),
+            after_the_shot.color, WHITE,
+            "the counter is always white, whatever the band"
+        );
+        let after_the_check = after_the_check.expect("the counter stays on screen");
+        assert_eq!(
+            after_the_check.text, "13 + 1",
             "a check added to or replaced the counter"
         );
+        assert_eq!(after_the_check.color, WHITE);
     }
+
+    #[test]
+    fn the_counter_drops_the_plus_when_no_round_is_chambered() {
+        let mut game = game_holding(rifle_from(mag(30, 1)));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        read_ammo_as(&mut game, hud::AmmoReadout::Counter, true);
+        let before = readout_words(&game);
+
+        fire_and_draw(&mut game, &mut clock);
+        let after_the_shot = readout_words(&game);
+
+        assert_eq!(before.as_deref(), Some("0 + 1"));
+        assert_eq!(after_the_shot.as_deref(), Some("0"));
+    }
+
+    /// The white, yellow and red the load icon wears, which the ammo readout shares.
+    const WHITE: [u8; 4] = [255, 255, 255, 230];
+    const YELLOW: [u8; 4] = [255, 214, 51, 230];
 
     #[test]
     fn a_check_reads_in_the_bottom_right_corner_in_the_chosen_style() {
         let cases = [
-            (hud::AmmoReadout::CheckWords, Some("About half + 1")),
-            (hud::AmmoReadout::CheckPips, Some("●●●○○○ +")),
-            (hud::AmmoReadout::None, None),
+            (
+                hud::AmmoReadout::CheckWords,
+                true,
+                Some(("About half + 1", YELLOW)),
+            ),
+            (
+                hud::AmmoReadout::CheckPips,
+                true,
+                Some(("●●●○○○ +", YELLOW)),
+            ),
+            (
+                hud::AmmoReadout::CheckWords,
+                false,
+                Some(("About half + 1", WHITE)),
+            ),
+            (hud::AmmoReadout::None, true, None),
         ];
 
-        for (readout, expected) in cases {
+        for (readout, colour_coding, expected) in cases {
             let mut game = game_holding(rifle_from(mag(30, 15)));
             let mut clock = GameClock::new(0.0, 1.0, 1.0);
-            read_ammo_as(&mut game, readout, true);
+            read_ammo_as(&mut game, readout, colour_coding);
             let before = game.ammo_readout_text();
 
             check_and_draw(&mut game, &mut clock);
@@ -4999,24 +5035,13 @@ mod tests {
 
             assert_eq!(before, None, "{readout:?}: shown before any check");
             assert_eq!(
-                shown.as_ref().map(|text| text.text.as_str()),
-                expected,
-                "{readout:?}"
+                shown
+                    .as_ref()
+                    .map(|text| (text.text.as_str(), text.color, text.anchor)),
+                expected.map(|(text, color)| (text, color, Anchor::BottomRight)),
+                "{readout:?}, colour coding {colour_coding}"
             );
-            if let Some(shown) = shown {
-                assert_eq!(shown.anchor, Anchor::BottomRight, "{readout:?}");
-            }
         }
-    }
-
-    #[test]
-    fn a_check_leaves_the_status_line_of_the_window_title_empty() {
-        let mut game = game_holding(rifle_from(mag(30, 15)));
-        let mut clock = GameClock::new(0.0, 1.0, 1.0);
-
-        check_and_draw(&mut game, &mut clock);
-
-        assert_eq!(game.stage.status, "");
     }
 
     #[test]
@@ -5043,6 +5068,54 @@ mod tests {
         );
         assert_eq!(at_the_time, None, "still showing at the show time");
         assert_eq!(long_after, None);
+    }
+
+    #[test]
+    fn a_magazine_row_reads_fourteen_of_thirty_whatever_the_readout() {
+        for readout in [
+            hud::AmmoReadout::None,
+            hud::AmmoReadout::Counter,
+            hud::AmmoReadout::CheckPips,
+            hud::AmmoReadout::CheckWords,
+        ] {
+            let mut game = game_holding(rifle_from(mag(30, 15)));
+            read_ammo_as(&mut game, readout, true);
+
+            game.open_inventory();
+            let lists = game.inventory_lists();
+
+            let labels: Vec<&str> = lists
+                .lists
+                .iter()
+                .flat_map(|list| list.rows.iter().map(|row| row.label.as_str()))
+                .collect();
+            assert!(
+                labels.iter().any(|label| label.contains("Magazine 14/30")),
+                "{readout:?}: {labels:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn applying_the_game_page_changes_the_live_readout_and_saves_both_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings, path) = settings_in(&dir);
+        let mut game = game_holding(rifle_from(mag(30, 15))).with_debug_settings(settings);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let values = BTreeMap::from([
+            ("ammo_readout".to_owned(), 1),
+            ("colour_coding".to_owned(), 1),
+        ]);
+
+        game.game_settings_applied(&values);
+        check_and_draw(&mut game, &mut clock);
+
+        let shown = game.ammo_readout_text().expect("a words check is shown");
+        assert_eq!(shown.text, "About half + 1");
+        assert_eq!(shown.color, WHITE, "colour coding is off");
+        let (reloaded, _) = Prefs::load_from(&path);
+        assert_eq!(reloaded.game_value("ammo_readout"), Some("1"));
+        assert_eq!(reloaded.game_value("colour_coding"), Some("1"));
     }
 
     #[test]

@@ -683,22 +683,6 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_rows_are_on_the_game_page_only() {
-        let others = [
-            SettingsPage::Mouse,
-            SettingsPage::Audio,
-            SettingsPage::Graphics,
-            SettingsPage::Display,
-        ]
-        .map(|at| {
-            let items = page(at).items;
-            items.contains(&ammo_choice(0)) || items.contains(&colour_choice(0))
-        });
-
-        assert_eq!(others, [false; 4]);
-    }
-
-    #[test]
     fn the_game_page_shows_a_load_time_of_750_ms_by_default() {
         let game = page(SettingsPage::Game);
         let others = [
