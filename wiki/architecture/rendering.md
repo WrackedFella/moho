@@ -563,7 +563,7 @@ functions over `glam` types and run without a GPU.
 
 ## 10 Effects
 
-Effects are engine-owned presentation state a game starts, places and ends by handle
+Effects are engine-owned presentation state a game starts, places and ends by handle (a flash or mark is spawned and forgotten)
 ([ADR-0031](../../_todo/adr/0031-effects-are-engine-presentation-state-placed-by-handle.md)).
 `moho_renderer::Effects` (`moho_renderer/src/effects.rs`, reached via `Scene::effects_mut`)
 issues an `EffectHandle`, monotonic and never reused; a stale, unknown or inert handle is ignored.
@@ -599,5 +599,5 @@ of a shared built-in mesh (kite, star, square), uploaded on first use under
 and flashes turn to face the camera eye; marks keep their surface orientation. Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
-`render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak
+`render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak or flash
 turned toward the first eye.

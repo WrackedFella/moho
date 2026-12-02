@@ -1,5 +1,6 @@
-//! Engine-drawn effects, placed by handle: a game starts one, places it every frame and
-//! ends it; the engine owns its life, fade, cap and unshadowed draw.
+//! Engine-drawn effects. A streak is placed by handle: a game starts it, places it every
+//! frame and ends it. A flash or mark is spawned and forgotten. The engine owns life,
+//! fade, cap and unshadowed draw.
 
 use crate::WorldMeshes;
 use glam::{Affine3A, Vec3};
@@ -195,7 +196,7 @@ impl Effects {
     }
 
     /// Age every effect by the frame time, start the fade of any past its `max_age` and
-    /// drop the finished ones.
+    /// drop the finished ones, flashes and marks at the end of their lifetime included.
     pub fn advance(&mut self, dt: Duration) {
         for streak in self.streaks.values_mut() {
             streak.age += dt;
@@ -226,7 +227,8 @@ impl Effects {
         self.streaks.len() + self.fixed.len()
     }
 
-    /// Place every streak placed this frame or fading, unshadowed, facing `eye`.
+    /// Place every streak placed this frame or fading, and every flash and mark, unshadowed;
+    /// streaks and flashes face `eye`.
     pub(crate) fn draw(&mut self, meshes: &mut WorldMeshes, eye: Vec3) {
         for streak in self.streaks.values_mut() {
             let placed = std::mem::take(&mut streak.placed_this_frame);
