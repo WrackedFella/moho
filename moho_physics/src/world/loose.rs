@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -36,6 +36,9 @@ pub(super) struct Loose {
 
 /// Steepest ground, radians from level, on which loose objects are braked to rest.
 pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0 * std::f32::consts::PI / 180.0;
+
+/// A contact point deeper than this, m, is the solver pushing two bodies apart, not ground.
+const DEEP_CONTACT: f32 = 0.005;
 
 impl LooseShape {
     fn collider(self) -> ColliderBuilder {
@@ -95,11 +98,22 @@ impl LooseSpawn {
             "mass must be positive and finite, got {}",
             self.mass
         );
-        if let LooseShape::Box { half_extents } = self.shape {
-            assert!(
+        match self.shape {
+            LooseShape::Box { half_extents } => assert!(
                 half_extents.is_finite() && half_extents.min_element() > 0.0,
                 "half extents must be positive and finite, got {half_extents}"
-            );
+            ),
+            LooseShape::Capsule {
+                half_height,
+                radius,
+            }
+            | LooseShape::Cylinder {
+                half_height,
+                radius,
+            } => assert!(
+                half_height.is_finite() && half_height > 0.0 && radius.is_finite() && radius > 0.0,
+                "half height and radius must be positive and finite, got {half_height} and {radius}"
+            ),
         }
         assert!(
             self.linear_velocity.is_finite() && self.angular_velocity.is_finite(),
@@ -157,10 +171,10 @@ impl PhysicsWorld {
     /// tag.
     ///
     /// # Panics
-    /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite, a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// If the spawn would poison the simulation: a mass, half extent, half height or radius that
+    /// is not positive and finite, a friction, restitution or damping that is negative or not
+    /// finite, a position or velocity that is not finite, or a rotation that is not finite or
+    /// whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -232,13 +246,91 @@ impl PhysicsWorld {
 
     /// Steepest ground, radians from level against gravity, on which loose objects are
     /// braked to rest. 0 turns the brake off. Default 5°.
+    ///
+    /// # Panics
+    /// If `slope` is not finite or not in `[0, π/2)`.
     pub fn set_rest_slope(&mut self, slope: f32) {
+        assert!(
+            slope.is_finite() && (0.0..std::f32::consts::FRAC_PI_2).contains(&slope),
+            "rest slope must be finite and in [0, pi/2) radians, got {slope}"
+        );
         self.rest_slope = slope;
     }
 
     /// The rest slope in radians; see [`PhysicsWorld::set_rest_slope`].
     pub fn rest_slope(&self) -> f32 {
         self.rest_slope
+    }
+
+    /// Whether the body touches ground within the rest slope of level and is not being pushed
+    /// out of an overlap.
+    ///
+    /// Ground is any contact point at or inside the surface (a predicted contact is not ground)
+    /// whose normal, turned to point into the body, is within the slope of `up`. A point deeper
+    /// than [`DEEP_CONTACT`] means the solver is separating two bodies, so there is no ground
+    /// for the brake to hold the body on.
+    fn on_near_flat_ground(&self, body: &RigidBody, up: Vec3, cos_slope: f32) -> bool {
+        let mut ground = false;
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                let into_body = if pair.collider1 == collider {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for manifold in pair.manifolds() {
+                    let normal = manifold.data.normal * into_body;
+                    for point in &manifold.points {
+                        if point.dist < -DEEP_CONTACT {
+                            return false;
+                        }
+                        ground |= point.dist <= 0.0 && normal.dot(up) >= cos_slope;
+                    }
+                }
+            }
+        }
+        ground
+    }
+
+    /// Rolling resistance for loose capsules and cylinders resting on near-flat ground.
+    ///
+    /// With `a = g·tan(rest_slope)`, cuts the spin about the shape's axis by `a·dt / r` and the
+    /// velocity along axis × up by `a·dt`, each to zero at most. That is the pull holding a
+    /// sliding object on the rest slope, so ground under the slope stops rolling shapes and
+    /// steeper ground does not. Tipping, falling and bouncing are not braked. Only velocities
+    /// change, and sleeping bodies are never woken.
+    pub(super) fn brake_rolling(&mut self, dt: f32) {
+        let gravity = self.gravity.length();
+        if self.rest_slope <= 0.0 || gravity <= 0.0 {
+            return;
+        }
+        let up = -self.gravity / gravity;
+        let cos_slope = self.rest_slope.cos();
+        let cut = gravity * self.rest_slope.tan() * dt;
+        let rollers: Vec<(RigidBodyHandle, f32)> = self
+            .loose
+            .values()
+            .filter_map(|loose| Some((loose.body, loose.roll_radius?)))
+            .collect();
+        for (handle, radius) in rollers {
+            let Some(body) = self.rigid_body_set.get(handle) else {
+                continue;
+            };
+            if body.is_sleeping() || !self.on_near_flat_ground(body, up, cos_slope) {
+                continue;
+            }
+            let axis = *body.rotation() * Vec3::Y;
+            let roll = axis.cross(up).normalize_or_zero();
+            let (linear, angular) = (body.linvel(), body.angvel());
+            let travel = linear.dot(roll);
+            let spin = angular.dot(axis);
+            let linear = linear - roll * travel.clamp(-cut, cut);
+            let angular = angular - axis * spin.clamp(-cut / radius, cut / radius);
+            if let Some(body) = self.rigid_body_set.get_mut(handle) {
+                body.set_linvel(linear, false);
+                body.set_angvel(angular, false);
+            }
+        }
     }
 
     /// How many loose objects are alive.
@@ -616,7 +708,7 @@ mod tests {
                 body.mass()
             );
             let (_, collider) = world.collider_set.iter().next().expect("one collider");
-            let extent = Vec3::from(collider.shape().compute_local_aabb().half_extents());
+            let extent = collider.shape().compute_local_aabb().half_extents();
             assert!(
                 extent.abs_diff_eq(half_extents, 1e-5),
                 "{name}: half extents {extent} are not {half_extents}"
@@ -1218,8 +1310,10 @@ mod tests {
         for tick in 2..=300 {
             world.step(DT);
             let speed = read(&world, id).linear_velocity.length();
+            // Below 1 mm/s the capsule is stopped and only solver noise moves its speed.
+            let tolerance = if previous > 1e-3 { 1e-5 } else { 1e-4 };
             assert!(
-                speed <= previous + 1e-5,
+                speed <= previous + tolerance,
                 "tick {tick}: speed rose from {previous} to {speed}"
             );
             previous = speed;
@@ -1365,9 +1459,9 @@ mod tests {
                 b.linear_velocity.y.to_bits(),
                 "{name}: vertical velocity differs, braked {a:?} vs free {b:?}"
             );
-            assert_eq!(
-                a.linear_velocity.x.to_bits(),
-                b.linear_velocity.x.to_bits(),
+            // Solver noise tilts the axis slightly, which turns axis x up a little toward x.
+            assert!(
+                (a.linear_velocity.x - b.linear_velocity.x).abs() <= 1e-4,
                 "{name}: sideways velocity along the axis differs, braked {a:?} vs free {b:?}"
             );
             if rolls {
