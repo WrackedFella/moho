@@ -874,4 +874,118 @@ mod tests {
         assert_eq!(behind.forward, 0.0);
         assert!(straight.yaw_delta.abs() < 1e-5, "nothing to turn");
     }
+
+    #[test]
+    fn a_mark_under_the_pawns_own_feet_is_dug_without_a_walk() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(0, 1, 0));
+        let mut marks = marks_at(&[[0, 1, 0]]);
+        let mut pawn = Pawn::default();
+
+        let action = step(A, &mut pawn, standing(0, 2, 0), &mut marks, &grid);
+
+        let JobAction::Dig { block, aim } = action else {
+            panic!("expected a dig without walking, got {action:?}");
+        };
+        assert_eq!(block, at(0, 1, 0));
+        assert!(
+            aim.distance(Vec3::new(0.5, 2.0, 0.5)) < 1e-4,
+            "the top face is the only exposed one: {aim}"
+        );
+    }
+
+    #[test]
+    fn a_mark_at_head_height_in_a_neighbouring_column_is_dug_without_a_walk() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(1, 2, 0));
+        let mut marks = marks_at(&[[1, 2, 0]]);
+        let mut pawn = Pawn::default();
+
+        let action = step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+
+        assert!(
+            matches!(action, JobAction::Dig { block, .. } if block == at(1, 2, 0)),
+            "{action:?}"
+        );
+    }
+
+    #[test]
+    fn the_dig_from_each_side_removes_exactly_the_marked_block() {
+        let neighbours = [(3, 0), (5, 0), (4, -1), (4, 1)];
+        for (x, z) in neighbours {
+            let mut grid = flat_world();
+            place_ore(&mut grid, at(4, 1, 0));
+            let mut marks = marks_at(&[[4, 1, 0]]);
+            let mut pawn = Pawn::default();
+            let pose = standing(x, 1, z);
+
+            let action = step(A, &mut pawn, pose, &mut marks, &grid);
+
+            let JobAction::Dig { block, aim } = action else {
+                panic!("from ({x}, {z}) expected a dig, got {action:?}");
+            };
+            assert_eq!(block, at(4, 1, 0));
+            let outcome = pawn
+                .dig(
+                    &mut grid,
+                    pose.eye(),
+                    (aim - pose.eye()).normalize(),
+                    MINE_REACH,
+                )
+                .unwrap_or_else(|| panic!("from ({x}, {z}) the dig hit nothing"));
+            assert_eq!(outcome.block_pos, at(4, 1, 0), "from ({x}, {z})");
+        }
+    }
+
+    #[test]
+    fn each_waypoint_gets_a_fresh_stall_budget() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(4, 1, 0));
+        let mut marks = marks_at(&[[4, 1, 0]]);
+        let mut pawn = Pawn::default();
+        pawn.job = Job::Mine {
+            mark: [4, 1, 0],
+            route: vec![at(1, 1, 0), at(2, 1, 0), at(3, 1, 0)],
+            next: 0,
+            stall: StallGuard::default(),
+        };
+        let start = standing(0, 1, 0);
+        let on_the_first_waypoint = standing(1, 1, 0);
+
+        for _ in 0..STALL_TICKS - 20 {
+            step(A, &mut pawn, start, &mut marks, &grid);
+        }
+        step(A, &mut pawn, on_the_first_waypoint, &mut marks, &grid);
+        for _ in 0..STALL_TICKS - 20 {
+            step(A, &mut pawn, on_the_first_waypoint, &mut marks, &grid);
+        }
+        let still_walking = !is_idle(&pawn);
+        let mut gave_up = false;
+        for _ in 0..40 {
+            step(A, &mut pawn, on_the_first_waypoint, &mut marks, &grid);
+            gave_up |= is_idle(&pawn);
+        }
+
+        assert!(
+            still_walking,
+            "the second waypoint's budget started when the first was reached"
+        );
+        assert!(gave_up, "and runs out on its own");
+    }
+
+    #[test]
+    fn steer_takes_the_short_way_across_the_yaw_wrap() {
+        let feet = Vec3::new(0.0, 1.0, 0.0);
+        let limit = per_tick_turn();
+
+        let upward = steer(Pose { feet, yaw: 3.1 }, target_along(feet, -3.1));
+        let downward = steer(Pose { feet, yaw: -3.1 }, target_along(feet, 3.1));
+
+        let gap = TAU - 6.2;
+        assert!((upward.yaw_delta - gap).abs() < 1e-4, "{upward:?}");
+        assert!((downward.yaw_delta + gap).abs() < 1e-4, "{downward:?}");
+        assert!(upward.yaw_delta.abs() <= limit + 1e-6);
+        assert!(downward.yaw_delta.abs() <= limit + 1e-6);
+        assert_eq!(upward.forward, 1.0, "nearly facing it, so it walks");
+    }
 }

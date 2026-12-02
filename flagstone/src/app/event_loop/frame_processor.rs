@@ -1691,6 +1691,56 @@ mod tests {
         }
 
         #[test]
+        fn a_mark_under_the_pawns_own_feet_is_dug_where_it_stands() {
+            let mut app = colony_app();
+            let block = at(8, FLOOR_TOP, 8);
+            place(&mut app, block, Some(ORE));
+            let standing = glam::Vec3::new(8.5, FLOOR_TOP as f32 + 1.0 + 1.17, 8.5);
+            app.physics.spawn_player(standing);
+            app.simulation.set_position_yaw_pitch(standing, 0.0, 0.0);
+            app.colony.marks.toggle(block.to_array());
+
+            tick_until_dug(&mut app, block);
+            for _ in 0..3 {
+                tick(&mut app);
+            }
+
+            assert!(!solid(&app, block), "the block is removed");
+            let after = pawn_state(&app).position;
+            assert!(
+                glam::Vec2::new(after.x - standing.x, after.z - standing.z).length() < 0.05,
+                "the pawn did not walk: {standing} to {after}"
+            );
+            assert_eq!(app.pawn.job, flagstone_game::jobs::Job::Idle);
+            assert!(app.colony.marks.iter().next().is_none());
+            assert_eq!(stock(&app), [(ORE, 1)]);
+        }
+
+        #[test]
+        fn the_pawn_digs_a_second_mark_after_the_first() {
+            let mut app = colony_app();
+            let (near, far) = (at(12, FLOOR_TOP, 8), at(12, FLOOR_TOP, 14));
+            mark(&mut app, near, Some(ORE));
+            mark(&mut app, far, Some(ORE));
+
+            tick_until_dug(&mut app, near);
+
+            assert!(solid(&app, far), "setup: the far block is still there");
+            assert_eq!(
+                app.colony.marks.unclaimed().collect::<Vec<_>>(),
+                [far.to_array()],
+                "the dug mark's claim does not leak and the other is open"
+            );
+            tick_until_dug(&mut app, far);
+            for _ in 0..3 {
+                tick(&mut app);
+            }
+            assert!(!solid(&app, far), "the second block is removed");
+            assert_eq!(stock(&app), [(ORE, 2)]);
+            assert!(app.colony.marks.iter().next().is_none());
+        }
+
+        #[test]
         fn a_possessed_pawn_runs_no_job() {
             let mut app = colony_app();
             app.simulation.set_camera_mode(CameraMode::FirstPerson);
