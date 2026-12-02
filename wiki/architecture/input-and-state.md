@@ -93,7 +93,16 @@ The same ray also picks the pawn: `flagstone_game::selection::pick_pawn` tests i
 
 `StrategyAction::MineDesignation` (`M` by default, or the HUD toggle) flips `Designation` in `flagstone/src/app/input_state.rs` between `None` and `Mine`. While `Mine` is active, the click's ray goes into `StrategyCommand::mark` instead of `select`. The apply step casts it as above and toggles the hit block in `flagstone_game::colony::Colony::marks` (`MineMarks`), then plays the `mark` or `unmark` cue through `AudioEvent::PlaySound`; a miss changes nothing. `process_world_events` drops a block's mark on every `WorldEvent::BlockRemoved`, the one path every removal takes. Each frame `DesignationMarkers::sync` (`flagstone/src/app/designation_markers.rs`) mirrors the marks into scene markers ([rendering](rendering.md#6-markers)).
 
-`StrategyAction::Possess` (`Tab` by default) switches between the strategy view and first person. A tick with `Possess` pressed sets `StrategyCommand::toggle_view`; the apply step then calls `App::toggle_camera_mode` and `apply_cursor`, so the switch happens once per press, on the tick, and never outside `Playing`. The mode switch publishes a placeholder `AudioEvent` (`Confirm` entering first person, `Cancel` returning). The pawn keeps its pose across the switch and does not move while in the strategy view.
+`StrategyAction::Possess` (`Tab` by default) switches between the strategy view and first person. A tick with `Possess` pressed sets `StrategyCommand::toggle_view`; the apply step then calls `App::toggle_camera_mode` and `apply_cursor`, so the switch happens once per press, on the tick, and never outside `Playing`. The mode switch publishes a placeholder `AudioEvent` (`Confirm` entering first person, `Cancel` returning). The pawn keeps its pose across the switch; an idle pawn in the strategy view works marks on its own ([section 2.1](#21-pawn-jobs)), and possessing it starts first person where it stands.
+
+### 2.1 Pawn jobs
+
+Each strategy-view tick, `FrameProcessor::update_pawn_job` runs the unpossessed pawn's `Pawn::job` (`flagstone_game/src/jobs.rs`); a possessed pawn runs none. `Job` is `Idle`, `Searching` (trying nearest unclaimed marks, at most `ROUTE_ATTEMPTS_PER_TICK` per tick) or `Mine` (a claimed mark, its route and the next waypoint, with a `StallGuard` that gives up a walk making no progress). The `jobs` functions only decide, returning a `JobAction` (`Wait`, `Walk`, `Dig`); the caller applies it through the pawn's own actions, so a job and a possessed pawn act alike:
+
+- `Walk` drives the character through `PhysicsWorld::move_character` at `JOB_WALK_SPEED`, then writes the result back to the simulation's position. Routes are A* over the voxel grid (`flagstone_game/src/routing.rs`: `standable` cells, level steps and one-block rises or drops, bounded by `ROUTE_NODE_BUDGET`).
+- `Dig` calls `Pawn::dig` (the mining action without the deposit) within `MINE_REACH`. The yield goes to `Colony::stock`, not the pawn's inventory (the player's own mining still fills the pawn); `EventProcessor::publish_pawn_dig` publishes the same `BlockRemoved` and `ChunkMeshDirty` events as the player's mining plus an `AudioEvent::PlaySoundAt` dig cue. The job ends and the mark is released.
+
+A pawn claims a mark with `MineMarks::claim` (`MineMark::claimed_by`); cancelling the mark drops the claim and the job. `update_hud_data` fills `HudData::colony_stock`, which `rts_hud` draws.
 
 ## 3 GameState
 
