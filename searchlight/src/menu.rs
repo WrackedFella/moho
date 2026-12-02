@@ -54,6 +54,7 @@ pub fn item_row(index: usize, label: String, count: Option<u32>) -> ListRow<Menu
         tooltip: None,
         item: MenuAction::Item(u32::try_from(index).expect("a list has fewer than 2^32 rows")),
         actions: Vec::new(),
+        cell: None,
     }
 }
 

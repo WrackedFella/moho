@@ -170,7 +170,12 @@ impl<G, A> UiShell<G, A> {
         if self.menu.is_open() {
             let screen = ctx.content_rect().size();
             let size = [screen.x, screen.y];
-            backdrop::paint_menu(ctx, &self.menu.texts(size), &self.menu.visible_rows(size));
+            backdrop::paint_menu(
+                ctx,
+                &self.menu.texts(size),
+                &self.menu.visible_rows(size),
+                &self.menu.cells(size),
+            );
             expose_rows(ctx, &self.menu.row_nodes(size));
         }
         if self.console.is_open() {
@@ -1193,7 +1198,9 @@ mod tests {
                             action: Choice::Quit,
                             target: ActionTarget::Itself,
                         }],
+                        cell: None,
                     }],
+                    layout: crate::lists::ListLayout::Rows,
                 }],
                 back: None,
             });

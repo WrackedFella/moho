@@ -1,5 +1,6 @@
 //! The look behind an open menu screen: the scene dimmed, and a panel under the rows.
 
+use crate::lists::CellPaint;
 use crate::menu::Rect;
 use crate::text::ScreenText;
 
@@ -14,7 +15,12 @@ const PANEL_ROUNDING: f32 = 8.0;
 /// Paints the dim over the whole window, then the panel, then `texts` on it. The panel is the
 /// union of `rows` and the painted texts' rects, grown by a margin and kept on screen; no rows
 /// and no texts paint no panel.
-pub(crate) fn paint_menu(ctx: &egui::Context, texts: &[ScreenText], rows: &[Rect]) {
+pub(crate) fn paint_menu(
+    ctx: &egui::Context,
+    texts: &[ScreenText],
+    rows: &[Rect],
+    _cells: &[CellPaint],
+) {
     let painter = ctx.layer_painter(crate::text::screen_layer());
     let window = ctx.content_rect();
     painter.rect_filled(window, 0.0, DIM);
@@ -109,7 +115,7 @@ mod tests {
             max: [760.0, 356.0],
         }];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
 
         assert_eq!(shapes.len(), 4, "dim, panel and two texts: {shapes:?}");
         let (dim_rect, dim_fill) = filled(&shapes[0]).expect("the dim is a filled rect first");
@@ -140,7 +146,7 @@ mod tests {
     fn a_screen_with_no_rows_or_title_draws_the_dim_and_no_panel() {
         let window = screen(1280.0, 720.0);
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &[]));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &[], &[]));
 
         assert_eq!(shapes.len(), 1, "only the dim: {shapes:?}");
         let (rect, fill) = filled(&shapes[0]).expect("the dim is a filled rect");
@@ -283,8 +289,8 @@ mod tests {
         let rows = [row([5000.0, 100.0], [5240.0, 156.0])];
         let texts = [label("Far", [6000.0, 0.0])];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows));
-        let (row_only, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
+        let (row_only, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
 
         for shapes in [shapes, row_only] {
             let fills = rects_of(&shapes);
@@ -301,7 +307,7 @@ mod tests {
             row([520.0, 356.0], [760.0, 412.0]),
         ];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -323,7 +329,7 @@ mod tests {
             .reduce(egui::Rect::union)
             .expect("two texts");
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &[]));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &[], &[]));
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -336,7 +342,7 @@ mod tests {
         let rows = [row([520.0, 300.0], [760.0, 356.0])];
         let texts = [label("Play", [0.0, 0.0])];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
 
         let panels = rects_of(&shapes)
             .into_iter()
@@ -353,7 +359,7 @@ mod tests {
             row([0.0, 664.0], [1280.0, 720.0]),
         ];
 
-        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows));
+        let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &[], &rows, &[]));
 
         let fills = rects_of(&shapes);
         assert_eq!(fills.len(), 2, "{fills:?}");
@@ -379,7 +385,7 @@ mod tests {
         let rows = stack.visible_rows(size);
 
         let (shapes, _) = shapes_of(screen(size[0], size[1]), |ctx| {
-            paint_menu(ctx, &texts, &rows);
+            paint_menu(ctx, &texts, &rows, &[]);
         });
 
         let panel = rects_of(&shapes).get(1).expect("a panel").0;
@@ -414,7 +420,7 @@ mod tests {
                 .expand(16.0)
                 .intersect(window);
 
-            let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows));
+            let (shapes, _) = shapes_of(window, |ctx| paint_menu(ctx, &texts, &rows, &[]));
 
             let panel = rects_of(&shapes).get(1).expect("a panel").0;
             // A row band reaches a few points past its text, so allow that much slack.
@@ -423,6 +429,166 @@ mod tests {
                 "scrolled to end {scrolled_to_end}: panel {panel:?}, texts in view {in_view:?}"
             );
         }
+    }
+
+    /// Paints with `paint` on `window` and returns each flattened shape with the clip rectangle it
+    /// was painted under, in paint order.
+    fn clipped_shapes_of(
+        window: egui::Rect,
+        mut paint: impl FnMut(&egui::Context),
+    ) -> Vec<(egui::Rect, egui::Shape)> {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(window),
+            ..egui::RawInput::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| paint(ui.ctx()));
+        output.textures_delta.clear();
+        let mut painted = Vec::new();
+        for clipped in &output.shapes {
+            let mut flat = Vec::new();
+            flatten(&clipped.shape, &mut flat);
+            painted.extend(
+                flat.into_iter()
+                    .map(|shape| (clipped.clip_rect, shape.clone())),
+            );
+        }
+        painted
+    }
+
+    /// A rectangle shape that has a stroke: its rectangle, stroke and fill.
+    fn stroke_of(shape: &egui::Shape) -> Option<(egui::Rect, egui::Stroke, egui::Color32)> {
+        match shape {
+            egui::Shape::Rect(rect) if rect.stroke.width > 0.0 => {
+                Some((rect.rect, rect.stroke, rect.fill))
+            }
+            _ => None,
+        }
+    }
+
+    fn colour(rgba: [u8; 4]) -> egui::Color32 {
+        egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
+    }
+
+    fn cell(rect: Rect, clip: Rect, color: [u8; 4], width: f32, label: Option<&str>) -> CellPaint {
+        CellPaint {
+            rect,
+            clip,
+            color,
+            width,
+            label: label.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn paint_menu_strokes_each_cell_and_truncates_its_label_to_the_box() {
+        let window = screen(1280.0, 720.0);
+        let band = row([100.0, 56.0], [400.0, 664.0]);
+        let long_box = row([100.0, 100.0], [148.0, 148.0]);
+        let short_box = row([200.0, 100.0], [248.0, 148.0]);
+        let marker_box = row([300.0, 100.0], [396.0, 148.0]);
+        let cells = [
+            cell(
+                long_box,
+                band,
+                TEXT_COLORS[1],
+                2.0,
+                Some("Anti-materiel rifle"),
+            ),
+            cell(short_box, band, TEXT_COLORS[0], 1.0, Some("Ok")),
+            cell(marker_box, band, TEXT_COLORS[1], 2.0, None),
+        ];
+
+        let painted = clipped_shapes_of(window, |ctx| paint_menu(ctx, &[], &[], &cells));
+
+        let strokes: Vec<_> = painted
+            .iter()
+            .filter_map(|(_, shape)| stroke_of(shape))
+            .collect();
+        let as_egui = |rect: Rect| egui::Rect::from_min_max(rect.min.into(), rect.max.into());
+        assert_eq!(
+            strokes,
+            [
+                (
+                    as_egui(long_box),
+                    egui::Stroke::new(2.0, colour(TEXT_COLORS[1])),
+                    egui::Color32::TRANSPARENT
+                ),
+                (
+                    as_egui(short_box),
+                    egui::Stroke::new(1.0, colour(TEXT_COLORS[0])),
+                    egui::Color32::TRANSPARENT
+                ),
+                (
+                    as_egui(marker_box),
+                    egui::Stroke::new(2.0, colour(TEXT_COLORS[1])),
+                    egui::Color32::TRANSPARENT
+                ),
+            ],
+            "each box is stroked in its colour and width, with no fill"
+        );
+        let labels: Vec<&egui::epaint::TextShape> = painted
+            .iter()
+            .filter_map(|(_, shape)| match shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels.len(), 2, "the marker has no label");
+        let (long, short) = (labels[0], labels[1]);
+        let bounds = |text: &egui::epaint::TextShape| text.visual_bounding_rect();
+        assert!(
+            bounds(long).width() <= 48.0 - 2.0 * 2.0,
+            "the long label is cut to the box's inner width: {:?}",
+            bounds(long)
+        );
+        assert!(
+            long.galley.rows.iter().any(|row| row.text().ends_with('…')),
+            "a cut label ends with an ellipsis"
+        );
+        assert_eq!(text_string(&egui::Shape::Text(short.clone())), Some("Ok"));
+        assert!(
+            (bounds(short).center().x - 224.0).abs() <= 1.0
+                && (bounds(short).center().y - 124.0).abs() <= 3.0,
+            "a label is centred in its box: {:?}",
+            bounds(short)
+        );
+        for text in [long, short] {
+            assert_eq!(
+                text.galley.job.sections[0].format.font_id.size, 14.0,
+                "labels are 14 points"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cell_crossing_the_visible_band_is_clipped_to_it() {
+        let window = screen(1280.0, 720.0);
+        let band = row([100.0, 56.0], [388.0, 664.0]);
+        let crossing = row([100.0, 600.0], [196.0, 696.0]);
+        let cells = [cell(crossing, band, TEXT_COLORS[0], 1.0, Some("Medkit"))];
+
+        let painted = clipped_shapes_of(window, |ctx| paint_menu(ctx, &[], &[], &cells));
+
+        let stroke = painted
+            .iter()
+            .find(|(_, shape)| stroke_of(shape).is_some())
+            .unwrap_or_else(|| panic!("no stroked box in {painted:?}"));
+        let label = painted
+            .iter()
+            .find(|(_, shape)| text_string(shape) == Some("Medkit"))
+            .unwrap_or_else(|| panic!("no label in {painted:?}"));
+        let band = egui::Rect::from_min_max(band.min.into(), band.max.into());
+        assert_eq!(stroke.0, band, "the stroke is clipped to the band");
+        assert_eq!(label.0, band, "the label is clipped to the band");
+        assert_eq!(
+            stroke_of(&stroke.1).map(|(rect, ..)| rect),
+            Some(egui::Rect::from_min_max(
+                egui::pos2(100.0, 600.0),
+                egui::pos2(196.0, 696.0)
+            )),
+            "the box keeps its full rectangle; the clip cuts it"
+        );
     }
 
     #[test]
@@ -451,7 +617,7 @@ mod tests {
                     let case = format!("{name} on {size:?}, scrolled to end {scrolled_to_end}");
 
                     let (shapes, _) = shapes_of(screen(size[0], size[1]), |ctx| {
-                        paint_menu(ctx, &texts, &rows);
+                        paint_menu(ctx, &texts, &rows, &[]);
                     });
 
                     let panel = shapes

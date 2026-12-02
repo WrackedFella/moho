@@ -1,7 +1,7 @@
 //! The inventory screen's data: the lists the shell draws, built from what the sim holds. The
 //! screen only shows and asks; the sim owns the items and applies every move.
 
-use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, RowAction};
+use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, RowAction};
 use searchlight_rules::{
     Item, ItemDef, ItemId, LoadThresholds, Loadout, Magazine, Place, Remains, SlotKind, Source,
     Worn,
@@ -241,6 +241,7 @@ fn list(
         id,
         title: title.to_owned(),
         rows,
+        layout: ListLayout::Rows,
     }
 }
 

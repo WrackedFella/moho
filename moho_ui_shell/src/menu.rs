@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use moho_input::bindings::{ActionMode, Binding, Input, Modifiers, Trigger};
 use moho_input::key::{Key, MouseButton};
 
-use crate::lists::{ItemLists, ListId, OpenLists, RowRef};
+use crate::lists::{CellPaint, GridPos, ItemLists, ListId, OpenLists, RowRef};
 use crate::settings::{Control, EngineSetting, EngineSettings, GameSlider};
 use crate::text::{Anchor, ScreenText};
 
@@ -81,10 +81,16 @@ pub enum MenuEvent<A> {
     Captured { action: A, slot: Slot, input: Input },
     /// The player cleared `slot` of `action`.
     Cleared { action: A, slot: Slot },
-    /// The player asked to move `item` from list `from` to list `to` of the open item lists;
-    /// `from` and `to` always differ. The game applies or refuses the move and answers with
-    /// [`MenuStack::set_lists`].
-    MoveRequested { item: A, from: ListId, to: ListId },
+    /// The player asked to move `item` from list `from` to list `to` of the open item lists.
+    /// `at` is the cell the held item's top-left goes to when the place lands on a grid, `None`
+    /// on a rows list. `from` and `to` differ unless `at` is `Some` (a move within one grid).
+    /// The game applies or refuses the move and answers with [`MenuStack::set_lists`].
+    MoveRequested {
+        item: A,
+        from: ListId,
+        to: ListId,
+        at: Option<GridPos>,
+    },
     /// The player picked `action` on the row `item` of list `list`. `target` is the second row
     /// the player picked, `Some` exactly when the action needs another row. The game applies or
     /// refuses it and answers with [`MenuStack::set_lists`].
@@ -1014,6 +1020,15 @@ impl<A> MenuStack<A> {
         };
         let rows = open.rects(size);
         rows[open.visible(size)].to_vec()
+    }
+
+    /// The boxes of the top lists screen's grid items in view, and the place marker while an item
+    /// is held to move; empty for any other screen.
+    pub(crate) fn cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.cells(size),
+            _ => Vec::new(),
+        }
     }
 
     /// What each row fully in view of the top menu screen is to a reader, in row order.
@@ -4662,7 +4677,7 @@ mod tests {
     }
 
     fn lists_of_acts(rows: [usize; 2]) -> crate::lists::ItemLists<Act> {
-        use crate::lists::{ItemList, ItemLists, ListRow};
+        use crate::lists::{ItemList, ItemLists, ListLayout, ListRow};
         let list = |id: u32, title: &str, count: usize, item: Act| ItemList {
             id: ListId(id),
             title: title.to_owned(),
@@ -4673,8 +4688,10 @@ mod tests {
                     tooltip: None,
                     item,
                     actions: vec![],
+                    cell: None,
                 })
                 .collect(),
+            layout: ListLayout::Rows,
         };
         ItemLists {
             lists: vec![
@@ -4722,7 +4739,8 @@ mod tests {
             [MenuEvent::MoveRequested {
                 item: Act::Play,
                 from: ListId(10),
-                to: ListId(20)
+                to: ListId(20),
+                at: None,
             }]
         );
         assert_eq!(menu_over_lists, (false, true));
@@ -4822,7 +4840,9 @@ mod tests {
                     tooltip: None,
                     item: Act::Play,
                     actions: vec![action("Unload", Act::Quit), action("Load", Act::Settings)],
+                    cell: None,
                 }],
+                layout: crate::lists::ListLayout::Rows,
             }],
             back: Some(Act::Back),
         });
