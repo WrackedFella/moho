@@ -466,12 +466,15 @@ mod tests {
     fn a_reading_with_no_magazine_and_no_chambered_round_reads_x_in_pips_and_no_magazine_in_words()
     {
         let check = MagazineReading::of(None, false);
+        let chambered = MagazineReading::of(None, true);
 
         let pips = text_of(check, AmmoReadout::CheckPips, true);
         let words = text_of(check, AmmoReadout::CheckWords, true);
+        let chambered_pips = text_of(chambered, AmmoReadout::CheckPips, true);
 
         assert_eq!(pips, "X");
         assert_eq!(words, "No magazine");
+        assert_eq!(chambered_pips, "X +");
     }
 
     #[test]
@@ -580,6 +583,8 @@ mod tests {
 
         assert_eq!(counter.text, "13 + 1");
         assert_eq!(counter.colour, ReadoutColour::White);
+        assert_eq!(counter_text(reading(13, false)).text, "13");
+        assert_eq!(counter_text(reading(0, true)).text, "0 + 1");
     }
 
     #[test]

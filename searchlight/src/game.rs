@@ -5015,6 +5015,69 @@ mod tests {
         assert_eq!(long_after, None);
     }
 
+    /// What a fresh shell paints for the ammo readout `text` in `colour`, on a twin game's shell.
+    fn painted_ammo_reading(text: &str, colour: hud::ReadoutColour) -> Option<Vec<UiMesh>> {
+        painted_texts(vec![
+            load_text(hud::LoadIcon::White),
+            ScreenText {
+                text: text.to_owned(),
+                anchor: Anchor::BottomRight,
+                offset: AMMO_OFFSET,
+                size: AMMO_SIZE,
+                color: readout_color(colour),
+                clip: None,
+            },
+        ])
+    }
+
+    #[test]
+    fn a_words_check_is_painted_bottom_right_in_its_band_colour_while_playing() {
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+        let mut coded = game_reading(AmmoReadout::CheckWords);
+        let mut plain = game_reading(AmmoReadout::CheckWords);
+        let rows = GameRows {
+            colour_coding: false,
+            ..plain.game_rows()
+        };
+        plain.apply_game_rows(rows);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        for game in [&mut coded, &mut plain] {
+            tick_with(game, &mut clock, &check);
+        }
+
+        let coded_paint = painted(&mut coded);
+        let plain_paint = painted(&mut plain);
+
+        let yellow = painted_ammo_reading("About half + 1", hud::ReadoutColour::Yellow);
+        let white = painted_ammo_reading("About half + 1", hud::ReadoutColour::White);
+        assert!(yellow.as_ref().is_some_and(|meshes| !meshes.is_empty()));
+        assert_eq!(coded_paint, yellow);
+        assert_eq!(plain_paint, white);
+        assert_ne!(coded_paint, plain_paint);
+    }
+
+    #[test]
+    fn the_inventory_reads_the_exact_magazine_count_with_the_readout_on_none() {
+        let mut game = game_reading(AmmoReadout::None);
+
+        game.open_inventory();
+        let lists = game.inventory_lists();
+
+        let primary = lists
+            .lists
+            .iter()
+            .find(|list| list.id == inventory::WEAPONS)
+            .map(|list| list.rows[0].label.clone());
+        assert_eq!(game.ammo_text(), None);
+        assert_eq!(
+            primary.as_deref(),
+            Some("Primary · test_rifle · Magazine 14/30 · In hand")
+        );
+    }
+
     #[test]
     fn a_second_check_restarts_the_reading_in_full() {
         let mut game = game_reading(AmmoReadout::CheckPips);

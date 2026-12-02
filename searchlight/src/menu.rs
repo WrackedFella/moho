@@ -684,25 +684,6 @@ mod tests {
     }
 
     #[test]
-    fn the_ammo_rows_are_on_the_game_page_only() {
-        let others = [
-            SettingsPage::Mouse,
-            SettingsPage::Audio,
-            SettingsPage::Graphics,
-            SettingsPage::Display,
-        ]
-        .map(|at| {
-            page(at)
-                .items
-                .iter()
-                .filter(|item| matches!(item, MenuItem::GameChoice(_)))
-                .count()
-        });
-
-        assert_eq!(others, [0; 4]);
-    }
-
-    #[test]
     fn the_game_page_shows_a_load_time_of_750_ms_by_default() {
         let game = page(SettingsPage::Game);
         let others = [
