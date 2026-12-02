@@ -1992,4 +1992,41 @@ mod tests {
             "the capsule rides on the box, state {capsule:?}"
         );
     }
+
+    #[test]
+    fn a_capsule_spawned_before_the_box_under_it_is_braked() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.2 + 0.04, 0.0),
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            linear_velocity: Vec3::new(0.0, 0.0, 0.5),
+            angular_velocity: Vec3::new(0.5 / 0.04, 0.0, 0.0),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1, 0.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(2.0, 0.1, 2.0)), 20.0)
+        });
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        assert!(
+            state.asleep,
+            "the capsule sleeps on the box, state {state:?}"
+        );
+        assert!(
+            (state.position.y - 0.24).abs() <= 0.002 && state.position.z.abs() < 0.3,
+            "it stopped on top of the box, state {state:?}"
+        );
+        let collider = world.rigid_body_set[world.loose[&id].body].colliders()[0];
+        let first_of_a_pair = world
+            .narrow_phase
+            .contact_pairs_with(collider)
+            .any(|pair| pair.collider1 == collider);
+        assert!(
+            first_of_a_pair,
+            "the capsule is collider1 of a contact pair"
+        );
+    }
 }
