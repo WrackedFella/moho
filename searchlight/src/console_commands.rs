@@ -24,6 +24,8 @@ pub enum ConsoleCommand {
     HeadBob(HeadBobArg),
     /// Show or hide the outlines of every character's hit volumes.
     HitVolumes,
+    /// Switch between the first-person view and a view of the player's own body from behind.
+    Observer,
     /// Set how much a held Aim magnifies the view.
     Zoom(Magnification),
 }
@@ -33,6 +35,14 @@ pub fn parse_hitvolumes(args: &[&str]) -> Result<(ConsoleCommand, String), Strin
     match args {
         [] => Ok((ConsoleCommand::HitVolumes, String::new())),
         _ => Err("Usage: hitvolumes".to_owned()),
+    }
+}
+
+/// Parses `observer`; it takes no arguments.
+pub fn parse_observer(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        [] => Ok((ConsoleCommand::Observer, String::new())),
+        _ => Err("Usage: observer".to_owned()),
     }
 }
 
@@ -236,6 +246,14 @@ fn console_with_grade(
             parse: parse_hitvolumes,
         })
         .expect("\"hitvolumes\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "observer".to_owned(),
+            usage: "observer".to_owned(),
+            help: "watch your own body from behind (test tool)".to_owned(),
+            parse: parse_observer,
+        })
+        .expect("\"observer\" is not an engine command and is registered once");
     console
         .register(CommandSpec {
             name: "zoom".to_owned(),
@@ -719,5 +737,35 @@ mod tests {
             lines.iter().any(|line| line.starts_with("  hitvolumes - ")),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn observer_takes_no_arguments() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("observer");
+        let queued = (console.take_commands(), last_line(&console));
+        console.submit("observer");
+        let again = console.take_commands();
+        for line in ["observer 1", "observer on", "observer off now"] {
+            console.submit(line);
+
+            assert_eq!(
+                (console.take_commands(), last_line(&console)),
+                (vec![], "Usage: observer".to_owned()),
+                "{line}"
+            );
+        }
+        console.submit("help");
+
+        assert_eq!(
+            queued,
+            (vec![ConsoleCommand::Observer], "> observer".to_owned()),
+            "a bare observer queues the toggle and prints nothing itself"
+        );
+        assert_eq!(again, vec![ConsoleCommand::Observer]);
+        let lines = printed(&console);
+        let expected = "  observer - watch your own body from behind (test tool)".to_owned();
+        assert!(lines.contains(&expected), "{lines:?}");
     }
 }

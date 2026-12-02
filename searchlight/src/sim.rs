@@ -1203,6 +1203,11 @@ impl SearchlightSim {
             .map(|body| body.animator.pose(&body.model))
     }
 
+    /// The physics world, read-only, for a camera that probes it.
+    pub fn world(&self) -> &PhysicsWorld {
+        &self.world
+    }
+
     /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
     /// no player body.
     pub fn player_animator(&self) -> Option<&Animator> {

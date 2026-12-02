@@ -206,10 +206,12 @@ impl FramePose {
 
     /// `pose`'s nodes of a body that stands at `root` in the world, not pinned under a camera.
     pub(crate) fn standing(root: Affine3A, pose: &Pose) -> Self {
-        Self {
-            root,
-            nodes: pose.nodes().to_vec(),
-        }
+        Self::from_nodes(root, pose.nodes().to_vec())
+    }
+
+    /// `nodes` of a body that stands at `root` in the world, not pinned under a camera.
+    pub(crate) fn from_nodes(root: Affine3A, nodes: Vec<Affine3A>) -> Self {
+        Self { root, nodes }
     }
 
     /// Writes the joint palette of skin `skin` of `model`, in the body's own frame, into
@@ -243,21 +245,38 @@ pub fn frame_pose(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> FramePose {
-    let mut pitched = animator.clone();
-    pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
-    let mut nodes = pitched.pose(model).nodes().to_vec();
-    let head = bone(model, Bone::Head);
-    lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    let nodes = drawn_nodes(model, animator, drawn, held, lean);
     let standing =
         Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
-    let head = standing.transform_point3(nodes[head].translation.into());
+    let head = standing.transform_point3(nodes[bone(model, Bone::Head)].translation.into());
     let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), held);
     let root = Affine3A::from_translation(pin_offset(head, spot)) * standing;
     FramePose { root, nodes }
 }
 
+/// The nodes of a clone of `animator` at `drawn.pitch` through the body's pitch limit, with
+/// `drawn.lean` laid over the upper body: [`frame_pose`] before the pin. `animator` is not
+/// changed.
+///
+/// # Panics
+/// When `model` lacks `pelvis`, `spine_01` or `head`.
+pub(crate) fn drawn_nodes(
+    model: &Model,
+    animator: &Animator,
+    drawn: &Drawn,
+    held: &HeldBodyTuning,
+    lean: &LeanTuning,
+) -> Vec<Affine3A> {
+    let mut pitched = animator.clone();
+    pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
+    let mut nodes = pitched.pose(model).nodes().to_vec();
+    let head = bone(model, Bone::Head);
+    lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    nodes
+}
+
 /// The unit view direction at `yaw` and `pitch` (positive up); the body faces +Z at yaw 0.
-fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
+pub(crate) fn view_forward(yaw: f32, pitch: f32) -> Vec3 {
     Quat::from_rotation_y(yaw) * Quat::from_rotation_x(-pitch) * Vec3::Z
 }
 
@@ -1317,6 +1336,45 @@ mod tests {
             eye: Vec3::new(1.0, 1.63, 2.0),
             feet: Vec3::new(1.0, 0.0, 2.0),
             lean: lean_toward(LeanSide::Right, 10.0),
+        }
+    }
+
+    #[test]
+    fn frame_pose_is_unchanged_by_the_drawn_nodes_split() {
+        let model = load(PLAYER_BODY);
+        let mut animator = animator(&model);
+        animator.set_aim_pitch(0.1);
+        for drawn in [busy(), drawn(-1.2, Lean::default())] {
+            let mut pitched = animator.clone();
+            pitched.set_aim_pitch(body_pitch(drawn.pitch, &held()));
+            let unleaned = pitched.pose(&model);
+
+            let nodes = drawn_nodes(&model, &animator, &drawn, &held(), &lean_tuning());
+            let pose = posed(&model, &animator, &drawn);
+
+            assert_eq!(nodes.len(), model.nodes().len(), "one transform per node");
+            assert_eq!(pose.nodes().len(), nodes.len());
+            for (i, (got, want)) in pose.nodes().iter().zip(&nodes).enumerate() {
+                assert!(got.abs_diff_eq(*want, 1e-6), "node {i} of {drawn:?}");
+            }
+            let pelvis = node(&model, "pelvis");
+            let spine = node(&model, "spine_01");
+            let head = node(&model, "head");
+            assert!(
+                nodes[pelvis].abs_diff_eq(unleaned.nodes()[pelvis], 1e-6),
+                "the pelvis keeps the pitched pose"
+            );
+            assert_eq!(
+                nodes[spine].abs_diff_eq(unleaned.nodes()[spine], 1e-4),
+                drawn.lean.amount() == 0.0,
+                "the lean moves the upper body and only then"
+            );
+            let standing =
+                Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
+            let at = standing.transform_point3(nodes[head].translation.into());
+            let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), &held());
+            let root = Affine3A::from_translation(pin_offset(at, spot)) * standing;
+            assert!(pose.root().abs_diff_eq(root, 1e-5), "the pin of {drawn:?}");
         }
     }
 
