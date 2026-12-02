@@ -8,7 +8,7 @@
 
 use crate::input_event::InputEvent;
 use crate::{App, RenderRequest};
-use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::pawn::{MINE_REACH, MineOutcome};
 use flagstone_voxel::{BlockChangeReason, CRYSTAL_MATERIAL_ID, VoxelChunk, WorldEvent};
 use moho_core::events::{AudioEvent, GraphicsEvent, UiEvent};
 use moho_render_api::{Marker, MarkerId};
@@ -17,6 +17,9 @@ use std::collections::HashSet;
 /// Cue played when a mined block yields a resource.
 const PICKUP_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pickup.wav");
 const PICKUP_VOLUME: f32 = 0.6;
+/// Cue played where a pawn's job mines a block.
+const DIG_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dig.wav");
+const DIG_VOLUME: f32 = 0.6;
 
 // ── Spawn / interaction constants ──────────────────────────────────────
 const MOUSE_WHEEL_ZOOM_FACTOR: f32 = 0.5;
@@ -238,21 +241,7 @@ impl EventProcessor {
             return;
         };
 
-        let dirty_chunks: Vec<_> =
-            flagstone_voxel::chunks_meshed_from(outcome.block_pos, grid.chunk_size()).collect();
-
-        app.event_bus.publish(WorldEvent::BlockRemoved {
-            position: outcome.block_pos,
-            old_material_id: outcome.old_material_id,
-            reason: BlockChangeReason::Player,
-        });
-        for chunk_pos in dirty_chunks {
-            app.event_bus.publish(WorldEvent::ChunkMeshDirty {
-                chunk_pos,
-                terrain_dirty: true,
-                structure_dirty: true,
-            });
-        }
+        publish_removal(app, &outcome, BlockChangeReason::Player);
 
         if let Some(y) = outcome.yield_ {
             app.event_bus.publish(AudioEvent::PlaySound {
@@ -544,6 +533,41 @@ fn spawn_sphere(app: &mut App, pos: glam::Vec3) {
         app.physics.test_bodies.push((handle, entity));
     }
     tracing::info!(pos = ?pos, "Spawned sphere");
+}
+
+/// Publishes the removal of a block a pawn mined: `BlockRemoved`, and a remesh of every chunk
+/// whose mesh reads the block. Marks drop and chunks remesh from these events alike for the
+/// player's hand and a pawn's job.
+pub(crate) fn publish_removal(app: &App, outcome: &MineOutcome, reason: BlockChangeReason) {
+    let Some(light_system) = app.light_system.as_ref() else {
+        return;
+    };
+    let dirty_chunks: Vec<_> =
+        flagstone_voxel::chunks_meshed_from(outcome.block_pos, light_system.grid().chunk_size())
+            .collect();
+
+    app.event_bus.publish(WorldEvent::BlockRemoved {
+        position: outcome.block_pos,
+        old_material_id: outcome.old_material_id,
+        reason,
+    });
+    for chunk_pos in dirty_chunks {
+        app.event_bus.publish(WorldEvent::ChunkMeshDirty {
+            chunk_pos,
+            terrain_dirty: true,
+            structure_dirty: true,
+        });
+    }
+}
+
+/// Publishes a pawn job's dig: the removal and the cue at the block's centre.
+pub(crate) fn publish_pawn_dig(app: &App, outcome: &MineOutcome) {
+    publish_removal(app, outcome, BlockChangeReason::Mechanic);
+    app.event_bus.publish(AudioEvent::PlaySoundAt {
+        path: DIG_SOUND.to_string(),
+        volume: DIG_VOLUME,
+        position: outcome.block_pos.as_vec3() + glam::Vec3::splat(0.5),
+    });
 }
 
 /// Compute chunk coordinates from a world-space position.

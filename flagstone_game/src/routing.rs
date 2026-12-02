@@ -1,33 +1,125 @@
 //! Where a pawn can stand and the way between two such places, read from the voxel grid.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
 /// Node expansions a [`route`] search may spend before it gives up.
 pub const ROUTE_NODE_BUDGET: usize = 4096;
 
+/// Cells of air a standing pawn needs from its feet up: the capsule is 2.3 m tall.
+const CLEARANCE: i32 = 3;
+
+/// The four horizontal neighbours, in the order a search tries them.
+const HORIZONTAL: [BlockPos; 4] = [
+    BlockPos::new(1, 0, 0),
+    BlockPos::new(-1, 0, 0),
+    BlockPos::new(0, 0, 1),
+    BlockPos::new(0, 0, -1),
+];
+
 /// Whether a pawn can stand with its feet in `cell`: ground below and three cells of air from
 /// the feet up, the height of the character capsule.
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    todo!("routing::standable")
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y) && air_above(grid, cell, CLEARANCE)
+}
+
+/// Whether the `count` cells from `cell` upward hold no block.
+fn air_above(grid: &VoxelGrid, cell: BlockPos, count: i32) -> bool {
+    (0..count).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell holding a pawn's feet at `feet`: each axis floored.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    todo!("routing::feet_cell")
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
+}
+
+/// The standable cells one step from `cell`: level, up one block (needing a fourth air cell
+/// over the current feet) or down one block.
+fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    let can_climb = air_above(grid, cell, CLEARANCE + 1);
+    HORIZONTAL.into_iter().filter_map(move |step| {
+        let level = cell + step;
+        if standable(grid, level) {
+            return Some(level);
+        }
+        let up = level + BlockPos::Y;
+        if can_climb && standable(grid, up) {
+            return Some(up);
+        }
+        let down = level - BlockPos::Y;
+        // The body passes through the neighbouring column at its current height.
+        (standable(grid, down) && air_above(grid, level, CLEARANCE)).then_some(down)
+    })
+}
+
+fn manhattan(a: BlockPos, b: BlockPos) -> i32 {
+    let d = (a - b).abs();
+    d.x + d.y + d.z
 }
 
 /// A shortest walkable route over standable cells from `start` to the first cell `is_goal`
 /// accepts, `start` and the goal cell included; `None` when no goal is reachable within
 /// `budget` node expansions. `toward` steers the search.
+///
+/// A `start` that is not standable is replaced by the standable cell one above it, else the
+/// one below it (a pawn on a slope).
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!("routing::route")
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    // Nodes in insertion order: the cell and the node it was reached from.
+    let mut nodes: Vec<(BlockPos, Option<usize>)> = vec![(start, None)];
+    let mut best: HashMap<BlockPos, i32> = HashMap::from([(start, 0)]);
+    // Ordered by f, then g, then insertion order.
+    let mut open = BinaryHeap::from([Reverse((manhattan(start, toward), 0, 0_usize))]);
+    let mut expansions = 0;
+    while let Some(Reverse((_, g, index))) = open.pop() {
+        let cell = nodes[index].0;
+        if best.get(&cell).is_some_and(|&known| known < g) {
+            continue;
+        }
+        if is_goal(cell) {
+            return Some(path_to(&nodes, index));
+        }
+        if expansions >= budget {
+            return None;
+        }
+        expansions += 1;
+        for next in neighbours(grid, cell) {
+            let cost = g + 1;
+            if best.get(&next).is_some_and(|&known| known <= cost) {
+                continue;
+            }
+            best.insert(next, cost);
+            nodes.push((next, Some(index)));
+            open.push(Reverse((
+                cost + manhattan(next, toward),
+                cost,
+                nodes.len() - 1,
+            )));
+        }
+    }
+    None
+}
+
+fn path_to(nodes: &[(BlockPos, Option<usize>)], goal: usize) -> Vec<BlockPos> {
+    let mut path = Vec::new();
+    let mut at = Some(goal);
+    while let Some(index) = at {
+        path.push(nodes[index].0);
+        at = nodes[index].1;
+    }
+    path.reverse();
+    path
 }
 
 #[cfg(test)]
