@@ -19,3 +19,7 @@ Replace the sentence "Each `control_NN` carries an `action` extra ([controls](#9
 ## wiki/searchlight/architecture.md
 Section: the `control` row of the module table
 | `control` | `ControlAction` (`NextWave`, `Give { item, count }`): what a placed control does when used. `from_properties` maps a marker's `action`, `item` and `count` extras to one (`None` for an unlisted action or an invalid give); `parse` maps a bare `action` value to the actions that need no other extra (`next_wave`); `honored_from(slot)` allows a host action (`NextWave`) only from slot 0, and a give from every slot |
+
+## wiki/searchlight/architecture.md
+Section: the `tuning` row of the module table, and the start-up steps that load the content
+`tuning::shipped_with_gives(roots, kit, enemy_kit, gives)` is `shipped_with_enemy` plus the items a level hands out: `CarryConfig` defines every item the start and enemy kits carry and every id in `gives`, and the round stats of the given rounds join `SimConfig::rounds`. `main` now loads the level before the content (it needs `Arena::give_ids`), so a level error is reported before a content error.
