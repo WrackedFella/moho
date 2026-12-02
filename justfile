@@ -33,9 +33,26 @@ test-doc:
 comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
 
-# Licenses, advisories, banned and duplicate crates, crate sources.
+# Licenses, advisories, banned and duplicate crates, crate sources, and the physics
+# determinism features (`cargo deny` bans features but cannot require them).
 deny:
+    #!/usr/bin/env bash
+    set -euo pipefail
     cargo deny check
+    scripts/check-physics-features.sh
+    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/physics-features-ok.json scripts/check-physics-features.sh 2>&1) || {
+        echo "physics-features self-test failed: the complete fixture was rejected" >&2
+        echo "$out" >&2
+        exit 1
+    }
+    status=0
+    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/physics-features-missing.json scripts/check-physics-features.sh 2>&1) || status=$?
+    if [ "$status" -eq 0 ] || ! grep -qF -- 'rapier3d' <<<"$out"; then
+        echo "physics-features self-test failed: the fixture without the feature must exit non-zero naming rapier3d" >&2
+        echo "  got: exit $status, output: $out" >&2
+        exit 1
+    fi
+    echo "physics-features self-test: OK"
 
 # LCOV coverage report at lcov.info.
 cov:
