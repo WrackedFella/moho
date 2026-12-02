@@ -317,6 +317,39 @@ mod tests {
     }
 
     #[test]
+    fn lone_modifier_conflict_ends_listening() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Sprint holds Shift
+        let mut changed = vec![];
+        handler.start_listening(0);
+
+        let applied = handler.capture_modifier_if_listening(2, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+
+        assert!(applied);
+        assert!(handler.has_pending_binding());
+        assert!(changed.is_empty());
+        assert_eq!(handler.listening_id(), None);
+    }
+
+    #[test]
+    fn key_conflict_ends_listening() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Move Back holds S
+        let mut changed = vec![];
+        handler.start_listening(0);
+
+        handler.apply_key_while_listening(Key::S, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+
+        assert!(handler.has_pending_binding());
+        assert!(changed.is_empty());
+        assert_eq!(handler.listening_id(), None);
+    }
+
+    #[test]
     fn new_handler_has_no_pending_binding() {
         assert!(!KeybindCaptureHandler::new().has_pending_binding());
     }

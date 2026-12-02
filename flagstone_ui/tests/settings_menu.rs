@@ -586,6 +586,128 @@ fn egui_lone_modifier_while_listening_binds_the_row() {
     assert!(!menu.is_listening());
 }
 
+/// Runs one egui frame with the given modifier state held, on a fresh context.
+fn render_frame_with_modifiers(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        events: vec![egui::Event::ModifiersChanged(modifiers)],
+        ..Default::default()
+    };
+    run_ui(&ctx, input, |ui| {
+        menu.render(ui);
+    });
+}
+
+/// Move Forward is listening and a lone Shift (held by Sprint) has raised the prompt.
+fn menu_with_shift_conflict_prompt() -> SettingsMenu {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    render_frame_with_modifiers(&mut menu, egui::Modifiers::SHIFT);
+    menu
+}
+
+fn staged_bindings(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    shift_menu.start_listening(0);
+    let mut s_menu = SettingsMenu::with_prefs(Prefs::default());
+    s_menu.start_listening(0);
+
+    render_frame_with_modifiers(&mut shift_menu, egui::Modifiers::SHIFT);
+    render_frame(&mut s_menu, vec![key_event(egui::Key::S, true)]);
+
+    assert!(shift_menu.conflict_modal().is_visible());
+    assert_eq!(shift_menu.conflict_modal().conflict_key_name(), "Sprint");
+    assert_eq!(shift_menu.conflict_modal().conflict_binding_desc(), "Shift");
+    assert!(s_menu.conflict_modal().is_visible());
+    assert_eq!(s_menu.conflict_modal().conflict_key_name(), "Move Back");
+    assert_eq!(s_menu.conflict_modal().conflict_binding_desc(), "S");
+}
+
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_shift_conflict_prompt();
+    let before = staged_bindings(&menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    render_frame_with_modifiers(&mut menu, egui::Modifiers::NONE);
+    render_frame_with_modifiers(&mut menu, egui::Modifiers::ALT);
+
+    assert_eq!(staged_bindings(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert!(
+        !staged_bindings(&menu)
+            .iter()
+            .flatten()
+            .any(|b| *b == Binding::key(Key::Alt)),
+        "nothing may be bound to Alt"
+    );
+}
+
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_shift_conflict_prompt();
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    render_frame_with_modifiers(&mut menu, egui::Modifiers::NONE);
+    render_frame_with_modifiers(&mut menu, egui::Modifiers::ALT);
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    assert!(
+        !staged_bindings(&menu)
+            .iter()
+            .flatten()
+            .any(|b| *b == Binding::key(Key::Alt)),
+        "nothing may be bound to Alt"
+    );
+}
+
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = staged_bindings(&menu);
+    menu.start_listening(0);
+    render_frame_with_modifiers(&mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    render_frame_with_modifiers(&mut menu, egui::Modifiers::NONE);
+    render_frame_with_modifiers(&mut menu, egui::Modifiers::ALT);
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(staged_bindings(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert!(!menu.is_listening());
+}
+
 /// Rebinding a row replaces its plain key and keeps its hold bindings, in the settings text too.
 #[test]
 fn rebinding_sprint_keeps_its_hold_bindings() {
