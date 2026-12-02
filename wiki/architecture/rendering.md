@@ -567,21 +567,36 @@ Effects are engine-owned presentation state a game starts, places and ends by ha
 ([ADR-0031](../../_todo/adr/0031-effects-are-engine-presentation-state-placed-by-handle.md)).
 `moho_renderer::Effects` (`moho_renderer/src/effects.rs`, reached via `Scene::effects_mut`)
 issues an `EffectHandle`, monotonic and never reused; a stale, unknown or inert handle is ignored.
-The one kind is the streak (a tracer):
+There are three kinds. The streak (a tracer) is handle-driven:
 
 - `begin_streak(StreakStyle)` starts it; `place_streak(handle, head, heading)` sets its head
   every frame, already interpolated by the game; `end(handle)` starts the fade.
 - A streak not placed in a frame and not ended is skipped that frame. One past
   `StreakStyle::max_age` fades as if ended, so a forgotten `end` does not leak.
 - Fade tapers the width linearly over `StreakStyle::fade`; draws are opaque.
-- `advance(dt)` ages effects by frame time, not sim time, so pause and time scale do not slow them.
-- `set_quality(0..=4)` sets the live cap (0/32/64/128/256); at the cap `begin_streak` returns an
-  inert handle, lowering keeps live effects, 0 clears them. A game hands the saved
-  `effects_quality` pref to it on start and on apply.
+The flash and the mark are fire-and-forget: no handle, no placement, they expire on their own.
 
-`Scene::render` calls `Effects::draw` first: each streak becomes one placement of a shared kite
-mesh, uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep
-their ids below it), turned to face the camera eye. Placements go through
+- `flash(at, roll, FlashStyle)` spawns a camera-facing four-point star that shrinks linearly to
+  nothing over `FlashStyle::lifetime`.
+- `mark(at, normal, roll, MarkStyle)` spawns a flat quad lying along `normal`, floated
+  `MARK_OFFSET` off the surface; it holds full size, then shrinks out over the last
+  `MarkStyle::fade` of its `lifetime`.
+- A flash or mark that could never draw (non-finite position or roll, non-positive size, zero
+  lifetime, zero or non-finite mark normal) is refused and evicts nothing.
+
+Shared rules:
+
+- `advance(dt)` ages effects by frame time, not sim time, so pause and time scale do not slow them;
+  it also drops expired flashes and marks.
+- `set_quality(0..=4)` sets the live cap (0/32/64/128/256), counting all three kinds. At the cap
+  `begin_streak` returns an inert handle; `flash` and `mark` drop the oldest flash or mark, or
+  are refused when there is none. Lowering keeps live effects, 0 clears them. A game hands the
+  saved `effects_quality` pref to it on start and on apply.
+
+`Scene::render` calls `Effects::draw` first: each streak, flash and mark becomes one placement
+of a shared built-in mesh (kite, star, square), uploaded on first use under
+`EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep their ids below it). Streaks
+and flashes turn to face the camera eye; marks keep their surface orientation. Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak
