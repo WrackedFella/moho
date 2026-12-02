@@ -432,6 +432,21 @@ impl Model {
             .collect()
     }
 
+    /// The rotation of `node`'s global when `locals` are composed with no turns: the product of
+    /// the locals from the root, in the order [`Model::compose`] forms it.
+    ///
+    /// # Panics
+    /// When `node` is not a node of this model.
+    pub(crate) fn global_rotation(&self, locals: &[Affine3A], node: usize) -> Quat {
+        let mut global = locals[node];
+        let mut current = self.nodes[node].parent;
+        while let Some(parent) = current {
+            global = locals[parent] * global;
+            current = self.nodes[parent].parent;
+        }
+        global.to_scale_rotation_translation().1
+    }
+
     /// Globals from the chosen `locals`, parent-first in walk order. Each turn naming a node
     /// pre-multiplies the matrix part of that node's global (translation unchanged) before its
     /// children are composed, so the turn carries down the whole subtree.

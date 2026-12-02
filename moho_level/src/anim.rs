@@ -570,13 +570,14 @@ impl Animator {
     /// The base's pose, with the action's clip posing its region if one is running (see
     /// [`Model::layered_pose`]), then the aim pitch and yaw applied.
     ///
-    /// With no link holding a non-zero yaw share, the pitch turns each aim-chain node's posed global by `share × pitch` about the model's
-    /// X axis (the character's side axis, whatever the clip does to the pelvis), pivoting on
-    /// the node's own origin, which stays where its already turned parent puts it. Everything
-    /// above the chain moves by one rigid motion whose rotation is `pitch × Σ share`; with
-    /// shares summing to 1 that is the full pitch. Links with a share of exactly 0, a zero
-    /// pitch or an empty chain turn nothing, so the pose is then bit-equal to the unpitched
-    /// one. Sign and axis are as in [`Animator::set_aim_pitch`].
+    /// With no link holding a non-zero yaw share, the pitch turns each aim-chain node's posed
+    /// global by `share × pitch` about the model's X axis (the character's side axis, whatever
+    /// the clip does to the pelvis), pivoting on the node's own origin, which stays where its
+    /// already turned parent puts it. Everything above the chain moves by one rigid motion
+    /// whose rotation is `pitch × Σ share`; with shares summing to 1 that is the full pitch.
+    /// Links with a share of exactly 0, a zero pitch or an empty chain turn nothing, so the
+    /// pose is then bit-equal to the unpitched one. Sign and axis are as in
+    /// [`Animator::set_aim_pitch`].
     ///
     /// With a yaw share set, each node's cumulative turn is
     /// `Ry(Y·yaw) · Rx(−P·pitch) · Ry(−Y·ψ)`, where `Y` and `P` are the yaw and pitch shares
@@ -650,38 +651,55 @@ impl Animator {
             .map(|link| link.node)
             .max()
             .expect("a yaw share implies a link");
-        let clip = model.compose(locals.clone(), &[]);
-        let clip_rotation = clip.nodes()[chest].to_scale_rotation_translation().1;
-        let rest_rotation = model.nodes()[chest].rest.to_scale_rotation_translation().1;
-        let hold = hold_angle(clip_rotation, rest_rotation);
+        let hold = hold_angle(
+            model.global_rotation(&locals, chest),
+            model.nodes()[chest].rest.to_scale_rotation_translation().1,
+        );
 
-        let mut own = vec![(0.0_f32, 0.0_f32); count];
-        let mut linked = vec![false; count];
+        let mut own = vec![NodeShares::default(); count];
         for link in &self.aim {
-            own[link.node].0 += link.yaw_share;
-            own[link.node].1 += link.pitch_share;
-            linked[link.node] = true;
+            let shares = &mut own[link.node];
+            shares.yaw += link.yaw_share;
+            shares.pitch += link.pitch_share;
+            shares.linked = true;
         }
-        let mut sums = vec![(0.0_f32, 0.0_f32); count];
+        let mut sums = vec![NodeShares::default(); count];
+        let mut cumulative = vec![Quat::IDENTITY; count];
         let mut turns = Vec::new();
         for (index, node) in model.nodes().iter().enumerate() {
-            let above = node.parent.map_or((0.0, 0.0), |parent| sums[parent]);
-            sums[index] = (above.0 + own[index].0, above.1 + own[index].1);
-            if linked[index] {
-                let turn = self.cumulative_turn(sums[index], hold)
-                    * self.cumulative_turn(above, hold).inverse();
-                turns.push((index, turn));
+            let (above_sums, above) = node
+                .parent
+                .map_or((NodeShares::default(), Quat::IDENTITY), |parent| {
+                    (sums[parent], cumulative[parent])
+                });
+            sums[index] = NodeShares {
+                yaw: above_sums.yaw + own[index].yaw,
+                pitch: above_sums.pitch + own[index].pitch,
+                linked: false,
+            };
+            cumulative[index] = above;
+            if own[index].linked {
+                cumulative[index] = self.cumulative_turn(&sums[index], hold);
+                turns.push((index, cumulative[index] * above.inverse()));
             }
         }
         model.compose(locals, &turns)
     }
 
-    /// `Ry(Y·yaw) · Rx(−P·pitch) · Ry(−Y·hold)` for the summed `(Y, P)` shares.
-    fn cumulative_turn(&self, (yaw_sum, pitch_sum): (f32, f32), hold: f32) -> Quat {
-        Quat::from_rotation_y(yaw_sum * self.yaw)
-            * Quat::from_rotation_x(-pitch_sum * self.pitch)
-            * Quat::from_rotation_y(-yaw_sum * hold)
+    /// `Ry(Y·yaw) · Rx(−P·pitch) · Ry(−Y·hold)` for the summed shares.
+    fn cumulative_turn(&self, sums: &NodeShares, hold: f32) -> Quat {
+        Quat::from_rotation_y(sums.yaw * self.yaw)
+            * Quat::from_rotation_x(-sums.pitch * self.pitch)
+            * Quat::from_rotation_y(-sums.yaw * hold)
     }
+}
+
+/// Yaw and pitch shares at a node, and whether any aim link names it.
+#[derive(Clone, Copy, Default)]
+struct NodeShares {
+    yaw: f32,
+    pitch: f32,
+    linked: bool,
 }
 
 /// The twist about model +Y of `clip` relative to `rest`, in radians: swing-twist of
