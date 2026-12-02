@@ -2300,3 +2300,33 @@ fn setting_a_non_finite_look_pitch_panics_in_debug_builds() {
 
     animator.set_look_pitch(f32::NAN);
 }
+
+#[test]
+fn an_infinite_look_share_with_no_look_pitch_leaves_the_pose_bit_equal() {
+    let (_dir, model) = load_aimer();
+    let walking = walker(&model);
+
+    for (yaw_share, yaw) in [(0.0, 0.0), (1.0 / 3.0, degrees(30.0))] {
+        let unlooked = turning(
+            &walking,
+            looking_chain(&model, 1.0 / 3.0, yaw_share, 0.0),
+            yaw,
+            degrees(20.0),
+        );
+        let infinite = turning(
+            &walking,
+            looking_chain(&model, 1.0 / 3.0, yaw_share, f32::INFINITY),
+            yaw,
+            degrees(20.0),
+        );
+
+        let pose = infinite.pose(&model);
+
+        assert_finite(&pose, &format!("yaw share {yaw_share}"));
+        assert_eq!(
+            pose_bits(&pose),
+            bits_of(&unlooked, &model),
+            "yaw share {yaw_share}: an infinite look share with no look pitch turns nothing"
+        );
+    }
+}
