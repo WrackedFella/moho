@@ -168,6 +168,11 @@ impl FrameProcessor {
                         app.colony.deposit(yielded);
                     }
                     publish_pawn_dig(app, &outcome);
+                } else {
+                    tracing::warn!(
+                        block = ?block,
+                        "Pawn dig removed nothing; the mark stays free"
+                    );
                 }
             }
         }
