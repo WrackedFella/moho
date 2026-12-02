@@ -2203,71 +2203,100 @@ fn chain_order_and_duplicate_links_do_not_change_a_looked_pose() {
     let (_dir, model) = load_aimer();
     let walking = walker(&model);
     let look = -degrees(35.0);
-    let parent_first = looking_chain(&model, 1.0 / 3.0, 0.0, 0.5);
-    let child_first: Vec<AimLink> = parent_first.iter().rev().copied().collect();
+
+    for (yaw_share, yaw) in [(0.0, 0.0), (1.0 / 3.0, degrees(30.0))] {
+        let parent_first = looking_chain(&model, 1.0 / 3.0, yaw_share, 0.5);
+        let child_first: Vec<AimLink> = parent_first.iter().rev().copied().collect();
+
+        let mut a = turning(&walking, parent_first.clone(), yaw, degrees(20.0));
+        let mut b = turning(&walking, child_first, yaw, degrees(20.0));
+        let unlooked = a.clone();
+        a.set_look_pitch(look);
+        b.set_look_pitch(look);
+
+        assert_ne!(
+            bits_of(&a, &model),
+            bits_of(&unlooked, &model),
+            "yaw share {yaw_share}: look turns"
+        );
+        if yaw_share == 0.0 {
+            assert_eq!(
+                bits_of(&a, &model),
+                bits_of(&b, &model),
+                "yaw share {yaw_share}: child-first chain differs from parent-first"
+            );
+        }
+        for (node, (x, y)) in a
+            .pose(&model)
+            .nodes()
+            .iter()
+            .zip(b.pose(&model).nodes())
+            .enumerate()
+        {
+            assert!(
+                x.abs_diff_eq(*y, 1e-5),
+                "yaw share {yaw_share}: node {node}: {x:?} != {y:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_split_neck_link_equals_the_whole_look_share() {
+    let (_dir, model) = load_aimer();
+    let walking = walker(&model);
+    let look = -degrees(35.0);
     let neck = node_named(&model, "neck_01");
-    let split: Vec<AimLink> = parent_first
-        .iter()
-        .flat_map(|link| {
-            if link.node == neck {
-                let half = AimLink {
-                    look_share: 0.25,
-                    ..*link
-                };
-                vec![half, half]
-            } else {
-                vec![*link]
-            }
-        })
-        .collect();
 
-    let a = looking(&walking, parent_first.clone(), degrees(20.0), look);
-    let b = looking(&walking, child_first, degrees(20.0), look);
-    let doubled = looking(&walking, split, degrees(20.0), look);
+    for (yaw_share, yaw) in [(0.0, 0.0), (1.0 / 3.0, degrees(30.0))] {
+        let whole = looking_chain(&model, 1.0 / 3.0, yaw_share, 0.5);
+        let split: Vec<AimLink> = whole
+            .iter()
+            .flat_map(|link| {
+                if link.node == neck {
+                    let half = AimLink {
+                        look_share: 0.25,
+                        ..*link
+                    };
+                    vec![half, half]
+                } else {
+                    vec![*link]
+                }
+            })
+            .collect();
 
-    assert_eq!(bits_of(&a, &model), bits_of(&b, &model));
-    let unlooked = looking(&walking, parent_first.clone(), degrees(20.0), 0.0);
-    assert_ne!(
-        bits_of(&a, &model),
-        bits_of(&unlooked, &model),
-        "look turns"
-    );
-    for (node, (x, y)) in a
-        .pose(&model)
-        .nodes()
-        .iter()
-        .zip(doubled.pose(&model).nodes())
-        .enumerate()
-    {
-        assert!(x.abs_diff_eq(*y, 1e-5), "node {node}: {x:?} != {y:?}");
+        let mut a = turning(&walking, whole, yaw, degrees(20.0));
+        let mut b = turning(&walking, split, yaw, degrees(20.0));
+        let unlooked = a.clone();
+        a.set_look_pitch(look);
+        b.set_look_pitch(look);
+
+        assert_ne!(
+            bits_of(&a, &model),
+            bits_of(&unlooked, &model),
+            "yaw share {yaw_share}: look turns"
+        );
+        for (node, (x, y)) in a
+            .pose(&model)
+            .nodes()
+            .iter()
+            .zip(b.pose(&model).nodes())
+            .enumerate()
+        {
+            assert!(
+                x.abs_diff_eq(*y, 1e-5),
+                "yaw share {yaw_share}: node {node}: {x:?} != {y:?}"
+            );
+        }
     }
-    let yawing = looking_chain(&model, 1.0 / 3.0, 1.0 / 3.0, 0.5);
-    let yawing_reversed: Vec<AimLink> = yawing.iter().rev().copied().collect();
-    let (c, d) = (
-        turning(&walking, yawing, degrees(30.0), degrees(20.0)),
-        turning(&walking, yawing_reversed, degrees(30.0), degrees(20.0)),
-    );
-    let (mut c, mut d) = (c, d);
-    c.set_look_pitch(look);
-    d.set_look_pitch(look);
-    for (node, (x, y)) in c
-        .pose(&model)
-        .nodes()
-        .iter()
-        .zip(d.pose(&model).nodes())
-        .enumerate()
-    {
-        assert!(x.abs_diff_eq(*y, 1e-5), "yawed node {node}: {x:?} != {y:?}");
-    }
-    let unlooked_yaw = turning(
-        &walking,
-        looking_chain(&model, 1.0 / 3.0, 1.0 / 3.0, 0.5),
-        degrees(30.0),
-        degrees(20.0),
-    );
-    assert_ne!(
-        bits_of(&c, &model),
-        bits_of(&unlooked_yaw, &model),
-        "look turns"
-    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "finite")]
+fn setting_a_non_finite_look_pitch_panics_in_debug_builds() {
+    let (_dir, model) = load_aimer();
+    let mut animator = walker(&model);
+
+    animator.set_look_pitch(f32::NAN);
 }
