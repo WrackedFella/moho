@@ -32,7 +32,7 @@ pub(crate) fn paint_menu(
     let painted = crate::text::paint(ctx, texts);
     let bounds = rows
         .iter()
-        .map(|r| egui::Rect::from_min_max(r.min.into(), r.max.into()))
+        .map(to_egui)
         .chain(painted)
         .reduce(egui::Rect::union);
     // Clamping to the window leaves nothing to draw when everything lies off screen or the window
@@ -46,16 +46,17 @@ pub(crate) fn paint_menu(
     }
 }
 
+fn to_egui(rect: &Rect) -> egui::Rect {
+    egui::Rect::from_min_max(rect.min.into(), rect.max.into())
+}
+
 /// Strokes one grid box and draws its label centred, cut to the box's inner width with an
 /// ellipsis; everything is clipped to the cell's band.
 fn paint_cell(painter: &egui::Painter, cell: &CellPaint) {
-    let painter = painter.with_clip_rect(egui::Rect::from_min_max(
-        cell.clip.min.into(),
-        cell.clip.max.into(),
-    ));
+    let painter = painter.with_clip_rect(to_egui(&cell.clip));
     let [r, g, b, a] = cell.color;
     let color = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
-    let rect = egui::Rect::from_min_max(cell.rect.min.into(), cell.rect.max.into());
+    let rect = to_egui(&cell.rect);
     painter.rect_stroke(
         rect,
         0.0,
