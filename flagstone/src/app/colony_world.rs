@@ -17,7 +17,6 @@ pub(crate) const FLOOR_TOP: i32 = 3;
 /// The block column the pawn starts in, and the row of columns it walks along.
 pub(crate) const START_X: i32 = 2;
 pub(crate) const ROW_Z: i32 = 8;
-/// A resource id for ore blocks.
 pub(crate) const ORE: u32 = 1;
 /// Ticks, fifteen seconds' worth, that a pawn is given to walk and dig.
 pub(crate) const DIG_TICKS: u32 = 900;

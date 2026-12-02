@@ -203,7 +203,6 @@ pub fn finish(pawn: &mut Pawn, marks: &mut MineMarks, mark: BlockPos) {
     pawn.job = Job::Idle;
 }
 
-/// Gives the job up and waits this tick.
 fn release(pawn: &mut Pawn, marks: &mut MineMarks, mark: BlockPos) -> JobAction {
     finish(pawn, marks, mark);
     JobAction::Wait
