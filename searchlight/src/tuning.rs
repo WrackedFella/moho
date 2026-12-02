@@ -264,6 +264,23 @@ pub fn shipped_with_enemy(
     assemble(roots, kit, Some(enemy_kit))
 }
 
+/// [`shipped_with_enemy`] with the items `gives` also defined, and the stats of each given
+/// round checked against the player's barrel and joined to the config's round stats, so what a
+/// level hands out weighs and fires like anything carried.
+///
+/// # Errors
+///
+/// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming the first id of `gives` the
+/// catalogue does not define.
+pub fn shipped_with_gives(
+    _roots: &ContentRoots,
+    _kit: &str,
+    _enemy_kit: &str,
+    _gives: &[ItemId],
+) -> Result<SimConfig, KitLoadError> {
+    todo!("define the given items and join their round stats")
+}
+
 fn assemble(
     roots: &ContentRoots,
     kit: &str,
@@ -622,6 +639,66 @@ mod tests {
             searchlight_rules::LoadState::Fine,
             "{kg} kg of {capacity}"
         );
+    }
+
+    #[test]
+    fn a_given_round_joins_the_round_stats_and_carry_definitions() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let ap = ItemId::new("round_rifle_ap");
+        let magazine = ItemId::new("mag_rifle");
+        let without =
+            shipped_with_enemy(&roots, crate::kit::START_KIT_ID, crate::kit::ENEMY_KIT_ID)
+                .expect("the shipped tuning loads");
+
+        let config = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ap.clone(), magazine.clone()],
+        )
+        .expect("the shipped items load");
+
+        assert!(
+            !without.rounds.contains_key(&ap),
+            "the start kit carries no AP round"
+        );
+        assert!(!without.carry.items.contains_key(&ap));
+        let stats = config.rounds.get(&ap).expect("the given round has stats");
+        assert_eq!(stats.damage, 40);
+        assert_eq!(stats.ballistics.muzzle_velocity, 960.0);
+        assert_eq!(stats.ballistics.drag, 0.9);
+        let def = config
+            .carry
+            .items
+            .get(&ap)
+            .expect("the given round is defined");
+        assert!(matches!(def.kind, ItemKind::Round(_)), "{def:?}");
+        assert!(config.carry.items.contains_key(&magazine));
+        for round in without.rounds.keys() {
+            assert_eq!(
+                config.rounds.get(round),
+                without.rounds.get(round),
+                "{round}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_give_naming_an_item_the_catalogue_lacks_fails_naming_it() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+
+        let result = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ItemId::new("mag_rifle"), ItemId::new("no_such_item")],
+        );
+
+        let Err(error) = result else {
+            panic!("an item the catalogue lacks loaded");
+        };
+        assert!(matches!(error, KitLoadError::Content(_)), "{error:?}");
+        assert!(error.to_string().contains("no_such_item"), "{error}");
     }
 
     #[test]

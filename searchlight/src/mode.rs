@@ -136,15 +136,16 @@ impl ArenaMode {
         if !action.honored_from(HOST_SLOT) {
             return;
         }
-        let Some(waves) = self.waves.as_mut() else {
-            return;
-        };
         match action {
             ControlAction::NextWave => {
+                let Some(waves) = self.waves.as_mut() else {
+                    return;
+                };
                 waves
                     .state
                     .call_next(&waves.tuning, self.sim.enemies_alive());
             }
+            ControlAction::Give { .. } => todo!("route the give to the sim"),
         }
     }
 
@@ -153,7 +154,7 @@ impl ArenaMode {
         self.arena
             .controls
             .get(usize::from(index))
-            .map(|control| control.action)
+            .map(|control| control.action.clone())
     }
 
     pub fn sim(&self) -> &SearchlightSim {
@@ -339,6 +340,133 @@ mod tests {
             "enemy {index} at {:?}, {apart} m from marker {marker:?}",
             state.position
         );
+    }
+
+    fn give(item: &str, count: u32) -> ControlAction {
+        ControlAction::Give {
+            item: ItemId::new(item),
+            count: std::num::NonZeroU32::new(count).expect("a test count is not 0"),
+        }
+    }
+
+    /// A spawner giving `action` on the button's spot, in front of the player.
+    fn spawner_arena(action: ControlAction) -> Arc<Arena> {
+        crate::test_support::arena_with_actions(Vec3::ZERO, &[(action, button())])
+    }
+
+    fn giving_config() -> SimConfig {
+        crate::test_support::with_give_defs(calm_config())
+    }
+
+    /// `mode` after one tick to settle and one tick of pressing use.
+    fn used(mut mode: ArenaMode) -> ArenaMode {
+        mode.tick(&idle(), DT);
+        mode.tick(&using(), DT);
+        mode
+    }
+
+    #[test]
+    fn using_each_spawner_adds_its_items_to_the_inventory() {
+        let ball = ("round_rifle_ball", 20);
+        let ap = ("round_rifle_ap", 30);
+
+        for (item, count) in [
+            ("mag_rifle", 1),
+            ("round_rifle_ball", 1),
+            ("round_rifle_ap", 1),
+        ] {
+            let mode = used(ArenaMode::new(
+                spawner_arena(give(item, count)),
+                giving_config(),
+                tuning(1, 1, 100),
+            ));
+
+            let inventory = mode.sim().loadout().inventory();
+            assert_eq!(inventory.len(), 1, "{item}: {inventory:?}");
+            match &inventory[0] {
+                Item::Magazine(magazine) => {
+                    assert_eq!(item, "mag_rifle");
+                    assert_eq!(magazine.item(), &ItemId::new("mag_rifle"));
+                    assert_eq!(magazine.rounds(), 0);
+                }
+                Item::AmmoBox(ammo) => {
+                    let (round, rounds) = if item == ball.0 { ball } else { ap };
+                    assert_eq!(item, round);
+                    assert_eq!(ammo.round(), &ItemId::new(round));
+                    assert_eq!(ammo.count(), rounds);
+                }
+                other => panic!("{item}: unexpected {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn using_a_spawner_of_several_gives_that_many_and_reports_it() {
+        let mut mode = used(ArenaMode::new(
+            spawner_arena(give("round_rifle_ap", 2)),
+            giving_config(),
+            tuning(1, 1, 100),
+        ));
+
+        let inventory = mode.sim().loadout().inventory().len();
+        let feedback = mode.drain_feedback();
+
+        assert_eq!(inventory, 2);
+        assert!(
+            feedback.contains(&Feedback::Given {
+                item: ItemId::new("round_rifle_ap"),
+                count: std::num::NonZeroU32::new(2).expect("2 is not 0"),
+            }),
+            "{feedback:?}"
+        );
+    }
+
+    #[test]
+    fn a_fourth_use_of_the_magazine_spawner_adds_a_fourth_magazine() {
+        let mut mode = ArenaMode::new(
+            spawner_arena(give("mag_rifle", 1)),
+            giving_config(),
+            tuning(1, 1, 100),
+        );
+        mode.tick(&idle(), DT);
+
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            mode.tick(&using(), DT);
+            held.push(mode.sim().loadout().inventory().len());
+        }
+
+        assert_eq!(held, [1, 2, 3, 4]);
+        for item in mode.sim().loadout().inventory() {
+            assert!(
+                matches!(item, Item::Magazine(magazine) if magazine.rounds() == 0),
+                "{item:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_spawner_works_on_a_level_without_waves() {
+        let mode = used(ArenaMode::without_waves(
+            spawner_arena(give("mag_rifle", 1)),
+            giving_config(),
+        ));
+
+        let inventory = mode.sim().loadout().inventory();
+        assert!(!mode.has_waves());
+        assert_eq!(inventory.len(), 1, "{inventory:?}");
+        assert!(matches!(&inventory[0], Item::Magazine(_)), "{inventory:?}");
+    }
+
+    #[test]
+    fn a_spawner_out_of_sight_gives_nothing() {
+        let behind = (Vec3::new(-0.3, 0.0, -1.4), Vec3::new(0.3, 2.0, -1.0));
+        let arena =
+            crate::test_support::arena_with_actions(Vec3::ZERO, &[(give("mag_rifle", 1), behind)]);
+
+        let mode = used(ArenaMode::without_waves(arena, giving_config()));
+
+        assert!(mode.sim().loadout().inventory().is_empty());
     }
 
     #[test]

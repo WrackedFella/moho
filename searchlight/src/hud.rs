@@ -52,6 +52,7 @@ pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
         | Feedback::EnemyDied { .. }
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
+        | Feedback::Given { .. }
         | Feedback::Callout { .. }
         | Feedback::PlayerDied => None,
     }
@@ -121,9 +122,10 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 /// `[F] Next wave`. A `key` of `unbound` says the action has no key.
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
-        ControlAction::NextWave => "Next wave",
+        ControlAction::NextWave => "Next wave".to_owned(),
+        ControlAction::Give { .. } => todo!("the give prompt names the item and count"),
     };
-    bracketed(key, what)
+    bracketed(key, &what)
 }
 
 /// The steps in a search's progress readout.
@@ -194,6 +196,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::EnemyDied { .. }
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
+        | Feedback::Given { .. }
         | Feedback::Callout { .. }
         | Feedback::PlayerDied => false,
     }
@@ -526,6 +529,27 @@ mod feedback_tests {
         assert_eq!(bound, "[F] Next wave");
         assert_eq!(rebound, "[Mouse Right] Next wave");
         assert_eq!(unbound, "[unbound] Next wave");
+    }
+
+    #[test]
+    fn a_give_prompt_names_the_item_and_count() {
+        let give = |item: &str, count: u32| ControlAction::Give {
+            item: searchlight_rules::ItemId::new(item),
+            count: std::num::NonZeroU32::new(count).expect("a test count is not 0"),
+        };
+
+        let magazine = use_prompt("F", give("mag_rifle", 1));
+        let boxes = use_prompt("Mouse Right", give("round_rifle_ap", 3));
+        let unbound = use_prompt("unbound", give("round_rifle_ball", 1));
+
+        assert!(magazine.starts_with("[F] Take"), "{magazine}");
+        assert!(magazine.contains("mag_rifle"), "{magazine}");
+        assert!(boxes.starts_with("[Mouse Right] Take"), "{boxes}");
+        assert!(boxes.contains("round_rifle_ap"), "{boxes}");
+        assert!(boxes.contains('3'), "{boxes}");
+        assert!(unbound.starts_with("[unbound] Take"), "{unbound}");
+        assert!(unbound.contains("round_rifle_ball"), "{unbound}");
+        assert_ne!(magazine, unbound);
     }
 
     #[test]

@@ -1224,6 +1224,82 @@ mod tests {
         );
     }
 
+    /// `control_level` with each control's whole property set given as `(key, value)` pairs.
+    fn give_level(controls: &[(&str, &[(&str, &str)], Vec3)]) -> Level {
+        let mut level = control_level(&[]);
+        for &(name, properties, at) in controls {
+            let mut control = marker(name, at);
+            for &(key, value) in properties {
+                control.properties.insert(key.to_owned(), value.to_owned());
+            }
+            level.markers.push(control);
+        }
+        level
+    }
+
+    #[test]
+    fn a_give_control_without_item_or_with_count_zero_is_refused() {
+        let good: &[(&str, &str)] = &[("action", "give"), ("item", "mag_rifle"), ("count", "2")];
+        let loaded = give_level(&[("control_01", good, Vec3::new(3.0, 0.0, 3.0))]);
+        let markers = ArenaMarkers::from_level(&loaded).expect("a valid marker set");
+        let arena = Arena::from_level(&loaded, &markers).expect("a valid give loads");
+        let no_item: &[(&str, &str)] = &[("action", "give")];
+        let zero: &[(&str, &str)] = &[("action", "give"), ("item", "mag_rifle"), ("count", "0")];
+        let word: &[(&str, &str)] = &[("action", "give"), ("item", "mag_rifle"), ("count", "x")];
+
+        let refusals: Vec<ArenaError> = [no_item, zero, word]
+            .into_iter()
+            .map(|properties| {
+                refusal(&give_level(&[
+                    ("control_01", good, Vec3::new(3.0, 0.0, 3.0)),
+                    ("control_02", properties, Vec3::new(-3.0, 0.0, 3.0)),
+                ]))
+            })
+            .collect();
+
+        assert_eq!(
+            arena.controls[0].action,
+            ControlAction::Give {
+                item: ItemId::new("mag_rifle"),
+                count: std::num::NonZeroU32::new(2).expect("2 is not 0"),
+            }
+        );
+        for error in &refusals {
+            assert!(
+                matches!(error, ArenaError::BadControl { marker } if marker == "control_02"),
+                "{error:?}"
+            );
+            assert!(error.to_string().contains("control_02"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_shipped_arena_has_the_three_spawners() {
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+
+        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+
+        let gives: Vec<(String, u32)> = arena
+            .controls
+            .iter()
+            .filter_map(|control| match &control.action {
+                ControlAction::Give { item, count } => Some((item.to_string(), count.get())),
+                ControlAction::NextWave => None,
+            })
+            .collect();
+        let mut sorted = gives.clone();
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            [
+                ("mag_rifle".to_owned(), 1),
+                ("round_rifle_ap".to_owned(), 1),
+                ("round_rifle_ball".to_owned(), 1),
+            ],
+            "{gives:?}"
+        );
+    }
+
     /// A 20 m floor, a player spawn and one marker per `(name, position, rotation)` entry.
     fn camera_level(cameras: &[(&str, Vec3, Quat)]) -> Level {
         let mut level = control_level(&[]);

@@ -1,13 +1,28 @@
 //! What a placed control does when the player uses it, and who may use it.
 
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+
+use searchlight_rules::prelude::*;
+
 /// The action a placed control triggers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ControlAction {
     /// Starts the next wave once the running one is cleared.
     NextWave,
+    /// Puts `count` of `item` in the player's inventory.
+    Give { item: ItemId, count: NonZeroU32 },
 }
 
 impl ControlAction {
+    /// The action a marker's properties name: `action`, with `item` and `count` for a give.
+    ///
+    /// `None` when no action on the list is named, or a give has no `item` or a `count` that is
+    /// 0 or not a number.
+    pub fn from_properties(_properties: &BTreeMap<String, String>) -> Option<Self> {
+        todo!("read action, item and count from the marker's properties")
+    }
+
     /// The action a marker's `action` value names, or `None` when it names none on the list.
     pub fn parse(name: &str) -> Option<Self> {
         match name {
@@ -17,14 +32,15 @@ impl ControlAction {
     }
 
     /// Whether only the host may trigger this action.
-    pub fn is_host_action(self) -> bool {
+    pub fn is_host_action(&self) -> bool {
         match self {
             Self::NextWave => true,
+            Self::Give { .. } => false,
         }
     }
 
     /// Whether the player in `slot` may trigger this action: a host action only from slot 0.
-    pub fn honored_from(self, slot: u8) -> bool {
+    pub fn honored_from(&self, slot: u8) -> bool {
         !self.is_host_action() || slot == 0
     }
 }
@@ -60,6 +76,77 @@ mod tests {
         .map(ControlAction::parse);
 
         assert_eq!(named, Some(ControlAction::NextWave));
-        assert_eq!(refused, [None; 6]);
+        assert_eq!(refused, [const { None }; 6]);
+    }
+
+    fn properties(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|&(key, value)| (key.to_owned(), value.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn from_properties_reads_give_with_item_and_count_default_one() {
+        let counted = ControlAction::from_properties(&properties(&[
+            ("action", "give"),
+            ("item", "mag_rifle"),
+            ("count", "3"),
+        ]));
+        let defaulted = ControlAction::from_properties(&properties(&[
+            ("action", "give"),
+            ("item", "round_rifle_ap"),
+        ]));
+        let next_wave = ControlAction::from_properties(&properties(&[("action", "next_wave")]));
+        let no_action = ControlAction::from_properties(&properties(&[("item", "mag_rifle")]));
+        let unknown = ControlAction::from_properties(&properties(&[("action", "open_door")]));
+
+        assert_eq!(
+            counted,
+            Some(ControlAction::Give {
+                item: ItemId::new("mag_rifle"),
+                count: NonZeroU32::new(3).expect("3 is not 0"),
+            })
+        );
+        assert_eq!(
+            defaulted,
+            Some(ControlAction::Give {
+                item: ItemId::new("round_rifle_ap"),
+                count: NonZeroU32::MIN,
+            })
+        );
+        assert_eq!(next_wave, Some(ControlAction::NextWave));
+        assert_eq!(no_action, None);
+        assert_eq!(unknown, None);
+    }
+
+    #[test]
+    fn from_properties_refuses_a_give_without_an_item_or_with_a_bad_count() {
+        let no_item = properties(&[("action", "give")]);
+        let zero = properties(&[("action", "give"), ("item", "mag_rifle"), ("count", "0")]);
+        let word = properties(&[("action", "give"), ("item", "mag_rifle"), ("count", "two")]);
+        let negative = properties(&[("action", "give"), ("item", "mag_rifle"), ("count", "-1")]);
+        let empty = properties(&[("action", "give"), ("item", "mag_rifle"), ("count", "")]);
+
+        let refused =
+            [no_item, zero, word, negative, empty].map(|p| ControlAction::from_properties(&p));
+
+        assert_eq!(refused, [None, None, None, None, None]);
+    }
+
+    #[test]
+    fn a_give_is_honored_from_every_slot() {
+        let give = ControlAction::Give {
+            item: ItemId::new("mag_rifle"),
+            count: NonZeroU32::MIN,
+        };
+
+        let honored: Vec<bool> = [0, 1, 2, u8::MAX]
+            .into_iter()
+            .map(|slot| give.honored_from(slot))
+            .collect();
+
+        assert!(!give.is_host_action());
+        assert_eq!(honored, [true; 4]);
     }
 }

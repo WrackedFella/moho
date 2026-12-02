@@ -389,6 +389,42 @@ pub(crate) fn with_round_defs(mut config: SimConfig) -> SimConfig {
     config
 }
 
+/// Rounds in a full box of `round_rifle_ap` in [`with_give_defs`], unlike the 20 of the others.
+pub(crate) const GIVE_AP_BOX_SIZE: u32 = 30;
+
+/// `config` defining what a spawner can give: the magazine `mag_rifle` (30 rounds of the `test`
+/// caliber), the rounds `round_rifle_ball` (boxes of [`TEST_BOX_SIZE`]) and `round_rifle_ap`
+/// (boxes of [`GIVE_AP_BOX_SIZE`]); `bandage` is already a plain item.
+pub(crate) fn with_give_defs(mut config: SimConfig) -> SimConfig {
+    let spec = MagazineSpec {
+        well: MagazineWell::new("test"),
+        caliber: Caliber::new("test"),
+        slot: SlotKind::new("test"),
+        capacity: 30,
+    };
+    config.carry.items.insert(
+        ItemId::new("mag_rifle"),
+        ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Magazine(spec),
+            ..weighing(0.0)
+        },
+    );
+    config
+        .carry
+        .items
+        .insert(ItemId::new("round_rifle_ball"), round_def("test", 30));
+    config.carry.items.insert(
+        ItemId::new("round_rifle_ap"),
+        ItemDef {
+            class: ItemClass::Consumable,
+            kind: ItemKind::Round(round_spec("test", GIVE_AP_BOX_SIZE)),
+            ..weighing(0.0)
+        },
+    );
+    config
+}
+
 /// Ticks a search takes in the test config.
 pub(crate) const SEARCH_TICKS: u32 = 6;
 /// How far from the eye a body can be searched in the test config, in metres: the eye is 1.63 m
@@ -493,6 +529,30 @@ fn build_arena(
     route: &[Vec3],
     controls: &[(Vec3, Vec3)],
 ) -> Arc<Arena> {
+    let actions: Vec<(ControlAction, (Vec3, Vec3))> = controls
+        .iter()
+        .map(|&post| (ControlAction::NextWave, post))
+        .collect();
+    build_arena_with(floor_size, boxes, player, enemies, route, &actions)
+}
+
+/// Like [`arena_with_controls`], with each control doing its own action: control `i` is the
+/// `i`th entry, a post spanning its `(min, max)` box. The arena has no enemies and no route.
+pub(crate) fn arena_with_actions(
+    player: Vec3,
+    controls: &[(ControlAction, (Vec3, Vec3))],
+) -> Arc<Arena> {
+    build_arena_with(60.0, &[], player, &[], &[], controls)
+}
+
+fn build_arena_with(
+    floor_size: f32,
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[(ControlAction, (Vec3, Vec3))],
+) -> Arc<Arena> {
     let half = floor_size / 2.0;
     let floor = (Vec3::new(-half, -1.0, -half), Vec3::new(half, 0.0, half));
     let meshes: Vec<WorldMesh> = std::iter::once(&floor)
@@ -501,9 +561,9 @@ fn build_arena(
         .collect();
     let controls: Vec<ArenaControl> = controls
         .iter()
-        .map(|&(min, max)| ArenaControl {
-            action: ControlAction::NextWave,
-            mesh: box_mesh(min, max),
+        .map(|(action, (min, max))| ArenaControl {
+            action: action.clone(),
+            mesh: box_mesh(*min, *max),
         })
         .collect();
     let solids: Vec<WorldMesh> = meshes

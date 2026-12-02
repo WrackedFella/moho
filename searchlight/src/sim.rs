@@ -312,6 +312,11 @@ pub enum Feedback {
     SearchOpened { body: u16 },
     /// The body went out of view or reach before the search finished.
     SearchCancelled,
+    /// A control put `count` of `item` in the inventory.
+    Given {
+        item: ItemId,
+        count: std::num::NonZeroU32,
+    },
 }
 
 /// A dead enemy's remains lying where it fell, until the run restarts.
@@ -3183,6 +3188,15 @@ impl SearchlightSim {
         &self.outbox
     }
 
+    /// Puts `count` of the item `item` in the inventory, built from its carry definition: empty
+    /// magazines, full boxes of rounds, plain items.
+    ///
+    /// # Panics
+    /// If the carry config has no definition of `item`.
+    pub fn give(&mut self, _item: &ItemId, _count: std::num::NonZeroU32) {
+        todo!("build the instances from the carry definition and take them in")
+    }
+
     /// Takes all pending feedback, oldest first.
     pub fn drain_feedback(&mut self) -> Vec<Feedback> {
         std::mem::take(&mut self.outbox)
@@ -3213,6 +3227,82 @@ mod tests {
                 panic!("not a body part: {other:?}")
             }
         }
+    }
+
+    /// A sim whose carry config defines the items a spawner gives, over a bare floor.
+    fn sim_defining_gives() -> SearchlightSim {
+        let arena = arena_with(&[], Vec3::ZERO, &[], &[]);
+        let config = crate::test_support::with_give_defs(test_config(rifle_with(30), vec![]));
+        SearchlightSim::start(arena, config)
+    }
+
+    fn count(count: u32) -> std::num::NonZeroU32 {
+        std::num::NonZeroU32::new(count).expect("a test count is not 0")
+    }
+
+    #[test]
+    fn a_given_magazine_holds_no_rounds() {
+        let mut sim = sim_defining_gives();
+        let before = sim.loadout().inventory().len();
+
+        sim.give(&ItemId::new("mag_rifle"), count(2));
+
+        let added = &sim.loadout().inventory()[before..];
+        assert_eq!(added.len(), 2, "{added:?}");
+        for item in added {
+            let Item::Magazine(magazine) = item else {
+                panic!("expected a magazine, got {item:?}");
+            };
+            assert_eq!(magazine.rounds(), 0);
+            assert_eq!(magazine.capacity(), 30);
+            assert_eq!(magazine.item(), &ItemId::new("mag_rifle"));
+        }
+    }
+
+    #[test]
+    fn a_given_round_box_holds_box_size_rounds() {
+        let mut sim = sim_defining_gives();
+        let before = sim.loadout().inventory().len();
+
+        sim.give(&ItemId::new("round_rifle_ball"), count(2));
+        sim.give(&ItemId::new("round_rifle_ap"), count(1));
+
+        let added = &sim.loadout().inventory()[before..];
+        let boxes: Vec<(String, u32)> = added
+            .iter()
+            .map(|item| match item {
+                Item::AmmoBox(ammo) => (ammo.round().to_string(), ammo.count()),
+                other => panic!("expected an ammo box, got {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            boxes,
+            [
+                (
+                    "round_rifle_ball".to_owned(),
+                    crate::test_support::TEST_BOX_SIZE
+                ),
+                (
+                    "round_rifle_ball".to_owned(),
+                    crate::test_support::TEST_BOX_SIZE
+                ),
+                (
+                    "round_rifle_ap".to_owned(),
+                    crate::test_support::GIVE_AP_BOX_SIZE
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_given_plain_item_is_carried_as_itself_once_per_count() {
+        let mut sim = sim_defining_gives();
+        let before = sim.loadout().inventory().len();
+
+        sim.give(&ItemId::new("bandage"), count(3));
+
+        let added = &sim.loadout().inventory()[before..];
+        assert_eq!(added, vec![Item::Other(ItemId::new("bandage")); 3]);
     }
 
     #[test]
