@@ -147,14 +147,14 @@ struct Held<A> {
     list: ListId,
     row: usize,
     purpose: Purpose<A>,
+    /// Set while the left button that picked the item up may still be dragging it.
+    grab: Option<Grab>,
 }
 
-/// Where the left button went down on an item that is now held: its list, row and, on a grid, the
-/// cell pressed and how far that cell is from the item's top left.
+/// Where the left button went down on the item now held: on a grid, the cell pressed and how far
+/// that cell is from the item's top left.
 #[derive(Clone, Copy, Debug)]
 struct Grab {
-    list: ListId,
-    row: usize,
     at: Option<GridPos>,
     offset: (u16, u16),
 }
@@ -199,8 +199,6 @@ pub(crate) struct OpenLists<A> {
     /// The index of the focused list.
     focus: usize,
     held: Option<Held<A>>,
-    /// Where the left button went down on the held item, while it may still be a drag.
-    grab: Option<Grab>,
     /// The cell a held item would be placed at on the focused grid; used only while an item is
     /// held to move.
     marker: GridPos,
@@ -327,7 +325,6 @@ impl<A> OpenLists<A> {
             views,
             focus: 0,
             held: None,
-            grab: None,
             marker: GridPos { column: 0, row: 0 },
             actions: None,
             size: Cell::new(DEFAULT_SIZE),
@@ -447,13 +444,6 @@ impl<A> OpenLists<A> {
                 ..held
             })
         });
-        self.grab = match (self.grab, &self.held) {
-            (Some(grab), Some(held)) => Some(Grab {
-                row: held.row,
-                ..grab
-            }),
-            _ => None,
-        };
         let open = self.actions.take();
         self.actions = open.and_then(|open| {
             let (_, before) = list_by_id(&old.lists, open.list)?;
@@ -812,7 +802,8 @@ impl<A> OpenLists<A> {
             if hit.row.is_none() {
                 self.set_focus_list(hit.list);
             }
-            self.marker = self.grab.map_or(at, |grab| grab.start_at(at));
+            let grab = self.held.as_ref().and_then(|held| held.grab);
+            self.marker = grab.map_or(at, |grab| grab.start_at(at));
             self.views[hit.list].reveal.set(true);
         }
     }
@@ -845,7 +836,6 @@ impl<A> OpenLists<A> {
 
     /// Lets go of the held row; a target pick focuses its source row again.
     pub(crate) fn release(&mut self) {
-        self.grab = None;
         if let Some(held) = self.held.take()
             && matches!(held.purpose, Purpose::Action { .. })
             && let Some((index, _)) = list_by_id(&self.data.lists, held.list)
@@ -1096,15 +1086,20 @@ impl<A: Clone> OpenLists<A> {
             self.actions = None;
             return None;
         }
-        self.grab = None;
+        if let Some(held) = &mut self.held {
+            held.grab = None;
+        }
         let hit = self.hit(point, size)?;
         let picking_up = self.held.is_none();
         if picking_up {
             self.set_focus(hit.list, hit.row?);
         }
         let event = self.press_on(hit.list, hit.row, hit.at);
-        if picking_up && self.held.is_some() {
-            self.grab = self.grab_at(&hit);
+        if picking_up {
+            let grab = self.grab_at(&hit);
+            if let Some(held) = &mut self.held {
+                held.grab = grab;
+            }
         }
         event
     }
@@ -1120,31 +1115,27 @@ impl<A: Clone> OpenLists<A> {
             ),
             _ => (0, 0),
         };
-        Some(Grab {
-            list: list.id,
-            row,
-            at: hit.at,
-            offset,
-        })
+        Some(Grab { at: hit.at, offset })
+    }
+
+    /// The list and row held to move when `point` is over that row and no action list is open.
+    fn held_row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
+        if self.actions.is_some() || !self.holding_to_move() {
+            return None;
+        }
+        let held = self.held.as_ref()?;
+        let hit = self.hit(point, size)?;
+        let over = self.data.lists.get(hit.list)?;
+        (over.id == held.list && hit.row == Some(held.row)).then_some((held.list, held.row))
     }
 
     /// The second press of a double-click at `point`. On the item the first press picked up it
     /// lets go and picks the item's first action; anywhere else it is a plain click.
     pub(crate) fn double_click(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
-        let on_the_held_item = if self.actions.is_none() && self.holding_to_move() {
-            self.hit(point, size).and_then(|hit| {
-                let held = self.held.as_ref()?;
-                let list = self.data.lists.get(hit.list)?;
-                (list.id == held.list && hit.row == Some(held.row)).then_some(held.row)
-            })
-        } else {
-            None
-        };
-        let Some(row) = on_the_held_item else {
+        let Some((list, row)) = self.held_row_at(point, size) else {
             return self.click(point, size);
         };
-        let list = self.held.take()?.list;
-        self.grab = None;
+        self.held = None;
         self.actions = Some(OpenActions {
             list,
             row,
@@ -1158,16 +1149,18 @@ impl<A: Clone> OpenLists<A> {
     /// grabbed by under the pointer on a grid; a release on the spot of the press keeps the hold,
     /// and one outside every list lets go.
     pub(crate) fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
-        let grab = self.grab.take()?;
-        if !self.holding_to_move() {
+        let held = self.held.as_mut()?;
+        let grab = held.grab.take()?;
+        if !matches!(held.purpose, Purpose::Move) {
             return None;
         }
+        let (held_list, held_row) = (held.list, held.row);
         let Some(hit) = self.hit(point, size) else {
             self.release();
             return None;
         };
         let list = self.data.lists.get(hit.list)?;
-        if list.id == grab.list && hit.row == Some(grab.row) && hit.at == grab.at {
+        if list.id == held_list && hit.row == Some(held_row) && hit.at == grab.at {
             return None;
         }
         let at = hit.at.map(|over| grab.start_at(over));
@@ -1226,6 +1219,7 @@ impl<A: Clone> OpenLists<A> {
                         action: picked.action.clone(),
                         label: picked.label.clone(),
                     },
+                    grab: None,
                 });
                 None
             }
@@ -1337,6 +1331,7 @@ impl<A: Clone> OpenLists<A> {
                 list: id,
                 row,
                 purpose: Purpose::Move,
+                grab: None,
             });
             return None;
         };
