@@ -288,19 +288,28 @@ model, a clip and a time; it never changes the model.
   the call is dropped, so its last pose is read on the tick it is reached and the base returns
   on the next. `pose` is the base's with no action, the action's for `Whole`, else the layered
   pose, then the aim pitch applied.
-- Aim pitch: `set_aim_chain` takes `AimLink`s (node index and share) and `set_aim_pitch` holds
-  the pitch in radians (positive raises the front; bodies face +Z with +Y up). `advance` leaves
-  both alone, so the sim sets the pitch each tick. `pose` turns each link's node by
-  `share x pitch` about the model's X axis, pivoting on the node's own origin, and the turn
-  carries to its whole subtree; the body above the chain turns by `pitch x sum(share)`. An empty
-  chain, zero pitch or zero shares give the unpitched pose bit for bit. A turned link
-  (non-zero angle) naming a node outside the model panics in `pose`.
+- Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share` and
+  `yaw_share`), `set_aim_pitch` holds the pitch in radians (positive raises the front; bodies
+  face +Z with +Y up) and `set_aim_yaw` the yaw in radians from the legs' facing (positive turns
+  the front toward +X, as `Quat::from_rotation_y`; not wrapped or limited). `advance` leaves
+  them alone, so the sim sets both each tick. `pose` turns each link's node by
+  `pitch_share x pitch` about the model's X axis, pivoting on the node's own origin, and the turn
+  carries to its whole subtree; the body above the chain turns by `pitch x sum(pitch_share)`.
+  An empty chain, zero pitch or zero pitch shares give the unpitched pose bit for bit. With
+  any non-zero `yaw_share` the cumulative turn at a node is
+  `Ry(Y x yaw) * Rx(-P x pitch) * Ry(-Y x psi)`, `Y` and `P` the yaw and pitch shares summed
+  down the chain to that node and `psi` the twist about +Y of the last link's clip rotation
+  from rest: the clip's twist is removed first, then the pitch about the legs' side axis, then
+  the yaw in the model frame. With yaw shares summing to 1 the chest's twist from rest is the
+  aim yaw whatever the clip does to the hips; the legs are not turned. With no yaw share the
+  pose is the pitch-only one bit for bit. A link naming a node outside the model panics in
+  `pose` on the yaw path, and on the pitch path when its angle is non-zero.
 - Grounded feet (`moho_level/src/anim/feet.rs`): `set_feet` takes `Feet` (the pelvis node,
   a `Leg` per side with thigh, calf, foot and sole node indices, and `max_drop` in metres),
   `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per
-  foot, and `set_foot_weight` holds a weight in `[0, 1]`. Like the aim pitch, `advance` leaves
+  foot, and `set_foot_weight` holds a weight in `[0, 1]`. Like the aim angles, `advance` leaves
   them alone and the sim sets them each tick, so the drawn pose, bone riders and hit volumes
-  read the same targets. The pose order is clip, upper-body layer, aim pitch, then feet. The
+  read the same targets. The pose order is clip, upper-body layer, aim pitch and yaw, then feet. The
   pelvis and everything below it drop by `weight x` the lowest target's offset below its clip
   sole (at most `max_drop`, never up); each targeted sole goes to the clip sole blended toward
   its target by the weight and tilts to the target up; a two-bone solve bends the knee in the
