@@ -1640,3 +1640,52 @@ fn setting_a_non_finite_yaw_panics_in_debug_builds() {
 
     animator.set_aim_yaw(f32::NAN);
 }
+
+#[test]
+fn zero_yaw_with_yaw_shares_matches_the_pitch_only_pose_over_walk() {
+    let (_dir, model) = load_aimer();
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 130).remove(130);
+    let pitch = degrees(25.0);
+    let pitch_only = aiming(&walking, three_bone_chain(&model), pitch).pose(&model);
+
+    let with_shares = yawing(&walking, yaw_chain(&model), pitch, 0.0).pose(&model);
+
+    for (node, (a, b)) in with_shares
+        .nodes()
+        .iter()
+        .zip(pitch_only.nodes())
+        .enumerate()
+    {
+        assert!(a.abs_diff_eq(*b, 1e-5), "node {node}: {a:?} != {b:?}");
+    }
+    assert_ne!(
+        pose_bits(&with_shares),
+        bits_of(&walking, &model),
+        "the pitch turns"
+    );
+}
+
+#[test]
+fn a_yaw_link_on_a_root_node_turns_every_node_below_it_and_stays_finite() {
+    let (_dir, model) = load_aimer();
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 30).remove(30);
+    let pelvis = node_named(&model, "pelvis");
+    assert_eq!(model.nodes()[pelvis].parent, None);
+    let chain = split_links(&model, &[("pelvis", 1.0, 1.0)]);
+    let held = yawing(&walking, chain.clone(), 0.0, 0.0);
+    let turning = yawing(&walking, chain, degrees(20.0), -degrees(40.0));
+    let mut nodes = below(&model, pelvis);
+    nodes.push(pelvis);
+
+    let turned = turning.pose(&model);
+    let straight = held.pose(&model);
+
+    for m in turned.nodes() {
+        assert!(m.to_cols_array().iter().all(|v| v.is_finite()), "{m:?}");
+    }
+    let motion = shared_motion(&turned, &straight, &nodes);
+    assert_rotation(
+        motion,
+        Quat::from_rotation_y(-degrees(40.0)) * Quat::from_rotation_x(-degrees(20.0)),
+    );
+}

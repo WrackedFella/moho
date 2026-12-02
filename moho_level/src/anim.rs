@@ -1442,7 +1442,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_twist_past_a_quarter_turn_is_taken_the_short_way_round() {
+        let long = 120.0_f32.to_radians();
+
+        let past_half = hold_angle(Quat::from_rotation_y(2.0 * std::f32::consts::PI - long));
+        let direct = hold_angle(Quat::from_rotation_y(long));
+        let negated = hold_angle(-Quat::from_rotation_y(long));
+
+        assert_near(direct, long);
+        assert_near(negated, long);
+        assert_near(past_half, -long);
+        assert_near(hold_angle(Quat::from_rotation_y(-long)), -long);
+    }
+
     proptest! {
+        #[test]
+        fn hold_angle_is_the_same_for_a_quaternion_and_its_negation(
+            twist in -3.1_f32..3.1,
+            swing in -2.8_f32..2.8,
+            axis in 0.0_f32..std::f32::consts::TAU,
+        ) {
+            let swung = Quat::from_axis_angle(Vec3::new(axis.cos(), 0.0, axis.sin()), swing);
+            let q = swung * Quat::from_rotation_y(twist);
+
+            let (a, b) = (hold_angle(q), hold_angle(-q));
+
+            prop_assert!((a - b).abs() <= 1e-5, "{a} != {b}");
+        }
+
         /// The hold angle recovers the twist of any swing about a horizontal axis followed by
         /// a twist about Y; the half-turn swing, where the twist is undefined, is pinned by
         /// `a_half_turn_swing_about_x_has_a_zero_finite_hold_angle`.
