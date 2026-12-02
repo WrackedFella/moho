@@ -2,6 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -213,6 +214,12 @@ impl<G, A: Clone> UiShell<G, A> {
     /// takes every input, releases included. `on_window_event` delegates here, so this is the
     /// platform-free part of that routing.
     pub fn route(&mut self, input: Input, pressed: bool, repeat: bool) -> Routing {
+        self.route_at(input, pressed, repeat, Instant::now())
+    }
+
+    /// [`route`](Self::route) for an input that happened at `now`, so a test can place presses
+    /// in time without sleeping.
+    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, _now: Instant) -> Routing {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
@@ -222,7 +229,7 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
-            self.menu.click(self.cursor, size);
+            self.menu.click(self.cursor, size, false);
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
@@ -919,6 +926,110 @@ mod tests {
         assert_eq!(past_left, 0.0);
         assert_eq!(past_right, 10.0);
         assert_eq!(after_release, 3.0, "a released button no longer drags");
+    }
+
+    /// A lists screen of two rows lists, the pack (list 1) and the crate (list 2), side by side at
+    /// 1280 by 720: each list's first row is under `PACK_ROW` and `CRATE_ROW`. The pack's medkit,
+    /// item `Play`, offers Use (`Settings`) then Drop (`Quit`), both needing nothing else.
+    fn lists_shell() -> UiShell<Cmd, Choice> {
+        use crate::lists::RowAction;
+        use crate::lists::{ActionTarget, ItemList, ItemLists, ListId, ListLayout, ListRow};
+        let on = |label: &str, item, actions| ListRow {
+            label: label.to_owned(),
+            count: None,
+            tooltip: None,
+            item,
+            actions,
+            cell: None,
+        };
+        let act = |label: &str, action| RowAction {
+            label: label.to_owned(),
+            action,
+            target: ActionTarget::Itself,
+        };
+        let list = |id, title: &str, rows| ItemList {
+            id: ListId(id),
+            title: title.to_owned(),
+            layout: ListLayout::Rows,
+            rows,
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(
+                    1,
+                    "Pack",
+                    vec![on(
+                        "Medkit",
+                        Choice::Play,
+                        vec![act("Use", Choice::Settings), act("Drop", Choice::Quit)],
+                    )],
+                ),
+                list(2, "Crate", vec![on("Rope", Choice::Quit, vec![])]),
+            ],
+            back: None,
+        });
+        shell
+    }
+
+    const PACK_ROW: [f64; 2] = [448.0, 72.0];
+    const CRATE_ROW: [f64; 2] = [832.0, 72.0];
+
+    #[test]
+    fn two_presses_within_300_ms_on_one_item_are_a_double_click() {
+        use crate::lists::ListId;
+        use std::time::Duration;
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let used = |gap: u64| {
+            let mut shell = lists_shell();
+            cursor_at(&mut shell, PACK_ROW);
+            shell.route_at(left, true, false, start);
+            shell.route_at(left, false, false, ms(30));
+            shell.route_at(left, true, false, ms(gap));
+            shell.route_at(left, false, false, ms(gap + 30));
+            shell.menu_mut().take_events()
+        };
+
+        let quick = used(120);
+        let slow = used(450);
+
+        assert_eq!(
+            quick,
+            [MenuEvent::ActionPicked {
+                action: Choice::Settings,
+                item: Choice::Play,
+                list: ListId(1),
+                target: None,
+            }],
+            "the second press within 300 ms picks the first action"
+        );
+        assert_eq!(slow, [], "presses 450 ms apart are two single clicks");
+    }
+
+    #[test]
+    fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
+        use crate::lists::ListId;
+        let left = Input::Mouse(MouseButton::Left);
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, PACK_ROW);
+        shell.route(left, true, false);
+        cursor_at(&mut shell, CRATE_ROW);
+        let routing = shell.route(left, false, false);
+
+        assert_eq!(routing, Routing::Menu);
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }],
+            "letting go over the crate places the medkit there"
+        );
     }
 
     /// Thirty control rows, `Action 00` to `Action 29`, with the actions cycling Play, Settings,
