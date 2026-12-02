@@ -232,6 +232,7 @@ impl EventProcessor {
             return;
         };
         let grid = light_system.grid_mut();
+        let chunk_size = grid.chunk_size();
 
         let Some(outcome) = app.pawn.mine(grid, camera_pos, forward, MINE_REACH) else {
             tracing::debug!(
@@ -241,7 +242,7 @@ impl EventProcessor {
             return;
         };
 
-        publish_removal(app, &outcome);
+        publish_removal(app, &outcome, chunk_size);
 
         if let Some(y) = outcome.yield_ {
             app.event_bus.publish(AudioEvent::PlaySound {
@@ -536,22 +537,13 @@ fn spawn_sphere(app: &mut App, pos: glam::Vec3) {
 }
 
 /// Tells the world a block was mined: the removal, and every chunk whose mesh it changes.
-fn publish_removal(app: &App, outcome: &flagstone_game::pawn::MineOutcome) {
-    let dirty_chunks: Vec<_> = app
-        .light_system
-        .as_ref()
-        .map(|light_system| {
-            flagstone_voxel::chunks_meshed_from(outcome.block_pos, light_system.grid().chunk_size())
-                .collect()
-        })
-        .unwrap_or_default();
-
+fn publish_removal(app: &App, outcome: &flagstone_game::pawn::MineOutcome, chunk_size: i32) {
     app.event_bus.publish(WorldEvent::BlockRemoved {
         position: outcome.block_pos,
         old_material_id: outcome.old_material_id,
         reason: BlockChangeReason::Player,
     });
-    for chunk_pos in dirty_chunks {
+    for chunk_pos in flagstone_voxel::chunks_meshed_from(outcome.block_pos, chunk_size) {
         app.event_bus.publish(WorldEvent::ChunkMeshDirty {
             chunk_pos,
             terrain_dirty: true,
@@ -565,7 +557,13 @@ fn publish_removal(app: &App, outcome: &flagstone_game::pawn::MineOutcome) {
 /// remesh go out as the player's mining sends them, and the dig cue plays at the block's centre.
 pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
     app.colony.marks.block_removed(outcome.block_pos.to_array());
-    publish_removal(app, outcome);
+    let chunk_size = app
+        .light_system
+        .as_ref()
+        .expect("a pawn digs only in a world that has a grid")
+        .grid()
+        .chunk_size();
+    publish_removal(app, outcome, chunk_size);
     app.event_bus.publish(AudioEvent::PlaySoundAt {
         path: DIG_SOUND.to_string(),
         volume: DIG_VOLUME,

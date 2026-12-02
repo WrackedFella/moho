@@ -450,6 +450,68 @@ mod tests {
         }
     }
 
+    /// Whether a pawn could stand in `c`, asked of the grid cell by cell.
+    fn can_stand(grid: &VoxelGrid, c: BlockPos) -> bool {
+        grid.is_solid_at(c - BlockPos::Y)
+            && !grid.is_solid_at(c)
+            && !grid.is_solid_at(c + BlockPos::Y)
+            && !grid.is_solid_at(c + BlockPos::Y * 2)
+    }
+
+    /// The fewest steps from `start` to `goal` by breadth-first search under the walking rule:
+    /// four horizontal steps, one block up (only with air three cells over the cell left) or down.
+    fn fewest_steps_between(grid: &VoxelGrid, start: BlockPos, goal: BlockPos) -> Option<usize> {
+        let mut seen = HashSet::from([start]);
+        let mut queue = VecDeque::from([(start, 0)]);
+        while let Some((at, steps)) = queue.pop_front() {
+            if at == goal {
+                return Some(steps);
+            }
+            let can_climb = !grid.is_solid_at(at + BlockPos::Y * 3);
+            for side in [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z] {
+                for rise in [-1, 0, 1] {
+                    let next = at + side + BlockPos::Y * rise;
+                    if (rise < 1 || can_climb) && can_stand(grid, next) && seen.insert(next) {
+                        queue.push_back((next, steps + 1));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    proptest! {
+        #[test]
+        fn routes_over_cliffs_and_lintels_are_valid_and_as_short_as_any_walk(
+            heights in proptest::collection::vec(1..=4_i32, 36),
+            lintels in proptest::collection::vec(proptest::bool::weighted(0.25), 36),
+            (sx, sz, gx, gz) in (0..6_i32, 0..6_i32, 0..6_i32, 0..6_i32),
+        ) {
+            let mut grid = terrain(&heights);
+            for (i, &lintel) in lintels.iter().enumerate() {
+                if lintel {
+                    let (x, z) = ((i % 6) as i32, (i / 6) as i32);
+                    grid.mutator().place(cell(x, heights[i] + 3, z), 1, None);
+                }
+            }
+            let start = standing(&heights, sx, sz);
+            let goal = standing(&heights, gx, gz);
+
+            let found = route(&grid, start, |c| c == goal, goal, ROUTE_NODE_BUDGET);
+
+            let shortest = fewest_steps_between(&grid, start, goal);
+            prop_assert_eq!(found.as_ref().map(Vec::len), shortest);
+            let mut previous = start;
+            for step_to in found.unwrap_or_default() {
+                prop_assert!(standable(&grid, step_to), "{step_to} is not standable");
+                let step = step_to - previous;
+                prop_assert_eq!(step.x.abs() + step.z.abs(), 1, "one horizontal step");
+                prop_assert!(step.y.abs() <= 1, "at most one block up or down");
+                previous = step_to;
+            }
+        }
+    }
+
     #[test]
     fn equal_length_routes_resolve_the_same_way_every_time() {
         let grid = wide_arena();
