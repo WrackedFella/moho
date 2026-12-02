@@ -39,40 +39,29 @@ deny:
     set -euo pipefail
     cargo deny check
     scripts/check-physics-features.sh
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-features-missing 'rapier3d'
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-features-parry-missing 'parry3d'
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-features-absent 'parry3d'
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects physics-features-one-copy-missing 'rapier3d'
-    "{{replace(just_executable(), '\', '/')}}" _physics-features-accepts physics-features-ok
+    # Forward slashes: bash strips the backslashes of an unquoted Windows path.
+    expect() { "{{replace(just_executable(), '\', '/')}}" _physics-features-expect "$@"; }
+    expect physics-features-missing fail 'physics-features: rapier3d '
+    expect physics-features-parry-missing fail 'physics-features: parry3d '
+    expect physics-features-absent fail 'physics-features: parry3d '
+    expect physics-features-one-copy-missing fail 'physics-features: rapier3d '
+    expect physics-features-ok pass 'physics-features: OK'
 
-# Fails unless the physics feature check exits non-zero on the fixture and names the crate.
+# Fails unless the physics feature check, run on the fixture, exits non-zero (`fail`) or zero
+# (`pass`) and prints the expected line.
 [private]
-_physics-features-rejects fixture crate:
+_physics-features-expect fixture outcome expected:
     #!/usr/bin/env bash
     set -uo pipefail
     out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json scripts/check-physics-features.sh 2>&1)
     status=$?
-    if [ "$status" -ne 0 ] && grep -qF -- 'physics-features: {{crate}} ' <<<"$out"; then
-        exit 0
+    if [ '{{outcome}}' = pass ]; then
+        [ "$status" -eq 0 ] && grep -qF -- '{{expected}}' <<<"$out" && exit 0
+    else
+        [ "$status" -ne 0 ] && grep -qF -- '{{expected}}' <<<"$out" && exit 0
     fi
     echo "physics-features self-test failed: {{fixture}}" >&2
-    echo "  expected: non-zero exit and a line naming {{crate}}" >&2
-    echo "  got: exit $status, output:" >&2
-    sed 's/^/    /' <<<"$out" >&2
-    exit 1
-
-# Fails unless the physics feature check passes on the fixture.
-[private]
-_physics-features-accepts fixture:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json scripts/check-physics-features.sh 2>&1)
-    status=$?
-    if [ "$status" -eq 0 ] && grep -qF -- 'physics-features: OK' <<<"$out"; then
-        exit 0
-    fi
-    echo "physics-features self-test failed: {{fixture}}" >&2
-    echo "  expected: exit 0 and 'physics-features: OK'" >&2
+    echo "  expected: {{outcome}} with line: {{expected}}" >&2
     echo "  got: exit $status, output:" >&2
     sed 's/^/    /' <<<"$out" >&2
     exit 1
