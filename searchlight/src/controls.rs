@@ -1,7 +1,9 @@
 //! The bindings being edited on the Controls page, before Apply makes them live.
 
 use moho_input::Action;
-use moho_input::bindings::{ActionBindings, ActionMode, Binding, Input, Modifiers, Trigger};
+use moho_input::bindings::{
+    ActionBindings, ActionMode, Binding, Input, Modifiers, Trigger, live_together,
+};
 use moho_input::key::Key;
 use moho_ui_shell::Slot;
 
@@ -261,15 +263,22 @@ impl ControlsDraft {
         )
     }
 
+    fn clashing_holder(
+        &self,
+        action: SearchlightAction,
+        binding: Binding,
+        _live_together: impl Fn(SearchlightAction, SearchlightAction) -> bool,
+    ) -> Option<&Row> {
+        self.rows
+            .iter()
+            .find(|row| row.action != action && row.holds(binding))
+    }
+
     fn place(&mut self, action: SearchlightAction, requested: Slot, binding: Binding) -> Capture {
         if binding.is_protected() || chords_with_itself(binding) {
             return Capture::Reserved;
         }
-        if let Some(other) = self
-            .rows
-            .iter()
-            .find(|row| row.action != action && row.holds(binding))
-        {
+        if let Some(other) = self.clashing_holder(action, binding, live_together) {
             let slot = if other.slots[0] == Some(binding) {
                 Some(Slot::Primary)
             } else if other.slots[1] == Some(binding) {
@@ -1207,6 +1216,90 @@ mod tests {
         );
         assert_ne!(before, after, "the capture changed the draft");
         assert_eq!(draft.bindings(), after, "no conflict was left pending");
+    }
+
+    #[test]
+    fn actions_never_live_together_do_not_clash() {
+        let draft = draft();
+
+        let holder =
+            draft.clashing_holder(SearchlightAction::LeanLeft, Binding::key(Key::R), |_, _| {
+                false
+            });
+
+        assert!(
+            holder.is_none(),
+            "Reload holds R but never lives with Lean left: {holder:?}"
+        );
+    }
+
+    #[test]
+    fn actions_live_together_clash_on_the_same_binding() {
+        let mut draft = draft();
+        let r = Binding::key(Key::R);
+
+        let always = draft
+            .clashing_holder(SearchlightAction::LeanLeft, r, |_, _| true)
+            .map(|row| row.action);
+        let real = draft
+            .clashing_holder(SearchlightAction::LeanLeft, r, live_together)
+            .map(|row| row.action);
+        let other_input = draft
+            .clashing_holder(SearchlightAction::LeanLeft, Binding::key(Key::V), |_, _| {
+                true
+            })
+            .map(|row| row.action);
+        let outcome = draft.capture(
+            SearchlightAction::LeanLeft,
+            Slot::Primary,
+            Input::Key(Key::R),
+        );
+
+        assert_eq!(always, Some(SearchlightAction::Reload));
+        assert_eq!(real, Some(SearchlightAction::Reload));
+        assert_eq!(other_input, None, "a free binding never clashes");
+        assert_eq!(
+            outcome,
+            Capture::Conflict {
+                by: SearchlightAction::Reload,
+                slot: Some(Slot::Primary)
+            }
+        );
+    }
+
+    #[test]
+    fn rebinding_onto_a_key_used_in_the_same_state_still_asks() {
+        let mut replaced = draft();
+        let mut cancelled = draft();
+
+        let outcome = replaced.capture(
+            SearchlightAction::LeanLeft,
+            Slot::Primary,
+            Input::Key(Key::R),
+        );
+        let unchanged = replaced.bindings() == defaults();
+        replaced.replace();
+        cancelled.capture(
+            SearchlightAction::LeanLeft,
+            Slot::Primary,
+            Input::Key(Key::R),
+        );
+        cancelled.cancel();
+
+        assert_eq!(
+            outcome,
+            Capture::Conflict {
+                by: SearchlightAction::Reload,
+                slot: Some(Slot::Primary)
+            }
+        );
+        assert!(unchanged, "a pending conflict is a draft no-op");
+        assert_eq!(
+            replaced.slots(SearchlightAction::LeanLeft),
+            [Some(Binding::key(Key::R)), None]
+        );
+        assert!(replaced.is_unbound(SearchlightAction::Reload));
+        assert_eq!(cancelled.bindings(), defaults(), "Cancel keeps both");
     }
 
     #[test]

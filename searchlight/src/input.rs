@@ -6,7 +6,7 @@ use moho_core::prefs::Prefs;
 use moho_input::action_map::{ActionFrame, ActionMap, source_look_per_count};
 use moho_input::bindings::{ActionBindings, Binding};
 use moho_input::key::{Key, MouseButton};
-use moho_input::{Action, LookSettings};
+use moho_input::{Action, ActionState, LookSettings};
 use moho_physics::CharacterCommand;
 use searchlight_rules::prelude::*;
 
@@ -39,8 +39,21 @@ pub enum SearchlightAction {
     Sidearm,
 }
 
+/// The states the prototype's actions act in; one is live at a time.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SearchlightState {
+    /// The world is being played.
+    Playing,
+    /// A container's contents are on screen.
+    Container,
+}
+
+impl ActionState for SearchlightState {
+    const ALL: &'static [Self] = &[Self::Playing, Self::Container];
+}
+
 impl Action for SearchlightAction {
-    type State = ();
+    type State = SearchlightState;
 
     const ALL: &'static [Self] = &[
         SearchlightAction::MoveForward,
@@ -1185,6 +1198,157 @@ mod tests {
                 WEAPON_KEYS.iter().any(|(weapon, ..)| weapon == action),
                 "{action:?}"
             );
+        }
+    }
+
+    const PLAYING: &[SearchlightState] = &[SearchlightState::Playing];
+    const BOTH: &[SearchlightState] = &[SearchlightState::Playing, SearchlightState::Container];
+
+    /// The states each action acts in, written out, not read from `states()`.
+    const STATE_TABLE: [(SearchlightAction, &[SearchlightState]); 21] = [
+        (SearchlightAction::MoveForward, PLAYING),
+        (SearchlightAction::MoveBack, PLAYING),
+        (SearchlightAction::MoveLeft, PLAYING),
+        (SearchlightAction::MoveRight, PLAYING),
+        (SearchlightAction::Jump, PLAYING),
+        (SearchlightAction::Fire, PLAYING),
+        (SearchlightAction::Reload, PLAYING),
+        (SearchlightAction::CheckMagazine, PLAYING),
+        (SearchlightAction::Restart, PLAYING),
+        (SearchlightAction::LeanLeft, PLAYING),
+        (SearchlightAction::LeanRight, PLAYING),
+        (SearchlightAction::Use, PLAYING),
+        (SearchlightAction::Inventory, BOTH),
+        (SearchlightAction::Character, PLAYING),
+        (SearchlightAction::Sprint, PLAYING),
+        (SearchlightAction::Crouch, PLAYING),
+        (SearchlightAction::Prone, PLAYING),
+        (SearchlightAction::Aim, PLAYING),
+        (SearchlightAction::Primary, PLAYING),
+        (SearchlightAction::Secondary, PLAYING),
+        (SearchlightAction::Sidearm, PLAYING),
+    ];
+
+    #[test]
+    fn r_reloads_in_playing_and_does_nothing_in_container() {
+        let mut playing = fresh_map();
+        playing.key(Key::R, true);
+        let _down = playing.end_tick();
+        playing.key(Key::R, false);
+        let tapped = SearchlightCommand::from_frame(&playing.end_tick());
+        let mut container = fresh_map();
+        container.set_state(SearchlightState::Container);
+        container.key(Key::R, true);
+        let mut container_frames = vec![SearchlightCommand::from_frame(&container.end_tick())];
+        container_frames
+            .extend((0..18).map(|_| SearchlightCommand::from_frame(&container.end_tick())));
+        container.key(Key::R, false);
+        container_frames.push(SearchlightCommand::from_frame(&container.end_tick()));
+        let mut tapped_in_container = fresh_map();
+        tapped_in_container.set_state(SearchlightState::Container);
+        tapped_in_container.key(Key::R, true);
+        let _down = tapped_in_container.end_tick();
+        tapped_in_container.key(Key::R, false);
+        container_frames.push(SearchlightCommand::from_frame(
+            &tapped_in_container.end_tick(),
+        ));
+
+        assert!(tapped.reload, "R reloads in play");
+        assert!(
+            container_frames.iter().all(|f| !f.reload && !f.check),
+            "R neither reloads nor checks the magazine over a container: {container_frames:?}"
+        );
+    }
+
+    #[test]
+    fn inventory_rebound_opens_in_both_states() {
+        let saved = BTreeMap::from([("inventory".to_owned(), "Y".to_owned())]);
+        let mut map = build_action_map(load_bindings(&saved, &BTreeMap::new()), &Prefs::default());
+        map.key(Key::Y, true);
+        let in_playing = map.end_tick();
+        map.key(Key::Y, false);
+        let _up = map.end_tick();
+        map.set_state(SearchlightState::Container);
+        map.key(Key::Y, true);
+        let in_container = map.end_tick();
+
+        assert!(in_playing.pressed(SearchlightAction::Inventory));
+        assert!(in_container.pressed(SearchlightAction::Inventory));
+    }
+
+    #[test]
+    fn a_bindings_section_saved_before_states_loads_unchanged() {
+        let saved: [(&str, &str, &[Key]); 21] = [
+            ("move_forward", "A", &[Key::A]),
+            ("move_back", "B", &[Key::B]),
+            ("move_left", "C", &[Key::C]),
+            ("move_right", "D", &[Key::D]),
+            ("jump", "E", &[Key::E]),
+            ("fire", "F", &[Key::F]),
+            ("reload", "G", &[Key::G]),
+            ("check_magazine", "H", &[Key::H]),
+            ("restart", "I", &[Key::I]),
+            ("lean_left", "J", &[Key::J]),
+            ("lean_right", "K", &[Key::K]),
+            ("use", "L", &[Key::L]),
+            ("inventory", "M, N", &[Key::M, Key::N]),
+            ("character", "O", &[Key::O]),
+            ("sprint", "P", &[Key::P]),
+            ("crouch", "Q", &[Key::Q]),
+            ("prone", "R", &[Key::R]),
+            ("aim", "S", &[Key::S]),
+            ("primary", "T", &[Key::T]),
+            ("secondary", "U", &[Key::U]),
+            ("sidearm", "V", &[Key::V]),
+        ];
+        let section: BTreeMap<String, String> = saved
+            .iter()
+            .map(|(name, text, _)| ((*name).to_owned(), (*text).to_owned()))
+            .collect();
+
+        let loaded = load_bindings(&section, &BTreeMap::new());
+
+        for (action, (name, _, keys)) in SearchlightAction::ALL.iter().zip(saved) {
+            let expected: Vec<Binding> = keys.iter().map(|&key| Binding::key(key)).collect();
+            assert_eq!(action.name(), name);
+            assert_eq!(loaded.get(*action), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn each_action_names_the_states_it_acts_in() {
+        for (action, states) in STATE_TABLE {
+            assert_eq!(action.states(), states, "{action:?}");
+        }
+        let two_state: Vec<SearchlightAction> = STATE_TABLE
+            .iter()
+            .filter(|(_, states)| states.len() == 2)
+            .map(|(action, _)| *action)
+            .collect();
+        assert_eq!(two_state, [SearchlightAction::Inventory]);
+        assert_eq!(STATE_TABLE.len(), SearchlightAction::ALL.len());
+    }
+
+    #[test]
+    fn a_new_map_starts_in_playing() {
+        let fresh = fresh_map();
+        let built = build_action_map(
+            load_bindings(&BTreeMap::new(), &BTreeMap::new()),
+            &Prefs::default(),
+        );
+
+        assert_eq!(fresh.state(), SearchlightState::Playing);
+        assert_eq!(built.state(), SearchlightState::Playing);
+    }
+
+    #[test]
+    fn the_engines_live_together_answer_matches_the_table() {
+        for (a, a_states) in STATE_TABLE {
+            for (b, b_states) in STATE_TABLE {
+                let overlap = a_states.iter().any(|state| b_states.contains(state));
+
+                assert_eq!(moho_input::live_together(a, b), overlap, "{a:?} and {b:?}");
+            }
         }
     }
 }
