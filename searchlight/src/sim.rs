@@ -12562,6 +12562,18 @@ mod tests {
     }
 
     #[test]
+    fn a_ray_down_between_the_lying_legs_meets_no_torso() {
+        let sim = prone_on(flat_floor());
+
+        let struck = struck_from_above(&sim, Vec3::new(0.0, 0.0, -0.2));
+
+        assert!(
+            !matches!(struck, Some(SurfaceTag::Player(_))),
+            "the gap between the lying legs: {struck:?}"
+        );
+    }
+
+    #[test]
     fn a_ray_at_a_lying_part_hits_it() {
         let lying = searchlight_rules::pose(searchlight_rules::Stance::Prone);
         let parts = [
