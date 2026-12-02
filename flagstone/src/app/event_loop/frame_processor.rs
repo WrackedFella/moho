@@ -63,6 +63,7 @@ impl FrameProcessor {
         }
 
         let use_kcc = app.is_kcc_walking();
+        let mut pawn_idle = false;
 
         if use_kcc {
             self.update_game_state_fps_kcc(app, dt);
@@ -81,13 +82,16 @@ impl FrameProcessor {
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
             if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
-                self.run_pawn_job(app, dt);
+                pawn_idle = self.run_pawn_job(app, dt);
             }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
         if !use_kcc {
             self.step_physics_bodies(app, dt);
+        }
+        if pawn_idle {
+            Self::settle_idle_pawn(app, dt);
         }
 
         // Clear zoom delta after use
@@ -96,22 +100,23 @@ impl FrameProcessor {
 
     /// Runs the unpossessed pawn's job for one tick: reads its pose from the physics character,
     /// asks the job what to do and applies it through the character controller and the same
-    /// mining action a possessed pawn uses. An idle pawn is not moved at all.
-    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+    /// mining action a possessed pawn uses. Returns whether the pawn is idle this tick, which
+    /// moves it only if it has nothing under it.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) -> bool {
         let Some(state) = app
             .physics
             .player
             .zip(app.physics.world.as_ref())
             .and_then(|(handle, world)| world.character(handle))
         else {
-            return;
+            return false;
         };
         let Some(grid) = app
             .light_system
             .as_ref()
             .map(flagstone_voxel::LightSystem::grid)
         else {
-            return;
+            return false;
         };
         let pose = Pose {
             feet: state.position - glam::Vec3::Y * jobs::EYE_HEIGHT,
@@ -126,24 +131,57 @@ impl FrameProcessor {
             grid,
         );
         match action {
-            JobAction::Wait => {}
-            JobAction::Walk { to } => Self::pawn_walk(app, pose, to, dt),
+            JobAction::Wait => return true,
+            JobAction::Walk { to } => {
+                let walk = jobs::steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                Self::pawn_move(app, &command, dt);
+            }
             JobAction::Dig { block, aim } => Self::pawn_dig(app, pose, block, aim),
+        }
+        false
+    }
+
+    /// Lets an idle pawn fall when the ground under it is gone, as after it digs the block it
+    /// stands on; one standing is not stepped at all. Runs after the physics world's step, so
+    /// the ground it looks for is the current one. A slow, ungrounded pawn is resting on the
+    /// smoothed terrain surface, which `grounded` does not report.
+    fn settle_idle_pawn(app: &mut App, dt: f32) {
+        let Some(state) = app
+            .physics
+            .player
+            .zip(app.physics.world.as_ref())
+            .and_then(|(handle, world)| world.character(handle))
+        else {
+            return;
+        };
+        let feet = state.position - glam::Vec3::Y * jobs::EYE_HEIGHT;
+        let supported = app.physics.world.as_ref().is_some_and(|world| {
+            world
+                .cast_ray(&moho_physics::RayQuery {
+                    origin: feet + glam::Vec3::Y * 0.1,
+                    direction: glam::Vec3::NEG_Y,
+                    max_distance: 0.6,
+                    ignore: None,
+                })
+                .is_some()
+        });
+        let falling = !state.grounded && state.velocity.y < -0.5;
+        if falling || !supported {
+            Self::pawn_move(app, &moho_physics::CharacterCommand::default(), dt);
         }
     }
 
-    /// Moves the pawn one tick toward `to` with the character controller and carries the result
-    /// into the simulation, so possession later resumes where the pawn stands.
-    fn pawn_walk(app: &mut App, pose: Pose, to: glam::Vec3, dt: f32) {
-        let walk = jobs::steer(pose, to);
-        let command = moho_physics::CharacterCommand {
-            forward: walk.forward,
-            yaw_delta: walk.yaw_delta,
-            ..moho_physics::CharacterCommand::default()
-        };
+    /// Moves the pawn one tick with the character controller and carries the result into the
+    /// simulation, so possession later resumes where the pawn stands.
+    fn pawn_move(app: &mut App, command: &moho_physics::CharacterCommand, dt: f32) {
         let Some(moved) = app
             .physics
-            .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+            .move_character(command, &STRATEGY_MOVE_SETTINGS, dt)
         else {
             return;
         };
@@ -184,6 +222,8 @@ impl FrameProcessor {
 
         let Some(outcome) = outcome else {
             tracing::debug!(?block, "Pawn dig found nothing solid in reach");
+            // Retrying the same nearest mark every tick would starve the marks behind it.
+            jobs::pass_over_missed_mark(&mut app.pawn);
             return;
         };
         if let Some(yield_) = outcome.yield_ {
@@ -1742,6 +1782,96 @@ mod tests {
             assert!(!solid(&app, far), "the second block is removed");
             assert_eq!(stock(&app), [(ORE, 2)]);
             assert!(app.colony.marks.iter().next().is_none());
+        }
+
+        /// The y of the pawn's feet.
+        fn feet_y(app: &App) -> f32 {
+            pawn_state(app).position.y - flagstone_game::jobs::EYE_HEIGHT
+        }
+
+        #[test]
+        fn a_pawn_that_dug_the_block_it_stood_on_settles_into_the_hole() {
+            let mut app = colony_app();
+            let under_feet = at(8, FLOOR_TOP - 1, 8);
+            mark(&mut app, under_feet, None);
+
+            tick_until_dug(&mut app, under_feet);
+            for _ in 0..120 {
+                tick(&mut app);
+            }
+
+            let settled = pawn_state(&app).position;
+            assert!(
+                (feet_y(&app) - (FLOOR_TOP - 1) as f32).abs() < 0.5,
+                "feet rest on the floor under the hole, not over it: {}",
+                feet_y(&app)
+            );
+            assert!(
+                (app.simulation.position().y - settled.y).abs() < 1e-3,
+                "the simulation follows the pawn down"
+            );
+            for _ in 0..30 {
+                tick(&mut app);
+            }
+            assert_eq!(pawn_state(&app).position, settled, "it has come to rest");
+        }
+
+        #[test]
+        fn a_pawn_that_dug_the_top_of_a_pillar_it_stood_on_settles_onto_the_next_block() {
+            let mut app = colony_app();
+            let (lower, top) = (at(20, FLOOR_TOP, 20), at(20, FLOOR_TOP + 1, 20));
+            place(&mut app, lower, None);
+            place(&mut app, top, None);
+            let standing = glam::Vec3::new(
+                20.5,
+                (FLOOR_TOP + 2) as f32 + flagstone_game::jobs::EYE_HEIGHT + 0.02,
+                20.5,
+            );
+            app.physics.spawn_player(standing);
+            app.simulation.set_position_yaw_pitch(standing, 0.0, 0.0);
+            app.colony.marks.toggle(top.to_array());
+
+            tick_until_dug(&mut app, top);
+            for _ in 0..120 {
+                tick(&mut app);
+            }
+
+            assert!(
+                (feet_y(&app) - (FLOOR_TOP + 1) as f32).abs() < 0.3,
+                "feet rest on the block left in the pillar, not over it: {}",
+                feet_y(&app)
+            );
+        }
+
+        #[test]
+        fn a_grounded_idle_pawn_with_nothing_marked_is_not_moved() {
+            let mut app = colony_app();
+            for _ in 0..30 {
+                tick(&mut app);
+            }
+            let settled = pawn_state(&app);
+
+            for _ in 0..60 {
+                tick(&mut app);
+            }
+
+            assert_eq!(pawn_state(&app).position, settled.position);
+        }
+
+        #[test]
+        fn a_mark_the_dig_misses_does_not_keep_the_pawn_from_the_next_one() {
+            let mut app = colony_app();
+            // The nearest mark is a cell of air above the floor: the pawn walks up to it, but
+            // its dig, aimed at the cell's nearest face, passes over the floor and finds nothing.
+            let empty = at(12, FLOOR_TOP + 1, 8);
+            let far = at(12, FLOOR_TOP, 14);
+            app.colony.marks.toggle(empty.to_array());
+            mark(&mut app, far, Some(ORE));
+
+            tick_until_dug(&mut app, far);
+
+            assert!(!solid(&app, far), "the second mark is dug");
+            assert_eq!(stock(&app), [(ORE, 1)]);
         }
 
         #[test]

@@ -202,6 +202,12 @@ pub fn end_job(pawn: &mut Pawn, marks: &mut MineMarks) {
     pawn.job = Job::Idle;
 }
 
+/// After a dig that found nothing: the next search for a mark starts past the nearest one, so a
+/// mark the pawn cannot dig does not keep it from the others.
+pub fn pass_over_missed_mark(pawn: &mut Pawn) {
+    pawn.resume_search_from(1);
+}
+
 /// One tick of a pawn on a mine job.
 fn mine_tick(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) -> JobAction {
     let Job::Mine {
