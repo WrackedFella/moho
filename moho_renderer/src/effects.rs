@@ -176,10 +176,12 @@ impl Mark {
 
     fn scale(&self) -> f32 {
         let left = self.style.lifetime.saturating_sub(self.age);
-        if left >= self.style.fade {
+        // A fade longer than the lifetime starts at spawn, not partway down the ramp.
+        let fade = self.style.fade.min(self.style.lifetime);
+        if left >= fade {
             return self.style.size;
         }
-        self.style.size * left.as_secs_f32() / self.style.fade.as_secs_f32()
+        self.style.size * left.as_secs_f32() / fade.as_secs_f32()
     }
 
     fn transform(&self) -> Affine3A {
@@ -1752,6 +1754,80 @@ mod tests {
             prop_assert!(y.dot(unit).abs() < 1e-3);
             prop_assert!(x.cross(y).dot(unit) > 0.0);
             prop_assert!((translation(&mark) - (at + unit * OFFSET)).length() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_mark_fading_longer_than_its_lifetime_starts_full_and_ends_at_the_lifetime() {
+        let mut rig = Rig::new();
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::from_secs(1), Duration::from_secs(3)),
+        );
+
+        let start = rig.frame(EYE);
+        rig.effects.advance(ms(500));
+        let half = rig.frame(EYE);
+        rig.effects.advance(ms(500));
+        let gone = rig.frame(EYE);
+
+        assert_eq!(start.len(), 1);
+        assert_size(&start[0], 0.2);
+        assert_eq!(half.len(), 1);
+        assert_size(&half[0], 0.1);
+        assert!(gone.is_empty());
+    }
+
+    #[test]
+    fn one_step_past_the_lifetime_removes_flash_and_mark_and_later_spawns_draw() {
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::X, 0.0, flash_style(0.4, ms(50)));
+        rig.effects
+            .mark(Vec3::Y, Vec3::Y, 0.0, mark_style(0.2, ms(50), ms(10)));
+
+        rig.effects.advance(Duration::from_secs(3600));
+        let gone = rig.frame(EYE);
+        rig.effects
+            .flash(Vec3::new(5.0, 0.0, 0.0), 0.0, long_flash());
+        let later = rig.frame(EYE);
+
+        assert!(gone.is_empty());
+        assert_eq!(rig.effects.live(), 1);
+        assert_eq!(later.len(), 1);
+        assert_size(&later[0], 0.4);
+    }
+
+    #[test]
+    fn a_flash_one_nanosecond_from_expiry_draws_a_tiny_positive_size() {
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::X, 0.0, flash_style(0.4, ms(50)));
+
+        rig.effects.advance(Duration::from_nanos(49_999_999));
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(drawn.len(), 1);
+        assert!(is_finite(&drawn[0]));
+        let size = x_axis(&drawn[0]).length();
+        assert!(size > 0.0 && size < 1e-6, "size {size}");
+    }
+
+    #[test]
+    fn a_mark_with_a_tiny_normal_is_refused_or_drawn_finite_along_it() {
+        for scale in [1e-20_f32, 1e-30, 1e-38] {
+            let mut rig = Rig::new();
+            rig.effects
+                .mark(Vec3::ZERO, Vec3::new(scale, 0.0, 0.0), 0.0, long_mark());
+
+            let drawn = rig.frame(EYE);
+
+            assert!(drawn.len() <= 1, "scale {scale}");
+            for mark in &drawn {
+                assert!(is_finite(mark), "scale {scale}");
+                assert_size(mark, 0.2);
+                assert_near(z_axis(mark).normalize(), Vec3::X);
+            }
         }
     }
 }
