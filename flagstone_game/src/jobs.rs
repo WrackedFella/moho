@@ -1046,6 +1046,94 @@ mod tests {
     }
 
     #[test]
+    fn exposed_faces_are_the_centres_of_all_six_sides_of_a_lone_block() {
+        let mut grid = VoxelGrid::new(16);
+        let block = cell(3, 4, 5);
+        grid.mutator().place(block, 1, None);
+
+        let faces: Vec<Vec3> = exposed_faces(&grid, block).collect();
+
+        assert_eq!(
+            faces,
+            vec![
+                Vec3::new(4.0, 4.5, 5.5),
+                Vec3::new(3.0, 4.5, 5.5),
+                Vec3::new(3.5, 5.0, 5.5),
+                Vec3::new(3.5, 4.0, 5.5),
+                Vec3::new(3.5, 4.5, 6.0),
+                Vec3::new(3.5, 4.5, 5.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn exposed_faces_leave_out_the_sides_that_border_a_solid_block() {
+        let mut grid = VoxelGrid::new(16);
+        let block = cell(3, 4, 5);
+        for solid in [block, block + BlockPos::X, block + BlockPos::NEG_Y] {
+            grid.mutator().place(solid, 1, None);
+        }
+
+        let faces: Vec<Vec3> = exposed_faces(&grid, block).collect();
+
+        assert_eq!(
+            faces,
+            vec![
+                Vec3::new(3.0, 4.5, 5.5),
+                Vec3::new(3.5, 5.0, 5.5),
+                Vec3::new(3.5, 4.5, 6.0),
+                Vec3::new(3.5, 4.5, 5.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stand_cell_whose_dig_ray_hits_the_floor_is_not_a_goal_but_one_at_the_foot_is() {
+        let (grid, _, mark, _) = cliff_with_the_pawn_on_top();
+        let on_top = cell(9, 3, 8);
+        let at_the_foot = cell(7, 1, 8);
+
+        assert!(is_stand_cell(on_top, mark));
+        assert!(!digs_the_block_from(&grid, on_top, mark));
+        assert!(is_stand_cell(at_the_foot, mark));
+        assert!(digs_the_block_from(&grid, at_the_foot, mark));
+    }
+
+    #[test]
+    fn a_pawn_with_a_clear_line_to_the_mark_still_walks_into_the_column_around_it() {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        let mark = cell(8, 1, 8);
+        marked_ore(&mut grid, &mut marks, mark);
+        let mut pawn = Pawn::default();
+        let far = standing_in(cell(11, 1, 8));
+        assert!(!is_stand_cell(feet_cell(far.feet), mark));
+        assert!(digs_the_block_from(&grid, feet_cell(far.feet), mark));
+
+        let (at, walked, _) = walk_and_dig(&mut pawn, &mut marks, &grid, far);
+
+        assert!(!walked.is_empty(), "the pawn dug from where it stood");
+        assert!((at.feet.x - 8.5).abs() <= 1.0, "dug from {at:?}");
+        assert!((at.feet.z - 8.5).abs() <= 1.0, "dug from {at:?}");
+    }
+
+    #[test]
+    fn marks_on_blocks_already_gone_do_not_use_up_the_attempts_of_a_tick() {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        for x in 3..7 {
+            marks.toggle(cell(x, 1, 3).to_array());
+        }
+        let real = cell(12, 1, 12);
+        marked_ore(&mut grid, &mut marks, real);
+        let mut pawn = Pawn::default();
+
+        tick(&mut pawn, ME, standing_in(cell(2, 1, 2)), &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, real), Mark::ClaimedBy(ME));
+    }
+
+    #[test]
     fn a_mark_seen_only_through_the_pawns_floor_stays_unclaimed_when_there_is_no_way_down() {
         let (grid, mut marks, mark, pose) = cliff_with_the_pawn_on_top();
         let mut pawn = Pawn::default();
