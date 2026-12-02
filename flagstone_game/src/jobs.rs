@@ -24,7 +24,7 @@ pub const ARRIVE_RADIUS: f32 = 0.35;
 pub const STALL_TICKS: u32 = 120;
 
 /// The fastest a pawn turns, in radians per second: one full turn a second.
-pub const TURN_RATE: f32 = std::f32::consts::TAU;
+pub const TURN_RATE: f32 = TAU;
 
 /// The marks one idle pawn tries to route to in a tick; the rest wait for the next.
 const ROUTE_ATTEMPTS_PER_TICK: usize = 4;
@@ -132,17 +132,22 @@ const FACES: [BlockPos; 6] = [
     BlockPos::NEG_Z,
 ];
 
+/// The faces of `block` with air beyond them.
+fn exposed_faces(grid: &VoxelGrid, block: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    FACES
+        .into_iter()
+        .filter(move |&face| !grid.is_solid_at(block + face))
+}
+
 fn has_exposed_face(grid: &VoxelGrid, block: BlockPos) -> bool {
-    FACES.iter().any(|&face| !grid.is_solid_at(block + face))
+    exposed_faces(grid, block).next().is_some()
 }
 
 /// The centre of the exposed face of `block` nearest `eye`.
 fn nearest_exposed_face(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
     let centre = block.as_vec3() + Vec3::splat(0.5);
-    FACES
-        .iter()
-        .filter(|&&face| !grid.is_solid_at(block + face))
-        .map(|&face| centre + face.as_vec3() * 0.5)
+    exposed_faces(grid, block)
+        .map(|face| centre + face.as_vec3() * 0.5)
         .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
 }
 
@@ -215,10 +220,7 @@ pub fn step(
 
     // A mark that is gone, or was cancelled and made again, or now belongs to another pawn,
     // is no longer ours: drop the job without touching a claim that is not ours.
-    let still_ours = marks
-        .iter()
-        .any(|(pos, order)| pos == mark.to_array() && order.claimed_by == Some(id));
-    if !still_ours {
+    if marks.holder(mark.to_array()) != Some(id) {
         return JobAction::Wait;
     }
     let feet = pose.feet();

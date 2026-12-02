@@ -535,7 +535,6 @@ fn spawn_sphere(app: &mut App, pos: glam::Vec3) {
     tracing::info!(pos = ?pos, "Spawned sphere");
 }
 
-/// Compute chunk coordinates from a world-space position.
 /// Tells the world a block was mined: the removal, and every chunk whose mesh it changes.
 fn publish_removal(app: &App, outcome: &flagstone_game::pawn::MineOutcome) {
     let dirty_chunks: Vec<_> = app
@@ -574,6 +573,7 @@ pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::Mi
     });
 }
 
+/// Compute chunk coordinates from a world-space position.
 pub(crate) fn lod_player_chunk(pos: glam::Vec3) -> glam::IVec3 {
     const CHUNK_SIZE: i32 = 16;
     glam::IVec3::new(

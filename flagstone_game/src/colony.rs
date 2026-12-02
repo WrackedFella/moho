@@ -60,6 +60,11 @@ impl MineMarks {
         self.marks.iter().map(|(pos, mark)| (*pos, mark))
     }
 
+    /// The pawn holding the order on `pos`; `None` when the block is unmarked or unclaimed.
+    pub fn holder(&self, pos: [i32; 3]) -> Option<PawnId> {
+        self.marks.get(&pos)?.claimed_by
+    }
+
     /// Takes the order on `pos` for `pawn`. `false` when the block is not marked or another
     /// pawn already holds it; a pawn re-claiming its own mark is not a failure.
     pub fn claim(&mut self, pos: [i32; 3], pawn: PawnId) -> bool {
