@@ -350,6 +350,49 @@ mod tests {
     }
 
     #[test]
+    fn lone_ctrl_conflict_ends_listening_and_later_alt_binds_nothing() {
+        let mut handler = KeybindCaptureHandler::new();
+        let bindings = registry(); // Descend holds Ctrl
+        let mut changed = vec![];
+        handler.start_listening(0);
+
+        let first = handler.capture_modifier_if_listening(1, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+        let release = handler.capture_modifier_if_listening(0, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+        let later = handler.capture_modifier_if_listening(4, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+
+        assert!(first);
+        assert!(!release);
+        assert!(!later);
+        assert!(changed.is_empty());
+        assert!(handler.has_pending_binding());
+        assert_eq!(handler.listening_id(), None);
+    }
+
+    #[test]
+    fn lone_alt_conflict_ends_listening() {
+        let mut handler = KeybindCaptureHandler::new();
+        let mut bindings = registry();
+        bindings.set_binding(StrategyAction::MoveLeft, vec![Binding::key(Key::Alt)]);
+        let mut changed = vec![];
+        handler.start_listening(0);
+
+        let applied = handler.capture_modifier_if_listening(4, &bindings, |action, b| {
+            changed.push((action, b));
+        });
+
+        assert!(applied);
+        assert!(changed.is_empty());
+        assert!(handler.has_pending_binding());
+        assert_eq!(handler.listening_id(), None);
+    }
+
+    #[test]
     fn new_handler_has_no_pending_binding() {
         assert!(!KeybindCaptureHandler::new().has_pending_binding());
     }
