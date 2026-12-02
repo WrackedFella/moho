@@ -902,12 +902,22 @@ impl<A> MenuStack<A> {
         }
     }
 
-    /// Ends a capture in progress without an event.
+    /// Ends a capture in progress without an event, and any mouse grab on a lists screen: the
+    /// release that would have ended it went elsewhere.
     pub fn cancel_capture(&mut self) {
-        if let Some(Layer::Menu(open)) = self.screens.last_mut() {
-            open.capturing = false;
-            open.shell_note = None;
+        match self.screens.last_mut() {
+            Some(Layer::Menu(open)) => {
+                open.capturing = false;
+                open.shell_note = None;
+            }
+            Some(Layer::Lists(open)) => open.end_grab(),
+            None => {}
         }
+    }
+
+    /// Whether the top screen is a lists screen with a row picked up.
+    pub(crate) fn lists_holding(&self) -> bool {
+        matches!(self.screens.last(), Some(Layer::Lists(open)) if open.is_holding())
     }
 
     /// Scrolls the top screen by `rows` rows, keeping a fractional remainder.
@@ -1612,6 +1622,39 @@ mod tests {
             chosen(&mut stack),
             [Act::Quit, Act::Play, Act::Settings, Act::Settings]
         );
+    }
+
+    #[test]
+    fn a_double_press_on_a_menu_screen_acts_as_a_single_press() {
+        let points = [
+            [640.0, ROW_Y[2]],
+            [640.0, ROW_Y[0]],
+            [640.0 + 119.5, ROW_Y[1]],
+            [5.0, 5.0],
+        ];
+        let mut single = stack_of(main_screen());
+        let mut double = stack_of(main_screen());
+        for point in points {
+            single.click(point, SIZE, false);
+            double.click(point, SIZE, true);
+        }
+        let mut single_slider = scrolled_settings_stack();
+        let mut double_slider = scrolled_settings_stack();
+        let slider_y = text_y(&single_slider, EngineSetting::SoundEffectVolume.label());
+        let apply_at = [640.0, text_y(&single_slider, "Apply")];
+        single_slider.click([592.0, slider_y], SIZE, false);
+        double_slider.click([592.0, slider_y], SIZE, true);
+        let dragging = (single_slider.is_dragging(), double_slider.is_dragging());
+        single_slider.click(apply_at, SIZE, false);
+        double_slider.click(apply_at, SIZE, true);
+
+        assert_eq!(
+            chosen(&mut double),
+            chosen(&mut single),
+            "buttons choose the same"
+        );
+        assert_eq!(dragging, (true, true), "a slider press starts a drag");
+        assert_eq!(double_slider.take_events(), single_slider.take_events());
     }
 
     #[test]

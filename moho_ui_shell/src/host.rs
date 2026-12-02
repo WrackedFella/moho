@@ -240,6 +240,9 @@ impl<G, A: Clone> UiShell<G, A> {
         } else if input == Input::Mouse(MouseButton::Left) && !pressed {
             let size = self.window_points();
             self.menu.left_release(self.cursor, size);
+            if !self.menu.lists_holding() {
+                self.last_press = None;
+            }
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
@@ -1082,6 +1085,101 @@ mod tests {
                 at: None,
             }],
             "letting go over the crate places the medkit there"
+        );
+    }
+
+    /// Two 4-wide grids at 1280 by 720, left edges 416 and 672 at 48 points a cell: the pack with
+    /// a rifle 3 cells wide at its top left, the crate with a rope at its top right.
+    fn grids_shell() -> UiShell<Cmd, Choice> {
+        use crate::lists::{GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout, ListRow};
+        let on = |item, at: GridPos, width| ListRow {
+            label: format!("{item:?}"),
+            count: None,
+            tooltip: None,
+            item,
+            actions: vec![],
+            cell: Some(GridCell {
+                at,
+                width,
+                height: 1,
+            }),
+        };
+        let grid = |id, rows| ItemList {
+            id: ListId(id),
+            title: format!("Grid {id}"),
+            layout: ListLayout::Grid { width: 4 },
+            rows,
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                grid(1, vec![on(Choice::Play, GridPos { column: 0, row: 0 }, 3)]),
+                grid(2, vec![on(Choice::Quit, GridPos { column: 3, row: 0 }, 1)]),
+            ],
+            back: None,
+        });
+        shell
+    }
+
+    #[test]
+    fn a_grab_does_not_outlive_a_release_the_console_took() {
+        let left = Input::Mouse(MouseButton::Left);
+        let backtick = Input::Key(Key::Backtick);
+        let mut shell = grids_shell();
+
+        cursor_at(&mut shell, [536.0, 80.0]);
+        shell.route(left, true, false);
+        shell.route(backtick, true, false);
+        let taken = shell.route(left, false, false);
+        shell.route(backtick, true, false);
+        cursor_at(&mut shell, [744.0, 80.0]);
+
+        let marker = shell
+            .menu_mut()
+            .cells([1280.0, 720.0])
+            .into_iter()
+            .find(|cell| cell.label.is_none())
+            .expect("the rifle is still held, so a place marker is drawn");
+        assert_eq!(taken, Routing::Console, "the console took the release");
+        assert_eq!(
+            marker.rect.min[0], 720.0,
+            "the marker is under the pointer's cell, with no grab offset"
+        );
+    }
+
+    #[test]
+    fn a_release_that_placed_an_item_ends_the_double_click_window() {
+        use crate::lists::ListId;
+        use std::time::Duration;
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, PACK_ROW);
+        shell.route_at(left, true, false, start);
+        cursor_at(&mut shell, CRATE_ROW);
+        shell.route_at(left, false, false, ms(50));
+        let placed = shell.menu_mut().take_events();
+        let mut changed = shell.menu_mut().top_lists().cloned().expect("lists");
+        changed.lists[0].rows[0].item = Choice::Quit;
+        shell.menu_mut().set_lists(changed);
+        cursor_at(&mut shell, PACK_ROW);
+        shell.route_at(left, true, false, ms(100));
+
+        assert_eq!(
+            placed,
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }]
+        );
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [],
+            "a press on a different item in the old row is a first press"
         );
     }
 

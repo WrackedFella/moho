@@ -784,6 +784,16 @@ impl<A> OpenLists<A> {
         })
     }
 
+    /// Forgets the grab: the release that would have ended it went elsewhere.
+    pub(crate) fn end_grab(&mut self) {
+        self.grab = None;
+    }
+
+    /// Whether a row is picked up.
+    pub(crate) fn is_holding(&self) -> bool {
+        self.held.is_some()
+    }
+
     /// The list and row index under `point`, if a row is.
     pub(crate) fn row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
         let hit = self.hit(point, size)?;
@@ -5325,6 +5335,22 @@ mod tests {
 
         assert_eq!(placements(&mut stack), []);
         assert_eq!(marked_cells(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_drag_still_places_the_item_after_set_lists_moved_it_to_another_row() {
+        let mut stack = placing_stack();
+        let mut reordered = stack.top_lists().cloned().expect("a lists screen");
+        reordered.lists[0].rows.reverse();
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+        stack.set_lists(reordered);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(2, ListId(10), ListId(20), Some(pos(3, 0)))]
+        );
     }
 
     #[test]
