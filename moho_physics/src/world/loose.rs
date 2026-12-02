@@ -342,8 +342,8 @@ impl PhysicsWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::test_support::{floor_mesh, slab_mesh, slope_mesh, TEST_TAG};
     use crate::world::RayQuery;
-    use crate::world::test_support::{TEST_TAG, floor_mesh, slab_mesh, slope_mesh};
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;
     use rapier3d::prelude::ColliderHandle;
@@ -1698,5 +1698,99 @@ mod tests {
             state.position.y > 0.2 + radius - 0.002 && state.position.z.abs() < 1.0,
             "the capsule is not resting on the box top, {state:?}"
         );
+    }
+
+    #[test]
+    fn a_capsule_in_zero_gravity_keeps_its_velocity_exactly() {
+        let spawn = rolling_capsule(2.0, 1.0);
+        let mut braked = drifting_world();
+        let mut free = drifting_world();
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        run(&mut braked, 60);
+        run(&mut free, 60);
+
+        let (state, unbraked) = (read(&braked, braked_id), read(&free, free_id));
+        assert_eq!(
+            state.linear_velocity.to_array().map(f32::to_bits),
+            spawn.linear_velocity.to_array().map(f32::to_bits),
+            "{state:?}"
+        );
+        assert_eq!(bits(&state), bits(&unbraked), "{state:?} vs {unbraked:?}");
+        assert!(
+            state.position.is_finite() && state.angular_velocity.is_finite(),
+            "{state:?}"
+        );
+    }
+
+    #[test]
+    fn a_sleeping_capsule_is_never_woken_by_the_brake() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_capsule(1.0, 0.04));
+        run(&mut world, 300);
+        let asleep = read(&world, id);
+        assert!(asleep.asleep, "the capsule rests first, {asleep:?}");
+
+        run(&mut world, 120);
+        world.set_rest_slope(0.1);
+        run(&mut world, 60);
+        world.set_rest_slope(0.0);
+        run(&mut world, 60);
+
+        let later = read(&world, id);
+        assert!(later.asleep, "{later:?}");
+        assert_eq!(bits(&later), bits(&asleep), "{later:?} vs {asleep:?}");
+    }
+
+    #[test]
+    fn a_capsule_standing_on_its_end_stops_spinning_without_nan() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let (half_height, radius) = (0.1, 0.04);
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, half_height + radius, 0.0),
+            angular_velocity: Vec3::new(0.0, 5.0, 0.0),
+            ..LooseSpawn::new(capsule(), 0.2)
+        });
+
+        for tick in 1..=120 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(
+                state.linear_velocity.is_finite() && state.angular_velocity.is_finite(),
+                "tick {tick}: non-finite velocity, {state:?}"
+            );
+        }
+
+        let state = read(&world, id);
+        assert!(
+            state.asleep && state.angular_velocity.length() < 0.05,
+            "the standing capsule is still spinning after 2 s, {state:?}"
+        );
+    }
+
+    #[test]
+    fn removing_a_rolling_capsule_leaves_another_rolling_body_untouched() {
+        let far = |x: f32| LooseSpawn {
+            position: Vec3::new(x, 0.04, 0.0),
+            ..rolling_capsule(2.0, 0.04)
+        };
+        let mut with_removed = world_with_floor(&floor_mesh(0.0));
+        let mut alone = world_with_floor(&floor_mesh(0.0));
+        let doomed = with_removed.spawn_loose(&far(-5.0));
+        let kept = with_removed.spawn_loose(&far(5.0));
+        let alone_id = alone.spawn_loose(&far(5.0));
+
+        run(&mut with_removed, 10);
+        with_removed
+            .remove_loose(doomed)
+            .expect("the capsule is alive");
+        run(&mut with_removed, 50);
+        run(&mut alone, 60);
+
+        let (a, b) = (read(&with_removed, kept), read(&alone, alone_id));
+        assert_eq!(bits(&a), bits(&b), "{a:?} vs {b:?}");
+        assert_eq!(with_removed.loose_count(), 1);
     }
 }
