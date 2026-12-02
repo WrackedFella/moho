@@ -4,7 +4,7 @@
 use std::num::NonZeroU32;
 use std::ops::{Add, Mul};
 
-use glam::{Affine3A, Quat, Vec3};
+use glam::{Affine3A, Quat, Vec2, Vec3};
 
 use crate::{Model, ModelNode};
 
@@ -378,7 +378,8 @@ impl ClipPlayer {
 /// alone, so set the pitch each tick from the eye, in that tick's commands.
 ///
 /// It holds the legs, a target per foot and a weight too, set the same way each tick; see
-/// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch, then the feet.
+/// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch and yaw, then the
+/// feet.
 /// Nothing interpolates between ticks: `pose` poses the held tick state only. Presentation
 /// interpolation, when it lands, blends the target points (lerp), the target ups (nlerp) and
 /// the weight beside clip time, never the posed bones, which would let a sole drift off the
@@ -523,8 +524,12 @@ impl Animator {
         self.pitch
     }
 
-    /// Hold the aim yaw, in radians from the legs' facing, until it is set again. Positive turns
-    /// the front toward +X, as `Quat::from_rotation_y` does.
+    /// Hold the aim yaw, in radians from the legs' facing, until it is set again; see
+    /// [`Animator::pose`] for what it does.
+    ///
+    /// Positive turns the front toward +X (the model's left), as `Quat::from_rotation_y` does
+    /// and as Searchlight's own yaw does, so a game passes `view yaw − legs' yaw` unchanged.
+    /// The angle is not wrapped or limited. [`Animator::advance`] leaves it alone.
     ///
     /// # Panics
     /// In debug builds, when `radians` is not finite.
@@ -563,15 +568,25 @@ impl Animator {
     }
 
     /// The base's pose, with the action's clip posing its region if one is running (see
-    /// [`Model::layered_pose`]), then the aim pitch applied.
+    /// [`Model::layered_pose`]), then the aim pitch and yaw applied.
     ///
-    /// The pitch turns each aim-chain node's posed global by `share × pitch` about the model's
-    /// X axis (the character's side axis, whatever the clip does to the pelvis), pivoting on
-    /// the node's own origin, which stays where its already turned parent puts it. Everything
-    /// above the chain moves by one rigid motion whose rotation is `pitch × Σ share`; with
-    /// shares summing to 1 that is the full pitch. Links with a share of exactly 0, a zero
-    /// pitch or an empty chain turn nothing, so the pose is then bit-equal to the unpitched
-    /// one. Sign and axis are as in [`Animator::set_aim_pitch`].
+    /// The pitch turns each aim-chain node's posed global by `pitch_share × pitch` about the
+    /// model's X axis (the character's side axis, whatever the clip does to the pelvis),
+    /// pivoting on the node's own origin, which stays where its already turned parent puts it.
+    /// Everything above the chain moves by one rigid motion whose rotation is
+    /// `pitch × Σ pitch_share`; with shares summing to 1 that is the full pitch. Links with a
+    /// pitch share of exactly 0, a zero pitch or an empty chain turn nothing, so the pose is
+    /// then bit-equal to the unpitched one. Sign and axis are as in [`Animator::set_aim_pitch`].
+    ///
+    /// When any link has a non-zero `yaw_share`, each node's cumulative turn is
+    /// `Ry(Y·yaw) · Rx(−P·pitch) · Ry(−Y·ψ)`, where `Y` and `P` are the yaw and pitch shares
+    /// summed over the links at or above that node and `ψ` is the twist about +Y of the last
+    /// link's clip rotation relative to its rest (base plus upper-body layer, before any turn).
+    /// Everything above the chain turns by that: the clip's twist taken out first, then the
+    /// pitch about the legs' side axis, then the yaw from the legs' facing (the model frame).
+    /// With yaw shares summing to 1 the chest's twist from rest is the aim yaw whatever the
+    /// clip does to the hips. Sign is as in [`Animator::set_aim_yaw`]. With no yaw share
+    /// anywhere the pose is the pitch-only one, bit for bit.
     ///
     /// Then, with legs set, a weight above 0 and a target on a foot, the feet are planted on
     /// the finished globals. The pelvis and everything below it drop by `weight` times the
@@ -590,15 +605,59 @@ impl Animator {
             .action
             .as_ref()
             .map(|action| ((action.player.clip(), action.player.time()), action.region));
-        let pose = model.pose_turned(
-            (self.base.clip(), self.base.time()),
-            action,
-            &self.aim_turns(),
-        );
+        let locals = model.locals((self.base.clip(), self.base.time()), action);
+        let pose = if self.aim.iter().any(|link| link.yaw_share != 0.0) {
+            let turns = self.yaw_turns(model, &locals);
+            model.compose(locals, &turns)
+        } else {
+            model.compose(locals, &self.aim_turns())
+        };
         match &self.feet {
             Some(feet) => feet::plant(model, pose, feet, self.targets, self.weight),
             None => pose,
         }
+    }
+
+    /// One turn per node that has links, from the cumulative shares: the telescoped form of
+    /// the module docs on [`Animator::pose`]. `locals` are the unturned locals.
+    fn yaw_turns(&self, model: &Model, locals: &[Affine3A]) -> Vec<(usize, Quat)> {
+        let nodes = model.nodes();
+        let count = nodes.len();
+        let mut own = vec![(0.0_f32, 0.0_f32, false); count];
+        for link in &self.aim {
+            assert!(
+                link.node < count,
+                "aim link node {} is not a node (count {count})",
+                link.node
+            );
+            let sums = &mut own[link.node];
+            sums.0 += link.yaw_share;
+            sums.1 += link.pitch_share;
+            sums.2 = true;
+        }
+        let last = self.aim.iter().map(|link| link.node).max().unwrap_or(0);
+        let clip = model.compose(locals.to_vec(), &[]);
+        let delta = Quat::from_mat3a(&clip.nodes()[last].matrix3)
+            * Quat::from_mat3a(&nodes[last].rest.matrix3).inverse();
+        let hold = hold_angle(delta);
+        let cumulative = |yaw_sum: f32, pitch_sum: f32| {
+            Quat::from_rotation_y(yaw_sum * self.yaw)
+                * Quat::from_rotation_x(-pitch_sum * self.pitch)
+                * Quat::from_rotation_y(-yaw_sum * hold)
+        };
+        let mut sums = vec![(0.0_f32, 0.0_f32); count];
+        let mut turns = Vec::new();
+        for (index, node) in nodes.iter().enumerate() {
+            let (parent_yaw, parent_pitch) = node.parent.map_or((0.0, 0.0), |p| sums[p]);
+            let (yaw_own, pitch_own, linked) = own[index];
+            sums[index] = (parent_yaw + yaw_own, parent_pitch + pitch_own);
+            if linked {
+                let turn = cumulative(sums[index].0, sums[index].1)
+                    * cumulative(parent_yaw, parent_pitch).inverse();
+                turns.push((index, turn));
+            }
+        }
+        turns
     }
 
     /// One `(node, turn)` per aim link whose angle is not exactly 0.
@@ -614,10 +673,15 @@ impl Animator {
     }
 }
 
-/// The twist about model +Y of `delta`, the clip's rotation relative to rest.
-#[cfg(test)]
-fn hold_angle(_delta: Quat) -> f32 {
-    0.0
+/// The twist about model +Y of `delta`, the clip's rotation relative to rest, the short way
+/// round. A half-turn swing has no twist and gives 0.
+fn hold_angle(delta: Quat) -> f32 {
+    let (w, y) = if delta.w < 0.0 {
+        (-delta.w, -delta.y)
+    } else {
+        (delta.w, delta.y)
+    };
+    2.0 * Vec2::new(w, y).to_angle()
 }
 
 /// The index of `model`'s first clip called `name`.
