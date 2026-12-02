@@ -1198,6 +1198,56 @@ mod tests {
         assert_eq!(empty_once.time(), 0.0);
     }
 
+    #[test]
+    fn a_rest_aligned_chest_under_a_rotated_pelvis_holds_no_twist_at_yaw_zero() {
+        let turned_pelvis = Affine3A::from_rotation_translation(
+            Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+            Vec3::new(0.0, 1.0, 0.0),
+        );
+        let chest_local = Affine3A::from_translation(Vec3::new(0.0, 0.2, 0.0));
+        let nodes = vec![
+            ModelNode {
+                name: None,
+                parent: None,
+                local: turned_pelvis,
+                rest: turned_pelvis,
+            },
+            ModelNode {
+                name: None,
+                parent: Some(0),
+                local: chest_local,
+                rest: turned_pelvis * chest_local,
+            },
+        ];
+        let model = Model::for_tests(nodes, vec![clip("still", Vec::new())]);
+        let mut animator =
+            Animator::new(ClipPlayer::new(&model, "still", Playback::Loop).expect("clip exists"));
+        let plain = animator.pose(&model);
+        animator.set_aim_chain([super::AimLink {
+            node: 1,
+            pitch_share: 0.0,
+            yaw_share: 1.0,
+        }]);
+        animator.set_aim_yaw(0.0);
+
+        let held = animator.pose(&model);
+        animator.set_aim_yaw(0.5);
+        let turned = animator.pose(&model);
+
+        assert!(
+            held.nodes()[1].abs_diff_eq(plain.nodes()[1], 1e-5),
+            "{:?} != {:?}",
+            held.nodes()[1],
+            plain.nodes()[1]
+        );
+        let expected = Quat::from_rotation_y(0.5) * Quat::from_mat3a(&plain.nodes()[1].matrix3);
+        let chest = Quat::from_mat3a(&turned.nodes()[1].matrix3);
+        assert!(
+            chest.abs_diff_eq(expected, 1e-5) || chest.abs_diff_eq(-expected, 1e-5),
+            "{chest:?} != {expected:?}"
+        );
+    }
+
     fn ticks(n: u32) -> Playback {
         Playback::Ticks(NonZeroU32::new(n).expect("n is positive"))
     }
