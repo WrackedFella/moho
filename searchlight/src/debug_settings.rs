@@ -844,6 +844,26 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_ammo_readout_or_colour_coding_that_is_not_a_position_reads_the_defaults() {
+        for stored in ["abc", "-1", "4", "01x"] {
+            let mut prefs = Prefs::default();
+            prefs.set_game_value("ammo_readout", stored).unwrap();
+            let settings = DebugSettings::new(prefs, PathBuf::from("unused.ini"));
+
+            assert_eq!(
+                settings.ammo_readout(),
+                AmmoReadout::CheckPips,
+                "{stored:?}"
+            );
+        }
+        let mut prefs = Prefs::default();
+        prefs.set_game_value("colour_coding", "2").unwrap();
+        let settings = DebugSettings::new(prefs, PathBuf::from("unused.ini"));
+
+        assert!(settings.colour_coding());
+    }
+
+    #[test]
     fn an_unparsable_or_out_of_range_game_value_reads_as_default_or_clamped() {
         let read = |fov: Option<&str>, opacity: Option<&str>| {
             let mut prefs = Prefs::default();

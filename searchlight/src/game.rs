@@ -5114,6 +5114,124 @@ mod tests {
         );
     }
 
+    fn values(pairs: &[(&str, i32)]) -> BTreeMap<String, i32> {
+        pairs
+            .iter()
+            .map(|&(key, value)| (key.to_owned(), value))
+            .collect()
+    }
+
+    #[test]
+    fn applying_unknown_ammo_positions_keeps_the_current_choices_and_still_applies_a_valid_row() {
+        for (readout, colour) in [(9, 5), (-1, 5), (4, -3)] {
+            let mut game = game_reading(AmmoReadout::Counter);
+            let rows = GameRows {
+                colour_coding: false,
+                ..game.game_rows()
+            };
+            game.apply_game_rows(rows);
+
+            game.game_settings_applied(&values(&[
+                ("ammo_readout", readout),
+                ("colour_coding", colour),
+                ("fov", 60),
+            ]));
+
+            let after = game.game_rows();
+            assert_eq!(after.ammo_readout, AmmoReadout::Counter, "{readout}");
+            assert!(!after.colour_coding, "{colour}");
+            assert_eq!(after.fov, 60, "a valid row in the same map applies");
+        }
+    }
+
+    #[test]
+    fn applying_valid_ammo_positions_changes_both_choices() {
+        let mut game = game_reading(AmmoReadout::CheckPips);
+
+        game.game_settings_applied(&values(&[("ammo_readout", 2), ("colour_coding", 1)]));
+
+        let after = game.game_rows();
+        assert_eq!(after.ammo_readout, AmmoReadout::Counter);
+        assert!(!after.colour_coding);
+    }
+
+    #[test]
+    fn a_check_does_not_resurface_after_none_is_applied_and_its_time_runs_out() {
+        let mut game = game_reading(AmmoReadout::CheckPips);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &check);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        let shown = game.ammo_text();
+        let none = GameRows {
+            ammo_readout: AmmoReadout::None,
+            ..game.game_rows()
+        };
+        let pips = GameRows {
+            ammo_readout: AmmoReadout::CheckPips,
+            ..game.game_rows()
+        };
+
+        game.apply_game_rows(none);
+        let while_none = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS);
+        game.apply_game_rows(pips);
+        let after_expiry = game.ammo_text();
+
+        assert!(shown.is_some(), "no check to take away");
+        assert_eq!(while_none, None);
+        assert_eq!(after_expiry, None, "a stale reading came back");
+    }
+
+    #[test]
+    fn a_restart_clears_a_check_reading_at_once() {
+        let mut game = game_reading(AmmoReadout::CheckWords);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &check);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        let showing = game.ammo_text().is_some();
+        game.mode.sim_mut().kill_player();
+        idle_ticks(&mut game, &mut clock, 1);
+        let restart = SearchlightCommand {
+            restart: true,
+            ..SearchlightCommand::default()
+        };
+
+        tick_with(&mut game, &mut clock, &restart);
+
+        assert!(showing, "no reading to take away");
+        assert!(
+            !game.sim().player_body().is_dead(),
+            "the restart did not run"
+        );
+        assert_eq!(game.ammo_text(), None);
+    }
+
+    #[test]
+    fn the_counter_reads_zero_with_an_empty_magazine_and_rounds_again_after_a_reload() {
+        let mut game = game_with_a_full_rig();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let counter = GameRows {
+            ammo_readout: AmmoReadout::Counter,
+            ..game.game_rows()
+        };
+        game.apply_game_rows(counter);
+        let empty = game.ammo_text();
+
+        finish_a_reload(&mut game, &mut clock);
+        let reloaded = game.ammo_text();
+
+        assert_eq!(empty, Some(white("0")));
+        assert_eq!(reloaded, Some(white("29 + 1")));
+    }
+
     #[test]
     fn a_second_check_restarts_the_reading_in_full() {
         let mut game = game_reading(AmmoReadout::CheckPips);
