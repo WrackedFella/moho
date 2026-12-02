@@ -2237,6 +2237,60 @@ fn animators_with_different_look_pitch_are_not_equal() {
 }
 
 #[test]
+fn a_look_only_link_past_the_last_node_panics_only_when_the_look_turns() {
+    let (_dir, model) = load_aimer();
+    let past = model.nodes().len();
+    let link = AimLink {
+        node: past,
+        pitch_share: 0.0,
+        yaw_share: 0.0,
+        look_share: 0.5,
+    };
+    let still = looking(&walker(&model), vec![link], 0.0, 0.0);
+    let turning_look = looking(&walker(&model), vec![link], 0.0, -0.3);
+
+    let pose = still.pose(&model);
+    let caught =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| turning_look.pose(&model)));
+
+    assert_finite(&pose, "a look of 0 turns nothing");
+    let payload = caught.expect_err("a turning look on a missing node panics");
+    let message = payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .expect("the panic carries a message");
+    assert!(
+        message.contains(&format!("turn node {past} is not a node")),
+        "{message}"
+    );
+}
+
+#[test]
+fn look_pitch_in_the_yawed_form_turns_only_the_head() {
+    let (_dir, model) = load_aimer();
+    let walking = advanced(&model, "walk", 45);
+    let chain = looking_links(
+        &model,
+        &[("spine_03", 0.0, 1.0 / 3.0, 0.0), ("head", 0.0, 0.0, 1.0)],
+    );
+    let unlooked = looking(&walking, chain.clone(), 0.0, 0.0).pose(&model);
+    let looked = looking(&walking, chain, 0.0, -0.4).pose(&model);
+
+    assert_nodes_bit_equal(&looked, &unlooked, &lower_body(&model), "legs and pelvis");
+    assert_matrix(
+        rotation_of(&model, &looked, "head"),
+        Quat::from_rotation_x(0.4),
+        "head turns by the look pitch",
+    );
+    assert_matrix(
+        rotation_of(&model, &looked, "neck_01"),
+        Quat::IDENTITY,
+        "neck has no link",
+    );
+}
+
+#[test]
 fn a_link_with_both_shares_turns_by_the_sum_of_aim_and_look() {
     let (_dir, model) = load_aimer();
     let third = 1.0 / 3.0;

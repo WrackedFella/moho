@@ -246,6 +246,25 @@ fn eye_offset_is_turned_by_view_pitch_down_forward_and_down() {
 }
 
 #[test]
+fn a_scaled_root_places_the_pivot_but_does_not_scale_the_offset() {
+    let eye = Eye {
+        pivot: 0,
+        offset: OFFSET,
+    };
+    let nodes = [Affine3A::from_translation(Vec3::new(0.5, 1.0, -1.0))];
+    let root = Affine3A::from_scale_rotation_translation(
+        Vec3::splat(2.0),
+        Quat::IDENTITY,
+        Vec3::new(1.0, 2.0, 3.0),
+    );
+    let turned = view(0.4, 0.2);
+
+    let at = eye.point(&nodes, root, turned);
+
+    assert_near(at, Vec3::new(2.0, 4.0, 1.0) + turned * OFFSET, 1e-5);
+}
+
+#[test]
 #[should_panic(expected = "is not a node")]
 fn pivot_out_of_range_panics() {
     let eye = Eye {
