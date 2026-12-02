@@ -3199,16 +3199,16 @@ impl SearchlightSim {
             .unwrap_or_else(|| panic!("every item a level gives is defined; {item} is not"))
             .kind
             .clone();
+        let given = match &kind {
+            ItemKind::Magazine(spec) => Item::Magazine(Magazine::empty(item.clone(), spec)),
+            ItemKind::Round(spec) => Item::AmmoBox(
+                AmmoBox::new(item.clone(), spec.box_size, spec)
+                    .expect("a round's box size is at least 1 and a full box fits itself"),
+            ),
+            _ => Item::Other(item.clone()),
+        };
         for _ in 0..count.get() {
-            let given = match &kind {
-                ItemKind::Magazine(spec) => Item::Magazine(Magazine::empty(item.clone(), spec)),
-                ItemKind::Round(spec) => Item::AmmoBox(
-                    AmmoBox::new(item.clone(), spec.box_size, spec)
-                        .expect("a round's box size is at least 1 and a full box fits itself"),
-                ),
-                _ => Item::Other(item.clone()),
-            };
-            self.loadout.take_in(given);
+            self.loadout.take_in(given.clone());
         }
         self.outbox.push(Feedback::Given {
             item: item.clone(),
