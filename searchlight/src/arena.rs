@@ -28,7 +28,6 @@ const WAYPOINT_PREFIX: &str = "waypoint_";
 const COVER_PREFIX: &str = "cover_";
 const CONTROL_PREFIX: &str = "control_";
 const MENU_CAMERA_PREFIX: &str = "menu_camera_";
-const CONTROL_ACTION_KEY: &str = "action";
 /// First control mesh id; see [`control_mesh_id`].
 const CONTROL_MESH_BASE: u64 = 3 << 32;
 /// Width, height and depth of a control's post, in metres.
@@ -285,12 +284,11 @@ impl Arena {
             .controls
             .iter()
             .map(|marker| {
-                let action = marker
-                    .properties
-                    .get(CONTROL_ACTION_KEY)
-                    .and_then(|name| ControlAction::parse(name))
-                    .ok_or_else(|| ArenaError::BadControl {
-                        marker: marker.name.clone(),
+                let action =
+                    ControlAction::from_properties(&marker.properties).ok_or_else(|| {
+                        ArenaError::BadControl {
+                            marker: marker.name.clone(),
+                        }
                     })?;
                 Ok(ArenaControl {
                     action,
@@ -1221,6 +1219,109 @@ mod tests {
                 .any(|control| control.action == ControlAction::NextWave),
             "{} controls",
             arena.controls.len()
+        );
+    }
+
+    /// `level` with `properties` set on the marker `name`.
+    fn with_properties(mut level: Level, name: &str, properties: &[(&str, &str)]) -> Level {
+        let marker = level
+            .markers
+            .iter_mut()
+            .find(|marker| marker.name == name)
+            .expect("the level has the marker");
+        for &(key, value) in properties {
+            marker.properties.insert(key.to_owned(), value.to_owned());
+        }
+        level
+    }
+
+    #[test]
+    fn a_give_control_without_item_or_with_count_zero_is_refused() {
+        let bad: [&[(&str, &str)]; 5] = [
+            &[("action", "give")],
+            &[("action", "give"), ("item", "mag_rifle"), ("count", "0")],
+            &[("action", "give"), ("item", "mag_rifle"), ("count", "many")],
+            &[("action", "give"), ("item", "mag_rifle"), ("count", "-2")],
+            &[("action", "give"), ("count", "2")],
+        ];
+
+        let errors: Vec<ArenaError> = bad
+            .iter()
+            .map(|properties| {
+                let level = control_level(&[
+                    ("control_01", Some("next_wave"), Vec3::new(3.0, 0.0, 3.0)),
+                    ("control_02", None, Vec3::new(-3.0, 0.0, 3.0)),
+                ]);
+                refusal(&with_properties(level, "control_02", properties))
+            })
+            .collect();
+
+        for error in &errors {
+            assert!(
+                matches!(error, ArenaError::BadControl { marker } if marker == "control_02"),
+                "{error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_give_control_with_an_item_loads_with_its_count() {
+        let level = control_level(&[
+            ("control_01", None, Vec3::new(3.0, 0.0, 3.0)),
+            ("control_02", None, Vec3::new(-3.0, 0.0, 3.0)),
+        ]);
+        let level = with_properties(
+            level,
+            "control_01",
+            &[("action", "give"), ("item", "mag_rifle")],
+        );
+        let level = with_properties(
+            level,
+            "control_02",
+            &[
+                ("action", "give"),
+                ("item", "round_rifle_ap"),
+                ("count", "2"),
+            ],
+        );
+        let markers = ArenaMarkers::from_level(&level).expect("a valid marker set");
+
+        let arena = Arena::from_level(&level, &markers).expect("both gives are valid");
+
+        let actions: Vec<ControlAction> = arena
+            .controls
+            .iter()
+            .map(|control| control.action.clone())
+            .collect();
+        let give = |item: &str, count: u32| ControlAction::Give {
+            item: ItemId::new(item),
+            count: std::num::NonZeroU32::new(count).expect("positive"),
+        };
+        assert_eq!(actions, [give("mag_rifle", 1), give("round_rifle_ap", 2)]);
+    }
+
+    #[test]
+    fn the_shipped_arena_has_the_three_spawners() {
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+
+        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+
+        let mut gives: Vec<(String, u32)> = arena
+            .controls
+            .iter()
+            .filter_map(|control| match &control.action {
+                ControlAction::Give { item, count } => Some((item.to_string(), count.get())),
+                ControlAction::NextWave => None,
+            })
+            .collect();
+        gives.sort();
+        assert_eq!(
+            gives,
+            [
+                ("mag_rifle".to_owned(), 1),
+                ("round_rifle_ap".to_owned(), 1),
+                ("round_rifle_ball".to_owned(), 1),
+            ]
         );
     }
 

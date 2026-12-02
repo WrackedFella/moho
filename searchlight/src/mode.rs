@@ -145,6 +145,7 @@ impl ArenaMode {
                     .state
                     .call_next(&waves.tuning, self.sim.enemies_alive());
             }
+            ControlAction::Give { .. } => {}
         }
     }
 
@@ -153,7 +154,7 @@ impl ArenaMode {
         self.arena
             .controls
             .get(usize::from(index))
-            .map(|control| control.action)
+            .map(|control| control.action.clone())
     }
 
     pub fn sim(&self) -> &SearchlightSim {
@@ -1210,5 +1211,129 @@ mod tests {
         assert!(!mode.sim().player_body().is_dead());
         assert_eq!(mode.tally(), None);
         assert_eq!(mode.sim().enemy_count(), 0);
+    }
+
+    fn give_of(item: &str, count: u32) -> ControlAction {
+        ControlAction::Give {
+            item: ItemId::new(item),
+            count: std::num::NonZeroU32::new(count).expect("a test count is positive"),
+        }
+    }
+
+    fn spawner_config() -> SimConfig {
+        crate::test_support::with_magazine_def(
+            crate::test_support::with_round_defs(calm_config()),
+            30,
+        )
+    }
+
+    /// A mode with waves and one spawner of `action` where the button stands, in front of the
+    /// player.
+    fn spawner_mode(action: ControlAction) -> ArenaMode {
+        let arena = crate::test_support::arena_with_actions(
+            &[],
+            Vec3::ZERO,
+            &markers(1),
+            &[Vec3::new(0.0, 0.0, 25.0)],
+            &[(button(), action)],
+        );
+        ArenaMode::new(arena, spawner_config(), tuning(1, 2, 100))
+    }
+
+    fn empty_magazine() -> Item {
+        Item::Magazine(Magazine::empty(
+            ItemId::new("test_mag"),
+            &crate::test_support::magazine_spec(30),
+        ))
+    }
+
+    #[test]
+    fn using_each_spawner_adds_its_items_to_the_inventory() {
+        let cases = [
+            (give_of("test_mag", 1), vec![empty_magazine()]),
+            (
+                give_of("test_round", 1),
+                vec![crate::test_support::ammo_box("test_round", 20)],
+            ),
+            (
+                give_of("test_round_ap", 1),
+                vec![crate::test_support::ammo_box("test_round_ap", 20)],
+            ),
+        ];
+
+        for (action, expected) in cases {
+            let mut mode = spawner_mode(action.clone());
+            mode.tick(&idle(), DT);
+            let before = mode.sim().loadout().inventory().to_vec();
+
+            mode.tick(&using(), DT);
+
+            let after = mode.sim().loadout().inventory().to_vec();
+            assert_eq!(before, [], "{action:?}: the inventory starts empty");
+            assert_eq!(after, expected, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn using_a_spawner_reports_what_it_gave() {
+        let mut mode = spawner_mode(give_of("test_round_ap", 2));
+        mode.tick(&idle(), DT);
+        mode.drain_feedback();
+
+        mode.tick(&using(), DT);
+
+        let given: Vec<Feedback> = mode
+            .drain_feedback()
+            .into_iter()
+            .filter(|feedback| matches!(feedback, Feedback::Given { .. }))
+            .collect();
+        assert_eq!(
+            given,
+            [Feedback::Given {
+                item: ItemId::new("test_round_ap"),
+                count: std::num::NonZeroU32::new(2).expect("positive"),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_fourth_use_of_the_magazine_spawner_adds_a_fourth_magazine() {
+        let mut mode = spawner_mode(give_of("test_mag", 1));
+        mode.tick(&idle(), DT);
+        for _ in 0..3 {
+            mode.tick(&using(), DT);
+        }
+        let after_three = mode.sim().loadout().inventory().len();
+
+        mode.tick(&using(), DT);
+
+        assert_eq!(after_three, 3);
+        assert_eq!(
+            mode.sim().loadout().inventory(),
+            [
+                empty_magazine(),
+                empty_magazine(),
+                empty_magazine(),
+                empty_magazine()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_spawner_works_on_a_level_without_waves() {
+        let arena = crate::test_support::arena_with_actions(
+            &[],
+            Vec3::ZERO,
+            &[],
+            &[],
+            &[(button(), give_of("test_mag", 1))],
+        );
+        let mut mode = ArenaMode::without_waves(arena, spawner_config());
+        mode.tick(&idle(), DT);
+
+        mode.tick(&using(), DT);
+
+        assert!(!mode.has_waves());
+        assert_eq!(mode.sim().loadout().inventory(), [empty_magazine()]);
     }
 }

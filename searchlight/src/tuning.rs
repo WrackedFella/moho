@@ -264,6 +264,23 @@ pub fn shipped_with_enemy(
     assemble(roots, kit, Some(enemy_kit))
 }
 
+/// [`shipped_with_enemy`] with the items `gives` that the level hands out defined too, and
+/// every given round's stats checked against the player's barrel and joined to the config's.
+///
+/// # Errors
+///
+/// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming the first of `gives` the
+/// catalogue does not define.
+pub fn shipped_giving(
+    roots: &ContentRoots,
+    kit: &str,
+    enemy_kit: &str,
+    gives: &[ItemId],
+) -> Result<SimConfig, KitLoadError> {
+    let _ = gives;
+    shipped_with_enemy(roots, kit, enemy_kit)
+}
+
 fn assemble(
     roots: &ContentRoots,
     kit: &str,
@@ -648,6 +665,72 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_given_round_joins_the_round_stats_and_carry_definitions() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let ap = ItemId::new("round_rifle_ap");
+        let carried_only =
+            shipped_with_enemy(&roots, crate::kit::START_KIT_ID, crate::kit::ENEMY_KIT_ID)
+                .expect("the shipped tuning loads");
+
+        let config = shipped_giving(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            std::slice::from_ref(&ap),
+        )
+        .expect("the shipped tuning loads with a given round");
+
+        assert!(
+            !carried_only.rounds.contains_key(&ap) && !carried_only.carry.items.contains_key(&ap),
+            "no kit carries the armor-piercing round, so only a give defines it"
+        );
+        assert_eq!(
+            config.rounds.get(&ap),
+            Some(&RoundStats {
+                ballistics: Ballistics {
+                    muzzle_velocity: 960.0,
+                    drag: 0.9,
+                },
+                damage: 40,
+            })
+        );
+        assert!(
+            matches!(
+                config.carry.items.get(&ap).map(|def| &def.kind),
+                Some(ItemKind::Round(_))
+            ),
+            "{:?}",
+            config.carry.items.get(&ap)
+        );
+        assert_eq!(config.rounds.len(), carried_only.rounds.len() + 1);
+    }
+
+    #[test]
+    fn a_give_naming_an_item_the_catalogue_lacks_fails_naming_it() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let gives = [ItemId::new("round_rifle_ap"), ItemId::new("round_missing")];
+
+        let Err(error) = shipped_giving(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &gives,
+        ) else {
+            panic!("a give the catalogue does not define loaded");
+        };
+
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Content(moho_core::content::ContentError::MissingId { id, .. })
+                    if id == "round_missing"
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("round_missing"), "{error}");
     }
 
     #[test]

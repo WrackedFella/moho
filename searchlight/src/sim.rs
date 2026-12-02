@@ -2,6 +2,7 @@
 //! It holds no renderer, audio or UI handle.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use glam::{Quat, Vec2, Vec3};
@@ -312,6 +313,8 @@ pub enum Feedback {
     SearchOpened { body: u16 },
     /// The body went out of view or reach before the search finished.
     SearchCancelled,
+    /// A spawner put `count` of the item `item` in the inventory.
+    Given { item: ItemId, count: NonZeroU32 },
 }
 
 /// A dead enemy's remains lying where it fell, until the run restarts.
@@ -3181,6 +3184,12 @@ impl SearchlightSim {
     /// Feedback produced and not yet drained.
     pub fn pending_feedback(&self) -> &[Feedback] {
         &self.outbox
+    }
+
+    /// Puts `count` of the item `item` in the inventory: empty magazines, full boxes of a
+    /// round, plain items otherwise.
+    pub fn give(&mut self, item: &ItemId, count: NonZeroU32) {
+        let _ = (item, count);
     }
 
     /// Takes all pending feedback, oldest first.
@@ -8546,6 +8555,105 @@ mod tests {
         assert!(sim.player_body().is_dead(), "no restart was asked for");
         assert_eq!(sim.loadout(), &loadout);
         assert_eq!(sim.bodies()[&0], body);
+    }
+
+    fn count(of: u32) -> NonZeroU32 {
+        NonZeroU32::new(of).expect("a test count is positive")
+    }
+
+    fn sim_for_gives(config: SimConfig) -> SearchlightSim {
+        SearchlightSim::start(arena_with(&[], Vec3::ZERO, &[], &[]), config)
+    }
+
+    #[test]
+    fn a_given_magazine_holds_no_rounds() {
+        let config =
+            crate::test_support::with_magazine_def(test_config(rifle_with(30), vec![]), 17);
+        let mut sim = sim_for_gives(config);
+
+        sim.give(&ItemId::new("test_mag"), count(2));
+
+        let empty = Magazine::empty(
+            ItemId::new("test_mag"),
+            &crate::test_support::magazine_spec(17),
+        );
+        assert_eq!(empty.rounds(), 0);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(empty.clone()), Item::Magazine(empty)]
+        );
+    }
+
+    #[test]
+    fn a_given_round_box_holds_box_size_rounds() {
+        let mut config = crate::test_support::with_round_defs(test_config(rifle_with(30), vec![]));
+        config.carry.items.insert(
+            ItemId::new("test_round"),
+            ItemDef {
+                kind: ItemKind::Round(crate::test_support::round_spec("test", 7)),
+                ..crate::test_support::round_def("test", 30)
+            },
+        );
+        let mut sim = sim_for_gives(config);
+
+        sim.give(&ItemId::new("test_round"), count(2));
+
+        let full = Item::AmmoBox(
+            AmmoBox::new(
+                ItemId::new("test_round"),
+                7,
+                &crate::test_support::round_spec("test", 7),
+            )
+            .expect("a full box is a box"),
+        );
+        assert_eq!(sim.loadout().inventory(), [full.clone(), full]);
+    }
+
+    #[test]
+    fn a_given_plain_item_is_one_item_per_count() {
+        let mut sim = sim_for_gives(test_config(rifle_with(30), vec![]));
+
+        sim.give(&ItemId::new("bandage"), count(3));
+
+        let bandage = Item::Other(ItemId::new("bandage"));
+        assert_eq!(
+            sim.loadout().inventory(),
+            [bandage.clone(), bandage.clone(), bandage]
+        );
+    }
+
+    #[test]
+    fn a_give_keeps_what_the_inventory_already_holds_in_front() {
+        let mut config = test_config(rifle_with(30), vec![]);
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Other(ItemId::new("rag"))]);
+        let mut sim = sim_for_gives(config);
+
+        sim.give(&ItemId::new("bandage"), count(1));
+
+        assert_eq!(
+            sim.loadout().inventory(),
+            [
+                Item::Other(ItemId::new("rag")),
+                Item::Other(ItemId::new("bandage"))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_give_reports_what_it_gave() {
+        let mut sim = sim_for_gives(test_config(rifle_with(30), vec![]));
+
+        sim.give(&ItemId::new("bandage"), count(3));
+
+        assert_eq!(
+            sim.drain_feedback(),
+            [Feedback::Given {
+                item: ItemId::new("bandage"),
+                count: count(3)
+            }]
+        );
     }
 
     mod waves {

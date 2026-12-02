@@ -1,5 +1,7 @@
 //! Wording the player reads for rifle state.
 
+use std::num::NonZeroU32;
+
 use glam::Vec3;
 use searchlight_rules::prelude::*;
 
@@ -53,6 +55,7 @@ pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
         | Feedback::Callout { .. }
+        | Feedback::Given { .. }
         | Feedback::PlayerDied => None,
     }
 }
@@ -122,8 +125,16 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
         ControlAction::NextWave => "Next wave",
+        ControlAction::Give { .. } => "Take",
     };
     bracketed(key, what)
+}
+
+/// The prompt for a spawner in reach that gives `count` of `item`, defined as `def`: such as
+/// `[F] Take mag_rifle` for a magazine, `[F] Take 1 round_rifle_ap box` for a round's box.
+pub fn give_prompt(key: &str, item: &ItemId, count: NonZeroU32, def: &ItemDef) -> String {
+    let _ = (item, count, def);
+    bracketed(key, "Take")
 }
 
 /// The steps in a search's progress readout.
@@ -195,6 +206,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::SearchOpened { .. }
         | Feedback::SearchCancelled
         | Feedback::Callout { .. }
+        | Feedback::Given { .. }
         | Feedback::PlayerDied => false,
     }
 }
@@ -378,6 +390,30 @@ mod tests {
         let rig = rig_holding(0, vec![]);
 
         assert_eq!(rig_strip(&rig), []);
+    }
+
+    #[test]
+    fn a_give_prompt_names_the_item_and_count() {
+        use crate::test_support::{magazine_spec, round_def, weighing};
+        let magazine = ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Magazine(magazine_spec(30)),
+            ..weighing(0.0)
+        };
+        let round = round_def("5.56x45", 30);
+        let count = |of: u32| NonZeroU32::new(of).expect("positive");
+        let mag_id = ItemId::new("mag_rifle");
+        let ap_id = ItemId::new("round_rifle_ap");
+
+        let one_magazine = give_prompt("F", &mag_id, count(1), &magazine);
+        let three_magazines = give_prompt("F", &mag_id, count(3), &magazine);
+        let one_box = give_prompt("F", &ap_id, count(1), &round);
+        let unbound = give_prompt("unbound", &ap_id, count(1), &round);
+
+        assert_eq!(one_magazine, "[F] Take mag_rifle");
+        assert_eq!(three_magazines, "[F] Take 3 mag_rifle");
+        assert_eq!(one_box, "[F] Take 1 round_rifle_ap box");
+        assert_eq!(unbound, "[unbound] Take 1 round_rifle_ap box");
     }
 
     #[test]

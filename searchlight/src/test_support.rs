@@ -389,6 +389,47 @@ pub(crate) fn with_round_defs(mut config: SimConfig) -> SimConfig {
     config
 }
 
+/// The magazine section of the `test_mag` item the give tests hand out: `capacity` rounds of the
+/// `test` caliber in the `test` well and slot.
+pub(crate) fn magazine_spec(capacity: u32) -> MagazineSpec {
+    MagazineSpec {
+        well: MagazineWell::new("test"),
+        caliber: Caliber::new("test"),
+        slot: SlotKind::new("test"),
+        capacity,
+    }
+}
+
+/// `config` also defining the item `test_mag` as a magazine of `capacity`.
+pub(crate) fn with_magazine_def(mut config: SimConfig, capacity: u32) -> SimConfig {
+    config.carry.items.insert(
+        ItemId::new("test_mag"),
+        ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Magazine(magazine_spec(capacity)),
+            ..weighing(0.0)
+        },
+    );
+    config
+}
+
+/// Like [`arena_with_controls`], with each control doing the action beside its box.
+pub(crate) fn arena_with_actions(
+    boxes: &[(Vec3, Vec3)],
+    player: Vec3,
+    enemies: &[Vec3],
+    route: &[Vec3],
+    controls: &[((Vec3, Vec3), ControlAction)],
+) -> Arc<Arena> {
+    let posts: Vec<(Vec3, Vec3)> = controls.iter().map(|(post, _)| *post).collect();
+    let mut arena = arena_with_controls(boxes, player, enemies, route, &posts);
+    let built = Arc::get_mut(&mut arena).expect("a freshly built arena has one owner");
+    for (control, (_, action)) in built.controls.iter_mut().zip(controls) {
+        control.action = action.clone();
+    }
+    arena
+}
+
 /// Ticks a search takes in the test config.
 pub(crate) const SEARCH_TICKS: u32 = 6;
 /// How far from the eye a body can be searched in the test config, in metres: the eye is 1.63 m

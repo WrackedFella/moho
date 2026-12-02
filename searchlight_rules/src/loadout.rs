@@ -341,6 +341,11 @@ impl Loadout {
         &self.inventory
     }
 
+    /// Appends `item` to the inventory. Nothing refuses an item for room or weight.
+    pub fn take_in(&mut self, item: Item) {
+        let _ = item;
+    }
+
     /// Moves one item from `from` to `to`, `body` being the dead enemy being looted, if any.
     ///
     /// Nothing refuses a move for weight or room: the inventory and the body take any number
@@ -780,6 +785,23 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn take_in_appends_to_the_inventory_without_refusing_for_room() {
+        let mut loadout = loadout(full("loaded"), &[None]);
+        let first = Item::Magazine(mag_of("first", "rifle", 30, 0));
+        let second = Item::Other(id("bandage"));
+
+        loadout.take_in(first.clone());
+        loadout.take_in(second.clone());
+        for _ in 0..200 {
+            loadout.take_in(second.clone());
+        }
+
+        assert_eq!(loadout.inventory().len(), 202);
+        assert_eq!(loadout.inventory()[..2], [first, second]);
+        assert_eq!(slot_items(&loadout), [None], "the rig slots are untouched");
     }
 
     #[test]
