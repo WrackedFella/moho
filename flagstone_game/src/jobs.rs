@@ -699,6 +699,147 @@ mod tests {
         assert_eq!(claimed_by(&marks, block), None);
     }
 
+    #[test]
+    fn a_step_closer_counts_as_progress_only_beyond_the_progress_step() {
+        let mut guard = StallGuard::default();
+        guard.stalled(1.0);
+
+        guard.stalled(1.0 - PROGRESS_STEP);
+        let (ticks_at_the_step, closest_at_the_step) = (guard.ticks, guard.closest);
+        guard.stalled(1.0 - 2.0 * PROGRESS_STEP);
+
+        assert_eq!(
+            ticks_at_the_step, 1,
+            "a gain of exactly the step is not progress"
+        );
+        assert_eq!(closest_at_the_step, 1.0);
+        assert_eq!(guard.ticks, 0, "a bigger gain is");
+        assert_eq!(guard.closest, 1.0 - 2.0 * PROGRESS_STEP);
+    }
+
+    #[test]
+    fn the_feet_are_the_capsule_half_height_below_the_centre() {
+        let pose = Pose {
+            center: Vec3::new(1.0, 5.0, -2.0),
+            yaw: 0.3,
+        };
+
+        let feet = pose.feet();
+
+        assert!(feet.distance(Vec3::new(1.0, 5.0 - PAWN_HALF_EXTENTS.y, -2.0)) < 1e-6);
+    }
+
+    #[test]
+    fn a_walk_aims_at_the_centre_of_the_waypoint_cell() {
+        let grid = ground();
+        for (mark, waypoint) in [
+            (cell(8, 0, 0), cell(1, 1, 0)),
+            (cell(-6, 0, 0), cell(-1, 1, 0)),
+        ] {
+            let mut marks = marked(&[mark]);
+            let mut pawn = Pawn::default();
+
+            let action = step(ID, &mut pawn, &pose_in(cell(0, 1, 0)), &mut marks, &grid);
+
+            let JobAction::Walk { to } = action else {
+                panic!("not a walk: {action:?}");
+            };
+            let centre = Vec3::new(
+                waypoint.x as f32 + 0.5,
+                waypoint.y as f32,
+                waypoint.z as f32 + 0.5,
+            );
+            assert!(
+                to.distance(centre) < 1e-6,
+                "{to:?} is not the centre {centre:?}"
+            );
+        }
+    }
+
+    fn pawn_at(x: f32, z: f32, yaw: f32) -> Pose {
+        Pose {
+            center: Vec3::new(x, 2.2, z),
+            yaw,
+        }
+    }
+
+    #[test]
+    fn steer_reads_the_target_relative_to_where_the_pawn_stands() {
+        let pose = pawn_at(3.0, 4.0, 0.0);
+
+        let straight_ahead = steer(&pose, Vec3::new(3.0, 1.0, 9.0));
+        let due_east = steer(&pose, Vec3::new(8.0, 1.0, 4.0));
+
+        assert!(straight_ahead.yaw_delta.abs() < 1e-5, "{straight_ahead:?}");
+        assert_eq!(straight_ahead.forward, 1.0);
+        assert!(
+            (due_east.yaw_delta - TICK_TURN).abs() < 1e-5,
+            "{due_east:?}"
+        );
+        assert_eq!(
+            due_east.forward, 0.0,
+            "a quarter turn off is turned to, not walked to"
+        );
+    }
+
+    #[test]
+    fn steer_takes_the_yaw_off_the_heading_not_onto_it() {
+        let pose = pawn_at(0.0, 0.0, 0.5);
+
+        let to_the_left = steer(&pose, Vec3::new(0.0, 1.0, 5.0));
+        let ahead = steer(
+            &pose,
+            Vec3::new(0.5_f32.sin() * 5.0, 1.0, 0.5_f32.cos() * 5.0),
+        );
+
+        assert!(
+            (to_the_left.yaw_delta + TICK_TURN).abs() < 1e-5,
+            "{to_the_left:?}"
+        );
+        assert_eq!(to_the_left.forward, 1.0, "half a radian is inside the cone");
+        assert!(ahead.yaw_delta.abs() < 1e-5, "{ahead:?}");
+    }
+
+    #[test]
+    fn steer_ignores_a_target_inside_the_deadzone_and_not_one_on_its_edge() {
+        let pose = pawn_at(0.0, 0.0, 0.0);
+        let inside = steer(&pose, Vec3::new(0.0, 1.0, HEADING_DEADZONE / 2.0));
+        let on_the_edge = steer(
+            &facing(std::f32::consts::FRAC_PI_2),
+            Vec3::new(HEADING_DEADZONE, 1.0, 0.0),
+        );
+
+        assert_eq!(
+            inside,
+            WalkStep {
+                yaw_delta: 0.0,
+                forward: 0.0
+            }
+        );
+        assert_eq!(
+            on_the_edge.forward, 1.0,
+            "a target at the deadzone's edge has a heading"
+        );
+    }
+
+    #[test]
+    fn a_target_exactly_on_the_walk_cone_edge_is_turned_to_not_walked_to() {
+        let pose = facing(0.0);
+        let near_the_edge = (PI / 3.0).tan().to_bits();
+        let mut on_the_edge = 0;
+
+        for bits in near_the_edge - 300..=near_the_edge + 300 {
+            let to = Vec3::new(f32::from_bits(bits), 1.0, 1.0);
+            let off = (to.x.atan2(to.z) - pose.yaw + PI).rem_euclid(TAU) - PI;
+            if off.abs() == WALK_CONE {
+                on_the_edge += 1;
+                assert_eq!(steer(&pose, to).forward, 0.0, "target at {to:?}");
+            }
+        }
+
+        assert!(on_the_edge > 0, "no target landed exactly on the edge");
+    }
+
     const OTHER: PawnId = PawnId(1);
 
     #[test]

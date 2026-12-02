@@ -125,6 +125,7 @@ pub fn route(
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use std::collections::VecDeque;
     use std::ops::RangeInclusive;
 
     fn cell(x: i32, y: i32, z: i32) -> BlockPos {
@@ -381,6 +382,71 @@ mod tests {
 
             prop_assert!(first.is_some(), "no route from {start} to {goal}");
             prop_assert_eq!(first, second);
+        }
+    }
+
+    #[test]
+    fn a_goal_ten_steps_away_costs_exactly_ten_expansions() {
+        let grid = wide_arena();
+        let goal = cell(10, 1, 0);
+
+        let enough = route(&grid, cell(0, 1, 0), |c| c == goal, goal, 10);
+        let one_short = route(&grid, cell(0, 1, 0), |c| c == goal, goal, 9);
+
+        assert_eq!(
+            enough.map(|r| r.len()),
+            Some(10),
+            "a straight search wastes none"
+        );
+        assert_eq!(one_short, None);
+    }
+
+    const SIDE: i32 = 8;
+
+    /// A flat `SIDE` by `SIDE` field with three-high pillars on `pillars`, pawns standing at `y = 1`.
+    fn field(pillars: &HashSet<(i32, i32)>) -> VoxelGrid {
+        let mut grid = arena(0..=SIDE - 1, 0..=SIDE - 1);
+        for &(x, z) in pillars {
+            for y in 1..=3 {
+                grid.mutator().place(cell(x, y, z), 1, None);
+            }
+        }
+        grid
+    }
+
+    /// The fewest steps from corner to corner by plain breadth-first search.
+    fn fewest_steps(pillars: &HashSet<(i32, i32)>) -> Option<usize> {
+        let goal = (SIDE - 1, SIDE - 1);
+        let mut seen = HashSet::from([(0, 0)]);
+        let mut queue = VecDeque::from([((0, 0), 0)]);
+        while let Some(((x, z), steps)) = queue.pop_front() {
+            if (x, z) == goal {
+                return Some(steps);
+            }
+            for next in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
+                let inside = (0..SIDE).contains(&next.0) && (0..SIDE).contains(&next.1);
+                if inside && !pillars.contains(&next) && seen.insert(next) {
+                    queue.push_back((next, steps + 1));
+                }
+            }
+        }
+        None
+    }
+
+    proptest! {
+        #[test]
+        fn a_route_is_as_short_as_any_walk(
+            pillars in proptest::collection::hash_set((0..SIDE, 0..SIDE), 0..30),
+        ) {
+            let mut pillars = pillars;
+            pillars.remove(&(0, 0));
+            pillars.remove(&(SIDE - 1, SIDE - 1));
+            let grid = field(&pillars);
+            let goal = cell(SIDE - 1, 1, SIDE - 1);
+
+            let found = reach(&grid, cell(0, 1, 0), goal);
+
+            prop_assert_eq!(found.map(|r| r.len()), fewest_steps(&pillars));
         }
     }
 
