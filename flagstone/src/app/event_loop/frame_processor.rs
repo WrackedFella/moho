@@ -436,6 +436,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
+            colony_stock: Vec::new(),
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
@@ -1241,5 +1242,221 @@ mod tests {
             produced == painted_with(vec![(7, 2, 0.25)]),
             "a pickup with 30 of 120 ticks left is drawn at a quarter life"
         );
+    }
+
+    #[test]
+    fn hud_data_carries_the_colony_stock() {
+        let mut stocked = App::headless();
+        stocked.colony.stock.add(3, 2);
+        stocked.colony.stock.add(1, 5);
+        let mut empty = App::headless();
+
+        let produced = produced_strategy_hud(&mut stocked);
+
+        let expected = painted_strategy_hud(flagstone_ui::overlays::HudData {
+            equipped_tool_label: Some("Pickaxe".to_string()),
+            colony_stock: vec![(1, 5), (3, 2)],
+            ..strategy_hud_data(&stocked)
+        });
+        assert!(produced == expected, "not the totals sorted by id");
+        assert!(
+            produced != produced_strategy_hud(&mut empty),
+            "the totals are not drawn"
+        );
+    }
+
+    mod pawn_job {
+        use super::*;
+        use crate::app::dig_fixture::{
+            GROUND_TOP, START_CELL, app_with_marked_block, body, is_solid, strategy_app, tick,
+            ticks_until_gone,
+        };
+        use flagstone_game::jobs::Job;
+        use flagstone_game::pawn::MINE_REACH;
+        use flagstone_voxel::BlockPos;
+
+        const ORE: u32 = 1;
+
+        /// A block on the ground 4 m east of the pawn.
+        fn block_east() -> BlockPos {
+            BlockPos::new(START_CELL.x + 4, GROUND_TOP, START_CELL.z)
+        }
+
+        fn marked(app: &App) -> Vec<[i32; 3]> {
+            app.colony.marks.iter().map(|(pos, _)| pos).collect()
+        }
+
+        #[test]
+        fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
+            let block = block_east();
+            let mut app = app_with_marked_block(block, Some(ORE));
+            let start = body(&app).position;
+
+            let dug_after = ticks_until_gone(&mut app, block);
+
+            assert!(dug_after.is_some(), "the pawn never dug the block");
+            assert_eq!(app.colony.stock.count(ORE), 1);
+            assert_eq!(app.colony.stock.iter().count(), 1, "one resource");
+            assert!(marked(&app).is_empty(), "the marker is gone");
+            assert!(
+                app.pawn.inventory.is_empty(),
+                "a job feeds the colony, not the pawn's own inventory"
+            );
+            assert!(
+                body(&app).position.distance(start) > 2.0,
+                "the pawn walked to the block"
+            );
+        }
+
+        #[test]
+        fn a_plain_block_is_dug_and_the_stock_is_unchanged() {
+            let block = block_east();
+            let mut app = app_with_marked_block(block, None);
+            let start = body(&app).position;
+
+            let dug_after = ticks_until_gone(&mut app, block);
+
+            assert!(dug_after.is_some(), "the pawn never dug the block");
+            assert!(app.colony.stock.is_empty());
+            assert!(marked(&app).is_empty(), "the marker is gone");
+            assert!(
+                body(&app).position.distance(start) > 2.0,
+                "the pawn walked to the block"
+            );
+        }
+
+        #[test]
+        fn the_pawn_crosses_a_one_block_rise_without_leaving_the_ground() {
+            let block = BlockPos::new(START_CELL.x + 7, GROUND_TOP, START_CELL.z);
+            let mut app = strategy_app(|grid| {
+                grid.mutator().fill_region(
+                    BlockPos::new(START_CELL.x + 2, GROUND_TOP, 0),
+                    BlockPos::new(START_CELL.x + 3, GROUND_TOP, 31),
+                    1,
+                );
+                grid.mutator().place(block, 1, Some(ORE));
+            });
+            app.colony.marks.toggle(block.to_array());
+            let spawned = body(&app);
+            let mut first_move = None;
+            let mut highest = f32::MIN;
+            let mut dug = false;
+
+            for ticks in 1..=crate::app::dig_fixture::PATIENCE {
+                tick(&mut app, 1);
+
+                let state = body(&app);
+                highest = highest.max(state.position.y);
+                if first_move.is_none() && state != spawned {
+                    first_move = Some(ticks);
+                }
+                assert!(
+                    first_move.is_none_or(|first| ticks <= first) || state.grounded,
+                    "tick {ticks}: left the ground at {:?}",
+                    state.position
+                );
+                if !is_solid(&app, block) {
+                    dug = true;
+                    break;
+                }
+            }
+
+            assert!(dug, "the pawn never dug the block");
+            assert!(
+                highest > GROUND_TOP as f32 + 1.0 + 1.0,
+                "the pawn never stood on the rise: highest centre {highest}"
+            );
+            assert_eq!(app.colony.stock.count(ORE), 1);
+        }
+
+        #[test]
+        fn the_pawn_digs_within_the_mining_reach() {
+            let block = block_east();
+            let mut app = app_with_marked_block(block, Some(ORE));
+
+            let dug_after = ticks_until_gone(&mut app, block);
+
+            assert!(dug_after.is_some(), "the pawn never dug the block");
+            let eye = body(&app).position;
+            let centre = block.as_vec3() + glam::Vec3::splat(0.5);
+            assert!(
+                eye.distance(centre) <= MINE_REACH,
+                "the eye at {eye} is {} m from the block",
+                eye.distance(centre)
+            );
+        }
+
+        #[test]
+        fn nothing_marked_leaves_the_pawn_where_it_was() {
+            let mut app = strategy_app(|_| {});
+            let before = body(&app);
+            let planned = app.simulation.position();
+
+            tick(&mut app, 60);
+
+            assert_eq!(body(&app), before);
+            assert_eq!(app.simulation.position(), planned);
+            assert_eq!(app.pawn.job, Job::Idle);
+        }
+
+        #[test]
+        fn cancelling_the_mark_stops_the_pawn_and_keeps_the_block() {
+            let block = block_east();
+            let mut app = app_with_marked_block(block, Some(ORE));
+            let start = body(&app).position;
+            let mut walking = false;
+            for _ in 0..120 {
+                tick(&mut app, 1);
+                if body(&app).position.distance(start) > 0.5 {
+                    walking = true;
+                    break;
+                }
+            }
+            assert!(walking, "the pawn never started walking to the block");
+
+            app.colony.marks.toggle(block.to_array());
+            tick(&mut app, 2);
+            let stopped = body(&app).position;
+            tick(&mut app, 60);
+
+            assert!(
+                body(&app).position.distance(stopped) < 1e-4,
+                "the pawn walked on from {stopped} to {}",
+                body(&app).position
+            );
+            assert!(is_solid(&app, block), "the block is not removed");
+            assert!(app.colony.stock.is_empty());
+            assert_eq!(app.pawn.job, Job::Idle);
+        }
+
+        #[test]
+        fn a_possessed_pawn_runs_no_job() {
+            let block = block_east();
+            let mut app = strategy_app(|grid| grid.mutator().place(block, 1, Some(ORE)));
+            app.simulation
+                .set_camera_mode(flagstone_game::controller::CameraMode::FirstPerson);
+            tick(&mut app, 30);
+            let settled = body(&app).position;
+            app.colony.marks.toggle(block.to_array());
+
+            tick(&mut app, 120);
+
+            assert!(
+                body(&app).position.distance(settled) < 1e-3,
+                "the possessed pawn walked from {settled} to {}",
+                body(&app).position
+            );
+            assert!(is_solid(&app, block), "the block is not dug");
+            assert_eq!(
+                app.colony
+                    .marks
+                    .iter()
+                    .map(|(_, mark)| mark.claimed_by)
+                    .collect::<Vec<_>>(),
+                [None],
+                "no job claimed the mark"
+            );
+            assert_eq!(app.pawn.job, Job::Idle);
+        }
     }
 }

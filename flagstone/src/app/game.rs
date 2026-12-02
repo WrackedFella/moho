@@ -4269,4 +4269,41 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::dig_fixture::{
+            GROUND_TOP, START_CELL, app_with_marked_block, body, ticks_until_gone,
+        };
+        let block = flagstone_voxel::BlockPos::new(START_CELL.x + 4, GROUND_TOP, START_CELL.z);
+        let mut app = app_with_marked_block(block, Some(1));
+        let start = app.simulation.position();
+        assert!(
+            ticks_until_gone(&mut app, block).is_some(),
+            "the pawn never dug the block"
+        );
+        let stood = app.simulation.position();
+        assert!(
+            stood.distance(start) > 2.0,
+            "the pawn walked from {start} to {stood}"
+        );
+
+        tap_possess(&mut app);
+        step_once(&mut app);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let possessed = app.simulation.position();
+        assert!(
+            (possessed.x - stood.x).abs() < 0.01 && (possessed.z - stood.z).abs() < 0.01,
+            "possession starts at {possessed}, not where the pawn stood, {stood}"
+        );
+        assert!(
+            (possessed.y - stood.y).abs() < 0.1,
+            "possession starts at {possessed}, not where the pawn stood, {stood}"
+        );
+        assert!(
+            body(&app).position.distance(possessed) < 0.01,
+            "the character and the view agree"
+        );
+    }
 }

@@ -277,6 +277,12 @@ impl EventProcessor {
         }
     }
 
+    /// Publish what a pawn's dig changed: the removal of the block, the chunks it dirties and
+    /// the dig cue at the block's centre.
+    pub fn publish_pawn_dig(&self, _app: &mut App, _outcome: &flagstone_game::pawn::MineOutcome) {
+        todo!("EventProcessor::publish_pawn_dig")
+    }
+
     /// Check and propagate generation cancellation from UI
     pub fn check_generation_cancel(&self, app: &mut App) {
         if let Some(ui_adapter) = &app.ui_adapter
@@ -1720,5 +1726,112 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        use std::sync::{Arc, Mutex};
+        let mut app = App::headless();
+        // Local x 0 of chunk (1, 4, 0): its removal also dirties the negative-x neighbour.
+        let block = flagstone_voxel::BlockPos::new(16, 70, 3);
+        app.light_system
+            .as_mut()
+            .expect("App starts with a light system")
+            .grid_mut()
+            .mutator()
+            .place(block, 1, Some(7));
+        let removed = Arc::new(Mutex::new(Vec::new()));
+        let dirty = Arc::new(Mutex::new(HashSet::new()));
+        let removed_sink = Arc::clone(&removed);
+        let dirty_sink = Arc::clone(&dirty);
+        app.event_bus.subscribe(move |e: &WorldEvent| match e {
+            WorldEvent::BlockRemoved {
+                position,
+                old_material_id,
+                ..
+            } => removed_sink
+                .lock()
+                .unwrap()
+                .push((*position, *old_material_id)),
+            WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                dirty_sink.lock().unwrap().insert(*chunk_pos);
+            }
+            _ => {}
+        });
+        let cues = Arc::new(Mutex::new(Vec::new()));
+        let cue_sink = Arc::clone(&cues);
+        app.event_bus.subscribe(move |e: &AudioEvent| {
+            if let AudioEvent::PlaySoundAt {
+                path,
+                volume,
+                position,
+            } = e
+            {
+                cue_sink
+                    .lock()
+                    .unwrap()
+                    .push((path.clone(), *volume, *position));
+            }
+        });
+        let outcome = flagstone_game::pawn::MineOutcome {
+            block_pos: block,
+            old_material_id: 1,
+            distance: 3.0,
+            yield_: Some(flagstone_game::inventory::ResourceYield {
+                resource_id: 7,
+                amount: 1,
+            }),
+        };
+
+        EventProcessor::new().publish_pawn_dig(&mut app, &outcome);
+        app.event_bus.process_deferred();
+
+        assert_eq!(*removed.lock().unwrap(), vec![(block, 1)]);
+        let expected: HashSet<glam::IVec3> = [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
+            .into_iter()
+            .collect();
+        assert_eq!(*dirty.lock().unwrap(), expected, "the chunks that remesh");
+        let cues = cues.lock().unwrap();
+        assert_eq!(cues.len(), 1, "one dig cue: {cues:?}");
+        assert_eq!(std::path::Path::new(&cues[0].0), dig_asset_path().as_path());
+        assert!(cues[0].1 > 0.0, "audible: {cues:?}");
+        assert_eq!(cues[0].2, glam::Vec3::new(16.5, 70.5, 3.5), "at the block");
+    }
+
+    #[test]
+    fn a_pawn_dig_of_a_plain_block_plays_the_cue_too() {
+        let mut app = App::headless();
+        let block = flagstone_voxel::BlockPos::new(4, 70, 3);
+        let cues = std::sync::Arc::new(std::sync::Mutex::new(0));
+        let sink = std::sync::Arc::clone(&cues);
+        app.event_bus.subscribe(move |e: &AudioEvent| {
+            if matches!(e, AudioEvent::PlaySoundAt { .. }) {
+                *sink.lock().unwrap() += 1;
+            }
+        });
+        let outcome = flagstone_game::pawn::MineOutcome {
+            block_pos: block,
+            old_material_id: 1,
+            distance: 3.0,
+            yield_: None,
+        };
+
+        EventProcessor::new().publish_pawn_dig(&mut app, &outcome);
+        app.event_bus.process_deferred();
+
+        assert_eq!(*cues.lock().unwrap(), 1, "mining a marked block has a cue");
     }
 }
