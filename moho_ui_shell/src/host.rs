@@ -954,7 +954,7 @@ mod tests {
         assert_eq!(after_release, 3.0, "a released button no longer drags");
     }
 
-    /// A lists screen of two rows lists, the pack (list 1) and the crate (list 2), side by side at
+    /// A lists screen of two lists, the pack (list 1) and the crate (list 2), side by side at
     /// 1280 by 720: each list's first row is under `PACK_ROW` and `CRATE_ROW`. The pack's medkit,
     /// item `Play`, offers Use (`Settings`) then Drop (`Quit`), both needing nothing else.
     fn lists_shell() -> UiShell<Cmd, Choice> {
