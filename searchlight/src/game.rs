@@ -2753,7 +2753,9 @@ impl Game for SearchlightGame {
             if hud::shows_strip(&feedback) {
                 self.strip_ticks_left = STRIP_FADE_TICKS;
             }
-            if let Feedback::MagazineCheck(reading) = feedback {
+            if let Feedback::MagazineCheck(reading) = feedback
+                && self.ammo_readout.shows_checks()
+            {
                 self.check = Some((reading, CHECK_SHOW_TICKS));
             }
             self.stage.react(&feedback, ctx.audio());
@@ -5178,6 +5180,37 @@ mod tests {
         assert!(shown.is_some(), "no check to take away");
         assert_eq!(while_none, None);
         assert_eq!(after_expiry, None, "a stale reading came back");
+    }
+
+    #[test]
+    fn a_check_taken_under_none_or_counter_does_not_show_after_a_check_style_is_chosen() {
+        for taken_under in [AmmoReadout::None, AmmoReadout::Counter] {
+            let mut game = game_reading(taken_under);
+            let mut clock = GameClock::new(0.0, 1.0, 1.0);
+            let check = SearchlightCommand {
+                check: true,
+                ..SearchlightCommand::default()
+            };
+            tick_with(&mut game, &mut clock, &check);
+            draw_frame(&mut game, &mut SettingsRenderer::default());
+            let pips = GameRows {
+                ammo_readout: AmmoReadout::CheckPips,
+                ..game.game_rows()
+            };
+
+            game.apply_game_rows(pips);
+            let after_choosing = game.ammo_text();
+            tick_with(&mut game, &mut clock, &check);
+            draw_frame(&mut game, &mut SettingsRenderer::default());
+            let after_a_new_check = game.ammo_text();
+
+            assert_eq!(after_choosing, None, "{taken_under:?}");
+            assert_eq!(
+                after_a_new_check.map(|shown| shown.text).as_deref(),
+                Some("●●●○○○ +"),
+                "{taken_under:?}"
+            );
+        }
     }
 
     #[test]

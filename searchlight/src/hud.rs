@@ -42,6 +42,11 @@ impl AmmoReadout {
         i32::try_from(index).expect("ALL has a handful of choices")
     }
 
+    /// Whether a magazine check shows a reading under this choice.
+    pub fn shows_checks(self) -> bool {
+        matches!(self, AmmoReadout::CheckPips | AmmoReadout::CheckWords)
+    }
+
     /// The name the Ammo readout row shows for this choice.
     pub fn label(self) -> &'static str {
         match self {
@@ -94,15 +99,17 @@ pub fn check_text(
     })
 }
 
-/// The always-on counter: rounds in the magazine, then `+ 1` for a chambered round. It is
-/// always white.
+/// The always-on counter: rounds in the magazine (`X` with no magazine), then `+ 1` for a
+/// chambered round. It is always white.
 pub fn counter_text(reading: MagazineReading) -> AmmoText {
-    let rounds = reading.rounds().unwrap_or(0);
+    let rounds = reading
+        .rounds()
+        .map_or_else(|| "X".to_owned(), |rounds| rounds.to_string());
     AmmoText {
         text: if reading.chambered() {
             format!("{rounds} + 1")
         } else {
-            rounds.to_string()
+            rounds
         },
         colour: ReadoutColour::White,
     }
@@ -619,6 +626,16 @@ mod tests {
         assert_eq!(counter.colour, ReadoutColour::White);
         assert_eq!(counter_text(reading(13, false)).text, "13");
         assert_eq!(counter_text(reading(0, true)).text, "0 + 1");
+    }
+
+    #[test]
+    fn the_counter_with_no_magazine_reads_x_and_not_zero() {
+        let bare = counter_text(MagazineReading::of(None, false));
+        let chambered = counter_text(MagazineReading::of(None, true));
+
+        assert_eq!(bare.text, "X");
+        assert_eq!(chambered.text, "X + 1");
+        assert_eq!(chambered.colour, ReadoutColour::White);
     }
 
     #[test]
