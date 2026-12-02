@@ -123,18 +123,22 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 /// The prompt for a control in reach: the `key` that uses it and what it does, such as
 /// `[F] Next wave`. A `key` of `unbound` says the action has no key.
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
-    let what = match action {
-        ControlAction::NextWave => "Next wave",
-        ControlAction::Give { .. } => "Take",
-    };
-    bracketed(key, what)
+    match action {
+        ControlAction::NextWave => bracketed(key, "Next wave"),
+        ControlAction::Give { item, .. } => bracketed(key, &format!("Take {item}")),
+    }
 }
 
 /// The prompt for a spawner in reach that gives `count` of `item`, defined as `def`: such as
 /// `[F] Take mag_rifle` for a magazine, `[F] Take 1 round_rifle_ap box` for a round's box.
+/// Item ids stand in for names until items have display names.
 pub fn give_prompt(key: &str, item: &ItemId, count: NonZeroU32, def: &ItemDef) -> String {
-    let _ = (item, count, def);
-    bracketed(key, "Take")
+    let what = match (&def.kind, count.get()) {
+        (ItemKind::Round(_), boxes) => format!("Take {boxes} {item} box"),
+        (_, 1) => format!("Take {item}"),
+        (_, items) => format!("Take {items} {item}"),
+    };
+    bracketed(key, &what)
 }
 
 /// The steps in a search's progress readout.

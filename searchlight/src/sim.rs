@@ -3188,8 +3188,34 @@ impl SearchlightSim {
 
     /// Puts `count` of the item `item` in the inventory: empty magazines, full boxes of a
     /// round, plain items otherwise.
+    ///
+    /// # Panics
+    /// If the carry config has no definition of `item`: the launch defines everything a level
+    /// hands out.
     pub fn give(&mut self, item: &ItemId, count: NonZeroU32) {
-        let _ = (item, count);
+        let def = self
+            .config()
+            .carry
+            .items
+            .get(item)
+            .unwrap_or_else(|| panic!("every item a level gives is defined; {item} is not"));
+        let made: Vec<Item> = (0..count.get())
+            .map(|_| match &def.kind {
+                ItemKind::Magazine(spec) => Item::Magazine(Magazine::empty(item.clone(), spec)),
+                ItemKind::Round(spec) => Item::AmmoBox(
+                    AmmoBox::new(item.clone(), spec.box_size, spec)
+                        .expect("a full box of a round type is a valid box"),
+                ),
+                _ => Item::Other(item.clone()),
+            })
+            .collect();
+        for made in made {
+            self.loadout.take_in(made);
+        }
+        self.outbox.push(Feedback::Given {
+            item: item.clone(),
+            count,
+        });
     }
 
     /// Takes all pending feedback, oldest first.

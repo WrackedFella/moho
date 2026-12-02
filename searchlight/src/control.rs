@@ -18,10 +18,23 @@ impl ControlAction {
     /// The action a marker's properties name, or `None` when `action` is missing or names none
     /// on the list, or a give has no `item` or a `count` that is not a positive whole number.
     pub fn from_properties(properties: &BTreeMap<String, String>) -> Option<Self> {
-        properties.get("action").and_then(|name| Self::parse(name))
+        let name = properties.get("action")?;
+        if name != "give" {
+            return Self::parse(name);
+        }
+        let item = properties.get("item")?;
+        let count = match properties.get("count") {
+            None => NonZeroU32::MIN,
+            Some(text) => text.parse::<NonZeroU32>().ok()?,
+        };
+        Some(Self::Give {
+            item: ItemId::new(item.as_str()),
+            count,
+        })
     }
 
-    /// The action a marker's `action` value names, or `None` when it names none on the list.
+    /// The action without parameters that a marker's `action` value names, or `None` when it
+    /// names none on the list.
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "next_wave" => Some(Self::NextWave),

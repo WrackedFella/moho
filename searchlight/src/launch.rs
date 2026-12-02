@@ -9,12 +9,12 @@ use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
 use moho_core::content::ContentRoots;
 use moho_core::install::{Install, InstallError};
-use searchlight_rules::CalloutKind;
+use searchlight_rules::{CalloutKind, ItemId};
 
 use crate::kit::{ENEMY_KIT_ID, START_KIT_ID};
 use crate::levels::LevelChoice;
 use crate::sim::SimConfig;
-use crate::tuning::shipped_with_enemy;
+use crate::tuning::shipped_giving;
 use crate::{SHIPPED_FOLDERS, checkout_root, mods_dir};
 
 /// The launch arguments after the program name.
@@ -96,8 +96,21 @@ pub fn resolve_callouts(assets: &AssetRoots) -> Result<Vec<(CalloutKind, PathBuf
 /// # Errors
 /// The content or kit load failure.
 pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<dyn StdError>> {
+    load_start_kit_giving(content, mods, &[])
+}
+
+/// [`load_start_kit`] with the items `gives` that the level hands out defined too, and their
+/// round stats checked against the player's barrel.
+///
+/// # Errors
+/// As [`load_start_kit`]; the content error naming a give the catalogue does not define.
+pub fn load_start_kit_giving(
+    content: &Path,
+    mods: &[String],
+    gives: &[ItemId],
+) -> Result<SimConfig, Box<dyn StdError>> {
     let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
-    Ok(shipped_with_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)?)
+    Ok(shipped_giving(&roots, START_KIT_ID, ENEMY_KIT_ID, gives)?)
 }
 
 /// The player's body, the rifle and its magazine, each from the highest asset folder holding it,

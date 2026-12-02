@@ -343,7 +343,7 @@ impl Loadout {
 
     /// Appends `item` to the inventory. Nothing refuses an item for room or weight.
     pub fn take_in(&mut self, item: Item) {
-        let _ = item;
+        self.inventory.push(item);
     }
 
     /// Moves one item from `from` to `to`, `body` being the dead enemy being looted, if any.

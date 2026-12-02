@@ -271,7 +271,8 @@ impl Arena {
     /// empty navmesh ([`Arena::nav_fallback`]).
     ///
     /// # Errors
-    /// [`ArenaError::BadControl`] naming a control marker with no `action` on the list;
+    /// [`ArenaError::BadControl`] naming a control marker with no valid `action`: none, one off
+    /// the list, or a give with no `item` or a `count` that is not a positive whole number;
     /// [`ArenaError::Nav`] when the walkable area cannot be built and there are enemy spawns;
     /// [`ArenaError::NoReachableWaypoint`] when there are enemy spawns but no waypoint is
     /// reachable from any of them. A waypoint no enemy spawn reaches is dropped
@@ -342,6 +343,19 @@ impl Arena {
             controls,
             menu_cameras: markers.menu_cameras(),
         })
+    }
+
+    /// The items the level's spawners hand out, each once, in id order.
+    pub fn give_ids(&self) -> Vec<ItemId> {
+        let ids: std::collections::BTreeSet<&ItemId> = self
+            .controls
+            .iter()
+            .filter_map(|control| match &control.action {
+                ControlAction::Give { item, .. } => Some(item),
+                ControlAction::NextWave => None,
+            })
+            .collect();
+        ids.into_iter().cloned().collect()
     }
 
     /// The box a round may fly in: every mesh vertex, grown by [`FLIGHT_MARGIN`].
