@@ -5,7 +5,7 @@
 use crate::App;
 use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk, publish_pawn_dig};
 use crate::app::input_state::Designation;
-use flagstone_game::jobs::{self, Job, JobAction, Pose};
+use flagstone_game::jobs::{self, JobAction, Pose};
 use flagstone_game::pawn::MINE_REACH;
 use flagstone_game::selection::{PAWN_HALF_EXTENTS, PLAYER_PAWN};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,6 +36,22 @@ const STRATEGY_MOVE_SETTINGS: moho_physics::MoveSettings = moho_physics::MoveSet
     prone_ticks: 0,
     lean_ticks: 0,
 };
+
+/// Clears the vertical velocity of a grounded walker before it steps. Climbing a slope gives
+/// it a rise that it carries past the crest, so it would leave the ground; with no rise asked,
+/// the step lowers it onto the top instead.
+fn keep_to_ground(
+    world: &mut moho_physics::PhysicsWorld,
+    player: moho_physics::CharacterHandle,
+    body: &moho_physics::CharacterState,
+) {
+    world
+        .queue_effect(
+            player,
+            moho_physics::CharacterEffect::SetVelocity(body.velocity.with_y(0.0)),
+        )
+        .expect("the player handle belongs to the current world");
+}
 
 /// Handles frame timing and game state updates
 pub struct FrameProcessor;
@@ -97,13 +113,10 @@ impl FrameProcessor {
     /// Runs the player pawn's job for one tick in the strategy view: the pawn walks and digs
     /// through the same character step and mining action it has when possessed.
     fn run_pawn_job(&self, app: &mut App, dt: f32) {
-        let Some(body) = app
-            .physics
-            .world
-            .as_ref()
-            .zip(app.physics.player)
-            .and_then(|(world, player)| world.character(player))
-        else {
+        let (Some(world), Some(player)) = (app.physics.world.as_mut(), app.physics.player) else {
+            return;
+        };
+        let Some(body) = world.character(player) else {
             return;
         };
         let Some(light_system) = app.light_system.as_mut() else {
@@ -130,19 +143,8 @@ impl FrameProcessor {
                     yaw_delta: walk.yaw_delta,
                     ..moho_physics::CharacterCommand::default()
                 };
-                if let (true, Some(world), Some(player)) = (
-                    body.grounded,
-                    app.physics.world.as_mut(),
-                    app.physics.player,
-                ) {
-                    // A walker climbing a slope carries its rise past the crest and would
-                    // leave the ground; with no rise asked, the step lowers it onto the top.
-                    world
-                        .queue_effect(
-                            player,
-                            moho_physics::CharacterEffect::SetVelocity(body.velocity.with_y(0.0)),
-                        )
-                        .expect("the player handle belongs to the current world");
+                if body.grounded {
+                    keep_to_ground(world, player, &body);
                 }
                 if let Some(state) =
                     app.physics
@@ -160,8 +162,7 @@ impl FrameProcessor {
                     MINE_REACH,
                 );
                 // The dig ends the job; a mark whose block was not the one removed stays, free.
-                app.colony.marks.release(block.to_array());
-                app.pawn.job = Job::Idle;
+                jobs::finish(&mut app.pawn, &mut app.colony.marks, block);
                 if let Some(outcome) = outcome {
                     if let Some(yielded) = outcome.yield_ {
                         app.colony.deposit(yielded);

@@ -22,6 +22,12 @@ pub const STALL_TICKS: u32 = 120;
 /// The fastest a pawn turns, in radians per second: one full turn a second.
 pub const TURN_RATE: f32 = std::f32::consts::TAU;
 
+/// How much closer, in metres, a pawn must come to a waypoint to count as making progress.
+const PROGRESS: f32 = 0.001;
+
+/// How far off its heading a pawn may be and still walk rather than turn in place.
+const WALK_CONE: f32 = PI / 3.0;
+
 /// Whether a pawn is making progress toward its current waypoint.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StallGuard {
@@ -152,16 +158,20 @@ fn claim_nearest(
     grid: &VoxelGrid,
 ) -> JobAction {
     let start = routing::feet_cell(pose.feet);
-    let mut candidates: Vec<BlockPos> = marks
-        .unclaimed()
-        .map(BlockPos::from)
-        .filter(|&block| exposed_faces(grid, block).next().is_some())
-        .collect();
-    // A stable sort keeps key order among marks at the same distance.
-    // In `f64`: squared distances between cells at the ends of the range overflow integers.
-    let distance = |block: BlockPos| block.as_dvec3().distance_squared(start.as_dvec3());
-    candidates.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-    for block in candidates.into_iter().take(ROUTE_ATTEMPTS) {
+    let mut candidates: Vec<BlockPos> = marks.unclaimed().map(BlockPos::from).collect();
+    // A stable sort keeps key order among marks at the same distance. The distance is squared
+    // in `f64`, since integers overflow between cells at the ends of the coordinate range; the
+    // bits of a non-negative float order as the float does.
+    candidates.sort_by_cached_key(|&block| {
+        block
+            .as_dvec3()
+            .distance_squared(start.as_dvec3())
+            .to_bits()
+    });
+    let exposed = candidates
+        .into_iter()
+        .filter(|&block| exposed_faces(grid, block).next().is_some());
+    for block in exposed.take(ROUTE_ATTEMPTS) {
         let Some(route) = routing::route(
             grid,
             start,
@@ -186,10 +196,16 @@ fn claim_nearest(
     JobAction::Wait
 }
 
-/// Frees the claim on `mark` and returns the pawn to idling.
-fn release(pawn: &mut Pawn, marks: &mut MineMarks, mark: BlockPos) -> JobAction {
+/// Ends a pawn's job on `mark`: frees the claim and returns the pawn to idling. The mark stays
+/// if its block does.
+pub fn finish(pawn: &mut Pawn, marks: &mut MineMarks, mark: BlockPos) {
     marks.release(mark.to_array());
     pawn.job = Job::Idle;
+}
+
+/// Gives the job up and waits this tick.
+fn release(pawn: &mut Pawn, marks: &mut MineMarks, mark: BlockPos) -> JobAction {
+    finish(pawn, marks, mark);
     JobAction::Wait
 }
 
@@ -262,9 +278,6 @@ fn advance(
     action
 }
 
-/// How much closer, in metres, a pawn must come to a waypoint to count as making progress.
-const PROGRESS: f32 = 0.001;
-
 /// The turn and forward input that bring a pawn at `pose` toward `to`.
 pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
     let offset = to - pose.feet;
@@ -276,9 +289,6 @@ pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
         forward: if delta.abs() <= WALK_CONE { 1.0 } else { 0.0 },
     }
 }
-
-/// How far off its heading a pawn may be and still walk rather than turn in place.
-const WALK_CONE: f32 = PI / 3.0;
 
 #[cfg(test)]
 mod tests {

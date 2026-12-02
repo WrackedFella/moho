@@ -39,14 +39,14 @@ pub fn feet_cell(feet: Vec3) -> BlockPos {
 /// The standable cells one step from `cell`: level, up one block (needing a fourth air cell
 /// over the current feet) or down one block.
 fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
-    let can_climb = air_above(grid, cell, CLEARANCE + 1);
+    let can_climb = std::cell::OnceCell::new();
     HORIZONTAL.into_iter().filter_map(move |step| {
         let level = cell + step;
         if standable(grid, level) {
             return Some(level);
         }
         let up = level + BlockPos::Y;
-        if can_climb && standable(grid, up) {
+        if standable(grid, up) && *can_climb.get_or_init(|| air_above(grid, cell, CLEARANCE + 1)) {
             return Some(up);
         }
         let down = level - BlockPos::Y;
@@ -78,8 +78,11 @@ pub fn route(
         .into_iter()
         .find(|&cell| standable(grid, cell))?;
     // Nodes in insertion order: the cell and the node it was reached from.
-    let mut nodes: Vec<(BlockPos, Option<usize>)> = vec![(start, None)];
-    let mut best: HashMap<BlockPos, i32> = HashMap::from([(start, 0)]);
+    let expected = budget.min(ROUTE_NODE_BUDGET);
+    let mut nodes: Vec<(BlockPos, Option<usize>)> = Vec::with_capacity(expected);
+    nodes.push((start, None));
+    let mut best: HashMap<BlockPos, i32> = HashMap::with_capacity(expected);
+    best.insert(start, 0);
     // Ordered by f, then g, then insertion order.
     let mut open = BinaryHeap::from([Reverse((manhattan(start, toward), 0, 0_usize))]);
     let mut expansions = 0;
