@@ -731,6 +731,105 @@ fn saving_a_toggle_writes_action_modes() {
     assert_eq!(saved.action_modes().get("move_forward"), None);
 }
 
+/// Runs one frame in which the egui backend reports `modifiers` as held.
+fn modifier_frame(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(modifiers)]);
+}
+
+fn all_bindings(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+fn none_bound_to_alt(menu: &SettingsMenu) -> bool {
+    all_bindings(menu)
+        .iter()
+        .all(|row| !row.contains(&Binding::key(Key::Alt)))
+}
+
+/// Move Forward is listening, Shift (held by Sprint) was pressed, and the prompt is open.
+/// Then Shift is released and Alt pressed: bits 2, 0, 4.
+fn menu_with_prompt_open_and_stray_alt() -> SettingsMenu {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    modifier_frame(&mut menu, egui::Modifiers::SHIFT);
+    modifier_frame(&mut menu, egui::Modifiers::NONE);
+    modifier_frame(&mut menu, egui::Modifiers::ALT);
+    menu
+}
+
+/// The prompt names the pressed key and its holder, and the row stops listening.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    shift_menu.start_listening(0);
+    modifier_frame(&mut shift_menu, egui::Modifiers::SHIFT);
+
+    let mut key_menu = SettingsMenu::with_prefs(Prefs::default());
+    key_menu.start_listening(0);
+    key_menu.apply_key_while_listening(Key::S);
+
+    assert_eq!(shift_menu.conflict_modal().conflict_key_name(), "Sprint");
+    assert_eq!(shift_menu.conflict_modal().conflict_binding_desc(), "Shift");
+    assert!(!shift_menu.is_listening());
+    assert_eq!(key_menu.conflict_modal().conflict_key_name(), "Move Back");
+    assert_eq!(key_menu.conflict_modal().conflict_binding_desc(), "S");
+    assert!(!key_menu.is_listening());
+}
+
+/// With the prompt open, releasing Shift and pressing Alt binds nothing.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let before = all_bindings(&SettingsMenu::with_prefs(Prefs::default()));
+
+    let menu = menu_with_prompt_open_and_stray_alt();
+
+    assert_eq!(all_bindings(&menu), before);
+    assert!(none_bound_to_alt(&menu));
+    assert!(!menu.is_listening());
+}
+
+/// A stray key while the prompt is open does not change what Confirm applies.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_prompt_open_and_stray_alt();
+    let mut expected = all_bindings(&SettingsMenu::with_prefs(Prefs::default()));
+    expected[0] = vec![Binding::key(Key::Shift), pad_stick(StickDir::Up)];
+    expected[6] = vec![Binding::pad(PadInput::Button(PadButton::LeftThumb))];
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(all_bindings(&menu), expected);
+    assert!(none_bound_to_alt(&menu));
+    assert!(!menu.is_listening());
+}
+
+/// A stray key while the prompt is open does not change what Cancel leaves.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_prompt_open_and_stray_alt();
+    let before = all_bindings(&SettingsMenu::with_prefs(Prefs::default()));
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(all_bindings(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert!(!menu.is_listening());
+}
+
 /// Runs one frame and clears its texture delta; egui asserts in debug builds
 /// that a non-empty delta is not dropped, and these tests never paint it.
 fn run_ui(
