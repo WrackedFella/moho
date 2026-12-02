@@ -2244,12 +2244,10 @@ impl SearchlightGame {
                     .first()
                     .map_or_else(|| "unbound".to_owned(), |binding| binding.label());
                 match prompt {
-                    Prompt::Use(ControlAction::Give { item, count }) => {
-                        let def = sim.item_def(&item).unwrap_or_else(|| {
-                            panic!("every item a level gives is defined; {item} is not")
-                        });
-                        hud::give_prompt(&key, &item, count, def)
-                    }
+                    Prompt::Use(ControlAction::Give { item, count }) => match sim.item_def(&item) {
+                        Some(def) => hud::give_prompt(&key, &item, count, def),
+                        None => hud::use_prompt(&key, ControlAction::Give { item, count }),
+                    },
                     Prompt::Use(action) => hud::use_prompt(&key, action),
                     Prompt::Search { steps } => hud::search_prompt(&key, steps),
                 }
