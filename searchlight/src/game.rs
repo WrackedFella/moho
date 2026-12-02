@@ -1364,6 +1364,7 @@ impl SearchlightGame {
                     item: MenuAction::Item(row),
                     from,
                     to,
+                    ..
                 } => self.queue_move(row, from, to),
                 MenuEvent::Captured {
                     action: MenuAction::Rebind(action),

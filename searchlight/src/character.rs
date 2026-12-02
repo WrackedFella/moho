@@ -3,7 +3,7 @@
 
 use std::iter::once;
 
-use moho_ui_shell::{ItemList, ItemLists, ListId};
+use moho_ui_shell::{ItemList, ItemLists, ListId, ListLayout};
 use searchlight_rules::{Contribution, SourceLabel, Stat, Verb, explain};
 
 use crate::inventory::load_header;
@@ -40,6 +40,7 @@ pub fn character_lists(sim: &SearchlightSim) -> ItemLists<MenuAction> {
                 id: ListId(id),
                 title: title.to_owned(),
                 rows,
+                layout: ListLayout::Rows,
             }
         })
         .collect();

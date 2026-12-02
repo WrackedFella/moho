@@ -9,10 +9,12 @@ use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
 use crate::menu::{
-    BAND, COLOR, CONTROL_HEIGHT, DEFAULT_SIZE, FOCUS_COLOR, MenuEvent, ROW_SIZE, Rect,
+    BAND, COLOR, CONTROL_HEIGHT, CellPaint, DEFAULT_SIZE, FOCUS_COLOR, MenuEvent, ROW_SIZE, Rect,
     SETTING_SIZE, viewport, wheel,
 };
 use crate::text::{Anchor, ScreenText};
+
+mod grid;
 
 /// The name of a list on a lists screen. The game picks it (normally its container id) and keeps
 /// it for as long as that container is shown; ids are unique on a screen.
@@ -34,6 +36,32 @@ pub struct ItemList<A> {
     pub id: ListId,
     pub title: String,
     pub rows: Vec<ListRow<A>>,
+    /// How the list is drawn.
+    pub layout: ListLayout,
+}
+
+/// How a list is drawn: one row per item, or each item as a box over its cells.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListLayout {
+    #[default]
+    Rows,
+    /// A grid `width` cells wide; 0 lays out as 1.
+    Grid { width: u16 },
+}
+
+/// A cell of a grid: a column and a row, counted from 0 at the top left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridPos {
+    pub column: u16,
+    pub row: u16,
+}
+
+/// Where a row sits in a grid list and how many cells it covers; 0 lays out as 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GridCell {
+    pub at: GridPos,
+    pub width: u16,
+    pub height: u16,
 }
 
 /// One row of a list.
@@ -48,6 +76,9 @@ pub struct ListRow<A> {
     pub item: A,
     /// The actions the player can pick on this row; empty when the row has none.
     pub actions: Vec<RowAction<A>>,
+    /// Where the row sits when its list is a grid; a rows list ignores it. In a grid, a row with
+    /// `None` is not shown.
+    pub cell: Option<GridCell>,
 }
 
 /// One action a row offers: its label, what the game is told and whether it needs a second row.
@@ -537,6 +568,13 @@ impl<A> OpenLists<A> {
         texts
     }
 
+    /// The boxes of every grid's visible items and the place marker on a window `size` points
+    /// across, in row order within each grid.
+    pub(crate) fn cells(&self, size: [f32; 2]) -> Vec<CellPaint> {
+        self.settle_all(size);
+        Vec::new()
+    }
+
     /// The rectangles of every list's title and visible rows, list by list.
     pub(crate) fn visible_rows(&self, size: [f32; 2]) -> Vec<Rect> {
         self.settle_all(size);
@@ -737,6 +775,7 @@ impl<A: Clone> OpenLists<A> {
             item,
             from: held.list,
             to: id,
+            at: None,
         })
     }
 }
@@ -767,6 +806,7 @@ mod tests {
             tooltip: tooltip.map(str::to_owned),
             item,
             actions: vec![],
+            cell: None,
         }
     }
 
@@ -775,6 +815,7 @@ mod tests {
             id: ListId(id),
             title: title.to_owned(),
             rows,
+            layout: ListLayout::Rows,
         }
     }
 
@@ -818,7 +859,7 @@ mod tests {
             .take_events()
             .into_iter()
             .map(|event| match event {
-                MenuEvent::MoveRequested { item, from, to } => (item, from, to),
+                MenuEvent::MoveRequested { item, from, to, .. } => (item, from, to),
                 other => panic!("expected only move requests, got {other:?}"),
             })
             .collect()
@@ -2931,5 +2972,864 @@ mod tests {
                 assert!(rect.max[1] <= SIZE[1] - 56.0, "row {visible_row}: {rect:?}");
             }
         }
+    }
+
+    const PITCH: f32 = 48.0;
+    /// The top of the grid's first row: the title band.
+    const TOP: f32 = 56.0;
+    /// The left edges of the three lists of [`trio`] at 1280 wide: two 8-wide grids of 48-point
+    /// cells and a 320-point rows list, 64 apart and centred.
+    const TRIO: [f32; 3] = [32.0, 480.0, 928.0];
+    const INVENTORY: u32 = 1;
+    const CRATE: u32 = 2;
+    const SLOTS: u32 = 3;
+    const RIFLE: u32 = 1;
+    const MEDKIT: u32 = 2;
+    const BAG: u32 = 3;
+
+    fn at(column: u16, line: u16) -> GridPos {
+        GridPos { column, row: line }
+    }
+
+    /// A row of a grid list at `(column, line)`, `width` by `height` cells.
+    fn gridded(
+        label: &str,
+        item: u32,
+        (column, line): (u16, u16),
+        (width, height): (u16, u16),
+    ) -> ListRow<u32> {
+        let mut gridded = row(label, None, None, item);
+        gridded.cell = Some(GridCell {
+            at: at(column, line),
+            width,
+            height,
+        });
+        gridded
+    }
+
+    fn grid_list(id: u32, title: &str, width: u16, rows: Vec<ListRow<u32>>) -> ItemList<u32> {
+        ItemList {
+            layout: ListLayout::Grid { width },
+            ..list(id, title, rows)
+        }
+    }
+
+    fn rect(left: f32, top: f32, right: f32, bottom: f32) -> Rect {
+        Rect {
+            min: [left, top],
+            max: [right, bottom],
+        }
+    }
+
+    /// The box of a `width` by `height` item at `(column, line)` of a grid whose left is `left`,
+    /// with no scroll.
+    fn box_at(left: f32, (column, line): (u16, u16), (width, height): (u16, u16)) -> Rect {
+        let (column, line) = (f32::from(column), f32::from(line));
+        rect(
+            left + PITCH * column,
+            TOP + PITCH * line,
+            left + PITCH * (column + f32::from(width)),
+            TOP + PITCH * (line + f32::from(height)),
+        )
+    }
+
+    /// A point over the middle of cell `(column, line)` of a grid whose left is `left`.
+    fn over_cell(left: f32, column: u16, line: u16) -> [f32; 2] {
+        [
+            left + PITCH * f32::from(column) + PITCH / 2.0,
+            TOP + PITCH * f32::from(line) + PITCH / 2.0,
+        ]
+    }
+
+    /// The box labelled `label`; panics when there is none.
+    fn cell_labelled(stack: &MenuStack<u32>, label: &str) -> CellPaint {
+        let cells = stack.cells(SIZE);
+        cells
+            .iter()
+            .find(|cell| cell.label == label)
+            .cloned()
+            .unwrap_or_else(|| panic!("no box {label:?} among {cells:?}"))
+    }
+
+    fn box_labels(stack: &MenuStack<u32>) -> Vec<String> {
+        stack.cells(SIZE).into_iter().map(|c| c.label).collect()
+    }
+
+    /// The labels of the boxes and texts drawn in the focus colour.
+    fn focus_now(stack: &MenuStack<u32>) -> String {
+        let boxes = stack
+            .cells(SIZE)
+            .into_iter()
+            .filter(|cell| cell.color == FOCUS && !cell.label.is_empty())
+            .map(|cell| cell.label);
+        let texts = stack.texts(SIZE);
+        let rows = focused(&texts).into_iter().map(str::to_owned);
+        boxes.chain(rows).collect::<Vec<_>>().join(",")
+    }
+
+    /// The marker of a hold to move: the one labelless box.
+    fn marker(stack: &MenuStack<u32>) -> Option<CellPaint> {
+        stack
+            .cells(SIZE)
+            .into_iter()
+            .find(|cell| cell.label.is_empty())
+    }
+
+    fn move_to(item: u32, from: u32, to: u32, to_cell: Option<GridPos>) -> MenuEvent<u32> {
+        MenuEvent::MoveRequested {
+            item,
+            from: ListId(from),
+            to: ListId(to),
+            at: to_cell,
+        }
+    }
+
+    /// Inventory (medkit, rifle) and crate (a 2 by 2 bag) as 8-wide grids and the slots as rows,
+    /// in a 1280 wide window.
+    fn trio() -> MenuStack<u32> {
+        stack_of(vec![
+            grid_list(
+                INVENTORY,
+                "Inventory",
+                8,
+                vec![
+                    gridded("Medkit", MEDKIT, (0, 0), (1, 1)),
+                    gridded("Rifle", RIFLE, (2, 0), (2, 1)),
+                ],
+            ),
+            grid_list(CRATE, "Crate", 8, vec![gridded("Bag", BAG, (0, 0), (2, 2))]),
+            list(SLOTS, "Slots", vec![row("Slot", None, None, 4)]),
+        ])
+    }
+
+    #[test]
+    fn a_rows_list_ignores_its_rows_cells_and_draws_as_before() {
+        let plain = vec![
+            row("Rifle", Some(1), None, RIFLE),
+            row("Medkit", Some(2), None, MEDKIT),
+        ];
+        let mut celled = plain.clone();
+        celled[0].cell = Some(GridCell {
+            at: at(3, 3),
+            width: 2,
+            height: 2,
+        });
+        celled[1].cell = None;
+        let without = stack_of(vec![list(1, "Carried", plain)]);
+        let with = stack_of(vec![list(1, "Carried", celled)]);
+
+        let (texts_without, texts_with) = (without.texts(SIZE), with.texts(SIZE));
+
+        assert_eq!(texts_with, texts_without);
+        assert_eq!(
+            with.visible_rows(SIZE),
+            without.visible_rows(SIZE),
+            "the same rectangles, one row each"
+        );
+        assert_eq!(with.cells(SIZE), [], "a rows list draws no boxes");
+        assert_eq!(y_of(find(&texts_with, "Medkit")), row_y(1));
+    }
+
+    #[test]
+    fn a_grid_draws_each_item_as_a_labelled_box_over_its_cells_plus_one_spare_row() {
+        let stack = stack_of(vec![grid_list(
+            1,
+            "Inventory",
+            8,
+            vec![
+                gridded("Rifle", RIFLE, (0, 0), (4, 2)),
+                gridded("Medkit", MEDKIT, (4, 0), (1, 1)),
+            ],
+        )]);
+        let left = 448.0;
+
+        let cells = stack.cells(SIZE);
+        let texts = stack.texts(SIZE);
+        let rows = stack.visible_rows(SIZE);
+
+        assert_eq!(
+            cells,
+            [
+                CellPaint {
+                    rect: box_at(left, (0, 0), (4, 2)),
+                    clip: rect(left, TOP, left + 8.0 * PITCH, TOP + 3.0 * PITCH),
+                    color: FOCUS,
+                    width: 2.0,
+                    label: "Rifle".to_owned(),
+                },
+                CellPaint {
+                    rect: box_at(left, (4, 0), (1, 1)),
+                    clip: rect(left, TOP, left + 8.0 * PITCH, TOP + 3.0 * PITCH),
+                    color: COLOR,
+                    width: 1.0,
+                    label: "Medkit".to_owned(),
+                },
+            ]
+        );
+        assert!(!is_shown(&texts, "Rifle"), "a box carries its own label");
+        assert!(!is_shown(&texts, "Medkit"), "a box carries its own label");
+        assert_eq!(find(&texts, "Inventory").anchor, Anchor::Center);
+        assert_eq!(SIZE[0] / 2.0 + find(&texts, "Inventory").offset[0], 640.0);
+        assert!(
+            rows.contains(&rect(left, TOP, left + 8.0 * PITCH, TOP + 3.0 * PITCH)),
+            "the panel encloses the grid, two rows of items and one spare: {rows:?}"
+        );
+    }
+
+    #[test]
+    fn a_grid_of_width_zero_and_a_cell_of_size_zero_lay_out_as_one() {
+        let stack = stack_of(vec![grid_list(
+            1,
+            "Pocket",
+            0,
+            vec![gridded("Coin", 1, (0, 0), (0, 0))],
+        )]);
+
+        let cells = stack.cells(SIZE);
+
+        assert_eq!(cells.len(), 1);
+        assert_eq!(cells[0].rect, rect(616.0, TOP, 664.0, TOP + PITCH));
+    }
+
+    #[test]
+    fn three_grids_and_a_rows_list_show_side_by_side_in_the_games_order() {
+        let screen = || {
+            stack_of(vec![
+                grid_list(1, "Inventory", 8, vec![gridded("Rifle", 1, (0, 0), (2, 1))]),
+                grid_list(
+                    2,
+                    "Breakdown",
+                    5,
+                    vec![gridded("Rounds", 2, (0, 0), (1, 1))],
+                ),
+                grid_list(3, "Crate", 8, vec![gridded("Bag", 3, (0, 0), (2, 2))]),
+                list(4, "Slots", vec![row("Slot A", None, None, 4)]),
+            ])
+        };
+
+        for size in [[1280.0_f32, 720.0], [1920.0, 1080.0]] {
+            let stack = screen();
+            let pitch = ((size[0] - 320.0 - 64.0 * 3.0) / 21.0)
+                .floor()
+                .clamp(36.0, 48.0);
+            let widths = [8.0 * pitch, 5.0 * pitch, 8.0 * pitch, 320.0];
+            let total = widths.iter().sum::<f32>() + 64.0 * 3.0;
+            let mut lefts = Vec::new();
+            let mut next = size[0] / 2.0 - total / 2.0;
+            for width in widths {
+                lefts.push(next);
+                next += width + 64.0;
+            }
+
+            let cells = stack.cells(size);
+            let texts = stack.texts(size);
+
+            let boxes: Vec<_> = ["Rifle", "Rounds", "Bag"]
+                .into_iter()
+                .map(|label| {
+                    cells
+                        .iter()
+                        .find(|cell| cell.label == label)
+                        .unwrap_or_else(|| panic!("no box {label:?} at {size:?}"))
+                        .rect
+                })
+                .collect();
+            for (at, rect) in boxes.iter().enumerate() {
+                assert_eq!(rect.min[0], lefts[at], "box {at} at {size:?}");
+                assert_eq!(rect.min[1], TOP, "box {at} at {size:?}");
+                assert_eq!(rect.max[1] - rect.min[1], pitch * [1.0, 1.0, 2.0][at]);
+                assert!(rect.max[0] <= size[0] && rect.max[1] <= size[1]);
+            }
+            for (at, title) in ["Inventory", "Breakdown", "Crate", "Slots"]
+                .iter()
+                .enumerate()
+            {
+                let t = find(&texts, title);
+                let centre = size[0] / 2.0 + t.offset[0];
+                assert_eq!(centre, lefts[at] + widths[at] / 2.0, "{title} at {size:?}");
+            }
+            let slot = find(&texts, "Slot A");
+            assert_eq!(
+                size[0] / 2.0 + slot.offset[0],
+                lefts[3],
+                "the rows list at {size:?}"
+            );
+            for pair in boxes.windows(2) {
+                assert!(pair[0].max[0] < pair[1].min[0], "{pair:?} at {size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn set_lists_with_new_cell_positions_moves_each_item_and_keeps_focus_on_its_item() {
+        let before = vec![
+            gridded("Rifle", RIFLE, (0, 0), (2, 1)),
+            gridded("Medkit", MEDKIT, (4, 0), (1, 1)),
+        ];
+        let mut stack = stack_of(vec![grid_list(1, "Inventory", 8, before)]);
+        press(&mut stack, Key::ArrowRight);
+        let before_focus = focus_now(&stack);
+        let left = 448.0;
+
+        stack.set_lists(lists_of(vec![grid_list(
+            1,
+            "Inventory",
+            8,
+            vec![
+                gridded("Medkit", MEDKIT, (1, 1), (1, 1)),
+                gridded("Rifle", RIFLE, (5, 0), (2, 1)),
+            ],
+        )]));
+
+        assert_eq!(before_focus, "Medkit");
+        assert_eq!(
+            cell_labelled(&stack, "Medkit").rect,
+            box_at(left, (1, 1), (1, 1))
+        );
+        assert_eq!(
+            cell_labelled(&stack, "Rifle").rect,
+            box_at(left, (5, 0), (2, 1))
+        );
+        assert_eq!(focus_now(&stack), "Medkit");
+    }
+
+    #[test]
+    fn placing_a_held_item_reports_its_list_and_cell() {
+        struct Target {
+            name: &'static str,
+            click: [f32; 2],
+            keys: Vec<Key>,
+            to: u32,
+            at: Option<GridPos>,
+        }
+        let rights = |count: usize| vec![Key::ArrowRight; count];
+        let targets = [
+            Target {
+                name: "an empty cell of the crate grid",
+                click: over_cell(TRIO[1], 5, 0),
+                keys: [rights(8), rights(5)].concat(),
+                to: CRATE,
+                at: Some(at(5, 0)),
+            },
+            Target {
+                name: "the spare row of the crate grid",
+                click: over_cell(TRIO[1], 3, 2),
+                keys: [rights(8), vec![Key::ArrowDown; 2], rights(3)].concat(),
+                to: CRATE,
+                at: Some(at(3, 2)),
+            },
+            Target {
+                name: "another cell of the inventory grid",
+                click: over_cell(TRIO[0], 6, 0),
+                keys: rights(6),
+                to: INVENTORY,
+                at: Some(at(6, 0)),
+            },
+            Target {
+                name: "the magazine slot list",
+                click: [TRIO[2] + 160.0, row_y(0)],
+                keys: vec![Key::ArrowLeft],
+                to: SLOTS,
+                at: None,
+            },
+        ];
+
+        for target in targets {
+            let mut by_click = trio();
+            by_click.click(over_cell(TRIO[0], 0, 0), SIZE);
+            by_click.click(target.click, SIZE);
+            let mut by_key = trio();
+            press(&mut by_key, Key::Enter);
+            for key in &target.keys {
+                press(&mut by_key, *key);
+            }
+            press(&mut by_key, Key::Enter);
+
+            let expected = [move_to(MEDKIT, INVENTORY, target.to, target.at)];
+
+            assert_eq!(
+                by_click.take_events(),
+                expected,
+                "by click on {}",
+                target.name
+            );
+            assert_eq!(by_key.take_events(), expected, "by keys on {}", target.name);
+        }
+    }
+
+    #[test]
+    fn placing_over_another_item_is_reported() {
+        let mut by_click = trio();
+        by_click.click(over_cell(TRIO[0], 0, 0), SIZE);
+        let mut by_key = trio();
+        press(&mut by_key, Key::Enter);
+        presses(&mut by_key, Key::ArrowRight, 8);
+        press(&mut by_key, Key::ArrowDown);
+
+        by_click.click(over_cell(TRIO[1], 1, 1), SIZE);
+        press(&mut by_key, Key::ArrowRight);
+        press(&mut by_key, Key::Enter);
+
+        let reported = [move_to(MEDKIT, INVENTORY, CRATE, Some(at(1, 1)))];
+        assert_eq!(by_click.take_events(), reported);
+        assert_eq!(by_key.take_events(), reported);
+        assert_eq!(
+            cell_labelled(&by_click, "Bag").rect,
+            box_at(TRIO[1], (0, 0), (2, 2)),
+            "the shell changes no position"
+        );
+    }
+
+    #[test]
+    fn overlapping_and_out_of_width_cells_draw_as_given_and_the_later_one_is_hit() {
+        let mut stack = stack_of(vec![
+            grid_list(
+                1,
+                "Grid",
+                4,
+                vec![
+                    gridded("A", 1, (0, 0), (2, 2)),
+                    gridded("B", 2, (1, 1), (2, 2)),
+                    gridded("C", 3, (3, 0), (2, 1)),
+                ],
+            ),
+            list(2, "Slots", vec![row("Slot", None, None, 9)]),
+        ]);
+        let left = 352.0;
+
+        let labels = box_labels(&stack);
+        stack.click(over_cell(left, 1, 1), SIZE);
+        stack.click([608.0 + 160.0, row_y(0)], SIZE);
+
+        assert_eq!(
+            labels,
+            ["A", "B", "C"],
+            "drawn in row order, the later on top"
+        );
+        assert_eq!(
+            cell_labelled(&stack, "A").rect,
+            box_at(left, (0, 0), (2, 2))
+        );
+        assert_eq!(
+            cell_labelled(&stack, "B").rect,
+            box_at(left, (1, 1), (2, 2))
+        );
+        assert_eq!(
+            cell_labelled(&stack, "C").rect,
+            box_at(left, (3, 0), (2, 1)),
+            "past the grid's width, as given"
+        );
+        assert_eq!(stack.take_events(), [move_to(2, 1, 2, None)]);
+    }
+
+    #[test]
+    fn hovering_a_cell_shows_its_tooltip_beside_its_grid() {
+        let mut tipped = gridded("Medkit", MEDKIT, (0, 0), (1, 1));
+        tipped.tooltip = Some("Heals 20.".to_owned());
+        let mut tipped_too = gridded("Bag", BAG, (0, 0), (1, 1));
+        tipped_too.tooltip = Some("Holds 6.".to_owned());
+        let mut stack = stack_of(vec![
+            grid_list(1, "Inventory", 8, vec![tipped]),
+            grid_list(2, "Crate", 8, vec![tipped_too]),
+        ]);
+        let (first, second) = (224.0, 672.0);
+
+        stack.hover(over_cell(first, 0, 0), SIZE);
+        let on_first = stack.texts(SIZE);
+        stack.hover(over_cell(second, 0, 0), SIZE);
+        let on_second = stack.texts(SIZE);
+
+        let tip = find(&on_first, "Heals 20.");
+        assert_eq!(tip.anchor, Anchor::Right);
+        assert_eq!(tip.offset[0], first - 16.0 - SIZE[0]);
+        assert!((TOP..=TOP + PITCH).contains(&y_of(tip)), "{}", y_of(tip));
+        assert!(!is_shown(&on_first, "Holds 6."));
+        let tip = find(&on_second, "Holds 6.");
+        assert_eq!(tip.anchor, Anchor::Left);
+        assert_eq!(tip.offset[0], second + 8.0 * PITCH + 16.0);
+        assert!(!is_shown(&on_second, "Heals 20."));
+    }
+
+    #[test]
+    fn a_target_pick_from_a_cell_targets_an_item_in_another_grid() {
+        let combine = action("Combine", 7, ActionTarget::AnotherRow);
+        let mut stack = stack_of(vec![
+            grid_list(
+                1,
+                "Inventory",
+                8,
+                vec![acting(
+                    gridded("Medkit", MEDKIT, (0, 0), (1, 1)),
+                    vec![combine],
+                )],
+            ),
+            grid_list(2, "Crate", 8, vec![gridded("Bag", BAG, (0, 0), (1, 1))]),
+        ]);
+        let (first, second) = (224.0, 672.0);
+
+        press(&mut stack, Key::Space);
+        let open = stack.texts(SIZE);
+        press(&mut stack, Key::Enter);
+        stack.click(over_cell(second, 0, 0), SIZE);
+
+        let listed = find(&open, "Combine");
+        assert_eq!(listed.anchor, Anchor::Right);
+        assert_eq!(listed.offset[0], first - 16.0 - SIZE[0]);
+        assert_eq!(
+            stack.take_events(),
+            [action_picked(7, MEDKIT, 1, Some((BAG, 2)))]
+        );
+    }
+
+    #[test]
+    fn arrows_move_focus_to_the_nearest_item_in_that_direction() {
+        let build = || {
+            stack_of(vec![grid_list(
+                1,
+                "Grid",
+                8,
+                vec![
+                    gridded("A", 1, (0, 0), (1, 1)),
+                    gridded("B", 2, (3, 0), (1, 1)),
+                    gridded("C", 3, (1, 2), (2, 1)),
+                    gridded("D", 4, (5, 1), (2, 2)),
+                ],
+            )])
+        };
+        let left = 448.0;
+        let over_item = |label: &str| match label {
+            "A" => over_cell(left, 0, 0),
+            "B" => over_cell(left, 3, 0),
+            "C" => over_cell(left, 1, 2),
+            _ => over_cell(left, 5, 1),
+        };
+        let cases = [
+            ("A", Key::ArrowRight, "C"),
+            ("B", Key::ArrowRight, "D"),
+            ("D", Key::ArrowLeft, "B"),
+            ("B", Key::ArrowDown, "D"),
+            ("A", Key::ArrowDown, "D"),
+            ("C", Key::ArrowUp, "A"),
+        ];
+
+        for (from, key, to) in cases {
+            let mut stack = build();
+            stack.hover(over_item(from), SIZE);
+            let started = focus_now(&stack);
+            press(&mut stack, key);
+
+            assert_eq!(started, from);
+            assert_eq!(focus_now(&stack), to, "{key:?} from {from}");
+        }
+    }
+
+    #[test]
+    fn left_or_right_past_a_grids_edge_goes_to_the_neighbouring_list() {
+        let mut stack = stack_of(vec![
+            list(1, "Before", vec![row("R0", None, None, 10)]),
+            grid_list(
+                2,
+                "Grid",
+                8,
+                vec![
+                    gridded("X", 1, (0, 0), (1, 1)),
+                    gridded("Y", 2, (3, 0), (1, 1)),
+                ],
+            ),
+            list(3, "After", vec![row("S0", None, None, 20)]),
+        ]);
+        let mut seen = vec![focus_now(&stack)];
+
+        for key in [
+            Key::ArrowRight,
+            Key::ArrowRight,
+            Key::ArrowRight,
+            Key::ArrowLeft,
+            Key::ArrowLeft,
+            Key::ArrowLeft,
+            Key::ArrowLeft,
+        ] {
+            press(&mut stack, key);
+            seen.push(focus_now(&stack));
+        }
+
+        assert_eq!(seen, ["R0", "X", "Y", "S0", "Y", "X", "R0", "S0"]);
+    }
+
+    #[test]
+    fn up_or_down_with_nothing_beyond_keeps_focus() {
+        let mut stack = stack_of(vec![
+            grid_list(
+                1,
+                "Grid",
+                4,
+                vec![
+                    gridded("X", 1, (0, 0), (1, 1)),
+                    gridded("Y", 2, (0, 1), (1, 1)),
+                ],
+            ),
+            list(2, "Other", vec![row("O", None, None, 10)]),
+        ]);
+
+        press(&mut stack, Key::ArrowUp);
+        let up_from_the_top = focus_now(&stack);
+        press(&mut stack, Key::ArrowDown);
+        press(&mut stack, Key::ArrowDown);
+        let down_from_the_bottom = focus_now(&stack);
+
+        assert_eq!(up_from_the_top, "X");
+        assert_eq!(down_from_the_bottom, "Y");
+    }
+
+    /// A 4-wide grid with a medkit at 0,0 and a 2 by 2 bag at 2,0: three rows with the spare.
+    fn holding_stack() -> (MenuStack<u32>, f32) {
+        let stack = stack_of(vec![grid_list(
+            1,
+            "Grid",
+            4,
+            vec![
+                gridded("Medkit", MEDKIT, (0, 0), (1, 1)),
+                gridded("Bag", BAG, (2, 0), (2, 2)),
+            ],
+        )]);
+        (stack, 544.0)
+    }
+
+    #[test]
+    fn while_holding_arrows_step_the_marker_one_cell_over_empty_cells_and_the_spare_row() {
+        let (mut stack, left) = holding_stack();
+        let without_hold = marker(&stack);
+
+        press(&mut stack, Key::Enter);
+        let on_the_item = marker(&stack).map(|m| m.rect);
+        press(&mut stack, Key::ArrowDown);
+        let down_once = marker(&stack).map(|m| m.rect);
+        press(&mut stack, Key::ArrowDown);
+        let on_the_spare_row = marker(&stack).map(|m| m.rect);
+        press(&mut stack, Key::ArrowRight);
+        let over_an_empty_cell = marker(&stack).map(|m| m.rect);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(without_hold, None);
+        assert_eq!(on_the_item, Some(box_at(left, (0, 0), (1, 1))));
+        assert_eq!(down_once, Some(box_at(left, (0, 1), (1, 1))));
+        assert_eq!(on_the_spare_row, Some(box_at(left, (0, 2), (1, 1))));
+        assert_eq!(over_an_empty_cell, Some(box_at(left, (1, 2), (1, 1))));
+        assert_eq!(stack.take_events(), [move_to(MEDKIT, 1, 1, Some(at(1, 2)))]);
+    }
+
+    #[test]
+    fn placing_on_its_own_cell_lets_go_and_sends_nothing() {
+        let (mut by_key, left) = holding_stack();
+        press(&mut by_key, Key::Enter);
+        let key_was_holding = marker(&by_key).is_some();
+        press(&mut by_key, Key::Enter);
+        let (mut by_click, _) = holding_stack();
+        press(&mut by_click, Key::Enter);
+        let click_was_holding = marker(&by_click).is_some();
+        by_click.click(over_cell(left, 0, 0), SIZE);
+
+        assert!(
+            key_was_holding && click_was_holding,
+            "picking up shows the marker"
+        );
+        for (stack, how) in [(&mut by_key, "key"), (&mut by_click, "click")] {
+            assert_eq!(stack.take_events(), [], "by {how}");
+            assert_eq!(marker(stack), None, "by {how}: no hold is left");
+            assert!(
+                !box_labels(stack).iter().any(|l| l.starts_with("» ")),
+                "by {how}: nothing is marked held"
+            );
+        }
+    }
+
+    #[test]
+    fn placing_on_another_cell_of_its_own_item_moves_it_by_that_cell() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Grid",
+            8,
+            vec![gridded("Rifle", RIFLE, (2, 0), (2, 1))],
+        )]);
+        stack.click(over_cell(448.0, 2, 0), SIZE);
+
+        stack.click(over_cell(448.0, 3, 0), SIZE);
+
+        assert_eq!(stack.take_events(), [move_to(RIFLE, 1, 1, Some(at(3, 0)))]);
+    }
+
+    #[test]
+    fn the_place_marker_shows_the_held_items_size() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Grid",
+            8,
+            vec![
+                gridded("Medkit", MEDKIT, (0, 0), (1, 1)),
+                gridded("Rifle", RIFLE, (2, 0), (2, 1)),
+            ],
+        )]);
+        stack.hover(over_cell(448.0, 2, 0), SIZE);
+        let before = stack.cells(SIZE).len();
+
+        press(&mut stack, Key::Enter);
+        press(&mut stack, Key::ArrowDown);
+
+        let marker = marker(&stack).expect("a hold to move shows the marker");
+        assert_eq!(marker.rect, box_at(448.0, (2, 1), (2, 1)));
+        assert_eq!(marker.color, FOCUS);
+        assert_eq!(stack.cells(SIZE).len(), before + 1);
+        assert!(box_labels(&stack).contains(&"» Rifle".to_owned()));
+    }
+
+    #[test]
+    fn a_click_on_an_empty_cell_with_nothing_held_does_nothing() {
+        let (mut stack, left) = holding_stack();
+        let before = (focus_now(&stack), stack.cells(SIZE));
+
+        stack.click(over_cell(left, 1, 2), SIZE);
+        stack.click(over_cell(left, 1, 0), SIZE);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!((focus_now(&stack), stack.cells(SIZE)), before);
+    }
+
+    #[test]
+    fn a_grid_row_without_a_cell_is_not_shown_and_focus_skips_it() {
+        let mut hidden = row("Hidden", None, None, 9);
+        hidden.cell = None;
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Grid",
+            8,
+            vec![
+                hidden,
+                gridded("A", 1, (0, 0), (1, 1)),
+                gridded("B", 2, (1, 0), (1, 1)),
+            ],
+        )]);
+
+        let opened = (box_labels(&stack), focus_now(&stack));
+        press(&mut stack, Key::ArrowRight);
+        let right = focus_now(&stack);
+        press(&mut stack, Key::ArrowLeft);
+
+        assert_eq!(
+            opened,
+            (vec!["A".to_owned(), "B".to_owned()], "A".to_owned())
+        );
+        assert_eq!(right, "B");
+        assert_eq!(focus_now(&stack), "A");
+        assert!(!is_shown(&stack.texts(SIZE), "Hidden"));
+    }
+
+    #[test]
+    fn switching_a_list_between_rows_and_grid_keeps_focus_on_its_item() {
+        let rows_of = |order: [&str; 3]| -> Vec<ListRow<u32>> {
+            order
+                .into_iter()
+                .map(|label| match label {
+                    "a" => gridded("a", 1, (0, 0), (1, 1)),
+                    "b" => gridded("b", 2, (1, 0), (1, 1)),
+                    _ => gridded("c", 3, (2, 0), (1, 1)),
+                })
+                .collect()
+        };
+        let mut stack = stack_of(vec![list(1, "Things", rows_of(["a", "b", "c"]))]);
+        press(&mut stack, Key::ArrowDown);
+        let on_rows = focus_now(&stack);
+
+        stack.set_lists(lists_of(vec![grid_list(
+            1,
+            "Things",
+            8,
+            rows_of(["c", "a", "b"]),
+        )]));
+        let as_grid = focus_now(&stack);
+        stack.set_lists(lists_of(vec![list(1, "Things", rows_of(["b", "c", "a"]))]));
+        let as_rows_again = focus_now(&stack);
+
+        assert_eq!(on_rows, "b");
+        assert_eq!(as_grid, "b", "a grid follows the focused item");
+        assert_eq!(as_rows_again, "a", "rows keep the clamped index");
+    }
+
+    /// A one-column grid of 40 items `I00` to `I39`, one cell each, down the column.
+    fn tall() -> MenuStack<u32> {
+        stack_of(vec![grid_list(
+            1,
+            "Tall",
+            1,
+            (0..40)
+                .map(|i| gridded(&format!("I{i:02}"), u32::from(i), (0, i), (1, 1)))
+                .collect(),
+        )])
+    }
+
+    #[test]
+    fn a_forty_row_grid_scrolls_to_keep_the_focused_item_in_view() {
+        let mut stack = tall();
+        let opened = stack.cells(SIZE);
+
+        presses(&mut stack, Key::ArrowDown, 39);
+        let at_the_end = stack.cells(SIZE);
+        presses(&mut stack, Key::ArrowUp, 39);
+        let back = stack.cells(SIZE);
+
+        assert!(
+            opened.len() <= 13,
+            "only the items in view: {}",
+            opened.len()
+        );
+        let last = at_the_end
+            .iter()
+            .find(|c| c.label == "I39")
+            .expect("the focused item is drawn");
+        assert_eq!(last.color, FOCUS);
+        assert!(
+            last.rect.min[1] >= TOP && last.rect.max[1] <= SIZE[1] - TOP,
+            "{last:?}"
+        );
+        assert!(!at_the_end.iter().any(|c| c.label == "I00"));
+        for cell in &at_the_end {
+            assert!(
+                cell.clip.min[1] >= TOP && cell.clip.max[1] <= SIZE[1] - TOP,
+                "{cell:?}"
+            );
+        }
+        assert_eq!(
+            back.iter()
+                .find(|c| c.label == "I00")
+                .map(|c| c.rect.min[1]),
+            Some(TOP)
+        );
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_grid_by_grid_rows() {
+        let mut stack = tall();
+        let top_of = |stack: &MenuStack<u32>, label: &str| {
+            stack
+                .cells(SIZE)
+                .iter()
+                .find(|c| c.label == label)
+                .map(|c| c.rect.min[1])
+        };
+        let _ = stack.cells(SIZE);
+
+        stack.scroll(0.5);
+        let half = (top_of(&stack, "I00"), top_of(&stack, "I01"));
+        stack.scroll(0.5);
+        let one = (top_of(&stack, "I00"), top_of(&stack, "I01"));
+        stack.scroll(2.0);
+        let three = (top_of(&stack, "I02"), top_of(&stack, "I03"));
+
+        assert_eq!(
+            half,
+            (Some(TOP), Some(TOP + PITCH)),
+            "half a row is not shown"
+        );
+        assert_eq!(one, (None, Some(TOP)), "one grid row off the top");
+        assert_eq!(three, (None, Some(TOP)));
     }
 }
