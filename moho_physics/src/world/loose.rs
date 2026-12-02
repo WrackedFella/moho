@@ -1800,4 +1800,118 @@ mod tests {
         assert_eq!(bits(&a), bits(&b), "{a:?} vs {b:?}");
         assert_eq!(with_removed.loose_count(), 1);
     }
+
+    /// A world holding `mesh` and a capsule from `spawn`, created in the given order so the
+    /// capsule's collider is the first or the second of its contact pair.
+    fn capsule_and_mesh(
+        capsule_first: bool,
+        mesh: &WorldMesh,
+        spawn: &LooseSpawn,
+        rest_slope: f32,
+    ) -> (PhysicsWorld, LooseId) {
+        let mut world = PhysicsWorld::new();
+        world.set_rest_slope(rest_slope);
+        if capsule_first {
+            let id = world.spawn_loose(spawn);
+            world.set_world_mesh(WorldMeshId(0), mesh, TEST_TAG);
+            (world, id)
+        } else {
+            world.set_world_mesh(WorldMeshId(0), mesh, TEST_TAG);
+            let id = world.spawn_loose(spawn);
+            (world, id)
+        }
+    }
+
+    #[test]
+    fn a_rolling_capsule_stops_whichever_collider_the_pair_lists_first() {
+        for capsule_first in [true, false] {
+            let (mut world, id) = capsule_and_mesh(
+                capsule_first,
+                &floor_mesh(0.0),
+                &rolling_capsule(2.0, 0.04),
+                DEFAULT_REST_SLOPE,
+            );
+
+            run(&mut world, 300);
+
+            let state = read(&world, id);
+            assert!(
+                state.asleep && (0.8..=1.5).contains(&state.position.z),
+                "capsule first {capsule_first}: {state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_capsule_pressed_against_a_ceiling_is_not_braked() {
+        let radius = radius_of(capsule());
+        for capsule_first in [true, false] {
+            let pressed = rolling_capsule(2.0, radius);
+            let after_a_tick = |mesh: &WorldMesh, spawn: &LooseSpawn, rest_slope: f32| {
+                let (mut world, id) = capsule_and_mesh(capsule_first, mesh, spawn, rest_slope);
+                world.step(DT);
+                read(&world, id)
+            };
+
+            let braked = after_a_tick(&floor_mesh(0.079), &pressed, DEFAULT_REST_SLOPE);
+            let free = after_a_tick(&floor_mesh(0.079), &pressed, 0.0);
+
+            assert_eq!(
+                bits(&braked),
+                bits(&free),
+                "capsule first {capsule_first}: a ceiling is not ground, {braked:?} vs {free:?}"
+            );
+            let on_floor = rolling_capsule(2.0, radius - 0.001);
+            let control = after_a_tick(&floor_mesh(0.0), &on_floor, DEFAULT_REST_SLOPE);
+            let control_free = after_a_tick(&floor_mesh(0.0), &on_floor, 0.0);
+            assert!(
+                control.linear_velocity.z < control_free.linear_velocity.z - 0.02,
+                "capsule first {capsule_first}: a floor brakes, {control:?} vs {control_free:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_airborne_rolling_capsule_is_not_braked() {
+        let spawn = rolling_capsule(2.0, 1.0);
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=10 {
+            braked.step(DT);
+            free.step(DT);
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert_eq!(bits(&a), bits(&b), "tick {tick}: {a:?} vs {b:?}");
+            assert_eq!(a.linear_velocity.z, 2.0, "tick {tick}: {a:?}");
+        }
+    }
+
+    #[test]
+    fn a_capsule_just_above_the_floor_keeps_its_roll_velocity_each_tick() {
+        let spawn = rolling_capsule(2.0, radius_of(capsule()) + 0.019);
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=2 {
+            braked.step(DT);
+            free.step(DT);
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert_eq!(
+                a.linear_velocity.z.to_bits(),
+                b.linear_velocity.z.to_bits(),
+                "tick {tick}: braked {a:?} vs free {b:?}"
+            );
+            assert_eq!(
+                a.angular_velocity.x.to_bits(),
+                b.angular_velocity.x.to_bits(),
+                "tick {tick}: braked {a:?} vs free {b:?}"
+            );
+        }
+    }
 }
