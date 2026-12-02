@@ -311,6 +311,85 @@ mod tests {
         assert_eq!(found, None);
     }
 
+    #[test]
+    fn the_budget_counts_expansions_and_reaching_the_goal_costs_none() {
+        let grid = floor(8, 1);
+        let start = cell(0, 1, 0);
+        let goal = cell(5, 1, 0);
+
+        let exact = route(&grid, start, |c| c == goal, goal, 5);
+        let one_short = route(&grid, start, |c| c == goal, goal, 4);
+
+        assert_eq!(exact.map(|r| r.len()), Some(6));
+        assert_eq!(one_short, None);
+    }
+
+    #[test]
+    fn a_straight_run_in_a_wide_field_expands_only_the_cells_on_the_line() {
+        let grid = floor(40, 40);
+        let start = cell(5, 1, 20);
+        let goal = cell(17, 1, 20);
+
+        let found = route(&grid, start, |c| c == goal, goal, 12);
+        let one_short = route(&grid, start, |c| c == goal, goal, 11);
+
+        assert_eq!(found.map(|r| r.len()), Some(13));
+        assert_eq!(one_short, None);
+    }
+
+    #[test]
+    fn a_goal_off_the_axes_is_found_within_the_cells_between_start_and_goal() {
+        let grid = floor(40, 40);
+        let start = cell(5, 1, 5);
+        let goal = cell(8, 1, 30);
+
+        let found = route(&grid, start, |c| c == goal, goal, 130);
+
+        assert_eq!(found.map(|r| r.len()), Some(3 + 25 + 1));
+    }
+
+    #[test]
+    fn the_route_around_a_wall_is_the_shortest_one() {
+        let mut grid = floor(12, 12);
+        fill(&mut grid, [5, 1, 0], [5, 3, 7]);
+
+        let found = route_to(&grid, cell(0, 1, 0), cell(10, 1, 0)).expect("round the wall");
+
+        assert_eq!(found.len(), 1 + 10 + 2 * 8);
+        assert!(found.contains(&cell(5, 1, 8)), "through the gap: {found:?}");
+    }
+
+    /// The fewest node expansions in which a search from `start` reaches `goal`.
+    fn cheapest_budget(grid: &VoxelGrid, start: BlockPos, goal: BlockPos) -> usize {
+        (0..=ROUTE_NODE_BUDGET)
+            .find(|&budget| route(grid, start, |c| c == goal, goal, budget).is_some())
+            .expect("the goal is reachable")
+    }
+
+    fn stairs() -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        for x in 0..40 {
+            fill(&mut grid, [x, 0, 0], [x, x / 4, 39]);
+        }
+        grid
+    }
+
+    #[test]
+    fn the_search_around_a_wall_needs_exactly_the_expansions_an_a_star_makes() {
+        let mut wall = floor(12, 12);
+        fill(&mut wall, [5, 1, 0], [5, 3, 7]);
+
+        assert_eq!(cheapest_budget(&wall, cell(0, 1, 0), cell(10, 1, 0)), 90);
+    }
+
+    #[test]
+    fn the_search_up_a_staircase_counts_height_in_its_heuristic() {
+        assert_eq!(
+            cheapest_budget(&stairs(), cell(4, 2, 10), cell(20, 6, 25)),
+            43
+        );
+    }
+
     const SIDE: i32 = 5;
 
     /// A grid of columns `SIDE` wide, each solid up to its height from `heights`, and the

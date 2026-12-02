@@ -235,11 +235,14 @@ fn advance(
     if !marks.is_claimed_by(mark.to_array(), id) || !grid.is_solid_at(mark) {
         return release(pawn, marks, mark);
     }
-    while route
-        .get(next)
-        .is_some_and(|&cell| horizontal_distance(pose.feet, waypoint_centre(cell)) <= ARRIVE_RADIUS)
-    {
-        next += 1;
+    let arrived = route
+        .get(next..)
+        .unwrap_or_default()
+        .iter()
+        .take_while(|&&cell| horizontal_distance(pose.feet, waypoint_centre(cell)) <= ARRIVE_RADIUS)
+        .count();
+    if arrived > 0 {
+        next += arrived;
         stall = StallGuard::default();
     }
     let action = if let Some(&cell) = route.get(next) {
@@ -797,6 +800,75 @@ mod tests {
 
         assert_eq!(action, JobAction::Wait);
         assert_eq!(pawn.job, Job::Idle);
+    }
+
+    /// A buried block at (4, 2, 2) with only the cell `opened` cleared beside it, and the aim
+    /// a dig from a pawn past its route takes.
+    fn aim_with_only_open(opened: [i32; 3]) -> Vec3 {
+        let mut grid = world();
+        grid.mutator()
+            .fill_region(BlockPos::new(3, 1, 1), BlockPos::new(5, 3, 3), MATERIAL);
+        grid.mutator().remove(BlockPos::from(opened));
+        let mut marks = MineMarks::default();
+        let mut pawn = claimed_walk(&mut marks, [4, 2, 2], &[waypoint(2, 2)], 1);
+        match step(ME, &mut pawn, pose_at(2.5, 2.5), &mut marks, &grid) {
+            JobAction::Dig { aim, .. } => aim,
+            other => panic!("expected a dig, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_block_open_only_on_its_negative_x_face_is_dug_from_that_face() {
+        let aim = aim_with_only_open([3, 2, 2]);
+
+        assert!(aim.distance(Vec3::new(4.0, 2.5, 2.5)) < 1e-4, "{aim}");
+    }
+
+    #[test]
+    fn a_block_open_only_underneath_is_dug_from_its_bottom_face() {
+        let aim = aim_with_only_open([4, 1, 2]);
+
+        assert!(aim.distance(Vec3::new(4.5, 2.0, 2.5)) < 1e-4, "{aim}");
+    }
+
+    #[test]
+    fn a_step_closer_by_exactly_the_progress_threshold_still_counts_as_stalled() {
+        let mut grid = world();
+        place(&mut grid, [2, 1, 2]);
+        let mut marks = MineMarks::default();
+        let mut pawn = claimed_walk(&mut marks, [2, 1, 2], &[waypoint(1, 2)], 0);
+        let centre = Vec3::new(1.5, 1.0, 2.5);
+        let target = 1.0_f32 - PROGRESS;
+        let exact = (0..40_000)
+            .map(|ulps| f32::from_bits(0.5_f32.to_bits() + ulps))
+            .find(|&x| horizontal_distance(Vec3::new(x, 1.0, 2.5), centre) == target)
+            .expect("some position is exactly the threshold closer");
+
+        step(ME, &mut pawn, pose_at(0.5, 2.5), &mut marks, &grid);
+        step(ME, &mut pawn, pose_at(exact, 2.5), &mut marks, &grid);
+
+        assert!(
+            matches!(&pawn.job, Job::Mine { stall, .. } if stall.ticks == 1),
+            "{:?}",
+            pawn.job
+        );
+    }
+
+    #[test]
+    fn steer_aims_from_where_the_pawn_stands_not_from_the_origin() {
+        let feet = Vec3::new(5.0, 1.0, 5.0);
+        let pose = Pose {
+            feet,
+            eye: feet + Vec3::Y,
+            yaw: 0.0,
+        };
+
+        let ahead = steer(pose, Vec3::new(5.0, 1.0, 10.0));
+        let to_the_right = steer(pose, Vec3::new(10.0, 1.0, 5.0));
+
+        assert_eq!(ahead.yaw_delta, 0.0);
+        assert_eq!(ahead.forward, 1.0);
+        assert!((to_the_right.yaw_delta - per_tick_turn()).abs() < 1e-5);
     }
 
     fn per_tick_turn() -> f32 {
