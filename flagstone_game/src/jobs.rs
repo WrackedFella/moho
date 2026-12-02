@@ -203,6 +203,28 @@ mod tests {
         grid.mutator()
             .fill_region(BlockPos::new(4, 1, 1), BlockPos::new(6, 3, 3), MATERIAL);
         let mut marks = MineMarks::default();
+        place(&mut grid, [10, 1, 2]);
+        marks.toggle([5, 2, 2]);
+        marks.toggle([10, 1, 2]);
+        let mut pawn = Pawn::default();
+
+        step(ME, &mut pawn, pose_at(1.5, 2.5), &mut marks, &grid);
+
+        assert!(
+            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == BlockPos::new(10, 1, 2)),
+            "the exposed mark is the job, the buried one skipped: {:?}",
+            pawn.job
+        );
+        assert_eq!(claimed_by(&marks, [10, 1, 2]), Some(ME));
+        assert_eq!(claimed_by(&marks, [5, 2, 2]), None);
+    }
+
+    #[test]
+    fn a_lone_mark_with_no_exposed_face_leaves_the_pawn_waiting() {
+        let mut grid = world();
+        grid.mutator()
+            .fill_region(BlockPos::new(4, 1, 1), BlockPos::new(6, 3, 3), MATERIAL);
+        let mut marks = MineMarks::default();
         marks.toggle([5, 2, 2]);
         let mut pawn = Pawn::default();
 
@@ -211,6 +233,76 @@ mod tests {
         assert_eq!(action, JobAction::Wait);
         assert_eq!(pawn.job, Job::Idle);
         assert_eq!(claimed_by(&marks, [5, 2, 2]), None);
+    }
+
+    #[test]
+    fn a_nearer_mark_with_no_route_is_passed_over_for_a_farther_reachable_one() {
+        let mut grid = world();
+        grid.mutator()
+            .fill_region(BlockPos::new(3, 1, 0), BlockPos::new(3, 3, 4), MATERIAL);
+        place(&mut grid, [2, 1, 2]);
+        place(&mut grid, [9, 1, 2]);
+        let mut marks = MineMarks::default();
+        marks.toggle([2, 1, 2]);
+        marks.toggle([9, 1, 2]);
+        let mut pawn = Pawn::default();
+
+        step(ME, &mut pawn, pose_at(5.5, 2.5), &mut marks, &grid);
+
+        assert!(
+            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == BlockPos::new(9, 1, 2)),
+            "{:?}",
+            pawn.job
+        );
+        assert_eq!(claimed_by(&marks, [2, 1, 2]), None);
+    }
+
+    #[test]
+    fn marks_at_equal_distance_are_taken_in_key_order() {
+        let mut grid = world();
+        place(&mut grid, [3, 1, 2]);
+        place(&mut grid, [7, 1, 2]);
+        let mut marks = MineMarks::default();
+        marks.toggle([7, 1, 2]);
+        marks.toggle([3, 1, 2]);
+        let mut pawn = Pawn::default();
+
+        step(ME, &mut pawn, pose_at(5.5, 2.5), &mut marks, &grid);
+
+        assert!(
+            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == BlockPos::new(3, 1, 2)),
+            "{:?}",
+            pawn.job
+        );
+        assert_eq!(claimed_by(&marks, [7, 1, 2]), None);
+    }
+
+    #[test]
+    fn at_most_four_unreachable_marks_are_tried_in_a_tick() {
+        let mut grid = world();
+        grid.mutator()
+            .fill_region(BlockPos::new(2, 1, 0), BlockPos::new(2, 3, 4), MATERIAL);
+        for z in 0..5 {
+            place(&mut grid, [0, 1, z]);
+        }
+        place(&mut grid, [10, 1, 2]);
+        let mut marks = MineMarks::default();
+        for z in 0..5 {
+            marks.toggle([0, 1, z]);
+        }
+        marks.toggle([10, 1, 2]);
+        let mut pawn = Pawn::default();
+        let pose = pose_at(4.5, 2.5);
+
+        let action = step(ME, &mut pawn, pose, &mut marks, &grid);
+
+        assert_eq!(
+            action,
+            JobAction::Wait,
+            "the budget is spent on the first tick"
+        );
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(claimed_by(&marks, [10, 1, 2]), None);
     }
 
     #[test]
@@ -228,8 +320,9 @@ mod tests {
         step(ME, &mut pawn, pose_at(10.5, 2.5), &mut marks, &grid);
 
         assert!(
-            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == BlockPos::new(9, 1, 2)),
-            "the nearer mark is the job: {:?}",
+            matches!(&pawn.job, Job::Mine { mark, route, .. }
+                if *mark == BlockPos::new(9, 1, 2) && *route == [BlockPos::new(10, 1, 2)]),
+            "the nearer mark, from the stand cell the pawn is already in: {:?}",
             pawn.job
         );
         assert_eq!(claimed_by(&marks, [9, 1, 2]), Some(ME));
@@ -291,19 +384,24 @@ mod tests {
         walled
             .mutator()
             .place(BlockPos::new(4, 1, 1), MATERIAL, None);
-        let route = [waypoint(4, 1)];
-        let pose = pose_at(4.5, 1.5);
-        let aim_for = |grid: &VoxelGrid| {
+        let on_the_wall = BlockPos::new(4, 2, 1);
+        let feet = Vec3::new(4.5, 2.0, 1.5);
+        let wall_pose = Pose {
+            feet,
+            eye: feet + Vec3::Y * PAWN_HALF_EXTENTS.y,
+            yaw: 0.0,
+        };
+        let aim_for = |grid: &VoxelGrid, stand: BlockPos, pose: Pose| {
             let mut marks = MineMarks::default();
-            let mut pawn = claimed_walk(&mut marks, [4, 1, 2], &route, 1);
+            let mut pawn = claimed_walk(&mut marks, [4, 1, 2], &[stand], 1);
             match step(ME, &mut pawn, pose, &mut marks, grid) {
                 JobAction::Dig { aim, .. } => aim,
                 other => panic!("expected a dig, got {other:?}"),
             }
         };
 
-        let facing_the_eye = aim_for(&open);
-        let over_the_wall = aim_for(&walled);
+        let facing_the_eye = aim_for(&open, waypoint(4, 1), pose_at(4.5, 1.5));
+        let over_the_wall = aim_for(&walled, on_the_wall, wall_pose);
 
         assert!(
             facing_the_eye.distance(Vec3::new(4.5, 1.5, 2.0)) < 1e-4,
@@ -444,7 +542,7 @@ mod tests {
         grid.mutator().remove(BlockPos::new(2, 0, 2));
         let mut marks = MineMarks::default();
         let route: Vec<BlockPos> = (1..=3).map(|x| waypoint(x, 2)).collect();
-        let mut pawn = claimed_walk(&mut marks, [4, 1, 2], &route, 0);
+        let mut pawn = claimed_walk(&mut marks, [4, 1, 2], &route, 1);
 
         let action = step(ME, &mut pawn, pose_at(1.5, 2.5), &mut marks, &grid);
 

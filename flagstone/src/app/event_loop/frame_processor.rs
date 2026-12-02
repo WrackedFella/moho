@@ -1260,11 +1260,11 @@ mod tests {
 
     #[test]
     fn the_pawn_crosses_a_one_block_rise_without_leaving_the_ground() {
-        let block = BlockPos::new(START_X + 12, FLOOR_TOP + 1, ROW_Z);
+        let block = on_floor(START_X + 9);
         let mut app = colony_world(|grid| {
             grid.mutator().fill_region(
-                BlockPos::new(START_X + 6, FLOOR_TOP + 1, 0),
-                BlockPos::new(31, FLOOR_TOP + 1, 15),
+                BlockPos::new(START_X + 3, FLOOR_TOP + 1, 0),
+                BlockPos::new(START_X + 5, FLOOR_TOP + 1, 15),
                 0,
             );
             grid.mutator().place(block, 0, Some(ORE));
@@ -1273,6 +1273,7 @@ mod tests {
         let mut sim =
             moho_app::HeadlessLoop::<App>::new(moho_app::LoopConfig::new(flagstone_game::TICK_HZ));
         let mut airborne = Vec::new();
+        let mut highest = f32::MIN;
         let mut dug = false;
 
         for tick in 0..DIG_TICKS {
@@ -1280,19 +1281,24 @@ mod tests {
             if tick > 0 && !pawn_state(&app).grounded {
                 airborne.push(tick);
             }
+            highest = highest.max(pawn_state(&app).position.y);
             if is_dug(block)(&app) {
                 dug = true;
                 break;
             }
         }
 
-        assert!(dug, "the block beyond the rise is dug");
+        let half = flagstone_game::selection::PAWN_HALF_EXTENTS.y;
+        assert!(dug, "the block beyond the ridge is dug");
         assert!(airborne.is_empty(), "off the ground on ticks {airborne:?}");
         assert_eq!(app.colony.stock.count(ORE), 1);
         assert!(
-            pawn_state(&app).position.y
-                > FLOOR_TOP as f32 + 2.0 + flagstone_game::selection::PAWN_HALF_EXTENTS.y - 0.3,
-            "the pawn stands on top of the rise"
+            highest > FLOOR_TOP as f32 + 2.0 + half - 0.3,
+            "the pawn went over the ridge: highest {highest}"
+        );
+        assert!(
+            pawn_state(&app).position.y < FLOOR_TOP as f32 + 1.0 + half + 0.3,
+            "and came down the far side"
         );
     }
 
