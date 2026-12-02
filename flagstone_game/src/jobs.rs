@@ -11,7 +11,8 @@ use glam::Vec3;
 
 use crate::TICK_HZ;
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::pawn::{MINE_REACH, Pawn, PawnId, TOOL_SLOT};
+use crate::raycast::raycast_surface;
 use crate::routing::{self, ROUTE_NODE_BUDGET, feet_cell};
 use crate::selection::PAWN_HALF_EXTENTS;
 
@@ -193,6 +194,26 @@ fn is_stand_cell(cell: BlockPos, block: BlockPos) -> bool {
         && (-1..=2).contains(&(cell.y - block.y))
 }
 
+/// The point a pawn with its eye at `eye` aims at to dig `block`: the centre of the exposed face
+/// nearest the eye. `None` when no face is exposed.
+fn dig_aim(grid: &VoxelGrid, block: BlockPos, eye: Vec3) -> Option<Vec3> {
+    exposed_faces(grid, block)
+        .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+}
+
+/// Whether a pawn standing in `cell` digs `block` itself: the ray [`Pawn::dig`] casts toward
+/// [`dig_aim`] first hits `block`, not a floor or a wall in front of it.
+fn digs_the_block_from(grid: &VoxelGrid, cell: BlockPos, block: BlockPos) -> bool {
+    let eye = Pose {
+        feet: waypoint_centre(cell),
+        yaw: 0.0,
+    }
+    .eye();
+    dig_aim(grid, block, eye)
+        .and_then(|aim| raycast_surface(grid, eye, aim - eye, MINE_REACH))
+        .is_some_and(|hit| hit.block_pos == block)
+}
+
 fn waypoint_centre(cell: BlockPos) -> Vec3 {
     Vec3::new(cell.x as f32 + 0.5, cell.y as f32, cell.z as f32 + 0.5)
 }
@@ -235,7 +256,7 @@ fn search(
         let Some(route) = routing::route(
             grid,
             feet,
-            |cell| is_stand_cell(cell, block),
+            |cell| is_stand_cell(cell, block) && digs_the_block_from(grid, cell, block),
             block,
             ROUTE_NODE_BUDGET,
         ) else {
@@ -286,9 +307,7 @@ fn walk_to_dig(
     }
     let Some(&cell) = walking.route.get(walking.next) else {
         let eye = pose.eye();
-        let Some(aim) = exposed_faces(grid, mark)
-            .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
-        else {
+        let Some(aim) = dig_aim(grid, mark, eye) else {
             return give_up(job, marks, mark);
         };
         *job = Job::Mine {
@@ -990,6 +1009,52 @@ mod tests {
         for (name, stand, expected) in cases {
             assert_eq!(is_stand_cell(stand, block), expected, "{name}");
         }
+    }
+
+    /// A two-high plateau over `x` in `8..12` and `z` in `4..12` on the ground, its lower block
+    /// at `(8, 1, 8)` marked and exposed only to the west, and a pawn on top at `(9, 3, 8)`, whose
+    /// nearest view of the mark's face is through the plateau's own top.
+    fn cliff_with_the_pawn_on_top() -> (VoxelGrid, MineMarks, BlockPos, Pose) {
+        let mut grid = ground();
+        let mut marks = MineMarks::default();
+        grid.mutator()
+            .fill_region(cell(8, 1, 4), cell(11, 2, 11), 1);
+        let mark = cell(8, 1, 8);
+        marks.toggle(mark.to_array());
+        (grid, marks, mark, standing_in(cell(9, 3, 8)))
+    }
+
+    #[test]
+    fn a_pawn_on_a_cliff_top_walks_down_to_dig_the_mark_at_its_foot() {
+        let (mut grid, mut marks, mark, pose) = cliff_with_the_pawn_on_top();
+        grid.mutator().place(cell(12, 1, 8), 1, None);
+        let mut pawn = Pawn::default();
+
+        let (at, _, action) = walk_and_dig(&mut pawn, &mut marks, &grid, pose);
+
+        let JobAction::Dig { block, aim } = action else {
+            unreachable!("walk_and_dig ends on a dig");
+        };
+        assert_eq!(block, mark);
+        let first_hit = crate::raycast::raycast_surface(&grid, at.eye(), aim - at.eye(), 8.0);
+        assert_eq!(
+            first_hit.map(|hit| hit.block_pos),
+            Some(mark),
+            "the dig from {at:?} must hit the mark, not what is in front of it"
+        );
+        assert!(at.feet.y < 2.0, "the pawn dug from {at:?}, above the mark");
+    }
+
+    #[test]
+    fn a_mark_seen_only_through_the_pawns_floor_stays_unclaimed_when_there_is_no_way_down() {
+        let (grid, mut marks, mark, pose) = cliff_with_the_pawn_on_top();
+        let mut pawn = Pawn::default();
+
+        let action = tick(&mut pawn, ME, pose, &mut marks, &grid);
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(*job_of(&pawn), Job::Idle);
+        assert_eq!(claimed_by(&marks, mark), Mark::Free);
     }
 
     #[test]

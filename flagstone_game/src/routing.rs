@@ -50,12 +50,13 @@ fn manhattan(a: BlockPos, b: BlockPos) -> u32 {
     (a - b).abs().element_sum().unsigned_abs()
 }
 
-/// A shortest walk over standable cells from `start` to the first cell `is_goal` accepts,
-/// both ends included, or `None` when none is found within `budget` node expansions.
+/// A walk over standable cells from `start` to the first goal cell the search reaches, both ends
+/// included, or `None` when none is found within `budget` node expansions.
 ///
 /// Steps are one of the four horizontal neighbours, level, one block up or one block down.
-/// `toward` is the cell the search heads for; it orders the search, it does not have to satisfy
-/// `is_goal`. A `start` that is not standable tries the cells one above and one below it.
+/// `toward` is the cell the search heads for: the heuristic measures the distance to it, so the
+/// walk is a shortest one only to goal cells at `toward`; with other goal cells it is the first
+/// one A* reaches, which need not be the nearest. `toward` does not have to satisfy `is_goal`. A `start` that is not standable tries the cells one above and one below it.
 pub fn route(
     grid: &VoxelGrid,
     start: BlockPos,
