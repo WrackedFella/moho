@@ -63,7 +63,7 @@ pub const SHIPPED_CONVERGENCE: Convergence = Convergence {
 pub const SHIPPED_JOG_SPEED: f32 = 6.0;
 
 /// The player's sprinting pace, a run, in metres per second, before load and lean slow it.
-pub const SHIPPED_SPRINT_SPEED: f32 = 7.5;
+pub const SHIPPED_SPRINT_SPEED: f32 = 8.0;
 
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees (standing or
 /// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves the jog
@@ -741,11 +741,11 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_config_jogs_at_6_and_sprints_at_7_5() {
+    fn the_shipped_config_jogs_at_6_and_sprints_at_8() {
         let config = shipped_config();
 
         assert_eq!(config.move_settings.max_speed, 6.0);
-        assert_eq!(config.sprint_speed, 7.5);
+        assert_eq!(config.sprint_speed, 8.0);
     }
 
     /// Ticks that settle both a lean blend and the climb to a steady speed.
@@ -813,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn shipped_sprint_reads_a_speed_ratio_of_1_25() {
+    fn shipped_sprint_reads_a_speed_ratio_of_four_thirds() {
         let config = shipped_config();
         let sim = steady_sim(&forward(None, true));
 
@@ -822,15 +822,15 @@ mod tests {
 
         let ratio = config.sprint_speed / config.move_settings.max_speed;
         assert!(
-            (ratio - 1.25).abs() < 1e-4,
-            "sprint is {ratio} times the jog, not 1.25"
+            (ratio - 4.0 / 3.0).abs() < 1e-4,
+            "sprint is {ratio} times the jog, not 4/3"
         );
         assert!(
             (speed - config.sprint_speed).abs() < 0.01,
             "the player sprinted at {speed} m/s, not {}",
             config.sprint_speed
         );
-        let scaled = config.accuracy.walk_spread * 1.25;
+        let scaled = config.accuracy.walk_spread * 4.0 / 3.0;
         assert!(
             (spread - scaled).abs() < scaled * 0.01,
             "sprint spread {spread}, expected {scaled}"
