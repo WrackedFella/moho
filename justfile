@@ -33,7 +33,8 @@ test-doc:
 comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
 
-# Licenses, advisories, banned and duplicate crates, crate sources.
+# Licenses, advisories, banned and duplicate crates, crate sources, and rapier3d and parry3d
+# keeping enhanced-determinism (with the self-test of that check).
 deny:
     #!/usr/bin/env bash
     set -euo pipefail

@@ -13,7 +13,7 @@ cache="${MOHO_PHYSICS_METADATA:-}"
 if [[ -n "$cache" && -s "$cache" ]]; then
     metadata="$(cat "$cache")"
 else
-    metadata="$(cargo metadata --format-version 1 --all-features)"
+    metadata="$(cargo metadata --format-version 1)"
     [[ -n "$cache" ]] && printf '%s\n' "$metadata" >"$cache"
 fi
 
