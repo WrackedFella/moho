@@ -34,8 +34,48 @@ comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
 
 # Licenses, advisories, banned and duplicate crates, crate sources.
-deny:
+deny: physics-features
     cargo deny check
+
+# Fails unless rapier3d and parry3d both resolve with `enhanced-determinism`; self-tested on fixtures.
+physics-features:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scripts/check-physics-features.sh
+    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects scripts/fixtures/physics-features-missing.json rapier3d
+    "{{replace(just_executable(), '\', '/')}}" _physics-features-accepts scripts/fixtures/physics-features-ok.json
+
+# Fails unless the physics features check exits non-zero on the fixture and names the crate.
+[private]
+_physics-features-rejects fixture expected:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    out=$(MOHO_PHYSICS_METADATA={{fixture}} scripts/check-physics-features.sh 2>&1)
+    status=$?
+    if [ "$status" -ne 0 ] && grep -qF -- '{{expected}}' <<<"$out"; then
+        exit 0
+    fi
+    echo "physics-features self-test failed: {{fixture}}" >&2
+    echo "  expected: non-zero exit and output naming: {{expected}}" >&2
+    echo "  got: exit $status, output:" >&2
+    sed 's/^/    /' <<<"$out" >&2
+    exit 1
+
+# Fails unless the physics features check exits 0 on the fixture.
+[private]
+_physics-features-accepts fixture:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    out=$(MOHO_PHYSICS_METADATA={{fixture}} scripts/check-physics-features.sh 2>&1)
+    status=$?
+    if [ "$status" -eq 0 ]; then
+        exit 0
+    fi
+    echo "physics-features self-test failed: {{fixture}}" >&2
+    echo "  expected: exit 0" >&2
+    echo "  got: exit $status, output:" >&2
+    sed 's/^/    /' <<<"$out" >&2
+    exit 1
 
 # LCOV coverage report at lcov.info.
 cov:
