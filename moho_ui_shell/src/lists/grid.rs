@@ -1,7 +1,7 @@
 //! Grid geometry as pure functions over plain numbers: how big a cell is, where each list's
-//! column starts, and which item lies nearest in a direction.
+//! column starts, which rows of a grid are in view, and which item lies nearest in a direction.
 
-use super::{GridCell, ListLayout};
+use super::{GridCell, LIST_GAP, LIST_WIDTH, ListLayout};
 
 /// The smallest cell pitch, in points.
 pub(crate) const MIN_PITCH: f32 = 36.0;
@@ -17,29 +17,159 @@ pub(crate) enum Direction {
     Down,
 }
 
+/// A cell's span in whole cells, a size of 0 counted as 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub(crate) column: u32,
+    pub(crate) row: u32,
+    /// One past the last column.
+    pub(crate) right: u32,
+    /// One past the last row.
+    pub(crate) bottom: u32,
+}
+
+impl Span {
+    pub(crate) fn of(cell: &GridCell) -> Self {
+        let (column, row) = (u32::from(cell.at.column), u32::from(cell.at.row));
+        Self {
+            column,
+            row,
+            right: column + u32::from(cell.width.max(1)),
+            bottom: row + u32::from(cell.height.max(1)),
+        }
+    }
+
+    pub(crate) fn contains(self, column: u32, row: u32) -> bool {
+        (self.column..self.right).contains(&column) && (self.row..self.bottom).contains(&row)
+    }
+}
+
+/// The columns a grid of `width` cells has; a width of 0 counts as 1.
+pub(crate) fn columns(width: u16) -> u32 {
+    u32::from(width.max(1))
+}
+
+/// The width of the column of a list laid out as `layout`, with cells `pitch` points wide.
+pub(crate) fn column_width(layout: ListLayout, pitch: f32) -> f32 {
+    match layout {
+        ListLayout::Rows => LIST_WIDTH,
+        ListLayout::Grid { width } => columns(width) as f32 * pitch,
+    }
+}
+
 /// The one cell pitch of a screen of lists `layouts` in a window `window_width` points across: as
 /// large as fits, a whole number of points within [`MIN_PITCH`] and [`MAX_PITCH`].
 pub(crate) fn pitch(window_width: f32, layouts: &[ListLayout]) -> f32 {
-    let _ = (window_width, layouts);
-    MAX_PITCH
+    let rows = layouts
+        .iter()
+        .filter(|layout| **layout == ListLayout::Rows)
+        .count();
+    let grid_columns: u32 = layouts
+        .iter()
+        .map(|layout| match layout {
+            ListLayout::Rows => 0,
+            ListLayout::Grid { width } => columns(*width),
+        })
+        .sum();
+    if grid_columns == 0 {
+        return MAX_PITCH;
+    }
+    let gaps = layouts.len().saturating_sub(1);
+    let available = window_width - LIST_WIDTH * rows as f32 - LIST_GAP * gaps as f32;
+    (available / grid_columns as f32)
+        .floor()
+        .clamp(MIN_PITCH, MAX_PITCH)
 }
 
 /// The left edge of each list's column on a screen of `layouts` in a window `window_width` points
 /// across, with cells `pitch` points wide: centred, rows lists 320 wide, 64 apart.
 pub(crate) fn column_lefts(window_width: f32, layouts: &[ListLayout], pitch: f32) -> Vec<f32> {
-    let _ = (window_width, pitch);
-    vec![0.0; layouts.len()]
+    let gaps = layouts.len().saturating_sub(1);
+    let total = layouts
+        .iter()
+        .map(|layout| column_width(*layout, pitch))
+        .sum::<f32>()
+        + LIST_GAP * gaps as f32;
+    let mut left = window_width / 2.0 - total / 2.0;
+    layouts
+        .iter()
+        .map(|layout| {
+            let at = left;
+            left += column_width(*layout, pitch) + LIST_GAP;
+            at
+        })
+        .collect()
+}
+
+/// How many rows a grid has: the lowest item's bottom plus one spare row; an empty grid has one.
+pub(crate) fn grid_rows<'a>(cells: impl IntoIterator<Item = &'a GridCell>) -> u32 {
+    cells
+        .into_iter()
+        .map(|cell| Span::of(cell).bottom)
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+/// How many whole grid rows fit in `viewport` points; at least one.
+pub(crate) fn fit_rows(viewport: f32, pitch: f32) -> u32 {
+    (viewport / pitch).floor().max(1.0) as u32
+}
+
+/// The first visible row after bringing rows `top..bottom` into view of `fit` rows from `scroll`:
+/// the top first, then as much of the bottom as fits.
+pub(crate) fn reveal(scroll: u32, top: u32, bottom: u32, fit: u32) -> u32 {
+    if top < scroll {
+        top
+    } else if bottom > scroll + fit {
+        (bottom - fit).min(top)
+    } else {
+        scroll
+    }
 }
 
 /// The item of `cells` that lies nearest `from` in `direction`, as an index into `cells`; `None`
-/// when nothing lies that way. A `None` cell is not shown and never qualifies.
+/// when nothing lies that way. A `None` cell is not shown and never qualifies. Nearest is by the
+/// gap along the direction, then by the distance between centres across it, then by order.
 pub(crate) fn nearest(
     cells: &[Option<GridCell>],
     from: usize,
     direction: Direction,
 ) -> Option<usize> {
-    let _ = (cells, from, direction);
-    None
+    let origin = Span::of(cells.get(from)?.as_ref()?);
+    cells
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| *at != from)
+        .filter_map(|(at, cell)| Some((at, Span::of(cell.as_ref()?))))
+        .filter_map(|(at, other)| {
+            let (gap, across) = match direction {
+                Direction::Right => (
+                    other.column.checked_sub(origin.right)?,
+                    centre_apart(origin.row, origin.bottom, other.row, other.bottom),
+                ),
+                Direction::Left => (
+                    origin.column.checked_sub(other.right)?,
+                    centre_apart(origin.row, origin.bottom, other.row, other.bottom),
+                ),
+                Direction::Down => (
+                    other.row.checked_sub(origin.bottom)?,
+                    centre_apart(origin.column, origin.right, other.column, other.right),
+                ),
+                Direction::Up => (
+                    origin.row.checked_sub(other.bottom)?,
+                    centre_apart(origin.column, origin.right, other.column, other.right),
+                ),
+            };
+            Some((at, gap, across))
+        })
+        .min_by_key(|(_, gap, across)| (*gap, *across))
+        .map(|(at, _, _)| at)
+}
+
+/// Twice the distance between the centres of the intervals `a0..a1` and `b0..b1`.
+fn centre_apart(a0: u32, a1: u32, b0: u32, b1: u32) -> u32 {
+    (a0 + a1).abs_diff(b0 + b1)
 }
 
 #[cfg(test)]
