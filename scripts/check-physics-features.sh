@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Fails unless rapier3d and parry3d both resolve with the `enhanced-determinism` feature in
 # the workspace's resolved dependency graph. That feature keeps the physics step
-# bit-for-bit reproducible across platforms, which replays and saved worlds rely on; cargo
-# unifies features, so a single dependent that drops it from either crate is caught here.
-# A crate present in several versions must have the feature on every version. If
+# bit-for-bit reproducible across platforms, which replays and saved worlds rely on. A
+# removed workspace feature line, or a second version of either crate that lacks the
+# feature, fails here; a crate present in several versions needs it on every version. If
 # MOHO_PHYSICS_METADATA names a file, its `cargo metadata` JSON is read instead of running
 # cargo (the justfile self-tests point it at fixtures).
 set -euo pipefail
