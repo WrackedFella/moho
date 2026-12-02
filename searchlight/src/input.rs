@@ -79,6 +79,16 @@ impl Action for SearchlightAction {
         SearchlightAction::Sidearm,
     ];
 
+    fn states(self) -> &'static [SearchlightState] {
+        match self {
+            // It closes the screen it opened.
+            SearchlightAction::Inventory => {
+                &[SearchlightState::Playing, SearchlightState::Container]
+            }
+            _ => &[SearchlightState::Playing],
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             SearchlightAction::MoveForward => "move_forward",

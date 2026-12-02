@@ -263,15 +263,17 @@ impl ControlsDraft {
         )
     }
 
+    /// The row of another action that holds `binding` and can be live together with `action`.
+    /// The binding half stays here: the engine's answer is about states only.
     fn clashing_holder(
         &self,
         action: SearchlightAction,
         binding: Binding,
-        _live_together: impl Fn(SearchlightAction, SearchlightAction) -> bool,
+        live_together: impl Fn(SearchlightAction, SearchlightAction) -> bool,
     ) -> Option<&Row> {
-        self.rows
-            .iter()
-            .find(|row| row.action != action && row.holds(binding))
+        self.rows.iter().find(|row| {
+            row.action != action && live_together(action, row.action) && row.holds(binding)
+        })
     }
 
     fn place(&mut self, action: SearchlightAction, requested: Slot, binding: Binding) -> Capture {
