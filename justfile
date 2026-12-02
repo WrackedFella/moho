@@ -58,6 +58,7 @@ physics-features:
     expect lacking 1 rapier3d
     expect lacking 1 parry3d
     expect rapier-only 1 parry3d
+    expect lookalike 1 rapier3d
     echo "physics-features: OK"
 
 # LCOV coverage report at lcov.info.
