@@ -10,6 +10,11 @@ pub(super) const DEFAULT_REST_SLOPE: f32 = 5.0_f32.to_radians();
 /// braking them would freeze the overlap.
 const DEEP_CONTACT: f32 = 0.005;
 
+/// Below this length of `axis` x `up` (about 3 degrees of tilt) a shape stands on an end
+/// rather than lying on its side, so it has no rolling direction and its travel is not braked.
+/// Without it solver noise in a standing shape's tilt would pick the direction.
+const MIN_TILT: f32 = 0.05;
+
 /// The velocities after one tick's brake on a body rolling on `radius` about `axis`.
 ///
 /// Spin about `axis` falls by `brake / radius` and travel along `axis` x `up` by `brake`, each
@@ -24,12 +29,13 @@ fn cut_rolling(
 ) -> (Vec3, Vec3) {
     let spin = angular.dot(axis);
     let angular = angular - axis * spin.signum() * (brake / radius).min(spin.abs());
-    let linear = match axis.cross(up).try_normalize() {
-        Some(across) => {
-            let travel = linear.dot(across);
-            linear - across * travel.signum() * brake.min(travel.abs())
-        }
-        None => linear,
+    let across = axis.cross(up);
+    let linear = if across.length() < MIN_TILT {
+        linear
+    } else {
+        let across = across.normalize();
+        let travel = linear.dot(across);
+        linear - across * travel.signum() * brake.min(travel.abs())
     };
     (linear, angular)
 }
@@ -198,10 +204,10 @@ impl PhysicsWorld {
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity.
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
-    /// tag.
+    /// Characters do not ignore loose objects: a loose box, capsule or cylinder blocks a
+    /// character or is stepped onto like geometry, and any overlap shoves the object because
+    /// the solver treats the character as infinitely heavy. Rays skip loose objects of every
+    /// shape because their colliders carry no tag.
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass, half extent, half height or radius that is
@@ -1904,6 +1910,44 @@ mod tests {
             );
             before = after;
         }
+    }
+
+    #[test]
+    fn an_upright_cylinder_sliding_is_not_braked_by_noise_in_its_tilt() {
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, 0.08, 0.0),
+            rotation: Quat::from_rotation_x(1e-4),
+            linear_velocity: Vec3::new(1.0, 0.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        };
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+        let mut compared = 0;
+
+        for tick in 1..=30 {
+            braked.step(DT);
+            free.step(DT);
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            if (a.rotation * Vec3::Y).cross(Vec3::Y).length() > 0.05 {
+                break;
+            }
+            assert_eq!(
+                [a.linear_velocity.x.to_bits(), a.linear_velocity.z.to_bits()],
+                [b.linear_velocity.x.to_bits(), b.linear_velocity.z.to_bits()],
+                "tick {tick}: sliding is braked in a direction picked by noise"
+            );
+            compared += 1;
+            // Once the solver has spun it about its axis the spin cut, which stays, changes
+            // later velocities legitimately.
+            if b.angular_velocity.dot(b.rotation * Vec3::Y) != 0.0 {
+                break;
+            }
+        }
+
+        assert!(compared >= 1, "it slid upright for {compared} ticks");
     }
 
     #[test]
