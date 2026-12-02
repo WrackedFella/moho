@@ -198,8 +198,8 @@ pub fn ammo_readout_row(readout: AmmoReadout) -> MenuItem<MenuAction> {
     MenuItem::GameChoice(GameChoice {
         key: AmmoReadout::KEY.to_owned(),
         label: "Ammo readout".to_owned(),
-        options: ["Check: pips", "Check: words", "Constant counter", "None"]
-            .map(str::to_owned)
+        options: AmmoReadout::ALL
+            .map(|choice| choice.label().to_owned())
             .to_vec(),
         value: readout.position(),
     })

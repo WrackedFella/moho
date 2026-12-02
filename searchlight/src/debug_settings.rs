@@ -62,6 +62,13 @@ pub fn colour_position(on: bool) -> i32 {
     i32::from(!on)
 }
 
+/// Whether the Colour coding option at `position` is On; `None` when no option is there.
+pub fn colour_coding_at(position: i32) -> Option<bool> {
+    [true, false]
+        .into_iter()
+        .find(|&on| colour_position(on) == position)
+}
+
 /// The whole loaded prefs and where to save them, so a save keeps every other value.
 #[derive(Clone, Debug)]
 pub struct DebugSettings {
@@ -226,10 +233,11 @@ impl DebugSettings {
     /// Whether colour coding is on, as the prefs hold it under `[game]`: on when absent or
     /// unrecognised.
     pub fn colour_coding(&self) -> bool {
-        match self.prefs.game_value(GameRows::COLOUR_CODING_KEY) {
-            Some("1") => false,
-            Some(_) | None => GameRows::default().colour_coding,
-        }
+        self.prefs
+            .game_value(GameRows::COLOUR_CODING_KEY)
+            .and_then(|text| text.parse::<i32>().ok())
+            .and_then(colour_coding_at)
+            .unwrap_or(GameRows::default().colour_coding)
     }
 
     /// Stores colour coding under `[game]` and saves the prefs file; the value is kept if the

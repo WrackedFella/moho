@@ -1291,12 +1291,8 @@ impl SearchlightSim {
         // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
         self.step_accuracy(dt);
         if command.check {
-            let weapon = self.loadout.held_weapon();
             self.outbox
-                .push(Feedback::MagazineCheck(MagazineReading::of(
-                    Some(weapon.magazine()),
-                    weapon.is_chambered(),
-                )));
+                .push(Feedback::MagazineCheck(self.magazine_reading()));
         }
 
         self.fire_enemies(&firing, command.god_mode);
@@ -3204,6 +3200,12 @@ impl SearchlightSim {
     pub fn enemy_state(&self, index: usize) -> Option<CharacterState> {
         let handle = self.targets.get(self.dummy_count + index)?.handle?;
         self.world.character(handle)
+    }
+
+    /// What a check of the weapon in hand reads now.
+    pub fn magazine_reading(&self) -> MagazineReading {
+        let weapon = self.loadout.held_weapon();
+        MagazineReading::of(Some(weapon.magazine()), weapon.is_chambered())
     }
 
     /// Feedback produced and not yet drained.

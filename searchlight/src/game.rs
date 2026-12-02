@@ -38,7 +38,7 @@ use crate::character;
 use crate::console_commands::{self, ConsoleCommand, GodModeArg, HeadBobArg, SimpleArg};
 use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
-use crate::debug_settings::{DebugSettings, GameRows, colour_position};
+use crate::debug_settings::{DebugSettings, GameRows, colour_coding_at};
 use crate::fp_body::{
     Drawn, FramePose, HeldModels, frame_pose, magazine_transform, rifle_transform,
 };
@@ -1398,10 +1398,9 @@ pub struct SearchlightGame {
     refused: Option<SearchlightAction>,
     /// Ticks the rig strip stays up after the last trigger.
     strip_ticks_left: u32,
-    /// What the last magazine check read, shown while `check_ticks_left` is above zero.
-    check: Option<MagazineReading>,
-    /// Ticks the check's reading stays on screen.
-    check_ticks_left: u32,
+    /// What the last magazine check read and the ticks it stays on screen; `None` once they run
+    /// out.
+    check: Option<(MagazineReading, u32)>,
     /// Outlines of every character's hit volumes are drawn; session state, off at every launch.
     hit_volumes: bool,
     /// How a magazine check and the rounds left read. Saved with the game's settings.
@@ -1449,7 +1448,6 @@ impl SearchlightGame {
             refused: None,
             strip_ticks_left: 0,
             check: None,
-            check_ticks_left: 0,
             hit_volumes: false,
             ammo_readout: GameRows::default().ammo_readout,
             colour_coding: GameRows::default().colour_coding,
@@ -1978,15 +1976,9 @@ impl SearchlightGame {
     /// The ammo readout on screen now, or `None` while there is none.
     fn ammo_text(&self) -> Option<hud::AmmoText> {
         match self.ammo_readout {
-            AmmoReadout::Counter => {
-                let weapon = self.mode.sim().loadout().held_weapon();
-                Some(hud::counter_text(MagazineReading::of(
-                    Some(weapon.magazine()),
-                    weapon.is_chambered(),
-                )))
-            }
+            AmmoReadout::Counter => Some(hud::counter_text(self.mode.sim().magazine_reading())),
             AmmoReadout::CheckPips | AmmoReadout::CheckWords => {
-                let reading = self.check.filter(|_| self.check_ticks_left > 0)?;
+                let (reading, _) = self.check?;
                 hud::check_text(reading, self.ammo_readout, self.colour_coding)
             }
             AmmoReadout::None => None,
@@ -2027,10 +2019,11 @@ impl SearchlightGame {
         {
             rows.ammo_readout = readout;
         }
-        match values.get(GameRows::COLOUR_CODING_KEY) {
-            Some(&position) if position == colour_position(true) => rows.colour_coding = true,
-            Some(&position) if position == colour_position(false) => rows.colour_coding = false,
-            Some(_) | None => {}
+        if let Some(on) = values
+            .get(GameRows::COLOUR_CODING_KEY)
+            .and_then(|&position| colour_coding_at(position))
+        {
+            rows.colour_coding = on;
         }
         self.apply_game_rows(rows);
         if let Some(saved) = &mut self.debug_settings
@@ -2631,7 +2624,10 @@ impl Game for SearchlightGame {
         self.previous_kick = self.mode.sim().player_kick();
         let was_dead = self.mode.sim().player_body().is_dead();
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
-        self.check_ticks_left = self.check_ticks_left.saturating_sub(1);
+        self.check = self
+            .check
+            .and_then(|(reading, left)| Some((reading, left.checked_sub(1)?)))
+            .filter(|&(_, left)| left > 0);
         let dt = ctx.tick_length.as_secs_f32();
         self.mode.tick(command, dt);
         self.previous_bob = self.bob;
@@ -2656,7 +2652,7 @@ impl Game for SearchlightGame {
             self.bob = Bob::REST;
             self.stage.status.clear();
             self.strip_ticks_left = 0;
-            self.check_ticks_left = 0;
+            self.check = None;
         }
         // A dead player's rounds are frozen and a restart numbers rounds from 0 again, so the
         // tracers of either end rather than keep a trace to place.
@@ -2759,8 +2755,7 @@ impl Game for SearchlightGame {
                 self.strip_ticks_left = STRIP_FADE_TICKS;
             }
             if let Feedback::MagazineCheck(reading) = feedback {
-                self.check = Some(reading);
-                self.check_ticks_left = CHECK_SHOW_TICKS;
+                self.check = Some((reading, CHECK_SHOW_TICKS));
             }
             self.stage.react(&feedback, ctx.audio());
         }

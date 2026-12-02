@@ -35,11 +35,20 @@ impl AmmoReadout {
 
     /// The position of this choice in [`AmmoReadout::ALL`].
     pub fn position(self) -> i32 {
+        let index = Self::ALL
+            .iter()
+            .position(|&choice| choice == self)
+            .expect("every choice is in ALL");
+        i32::try_from(index).expect("ALL has a handful of choices")
+    }
+
+    /// The name the Ammo readout row shows for this choice.
+    pub fn label(self) -> &'static str {
         match self {
-            AmmoReadout::CheckPips => 0,
-            AmmoReadout::CheckWords => 1,
-            AmmoReadout::Counter => 2,
-            AmmoReadout::None => 3,
+            AmmoReadout::CheckPips => "Check: pips",
+            AmmoReadout::CheckWords => "Check: words",
+            AmmoReadout::Counter => "Constant counter",
+            AmmoReadout::None => "None",
         }
     }
 
@@ -74,16 +83,11 @@ pub fn check_text(
     readout: AmmoReadout,
     colour_coding: bool,
 ) -> Option<AmmoText> {
-    let mut text = match readout {
+    let text = match readout {
         AmmoReadout::CheckPips => pips_text(reading),
         AmmoReadout::CheckWords => words_text(reading),
         AmmoReadout::Counter | AmmoReadout::None => return None,
     };
-    text.push_str(match (readout, reading.chambered()) {
-        (AmmoReadout::CheckPips, true) => " +",
-        (AmmoReadout::CheckWords, true) => " + 1",
-        _ => "",
-    });
     Some(AmmoText {
         text,
         colour: band_colour(reading, colour_coding),
@@ -104,18 +108,24 @@ pub fn counter_text(reading: MagazineReading) -> AmmoText {
     }
 }
 
-/// The pips of `reading`: a filled circle per lit pip of six, or `X` with no magazine.
+/// The pips of `reading`: a filled circle per lit pip of six, or `X` with no magazine, then ` +`
+/// for a chambered round.
 fn pips_text(reading: MagazineReading) -> String {
-    if reading.band().is_none() {
-        return "X".to_owned();
+    let mut text = if reading.band().is_none() {
+        "X".to_owned()
+    } else {
+        let lit = usize::from(reading.pips());
+        format!("{}{}", "●".repeat(lit), "○".repeat(6 - lit))
+    };
+    if reading.chambered() {
+        text.push_str(" +");
     }
-    let lit = usize::from(reading.pips().min(6));
-    format!("{}{}", "●".repeat(lit), "○".repeat(6 - lit))
+    text
 }
 
-/// The words of `reading`'s band, or `No magazine`.
+/// The words of `reading`'s band, or `No magazine`, then ` + 1` for a chambered round.
 fn words_text(reading: MagazineReading) -> String {
-    match reading.band() {
+    let mut text = match reading.band() {
         Some(MagazineLevel::Full) => "Full",
         Some(MagazineLevel::MostlyFull) => "Mostly full",
         Some(MagazineLevel::AboutHalf) => "About half",
@@ -123,7 +133,11 @@ fn words_text(reading: MagazineReading) -> String {
         Some(MagazineLevel::Empty) => "Empty",
         None => "No magazine",
     }
-    .to_owned()
+    .to_owned();
+    if reading.chambered() {
+        text.push_str(" + 1");
+    }
+    text
 }
 
 /// The colour of `reading`: white when full or mostly full, yellow about half, red when almost
