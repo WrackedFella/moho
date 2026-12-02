@@ -1,0 +1,400 @@
+use super::*;
+
+#[test]
+fn hovering_a_row_focuses_it_and_a_click_chooses_it() {
+    let mut shell = menu_shell();
+    let left = Input::Mouse(MouseButton::Left);
+
+    cursor_at(&mut shell, [640.0, ROW_Y[2]]);
+    let enter = shell.route(Input::Key(Key::Enter), true, false);
+    let focused = chosen(&mut shell);
+    let press = shell.route(left, true, false);
+    let release = shell.route(left, false, false);
+    let clicked = chosen(&mut shell);
+    cursor_at(&mut shell, [640.0, ROW_Y[1]]);
+    shell.route(left, true, false);
+    let clicked_settings = chosen(&mut shell);
+    cursor_at(&mut shell, [5.0, 5.0]);
+    shell.route(left, true, false);
+    let missed = chosen(&mut shell);
+
+    assert_eq!(
+        (enter, press, release),
+        (Routing::Menu, Routing::Menu, Routing::Menu)
+    );
+    assert_eq!(focused, [Choice::Quit], "hover moved the focus");
+    assert_eq!(clicked, [Choice::Quit], "only the press chooses");
+    assert_eq!(clicked_settings, [Choice::Settings]);
+    assert_eq!(missed, []);
+}
+
+#[test]
+fn an_open_menu_takes_every_key_and_button_including_releases() {
+    let mut shell = menu_shell();
+    let inputs = [
+        Input::Key(Key::W),
+        Input::Key(Key::Space),
+        Input::Key(Key::Tab),
+        Input::Key(Key::ArrowDown),
+        Input::Mouse(MouseButton::Left),
+        Input::Mouse(MouseButton::Right),
+    ];
+
+    for input in inputs {
+        for (pressed, repeat) in [(true, false), (true, true), (false, false)] {
+            let routing = shell.route(input, pressed, repeat);
+
+            assert_eq!(
+                routing,
+                Routing::Menu,
+                "{input:?} pressed {pressed} repeat {repeat}"
+            );
+        }
+    }
+}
+
+#[test]
+fn captures_input_is_true_while_a_menu_is_open() {
+    let mut shell = shell();
+    assert!(!shell.captures_input());
+
+    shell.menu_mut().push(main_screen());
+    let open = shell.captures_input();
+    shell.menu_mut().clear();
+
+    assert!(open);
+    assert!(!shell.captures_input());
+}
+
+#[test]
+fn a_cursor_in_physical_pixels_hits_rows_laid_out_in_points() {
+    let mut shell = menu_shell();
+
+    shell.cursor_moved([1280.0, 832.0], 2.0);
+    shell.route(Input::Key(Key::Enter), true, false);
+    let scaled = chosen(&mut shell);
+    shell.cursor_moved([1280.0, 720.0], 2.0);
+    shell.route(Input::Key(Key::Enter), true, false);
+    let other_row = chosen(&mut shell);
+    cursor_at(&mut shell, [640.0, ROW_Y[0]]);
+    shell.route(Input::Key(Key::Enter), true, false);
+    let unscaled = chosen(&mut shell);
+
+    assert_eq!(scaled, [Choice::Quit]);
+    assert_eq!(other_row, [Choice::Settings]);
+    assert_eq!(unscaled, [Choice::Play], "a windowless shell has scale 1");
+}
+
+#[test]
+fn an_open_menu_draws_a_frame_and_an_empty_stack_draws_none() {
+    let mut shell = shell();
+    let empty = shell.ui_frame([1280, 720]);
+
+    shell.menu_mut().push(main_screen());
+    let open = shell.ui_frame([1280, 720]);
+    shell.menu_mut().clear();
+    let closed = shell.ui_frame([1280, 720]);
+
+    assert_eq!(empty, None);
+    let open = open.expect("an open menu draws a frame");
+    assert!(!open.meshes.is_empty());
+    assert!(open.meshes.iter().all(|m| !m.vertices.is_empty()));
+    assert_eq!(closed, None);
+}
+
+#[test]
+fn moving_the_focus_changes_the_frame_that_is_drawn() {
+    let mut shell = menu_shell();
+    let first = shell.ui_frame([1280, 720]).expect("an open menu draws");
+
+    shell.route(Input::Key(Key::ArrowDown), true, false);
+    let second = shell.ui_frame([1280, 720]).expect("an open menu draws");
+
+    assert_ne!(first.meshes, second.meshes, "the highlight did not move");
+}
+
+fn drag_settings() -> EngineSettings {
+    EngineSettings {
+        mouse_sensitivity: 2.5,
+        mouse_smoothing: false,
+        invert_mouse_y: false,
+        master_volume: 10.0,
+        sound_effect_volume: 8.0,
+        music_volume: 6.0,
+        ui_volume: 7.0,
+        shadow_quality: 3,
+        ssao_quality: 3,
+        effects_quality: 3,
+        window_mode: moho_core::prefs::WindowMode::Windowed,
+        resolution: (1920, 1080),
+    }
+}
+
+fn drag_screen() -> MenuScreen<Choice> {
+    let mut items: Vec<MenuItem<Choice>> = EngineSetting::ALL
+        .into_iter()
+        .map(MenuItem::Setting)
+        .collect();
+    items.push(MenuItem::Apply);
+    MenuScreen {
+        title: None,
+        items,
+        back: None,
+        settings: Some(drag_settings()),
+        bar: Vec::new(),
+    }
+}
+
+/// Presses the left button with the cursor at `press_x` on the sound-effect slider, moves
+/// the cursor along `held_xs` with the button down, releases it, moves along `free_xs`, then
+/// applies and returns the sound-effect volume. The slider's track is taken as its row's
+/// whole band, 520 to 760 points across.
+fn volume_after(press_x: f64, held_xs: &[f64], free_xs: &[f64]) -> f32 {
+    let screen = drag_screen();
+    let rows = crate::menu::layout(&screen, [1280.0, 720.0]);
+    let centre_y =
+        |setting_row: usize| f64::from((rows[setting_row].min[1] + rows[setting_row].max[1]) / 2.0);
+    let sound_effect_row = EngineSetting::ALL
+        .iter()
+        .position(|row| *row == EngineSetting::SoundEffectVolume)
+        .expect("the sound-effect row is listed");
+    let slider_y = centre_y(sound_effect_row);
+    let left = Input::Mouse(MouseButton::Left);
+    let mut shell = shell();
+    shell.menu_mut().push(screen);
+
+    cursor_at(&mut shell, [press_x, slider_y]);
+    shell.route(left, true, false);
+    for &x in held_xs {
+        cursor_at(&mut shell, [x, slider_y]);
+    }
+    shell.route(left, false, false);
+    for &x in free_xs {
+        cursor_at(&mut shell, [x, slider_y]);
+    }
+    for _ in sound_effect_row..EngineSetting::ALL.len() {
+        shell.route(Input::Key(Key::ArrowDown), true, false);
+    }
+    shell.route(Input::Key(Key::Enter), true, false);
+
+    let events = shell.menu_mut().take_events();
+    match events.as_slice() {
+        [MenuEvent::SettingsApplied(applied)] => applied.sound_effect_volume,
+        other => panic!("expected one SettingsApplied, got {other:?}"),
+    }
+}
+
+#[test]
+fn dragging_a_slider_follows_the_cursor_snapped_to_its_step() {
+    let pressed = volume_after(592.0, &[], &[]);
+    let dragged_right = volume_after(592.0, &[712.0], &[]);
+    let dragged_back = volume_after(592.0, &[712.0, 652.0], &[]);
+    let snapped = volume_after(592.0, &[669.52], &[]);
+    let past_left = volume_after(592.0, &[10.0, 0.0], &[]);
+    let past_right = volume_after(592.0, &[1279.0], &[]);
+    let after_release = volume_after(592.0, &[], &[712.0, 760.0]);
+
+    assert_eq!(pressed, 3.0, "the press itself sets the value");
+    assert_eq!(dragged_right, 8.0);
+    assert_eq!(dragged_back, 5.5);
+    assert_eq!(snapped, 6.0, "6.23 snaps to the nearest 0.5");
+    assert_eq!(past_left, 0.0);
+    assert_eq!(past_right, 10.0);
+    assert_eq!(after_release, 3.0, "a released button no longer drags");
+}
+
+fn drawn(shell: &mut UiShell<Cmd, Choice>, needle: &str) -> bool {
+    shell
+        .menu_mut()
+        .texts([1280.0, 720.0])
+        .iter()
+        .any(|t| t.text.contains(needle))
+}
+
+fn wheel(shell: &mut UiShell<Cmd, Choice>, delta: MouseScrollDelta) -> Routing {
+    shell.on_window_event(&WindowEvent::MouseWheel {
+        device_id: DeviceId::dummy(),
+        delta,
+        phase: TouchPhase::Moved,
+    })
+}
+
+#[test]
+fn the_wheel_scrolls_a_menu_by_rows_without_moving_focus() {
+    let mut by_lines = controls_shell();
+    let mut by_pixels = controls_shell();
+    let mut at_cursor = controls_shell();
+    let mut closed = shell();
+    let down = |lines: f32| MouseScrollDelta::LineDelta(0.0, -lines);
+    let pixels = |y: f64| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -y));
+
+    by_lines.route(Input::Key(Key::ArrowDown), true, false);
+    let line_routing = wheel(&mut by_lines, down(1.0));
+    let after_line = (
+        drawn(&mut by_lines, "Action 00"),
+        drawn(&mut by_lines, "Action 02"),
+        drawn(&mut by_lines, "Action 03"),
+        drawn(&mut by_lines, "Action 21"),
+    );
+    let kept_focus = captured_after_enter_and(&mut by_lines, Key::Q);
+    wheel(&mut by_lines, down(100.0));
+    let at_end = (
+        drawn(&mut by_lines, "Action 29"),
+        drawn(&mut by_lines, "Action 10"),
+    );
+    wheel(&mut by_lines, down(-100.0));
+    let back_at_top = drawn(&mut by_lines, "Action 00");
+    wheel(&mut by_pixels, pixels(16.0));
+    let half_row = drawn(&mut by_pixels, "Action 00");
+    wheel(&mut by_pixels, pixels(16.0));
+    let whole_row = (
+        drawn(&mut by_pixels, "Action 00"),
+        drawn(&mut by_pixels, "Action 01"),
+    );
+    cursor_at(&mut at_cursor, [640.0, 72.0]);
+    wheel(&mut at_cursor, pixels(32.0));
+    let rehovered = captured_after_enter_and(&mut at_cursor, Key::Q);
+    let closed_routing = wheel(&mut closed, down(1.0));
+
+    assert_eq!(line_routing, Routing::Menu);
+    assert_eq!(
+        after_line,
+        (false, false, true, true),
+        "one notch is three rows"
+    );
+    assert_eq!(
+        kept_focus,
+        [MenuEvent::Captured {
+            action: Choice::Settings,
+            slot: Slot::Primary,
+            input: Input::Key(Key::Q)
+        }],
+        "the wheel left the focus on row 1, out of view"
+    );
+    assert_eq!(at_end, (true, false), "the list stops at its last row");
+    assert!(back_at_top);
+    assert!(half_row, "half a row is remembered, not drawn");
+    assert_eq!(whole_row, (false, true), "two halves make a row");
+    assert_eq!(
+        rehovered,
+        [MenuEvent::Captured {
+            action: Choice::Settings,
+            slot: Slot::Primary,
+            input: Input::Key(Key::Q)
+        }],
+        "the row now under the cursor took the focus"
+    );
+    assert_eq!(closed_routing, Routing::Game, "no menu, no wheel capture");
+}
+
+#[test]
+fn a_scrolled_controls_page_draws_a_frame() {
+    let mut shell = controls_shell();
+    let top = shell.ui_frame([1280, 720]).expect("an open menu draws");
+
+    wheel(&mut shell, MouseScrollDelta::LineDelta(0.0, -1.0));
+    let scrolled = shell.ui_frame([1280, 720]).expect("an open menu draws");
+
+    assert!(!top.meshes.is_empty());
+    assert!(!scrolled.meshes.is_empty());
+    assert!(scrolled.meshes.iter().all(|m| !m.vertices.is_empty()));
+    assert_ne!(top.meshes, scrolled.meshes, "the rows moved");
+}
+
+#[test]
+fn an_expanded_controls_page_with_a_checkbox_draws_a_frame() {
+    let control = |label: &str, action, chevron, mode| MenuItem::Control {
+        label: label.to_owned(),
+        action,
+        slots: [Some(Binding::key(Key::R)), None],
+        note: None,
+        chevron: Some(chevron),
+        mode: Some(mode),
+    };
+    let details = |slot, trigger, modifiers| MenuItem::Details {
+        action: Choice::Play,
+        slot,
+        trigger,
+        modifiers,
+    };
+    let mut shell = shell();
+    shell.menu_mut().push(MenuScreen {
+        title: Some("Controls".to_owned()),
+        items: vec![
+            control("Crouch", Choice::Play, Chevron::Open, ActionMode::Toggle),
+            details(Slot::Primary, Trigger::Hold, Modifiers::CTRL),
+            details(Slot::Secondary, Trigger::Press, Modifiers::NONE),
+            MenuItem::Button {
+                label: "Reset".to_owned(),
+                action: Choice::Quit,
+            },
+            control(
+                "Sprint",
+                Choice::Settings,
+                Chevron::Closed,
+                ActionMode::Hold,
+            ),
+        ],
+        back: None,
+        settings: None,
+        bar: Vec::new(),
+    });
+
+    let frame = shell.ui_frame([1280, 720]).expect("an open menu draws");
+
+    let texts: Vec<String> = shell
+        .menu_mut()
+        .texts([1280.0, 720.0])
+        .into_iter()
+        .map(|t| t.text)
+        .collect();
+    for expected in [
+        "v",
+        ">",
+        "[x] Toggle",
+        "[ ] Toggle",
+        "Kind: Hold",
+        "Mod: Ctrl",
+        "Kind: Press",
+        "Mod: None",
+        "Primary",
+        "Secondary",
+    ] {
+        assert!(
+            texts.iter().any(|t| t.contains(expected)),
+            "{expected:?} is not drawn: {texts:?}"
+        );
+    }
+    assert!(!frame.meshes.is_empty());
+    assert!(frame.meshes.iter().all(|m| !m.vertices.is_empty()));
+}
+
+#[test]
+fn a_right_click_clears_only_when_the_cursor_is_on_the_focused_slot() {
+    let right = Input::Mouse(MouseButton::Right);
+    let cleared = |at: [f64; 2]| {
+        let mut shell = controls_shell();
+        cursor_at(&mut shell, at);
+        shell.route(right, true, false);
+        shell.menu_mut().take_events()
+    };
+    // Row 0 is focused on its primary slot; rows are 32 tall from y 56, 640 wide from x 320,
+    // and a row's label column is its first 240 points.
+    let on_focused_slot = [320.0 + 360.0, 72.0];
+    let over_other_label = [320.0 + 100.0, 104.0];
+    let at_window_edge = [1279.0, 719.0];
+
+    let on_slot = cleared(on_focused_slot);
+    let on_label = cleared(over_other_label);
+    let in_space = cleared(at_window_edge);
+
+    assert_eq!(
+        on_slot,
+        [MenuEvent::Cleared {
+            action: Choice::Play,
+            slot: Slot::Primary
+        }]
+    );
+    assert_eq!(on_label, [], "a label is not the focused slot");
+    assert_eq!(in_space, [], "empty space is not the focused slot");
+}
