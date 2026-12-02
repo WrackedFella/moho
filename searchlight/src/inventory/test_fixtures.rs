@@ -3,7 +3,7 @@
 use moho_ui_shell::{ItemLists, ListId};
 use searchlight_rules::prelude::*;
 
-use super::{gear_lists, loot_lists, source_of};
+use super::{ItemAction, gear_lists, loot_lists, source_of};
 use crate::menu::MenuAction;
 use crate::test_support::{mag, rifle_from, rig_spec, test_items};
 
@@ -162,7 +162,7 @@ pub(super) fn gear_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
 pub(super) fn wear_action() -> moho_ui_shell::RowAction<MenuAction> {
     moho_ui_shell::RowAction {
         label: "Wear".to_owned(),
-        action: MenuAction::ItemAction(super::ItemAction::Wear),
+        action: MenuAction::ItemAction(ItemAction::Wear),
         target: moho_ui_shell::ActionTarget::Itself,
     }
 }
@@ -223,7 +223,7 @@ pub(super) fn display_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
 pub(super) fn load_action() -> moho_ui_shell::RowAction<MenuAction> {
     moho_ui_shell::RowAction {
         label: "Load".to_owned(),
-        action: MenuAction::ItemAction(super::ItemAction::Load),
+        action: MenuAction::ItemAction(ItemAction::Load),
         target: moho_ui_shell::ActionTarget::AnotherRow,
     }
 }
@@ -231,7 +231,7 @@ pub(super) fn load_action() -> moho_ui_shell::RowAction<MenuAction> {
 pub(super) fn put_action() -> moho_ui_shell::RowAction<MenuAction> {
     moho_ui_shell::RowAction {
         label: "Put in a slot".to_owned(),
-        action: MenuAction::ItemAction(super::ItemAction::PutInSlot),
+        action: MenuAction::ItemAction(ItemAction::PutInSlot),
         target: moho_ui_shell::ActionTarget::Itself,
     }
 }
