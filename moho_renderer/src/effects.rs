@@ -286,7 +286,6 @@ impl Effects {
     }
 }
 
-/// How many built-in effect meshes there are: one per `Slot`.
 const SLOTS: usize = 3;
 
 /// Which built-in mesh an effect draws, in `EFFECT_MESH_IDS_FROM` order.
@@ -377,7 +376,6 @@ impl Fixed {
         }
     }
 
-    /// A flash shrinking linearly over its lifetime, facing `eye`.
     fn flash_transform(&self, roll: f32, eye: Vec3) -> Option<Affine3A> {
         let scale = self.size * taper(self.age, self.lifetime);
         if scale <= 0.0 {
