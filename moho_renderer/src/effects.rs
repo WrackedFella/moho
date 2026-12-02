@@ -103,6 +103,17 @@ impl Streak {
     }
 }
 
+/// Whether a flash or mark with these inputs could ever draw: finite position and roll, a
+/// finite positive size and a lifetime.
+fn spawnable(at: Vec3, roll: f32, size: f32, lifetime: Duration) -> bool {
+    at.is_finite() && roll.is_finite() && size.is_finite() && size > 0.0 && !lifetime.is_zero()
+}
+
+/// `size` scaled by the fraction of `window` still `left`; `window` is non-zero.
+fn shrink(size: f32, left: Duration, window: Duration) -> f32 {
+    size * left.as_secs_f32() / window.as_secs_f32()
+}
+
 #[derive(Debug)]
 struct Flash {
     at: Vec3,
@@ -115,12 +126,7 @@ impl Flash {
     /// `None` for a spawn that could never draw: non-finite inputs, a non-positive size or
     /// no lifetime.
     fn new(at: Vec3, roll: f32, style: FlashStyle) -> Option<Self> {
-        let valid = at.is_finite()
-            && roll.is_finite()
-            && style.size.is_finite()
-            && style.size > 0.0
-            && !style.lifetime.is_zero();
-        valid.then_some(Self {
+        spawnable(at, roll, style.size, style.lifetime).then_some(Self {
             at,
             roll,
             style,
@@ -130,7 +136,7 @@ impl Flash {
 
     fn scale(&self) -> f32 {
         let left = self.style.lifetime.saturating_sub(self.age);
-        self.style.size * left.as_secs_f32() / self.style.lifetime.as_secs_f32()
+        shrink(self.style.size, left, self.style.lifetime)
     }
 
     /// Faces `eye`, so there is no basis when the eye sits on the flash.
@@ -159,13 +165,11 @@ impl Mark {
     /// `None` for a spawn that could never draw: non-finite inputs, no direction in the
     /// normal, a non-positive size or no lifetime.
     fn new(at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) -> Option<Self> {
-        let valid = at.is_finite()
-            && roll.is_finite()
-            && style.size.is_finite()
-            && style.size > 0.0
-            && !style.lifetime.is_zero();
         let normal = normal.try_normalize()?;
-        valid.then_some(Self {
+        if !spawnable(at, roll, style.size, style.lifetime) {
+            return None;
+        }
+        Some(Self {
             at,
             normal,
             roll,
@@ -181,7 +185,7 @@ impl Mark {
         if left >= fade {
             return self.style.size;
         }
-        self.style.size * left.as_secs_f32() / fade.as_secs_f32()
+        shrink(self.style.size, left, fade)
     }
 
     fn transform(&self) -> Affine3A {
@@ -349,7 +353,6 @@ impl Effects {
         if self.cap == 0 {
             return;
         }
-        let handle = self.issue_handle();
         if self.store.len() >= self.cap {
             let oldest = self
                 .store
@@ -360,6 +363,7 @@ impl Effects {
             };
             self.store.remove(&oldest);
         }
+        let handle = self.issue_handle();
         self.store.insert(handle, effect);
     }
 
