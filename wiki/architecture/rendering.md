@@ -597,4 +597,4 @@ turn to face the camera eye; marks lie on their surface. Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak
-turned toward the first eye.
+or flash turned toward the first eye.

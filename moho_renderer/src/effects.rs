@@ -1784,6 +1784,25 @@ mod tests {
     }
 
     #[test]
+    fn a_flash_or_mark_with_a_non_finite_roll_is_refused() {
+        let mut rig = Rig::new();
+        let long = Duration::from_secs(10);
+
+        for roll in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            rig.effects.flash(Vec3::ZERO, roll, flash_style(0.4, long));
+            rig.effects
+                .mark(Vec3::ZERO, Vec3::Y, roll, mark_style(0.2, long, ms(500)));
+        }
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+        rig.effects.flash(Vec3::ZERO, 1.5, flash_style(0.4, long));
+        rig.effects
+            .mark(Vec3::ZERO, Vec3::Y, 1.5, mark_style(0.2, long, ms(500)));
+        assert_eq!(rig.effects.live(), 2, "a finite roll is taken");
+    }
+
+    #[test]
     fn a_flash_or_mark_with_a_zero_or_negative_size_is_refused() {
         let mut rig = Rig::new();
         let long = Duration::from_secs(10);
