@@ -5314,4 +5314,50 @@ mod tests {
             "the rifle, held by Enter, stays held: no grab is left to drag it"
         );
     }
+
+    #[test]
+    fn a_release_after_escape_let_go_of_the_hold_sends_nothing() {
+        let mut stack = placing_stack();
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+        press(&mut stack, Key::Escape);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+
+        assert_eq!(placements(&mut stack), []);
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_release_after_a_placing_click_sends_nothing_more() {
+        let mut stack = placing_stack();
+
+        stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
+        stack.click(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE, false);
+        let placed = placements(&mut stack);
+        stack.left_release([SLOTS_LEFT + 160.0, row_y(0)], SIZE);
+
+        assert_eq!(placed, [(2, ListId(10), ListId(20), Some(pos(3, 0)))]);
+        assert_eq!(placements(&mut stack), [], "the placing click made no grab");
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_release_after_the_lists_screen_closed_does_nothing() {
+        let mut stack = placing_stack();
+        stack.push_lists(lists_of(vec![list(
+            1,
+            "Other",
+            vec![row("Rope", None, None, 9)],
+        )]));
+
+        stack.click(over(0, 1, 0), SIZE, false);
+        stack.pop();
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+        let below = (placements(&mut stack), marked_cells(&stack));
+        stack.pop();
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+
+        assert_eq!(below, (vec![], vec![]), "the screen below had no grab");
+        assert_eq!(stack.take_events(), []);
+    }
 }

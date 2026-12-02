@@ -1085,6 +1085,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_right_button_release_over_another_list_places_nothing() {
+        let left = Input::Mouse(MouseButton::Left);
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, PACK_ROW);
+        shell.route(left, true, false);
+        cursor_at(&mut shell, CRATE_ROW);
+        shell.route(Input::Mouse(MouseButton::Right), false, false);
+
+        assert_eq!(shell.menu_mut().take_events(), []);
+        assert!(drawn(&mut shell, "» Medkit"), "the medkit is still held");
+    }
+
+    #[test]
+    fn presses_on_the_same_row_index_of_two_lists_are_not_a_double_click() {
+        use crate::lists::ListId;
+        use std::time::Duration;
+        let left = Input::Mouse(MouseButton::Left);
+        let start = Instant::now();
+        let mut shell = lists_shell();
+
+        cursor_at(&mut shell, CRATE_ROW);
+        shell.route_at(left, true, false, start);
+        shell.route_at(left, false, false, start + Duration::from_millis(30));
+        cursor_at(&mut shell, PACK_ROW);
+        shell.route_at(left, true, false, start + Duration::from_millis(100));
+
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [MenuEvent::MoveRequested {
+                item: Choice::Quit,
+                from: ListId(2),
+                to: ListId(1),
+                at: None,
+            }],
+            "the rope is placed on the pack; the medkit's action is not picked"
+        );
+    }
+
     /// Thirty control rows, `Action 00` to `Action 29`, with the actions cycling Play, Settings,
     /// Quit so a captured event names the row it came from.
     fn controls_shell() -> UiShell<Cmd, Choice> {
