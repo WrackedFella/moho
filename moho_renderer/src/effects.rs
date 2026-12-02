@@ -81,11 +81,7 @@ impl Streak {
         let Some(ended_at) = self.ended_at else {
             return 1.0;
         };
-        if self.style.fade.is_zero() {
-            return 0.0;
-        }
-        let since_end = self.age.saturating_sub(ended_at);
-        (1.0 - since_end.as_secs_f32() / self.style.fade.as_secs_f32()).clamp(0.0, 1.0)
+        taper(self.age.saturating_sub(ended_at), self.style.fade)
     }
 
     fn finished_fading(&self) -> bool {
@@ -101,7 +97,7 @@ pub struct Effects {
     fixed: BTreeMap<EffectHandle, Fixed>,
     next_handle: u64,
     cap: usize,
-    mesh_uploaded: [bool; 3],
+    mesh_uploaded: [bool; SLOTS],
 }
 
 impl Default for Effects {
@@ -111,7 +107,7 @@ impl Default for Effects {
             fixed: BTreeMap::new(),
             next_handle: 0,
             cap: CAPS[DEFAULT_QUALITY],
-            mesh_uploaded: [false; 3],
+            mesh_uploaded: [false; SLOTS],
         }
     }
 }
@@ -143,19 +139,16 @@ impl Effects {
     /// for a non-finite `at` or `roll`, a non-positive size or a zero lifetime, it is
     /// refused.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        if !at.is_finite() || !roll.is_finite() || !can_draw(style.size, style.lifetime) {
+        if !can_draw(at, roll, style.size, style.lifetime) {
             return;
         }
-        self.store(Fixed {
+        self.store(Fixed::new(
             at,
-            age: Duration::ZERO,
-            lifetime: style.lifetime,
-            shape: Shape::Flash {
-                roll,
-                size: style.size,
-                material: style.material,
-            },
-        });
+            style.lifetime,
+            style.size,
+            style.material,
+            Shape::Flash { roll },
+        ));
     }
 
     /// Spawn a mark lying along `normal`, rolled by `roll` radians, full size until its
@@ -165,23 +158,22 @@ impl Effects {
         let Some(normal) = normal.try_normalize() else {
             return;
         };
-        if !at.is_finite() || !roll.is_finite() || !can_draw(style.size, style.lifetime) {
+        if !can_draw(at, roll, style.size, style.lifetime) {
             return;
         }
         let (x, y) = rolled_axes(normal, roll);
-        self.store(Fixed {
+        self.store(Fixed::new(
             at,
-            age: Duration::ZERO,
-            lifetime: style.lifetime,
-            shape: Shape::Mark {
+            style.lifetime,
+            style.size,
+            style.material,
+            Shape::Mark {
                 normal,
                 x,
                 y,
-                size: style.size,
-                material: style.material,
                 fade: style.fade,
             },
-        });
+        ));
     }
 
     /// Place the streak's head for this frame. A zero-length heading keeps the last one;
@@ -258,10 +250,16 @@ impl Effects {
             }
         }
         for fixed in self.fixed.values() {
-            let Some((slot, transform, material)) = fixed.transform(eye) else {
+            let Some((slot, transform)) = fixed.transform(eye) else {
                 continue;
             };
-            place(meshes, &mut self.mesh_uploaded, slot, transform, material);
+            place(
+                meshes,
+                &mut self.mesh_uploaded,
+                slot,
+                transform,
+                fixed.material,
+            );
         }
     }
 
@@ -287,6 +285,9 @@ impl Effects {
         self.fixed.insert(handle, fixed);
     }
 }
+
+/// How many built-in effect meshes there are: one per `Slot`.
+const SLOTS: usize = 3;
 
 /// Which built-in mesh an effect draws, in `EFFECT_MESH_IDS_FROM` order.
 #[derive(Debug, Clone, Copy)]
@@ -317,7 +318,7 @@ impl Slot {
 /// Place `transform` on the slot's mesh, uploading it on first use.
 fn place(
     meshes: &mut WorldMeshes,
-    uploaded: &mut [bool; 3],
+    uploaded: &mut [bool; SLOTS],
     slot: Slot,
     transform: Affine3A,
     material: u32,
@@ -332,16 +333,12 @@ fn place(
 enum Shape {
     Flash {
         roll: f32,
-        size: f32,
-        material: u32,
     },
     Mark {
         /// Unit surface normal, and the unit in-surface axes already rolled.
         normal: Vec3,
         x: Vec3,
         y: Vec3,
-        size: f32,
-        material: u32,
         fade: Duration,
     },
 }
@@ -352,74 +349,91 @@ struct Fixed {
     at: Vec3,
     age: Duration,
     lifetime: Duration,
+    size: f32,
+    material: u32,
     shape: Shape,
 }
 
 impl Fixed {
-    /// The slot, transform and material to draw this frame, or `None` when it has shrunk
-    /// away or cannot face `eye`.
-    fn transform(&self, eye: Vec3) -> Option<(Slot, Affine3A, u32)> {
+    fn new(at: Vec3, lifetime: Duration, size: f32, material: u32, shape: Shape) -> Self {
+        Self {
+            at,
+            age: Duration::ZERO,
+            lifetime,
+            size,
+            material,
+            shape,
+        }
+    }
+
+    /// The slot and transform to draw this frame, or `None` when it has shrunk away or
+    /// cannot face `eye`.
+    fn transform(&self, eye: Vec3) -> Option<(Slot, Affine3A)> {
         match self.shape {
-            Shape::Flash {
-                roll,
-                size,
-                material,
-            } => {
-                let remaining = if self.lifetime.is_zero() {
-                    0.0
-                } else {
-                    (1.0 - self.age.as_secs_f32() / self.lifetime.as_secs_f32()).clamp(0.0, 1.0)
-                };
-                let scale = size * remaining;
-                let facing = (eye - self.at).try_normalize()?;
-                if scale <= 0.0 {
-                    return None;
-                }
-                let (x, y) = rolled_axes(facing, roll);
-                let transform = Affine3A::from_cols(
-                    (x * scale).into(),
-                    (y * scale).into(),
-                    facing.into(),
-                    self.at.into(),
-                );
-                Some((Slot::Flash, transform, material))
-            }
-            Shape::Mark {
-                normal,
-                x,
-                y,
-                size,
-                material,
-                fade,
-            } => {
-                let fade_from = self.lifetime.saturating_sub(fade);
-                let remaining = if self.age <= fade_from {
-                    1.0
-                } else {
-                    let span = self.lifetime.saturating_sub(fade_from).as_secs_f32();
-                    let into_fade = self.age.saturating_sub(fade_from).as_secs_f32();
-                    (1.0 - into_fade / span).clamp(0.0, 1.0)
-                };
-                let scale = size * remaining;
-                if scale <= 0.0 {
-                    return None;
-                }
-                let transform = Affine3A::from_cols(
-                    (x * scale).into(),
-                    (y * scale).into(),
-                    normal.into(),
-                    (self.at + normal * MARK_OFFSET).into(),
-                );
-                Some((Slot::Mark, transform, material))
+            Shape::Flash { roll } => Some((Slot::Flash, self.flash_transform(roll, eye)?)),
+            Shape::Mark { normal, x, y, fade } => {
+                Some((Slot::Mark, self.mark_transform(normal, (x, y), fade)?))
             }
         }
     }
+
+    /// A flash shrinking linearly over its lifetime, facing `eye`.
+    fn flash_transform(&self, roll: f32, eye: Vec3) -> Option<Affine3A> {
+        let scale = self.size * taper(self.age, self.lifetime);
+        if scale <= 0.0 {
+            return None;
+        }
+        let facing = (eye - self.at).try_normalize()?;
+        let (x, y) = rolled_axes(facing, roll);
+        Some(Affine3A::from_cols(
+            (x * scale).into(),
+            (y * scale).into(),
+            facing.into(),
+            self.at.into(),
+        ))
+    }
+
+    /// A mark at full size until its last `fade`, then shrinking out, lifted off the surface.
+    fn mark_transform(
+        &self,
+        normal: Vec3,
+        (x, y): (Vec3, Vec3),
+        fade: Duration,
+    ) -> Option<Affine3A> {
+        let fade_from = self.lifetime.saturating_sub(fade);
+        let remaining = if self.age <= fade_from {
+            1.0
+        } else {
+            taper(
+                self.age.saturating_sub(fade_from),
+                self.lifetime.saturating_sub(fade_from),
+            )
+        };
+        let scale = self.size * remaining;
+        if scale <= 0.0 {
+            return None;
+        }
+        Some(Affine3A::from_cols(
+            (x * scale).into(),
+            (y * scale).into(),
+            normal.into(),
+            (self.at + normal * MARK_OFFSET).into(),
+        ))
+    }
 }
 
-/// Whether a flash or mark of this size and lifetime would ever draw; one that would not
-/// must not push a visible effect out at the cap.
-fn can_draw(size: f32, lifetime: Duration) -> bool {
-    size.is_finite() && size > 0.0 && !lifetime.is_zero()
+/// 1 falling linearly to 0 as `elapsed` reaches `span`; 0 for an empty span.
+fn taper(elapsed: Duration, span: Duration) -> f32 {
+    if span.is_zero() {
+        return 0.0;
+    }
+    (1.0 - elapsed.as_secs_f32() / span.as_secs_f32()).clamp(0.0, 1.0)
+}
+
+/// Whether a flash or mark could ever draw; one that could not must not push a visible
+/// effect out at the cap.
+fn can_draw(at: Vec3, roll: f32, size: f32, lifetime: Duration) -> bool {
+    at.is_finite() && roll.is_finite() && size.is_finite() && size > 0.0 && !lifetime.is_zero()
 }
 
 /// Unit axes `(x, y)` in the plane facing `normal` with `x × y = normal`, turned by `roll`.
