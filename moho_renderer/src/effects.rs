@@ -4,7 +4,7 @@
 use crate::WorldMeshes;
 use glam::{Affine3A, Vec3};
 use moho_render_api::{WorldMesh, WorldMeshId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// First mesh id reserved for engine effects; games keep their own ids below it.
@@ -35,20 +35,34 @@ impl StreakStyle {
     }
 }
 
+/// A flash: a camera-facing star that shrinks linearly to nothing over its lifetime.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FlashStyle {
+    /// Tip-to-tip size at spawn.
     pub size: f32,
     pub material: u32,
     pub lifetime: Duration,
 }
 
+/// A mark: a square lying on a surface, full size until the last `fade` of its lifetime,
+/// then shrinking linearly to nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarkStyle {
+    /// Side length while at full size.
     pub size: f32,
     pub material: u32,
     pub lifetime: Duration,
     pub fade: Duration,
 }
+
+/// How far a mark floats off its surface; stops it z-fighting with the surface it lies on.
+const MARK_OFFSET: f32 = 0.01;
+
+/// Half the star's tip-to-tip size: its tips lie on the axes at this distance.
+const STAR_TIP: f32 = 0.5;
+
+/// Where the star's inner corners sit on each axis; a slim waist gives the four points.
+const STAR_WAIST: f32 = 0.1;
 
 /// Live-effect cap per effects quality, indexed like `QUALITY_NAMES`.
 const CAPS: [usize; 5] = [0, 32, 64, 128, 256];
@@ -90,20 +104,195 @@ impl Streak {
 }
 
 #[derive(Debug)]
+struct Flash {
+    at: Vec3,
+    roll: f32,
+    style: FlashStyle,
+    age: Duration,
+}
+
+impl Flash {
+    /// `None` for a spawn that could never draw: non-finite inputs, a non-positive size or
+    /// no lifetime.
+    fn new(at: Vec3, roll: f32, style: FlashStyle) -> Option<Self> {
+        let valid = at.is_finite()
+            && roll.is_finite()
+            && style.size.is_finite()
+            && style.size > 0.0
+            && !style.lifetime.is_zero();
+        valid.then_some(Self {
+            at,
+            roll,
+            style,
+            age: Duration::ZERO,
+        })
+    }
+
+    fn scale(&self) -> f32 {
+        let left = self.style.lifetime.saturating_sub(self.age);
+        self.style.size * left.as_secs_f32() / self.style.lifetime.as_secs_f32()
+    }
+
+    /// Faces `eye`, so there is no basis when the eye sits on the flash.
+    fn transform(&self, eye: Vec3) -> Option<Affine3A> {
+        let toward_eye = (eye - self.at).try_normalize()?;
+        Some(rolled_transform(
+            self.at,
+            toward_eye,
+            self.roll,
+            self.scale(),
+        ))
+    }
+}
+
+#[derive(Debug)]
+struct Mark {
+    at: Vec3,
+    /// Unit surface normal.
+    normal: Vec3,
+    roll: f32,
+    style: MarkStyle,
+    age: Duration,
+}
+
+impl Mark {
+    /// `None` for a spawn that could never draw: non-finite inputs, no direction in the
+    /// normal, a non-positive size or no lifetime.
+    fn new(at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) -> Option<Self> {
+        let valid = at.is_finite()
+            && roll.is_finite()
+            && style.size.is_finite()
+            && style.size > 0.0
+            && !style.lifetime.is_zero();
+        let normal = normal.try_normalize()?;
+        valid.then_some(Self {
+            at,
+            normal,
+            roll,
+            style,
+            age: Duration::ZERO,
+        })
+    }
+
+    fn scale(&self) -> f32 {
+        let left = self.style.lifetime.saturating_sub(self.age);
+        if left >= self.style.fade {
+            return self.style.size;
+        }
+        self.style.size * left.as_secs_f32() / self.style.fade.as_secs_f32()
+    }
+
+    fn transform(&self) -> Affine3A {
+        rolled_transform(
+            self.at + self.normal * MARK_OFFSET,
+            self.normal,
+            self.roll,
+            self.scale(),
+        )
+    }
+}
+
+/// One live effect. Flashes and marks have a fixed lifetime; streaks last until ended.
+#[derive(Debug)]
+enum Effect {
+    Streak(Streak),
+    Flash(Flash),
+    Mark(Mark),
+}
+
+/// The built-in meshes effects draw with, one id each from `EFFECT_MESH_IDS_FROM`.
+#[derive(Debug, Clone, Copy)]
+enum EffectMesh {
+    Kite,
+    Star,
+    Quad,
+}
+
+impl EffectMesh {
+    fn id(self) -> WorldMeshId {
+        let offset = match self {
+            Self::Kite => 0,
+            Self::Star => 1,
+            Self::Quad => 2,
+        };
+        WorldMeshId(EFFECT_MESH_IDS_FROM + offset)
+    }
+
+    fn build(self) -> WorldMesh {
+        match self {
+            Self::Kite => kite_mesh(),
+            Self::Star => star_mesh(),
+            Self::Quad => quad_mesh(),
+        }
+    }
+}
+
+impl Effect {
+    fn is_fixed_lifetime(&self) -> bool {
+        !matches!(self, Self::Streak(_))
+    }
+
+    fn advance(&mut self, dt: Duration) {
+        match self {
+            Self::Streak(streak) => {
+                streak.age += dt;
+                if streak.age >= streak.style.max_age {
+                    streak.ended_at.get_or_insert(streak.style.max_age);
+                }
+            }
+            Self::Flash(flash) => flash.age += dt,
+            Self::Mark(mark) => mark.age += dt,
+        }
+    }
+
+    fn finished(&self) -> bool {
+        match self {
+            Self::Streak(streak) => streak.finished_fading(),
+            Self::Flash(flash) => flash.age >= flash.style.lifetime,
+            Self::Mark(mark) => mark.age >= mark.style.lifetime,
+        }
+    }
+
+    /// The mesh, transform and material to draw this frame, if it draws at all.
+    fn placement(&mut self, eye: Vec3) -> Option<(EffectMesh, Affine3A, u32)> {
+        match self {
+            Self::Streak(streak) => {
+                let placed = std::mem::take(&mut streak.placed_this_frame);
+                if !placed && streak.ended_at.is_none() {
+                    return None;
+                }
+                let heading = streak.heading?;
+                let width = streak.style.width * streak.width_scale();
+                let transform =
+                    streak_transform(streak.head, heading, streak.style.length, width, eye)?;
+                Some((EffectMesh::Kite, transform, streak.style.material))
+            }
+            Self::Flash(flash) => Some((
+                EffectMesh::Star,
+                flash.transform(eye)?,
+                flash.style.material,
+            )),
+            Self::Mark(mark) => Some((EffectMesh::Quad, mark.transform(), mark.style.material)),
+        }
+    }
+}
+
+/// One store for every effect: a single handle counter, cap and clock.
+#[derive(Debug)]
 pub struct Effects {
-    streaks: BTreeMap<EffectHandle, Streak>,
+    store: BTreeMap<EffectHandle, Effect>,
     next_handle: u64,
     cap: usize,
-    mesh_uploaded: bool,
+    uploaded: BTreeSet<WorldMeshId>,
 }
 
 impl Default for Effects {
     fn default() -> Self {
         Self {
-            streaks: BTreeMap::new(),
+            store: BTreeMap::new(),
             next_handle: 0,
             cap: CAPS[DEFAULT_QUALITY],
-            mesh_uploaded: false,
+            uploaded: BTreeSet::new(),
         }
     }
 }
@@ -112,28 +301,70 @@ impl Effects {
     /// Start a streak. At the quality's cap the handle is inert: never stored, so placing
     /// or ending it does nothing.
     pub fn begin_streak(&mut self, style: StreakStyle) -> EffectHandle {
-        let handle = EffectHandle(self.next_handle);
-        self.next_handle += 1;
-        if self.streaks.len() < self.cap {
-            self.streaks.insert(
+        let handle = self.issue_handle();
+        if self.store.len() < self.cap {
+            self.store.insert(
                 handle,
-                Streak {
+                Effect::Streak(Streak {
                     style,
                     head: Vec3::ZERO,
                     heading: None,
                     placed_this_frame: false,
                     age: Duration::ZERO,
                     ended_at: None,
-                },
+                }),
             );
         }
         handle
     }
 
+    /// Flash a star at `at`, rolled by `roll` radians around the view axis. A spawn that
+    /// could never draw (non-finite inputs, a non-positive size, no lifetime) is refused.
+    pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
+        if let Some(flash) = Flash::new(at, roll, style) {
+            self.spawn_fixed_lifetime(Effect::Flash(flash));
+        }
+    }
+
+    /// Lay a square on a surface at `at`, facing along `normal` (any length) and rolled by
+    /// `roll` radians about it. A spawn that could never draw (non-finite inputs, a zero
+    /// normal, a non-positive size, no lifetime) is refused.
+    pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
+        if let Some(mark) = Mark::new(at, normal, roll, style) {
+            self.spawn_fixed_lifetime(Effect::Mark(mark));
+        }
+    }
+
+    fn issue_handle(&mut self) -> EffectHandle {
+        let handle = EffectHandle(self.next_handle);
+        self.next_handle += 1;
+        handle
+    }
+
+    /// Store a flash or mark. At the cap the oldest fixed-lifetime effect makes room, so
+    /// the newest impact shows; with none to drop (all streaks) the spawn is refused.
+    fn spawn_fixed_lifetime(&mut self, effect: Effect) {
+        if self.cap == 0 {
+            return;
+        }
+        let handle = self.issue_handle();
+        if self.store.len() >= self.cap {
+            let oldest = self
+                .store
+                .iter()
+                .find_map(|(handle, effect)| effect.is_fixed_lifetime().then_some(*handle));
+            let Some(oldest) = oldest else {
+                return;
+            };
+            self.store.remove(&oldest);
+        }
+        self.store.insert(handle, effect);
+    }
+
     /// Place the streak's head for this frame. A zero-length heading keeps the last one;
     /// a stale or unknown handle is ignored.
     pub fn place_streak(&mut self, handle: EffectHandle, head: Vec3, heading: Vec3) {
-        let Some(streak) = self.streaks.get_mut(&handle) else {
+        let Some(Effect::Streak(streak)) = self.store.get_mut(&handle) else {
             return;
         };
         streak.head = head;
@@ -141,27 +372,20 @@ impl Effects {
         streak.placed_this_frame = true;
     }
 
-    pub fn flash(&mut self, _at: Vec3, _roll: f32, _style: FlashStyle) {}
-
-    pub fn mark(&mut self, _at: Vec3, _normal: Vec3, _roll: f32, _style: MarkStyle) {}
-
     /// Start the fade; the streak then draws at its last placement until it is gone.
     pub fn end(&mut self, handle: EffectHandle) {
-        if let Some(streak) = self.streaks.get_mut(&handle) {
+        if let Some(Effect::Streak(streak)) = self.store.get_mut(&handle) {
             streak.ended_at.get_or_insert(streak.age);
         }
     }
 
-    /// Age every effect by the frame time, start the fade of any past its `max_age` and
-    /// drop the finished ones.
+    /// Age every effect by the frame time, start the fade of any streak past its
+    /// `max_age` and drop the finished ones.
     pub fn advance(&mut self, dt: Duration) {
-        for streak in self.streaks.values_mut() {
-            streak.age += dt;
-            if streak.age >= streak.style.max_age {
-                streak.ended_at.get_or_insert(streak.style.max_age);
-            }
+        for effect in self.store.values_mut() {
+            effect.advance(dt);
         }
-        self.streaks.retain(|_, streak| !streak.finished_fading());
+        self.store.retain(|_, effect| !effect.finished());
     }
 
     /// Cap new effects for `quality` (0 off to 4 ultra; higher clamps). Lowering keeps
@@ -170,59 +394,107 @@ impl Effects {
         self.cap = CAPS
             [usize::try_from(quality.min(MAX_QUALITY)).expect("a quality of at most 4 fits usize")];
         if self.cap == 0 {
-            self.streaks.clear();
+            self.store.clear();
         }
     }
 
     /// How many effects are live, fading ones included.
     pub fn live(&self) -> usize {
-        self.streaks.len()
+        self.store.len()
     }
 
-    /// Place every streak placed this frame or fading, unshadowed, facing `eye`.
+    /// Place every effect that draws this frame, unshadowed, facing `eye`: streaks placed
+    /// or fading, and every live flash and mark.
     pub(crate) fn draw(&mut self, meshes: &mut WorldMeshes, eye: Vec3) {
-        for streak in self.streaks.values_mut() {
-            let placed = std::mem::take(&mut streak.placed_this_frame);
-            if !placed && streak.ended_at.is_none() {
-                continue;
-            }
-            let Some(heading) = streak.heading else {
+        for effect in self.store.values_mut() {
+            let Some((mesh, transform, material)) = effect.placement(eye) else {
                 continue;
             };
-            let width = streak.style.width * streak.width_scale();
-            if let Some(transform) =
-                streak_transform(streak.head, heading, streak.style.length, width, eye)
-            {
-                if !std::mem::replace(&mut self.mesh_uploaded, true) {
-                    meshes.upsert_movable(WorldMeshId(EFFECT_MESH_IDS_FROM), streak_mesh());
-                }
-                meshes.place_unshadowed(
-                    WorldMeshId(EFFECT_MESH_IDS_FROM),
-                    transform,
-                    streak.style.material,
-                );
+            if self.uploaded.insert(mesh.id()) {
+                meshes.upsert_movable(mesh.id(), mesh.build());
             }
+            meshes.place_unshadowed(mesh.id(), transform, material);
         }
     }
 }
 
-/// A kite from the tail at the origin to the head at x = 1, counter-clockwise seen from +Z.
-fn streak_mesh() -> WorldMesh {
+/// A flat mesh in the XY plane facing +Z, from its corners and counter-clockwise triangles.
+fn flat_mesh(positions: Vec<[f32; 3]>, indices: Vec<u32>) -> WorldMesh {
+    let n = positions.len();
     WorldMesh::new(
+        positions,
+        vec![[0.0, 0.0, 1.0]; n],
+        vec![1.0; n],
+        vec![[1.0; 3]; n],
+        vec![1.0; n],
+        vec![0; n],
+        indices,
+    )
+    .expect("the channels all match the vertex count and the indices are in range")
+}
+
+/// A kite from the tail at the origin to the head at x = 1, counter-clockwise seen from +Z.
+fn kite_mesh() -> WorldMesh {
+    flat_mesh(
         vec![
             [0.0, 0.0, 0.0],
             [0.8, -0.5, 0.0],
             [1.0, 0.0, 0.0],
             [0.8, 0.5, 0.0],
         ],
-        vec![[0.0, 0.0, 1.0]; 4],
-        vec![1.0; 4],
-        vec![[1.0; 3]; 4],
-        vec![1.0; 4],
-        vec![0; 4],
         vec![0, 1, 2, 0, 2, 3],
     )
-    .expect("the kite's channels are all four vertices long and its indices are in range")
+}
+
+/// A four-point star: tips on the axes at `STAR_TIP`, a square waist between them.
+fn star_mesh() -> WorldMesh {
+    let (t, w) = (STAR_TIP, STAR_WAIST);
+    flat_mesh(
+        vec![
+            [t, 0.0, 0.0],
+            [0.0, t, 0.0],
+            [-t, 0.0, 0.0],
+            [0.0, -t, 0.0],
+            [w, w, 0.0],
+            [-w, w, 0.0],
+            [-w, -w, 0.0],
+            [w, -w, 0.0],
+        ],
+        vec![
+            // Each tip with the two waist corners beside it.
+            7, 0, 4, 4, 1, 5, 5, 2, 6, 6, 3, 7, // The waist.
+            4, 5, 6, 4, 6, 7,
+        ],
+    )
+}
+
+/// A unit square centred on the origin, counter-clockwise seen from +Z.
+fn quad_mesh() -> WorldMesh {
+    flat_mesh(
+        vec![
+            [-0.5, -0.5, 0.0],
+            [0.5, -0.5, 0.0],
+            [0.5, 0.5, 0.0],
+            [-0.5, 0.5, 0.0],
+        ],
+        vec![0, 1, 2, 0, 2, 3],
+    )
+}
+
+/// `scale` times a basis turned `roll` radians about `z`, at `centre`, with Z left unit
+/// length so a flat mesh stays flat. X x Y points along `z`.
+fn rolled_transform(centre: Vec3, z: Vec3, roll: f32, scale: f32) -> Affine3A {
+    let x0 = z.any_orthonormal_vector();
+    let y0 = z.cross(x0);
+    let (sin, cos) = roll.sin_cos();
+    let x = x0 * cos + y0 * sin;
+    let y = y0 * cos - x0 * sin;
+    Affine3A::from_cols(
+        (x * scale).into(),
+        (y * scale).into(),
+        z.into(),
+        centre.into(),
+    )
 }
 
 /// Where a streak from `head - dir * length` to `head` is drawn so that it faces `eye`.
@@ -871,6 +1143,8 @@ mod tests {
 
     const OFFSET: f32 = 0.01;
 
+    type Spawn = Box<dyn Fn(&mut Effects)>;
+
     fn flash_style(size: f32, lifetime: Duration) -> FlashStyle {
         FlashStyle {
             size,
@@ -1153,7 +1427,7 @@ mod tests {
             |at: Vec3, normal: Vec3, roll: f32, style: MarkStyle| -> Box<dyn Fn(&mut Effects)> {
                 Box::new(move |e| e.mark(at, normal, roll, style))
             };
-        let cases: Vec<(&str, Box<dyn Fn(&mut Effects)>)> = vec![
+        let cases: Vec<(&str, Spawn)> = vec![
             (
                 "flash at NaN",
                 bad_flash(Vec3::splat(nan), 0.0, long_flash()),
@@ -1237,7 +1511,7 @@ mod tests {
         rig.effects.set_quality(1);
         let spawn = |rig: &mut Rig, i: u8| {
             let at = Vec3::new(f32::from(i) * 2.0, 0.0, 0.0);
-            if i % 2 == 0 {
+            if i.is_multiple_of(2) {
                 rig.effects.flash(at, 0.0, long_flash());
             } else {
                 rig.effects.mark(at, Vec3::Y, 0.0, long_mark());
