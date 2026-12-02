@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -25,6 +25,13 @@ pub enum LooseShape {
     Capsule { half_height: f32, radius: f32 },
     /// A cylinder along the body's local Y.
     Cylinder { half_height: f32, radius: f32 },
+}
+
+/// What the world keeps of a loose object besides its body.
+pub(super) struct Loose {
+    pub(super) body: RigidBodyHandle,
+    /// The radius the object rolls on; `None` for a box.
+    pub(super) roll_radius: Option<f32>,
 }
 
 /// Steepest ground, radians from level, on which loose objects are braked to rest.
@@ -177,13 +184,25 @@ impl PhysicsWorld {
 
         let id = LooseId(self.next_loose);
         self.next_loose += 1;
-        self.loose.insert(id, handle);
+        let roll_radius = match spawn.shape {
+            LooseShape::Box { .. } => None,
+            LooseShape::Capsule { radius, .. } | LooseShape::Cylinder { radius, .. } => {
+                Some(radius)
+            }
+        };
+        self.loose.insert(
+            id,
+            Loose {
+                body: handle,
+                roll_radius,
+            },
+        );
         id
     }
 
     /// The object's current state; `None` for an id never spawned or removed.
     pub fn loose(&self, id: LooseId) -> Option<LooseState> {
-        let body = self.rigid_body_set.get(*self.loose.get(&id)?)?;
+        let body = self.rigid_body_set.get(self.loose.get(&id)?.body)?;
         Some(LooseState {
             position: body.translation(),
             rotation: *body.rotation(),
@@ -198,7 +217,7 @@ impl PhysicsWorld {
     /// # Errors
     /// [`UnknownLoose`] if `id` was never spawned or was already removed.
     pub fn remove_loose(&mut self, id: LooseId) -> Result<(), UnknownLoose> {
-        let handle = self.loose.remove(&id).ok_or(UnknownLoose)?;
+        let handle = self.loose.remove(&id).ok_or(UnknownLoose)?.body;
         self.rigid_body_set.remove(
             handle,
             &mut self.island_manager,
@@ -231,8 +250,8 @@ impl PhysicsWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::test_support::{floor_mesh, slab_mesh, slope_mesh, TEST_TAG};
     use crate::world::RayQuery;
+    use crate::world::test_support::{TEST_TAG, floor_mesh, slab_mesh, slope_mesh};
     use moho_render_api::{WorldMesh, WorldMeshId};
     use proptest::prelude::*;
     use rapier3d::prelude::ColliderHandle;
@@ -543,48 +562,66 @@ mod tests {
 
     #[test]
     fn a_spawn_reads_back_as_given_before_any_step() {
-        let mut world = PhysicsWorld::new();
-        let spawn = LooseSpawn {
-            friction: 0.3,
-            restitution: 0.2,
-            linear_damping: 0.1,
-            angular_damping: 0.4,
-            position: Vec3::new(1.0, 2.0, 3.0),
-            rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
-            linear_velocity: Vec3::new(0.5, -1.0, 2.0),
-            angular_velocity: Vec3::new(0.1, 0.2, 0.3),
-            ..LooseSpawn::new(cuboid(Vec3::new(0.1, 0.2, 0.3)), 3.5)
-        };
+        let rows = [
+            (
+                "box",
+                cuboid(Vec3::new(0.1, 0.2, 0.3)),
+                Vec3::new(0.1, 0.2, 0.3),
+            ),
+            ("capsule", capsule(), Vec3::new(0.04, 0.14, 0.04)),
+            ("cylinder", cylinder(), Vec3::new(0.05, 0.08, 0.05)),
+        ];
+        for (name, shape, half_extents) in rows {
+            let mut world = PhysicsWorld::new();
+            let spawn = LooseSpawn {
+                friction: 0.3,
+                restitution: 0.2,
+                linear_damping: 0.1,
+                angular_damping: 0.4,
+                position: Vec3::new(1.0, 2.0, 3.0),
+                rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
+                linear_velocity: Vec3::new(0.5, -1.0, 2.0),
+                angular_velocity: Vec3::new(0.1, 0.2, 0.3),
+                ..LooseSpawn::new(shape, 3.5)
+            };
 
-        let id = world.spawn_loose(&spawn);
+            let id = world.spawn_loose(&spawn);
 
-        let state = read(&world, id);
-        assert!(
-            state.position.abs_diff_eq(spawn.position, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state.rotation.abs_diff_eq(spawn.rotation, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state
-                .linear_velocity
-                .abs_diff_eq(spawn.linear_velocity, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state
-                .angular_velocity
-                .abs_diff_eq(spawn.angular_velocity, 1e-6),
-            "{state:?}"
-        );
-        assert!(!state.asleep, "a fresh object is awake");
-        let mass = world.rigid_body_set[world.loose[&id]].mass();
-        assert!(
-            (mass - 3.5).abs() <= 1e-4,
-            "the body weighs the stated mass, mass={mass}"
-        );
+            let state = read(&world, id);
+            assert!(
+                state.position.abs_diff_eq(spawn.position, 1e-6),
+                "{name}: {state:?}"
+            );
+            assert!(
+                state.rotation.abs_diff_eq(spawn.rotation, 1e-6),
+                "{name}: {state:?}"
+            );
+            assert!(
+                state
+                    .linear_velocity
+                    .abs_diff_eq(spawn.linear_velocity, 1e-6),
+                "{name}: {state:?}"
+            );
+            assert!(
+                state
+                    .angular_velocity
+                    .abs_diff_eq(spawn.angular_velocity, 1e-6),
+                "{name}: {state:?}"
+            );
+            assert!(!state.asleep, "{name}: a fresh object is awake");
+            let (_, body) = world.rigid_body_set.iter().next().expect("one body");
+            assert!(
+                (body.mass() - 3.5).abs() <= 1e-4,
+                "{name}: the body weighs the stated mass, mass={}",
+                body.mass()
+            );
+            let (_, collider) = world.collider_set.iter().next().expect("one collider");
+            let extent = Vec3::from(collider.shape().compute_local_aabb().half_extents());
+            assert!(
+                extent.abs_diff_eq(half_extents, 1e-5),
+                "{name}: half extents {extent} are not {half_extents}"
+            );
+        }
     }
 
     #[test]
@@ -1298,11 +1335,19 @@ mod tests {
 
     #[test]
     fn the_brake_never_touches_vertical_velocity() {
+        let cut = 18.0 * DEFAULT_REST_SLOPE.tan() * DT;
         for (name, shape) in each_shape() {
+            let rolls = !matches!(shape, LooseShape::Box { .. });
+            let radius = if rolls { radius_of(shape) } else { FLAT_BOX.y };
             let spawn = LooseSpawn {
-                position: Vec3::new(0.0, 0.5, 0.0),
-                linear_velocity: Vec3::new(1.0, -1.0, 0.5),
-                angular_velocity: Vec3::new(0.0, 0.0, 5.0),
+                position: Vec3::new(0.0, radius - 0.001, 0.0),
+                rotation: Quat::from_rotation_z(FRAC_PI_2),
+                linear_velocity: Vec3::new(0.0, 0.05, 2.0),
+                angular_velocity: if rolls {
+                    Vec3::new(2.0 / radius, 0.0, 0.0)
+                } else {
+                    Vec3::ZERO
+                },
                 ..LooseSpawn::new(shape, 0.2)
             };
             let mut braked = world_with_floor(&floor_mesh(0.0));
@@ -1310,24 +1355,36 @@ mod tests {
             free.set_rest_slope(0.0);
             let braked_id = braked.spawn_loose(&spawn);
             let free_id = free.spawn_loose(&spawn);
-            let mut compared = 0;
 
-            for tick in 1..=60 {
-                braked.step(DT);
-                free.step(DT);
-                let (a, b) = (read(&braked, braked_id), read(&free, free_id));
-                assert_eq!(
-                    a.linear_velocity.y.to_bits(),
-                    b.linear_velocity.y.to_bits(),
-                    "{name} tick {tick}: vertical velocity differs"
+            braked.step(DT);
+            free.step(DT);
+
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert_eq!(
+                a.linear_velocity.y.to_bits(),
+                b.linear_velocity.y.to_bits(),
+                "{name}: vertical velocity differs, braked {a:?} vs free {b:?}"
+            );
+            assert_eq!(
+                a.linear_velocity.x.to_bits(),
+                b.linear_velocity.x.to_bits(),
+                "{name}: sideways velocity along the axis differs, braked {a:?} vs free {b:?}"
+            );
+            if rolls {
+                let slowed = b.linear_velocity.z - a.linear_velocity.z;
+                let unspun = b.angular_velocity.x - a.angular_velocity.x;
+                assert!(
+                    (slowed - cut).abs() <= 2e-5,
+                    "{name}: travel across the axis slowed by {slowed}, not {cut}"
                 );
-                compared += 1;
-                if lowest_point(shape, &a) <= 0.0 {
-                    break;
-                }
+                assert!(
+                    (unspun - cut / radius).abs() <= 1e-3,
+                    "{name}: spin about the axis slowed by {unspun}, not {}",
+                    cut / radius
+                );
+            } else {
+                assert_eq!(bits(&a), bits(&b), "a box is never braked");
             }
-
-            assert!(compared > 5, "{name} fell for only {compared} ticks");
         }
     }
 
@@ -1359,7 +1416,10 @@ mod tests {
                 lying || standing,
                 "{degrees} degrees: neither lying nor standing, {state:?}"
             );
-            assert!(state.asleep, "{degrees} degrees: not asleep, {state:?}");
+            assert!(
+                state.asleep,
+                "{degrees} degrees: the cylinder is still moving after 5 s, {state:?}"
+            );
         }
     }
 
@@ -1404,7 +1464,10 @@ mod tests {
         );
         for id in ids {
             let state = read(&world, id);
-            assert!(state.asleep, "{state:?}");
+            assert!(
+                state.asleep,
+                "an overlapping capsule is still moving after 5 s, {state:?}"
+            );
         }
     }
 
@@ -1489,51 +1552,57 @@ mod tests {
     }
 
     #[test]
-    fn a_capsule_and_cylinder_spawn_read_back_as_given_before_any_step() {
-        for (name, shape) in [("capsule", capsule()), ("cylinder", cylinder())] {
-            let mut world = PhysicsWorld::new();
-            let spawn = LooseSpawn {
-                friction: 0.3,
-                restitution: 0.2,
-                linear_damping: 0.1,
-                angular_damping: 0.4,
-                position: Vec3::new(1.0, 2.0, 3.0),
-                rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
-                linear_velocity: Vec3::new(0.5, -1.0, 2.0),
-                angular_velocity: Vec3::new(0.1, 0.2, 0.3),
-                ..LooseSpawn::new(shape, 3.5)
-            };
-
+    fn a_loose_object_rolls_down_a_slope_under_a_gravity_other_than_the_default() {
+        for (degrees, rolls) in [(4.9, false), (5.5, true)] {
+            let mut world = slope_world(degrees);
+            world.set_gravity(9.0);
+            let spawn = lying_across_slope(capsule(), degrees);
             let id = world.spawn_loose(&spawn);
 
+            run(&mut world, 300);
+
             let state = read(&world, id);
-            assert!(
-                state.position.abs_diff_eq(spawn.position, 1e-6),
-                "{name}: {state:?}"
-            );
-            assert!(
-                state.rotation.abs_diff_eq(spawn.rotation, 1e-6),
-                "{name}: {state:?}"
-            );
-            assert!(
-                state
-                    .linear_velocity
-                    .abs_diff_eq(spawn.linear_velocity, 1e-6),
-                "{name}: {state:?}"
-            );
-            assert!(
-                state
-                    .angular_velocity
-                    .abs_diff_eq(spawn.angular_velocity, 1e-6),
-                "{name}: {state:?}"
-            );
-            assert!(!state.asleep, "{name}: a fresh object is awake");
-            let (_, body) = world.rigid_body_set.iter().next().expect("one body");
-            assert!(
-                (body.mass() - 3.5).abs() <= 1e-4,
-                "{name}: the body weighs the stated mass, mass={}",
-                body.mass()
-            );
+            let moved = state.position.distance(spawn.position);
+            if rolls {
+                assert!(
+                    moved > 1.0,
+                    "{degrees} degrees at gravity 9 moved {moved} m"
+                );
+            } else {
+                assert!(
+                    moved < 0.02 && state.asleep,
+                    "{degrees} degrees at gravity 9 moved {moved} m, {state:?}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_capsule_on_top_of_a_box_is_braked_and_sleeps() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let slab = LooseShape::Box {
+            half_extents: Vec3::new(0.5, 0.1, 1.0),
+        };
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1, 0.0),
+            ..LooseSpawn::new(slab, 5.0)
+        });
+        let radius = radius_of(capsule());
+        let capsule_id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.2 + radius, 0.0),
+            ..rolling_capsule(0.3, 0.0)
+        });
+
+        run(&mut world, 300);
+
+        let state = read(&world, capsule_id);
+        assert!(
+            state.asleep,
+            "the capsule rolled on the box and never stopped, {state:?}"
+        );
+        assert!(
+            state.position.y > 0.2 + radius - 0.002 && state.position.z.abs() < 1.0,
+            "the capsule is not resting on the box top, {state:?}"
+        );
     }
 }
