@@ -1637,8 +1637,6 @@ mod tests {
 
     #[test]
     fn a_mark_normalises_its_normal() {
-        // Decision: a non-unit normal is normalised before MARK_OFFSET lifts it, so the
-        // lift is always 0.01 along the normal.
         let at = Vec3::new(1.0, 2.0, 3.0);
         let mut rig = Rig::new();
         rig.effects
@@ -1653,8 +1651,6 @@ mod tests {
 
     #[test]
     fn a_mark_with_a_zero_or_non_finite_normal_is_refused() {
-        // Decision: a zero or non-finite normal, or a non-finite `at`, `roll` or size,
-        // refuses the mark and leaves what is live alone.
         let good = MarkStyle::new(0.2, 0);
         let nan = f32::NAN;
         let cases = [
