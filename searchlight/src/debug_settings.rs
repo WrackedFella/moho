@@ -57,6 +57,11 @@ impl Default for GameRows {
     }
 }
 
+/// The position of the Colour coding row's option: On is the first, Off the second.
+pub fn colour_position(on: bool) -> i32 {
+    i32::from(!on)
+}
+
 /// The whole loaded prefs and where to save them, so a save keeps every other value.
 #[derive(Clone, Debug)]
 pub struct DebugSettings {
@@ -192,14 +197,18 @@ impl DebugSettings {
             ),
             head_bob: self.head_bob(),
             load_time: self.load_time(),
-            ammo_readout: defaults.ammo_readout,
-            colour_coding: defaults.colour_coding,
+            ammo_readout: self.ammo_readout(),
+            colour_coding: self.colour_coding(),
         }
     }
 
     /// The ammo readout the prefs hold under `[game]`: Check: pips when absent or unrecognised.
     pub fn ammo_readout(&self) -> AmmoReadout {
-        todo!("read the saved position")
+        self.prefs
+            .game_value(AmmoReadout::KEY)
+            .and_then(|text| text.parse::<i32>().ok())
+            .and_then(AmmoReadout::from_position)
+            .unwrap_or(GameRows::default().ammo_readout)
     }
 
     /// Stores the ammo readout under `[game]` and saves the prefs file; the value is kept if the
@@ -207,14 +216,20 @@ impl DebugSettings {
     ///
     /// # Errors
     /// The I/O error if the file cannot be written.
-    pub fn set_ammo_readout(&mut self, _readout: AmmoReadout) -> io::Result<()> {
-        todo!("store the position and save")
+    pub fn set_ammo_readout(&mut self, readout: AmmoReadout) -> io::Result<()> {
+        self.prefs
+            .set_game_value(AmmoReadout::KEY, &readout.position().to_string())
+            .expect("\"ammo_readout\" with a number is a name and value prefs always accepts");
+        self.prefs.save_to(&self.path)
     }
 
     /// Whether colour coding is on, as the prefs hold it under `[game]`: on when absent or
     /// unrecognised.
     pub fn colour_coding(&self) -> bool {
-        todo!("read the saved position")
+        match self.prefs.game_value(GameRows::COLOUR_CODING_KEY) {
+            Some("1") => false,
+            Some(_) | None => GameRows::default().colour_coding,
+        }
     }
 
     /// Stores colour coding under `[game]` and saves the prefs file; the value is kept if the
@@ -222,8 +237,14 @@ impl DebugSettings {
     ///
     /// # Errors
     /// The I/O error if the file cannot be written.
-    pub fn set_colour_coding(&mut self, _on: bool) -> io::Result<()> {
-        todo!("store the position and save")
+    pub fn set_colour_coding(&mut self, on: bool) -> io::Result<()> {
+        self.prefs
+            .set_game_value(
+                GameRows::COLOUR_CODING_KEY,
+                &colour_position(on).to_string(),
+            )
+            .expect("\"colour_coding\" with a number is a name and value prefs always accepts");
+        self.prefs.save_to(&self.path)
     }
 
     /// Stores the game rows under `[game]` and saves the prefs file; the values are kept if the
@@ -237,6 +258,11 @@ impl DebugSettings {
             (GameRows::CROSSHAIR_OPACITY_KEY, rows.crosshair_opacity),
             (HeadBobLevel::KEY, rows.head_bob.percent()),
             (LoadTime::KEY, rows.load_time.ms()),
+            (AmmoReadout::KEY, rows.ammo_readout.position()),
+            (
+                GameRows::COLOUR_CODING_KEY,
+                colour_position(rows.colour_coding),
+            ),
         ] {
             self.prefs
                 .set_game_value(key, &value.to_string())

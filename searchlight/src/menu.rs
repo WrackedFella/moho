@@ -8,7 +8,7 @@ use moho_ui_shell::{
 };
 
 use crate::controls::{ControlsDraft, label};
-use crate::debug_settings::GameRows;
+use crate::debug_settings::{GameRows, colour_position};
 use crate::head_bob::HeadBobLevel;
 use crate::hud::AmmoReadout;
 use crate::input::SearchlightAction;
@@ -211,7 +211,7 @@ pub fn colour_coding_row(on: bool) -> MenuItem<MenuAction> {
         key: GameRows::COLOUR_CODING_KEY.to_owned(),
         label: "Colour coding".to_owned(),
         options: ["On", "Off"].map(str::to_owned).to_vec(),
-        value: i32::from(!on),
+        value: colour_position(on),
     })
 }
 
@@ -299,6 +299,8 @@ pub fn settings_page(
             items.push(crosshair_opacity_row(game.crosshair_opacity));
             items.push(head_bob_row(game.head_bob));
             items.push(load_time_row(game.load_time));
+            items.push(ammo_readout_row(game.ammo_readout));
+            items.push(colour_coding_row(game.colour_coding));
         }
         SettingsPage::Controls
         | SettingsPage::Mouse

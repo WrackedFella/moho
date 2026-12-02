@@ -7,17 +7,6 @@ use crate::control::ControlAction;
 use crate::mode::Tally;
 use crate::sim::Feedback;
 
-/// The words that tell the player how full a magazine is, without a count.
-pub fn magazine_level_text(level: MagazineLevel) -> &'static str {
-    match level {
-        MagazineLevel::Full => "full",
-        MagazineLevel::MostlyFull => "mostly full",
-        MagazineLevel::AboutHalf => "about half",
-        MagazineLevel::AlmostEmpty => "nearly empty",
-        MagazineLevel::Empty => "empty",
-    }
-}
-
 /// How a magazine check or the rounds left read on screen, chosen on the Game page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AmmoReadout {
@@ -81,18 +70,72 @@ pub struct AmmoText {
 /// band while `colour_coding` is on and white otherwise. `None` when the choice shows no check
 /// (the counter and None).
 pub fn check_text(
-    _reading: MagazineReading,
-    _readout: AmmoReadout,
-    _colour_coding: bool,
+    reading: MagazineReading,
+    readout: AmmoReadout,
+    colour_coding: bool,
 ) -> Option<AmmoText> {
-    None
+    let mut text = match readout {
+        AmmoReadout::CheckPips => pips_text(reading),
+        AmmoReadout::CheckWords => words_text(reading),
+        AmmoReadout::Counter | AmmoReadout::None => return None,
+    };
+    text.push_str(match (readout, reading.chambered()) {
+        (AmmoReadout::CheckPips, true) => " +",
+        (AmmoReadout::CheckWords, true) => " + 1",
+        _ => "",
+    });
+    Some(AmmoText {
+        text,
+        colour: band_colour(reading, colour_coding),
+    })
 }
 
-/// The always-on counter: rounds in the magazine, then `+ 1` for a chambered round.
-pub fn counter_text(_reading: MagazineReading) -> AmmoText {
+/// The always-on counter: rounds in the magazine, then `+ 1` for a chambered round. It is
+/// always white.
+pub fn counter_text(reading: MagazineReading) -> AmmoText {
+    let rounds = reading.rounds().unwrap_or(0);
     AmmoText {
-        text: String::new(),
+        text: if reading.chambered() {
+            format!("{rounds} + 1")
+        } else {
+            rounds.to_string()
+        },
         colour: ReadoutColour::White,
+    }
+}
+
+/// The pips of `reading`: a filled circle per lit pip of six, or `X` with no magazine.
+fn pips_text(reading: MagazineReading) -> String {
+    if reading.band().is_none() {
+        return "X".to_owned();
+    }
+    let lit = usize::from(reading.pips().min(6));
+    format!("{}{}", "●".repeat(lit), "○".repeat(6 - lit))
+}
+
+/// The words of `reading`'s band, or `No magazine`.
+fn words_text(reading: MagazineReading) -> String {
+    match reading.band() {
+        Some(MagazineLevel::Full) => "Full",
+        Some(MagazineLevel::MostlyFull) => "Mostly full",
+        Some(MagazineLevel::AboutHalf) => "About half",
+        Some(MagazineLevel::AlmostEmpty) => "Almost empty",
+        Some(MagazineLevel::Empty) => "Empty",
+        None => "No magazine",
+    }
+    .to_owned()
+}
+
+/// The colour of `reading`: white when full or mostly full, yellow about half, red when almost
+/// empty, empty or without a magazine; always white with `colour_coding` off.
+fn band_colour(reading: MagazineReading, colour_coding: bool) -> ReadoutColour {
+    if !colour_coding {
+        return ReadoutColour::White;
+    }
+    match reading.band() {
+        Some(MagazineLevel::Full | MagazineLevel::MostlyFull) => ReadoutColour::White,
+        Some(MagazineLevel::AboutHalf) => ReadoutColour::Yellow,
+        Some(MagazineLevel::AlmostEmpty | MagazineLevel::Empty) | None => ReadoutColour::Red,
     }
 }
 
@@ -119,9 +162,6 @@ pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
             part_text(*part),
             report.damage
         )),
-        Feedback::MagazineLevel(level) => {
-            Some(format!("magazine is {}", magazine_level_text(*level)))
-        }
         Feedback::ReloadDone => Some("reloaded".to_owned()),
         Feedback::MagazineCheck(_)
         | Feedback::Drawn
@@ -299,7 +339,6 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         Feedback::Fired
         | Feedback::Dry
         | Feedback::Hit { .. }
-        | Feedback::MagazineLevel(_)
         | Feedback::MagazineCheck(_)
         | Feedback::Drawn
         | Feedback::EnemyFired { .. }
@@ -399,25 +438,6 @@ mod tests {
 
         let expected: Vec<&str> = rows.iter().map(|&(_, t)| t).collect();
         assert_eq!(texts, expected);
-    }
-
-    #[test]
-    fn magazine_levels_read_as_the_acceptance_wording() {
-        let levels = [
-            (MagazineLevel::Full, "full"),
-            (MagazineLevel::MostlyFull, "mostly full"),
-            (MagazineLevel::AboutHalf, "about half"),
-            (MagazineLevel::AlmostEmpty, "nearly empty"),
-            (MagazineLevel::Empty, "empty"),
-        ];
-
-        let words: Vec<&str> = levels
-            .iter()
-            .map(|&(l, _)| magazine_level_text(l))
-            .collect();
-
-        let expected: Vec<&str> = levels.iter().map(|&(_, w)| w).collect();
-        assert_eq!(words, expected);
     }
 
     /// The reading of a 30-round magazine holding `rounds`, with a round chambered or not.

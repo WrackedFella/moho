@@ -53,8 +53,13 @@ impl MagazineReading {
     /// The reading of `magazine`, or of no magazine at all when it is `None`, with a round
     /// `chambered` or not.
     #[must_use]
-    pub fn of(_magazine: Option<&Magazine>, _chambered: bool) -> Self {
-        todo!("derive the band, pips and rounds from the magazine")
+    pub fn of(magazine: Option<&Magazine>, chambered: bool) -> Self {
+        Self {
+            band: magazine.map(Magazine::level),
+            pips: magazine.map_or(0, Magazine::pips),
+            rounds: magazine.map(Magazine::rounds),
+            chambered,
+        }
     }
 
     /// The band the magazine falls in; `None` when there is no magazine.
@@ -244,8 +249,9 @@ impl Magazine {
     #[must_use]
     pub fn level(&self) -> MagazineLevel {
         let rounds = self.rounds();
-        // Widened so the comparisons against quarters of capacity cannot overflow.
-        let scaled = u64::from(rounds) * 4;
+        // Widened so the comparisons against thirds of capacity cannot overflow. A reading
+        // exactly on a third goes to the lower band, so a check never overstates.
+        let scaled = u64::from(rounds) * 3;
         let capacity = u64::from(self.capacity);
         if rounds == 0 {
             MagazineLevel::Empty
@@ -253,17 +259,27 @@ impl Magazine {
             MagazineLevel::Full
         } else if scaled <= capacity {
             MagazineLevel::AlmostEmpty
-        } else if scaled <= capacity * 3 {
+        } else if scaled <= capacity * 2 {
             MagazineLevel::AboutHalf
         } else {
             MagazineLevel::MostlyFull
         }
     }
 
-    /// Pips lit for the fill, 0 to 6.
+    /// Pips lit for the fill, 0 to 6: one per sixth of capacity rounded up, so any round lights
+    /// one. The sixth lights only when the magazine is full and 0 only when it is empty.
     #[must_use]
     pub fn pips(&self) -> u8 {
-        todo!("one pip per sixth of capacity, rounded up")
+        let rounds = self.rounds();
+        if rounds == 0 {
+            return 0;
+        }
+        if rounds >= self.capacity {
+            return 6;
+        }
+        let capacity = u64::from(self.capacity);
+        let sixths = (u64::from(rounds) * 6).div_ceil(capacity);
+        u8::try_from(sixths.min(5)).expect("a count capped at 5 fits a u8")
     }
 }
 

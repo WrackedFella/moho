@@ -289,8 +289,6 @@ pub enum Feedback {
         report: HitReport,
         point: Vec3,
     },
-    /// The player checked the magazine.
-    MagazineLevel(MagazineLevel),
     /// The player checked the magazine: what the check reads.
     MagazineCheck(MagazineReading),
     /// A reload finished.
@@ -1293,9 +1291,12 @@ impl SearchlightSim {
         // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
         self.step_accuracy(dt);
         if command.check {
-            self.outbox.push(Feedback::MagazineLevel(
-                self.loadout.held_weapon().magazine().level(),
-            ));
+            let weapon = self.loadout.held_weapon();
+            self.outbox
+                .push(Feedback::MagazineCheck(MagazineReading::of(
+                    Some(weapon.magazine()),
+                    weapon.is_chambered(),
+                )));
         }
 
         self.fire_enemies(&firing, command.god_mode);
