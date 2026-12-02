@@ -1230,6 +1230,15 @@ impl<A: Clone> MenuStack<A> {
         }
     }
 
+    /// The left button let go at `point`: ends a slider drag and, on a lists screen, ends an item
+    /// drag there.
+    pub fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) {
+        self.dragging = None;
+        if let Some(Layer::Lists(open)) = self.screens.last_mut() {
+            self.events.extend(open.left_release(point, size));
+        }
+    }
+
     /// A right press at `point`: while capturing it is the binding; otherwise it clears the
     /// focused slot only when `point` is over that slot's cell.
     pub fn right_click(&mut self, point: [f32; 2], size: [f32; 2]) {
@@ -1255,10 +1264,21 @@ impl<A: Clone> MenuStack<A> {
     /// nothing. A press on a slider row sets it from `point` and starts a drag that
     /// [`MenuStack::drag`] follows until the left button is released.
     pub fn click(&mut self, point: [f32; 2], size: [f32; 2]) {
+        self.click_with(point, size, false);
+    }
+
+    /// [`MenuStack::click`] that is the second press of a double-click when `double`. Only a
+    /// lists screen acts on `double`.
+    pub fn click_with(&mut self, point: [f32; 2], size: [f32; 2], double: bool) {
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
             Some(Layer::Lists(open)) => {
-                self.events.extend(open.click(point, size));
+                let event = if double {
+                    open.double_click(point, size)
+                } else {
+                    open.click(point, size)
+                };
+                self.events.extend(event);
                 return;
             }
             None => return,
@@ -2519,7 +2539,7 @@ mod tests {
         dragged.click([592.0, slider_y], SIZE);
         let dragging = dragged.is_dragging();
         dragged.drag([712.0, slider_y], SIZE);
-        dragged.on_key(Input::Mouse(MouseButton::Left), false, false);
+        dragged.left_release([712.0, slider_y], SIZE);
         dragged.click(apply_at, SIZE);
 
         let applied = |sound_effect_volume| {
@@ -2531,6 +2551,43 @@ mod tests {
         assert!(dragging, "the press started a drag");
         assert_eq!(pressed.take_events(), applied(3.0));
         assert_eq!(dragged.take_events(), applied(8.0));
+    }
+
+    #[test]
+    fn a_left_release_still_ends_a_slider_drag() {
+        let mut released = scrolled_settings_stack();
+        let mut held = scrolled_settings_stack();
+        let slider_y = text_y(&released, EngineSetting::SoundEffectVolume.label());
+        let apply_at = [640.0, text_y(&released, "Apply")];
+
+        released.click([592.0, slider_y], SIZE);
+        held.click([592.0, slider_y], SIZE);
+        let started = (released.is_dragging(), held.is_dragging());
+        released.left_release([592.0, slider_y], SIZE);
+        let ended = released.is_dragging();
+        released.drag([712.0, slider_y], SIZE);
+        held.drag([712.0, slider_y], SIZE);
+        released.click(apply_at, SIZE);
+        held.click(apply_at, SIZE);
+
+        let applied = |sound_effect_volume| {
+            vec![MenuEvent::SettingsApplied(EngineSettings {
+                sound_effect_volume,
+                ..scrolled_base()
+            })]
+        };
+        assert_eq!(started, (true, true));
+        assert!(!ended, "the release ended the drag");
+        assert_eq!(
+            released.take_events(),
+            applied(3.0),
+            "moving after the release changes nothing"
+        );
+        assert_eq!(
+            held.take_events(),
+            applied(8.0),
+            "an unreleased drag follows"
+        );
     }
 
     #[test]
@@ -4395,7 +4452,7 @@ mod tests {
         }
 
         fn release(stack: &mut MenuStack<Act>) {
-            stack.on_key(Input::Mouse(MouseButton::Left), false, false);
+            stack.left_release([0.0, 0.0], SIZE);
         }
 
         fn apply_events(stack: &mut MenuStack<Act>) -> Vec<MenuEvent<Act>> {

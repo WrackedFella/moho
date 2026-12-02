@@ -2,6 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -31,8 +32,15 @@ pub struct UiShell<G, A> {
     menu: MenuStack<A>,
     /// The cursor's last position, in logical points from the window's top left.
     cursor: [f32; 2],
+    /// When the left button last went down on an open menu, for double-click timing.
+    last_press: Option<Instant>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
+}
+
+/// Whether a left press at `now` is the second of a double-click, given the press before it.
+fn is_double_press(_previous: Option<Instant>, _now: Instant) -> bool {
+    false
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -52,6 +60,7 @@ impl<G, A> UiShell<G, A> {
             console,
             menu: MenuStack::new(),
             cursor: [0.0, 0.0],
+            last_press: None,
             texts: Vec::new(),
             images: ScreenImages::default(),
         }
@@ -222,7 +231,10 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
-            self.menu.click(self.cursor, size);
+            let now = Instant::now();
+            let double = is_double_press(self.last_press, now);
+            self.last_press = Some(now);
+            self.menu.click_with(self.cursor, size, double);
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
@@ -1227,6 +1239,71 @@ mod tests {
         assert!(shows_unload(&mut on_the_row));
         assert!(!shows_unload(&mut off_the_row));
         assert_eq!(on_the_row.menu_mut().take_events(), []);
+    }
+
+    #[test]
+    fn two_presses_within_300_ms_on_one_item_are_a_double_click() {
+        let first = Instant::now();
+        let after = |millis| first + std::time::Duration::from_millis(millis);
+
+        let quick = is_double_press(Some(first), after(100));
+        let just_inside = is_double_press(Some(first), after(299));
+        let slow = is_double_press(Some(first), after(301));
+        let much_later = is_double_press(Some(first), after(5_000));
+        let first_ever = is_double_press(None, first);
+
+        assert!(quick, "100 ms apart");
+        assert!(just_inside, "299 ms apart");
+        assert!(!slow, "301 ms apart");
+        assert!(!much_later, "5 s apart");
+        assert!(!first_ever, "no press before");
+    }
+
+    #[test]
+    fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
+        use crate::lists::{ItemList, ItemLists, ListId, ListLayout, ListRow};
+        let left = Input::Mouse(MouseButton::Left);
+        let row = |label: &str, item| ListRow {
+            label: label.to_owned(),
+            count: None,
+            tooltip: None,
+            item,
+            actions: vec![],
+            cell: None,
+        };
+        let list = |id, row| ItemList {
+            id: ListId(id),
+            title: format!("List {id}"),
+            layout: ListLayout::Rows,
+            rows: vec![row],
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(1, row("Bandage", Choice::Play)),
+                list(2, row("Box", Choice::Quit)),
+            ],
+            back: None,
+        });
+        // Two lists are 320 wide and 64 apart, centred on x 640; the first row is centred on y 72.
+        cursor_at(&mut shell, [448.0, 72.0]);
+        shell.route(left, true, false);
+        let after_press = shell.menu_mut().take_events();
+        cursor_at(&mut shell, [832.0, 72.0]);
+
+        let routing = shell.route(left, false, false);
+
+        assert_eq!(after_press, [], "the press only picks the bandage up");
+        assert_eq!(routing, Routing::Menu);
+        assert_eq!(
+            shell.menu_mut().take_events(),
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }]
+        );
     }
 
     fn dim_colour() -> [u8; 4] {
