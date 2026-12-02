@@ -3,8 +3,11 @@
 //! Handles per-tick game state updates and per-frame lighting and HUD data.
 
 use crate::App;
-use crate::app::event_loop::event_processor::{lod_for_chunk, lod_player_chunk};
+use crate::app::event_loop::event_processor::{EventProcessor, lod_for_chunk, lod_player_chunk};
 use crate::app::input_state::Designation;
+use flagstone_game::jobs::{self, Job, JobAction, Pose};
+use flagstone_game::pawn::MINE_REACH;
+use flagstone_game::selection::PLAYER_PAWN;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -111,15 +114,15 @@ impl FrameProcessor {
         let Some(light_system) = app.light_system.as_ref() else {
             return;
         };
-        let pose = flagstone_game::jobs::Pose {
-            feet: state.position - glam::Vec3::Y * flagstone_game::jobs::EYE_HEIGHT,
+        let pose = Pose {
+            feet: state.position - glam::Vec3::Y * jobs::EYE_HEIGHT,
             yaw: state.yaw,
         };
         let mut job = std::mem::take(&mut app.pawn.job);
-        let action = flagstone_game::jobs::step(
+        let action = jobs::step(
             &mut job,
             &mut app.pawn,
-            flagstone_game::selection::PLAYER_PAWN,
+            PLAYER_PAWN,
             pose,
             &mut app.colony.marks,
             light_system.grid(),
@@ -127,9 +130,9 @@ impl FrameProcessor {
         app.pawn.job = job;
 
         match action {
-            flagstone_game::jobs::JobAction::Wait => {}
-            flagstone_game::jobs::JobAction::Walk { to } => {
-                let walk = flagstone_game::jobs::steer(pose, to);
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = jobs::steer(pose, to);
                 let command = moho_physics::CharacterCommand {
                     forward: walk.forward,
                     yaw_delta: walk.yaw_delta,
@@ -147,8 +150,8 @@ impl FrameProcessor {
                 app.simulation
                     .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
             }
-            flagstone_game::jobs::JobAction::Dig { block, aim } => {
-                self.dig_for_job(app, state.position, block, aim);
+            JobAction::Dig { block, aim } => {
+                self.dig_for_job(app, pose.eye(), block, aim);
             }
         }
     }
@@ -164,15 +167,11 @@ impl FrameProcessor {
         aim: glam::Vec3,
     ) {
         let outcome = app.light_system.as_mut().and_then(|light_system| {
-            app.pawn.dig(
-                light_system.grid_mut(),
-                eye,
-                aim - eye,
-                flagstone_game::pawn::MINE_REACH,
-            )
+            app.pawn
+                .dig(light_system.grid_mut(), eye, aim - eye, MINE_REACH)
         });
         app.colony.marks.release(block.to_array());
-        app.pawn.job = flagstone_game::jobs::Job::Idle;
+        app.pawn.job = Job::Idle;
         let Some(outcome) = outcome else {
             tracing::warn!(block = ?block, "Pawn dig found nothing solid within reach");
             return;
@@ -180,8 +179,7 @@ impl FrameProcessor {
         if let Some(yield_) = outcome.yield_ {
             app.colony.stock.add(yield_.resource_id, yield_.amount);
         }
-        crate::app::event_loop::event_processor::EventProcessor::new()
-            .publish_pawn_dig(app, &outcome);
+        EventProcessor::new().publish_pawn_dig(app, &outcome);
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {

@@ -68,8 +68,9 @@ pub fn route(
         .find(|&cell| standable(grid, cell))?;
     // Ordered by (f, g, insertion order): the same grid always expands in the same order.
     let mut open = BinaryHeap::new();
-    let mut best_cost: HashMap<BlockPos, u32> = HashMap::from([(start, 0)]);
-    let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::new();
+    // The cheapest cost found to each cell, and the cell it was reached from.
+    let mut reached: HashMap<BlockPos, (u32, Option<BlockPos>)> =
+        HashMap::from([(start, (0, None))]);
     let mut inserted = 0u64;
     open.push(Reverse((
         manhattan(start, toward),
@@ -80,13 +81,13 @@ pub fn route(
     let mut expanded = 0;
     while let Some(Reverse((_, cost, _, cell))) = open.pop() {
         let cell = BlockPos::from_array(cell);
-        if best_cost.get(&cell).is_some_and(|&best| cost > best) {
+        if reached.get(&cell).is_some_and(|&(best, _)| cost > best) {
             continue;
         }
         if is_goal(cell) {
             let mut walk = vec![cell];
             let mut at = cell;
-            while let Some(&previous) = came_from.get(&at) {
+            while let Some(&(_, Some(previous))) = reached.get(&at) {
                 walk.push(previous);
                 at = previous;
             }
@@ -102,11 +103,13 @@ pub fn route(
                 continue;
             };
             let next_cost = cost + 1;
-            if best_cost.get(&next).is_some_and(|&best| best <= next_cost) {
+            if reached
+                .get(&next)
+                .is_some_and(|&(best, _)| best <= next_cost)
+            {
                 continue;
             }
-            best_cost.insert(next, next_cost);
-            came_from.insert(next, cell);
+            reached.insert(next, (next_cost, Some(cell)));
             inserted += 1;
             open.push(Reverse((
                 next_cost + manhattan(next, toward),

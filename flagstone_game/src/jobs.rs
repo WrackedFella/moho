@@ -13,6 +13,7 @@ use crate::TICK_HZ;
 use crate::colony::MineMarks;
 use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
 use crate::routing::{self, ROUTE_NODE_BUDGET, feet_cell};
+use crate::selection::PAWN_HALF_EXTENTS;
 
 /// The walk turns this far at most from a bearing and still counts as facing it: 60 degrees.
 const FACING_LIMIT: f32 = PI / 3.0;
@@ -27,14 +28,14 @@ pub const ARRIVE_RADIUS: f32 = 0.35;
 pub const STALL_TICKS: u32 = 120;
 
 /// The fastest a pawn turns, in radians per second: one turn per second.
-pub const TURN_RATE: f32 = std::f32::consts::TAU;
+pub const TURN_RATE: f32 = TAU;
 
 /// Marks an idle pawn may try to route to in one tick.
 pub const ROUTE_ATTEMPTS_PER_TICK: usize = 4;
 
 /// Height of the pawn's eye above its feet: the centre of its capsule, where the first-person
 /// eye is.
-pub const EYE_HEIGHT: f32 = 1.15;
+pub const EYE_HEIGHT: f32 = PAWN_HALF_EXTENTS.y;
 
 /// Where a pawn is: its feet and which way it faces (yaw 0 faces +Z, positive turns toward +X).
 #[derive(Clone, Copy, Debug, PartialEq)]
