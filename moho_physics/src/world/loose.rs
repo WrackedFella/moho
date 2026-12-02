@@ -1821,4 +1821,150 @@ mod tests {
             "it stopped on top of the box, state {state:?}"
         );
     }
+
+    fn is_finite(state: &LooseState) -> bool {
+        bits(state)
+            .iter()
+            .all(|word| f32::from_bits(*word).is_finite())
+    }
+
+    #[test]
+    fn a_sleeping_capsule_stays_asleep_and_unchanged() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_capsule());
+        let mut ticks = 0;
+        while !read(&world, id).asleep && ticks < 300 {
+            world.step(DT);
+            ticks += 1;
+        }
+        let resting = read(&world, id);
+        assert!(resting.asleep, "the capsule sleeps within 300 ticks");
+
+        run(&mut world, 60);
+
+        let later = read(&world, id);
+        assert!(later.asleep, "still asleep, state {later:?}");
+        assert_eq!(bits(&resting), bits(&later));
+    }
+
+    #[test]
+    fn the_brake_never_reverses_a_slow_roll() {
+        // The solver leaves float noise of this size after the brake has cut a speed to zero;
+        // one tick's cut is 0.026, far above it.
+        const NOISE: f32 = 1e-6;
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            linear_velocity: Vec3::new(0.0, 0.0, 0.05),
+            angular_velocity: Vec3::new(0.05 / 0.04, 0.0, 0.0),
+            ..rolling_capsule()
+        });
+        let mut before = read(&world, id);
+
+        for tick in 1..=30 {
+            world.step(DT);
+            let after = read(&world, id);
+            assert!(
+                after.linear_velocity.z * before.linear_velocity.z >= 0.0
+                    || after.linear_velocity.z.abs() < NOISE,
+                "tick {tick}: travel reversed from {} to {}",
+                before.linear_velocity.z,
+                after.linear_velocity.z
+            );
+            assert!(
+                after.angular_velocity.x * before.angular_velocity.x >= 0.0
+                    || after.angular_velocity.x.abs() < NOISE,
+                "tick {tick}: spin reversed from {} to {}",
+                before.angular_velocity.x,
+                after.angular_velocity.x
+            );
+            before = after;
+        }
+    }
+
+    #[test]
+    fn a_standing_capsule_slides_without_nan() {
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, 0.14, 0.0),
+            linear_velocity: Vec3::new(1.0, 0.0, 0.0),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        };
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=120 {
+            braked.step(DT);
+            free.step(DT);
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert!(is_finite(&a), "tick {tick}: non-finite state {a:?}");
+            if tick <= 3 {
+                assert_eq!(
+                    a.linear_velocity.to_array().map(f32::to_bits),
+                    b.linear_velocity.to_array().map(f32::to_bits),
+                    "tick {tick}: sliding is braked"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn two_capsules_rolling_head_on_end_finite_and_asleep() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let toward = |z: f32, direction: f32| LooseSpawn {
+            position: Vec3::new(0.0, 0.04, z),
+            linear_velocity: Vec3::new(0.0, 0.0, 2.0 * direction),
+            angular_velocity: Vec3::new(2.0 / 0.04 * direction, 0.0, 0.0),
+            ..rolling_capsule()
+        };
+        let first = world.spawn_loose(&toward(-0.5, 1.0));
+        let second = world.spawn_loose(&toward(0.5, -1.0));
+
+        for tick in 1..=300 {
+            world.step(DT);
+            for id in [first, second] {
+                let state = read(&world, id);
+                assert!(is_finite(&state), "tick {tick}: non-finite state {state:?}");
+            }
+        }
+
+        for id in [first, second] {
+            let state = read(&world, id);
+            assert!(state.asleep, "ends asleep, state {state:?}");
+        }
+    }
+
+    #[test]
+    fn a_capsule_on_a_moving_box_ends_finite_and_asleep() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let carrier = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1, 0.0),
+            linear_velocity: Vec3::new(0.0, 0.0, 1.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(2.0, 0.1, 2.0)), 20.0)
+        });
+        let rider = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.24, 0.0),
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+
+        for tick in 1..=600 {
+            world.step(DT);
+            for id in [carrier, rider] {
+                let state = read(&world, id);
+                assert!(is_finite(&state), "tick {tick}: non-finite state {state:?}");
+            }
+        }
+
+        let (box_state, capsule) = (read(&world, carrier), read(&world, rider));
+        assert!(
+            box_state.asleep && capsule.asleep,
+            "both sleep, box {box_state:?}, capsule {capsule:?}"
+        );
+        assert!(
+            (capsule.position.y - 0.24).abs() <= 0.005,
+            "the capsule rides on the box, state {capsule:?}"
+        );
+    }
 }
