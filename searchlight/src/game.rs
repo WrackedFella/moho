@@ -4726,6 +4726,35 @@ mod tests {
         assert_ne!(rebound_paint, unbound_paint);
     }
 
+    #[test]
+    fn the_prompt_over_a_spawner_names_what_it_gives() {
+        use moho_input::bindings::Binding;
+        use moho_input::key::Key;
+        let spawner = ControlAction::Give {
+            item: ItemId::new("test_round_ap"),
+            count: std::num::NonZeroU32::new(1).expect("positive"),
+        };
+        let mode = ArenaMode::new(
+            crate::test_support::arena_with_actions(&[], Vec3::ZERO, &[], &[], &[(POST, spawner)]),
+            crate::test_support::with_round_defs(test_config(rifle_from(mag(30, 5)), vec![])),
+            wave_tuning(1),
+        );
+        let (mut loaded, _) = ActionBindings::load(&BTreeMap::new());
+        loaded.set(SearchlightAction::Use, vec![Binding::key(Key::G)]);
+        let mut game = SearchlightGame::new(mode, ActionMap::new(loaded, 1.0));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+
+        let paint = painted(&mut game);
+
+        let expected = painted_prompt_reading("[G] Take 1 test_round_ap box");
+        assert!(expected.is_some_and(|meshes| !meshes.is_empty()));
+        assert_eq!(
+            paint,
+            painted_prompt_reading("[G] Take 1 test_round_ap box")
+        );
+    }
+
     /// A game whose rifle holds an empty magazine and whose three-slot rig holds full ones.
     fn game_with_a_full_rig() -> SearchlightGame {
         let mode = ArenaMode::new(

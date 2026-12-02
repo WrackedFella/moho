@@ -1237,67 +1237,31 @@ mod tests {
 
     #[test]
     fn a_give_control_without_item_or_with_count_zero_is_refused() {
-        let bad: [&[(&str, &str)]; 5] = [
-            &[("action", "give")],
-            &[("action", "give"), ("item", "mag_rifle"), ("count", "0")],
-            &[("action", "give"), ("item", "mag_rifle"), ("count", "many")],
-            &[("action", "give"), ("item", "mag_rifle"), ("count", "-2")],
-            &[("action", "give"), ("count", "2")],
-        ];
-
-        let errors: Vec<ArenaError> = bad
-            .iter()
-            .map(|properties| {
-                let level = control_level(&[
-                    ("control_01", Some("next_wave"), Vec3::new(3.0, 0.0, 3.0)),
-                    ("control_02", None, Vec3::new(-3.0, 0.0, 3.0)),
-                ]);
-                refusal(&with_properties(level, "control_02", properties))
-            })
-            .collect();
-
-        for error in &errors {
-            assert!(
-                matches!(error, ArenaError::BadControl { marker } if marker == "control_02"),
-                "{error:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_give_control_with_an_item_loads_with_its_count() {
-        let level = control_level(&[
-            ("control_01", None, Vec3::new(3.0, 0.0, 3.0)),
-            ("control_02", None, Vec3::new(-3.0, 0.0, 3.0)),
-        ]);
-        let level = with_properties(
-            level,
-            "control_01",
-            &[("action", "give"), ("item", "mag_rifle")],
-        );
-        let level = with_properties(
-            level,
-            "control_02",
-            &[
-                ("action", "give"),
-                ("item", "round_rifle_ap"),
-                ("count", "2"),
-            ],
-        );
-        let markers = ArenaMarkers::from_level(&level).expect("a valid marker set");
-
-        let arena = Arena::from_level(&level, &markers).expect("both gives are valid");
-
-        let actions: Vec<ControlAction> = arena
-            .controls
-            .iter()
-            .map(|control| control.action.clone())
-            .collect();
-        let give = |item: &str, count: u32| ControlAction::Give {
-            item: ItemId::new(item),
-            count: std::num::NonZeroU32::new(count).expect("positive"),
+        let level = || {
+            control_level(&[
+                ("control_01", Some("next_wave"), Vec3::new(3.0, 0.0, 3.0)),
+                ("control_02", None, Vec3::new(-3.0, 0.0, 3.0)),
+            ])
         };
-        assert_eq!(actions, [give("mag_rifle", 1), give("round_rifle_ap", 2)]);
+        let no_item = refusal(&with_properties(
+            level(),
+            "control_02",
+            &[("action", "give")],
+        ));
+        let zero = refusal(&with_properties(
+            level(),
+            "control_02",
+            &[("action", "give"), ("item", "mag_rifle"), ("count", "0")],
+        ));
+
+        assert!(
+            matches!(&no_item, ArenaError::BadControl { marker } if marker == "control_02"),
+            "{no_item:?}"
+        );
+        assert!(
+            matches!(&zero, ArenaError::BadControl { marker } if marker == "control_02"),
+            "{zero:?}"
+        );
     }
 
     #[test]

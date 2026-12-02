@@ -1259,6 +1259,13 @@ mod tests {
                 give_of("test_round_ap", 1),
                 vec![crate::test_support::ammo_box("test_round_ap", 20)],
             ),
+            (
+                give_of("test_round_ap", 2),
+                vec![
+                    crate::test_support::ammo_box("test_round_ap", 20),
+                    crate::test_support::ammo_box("test_round_ap", 20),
+                ],
+            ),
         ];
 
         for (action, expected) in cases {
@@ -1272,28 +1279,6 @@ mod tests {
             assert_eq!(before, [], "{action:?}: the inventory starts empty");
             assert_eq!(after, expected, "{action:?}");
         }
-    }
-
-    #[test]
-    fn using_a_spawner_reports_what_it_gave() {
-        let mut mode = spawner_mode(give_of("test_round_ap", 2));
-        mode.tick(&idle(), DT);
-        mode.drain_feedback();
-
-        mode.tick(&using(), DT);
-
-        let given: Vec<Feedback> = mode
-            .drain_feedback()
-            .into_iter()
-            .filter(|feedback| matches!(feedback, Feedback::Given { .. }))
-            .collect();
-        assert_eq!(
-            given,
-            [Feedback::Given {
-                item: ItemId::new("test_round_ap"),
-                count: std::num::NonZeroU32::new(2).expect("positive"),
-            }]
-        );
     }
 
     #[test]

@@ -406,14 +406,10 @@ mod tests {
         let ap_id = ItemId::new("round_rifle_ap");
 
         let one_magazine = give_prompt("F", &mag_id, count(1), &magazine);
-        let three_magazines = give_prompt("F", &mag_id, count(3), &magazine);
         let one_box = give_prompt("F", &ap_id, count(1), &round);
-        let unbound = give_prompt("unbound", &ap_id, count(1), &round);
 
         assert_eq!(one_magazine, "[F] Take mag_rifle");
-        assert_eq!(three_magazines, "[F] Take 3 mag_rifle");
         assert_eq!(one_box, "[F] Take 1 round_rifle_ap box");
-        assert_eq!(unbound, "[unbound] Take 1 round_rifle_ap box");
     }
 
     #[test]

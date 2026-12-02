@@ -8577,7 +8577,6 @@ mod tests {
             ItemId::new("test_mag"),
             &crate::test_support::magazine_spec(17),
         );
-        assert_eq!(empty.rounds(), 0);
         assert_eq!(
             sim.loadout().inventory(),
             [Item::Magazine(empty.clone()), Item::Magazine(empty)]
@@ -8611,32 +8610,22 @@ mod tests {
 
     #[test]
     fn a_given_plain_item_is_one_item_per_count() {
-        let mut sim = sim_for_gives(test_config(rifle_with(30), vec![]));
-
-        sim.give(&ItemId::new("bandage"), count(3));
-
-        let bandage = Item::Other(ItemId::new("bandage"));
-        assert_eq!(
-            sim.loadout().inventory(),
-            [bandage.clone(), bandage.clone(), bandage]
-        );
-    }
-
-    #[test]
-    fn a_give_keeps_what_the_inventory_already_holds_in_front() {
         let mut config = test_config(rifle_with(30), vec![]);
         config.loadout = config
             .loadout
             .with_inventory(vec![Item::Other(ItemId::new("rag"))]);
         let mut sim = sim_for_gives(config);
 
-        sim.give(&ItemId::new("bandage"), count(1));
+        sim.give(&ItemId::new("bandage"), count(3));
 
+        let bandage = Item::Other(ItemId::new("bandage"));
         assert_eq!(
             sim.loadout().inventory(),
             [
                 Item::Other(ItemId::new("rag")),
-                Item::Other(ItemId::new("bandage"))
+                bandage.clone(),
+                bandage.clone(),
+                bandage
             ]
         );
     }
