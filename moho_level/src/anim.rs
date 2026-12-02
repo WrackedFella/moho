@@ -223,7 +223,7 @@ pub struct AimLink {
     /// The fraction of the pitch this node turns by, relative to its parent.
     pub pitch_share: f32,
     /// The fraction of the yaw this node turns by, relative to its parent. A chain with no
-    /// non-zero yaw share poses exactly as it did before yaw existed.
+    /// non-zero yaw share takes the pitch-only pose path.
     pub yaw_share: f32,
 }
 
