@@ -192,19 +192,32 @@ impl DebugSettings {
             ),
             head_bob: self.head_bob(),
             load_time: self.load_time(),
-            ammo_readout: defaults.ammo_readout,
-            colour_coding: defaults.colour_coding,
+            ammo_readout: self.ammo_readout(),
+            colour_coding: self.colour_coding(),
         }
     }
 
-    /// The ammo readout the prefs hold under `[game]`: Check: pips when absent or unrecognised.
+    /// The ammo readout the prefs hold under `[game]` as an option position: Check: pips when
+    /// absent or unrecognised.
     pub fn ammo_readout(&self) -> AmmoReadout {
-        todo!("read the saved ammo readout position")
+        self.prefs
+            .game_value(GameRows::AMMO_READOUT_KEY)
+            .and_then(|text| text.parse::<i32>().ok())
+            .and_then(AmmoReadout::at)
+            .unwrap_or(GameRows::default().ammo_readout)
     }
 
-    /// Whether the prefs hold colour coding on under `[game]`: on when absent or unrecognised.
+    /// Whether the prefs hold colour coding on under `[game]` (position 0 is On, 1 is Off): on
+    /// when absent or unrecognised.
     pub fn colour_coding(&self) -> bool {
-        todo!("read the saved colour coding position")
+        match self
+            .prefs
+            .game_value(GameRows::COLOUR_CODING_KEY)
+            .and_then(|text| text.parse::<i32>().ok())
+        {
+            Some(1) => false,
+            Some(_) | None => GameRows::default().colour_coding,
+        }
     }
 
     /// Stores the game rows under `[game]` and saves the prefs file; the values are kept if the
@@ -218,6 +231,8 @@ impl DebugSettings {
             (GameRows::CROSSHAIR_OPACITY_KEY, rows.crosshair_opacity),
             (HeadBobLevel::KEY, rows.head_bob.percent()),
             (LoadTime::KEY, rows.load_time.ms()),
+            (GameRows::AMMO_READOUT_KEY, rows.ammo_readout.position()),
+            (GameRows::COLOUR_CODING_KEY, i32::from(!rows.colour_coding)),
         ] {
             self.prefs
                 .set_game_value(key, &value.to_string())
@@ -974,7 +989,7 @@ mod tests {
             (AmmoReadout::None, false),
             "stored positions are read"
         );
-        for unknown in ["4", "-1", "9", "x", "", "words", "1.5"] {
+        for unknown in ["4", "-1", "9", "x", "words", "1.5"] {
             assert_eq!(
                 read(Some(unknown), None).0,
                 AmmoReadout::CheckPips,

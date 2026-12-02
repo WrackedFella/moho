@@ -29,11 +29,11 @@ pub enum MagazineError {
 pub enum MagazineLevel {
     /// No rounds.
     Empty,
-    /// Above zero, up to and including 25% of capacity.
+    /// Above zero, up to and including a third of capacity.
     AlmostEmpty,
-    /// Above 25%, up to and including 75% of capacity.
+    /// Above a third, up to and including two thirds of capacity.
     AboutHalf,
-    /// Above 75% of capacity but not full.
+    /// Above two thirds of capacity but not full.
     MostlyFull,
     /// Every slot filled.
     Full,
@@ -201,8 +201,8 @@ impl Magazine {
     #[must_use]
     pub fn level(&self) -> MagazineLevel {
         let rounds = self.rounds();
-        // Widened so the comparisons against quarters of capacity cannot overflow.
-        let scaled = u64::from(rounds) * 4;
+        // Widened so the comparisons against thirds of capacity cannot overflow.
+        let scaled = u64::from(rounds) * 3;
         let capacity = u64::from(self.capacity);
         if rounds == 0 {
             MagazineLevel::Empty
@@ -210,27 +210,39 @@ impl Magazine {
             MagazineLevel::Full
         } else if scaled <= capacity {
             MagazineLevel::AlmostEmpty
-        } else if scaled <= capacity * 3 {
+        } else if scaled <= capacity * 2 {
             MagazineLevel::AboutHalf
         } else {
             MagazineLevel::MostlyFull
         }
     }
 
-    /// Fill in sixths for a pip readout, 0 to 6.
+    /// Fill in sixths for a pip readout, 0 to 6: one pip per sixth of capacity rounded up, so any
+    /// round shows a pip, and the sixth only when full.
     #[must_use]
     pub fn pips(&self) -> u8 {
-        todo!("one pip per sixth of capacity, rounded up, the sixth only when full")
+        let rounds = u64::from(self.rounds());
+        if rounds == 0 {
+            0
+        } else if self.is_full() {
+            6
+        } else {
+            let sixths = (rounds * 6).div_ceil(u64::from(self.capacity));
+            u8::try_from(sixths.min(5)).expect("the pips are capped at five")
+        }
     }
 }
 
-/// What a magazine check reports: the band, the pips, the exact count and whether a round is
-/// chambered. A `band` of `None` means no magazine is inserted.
+/// What a magazine check reports. A `band` of `None` means no magazine is inserted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MagazineReading {
+    /// The approximate fill.
     pub band: Option<MagazineLevel>,
+    /// Filled pips of six.
     pub pips: u8,
+    /// The exact rounds in the magazine.
     pub rounds: Option<u32>,
+    /// Whether a round is chambered.
     pub chambered: bool,
 }
 
