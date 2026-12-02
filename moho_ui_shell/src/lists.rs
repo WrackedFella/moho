@@ -1098,11 +1098,11 @@ impl<A: Clone> OpenLists<A> {
             let at = self.marker;
             match direction {
                 Direction::Left if at.column == 0 => self.step_list(false),
-                Direction::Right if at.column + 1 >= width => self.step_list(true),
+                Direction::Right if at.column.saturating_add(1) >= width => self.step_list(true),
                 Direction::Left => self.marker.column -= 1,
                 Direction::Right => self.marker.column += 1,
                 Direction::Up => self.marker.row = at.row.saturating_sub(1),
-                Direction::Down if at.row + 1 < height => self.marker.row += 1,
+                Direction::Down if at.row.saturating_add(1) < height => self.marker.row += 1,
                 Direction::Down => {}
             }
         } else {
@@ -4333,6 +4333,85 @@ mod tests {
             at_the_end,
             56.0 + 10.0 * 48.0,
             "41 rows less the 12 in view: row 29 is on top"
+        );
+    }
+
+    /// A 4-wide grid holding `Far` at `column`, `top`, then a rows list.
+    fn far_item_then_slots(column: u16, top: u16) -> MenuStack<u32> {
+        stack_of(vec![
+            grid_list(1, "Bag", 4, vec![cell_row("Far", 1, column, top, 1, 1)]),
+            list(2, "Slots", vec![row("S0", None, None, 5)]),
+        ])
+    }
+
+    #[test]
+    fn a_marker_in_the_last_u16_column_steps_right_to_the_neighbouring_list_without_overflow() {
+        let mut stack = far_item_then_slots(u16::MAX, 0);
+        press(&mut stack, Key::Enter);
+
+        press(&mut stack, Key::ArrowRight);
+
+        assert_eq!(focused(&stack.texts(SIZE)), ["S0"]);
+        assert_eq!(stack.take_events(), []);
+    }
+
+    #[test]
+    fn a_marker_in_the_last_u16_row_stays_put_on_down_without_overflow() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Bag",
+            4,
+            vec![cell_row("Far", 1, 0, u16::MAX, 1, 1)],
+        )]);
+        press(&mut stack, Key::Enter);
+
+        press(&mut stack, Key::ArrowDown);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(
+            stack.take_events(),
+            [],
+            "the marker is still on the item's own cell, so placing lets go"
+        );
+        assert_eq!(markers(&stack), []);
+    }
+
+    #[test]
+    fn a_marker_beyond_the_width_steps_left_one_cell_and_places_as_it_is() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Bag",
+            4,
+            vec![cell_row("Far", 1, 10, 0, 1, 1)],
+        )]);
+        press(&mut stack, Key::Enter);
+
+        press(&mut stack, Key::ArrowLeft);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(
+            placements(&mut stack),
+            [(1, ListId(1), ListId(1), Some(pos(9, 0)))]
+        );
+    }
+
+    #[test]
+    fn a_marker_in_row_zero_stays_put_on_up_without_underflow() {
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Bag",
+            4,
+            vec![cell_row("Far", 1, 0, 0, 1, 1)],
+        )]);
+        press(&mut stack, Key::Enter);
+
+        press(&mut stack, Key::ArrowUp);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(
+            stack.take_events(),
+            [],
+            "Up from row 0 stays on the own cell"
         );
     }
 }
