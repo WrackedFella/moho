@@ -35,6 +35,49 @@ impl StreakStyle {
     }
 }
 
+/// A muzzle-flash-like burst: a camera-facing star that shrinks linearly to nothing.
+/// `size` is the star's full width at spawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlashStyle {
+    pub size: f32,
+    pub material: u32,
+    pub lifetime: Duration,
+}
+
+impl FlashStyle {
+    pub fn new(size: f32, material: u32) -> Self {
+        Self {
+            size,
+            material,
+            lifetime: Duration::from_millis(50),
+        }
+    }
+}
+
+/// An impact mark: a flat square on a surface that holds full size, then shrinks out over
+/// its last `fade`. `size` is the square's side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MarkStyle {
+    pub size: f32,
+    pub material: u32,
+    pub lifetime: Duration,
+    pub fade: Duration,
+}
+
+impl MarkStyle {
+    pub fn new(size: f32, material: u32) -> Self {
+        Self {
+            size,
+            material,
+            lifetime: Duration::from_secs(10),
+            fade: Duration::from_secs(1),
+        }
+    }
+}
+
+/// How far a mark is lifted off its surface along the normal, so it does not z-fight.
+const MARK_OFFSET: f32 = 0.01;
+
 /// Live-effect cap per effects quality, indexed like `QUALITY_NAMES`.
 const CAPS: [usize; 5] = [0, 32, 64, 128, 256];
 
@@ -113,6 +156,16 @@ impl Effects {
             );
         }
         handle
+    }
+
+    /// Spawn a camera-facing flash at `at`, rolled by `roll` radians.
+    pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
+        let _ = (at, roll, style);
+    }
+
+    /// Spawn a mark at `at` lying on a surface with `normal`, rolled by `roll` radians.
+    pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
+        let _ = (at, normal, roll, style, MARK_OFFSET);
     }
 
     /// Place the streak's head for this frame. A zero-length heading keeps the last one;
@@ -836,6 +889,421 @@ mod tests {
                     Op::SetQuality(quality) => effects.set_quality(quality),
                 }
             }
+        }
+    }
+
+    fn z_axis(instance: &InstanceGpu) -> Vec3 {
+        let [x, y, z, _] = instance.model[2];
+        Vec3::new(x, y, z)
+    }
+
+    fn flash_style(size: f32, lifetime_ms: u64) -> FlashStyle {
+        FlashStyle {
+            lifetime: ms(lifetime_ms),
+            ..FlashStyle::new(size, 0)
+        }
+    }
+
+    fn mark_style(size: f32, lifetime: Duration, fade: Duration) -> MarkStyle {
+        MarkStyle {
+            lifetime,
+            fade,
+            ..MarkStyle::new(size, 0)
+        }
+    }
+
+    fn secs(n: f32) -> Duration {
+        Duration::from_secs_f32(n)
+    }
+
+    /// The side length a drawn unit square or star spans along its X and Y columns.
+    fn side(instance: &InstanceGpu) -> (f32, f32) {
+        (x_axis(instance).length(), y_axis(instance).length())
+    }
+
+    #[test]
+    fn a_flash_shrinks_linearly_and_expires() {
+        let mut rig = Rig::new();
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        rig.effects.flash(at, 0.0, flash_style(0.4, 50));
+
+        let full = rig.frame(EYE);
+        assert_eq!(full.len(), 1, "drawn the frame it spawns, without a place");
+        let (width, height) = side(&full[0]);
+        assert!((width - 0.4).abs() < EPS, "full size, got {width}");
+        assert!((height - 0.4).abs() < EPS, "full size, got {height}");
+        assert_near(translation(&full[0]), at);
+        assert_eq!(rig.effects.live(), 1);
+
+        rig.effects.advance(ms(25));
+        let half = rig.frame(EYE);
+        assert_eq!(half.len(), 1);
+        let (width, height) = side(&half[0]);
+        assert!((width - 0.2).abs() < EPS, "half size, got {width}");
+        assert!((height - 0.2).abs() < EPS, "half size, got {height}");
+        assert_near(translation(&half[0]), at);
+
+        rig.effects.advance(ms(25));
+        assert!(rig.frame(EYE).is_empty());
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn a_flash_registers_an_eight_vertex_star_in_the_xy_plane() {
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::ZERO, 0.0, FlashStyle::new(0.4, 0));
+
+        rig.frame(EYE);
+
+        assert_eq!(rig.backend.registered.len(), 1);
+        let (positions, indices) = &rig.backend.registered[0];
+        assert_eq!(positions.len(), 8, "a four-point star");
+        for p in positions {
+            assert!(p[2].abs() < EPS, "in the XY plane, got {p:?}");
+            assert!(p[0].abs() <= 0.5 + EPS && p[1].abs() <= 0.5 + EPS, "{p:?}");
+        }
+        let reach = positions
+            .iter()
+            .map(|p| p[0].abs().max(p[1].abs()))
+            .fold(0.0f32, f32::max);
+        assert!(
+            (reach - 0.5).abs() < EPS,
+            "the star spans [-0.5, 0.5], so the scale is its full width"
+        );
+        assert!(indices.len() >= 3 && indices.len() % 3 == 0);
+    }
+
+    #[test]
+    fn a_flash_faces_the_eye() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let mut first_x = None;
+        for roll in [0.0, std::f32::consts::FRAC_PI_2, -2.5] {
+            let mut rig = Rig::new();
+            rig.effects.flash(at, roll, FlashStyle::new(0.4, 0));
+
+            let drawn = rig.frame(EYE);
+
+            assert_eq!(drawn.len(), 1, "roll {roll}");
+            let (x, y) = (x_axis(&drawn[0]), y_axis(&drawn[0]));
+            assert!(
+                x.cross(y).dot(EYE - at) > 0.0,
+                "X x Y points away from the eye at roll {roll}"
+            );
+            assert!(
+                x.cross(y).normalize().dot((EYE - at).normalize()) > 1.0 - EPS,
+                "squarely toward the eye at roll {roll}"
+            );
+            assert!(x.dot(y).abs() < EPS, "a rotation, not a shear");
+            match first_x {
+                None => first_x = Some(x),
+                Some(base) if roll > 0.0 => assert!(
+                    base.normalize().dot(x.normalize()).abs() < EPS,
+                    "a quarter turn of roll turns the star a quarter turn"
+                ),
+                Some(_) => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_mark_lies_along_its_normal_offset_by_the_mark_offset() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        for normal in [Vec3::Y, Vec3::new(1.0, 2.0, -2.0).normalize()] {
+            let mut rig = Rig::new();
+            rig.effects.mark(
+                at,
+                normal,
+                0.7,
+                mark_style(0.2, Duration::from_secs(10), Duration::from_secs(1)),
+            );
+
+            let drawn = rig.frame(EYE);
+
+            assert_eq!(drawn.len(), 1, "normal {normal}");
+            let (x, y, z) = (x_axis(&drawn[0]), y_axis(&drawn[0]), z_axis(&drawn[0]));
+            assert!((x.length() - 0.2).abs() < EPS, "0.2 across, got {x}");
+            assert!((y.length() - 0.2).abs() < EPS, "0.2 across, got {y}");
+            assert!(x.dot(y).abs() < EPS, "a square, not a shear");
+            assert!(
+                x.dot(normal).abs() < EPS && y.dot(normal).abs() < EPS,
+                "flat"
+            );
+            assert!(
+                x.cross(y).normalize().dot(normal) > 1.0 - EPS,
+                "its front faces along the normal"
+            );
+            assert!(z.normalize().dot(normal) > 1.0 - EPS);
+            assert_near(translation(&drawn[0]), at + normal * 0.01);
+        }
+    }
+
+    #[test]
+    fn a_mark_roll_turns_it_about_its_normal() {
+        let style = mark_style(0.2, Duration::from_secs(10), Duration::from_secs(1));
+        let mut flat = Rig::new();
+        flat.effects.mark(Vec3::ZERO, Vec3::Y, 0.0, style);
+        let mut turned = Rig::new();
+        turned
+            .effects
+            .mark(Vec3::ZERO, Vec3::Y, std::f32::consts::FRAC_PI_2, style);
+
+        let before = x_axis(&flat.frame(EYE)[0]).normalize();
+        let after = x_axis(&turned.frame(EYE)[0]).normalize();
+
+        assert!(before.dot(after).abs() < EPS, "a quarter turn of roll");
+    }
+
+    #[test]
+    fn a_mark_holds_full_size_then_shrinks_out_in_its_fade() {
+        let mut rig = Rig::new();
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::from_secs(10), Duration::from_secs(1)),
+        );
+
+        rig.effects.advance(Duration::from_secs(9));
+        let full = rig.frame(EYE);
+        assert_eq!(full.len(), 1);
+        assert!((side(&full[0]).0 - 0.2).abs() < EPS, "full at 9 s");
+        assert!((side(&full[0]).1 - 0.2).abs() < EPS, "full at 9 s");
+
+        rig.effects.advance(secs(0.5));
+        let half = rig.frame(EYE);
+        assert_eq!(half.len(), 1);
+        assert!((side(&half[0]).0 - 0.1).abs() < EPS, "half at 9.5 s");
+        assert!((side(&half[0]).1 - 0.1).abs() < EPS, "half at 9.5 s");
+
+        rig.effects.advance(secs(0.5));
+        assert!(rig.frame(EYE).is_empty(), "gone at 10 s");
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn a_mark_with_no_fade_vanishes_at_its_lifetime() {
+        let mut rig = Rig::new();
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::from_secs(2), Duration::ZERO),
+        );
+
+        rig.effects.advance(secs(1.9));
+        let drawn = rig.frame(EYE);
+        assert_eq!(drawn.len(), 1);
+        assert!((side(&drawn[0]).0 - 0.2).abs() < EPS);
+
+        rig.effects.advance(secs(0.1));
+        assert!(rig.frame(EYE).is_empty());
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn a_full_cap_drops_the_oldest_fixed_lifetime_effect() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let style = MarkStyle::new(0.2, 0);
+        for i in 0..32u8 {
+            rig.effects
+                .mark(Vec3::new(f32::from(i), 0.0, 0.0), Vec3::Y, 0.0, style);
+        }
+        assert_eq!(rig.effects.live(), 32);
+
+        rig.effects
+            .mark(Vec3::new(100.0, 0.0, 0.0), Vec3::Y, 0.0, style);
+
+        assert_eq!(rig.effects.live(), 32);
+        let mut xs: Vec<f32> = rig
+            .frame(EYE)
+            .iter()
+            .map(|instance| translation(instance).x.round())
+            .collect();
+        xs.sort_by(f32::total_cmp);
+        let mut expected: Vec<f32> = (1..32u8).map(f32::from).collect();
+        expected.push(100.0);
+        assert_eq!(xs, expected, "the oldest (x = 0) went, the newest stayed");
+    }
+
+    #[test]
+    fn a_full_cap_drops_a_flash_or_mark_alike_by_age() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        rig.effects
+            .flash(Vec3::new(-5.0, 0.0, 0.0), 0.0, flash_style(0.4, 10_000));
+        for i in 0..31u8 {
+            rig.effects.mark(
+                Vec3::new(f32::from(i), 0.0, 0.0),
+                Vec3::Y,
+                0.0,
+                MarkStyle::new(0.2, 0),
+            );
+        }
+
+        rig.effects.mark(
+            Vec3::new(100.0, 0.0, 0.0),
+            Vec3::Y,
+            0.0,
+            MarkStyle::new(0.2, 0),
+        );
+
+        let xs: Vec<f32> = rig
+            .frame(EYE)
+            .iter()
+            .map(|instance| translation(instance).x.round())
+            .collect();
+        assert_eq!(xs.len(), 32);
+        assert!(!xs.contains(&-5.0), "the oldest effect was the flash");
+        assert!(xs.contains(&100.0));
+    }
+
+    #[test]
+    fn a_full_cap_of_streaks_refuses_a_mark_and_keeps_every_streak() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let handles: Vec<EffectHandle> = (0..32)
+            .map(|_| rig.effects.begin_streak(style(2.0, 0.1)))
+            .collect();
+        for handle in &handles {
+            rig.effects.place_streak(*handle, Vec3::X * 5.0, Vec3::X);
+        }
+
+        rig.effects.mark(
+            Vec3::new(7.0, 0.0, 0.0),
+            Vec3::Y,
+            0.0,
+            MarkStyle::new(0.2, 0),
+        );
+        rig.effects
+            .flash(Vec3::new(8.0, 0.0, 0.0), 0.0, FlashStyle::new(0.4, 0));
+
+        assert_eq!(rig.effects.live(), 32, "refused, nothing evicted");
+        let drawn = rig.frame(EYE);
+        assert_eq!(drawn.len(), 32, "every streak still draws");
+        assert!(
+            drawn
+                .iter()
+                .all(|instance| (translation(instance).x - 3.0).abs() < EPS),
+            "only streaks (tail at x = 3) draw; no mark or flash"
+        );
+
+        rig.effects.end(handles[0]);
+        rig.effects.advance(ms(50));
+        assert_eq!(rig.effects.live(), 31);
+        rig.effects.mark(
+            Vec3::new(7.0, 0.0, 0.0),
+            Vec3::Y,
+            0.0,
+            MarkStyle::new(0.2, 0),
+        );
+        assert_eq!(rig.effects.live(), 32, "a freed slot takes the mark");
+    }
+
+    #[test]
+    fn quality_zero_refuses_flash_and_mark() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(0);
+
+        rig.effects.flash(Vec3::X, 0.0, FlashStyle::new(0.4, 0));
+        rig.effects
+            .mark(Vec3::X, Vec3::Y, 0.0, MarkStyle::new(0.2, 0));
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn flashes_and_marks_count_as_live_until_they_expire() {
+        let mut rig = Rig::new();
+
+        rig.effects.flash(Vec3::X, 0.0, flash_style(0.4, 50));
+        rig.effects.mark(
+            Vec3::X,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, ms(200), Duration::ZERO),
+        );
+
+        assert_eq!(rig.effects.live(), 2);
+        rig.effects.advance(ms(50));
+        assert_eq!(rig.effects.live(), 1, "the flash expired first");
+        rig.effects.advance(ms(150));
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn the_same_spawns_draw_the_same_instances() {
+        let run = || {
+            let mut rig = Rig::new();
+            rig.effects
+                .flash(Vec3::new(1.0, 2.0, 3.0), 0.3, flash_style(0.4, 50));
+            rig.effects.mark(
+                Vec3::new(4.0, 0.0, 1.0),
+                Vec3::Y,
+                1.1,
+                MarkStyle::new(0.2, 3),
+            );
+            let mut frames = vec![rig.frame(EYE)];
+            rig.effects.advance(ms(20));
+            frames.push(rig.frame(EYE));
+            frames
+                .iter()
+                .map(|frame| {
+                    frame
+                        .iter()
+                        .map(|instance| (instance.model, instance.material))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let (first, second) = (run(), run());
+
+        assert_eq!(first, second);
+        assert_eq!(first[0].len(), 2, "both drew");
+        assert_eq!(first[1].len(), 2, "both still live after 20 ms");
+    }
+
+    fn any_normal() -> impl Strategy<Value = Vec3> {
+        prop_oneof![
+            Just(Vec3::X),
+            Just(Vec3::NEG_X),
+            Just(Vec3::Y),
+            Just(Vec3::NEG_Y),
+            Just(Vec3::Z),
+            Just(Vec3::NEG_Z),
+            (-1.0f32..1.0, -1.0f32..1.0, -1.0f32..1.0)
+                .prop_filter_map("a non-zero direction", |(x, y, z)| {
+                    Vec3::new(x, y, z).try_normalize()
+                }),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn a_mark_basis_is_finite_for_any_normal(
+            normal in any_normal(),
+            roll in -7.0f32..7.0,
+        ) {
+            let mut rig = Rig::new();
+            rig.effects.mark(
+                Vec3::new(1.0, 2.0, 3.0),
+                normal,
+                roll,
+                mark_style(0.2, Duration::from_secs(10), Duration::from_secs(1)),
+            );
+
+            let drawn = rig.frame(EYE);
+
+            prop_assert_eq!(drawn.len(), 1);
+            prop_assert!(drawn[0].model.iter().flatten().all(|v| v.is_finite()));
+            let (x, y) = (x_axis(&drawn[0]), y_axis(&drawn[0]));
+            prop_assert!((x.length() - 0.2).abs() < 1e-3);
+            prop_assert!((y.length() - 0.2).abs() < 1e-3);
+            prop_assert!(x.dot(y).abs() < 1e-3);
+            prop_assert!(x.dot(normal).abs() < 1e-3 && y.dot(normal).abs() < 1e-3);
+            prop_assert!(x.cross(y).normalize().dot(normal) > 0.999);
         }
     }
 }
