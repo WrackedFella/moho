@@ -8,6 +8,7 @@
 
 use crate::input_event::InputEvent;
 use crate::{App, RenderRequest};
+use flagstone_game::pawn::{MINE_REACH, MineOutcome};
 use flagstone_voxel::{BlockChangeReason, CRYSTAL_MATERIAL_ID, VoxelChunk, WorldEvent};
 use moho_core::events::{AudioEvent, GraphicsEvent, UiEvent};
 use moho_render_api::{Marker, MarkerId};
@@ -17,19 +18,43 @@ use std::collections::HashSet;
 const PICKUP_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pickup.wav");
 const PICKUP_VOLUME: f32 = 0.6;
 
+/// Cue played at a block a pawn digs.
+const DIG_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dig.wav");
+const DIG_VOLUME: f32 = 0.6;
+
 // ── Spawn / interaction constants ──────────────────────────────────────
 const MOUSE_WHEEL_ZOOM_FACTOR: f32 = 0.5;
 const SPAWN_RAYCAST_MAX_DISTANCE: f32 = 100.0;
 const SPAWN_NORMAL_OFFSET: f32 = 0.5;
 const SPAWN_FALLBACK_DISTANCE: f32 = 5.0;
-/// Maximum reach for the player's direct mining action — shorter than
-/// `SPAWN_RAYCAST_MAX_DISTANCE`, which is a debug-console placement aid, not
-/// a gameplay reach limit.
-const MINE_MAX_DISTANCE: f32 = 8.0;
 const DEFAULT_POINT_LIGHT_INTENSITY: f32 = 5.0;
 const DEFAULT_POINT_LIGHT_RANGE: f32 = 20.0;
 /// Console markers' colour: translucent amber, linear RGBA with straight alpha.
 const MARKER_COLOR: [f32; 4] = [1.0, 0.55, 0.0, 0.35];
+
+/// Publish the removal of the block `outcome` mined, and the chunks it leaves to be re-meshed.
+/// Shared by the player's mining and a pawn's dig, so marks drop and chunks remesh by one path.
+fn publish_block_removal(app: &mut App, outcome: &MineOutcome) {
+    let Some(light_system) = app.light_system.as_ref() else {
+        return;
+    };
+    let dirty_chunks: Vec<_> =
+        flagstone_voxel::chunks_meshed_from(outcome.block_pos, light_system.grid().chunk_size())
+            .collect();
+
+    app.event_bus.publish(WorldEvent::BlockRemoved {
+        position: outcome.block_pos,
+        old_material_id: outcome.old_material_id,
+        reason: BlockChangeReason::Player,
+    });
+    for chunk_pos in dirty_chunks {
+        app.event_bus.publish(WorldEvent::ChunkMeshDirty {
+            chunk_pos,
+            terrain_dirty: true,
+            structure_dirty: true,
+        });
+    }
+}
 
 /// Handles processing of all event types
 pub struct EventProcessor;
@@ -233,29 +258,15 @@ impl EventProcessor {
         };
         let grid = light_system.grid_mut();
 
-        let Some(outcome) = app.pawn.mine(grid, camera_pos, forward, MINE_MAX_DISTANCE) else {
+        let Some(outcome) = app.pawn.mine(grid, camera_pos, forward, MINE_REACH) else {
             tracing::debug!(
-                distance = MINE_MAX_DISTANCE,
+                distance = MINE_REACH,
                 "Mine attempt found nothing solid within range"
             );
             return;
         };
 
-        let dirty_chunks: Vec<_> =
-            flagstone_voxel::chunks_meshed_from(outcome.block_pos, grid.chunk_size()).collect();
-
-        app.event_bus.publish(WorldEvent::BlockRemoved {
-            position: outcome.block_pos,
-            old_material_id: outcome.old_material_id,
-            reason: BlockChangeReason::Player,
-        });
-        for chunk_pos in dirty_chunks {
-            app.event_bus.publish(WorldEvent::ChunkMeshDirty {
-                chunk_pos,
-                terrain_dirty: true,
-                structure_dirty: true,
-            });
-        }
+        publish_block_removal(app, &outcome);
 
         if let Some(y) = outcome.yield_ {
             app.event_bus.publish(AudioEvent::PlaySound {
@@ -279,8 +290,13 @@ impl EventProcessor {
 
     /// Publish what a pawn's dig changed: the removal of the block, the chunks it dirties and
     /// the dig cue at the block's centre.
-    pub fn publish_pawn_dig(&self, _app: &mut App, _outcome: &flagstone_game::pawn::MineOutcome) {
-        todo!("EventProcessor::publish_pawn_dig")
+    pub fn publish_pawn_dig(&self, app: &mut App, outcome: &MineOutcome) {
+        publish_block_removal(app, outcome);
+        app.event_bus.publish(AudioEvent::PlaySoundAt {
+            path: DIG_SOUND.to_string(),
+            volume: DIG_VOLUME,
+            position: outcome.block_pos.as_vec3() + glam::Vec3::splat(0.5),
+        });
     }
 
     /// Check and propagate generation cancellation from UI

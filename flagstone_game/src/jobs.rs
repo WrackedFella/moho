@@ -4,11 +4,21 @@
 //! (the character controller for a [`WalkStep`], [`Pawn::dig`](crate::pawn::Pawn::dig) for a
 //! dig), so an AI pawn and a possessed one act the same way.
 
+use std::f32::consts::{PI, TAU};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
+use crate::TICK_HZ;
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId};
+use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::routing::{self, ROUTE_NODE_BUDGET, feet_cell};
+
+/// The walk turns this far at most from a bearing and still counts as facing it: 60 degrees.
+const FACING_LIMIT: f32 = PI / 3.0;
+
+/// How much closer to its waypoint a walk must get to count as progress, in metres.
+const PROGRESS_EPSILON: f32 = 0.01;
 
 /// How close, horizontally, the feet must come to a waypoint centre to have reached it.
 pub const ARRIVE_RADIUS: f32 = 0.35;
@@ -97,19 +107,215 @@ pub struct WalkStep {
 /// An idle pawn tries at most [`ROUTE_ATTEMPTS_PER_TICK`] marks per call; the search cursor lives
 /// in [`Job::Searching`].
 pub fn step(
-    _job: &mut Job,
-    _pawn: &mut Pawn,
-    _id: PawnId,
-    _pose: Pose,
-    _marks: &mut MineMarks,
-    _grid: &VoxelGrid,
+    job: &mut Job,
+    pawn: &mut Pawn,
+    id: PawnId,
+    pose: Pose,
+    marks: &mut MineMarks,
+    grid: &VoxelGrid,
 ) -> JobAction {
-    todo!("jobs::step")
+    match std::mem::take(job) {
+        Job::Idle => search(job, 0, pawn, id, pose, marks, grid),
+        Job::Searching { resume } => search(job, resume, pawn, id, pose, marks, grid),
+        Job::Mine {
+            mark,
+            route,
+            next,
+            stall,
+        } => walk_to_dig(
+            job,
+            Walking {
+                mark,
+                route,
+                next,
+                stall,
+            },
+            pose,
+            marks,
+            grid,
+        ),
+    }
 }
 
 /// The turn and walk that bring a pawn at `pose` toward the world point `to`.
-pub fn steer(_pose: Pose, _to: Vec3) -> WalkStep {
-    todo!("jobs::steer")
+///
+/// Only the bearing on the ground matters: the turn is the shortest way round to it, at most
+/// [`TURN_RATE`] per tick, and the pawn walks at full speed once it is within 60 degrees of it.
+pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
+    let (dx, dz) = (to.x - pose.feet.x, to.z - pose.feet.z);
+    if dx.hypot(dz) < 1e-4 {
+        return WalkStep {
+            yaw_delta: 0.0,
+            forward: 0.0,
+        };
+    }
+    let turn = (dx.atan2(dz) - pose.yaw + PI).rem_euclid(TAU) - PI;
+    let most = TURN_RATE / TICK_HZ as f32;
+    WalkStep {
+        yaw_delta: turn.clamp(-most, most),
+        forward: if turn.abs() <= FACING_LIMIT { 1.0 } else { 0.0 },
+    }
+}
+
+/// The state of a [`Job::Mine`] while it is being advanced.
+struct Walking {
+    mark: BlockPos,
+    route: Vec<BlockPos>,
+    next: usize,
+    stall: StallGuard,
+}
+
+const FACES: [BlockPos; 6] = [
+    BlockPos::X,
+    BlockPos::NEG_X,
+    BlockPos::Y,
+    BlockPos::NEG_Y,
+    BlockPos::Z,
+    BlockPos::NEG_Z,
+];
+
+/// The centres of the faces of `block` that border air.
+fn exposed_faces(grid: &VoxelGrid, block: BlockPos) -> impl Iterator<Item = Vec3> + '_ {
+    FACES
+        .into_iter()
+        .filter(move |&face| !grid.is_solid_at(block + face))
+        .map(move |face| block.as_vec3() + Vec3::splat(0.5) + face.as_vec3() * 0.5)
+}
+
+/// A cell a pawn digs `block` from: within one column of it and with its feet between one below
+/// and two above it, so the dig is always inside the mining reach.
+fn is_stand_cell(cell: BlockPos, block: BlockPos) -> bool {
+    (cell.x - block.x).abs() <= 1
+        && (cell.z - block.z).abs() <= 1
+        && (-1..=2).contains(&(cell.y - block.y))
+}
+
+fn waypoint_centre(cell: BlockPos) -> Vec3 {
+    Vec3::new(cell.x as f32 + 0.5, cell.y as f32, cell.z as f32 + 0.5)
+}
+
+fn ground_distance(a: Vec3, b: Vec3) -> f32 {
+    (a.x - b.x).hypot(a.z - b.z)
+}
+
+/// Drops the claim on `mark` and goes idle; the mark stays for any pawn to take.
+fn give_up(job: &mut Job, marks: &mut MineMarks, mark: BlockPos) -> JobAction {
+    marks.release(mark.to_array());
+    *job = Job::Idle;
+    JobAction::Wait
+}
+
+/// Takes the nearest reachable unclaimed mark, trying at most [`ROUTE_ATTEMPTS_PER_TICK`] marks
+/// from the `resume`th candidate on.
+fn search(
+    job: &mut Job,
+    resume: usize,
+    pawn: &mut Pawn,
+    id: PawnId,
+    pose: Pose,
+    marks: &mut MineMarks,
+    grid: &VoxelGrid,
+) -> JobAction {
+    let feet = feet_cell(pose.feet);
+    let mut candidates: Vec<BlockPos> = marks
+        .unclaimed()
+        .map(BlockPos::from_array)
+        .filter(|&block| grid.is_solid_at(block) && exposed_faces(grid, block).next().is_some())
+        .collect();
+    candidates.sort_by_key(|&block| (block - feet).length_squared());
+    let first = if resume < candidates.len() { resume } else { 0 };
+    for (index, &block) in candidates.iter().enumerate().skip(first) {
+        if index - first >= ROUTE_ATTEMPTS_PER_TICK {
+            *job = Job::Searching { resume: index };
+            return JobAction::Wait;
+        }
+        let Some(route) = routing::route(
+            grid,
+            feet,
+            |cell| is_stand_cell(cell, block),
+            block,
+            ROUTE_NODE_BUDGET,
+        ) else {
+            continue;
+        };
+        if !marks.claim(block.to_array(), id) {
+            continue;
+        }
+        pawn.select_slot(TOOL_SLOT);
+        let walking = Walking {
+            mark: block,
+            route,
+            next: 0,
+            stall: StallGuard::default(),
+        };
+        return walk_to_dig(job, walking, pose, marks, grid);
+    }
+    *job = Job::Idle;
+    JobAction::Wait
+}
+
+/// Advances a claimed walk: on to the next waypoint once the feet are at this one, the dig once
+/// the last is reached, and out of the job when the mark is gone, a waypoint is blocked or the
+/// walk makes no progress.
+fn walk_to_dig(
+    job: &mut Job,
+    mut walking: Walking,
+    pose: Pose,
+    marks: &mut MineMarks,
+    grid: &VoxelGrid,
+) -> JobAction {
+    let mark = walking.mark;
+    if !marks.contains(mark.to_array()) || !grid.is_solid_at(mark) {
+        return give_up(job, marks, mark);
+    }
+    if walking
+        .route
+        .get(walking.next)
+        .is_some_and(|&cell| !routing::standable(grid, cell))
+    {
+        return give_up(job, marks, mark);
+    }
+    while let Some(&cell) = walking.route.get(walking.next)
+        && ground_distance(pose.feet, waypoint_centre(cell)) <= ARRIVE_RADIUS
+    {
+        walking.next += 1;
+        walking.stall = StallGuard::default();
+    }
+    let Some(&cell) = walking.route.get(walking.next) else {
+        let eye = pose.eye();
+        let Some(aim) = exposed_faces(grid, mark)
+            .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+        else {
+            return give_up(job, marks, mark);
+        };
+        *job = Job::Mine {
+            mark,
+            route: walking.route,
+            next: walking.next,
+            stall: walking.stall,
+        };
+        return JobAction::Dig { block: mark, aim };
+    };
+    let to = waypoint_centre(cell);
+    let distance = ground_distance(pose.feet, to);
+    if walking.stall.best <= 0.0 || distance < walking.stall.best - PROGRESS_EPSILON {
+        walking.stall = StallGuard {
+            best: distance,
+            ticks: 0,
+        };
+    } else {
+        walking.stall.ticks += 1;
+    }
+    if walking.stall.ticks >= STALL_TICKS {
+        return give_up(job, marks, mark);
+    }
+    *job = Job::Mine {
+        mark,
+        route: walking.route,
+        next: walking.next,
+        stall: walking.stall,
+    };
+    JobAction::Walk { to }
 }
 
 #[cfg(test)]

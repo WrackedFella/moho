@@ -1,5 +1,8 @@
 //! Where a pawn can stand and how it walks between standing places over the voxel grid.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -8,13 +11,43 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 
 /// Whether a pawn can stand with its feet in `cell`: solid ground below and three cells of air
 /// from the feet up, the height of the character capsule.
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    todo!("routing::standable")
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y) && air_above(grid, cell, 3)
+}
+
+/// Whether the `height` cells from `cell` up are all air.
+fn air_above(grid: &VoxelGrid, cell: BlockPos, height: i32) -> bool {
+    (0..height).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell holding `feet`.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    todo!("routing::feet_cell")
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
+}
+
+const HORIZONTAL: [BlockPos; 4] = [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z];
+
+/// The standable cell a pawn at `cell` can step to over the neighbour column `side`: level, one
+/// block up (with a fourth cell of air over the current feet) or one block down (with the
+/// capsule's height clear at the current level).
+fn step_over(grid: &VoxelGrid, cell: BlockPos, side: BlockPos) -> Option<BlockPos> {
+    let level = cell + side;
+    if standable(grid, level) {
+        return Some(level);
+    }
+    let up = level + BlockPos::Y;
+    if standable(grid, up) && !grid.is_solid_at(cell + BlockPos::Y * 3) {
+        return Some(up);
+    }
+    let down = level - BlockPos::Y;
+    if standable(grid, down) && !grid.is_solid_at(level + BlockPos::Y * 2) {
+        return Some(down);
+    }
+    None
+}
+
+fn manhattan(a: BlockPos, b: BlockPos) -> u32 {
+    (a - b).abs().element_sum().unsigned_abs()
 }
 
 /// A shortest walk over standable cells from `start` to the first cell `is_goal` accepts,
@@ -24,13 +57,66 @@ pub fn feet_cell(_feet: Vec3) -> BlockPos {
 /// `toward` is the cell the search heads for; it orders the search, it does not have to satisfy
 /// `is_goal`. A `start` that is not standable tries the cells one above and one below it.
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!("routing::route")
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    // Ordered by (f, g, insertion order): the same grid always expands in the same order.
+    let mut open = BinaryHeap::new();
+    let mut best_cost: HashMap<BlockPos, u32> = HashMap::from([(start, 0)]);
+    let mut came_from: HashMap<BlockPos, BlockPos> = HashMap::new();
+    let mut inserted = 0u64;
+    open.push(Reverse((
+        manhattan(start, toward),
+        0u32,
+        inserted,
+        start.to_array(),
+    )));
+    let mut expanded = 0;
+    while let Some(Reverse((_, cost, _, cell))) = open.pop() {
+        let cell = BlockPos::from_array(cell);
+        if best_cost.get(&cell).is_some_and(|&best| cost > best) {
+            continue;
+        }
+        if is_goal(cell) {
+            let mut walk = vec![cell];
+            let mut at = cell;
+            while let Some(&previous) = came_from.get(&at) {
+                walk.push(previous);
+                at = previous;
+            }
+            walk.reverse();
+            return Some(walk);
+        }
+        if expanded >= budget {
+            return None;
+        }
+        expanded += 1;
+        for side in HORIZONTAL {
+            let Some(next) = step_over(grid, cell, side) else {
+                continue;
+            };
+            let next_cost = cost + 1;
+            if best_cost.get(&next).is_some_and(|&best| best <= next_cost) {
+                continue;
+            }
+            best_cost.insert(next, next_cost);
+            came_from.insert(next, cell);
+            inserted += 1;
+            open.push(Reverse((
+                next_cost + manhattan(next, toward),
+                next_cost,
+                inserted,
+                next.to_array(),
+            )));
+        }
+    }
+    None
 }
 
 #[cfg(test)]
