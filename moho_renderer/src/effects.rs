@@ -1,5 +1,6 @@
-//! Engine-drawn effects, placed by handle: a game starts one, places it every frame and
-//! ends it; the engine owns its life, fade, cap and unshadowed draw.
+//! Engine-drawn effects. A game follows a streak by handle: it starts one, places it
+//! every frame and ends it. A flash or a mark is spawned at a point and forgotten. The
+//! engine owns every effect's life, fade, cap and unshadowed draw.
 
 use crate::WorldMeshes;
 use glam::{Affine3A, Quat, Vec3};
@@ -1888,6 +1889,51 @@ mod tests {
             for (got, want) in lengths.iter().zip(&expected) {
                 assert!((got - want).abs() < EPS, "without the {name}: {lengths:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_flash_or_mark_with_a_zero_lifetime_is_refused() {
+        let mut rig = Rig::new();
+
+        rig.effects.flash(
+            Vec3::X,
+            0.0,
+            FlashStyle {
+                lifetime: Duration::ZERO,
+                ..FlashStyle::new(0.4, 0)
+            },
+        );
+        rig.effects.mark(
+            Vec3::X,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::ZERO, Duration::ZERO),
+        );
+
+        assert_eq!(rig.effects.live(), 0, "stored, though already expired");
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn a_flash_or_mark_with_an_infinite_position_roll_or_size_is_refused() {
+        for infinity in [f32::INFINITY, f32::NEG_INFINITY] {
+            let mut rig = Rig::new();
+            let at = Vec3::new(infinity, 0.0, 0.0);
+
+            rig.effects.flash(at, 0.0, FlashStyle::new(0.4, 0));
+            rig.effects
+                .flash(Vec3::X, infinity, FlashStyle::new(0.4, 0));
+            rig.effects
+                .flash(Vec3::X, 0.0, FlashStyle::new(infinity, 0));
+            rig.effects.mark(at, Vec3::Y, 0.0, MarkStyle::new(0.2, 0));
+            rig.effects
+                .mark(Vec3::X, Vec3::Y, infinity, MarkStyle::new(0.2, 0));
+            rig.effects
+                .mark(Vec3::X, Vec3::Y, 0.0, MarkStyle::new(infinity, 0));
+
+            assert_eq!(rig.effects.live(), 0, "infinity {infinity}");
+            assert!(rig.frame(EYE).is_empty(), "infinity {infinity}");
         }
     }
 
