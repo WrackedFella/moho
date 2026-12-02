@@ -140,9 +140,10 @@ impl Effects {
 
     /// Spawn a flash facing the camera, rolled by `roll` radians, shrinking to nothing over
     /// its lifetime. At the cap it drops the oldest flash or mark; with none to drop, or
-    /// for a non-finite `at`, `roll` or size, it is refused.
+    /// for a non-finite `at` or `roll`, a non-positive size or a zero lifetime, it is
+    /// refused.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        if !at.is_finite() || !roll.is_finite() || !style.size.is_finite() {
+        if !at.is_finite() || !roll.is_finite() || !can_draw(style.size, style.lifetime) {
             return;
         }
         self.store(Fixed {
@@ -164,7 +165,7 @@ impl Effects {
         let Some(normal) = normal.try_normalize() else {
             return;
         };
-        if !at.is_finite() || !roll.is_finite() || !style.size.is_finite() {
+        if !at.is_finite() || !roll.is_finite() || !can_draw(style.size, style.lifetime) {
             return;
         }
         let (x, y) = rolled_axes(normal, roll);
@@ -413,6 +414,12 @@ impl Fixed {
             }
         }
     }
+}
+
+/// Whether a flash or mark of this size and lifetime would ever draw; one that would not
+/// must not push a visible effect out at the cap.
+fn can_draw(size: f32, lifetime: Duration) -> bool {
+    size.is_finite() && size > 0.0 && !lifetime.is_zero()
 }
 
 /// Unit axes `(x, y)` in the plane facing `normal` with `x × y = normal`, turned by `roll`.
@@ -1699,6 +1706,70 @@ mod tests {
             prop_assert!(y.dot(normal).abs() < 1e-3);
             prop_assert!(z.length() > 0.0 && (z.normalize() - normal).length() < 1e-3);
             prop_assert!((translation(&drawn[0]) - (Vec3::new(1.0, 2.0, 3.0) + normal * MARK_OFFSET)).length() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_spawn_that_could_never_draw_is_refused_and_evicts_nothing() {
+        type Spawn = fn(&mut Effects);
+        let cases: [(&str, Spawn); 8] = [
+            ("zero-size mark", |e| {
+                e.mark(Vec3::X, Vec3::Y, 0.0, mark_style(0.0, secs(100), ms(500)));
+            }),
+            ("negative-size mark", |e| {
+                e.mark(Vec3::X, Vec3::Y, 0.0, mark_style(-0.2, secs(100), ms(500)));
+            }),
+            ("zero-lifetime mark", |e| {
+                e.mark(
+                    Vec3::X,
+                    Vec3::Y,
+                    0.0,
+                    mark_style(0.2, Duration::ZERO, Duration::ZERO),
+                );
+            }),
+            ("zero-size flash", |e| {
+                e.flash(Vec3::X, 0.0, flash_style(0.0, secs(100)));
+            }),
+            ("negative-size flash", |e| {
+                e.flash(Vec3::X, 0.0, flash_style(-0.4, secs(100)));
+            }),
+            ("zero-lifetime flash", |e| {
+                e.flash(Vec3::X, 0.0, flash_style(0.4, Duration::ZERO));
+            }),
+            ("zero-lifetime mark with a fade", |e| {
+                e.mark(
+                    Vec3::X,
+                    Vec3::Y,
+                    0.0,
+                    mark_style(0.2, Duration::ZERO, secs(1)),
+                );
+            }),
+            ("negative-size mark, zero fade", |e| {
+                e.mark(
+                    Vec3::X,
+                    Vec3::Y,
+                    0.0,
+                    mark_style(-1.0, secs(100), Duration::ZERO),
+                );
+            }),
+        ];
+        for (name, spawn) in cases {
+            let mut rig = Rig::new();
+            rig.effects.set_quality(1);
+            for i in 0..32 {
+                rig.effects
+                    .mark(Vec3::X * i as f32, Vec3::Y, 0.0, lasting_mark());
+            }
+
+            spawn(&mut rig.effects);
+
+            assert_eq!(rig.effects.live(), 32, "{name}: nothing was evicted");
+            let drawn = rig.frame(EYE);
+            assert_eq!(drawn.len(), 32, "{name}: every mark still draws");
+            assert!(
+                drawn.iter().any(|d| translation(d).x.abs() < 0.5),
+                "{name}: the oldest mark still draws"
+            );
         }
     }
 }
