@@ -1515,6 +1515,42 @@ mod tests {
     }
 
     #[test]
+    fn hold_angle_is_the_same_for_a_quaternion_and_its_negation() {
+        for twist in [1.0_f32, -1.0, 2.0, -2.5] {
+            let rest = Quat::from_rotation_z(0.3);
+            let clip = Quat::from_rotation_x(0.5) * Quat::from_rotation_y(twist) * rest;
+
+            let held = hold_angle(clip, rest);
+            let negated = hold_angle(-clip, rest);
+
+            assert!((held - twist).abs() <= 1e-5, "{held} != {twist}");
+            assert!((negated - twist).abs() <= 1e-5, "{negated} != {twist}");
+        }
+    }
+
+    #[test]
+    fn hold_angle_of_a_pure_half_turn_about_y_is_plus_pi() {
+        let clip = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
+
+        let held = hold_angle(clip, Quat::IDENTITY);
+
+        assert!((held - std::f32::consts::PI).abs() <= 1e-6, "{held}");
+    }
+
+    #[test]
+    fn hold_angle_ignores_a_twist_below_the_threshold_and_keeps_one_at_it() {
+        let at = 1e-6_f32;
+        assert_eq!(glam::Vec2::new(0.0, at).length_squared(), 1e-12_f32);
+        let just_below = f32::from_bits(at.to_bits() - 1);
+
+        let kept = hold_angle(Quat::from_xyzw(0.0, at, 0.0, 0.0), Quat::IDENTITY);
+        let dropped = hold_angle(Quat::from_xyzw(0.0, just_below, 0.0, 0.0), Quat::IDENTITY);
+
+        assert!((kept - std::f32::consts::PI).abs() <= 1e-6, "{kept}");
+        assert_eq!(dropped, 0.0);
+    }
+
+    #[test]
     fn hold_angle_of_a_half_turn_swing_from_rest_is_zero_and_finite() {
         let half_turn = Quat::from_rotation_x(std::f32::consts::PI);
 
