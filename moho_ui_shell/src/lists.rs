@@ -425,11 +425,9 @@ impl<A> OpenLists<A> {
             return;
         };
         let row = self.views[self.focus].focus;
-        if list
-            .rows
-            .get(row)
-            .is_some_and(|row| !row.actions.is_empty())
-        {
+        if list.rows.get(row).is_some_and(|row| {
+            !row.actions.is_empty() && (list.layout == ListLayout::Rows || row.cell.is_some())
+        }) {
             self.actions = Some(OpenActions {
                 list: list.id,
                 row,
@@ -495,6 +493,15 @@ impl<A> OpenLists<A> {
             }
             _ => BAND + ROW_HEIGHT * (row as f32 - scroll),
         }
+    }
+
+    /// Whether row `row` of list `index` exists and is shown: a grid hides rows without a cell.
+    fn is_shown(&self, index: usize, row: usize) -> bool {
+        self.data.lists.get(index).is_some_and(|list| {
+            list.rows
+                .get(row)
+                .is_some_and(|row| list.layout == ListLayout::Rows || row.cell.is_some())
+        })
     }
 
     /// Whether a hold to move is on, so that the place marker is shown.
@@ -932,7 +939,7 @@ impl<A: Clone> OpenLists<A> {
                     .views
                     .get(self.focus)
                     .map(|view| view.focus)
-                    .filter(|&row| row < self.data.lists[self.focus].rows.len());
+                    .filter(|&row| self.is_shown(self.focus, row));
                 let cell = (self.layout_of(self.focus) != ListLayout::Rows
                     && self.holding_to_move())
                 .then_some(self.marker);
@@ -1123,7 +1130,9 @@ impl<A: Clone> OpenLists<A> {
             Direction::Left => self.marker.column -= 1,
             Direction::Right => self.marker.column += 1,
             Direction::Up => self.marker.row = at.row.saturating_sub(1),
-            Direction::Down if u32::from(at.row) + 1 < rows => self.marker.row += 1,
+            Direction::Down if u32::from(at.row) + 1 < rows => {
+                self.marker.row = at.row.saturating_add(1);
+            }
             Direction::Down => {}
         }
         self.views[self.focus].reveal.set(true);
@@ -4242,5 +4251,297 @@ mod tests {
         );
         assert_eq!(one, (None, Some(TOP)), "one grid row off the top");
         assert_eq!(three, (None, Some(TOP)));
+    }
+
+    /// Fails unless every box and text of `stack` on a window `size` is finite.
+    fn assert_finite(stack: &MenuStack<u32>, size: [f32; 2]) {
+        for cell in stack.cells(size) {
+            for value in cell.rect.min.into_iter().chain(cell.rect.max) {
+                assert!(value.is_finite(), "{cell:?} in {size:?}");
+            }
+            for value in cell.clip.min.into_iter().chain(cell.clip.max) {
+                assert!(value.is_finite(), "{cell:?} in {size:?}");
+            }
+        }
+        for text in stack.texts(size) {
+            assert!(
+                text.offset.iter().all(|v| v.is_finite()),
+                "{text:?} in {size:?}"
+            );
+        }
+        for rect in stack.visible_rows(size) {
+            assert!(
+                rect.min.iter().chain(&rect.max).all(|v| v.is_finite()),
+                "{rect:?} in {size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cell_at_the_far_corner_of_the_u16_range_draws_and_steps_without_overflow() {
+        let far = gridded("Far", 9, (u16::MAX, u16::MAX), (2, 2));
+        let mut stack = stack_of(vec![list(1, "Grid", rows_named("r", 1, 0))]);
+        stack.set_lists(lists_of(vec![
+            grid_list(1, "Grid", 8, vec![far, gridded("Near", 1, (0, 0), (1, 1))]),
+            list(2, "Other", vec![row("O", None, None, 5)]),
+        ]));
+        assert_finite(&stack, SIZE);
+
+        for key in [
+            Key::ArrowDown,
+            Key::ArrowUp,
+            Key::ArrowRight,
+            Key::ArrowLeft,
+            Key::ArrowDown,
+        ] {
+            press(&mut stack, key);
+            assert_finite(&stack, SIZE);
+        }
+        stack.hover(over_cell(352.0, 0, 0), SIZE);
+        stack.click(over_cell(352.0, 3, 3), SIZE);
+        stack.click([1.0, 1.0], SIZE);
+        stack.scroll(100_000.0);
+        assert_finite(&stack, SIZE);
+        stack.scroll(-100_000.0);
+        press(&mut stack, Key::ArrowUp);
+        press(&mut stack, Key::Enter);
+        for key in [
+            Key::ArrowDown,
+            Key::ArrowDown,
+            Key::ArrowRight,
+            Key::ArrowLeft,
+            Key::ArrowLeft,
+            Key::ArrowDown,
+        ] {
+            press(&mut stack, key);
+            assert_finite(&stack, SIZE);
+        }
+        press(&mut stack, Key::Enter);
+        stack.set_lists(lists_of(vec![grid_list(
+            1,
+            "Grid",
+            8,
+            vec![gridded("Far", 9, (u16::MAX, u16::MAX), (2, 2))],
+        )]));
+
+        assert_finite(&stack, SIZE);
+    }
+
+    #[test]
+    fn a_grid_whose_rows_all_lack_a_cell_shows_nothing_and_reacts_to_nothing() {
+        let hidden = |label: &str, item| acting(row(label, None, None, item), vec![load()]);
+        let mut stack = stack_of(vec![grid_list(
+            1,
+            "Grid",
+            4,
+            vec![hidden("H1", 1), hidden("H2", 2)],
+        )]);
+        let opened = (box_labels(&stack), focus_now(&stack));
+
+        for key in [
+            Key::ArrowDown,
+            Key::ArrowUp,
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::Enter,
+            Key::Space,
+            Key::Enter,
+        ] {
+            press(&mut stack, key);
+        }
+        stack.hover(over_cell(544.0, 0, 0), SIZE);
+        stack.click(over_cell(544.0, 0, 0), SIZE);
+        stack.right_click(over_cell(544.0, 1, 0), SIZE);
+        stack.scroll(5.0);
+        stack.click(over_cell(544.0, 1, 1), SIZE);
+
+        assert_eq!(opened, (vec![], String::new()));
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(
+            box_labels(&stack),
+            Vec::<String>::new(),
+            "no box and no marker"
+        );
+        assert_eq!(focus_now(&stack), "");
+        assert!(!is_shown(&stack.texts(SIZE), LOAD_LABEL), "no actions open");
+    }
+
+    #[test]
+    fn a_marker_past_the_shrunk_grid_is_clamped_and_places_at_the_clamped_cell() {
+        let inventory = || {
+            grid_list(
+                INVENTORY,
+                "Inventory",
+                8,
+                vec![gridded("Medkit", MEDKIT, (0, 0), (1, 1))],
+            )
+        };
+        let slots = || list(SLOTS, "Slots", vec![row("Slot", None, None, 4)]);
+        let mut stack = stack_of(vec![
+            inventory(),
+            grid_list(
+                CRATE,
+                "Crate",
+                8,
+                vec![
+                    gridded("Bag", BAG, (0, 0), (2, 2)),
+                    gridded("Tall", 7, (4, 0), (1, 6)),
+                ],
+            ),
+            slots(),
+        ]);
+        press(&mut stack, Key::Enter);
+        presses(&mut stack, Key::ArrowRight, 8);
+        presses(&mut stack, Key::ArrowDown, 5);
+        presses(&mut stack, Key::ArrowRight, 6);
+        let before = marker(&stack).map(|m| m.rect);
+
+        stack.set_lists(lists_of(vec![
+            inventory(),
+            grid_list(CRATE, "Crate", 4, vec![gridded("Bag", BAG, (0, 0), (2, 2))]),
+            slots(),
+        ]));
+        let after = marker(&stack).map(|m| m.rect);
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(before, Some(box_at(480.0, (6, 5), (1, 1))));
+        assert_eq!(after, Some(box_at(576.0, (3, 2), (1, 1))));
+        assert_eq!(
+            stack.take_events(),
+            [move_to(MEDKIT, INVENTORY, CRATE, Some(at(3, 2)))]
+        );
+    }
+
+    #[test]
+    fn the_marker_stays_at_the_top_and_bottom_rows_and_leaves_a_grid_by_its_last_column() {
+        let mut stack = stack_of(vec![
+            grid_list(
+                1,
+                "Grid",
+                4,
+                vec![
+                    gridded("Medkit", MEDKIT, (0, 0), (1, 1)),
+                    gridded("Bag", BAG, (2, 0), (2, 2)),
+                ],
+            ),
+            list(2, "Other", vec![row("O", None, None, 5)]),
+        ]);
+        let left = 352.0;
+        let at_marker = |stack: &MenuStack<u32>| marker(stack).map(|m| m.rect);
+        press(&mut stack, Key::Enter);
+        let start = at_marker(&stack);
+
+        press(&mut stack, Key::ArrowUp);
+        let up_at_the_top = at_marker(&stack);
+        presses(&mut stack, Key::ArrowDown, 2);
+        let spare_row = at_marker(&stack);
+        press(&mut stack, Key::ArrowDown);
+        let down_at_the_bottom = at_marker(&stack);
+        presses(&mut stack, Key::ArrowRight, 3);
+        let last_column = at_marker(&stack);
+        press(&mut stack, Key::ArrowRight);
+        let in_the_rows_list = at_marker(&stack);
+        press(&mut stack, Key::ArrowRight);
+        let wrapped = at_marker(&stack);
+
+        assert_eq!(start, Some(box_at(left, (0, 0), (1, 1))));
+        assert_eq!(up_at_the_top, start);
+        assert_eq!(spare_row, Some(box_at(left, (0, 2), (1, 1))));
+        assert_eq!(down_at_the_bottom, spare_row);
+        assert_eq!(last_column, Some(box_at(left, (3, 2), (1, 1))));
+        assert_eq!(in_the_rows_list, None, "the neighbouring list is rows");
+        assert_eq!(wrapped, start, "back on the grid's focused item");
+        assert_eq!(stack.take_events(), []);
+    }
+
+    #[test]
+    fn a_place_on_a_cell_boundary_takes_that_cell_and_one_past_the_grid_is_no_place() {
+        let hold = || {
+            let mut stack = trio();
+            press(&mut stack, Key::Enter);
+            stack
+        };
+        let mut on_the_boundary = hold();
+        let mut past_the_right_edge = hold();
+        let mut at_the_edge = hold();
+
+        on_the_boundary.click([TRIO[1] + 5.0 * PITCH, TOP + PITCH], SIZE);
+        past_the_right_edge.click([TRIO[1] + 8.0 * PITCH + 0.5, TOP + 10.0], SIZE);
+        at_the_edge.click([TRIO[1] + 8.0 * PITCH, TOP + 10.0], SIZE);
+
+        assert_eq!(
+            on_the_boundary.take_events(),
+            [move_to(MEDKIT, INVENTORY, CRATE, Some(at(5, 1)))]
+        );
+        for (stack, how) in [(&mut past_the_right_edge, "past"), (&mut at_the_edge, "at")] {
+            assert_eq!(stack.take_events(), [], "{how} the right edge");
+            assert!(marker(stack).is_some(), "{how} the right edge: hold kept");
+        }
+    }
+
+    #[test]
+    fn a_width_zero_grid_and_zero_sized_cells_act_as_one_column_and_one_cell() {
+        let mut stack = stack_of(vec![
+            grid_list(
+                1,
+                "Pocket",
+                0,
+                vec![
+                    gridded("A", 1, (0, 0), (0, 0)),
+                    gridded("B", 2, (0, 1), (0, 0)),
+                ],
+            ),
+            list(2, "Other", vec![row("O", None, None, 5)]),
+        ]);
+        let left = 424.0;
+        press(&mut stack, Key::ArrowDown);
+        let down = focus_now(&stack);
+        press(&mut stack, Key::ArrowUp);
+        let up = focus_now(&stack);
+
+        stack.click(over_cell(left, 0, 0), SIZE);
+        let held = marker(&stack).map(|m| m.rect);
+        press(&mut stack, Key::ArrowDown);
+        let marker_down = marker(&stack).map(|m| m.rect);
+        press(&mut stack, Key::ArrowRight);
+        let right_leaves = marker(&stack).map(|m| m.rect);
+        press(&mut stack, Key::ArrowLeft);
+        let left_returns = marker(&stack).map(|m| m.rect);
+        stack.click(over_cell(left, 1, 0), SIZE);
+        let beyond_the_one_column = stack.take_events();
+        stack.click(over_cell(left, 0, 1), SIZE);
+
+        assert_eq!((down.as_str(), up.as_str()), ("B", "A"));
+        assert_eq!(held, Some(box_at(left, (0, 0), (1, 1))));
+        assert_eq!(marker_down, Some(box_at(left, (0, 1), (1, 1))));
+        assert_eq!(right_leaves, None, "column 0 is the last column");
+        assert_eq!(left_returns, held);
+        assert_eq!(beyond_the_one_column, []);
+        assert_eq!(stack.take_events(), [move_to(1, 1, 1, Some(at(0, 1)))]);
+    }
+
+    #[test]
+    fn a_window_of_no_size_or_less_than_a_column_lays_out_finite_boxes_without_panicking() {
+        for size in [
+            [0.0, 0.0],
+            [10.0, 720.0],
+            [1280.0, 0.0],
+            [30.0, 30.0],
+            [0.0, 720.0],
+            [1280.0, 100.0],
+        ] {
+            let mut stack = trio();
+
+            assert_finite(&stack, size);
+            press(&mut stack, Key::Enter);
+            presses(&mut stack, Key::ArrowDown, 3);
+            presses(&mut stack, Key::ArrowRight, 9);
+            stack.hover([5.0, 5.0], size);
+            stack.click([size[0] / 2.0, size[1] / 2.0], size);
+            stack.scroll(3.0);
+
+            assert_finite(&stack, size);
+            assert_finite(&tall(), size);
+        }
     }
 }
