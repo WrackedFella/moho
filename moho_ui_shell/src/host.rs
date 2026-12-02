@@ -2,7 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -13,10 +13,13 @@ use winit::window::Window;
 use crate::backdrop;
 use crate::console::{Console, Routing};
 use crate::image::{ScreenImage, ScreenImageError, ScreenImageId, ScreenImages};
+use crate::lists::ListId;
 use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
 use crate::text::{self, ScreenText, ScreenTextError};
 
+/// The longest gap between two presses that count as a double click (egui's window).
+const DOUBLE_CLICK: Duration = Duration::from_millis(300);
 /// Rows one notch of a line-delta wheel scrolls.
 const WHEEL_LINE_ROWS: f32 = 3.0;
 /// Pixel-delta wheel distance that scrolls one row, in logical points.
@@ -32,6 +35,8 @@ pub struct UiShell<G, A> {
     menu: MenuStack<A>,
     /// The cursor's last position, in logical points from the window's top left.
     cursor: [f32; 2],
+    /// When and where the last left press on a lists row landed, for double-click detection.
+    last_press: Option<(Instant, ListId, usize)>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
 }
@@ -53,6 +58,7 @@ impl<G, A> UiShell<G, A> {
             console,
             menu: MenuStack::new(),
             cursor: [0.0, 0.0],
+            last_press: None,
             texts: Vec::new(),
             images: ScreenImages::default(),
         }
@@ -219,7 +225,7 @@ impl<G, A: Clone> UiShell<G, A> {
 
     /// [`route`](Self::route) for an input that happened at `now`, so a test can place presses
     /// in time without sleeping.
-    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, _now: Instant) -> Routing {
+    fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, now: Instant) -> Routing {
         let routing = self.console.on_key(input, pressed, repeat);
         if routing == Routing::Opened {
             self.menu.cancel_capture();
@@ -229,7 +235,11 @@ impl<G, A: Clone> UiShell<G, A> {
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.window_points();
-            self.menu.click(self.cursor, size, false);
+            let double = self.is_double_press(now, size);
+            self.menu.click(self.cursor, size, double);
+        } else if input == Input::Mouse(MouseButton::Left) && !pressed {
+            let size = self.window_points();
+            self.menu.left_release(self.cursor, size);
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);
@@ -237,6 +247,22 @@ impl<G, A: Clone> UiShell<G, A> {
             self.menu.on_key(input, pressed, repeat);
         }
         Routing::Menu
+    }
+
+    /// Whether a left press at `now` on the lists row under the cursor is the second of a double
+    /// click: the last press was on the same row, within the double-click window. Records the press.
+    fn is_double_press(&mut self, now: Instant, size: [f32; 2]) -> bool {
+        let under = self.menu.lists_row_at(self.cursor, size);
+        let double = matches!(
+            (self.last_press, under),
+            (Some((at, list, row)), Some(under))
+                if under == (list, row) && now.saturating_duration_since(at) <= DOUBLE_CLICK
+        );
+        self.last_press = match under {
+            Some((list, row)) if !double => Some((now, list, row)),
+            _ => None,
+        };
+        double
     }
 
     /// Routes a window event. Keys and mouse buttons go through the console and reach egui only

@@ -937,6 +937,14 @@ impl<A> MenuStack<A> {
         }
     }
 
+    /// The list and row index under `point` when the top screen is an item lists screen.
+    pub(crate) fn lists_row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
+        match self.screens.last() {
+            Some(Layer::Lists(open)) => open.row_at(point, size),
+            _ => None,
+        }
+    }
+
     /// Whether the top screen is waiting for a key or button to bind.
     pub(crate) fn is_capturing(&self) -> bool {
         matches!(self.screens.last(), Some(Layer::Menu(open)) if open.capturing)
@@ -1232,6 +1240,7 @@ impl<A: Clone> MenuStack<A> {
 
     /// A left release at `point`: ends a slider drag and, on a lists screen, places a dragged item.
     pub fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) {
+        self.dragging = None;
         if let Some(Layer::Lists(open)) = self.screens.last_mut() {
             self.events.extend(open.left_release(point, size));
         }
@@ -1261,11 +1270,11 @@ impl<A: Clone> MenuStack<A> {
     /// Chooses the row under `point` (see [`MenuStack::hover`]); a point over no row chooses
     /// nothing. A press on a slider row sets it from `point` and starts a drag that
     /// [`MenuStack::drag`] follows until the left button is released.
-    pub fn click(&mut self, point: [f32; 2], size: [f32; 2], _double: bool) {
+    pub fn click(&mut self, point: [f32; 2], size: [f32; 2], double: bool) {
         let open = match self.screens.last_mut() {
             Some(Layer::Menu(open)) => open,
             Some(Layer::Lists(open)) => {
-                self.events.extend(open.click(point, size));
+                self.events.extend(open.click(point, size, double));
                 return;
             }
             None => return,
