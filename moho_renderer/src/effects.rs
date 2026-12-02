@@ -71,7 +71,8 @@ enum Shape {
 }
 
 impl Shape {
-    const ALL: usize = 3;
+    /// How many shapes there are; keep `Mark` the last variant.
+    const ALL: usize = Self::Mark as usize + 1;
 
     fn id(self) -> WorldMeshId {
         WorldMeshId(EFFECT_MESH_IDS_FROM + self as u64)
@@ -85,6 +86,11 @@ impl Shape {
         }
     }
 }
+
+const _: () = assert!(
+    Shape::ALL as u64 <= u64::MAX - EFFECT_MESH_IDS_FROM + 1,
+    "every shape needs a reserved mesh id"
+);
 
 /// What a fixed-lifetime effect looks like.
 #[derive(Debug, Clone, Copy)]
@@ -111,6 +117,33 @@ struct Timed {
 }
 
 impl Timed {
+    /// A fresh effect, or `None` for a non-finite position, roll or size, a size that is
+    /// not positive, or a zero lifetime. `fade` is clamped to `lifetime`.
+    fn new(
+        kind: TimedKind,
+        at: Vec3,
+        roll: f32,
+        size: f32,
+        material: u32,
+        lifetime: Duration,
+        fade: Duration,
+    ) -> Option<Self> {
+        let valid = at.is_finite() && roll.is_finite() && size.is_finite() && size > 0.0;
+        if !valid || lifetime.is_zero() {
+            return None;
+        }
+        Some(Self {
+            kind,
+            at,
+            roll,
+            size,
+            material,
+            lifetime,
+            fade: fade.min(lifetime),
+            age: Duration::ZERO,
+        })
+    }
+
     /// 1 until `fade` before the end of the lifetime, then falling linearly to 0.
     fn scale(&self) -> f32 {
         let remaining = self.lifetime.saturating_sub(self.age);
@@ -226,45 +259,39 @@ impl Effects {
     /// positive and finite, a non-finite position or roll, at quality 0, and at the cap when
     /// the fixed-lifetime effects cannot make room.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        let valid =
-            at.is_finite() && roll.is_finite() && style.size.is_finite() && style.size > 0.0;
-        if !valid || style.lifetime.is_zero() {
-            return;
-        }
-        self.spawn_timed(Timed {
-            kind: TimedKind::Flash,
+        let timed = Timed::new(
+            TimedKind::Flash,
             at,
             roll,
-            size: style.size,
-            material: style.material,
-            lifetime: style.lifetime,
-            fade: style.lifetime,
-            age: Duration::ZERO,
-        });
+            style.size,
+            style.material,
+            style.lifetime,
+            style.lifetime,
+        );
+        if let Some(timed) = timed {
+            self.spawn_timed(timed);
+        }
     }
 
     /// Spawn an impact mark at `at`, lying flat along `normal` (any length) and rolled by
     /// `roll` radians. It keeps full size until its fade (at most its lifetime) before
     /// expiry. Refused like [`flash`](Self::flash), and for a zero or non-finite normal.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
-        let valid =
-            at.is_finite() && roll.is_finite() && style.size.is_finite() && style.size > 0.0;
         let Some(normal) = normal.try_normalize() else {
             return;
         };
-        if !valid || style.lifetime.is_zero() {
-            return;
-        }
-        self.spawn_timed(Timed {
-            kind: TimedKind::Mark { normal },
+        let timed = Timed::new(
+            TimedKind::Mark { normal },
             at,
             roll,
-            size: style.size,
-            material: style.material,
-            lifetime: style.lifetime,
-            fade: style.fade.min(style.lifetime),
-            age: Duration::ZERO,
-        });
+            style.size,
+            style.material,
+            style.lifetime,
+            style.fade,
+        );
+        if let Some(timed) = timed {
+            self.spawn_timed(timed);
+        }
     }
 
     fn issue_handle(&mut self) -> EffectHandle {
@@ -277,21 +304,25 @@ impl Effects {
     /// if dropping them all would not make room, it is refused and nothing is dropped.
     /// Streaks are never dropped.
     fn spawn_timed(&mut self, timed: Timed) {
-        let timed_handles: Vec<EffectHandle> = self
-            .store
-            .iter()
-            .filter(|(_, effect)| matches!(effect, Effect::Timed(_)))
-            .map(|(handle, _)| *handle)
-            .collect();
         // Room for one more means ending below the cap; over a lowered cap that takes
         // more than one drop, and if every fixed-lifetime effect would not be enough,
         // drop none.
         let needed = (self.store.len() + 1).saturating_sub(self.cap);
-        if needed > timed_handles.len() {
-            return;
-        }
-        for handle in &timed_handles[..needed] {
-            self.store.remove(handle);
+        if needed > 0 {
+            let is_timed = |effect: &&Effect| matches!(effect, Effect::Timed(_));
+            if self.store.values().filter(is_timed).count() < needed {
+                return;
+            }
+            let oldest: Vec<EffectHandle> = self
+                .store
+                .iter()
+                .filter(|(_, effect)| is_timed(effect))
+                .map(|(handle, _)| *handle)
+                .take(needed)
+                .collect();
+            for handle in oldest {
+                self.store.remove(&handle);
+            }
         }
         let handle = self.issue_handle();
         self.store.insert(handle, Effect::Timed(timed));
