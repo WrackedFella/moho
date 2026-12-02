@@ -2236,6 +2236,30 @@ fn animators_with_different_look_pitch_are_not_equal() {
     assert_ne!(looked, aiming(&walking, chain, 0.0));
 }
 
+#[test]
+fn a_link_with_both_shares_turns_by_the_sum_of_aim_and_look() {
+    let (_dir, model) = load_aimer();
+    let third = 1.0 / 3.0;
+    let chain = looking_links(
+        &model,
+        &[
+            ("spine_01", third, 0.0, 0.0),
+            ("spine_02", third, 0.0, 0.0),
+            ("spine_03", third, 0.0, 0.0),
+            ("neck_01", 0.2, 0.0, 0.5),
+        ],
+    );
+    let looked = looking(&walker(&model), chain, degrees(-30.0), degrees(-20.0));
+
+    let pose = looked.pose(&model);
+
+    assert_matrix(
+        rotation_of(&model, &pose, "neck_01"),
+        Quat::from_rotation_x(degrees(46.0)),
+        "neck_01 turns by 30 + 6 + 10 degrees",
+    );
+}
+
 #[cfg(debug_assertions)]
 #[test]
 #[should_panic(expected = "finite")]

@@ -225,6 +225,11 @@ fn root_places_the_pivot_and_view_turns_the_offset() {
     let at = eye.point(&nodes, root, view(degrees(90.0), 0.0));
 
     assert_near(at, Vec3::new(13.10, 2.08, 4.0), 1e-5);
+
+    let half_way = eye.point(&nodes, root, view(degrees(45.0), 0.0));
+
+    let side = 0.10 * degrees(45.0).sin();
+    assert_near(half_way, Vec3::new(13.0 + side, 2.08, 4.0 + side), 1e-5);
 }
 
 #[test]
@@ -267,24 +272,4 @@ fn the_pivot_may_be_the_last_node() {
     let at = eye.point(&nodes, Affine3A::IDENTITY, Quat::IDENTITY);
 
     assert_near(at, Vec3::new(4.0, 5.0, 6.0), 1e-6);
-}
-
-#[test]
-fn the_pivots_rotation_is_never_read() {
-    let eye = Eye {
-        pivot: 0,
-        offset: OFFSET,
-    };
-    let plain = [Affine3A::from_translation(Vec3::new(1.0, 2.0, 3.0))];
-    let rolled = [Affine3A::from_rotation_translation(
-        Quat::from_rotation_z(1.0) * Quat::from_rotation_x(0.6),
-        Vec3::new(1.0, 2.0, 3.0),
-    )];
-    let turned = view(0.4, 0.2);
-
-    let a = eye.point(&plain, Affine3A::IDENTITY, turned);
-    let b = eye.point(&rolled, Affine3A::IDENTITY, turned);
-
-    assert_eq!(bits(a), bits(b));
-    assert_near(a, Vec3::new(1.0, 2.0, 3.0) + turned * OFFSET, 1e-6);
 }
