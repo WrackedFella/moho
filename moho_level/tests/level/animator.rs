@@ -13,7 +13,7 @@ use moho_level::{Model, load_model};
 use moho_physics::{HitTag, HitVolume};
 use tempfile::TempDir;
 
-use crate::support::humanoid::{HumanoidSpec, RELOAD_DURATION, write_humanoid};
+use crate::support::humanoid::{HumanoidSpec, RELOAD_DURATION, STEP_DURATION, write_humanoid};
 
 const TICK: f32 = 1.0 / 60.0;
 
@@ -576,11 +576,37 @@ fn node_named(model: &Model, name: &str) -> usize {
 fn links(model: &Model, shares: &[(&str, f32)]) -> Vec<AimLink> {
     shares
         .iter()
-        .map(|&(name, share)| AimLink {
+        .map(|&(name, pitch_share)| AimLink {
             node: node_named(model, name),
-            share,
+            pitch_share,
+            yaw_share: 0.0,
         })
         .collect()
+}
+
+/// Links with `(name, pitch share, yaw share)`.
+fn split_links(model: &Model, shares: &[(&str, f32, f32)]) -> Vec<AimLink> {
+    shares
+        .iter()
+        .map(|&(name, pitch_share, yaw_share)| AimLink {
+            node: node_named(model, name),
+            pitch_share,
+            yaw_share,
+        })
+        .collect()
+}
+
+/// `spine_01`, `spine_02` and `spine_03`, each with a third of the pitch and of the yaw.
+fn yaw_chain(model: &Model) -> Vec<AimLink> {
+    let third = 1.0 / 3.0;
+    split_links(
+        model,
+        &[
+            ("spine_01", third, third),
+            ("spine_02", third, third),
+            ("spine_03", third, third),
+        ],
+    )
 }
 
 fn three_bone_chain(model: &Model) -> Vec<AimLink> {
@@ -756,7 +782,7 @@ fn pitched_head(model: &Model, chain: &[AimLink], pitch: f32) -> Vec3 {
     for link in chain {
         let rest = rest_of(link.node);
         origin += rotation * (rest - rest_origin);
-        rotation = Quat::from_rotation_x(-pitch * link.share) * rotation;
+        rotation = Quat::from_rotation_x(-pitch * link.pitch_share) * rotation;
         rest_origin = rest;
     }
     origin + rotation * (rest_of(node_named(model, "head")) - rest_origin)
@@ -1084,9 +1110,512 @@ fn posing_with_a_link_past_the_last_node_panics() {
     let (_dir, model) = load_aimer();
     let link = AimLink {
         node: model.nodes().len(),
-        share: 1.0,
+        pitch_share: 1.0,
+        yaw_share: 0.0,
     };
     let animator = aiming(&walker(&model), vec![link], 0.5);
 
     animator.pose(&model);
+}
+
+/// The twist about model +Y of `rotation`: twice the angle of its (w, y) part, taken the short
+/// way round.
+fn twist_about_y(rotation: Quat) -> f32 {
+    let (w, y) = if rotation.w < 0.0 {
+        (-rotation.w, -rotation.y)
+    } else {
+        (rotation.w, rotation.y)
+    };
+    2.0 * y.atan2(w)
+}
+
+/// The twist about +Y of `node`'s posed global; every rest rotation of the fixture is the
+/// identity, so this is the node's twist from rest.
+fn twist_of(pose: &Pose, node: usize) -> f32 {
+    twist_about_y(Quat::from_mat3a(&pose.nodes()[node].matrix3))
+}
+
+fn assert_twist(pose: &Pose, model: &Model, name: &str, expected: f32, tolerance: f32) {
+    let twist = twist_of(pose, node_named(model, name));
+    assert!(
+        (twist - expected).abs() <= tolerance,
+        "{name}: twist {twist} != {expected}"
+    );
+}
+
+/// `animator` with `chain`, `pitch` and `yaw` set.
+fn yawing(animator: &Animator, chain: Vec<AimLink>, pitch: f32, yaw: f32) -> Animator {
+    let mut yawing = aiming(animator, chain, pitch);
+    yawing.set_aim_yaw(yaw);
+    yawing
+}
+
+/// The model-space transforms of the rifle's two meshes on `hand_r`.
+fn rifle_placements(model: &Model, pose: &Pose) -> Vec<Affine3A> {
+    let models = |_key: usize| model;
+    let mut character = Assembly::new(0_usize);
+    character
+        .attach(
+            &models,
+            "hand_r",
+            Assembly::new(0_usize),
+            Affine3A::IDENTITY,
+        )
+        .expect("hand_r exists");
+    let placements = character.posed_placements(&models, Affine3A::IDENTITY, pose);
+    assert_eq!(
+        placements.len(),
+        4,
+        "the body's two meshes and the rifle's two"
+    );
+    placements.iter().skip(2).map(|p| p.2).collect()
+}
+
+fn assert_matrix_near(actual: Affine3A, expected: Quat, what: &str) {
+    let want = Mat3A::from_quat(expected);
+    assert!(
+        actual.matrix3.abs_diff_eq(want, 1e-5),
+        "{what}: {:?} != {want:?}",
+        actual.matrix3
+    );
+}
+
+#[test]
+fn yaw_40_right_turns_everything_above_a_three_bone_chain_and_not_the_legs() {
+    let (_dir, model) = load_aimer();
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 130).remove(130);
+    let held = yawing(&walking, yaw_chain(&model), 0.0, 0.0);
+    let turning = yawing(&walking, yaw_chain(&model), 0.0, -degrees(40.0));
+    let above = below(&model, node_named(&model, "spine_03"));
+
+    let yawed = turning.pose(&model);
+    let straight = held.pose(&model);
+    let walk = walking.pose(&model);
+
+    assert_nodes_bit_equal(&yawed, &walk, &lower_body(&model), "legs keep walk");
+    assert_eq!(above.len(), 9, "neck, head, both arms and hands, the gun");
+    let motion = shared_motion(&yawed, &straight, &above);
+    assert_rotation(motion, Quat::from_rotation_y(-degrees(40.0)));
+    for (before, after) in rifle_placements(&model, &straight)
+        .iter()
+        .zip(rifle_placements(&model, &yawed))
+    {
+        let moved = after * before.inverse();
+        assert!(moved.abs_diff_eq(motion, 1e-4), "{moved:?} != {motion:?}");
+    }
+    assert_twist(&yawed, &model, "spine_03", -degrees(40.0), 1e-5);
+}
+
+#[test]
+fn the_chest_faces_the_legs_through_a_step_that_turns_the_pelvis() {
+    let spec = HumanoidSpec {
+        step: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    };
+    let (_dir, path) = write_humanoid(&spec);
+    let model = load_model(&path).expect("humanoid loads");
+    let step = model.clip("step").expect("step exists");
+    assert_eq!(model.clips()[step].duration(), STEP_DURATION);
+    let mut stepping =
+        Animator::new(ClipPlayer::new(&model, "step", ticks(60)).expect("step exists"));
+    let mut last_pelvis_twist = 0.0;
+
+    for tick in 1..=60 {
+        stepping.advance(&model, TICK);
+        let holding = yawing(&stepping, yaw_chain(&model), 0.0, 0.0);
+
+        let pose = holding.pose(&model);
+        let clip = stepping.pose(&model);
+
+        assert_nodes_bit_equal(&pose, &clip, &lower_body(&model), &format!("tick {tick}"));
+        assert_twist(&pose, &model, "spine_03", 0.0, 1e-5);
+        assert_twist(&pose, &model, "hand_r", 0.0, 1e-5);
+        last_pelvis_twist = twist_of(&pose, node_named(&model, "pelvis"));
+    }
+
+    assert!(
+        (last_pelvis_twist + degrees(30.0)).abs() <= 1e-4,
+        "the clip turns the pelvis 30 degrees right: {last_pelvis_twist}"
+    );
+}
+
+#[test]
+fn yaw_and_pitch_turn_the_rifle_without_roll() {
+    let (_dir, model) = load_aimer();
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 130).remove(130);
+    let held = yawing(&walking, yaw_chain(&model), 0.0, 0.0);
+    let turning = yawing(&walking, yaw_chain(&model), degrees(20.0), -degrees(40.0));
+
+    let straight = rifle_placements(&model, &held.pose(&model));
+    let turned = rifle_placements(&model, &turning.pose(&model));
+
+    let expected = Quat::from_rotation_y(-degrees(40.0)) * Quat::from_rotation_x(-degrees(20.0));
+    for (before, after) in straight.iter().zip(turned) {
+        let moved = after * before.inverse();
+        assert_rotation(moved, expected);
+        let side = moved.matrix3 * glam::Vec3A::X;
+        assert!(side.y.abs() <= 1e-5, "the side axis rolled: {side:?}");
+    }
+}
+
+#[test]
+fn yaw_30_left_over_reload_on_idle_holds_the_reload_relative_to_the_chest() {
+    let (_dir, model) = load_aimer();
+    let reload = Some((ticks(RELOAD_TICKS), upper_body()));
+    let reloading = simulate_over(&model, "idle", reload, START_TICK, None, 130).remove(130);
+    let idling = simulate_over(&model, "idle", None, START_TICK, None, 130).remove(130);
+    let held = yawing(&reloading, yaw_chain(&model), 0.0, 0.0);
+    let turning = yawing(&reloading, yaw_chain(&model), 0.0, degrees(30.0));
+    let spine_03 = node_named(&model, "spine_03");
+
+    let yawed = turning.pose(&model);
+    let straight = held.pose(&model);
+    let idle = idling.pose(&model);
+
+    assert_ne!(
+        straight.nodes()[SPINE_01],
+        idle.nodes()[SPINE_01],
+        "the reload layer is playing"
+    );
+    assert_nodes_bit_equal(&yawed, &idle, &lower_body(&model), "legs follow idle");
+    assert_twist(&yawed, &model, "spine_03", degrees(30.0), 1e-5);
+    let arms = below(&model, spine_03);
+    assert_eq!(arms.len(), 9);
+    for node in arms {
+        let turned = yawed.nodes()[spine_03].inverse() * yawed.nodes()[node];
+        let held = straight.nodes()[spine_03].inverse() * straight.nodes()[node];
+        assert!(
+            turned.abs_diff_eq(held, 1e-5),
+            "node {node}: {turned:?} != {held:?}"
+        );
+    }
+}
+
+/// Where the head of a rig at rest ends up when each link turns its node by its share of
+/// `yaw` about the model's Y axis, working down the chain from the pelvis.
+fn twisted_head(model: &Model, chain: &[AimLink], yaw: f32) -> Vec3 {
+    let rest_of = |node: usize| Vec3::from(model.nodes()[node].rest.translation);
+    let mut origin = rest_of(node_named(model, "pelvis"));
+    let mut rest_origin = origin;
+    let mut rotation = Quat::IDENTITY;
+    for link in chain {
+        let rest = rest_of(link.node);
+        origin += rotation * (rest - rest_origin);
+        rotation = Quat::from_rotation_y(yaw * link.yaw_share) * rotation;
+        rest_origin = rest;
+    }
+    origin + rotation * (rest_of(node_named(model, "head")) - rest_origin)
+}
+
+#[test]
+fn head_hit_volume_follows_the_twisted_head() {
+    let (_dir, model) = load_aimer();
+    let humanoid = Humanoid::of(&model).expect("the fixture has every bone");
+    let chain = yaw_chain(&model);
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 30).remove(30);
+    let turning = yawing(&walking, chain.clone(), 0.0, -degrees(40.0));
+
+    let flat = head_volume(humanoid.bone(&walking.pose(&model), Bone::Head));
+    let turned = head_volume(humanoid.bone(&turning.pose(&model), Bone::Head));
+
+    let expected = twisted_head(&model, &chain, -degrees(40.0));
+    assert!(
+        turned.offset.abs_diff_eq(expected, 1e-4),
+        "{:?} != {expected:?}",
+        turned.offset
+    );
+    assert_ne!(turned.offset, flat.offset);
+    let facing = Quat::from_rotation_y(-degrees(40.0));
+    assert!(
+        turned.rotation.dot(facing).abs() > 1.0 - 1e-5,
+        "{:?} is not a 40 degree right turn",
+        turned.rotation
+    );
+}
+
+/// Yaws the sim sets, by tick.
+const YAWS: [(usize, f32); 4] = [(20, 0.6), (70, -0.4), (100, 0.9), (128, -0.2)];
+
+fn twisted_run(model: &Model, twisting: bool) -> Animator {
+    let mut animator = walker(model);
+    if twisting {
+        animator.set_aim_chain(yaw_chain(model));
+    }
+    for tick in 0..=130 {
+        animator.advance(model, TICK);
+        if tick == START_TICK {
+            animator
+                .play_action(model, "reload", ticks(RELOAD_TICKS), upper_body())
+                .expect("reload exists");
+        }
+        if twisting && let Some(&(_, radians)) = PITCHES.iter().find(|(at, _)| *at == tick) {
+            animator.set_aim_pitch(radians);
+        }
+        if twisting && let Some(&(_, radians)) = YAWS.iter().find(|(at, _)| *at == tick) {
+            animator.set_aim_yaw(radians);
+        }
+    }
+    animator
+}
+
+#[test]
+fn two_runs_with_the_same_yaws_and_pitches_are_bit_equal_at_tick_130() {
+    let (_first_dir, first) = load_aimer();
+    let (_second_dir, second) = load_aimer();
+
+    let a = twisted_run(&first, true).pose(&first);
+    let b = twisted_run(&second, true).pose(&second);
+
+    assert_eq!(pose_bits(&a), pose_bits(&b));
+    let flat = twisted_run(&first, false).pose(&first);
+    assert_ne!(pose_bits(&a), pose_bits(&flat));
+    let pitch_only = pitched_run(&first, true).pose(&first);
+    assert_ne!(pose_bits(&a), pose_bits(&pitch_only), "the yaw turns too");
+}
+
+#[test]
+fn a_three_bone_chain_turns_spine_02_by_a_third_of_each_angle() {
+    let (_dir, model) = load_aimer();
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 30).remove(30);
+    let (yaw, pitch) = (-degrees(30.0), degrees(30.0));
+    let turning = yawing(&walking, yaw_chain(&model), pitch, yaw);
+
+    let pose = turning.pose(&model);
+
+    let cumulative =
+        |share: f32| Quat::from_rotation_y(yaw * share) * Quat::from_rotation_x(-pitch * share);
+    for (name, share) in [
+        ("spine_01", 1.0 / 3.0),
+        ("spine_02", 2.0 / 3.0),
+        ("spine_03", 1.0),
+    ] {
+        let node = node_named(&model, name);
+        assert_matrix_near(pose.nodes()[node], cumulative(share), name);
+    }
+    let link = pose.nodes()[node_named(&model, "spine_02")]
+        * pose.nodes()[node_named(&model, "spine_01")].inverse();
+    assert_matrix_near(
+        link,
+        cumulative(2.0 / 3.0) * cumulative(1.0 / 3.0).inverse(),
+        "spine_02's own turn",
+    );
+    assert_nodes_bit_equal(
+        &pose,
+        &walking.pose(&model),
+        &lower_body(&model),
+        "legs keep walk",
+    );
+}
+
+#[test]
+fn pitch_on_spine_01_and_yaw_on_spine_03_turn_only_their_own_links() {
+    let (_dir, model) = load_aimer();
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 30).remove(30);
+    let (yaw, pitch) = (-degrees(30.0), degrees(30.0));
+    let chain = split_links(&model, &[("spine_01", 1.0, 0.0), ("spine_03", 0.0, 1.0)]);
+    let turning = yawing(&walking, chain, pitch, yaw);
+    let [spine_01, spine_02, spine_03] =
+        ["spine_01", "spine_02", "spine_03"].map(|name| node_named(&model, name));
+
+    let pose = turning.pose(&model);
+
+    let pitched = Quat::from_rotation_x(-pitch);
+    assert_matrix_near(pose.nodes()[spine_01], pitched, "spine_01 takes the pitch");
+    assert_matrix_near(pose.nodes()[spine_02], pitched, "spine_02 inherits it");
+    let spine_03_turn = pose.nodes()[spine_03] * pose.nodes()[spine_02].inverse();
+    assert_matrix_near(
+        spine_03_turn,
+        Quat::from_rotation_y(yaw),
+        "spine_03's own turn is all yaw and no pitch",
+    );
+}
+
+#[test]
+fn zero_yaw_shares_or_an_empty_chain_are_bit_equal_to_the_unyawed_pose() {
+    let (_dir, model) = load_aimer();
+    let reload = Some((ticks(RELOAD_TICKS), upper_body()));
+    let state = simulate_over(&model, "idle", reload, START_TICK, None, 130).remove(130);
+    let plain = bits_of(&state, &model);
+    let pitched = bits_of(
+        &aiming(&state, three_bone_chain(&model), degrees(30.0)),
+        &model,
+    );
+    let yaw = -degrees(40.0);
+    let no_yaw_shares = yawing(&state, three_bone_chain(&model), degrees(30.0), yaw);
+    let empty = yawing(&state, Vec::new(), 0.0, yaw);
+    let zero_shares = yawing(
+        &state,
+        split_links(&model, &[("spine_01", 0.0, 0.0), ("spine_03", 0.0, 0.0)]),
+        degrees(30.0),
+        yaw,
+    );
+    let turned = yawing(&state, yaw_chain(&model), 0.0, yaw);
+
+    assert_eq!(bits_of(&no_yaw_shares, &model), pitched, "pitch-only chain");
+    assert_eq!(bits_of(&empty, &model), plain, "no chain");
+    assert_eq!(bits_of(&zero_shares, &model), plain, "links with no share");
+    assert_ne!(bits_of(&turned, &model), plain, "the control turns");
+}
+
+#[test]
+fn positive_yaw_turns_the_front_toward_plus_x() {
+    let (_dir, model) = load_aimer();
+    let humanoid = Humanoid::of(&model).expect("the fixture has every bone");
+    let walking = simulate_over(&model, "walk", None, START_TICK, None, 30).remove(30);
+    let turning = yawing(&walking, yaw_chain(&model), 0.0, degrees(30.0));
+
+    let ahead = |animator: &Animator| {
+        humanoid
+            .bone(&animator.pose(&model), Bone::Head)
+            .transform_vector3(Vec3::Z)
+    };
+
+    let (level, turned) = (ahead(&walking), ahead(&turning));
+
+    assert!(level.x.abs() < 1e-5, "{level:?}");
+    assert!((turned.x - degrees(30.0).sin()).abs() < 1e-4, "{turned:?}");
+    assert!((turned.z - degrees(30.0).cos()).abs() < 1e-4, "{turned:?}");
+    assert!(turned.y.abs() < 1e-5, "{turned:?}");
+}
+
+#[test]
+fn yaw_holds_across_advances_until_set_again() {
+    let (_dir, model) = load_aimer();
+    let chain = yaw_chain(&model);
+    let mut held = yawing(&walker(&model), chain.clone(), 0.0, 0.4);
+    let mut plain = walker(&model);
+
+    for _ in 0..5 {
+        held.advance(&model, TICK);
+        plain.advance(&model, TICK);
+    }
+
+    assert_eq!(held.aim_yaw(), 0.4);
+    assert_eq!(walker(&model).aim_yaw(), 0.0);
+    let set_late = yawing(&plain, chain, 0.0, 0.4);
+    assert_eq!(bits_of(&held, &model), bits_of(&set_late, &model));
+    assert_ne!(bits_of(&held, &model), bits_of(&plain, &model));
+    held.set_aim_yaw(0.0);
+    assert_eq!(held.aim_yaw(), 0.0);
+    for (node, (a, b)) in held
+        .pose(&model)
+        .nodes()
+        .iter()
+        .zip(plain.pose(&model).nodes())
+        .enumerate()
+    {
+        assert!(a.abs_diff_eq(*b, 1e-6), "node {node}: {a:?} != {b:?}");
+    }
+}
+
+#[test]
+fn animators_with_different_aim_yaw_are_not_equal() {
+    let (_dir, model) = load_aimer();
+    let walking = walker(&model);
+    let chain = yaw_chain(&model);
+
+    let turned = yawing(&walking, chain.clone(), 0.0, 0.3);
+
+    assert_eq!(turned, yawing(&walking, chain.clone(), 0.0, 0.3));
+    assert_ne!(turned, yawing(&walking, chain, 0.0, 0.4));
+}
+
+#[test]
+fn chain_order_and_duplicate_links_do_not_change_a_yawed_pose() {
+    let (_dir, model) = load_aimer();
+    let walking = walker(&model);
+    let yaw = -degrees(40.0);
+    let parent_first = yaw_chain(&model);
+    let child_first: Vec<AimLink> = parent_first.iter().rev().copied().collect();
+    let split = split_links(
+        &model,
+        &[
+            ("spine_03", 0.25, 0.25),
+            ("spine_01", 0.5, 0.5),
+            ("spine_03", 0.25, 0.25),
+            ("spine_01", 0.5, 0.5),
+            ("spine_02", 1.0, 1.0),
+        ],
+    );
+    let whole = split_links(
+        &model,
+        &[
+            ("spine_01", 1.0, 1.0),
+            ("spine_02", 1.0, 1.0),
+            ("spine_03", 0.5, 0.5),
+        ],
+    );
+
+    let a = yawing(&walking, parent_first, degrees(30.0), yaw);
+    let b = yawing(&walking, child_first, degrees(30.0), yaw);
+    let doubled = yawing(&walking, split, degrees(30.0), yaw).pose(&model);
+    let single = yawing(&walking, whole, degrees(30.0), yaw).pose(&model);
+
+    assert_eq!(bits_of(&a, &model), bits_of(&b, &model));
+    let unyawed = yawing(&walking, yaw_chain(&model), degrees(30.0), 0.0);
+    assert_ne!(
+        bits_of(&a, &model),
+        bits_of(&unyawed, &model),
+        "the yaw turns"
+    );
+    for (node, (x, y)) in doubled.nodes().iter().zip(single.nodes()).enumerate() {
+        assert!(x.abs_diff_eq(*y, 1e-5), "node {node}: {x:?} != {y:?}");
+    }
+    assert_ne!(pose_bits(&single), bits_of(&walking, &model));
+}
+
+#[test]
+fn yaw_shares_summing_to_one_half_keep_half_the_clips_twist() {
+    let spec = HumanoidSpec {
+        extra_spine: 2,
+        lean: true,
+        ..HumanoidSpec::default()
+    };
+    let (_dir, path) = write_humanoid(&spec);
+    let model = load_model(&path).expect("humanoid loads");
+    let leaning = looping(&model, "lean");
+    let yaw = -degrees(40.0);
+    let chain = split_links(&model, &[("spine_01", 0.0, 0.25), ("spine_03", 0.0, 0.25)]);
+    let turning = yawing(&leaning, chain, 0.0, yaw);
+
+    let clip_twist = twist_of(&leaning.pose(&model), node_named(&model, "spine_03"));
+    let pose = turning.pose(&model);
+
+    assert!(
+        clip_twist.abs() > 0.1 && (clip_twist - yaw).abs() > 0.1,
+        "the clip's twist {clip_twist} is told apart from the yaw {yaw}"
+    );
+    let expected = clip_twist + 0.5 * (yaw - clip_twist);
+    assert_twist(&pose, &model, "spine_03", expected, 1e-4);
+}
+
+#[test]
+fn extreme_yaws_stay_finite() {
+    let (_dir, model) = load_aimer();
+    let humanoid = Humanoid::of(&model).expect("the fixture has every bone");
+    let walking = walker(&model);
+    let plain = walking.pose(&model);
+    let pi = std::f32::consts::PI;
+
+    for yaw in [pi, -pi, 6.0 * pi] {
+        let turning = yawing(&walking, yaw_chain(&model), degrees(30.0), yaw);
+
+        let pose = turning.pose(&model);
+
+        for m in pose.nodes() {
+            assert!(
+                m.to_cols_array().iter().all(|v| v.is_finite()),
+                "{yaw}: {m:?}"
+            );
+        }
+        let faced = humanoid.bone(&pose, Bone::Head).transform_vector3(Vec3::Z);
+        if yaw.abs() < 4.0 {
+            assert!(faced.x.abs() < 1e-3 && faced.z < -0.8, "{yaw}: {faced:?}");
+        }
+    }
+    let whole_turns = yawing(&walking, yaw_chain(&model), 0.0, 6.0 * pi).pose(&model);
+    for (node, (a, b)) in whole_turns.nodes().iter().zip(plain.nodes()).enumerate() {
+        assert!(a.abs_diff_eq(*b, 1e-4), "node {node}: {a:?} != {b:?}");
+    }
 }

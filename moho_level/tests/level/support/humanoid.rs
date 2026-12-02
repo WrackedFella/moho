@@ -12,7 +12,7 @@
 //! `hand_l`, `upperarm_r`, `lowerarm_r`, `hand_r`, `ik_hand_gun`, `thigh_l`, `calf_l`,
 //! `foot_l`, `thigh_r`, `calf_r`, `foot_r`, then one node per duplicated name, then `body`.
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_6};
 use std::fs;
 use std::path::PathBuf;
 
@@ -94,7 +94,16 @@ pub struct HumanoidSpec {
     /// Adds the `stand` clip last: both thighs held turned 0.3 rad so the knees come forward
     /// (+Z), the calves 0.6 rad back and the feet flat, so each leg is bent in the model's YZ plane.
     pub stand: bool,
+    /// Adds the `step` clip last: over `STEP_DURATION` seconds `pelvis` turns from rest to
+    /// `STEP_TURN` radians right (about -Y) and nothing else moves.
+    pub step: bool,
 }
+
+/// `step` lasts this many seconds when the spec asks for it.
+pub const STEP_DURATION: f32 = 1.0;
+
+/// How far `step` turns the pelvis to the right, in radians (30 degrees), about model -Y.
+pub const STEP_TURN: f32 = FRAC_PI_6;
 
 /// Where each sole node sits relative to its foot node.
 pub const SOLE_OFFSET: Vec3 = Vec3::new(0.0, -0.05, 0.05);
@@ -439,6 +448,19 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
             "name": "stand",
             "samplers": samplers,
             "channels": channels,
+        }));
+    }
+
+    if spec.step {
+        let turned = Quat::from_rotation_y(-STEP_TURN).to_array();
+        let turns = [Quat::IDENTITY.to_array(), turned].concat();
+        let (input, output) = blob.keys(&[0.0, STEP_DURATION], &turns, "VEC4", 4);
+        animations.push(json!({
+            "name": "step",
+            "samplers": [{ "input": input, "output": output, "interpolation": "LINEAR" }],
+            "channels": [
+                { "sampler": 0, "target": { "node": file(PELVIS), "path": "rotation" } },
+            ],
         }));
     }
 

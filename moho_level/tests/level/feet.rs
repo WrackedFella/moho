@@ -575,7 +575,8 @@ fn feet_plant_after_the_aim_pitch() {
         .iter()
         .map(|name| AimLink {
             node: node_named(&model, name),
-            share: 1.0 / 3.0,
+            pitch_share: 1.0 / 3.0,
+            yaw_share: 0.0,
         })
         .collect();
     let unplanted = standing(&model);
@@ -638,6 +639,65 @@ fn feet_plant_after_the_aim_pitch() {
     assert!(
         upper >= 10 && lower >= 9,
         "{upper} upper and {lower} lower nodes checked"
+    );
+}
+
+#[test]
+fn planted_soles_stay_on_their_targets_under_a_45_degree_yaw() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        soles: true,
+        stand: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    });
+    let feet = feet_for(&model, 0.3);
+    let chain: Vec<AimLink> = ["spine_01", "spine_02", "spine_03"]
+        .iter()
+        .map(|name| AimLink {
+            node: node_named(&model, name),
+            pitch_share: 0.0,
+            yaw_share: 1.0 / 3.0,
+        })
+        .collect();
+    let unplanted = standing(&model);
+    let clip = unplanted.pose(&model);
+    let left = origin(&clip, feet.left.sole);
+    let right = origin(&clip, feet.right.sole) - Vec3::new(0.0, 0.2, 0.0);
+    let mut twisting = unplanted.clone();
+    twisting.set_aim_chain(chain);
+    twisting.set_aim_yaw(-45.0_f32.to_radians());
+    let both = planting(
+        &twisting,
+        feet,
+        Some(target(left, Vec3::Y)),
+        Some(target(right, Vec3::Y)),
+        1.0,
+    );
+    let planted_only = planting(
+        &unplanted,
+        feet,
+        Some(target(left, Vec3::Y)),
+        Some(target(right, Vec3::Y)),
+        1.0,
+    );
+
+    let pose = both.pose(&model);
+    let legs = planted_only.pose(&model);
+
+    assert_near(origin(&pose, feet.left.sole), left, "left sole");
+    assert_near(origin(&pose, feet.right.sole), right, "right sole");
+    assert_near(up_of(&pose, feet.left.sole), Vec3::Y, "left sole up");
+    assert_near(up_of(&pose, feet.right.sole), Vec3::Y, "right sole up");
+    assert_near(
+        origin(&pose, feet.pelvis),
+        origin(&legs, feet.pelvis),
+        "pelvis",
+    );
+    let chest = Quat::from_mat3a(&pose.nodes()[node_named(&model, "spine_03")].matrix3);
+    let turned = chest.mul_vec3(Vec3::Z);
+    assert!(
+        (turned.x + 45.0_f32.to_radians().sin()).abs() <= EPSILON,
+        "the chest turned 45 degrees right: {turned}"
     );
 }
 

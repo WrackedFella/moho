@@ -126,7 +126,11 @@ pub fn aim_chain(model: &Model) -> Vec<AimLink> {
     let share = 1.0 / nodes.len() as f32;
     nodes
         .into_iter()
-        .map(|node| AimLink { node, share })
+        .map(|node| AimLink {
+            node,
+            pitch_share: share,
+            yaw_share: 0.0,
+        })
         .collect()
 }
 
@@ -793,7 +797,7 @@ mod tests {
             .iter()
             .map(|link| {
                 let name = model.nodes()[link.node].name.clone().expect("a named bone");
-                (name, link.share)
+                (name, link.pitch_share)
             })
             .collect()
     }
