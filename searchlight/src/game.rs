@@ -120,7 +120,6 @@ fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
     }
 }
 
-/// The colour an ammo readout is drawn in.
 fn readout_color(colour: hud::ReadoutColour) -> [u8; 4] {
     match colour {
         hud::ReadoutColour::White => [255, 255, 255, 230],
