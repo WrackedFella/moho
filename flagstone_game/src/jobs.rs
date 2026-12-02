@@ -974,6 +974,43 @@ mod tests {
     }
 
     #[test]
+    fn after_a_missed_dig_the_next_claim_skips_the_nearest_mark() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(3, 1, 0));
+        place_ore(&mut grid, at(6, 1, 0));
+        let mut marks = marks_at(&[[3, 1, 0], [6, 1, 0]]);
+        let mut pawn = Pawn::default();
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+        assert_eq!(
+            claimed_by(&marks, [3, 1, 0]),
+            Some(A),
+            "setup: nearest first"
+        );
+        end_job(&mut pawn, &mut marks);
+        pass_over_missed_mark(&mut pawn);
+
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, [6, 1, 0]), Some(A));
+        assert_eq!(claimed_by(&marks, [3, 1, 0]), None);
+    }
+
+    #[test]
+    fn after_a_missed_dig_the_only_mark_is_tried_again() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(3, 1, 0));
+        let mut marks = marks_at(&[[3, 1, 0]]);
+        let mut pawn = Pawn::default();
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+        end_job(&mut pawn, &mut marks);
+        pass_over_missed_mark(&mut pawn);
+
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+
+        assert_eq!(claimed_by(&marks, [3, 1, 0]), Some(A));
+    }
+
+    #[test]
     fn the_eye_is_the_capsule_centre_above_the_feet() {
         let pose = Pose {
             feet: Vec3::new(2.0, 3.0, 4.0),
