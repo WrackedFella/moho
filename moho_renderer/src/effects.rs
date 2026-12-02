@@ -222,12 +222,13 @@ impl Effects {
     }
 
     /// Spawn a muzzle flash at `at`, facing the eye and rolled by `roll` radians. It shrinks
-    /// linearly over its lifetime and expires. Refused for a zero lifetime or a non-finite
-    /// position, size or roll, at quality 0, and at the cap when nothing fixed-lifetime can
-    /// make room.
+    /// linearly over its lifetime and expires. Refused for a zero lifetime, a size that is not
+    /// positive and finite, a non-finite position or roll, at quality 0, and at the cap when
+    /// the fixed-lifetime effects cannot make room.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        let finite = at.is_finite() && style.size.is_finite() && roll.is_finite();
-        if !finite || style.lifetime.is_zero() {
+        let valid =
+            at.is_finite() && roll.is_finite() && style.size.is_finite() && style.size > 0.0;
+        if !valid || style.lifetime.is_zero() {
             return;
         }
         self.spawn_timed(Timed {
@@ -246,11 +247,12 @@ impl Effects {
     /// `roll` radians. It keeps full size until its fade (at most its lifetime) before
     /// expiry. Refused like [`flash`](Self::flash), and for a zero or non-finite normal.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
-        let finite = at.is_finite() && style.size.is_finite() && roll.is_finite();
+        let valid =
+            at.is_finite() && roll.is_finite() && style.size.is_finite() && style.size > 0.0;
         let Some(normal) = normal.try_normalize() else {
             return;
         };
-        if !finite || style.lifetime.is_zero() {
+        if !valid || style.lifetime.is_zero() {
             return;
         }
         self.spawn_timed(Timed {
@@ -272,17 +274,24 @@ impl Effects {
     }
 
     /// Store a flash or mark, dropping the oldest fixed-lifetime effects to fit the cap;
-    /// with none to drop, it is refused. Streaks are never dropped.
+    /// if dropping them all would not make room, it is refused and nothing is dropped.
+    /// Streaks are never dropped.
     fn spawn_timed(&mut self, timed: Timed) {
-        while self.store.len() >= self.cap {
-            let oldest = self
-                .store
-                .iter()
-                .find_map(|(handle, effect)| matches!(effect, Effect::Timed(_)).then_some(*handle));
-            let Some(oldest) = oldest else {
-                return;
-            };
-            self.store.remove(&oldest);
+        let timed_handles: Vec<EffectHandle> = self
+            .store
+            .iter()
+            .filter(|(_, effect)| matches!(effect, Effect::Timed(_)))
+            .map(|(handle, _)| *handle)
+            .collect();
+        // Room for one more means ending below the cap; over a lowered cap that takes
+        // more than one drop, and if every fixed-lifetime effect would not be enough,
+        // drop none.
+        let needed = (self.store.len() + 1).saturating_sub(self.cap);
+        if needed > timed_handles.len() {
+            return;
+        }
+        for handle in &timed_handles[..needed] {
+            self.store.remove(handle);
         }
         let handle = self.issue_handle();
         self.store.insert(handle, Effect::Timed(timed));
@@ -1622,6 +1631,84 @@ mod tests {
         assert!(rig.frame(EYE).is_empty());
         rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, long));
         assert_eq!(rig.effects.live(), 1, "finite inputs are taken");
+    }
+
+    #[test]
+    fn a_spawn_that_cannot_get_under_a_lowered_cap_is_refused_and_evicts_nothing() {
+        let mut rig = Rig::new();
+        for _ in 0..40 {
+            rig.effects.begin_streak(style(2.0, 0.1));
+        }
+        mark_at_x(&mut rig, 7.0);
+        rig.effects.set_quality(1);
+        assert_eq!(rig.effects.live(), 41);
+
+        mark_at_x(&mut rig, 100.0);
+
+        assert_eq!(rig.effects.live(), 41, "the live mark was not sacrificed");
+        let drawn = rig.frame(EYE);
+        assert_eq!(
+            drawn.len(),
+            1,
+            "only the mark draws, unplaced streaks do not"
+        );
+        assert_near(translation(&drawn[0]), Vec3::new(7.0, 0.01, 0.0));
+    }
+
+    #[test]
+    fn a_spawn_over_a_lowered_cap_drops_exactly_the_oldest_marks_it_needs() {
+        let mut rig = Rig::new();
+        let streaks: Vec<EffectHandle> = (0..8)
+            .map(|_| rig.effects.begin_streak(style(2.0, 0.1)))
+            .collect();
+        for i in 0..34_i16 {
+            mark_at_x(&mut rig, f32::from(i));
+        }
+        rig.effects.set_quality(1);
+        assert_eq!(rig.effects.live(), 42);
+
+        mark_at_x(&mut rig, 100.0);
+
+        assert_eq!(
+            rig.effects.live(),
+            32,
+            "11 oldest marks dropped, then one added"
+        );
+        for (i, handle) in streaks.iter().enumerate() {
+            rig.effects
+                .place_streak(*handle, Vec3::new(500.0 + i as f32, 0.0, 0.0), Vec3::X);
+        }
+        let drawn = rig.frame(EYE);
+        let mut mark_xs: Vec<f32> = drawn
+            .iter()
+            .filter(|i| x_axis(i).length() < 1.0)
+            .map(|i| translation(i).x)
+            .collect();
+        mark_xs.sort_by(f32::total_cmp);
+        let mut expected: Vec<f32> = (11..34_i16).map(f32::from).collect();
+        expected.push(100.0);
+        assert_eq!(mark_xs.len(), expected.len());
+        for (actual, wanted) in mark_xs.iter().zip(&expected) {
+            assert_close(*actual, *wanted, "marks 11..34 and the new one remain");
+        }
+        assert_eq!(drawn.len(), 32, "all 8 streaks stayed too");
+    }
+
+    #[test]
+    fn a_flash_or_mark_with_a_zero_or_negative_size_is_refused() {
+        let mut rig = Rig::new();
+        let long = Duration::from_secs(10);
+
+        for size in [0.0, -0.4] {
+            rig.effects.flash(Vec3::ZERO, 0.0, flash_style(size, long));
+            rig.effects
+                .mark(Vec3::ZERO, Vec3::Y, 0.0, mark_style(size, long, ms(500)));
+        }
+
+        assert_eq!(rig.effects.live(), 0, "no cap slot is taken");
+        assert!(rig.frame(EYE).is_empty());
+        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, long));
+        assert_eq!(rig.effects.live(), 1, "a positive size is taken");
     }
 
     #[derive(Debug, Clone)]
