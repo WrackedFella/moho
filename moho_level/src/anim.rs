@@ -1379,8 +1379,11 @@ mod tests {
     }
 
     proptest! {
+        /// The hold angle recovers the twist of any swing about a horizontal axis followed by
+        /// a twist about Y; the half-turn swing, where the twist is undefined, is pinned by
+        /// `a_half_turn_swing_about_x_has_a_zero_finite_hold_angle`.
         #[test]
-        fn hold_angle_is_the_twist_about_y_and_zero_for_a_half_turn_swing(
+        fn hold_angle_is_the_twist_about_y_of_a_swing_times_a_twist(
             twist in -3.1_f32..3.1,
             swing in -2.8_f32..2.8,
             axis in 0.0_f32..std::f32::consts::TAU,
@@ -1390,7 +1393,6 @@ mod tests {
             let angle = hold_angle(swung * Quat::from_rotation_y(twist));
 
             prop_assert!((angle - twist).abs() <= 1e-5, "{angle} != {twist}");
-            prop_assert_eq!(hold_angle(Quat::from_rotation_x(std::f32::consts::PI)), 0.0);
         }
 
         #[test]

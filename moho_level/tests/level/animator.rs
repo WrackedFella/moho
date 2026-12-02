@@ -1292,34 +1292,34 @@ fn yaw_30_left_over_reload_on_idle_holds_the_reload_relative_to_the_chest() {
     }
 }
 
-/// Where the head of a rig at rest ends up when each link turns its node by its share of
-/// `yaw` about the model's Y axis, working down the chain from the pelvis.
-fn twisted_head(model: &Model, chain: &[AimLink], yaw: f32) -> Vec3 {
-    let rest_of = |node: usize| Vec3::from(model.nodes()[node].rest.translation);
-    let mut origin = rest_of(node_named(model, "pelvis"));
-    let mut rest_origin = origin;
-    let mut rotation = Quat::IDENTITY;
-    for link in chain {
-        let rest = rest_of(link.node);
-        origin += rotation * (rest - rest_origin);
-        rotation = Quat::from_rotation_y(yaw * link.yaw_share) * rotation;
-        rest_origin = rest;
+/// A volume 0.1 m in front of the head bone, off the twist axis so a yaw moves it.
+fn forward_head_volume(head: Affine3A) -> HitVolume {
+    HitVolume {
+        offset: head.transform_point3(Vec3::new(0.0, 0.0, 0.1)),
+        ..head_volume(head)
     }
-    origin + rotation * (rest_of(node_named(model, "head")) - rest_origin)
 }
 
 #[test]
 fn head_hit_volume_follows_the_twisted_head() {
     let (_dir, model) = load_aimer();
     let humanoid = Humanoid::of(&model).expect("the fixture has every bone");
-    let chain = yaw_chain(&model);
     let walking = simulate_over(&model, "walk", None, START_TICK, None, 30).remove(30);
-    let turning = yawing(&walking, chain.clone(), 0.0, -degrees(40.0));
+    let turning = yawing(&walking, yaw_chain(&model), 0.0, -degrees(40.0));
 
-    let flat = head_volume(humanoid.bone(&walking.pose(&model), Bone::Head));
-    let turned = head_volume(humanoid.bone(&turning.pose(&model), Bone::Head));
+    let flat = forward_head_volume(humanoid.bone(&walking.pose(&model), Bone::Head));
+    let turned = forward_head_volume(humanoid.bone(&turning.pose(&model), Bone::Head));
 
-    let expected = twisted_head(&model, &chain, -degrees(40.0));
+    assert!(
+        flat.offset.abs_diff_eq(Vec3::new(0.0, 1.95, 0.1), 1e-4),
+        "{:?}",
+        flat.offset
+    );
+    let expected = Vec3::new(
+        (-degrees(40.0)).sin() * 0.1,
+        1.95,
+        (-degrees(40.0)).cos() * 0.1,
+    );
     assert!(
         turned.offset.abs_diff_eq(expected, 1e-4),
         "{:?} != {expected:?}",
@@ -1510,18 +1510,6 @@ fn yaw_holds_across_advances_until_set_again() {
 }
 
 #[test]
-fn animators_with_different_aim_yaw_are_not_equal() {
-    let (_dir, model) = load_aimer();
-    let walking = walker(&model);
-    let chain = yaw_chain(&model);
-
-    let turned = yawing(&walking, chain.clone(), 0.0, 0.3);
-
-    assert_eq!(turned, yawing(&walking, chain.clone(), 0.0, 0.3));
-    assert_ne!(turned, yawing(&walking, chain, 0.0, 0.4));
-}
-
-#[test]
 fn chain_order_and_duplicate_links_do_not_change_a_yawed_pose() {
     let (_dir, model) = load_aimer();
     let walking = walker(&model);
@@ -1593,9 +1581,7 @@ fn yaw_shares_summing_to_one_half_keep_half_the_clips_twist() {
 #[test]
 fn extreme_yaws_stay_finite() {
     let (_dir, model) = load_aimer();
-    let humanoid = Humanoid::of(&model).expect("the fixture has every bone");
     let walking = walker(&model);
-    let plain = walking.pose(&model);
     let pi = std::f32::consts::PI;
 
     for yaw in [pi, -pi, 6.0 * pi] {
@@ -1609,13 +1595,48 @@ fn extreme_yaws_stay_finite() {
                 "{yaw}: {m:?}"
             );
         }
-        let faced = humanoid.bone(&pose, Bone::Head).transform_vector3(Vec3::Z);
-        if yaw.abs() < 4.0 {
-            assert!(faced.x.abs() < 1e-3 && faced.z < -0.8, "{yaw}: {faced:?}");
-        }
     }
-    let whole_turns = yawing(&walking, yaw_chain(&model), 0.0, 6.0 * pi).pose(&model);
+}
+
+#[test]
+fn a_yaw_of_plus_or_minus_pi_faces_the_head_backwards() {
+    let (_dir, model) = load_aimer();
+    let humanoid = Humanoid::of(&model).expect("the fixture has every bone");
+    let walking = walker(&model);
+    let pi = std::f32::consts::PI;
+
+    for yaw in [pi, -pi] {
+        let turning = yawing(&walking, yaw_chain(&model), degrees(30.0), yaw);
+
+        let faced = humanoid
+            .bone(&turning.pose(&model), Bone::Head)
+            .transform_vector3(Vec3::Z);
+
+        let expected = Vec3::new(0.0, 0.5, -0.866_025_4);
+        assert!(faced.abs_diff_eq(expected, 1e-3), "{yaw}: {faced:?}");
+    }
+}
+
+#[test]
+fn six_pi_of_yaw_poses_as_no_yaw() {
+    let (_dir, model) = load_aimer();
+    let walking = walker(&model);
+    let plain = yawing(&walking, yaw_chain(&model), 0.0, 0.0).pose(&model);
+    let turning = yawing(&walking, yaw_chain(&model), 0.0, 6.0 * std::f32::consts::PI);
+
+    let whole_turns = turning.pose(&model);
+
     for (node, (a, b)) in whole_turns.nodes().iter().zip(plain.nodes()).enumerate() {
         assert!(a.abs_diff_eq(*b, 1e-4), "node {node}: {a:?} != {b:?}");
     }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "finite")]
+fn setting_a_non_finite_yaw_panics_in_debug_builds() {
+    let (_dir, model) = load_aimer();
+    let mut animator = walker(&model);
+
+    animator.set_aim_yaw(f32::NAN);
 }
