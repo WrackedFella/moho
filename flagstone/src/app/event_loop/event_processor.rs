@@ -1695,7 +1695,6 @@ mod tests {
         app
     }
 
-    /// A guard that passes against today's code: only pawn jobs feed the colony total.
     #[test]
     fn mining_ore_by_hand_fills_the_pawns_inventory_and_not_the_colony_stock() {
         let mut app = app_aimed_at_block_with(Some(7));
