@@ -34,8 +34,31 @@ comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
 
 # Licenses, advisories, banned and duplicate crates, crate sources.
-deny:
+deny: physics-features
     cargo deny check
+
+# Rapier and parry keep `enhanced-determinism` (cargo-deny bans features but cannot require
+# them), plus self-tests that a fixture lacking it on either crate fails naming that crate.
+physics-features:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    scripts/check-physics-features.sh || exit 1
+    fixtures=scripts/fixtures/physics-features
+    expect() {
+        local fixture=$1 status=$2 crate=${3:-} out rc=0
+        out=$(MOHO_PHYSICS_METADATA=$fixtures/$fixture.json scripts/check-physics-features.sh 2>&1) || rc=$?
+        if [[ $status == 0 && $rc -ne 0 ]] || [[ $status != 0 && $rc -eq 0 ]] \
+            || { [[ -n $crate ]] && ! grep -qF -- "$crate" <<<"$out"; }; then
+            echo "physics-features self-test failed: $fixture (exit $rc, expected status $status, crate '$crate')" >&2
+            sed 's/^/    /' <<<"$out" >&2
+            exit 1
+        fi
+    }
+    expect enabled 0
+    expect lacking 1 rapier3d
+    expect lacking 1 parry3d
+    expect rapier-only 1 parry3d
+    echo "physics-features: OK"
 
 # LCOV coverage report at lcov.info.
 cov:
