@@ -246,7 +246,7 @@ fn eye_offset_is_turned_by_view_pitch_down_forward_and_down() {
 }
 
 #[test]
-#[should_panic]
+#[should_panic(expected = "is not a node")]
 fn pivot_out_of_range_panics() {
     let eye = Eye {
         pivot: 3,
