@@ -43,6 +43,9 @@ physics-features:
     set -euo pipefail
     scripts/check-physics-features.sh
     "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects scripts/fixtures/physics-features-missing.json rapier3d
+    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects scripts/fixtures/physics-features-parry-missing.json parry3d
+    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects scripts/fixtures/physics-features-two-versions.json rapier3d
+    "{{replace(just_executable(), '\', '/')}}" _physics-features-rejects scripts/fixtures/physics-features-absent.json parry3d
     "{{replace(just_executable(), '\', '/')}}" _physics-features-accepts scripts/fixtures/physics-features-ok.json
 
 # Fails unless the physics features check exits non-zero on the fixture and names the crate.
