@@ -82,7 +82,7 @@ pub struct WalkStep {
 /// Whether a pawn with its feet in `cell` can dig the block `block` from within the mining
 /// reach: within one column of it in x and z, feet from one below to two above it.
 pub fn is_stand_cell(block: BlockPos, cell: BlockPos) -> bool {
-    let offset = cell - block;
+    let offset = cell.saturating_sub(block);
     offset.x.abs() <= 1 && offset.z.abs() <= 1 && (-1..=2).contains(&offset.y)
 }
 
@@ -100,7 +100,7 @@ const FACES: [BlockPos; 6] = [
 fn exposed_faces(grid: &VoxelGrid, block: BlockPos) -> impl Iterator<Item = Vec3> + '_ {
     FACES
         .into_iter()
-        .filter(move |&face| !grid.is_solid_at(block + face))
+        .filter(move |&face| !grid.is_solid_at(block.saturating_add(face)))
         .map(move |face| block.as_vec3() + Vec3::splat(0.5) + face.as_vec3() * 0.5)
 }
 
@@ -135,7 +135,7 @@ pub fn step(
                 next,
                 stall,
             };
-            advance(pawn, pose, marks, grid, walk)
+            advance(id, pawn, pose, marks, grid, walk)
         }
     }
 }
@@ -158,7 +158,9 @@ fn claim_nearest(
         .filter(|&block| exposed_faces(grid, block).next().is_some())
         .collect();
     // A stable sort keeps key order among marks at the same distance.
-    candidates.sort_by_key(|&block| (block - start).length_squared());
+    // In `f64`: squared distances between cells at the ends of the range overflow integers.
+    let distance = |block: BlockPos| block.as_dvec3().distance_squared(start.as_dvec3());
+    candidates.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
     for block in candidates.into_iter().take(ROUTE_ATTEMPTS) {
         let Some(route) = routing::route(
             grid,
@@ -200,6 +202,7 @@ struct Walk {
 }
 
 fn advance(
+    id: PawnId,
     pawn: &mut Pawn,
     pose: Pose,
     marks: &mut MineMarks,
@@ -212,7 +215,8 @@ fn advance(
         mut next,
         mut stall,
     } = walk;
-    if !marks.contains(mark.to_array()) || !grid.is_solid_at(mark) {
+    // A mark cancelled and marked again is a new order, which this claim does not hold.
+    if !marks.is_claimed_by(mark.to_array(), id) || !grid.is_solid_at(mark) {
         return release(pawn, marks, mark);
     }
     while route
@@ -731,6 +735,58 @@ mod tests {
         assert_eq!(pawn.job, Job::Idle);
         assert!(marks.contains([4, 1, 2]), "the mark stays");
         assert_eq!(claimed_by(&marks, [4, 1, 2]), None);
+    }
+
+    #[test]
+    fn a_cancelled_and_remarked_mark_is_not_dug_on_the_old_claim() {
+        let mut grid = world();
+        place(&mut grid, [7, 1, 2]);
+        let mut marks = MineMarks::default();
+        let route: Vec<BlockPos> = (1..=6).map(|x| waypoint(x, 2)).collect();
+        let mut pawn = claimed_walk(&mut marks, [7, 1, 2], &route, 2);
+        marks.toggle([7, 1, 2]);
+        marks.toggle([7, 1, 2]);
+
+        let action = step(ME, &mut pawn, pose_at(3.0, 2.5), &mut marks, &grid);
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(claimed_by(&marks, [7, 1, 2]), None);
+        step(ME, &mut pawn, pose_at(3.0, 2.5), &mut marks, &grid);
+        assert!(matches!(pawn.job, Job::Mine { .. }), "{:?}", pawn.job);
+        assert_eq!(claimed_by(&marks, [7, 1, 2]), Some(ME));
+    }
+
+    #[test]
+    fn a_mark_far_beyond_the_squared_distance_range_is_ordered_after_a_near_one() {
+        let mut grid = world();
+        place(&mut grid, [3, 1, 2]);
+        let mut marks = MineMarks::default();
+        marks.toggle([50_000, 1, 2]);
+        marks.toggle([3, 1, 2]);
+        let mut pawn = Pawn::default();
+
+        step(ME, &mut pawn, pose_at(0.5, 2.5), &mut marks, &grid);
+
+        assert!(
+            matches!(&pawn.job, Job::Mine { mark, .. } if *mark == BlockPos::new(3, 1, 2)),
+            "{:?}",
+            pawn.job
+        );
+    }
+
+    #[test]
+    fn marks_at_the_edge_of_the_coordinate_range_do_not_overflow_the_ordering() {
+        let grid = world();
+        let mut marks = MineMarks::default();
+        marks.toggle([i32::MAX, i32::MAX, i32::MAX]);
+        marks.toggle([i32::MIN, i32::MIN, i32::MIN]);
+        let mut pawn = Pawn::default();
+
+        let action = step(ME, &mut pawn, pose_at(0.5, 2.5), &mut marks, &grid);
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(pawn.job, Job::Idle);
     }
 
     fn per_tick_turn() -> f32 {

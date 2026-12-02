@@ -55,8 +55,9 @@ fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos
     })
 }
 
-fn manhattan(a: BlockPos, b: BlockPos) -> i32 {
-    let d = (a - b).abs();
+/// The Manhattan distance, in `i64` so cells at the ends of the coordinate range cannot overflow it.
+fn manhattan(a: BlockPos, b: BlockPos) -> i64 {
+    let d = (a.as_i64vec3() - b.as_i64vec3()).abs();
     d.x + d.y + d.z
 }
 
@@ -102,7 +103,7 @@ pub fn route(
             best.insert(next, cost);
             nodes.push((next, Some(index)));
             open.push(Reverse((
-                cost + manhattan(next, toward),
+                i64::from(cost) + manhattan(next, toward),
                 cost,
                 nodes.len() - 1,
             )));
@@ -293,6 +294,16 @@ mod tests {
         let grid = floor(6, 3);
 
         let found = route_to(&grid, cell(0, 5, 1), cell(3, 1, 1));
+
+        assert_eq!(found, None);
+    }
+
+    #[test]
+    fn a_goal_at_the_edge_of_the_coordinate_range_ends_in_none_without_overflow() {
+        let grid = floor(8, 3);
+        let far = cell(i32::MAX, 1, i32::MIN);
+
+        let found = route(&grid, cell(0, 1, 1), |c| c == far, far, ROUTE_NODE_BUDGET);
 
         assert_eq!(found, None);
     }

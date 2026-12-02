@@ -77,6 +77,13 @@ impl MineMarks {
         }
     }
 
+    /// Whether `pawn` holds the claim on the marked block `pos`.
+    pub fn is_claimed_by(&self, pos: [i32; 3], pawn: PawnId) -> bool {
+        self.marks
+            .get(&pos)
+            .is_some_and(|mark| mark.claimed_by == Some(pawn))
+    }
+
     /// Frees the claim on `pos`; does nothing for an unmarked or unclaimed block.
     pub fn release(&mut self, pos: [i32; 3]) {
         if let Some(mark) = self.marks.get_mut(&pos) {
