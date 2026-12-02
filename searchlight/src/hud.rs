@@ -417,6 +417,24 @@ mod tests {
     }
 
     #[test]
+    fn a_give_prompt_for_two_names_the_count_for_magazines_and_boxes() {
+        use crate::test_support::{magazine_spec, round_def, weighing};
+        let magazine = ItemDef {
+            class: ItemClass::Gear,
+            kind: ItemKind::Magazine(magazine_spec(30)),
+            ..weighing(0.0)
+        };
+        let round = round_def("5.56x45", 30);
+        let two = NonZeroU32::new(2).expect("positive");
+
+        let magazines = give_prompt("F", &ItemId::new("mag_rifle"), two, &magazine);
+        let boxes = give_prompt("F", &ItemId::new("round_rifle_ap"), two, &round);
+
+        assert_eq!(magazines, "[F] Take 2 mag_rifle");
+        assert_eq!(boxes, "[F] Take 2 round_rifle_ap box");
+    }
+
+    #[test]
     fn the_load_icon_is_white_yellow_or_red_by_load_state() {
         let icons = [
             (LoadState::Fine, LoadIcon::White),

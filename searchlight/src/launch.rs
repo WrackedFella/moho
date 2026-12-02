@@ -103,7 +103,8 @@ pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<
 /// round stats checked against the player's barrel.
 ///
 /// # Errors
-/// As [`load_start_kit`]; the content error naming a give the catalogue does not define.
+/// As [`load_start_kit`]; the content error naming a give the catalogue does not define; a
+/// [`crate::kit::KitLoadError::Kit`] when the player's barrel rejects a given round.
 pub fn load_start_kit_giving(
     content: &Path,
     mods: &[String],

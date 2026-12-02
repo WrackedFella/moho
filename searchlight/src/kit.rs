@@ -1043,6 +1043,30 @@ round = { caliber = "5.56x45", muzzle_velocity = 150.0, drag = 1.0, damage = 20,
     }
 
     #[test]
+    fn a_given_round_the_barrel_rejects_names_the_start_kit() {
+        let (dir, roots) = looting_content("round_ball");
+        std::fs::copy(
+            content_root().join("player.toml"),
+            dir.path().join("player.toml"),
+        )
+        .expect("the shipped player sheet copies");
+
+        let Err(error) = crate::tuning::shipped_giving(
+            &roots,
+            START_KIT_ID,
+            ENEMY_KIT_ID,
+            &[ItemId::new("round_slow")],
+        ) else {
+            panic!("a given round the player's barrel slows too far loaded");
+        };
+
+        let KitLoadError::Kit { kit, .. } = &error else {
+            panic!("expected a kit error, got {error:?}");
+        };
+        assert_eq!(kit, START_KIT_ID);
+    }
+
+    #[test]
     fn a_looted_round_the_players_barrel_slows_to_the_minimum_speed_is_refused() {
         let (_dir, roots) = looting_content("round_slow");
 

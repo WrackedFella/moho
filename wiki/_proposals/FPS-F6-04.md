@@ -18,5 +18,13 @@ Section: 2 (the `control` row of the module table)
 | `control` | `ControlAction` (`NextWave`, `Give { item, count }`): what a placed control does when used. `from_properties` maps a marker's extras to one (`parse` handles the parameterless names); `honored_from(slot)` allows a host action (`NextWave`) only from slot 0 and a `Give` from any slot |
 
 ## wiki/searchlight/architecture.md
+Section: 2 (the `tuning` row of the module table, and the sentence naming only `shipped` and `shipped_with_enemy`)
+`tuning` assembles the carry config with `shipped`, `shipped_with_enemy` and `shipped_giving`; the last also defines the items a level gives and joins their round stats, so the carry config defines the start and enemy kits' items plus the level's gives.
+
+## wiki/searchlight/architecture.md
+Section: 2 (the `arena` row of the module table)
+`BadControl` covers a missing or unlisted `action`, and a `give` with no `item` or a `count` that is zero or not a number; `Arena::give_ids` lists the distinct items the level's spawners hand out.
+
+## wiki/searchlight/architecture.md
 Section: 7 Arena contract (replace the sentence "Each `control_NN` carries an `action` extra ([controls](#9-controls)).")
 Each `control_NN` carries an `action` extra, and a `give` also an `item` and optionally a `count` ([controls](#9-controls)).

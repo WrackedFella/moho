@@ -270,7 +270,8 @@ pub fn shipped_with_enemy(
 /// # Errors
 ///
 /// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming the first of `gives` the
-/// catalogue does not define.
+/// catalogue does not define; [`KitLoadError::Kit`] naming the start kit `kit` and the round
+/// when the player's barrel launches a given round too slowly or at a speed that is not finite.
 pub fn shipped_giving(
     roots: &ContentRoots,
     kit: &str,
@@ -319,7 +320,7 @@ fn assemble(
             _ => None,
         })
         .collect();
-    crate::kit::check_enemy_launch(&catalogue, "level", &given_rounds)?;
+    crate::kit::check_enemy_launch(&catalogue, kit, &given_rounds)?;
     let weapons = items
         .iter()
         .filter_map(|(id, def)| match &def.kind {
