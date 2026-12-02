@@ -45,13 +45,17 @@ deny:
         echo "$out" >&2
         exit 1
     }
-    status=0
-    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/physics-features-missing.json scripts/check-physics-features.sh 2>&1) || status=$?
-    if [ "$status" -eq 0 ] || ! grep -qF -- 'rapier3d' <<<"$out"; then
-        echo "physics-features self-test failed: the fixture without the feature must exit non-zero naming rapier3d" >&2
-        echo "  got: exit $status, output: $out" >&2
-        exit 1
-    fi
+    rejects() {
+        local fixture=$1 crate=$2 status=0 got
+        got=$(MOHO_PHYSICS_METADATA=scripts/fixtures/$fixture.json scripts/check-physics-features.sh 2>&1) || status=$?
+        if [ "$status" -eq 0 ] || ! grep -qF -- "$crate does not enable" <<<"$got"; then
+            echo "physics-features self-test failed: $fixture must exit non-zero naming $crate" >&2
+            echo "  got: exit $status, output: $got" >&2
+            exit 1
+        fi
+    }
+    rejects physics-features-missing rapier3d
+    rejects physics-features-missing-parry parry3d
     echo "physics-features self-test: OK"
 
 # LCOV coverage report at lcov.info.
