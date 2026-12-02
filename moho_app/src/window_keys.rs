@@ -45,6 +45,8 @@ const DEFAULT_FULLSCREEN_KEY: Input = Input::Key(Key::F11);
 struct FullscreenKey;
 
 impl Action for FullscreenKey {
+    type State = ();
+
     const ALL: &'static [Self] = &[FullscreenKey];
 
     fn name(self) -> &'static str {

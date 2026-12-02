@@ -24,6 +24,8 @@ pub const CONSOLE_BINDING: &str = "console";
 struct ConsoleKey;
 
 impl Action for ConsoleKey {
+    type State = ();
+
     const ALL: &'static [Self] = &[ConsoleKey];
 
     fn name(self) -> &'static str {
