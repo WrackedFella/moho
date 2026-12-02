@@ -1975,6 +1975,14 @@ impl SearchlightGame {
         }
     }
 
+    /// Whether the ammo readout is a check style, which shows a magazine check.
+    fn shows_checks(&self) -> bool {
+        matches!(
+            self.ammo_readout,
+            hud::AmmoReadout::CheckPips | hud::AmmoReadout::CheckWords
+        )
+    }
+
     /// What the ammo readout corner shows now, if anything: the constant counter, rebuilt from
     /// the sim, or the last check while it is up.
     fn ammo_readout_text(&self) -> Option<ScreenText> {
@@ -2004,6 +2012,9 @@ impl SearchlightGame {
     /// Makes `rows` live.
     fn apply_game_rows(&mut self, rows: GameRows) {
         self.ammo_readout = rows.ammo_readout;
+        if !self.shows_checks() {
+            self.check_ticks_left = 0;
+        }
         self.colour_coding = rows.colour_coding;
         self.head_bob = rows.head_bob;
         self.load_time = Some(rows.load_time);
@@ -2630,7 +2641,26 @@ impl Game for SearchlightGame {
         self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
         self.check_ticks_left = self.check_ticks_left.saturating_sub(1);
         let dt = ctx.tick_length.as_secs_f32();
+        let reported = self.mode.sim().pending_feedback().len();
         self.mode.tick(command, dt);
+        // Read under the style in force as the check is made, so a later change of style never
+        // shows a check made under the old one.
+        let check = self
+            .mode
+            .sim()
+            .pending_feedback()
+            .get(reported..)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .find_map(|feedback| match feedback {
+                Feedback::MagazineCheck(reading) => Some(*reading),
+                _ => None,
+            });
+        if let Some(reading) = check.filter(|_| self.shows_checks()) {
+            self.last_check = Some(reading);
+            self.check_ticks_left = CHECK_SHOW_TICKS;
+        }
         self.previous_bob = self.bob;
         let player = self.mode.sim().player();
         // A dead player's sim stops moving them, so their last velocity must not keep the view bobbing.
@@ -2754,10 +2784,6 @@ impl Game for SearchlightGame {
             }
             if hud::shows_strip(&feedback) {
                 self.strip_ticks_left = STRIP_FADE_TICKS;
-            }
-            if let Feedback::MagazineCheck(reading) = feedback {
-                self.last_check = Some(reading);
-                self.check_ticks_left = CHECK_SHOW_TICKS;
             }
             self.stage.react(&feedback, ctx.audio());
         }
@@ -5170,6 +5196,63 @@ mod tests {
         let (reloaded, _) = Prefs::load_from(&path);
         assert_eq!(reloaded.game_value("ammo_readout"), Some("1"));
         assert_eq!(reloaded.game_value("colour_coding"), Some("1"));
+    }
+
+    #[test]
+    fn a_check_made_under_none_or_the_counter_is_not_shown_when_a_check_style_is_chosen_later() {
+        let styles = [hud::AmmoReadout::None, hud::AmmoReadout::Counter];
+
+        for style in styles {
+            for position in [1, 0] {
+                for later in [0, 5] {
+                    let mut game = game_holding(rifle_from(mag(30, 15)));
+                    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+                    read_ammo_as(&mut game, style, true);
+                    check_and_draw(&mut game, &mut clock);
+                    idle_ticks(&mut game, &mut clock, later);
+
+                    game.game_settings_applied(&BTreeMap::from([(
+                        "ammo_readout".to_owned(),
+                        position,
+                    )]));
+
+                    assert_eq!(
+                        readout_words(&game),
+                        None,
+                        "{style:?} then position {position} after {later} ticks"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_check_made_before_the_style_is_applied_on_the_same_tick_is_not_shown() {
+        let mut game = game_holding(rifle_from(mag(30, 15)));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        read_ammo_as(&mut game, hud::AmmoReadout::None, true);
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+
+        tick_with(&mut game, &mut clock, &check);
+        game.game_settings_applied(&BTreeMap::from([("ammo_readout".to_owned(), 1)]));
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+
+        assert_eq!(readout_words(&game), None);
+    }
+
+    #[test]
+    fn applying_the_same_check_style_keeps_a_shown_check_up() {
+        let mut game = game_holding(rifle_from(mag(30, 15)));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        read_ammo_as(&mut game, hud::AmmoReadout::CheckWords, true);
+        check_and_draw(&mut game, &mut clock);
+
+        game.game_settings_applied(&BTreeMap::from([("ammo_readout".to_owned(), 1)]));
+
+        assert_eq!(readout_words(&game).as_deref(), Some("About half + 1"));
     }
 
     #[test]
