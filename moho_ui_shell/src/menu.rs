@@ -2588,6 +2588,26 @@ mod tests {
     }
 
     #[test]
+    fn a_left_release_on_a_lists_screen_after_a_screen_change_or_on_no_screen_sends_nothing() {
+        let mut empty: MenuStack<Act> = MenuStack::new();
+        let mut changed = scrolled_settings_stack();
+        let slider_y = text_y(&changed, EngineSetting::SoundEffectVolume.label());
+        changed.click([592.0, slider_y], SIZE);
+        changed.push_lists(crate::lists::ItemLists {
+            lists: vec![],
+            back: None,
+        });
+        let dragging_on_lists = changed.is_dragging();
+
+        empty.left_release([10.0, 10.0], SIZE);
+        changed.left_release([10.0, 10.0], SIZE);
+
+        assert!(!dragging_on_lists, "pushing a screen ended the drag");
+        assert_eq!(empty.take_events(), []);
+        assert_eq!(changed.take_events(), []);
+    }
+
+    #[test]
     fn starting_capture_hides_the_games_note_and_shows_the_label() {
         let mut stack = controls_stack(vec![noted(0, NOTE), control(1, [R, None])]);
         let before = (shows(&stack, SIZE, NOTE), shows(&stack, SIZE, "Action 00"));

@@ -5283,4 +5283,62 @@ mod tests {
         );
         assert_eq!(marked_cells(&stack), ["» Rifle"]);
     }
+
+    #[test]
+    fn a_release_on_another_cell_of_the_same_item_moves_it_by_the_grab_offset() {
+        let mut stack = placing_stack();
+
+        drag(
+            &mut stack,
+            over_cell(INVENTORY_LEFT, CELL, 2, 0),
+            over_cell(INVENTORY_LEFT, CELL, 3, 0),
+        );
+
+        assert_eq!(
+            placements(&mut stack),
+            [(1, ListId(10), ListId(10), Some(pos(1, 0)))]
+        );
+        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_drag_onto_the_spare_row_moves_and_past_the_grids_edge_cancels() {
+        let medkit = over_cell(INVENTORY_LEFT, CELL, 4, 0);
+        let mut on_the_spare_row = placing_stack();
+        let mut past_the_edge = placing_stack();
+
+        drag(
+            &mut on_the_spare_row,
+            medkit,
+            over_cell(INVENTORY_LEFT, CELL, 6, 1),
+        );
+        drag(
+            &mut past_the_edge,
+            medkit,
+            over_cell(INVENTORY_LEFT, CELL, 8, 0),
+        );
+
+        assert_eq!(
+            placements(&mut on_the_spare_row),
+            [(2, ListId(10), ListId(10), Some(pos(6, 1)))]
+        );
+        assert_eq!(past_the_edge.take_events(), []);
+        assert_eq!(marked_cells(&past_the_edge), Vec::<String>::new());
+    }
+
+    #[test]
+    fn after_a_cancelled_drag_a_second_release_sends_nothing_and_a_click_grabs_afresh() {
+        let mut stack = placing_stack();
+        let medkit = over_cell(INVENTORY_LEFT, CELL, 4, 0);
+
+        drag(&mut stack, medkit, [5.0, 5.0]);
+        stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
+        let after_second_release = (stack.take_events(), marked_cells(&stack));
+        stack.click(medkit, SIZE);
+        stack.left_release(medkit, SIZE);
+
+        assert_eq!(after_second_release, (vec![], vec![]));
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(marked_cells(&stack), ["» Medkit"], "the hold stays");
+    }
 }

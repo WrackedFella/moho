@@ -1311,6 +1311,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_drag_through_route_queues_one_move_and_a_second_release_queues_none() {
+        use crate::lists::{ItemList, ItemLists, ListId, ListLayout, ListRow};
+        let left = Input::Mouse(MouseButton::Left);
+        let list = |id, label: &str, item| ItemList {
+            id: ListId(id),
+            title: format!("List {id}"),
+            layout: ListLayout::Rows,
+            rows: vec![ListRow {
+                label: label.to_owned(),
+                count: None,
+                tooltip: None,
+                item,
+                actions: vec![],
+                cell: None,
+            }],
+        };
+        let mut shell = shell();
+        shell.menu_mut().push_lists(ItemLists {
+            lists: vec![
+                list(1, "Bandage", Choice::Play),
+                list(2, "Box", Choice::Quit),
+            ],
+            back: None,
+        });
+        cursor_at(&mut shell, [448.0, 72.0]);
+        shell.route(left, true, false);
+
+        cursor_at(&mut shell, [832.0, 72.0]);
+        shell.route(left, false, false);
+        let first = shell.menu_mut().take_events();
+        shell.route(left, false, false);
+        let second = shell.menu_mut().take_events();
+
+        assert_eq!(
+            first,
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }]
+        );
+        assert_eq!(second, []);
+    }
+
     fn dim_colour() -> [u8; 4] {
         egui::Color32::from_rgba_unmultiplied(0, 0, 0, 153).to_array()
     }
