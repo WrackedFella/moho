@@ -438,11 +438,16 @@ impl Model {
     /// # Panics
     /// When `node` is not a node of this model.
     pub(crate) fn global_rotation(&self, locals: &[Affine3A], node: usize) -> Quat {
-        let mut global = locals[node];
+        let mut path = vec![node];
         let mut current = self.nodes[node].parent;
         while let Some(parent) = current {
-            global = locals[parent] * global;
+            path.push(parent);
             current = self.nodes[parent].parent;
+        }
+        let root = path.pop().expect("the path holds at least the node");
+        let mut global = locals[root];
+        for &index in path.iter().rev() {
+            global *= locals[index];
         }
         global.to_scale_rotation_translation().1
     }

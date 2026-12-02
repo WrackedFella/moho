@@ -214,8 +214,10 @@ pub enum Region {
 /// One node of an aim chain and its shares of the aim pitch and yaw; see
 /// [`Animator::set_aim_pitch`] and [`Animator::set_aim_yaw`].
 ///
-/// Shares need not sum to 1: the body above the chain turns by `pitch × Σ pitch_share` and
-/// `yaw × Σ yaw_share`. The chain's shape is not checked.
+/// Shares need not sum to 1: the body above the chain turns by `pitch × Σ pitch_share` about
+/// the side axis. With a yaw share set it turns by
+/// `Ry(Σy·yaw) · Rx(−Σp·pitch) · Ry(−Σy·ψ)`, the clip's chest twist `ψ` taken out first;
+/// see [`Animator::pose`]. The chain's shape is not checked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AimLink {
     /// Index into [`Model::nodes`].
@@ -571,10 +573,11 @@ impl Animator {
     /// [`Model::layered_pose`]), then the aim pitch and yaw applied.
     ///
     /// With no link holding a non-zero yaw share, the pitch turns each aim-chain node's posed
-    /// global by `share × pitch` about the model's X axis (the character's side axis, whatever
-    /// the clip does to the pelvis), pivoting on the node's own origin, which stays where its
-    /// already turned parent puts it. Everything above the chain moves by one rigid motion
-    /// whose rotation is `pitch × Σ share`; with shares summing to 1 that is the full pitch.
+    /// global by `pitch_share × pitch` about the model's X axis (the character's side axis,
+    /// whatever the clip does to the pelvis), pivoting on the node's own origin, which stays
+    /// where its already turned parent puts it. Everything above the chain moves by one rigid
+    /// motion whose rotation is `pitch × Σ pitch_share`; with shares summing to 1 that is the
+    /// full pitch.
     /// Links with a share of exactly 0, a zero pitch or an empty chain turn nothing, so the
     /// pose is then bit-equal to the unpitched one. Sign and axis are as in
     /// [`Animator::set_aim_pitch`].
