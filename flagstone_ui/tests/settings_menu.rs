@@ -830,6 +830,75 @@ fn cancel_after_stray_key_changes_nothing() {
     assert!(!menu.is_listening());
 }
 
+/// Pressing the contested modifier again while the prompt is open changes nothing.
+#[test]
+fn contested_modifier_pressed_again_while_prompt_open_changes_nothing() {
+    let before = all_bindings(&SettingsMenu::with_prefs(Prefs::default()));
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+
+    modifier_frame(&mut menu, egui::Modifiers::SHIFT);
+    modifier_frame(&mut menu, egui::Modifiers::NONE);
+    modifier_frame(&mut menu, egui::Modifiers::SHIFT);
+
+    assert_eq!(all_bindings(&menu), before);
+    assert!(menu.conflict_modal().is_visible());
+    assert_eq!(menu.conflict_modal().conflict_key_name(), "Sprint");
+    assert_eq!(menu.conflict_modal().conflict_binding_desc(), "Shift");
+    assert!(!menu.is_listening());
+}
+
+/// A plain key pressed while the prompt is open binds nothing.
+#[test]
+fn plain_key_pressed_while_prompt_open_binds_nothing() {
+    let before = all_bindings(&SettingsMenu::with_prefs(Prefs::default()));
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    modifier_frame(&mut menu, egui::Modifiers::SHIFT);
+
+    render_frame(&mut menu, vec![key_event(egui::Key::D, true)]);
+
+    assert_eq!(all_bindings(&menu), before);
+    assert!(menu.conflict_modal().is_visible());
+    assert!(!menu.is_listening());
+}
+
+/// A free lone modifier binds through the egui path and ends listening.
+#[test]
+fn egui_free_lone_alt_binds_the_row_and_ends_listening() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+
+    modifier_frame(&mut menu, egui::Modifiers::ALT);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Alt), pad_stick(StickDir::Up)]
+    );
+    assert!(!menu.is_listening());
+    assert!(!menu.conflict_modal().is_visible());
+}
+
+/// After Cancel, no row listens, so a later Alt binds nothing.
+#[test]
+fn alt_pressed_after_cancelling_the_prompt_binds_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let before = all_bindings(&SettingsMenu::with_prefs(Prefs::default()));
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    modifier_frame(&mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+
+    modifier_frame(&mut menu, egui::Modifiers::NONE);
+    modifier_frame(&mut menu, egui::Modifiers::ALT);
+
+    assert_eq!(all_bindings(&menu), before);
+    assert!(none_bound_to_alt(&menu));
+    assert!(!menu.is_listening());
+}
+
 /// Runs one frame and clears its texture delta; egui asserts in debug builds
 /// that a non-empty delta is not dropped, and these tests never paint it.
 fn run_ui(
