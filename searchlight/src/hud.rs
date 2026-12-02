@@ -538,18 +538,15 @@ mod feedback_tests {
             count: std::num::NonZeroU32::new(count).expect("a test count is not 0"),
         };
 
-        let magazine = use_prompt("F", give("mag_rifle", 1));
-        let boxes = use_prompt("Mouse Right", give("round_rifle_ap", 3));
+        let single = use_prompt("F", give("mag_rifle", 1));
+        let several = use_prompt("F", give("mag_rifle", 3));
+        let rebound = use_prompt("Mouse Right", give("round_rifle_ap", 2));
         let unbound = use_prompt("unbound", give("round_rifle_ball", 1));
 
-        assert!(magazine.starts_with("[F] Take"), "{magazine}");
-        assert!(magazine.contains("mag_rifle"), "{magazine}");
-        assert!(boxes.starts_with("[Mouse Right] Take"), "{boxes}");
-        assert!(boxes.contains("round_rifle_ap"), "{boxes}");
-        assert!(boxes.contains('3'), "{boxes}");
-        assert!(unbound.starts_with("[unbound] Take"), "{unbound}");
-        assert!(unbound.contains("round_rifle_ball"), "{unbound}");
-        assert_ne!(magazine, unbound);
+        assert_eq!(single, "[F] Take mag_rifle");
+        assert_eq!(several, "[F] Take 3 mag_rifle");
+        assert_eq!(rebound, "[Mouse Right] Take 2 round_rifle_ap");
+        assert_eq!(unbound, "[unbound] Take round_rifle_ball");
     }
 
     #[test]

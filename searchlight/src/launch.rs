@@ -9,7 +9,7 @@ use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
 use moho_core::content::ContentRoots;
 use moho_core::install::{Install, InstallError};
-use searchlight_rules::CalloutKind;
+use searchlight_rules::{CalloutKind, ItemId};
 
 use crate::kit::{ENEMY_KIT_ID, START_KIT_ID};
 use crate::levels::LevelChoice;
@@ -98,6 +98,19 @@ pub fn resolve_callouts(assets: &AssetRoots) -> Result<Vec<(CalloutKind, PathBuf
 pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<dyn StdError>> {
     let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
     Ok(shipped_with_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)?)
+}
+
+/// [`load_start_kit`] with the items `gives` also defined and their round stats joined, as
+/// [`crate::tuning::shipped_with_gives`] does: what the level hands out.
+///
+/// # Errors
+/// As [`load_start_kit`]; a given item the content does not define.
+pub fn load_start_kit_with_gives(
+    _content: &Path,
+    _mods: &[String],
+    _gives: &[ItemId],
+) -> Result<SimConfig, Box<dyn StdError>> {
+    todo!("load the start kit with the level's given items defined")
 }
 
 /// The player's body, the rifle and its magazine, each from the highest asset folder holding it,
@@ -409,6 +422,20 @@ mod tests {
         } else {
             text.to_owned()
         }
+    }
+
+    #[test]
+    fn the_shipped_arenas_gives_are_defined_with_their_round_stats_at_launch() {
+        let (level, markers) = arena::load(&assets_root().join("arena.glb")).unwrap();
+        let arena = crate::arena::Arena::from_level(&level, &markers).unwrap();
+        let ap = ItemId::new("round_rifle_ap");
+
+        let config = load_start_kit_with_gives(&content_root(), &[], &arena.give_ids())
+            .expect("every item the arena gives is in the content");
+
+        assert!(config.carry.items.contains_key(&ap));
+        assert!(config.carry.items.contains_key(&ItemId::new("mag_rifle")));
+        assert!(config.rounds.contains_key(&ap));
     }
 
     #[test]

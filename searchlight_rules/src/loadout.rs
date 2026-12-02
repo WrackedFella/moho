@@ -2793,4 +2793,24 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn take_in_appends_in_order_and_never_refuses_for_room() {
+        let first = Item::Other(id("bandage"));
+        let mut loadout =
+            loadout(mag_of("mag_rifle", "rifle", 30, 30), &[]).with_inventory(vec![first.clone()]);
+        let second = Item::Magazine(mag_of("mag_rifle", "rifle", 30, 0));
+        let third = Item::Other(id("crowbar"));
+
+        loadout.take_in(second.clone());
+        loadout.take_in(third.clone());
+        for _ in 0..500 {
+            loadout.take_in(Item::Other(id("ballast")));
+        }
+
+        let inventory = loadout.inventory();
+        assert_eq!(inventory.len(), 503);
+        assert_eq!(inventory[..3], [first, second, third]);
+        assert_eq!(inventory[502], Item::Other(id("ballast")));
+    }
 }

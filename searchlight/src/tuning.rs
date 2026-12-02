@@ -663,10 +663,22 @@ mod tests {
             "the start kit carries no AP round"
         );
         assert!(!without.carry.items.contains_key(&ap));
+        let catalogue = moho_core::content::load_kind::<ItemDef>(&roots, "items")
+            .expect("the shipped items load");
+        let ItemKind::Round(listed) = &catalogue
+            .require("round_rifle_ap")
+            .expect("the catalogue defines the AP round")
+            .kind
+        else {
+            panic!("round_rifle_ap is not a round");
+        };
         let stats = config.rounds.get(&ap).expect("the given round has stats");
-        assert_eq!(stats.damage, 40);
-        assert_eq!(stats.ballistics.muzzle_velocity, 960.0);
-        assert_eq!(stats.ballistics.drag, 0.9);
+        assert_eq!(stats, &listed.stats());
+        let ball = config
+            .rounds
+            .get(&ItemId::new("round_rifle_ball"))
+            .expect("the start kit's ball round has stats");
+        assert_ne!(stats, ball);
         let def = config
             .carry
             .items
@@ -681,6 +693,58 @@ mod tests {
                 "{round}"
             );
         }
+    }
+
+    #[test]
+    fn a_given_round_too_slow_from_the_players_barrel_fails_the_launch() {
+        let shipped = crate::content_root();
+        let items = std::fs::read_to_string(shipped.join("items.toml")).expect("items.toml");
+        let slowed = items.replacen(
+            "charge_ticks = 30",
+            "charge_ticks = 30\nmuzzle_velocity_factor = 0.5",
+            1,
+        );
+        let slow_round = "\n[round_rifle_slow]\nname = \"Slow round\"\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }\n";
+        let dir = tempfile::tempdir().expect("a scratch folder");
+        std::fs::write(
+            dir.path().join("items.toml"),
+            format!("{slowed}{slow_round}"),
+        )
+        .expect("items.toml is writable");
+        for name in ["kits.toml", "player.toml"] {
+            std::fs::copy(shipped.join(name), dir.path().join(name))
+                .expect("the shipped file copies");
+        }
+        let roots = ContentRoots::base(dir.path()).expect("the scratch content");
+
+        let ball_only = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ItemId::new("round_rifle_ball")],
+        );
+        let result = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ItemId::new("round_rifle_slow")],
+        );
+
+        assert!(ball_only.is_ok(), "{:?}", ball_only.err());
+        let Err(error) = result else {
+            panic!("a given round the barrel slows below the minimum loaded");
+        };
+        let KitLoadError::Kit { source, .. } = &error else {
+            panic!("expected a kit error, got {error:?}");
+        };
+        assert!(
+            matches!(
+                source,
+                KitError::TooSlowFromWeapon { weapon, round }
+                    if *weapon == ItemId::new("rifle") && *round == ItemId::new("round_rifle_slow")
+            ),
+            "{source:?}"
+        );
     }
 
     #[test]

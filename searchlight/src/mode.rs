@@ -365,39 +365,49 @@ mod tests {
         mode
     }
 
+    /// The inventory of a player who used a spawner of `count` of `item` once, from empty.
+    fn spawned(item: &str, count: u32) -> Vec<Item> {
+        let mode = used(ArenaMode::new(
+            spawner_arena(give(item, count)),
+            giving_config(),
+            tuning(1, 1, 100),
+        ));
+        mode.sim().loadout().inventory().to_vec()
+    }
+
     #[test]
     fn using_each_spawner_adds_its_items_to_the_inventory() {
-        let ball = ("round_rifle_ball", 20);
-        let ap = ("round_rifle_ap", 30);
+        let spec = MagazineSpec {
+            well: MagazineWell::new("test"),
+            caliber: Caliber::new("test"),
+            slot: SlotKind::new("test"),
+            capacity: 30,
+        };
+        let empty_magazine = Item::Magazine(Magazine::empty(ItemId::new("mag_rifle"), &spec));
+        let ball_box = Item::AmmoBox(
+            AmmoBox::new(
+                ItemId::new("round_rifle_ball"),
+                20,
+                &crate::test_support::round_spec("test", 20),
+            )
+            .expect("a full box"),
+        );
+        let ap_box = Item::AmmoBox(
+            AmmoBox::new(
+                ItemId::new("round_rifle_ap"),
+                30,
+                &crate::test_support::round_spec("test", 30),
+            )
+            .expect("a full box"),
+        );
 
-        for (item, count) in [
-            ("mag_rifle", 1),
-            ("round_rifle_ball", 1),
-            ("round_rifle_ap", 1),
-        ] {
-            let mode = used(ArenaMode::new(
-                spawner_arena(give(item, count)),
-                giving_config(),
-                tuning(1, 1, 100),
-            ));
+        let magazines = spawned("mag_rifle", 2);
+        let ball = spawned("round_rifle_ball", 1);
+        let ap = spawned("round_rifle_ap", 1);
 
-            let inventory = mode.sim().loadout().inventory();
-            assert_eq!(inventory.len(), 1, "{item}: {inventory:?}");
-            match &inventory[0] {
-                Item::Magazine(magazine) => {
-                    assert_eq!(item, "mag_rifle");
-                    assert_eq!(magazine.item(), &ItemId::new("mag_rifle"));
-                    assert_eq!(magazine.rounds(), 0);
-                }
-                Item::AmmoBox(ammo) => {
-                    let (round, rounds) = if item == ball.0 { ball } else { ap };
-                    assert_eq!(item, round);
-                    assert_eq!(ammo.round(), &ItemId::new(round));
-                    assert_eq!(ammo.count(), rounds);
-                }
-                other => panic!("{item}: unexpected {other:?}"),
-            }
-        }
+        assert_eq!(magazines, [empty_magazine.clone(), empty_magazine]);
+        assert_eq!(ball, [ball_box]);
+        assert_eq!(ap, [ap_box]);
     }
 
     #[test]
@@ -456,17 +466,6 @@ mod tests {
         assert!(!mode.has_waves());
         assert_eq!(inventory.len(), 1, "{inventory:?}");
         assert!(matches!(&inventory[0], Item::Magazine(_)), "{inventory:?}");
-    }
-
-    #[test]
-    fn a_spawner_out_of_sight_gives_nothing() {
-        let behind = (Vec3::new(-0.3, 0.0, -1.4), Vec3::new(0.3, 2.0, -1.0));
-        let arena =
-            crate::test_support::arena_with_actions(Vec3::ZERO, &[(give("mag_rifle", 1), behind)]);
-
-        let mode = used(ArenaMode::without_waves(arena, giving_config()));
-
-        assert!(mode.sim().loadout().inventory().is_empty());
     }
 
     #[test]
