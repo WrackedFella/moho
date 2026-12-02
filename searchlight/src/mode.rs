@@ -145,7 +145,7 @@ impl ArenaMode {
                     .state
                     .call_next(&waves.tuning, self.sim.enemies_alive());
             }
-            ControlAction::Give { .. } => todo!("route the give to the sim"),
+            ControlAction::Give { item, count } => self.sim.give(&item, count),
         }
     }
 

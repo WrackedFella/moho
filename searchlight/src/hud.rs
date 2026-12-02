@@ -123,7 +123,8 @@ pub fn death_text(dead: bool) -> Option<&'static str> {
 pub fn use_prompt(key: &str, action: ControlAction) -> String {
     let what = match action {
         ControlAction::NextWave => "Next wave".to_owned(),
-        ControlAction::Give { .. } => todo!("the give prompt names the item and count"),
+        ControlAction::Give { item, count } if count.get() == 1 => format!("Take {item}"),
+        ControlAction::Give { item, count } => format!("Take {count} {item}"),
     };
     bracketed(key, &what)
 }

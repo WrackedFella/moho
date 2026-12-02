@@ -336,8 +336,8 @@ impl Loadout {
     }
 
     /// Appends `item` to the inventory. Nothing refuses it for room.
-    pub fn take_in(&mut self, _item: Item) {
-        todo!("append the item to the inventory")
+    pub fn take_in(&mut self, item: Item) {
+        self.inventory.push(item);
     }
 
     /// Everything carried that is not held, worn, or in a magazine slot, in order.

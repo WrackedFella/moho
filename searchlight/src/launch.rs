@@ -14,7 +14,7 @@ use searchlight_rules::{CalloutKind, ItemId};
 use crate::kit::{ENEMY_KIT_ID, START_KIT_ID};
 use crate::levels::LevelChoice;
 use crate::sim::SimConfig;
-use crate::tuning::shipped_with_enemy;
+use crate::tuning::shipped_with_gives;
 use crate::{SHIPPED_FOLDERS, checkout_root, mods_dir};
 
 /// The launch arguments after the program name.
@@ -96,8 +96,7 @@ pub fn resolve_callouts(assets: &AssetRoots) -> Result<Vec<(CalloutKind, PathBuf
 /// # Errors
 /// The content or kit load failure.
 pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<dyn StdError>> {
-    let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
-    Ok(shipped_with_enemy(&roots, START_KIT_ID, ENEMY_KIT_ID)?)
+    load_start_kit_with_gives(content, mods, &[])
 }
 
 /// [`load_start_kit`] with the items `gives` also defined and their round stats joined, as
@@ -106,11 +105,17 @@ pub fn load_start_kit(content: &Path, mods: &[String]) -> Result<SimConfig, Box<
 /// # Errors
 /// As [`load_start_kit`]; a given item the content does not define.
 pub fn load_start_kit_with_gives(
-    _content: &Path,
-    _mods: &[String],
-    _gives: &[ItemId],
+    content: &Path,
+    mods: &[String],
+    gives: &[ItemId],
 ) -> Result<SimConfig, Box<dyn StdError>> {
-    todo!("load the start kit with the level's given items defined")
+    let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
+    Ok(shipped_with_gives(
+        &roots,
+        START_KIT_ID,
+        ENEMY_KIT_ID,
+        gives,
+    )?)
 }
 
 /// The player's body, the rifle and its magazine, each from the highest asset folder holding it,

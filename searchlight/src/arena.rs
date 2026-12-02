@@ -1,6 +1,7 @@
 //! A level as the game plays it: its meshes become world colliders, its named markers become
 //! spawn, dummy, enemy, waypoint, cover and control points.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -28,7 +29,6 @@ const WAYPOINT_PREFIX: &str = "waypoint_";
 const COVER_PREFIX: &str = "cover_";
 const CONTROL_PREFIX: &str = "control_";
 const MENU_CAMERA_PREFIX: &str = "menu_camera_";
-const CONTROL_ACTION_KEY: &str = "action";
 /// First control mesh id; see [`control_mesh_id`].
 const CONTROL_MESH_BASE: u64 = 3 << 32;
 /// Width, height and depth of a control's post, in metres.
@@ -285,12 +285,11 @@ impl Arena {
             .controls
             .iter()
             .map(|marker| {
-                let action = marker
-                    .properties
-                    .get(CONTROL_ACTION_KEY)
-                    .and_then(|name| ControlAction::parse(name))
-                    .ok_or_else(|| ArenaError::BadControl {
-                        marker: marker.name.clone(),
+                let action =
+                    ControlAction::from_properties(&marker.properties).ok_or_else(|| {
+                        ArenaError::BadControl {
+                            marker: marker.name.clone(),
+                        }
                     })?;
                 Ok(ArenaControl {
                     action,
@@ -348,7 +347,15 @@ impl Arena {
 
     /// The distinct items the level's give controls hand out, in id order.
     pub fn give_ids(&self) -> Vec<ItemId> {
-        todo!("collect the item of every give control")
+        let ids: BTreeSet<ItemId> = self
+            .controls
+            .iter()
+            .filter_map(|control| match &control.action {
+                ControlAction::Give { item, .. } => Some(item.clone()),
+                ControlAction::NextWave => None,
+            })
+            .collect();
+        ids.into_iter().collect()
     }
 
     /// The box a round may fly in: every mesh vertex, grown by [`FLIGHT_MARGIN`].
@@ -1230,7 +1237,10 @@ mod tests {
     }
 
     /// `control_level` with each control's whole property set given as `(key, value)` pairs.
-    fn give_level(controls: &[(&str, &[(&str, &str)], Vec3)]) -> Level {
+    /// A control marker's name, its properties as `(key, value)` pairs, and where it stands.
+    type PlacedControl<'a> = (&'a str, &'a [(&'a str, &'a str)], Vec3);
+
+    fn give_level(controls: &[PlacedControl]) -> Level {
         let mut level = control_level(&[]);
         for &(name, properties, at) in controls {
             let mut control = marker(name, at);

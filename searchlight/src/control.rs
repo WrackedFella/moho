@@ -19,11 +19,21 @@ impl ControlAction {
     ///
     /// `None` when no action on the list is named, or a give has no `item` or a `count` that is
     /// 0 or not a number.
-    pub fn from_properties(_properties: &BTreeMap<String, String>) -> Option<Self> {
-        todo!("read action, item and count from the marker's properties")
+    pub fn from_properties(properties: &BTreeMap<String, String>) -> Option<Self> {
+        let name = properties.get("action")?;
+        if name != "give" {
+            return Self::parse(name);
+        }
+        let item = ItemId::new(properties.get("item")?);
+        let count = match properties.get("count") {
+            None => NonZeroU32::MIN,
+            Some(text) => text.parse().ok()?,
+        };
+        Some(Self::Give { item, count })
     }
 
-    /// The action a marker's `action` value names, or `None` when it names none on the list.
+    /// The action without properties a marker's `action` value names, or `None` when it names
+    /// none: `next_wave` only, since a give needs its item.
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "next_wave" => Some(Self::NextWave),

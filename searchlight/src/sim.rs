@@ -3193,8 +3193,27 @@ impl SearchlightSim {
     ///
     /// # Panics
     /// If the carry config has no definition of `item`.
-    pub fn give(&mut self, _item: &ItemId, _count: std::num::NonZeroU32) {
-        todo!("build the instances from the carry definition and take them in")
+    pub fn give(&mut self, item: &ItemId, count: std::num::NonZeroU32) {
+        let kind = self
+            .item_def(item)
+            .unwrap_or_else(|| panic!("every item a level gives is defined; {item} is not"))
+            .kind
+            .clone();
+        for _ in 0..count.get() {
+            let given = match &kind {
+                ItemKind::Magazine(spec) => Item::Magazine(Magazine::empty(item.clone(), spec)),
+                ItemKind::Round(spec) => Item::AmmoBox(
+                    AmmoBox::new(item.clone(), spec.box_size, spec)
+                        .expect("a round's box size is at least 1 and a full box fits itself"),
+                ),
+                _ => Item::Other(item.clone()),
+            };
+            self.loadout.take_in(given);
+        }
+        self.outbox.push(Feedback::Given {
+            item: item.clone(),
+            count,
+        });
     }
 
     /// Takes all pending feedback, oldest first.
