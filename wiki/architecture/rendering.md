@@ -288,7 +288,8 @@ model, a clip and a time; it never changes the model.
   the call is dropped, so its last pose is read on the tick it is reached and the base returns
   on the next. `pose` is the base's with no action, the action's for `Whole`, else the layered
   pose, then the aim pitch and yaw applied.
-- Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`, `yaw_share`),
+- Aim pitch and yaw: `set_aim_chain` takes `AimLink`s (node index, `pitch_share`, `yaw_share`,
+  `look_share`),
   `set_aim_pitch` holds the pitch and `set_aim_yaw` the yaw, both in radians. Positive pitch
   raises the front (bodies face +Z with +Y up); positive yaw turns the front toward +X, and is
   the angle of the aim from the legs' facing in the model frame. `advance` leaves the chain and
@@ -302,12 +303,24 @@ model, a clip and a time; it never changes the model.
   shares give the unturned pose bit for bit, and with every `yaw_share` 0 the pose equals the
   pitch-only one. A link naming a node outside the model panics in `pose`: with a non-zero
   `yaw_share` set, every link; otherwise a link whose pitch turn is not exactly 0.
+- Look pitch: each `AimLink` also has a `look_share`, and `set_look_pitch` holds a second pitch
+  in radians (same sign and axis as the aim pitch; `advance` leaves it alone). Wherever a link
+  turns by `pitch x pitch_share` it turns by `pitch x pitch_share + look x look_share`, so the
+  neck and head can take a pitch past what the spine takes. The look term is added only when the
+  look pitch and the share are both non-zero: with no look share or a look pitch of 0 the pose is
+  bit-equal to the one without it. The pose order is clip, upper-body layer, aim pitch, look
+  pitch and aim yaw, then feet.
+- Eye (`moho_level/src/anim/eye.rs`): `Eye` is a pivot node (the top of the neck, a mannequin
+  rig's `head` bone) and an offset in the view's frame (+Z ahead, +Y up, +X left).
+  `Eye::point(nodes, root, view)` is the pivot's posed origin placed by `root` plus the offset
+  turned by `view`. Only the pivot's translation is read, so clip roll and pitch noise never
+  reach the view. A pivot outside the pose panics.
 - Grounded feet (`moho_level/src/anim/feet.rs`): `set_feet` takes `Feet` (the pelvis node,
   a `Leg` per side with thigh, calf, foot and sole node indices, and `max_drop` in metres),
   `set_foot_targets` holds a `FootTarget` (sole point and surface up, in the model's frame) per
   foot, and `set_foot_weight` holds a weight in `[0, 1]`. Like the aim pitch, `advance` leaves
   them alone and the sim sets them each tick, so the drawn pose, bone riders and hit volumes
-  read the same targets. The pose order is clip, upper-body layer, aim pitch and yaw, then feet. The
+  read the same targets. The pose order is clip, upper-body layer, aim pitch, look pitch and yaw, then feet. The
   pelvis and everything below it drop by `weight x` the lowest target's offset below its clip
   sole (at most `max_drop`, never up); each targeted sole goes to the clip sole blended toward
   its target by the weight and tilts to the target up; a two-bone solve bends the knee in the
