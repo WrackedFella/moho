@@ -2,6 +2,7 @@
 //! column starts, which rows of a grid are in view, and which item lies nearest in a direction.
 
 use super::{GridCell, LIST_GAP, LIST_WIDTH, ListLayout};
+use crate::menu::Rect;
 
 /// The smallest cell pitch, in points.
 pub(crate) const MIN_PITCH: f32 = 36.0;
@@ -42,6 +43,37 @@ impl Span {
     pub(crate) fn contains(self, column: u32, row: u32) -> bool {
         (self.column..self.right).contains(&column) && (self.row..self.bottom).contains(&row)
     }
+
+    /// The box this span covers in a grid whose left is `left` and whose first visible row is
+    /// `scroll`, with cells `pitch` points wide and the first row `top` points from the window's
+    /// top.
+    pub(crate) fn rect(self, left: f32, top: f32, pitch: f32, scroll: f32) -> Rect {
+        Rect {
+            min: [
+                left + pitch * self.column as f32,
+                top + pitch * (self.row as f32 - scroll),
+            ],
+            max: [
+                left + pitch * self.right as f32,
+                top + pitch * (self.bottom as f32 - scroll),
+            ],
+        }
+    }
+}
+
+/// The column and row of the cell under `point` in a grid whose left is `left`, whose first
+/// visible row (`scroll`) is `top` points from the window's top, with cells `pitch` points wide.
+pub(crate) fn cell_under(
+    point: [f32; 2],
+    left: f32,
+    top: f32,
+    pitch: f32,
+    scroll: u32,
+) -> (u32, u32) {
+    (
+        ((point[0] - left) / pitch) as u32,
+        scroll + ((point[1] - top) / pitch) as u32,
+    )
 }
 
 /// The columns a grid of `width` cells has; a width of 0 counts as 1.
