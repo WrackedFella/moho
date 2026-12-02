@@ -1196,6 +1196,42 @@ mod tests {
         }
     }
 
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::dig_world::{
+            GROUND_TOP, PAWN_START, body, dig_world, mark, run_until, ticker,
+        };
+        let far = flagstone_voxel::BlockPos::new(16, GROUND_TOP - 1, 8);
+        let mut app = dig_world(|_| {});
+        mark(&mut app, far);
+        let mut sim = ticker();
+        run_until(&mut app, &mut sim, 900, |app| {
+            app.simulation.position().x > PAWN_START.x + 3.0
+        })
+        .expect("the pawn set out for the block");
+        let walked_to = app.simulation.position();
+        let key = default_key(&app, StrategyAction::Possess);
+        app.input.actions.key(key, true);
+        app.input.actions.key(key, false);
+
+        sim.step(&mut app, 1);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        assert!(
+            app.simulation.position().distance(walked_to) < 0.2,
+            "first person starts at {:?}, not where the pawn walked to, {walked_to:?}",
+            app.simulation.position()
+        );
+        assert!(
+            body(&app).position.distance(walked_to) < 0.2,
+            "the body being possessed is not where the pawn walked to"
+        );
+        assert!(
+            app.simulation.yaw_pitch().0 > 0.0,
+            "the pawn faces east, toward the block it was walking to"
+        );
+    }
+
     mod camera_mode {
         use super::*;
 

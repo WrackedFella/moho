@@ -469,6 +469,55 @@ mod tests {
         assert!(!drawn.contains(&"Strategy".to_string()), "{drawn:?}");
     }
 
+    fn stock_data(is_fps_mode: bool) -> HudData {
+        HudData {
+            is_fps_mode,
+            colony_stock: vec![(1, 3), (7, 12)],
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let drawn = drawn_texts(&stock_data(false)).join("\n");
+
+        let first = drawn.find("R1 ×3");
+        let second = drawn.find("R7 ×12");
+        assert!(first.is_some(), "no line for resource 1: {drawn:?}");
+        assert!(second.is_some(), "no line for resource 7: {drawn:?}");
+        assert!(first < second, "listed in id order: {drawn:?}");
+    }
+
+    #[test]
+    fn an_empty_stock_lists_nothing() {
+        let drawn = drawn_texts(&HudData {
+            colony_stock: Vec::new(),
+            ..stock_data(false)
+        });
+
+        assert!(!drawn.iter().any(|t| t.starts_with('R')), "{drawn:?}");
+    }
+
+    #[test]
+    fn no_totals_in_first_person() {
+        let in_strategy = drawn_texts(&stock_data(false));
+
+        let in_first_person = drawn_texts(&stock_data(true));
+
+        assert!(
+            in_strategy.iter().any(|t| t.contains("R1")),
+            "the totals show in strategy: {in_strategy:?}"
+        );
+        assert!(
+            !in_first_person.iter().any(|t| t.contains("R1")),
+            "{in_first_person:?}"
+        );
+        assert!(
+            !in_first_person.iter().any(|t| t.contains("R7")),
+            "{in_first_person:?}"
+        );
+    }
+
     fn pawn_panel(tool: Option<&str>, carried: &[(&str, u32)]) -> Option<SelectionHud> {
         Some(SelectionHud {
             title: "Pawn".to_owned(),

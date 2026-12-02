@@ -550,6 +550,13 @@ fn spawn_sphere(app: &mut App, pos: glam::Vec3) {
 }
 
 /// Compute chunk coordinates from a world-space position.
+/// Tells the world a pawn dug the block in `outcome`: the removal and the chunks to remesh go
+/// out as the player's mining sends them, and the dig cue plays at the block's centre.
+pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
+    let _ = (app, outcome);
+    todo!("SG-F4-03: publish a pawn's dig")
+}
+
 pub(crate) fn lod_player_chunk(pos: glam::Vec3) -> glam::IVec3 {
     const CHUNK_SIZE: i32 = 16;
     glam::IVec3::new(
@@ -1720,5 +1727,104 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    fn dug(block_pos: flagstone_voxel::BlockPos, ore: bool) -> flagstone_game::pawn::MineOutcome {
+        flagstone_game::pawn::MineOutcome {
+            block_pos,
+            old_material_id: 1,
+            distance: 3.0,
+            yield_: ore.then_some(flagstone_game::inventory::ResourceYield {
+                resource_id: 7,
+                amount: 1,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        // Local x 0 of chunk (1, 4, 0): the removal also dirties the chunk to the west.
+        let block = flagstone_voxel::BlockPos::new(16, 70, 3);
+        for ore in [true, false] {
+            let mut app = App::headless();
+            let _ = app.world_event_rx.try_iter().count();
+            let _ = app.audio_event_rx.try_iter().count();
+
+            publish_pawn_dig(&mut app, &dug(block, ore));
+            app.event_bus.process_deferred();
+
+            let events: Vec<WorldEvent> = app.world_event_rx.try_iter().collect();
+            let removed: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    WorldEvent::BlockRemoved {
+                        position,
+                        old_material_id,
+                        ..
+                    } => Some((*position, *old_material_id)),
+                    _ => None,
+                })
+                .collect();
+            let dirty: HashSet<glam::IVec3> = events
+                .iter()
+                .filter_map(|event| match event {
+                    WorldEvent::ChunkMeshDirty { chunk_pos, .. } => Some(*chunk_pos),
+                    _ => None,
+                })
+                .collect();
+            let cues: Vec<AudioEvent> = app.audio_event_rx.try_iter().collect();
+            assert_eq!(removed, vec![(block, 1)], "ore {ore}: one removal");
+            let expected: HashSet<glam::IVec3> =
+                [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
+                    .into_iter()
+                    .collect();
+            assert_eq!(dirty, expected, "ore {ore}: the chunks to remesh");
+            let [
+                AudioEvent::PlaySoundAt {
+                    path,
+                    volume,
+                    position,
+                },
+            ] = cues.as_slice()
+            else {
+                panic!("ore {ore}: one cue at the block expected, got {cues:?}");
+            };
+            assert_eq!(
+                std::path::Path::new(path),
+                dig_asset_path().as_path(),
+                "ore {ore}"
+            );
+            assert!(*volume > 0.0, "ore {ore}: audible");
+            assert!(
+                position.distance(glam::Vec3::new(16.5, 70.5, 3.5)) < 1e-4,
+                "ore {ore}: the cue sounds at the block's centre: {position:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pawn_dig_drops_the_blocks_mark_without_waiting_for_the_bus() {
+        let block = flagstone_voxel::BlockPos::new(4, 70, 3);
+        let mut app = App::headless();
+        app.colony.marks.toggle(block.to_array());
+        app.colony.marks.toggle([9, 70, 3]);
+
+        publish_pawn_dig(&mut app, &dug(block, true));
+
+        let marked: Vec<_> = app.colony.marks.iter().map(|(pos, _)| pos).collect();
+        assert_eq!(marked, [[9, 70, 3]]);
     }
 }
