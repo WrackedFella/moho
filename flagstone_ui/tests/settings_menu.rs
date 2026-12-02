@@ -742,3 +742,132 @@ fn run_ui(
     output.textures_delta.clear();
     output
 }
+
+fn modifiers_frame(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(modifiers)]);
+}
+
+/// Move Forward listening, Shift pressed alone (held by Sprint), prompt taken but left open.
+fn menu_with_shift_prompt_open() -> SettingsMenu {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    modifiers_frame(&mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    menu
+}
+
+fn all_rows(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+fn alt_is_bound(rows: &[Vec<Binding>]) -> bool {
+    rows.iter().flatten().any(|b| *b == Binding::key(Key::Alt))
+}
+
+fn modal_text(mut modal: Box<dyn flagstone_ui::modal::Modal>) -> String {
+    let ctx = egui::Context::default();
+    let output = run_ui(&ctx, egui::RawInput::default(), |ui| {
+        modal.render(ui);
+    });
+    rendered_text(&output)
+}
+
+/// A conflicting key opens a prompt naming the key and its holder, and ends listening.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    modifiers_frame(&mut menu, egui::Modifiers::SHIFT);
+    let shift_listening = menu.is_listening();
+    let shift_text = modal_text(Screen::take_pending_modal(&mut menu).expect("Shift conflict"));
+    Screen::on_modal_cancel(&mut menu);
+    menu.start_listening(0);
+    render_frame(&mut menu, vec![key_event(egui::Key::S, true)]);
+    let s_listening = menu.is_listening();
+    let s_text = modal_text(Screen::take_pending_modal(&mut menu).expect("S conflict"));
+
+    assert!(shift_text.contains("'Shift'"), "got {shift_text}");
+    assert!(shift_text.contains("Sprint"), "got {shift_text}");
+    assert!(s_text.contains("'S'"), "got {s_text}");
+    assert!(s_text.contains("Move Back"), "got {s_text}");
+    assert!(!shift_listening);
+    assert!(!s_listening);
+}
+
+/// Keys pressed while the prompt is open bind nothing.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let mut menu = menu_with_shift_prompt_open();
+    let before = all_rows(&menu);
+
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+    modifiers_frame(&mut menu, egui::Modifiers::ALT);
+
+    assert!(!menu.is_listening());
+    assert_eq!(all_rows(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert!(!alt_is_bound(&all_rows(&menu)));
+}
+
+/// Confirming after a stray key applies only the key the prompt named.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_shift_prompt_open();
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+    modifiers_frame(&mut menu, egui::Modifiers::ALT);
+    let after_stray = menu.get_staged_binding(0).to_vec();
+    let listening_after_stray = menu.is_listening();
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(after_stray, [Binding::key(Key::W), pad_stick(StickDir::Up)]);
+    assert!(!listening_after_stray);
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    assert!(!alt_is_bound(&all_rows(&menu)));
+    assert!(!menu.is_listening());
+}
+
+/// Cancelling after a stray key leaves every binding as it was.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = menu_with_shift_prompt_open();
+    let before = all_rows(&menu);
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+    modifiers_frame(&mut menu, egui::Modifiers::ALT);
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(all_rows(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert!(!menu.is_listening());
+}
