@@ -725,6 +725,39 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_or_already_carried_give_is_defined_and_joined_once() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let (ap, ball) = (
+            ItemId::new("round_rifle_ap"),
+            ItemId::new("round_rifle_ball"),
+        );
+        let carried_only =
+            shipped_with_enemy(&roots, crate::kit::START_KIT_ID, crate::kit::ENEMY_KIT_ID)
+                .expect("the shipped tuning loads");
+        let once = shipped_giving(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            std::slice::from_ref(&ap),
+        )
+        .expect("one give loads");
+
+        let config = shipped_giving(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ap.clone(), ball.clone(), ap.clone(), ball.clone()],
+        )
+        .expect("repeated and carried gives load");
+
+        assert_eq!(config.rounds, once.rounds);
+        assert_eq!(config.rounds.get(&ball), carried_only.rounds.get(&ball));
+        assert!(carried_only.rounds.contains_key(&ball));
+        assert_eq!(config.carry.items.len(), once.carry.items.len());
+        assert_eq!(config.carry.items.get(&ball), once.carry.items.get(&ball));
+    }
+
+    #[test]
     fn a_give_naming_an_item_the_catalogue_lacks_fails_naming_it() {
         let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
         let gives = [ItemId::new("round_rifle_ap"), ItemId::new("round_missing")];

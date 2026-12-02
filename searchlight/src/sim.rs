@@ -3189,28 +3189,26 @@ impl SearchlightSim {
     /// Puts `count` of the item `item` in the inventory: empty magazines, full boxes of a
     /// round, plain items otherwise.
     ///
-    /// # Panics
-    /// If the carry config has no definition of `item`: the launch defines everything a level
-    /// hands out.
+    /// An item the carry config does not define, or a round that cannot make a full box, is
+    /// logged and skipped: nothing is given and no feedback is sent.
     pub fn give(&mut self, item: &ItemId, count: NonZeroU32) {
-        let def = self
-            .config()
-            .carry
-            .items
-            .get(item)
-            .unwrap_or_else(|| panic!("every item a level gives is defined; {item} is not"));
-        let made: Vec<Item> = (0..count.get())
-            .map(|_| match &def.kind {
-                ItemKind::Magazine(spec) => Item::Magazine(Magazine::empty(item.clone(), spec)),
-                ItemKind::Round(spec) => Item::AmmoBox(
-                    AmmoBox::new(item.clone(), spec.box_size, spec)
-                        .expect("a full box of a round type is a valid box"),
-                ),
-                _ => Item::Other(item.clone()),
-            })
-            .collect();
-        for made in made {
-            self.loadout.take_in(made);
+        let Some(def) = self.config().carry.items.get(item) else {
+            tracing::warn!(%item, "a spawner gives an item the carry config does not define");
+            return;
+        };
+        let made = match &def.kind {
+            ItemKind::Magazine(spec) => Item::Magazine(Magazine::empty(item.clone(), spec)),
+            ItemKind::Round(spec) => match AmmoBox::new(item.clone(), spec.box_size, spec) {
+                Ok(full) => Item::AmmoBox(full),
+                Err(error) => {
+                    tracing::warn!(%item, %error, "a spawner's round makes no full box");
+                    return;
+                }
+            },
+            _ => Item::Other(item.clone()),
+        };
+        for _ in 0..count.get() {
+            self.loadout.take_in(made.clone());
         }
         self.outbox.push(Feedback::Given {
             item: item.clone(),
@@ -8654,6 +8652,19 @@ mod tests {
                 bandage
             ]
         );
+    }
+
+    #[test]
+    fn a_give_of_an_item_the_carry_config_lacks_warns_and_changes_nothing() {
+        let mut sim = sim_for_gives(test_config(rifle_with(30), vec![]));
+        let inventory = sim.loadout().inventory().to_vec();
+
+        let log = crate::test_support::logged(|| sim.give(&ItemId::new("missing_item"), count(2)));
+
+        assert!(log.contains("WARN"), "{log}");
+        assert!(log.contains("missing_item"), "{log}");
+        assert_eq!(sim.loadout().inventory(), inventory);
+        assert_eq!(sim.drain_feedback(), []);
     }
 
     #[test]
