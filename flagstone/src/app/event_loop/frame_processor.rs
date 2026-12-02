@@ -1374,6 +1374,21 @@ mod tests {
             let block = at(12, FLOOR_TOP, 8);
             mark(&mut app, block, Some(ORE));
             let start = pawn_state(&app).position;
+            let cues = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let cue_sink = std::sync::Arc::clone(&cues);
+            app.event_bus
+                .subscribe(move |e: &moho_core::events::AudioEvent| {
+                    if let moho_core::events::AudioEvent::PlaySoundAt { path, position, .. } = e {
+                        cue_sink.lock().unwrap().push((path.clone(), *position));
+                    }
+                });
+            let dirty = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let dirty_sink = std::sync::Arc::clone(&dirty);
+            app.event_bus.subscribe(move |e: &WorldEvent| {
+                if let WorldEvent::ChunkMeshDirty { chunk_pos, .. } = e {
+                    dirty_sink.lock().unwrap().push(*chunk_pos);
+                }
+            });
 
             tick_until_dug(&mut app, block);
             for _ in 0..5 {
@@ -1386,6 +1401,27 @@ mod tests {
                 "the marker is gone"
             );
             assert_eq!(stock(&app), [(ORE, 1)]);
+            let cues = cues.lock().unwrap();
+            assert_eq!(cues.len(), 1, "one dig cue: {cues:?}");
+            assert_eq!(
+                std::path::Path::new(&cues[0].0),
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+            );
+            assert!(
+                cues[0]
+                    .1
+                    .distance(glam::Vec3::new(12.5, FLOOR_TOP as f32 + 0.5, 8.5))
+                    < 1e-4,
+                "the cue sounds at the block's centre: {:?}",
+                cues[0].1
+            );
+            assert!(
+                dirty
+                    .lock()
+                    .unwrap()
+                    .contains(&glam::IVec3::new(0, FLOOR_TOP.div_euclid(16), 0)),
+                "the removal remeshes the block's chunk"
+            );
             assert!(
                 app.pawn.inventory.is_empty(),
                 "the pawn's own pack is not fed"
@@ -1533,13 +1569,14 @@ mod tests {
         #[test]
         fn hud_data_carries_the_colony_stock() {
             let mut app = App::headless();
-            app.colony.stock.add(3, 2);
-            app.colony.stock.add(1, 5);
+            for (id, count) in [(30, 1), (4, 2), (17, 3), (2, 4), (25, 5), (9, 6)] {
+                app.colony.stock.add(id, count);
+            }
 
             let produced = produced_strategy_hud(&mut app);
 
             let expected = painted_strategy_hud(flagstone_ui::overlays::HudData {
-                colony_stock: vec![(1, 5), (3, 2)],
+                colony_stock: vec![(2, 4), (4, 2), (9, 6), (17, 3), (25, 5), (30, 1)],
                 ..strategy_hud_data(&app)
             });
             let unstocked = painted_strategy_hud(strategy_hud_data(&app));

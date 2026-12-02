@@ -214,15 +214,17 @@ mod tests {
 
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
+        // Ground three blocks thick: the marked block is buried, while the cells beside it on
+        // the surface are standable and reachable, so only the exposed-face rule can refuse it.
         let mut grid = flat_world();
-        for x in 3..=5 {
-            for y in 1..=3 {
-                for z in -1..=1 {
+        for x in -8..=8 {
+            for z in -8..=8 {
+                for y in -2..=-1 {
                     place_ore(&mut grid, at(x, y, z));
                 }
             }
         }
-        let mut marks = marks_at(&[[4, 2, 0]]);
+        let mut marks = marks_at(&[[4, -1, 0]]);
         let mut pawn = Pawn::default();
 
         let action = step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
@@ -230,7 +232,7 @@ mod tests {
         assert_eq!(action, JobAction::Wait);
         assert!(is_idle(&pawn));
         assert!(!any_claim(&marks));
-        assert!(marks.contains([4, 2, 0]), "the mark stays");
+        assert!(marks.contains([4, -1, 0]), "the mark stays");
     }
 
     #[test]
@@ -383,9 +385,10 @@ mod tests {
             next: 0,
             stall: StallGuard::default(),
         };
-        // The eye is level with the west face and nearer the +z side of the block.
+        // Standing on the floor two cells west: the covered west face is the nearest of the
+        // block's faces to the eye, the top the nearest of those left.
         let pose = Pose {
-            feet: Vec3::new(3.5, 0.0, 0.7),
+            feet: Vec3::new(2.5, 1.0, 0.7),
             yaw: 0.0,
         };
 
@@ -395,8 +398,8 @@ mod tests {
             panic!("expected a dig, got {action:?}");
         };
         assert!(
-            aim.distance(Vec3::new(4.5, 1.5, 1.0)) < 1e-4,
-            "the west face is covered, so the nearest face left is aimed at: {aim}"
+            aim.distance(Vec3::new(4.5, 2.0, 0.5)) < 1e-4,
+            "the west face is covered, so the top face is aimed at: {aim}"
         );
     }
 
@@ -431,29 +434,96 @@ mod tests {
     }
 
     proptest! {
+        #![proptest_config(ProptestConfig::with_cases(3000))]
+
         #[test]
         fn every_stand_cell_is_within_the_mining_reach(
             block in (-50..50i32, -50..50i32, -50..50i32),
-            offset in (-1..=1i32, -1..=2i32, -1..=1i32),
+            offset in (-6..=6i32, -6..=6i32, -6..=6i32),
         ) {
             let block = at(block.0, block.1, block.2);
             let cell = block + at(offset.0, offset.1, offset.2);
-            prop_assert!(is_stand_cell(block, cell), "{cell} beside {block}");
-            let eye = Pose { feet: centre(cell.x, cell.y, cell.z), yaw: 0.0 }.eye();
+            if is_stand_cell(block, cell) {
+                let eye = Pose { feet: centre(cell.x, cell.y, cell.z), yaw: 0.0 }.eye();
 
-            let farthest_corner = (0..8)
-                .map(|corner| {
-                    block.as_vec3()
-                        + Vec3::new((corner & 1) as f32, ((corner >> 1) & 1) as f32, ((corner >> 2) & 1) as f32)
-                })
-                .map(|corner| corner.distance(eye))
-                .fold(0.0_f32, f32::max);
+                let farthest_corner = (0..8)
+                    .map(|corner| {
+                        block.as_vec3()
+                            + Vec3::new((corner & 1) as f32, ((corner >> 1) & 1) as f32, ((corner >> 2) & 1) as f32)
+                    })
+                    .map(|corner| corner.distance(eye))
+                    .fold(0.0_f32, f32::max);
 
-            prop_assert!(
-                farthest_corner <= MINE_REACH,
-                "a dig from {cell} at {block} reaches {farthest_corner} m"
-            );
+                prop_assert!(
+                    farthest_corner <= MINE_REACH,
+                    "a dig from {cell} at {block} reaches {farthest_corner} m"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn at_most_four_route_attempts_are_made_in_a_tick() {
+        let mut grid = flat_world();
+        // Five blocks floating three high: nearer than the far mark, with no way up to them.
+        let floating = [[1, 3, 1], [2, 3, 1], [1, 3, -1], [2, 3, -1], [3, 3, 0]];
+        for [x, y, z] in floating {
+            place_ore(&mut grid, at(x, y, z));
+        }
+        place_ore(&mut grid, at(7, 1, 0));
+        let mut all = floating.to_vec();
+        all.push([7, 1, 0]);
+        let mut marks = marks_at(&all);
+        let mut pawn = Pawn::default();
+        assert_eq!(ROUTE_ATTEMPTS_PER_TICK, 4);
+
+        let first = step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+        let after_first = (is_idle(&pawn), any_claim(&marks));
+        step(A, &mut pawn, standing(0, 1, 0), &mut marks, &grid);
+
+        assert_eq!(first, JobAction::Wait, "four failed searches use the tick");
+        assert_eq!(after_first, (true, false));
+        assert_eq!(
+            claimed_by(&marks, [7, 1, 0]),
+            Some(A),
+            "the next tick reaches the fifth and sixth marks"
+        );
+    }
+
+    #[test]
+    fn arrival_is_horizontal_only() {
+        let mut grid = flat_world();
+        place_ore(&mut grid, at(4, 1, 0));
+        let route = vec![at(1, 1, 0), at(2, 1, 0), at(3, 1, 0)];
+        let walking_from = |feet: Vec3| {
+            let mut marks = marks_at(&[[4, 1, 0]]);
+            let mut pawn = Pawn::default();
+            pawn.job = Job::Mine {
+                mark: [4, 1, 0],
+                route: route.clone(),
+                next: 0,
+                stall: StallGuard::default(),
+            };
+            step(A, &mut pawn, Pose { feet, yaw: 0.0 }, &mut marks, &grid)
+        };
+
+        // 0.3 m off horizontally and 0.4 m off vertically: arrived at the first waypoint.
+        let near = walking_from(Vec3::new(1.5 + 0.3, 1.4, 0.5));
+        // 0.5 m off horizontally: not yet.
+        let far = walking_from(Vec3::new(1.5 + 0.5, 1.0, 0.5));
+
+        assert_eq!(
+            near,
+            JobAction::Walk {
+                to: centre(2, 1, 0)
+            }
+        );
+        assert_eq!(
+            far,
+            JobAction::Walk {
+                to: centre(1, 1, 0)
+            }
+        );
     }
 
     #[test]
@@ -537,6 +607,8 @@ mod tests {
 
     #[test]
     fn progress_toward_the_waypoint_keeps_the_claim() {
+        // The rule: progress is the horizontal distance to the current waypoint dropping below
+        // the best seen so far; any strict decrease resets the stall counter.
         let mut grid = flat_world();
         place_ore(&mut grid, at(4, 1, 0));
         let mut marks = marks_at(&[[4, 1, 0]]);

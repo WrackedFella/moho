@@ -262,10 +262,16 @@ mod tests {
         proptest::array::uniform6(proptest::array::uniform6(1..=3i32))
     }
 
+    /// Columns one or two blocks high: every neighbouring pair is a one-block step at most,
+    /// so every cell can reach every other.
+    fn gentle_heights() -> impl Strategy<Value = [[i32; 6]; 6]> {
+        proptest::array::uniform6(proptest::array::uniform6(1..=2i32))
+    }
+
     proptest! {
         #[test]
         fn every_route_cell_is_standable_and_adjacent_to_the_previous(
-            heights in heights(),
+            heights in gentle_heights(),
             (sx, sz, gx, gz) in (0..6usize, 0..6usize, 0..6usize, 0..6usize),
         ) {
             let grid = terrain(&heights);
@@ -274,17 +280,17 @@ mod tests {
 
             let found = route(&grid, start, goal, at(gx as i32, heights[gx][gz], gz as i32), 4096);
 
-            if let Some(cells) = found {
-                let mut previous = start;
-                for cell in &cells {
-                    prop_assert!(standable(&grid, *cell), "{cell} is not standable");
-                    let step = *cell - previous;
-                    prop_assert_eq!(step.x.abs() + step.z.abs(), 1, "one horizontal move: {}", step);
-                    prop_assert!(step.y.abs() <= 1, "at most one block up or down: {}", step);
-                    previous = *cell;
-                }
-                prop_assert!(goal(previous), "the route ends at a goal");
+            let cells = found.expect("gentle ground is walkable from anywhere to anywhere");
+            prop_assert_eq!(cells.len(), sx.abs_diff(gx) + sz.abs_diff(gz), "a shortest route");
+            let mut previous = start;
+            for cell in &cells {
+                prop_assert!(standable(&grid, *cell), "{cell} is not standable");
+                let step = *cell - previous;
+                prop_assert_eq!(step.x.abs() + step.z.abs(), 1, "one horizontal move: {}", step);
+                prop_assert!(step.y.abs() <= 1, "at most one block up or down: {}", step);
+                previous = *cell;
             }
+            prop_assert!(goal(previous), "the route ends at a goal");
         }
 
         #[test]

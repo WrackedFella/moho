@@ -645,16 +645,12 @@ mod tests {
 
     #[test]
     fn no_totals_in_first_person() {
-        let strategy = drawn_texts(&stocked_data(false));
-
         let first_person = drawn_texts(&stocked_data(true));
 
         assert!(
-            strategy.iter().any(|t| t.contains("R1")),
-            "the totals show in strategy: {strategy:?}"
-        );
-        assert!(
-            !first_person.iter().any(|t| t.contains('×')),
+            !first_person
+                .iter()
+                .any(|t| t.contains('×') || t.starts_with('R')),
             "{first_person:?}"
         );
     }

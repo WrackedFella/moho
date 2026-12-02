@@ -373,9 +373,9 @@ mod tests {
     fn dig_beyond_the_reach_leaves_the_block() {
         let mut grid = grid_with_block_at_origin(None);
         let mut pawn = Pawn::default();
-        let origin = Vec3::new(0.5, 0.5, -(MINE_REACH + 1.0));
+        let origin = Vec3::new(0.5, 0.5, -5.0);
 
-        let outcome = pawn.dig(&mut grid, origin, Vec3::Z, MINE_REACH);
+        let outcome = pawn.dig(&mut grid, origin, Vec3::Z, 4.0);
 
         assert!(outcome.is_none());
         assert!(grid.material_at(BlockPos::new(0, 0, 0)).is_some());
