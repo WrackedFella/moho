@@ -1725,6 +1725,64 @@ mod tests {
         assert_eq!(drawn.len(), 32, "all 8 streaks stayed too");
     }
 
+    /// Places every streak, draws, and returns the sorted x of each flash or mark drawn
+    /// and how many streaks drew.
+    fn drawn_marks_and_streaks(rig: &mut Rig, streaks: &[EffectHandle]) -> (Vec<f32>, usize) {
+        for (i, handle) in streaks.iter().enumerate() {
+            rig.effects
+                .place_streak(*handle, Vec3::new(500.0 + i as f32, 0.0, 0.0), Vec3::X);
+        }
+        let drawn = rig.frame(EYE);
+        let mut marks: Vec<f32> = drawn
+            .iter()
+            .filter(|i| x_axis(i).length() < 1.0)
+            .map(|i| translation(i).x)
+            .collect();
+        marks.sort_by(f32::total_cmp);
+        let streak_count = drawn.len() - marks.len();
+        (marks, streak_count)
+    }
+
+    #[test]
+    fn a_lone_mark_among_streaks_at_the_cap_is_replaced_by_a_new_mark() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let streaks: Vec<EffectHandle> = (0..31)
+            .map(|_| rig.effects.begin_streak(style(2.0, 0.1)))
+            .collect();
+        mark_at_x(&mut rig, 7.0);
+        assert_eq!(rig.effects.live(), 32);
+
+        mark_at_x(&mut rig, 100.0);
+
+        assert_eq!(rig.effects.live(), 32);
+        let (marks, streak_count) = drawn_marks_and_streaks(&mut rig, &streaks);
+        assert_eq!(marks.len(), 1, "one mark: the old one went");
+        assert_close(marks[0], 100.0, "the new mark");
+        assert_eq!(streak_count, 31, "every streak stayed");
+    }
+
+    #[test]
+    fn exactly_as_many_marks_as_needed_over_a_lowered_cap_all_drop_for_the_new_one() {
+        let mut rig = Rig::new();
+        let streaks: Vec<EffectHandle> = (0..31)
+            .map(|_| rig.effects.begin_streak(style(2.0, 0.1)))
+            .collect();
+        for x in [1.0, 2.0, 3.0] {
+            mark_at_x(&mut rig, x);
+        }
+        rig.effects.set_quality(1);
+        assert_eq!(rig.effects.live(), 34, "3 over the cap of 32, so 3 must go");
+
+        mark_at_x(&mut rig, 100.0);
+
+        assert_eq!(rig.effects.live(), 32);
+        let (marks, streak_count) = drawn_marks_and_streaks(&mut rig, &streaks);
+        assert_eq!(marks.len(), 1, "all three old marks went");
+        assert_close(marks[0], 100.0, "the new mark");
+        assert_eq!(streak_count, 31, "every streak stayed");
+    }
+
     #[test]
     fn a_flash_or_mark_with_a_zero_or_negative_size_is_refused() {
         let mut rig = Rig::new();
