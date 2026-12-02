@@ -1642,6 +1642,49 @@ fn setting_a_non_finite_yaw_panics_in_debug_builds() {
 }
 
 #[test]
+fn the_hold_ignores_a_uniform_scale_above_the_chain() {
+    let unscaled = HumanoidSpec {
+        step: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    };
+    let specs = [
+        unscaled.clone(),
+        HumanoidSpec {
+            root_scale: Some(0.01),
+            ..unscaled.clone()
+        },
+        HumanoidSpec {
+            spine_scale: Some(0.01),
+            ..unscaled
+        },
+    ];
+
+    for (which, spec) in specs.iter().enumerate() {
+        let (_dir, path) = write_humanoid(spec);
+        let model = load_model(&path).expect("humanoid loads");
+        let mut stepping =
+            Animator::new(ClipPlayer::new(&model, "step", ticks(60)).expect("step exists"));
+        let spine_03 = node_named(&model, "spine_03");
+        for tick in 1..=60 {
+            stepping.advance(&model, TICK);
+            for yaw in [0.0, -degrees(40.0)] {
+                let holding = yawing(&stepping, yaw_chain(&model), 0.0, yaw);
+
+                let pose = holding.pose(&model);
+
+                let (_, rotation, _) = pose.nodes()[spine_03].to_scale_rotation_translation();
+                let twist = twist_about_y(rotation.normalize());
+                assert!(
+                    (twist - yaw).abs() <= 1e-5,
+                    "spec {which}, tick {tick}: twist {twist} != {yaw}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn zero_yaw_with_yaw_shares_matches_the_pitch_only_pose_over_walk() {
     let (_dir, model) = load_aimer();
     let walking = simulate_over(&model, "walk", None, START_TICK, None, 130).remove(130);

@@ -72,7 +72,7 @@ pub struct Released<K> {
 ///
 /// Under uneven scale and a turn the decomposed quaternion is not unit length, so it is
 /// normalised here: a loose object built from it needs a rigid rotation.
-fn rotation_of(transform: Affine3A) -> Quat {
+pub(crate) fn rotation_of(transform: Affine3A) -> Quat {
     let (_, rotation, _) = transform.to_scale_rotation_translation();
     let rotation = rotation.normalize();
     if rotation.is_finite() {

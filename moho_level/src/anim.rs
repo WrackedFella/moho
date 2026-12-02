@@ -6,6 +6,7 @@ use std::ops::{Add, Mul};
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
 
+use crate::socket::rotation_of;
 use crate::{Model, ModelNode};
 
 mod feet;
@@ -211,10 +212,12 @@ pub enum Region {
     From(usize),
 }
 
-/// One node of an aim chain and its share of the aim pitch; see [`Animator::set_aim_pitch`].
+/// One node of an aim chain and its shares of the aim pitch and yaw; see
+/// [`Animator::set_aim_pitch`] and [`Animator::set_aim_yaw`].
 ///
-/// Shares need not sum to 1: the body above the chain turns by `pitch × Σ share`. The chain's
-/// shape is not checked.
+/// Shares need not sum to 1: the body above the chain turns by `pitch × Σ pitch_share` and
+/// `yaw × Σ yaw_share`. With any `yaw_share` set, the chain also holds the chest against the
+/// clip's own twist; see [`Animator::pose`]. The chain's shape is not checked.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AimLink {
     /// Index into [`Model::nodes`].
@@ -374,8 +377,8 @@ impl ClipPlayer {
 /// as `Playback::Ticks(156)` (2.6 s at 60 Hz) shows its last pose on tick 256, and the base
 /// returns on tick 257. Advancing after the commands makes a timed clip end one tick early.
 ///
-/// It also holds an aim chain and an aim pitch the sim sets; [`Animator::advance`] leaves both
-/// alone, so set the pitch each tick from the eye, in that tick's commands.
+/// It also holds an aim chain, an aim pitch and an aim yaw the sim sets; [`Animator::advance`]
+/// leaves them alone, so set the pitch and yaw each tick from the eye, in that tick's commands.
 ///
 /// It holds the legs, a target per foot and a weight too, set the same way each tick; see
 /// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch and yaw, then the
@@ -497,7 +500,8 @@ impl Animator {
         Ok(())
     }
 
-    /// Replace the aim chain: the nodes the aim pitch turns, each by its share.
+    /// Replace the aim chain: the nodes the aim pitch and yaw turn, each by its pitch share and
+    /// yaw share.
     pub fn set_aim_chain(&mut self, links: impl IntoIterator<Item = AimLink>) {
         self.aim = links.into_iter().collect();
     }
@@ -669,14 +673,14 @@ impl Animator {
     fn hold_angle_at_chain_end(&self, model: &Model, locals: &[Affine3A]) -> f32 {
         let last = self.aim.iter().map(|link| link.node).max().unwrap_or(0);
         let nodes = model.nodes();
-        let mut global = locals[last].matrix3;
+        let mut global = locals[last];
         let mut ancestor = nodes[last].parent;
         while let Some(index) = ancestor {
-            global = locals[index].matrix3 * global;
+            global = locals[index] * global;
             ancestor = nodes[index].parent;
         }
-        let rest = Quat::from_mat3a(&nodes[last].rest.matrix3);
-        hold_angle(Quat::from_mat3a(&global) * rest.inverse())
+        let rest = rotation_of(nodes[last].rest);
+        hold_angle(rotation_of(global) * rest.inverse())
     }
 
     /// One `(node, turn)` per aim link whose angle is not exactly 0.

@@ -97,6 +97,12 @@ pub struct HumanoidSpec {
     /// Adds the `step` clip last: over `STEP_DURATION` seconds `pelvis` turns from rest to
     /// `STEP_TURN` radians right (about -Y) and nothing else moves.
     pub step: bool,
+    /// Gives `pelvis`, the root, this uniform scale instead of 1, so every bone below it carries
+    /// the scale in its global.
+    pub root_scale: Option<f32>,
+    /// Gives `spine_01` this uniform scale instead of 1, so the bones above the chain's first
+    /// link carry it in their globals.
+    pub spine_scale: Option<f32>,
 }
 
 /// `step` lasts this many seconds when the spec asks for it.
@@ -476,6 +482,13 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
             .collect();
         if !children.is_empty() {
             node["children"] = json!(children);
+        }
+        for (at, scale) in [(PELVIS, spec.root_scale), (1, spec.spine_scale)] {
+            if let Some(scale) = scale
+                && walk_index == at
+            {
+                node["scale"] = json!([scale, scale, scale]);
+            }
         }
         if def.body {
             node["mesh"] = json!(0);
