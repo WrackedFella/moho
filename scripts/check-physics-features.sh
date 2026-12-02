@@ -16,7 +16,7 @@ fi
 
 status=0
 for crate in rapier3d parry3d; do
-    # A package id ends in "#<name>@<version>" (or "<name> <version> (...)" on old cargo).
+    # A package id ends in "#<name>@<version>"; a path source's reads "/<name>#<version>".
     found="$(jq -r --arg crate "$crate" --arg feature "$feature" '
         [.resolve.nodes[]
          | select(.id | test("[#/]" + $crate + "[@ #]|#" + $crate + "$"))
