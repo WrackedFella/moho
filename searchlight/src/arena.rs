@@ -1285,6 +1285,21 @@ mod tests {
     }
 
     #[test]
+    fn a_give_control_with_a_blank_item_is_refused_naming_its_marker() {
+        for item in ["", "  "] {
+            let blank: &[(&str, &str)] = &[("action", "give"), ("item", item)];
+            let level = give_level(&[("control_01", blank, Vec3::new(3.0, 0.0, 3.0))]);
+
+            let error = refusal(&level);
+
+            assert!(
+                matches!(&error, ArenaError::BadControl { marker } if marker == "control_01"),
+                "{item:?}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_levels_give_ids_are_its_distinct_given_items() {
         let mag: &[(&str, &str)] = &[("action", "give"), ("item", "mag_rifle")];
         let ap: &[(&str, &str)] = &[("action", "give"), ("item", "round_rifle_ap")];

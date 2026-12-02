@@ -456,6 +456,30 @@ mod tests {
     }
 
     #[test]
+    fn using_a_spawner_leaves_the_waves_and_the_loaded_rifle_alone() {
+        let mut mode = ArenaMode::new(
+            spawner_arena(give("round_rifle_ball", 1)),
+            giving_config(),
+            tuning(1, 1, 100),
+        );
+        mode.tick(&idle(), DT);
+        let wave = (mode.wave(), mode.score());
+        let loaded = mode.sim().loadout().held_weapon().magazine().rounds();
+        let spares = mode.sim().loadout().rig().magazines().count();
+
+        mode.tick(&using(), DT);
+
+        assert_eq!(mode.sim().loadout().inventory().len(), 1);
+        assert_eq!((mode.wave(), mode.score()), wave);
+        assert_eq!(mode.sim().enemy_count(), 0);
+        assert_eq!(
+            mode.sim().loadout().held_weapon().magazine().rounds(),
+            loaded
+        );
+        assert_eq!(mode.sim().loadout().rig().magazines().count(), spares);
+    }
+
+    #[test]
     fn a_spawner_works_on_a_level_without_waves() {
         let mode = used(ArenaMode::without_waves(
             spawner_arena(give("mag_rifle", 1)),

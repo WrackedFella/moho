@@ -24,7 +24,10 @@ impl ControlAction {
         if name != "give" {
             return Self::parse(name);
         }
-        let item = ItemId::new(properties.get("item")?);
+        let item = properties
+            .get("item")
+            .filter(|item| !item.trim().is_empty())?;
+        let item = ItemId::new(item);
         let count = match properties.get("count") {
             None => NonZeroU32::MIN,
             Some(text) => text.parse().ok()?,
@@ -142,6 +145,30 @@ mod tests {
             [no_item, zero, word, negative, empty].map(|p| ControlAction::from_properties(&p));
 
         assert_eq!(refused, [None, None, None, None, None]);
+    }
+
+    #[test]
+    fn from_properties_refuses_a_blank_item_and_a_fractional_or_negative_count() {
+        let with_item = |item: &str| properties(&[("action", "give"), ("item", item)]);
+        let with_count = |count: &str| {
+            properties(&[("action", "give"), ("item", "mag_rifle"), ("count", count)])
+        };
+
+        let blank_items =
+            ["", " ", "\t", "  \n"].map(|item| ControlAction::from_properties(&with_item(item)));
+        let bad_counts = ["-1", "1.5", "", " 2", "+0"]
+            .map(|count| ControlAction::from_properties(&with_count(count)));
+        let two = ControlAction::from_properties(&with_count("2"));
+
+        assert_eq!(blank_items, [const { None }; 4]);
+        assert_eq!(bad_counts, [const { None }; 5]);
+        assert_eq!(
+            two,
+            Some(ControlAction::Give {
+                item: ItemId::new("mag_rifle"),
+                count: NonZeroU32::new(2).expect("2 is not 0"),
+            })
+        );
     }
 
     #[test]

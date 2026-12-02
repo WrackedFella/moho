@@ -760,6 +760,32 @@ mod tests {
     }
 
     #[test]
+    fn a_give_of_an_item_the_kit_carries_or_listed_twice_changes_nothing() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let ball = ItemId::new("round_rifle_ball");
+        let magazine = ItemId::new("mag_rifle");
+        let without =
+            shipped_with_enemy(&roots, crate::kit::START_KIT_ID, crate::kit::ENEMY_KIT_ID)
+                .expect("the shipped tuning loads");
+
+        let config = shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[
+                ball.clone(),
+                magazine.clone(),
+                ball.clone(),
+                magazine.clone(),
+            ],
+        )
+        .expect("items the kit already carries load as gives");
+
+        assert_eq!(config.rounds, without.rounds);
+        assert_eq!(config.carry.items, without.carry.items);
+    }
+
+    #[test]
     fn a_give_naming_an_item_the_catalogue_lacks_fails_naming_it() {
         let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
 
