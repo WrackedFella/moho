@@ -1236,10 +1236,10 @@ mod tests {
         );
     }
 
-    /// `control_level` with each control's whole property set given as `(key, value)` pairs.
     /// A control marker's name, its properties as `(key, value)` pairs, and where it stands.
     type PlacedControl<'a> = (&'a str, &'a [(&'a str, &'a str)], Vec3);
 
+    /// `control_level` with each control's whole property set given as `(key, value)` pairs.
     fn give_level(controls: &[PlacedControl]) -> Level {
         let mut level = control_level(&[]);
         for &(name, properties, at) in controls {
