@@ -56,9 +56,8 @@ ENEMY_SPAWNS = [(-14.0, 15.0), (14.0, 16.0), (0.0, 19.0)]
 WAYPOINTS = [(-12.0, -10.0), (12.0, -10.0), (10.0, 4.0), (0.0, 8.0), (-10.0, 2.0)]
 
 # Usable posts: (x, z, extras). The first is 1.5 m beside the player spawn: in reach at once,
-# clear of the spawn's capsule. The next three are the equipment table, a row of spawners along
-# the south wall behind the spawn (a rifle magazine, a box of ball rounds, a box of
-# armor-piercing rounds, one each); the row of posts is the table.
+# clear of the spawn's capsule. The next three are the equipment table: spawners along the south
+# wall behind the spawn (a rifle magazine, a box of ball rounds, a box of armor-piercing rounds).
 CONTROLS = [
     (1.5, -17.0, {"action": "next_wave"}),
     (3.0, -19.0, {"action": "give", "item": "mag_rifle", "count": "1"}),
