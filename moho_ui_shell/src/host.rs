@@ -2,7 +2,7 @@
 //! the screen text and images a game queues.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
@@ -17,6 +17,8 @@ use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
 use crate::text::{self, ScreenText, ScreenTextError};
 
+/// How soon after one left press another counts as a double-click (egui's window).
+const DOUBLE_PRESS_WINDOW: Duration = Duration::from_millis(300);
 /// Rows one notch of a line-delta wheel scrolls.
 const WHEEL_LINE_ROWS: f32 = 3.0;
 /// Pixel-delta wheel distance that scrolls one row, in logical points.
@@ -39,8 +41,8 @@ pub struct UiShell<G, A> {
 }
 
 /// Whether a left press at `now` is the second of a double-click, given the press before it.
-fn is_double_press(_previous: Option<Instant>, _now: Instant) -> bool {
-    false
+fn is_double_press(previous: Option<Instant>, now: Instant) -> bool {
+    previous.is_some_and(|previous| now.saturating_duration_since(previous) < DOUBLE_PRESS_WINDOW)
 }
 
 impl<G, A> std::fmt::Debug for UiShell<G, A> {
@@ -235,6 +237,9 @@ impl<G, A: Clone> UiShell<G, A> {
             let double = is_double_press(self.last_press, now);
             self.last_press = Some(now);
             self.menu.click_with(self.cursor, size, double);
+        } else if input == Input::Mouse(MouseButton::Left) && !pressed {
+            let size = self.window_points();
+            self.menu.left_release(self.cursor, size);
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {
             let size = self.window_points();
             self.menu.right_click(self.cursor, size);

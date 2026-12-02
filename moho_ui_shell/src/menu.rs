@@ -1180,16 +1180,13 @@ impl<A: Clone> MenuStack<A> {
     /// columns (stopping at the ends) or step a settings row; a non-repeat Enter press acts on
     /// the focused column (toggle details, start a capture, step a picker, report the other
     /// mode) or chooses the focused item (flipping or cycling a settings row);
-    /// a non-repeat Escape press chooses the top screen's back action, if any. Releasing the
-    /// left mouse button ends a slider drag; other releases and inputs do nothing.
+    /// a non-repeat Escape press chooses the top screen's back action, if any. Releases do
+    /// nothing here; the left button's goes to [`MenuStack::left_release`].
     pub fn on_key(&mut self, input: Input, pressed: bool, repeat: bool) {
         let Some(layer) = self.screens.last_mut() else {
             return;
         };
         if !pressed {
-            if input == Input::Mouse(MouseButton::Left) {
-                self.dragging = None;
-            }
             return;
         }
         let open = match layer {
