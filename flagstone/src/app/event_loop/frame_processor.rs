@@ -77,6 +77,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +89,103 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// Runs the unpossessed pawn's job for one tick: reads its pose from the physics character,
+    /// asks the job what to do and applies it through the character controller and the same
+    /// mining action a possessed pawn uses. An idle pawn is not moved at all.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        use flagstone_game::jobs::{self, Job, JobAction, Pose};
+
+        let Some(state) = app
+            .physics
+            .player
+            .zip(app.physics.world.as_ref())
+            .and_then(|(handle, world)| world.character(handle))
+        else {
+            return;
+        };
+        let Some(grid) = app
+            .light_system
+            .as_ref()
+            .map(flagstone_voxel::LightSystem::grid)
+        else {
+            return;
+        };
+        let pose = Pose {
+            feet: state.position - glam::Vec3::Y * jobs::EYE_HEIGHT,
+            yaw: state.yaw,
+        };
+
+        let action = jobs::step(
+            flagstone_game::selection::PLAYER_PAWN,
+            &mut app.pawn,
+            pose,
+            &mut app.colony.marks,
+            grid,
+        );
+        match action {
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = jobs::steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                if let Some(moved) =
+                    app.physics
+                        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                {
+                    if moved.grounded
+                        && let (Some(world), Some(handle)) =
+                            (app.physics.world.as_mut(), app.physics.player)
+                    {
+                        // A pawn on its feet climbs by the ground under it, not by a velocity
+                        // carried up a slope: that would launch it off the top of a rise.
+                        world
+                            .queue_effect(
+                                handle,
+                                moho_physics::CharacterEffect::SetVelocity(glam::Vec3::new(
+                                    moved.velocity.x,
+                                    0.0,
+                                    moved.velocity.z,
+                                )),
+                            )
+                            .expect("the player handle belongs to the current world");
+                    }
+                    app.simulation
+                        .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+                }
+            }
+            JobAction::Dig { block, aim } => {
+                let eye = pose.eye();
+                let Some(light_system) = app.light_system.as_mut() else {
+                    return;
+                };
+                let outcome = app.pawn.dig(
+                    light_system.grid_mut(),
+                    eye,
+                    (aim - eye).normalize_or_zero(),
+                    flagstone_game::pawn::MINE_REACH,
+                );
+                if let Job::Mine { mark, .. } = &app.pawn.job {
+                    app.colony.marks.release(*mark);
+                }
+                app.pawn.job = Job::Idle;
+                match outcome {
+                    Some(outcome) => {
+                        if let Some(yield_) = outcome.yield_ {
+                            app.colony.stock.add(yield_.resource_id, yield_.amount);
+                        }
+                        crate::app::event_loop::event_processor::publish_pawn_dig(app, &outcome);
+                    }
+                    None => {
+                        tracing::debug!(?block, "Pawn dig found nothing solid in reach");
+                    }
+                }
+            }
+        }
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -410,6 +510,9 @@ impl FrameProcessor {
                         .collect(),
                 });
 
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
+
         let data = flagstone_ui::overlays::HudData {
             player_position: [pos.x, pos.y, pos.z],
             chunk_position: chunk_pos,
@@ -436,7 +539,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {

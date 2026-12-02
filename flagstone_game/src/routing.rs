@@ -1,6 +1,9 @@
 //! Routing a pawn over the voxel ground: which cells it can stand on and the cheapest way
 //! between them.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -10,12 +13,13 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 /// Whether a pawn can stand with its feet in `cell`: ground below and the capsule's height
 /// of air, three cells, from the feet up.
 pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
-    todo!("standable {cell} in {grid:p}")
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..3).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell holding a pawn's feet at `feet`.
 pub fn feet_cell(feet: Vec3) -> BlockPos {
-    todo!("feet cell of {feet}")
+    feet.floor().as_ivec3()
 }
 
 /// The cells a pawn walks through from `start` to the nearest cell `is_goal` accepts,
@@ -33,10 +37,65 @@ pub fn route(
     toward: BlockPos,
     budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!(
-        "route {start} to {toward} in {grid:p} within {budget}, goal {}",
-        is_goal(start)
-    )
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    let heuristic = |cell: BlockPos| {
+        let to = (cell - toward).abs();
+        to.x + to.z
+    };
+
+    // Entries are (f, g, node index): the smallest pops first, so ties break by lower g and
+    // then by the order the nodes were found in.
+    let mut open = BinaryHeap::new();
+    let mut nodes: Vec<(BlockPos, Option<usize>)> = vec![(start, None)];
+    let mut best_g = HashMap::from([(start, 0)]);
+    open.push(Reverse((heuristic(start), 0, 0usize)));
+    let mut expanded = 0;
+
+    while let Some(Reverse((_, g, index))) = open.pop() {
+        let (cell, _) = nodes[index];
+        if best_g.get(&cell).is_some_and(|&best| best < g) {
+            continue;
+        }
+        if is_goal(cell) {
+            let mut cells = Vec::new();
+            let mut at = index;
+            while let (cell, Some(parent)) = nodes[at] {
+                cells.push(cell);
+                at = parent;
+            }
+            cells.reverse();
+            return Some(cells);
+        }
+        if expanded >= budget {
+            return None;
+        }
+        expanded += 1;
+
+        for step in [BlockPos::X, BlockPos::NEG_X, BlockPos::Z, BlockPos::NEG_Z] {
+            let level = cell + step;
+            let next = if standable(grid, level) {
+                level
+            } else if standable(grid, level + BlockPos::Y)
+                && !grid.is_solid_at(cell + BlockPos::Y * 3)
+            {
+                level + BlockPos::Y
+            } else if standable(grid, level - BlockPos::Y) {
+                level - BlockPos::Y
+            } else {
+                continue;
+            };
+            let next_g = g + 1;
+            if best_g.get(&next).is_some_and(|&best| best <= next_g) {
+                continue;
+            }
+            best_g.insert(next, next_g);
+            nodes.push((next, Some(index)));
+            open.push(Reverse((next_g + heuristic(next), next_g, nodes.len() - 1)));
+        }
+    }
+    None
 }
 
 #[cfg(test)]

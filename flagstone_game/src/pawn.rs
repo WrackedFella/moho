@@ -40,6 +40,9 @@ pub struct Pawn {
     pub pickups: PickupFeed,
     /// What the pawn is doing when nobody possesses it.
     pub job: Job,
+    /// Where in the candidate marks an idle pawn's search resumes, so marks it cannot route to
+    /// do not starve the ones behind them across ticks.
+    search_from: usize,
 }
 
 impl Default for Pawn {
@@ -50,6 +53,7 @@ impl Default for Pawn {
             selected_slot: TOOL_SLOT,
             pickups: PickupFeed::default(),
             job: Job::Idle,
+            search_from: 0,
         }
     }
 }
@@ -70,6 +74,15 @@ pub struct MineOutcome {
 }
 
 impl Pawn {
+    /// Where an idle pawn's search for a mark resumes; `0` starts from the nearest.
+    pub(crate) fn search_from(&self) -> usize {
+        self.search_from
+    }
+
+    pub(crate) fn resume_search_from(&mut self, index: usize) {
+        self.search_from = index;
+    }
+
     pub fn deposit(&mut self, yield_: ResourceYield) {
         self.inventory.add(yield_.resource_id, yield_.amount);
         self.pickups.push(yield_);
@@ -100,7 +113,28 @@ impl Pawn {
         dir: Vec3,
         reach: f32,
     ) -> Option<MineOutcome> {
-        todo!("dig {grid:p} from {origin} along {dir} within {reach}")
+        self.equipped_tool?;
+
+        // Aims at the rendered isosurface, not the raw voxel cubes — see
+        // `raycast_surface`'s docs for why the cube-stepping raycast misses
+        // most of what the player can actually see.
+        let hit = raycast::raycast_surface(grid, origin, dir, reach)?;
+        // material_at is guaranteed Some here — raycast only stops on solid voxels.
+        let old_material_id = grid.material_at(hit.block_pos)?;
+        let yield_ = grid
+            .resource_at(hit.block_pos)
+            .map(|resource_id| ResourceYield {
+                resource_id,
+                amount: 1,
+            });
+        grid.mutator().remove(hit.block_pos);
+
+        Some(MineOutcome {
+            block_pos: hit.block_pos,
+            old_material_id,
+            distance: hit.distance,
+            yield_,
+        })
     }
 
     /// Raycast from `origin` along `dir`, break the first solid voxel within
@@ -118,32 +152,11 @@ impl Pawn {
         dir: Vec3,
         max_distance: f32,
     ) -> Option<MineOutcome> {
-        self.equipped_tool?;
-
-        // Aims at the rendered isosurface, not the raw voxel cubes — see
-        // `raycast_surface`'s docs for why the cube-stepping raycast misses
-        // most of what the player can actually see.
-        let hit = raycast::raycast_surface(grid, origin, dir, max_distance)?;
-        // material_at is guaranteed Some here — raycast only stops on solid voxels.
-        let old_material_id = grid.material_at(hit.block_pos)?;
-        let resource_id = grid.resource_at(hit.block_pos);
-        grid.mutator().remove(hit.block_pos);
-
-        let yield_ = resource_id.map(|resource_id| {
-            let yield_ = ResourceYield {
-                resource_id,
-                amount: 1,
-            };
+        let outcome = self.dig(grid, origin, dir, max_distance)?;
+        if let Some(yield_) = outcome.yield_ {
             self.deposit(yield_);
-            yield_
-        });
-
-        Some(MineOutcome {
-            block_pos: hit.block_pos,
-            old_material_id,
-            distance: hit.distance,
-            yield_,
-        })
+        }
+        Some(outcome)
     }
 }
 

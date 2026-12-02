@@ -8,6 +8,7 @@
 
 use crate::input_event::InputEvent;
 use crate::{App, RenderRequest};
+use flagstone_game::pawn::MINE_REACH;
 use flagstone_voxel::{BlockChangeReason, CRYSTAL_MATERIAL_ID, VoxelChunk, WorldEvent};
 use moho_core::events::{AudioEvent, GraphicsEvent, UiEvent};
 use moho_render_api::{Marker, MarkerId};
@@ -17,11 +18,42 @@ use std::collections::HashSet;
 const PICKUP_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pickup.wav");
 const PICKUP_VOLUME: f32 = 0.6;
 
+/// Cue played where a pawn's job digs a marked block.
+const DIG_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dig.wav");
+const DIG_VOLUME: f32 = 0.6;
+
 /// Publishes what a pawn's dig of `outcome.block_pos` changed: the block's removal, the chunks
 /// that remesh for it, and the dig cue at the block's centre. Shares its removal publishing
 /// with the player's mine handler.
-pub(crate) fn publish_pawn_dig(_app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
-    todo!("publish the dig of {}", outcome.block_pos)
+pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
+    let chunk_size = app
+        .light_system
+        .as_ref()
+        .expect("a pawn digs only blocks of the light system's grid")
+        .grid()
+        .chunk_size();
+    publish_removal(app, outcome, chunk_size);
+    app.event_bus.publish(AudioEvent::PlaySoundAt {
+        path: DIG_SOUND.to_string(),
+        volume: DIG_VOLUME,
+        position: outcome.block_pos.as_vec3() + glam::Vec3::splat(0.5),
+    });
+}
+
+/// Publishes the removal of the block `outcome` names and the chunks that remesh for it.
+fn publish_removal(app: &App, outcome: &flagstone_game::pawn::MineOutcome, chunk_size: i32) {
+    app.event_bus.publish(WorldEvent::BlockRemoved {
+        position: outcome.block_pos,
+        old_material_id: outcome.old_material_id,
+        reason: BlockChangeReason::Player,
+    });
+    for chunk_pos in flagstone_voxel::chunks_meshed_from(outcome.block_pos, chunk_size) {
+        app.event_bus.publish(WorldEvent::ChunkMeshDirty {
+            chunk_pos,
+            terrain_dirty: true,
+            structure_dirty: true,
+        });
+    }
 }
 
 // ── Spawn / interaction constants ──────────────────────────────────────
@@ -29,10 +61,6 @@ const MOUSE_WHEEL_ZOOM_FACTOR: f32 = 0.5;
 const SPAWN_RAYCAST_MAX_DISTANCE: f32 = 100.0;
 const SPAWN_NORMAL_OFFSET: f32 = 0.5;
 const SPAWN_FALLBACK_DISTANCE: f32 = 5.0;
-/// Maximum reach for the player's direct mining action — shorter than
-/// `SPAWN_RAYCAST_MAX_DISTANCE`, which is a debug-console placement aid, not
-/// a gameplay reach limit.
-const MINE_MAX_DISTANCE: f32 = 8.0;
 const DEFAULT_POINT_LIGHT_INTENSITY: f32 = 5.0;
 const DEFAULT_POINT_LIGHT_RANGE: f32 = 20.0;
 /// Console markers' colour: translucent amber, linear RGBA with straight alpha.
@@ -240,29 +268,16 @@ impl EventProcessor {
         };
         let grid = light_system.grid_mut();
 
-        let Some(outcome) = app.pawn.mine(grid, camera_pos, forward, MINE_MAX_DISTANCE) else {
+        let Some(outcome) = app.pawn.mine(grid, camera_pos, forward, MINE_REACH) else {
             tracing::debug!(
-                distance = MINE_MAX_DISTANCE,
+                distance = MINE_REACH,
                 "Mine attempt found nothing solid within range"
             );
             return;
         };
 
-        let dirty_chunks: Vec<_> =
-            flagstone_voxel::chunks_meshed_from(outcome.block_pos, grid.chunk_size()).collect();
-
-        app.event_bus.publish(WorldEvent::BlockRemoved {
-            position: outcome.block_pos,
-            old_material_id: outcome.old_material_id,
-            reason: BlockChangeReason::Player,
-        });
-        for chunk_pos in dirty_chunks {
-            app.event_bus.publish(WorldEvent::ChunkMeshDirty {
-                chunk_pos,
-                terrain_dirty: true,
-                structure_dirty: true,
-            });
-        }
+        let chunk_size = grid.chunk_size();
+        publish_removal(app, &outcome, chunk_size);
 
         if let Some(y) = outcome.yield_ {
             app.event_bus.publish(AudioEvent::PlaySound {
@@ -1745,6 +1760,10 @@ mod tests {
         cues: Vec<(String, f32, glam::Vec3)>,
     }
 
+    fn take<T>(shared: std::sync::Arc<std::sync::Mutex<Vec<T>>>) -> Vec<T> {
+        std::mem::take(&mut *shared.lock().unwrap())
+    }
+
     fn publish_a_pawn_dig(resource: Option<u32>) -> Published {
         let app = &mut App::headless();
         let block_pos = flagstone_voxel::BlockPos::new(4, 70, 3);
@@ -1793,9 +1812,6 @@ mod tests {
         publish_pawn_dig(app, &outcome);
         app.event_bus.process_deferred();
 
-        fn take<T>(shared: std::sync::Arc<std::sync::Mutex<Vec<T>>>) -> Vec<T> {
-            std::mem::take(&mut *shared.lock().unwrap())
-        }
         Published {
             removed: take(removed),
             dirty: take(dirty),
@@ -1811,8 +1827,8 @@ mod tests {
         assert_eq!(published.removed, [(block, 1)]);
         let mut expected: Vec<_> = flagstone_voxel::chunks_meshed_from(block, 16).collect();
         let mut dirty = published.dirty.clone();
-        expected.sort_by_key(|c| c.to_array());
-        dirty.sort_by_key(|c| c.to_array());
+        expected.sort_by_key(glam::IVec3::to_array);
+        dirty.sort_by_key(glam::IVec3::to_array);
         assert!(!expected.is_empty());
         assert_eq!(dirty, expected, "every chunk the removal remeshes");
         assert_eq!(published.cues.len(), 1, "one cue: {:?}", published.cues);
