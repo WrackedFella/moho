@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
-use glam::{Affine3A, Mat3A, Mat4, Quat};
+use glam::{Affine3A, Mat3A, Mat4, Quat, Vec3};
 use moho_render_api::{MaterialGpu, MaterialKey, RenderMaterial, Rgba8Image, WorldMesh};
 
 use crate::anim::{Clip, Pose, Region};
@@ -386,17 +386,40 @@ impl Model {
         base: (usize, f32),
         action: Option<((usize, f32), Region)>,
     ) -> Vec<Affine3A> {
+        self.locals_over(|| self.locals_of(base.0, base.1), action)
+    }
+
+    /// The locals of [`crate::anim::Animator::steady_pose`]: as [`Model::locals`], with the
+    /// base clip `base` replaced by its average.
+    ///
+    /// # Panics
+    /// As [`Model::layered_pose`].
+    pub(crate) fn steady_locals(
+        &self,
+        base: usize,
+        action: Option<((usize, f32), Region)>,
+    ) -> Vec<Affine3A> {
+        self.locals_over(|| self.mean_locals_of(base), action)
+    }
+
+    /// `base` (built only when the action does not replace the whole body) with `action`
+    /// over its region.
+    fn locals_over(
+        &self,
+        base: impl FnOnce() -> Vec<Affine3A>,
+        action: Option<((usize, f32), Region)>,
+    ) -> Vec<Affine3A> {
         match action {
-            None => self.locals_of(base.0, base.1),
+            None => base(),
             Some((action, Region::Whole)) => self.locals_of(action.0, action.1),
-            Some((action, Region::From(from))) => self.layered_locals(base, action, from),
+            Some((action, Region::From(from))) => self.layered_locals(base(), action, from),
         }
     }
 
-    /// The locals of [`Model::layered_pose`].
+    /// The locals of [`Model::layered_pose`], over the base's `locals`.
     fn layered_locals(
         &self,
-        base: (usize, f32),
+        mut locals: Vec<Affine3A>,
         action: (usize, f32),
         from: usize,
     ) -> Vec<Affine3A> {
@@ -405,7 +428,6 @@ impl Model {
             "layered_pose: from {from} is not a node (count {})",
             self.nodes.len()
         );
-        let mut locals = self.locals_of(base.0, base.1);
         let action_locals = self.locals_of(action.0, action.1);
         let mut in_region = vec![false; self.nodes.len()];
         for (index, node) in self.nodes.iter().enumerate() {
@@ -420,7 +442,16 @@ impl Model {
     /// Each node's local at `time` of `clip`: nodes no channel targets keep `local` exactly,
     /// targeted nodes replace the animated properties of their decomposed `local`.
     fn locals_of(&self, clip: usize, time: f32) -> Vec<Affine3A> {
-        let animated = self.clips[clip].locals_at(&self.nodes, time);
+        self.affines(self.clips[clip].locals_at(&self.nodes, time))
+    }
+
+    /// As `locals_of`, with each channel's average over the clip's loop in place of its sample.
+    pub(crate) fn mean_locals_of(&self, clip: usize) -> Vec<Affine3A> {
+        self.affines(self.clips[clip].mean_locals(&self.nodes))
+    }
+
+    /// Each node's local: the animated decomposition where there is one, else its `local`.
+    fn affines(&self, animated: Vec<Option<(Vec3, Quat, Vec3)>>) -> Vec<Affine3A> {
         self.nodes
             .iter()
             .zip(animated)

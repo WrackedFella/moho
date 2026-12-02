@@ -138,6 +138,19 @@ fn nearest_waypoint(spawn: Vec3, route: &[Vec3]) -> (usize, f32) {
     (index, atan2(waypoint.x - spawn.x, waypoint.z - spawn.z))
 }
 
+/// Whether a path from `from` ends within `arrive_radius` of `point`.
+fn path_reaches(
+    nav: &NavMesh,
+    world: &PhysicsWorld,
+    arrive_radius: f32,
+    from: Vec3,
+    point: Vec3,
+) -> bool {
+    nav.path(from, cover::floor_below(world, point))
+        .and_then(|path| path.last().copied())
+        .is_some_and(|end| flat_distance(end, point) <= arrive_radius)
+}
+
 /// Radius of the shipped body's capsule, in metres; two shipped bodies touch at twice this.
 pub const CAPSULE_RADIUS: f32 = SHIPPED_BODY.standing.hull.radius;
 
@@ -1198,6 +1211,11 @@ impl SearchlightSim {
             .map(|body| body.animator.pose(&body.model))
     }
 
+    /// The physics world, read-only, for a camera that probes it.
+    pub fn world(&self) -> &PhysicsWorld {
+        &self.world
+    }
+
     /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
     /// no player body.
     pub fn player_animator(&self) -> Option<&Animator> {
@@ -1497,6 +1515,11 @@ impl SearchlightSim {
                 .get(number)
                 .is_some_and(|dead| self.within_search_reach(eye, dead.point))
         })
+    }
+
+    /// Whether a body screen is open on a body that lies beyond the search reach.
+    pub fn looted_out_of_reach(&self) -> bool {
+        self.looting().is_some() && self.looted_in_reach().is_none()
     }
 
     /// Moves one item for the player, the body being looted taking part only while it lies
@@ -1937,14 +1960,26 @@ impl SearchlightSim {
                     .filter(|&(other, _)| other != index)
                     .filter_map(|(_, claim)| *claim)
                     .collect();
+                let seeker = cover::Seeker {
+                    from: state.position,
+                    threat,
+                    enemy_eye: eye_height,
+                };
                 cover::offer(
                     &self.world,
                     &self.covers,
                     &taken,
-                    state.position,
-                    threat,
-                    eye_height,
+                    seeker,
                     &tuning,
+                    |point| {
+                        path_reaches(
+                            nav,
+                            &self.world,
+                            tuning.arrive_radius,
+                            state.position,
+                            point,
+                        )
+                    },
                 )
             });
             let percept = Percept {
@@ -3111,10 +3146,13 @@ impl SearchlightSim {
 
     /// Whether a path from `from` ends within the arrive radius of `point`.
     fn reaches(&self, from: Vec3, point: Vec3) -> bool {
-        self.nav
-            .path(from, cover::floor_below(&self.world, point))
-            .and_then(|path| path.last().copied())
-            .is_some_and(|end| flat_distance(end, point) <= self.enemy.arrive_radius)
+        path_reaches(
+            &self.nav,
+            &self.world,
+            self.enemy.arrive_radius,
+            from,
+            point,
+        )
     }
 
     /// Enemy spawn markers, ascending, with no living character within two capsule radii.
@@ -8565,6 +8603,27 @@ mod tests {
     }
 
     #[test]
+    fn looted_out_of_reach_is_true_only_while_a_body_screen_is_open_beyond_reach() {
+        let mut in_reach = looting_sim(loot_config(two_magazines()));
+        let mut closed = looting_sim(loot_config(two_magazines()));
+        let mut beyond = looting_sim(loot_config(two_magazines()));
+        let before_any_search = sim_with_a_body(loot_config(two_magazines()), &[]);
+        in_reach.tick(&idle(), DT);
+        closed.tick(&asking(InventoryCommand::Close), DT);
+        for _ in 0..90 {
+            closed.tick(&backing_away(), DT);
+            beyond.tick(&backing_away(), DT);
+        }
+
+        assert_eq!(beyond.looting(), Some(0), "the screen stays open");
+        assert_eq!(closed.looting(), None);
+        assert!(!in_reach.looted_out_of_reach(), "open and in reach");
+        assert!(!before_any_search.looted_out_of_reach(), "no screen yet");
+        assert!(!closed.looted_out_of_reach(), "closed, then out of reach");
+        assert!(beyond.looted_out_of_reach(), "open and out of reach");
+    }
+
+    #[test]
     fn close_ends_the_looting() {
         let mut sim = looting_sim(loot_config(two_magazines()));
         let (loadout, body) = (sim.loadout().clone(), sim.bodies()[&0].clone());
@@ -12694,6 +12753,18 @@ mod tests {
             },
         )
         .map(|strike| strike.tag)
+    }
+
+    #[test]
+    fn a_ray_down_between_the_lying_legs_meets_no_torso() {
+        let sim = prone_on(flat_floor());
+
+        let struck = struck_from_above(&sim, Vec3::new(0.0, 0.0, -0.2));
+
+        assert!(
+            !matches!(struck, Some(SurfaceTag::Player(_))),
+            "the gap between the lying legs: {struck:?}"
+        );
     }
 
     #[test]
@@ -17473,6 +17544,125 @@ mod enemy_tests {
         assert!(
             horizontal(at, SHIELDED) < 1.0,
             "not at the shielded point: {at:?}"
+        );
+    }
+
+    /// A low wall between the enemy at `ENEMY_SPAWN` and `COVER_BEHIND_WALL`, wide enough that
+    /// a straight run to the cover meets it.
+    const COVER_WALL: (Vec3, Vec3) = (Vec3::new(-3.0, 0.0, 13.0), Vec3::new(3.0, 1.2, 13.4));
+    const COVER_BEHIND_WALL: Vec3 = Vec3::new(0.0, 0.0, 16.0);
+
+    fn walled_cover_sim() -> SearchlightSim {
+        let arena = with_covers(duel(&[COVER_WALL]), &[COVER_BEHIND_WALL]);
+        SearchlightSim::start(arena, cover_config())
+    }
+
+    /// Horizontal distance from `at` to the wall's footprint.
+    fn distance_to_wall(at: Vec3) -> f32 {
+        let (min, max) = COVER_WALL;
+        let dx = (min.x - at.x).max(at.x - max.x).max(0.0);
+        let dz = (min.z - at.z).max(at.z - max.z).max(0.0);
+        dx.hypot(dz)
+    }
+
+    /// The enemy's position after each of `ticks` ticks, the player firing on the first.
+    fn enemy_track(sim: &mut SearchlightSim, ticks: usize) -> Vec<Vec3> {
+        script(ticks, &[0])
+            .iter()
+            .map(|command| {
+                sim.tick(command, DT);
+                sim.drain_feedback();
+                enemy_at(sim, 0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_enemy_hit_behind_a_wall_walks_around_it_to_cover() {
+        let mut sim = walled_cover_sim();
+        let cover_ticks = sim.enemy.cover_ticks as usize;
+
+        let track = enemy_track(&mut sim, cover_ticks);
+
+        let last = *track.last().expect("the track has a tick");
+        assert!(
+            horizontal(last, COVER_BEHIND_WALL) < 1.0,
+            "not at the cover point: {last:?}"
+        );
+        let pressed = track
+            .iter()
+            .map(|&at| distance_to_wall(at) <= CAPSULE_RADIUS + 0.02)
+            .fold((0_u32, 0_u32), |(run, longest), pressed| {
+                let run = if pressed { run + 1 } else { 0 };
+                (run, longest.max(run))
+            })
+            .1;
+        assert!(
+            pressed <= 1,
+            "the enemy stood against the wall for {pressed} ticks"
+        );
+    }
+
+    #[test]
+    fn cover_inside_a_closed_box_is_never_offered() {
+        let pen_point = Vec3::new(8.0, 0.0, 14.0);
+        let pen = [
+            (Vec3::new(6.0, 0.0, 12.0), Vec3::new(10.0, 1.2, 12.4)),
+            (Vec3::new(6.0, 0.0, 15.6), Vec3::new(10.0, 1.2, 16.0)),
+            (Vec3::new(6.0, 0.0, 12.0), Vec3::new(6.4, 1.2, 16.0)),
+            (Vec3::new(9.6, 0.0, 12.0), Vec3::new(10.0, 1.2, 16.0)),
+        ];
+        let arena = with_covers(duel(&pen), &[pen_point]);
+        let mut sim = SearchlightSim::start(arena, cover_config());
+
+        let track = enemy_track(&mut sim, 300);
+
+        let last = *track.last().expect("the track has a tick");
+        assert!(
+            horizontal(last, ENEMY_SPAWN) < 1.0,
+            "the enemy left its spot for the sealed pen: {last:?}"
+        );
+    }
+
+    #[test]
+    fn an_enemy_skips_a_nearer_sealed_pen_for_a_reachable_cover_point() {
+        let pen_point = Vec3::new(8.0, 0.0, 14.0);
+        let open_point = Vec3::new(-12.0, 0.0, 14.0);
+        let boxes = [
+            (Vec3::new(6.0, 0.0, 12.0), Vec3::new(10.0, 1.2, 12.4)),
+            (Vec3::new(6.0, 0.0, 15.6), Vec3::new(10.0, 1.2, 16.0)),
+            (Vec3::new(6.0, 0.0, 12.0), Vec3::new(6.4, 1.2, 16.0)),
+            (Vec3::new(9.6, 0.0, 12.0), Vec3::new(10.0, 1.2, 16.0)),
+            (Vec3::new(-15.0, 0.0, 12.6), Vec3::new(-9.0, 1.2, 13.0)),
+        ];
+        let arena = with_covers(duel(&boxes), &[pen_point, open_point]);
+        let mut sim = SearchlightSim::start(arena, cover_config());
+        let cover_ticks = sim.enemy.cover_ticks as usize;
+        let arrive = sim.enemy.arrive_radius;
+
+        let track = enemy_track(&mut sim, cover_ticks);
+
+        let last = *track.last().expect("the track has a tick");
+        assert!(
+            horizontal(last, open_point) <= arrive,
+            "not at the reachable point: {last:?}"
+        );
+    }
+
+    #[test]
+    fn two_runs_send_the_enemy_the_same_way_to_the_same_cover() {
+        let mut first = walled_cover_sim();
+        let mut second = walled_cover_sim();
+        let cover_ticks = first.enemy.cover_ticks as usize;
+
+        let one = enemy_track(&mut first, cover_ticks);
+        let other = enemy_track(&mut second, cover_ticks);
+
+        assert_eq!(one, other);
+        let last = *one.last().expect("the track has a tick");
+        assert!(
+            horizontal(last, COVER_BEHIND_WALL) < 1.0,
+            "not at the cover point: {last:?}"
         );
     }
 

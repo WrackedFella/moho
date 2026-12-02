@@ -1,3 +1,0 @@
-## wiki/searchlight/game-design-document.md
-Section: 3.3 Micro loop (moment to moment), the **Movement** bullet
-- **Movement:** grounded and weighty. The default pace is a **jog**, 6.0 m/s (data); **sprint** is the **run**, 7.5 m/s, and costs stamina, so crossing open ground takes time and a sprint is a choice. Jog / sprint / crouch / prone, with lean as the peek in every stance. Stance changes take a fixed time per step and pass through crouch (modifiers from stats or items are a later revisit); prone crawls, cannot sprint or jump and turns slowly. Stamina limits sprint; carry weight limits stamina; lean, load and wounds scale the jog pace, and the movement spread reads at the jog pace. No slide, no double jump, no mantle in Phase 1.

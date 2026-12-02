@@ -17,7 +17,8 @@ The output directory defaults to characters/mannequin/ beside tools/. Outputs:
 1.8 m tall, +Y up, facing +Z (the character's left is +X), origin on the floor between the feet.
 Bones have identity rest rotations, so a clip's rotation is the bone's bend from standing.
 Both bodies carry the named points `hold_r` and `hold_l`: empty children of `hand_r` and
-`hand_l` at the joint, where a held weapon's grip goes.
+`hand_l`, where a held weapon's grips go. `hold_r` is at the joint; `hold_l` is ahead of it,
+where the rifle's handguard is (see HOLD_L).
 """
 
 from __future__ import annotations
@@ -154,10 +155,14 @@ def arm_to(side, hand_target, pole, spine_rot=IDENTITY, root=(0.0, 0.0, 0.0), pe
     }
 
 
-# Wrist positions holding the rifle at the ready, model space when standing. GRIP_L is the
-# rifle's grip_l point when its grip_r sits at GRIP_R (see rifle.py).
+# Wrist positions holding the rifle at the ready, model space when standing. The left wrist
+# cannot reach the rifle's grip_l (0.57 m of arm, the grip 0.70 m from the shoulder), so the
+# left hand holds it with `hold_l` ahead of the wrist by HOLD_L, which puts `hold_l` on the
+# rifle's grip_l when grip_r sits at GRIP_R (make_weapons.py: grip_l at RIFLE_GRIP_L).
 GRIP_R = (-0.04, 1.47, 0.257)
 GRIP_L = (-0.04, 1.40, 0.47)
+RIFLE_GRIP_L = (0.0, -0.02, 0.40)
+HOLD_L = sub(add(GRIP_R, RIFLE_GRIP_L), GRIP_L)
 
 
 def hold_rifle(spine_deg=0.0, root=(0.0, 0.0, 0.0)):
@@ -261,8 +266,8 @@ def character(scene_name, skip=()):
         joints[name] = doc.node(name, joints[parent] if parent else root, translation=offset)
     # Where a held weapon's grip sits: the hands keep the model's orientation, so a grip placed
     # here points its barrel +Z with its top +Y.
-    for side in ("r", "l"):
-        doc.node(f"hold_{side}", joints[f"hand_{side}"])
+    doc.node("hold_r", joints["hand_r"])
+    doc.node("hold_l", joints["hand_l"], translation=HOLD_L)
     materials = {m: doc.material(m, COLOURS[m]) for m in COLOURS}
     parts = bone_geometry(skip)
     mesh = doc.mesh(f"{scene_name}_body", [(geo, materials[m]) for m, geo in sorted(parts.items())], skinned=True)

@@ -29,6 +29,29 @@ impl Eye {
         );
         root.transform_point3(Vec3::from(nodes[self.pivot].translation)) + view * self.offset
     }
+
+    /// The drawn eye: `steady` plus `share` of the way to `posed`, where `steady` is read from
+    /// [`crate::anim::Animator::steady_pose`] and `posed` from its `pose`, both on the frame's
+    /// view. `share` is clamped to `[0, 1]`: exactly `steady` at 0, exactly `posed` at 1.
+    ///
+    /// Presentation calls this; the sim reads the steady eye and never a share.
+    ///
+    /// # Panics
+    /// In debug builds, when `share` or a component of `steady` or `posed` is not finite.
+    pub fn bobbed(steady: Vec3, posed: Vec3, share: f32) -> Vec3 {
+        debug_assert!(
+            share.is_finite() && steady.is_finite() && posed.is_finite(),
+            "bobbed inputs must be finite, got steady {steady}, posed {posed}, share {share}"
+        );
+        let share = share.clamp(0.0, 1.0);
+        if share == 0.0 {
+            steady
+        } else if share == 1.0 {
+            posed
+        } else {
+            steady + (posed - steady) * share
+        }
+    }
 }
 
 #[cfg(test)]
@@ -103,5 +126,55 @@ mod tests {
         let nodes = [Affine3A::IDENTITY, Affine3A::IDENTITY];
 
         eye.point(&nodes, Affine3A::IDENTITY, Quat::IDENTITY);
+    }
+
+    const STEADY: Vec3 = Vec3::new(1.0, 2.0, 3.0);
+    const POSED: Vec3 = Vec3::new(1.5, 1.0, 3.25);
+
+    #[test]
+    fn bobbed_clamps_share_outside_0_to_1() {
+        for below in [-0.5, -1.0, -1e6] {
+            assert_eq!(Eye::bobbed(STEADY, POSED, below), STEADY, "share {below}");
+        }
+        for above in [1.5, 2.0, 1e6] {
+            assert_eq!(Eye::bobbed(STEADY, POSED, above), POSED, "share {above}");
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "finite")]
+    fn bobbed_with_a_nan_share_panics_in_debug_builds() {
+        Eye::bobbed(STEADY, POSED, f32::NAN);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "finite")]
+    fn bobbed_with_a_non_finite_steady_eye_panics_in_debug_builds() {
+        Eye::bobbed(Vec3::new(f32::NAN, 0.0, 0.0), POSED, 0.5);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "finite")]
+    fn bobbed_with_a_non_finite_posed_eye_panics_in_debug_builds() {
+        Eye::bobbed(STEADY, Vec3::new(0.0, f32::INFINITY, 0.0), 0.5);
+    }
+
+    #[test]
+    fn bobbed_at_a_quarter_share_is_a_quarter_of_the_way_from_steady_to_posed() {
+        let eye = Eye::bobbed(STEADY, POSED, 0.25);
+
+        assert_near(eye, Vec3::new(1.125, 1.75, 3.0625));
+    }
+
+    #[test]
+    fn bobbed_at_the_ends_of_the_range_is_exactly_one_input_even_for_awkward_values() {
+        let steady = Vec3::new(0.1, 1.7, -3.3);
+        let posed = Vec3::new(0.7, 1.9, 2.9);
+
+        assert_eq!(Eye::bobbed(steady, posed, 0.0), steady);
+        assert_eq!(Eye::bobbed(steady, posed, 1.0), posed);
     }
 }
