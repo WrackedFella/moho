@@ -1,7 +1,7 @@
 //! A hand-built humanoid written as glTF from code: the sixteen mannequin bones in a
 //! tree, one extra node (`ik_hand_gun`) under `hand_r`, a skinned triangle over all
 //! sixteen bones with identity inverse binds, and the clips `walk` and `crouch` (plus
-//! `reload`, `idle`, `lean` and `stand` when the spec asks for them, and the sole nodes
+//! `reload`, `idle`, `lean`, `stand` and `step` when the spec asks for them, and the sole nodes
 //! `sole_l` and `sole_r` under the feet).
 //!
 //! Made for this repository from the numbers below; there is no third-party source and
@@ -94,7 +94,16 @@ pub struct HumanoidSpec {
     /// Adds the `stand` clip last: both thighs held turned 0.3 rad so the knees come forward
     /// (+Z), the calves 0.6 rad back and the feet flat, so each leg is bent in the model's YZ plane.
     pub stand: bool,
+    /// Adds the `step` clip last: `pelvis` turns from its rest to 30 degrees right (a rotation
+    /// of -30 degrees about +Y) over `STEP_DURATION`, and nothing else moves.
+    pub step: bool,
 }
+
+/// `step` lasts this many seconds when the spec asks for it.
+pub const STEP_DURATION: f32 = 1.0;
+
+/// How far `step` turns the pelvis to the right, in degrees.
+pub const STEP_TURN_DEGREES: f32 = 30.0;
 
 /// Where each sole node sits relative to its foot node.
 pub const SOLE_OFFSET: Vec3 = Vec3::new(0.0, -0.05, 0.05);
@@ -439,6 +448,20 @@ fn build(spec: &HumanoidSpec) -> (Value, Vec<u8>) {
             "name": "stand",
             "samplers": samplers,
             "channels": channels,
+        }));
+    }
+
+    if spec.step {
+        let times = [0.0, STEP_DURATION];
+        let turned = Quat::from_rotation_y(-STEP_TURN_DEGREES.to_radians());
+        let turns = [Quat::IDENTITY.to_array(), turned.to_array()].concat();
+        let (input, output) = blob.keys(&times, &turns, "VEC4", 4);
+        animations.push(json!({
+            "name": "step",
+            "samplers": [{ "input": input, "output": output, "interpolation": "LINEAR" }],
+            "channels": [
+                { "sampler": 0, "target": { "node": file(PELVIS), "path": "rotation" } },
+            ],
         }));
     }
 

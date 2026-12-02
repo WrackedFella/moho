@@ -220,7 +220,9 @@ pub struct AimLink {
     /// Index into [`Model::nodes`].
     pub node: usize,
     /// The fraction of the pitch this node turns by, relative to its parent.
-    pub share: f32,
+    pub pitch_share: f32,
+    /// The fraction of the yaw this node turns by, relative to its parent.
+    pub yaw_share: f32,
 }
 
 /// A running action: its player and the nodes it poses.
@@ -387,6 +389,7 @@ pub struct Animator {
     action: Option<Action>,
     aim: Vec<AimLink>,
     pitch: f32,
+    yaw: f32,
     feet: Option<Feet>,
     targets: [Option<FootTarget>; 2],
     weight: f32,
@@ -401,6 +404,7 @@ impl Animator {
             action: None,
             aim: Vec::new(),
             pitch: 0.0,
+            yaw: 0.0,
             feet: None,
             targets: [None; 2],
             weight: 0.0,
@@ -519,6 +523,17 @@ impl Animator {
         self.pitch
     }
 
+    /// Hold the aim yaw, in radians, until it is set again. Positive turns the front toward +X.
+    pub fn set_aim_yaw(&mut self, radians: f32) {
+        debug_assert!(radians.is_finite(), "aim yaw must be finite, got {radians}");
+        self.yaw = radians;
+    }
+
+    /// The held aim yaw in radians; 0 until set.
+    pub fn aim_yaw(&self) -> f32 {
+        self.yaw
+    }
+
     /// Drop the action; the pose is the base's from now on.
     pub fn cancel_action(&mut self) {
         self.action = None;
@@ -586,13 +601,18 @@ impl Animator {
     fn aim_turns(&self) -> Vec<(usize, Quat)> {
         let mut turns = Vec::new();
         for link in &self.aim {
-            let angle = -self.pitch * link.share;
+            let angle = -self.pitch * link.pitch_share;
             if angle != 0.0 {
                 turns.push((link.node, Quat::from_rotation_x(angle)));
             }
         }
         turns
     }
+}
+
+/// The twist about model +Y of `clip` relative to `rest`, in radians.
+fn hold_angle(_clip: Quat, _rest: Quat) -> f32 {
+    0.0
 }
 
 /// The index of `model`'s first clip called `name`.
@@ -611,6 +631,7 @@ mod tests {
 
     use super::{
         Animator, Channel, Clip, ClipError, ClipPlayer, Interpolation, Playback, Region, Track,
+        hold_angle,
     };
     use crate::{Model, ModelNode};
 
@@ -1340,6 +1361,29 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn hold_angle_is_the_twist_about_y_and_zero_for_a_half_turn_swing(
+            twist in -2.6_f32..2.6,
+            swing in 0.0_f32..2.2,
+            around in 0.0_f32..std::f32::consts::TAU,
+            rest_axis in prop::array::uniform3(-1.0_f32..1.0),
+            rest_angle in -3.0_f32..3.0,
+        ) {
+            let axis = Vec3::new(around.cos(), 0.0, around.sin());
+            let rest = Quat::from_axis_angle(
+                Vec3::from(rest_axis).try_normalize().unwrap_or(Vec3::Z),
+                rest_angle,
+            );
+            let clip = Quat::from_axis_angle(axis, swing) * Quat::from_rotation_y(twist) * rest;
+
+            let held = hold_angle(clip, rest);
+
+            prop_assert!((held - twist).abs() <= 1e-5, "{held} != {twist}");
+            let half_turn = Quat::from_rotation_x(std::f32::consts::PI);
+            let flipped = hold_angle(half_turn * rest, rest);
+            prop_assert!(flipped.is_finite() && flipped.abs() <= 1e-5, "{flipped}");
+        }
+
         #[test]
         fn ticks_playback_ends_on_the_nth_advance_for_any_n_and_duration(
             n in 1_u32..10_000,

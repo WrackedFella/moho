@@ -575,7 +575,8 @@ fn feet_plant_after_the_aim_pitch() {
         .iter()
         .map(|name| AimLink {
             node: node_named(&model, name),
-            share: 1.0 / 3.0,
+            pitch_share: 1.0 / 3.0,
+            yaw_share: 0.0,
         })
         .collect();
     let unplanted = standing(&model);
@@ -1090,4 +1091,77 @@ fn walking_a_stair_flight_keeps_both_soles_on_the_treads_with_no_knee_pop_or_fli
 
     assert!(jumped > 0, "the walk crosses tread edges");
     assert!(compared > ticks.len() * 9 / 10, "most ticks are compared");
+}
+
+/// The twist about model +Y of `node`'s posed rotation relative to its rest rotation, by
+/// swing-twist about the shortest way round.
+fn twist_from_rest(model: &Model, pose: &Pose, node: usize) -> f32 {
+    let rest = Quat::from_mat3a(&model.nodes()[node].rest.matrix3);
+    let delta = Quat::from_mat3a(&pose.nodes()[node].matrix3) * rest.inverse();
+    let (w, y) = if delta.w < 0.0 {
+        (-delta.w, -delta.y)
+    } else {
+        (delta.w, delta.y)
+    };
+    2.0 * y.atan2(w)
+}
+
+#[test]
+fn planted_soles_stay_on_their_targets_under_a_45_degree_yaw() {
+    let (_dir, model) = load_with(&HumanoidSpec {
+        soles: true,
+        stand: true,
+        extra_spine: 2,
+        ..HumanoidSpec::default()
+    });
+    let feet = feet_for(&model, 0.3);
+    let third = 1.0 / 3.0;
+    let chain: Vec<AimLink> = ["spine_01", "spine_02", "spine_03"]
+        .iter()
+        .map(|name| AimLink {
+            node: node_named(&model, name),
+            pitch_share: third,
+            yaw_share: third,
+        })
+        .collect();
+    let unplanted = standing(&model);
+    let clip = unplanted.pose(&model);
+    let left = origin(&clip, feet.left.sole);
+    let right = origin(&clip, feet.right.sole) - Vec3::new(0.0, 0.2, 0.0);
+    let mut yawing = unplanted.clone();
+    yawing.set_aim_chain(chain);
+    yawing.set_aim_yaw(-45.0_f32.to_radians());
+    let both = planting(
+        &yawing,
+        feet,
+        Some(target(left, Vec3::Y)),
+        Some(target(right, Vec3::Y)),
+        1.0,
+    );
+    let planted_only = planting(
+        &unplanted,
+        feet,
+        Some(target(left, Vec3::Y)),
+        Some(target(right, Vec3::Y)),
+        1.0,
+    );
+
+    let pose = both.pose(&model);
+    let legs = planted_only.pose(&model);
+
+    assert_near(origin(&pose, feet.left.sole), left, "left sole");
+    assert_near(origin(&pose, feet.right.sole), right, "right sole");
+    let spine_03 = node_named(&model, "spine_03");
+    let twist = twist_from_rest(&model, &pose, spine_03);
+    assert!(
+        (twist + 45.0_f32.to_radians()).abs() <= EPSILON,
+        "the chest turned {twist} rad, not 45 degrees right"
+    );
+    for node in [feet.pelvis, feet.left.thigh, feet.left.calf, feet.left.foot] {
+        assert_affine_near(
+            pose.nodes()[node],
+            legs.nodes()[node],
+            "the legs are the planted pose",
+        );
+    }
 }
