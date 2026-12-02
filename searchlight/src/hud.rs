@@ -13,8 +13,86 @@ pub fn magazine_level_text(level: MagazineLevel) -> &'static str {
         MagazineLevel::Full => "full",
         MagazineLevel::MostlyFull => "mostly full",
         MagazineLevel::AboutHalf => "about half",
-        MagazineLevel::NearlyEmpty => "nearly empty",
+        MagazineLevel::AlmostEmpty => "nearly empty",
         MagazineLevel::Empty => "empty",
+    }
+}
+
+/// How a magazine check or the rounds left read on screen, chosen on the Game page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AmmoReadout {
+    /// A check shows pips.
+    CheckPips,
+    /// A check shows words.
+    CheckWords,
+    /// The rounds left always show and a check adds nothing.
+    Counter,
+    /// A check shows nothing.
+    None,
+}
+
+impl AmmoReadout {
+    /// The preference key the choice is saved under.
+    pub const KEY: &'static str = "ammo_readout";
+
+    /// The choices in the order the row steps through them, which is also how a saved position
+    /// reads: new choices go at the end.
+    pub const ALL: [AmmoReadout; 4] = [
+        AmmoReadout::CheckPips,
+        AmmoReadout::CheckWords,
+        AmmoReadout::Counter,
+        AmmoReadout::None,
+    ];
+
+    /// The position of this choice in [`AmmoReadout::ALL`].
+    pub fn position(self) -> i32 {
+        match self {
+            AmmoReadout::CheckPips => 0,
+            AmmoReadout::CheckWords => 1,
+            AmmoReadout::Counter => 2,
+            AmmoReadout::None => 3,
+        }
+    }
+
+    /// The choice at `position`, or `None` when no choice is there.
+    pub fn from_position(position: i32) -> Option<Self> {
+        usize::try_from(position)
+            .ok()
+            .and_then(|index| Self::ALL.get(index).copied())
+    }
+}
+
+/// The colour a readout is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadoutColour {
+    White,
+    Yellow,
+    Red,
+}
+
+/// A readout's text and the colour it is drawn in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AmmoText {
+    pub text: String,
+    pub colour: ReadoutColour,
+}
+
+/// What a magazine check shows under `readout`: pips or words for the `reading`, coloured by its
+/// band while `colour_coding` is on and white otherwise. `None` when the choice shows no check
+/// (the counter and None).
+pub fn check_text(
+    _reading: MagazineReading,
+    _readout: AmmoReadout,
+    _colour_coding: bool,
+) -> Option<AmmoText> {
+    None
+}
+
+/// The always-on counter: rounds in the magazine, then `+ 1` for a chambered round.
+pub fn counter_text(_reading: MagazineReading) -> AmmoText {
+    AmmoText {
+        text: String::new(),
+        colour: ReadoutColour::White,
     }
 }
 
@@ -45,7 +123,8 @@ pub fn status_text(feedback: &Feedback, weapon: &str) -> Option<String> {
             Some(format!("magazine is {}", magazine_level_text(*level)))
         }
         Feedback::ReloadDone => Some("reloaded".to_owned()),
-        Feedback::Drawn
+        Feedback::MagazineCheck(_)
+        | Feedback::Drawn
         | Feedback::EnemyFired { .. }
         | Feedback::PlayerHit { .. }
         | Feedback::Impact { .. }
@@ -221,6 +300,7 @@ pub fn shows_strip(feedback: &Feedback) -> bool {
         | Feedback::Dry
         | Feedback::Hit { .. }
         | Feedback::MagazineLevel(_)
+        | Feedback::MagazineCheck(_)
         | Feedback::Drawn
         | Feedback::EnemyFired { .. }
         | Feedback::PlayerHit { .. }
@@ -327,7 +407,7 @@ mod tests {
             (MagazineLevel::Full, "full"),
             (MagazineLevel::MostlyFull, "mostly full"),
             (MagazineLevel::AboutHalf, "about half"),
-            (MagazineLevel::NearlyEmpty, "nearly empty"),
+            (MagazineLevel::AlmostEmpty, "nearly empty"),
             (MagazineLevel::Empty, "empty"),
         ];
 
@@ -338,6 +418,189 @@ mod tests {
 
         let expected: Vec<&str> = levels.iter().map(|&(_, w)| w).collect();
         assert_eq!(words, expected);
+    }
+
+    /// The reading of a 30-round magazine holding `rounds`, with a round chambered or not.
+    fn reading(rounds: u32, chambered: bool) -> MagazineReading {
+        MagazineReading::of(Some(&mag(30, rounds)), chambered)
+    }
+
+    fn text_of(reading: MagazineReading, readout: AmmoReadout, colour_coding: bool) -> String {
+        check_text(reading, readout, colour_coding)
+            .expect("a check style shows a reading")
+            .text
+    }
+
+    #[test]
+    fn a_14_of_30_chambered_check_reads_about_half_plus_one_three_pips_or_nothing() {
+        let check = reading(14, true);
+
+        let words = check_text(check, AmmoReadout::CheckWords, true);
+        let pips = check_text(check, AmmoReadout::CheckPips, true);
+        let none = check_text(check, AmmoReadout::None, true);
+
+        assert_eq!(
+            words.map(|shown| shown.text).as_deref(),
+            Some("About half + 1")
+        );
+        assert_eq!(pips.map(|shown| shown.text).as_deref(), Some("●●●○○○ +"));
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn a_reading_with_no_magazine_and_a_chambered_round_reads_no_magazine_plus_one() {
+        let check = MagazineReading::of(None, true);
+
+        let words = check_text(check, AmmoReadout::CheckWords, true);
+
+        assert_eq!(
+            words,
+            Some(AmmoText {
+                text: "No magazine + 1".to_owned(),
+                colour: ReadoutColour::Red,
+            })
+        );
+    }
+
+    #[test]
+    fn a_reading_with_no_magazine_and_no_chambered_round_reads_x_in_pips_and_no_magazine_in_words()
+    {
+        let check = MagazineReading::of(None, false);
+
+        let pips = text_of(check, AmmoReadout::CheckPips, true);
+        let words = text_of(check, AmmoReadout::CheckWords, true);
+
+        assert_eq!(pips, "X");
+        assert_eq!(words, "No magazine");
+    }
+
+    #[test]
+    fn band_colours_are_white_white_yellow_red_red() {
+        let bands = [
+            (30, ReadoutColour::White),
+            (25, ReadoutColour::White),
+            (15, ReadoutColour::Yellow),
+            (5, ReadoutColour::Red),
+            (0, ReadoutColour::Red),
+        ];
+
+        for (rounds, expected) in bands {
+            for readout in [AmmoReadout::CheckWords, AmmoReadout::CheckPips] {
+                let shown = check_text(reading(rounds, true), readout, true)
+                    .expect("a check style shows a reading");
+
+                assert_eq!(shown.colour, expected, "{rounds} rounds, {readout:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn with_colour_coding_off_an_almost_empty_check_is_white() {
+        for rounds in [0, 5, 15, 25, 30] {
+            for readout in [AmmoReadout::CheckWords, AmmoReadout::CheckPips] {
+                let shown = check_text(reading(rounds, true), readout, false)
+                    .expect("a check style shows a reading");
+
+                assert_eq!(
+                    shown.colour,
+                    ReadoutColour::White,
+                    "{rounds} rounds, {readout:?}"
+                );
+            }
+        }
+        assert_eq!(
+            check_text(
+                MagazineReading::of(None, true),
+                AmmoReadout::CheckWords,
+                false
+            )
+            .map(|shown| shown.colour),
+            Some(ReadoutColour::White)
+        );
+    }
+
+    #[test]
+    fn words_name_each_band_and_add_plus_one_only_for_a_chambered_round() {
+        let words = [
+            (30, "Full"),
+            (25, "Mostly full"),
+            (15, "About half"),
+            (5, "Almost empty"),
+            (0, "Empty"),
+        ];
+
+        for (rounds, expected) in words {
+            assert_eq!(
+                text_of(reading(rounds, false), AmmoReadout::CheckWords, true),
+                expected
+            );
+            assert_eq!(
+                text_of(reading(rounds, true), AmmoReadout::CheckWords, true),
+                format!("{expected} + 1")
+            );
+        }
+    }
+
+    #[test]
+    fn pips_light_one_circle_per_pip_of_six_and_a_plus_for_a_chambered_round() {
+        let pips = [
+            (30, "●●●●●●"),
+            (29, "●●●●●○"),
+            (14, "●●●○○○"),
+            (1, "●○○○○○"),
+            (0, "○○○○○○"),
+        ];
+
+        for (rounds, expected) in pips {
+            assert_eq!(
+                text_of(reading(rounds, false), AmmoReadout::CheckPips, true),
+                expected
+            );
+            assert_eq!(
+                text_of(reading(rounds, true), AmmoReadout::CheckPips, true),
+                format!("{expected} +")
+            );
+        }
+    }
+
+    #[test]
+    fn the_counter_and_none_choices_show_no_check() {
+        for readout in [AmmoReadout::Counter, AmmoReadout::None] {
+            assert_eq!(
+                check_text(reading(14, true), readout, true),
+                None,
+                "{readout:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_counter_reads_the_magazine_rounds_plus_one_for_the_chamber() {
+        let counter = counter_text(reading(13, true));
+
+        assert_eq!(counter.text, "13 + 1");
+        assert_eq!(counter.colour, ReadoutColour::White);
+    }
+
+    #[test]
+    fn a_magazine_check_leaves_the_window_title() {
+        let check = Feedback::MagazineCheck(reading(14, true));
+
+        assert_eq!(status_text(&check, "Rifle"), None);
+        assert!(!shows_strip(&check));
+    }
+
+    #[test]
+    fn each_ammo_readout_choice_keeps_its_saved_position() {
+        let positions = AmmoReadout::ALL.map(AmmoReadout::position);
+
+        assert_eq!(positions, [0, 1, 2, 3]);
+        assert_eq!(AmmoReadout::from_position(0), Some(AmmoReadout::CheckPips));
+        assert_eq!(AmmoReadout::from_position(1), Some(AmmoReadout::CheckWords));
+        assert_eq!(AmmoReadout::from_position(2), Some(AmmoReadout::Counter));
+        assert_eq!(AmmoReadout::from_position(3), Some(AmmoReadout::None));
+        assert_eq!(AmmoReadout::from_position(4), None);
+        assert_eq!(AmmoReadout::from_position(-1), None);
     }
 
     fn rig_holding(slots: u32, magazines: Vec<searchlight_rules::Magazine>) -> Rig {

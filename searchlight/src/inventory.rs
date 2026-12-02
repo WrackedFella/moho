@@ -2578,6 +2578,26 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
+    fn a_magazine_row_reads_fourteen_of_thirty_whatever_the_readout() {
+        let defs = weapon_defs();
+        let loadout = Loadout::new(gun("test_rifle", "test", 15), rig_with(2, 0))
+            .with_inventory(vec![Item::Magazine(mag(30, 14))]);
+
+        let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));
+
+        assert_eq!(
+            weapon_labels(&shown)[0],
+            "Primary · Service rifle · Magazine 14/30 · In hand"
+        );
+        let spare = shown
+            .lists
+            .iter()
+            .find(|list| list.id == INVENTORY)
+            .map(|list| list.rows[0].count);
+        assert_eq!(spare, Some(Some(14)));
+    }
+
+    #[test]
     fn the_weapons_list_has_a_row_per_slot_each_named_by_its_own_item_the_held_one_marked() {
         let defs = weapon_defs();
         let loadout = rifle_and_pistol();

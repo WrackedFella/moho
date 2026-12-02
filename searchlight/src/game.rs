@@ -43,7 +43,7 @@ use crate::fp_body::{
     Drawn, FramePose, HeldModels, frame_pose, magazine_transform, rifle_transform,
 };
 use crate::head_bob::{Bob, HeadBobLevel};
-use crate::hud::Edge;
+use crate::hud::{AmmoReadout, Edge};
 use crate::input::{
     InventoryCommand, SearchlightAction, SearchlightCommand, build_action_map, look_from,
     look_to_turn, resolve_lean, scale_look,
@@ -95,6 +95,9 @@ const PROMPT_COLOR: [u8; 4] = [255, 255, 255, 230];
 const STRIP_OFFSET_Y: f32 = -96.0;
 const STRIP_SIZE: f32 = 20.0;
 const STRIP_COLOR: [u8; 4] = [220, 220, 220, 230];
+/// The ammo readout's distance from the bottom right corner, in logical points, and its size.
+const AMMO_OFFSET: [f32; 2] = [-24.0, -24.0];
+const AMMO_SIZE: f32 = 20.0;
 /// The load icon's distance from the bottom left corner, in logical points. It is drawn at the
 /// strip's size.
 const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
@@ -114,6 +117,15 @@ fn load_icon_color(icon: hud::LoadIcon) -> [u8; 4] {
         hud::LoadIcon::White => [255, 255, 255, 230],
         hud::LoadIcon::Yellow => [255, 214, 51, 230],
         hud::LoadIcon::Red => [230, 51, 51, 230],
+    }
+}
+
+/// The colour an ammo readout is drawn in.
+fn readout_color(colour: hud::ReadoutColour) -> [u8; 4] {
+    match colour {
+        hud::ReadoutColour::White => [255, 255, 255, 230],
+        hud::ReadoutColour::Yellow => [255, 214, 51, 230],
+        hud::ReadoutColour::Red => [230, 51, 51, 230],
     }
 }
 
@@ -1388,6 +1400,10 @@ pub struct SearchlightGame {
     strip_ticks_left: u32,
     /// Outlines of every character's hit volumes are drawn; session state, off at every launch.
     hit_volumes: bool,
+    /// How a magazine check and the rounds left read. Saved with the game's settings.
+    ammo_readout: AmmoReadout,
+    /// Whether a reading is coloured by its band. Saved with the game's settings.
+    colour_coding: bool,
 }
 
 impl SearchlightGame {
@@ -1429,6 +1445,8 @@ impl SearchlightGame {
             refused: None,
             strip_ticks_left: 0,
             hit_volumes: false,
+            ammo_readout: GameRows::default().ammo_readout,
+            colour_coding: GameRows::default().colour_coding,
         }
     }
 
@@ -1946,11 +1964,20 @@ impl SearchlightGame {
             crosshair_opacity: opacity,
             head_bob: self.head_bob,
             load_time: self.load_time.unwrap_or(LoadTime::DEFAULT),
+            ammo_readout: self.ammo_readout,
+            colour_coding: self.colour_coding,
         }
+    }
+
+    /// The ammo readout on screen now, or `None` while there is none.
+    fn ammo_text(&self) -> Option<hud::AmmoText> {
+        None
     }
 
     /// Makes `rows` live.
     fn apply_game_rows(&mut self, rows: GameRows) {
+        self.ammo_readout = rows.ammo_readout;
+        self.colour_coding = rows.colour_coding;
         self.head_bob = rows.head_bob;
         self.load_time = Some(rows.load_time);
         self.stage.set_view_rows(rows.fov, rows.crosshair_opacity);
@@ -2279,6 +2306,16 @@ impl SearchlightGame {
         }
         if live {
             texts.push(stance_marker(sim.player_stance()));
+        }
+        if let Some(ammo) = self.ammo_text().filter(|_| live) {
+            texts.push(ScreenText {
+                text: ammo.text,
+                anchor: Anchor::BottomRight,
+                offset: AMMO_OFFSET,
+                size: AMMO_SIZE,
+                color: readout_color(ammo.colour),
+                clip: None,
+            });
         }
         if let Some(sheet) = sheet
             .as_ref()
@@ -4894,6 +4931,129 @@ mod tests {
             "the second reload did not renew the fade"
         );
         assert_eq!(at_the_fade, None, "the fades added up");
+    }
+
+    /// A game whose rifle holds 14 rounds in its magazine and one chambered, set to `readout`.
+    fn game_reading(readout: AmmoReadout) -> SearchlightGame {
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, 15)), vec![]),
+            wave_tuning(1),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0));
+        let rows = GameRows {
+            ammo_readout: readout,
+            ..game.game_rows()
+        };
+        game.apply_game_rows(rows);
+        game
+    }
+
+    fn white(text: &str) -> hud::AmmoText {
+        hud::AmmoText {
+            text: text.to_owned(),
+            colour: hud::ReadoutColour::White,
+        }
+    }
+
+    #[test]
+    fn the_counter_reads_13_plus_1_after_a_shot_and_a_check_adds_nothing() {
+        let mut game = game_reading(AmmoReadout::Counter);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let fire = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        let before = game.ammo_text();
+
+        tick_with(&mut game, &mut clock, &fire);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        let after_shot = game.ammo_text();
+        tick_with(&mut game, &mut clock, &check);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        let after_check = game.ammo_text();
+
+        assert_eq!(before, Some(white("14 + 1")));
+        assert_eq!(after_shot, Some(white("13 + 1")));
+        assert_eq!(after_check, after_shot, "a check added to the counter");
+    }
+
+    #[test]
+    fn a_check_reading_clears_after_check_show_ticks() {
+        let mut game = game_reading(AmmoReadout::CheckWords);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+        let before = game.ammo_text();
+
+        tick_with(&mut game, &mut clock, &check);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        let shown = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 1);
+        let just_before = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, 1);
+        let at_the_time = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, 30);
+        let long_after = game.ammo_text();
+
+        let reading = hud::AmmoText {
+            text: "About half + 1".to_owned(),
+            colour: hud::ReadoutColour::Yellow,
+        };
+        assert_eq!(before, None, "a reading before any check");
+        assert_eq!(shown, Some(reading.clone()));
+        assert_eq!(just_before, Some(reading), "cleared one tick early");
+        assert_eq!(at_the_time, None, "still showing at the show time");
+        assert_eq!(long_after, None);
+    }
+
+    #[test]
+    fn a_second_check_restarts_the_reading_in_full() {
+        let mut game = game_reading(AmmoReadout::CheckPips);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+        tick_with(&mut game, &mut clock, &check);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 40);
+
+        tick_with(&mut game, &mut clock, &check);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+        idle_ticks(&mut game, &mut clock, crate::tuning::CHECK_SHOW_TICKS - 1);
+        let just_before = game.ammo_text();
+        idle_ticks(&mut game, &mut clock, 1);
+        let at_the_time = game.ammo_text();
+
+        assert_eq!(
+            just_before.map(|shown| shown.text).as_deref(),
+            Some("●●●○○○ +")
+        );
+        assert_eq!(at_the_time, None, "the times added up");
+    }
+
+    #[test]
+    fn with_none_selected_a_check_shows_nothing() {
+        let mut game = game_reading(AmmoReadout::None);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let check = SearchlightCommand {
+            check: true,
+            ..SearchlightCommand::default()
+        };
+
+        tick_with(&mut game, &mut clock, &check);
+        draw_frame(&mut game, &mut SettingsRenderer::default());
+
+        assert_eq!(game.ammo_text(), None);
     }
 
     /// The view a frame must draw: the sim's player turned by the look shown but not yet ticked.

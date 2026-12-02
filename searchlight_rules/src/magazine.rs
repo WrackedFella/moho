@@ -29,14 +29,57 @@ pub enum MagazineError {
 pub enum MagazineLevel {
     /// No rounds.
     Empty,
-    /// Above zero, up to and including 25% of capacity.
-    NearlyEmpty,
-    /// Above 25%, up to and including 75% of capacity.
+    /// Above zero, up to and including a third of capacity.
+    AlmostEmpty,
+    /// Above a third, up to and including two thirds of capacity.
     AboutHalf,
-    /// Above 75% of capacity but not full.
+    /// Above two thirds of capacity but not full.
     MostlyFull,
     /// Every slot filled.
     Full,
+}
+
+/// What a magazine check reports: how full the magazine is, in a band and in pips, with the
+/// exact rounds and whether a round is chambered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MagazineReading {
+    band: Option<MagazineLevel>,
+    pips: u8,
+    rounds: Option<u32>,
+    chambered: bool,
+}
+
+impl MagazineReading {
+    /// The reading of `magazine`, or of no magazine at all when it is `None`, with a round
+    /// `chambered` or not.
+    #[must_use]
+    pub fn of(_magazine: Option<&Magazine>, _chambered: bool) -> Self {
+        todo!("derive the band, pips and rounds from the magazine")
+    }
+
+    /// The band the magazine falls in; `None` when there is no magazine.
+    #[must_use]
+    pub fn band(&self) -> Option<MagazineLevel> {
+        self.band
+    }
+
+    /// The pips lit, 0 to 6; 0 when there is no magazine.
+    #[must_use]
+    pub fn pips(&self) -> u8 {
+        self.pips
+    }
+
+    /// Rounds in the magazine, not counting the chamber; `None` when there is no magazine.
+    #[must_use]
+    pub fn rounds(&self) -> Option<u32> {
+        self.rounds
+    }
+
+    /// Whether a round is chambered.
+    #[must_use]
+    pub fn chambered(&self) -> bool {
+        self.chambered
+    }
 }
 
 /// A magazine item holding an ordered stack of rounds, up to its capacity.
@@ -209,12 +252,18 @@ impl Magazine {
         } else if rounds == self.capacity {
             MagazineLevel::Full
         } else if scaled <= capacity {
-            MagazineLevel::NearlyEmpty
+            MagazineLevel::AlmostEmpty
         } else if scaled <= capacity * 3 {
             MagazineLevel::AboutHalf
         } else {
             MagazineLevel::MostlyFull
         }
+    }
+
+    /// Pips lit for the fill, 0 to 6.
+    #[must_use]
+    pub fn pips(&self) -> u8 {
+        todo!("one pip per sixth of capacity, rounded up")
     }
 }
 
@@ -230,32 +279,37 @@ mod tests {
     }
 
     #[test]
-    fn level_names_the_approximate_fill() {
-        use MagazineLevel::{AboutHalf, Empty, Full, MostlyFull, NearlyEmpty};
+    fn band_edges_at_0_1_10_11_20_21_29_30_of_30_and_small_capacities() {
+        use MagazineLevel::{AboutHalf, AlmostEmpty, Empty, Full, MostlyFull};
         let table = [
-            (100, 0, Empty),
-            (100, 1, NearlyEmpty),
-            (100, 24, NearlyEmpty),
-            (100, 25, NearlyEmpty),
-            (100, 26, AboutHalf),
-            (100, 50, AboutHalf),
-            (100, 75, AboutHalf),
-            (100, 76, MostlyFull),
-            (100, 99, MostlyFull),
-            (100, 100, Full),
-            (8, 2, NearlyEmpty),
-            (8, 3, AboutHalf),
-            (8, 6, AboutHalf),
-            (8, 7, MostlyFull),
-            (8, 8, Full),
-            (30, 7, NearlyEmpty),
-            (30, 8, AboutHalf),
-            (30, 22, AboutHalf),
-            (30, 23, MostlyFull),
-            (101, 26, AboutHalf),
-            (101, 76, MostlyFull),
+            (30, 0, Empty),
+            (30, 1, AlmostEmpty),
+            (30, 10, AlmostEmpty),
+            (30, 11, AboutHalf),
+            (30, 20, AboutHalf),
+            (30, 21, MostlyFull),
+            (30, 29, MostlyFull),
+            (30, 30, Full),
             (1, 0, Empty),
             (1, 1, Full),
+            (2, 0, Empty),
+            (2, 1, AboutHalf),
+            (2, 2, Full),
+            (3, 1, AlmostEmpty),
+            (3, 2, AboutHalf),
+            (3, 3, Full),
+            (8, 1, AlmostEmpty),
+            (8, 2, AlmostEmpty),
+            (8, 3, AboutHalf),
+            (8, 5, AboutHalf),
+            (8, 6, MostlyFull),
+            (8, 7, MostlyFull),
+            (8, 8, Full),
+            (100, 33, AlmostEmpty),
+            (100, 34, AboutHalf),
+            (100, 66, AboutHalf),
+            (100, 67, MostlyFull),
+            (100, 99, MostlyFull),
         ];
 
         for (capacity, rounds, expected) in table {
@@ -265,6 +319,71 @@ mod tests {
                 "capacity {capacity}, rounds {rounds}"
             );
         }
+    }
+
+    #[test]
+    fn pips_fill_one_per_sixth_rounded_up() {
+        let table = [
+            (30, 0, 0),
+            (30, 1, 1),
+            (30, 5, 1),
+            (30, 6, 2),
+            (30, 10, 2),
+            (30, 11, 3),
+            (30, 14, 3),
+            (30, 15, 3),
+            (30, 16, 4),
+            (30, 20, 4),
+            (30, 21, 5),
+            (30, 25, 5),
+            (30, 26, 5),
+            (30, 29, 5),
+            (30, 30, 6),
+            (1, 0, 0),
+            (1, 1, 6),
+            (2, 1, 3),
+            (8, 1, 1),
+            (8, 4, 3),
+            (8, 7, 5),
+            (8, 8, 6),
+            (0, 0, 0),
+        ];
+
+        for (capacity, rounds, expected) in table {
+            assert_eq!(
+                mag(capacity, rounds).pips(),
+                expected,
+                "capacity {capacity}, rounds {rounds}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_reading_carries_the_band_pips_rounds_and_chamber_of_its_magazine() {
+        let magazine = mag(30, 14);
+
+        let chambered = MagazineReading::of(Some(&magazine), true);
+        let unchambered = MagazineReading::of(Some(&magazine), false);
+
+        assert_eq!(chambered.band(), Some(MagazineLevel::AboutHalf));
+        assert_eq!(chambered.pips(), 3);
+        assert_eq!(chambered.rounds(), Some(14));
+        assert!(chambered.chambered());
+        assert!(!unchambered.chambered());
+        assert_eq!(
+            (unchambered.band(), unchambered.pips(), unchambered.rounds()),
+            (chambered.band(), chambered.pips(), chambered.rounds())
+        );
+    }
+
+    #[test]
+    fn a_reading_of_no_magazine_has_no_band_no_pips_and_no_rounds() {
+        let reading = MagazineReading::of(None, true);
+
+        assert_eq!(reading.band(), None);
+        assert_eq!(reading.pips(), 0);
+        assert_eq!(reading.rounds(), None);
+        assert!(reading.chambered());
     }
 
     #[test]
@@ -420,6 +539,24 @@ mod tests {
             prop_assert!(low_level <= high_level);
             prop_assert_eq!(low_level == MagazineLevel::Empty, lo == 0);
             prop_assert_eq!(high_level == MagazineLevel::Full, hi == capacity);
+        }
+
+        #[test]
+        fn pips_are_zero_only_when_empty_and_six_only_when_full(
+            capacity in 1u32..500,
+            rounds in 0u32..500,
+            fewer in 0u32..500,
+        ) {
+            let rounds = rounds.min(capacity);
+            let fewer = fewer.min(rounds);
+
+            let pips = mag(capacity, rounds).pips();
+            let fewer_pips = mag(capacity, fewer).pips();
+
+            prop_assert_eq!(pips == 0, rounds == 0);
+            prop_assert_eq!(pips == 6, rounds == capacity);
+            prop_assert!(pips <= 6);
+            prop_assert!(fewer_pips <= pips);
         }
 
         #[test]

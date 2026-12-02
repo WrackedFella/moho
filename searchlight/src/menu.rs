@@ -3,12 +3,14 @@
 
 use moho_input::Action;
 use moho_ui_shell::{
-    Chevron, EngineSetting, EngineSettings, GameSlider, ListRow, MenuItem, MenuScreen, Slot,
+    Chevron, EngineSetting, EngineSettings, GameChoice, GameSlider, ListRow, MenuItem, MenuScreen,
+    Slot,
 };
 
 use crate::controls::{ControlsDraft, label};
 use crate::debug_settings::GameRows;
 use crate::head_bob::HeadBobLevel;
+use crate::hud::AmmoReadout;
 use crate::input::SearchlightAction;
 use crate::inventory::ItemAction;
 use crate::load_time::LoadTime;
@@ -189,6 +191,28 @@ pub fn load_time_row(load_time: LoadTime) -> MenuItem<MenuAction> {
         "ms",
         load_time.ms(),
     )
+}
+
+/// The Ammo readout choice row, starting on `readout`.
+pub fn ammo_readout_row(readout: AmmoReadout) -> MenuItem<MenuAction> {
+    MenuItem::GameChoice(GameChoice {
+        key: AmmoReadout::KEY.to_owned(),
+        label: "Ammo readout".to_owned(),
+        options: ["Check: pips", "Check: words", "Constant counter", "None"]
+            .map(str::to_owned)
+            .to_vec(),
+        value: readout.position(),
+    })
+}
+
+/// The Colour coding choice row, starting on On when `on` and Off otherwise.
+pub fn colour_coding_row(on: bool) -> MenuItem<MenuAction> {
+    MenuItem::GameChoice(GameChoice {
+        key: GameRows::COLOUR_CODING_KEY.to_owned(),
+        label: "Colour coding".to_owned(),
+        options: ["On", "Off"].map(str::to_owned).to_vec(),
+        value: i32::from(!on),
+    })
 }
 
 /// A game slider row of whole numbers, starting at `value`.
@@ -426,6 +450,8 @@ mod tests {
             crosshair_opacity_row(100),
             head_bob_row(level(30)),
             load_time_row(LoadTime::DEFAULT),
+            ammo_readout_row(AmmoReadout::CheckPips),
+            colour_coding_row(true),
             MenuItem::Apply,
             MenuAction::Back.button(),
         ];
@@ -583,6 +609,7 @@ mod tests {
             crosshair_opacity: 30,
             head_bob: level(25),
             load_time: LoadTime::clamped(1250),
+            ..GameRows::default()
         };
         let settings = EngineSettings::from_prefs(&Prefs::default());
 
@@ -600,12 +627,79 @@ mod tests {
                 ),
                 head_bob_row(level(25)),
                 load_time_row(LoadTime::clamped(1250)),
+                ammo_readout_row(AmmoReadout::CheckPips),
+                colour_coding_row(true),
                 MenuItem::Apply,
                 MenuAction::Back.button(),
             ]
         );
         assert_eq!(screen.title.as_deref(), Some("Game"));
         assert_eq!(screen.back, Some(MenuAction::Back));
+    }
+
+    fn choice(key: &str, label: &str, options: &[&str], value: i32) -> MenuItem<MenuAction> {
+        MenuItem::GameChoice(GameChoice {
+            key: key.to_owned(),
+            label: label.to_owned(),
+            options: options.iter().map(|name| (*name).to_owned()).collect(),
+            value,
+        })
+    }
+
+    #[test]
+    fn the_game_page_lists_ammo_readout_and_colour_coding() {
+        let rows = GameRows {
+            ammo_readout: AmmoReadout::Counter,
+            colour_coding: false,
+            ..GameRows::default()
+        };
+        let settings = EngineSettings::from_prefs(&Prefs::default());
+
+        let fresh = page(SettingsPage::Game);
+        let screen = settings_page(SettingsPage::Game, settings, &rows);
+
+        let readout = |value| {
+            choice(
+                "ammo_readout",
+                "Ammo readout",
+                &["Check: pips", "Check: words", "Constant counter", "None"],
+                value,
+            )
+        };
+        let colour = |value| choice("colour_coding", "Colour coding", &["On", "Off"], value);
+        assert_eq!(
+            screen.items[3..5],
+            [readout(2), colour(1)],
+            "after the sliders, starting on the saved choices"
+        );
+        assert_eq!(
+            fresh.items[3..5],
+            [readout(0), colour(0)],
+            "Check: pips and On by default"
+        );
+        assert_eq!(screen.items.len(), 7, "the sliders, both rows, Apply, Back");
+        assert_eq!(ammo_readout_row(AmmoReadout::None), readout(3));
+        assert_eq!(colour_coding_row(true), colour(0));
+        assert_eq!(colour_coding_row(false), colour(1));
+    }
+
+    #[test]
+    fn the_ammo_rows_are_on_the_game_page_only() {
+        let others = [
+            SettingsPage::Mouse,
+            SettingsPage::Audio,
+            SettingsPage::Graphics,
+            SettingsPage::Display,
+        ]
+        .map(|at| {
+            page(at)
+                .items
+                .iter()
+                .filter(|item| matches!(item, MenuItem::GameChoice(_)))
+                .count()
+        });
+
+        assert_eq!(others, [0; 4]);
     }
 
     #[test]
