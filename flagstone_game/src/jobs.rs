@@ -10,8 +10,9 @@ use glam::{Vec2, Vec3};
 
 use crate::TICK_HZ;
 use crate::colony::MineMarks;
-use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
+use crate::pawn::{Pawn, TOOL_SLOT};
 use crate::routing::{ROUTE_NODE_BUDGET, feet_cell, route, standable};
+use crate::selection::{PAWN_HALF_EXTENTS, PawnId};
 
 /// How close, horizontally, the feet must come to a waypoint's centre to have arrived, in metres.
 pub const ARRIVE_RADIUS: f32 = 0.35;
@@ -24,7 +25,7 @@ pub const WALK_CONE: f32 = std::f32::consts::FRAC_PI_3;
 /// Route searches one idle pawn starts in a tick.
 pub const ROUTE_ATTEMPTS_PER_TICK: usize = 4;
 /// Height of the capsule centre, where the eye is, above the feet.
-pub const EYE_HEIGHT: f32 = 1.15;
+pub const EYE_HEIGHT: f32 = PAWN_HALF_EXTENTS.y;
 
 /// Where a pawn stands and which way it faces.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,11 +159,8 @@ fn claim_a_mark(
     } else {
         0
     };
-    for (attempts, (index, &mark)) in candidates.iter().enumerate().skip(first).enumerate() {
-        if attempts == ROUTE_ATTEMPTS_PER_TICK {
-            pawn.resume_search_from(index);
-            return false;
-        }
+    let attempted = candidates.iter().skip(first).take(ROUTE_ATTEMPTS_PER_TICK);
+    for &mark in attempted {
         let block = BlockPos::from(mark);
         let Some(route) = route(
             grid,
@@ -186,66 +184,63 @@ fn claim_a_mark(
         };
         return true;
     }
-    pawn.resume_search_from(0);
+    let next_first = first + ROUTE_ATTEMPTS_PER_TICK;
+    pawn.resume_search_from(if next_first < candidates.len() {
+        next_first
+    } else {
+        0
+    });
     false
 }
 
+/// Ends the pawn's job: releases the claim on its mark, if it holds one, and goes idle. The
+/// mark itself stays.
+pub fn end_job(pawn: &mut Pawn, marks: &mut MineMarks) {
+    if let Job::Mine { mark, .. } = &pawn.job {
+        marks.release(*mark);
+    }
+    pawn.job = Job::Idle;
+}
+
 /// One tick of a pawn on a mine job.
-fn mine_tick(
-    pawn: &mut Pawn,
-    pose: Pose,
-    marks: &mut MineMarks,
-    grid: &VoxelGrid,
-    job: Job,
-) -> JobAction {
+fn mine_tick(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) -> JobAction {
     let Job::Mine {
-        mark,
-        route,
-        mut next,
-        mut stall,
-    } = job
-    else {
-        return JobAction::Wait;
-    };
-    let give_up = |pawn: &mut Pawn, marks: &mut MineMarks| {
-        marks.release(mark);
-        pawn.job = Job::Idle;
-        JobAction::Wait
-    };
-    if !marks.contains(mark) {
-        return give_up(pawn, marks);
-    }
-
-    if let Some(&waypoint) = route.get(next)
-        && horizontal_distance(pose.feet, waypoint_centre(waypoint)) <= ARRIVE_RADIUS
-    {
-        next += 1;
-        stall = StallGuard::default();
-    }
-
-    let action = if let Some(&waypoint) = route.get(next) {
-        let to = waypoint_centre(waypoint);
-        if !standable(grid, waypoint) || stall.stalled(horizontal_distance(pose.feet, to)) {
-            return give_up(pawn, marks);
-        }
-        JobAction::Walk { to }
-    } else {
-        let block = BlockPos::from(mark);
-        let eye = pose.eye();
-        let Some(aim) = exposed_faces(grid, block)
-            .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
-        else {
-            return give_up(pawn, marks);
-        };
-        JobAction::Dig { block, aim }
-    };
-    pawn.job = Job::Mine {
         mark,
         route,
         next,
         stall,
+    } = &mut pawn.job
+    else {
+        return JobAction::Wait;
     };
-    action
+    let mark = *mark;
+    // `None` gives the claim up: the mark is gone, the way is blocked, the walk has stalled or
+    // no face is left to dig.
+    let action = if marks.contains(mark) {
+        if let Some(&waypoint) = route.get(*next)
+            && horizontal_distance(pose.feet, waypoint_centre(waypoint)) <= ARRIVE_RADIUS
+        {
+            *next += 1;
+            *stall = StallGuard::default();
+        }
+        if let Some(&waypoint) = route.get(*next) {
+            let to = waypoint_centre(waypoint);
+            (standable(grid, waypoint) && !stall.stalled(horizontal_distance(pose.feet, to)))
+                .then_some(JobAction::Walk { to })
+        } else {
+            let block = BlockPos::from(mark);
+            let eye = pose.eye();
+            exposed_faces(grid, block)
+                .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
+                .map(|aim| JobAction::Dig { block, aim })
+        }
+    } else {
+        None
+    };
+    action.unwrap_or_else(|| {
+        end_job(pawn, marks);
+        JobAction::Wait
+    })
 }
 
 /// Advances the job of pawn `id` one tick and names what it does now.
@@ -264,8 +259,7 @@ pub fn step(
     if pawn.job == Job::Idle && !claim_a_mark(id, pawn, pose, marks, grid) {
         return JobAction::Wait;
     }
-    let job = std::mem::take(&mut pawn.job);
-    mine_tick(pawn, pose, marks, grid, job)
+    mine_tick(pawn, pose, marks, grid)
 }
 
 /// How a pawn at `pose` turns and walks to reach `to`: it turns toward the target at
