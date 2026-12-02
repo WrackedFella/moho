@@ -1852,6 +1852,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_streak_flash_and_mark_draw_under_the_first_three_reserved_mesh_ids() {
+        // The instances carry backend handles, not mesh ids, so each id is pinned by removing
+        // it: the effect drawn from it is the one that disappears from the next frame.
+        let kinds = [("streak", 2.0f32), ("flash", 0.4), ("mark", 0.2)];
+        for (removed, (name, _)) in kinds.iter().enumerate() {
+            let mut rig = Rig::new();
+            let streak = rig.effects.begin_streak(style(2.0, 0.1));
+            rig.effects
+                .place_streak(streak, Vec3::new(50.0, 0.0, 0.0), Vec3::X);
+            rig.effects.flash(Vec3::ZERO, 0.0, FlashStyle::new(0.4, 0));
+            rig.effects.mark(
+                Vec3::new(10.0, 0.0, 0.0),
+                Vec3::Y,
+                0.0,
+                MarkStyle::new(0.2, 0),
+            );
+            assert_eq!(rig.frame(EYE).len(), 3);
+            assert_eq!(rig.meshes.live_len(), 3, "three meshes uploaded");
+            let id = EFFECT_MESH_IDS_FROM + removed as u64;
+            assert!(id >= EFFECT_MESH_IDS_FROM);
+            rig.meshes.remove(WorldMeshId(id));
+            rig.effects
+                .place_streak(streak, Vec3::new(50.0, 0.0, 0.0), Vec3::X);
+
+            let drawn = rig.frame(EYE);
+
+            let mut lengths: Vec<f32> = drawn.iter().map(|i| x_axis(i).length()).collect();
+            lengths.sort_by(f32::total_cmp);
+            let mut expected: Vec<f32> = kinds
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| *slot != removed)
+                .map(|(_, (_, length))| *length)
+                .collect();
+            expected.sort_by(f32::total_cmp);
+            assert_eq!(lengths.len(), 2, "removing the {name}'s id removes only it");
+            for (got, want) in lengths.iter().zip(&expected) {
+                assert!((got - want).abs() < EPS, "without the {name}: {lengths:?}");
+            }
+        }
+    }
+
     fn any_normal() -> impl Strategy<Value = Vec3> {
         prop_oneof![
             Just(Vec3::X),
