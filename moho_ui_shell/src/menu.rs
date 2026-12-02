@@ -2526,7 +2526,7 @@ mod tests {
         dragged.click([592.0, slider_y], SIZE, false);
         let dragging = dragged.is_dragging();
         dragged.drag([712.0, slider_y], SIZE);
-        dragged.on_key(Input::Mouse(MouseButton::Left), false, false);
+        dragged.left_release([712.0, slider_y], SIZE);
         dragged.click(apply_at, SIZE, false);
 
         let applied = |sound_effect_volume| {

@@ -4877,44 +4877,93 @@ mod tests {
 
     #[test]
     fn a_drag_places_the_item_where_the_button_is_let_go() {
-        let targets = [
+        let medkit = over_cell(INVENTORY_LEFT, CELL, 4, 0);
+        let rifle_third_cell = over_cell(INVENTORY_LEFT, CELL, 2, 0);
+        // (name, item, grabbed at, let go at, list, cell)
+        let drags = [
             (
                 "an empty cell of the crate grid",
+                2,
+                medkit,
                 over_cell(CRATE_LEFT, CELL, 3, 0),
                 (ListId(20), Some(pos(3, 0))),
             ),
             (
                 "another cell of the inventory grid",
+                2,
+                medkit,
                 over_cell(INVENTORY_LEFT, CELL, 6, 1),
                 (ListId(10), Some(pos(6, 1))),
             ),
             (
                 "the magazine slot list",
+                2,
+                medkit,
                 [SLOTS_LEFT + 160.0, row_y(0)],
                 (ListId(30), None),
             ),
+            (
+                "a cell the rifle covers: the shell never refuses a drop",
+                2,
+                medkit,
+                over_cell(INVENTORY_LEFT, CELL, 1, 0),
+                (ListId(10), Some(pos(1, 0))),
+            ),
+            (
+                "the cell the crate's bandage covers: the shell never refuses a drop",
+                2,
+                medkit,
+                over_cell(CRATE_LEFT, CELL, 0, 0),
+                (ListId(20), Some(pos(0, 0))),
+            ),
+            (
+                "the crate grid with the rifle grabbed by its third cell",
+                1,
+                rifle_third_cell,
+                over_cell(CRATE_LEFT, CELL, 5, 1),
+                (ListId(20), Some(pos(3, 1))),
+            ),
         ];
 
-        for (name, target, (to, at)) in targets {
+        for (name, item, grabbed, target, (to, at)) in drags {
             let mut by_drag = placing_stack();
             let mut by_click = placing_stack();
 
-            drag(&mut by_drag, over_cell(INVENTORY_LEFT, CELL, 4, 0), target);
-            by_click.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
-            by_click.click(target, SIZE, false);
+            drag(&mut by_drag, grabbed, target);
 
             assert_eq!(
                 placements(&mut by_drag),
-                [(2, ListId(10), to, at)],
+                [(item, ListId(10), to, at)],
                 "{name}"
             );
             assert_eq!(marked_cells(&by_drag), Vec::<String>::new(), "{name}");
-            assert_eq!(
-                placements(&mut by_click),
-                [(2, ListId(10), to, at)],
-                "a click places it the same way: {name}"
-            );
+            if item == 2 {
+                by_click.click(grabbed, SIZE, false);
+                by_click.click(target, SIZE, false);
+                assert_eq!(
+                    placements(&mut by_click),
+                    [(item, ListId(10), to, at)],
+                    "a click places it the same way: {name}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_drag_within_the_held_item_to_another_of_its_cells_places_it_at_the_offset() {
+        let mut stack = placing_stack();
+
+        drag(
+            &mut stack,
+            over_cell(INVENTORY_LEFT, CELL, 2, 0),
+            over_cell(INVENTORY_LEFT, CELL, 3, 0),
+        );
+
+        assert_eq!(
+            placements(&mut stack),
+            [(1, ListId(10), ListId(10), Some(pos(1, 0)))],
+            "cell 3 less the grabbed cell 2 is cell 1"
+        );
     }
 
     #[test]
@@ -4998,6 +5047,20 @@ mod tests {
             [(1, ListId(1), ListId(1), Some(pos(0, 3)))],
             "column 1 less 3 cells clamps to column 0"
         );
+
+        let mut by_row = big_items_stack();
+
+        drag(
+            &mut by_row,
+            over_cell(448.0, CELL, 0, 2),
+            over_cell(448.0, CELL, 5, 0),
+        );
+
+        assert_eq!(
+            placements(&mut by_row),
+            [(2, ListId(1), ListId(1), Some(pos(5, 0)))],
+            "row 0 less 1 cell clamps to row 0"
+        );
     }
 
     #[test]
@@ -5047,32 +5110,6 @@ mod tests {
 
         assert_eq!(marked_cells(&stack), Vec::<String>::new());
         assert_eq!(placements(&mut stack), []);
-    }
-
-    #[test]
-    fn a_drag_onto_a_covered_cell_is_reported() {
-        let mut on_the_rifle = placing_stack();
-        let mut on_the_bandage = placing_stack();
-
-        drag(
-            &mut on_the_rifle,
-            over_cell(INVENTORY_LEFT, CELL, 4, 0),
-            over_cell(INVENTORY_LEFT, CELL, 1, 0),
-        );
-        drag(
-            &mut on_the_bandage,
-            over_cell(INVENTORY_LEFT, CELL, 4, 0),
-            over_cell(CRATE_LEFT, CELL, 0, 0),
-        );
-
-        assert_eq!(
-            placements(&mut on_the_rifle),
-            [(2, ListId(10), ListId(10), Some(pos(1, 0)))]
-        );
-        assert_eq!(
-            placements(&mut on_the_bandage),
-            [(2, ListId(10), ListId(20), Some(pos(0, 0)))]
-        );
     }
 
     #[test]
@@ -5155,9 +5192,14 @@ mod tests {
         stack.click(over_cell(INVENTORY_LEFT, CELL, 4, 0), SIZE, false);
         stack.set_lists(without);
         stack.set_lists(original);
+        press(&mut stack, Key::Enter);
         stack.left_release(over_cell(CRATE_LEFT, CELL, 3, 0), SIZE);
 
         assert_eq!(placements(&mut stack), []);
-        assert_eq!(marked_cells(&stack), Vec::<String>::new());
+        assert_eq!(
+            marked_cells(&stack),
+            ["» Rifle"],
+            "the rifle, held by Enter, stays held: no grab is left to drag it"
+        );
     }
 }

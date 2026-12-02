@@ -993,7 +993,18 @@ mod tests {
         };
 
         let quick = used(120);
+        let just_inside = used(299);
+        let just_past = used(301);
         let slow = used(450);
+        let on_two_items = {
+            let mut shell = lists_shell();
+            cursor_at(&mut shell, PACK_ROW);
+            shell.route_at(left, true, false, start);
+            shell.route_at(left, false, false, ms(30));
+            cursor_at(&mut shell, CRATE_ROW);
+            shell.route_at(left, true, false, ms(120));
+            shell.menu_mut().take_events()
+        };
 
         assert_eq!(
             quick,
@@ -1005,7 +1016,23 @@ mod tests {
             }],
             "the second press within 300 ms picks the first action"
         );
+        assert_eq!(
+            just_inside.len(),
+            1,
+            "299 ms is inside the window: {just_inside:?}"
+        );
+        assert_eq!(just_past, [], "301 ms is past the window");
         assert_eq!(slow, [], "presses 450 ms apart are two single clicks");
+        assert_eq!(
+            on_two_items,
+            [MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }],
+            "presses on two items 120 ms apart are pick up and place, not a double click"
+        );
     }
 
     #[test]
