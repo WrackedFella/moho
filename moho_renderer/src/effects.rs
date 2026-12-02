@@ -1838,6 +1838,20 @@ mod tests {
         assert_eq!(rig.effects.live(), 2, "a new handle, not a reused one");
     }
 
+    #[test]
+    fn a_flash_or_mark_of_zero_or_negative_size_is_refused() {
+        for size in [0.0, -0.4] {
+            let mut rig = Rig::new();
+
+            rig.effects.flash(Vec3::X, 0.0, FlashStyle::new(size, 0));
+            rig.effects
+                .mark(Vec3::X, Vec3::Y, 0.0, MarkStyle::new(size, 0));
+
+            assert_eq!(rig.effects.live(), 0, "size {size}");
+            assert!(rig.frame(EYE).is_empty(), "size {size}");
+        }
+    }
+
     fn any_normal() -> impl Strategy<Value = Vec3> {
         prop_oneof![
             Just(Vec3::X),
