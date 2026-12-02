@@ -4130,6 +4130,103 @@ mod tests {
         assert_eq!(app.selection.selected(), Some(PLAYER_PAWN));
     }
 
+    /// A playing strategy view over a 32 by 32 floor of blocks with `ore` marked for mining on
+    /// it, meshed into physics, the pawn standing on the floor at `(8.5, 8.5)`.
+    fn app_with_a_marked_block_to_walk_to(ore: flagstone_voxel::BlockPos) -> App {
+        const FLOOR_TOP: i32 = 64;
+        let mut app = playing_app();
+        app.simulation.set_position_yaw_pitch(
+            glam::Vec3::new(8.5, FLOOR_TOP as f32 + 1.2, 8.5),
+            0.0,
+            0.0,
+        );
+        let terrain = app
+            .light_system
+            .as_mut()
+            .expect("App starts with a light system")
+            .grid_mut();
+        for x in 0..32 {
+            for z in 0..32 {
+                for y in FLOOR_TOP - 2..FLOOR_TOP {
+                    terrain
+                        .mutator()
+                        .place(flagstone_voxel::BlockPos::new(x, y, z), 1, None);
+                }
+            }
+        }
+        terrain.mutator().place(ore, 1, Some(7));
+        for x in 0..2 {
+            for z in 0..2 {
+                for y in 3..=4 {
+                    app.event_bus
+                        .publish(flagstone_voxel::WorldEvent::ChunkMeshDirty {
+                            chunk_pos: glam::IVec3::new(x, y, z),
+                            terrain_dirty: true,
+                            structure_dirty: true,
+                        });
+                }
+            }
+        }
+        EventProcessor::new().process_world_events(&mut app);
+        let surface = flagstone_game::raycast::raycast_surface(
+            app.light_system.as_ref().expect("light system").grid(),
+            glam::Vec3::new(8.5, 100.0, 8.5),
+            glam::Vec3::NEG_Y,
+            100.0,
+        )
+        .expect("the floor is under the pawn")
+        .position
+        .y;
+        let standing = glam::Vec3::new(8.5, surface + PAWN_HALF_EXTENTS.y + 0.02, 8.5);
+        app.physics.spawn_player(standing);
+        app.simulation.set_position_yaw_pitch(standing, 0.0, 0.0);
+        app.simulation.set_camera_mode(CameraMode::Isometric);
+        app.colony.marks.toggle(ore.to_array());
+        app
+    }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        let ore = flagstone_voxel::BlockPos::new(20, 64, 8);
+        let mut app = app_with_a_marked_block_to_walk_to(ore);
+        let start = app.simulation.position();
+        for _ in 0..900 {
+            if !app
+                .light_system
+                .as_ref()
+                .expect("light system")
+                .grid()
+                .is_solid_at(ore)
+            {
+                break;
+            }
+            step_once(&mut app);
+        }
+        let walked_to = app.simulation.position();
+        assert!(
+            !app.light_system
+                .as_ref()
+                .expect("light system")
+                .grid()
+                .is_solid_at(ore),
+            "setup: the pawn dug the marked block"
+        );
+        assert!(
+            walked_to.distance(start) > 5.0,
+            "setup: the pawn walked from {start} to {walked_to}"
+        );
+        tap_possess(&mut app);
+
+        step_once(&mut app);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        assert!(
+            app.simulation.position().distance(walked_to) < 0.05,
+            "first person starts at {}, not where the pawn walked to, {walked_to}",
+            app.simulation.position()
+        );
+    }
+
     #[test]
     fn the_click_selects_on_the_next_tick_not_on_the_event() {
         let mut app = app_with_pawn_in_view();

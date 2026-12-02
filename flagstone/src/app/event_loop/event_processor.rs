@@ -17,6 +17,13 @@ use std::collections::HashSet;
 const PICKUP_SOUND: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/pickup.wav");
 const PICKUP_VOLUME: f32 = 0.6;
 
+/// Publishes what a pawn's dig of `outcome.block_pos` changed: the block's removal, the chunks
+/// that remesh for it, and the dig cue at the block's centre. Shares its removal publishing
+/// with the player's mine handler.
+pub(crate) fn publish_pawn_dig(_app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
+    todo!("publish the dig of {}", outcome.block_pos)
+}
+
 // ── Spawn / interaction constants ──────────────────────────────────────
 const MOUSE_WHEEL_ZOOM_FACTOR: f32 = 0.5;
 const SPAWN_RAYCAST_MAX_DISTANCE: f32 = 100.0;
@@ -1711,6 +1718,115 @@ mod tests {
         let sounds = sounds_after_mining(&mut app);
 
         assert!(sounds.is_empty(), "{sounds:?}");
+    }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    /// What a pawn's dig of the block at `(4, 70, 3)` publishes: the removals, the dirty chunks
+    /// and the positioned sounds.
+    struct Published {
+        removed: Vec<(glam::IVec3, u32)>,
+        dirty: Vec<glam::IVec3>,
+        cues: Vec<(String, f32, glam::Vec3)>,
+    }
+
+    fn publish_a_pawn_dig(resource: Option<u32>) -> Published {
+        let app = &mut App::headless();
+        let block_pos = flagstone_voxel::BlockPos::new(4, 70, 3);
+        let outcome = flagstone_game::pawn::MineOutcome {
+            block_pos,
+            old_material_id: 1,
+            distance: 3.0,
+            yield_: resource.map(|resource_id| flagstone_game::inventory::ResourceYield {
+                resource_id,
+                amount: 1,
+            }),
+        };
+        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dirty = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let cues = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (removed_sink, dirty_sink) = (removed.clone(), dirty.clone());
+        app.event_bus.subscribe(move |e: &WorldEvent| match e {
+            WorldEvent::BlockRemoved {
+                position,
+                old_material_id,
+                ..
+            } => removed_sink
+                .lock()
+                .unwrap()
+                .push((*position, *old_material_id)),
+            WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                dirty_sink.lock().unwrap().push(*chunk_pos);
+            }
+            _ => {}
+        });
+        let cue_sink = cues.clone();
+        app.event_bus.subscribe(move |e: &AudioEvent| {
+            if let AudioEvent::PlaySoundAt {
+                path,
+                volume,
+                position,
+            } = e
+            {
+                cue_sink
+                    .lock()
+                    .unwrap()
+                    .push((path.clone(), *volume, *position));
+            }
+        });
+
+        publish_pawn_dig(app, &outcome);
+        app.event_bus.process_deferred();
+
+        fn take<T>(shared: std::sync::Arc<std::sync::Mutex<Vec<T>>>) -> Vec<T> {
+            std::mem::take(&mut *shared.lock().unwrap())
+        }
+        Published {
+            removed: take(removed),
+            dirty: take(dirty),
+            cues: take(cues),
+        }
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        let published = publish_a_pawn_dig(Some(7));
+
+        let block = glam::IVec3::new(4, 70, 3);
+        assert_eq!(published.removed, [(block, 1)]);
+        let mut expected: Vec<_> = flagstone_voxel::chunks_meshed_from(block, 16).collect();
+        let mut dirty = published.dirty.clone();
+        expected.sort_by_key(|c| c.to_array());
+        dirty.sort_by_key(|c| c.to_array());
+        assert!(!expected.is_empty());
+        assert_eq!(dirty, expected, "every chunk the removal remeshes");
+        assert_eq!(published.cues.len(), 1, "one cue: {:?}", published.cues);
+        let (path, volume, position) = &published.cues[0];
+        assert_eq!(std::path::Path::new(path), dig_asset_path().as_path());
+        assert!(*volume > 0.0, "audible: {volume}");
+        assert!(
+            position.distance(glam::Vec3::new(4.5, 70.5, 3.5)) < 1e-4,
+            "at the block's centre: {position}"
+        );
+    }
+
+    #[test]
+    fn a_pawn_dig_of_a_plain_block_plays_the_cue_too() {
+        let published = publish_a_pawn_dig(None);
+
+        assert_eq!(published.removed.len(), 1);
+        assert_eq!(published.cues.len(), 1, "{:?}", published.cues);
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
 
     #[test]

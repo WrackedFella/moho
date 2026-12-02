@@ -1,0 +1,306 @@
+//! Routing a pawn over the voxel ground: which cells it can stand on and the cheapest way
+//! between them.
+
+use flagstone_voxel::{BlockPos, VoxelGrid};
+use glam::Vec3;
+
+/// The most cells one search expands before it gives up with `None`.
+pub const ROUTE_NODE_BUDGET: usize = 4096;
+
+/// Whether a pawn can stand with its feet in `cell`: ground below and the capsule's height
+/// of air, three cells, from the feet up.
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    todo!("standable {cell} in {grid:p}")
+}
+
+/// The cell holding a pawn's feet at `feet`.
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    todo!("feet cell of {feet}")
+}
+
+/// The cells a pawn walks through from `start` to the nearest cell `is_goal` accepts,
+/// excluding `start` and ending at the goal; empty when `start` is itself a goal. `None` when no
+/// goal can be reached within `budget` expansions.
+///
+/// Moves go to the four horizontal neighbours, one block up or down; every cell is
+/// [`standable`] and a step up also needs a fourth cell of air above the current feet. `toward`
+/// is the block the Manhattan heuristic aims at. A `start` that is not standable tries the
+/// cells one above and below it. Equal searches give equal routes.
+pub fn route(
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
+) -> Option<Vec<BlockPos>> {
+    todo!(
+        "route {start} to {toward} in {grid:p} within {budget}, goal {}",
+        is_goal(start)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Places a plain block at each position.
+    fn fill(grid: &mut VoxelGrid, cells: impl IntoIterator<Item = BlockPos>) {
+        for cell in cells {
+            grid.mutator().place(cell, 1, None);
+        }
+    }
+
+    /// A box of cells `x0..=x1` by `z0..=z1` at height `y`.
+    fn slab(x: (i32, i32), y: i32, z: (i32, i32)) -> Vec<BlockPos> {
+        (x.0..=x.1)
+            .flat_map(|x| (z.0..=z.1).map(move |z| BlockPos::new(x, y, z)))
+            .collect()
+    }
+
+    /// Ground one block thick at y = 0 over `x` and `z`; feet stand at y = 1.
+    fn ground(x: (i32, i32), z: (i32, i32)) -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        fill(&mut grid, slab(x, 0, z));
+        grid
+    }
+
+    fn at(x: i32, y: i32, z: i32) -> BlockPos {
+        BlockPos::new(x, y, z)
+    }
+
+    fn column(grid: &mut VoxelGrid, x: i32, z: i32, from: i32, to: i32) {
+        fill(grid, (from..=to).map(|y| at(x, y, z)));
+    }
+
+    #[test]
+    fn standable_needs_ground_below_and_the_capsules_height_of_air() {
+        let mut grid = ground((-2, 2), (-2, 2));
+        column(&mut grid, 1, 0, 4, 4);
+        column(&mut grid, -1, 0, 3, 3);
+        column(&mut grid, 0, 1, 1, 1);
+
+        let open = standable(&grid, at(0, 1, 0));
+        let ceiling_four_up = standable(&grid, at(1, 1, 0));
+        let ceiling_three_up = standable(&grid, at(-1, 1, 0));
+        let block_in_the_feet = standable(&grid, at(0, 1, 1));
+        let floating = standable(&grid, at(0, 5, 0));
+        let in_the_ground = standable(&grid, at(0, 0, 0));
+        let over_the_edge = standable(&grid, at(3, 1, 0));
+
+        assert!(open);
+        assert!(
+            ceiling_four_up,
+            "three cells of air from the feet up are enough"
+        );
+        assert!(!ceiling_three_up, "a block in the third cell of air");
+        assert!(!block_in_the_feet);
+        assert!(!floating, "no ground below");
+        assert!(!in_the_ground);
+        assert!(!over_the_edge, "no ground below");
+    }
+
+    #[test]
+    fn feet_cell_floors_the_position() {
+        assert_eq!(feet_cell(Vec3::new(0.5, 1.0, 0.5)), at(0, 1, 0));
+        assert_eq!(feet_cell(Vec3::new(-0.2, 3.99, 7.0)), at(-1, 3, 7));
+        assert_eq!(feet_cell(Vec3::new(2.999, 0.0, -0.001)), at(2, 0, -1));
+    }
+
+    #[test]
+    fn a_route_on_flat_ground_is_a_straight_line() {
+        let grid = ground((-2, 8), (-3, 3));
+
+        let route = route(
+            &grid,
+            at(0, 1, 0),
+            |c| c.x == 4 && c.z == 0,
+            at(4, 1, 0),
+            4096,
+        );
+
+        assert_eq!(
+            route,
+            Some(vec![at(1, 1, 0), at(2, 1, 0), at(3, 1, 0), at(4, 1, 0)])
+        );
+    }
+
+    #[test]
+    fn a_start_that_is_a_goal_needs_no_steps() {
+        let grid = ground((-2, 2), (-2, 2));
+
+        let route = route(&grid, at(0, 1, 0), |c| c == at(0, 1, 0), at(0, 1, 0), 4096);
+
+        assert_eq!(route, Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_route_climbs_a_one_block_rise_and_descends_it() {
+        let mut grid = ground((0, 6), (-5, 5));
+        fill(&mut grid, slab((3, 4), 1, (-5, 5)));
+
+        let route = route(
+            &grid,
+            at(0, 1, 0),
+            |c| c.x == 6 && c.z == 0,
+            at(6, 1, 0),
+            4096,
+        );
+
+        assert_eq!(
+            route,
+            Some(vec![
+                at(1, 1, 0),
+                at(2, 1, 0),
+                at(3, 2, 0),
+                at(4, 2, 0),
+                at(5, 1, 0),
+                at(6, 1, 0),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_two_block_wall_blocks_the_route() {
+        let mut grid = ground((0, 6), (-5, 5));
+        fill(&mut grid, slab((3, 3), 1, (-5, 5)));
+        fill(&mut grid, slab((3, 3), 2, (-5, 5)));
+
+        let route = route(
+            &grid,
+            at(0, 1, 0),
+            |c| c.x == 6 && c.z == 0,
+            at(6, 1, 0),
+            4096,
+        );
+
+        assert_eq!(route, None);
+    }
+
+    #[test]
+    fn climbing_needs_headroom() {
+        let mut open = ground((0, 6), (0, 0));
+        fill(&mut open, slab((3, 5), 1, (0, 0)));
+        let mut low_ceiling = ground((0, 6), (0, 0));
+        fill(&mut low_ceiling, slab((3, 5), 1, (0, 0)));
+        fill(&mut low_ceiling, [at(2, 4, 0)]);
+        let goal = |c: BlockPos| c.x == 5;
+
+        let free = route(&open, at(0, 1, 0), goal, at(5, 2, 0), 4096);
+        let blocked = route(&low_ceiling, at(0, 1, 0), goal, at(5, 2, 0), 4096);
+
+        assert_eq!(
+            free,
+            Some(vec![
+                at(1, 1, 0),
+                at(2, 1, 0),
+                at(3, 2, 0),
+                at(4, 2, 0),
+                at(5, 2, 0)
+            ])
+        );
+        assert_eq!(blocked, None, "a fourth cell of air is needed to step up");
+    }
+
+    #[test]
+    fn an_enclosed_goal_has_no_route() {
+        let mut grid = ground((-6, 6), (-6, 6));
+        for y in 1..=2 {
+            fill(
+                &mut grid,
+                [at(2, y, 0), at(4, y, 0), at(3, y, 1), at(3, y, -1)],
+            );
+        }
+        assert!(
+            standable(&grid, at(3, 1, 0)),
+            "setup: the room is standable"
+        );
+
+        let route = route(&grid, at(0, 1, 0), |c| c == at(3, 1, 0), at(3, 1, 0), 4096);
+
+        assert_eq!(route, None);
+    }
+
+    #[test]
+    fn the_node_budget_ends_a_search_with_none() {
+        let grid = ground((-2, 30), (-30, 30));
+        let goal = |c: BlockPos| c.x == 20 && c.z == 0;
+
+        let within = route(&grid, at(0, 1, 0), goal, at(20, 1, 0), ROUTE_NODE_BUDGET);
+        let starved = route(&grid, at(0, 1, 0), goal, at(20, 1, 0), 5);
+
+        assert_eq!(within.map(|r| r.len()), Some(20));
+        assert_eq!(starved, None);
+    }
+
+    #[test]
+    fn a_start_off_the_ground_tries_the_cells_above_and_below() {
+        let mut grid = ground((-2, 6), (-2, 2));
+        fill(&mut grid, slab((0, 6), 1, (-2, 2)));
+        // The pawn's feet sit one cell above the ground the way a pawn on a slope can.
+        let above = route(&grid, at(0, 3, 0), |c| c.x == 2, at(2, 2, 0), 4096);
+        // And one cell inside it.
+        let below = route(&grid, at(0, 1, 0), |c| c.x == 2, at(2, 2, 0), 4096);
+
+        let expected = Some(vec![at(1, 2, 0), at(2, 2, 0)]);
+        assert_eq!(above, expected);
+        assert_eq!(below, expected);
+    }
+
+    /// A terrain of columns `heights[x][z]` high, from the floor up.
+    fn terrain(heights: &[[i32; 6]; 6]) -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        for (x, row) in heights.iter().enumerate() {
+            for (z, &height) in row.iter().enumerate() {
+                column(&mut grid, x as i32, z as i32, 0, height - 1);
+            }
+        }
+        grid
+    }
+
+    fn heights() -> impl Strategy<Value = [[i32; 6]; 6]> {
+        proptest::array::uniform6(proptest::array::uniform6(1..=3i32))
+    }
+
+    proptest! {
+        #[test]
+        fn every_route_cell_is_standable_and_adjacent_to_the_previous(
+            heights in heights(),
+            (sx, sz, gx, gz) in (0..6usize, 0..6usize, 0..6usize, 0..6usize),
+        ) {
+            let grid = terrain(&heights);
+            let start = at(sx as i32, heights[sx][sz], sz as i32);
+            let goal = move |c: BlockPos| c.x == gx as i32 && c.z == gz as i32;
+
+            let found = route(&grid, start, goal, at(gx as i32, heights[gx][gz], gz as i32), 4096);
+
+            if let Some(cells) = found {
+                let mut previous = start;
+                for cell in &cells {
+                    prop_assert!(standable(&grid, *cell), "{cell} is not standable");
+                    let step = *cell - previous;
+                    prop_assert_eq!(step.x.abs() + step.z.abs(), 1, "one horizontal move: {}", step);
+                    prop_assert!(step.y.abs() <= 1, "at most one block up or down: {}", step);
+                    previous = *cell;
+                }
+                prop_assert!(goal(previous), "the route ends at a goal");
+            }
+        }
+
+        #[test]
+        fn the_same_grid_gives_the_same_route(
+            heights in heights(),
+            (sx, sz, gx, gz) in (0..6usize, 0..6usize, 0..6usize, 0..6usize),
+        ) {
+            let grid = terrain(&heights);
+            let start = at(sx as i32, heights[sx][sz], sz as i32);
+            let goal = move |c: BlockPos| c.x == gx as i32 && c.z == gz as i32;
+            let toward = at(gx as i32, heights[gx][gz], gz as i32);
+
+            let first = route(&grid, start, goal, toward, 4096);
+            let second = route(&grid, start, goal, toward, 4096);
+
+            prop_assert_eq!(first, second);
+        }
+    }
+}

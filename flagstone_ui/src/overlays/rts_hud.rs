@@ -603,6 +603,62 @@ mod tests {
         );
     }
 
+    fn stocked_data(is_fps_mode: bool) -> HudData {
+        HudData {
+            is_fps_mode,
+            colony_stock: vec![(1, 5), (3, 12)],
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let ctx = egui::Context::default();
+        let mut hud = RtsHud::new();
+        let output = settled_frame(&ctx, &mut hud, &stocked_data(false));
+
+        let drawn = texts(&output);
+
+        assert!(drawn.contains(&"R1 ×5".to_string()), "{drawn:?}");
+        assert!(drawn.contains(&"R3 ×12".to_string()), "{drawn:?}");
+        assert!(
+            rect_of(&output, "R1 ×5").min.y < rect_of(&output, "R3 ×12").min.y,
+            "the totals are listed in the order given, lowest id first"
+        );
+    }
+
+    #[test]
+    fn the_totals_follow_the_stock_they_are_given() {
+        let ctx = egui::Context::default();
+        let mut hud = RtsHud::new();
+        let more_ore = HudData {
+            colony_stock: vec![(1, 6), (3, 12)],
+            ..stocked_data(false)
+        };
+        settled_frame(&ctx, &mut hud, &stocked_data(false));
+
+        let drawn = texts(&settled_frame(&ctx, &mut hud, &more_ore));
+
+        assert!(drawn.contains(&"R1 ×6".to_string()), "{drawn:?}");
+        assert!(!drawn.contains(&"R1 ×5".to_string()), "{drawn:?}");
+    }
+
+    #[test]
+    fn no_totals_in_first_person() {
+        let strategy = drawn_texts(&stocked_data(false));
+
+        let first_person = drawn_texts(&stocked_data(true));
+
+        assert!(
+            strategy.iter().any(|t| t.contains("R1")),
+            "the totals show in strategy: {strategy:?}"
+        );
+        assert!(
+            !first_person.iter().any(|t| t.contains('×')),
+            "{first_person:?}"
+        );
+    }
+
     #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();
