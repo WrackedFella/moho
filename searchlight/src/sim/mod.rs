@@ -1,6 +1,8 @@
 //! The fixed-tick simulation: player, rifle, dummies and the feedback they produce.
 //! It holds no renderer, audio or UI handle.
 
+mod body;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -8,7 +10,7 @@ use glam::{Quat, Vec2, Vec3};
 use moho_core::rng::{SimRng, StreamId};
 use moho_core::sim_math::{atan2, sin_cos};
 use moho_level::NavMesh;
-use moho_level::anim::{Animator, ClipPlayer, Playback, Pose};
+use moho_level::anim::{Animator, ClipPlayer, Playback};
 use moho_physics::{
     CharacterBody, CharacterCommand, CharacterHandle, CharacterSpawn, CharacterState, HitVolume,
     MoveSettings, PhysicsWorld, first_person_view,
@@ -16,6 +18,7 @@ use moho_physics::{
 use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
 
+use self::body::PlayerBody;
 use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
 use crate::brain::{Brain, EnemyTuning, Percept, flat_distance, notices};
 use crate::cover::{self, Threat};
@@ -25,14 +28,6 @@ use crate::round::{RoundInFlight, step_round};
 use crate::shot::{ShotRay, Strike, passes_within, resolve_shot};
 use crate::tag::SurfaceTag;
 use crate::tuning::SHIPPED_BODY;
-
-/// The body the player holds the rifle with: its model and the clip playback the sim advances.
-/// Simulation state (ADR-0039); a frame poses a clone of the animator and never writes back.
-#[derive(Clone, Debug)]
-struct PlayerBody {
-    model: Arc<moho_level::Model>,
-    animator: Animator,
-}
 
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
 /// off a wall.
@@ -891,18 +886,6 @@ struct Spawns {
     enemy_model: Option<Arc<moho_level::Model>>,
 }
 
-impl PlayerBody {
-    /// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it
-    /// has.
-    ///
-    /// # Panics
-    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
-    fn new(model: Arc<moho_level::Model>) -> Self {
-        let animator = crate::fp_body::idle_animator(&model);
-        Self { model, animator }
-    }
-}
-
 /// `body` as a target has it: targets are never asked to lie down, so they have no prone stature.
 fn standing_or_crouching_only(body: CharacterBody) -> CharacterBody {
     CharacterBody {
@@ -1123,21 +1106,6 @@ impl SearchlightSim {
         sim
     }
 
-    /// This sim with the player holding the rifle in `model`, a rigged humanoid with the clips
-    /// `rifle_idle` and `rifle_walk`. Without one the sim has no player pose. A restart keeps it.
-    ///
-    /// The body starts `rifle_idle` looping, its aim chain on the spine bones it has.
-    ///
-    /// # Panics
-    /// When `model` lacks `rifle_idle`, or lacks `rifle_walk` on the first tick that walks;
-    /// [`crate::body::check`] refuses such a body at launch.
-    #[must_use]
-    pub fn with_player_body(mut self, model: Arc<moho_level::Model>) -> Self {
-        self.origin.0.player_model = Some(Arc::clone(&model));
-        self.held_body = Some(PlayerBody::new(model));
-        self
-    }
-
     /// This sim with every enemy, now and from a spawn or restart on, drawn as `model`, a rigged
     /// humanoid with the clips `rifle_idle`, `rifle_walk` and `death`.
     ///
@@ -1204,41 +1172,9 @@ impl SearchlightSim {
         }
     }
 
-    /// The player's body posed as of the last tick; `None` for a sim with no player body.
-    pub fn player_pose(&self) -> Option<Pose> {
-        self.held_body
-            .as_ref()
-            .map(|body| body.animator.pose(&body.model))
-    }
-
     /// The physics world, read-only, for a camera that probes it.
     pub fn world(&self) -> &PhysicsWorld {
         &self.world
-    }
-
-    /// The player's playback state, which a frame clones to pose the body; `None` for a sim with
-    /// no player body.
-    pub fn player_animator(&self) -> Option<&Animator> {
-        self.held_body.as_ref().map(|body| &body.animator)
-    }
-
-    /// Advances the player body's clips by `dt`, before the tick's commands (the [`Animator`]
-    /// tick order).
-    fn advance_player_body(&mut self, dt: f32) {
-        if let Some(body) = &mut self.held_body {
-            body.animator.advance(&body.model, dt);
-        }
-    }
-
-    /// Plays the clip the player's ground speed calls for, switching only when it changes, and
-    /// pitches the body with the view within its limit.
-    fn pose_player_body(&mut self) {
-        let state = self.player();
-        let tuning = self.held_body_tuning;
-        let Some(body) = &mut self.held_body else {
-            return;
-        };
-        crate::fp_body::pose_from_state(&body.model, &mut body.animator, &state, &tuning);
     }
 
     /// Runs one tick of `dt` seconds.
@@ -3015,11 +2951,6 @@ impl SearchlightSim {
     /// What a full lean looks like and how it blends.
     pub fn lean_tuning(&self) -> &LeanTuning {
         &self.lean_tuning
-    }
-
-    /// When the player's held body walks and how far it pitches with the view.
-    pub fn held_body_tuning(&self) -> &HeldBodyTuning {
-        &self.held_body_tuning
     }
 
     pub fn rifle(&self) -> &Firearm {
@@ -16077,47 +16008,6 @@ mod tests {
                 .iter()
                 .any(|shot| shot.reach() > capped.tan() * 1.001)
         );
-    }
-}
-
-#[cfg(test)]
-mod dummy_pose_tests {
-
-    use super::*;
-    use crate::test_support::{DT, flat_floor, mag, rifle_from, run_until_hit, test_config};
-
-    #[test]
-    fn a_dummy_still_takes_hits_where_it_stood_after_many_ticks() {
-        let torso = SurfaceTag::Part {
-            target: 0,
-            part: BodyPart::Torso,
-        };
-        let volume = dummy_hit_volumes(0)
-            .into_iter()
-            .find(|v| v.tag == torso.into())
-            .expect("a torso volume");
-        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
-        crate::test_support::muzzle_on_the_eye_axis(&mut config);
-        crate::test_support::set_eye_above_centre(&mut config, volume.offset.y);
-        let mut sim = SearchlightSim::new(
-            flat_floor(),
-            Vec3::ZERO,
-            &[Vec3::new(0.0, 0.0, 8.0)],
-            config,
-        );
-        for _ in 0..600 {
-            sim.tick(&SearchlightCommand::default(), DT);
-        }
-
-        run_until_hit(
-            &mut sim,
-            &SearchlightCommand {
-                fire: true,
-                ..SearchlightCommand::default()
-            },
-        );
-
-        assert_eq!(sim.dummy_body(0).expect("dummy 0 exists").health(), 70);
     }
 }
 
