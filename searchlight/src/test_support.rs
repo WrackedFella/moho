@@ -481,8 +481,10 @@ pub(crate) const BODY_RADIUS: f32 = 0.8;
 
 /// Puts `config`'s eye `height` m above the capsule centre, the frame hit volumes are posed in.
 pub(crate) fn set_eye_above_centre(config: &mut SimConfig, height: f32) {
-    let standing = &mut config.character_body.standing;
-    standing.eye_height = height + standing.hull.length / 2.0;
+    let centre_above_feet = config
+        .character_body
+        .centre_above_feet(moho_physics::Stance::Stand);
+    config.character_body.standing.eye_height = height + centre_above_feet;
 }
 
 /// Puts `config`'s muzzle on the eye's axis, 0.87 m ahead, for tests of something other than

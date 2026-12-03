@@ -1011,7 +1011,7 @@ mod tests {
                 pitch: 0.0,
                 grounded: false,
                 jump_held: false,
-                eye: Vec3::ZERO,
+                eye: Vec3::new(0.0, -crate::movement::SKIN, 0.0),
                 stance: Stance::Stand,
                 from: Stance::Stand,
                 progress: 0,
@@ -1502,7 +1502,7 @@ mod tests {
                 pitch: -0.3,
                 grounded: false,
                 jump_held: false,
-                eye: Vec3::ZERO,
+                eye: Vec3::new(0.0, -crate::movement::SKIN, 0.0),
                 stance: Stance::Stand,
                 from: Stance::Stand,
                 progress: 0,
@@ -2312,11 +2312,12 @@ mod tests {
             let rest = state(&world, h);
             assert!(rest.grounded, "{body:?}: {rest:?}");
             assert!(
-                (rest.position.y + rest.eye.y - eye_height).abs() < 0.03,
+                (rest.position.y + rest.eye.y - eye_height).abs() < 5e-4,
                 "{body:?}: the eye is {eye_height} m above the floor, got {rest:?}"
             );
             assert!(
-                (rest.eye.y - (eye_height - hull.length / 2.0)).abs() < 1e-4
+                (rest.eye.y - (eye_height - hull.length / 2.0 - crate::movement::SKIN)).abs()
+                    < 1e-4
                     && rest.eye.x == 0.0
                     && rest.eye.z == 0.0,
                 "{body:?}: eye offset from the centre, {:?}",
@@ -2328,10 +2329,13 @@ mod tests {
     #[test]
     fn a_fresh_character_has_its_eye_before_any_step() {
         let cases = [
-            (CharacterBody::default(), 0.0),
-            (source_body(), 1.63 - 0.915),
-            (round_cylinder_body(), 1.63 - 0.915),
-            (body_of(HullShape::Capsule, 0.3, 2.3, 2.0), 2.0 - 1.15),
+            (CharacterBody::default(), -crate::movement::SKIN),
+            (source_body(), 1.63 - 0.915 - crate::movement::SKIN),
+            (round_cylinder_body(), 1.63 - 0.915 - crate::movement::SKIN),
+            (
+                body_of(HullShape::Capsule, 0.3, 2.3, 2.0),
+                2.0 - 1.15 - crate::movement::SKIN,
+            ),
         ];
         for (body, offset) in cases {
             let mut world = PhysicsWorld::new();
@@ -2369,8 +2373,14 @@ mod tests {
         assert!(tall.grounded && short.grounded, "{tall:?} {short:?}");
         assert!((tall.position.y - 1.15).abs() < 0.05, "{tall:?}");
         assert!((short.position.y - 0.915).abs() < 0.05, "{short:?}");
-        assert!(tall.eye.y.abs() < 1e-4, "{tall:?}");
-        assert!((short.eye.y - 0.715).abs() < 1e-4, "{short:?}");
+        assert!(
+            (tall.eye.y + crate::movement::SKIN).abs() < 1e-4,
+            "{tall:?}"
+        );
+        assert!(
+            (short.eye.y - (0.715 - crate::movement::SKIN)).abs() < 1e-4,
+            "{short:?}"
+        );
     }
 
     #[test]
@@ -2392,8 +2402,8 @@ mod tests {
         assert_eq!(CharacterSpawn::from(Vec3::ONE).body, body);
         let rest = state(&world, h);
         assert!(
-            rest.eye.length() < 1e-4,
-            "eye at the centre, {:?}",
+            (rest.eye - Vec3::new(0.0, -crate::movement::SKIN, 0.0)).length() < 1e-4,
+            "eye a skin below the centre, {:?}",
             rest.eye
         );
     }
@@ -3832,6 +3842,187 @@ mod tests {
         let after = state(&world, h);
         assert_eq!(after.velocity.y, 0.0);
         assert!(after.grounded, "{after:?}");
+    }
+
+    /// Slow enough to see every tick of a leg, fast enough to settle in a test.
+    fn stance_settings() -> MoveSettings {
+        MoveSettings {
+            crouch_ticks: 8,
+            prone_ticks: 20,
+            lean_ticks: 0,
+            ..test_settings()
+        }
+    }
+
+    fn stance_command(forward: f32, stance: Stance) -> CharacterCommand {
+        CharacterCommand {
+            forward,
+            stance,
+            ..CharacterCommand::default()
+        }
+    }
+
+    /// One tick of `command`; the state after it.
+    fn tick_with(
+        world: &mut PhysicsWorld,
+        h: CharacterHandle,
+        command: &CharacterCommand,
+    ) -> CharacterState {
+        world
+            .move_character(h, command, &stance_settings(), DT)
+            .expect("character is live");
+        world.step(DT);
+        state(world, h)
+    }
+
+    /// A floor at y = 0 and a character of `body` 1 m above it at the origin facing `yaw`,
+    /// standing on the floor and settled.
+    fn stood_on_a_floor(body: CharacterBody, yaw: f32) -> (PhysicsWorld, CharacterHandle) {
+        let mut world = PhysicsWorld::new();
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+        let h = world.add_character(CharacterSpawn {
+            position: Vec3::new(0.0, 1.0, 0.0),
+            yaw,
+            pitch: 0.0,
+            body,
+        });
+        settle_on_floor(&mut world, &[h]);
+        (world, h)
+    }
+
+    /// Holds `stance` long enough for every leg to finish and the character to rest; prone
+    /// goes through crouch, as its legs do.
+    fn rest_in_stance(world: &mut PhysicsWorld, h: CharacterHandle, stance: Stance) {
+        let route: &[Stance] = match stance {
+            Stance::Stand => &[Stance::Stand],
+            Stance::Crouch => &[Stance::Crouch],
+            Stance::Prone => &[Stance::Crouch, Stance::Prone],
+        };
+        for &step in route {
+            for _ in 0..80 {
+                tick_with(world, h, &stance_command(0.0, step));
+            }
+        }
+        let rest = state(world, h);
+        assert_eq!((rest.stance, rest.from), (stance, stance), "{rest:?}");
+        assert!(rest.grounded, "{rest:?}");
+    }
+
+    #[test]
+    fn a_resting_eye_is_at_the_authored_height_above_the_floor() {
+        let cases = [
+            ("standing Source hull", source_body(), Stance::Stand, 1.63),
+            (
+                "standing round cylinder",
+                round_cylinder_body(),
+                Stance::Stand,
+                1.63,
+            ),
+            ("crouched", crouching_body(), Stance::Crouch, 0.95),
+            ("prone capsule", prone_body(), Stance::Prone, 0.35),
+        ];
+        for (name, body, stance, eye) in cases {
+            let (mut world, h) = stood_on_a_floor(body, 0.0);
+
+            rest_in_stance(&mut world, h, stance);
+
+            let rest = tick_with(&mut world, h, &stance_command(0.0, stance));
+            assert!(
+                (rest.eye_position().y - eye).abs() < 5e-4,
+                "{name}: the eye is {} above the floor, not {eye}",
+                rest.eye_position().y
+            );
+        }
+    }
+
+    #[test]
+    fn a_crawling_prone_eye_stays_at_its_height_at_every_yaw() {
+        for yaw in [0.0, 0.5, 1.0, std::f32::consts::FRAC_PI_2] {
+            let (mut world, h) = stood_on_a_floor(prone_body(), yaw);
+            rest_in_stance(&mut world, h, Stance::Prone);
+
+            for tick in 0..120 {
+                let crawling = tick_with(&mut world, h, &stance_command(1.0, Stance::Prone));
+
+                assert!(
+                    (crawling.eye_position().y - 0.35).abs() < 5e-4,
+                    "yaw {yaw} tick {tick}: the eye is {} above the floor, not 0.35",
+                    crawling.eye_position().y
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_centre_less_centre_above_feet_is_on_the_floor_in_every_stance() {
+        for stance in [Stance::Stand, Stance::Crouch, Stance::Prone] {
+            let body = prone_body();
+            let (mut world, h) = stood_on_a_floor(body, 0.0);
+            rest_in_stance(&mut world, h, stance);
+
+            let rest = tick_with(&mut world, h, &stance_command(0.0, stance));
+
+            let feet = rest.position.y - body.centre_above_feet(stance);
+            assert!(
+                feet.abs() < 5e-4,
+                "{stance:?}: the feet are {feet} above the floor: {rest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_volume_posed_from_the_feet_point_rests_on_the_floor() {
+        for stance in [Stance::Stand, Stance::Crouch, Stance::Prone] {
+            let body = prone_body();
+            let (mut world, h) = stood_on_a_floor(body, 0.0);
+            let half_extents = Vec3::new(0.2, 0.1, 0.2);
+            let boot = volume(
+                Vec3::new(0.0, half_extents.y - body.centre_above_feet(stance), 0.0),
+                half_extents,
+                HEAD,
+            );
+            set_one_volume(&mut world, h, boot);
+            rest_in_stance(&mut world, h, stance);
+
+            let rest = tick_with(&mut world, h, &stance_command(0.0, stance));
+
+            let lowest = rest.position.y + boot.offset.y - boot.half_extents.y;
+            assert!(
+                lowest.abs() < 5e-4,
+                "{stance:?}: the volume's lowest point is {lowest} above the floor: {rest:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_airborne_head_anchored_crouch_ends_at_the_crouched_eye_above_the_feet() {
+        let mut world = PhysicsWorld::new();
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+        let h = world.add_character(CharacterSpawn {
+            position: Vec3::new(0.0, 3.0, 0.0),
+            yaw: 0.0,
+            pitch: 0.0,
+            body: crouching_body(),
+        });
+
+        let mut crouching = state(&world, h);
+        for _ in 0..10 {
+            crouching = tick_with(&mut world, h, &stance_command(0.0, Stance::Crouch));
+        }
+        assert!(
+            !crouching.grounded,
+            "the crouch ran in the air: {crouching:?}"
+        );
+        assert_eq!(crouching.stance, Stance::Crouch, "{crouching:?}");
+        rest_in_stance(&mut world, h, Stance::Crouch);
+
+        let rest = tick_with(&mut world, h, &stance_command(0.0, Stance::Crouch));
+
+        assert!(
+            (rest.eye_position().y - 0.95).abs() < 5e-4,
+            "the eye is {} above the floor, not 0.95: {rest:?}",
+            rest.eye_position().y
+        );
     }
 
     const HEAD: HitTag = HitTag(10);
@@ -5363,7 +5554,7 @@ mod tests {
 
             let eye = prone.eye_position();
             assert!(
-                (eye.y - 0.35).abs() < 0.02,
+                (eye.y - 0.35).abs() < 5e-4,
                 "the eye is 0.35 m above the ground: {eye:?}"
             );
             assert!(

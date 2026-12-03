@@ -8904,8 +8904,12 @@ mod tests {
         use super::*;
         use crate::test_support::arena_with;
 
+        /// The test tuning with the eye 0.715 m above the centre, where the standing volumes
+        /// were posed to be shot level.
         fn config() -> SimConfig {
-            test_config(rifle_from(mag(30, 30)), vec![])
+            let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+            crate::test_support::set_eye_above_centre(&mut config, 0.715);
+            config
         }
 
         fn idle() -> SearchlightCommand {
@@ -10823,6 +10827,12 @@ mod tests {
     /// How far the eye may sit from a stated height and still be there, in metres.
     const EYE_TOLERANCE: f32 = 0.01;
 
+    /// The player's eye above the point the engine calls its feet, in metres.
+    fn eye_above_feet(sim: &SearchlightSim) -> f32 {
+        let player = sim.player();
+        sim.player_eye().y - (player.position.y - sim.body.centre_above_feet(player.stance))
+    }
+
     /// The test tuning with the shipped crouch leg.
     fn crouching_config() -> SimConfig {
         let mut config = test_config(rifle_with(30), vec![]);
@@ -10860,13 +10870,13 @@ mod tests {
     #[test]
     fn crouching_lowers_the_eye_every_tick_then_rests_at_crouched_height() {
         let mut sim = settled_on(flat_floor());
-        let mut eyes = vec![sim.player_eye().y];
+        let mut eyes = vec![eye_above_feet(&sim)];
 
         sim.tick(&crouch_press(), DT);
-        eyes.push(sim.player_eye().y);
+        eyes.push(eye_above_feet(&sim));
         for _ in 1..CROUCH_TICKS {
             sim.tick(&idle(), DT);
-            eyes.push(sim.player_eye().y);
+            eyes.push(eye_above_feet(&sim));
         }
         hold(&mut sim, &idle(), SETTLE_TICKS);
 
@@ -10890,9 +10900,9 @@ mod tests {
             eyes[CROUCH_TICKS]
         );
         assert!(
-            (sim.player_eye().y - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            (eye_above_feet(&sim) - CROUCHED_EYE).abs() < EYE_TOLERANCE,
             "the eye rests at crouched height, got {}",
-            sim.player_eye().y
+            eye_above_feet(&sim)
         );
         assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
     }
@@ -10900,13 +10910,13 @@ mod tests {
     #[test]
     fn a_second_crouch_press_stands_the_player_up() {
         let mut sim = crouched_on(flat_floor());
-        let mut eyes = vec![sim.player_eye().y];
+        let mut eyes = vec![eye_above_feet(&sim)];
 
         sim.tick(&crouch_press(), DT);
-        eyes.push(sim.player_eye().y);
+        eyes.push(eye_above_feet(&sim));
         for _ in 1..CROUCH_TICKS {
             sim.tick(&idle(), DT);
-            eyes.push(sim.player_eye().y);
+            eyes.push(eye_above_feet(&sim));
         }
 
         for (tick, pair) in eyes.windows(2).enumerate() {
@@ -10931,14 +10941,14 @@ mod tests {
         let mut sim = settled_on(flat_floor());
         sim.tick(&crouch_press(), DT);
         hold(&mut sim, &idle(), 8);
-        let lowest = sim.player_eye().y;
+        let lowest = eye_above_feet(&sim);
         let mut eyes = Vec::new();
 
         sim.tick(&crouch_press(), DT);
-        eyes.push(sim.player_eye().y);
+        eyes.push(eye_above_feet(&sim));
         for _ in 1..CROUCH_TICKS {
             sim.tick(&idle(), DT);
-            eyes.push(sim.player_eye().y);
+            eyes.push(eye_above_feet(&sim));
         }
 
         assert!(
@@ -10955,9 +10965,9 @@ mod tests {
             "the eye never dips again: {eyes:?}"
         );
         assert!(
-            (sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE,
+            (eye_above_feet(&sim) - STANDING_EYE).abs() < EYE_TOLERANCE,
             "the player is standing again, got {}",
-            sim.player_eye().y
+            eye_above_feet(&sim)
         );
         assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
     }
@@ -11157,9 +11167,9 @@ mod tests {
         }
         assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
         assert!(
-            (sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE,
+            (eye_above_feet(&sim) - STANDING_EYE).abs() < EYE_TOLERANCE,
             "after the crouch time the eye is at standing height, got {}",
-            sim.player_eye().y
+            eye_above_feet(&sim)
         );
     }
 
@@ -11262,15 +11272,15 @@ mod tests {
     fn prone_from_standing_crouches_first_then_lies_down() {
         let mut sim = settled_for_prone_on(flat_floor());
         let mut states = Vec::new();
-        let mut eyes = vec![sim.player_eye().y];
+        let mut eyes = vec![eye_above_feet(&sim)];
 
         sim.tick(&prone_press(), DT);
         states.push(sim.player());
-        eyes.push(sim.player_eye().y);
+        eyes.push(eye_above_feet(&sim));
         for _ in 1..(CROUCH_TICKS + PRONE_TICKS) {
             sim.tick(&idle(), DT);
             states.push(sim.player());
-            eyes.push(sim.player_eye().y);
+            eyes.push(eye_above_feet(&sim));
         }
 
         for (tick, state) in states[..CROUCH_TICKS].iter().enumerate() {
@@ -13461,7 +13471,7 @@ mod tests {
         sim.tick(&both, DT);
         let lean_after_one = sim.player_lean().amount().abs();
         let stance_after_one = sim.player().stance;
-        let eye_after_one = sim.player_eye().y;
+        let eye_after_one = eye_above_feet(&sim);
         hold(&mut sim, &idle(), SETTLE_TICKS);
 
         assert_eq!(
@@ -13479,7 +13489,7 @@ mod tests {
         );
         assert_eq!(sim.player_lean().amount(), 0.0, "the lean never came back");
         assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
-        assert!((sim.player_eye().y - CROUCHED_EYE).abs() < EYE_TOLERANCE);
+        assert!((eye_above_feet(&sim) - CROUCHED_EYE).abs() < EYE_TOLERANCE);
         assert_eq!(
             struck_from_the_feet(&sim, Vec3::new(0.0, 1.025, 0.0)),
             Some(SurfaceTag::Player(BodyPart::Head)),
@@ -13513,7 +13523,7 @@ mod tests {
         );
         assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
         assert!(sim.is_standing(), "the restarted player is not standing");
-        assert!((sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE);
+        assert!((eye_above_feet(&sim) - STANDING_EYE).abs() < EYE_TOLERANCE);
         assert_eq!(
             struck_from_the_feet(&sim, Vec3::new(0.0, 1.635, 0.0)),
             Some(SurfaceTag::Player(BodyPart::Head)),
