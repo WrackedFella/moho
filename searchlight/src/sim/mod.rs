@@ -3,6 +3,7 @@
 
 mod body;
 mod hit_volumes;
+mod movement;
 mod stance;
 
 use std::collections::BTreeMap;
@@ -2062,17 +2063,6 @@ impl SearchlightSim {
             .expect("the sim never removes the player")
     }
 
-    /// Height of the standing eye above the feet, in metres.
-    pub fn eye_height(&self) -> f32 {
-        self.body.standing.eye_height
-    }
-
-    /// Where the player's eye is after the last tick: the upright eye shifted sideways by the
-    /// lean.
-    pub fn player_eye(&self) -> Vec3 {
-        self.leaned_eye(&self.player())
-    }
-
     /// The control the player is looking at within [`USE_REACH`], or `None` when none is, a wall
     /// or body is in front of it, or the player is dead.
     pub fn control_in_reach(&self) -> Option<u16> {
@@ -2246,30 +2236,6 @@ impl SearchlightSim {
             item: item.clone(),
             count,
         });
-    }
-
-    /// The player's jog speed in m/s, before a lean or load slows it.
-    pub fn max_speed(&self) -> f32 {
-        self.move_settings.max_speed
-    }
-
-    /// Seconds of sprint the player has left.
-    pub fn stamina(&self) -> f32 {
-        self.stamina.current()
-    }
-
-    /// Whether this tick sprints, by the stamina rules over the `sprint` key, the `movement` the
-    /// character gets after stance input, whether a lean is held or still blending out, and
-    /// whether the player stands and wants to.
-    fn sprint_permitted(&self, sprint: bool, movement: &CharacterCommand, pool: f32) -> bool {
-        let intent = SprintIntent {
-            held: sprint,
-            forward: movement.forward,
-            right: movement.right,
-            leaning: self.leaning_held || self.lean.amount() != 0.0,
-            standing: self.stance_input.intent.wants() == Posture::Standing && self.is_standing(),
-        };
-        self.stamina.may_sprint(pool, &intent)
     }
 
     /// What the player carries, can carry and is slowed by, worked out from the loadout and the
