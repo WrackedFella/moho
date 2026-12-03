@@ -186,8 +186,6 @@ impl Lean {
 
 /// Gap, in metres, the slide keeps between a hull and what it touches; a grounded hull rests
 /// this far above its feet.
-///
-/// Fixed rather than relative to the hull so a different hull keeps the same skin.
 pub(crate) const SKIN: f32 = 0.0115;
 
 /// A character's hull as posed: upright, or lying along the facing.
