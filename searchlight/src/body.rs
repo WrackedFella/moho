@@ -32,7 +32,7 @@ pub const RIFLE: &str = "weapons/rifle/rifle.glb";
 pub const MAGAZINE: &str = "weapons/rifle/magazine.glb";
 
 /// The clips every body carries.
-pub const CLIPS: [&str; 10] = [
+pub const CLIPS: [&str; 14] = [
     "idle",
     "walk",
     "run",
@@ -42,6 +42,10 @@ pub const CLIPS: [&str; 10] = [
     "crawl",
     "rifle_idle",
     "rifle_walk",
+    "rifle_mag_out",
+    "rifle_mag_in",
+    "rifle_charge",
+    "rifle_check",
     "death",
 ];
 

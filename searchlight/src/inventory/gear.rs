@@ -627,6 +627,25 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
     }
 
     #[test]
+    fn a_weapon_with_no_magazine_reads_no_magazine_in_the_weapons_list() {
+        let defs = weapon_defs();
+        let mut open = gun("test_rifle", "test", 18);
+        open.remove_magazine();
+        let loadout = Loadout::new(open, rig_with(2, 0));
+
+        let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));
+
+        assert_eq!(
+            weapon_labels(&shown),
+            [
+                "Primary · Service rifle · No magazine · In hand",
+                "Secondary · Empty",
+                "Sidearm · Empty"
+            ]
+        );
+    }
+
+    #[test]
     fn switching_the_held_weapon_moves_the_in_hand_mark_and_the_reloading_note() {
         let defs = weapon_defs();
         let mut loadout = rifle_and_pistol().with_secondary(gun("test_smg", "smg", 30));

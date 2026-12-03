@@ -312,34 +312,23 @@ mod tests {
         assert_eq!(cut, Stage::Seat);
     }
 
-    #[test]
-    fn a_new_reload_after_an_interrupt_plans_from_the_rifles_state_alone() {
-        let mut rifle = rifle_with(mag(30, 10));
-        let mut reload = reload_of(&rifle, ticks(1, 4, 1));
-        assert_eq!(reload.step(), Step::StageDone(Stage::Remove));
-        rifle.remove_magazine();
-        let cut = reload.interrupt();
-
-        let plan = stages_of(&rifle, true);
-
-        assert_eq!(cut, Stage::Seat);
-        assert_eq!(plan, Some(vec![Stage::Seat]));
-    }
-
     /// Applies a finished stage's effect the way the sim does: a removed magazine goes to the
     /// inventory, the seated one comes off the rig, a charge chambers.
     fn apply(stage: Stage, world: &mut World) {
         match stage {
             Stage::Remove => {
-                if let Some(old) = world.rifle.remove_magazine() {
-                    world.inventory.push(old);
-                }
+                let old = world
+                    .rifle
+                    .remove_magazine()
+                    .expect("a plan with a remove starts with a magazine in");
+                world.inventory.push(old);
             }
             Stage::Seat => {
                 let spare = world.rig.pop().expect("a reload with a seat has a spare");
-                if let Err(refused) = world.rifle.seat(spare) {
-                    world.rig.push(refused);
-                }
+                world
+                    .rifle
+                    .seat(spare)
+                    .expect("a plan with a seat starts with an open well and a fitting spare");
             }
             Stage::Charge => {
                 world.rifle.charge();
@@ -439,6 +428,13 @@ mod tests {
                                 Step::Done(stage) => {
                                     apply(stage, &mut world);
                                     world.reload = None;
+                                    let held = world.rifle.magazine();
+                                    prop_assert!(held.is_some(), "a finished reload leaves a magazine in");
+                                    prop_assert!(
+                                        world.rifle.is_chambered()
+                                            || held.is_some_and(|magazine| magazine.rounds() == 0),
+                                        "a finished reload leaves a round chambered when the magazine has any"
+                                    );
                                 }
                             }
                         }

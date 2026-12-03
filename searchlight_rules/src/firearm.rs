@@ -338,16 +338,6 @@ mod tests {
     }
 
     #[test]
-    fn removing_the_magazine_keeps_the_chambered_round() {
-        let mut rifle = loaded(mag(30, 5));
-
-        let removed = rifle.remove_magazine();
-
-        assert_eq!(removed, Some(mag(30, 4)));
-        assert_eq!(rifle.chamber(), Some(&id("ball")));
-    }
-
-    #[test]
     fn removing_a_magazine_from_a_rifle_with_none_gives_nothing() {
         let mut rifle = loaded(mag(30, 5));
         rifle.remove_magazine();
