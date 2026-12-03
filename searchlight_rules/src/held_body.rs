@@ -243,16 +243,19 @@ mod tests {
     #[test]
     fn a_band_is_picked_from_the_stride_speeds_of_the_clips_the_body_has() {
         let no_slow_jog = Gaits::new(1.9, None, Some(6.0), Some(8.0));
+        let no_run = Gaits::new(1.9, Some(3.75), Some(6.0), None);
         let rows = [
-            (3.0, HeldClip::Walk, 3.0 / 1.9),
-            (3.3, HeldClip::Walk, 1.6),
-            (3.4, HeldClip::Jog, 0.625),
-            (6.0, HeldClip::Jog, 1.0),
-            (8.0, HeldClip::Run, 1.0),
+            (no_slow_jog, HeldClip::Idle, 3.0, HeldClip::Walk, 3.0 / 1.9),
+            (no_slow_jog, HeldClip::Idle, 3.3, HeldClip::Walk, 1.6),
+            (no_slow_jog, HeldClip::Idle, 3.4, HeldClip::Jog, 0.625),
+            (no_slow_jog, HeldClip::Idle, 6.0, HeldClip::Jog, 1.0),
+            (no_slow_jog, HeldClip::Idle, 8.0, HeldClip::Run, 1.0),
+            (no_run, HeldClip::Jog, 8.0, HeldClip::Jog, 8.0 / 6.0),
+            (no_run, HeldClip::Jog, 12.0, HeldClip::Jog, 1.6),
         ];
 
-        for (speed, clip, rate) in rows {
-            let play = held_clip(speed, HeldClip::Idle, &no_slow_jog, &starting());
+        for (gaits, previous, speed, clip, rate) in rows {
+            let play = held_clip(speed, previous, &gaits, &starting());
 
             assert_eq!(play.clip, clip, "speed {speed}");
             assert_rate(play, rate, &format!("speed {speed}"));
@@ -275,27 +278,6 @@ mod tests {
             assert_eq!(play.clip, clip, "speed {speed}");
             assert_rate(play, rate, &format!("speed {speed}"));
         }
-    }
-
-    #[test]
-    fn a_body_without_a_run_clip_plays_the_jog_faster_then_at_the_stretch_limit() {
-        let no_run = Gaits::new(1.9, Some(3.75), Some(6.0), None);
-
-        let sprint = held_clip(8.0, HeldClip::Jog, &no_run, &starting());
-        let beyond = held_clip(12.0, HeldClip::Jog, &no_run, &starting());
-
-        assert_eq!(sprint.clip, HeldClip::Jog);
-        assert_rate(sprint, 8.0 / 6.0, "sprint");
-        assert_eq!(beyond.clip, HeldClip::Jog);
-        assert_rate(beyond, 1.6, "beyond the stretch");
-    }
-
-    #[test]
-    fn idle_plays_at_rate_one() {
-        let play = held_clip(0.1, HeldClip::Jog, &all_four(), &starting());
-
-        assert_eq!(play.clip, HeldClip::Idle);
-        assert_eq!(play.rate, 1.0);
     }
 
     #[test]

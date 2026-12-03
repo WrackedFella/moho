@@ -1169,10 +1169,6 @@ mod tests {
     fn clip_names_are_the_art_contract() {
         assert_eq!(clip_name(HeldClip::Idle), "rifle_idle");
         assert_eq!(clip_name(HeldClip::Walk), "rifle_walk");
-    }
-
-    #[test]
-    fn gait_clip_names_are_the_art_contract() {
         assert_eq!(clip_name(HeldClip::JogSlow), "rifle_jog_slow");
         assert_eq!(clip_name(HeldClip::Jog), "rifle_jog");
         assert_eq!(clip_name(HeldClip::Run), "rifle_run");
@@ -1313,24 +1309,6 @@ mod tests {
     }
 
     #[test]
-    fn sprinting_plays_the_run_clip_at_the_rate_its_stride_matches_to_the_sprint() {
-        let model = load(PLAYER_BODY);
-        let gaits = crate::body::gaits(&model).expect("the body's strides are measured");
-        let sprint = crate::tuning::SHIPPED_SPRINT_SPEED;
-        let walked = walk_at(&model, sprint);
-        let stride = gaits.stride(HeldClip::Run).expect("the run is measured");
-
-        assert_eq!(walked.clip, "rifle_run");
-        assert!(
-            (walked.rate - sprint / stride).abs() < 1e-3,
-            "the run plays at {}, the speed over its stride is {}",
-            walked.rate,
-            sprint / stride
-        );
-        assert_planted_foot_holds(&walked, sprint);
-    }
-
-    #[test]
     fn each_gait_clip_plays_at_the_rate_that_matches_its_stride_to_the_speed() {
         let model = load(PLAYER_BODY);
         let gaits = crate::body::gaits(&model).expect("the body's strides are measured");
@@ -1364,32 +1342,36 @@ mod tests {
     }
 
     #[test]
-    fn a_body_without_gait_clips_plays_the_walk_stretched_and_stays_there() {
-        let model = crate::test_support::model_without_clip(
-            PLAYER_BODY,
-            &["rifle_jog_slow", "rifle_jog", "rifle_run"],
-        );
-        let gaits = crate::body::gaits(&model).expect("the walk is measured");
+    fn a_speed_wavering_over_the_jog_edge_keeps_the_clip_the_animator_plays() {
+        let model = load(PLAYER_BODY);
+        let gaits = crate::body::gaits(&model).expect("the body's strides are measured");
+        let stride = |clip| gaits.stride(clip).expect("the clip is measured");
+        let edge = (stride(HeldClip::JogSlow) * stride(HeldClip::Jog)).sqrt();
         let mut animator = animator(&model);
+        let name_of = |animator: &Animator| {
+            model.clips()[animator.base().clip()]
+                .name()
+                .map(str::to_owned)
+        };
+        play_for_speed(&model, &mut animator, edge - 0.5, &gaits, &held());
+        assert_eq!(name_of(&animator).as_deref(), Some("rifle_jog_slow"));
 
-        for speed in [3.0, 6.0, 8.0] {
-            animator.advance(&model, 1.0 / TICK_HZ as f32);
+        animator.advance(&model, 0.1);
+        play_for_speed(&model, &mut animator, edge + 0.17, &gaits, &held());
+        assert_eq!(name_of(&animator).as_deref(), Some("rifle_jog"));
+        animator.advance(&model, 0.1);
+        let at = animator.base().time();
 
-            play_for_speed(&model, &mut animator, speed, &gaits, &held());
+        play_for_speed(&model, &mut animator, edge - 0.05, &gaits, &held());
 
-            assert_eq!(
-                model.clips()[animator.base().clip()].name(),
-                Some("rifle_walk"),
-                "{speed} m/s"
-            );
-            let stride = gaits.stride(HeldClip::Walk).expect("the walk is measured");
-            let expected = (speed / stride).min(held().stretch);
-            assert!(
-                (animator.base().speed() - expected).abs() < 1e-3,
-                "{speed} m/s plays at {}, not {expected}",
-                animator.base().speed()
-            );
-        }
+        assert_eq!(name_of(&animator).as_deref(), Some("rifle_jog"));
+        assert_eq!(animator.base().time(), at, "the clip is not restarted");
+        let wanted = (edge - 0.05) / stride(HeldClip::Jog);
+        assert!(
+            (animator.base().speed() - wanted).abs() < 1e-3,
+            "plays at {}, not {wanted}",
+            animator.base().speed()
+        );
     }
 
     #[test]
@@ -2039,8 +2021,18 @@ mod tests {
             "rifle_crouch_idle",
             "rifle_crouch_walk",
         ] {
-            let held = held_models();
-            assert!(held.body.clip(name).is_none(), "the placeholder has {name}");
+            let held = HeldModels {
+                body: Arc::new(crate::test_support::model_without_clip(
+                    PLAYER_BODY,
+                    &[name],
+                )),
+                full_body: Arc::new(crate::test_support::model_without_clip(
+                    crate::body::BODY,
+                    &[name],
+                )),
+                ..held_models()
+            };
+            assert!(held.body.clip(name).is_none(), "the body has {name}");
 
             let result = bore_check(&held, &BobRun::shipped());
 

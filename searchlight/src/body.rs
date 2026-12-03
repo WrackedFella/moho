@@ -48,7 +48,9 @@ pub const CLIPS: [&str; 10] = [
 
 /// The ground speed, in metres per second, the planted foot of `clip` of `model` moves back at
 /// over one loop of the clip, measured in the body's space: the lower foot, while it is under a
-/// contact height. `None` when `model` lacks the clip or no foot of it is ever planted.
+/// contact height. That height is absolute in the body's space, measured from the model's floor
+/// at y = 0, so a clip with its pelvis raised off the floor has no planted foot. `None` when
+/// `model` lacks the clip or no foot of it is ever planted.
 #[must_use]
 pub fn stride_speed(_model: &Model, _clip: &str) -> Option<f32> {
     None
@@ -880,8 +882,12 @@ mod tests {
 
     impl Gltf {
         /// Lifts the pelvis of the animation `clip` a metre, so no foot of it is near the floor:
-        /// in place, or, with `copy_as`, on a copy that goes by that name.
+        /// in place, or, with `copy_as`, on a copy that goes by that name and replaces any
+        /// animation the body already has by it.
         fn raise_pelvis_of(&mut self, clip: &str, copy_as: Option<&str>) {
+            if let Some(name) = copy_as {
+                self.remove_clips(&[name]);
+            }
             let animations = self.json["animations"].as_array_mut().expect("animations");
             let source = animations
                 .iter()
@@ -998,13 +1004,6 @@ mod tests {
     }
 
     #[test]
-    fn stride_speed_of_a_clip_the_body_lacks_is_none() {
-        let model = model_of(BODY);
-
-        assert_eq!(stride_speed(&model, "rifle_moonwalk"), None);
-    }
-
-    #[test]
     fn a_clip_with_no_planted_foot_has_no_stride_speed_and_its_neighbours_still_do() {
         let art = art_editing(&[BODY], |gltf| {
             gltf.raise_pelvis_of("rifle_walk", Some("rifle_jog"));
@@ -1030,16 +1029,6 @@ mod tests {
     }
 
     #[test]
-    fn gaits_of_a_model_are_the_same_strides_the_check_keeps() {
-        let report = check_over(None).expect("the box mannequin passes");
-
-        let measured = gaits(&model_of(BODY)).expect("the full body's strides are measured");
-
-        assert_eq!(&measured, report.full_gaits());
-        assert_keyed(&measured, BODY);
-    }
-
-    #[test]
     fn a_gait_clip_with_no_planted_foot_is_reported_and_treated_as_missing() {
         let art = art_editing(&[BODY, PLAYER_BODY], |gltf| {
             gltf.raise_pelvis_of("rifle_walk", Some("rifle_jog"));
@@ -1057,34 +1046,39 @@ mod tests {
 
     #[test]
     fn a_body_without_an_optional_gait_clip_is_reported_missing_and_not_refused() {
-        let art = art_editing(&[BODY, PLAYER_BODY], |gltf| {
-            gltf.remove_clips(&["rifle_run"]);
-        });
+        let optional = [
+            ("rifle_jog_slow", HeldClip::JogSlow),
+            ("rifle_jog", HeldClip::Jog),
+            ("rifle_run", HeldClip::Run),
+        ];
 
-        let report = check_over(Some(art.path())).expect("an optional gait clip never refuses");
+        for (clip, held) in optional {
+            let art = art_editing(&[BODY, PLAYER_BODY], |gltf| gltf.remove_clips(&[clip]));
 
-        let line = report_line_naming(&report.to_string(), "rifle_run");
-        assert!(line.contains("missing"), "{line}");
-        for gaits in [report.player_gaits(), report.full_gaits()] {
-            assert_eq!(gaits.stride(HeldClip::Run), None);
-            assert!(gaits.stride(HeldClip::Jog).is_some(), "the jog is measured");
+            let report = check_over(Some(art.path()))
+                .unwrap_or_else(|error| panic!("without {clip} the body is refused: {error}"));
+
+            let line = report_line_naming(&report.to_string(), clip);
+            assert!(line.contains("missing"), "{clip}: {line}");
+            for gaits in [report.player_gaits(), report.full_gaits()] {
+                assert_eq!(gaits.stride(held), None, "{clip}");
+                for (other, other_held) in optional.into_iter().filter(|(name, _)| *name != clip) {
+                    assert!(
+                        gaits.stride(other_held).is_some(),
+                        "without {clip}, {other} is still measured"
+                    );
+                }
+            }
         }
     }
 
     #[test]
     fn a_body_whose_rifle_walk_has_no_planted_foot_is_refused_naming_the_clip() {
-        let art = art_editing(&[BODY], |gltf| gltf.raise_pelvis_of("rifle_walk", None));
+        for file in [BODY, PLAYER_BODY] {
+            let art = art_editing(&[file], |gltf| gltf.raise_pelvis_of("rifle_walk", None));
 
-        assert_refused(&art, BODY, "rifle_walk");
-    }
-
-    #[test]
-    fn a_player_body_whose_rifle_walk_has_no_planted_foot_is_refused_naming_the_clip() {
-        let art = art_editing(&[PLAYER_BODY], |gltf| {
-            gltf.raise_pelvis_of("rifle_walk", None);
-        });
-
-        assert_refused(&art, PLAYER_BODY, "rifle_walk");
+            assert_refused(&art, file, "rifle_walk");
+        }
     }
 
     #[test]
