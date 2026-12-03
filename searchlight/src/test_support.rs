@@ -444,6 +444,24 @@ pub(crate) fn with_giveable_defs(config: SimConfig) -> SimConfig {
         },
     );
     config
+        .carry
+        .items
+        .insert(ItemId::new("bandage"), weighing(0.0));
+    config
+}
+
+/// The id of every item the shipped `items.toml` defines, in file order.
+///
+/// # Panics
+/// If the file cannot be read.
+pub(crate) fn shipped_item_ids() -> Vec<String> {
+    let text = std::fs::read_to_string(crate::content_root().join("items.toml"))
+        .expect("the shipped items.toml reads");
+    text.lines()
+        .filter_map(|line| line.trim().strip_prefix('[')?.strip_suffix(']'))
+        .filter(|name| !name.contains('.'))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// `arena` with the action of control `i` set to `actions[i]`.

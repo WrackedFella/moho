@@ -1423,6 +1423,107 @@ mod tests {
         );
     }
 
+    /// The kind of each shipped item, as a short name, by id.
+    fn shipped_kinds() -> BTreeMap<String, &'static str> {
+        let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+            .expect("the shipped content folder");
+        let items = moho_core::content::load_kind::<searchlight_rules::ItemDef>(&roots, "items")
+            .expect("the shipped items.toml loads");
+        crate::test_support::shipped_item_ids()
+            .into_iter()
+            .map(|id| {
+                let kind = match &items.require(&id).expect("a listed item is defined").kind {
+                    searchlight_rules::ItemKind::Weapon(_) => "weapon",
+                    searchlight_rules::ItemKind::Magazine(_) => "magazine",
+                    searchlight_rules::ItemKind::Round(_) => "round",
+                    searchlight_rules::ItemKind::Rig(_) => "rig",
+                    searchlight_rules::ItemKind::Backpack(_) => "backpack",
+                    searchlight_rules::ItemKind::Plain => "supply",
+                };
+                (id, kind)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_proving_ground_posts_stand_in_rows_one_metre_apart() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/proving_ground.glb");
+        let (_, markers) = load(&path).expect("the shipped proving ground loads");
+        let kinds = shipped_kinds();
+        let mut posts: Vec<(Vec3, String)> = markers
+            .controls
+            .iter()
+            .filter_map(|marker| {
+                let ControlAction::Give { item, count } =
+                    ControlAction::from_properties(&marker.properties)?
+                else {
+                    return None;
+                };
+                assert_eq!(count.get(), 1, "{}: one of the thing per take", marker.name);
+                Some((marker.position, item.to_string()))
+            })
+            .collect();
+        posts.sort_by(|a, b| a.0.z.total_cmp(&b.0.z).then(a.0.x.total_cmp(&b.0.x)));
+        let mut rows: Vec<(f32, Vec<(f32, &str)>)> = Vec::new();
+        for (position, item) in &posts {
+            let kind = kinds
+                .get(item)
+                .unwrap_or_else(|| panic!("a post names {item}, which the catalogue lacks"));
+            match rows.last_mut() {
+                Some((z, row)) if (*z - position.z).abs() < 0.01 => row.push((position.x, kind)),
+                _ => rows.push((position.z, vec![(position.x, kind)])),
+            }
+        }
+
+        assert!(!rows.is_empty(), "the proving ground has no armoury");
+        let row_kinds: Vec<Vec<&str>> = rows
+            .iter()
+            .map(|(_, row)| row.iter().map(|&(_, kind)| kind).collect())
+            .collect();
+        for (z, row) in &rows {
+            for pair in row.windows(2) {
+                assert!(
+                    (pair[1].0 - pair[0].0 - 1.0).abs() < 0.01,
+                    "row at z = {z}: posts {} m apart, not 1",
+                    pair[1].0 - pair[0].0
+                );
+            }
+        }
+        for pair in rows.windows(2) {
+            assert!(
+                (pair[1].0 - pair[0].0 - 2.0).abs() < 0.01,
+                "rows at z = {} and {} are not 2 m apart",
+                pair[0].0,
+                pair[1].0
+            );
+        }
+        for kinds_in_row in &row_kinds {
+            assert!(
+                kinds_in_row.iter().all(|kind| *kind == kinds_in_row[0]),
+                "a row mixes kinds: {kinds_in_row:?}"
+            );
+        }
+        let mut row_names: Vec<&str> = row_kinds.iter().map(|row| row[0]).collect();
+        row_names.sort_unstable();
+        row_names.dedup();
+        assert_eq!(
+            row_names.len(),
+            row_kinds.len(),
+            "one row per kind, but kinds repeat across rows: {row_kinds:?}"
+        );
+        let spawn = markers.player_spawn.position;
+        for (position, item) in &posts {
+            assert!(
+                position.z < spawn.z && position.x > spawn.x,
+                "{item} at {position:?} is not behind the firing line, east of the spawn"
+            );
+            assert!(
+                (position.x - spawn.x).hypot(position.z - spawn.z) <= 15.0,
+                "{item} at {position:?} is more than 15 m from the spawn"
+            );
+        }
+    }
+
     /// A 20 m floor, a player spawn and one marker per `(name, position, rotation)` entry.
     fn camera_level(cameras: &[(&str, Vec3, Quat)]) -> Level {
         let mut level = control_level(&[]);

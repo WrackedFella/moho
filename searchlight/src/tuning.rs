@@ -991,4 +991,141 @@ mod tests {
         );
         assert!(error.to_string().contains("round_unobtainium"), "{error}");
     }
+
+    #[test]
+    fn a_post_naming_an_unknown_item_refuses_to_start_and_names_item() {
+        let Err(error) = start_and_enemy(&["smg", "mag_smg", "banana_gun"]) else {
+            panic!("a post naming an item the catalogue lacks loaded");
+        };
+
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Content(moho_core::content::ContentError::MissingId { id, .. })
+                    if id == "banana_gun"
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("banana_gun"), "{error}");
+    }
+
+    /// The shipped content with `extra` items appended to its `items.toml`.
+    fn content_with_extra_items(extra: &str) -> (tempfile::TempDir, ContentRoots) {
+        let shipped = crate::content_root();
+        let items = std::fs::read_to_string(shipped.join("items.toml")).expect("items.toml");
+        let dir = tempfile::tempdir().expect("a temporary content folder");
+        std::fs::write(dir.path().join("items.toml"), format!("{items}\n{extra}")).expect("items");
+        for file in ["kits.toml", "player.toml"] {
+            std::fs::copy(shipped.join(file), dir.path().join(file)).expect("the file copies");
+        }
+        let roots = ContentRoots::base(dir.path()).expect("the copied content");
+        (dir, roots)
+    }
+
+    const BLASTER: &str = r#"
+[blaster]
+name = "Blaster"
+class = "weapon"
+size = [2, 3]
+weight = 2.0
+condition = 100
+
+[blaster.weapon]
+slot = "long_gun"
+well = "plasma"
+fire = "semi_auto"
+cooldown_ticks = 6
+reload_ticks = 100
+charge_ticks = 20
+draw_ticks = 28
+muzzle = { side = 0.10, down = 0.25, forward = 0.60 }
+"#;
+
+    const PLASMA_MAGAZINE: &str = r#"
+[mag_plasma]
+name = "Plasma cell"
+class = "gear"
+size = [1, 1]
+weight = 0.2
+magazine = { well = "plasma", caliber = "plasma", capacity = 10, slot = "pistol" }
+"#;
+
+    fn blaster_load(roots: &ContentRoots) -> Result<SimConfig, KitLoadError> {
+        shipped_with_gives(
+            roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &[ItemId::new("blaster")],
+        )
+    }
+
+    #[test]
+    fn a_given_weapon_with_no_magazine_of_its_well_is_refused() {
+        let (_dir, roots) = content_with_extra_items(BLASTER);
+
+        let Err(error) = blaster_load(&roots) else {
+            panic!("a given weapon no magazine item fits loaded");
+        };
+
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::GivenWeaponWithoutMagazine { weapon, well }
+                    if *weapon == ItemId::new("blaster") && *well == MagazineWell::new("plasma")
+            ),
+            "{error:?}"
+        );
+        let text = error.to_string();
+        assert!(
+            text.contains("blaster") && text.contains("plasma"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_given_weapon_whose_caliber_has_no_round_is_refused() {
+        let (_dir, roots) = content_with_extra_items(&format!("{BLASTER}{PLASMA_MAGAZINE}"));
+
+        let Err(error) = blaster_load(&roots) else {
+            panic!("a given weapon whose magazine's caliber has no round loaded");
+        };
+
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::GivenWeaponWithoutRound { weapon, magazine, caliber }
+                    if *weapon == ItemId::new("blaster")
+                        && *magazine == ItemId::new("mag_plasma")
+                        && *caliber == Caliber::new("plasma")
+            ),
+            "{error:?}"
+        );
+        let text = error.to_string();
+        assert!(
+            text.contains("blaster") && text.contains("mag_plasma") && text.contains("plasma"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_given_weapon_with_a_magazine_and_a_round_loads_with_its_definitions() {
+        let round = r#"
+[round_plasma]
+name = "Plasma bolt"
+class = "consumable"
+size = [1, 1]
+weight = 0.01
+round = { caliber = "plasma", muzzle_velocity = 900.0, drag = 1.0, damage = 25, box_size = 10 }
+"#;
+        let (_dir, roots) = content_with_extra_items(&format!("{BLASTER}{PLASMA_MAGAZINE}{round}"));
+
+        let config = blaster_load(&roots).expect("a weapon with a magazine and a round loads");
+
+        for item in ["blaster", "mag_plasma"] {
+            assert!(
+                config.carry.items.contains_key(&ItemId::new(item)),
+                "{item} is not defined in the carry table"
+            );
+        }
+    }
 }
