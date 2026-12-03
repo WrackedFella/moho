@@ -8,7 +8,7 @@ use moho_core::assets::{AssetError, AssetRoots};
 use moho_level::anim::{ClipError, ClipPlayer, Playback};
 use moho_level::humanoid::{Bone, Humanoid, load_humanoid};
 use moho_level::{LevelError, MeshSkin, Model, load_model};
-use searchlight_rules::prelude::Gaits;
+use searchlight_rules::prelude::{Gaits, HeldClip};
 use thiserror::Error;
 
 use crate::TICK_HZ;
@@ -46,23 +46,92 @@ pub const CLIPS: [&str; 10] = [
     "death",
 ];
 
+/// The forward gait clips a body may lack, slowest first: each plays for a band of speeds above
+/// the required `rifle_walk`, and a body without one plays its neighbours over that band.
+pub const GAIT_CLIPS: [&str; 3] = ["rifle_jog_slow", "rifle_jog", "rifle_run"];
+
+/// The required forward walk clip, whose stride speed every body must have.
+const WALK_CLIP: &str = "rifle_walk";
+
+/// How high a foot bone may be, in metres above the floor of the body's space, and still be
+/// planted: the mannequin's flat ankle is 0.08 m up.
+const CONTACT_HEIGHT: f32 = 0.12;
+
 /// The ground speed, in metres per second, the planted foot of `clip` of `model` moves back at
 /// over one loop of the clip, measured in the body's space: the lower foot, while it is under a
 /// contact height. That height is absolute in the body's space, measured from the model's floor
 /// at y = 0, so a clip with its pelvis raised off the floor has no planted foot. `None` when
-/// `model` lacks the clip or no foot of it is ever planted.
+/// `model` lacks the clip, no foot of it is ever planted, or the planted foot does not move back.
 #[must_use]
-pub fn stride_speed(_model: &Model, _clip: &str) -> Option<f32> {
-    None
+pub fn stride_speed(model: &Model, clip: &str) -> Option<f32> {
+    let humanoid = Humanoid::of(model).ok()?;
+    let feet = [humanoid.node(Bone::FootL), humanoid.node(Bone::FootR)];
+    let mut player = ClipPlayer::new(model, clip, Playback::Loop).ok()?;
+    let dt = 1.0 / TICK_HZ as f32;
+    let steps = (model.clips()[player.clip()].duration() / dt).round() as usize;
+    // The lower foot, with its height and its place along the body.
+    let lower = |player: &ClipPlayer| {
+        let pose = player.pose(model);
+        let spots = feet.map(|foot| pose.nodes()[foot].translation);
+        let foot = usize::from(spots[1].y < spots[0].y);
+        (foot, spots[foot].y, spots[foot].z)
+    };
+    let mut before = lower(&player);
+    let (mut backward, mut samples) = (0.0, 0_u32);
+    for _ in 0..steps {
+        player.advance(model, dt);
+        let now = lower(&player);
+        if now.0 == before.0 && now.1 <= CONTACT_HEIGHT && before.1 <= CONTACT_HEIGHT {
+            backward += (before.2 - now.2) / dt;
+            samples += 1;
+        }
+        before = now;
+    }
+    let speed = backward / samples.max(1) as f32;
+    (samples > 0 && speed.is_finite() && speed > 0.0).then_some(speed)
 }
 
-/// The stride speed of each forward gait clip of `model`, measured when the body loads.
+/// `rifle_walk` has no planted foot to measure a stride from.
+#[derive(Debug, Error, PartialEq, Eq)]
+#[error("{clip} has no planted foot to measure a stride from")]
+pub struct UnmeasurableStride {
+    /// The clip.
+    pub clip: &'static str,
+}
+
+/// The stride speed of each forward gait clip of `model`, measured when the body loads. A gait
+/// clip the body lacks, or whose stride can't be measured, is left out, as if the body lacked it.
 ///
 /// # Errors
-/// [`BodyError`] naming the file and `rifle_walk` when its stride can't be measured. An optional
-/// gait clip that can't be measured is left out, as if the body lacked it.
-pub fn gaits(_model: &Model) -> Result<Gaits, BodyError> {
-    Ok(Gaits::new(1.0, None, None, None))
+/// [`UnmeasurableStride`] naming `rifle_walk` when its stride can't be measured.
+pub fn gaits(model: &Model) -> Result<Gaits, UnmeasurableStride> {
+    let walk = stride_speed(model, WALK_CLIP).ok_or(UnmeasurableStride { clip: WALK_CLIP })?;
+    let [jog_slow, jog, run] = GAIT_CLIPS.map(|clip| stride_speed(model, clip));
+    Ok(Gaits::new(walk, jog_slow, jog, run))
+}
+
+/// The report lines for the gait clips of one body: those missing first, then the strides.
+fn write_gaits(f: &mut fmt::Formatter<'_>, gaits: &Gaits) -> fmt::Result {
+    let held = [HeldClip::JogSlow, HeldClip::Jog, HeldClip::Run];
+    for (clip, held) in GAIT_CLIPS.into_iter().zip(held) {
+        if gaits.stride(held).is_none() {
+            writeln!(
+                f,
+                "  gait clip missing, or no planted foot to measure: {clip}"
+            )?;
+        }
+    }
+    let strides: Vec<String> = [WALK_CLIP]
+        .into_iter()
+        .chain(GAIT_CLIPS)
+        .zip([HeldClip::Walk].into_iter().chain(held))
+        .filter_map(|(clip, held)| {
+            gaits
+                .stride(held)
+                .map(|speed| format!("{clip} {speed:.2} m/s"))
+        })
+        .collect();
+    writeln!(f, "  strides: {}", strides.join(", "))
 }
 
 /// What the check found in a body the game can use.
@@ -106,7 +175,10 @@ impl BodyReport {
 
 impl fmt::Display for BodyReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (name, source) in [(BODY, &self.body), (PLAYER_BODY, &self.player_body)] {
+        for (name, source, gaits) in [
+            (BODY, &self.body, &self.full_gaits),
+            (PLAYER_BODY, &self.player_body, &self.player_gaits),
+        ] {
             writeln!(f, "{name}: {}", source.display())?;
             writeln!(
                 f,
@@ -115,6 +187,7 @@ impl fmt::Display for BodyReport {
                 CLIPS.len(),
                 CLIPS.join(", ")
             )?;
+            write_gaits(f, gaits)?;
         }
         writeln!(f, "{HEAD}: {}", self.head.display())?;
         write!(
@@ -160,6 +233,14 @@ pub enum BodyError {
         file: &'static str,
         /// Which clip and why.
         source: ClipError,
+    },
+    /// The required walk has no planted foot to measure a stride from.
+    #[error("{file}: clip {clip} has no planted foot to measure a stride from")]
+    Stride {
+        /// The asset name.
+        file: &'static str,
+        /// The clip's name.
+        clip: &'static str,
     },
     /// A clip's duration or one of its poses is not finite.
     #[error("{file}: clip {clip} gives a non-finite pose at {time} s")]
@@ -228,6 +309,11 @@ pub fn check(assets: &AssetRoots, eye_height: f32) -> Result<BodyReport, BodyErr
     let (model, humanoid) = check_rig(BODY, &body)?;
     let (player_model, player_humanoid) = check_rig(PLAYER_BODY, &player_body)?;
     check_headless(PLAYER_BODY, &player_model, player_humanoid)?;
+    let measured = |file, model: &Model| {
+        gaits(model).map_err(|UnmeasurableStride { clip }| BodyError::Stride { file, clip })
+    };
+    let player_gaits = measured(PLAYER_BODY, &player_model)?;
+    let full_gaits = measured(BODY, &model)?;
 
     let head_model = load_model(&head).map_err(|source| BodyError::Load { file: HEAD, source })?;
     if head_model.node("attach").is_none() {
@@ -248,8 +334,8 @@ pub fn check(assets: &AssetRoots, eye_height: f32) -> Result<BodyReport, BodyErr
         head,
         head_height,
         eye_height,
-        player_gaits: gaits(&player_model)?,
-        full_gaits: gaits(&model)?,
+        player_gaits,
+        full_gaits,
         player_model,
         full_model: model,
     })

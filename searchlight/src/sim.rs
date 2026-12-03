@@ -32,6 +32,8 @@ use crate::tuning::SHIPPED_BODY;
 struct PlayerBody {
     model: Arc<moho_level::Model>,
     animator: Animator,
+    /// The stride speeds of the model's gait clips, measured once.
+    gaits: Gaits,
 }
 
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
@@ -889,6 +891,8 @@ struct Spawns {
     player_model: Option<Arc<moho_level::Model>>,
     /// The body every enemy is drawn as, whose idle clip starts on every spawn.
     enemy_model: Option<Arc<moho_level::Model>>,
+    /// The stride speeds of the enemy body's gait clips, measured once with it.
+    enemy_gaits: Option<Gaits>,
 }
 
 impl PlayerBody {
@@ -896,11 +900,26 @@ impl PlayerBody {
     /// has.
     ///
     /// # Panics
-    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+    /// When `model` lacks `rifle_idle` or has no stride to measure in `rifle_walk`;
+    /// [`crate::body::check`] refuses such a body at launch.
     fn new(model: Arc<moho_level::Model>) -> Self {
         let animator = crate::fp_body::idle_animator(&model);
-        Self { model, animator }
+        let gaits = measured_gaits(&model);
+        Self {
+            model,
+            animator,
+            gaits,
+        }
     }
+}
+
+/// The stride speeds of `model`'s gait clips.
+///
+/// # Panics
+/// When `rifle_walk` has no stride to measure; [`crate::body::check`] refuses such a body.
+fn measured_gaits(model: &moho_level::Model) -> Gaits {
+    crate::body::gaits(model)
+        .unwrap_or_else(|error| panic!("the body was checked for its strides: {error}"))
 }
 
 /// `body` as a target has it: targets are never asked to lie down, so they have no prone stature.
@@ -1019,6 +1038,7 @@ impl SearchlightSim {
             ),
             player_model: None,
             enemy_model: None,
+            enemy_gaits: None,
         };
         Self::assemble(world, spawns, config)
     }
@@ -1142,9 +1162,11 @@ impl SearchlightSim {
     /// humanoid with the clips `rifle_idle`, `rifle_walk` and `death`.
     ///
     /// # Panics
-    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+    /// When `model` lacks `rifle_idle` or has no stride to measure in `rifle_walk`;
+    /// [`crate::body::check`] refuses such a body at launch.
     #[must_use]
     pub fn with_enemy_body(mut self, model: Arc<moho_level::Model>) -> Self {
+        self.origin.0.enemy_gaits = Some(measured_gaits(&model));
         self.origin.0.enemy_model = Some(Arc::clone(&model));
         for (index, target) in self.targets.iter_mut().enumerate() {
             if target.enemy.is_some() {
@@ -1188,7 +1210,10 @@ impl SearchlightSim {
     /// Plays the clip each living enemy's ground speed calls for and pitches its body with its
     /// aim, as the player's body is.
     fn pose_enemy_bodies(&mut self) {
-        let Some(model) = self.origin.0.enemy_model.as_deref() else {
+        let (Some(model), Some(gaits)) = (
+            self.origin.0.enemy_model.as_deref(),
+            self.origin.0.enemy_gaits.as_ref(),
+        ) else {
             return;
         };
         let tuning = self.held_body_tuning;
@@ -1200,10 +1225,7 @@ impl SearchlightSim {
                 .world
                 .character(handle)
                 .expect("a living enemy is in the world");
-            let gaits = crate::body::gaits(model).unwrap_or_else(|error| {
-                panic!("the enemy body was checked for its strides: {error}")
-            });
-            crate::fp_body::pose_from_state(model, animator, &state, &gaits, &tuning);
+            crate::fp_body::pose_from_state(model, animator, &state, gaits, &tuning);
         }
     }
 
@@ -1241,9 +1263,13 @@ impl SearchlightSim {
         let Some(body) = &mut self.held_body else {
             return;
         };
-        let gaits = crate::body::gaits(&body.model)
-            .unwrap_or_else(|error| panic!("the player body was checked for its strides: {error}"));
-        crate::fp_body::pose_from_state(&body.model, &mut body.animator, &state, &gaits, &tuning);
+        crate::fp_body::pose_from_state(
+            &body.model,
+            &mut body.animator,
+            &state,
+            &body.gaits,
+            &tuning,
+        );
     }
 
     /// Runs one tick of `dt` seconds.
@@ -3067,6 +3093,7 @@ impl SearchlightSim {
             bounds: arena.flight_bounds(),
             player_model: None,
             enemy_model: None,
+            enemy_gaits: None,
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -9608,7 +9635,11 @@ mod tests {
 
     #[test]
     fn walking_switches_the_base_to_rifle_walk_and_stopping_back_to_idle() {
-        let (mut sim, model) = held_sim();
+        let model = held_model();
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.move_settings.max_speed = 2.0;
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
+            .with_player_body(Arc::clone(&model));
 
         sim.tick(&idle(), DT);
 

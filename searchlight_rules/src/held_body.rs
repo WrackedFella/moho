@@ -83,19 +83,67 @@ pub struct GaitPlay {
 
 /// The clip and rate for a body moving `horizontal_speed` m/s along the ground that played
 /// `previous` last tick.
+///
+/// Below `tuning.walk_from` (and for a NaN speed) the body idles at rate 1. Above it the bands are
+/// the walk and each gait clip `gaits` has, slowest first. A band ends at the geometric mean of
+/// its stride speed and the next band's, so a speed in a band plays its clip within the stretch.
+/// The body keeps `previous` until the speed is `tuning.band_margin` past the edge it would leave
+/// by, so a speed wavering on an edge keeps one clip. A gait clip plays at the speed over its
+/// stride speed, within `[1 / stretch, stretch]`.
 #[must_use]
 pub fn held_clip(
     horizontal_speed: f32,
-    _previous: HeldClip,
-    _gaits: &Gaits,
+    previous: HeldClip,
+    gaits: &Gaits,
     tuning: &HeldBodyTuning,
 ) -> GaitPlay {
-    let clip = if horizontal_speed >= tuning.walk_from {
-        HeldClip::Walk
-    } else {
-        HeldClip::Idle
-    };
-    GaitPlay { clip, rate: 1.0 }
+    if horizontal_speed.is_nan() || horizontal_speed < tuning.walk_from {
+        return GaitPlay {
+            clip: HeldClip::Idle,
+            rate: 1.0,
+        };
+    }
+    let mut bands = [(HeldClip::Walk, 0.0_f32); 4];
+    let mut count = 0;
+    for clip in [
+        HeldClip::Walk,
+        HeldClip::JogSlow,
+        HeldClip::Jog,
+        HeldClip::Run,
+    ] {
+        if let Some(stride) = gaits.stride(clip) {
+            bands[count] = (clip, stride);
+            count += 1;
+        }
+    }
+    let bands = &bands[..count];
+    let edge_after = |band: usize| (bands[band].1 * bands[band + 1].1).sqrt();
+    let chosen = bands
+        .iter()
+        .position(|&(clip, _)| clip == previous)
+        .filter(|&held| {
+            let from = if held == 0 {
+                f32::NEG_INFINITY
+            } else {
+                edge_after(held - 1) - tuning.band_margin
+            };
+            let to = if held + 1 == bands.len() {
+                f32::INFINITY
+            } else {
+                edge_after(held) + tuning.band_margin
+            };
+            (from..to).contains(&horizontal_speed)
+        })
+        .unwrap_or_else(|| {
+            (0..bands.len() - 1)
+                .take_while(|&band| horizontal_speed >= edge_after(band))
+                .count()
+        });
+    let (clip, stride) = bands[chosen];
+    GaitPlay {
+        clip,
+        rate: (horizontal_speed / stride).clamp(1.0 / tuning.stretch, tuning.stretch),
+    }
 }
 
 /// The pitch, in radians (positive up), the body takes for a view pitched `view_pitch`: the view

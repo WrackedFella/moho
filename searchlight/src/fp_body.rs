@@ -400,6 +400,11 @@ const BOB_RUN: [Stretch; 7] = [
     Stretch::new(30, false, None),
 ];
 
+/// How fast the bob check's player gains and loses speed, in metres per second squared. Gentle, so
+/// the first moving tick is slower than a walk's edge and each gait clip plays on the way up to a
+/// jog and back down.
+const BOB_ACCELERATION: f32 = 20.0;
+
 /// How far a bone may move from its rest length to its parent, in metres.
 const STRETCH_TOLERANCE: f32 = 1e-3;
 
@@ -451,8 +456,8 @@ pub enum BobFault {
 /// limit, head bob at 100 %) and checks every tick's frame pose against the drawn eye: no bone
 /// stretches (the lean seam may open by the lean's shift), no skin the widest view can see is
 /// nearer the eye than [`SKIN_CLEARANCE`], and the head bone is within 1 mm of its spot just
-/// behind the eye horizontally. The player walks at the shipped speed, slowed by a held lean as in
-/// the sim, and the body plays the clip the sim would pick for it.
+/// behind the eye horizontally. The player accelerates to the shipped speed, slowed by a held lean
+/// as in the sim, and the body plays the clip the sim would pick for it at each speed on the way.
 ///
 /// # Errors
 /// The first [`BobFault`], naming the tick and the bone.
@@ -470,13 +475,15 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
     let mut lean = Lean::default();
     let mut palette = Vec::new();
     let mut tick = 0;
+    let mut speed = 0.0_f32;
     for (pitch, stretch) in bob_stretches(run) {
         for _ in 0..stretch.ticks {
-            let speed = match (stretch.walking, stretch.lean) {
+            let target = match (stretch.walking, stretch.lean) {
                 (false, _) => 0.0,
                 (true, None) => SHIPPED_JOG_SPEED,
                 (true, Some(_)) => SHIPPED_JOG_SPEED * run.lean.speed_factor,
             };
+            speed += (target - speed).clamp(-BOB_ACCELERATION * dt, BOB_ACCELERATION * dt);
             animator.advance(model, dt);
             play_for_speed(model, &mut animator, speed, &gaits, &run.held);
             bob = bob.step(true, speed, SHIPPED_JOG_SPEED, dt);
@@ -799,8 +806,10 @@ fn bob_stretches(run: &BobRun) -> impl Iterator<Item = (f32, Stretch)> {
 }
 
 /// Switches `animator`'s base to the clip [`held_clip`] picks for a player moving `speed` m/s
-/// along the ground, looping from its start, unless it already plays it. The sim and the bob
-/// check each call it at their own point in the tick, after the animator has advanced.
+/// along the ground, looping from its start, unless it already plays it, and sets the rate that
+/// matches the clip's stride to the speed. The clip it plays now is the rule's previous clip. The
+/// sim and the bob check each call it at their own point in the tick, after the animator has
+/// advanced.
 ///
 /// # Panics
 /// When `model` lacks the clip; [`crate::body::check`] refuses such a body.
@@ -811,7 +820,17 @@ pub(crate) fn play_for_speed(
     gaits: &Gaits,
     tuning: &HeldBodyTuning,
 ) {
-    let play = held_clip(speed, HeldClip::Idle, gaits, tuning);
+    let playing = animator.base().clip();
+    let previous = [
+        HeldClip::Walk,
+        HeldClip::JogSlow,
+        HeldClip::Jog,
+        HeldClip::Run,
+    ]
+    .into_iter()
+    .find(|&clip| model.clip(clip_name(clip)) == Some(playing))
+    .unwrap_or(HeldClip::Idle);
+    let play = held_clip(speed, previous, gaits, tuning);
     let name = clip_name(play.clip);
     if model.clip(name) != Some(animator.base().clip()) {
         animator
@@ -2104,6 +2123,7 @@ mod tests {
                 .find(|clip| clip["name"] == "rifle_walk")
                 .expect("the body walks with the rifle")
                 .clone();
+            animations.retain(|clip| !names.iter().any(|name| clip["name"] == *name));
             for name in names {
                 let mut clip = walk.clone();
                 clip["name"] = serde_json::json!(name);
