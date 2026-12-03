@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 
-use crate::firearm::FirearmError;
-use crate::inventory::Item;
-use crate::item::{ItemDef, ItemId, MagazineWell};
+use crate::firearm::{Firearm, FirearmError};
+use crate::inventory::{AmmoBox, Item};
+use crate::item::{ItemDef, ItemId, ItemKind, MagazineWell};
+use crate::magazine::Magazine;
 
 /// Why a fresh item of an id could not be made.
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -46,8 +47,38 @@ pub enum FreshItemError {
 /// [`FreshItemError::UnknownItem`] when `items` lacks `id`;
 /// [`FreshItemError::NoMagazineForWell`] when a weapon's well has no magazine item;
 /// [`FreshItemError::Firearm`] when the chosen magazine does not seat.
-pub fn fresh_item(id: &ItemId, _items: &BTreeMap<ItemId, ItemDef>) -> Result<Item, FreshItemError> {
-    Ok(Item::Other(id.clone()))
+pub fn fresh_item(id: &ItemId, items: &BTreeMap<ItemId, ItemDef>) -> Result<Item, FreshItemError> {
+    let def = items
+        .get(id)
+        .ok_or_else(|| FreshItemError::UnknownItem { id: id.clone() })?;
+    match &def.kind {
+        ItemKind::Magazine(spec) => Ok(Item::Magazine(Magazine::empty(id.clone(), spec))),
+        ItemKind::Round(spec) => Ok(Item::AmmoBox(
+            AmmoBox::new(id.clone(), spec.box_size, spec)
+                .expect("a round section validated at load has a box size of one or more"),
+        )),
+        ItemKind::Rig(_) => Ok(Item::Rig(id.clone())),
+        ItemKind::Weapon(weapon) => {
+            let (magazine, spec) = items
+                .iter()
+                .find_map(|(item, def)| match &def.kind {
+                    ItemKind::Magazine(spec) if spec.well == weapon.well => Some((item, spec)),
+                    _ => None,
+                })
+                .ok_or_else(|| FreshItemError::NoMagazineForWell {
+                    weapon: id.clone(),
+                    well: weapon.well.clone(),
+                })?;
+            let firearm =
+                Firearm::loaded(weapon.well.clone(), Magazine::empty(magazine.clone(), spec))
+                    .map_err(|source| FreshItemError::Firearm {
+                        weapon: id.clone(),
+                        source,
+                    })?;
+            Ok(Item::Weapon(firearm.with_item(id.clone())))
+        }
+        ItemKind::Backpack(_) | ItemKind::Plain => Ok(Item::Other(id.clone())),
+    }
 }
 
 #[cfg(test)]

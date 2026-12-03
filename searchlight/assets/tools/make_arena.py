@@ -365,11 +365,54 @@ def proving_ground_solids():
     return out
 
 
+# The armoury: one take-post per item, behind the firing line on the east half. One row per kind,
+# rows ARMOURY_ROW_PITCH apart from z = ARMOURY_FIRST_Z going south, posts ARMOURY_POST_PITCH
+# apart from x = ARMOURY_FIRST_X going east. Listed by hand: a test fails when the item
+# catalogue defines an item with no post.
+ARMOURY_FIRST_X = 4.0
+ARMOURY_FIRST_Z = -4.0
+ARMOURY_POST_PITCH = 1.0
+ARMOURY_ROW_PITCH = 2.0
+ARMOURY = [
+    ("weapons", "rifle"),
+    ("weapons", "pistol"),
+    ("weapons", "smg"),
+    ("magazines", "mag_rifle"),
+    ("magazines", "mag_pistol"),
+    ("magazines", "mag_smg"),
+    ("ammo", "round_rifle_ball"),
+    ("ammo", "round_rifle_ap"),
+    ("ammo", "round_pistol_ball"),
+    ("gear", "rig_chest"),
+    ("gear", "rig_assault"),
+    ("gear", "backpack_small"),
+    ("gear", "backpack_large"),
+    ("gear", "backpack_frame"),
+    ("supplies", "bandage"),
+    ("supplies", "crowbar"),
+]
+
+
+def armoury_posts():
+    """The armoury's posts as (x, z, extras), the rows in the order ARMOURY first names them."""
+    rows = list(dict.fromkeys(row for row, _ in ARMOURY))
+    taken = {row: 0 for row in rows}
+    out = []
+    for row, item in ARMOURY:
+        x = ARMOURY_FIRST_X + taken[row] * ARMOURY_POST_PITCH
+        z = ARMOURY_FIRST_Z - rows.index(row) * ARMOURY_ROW_PITCH
+        taken[row] += 1
+        out.append((x, z, {"action": "give", "item": item, "count": "1"}))
+    return out
+
+
 def proving_ground_markers():
     """The proving ground's markers: no enemy spawns, waypoints or covers."""
     out = [("player_spawn", (0.0, 0.0, 0.0), None)]
     for index, distance in enumerate(DUMMY_DISTANCES, start=1):
         out.append((f"dummy_{index:02d}", (0.0, 0.0, float(distance)), None))
+    for index, (x, z, extras) in enumerate(armoury_posts(), start=1):
+        out.append((f"control_{index:02d}", (x, 0.0, z), extras))
     return out
 
 

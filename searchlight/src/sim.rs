@@ -2865,17 +2865,14 @@ impl SearchlightSim {
         &self.loadout
     }
 
-    /// Puts `count` of the item `item` in the inventory: empty magazines, full ammo boxes, or
-    /// plain items by what the carry definitions say `item` is.
+    /// Puts `count` of the item `item` in the inventory, each as [`fresh_item`] makes it: empty
+    /// magazines and weapons, full ammo boxes, rigs, or plain items.
+    ///
+    /// # Panics
+    /// If the carry definitions cannot make a fresh `item`: launch validated every give.
     pub fn give(&mut self, item: &ItemId, count: std::num::NonZeroU32) {
-        let given = match self.config().carry.items.get(item).map(|def| &def.kind) {
-            Some(ItemKind::Magazine(spec)) => Item::Magazine(Magazine::empty(item.clone(), spec)),
-            Some(ItemKind::Round(spec)) => Item::AmmoBox(
-                AmmoBox::new(item.clone(), spec.box_size, spec)
-                    .expect("a round section validated at load has a box size of one or more"),
-            ),
-            _ => Item::Other(item.clone()),
-        };
+        let given = fresh_item(item, &self.config().carry.items)
+            .expect("launch validated that every item a post gives can be made new");
         for _ in 0..count.get() {
             self.loadout.take_in(given.clone());
         }
