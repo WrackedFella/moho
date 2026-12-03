@@ -3863,12 +3863,14 @@ mod tests {
                 },
                 gravity: 0.0,
             };
+            // The last field is the hull centre above the hull's bottom in `to`: half of the
+            // crouched 1.1 m, the prone radius, half of the standing 1.83 m.
             let cases = [
-                (Stance::Stand, Stance::Crouch, Anchor::Feet),
-                (Stance::Crouch, Stance::Prone, Anchor::Feet),
-                (Stance::Crouch, Stance::Stand, Anchor::Head),
+                (Stance::Stand, Stance::Crouch, Anchor::Feet, 0.55),
+                (Stance::Crouch, Stance::Prone, Anchor::Feet, 0.3),
+                (Stance::Crouch, Stance::Stand, Anchor::Head, 0.915),
             ];
-            for (from, to, anchor) in cases {
+            for (from, to, anchor, centre) in cases {
                 let mut state = match anchor {
                     Anchor::Feet => on_the_floor(),
                     Anchor::Head => in_the_air(),
@@ -3885,12 +3887,10 @@ mod tests {
                     let done = i as f32 / 8.0;
                     let before_the_skin = match anchor {
                         Anchor::Feet => {
-                            start.eye_height + (end.eye_height - start.eye_height) * done
-                                - body.pose(to).centre_height()
+                            start.eye_height + (end.eye_height - start.eye_height) * done - centre
                         }
                         Anchor::Head => {
-                            end.hull.length / 2.0
-                                - (depth(start) + (depth(end) - depth(start)) * done)
+                            centre - (depth(start) + (depth(end) - depth(start)) * done)
                         }
                     };
                     assert!(

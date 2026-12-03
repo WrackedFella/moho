@@ -3986,10 +3986,25 @@ mod tests {
 
             let rest = tick_with(&mut world, h, &stance_command(0.0, stance));
 
-            let lowest = rest.position.y + boot.offset.y - boot.half_extents.y;
-            assert!(
-                lowest.abs() < 5e-4,
-                "{stance:?}: the volume's lowest point is {lowest} above the floor: {rest:?}"
+            let along_the_floor = |height: f32| {
+                cast(
+                    &world,
+                    Vec3::new(rest.position.x - 3.0, height, rest.position.z),
+                    Vec3::X,
+                    None,
+                )
+            };
+            let just_above = along_the_floor(5e-4);
+            let just_below = along_the_floor(-5e-4);
+            assert_eq!(
+                just_above.map(|hit| hit.tag),
+                Some(HEAD),
+                "{stance:?}: a ray 0.5 mm above the floor misses the boot: {rest:?}"
+            );
+            assert_ne!(
+                just_below.map(|hit| hit.tag),
+                Some(HEAD),
+                "{stance:?}: a ray 0.5 mm below the floor hits the boot: {rest:?}"
             );
         }
     }
