@@ -55,8 +55,18 @@ impl ReloadPlan {
     /// - no magazine: seat, then charge when the chamber is empty (needs a spare).
     #[must_use]
     pub fn for_firearm(firearm: &Firearm, has_spare: bool) -> Option<Self> {
-        let _ = (firearm, has_spare);
-        todo!("plan the stages left from the firearm's state")
+        let stages = match firearm.magazine() {
+            Some(_) if firearm.is_chambered() => vec![Stage::Remove, Stage::Seat],
+            Some(magazine) if magazine.rounds() > 0 => {
+                return Some(Self {
+                    stages: vec![Stage::Charge],
+                });
+            }
+            Some(_) => vec![Stage::Remove, Stage::Seat, Stage::Charge],
+            None if firearm.is_chambered() => vec![Stage::Seat],
+            None => vec![Stage::Seat, Stage::Charge],
+        };
+        has_spare.then_some(Self { stages })
     }
 
     /// The stages, in the order they run.
@@ -113,14 +123,24 @@ impl Reload {
     /// Runs one tick. A stage ends on the tick that is its n-th, and a stage of zero ticks on
     /// its first; the next stage then starts from no elapsed time.
     pub fn step(&mut self) -> Step {
-        let _ = self.elapsed;
-        todo!("advance the running stage by one tick")
+        self.elapsed = self.elapsed.saturating_add(1);
+        let stage = self.stage();
+        if self.elapsed < self.ticks.of(stage) {
+            return Step::Running;
+        }
+        self.elapsed = 0;
+        if self.running + 1 == self.plan.stages.len() {
+            Step::Done(stage)
+        } else {
+            self.running += 1;
+            Step::StageDone(stage)
+        }
     }
 
     /// Drops the running stage, which restarts from its beginning at the next reload, and
     /// gives it back. Stages already done stay done in the firearm and the loadout.
     pub fn interrupt(self) -> Stage {
-        todo!("cut the running stage")
+        self.stage()
     }
 }
 

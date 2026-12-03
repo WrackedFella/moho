@@ -656,11 +656,64 @@ impl Loadout {
             .get_mut(self.held)
             .expect("the held slot always holds a weapon");
         let (slot, spare) = self.rig.take_next(|m| rifle.fits(m))?;
-        let Ok(ejected) = rifle.reload(spare) else {
+        if let Some(ejected) = rifle.remove_magazine() {
+            self.inventory.push(Item::Magazine(ejected));
+        }
+        if rifle.seat(spare).is_err() {
             unreachable!("take_next only yields magazines that fit the rifle");
+        }
+        rifle.charge();
+        Some(slot)
+    }
+
+    /// The remove stage of a reload: takes the magazine out of the weapon in hand and puts it
+    /// at the end of the inventory. Returns `false` when the weapon has none.
+    pub fn stow_magazine(&mut self) -> bool {
+        let Some(ejected) = self.held_weapon_mut().remove_magazine() else {
+            return false;
         };
         self.inventory.push(Item::Magazine(ejected));
+        true
+    }
+
+    /// The seat stage of a reload: takes the next fitting magazine from the rig and seats it in
+    /// the weapon in hand. Gives the rig slot it left, or `None`, changing nothing, when no
+    /// magazine fits or the well is not open.
+    pub fn seat_from_rig(&mut self) -> Option<usize> {
+        let rifle = self
+            .weapons
+            .get_mut(self.held)
+            .expect("the held slot always holds a weapon");
+        if rifle.magazine().is_some() {
+            return None;
+        }
+        let (slot, spare) = self.rig.take_next(|m| rifle.fits(m))?;
+        if rifle.seat(spare).is_err() {
+            unreachable!("take_next only yields magazines that fit the rifle");
+        }
         Some(slot)
+    }
+
+    /// The seat stage of a hand reload: seats the staged magazine in the weapon in hand.
+    /// Returns `false`, changing nothing, when none is staged or the well is not open.
+    pub fn seat_staged(&mut self) -> bool {
+        if self.held_weapon().magazine().is_some() {
+            return false;
+        }
+        let Some(staged) = self.staged.take() else {
+            return false;
+        };
+        if let Err(staged) = self.held_weapon_mut().seat(staged) {
+            self.staged = Some(staged);
+            return false;
+        }
+        true
+    }
+
+    /// The charge stage of a reload: chambers a round in the weapon in hand when its chamber is
+    /// empty; whether it holds one afterwards.
+    pub fn charge(&mut self) -> bool {
+        self.held_weapon_mut().charge()
     }
 
     /// The magazine in the player's hand during a hand reload, if any.
@@ -714,10 +767,15 @@ impl Loadout {
         let Some(staged) = self.staged.take() else {
             return false;
         };
-        let Ok(ejected) = self.held_weapon_mut().reload(staged) else {
+        let rifle = self.held_weapon_mut();
+        let ejected = rifle.remove_magazine();
+        if rifle.seat(staged).is_err() {
             unreachable!("begin_hand_reload only stages magazines that fit the rifle");
-        };
-        self.inventory.push(Item::Magazine(ejected));
+        }
+        rifle.charge();
+        if let Some(ejected) = ejected {
+            self.inventory.push(Item::Magazine(ejected));
+        }
         true
     }
 

@@ -114,29 +114,9 @@ impl Firearm {
         Shot::Fired(round)
     }
 
-    /// Swaps in `spare` and returns the ejected magazine.
-    ///
-    /// The chambered round stays; an empty chamber is fed from the new magazine.
-    ///
-    /// # Errors
-    ///
-    /// Gives `spare` back, with the rifle unchanged, when it does not fit the well or when
-    /// there is no magazine to eject.
-    pub fn reload(&mut self, spare: Magazine) -> Result<Magazine, Magazine> {
-        if !self.fits(&spare) {
-            return Err(spare);
-        }
-        let Some(inserted) = self.magazine.as_mut() else {
-            return Err(spare);
-        };
-        let ejected = std::mem::replace(inserted, spare);
-        self.feed();
-        Ok(ejected)
-    }
-
     /// Takes the magazine out, leaving the chamber as it is.
     pub fn remove_magazine(&mut self) -> Option<Magazine> {
-        todo!("take the magazine out of the well")
+        self.magazine.take()
     }
 
     /// Puts `magazine` into the empty well; the chamber is not fed until [`Firearm::charge`].
@@ -146,14 +126,18 @@ impl Firearm {
     /// Gives `magazine` back, with the rifle unchanged, when a magazine is already in or it
     /// does not fit the well.
     pub fn seat(&mut self, magazine: Magazine) -> Result<(), Magazine> {
-        let _ = magazine;
-        todo!("seat a magazine in the empty well")
+        if self.magazine.is_some() || !self.fits(&magazine) {
+            return Err(magazine);
+        }
+        self.magazine = Some(magazine);
+        Ok(())
     }
 
     /// Chambers a round from the magazine when the chamber is empty; whether the chamber
     /// holds a round afterwards.
     pub fn charge(&mut self) -> bool {
-        todo!("chamber a round from the magazine")
+        self.feed();
+        self.is_chambered()
     }
 }
 

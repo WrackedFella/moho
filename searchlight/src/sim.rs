@@ -615,13 +615,13 @@ fn body_volumes(body: &CharacterBody, tag_of: impl Fn(BodyPart) -> SurfaceTag) -
 }
 
 /// What the weapon in hand is doing; one thing at a time.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Weapon {
     Ready,
     /// A shot was just fired; ready again when the count of ticks left runs out.
     Cooling(u32),
-    /// A reload is under way; done when the count of ticks left runs out.
-    Reloading(u32, ReloadKind),
+    /// A reload is under way, stage by stage.
+    Reloading(Reload, ReloadKind),
     /// The weapon just taken in hand is being drawn; ready when the count of ticks left runs
     /// out. Nothing fires or reloads meanwhile.
     Drawing(u32),
@@ -631,8 +631,7 @@ enum Weapon {
 #[derive(Clone, Copy, Debug)]
 struct Handling {
     cooldown: u32,
-    reload: u32,
-    charge: u32,
+    stages: StageTicks,
     factor: VelocityFactor,
     muzzle: MuzzleOffset,
     draw: u32,
@@ -826,6 +825,8 @@ pub struct SearchlightSim {
     aim_part: BodyPart,
     rng: SimRng,
     weapon: Weapon,
+    /// Whether the player sprinted on the last tick; no reload starts while it is so.
+    sprinting: bool,
     /// Whether the trigger's current press already reported an empty chamber, so a held trigger
     /// clicks once.
     dry_clicked: bool,
@@ -1101,6 +1102,7 @@ impl SearchlightSim {
             aim_part: config.enemy_aim_at,
             rng: SimRng::new(config.enemy.seed, SPREAD_STREAM),
             weapon: Weapon::Ready,
+            sprinting: false,
             dry_clicked: false,
             lean: Lean::default(),
             lean_tuning: config.lean,
@@ -1303,6 +1305,10 @@ impl SearchlightSim {
         self.step_lean(command.lean, dt);
         self.step_rounds(command.round_gravity.gravity(), dt);
 
+        self.sprinting = sprinting;
+        if sprinting {
+            self.interrupt_reload();
+        }
         self.advance_weapon();
         if let Some(slot) = command.switch {
             self.switch_weapon(slot);
@@ -1405,9 +1411,7 @@ impl SearchlightSim {
         let items = &self.origin.1.carry.items;
         match self.loadout.wear(|id| items.get(id), from) {
             Ok(Worn::Rig) => {
-                if self.is_reloading() {
-                    self.abort_reload();
-                }
+                self.interrupt_reload();
             }
             Ok(Worn::Backpack) => {}
             Err(refused) => tracing::debug!(%refused, from, "wear refused"),
@@ -1430,11 +1434,21 @@ impl SearchlightSim {
             tracing::debug!(index, "hand reload refused: a reload or a draw is running");
             return;
         }
+        if self.sprinting {
+            tracing::debug!(index, "hand reload refused: sprinting");
+            return;
+        }
         if let Err(refused) = self.loadout.begin_hand_reload(index) {
             tracing::debug!(%refused, index, "hand reload refused");
             return;
         }
-        self.start_reload(ReloadKind::Hand);
+        // The staged magazine is the spare: a plan with no seat in it has no use for it.
+        let plan = ReloadPlan::for_firearm(self.loadout.held_weapon(), true)
+            .filter(|plan| plan.stages().contains(&Stage::Seat));
+        match plan {
+            Some(plan) => self.start_reload(plan, ReloadKind::Hand),
+            None => self.loadout.cancel_hand_reload(),
+        }
     }
 
     /// Ticks one round takes to load: the command's setting, or the config's when the command
@@ -2252,14 +2266,16 @@ impl SearchlightSim {
     }
 
     fn advance_weapon(&mut self) {
-        self.weapon = match self.weapon {
+        self.weapon = match std::mem::replace(&mut self.weapon, Weapon::Ready) {
             Weapon::Ready => Weapon::Ready,
             Weapon::Cooling(left) if left > 1 => Weapon::Cooling(left - 1),
             Weapon::Cooling(_) => Weapon::Ready,
-            Weapon::Reloading(left, kind) if left > 1 => Weapon::Reloading(left - 1, kind),
-            Weapon::Reloading(_, kind) => {
-                self.finish_reload(kind);
-                Weapon::Ready
+            Weapon::Reloading(mut reload, kind) => {
+                let step = reload.step();
+                self.weapon = Weapon::Reloading(reload, kind);
+                self.after_step(step, kind);
+                // `after_step` left the weapon as the reload goes on, or ready.
+                std::mem::replace(&mut self.weapon, Weapon::Ready)
             }
             Weapon::Drawing(left) if left > 1 => Weapon::Drawing(left - 1),
             Weapon::Drawing(_) => {
@@ -2270,7 +2286,12 @@ impl SearchlightSim {
     }
 
     fn pull_trigger(&mut self, simple: bool) {
-        if self.weapon != Weapon::Ready {
+        // A pull with a round chambered cuts a reload and fires; with none it does nothing.
+        if self.is_reloading() {
+            if !self.loadout.held_weapon().is_chambered() {
+                return;
+            }
+        } else if self.weapon != Weapon::Ready {
             return;
         }
         let (from, to, fraction) = self.stance_leg();
@@ -2284,6 +2305,7 @@ impl SearchlightSim {
         if hands_busy(from, to, fraction >= 1.0) || between_legs {
             return;
         }
+        self.interrupt_reload();
         match self.loadout.fire() {
             Shot::Dry => {
                 if !self.dry_clicked {
@@ -2569,52 +2591,125 @@ impl SearchlightSim {
     }
 
     fn begin_reload(&mut self) {
-        if self.is_reloading() || self.is_drawing() || !self.loadout.can_reload() {
+        if self.is_reloading() || self.is_drawing() || self.sprinting {
             return;
         }
-        self.start_reload(ReloadKind::Key);
+        let Some(plan) =
+            ReloadPlan::for_firearm(self.loadout.held_weapon(), self.loadout.can_reload())
+        else {
+            return;
+        };
+        self.start_reload(plan, ReloadKind::Key);
     }
 
-    /// Starts a reload of `kind` for the normal time, plus the charge on an empty chamber.
-    fn start_reload(&mut self, kind: ReloadKind) {
-        let handling = self.handling();
-        let total = if self.loadout.held_weapon().is_chambered() {
-            handling.reload
-        } else {
-            handling.reload.saturating_add(handling.charge)
+    /// Starts a reload of `plan`: its first stage begins this tick, and a stage of no ticks is
+    /// done in the same tick.
+    fn start_reload(&mut self, plan: ReloadPlan, kind: ReloadKind) {
+        let stages = self.handling().stages;
+        self.weapon = Weapon::Reloading(Reload::start(plan, stages), kind);
+        self.begin_stage(kind);
+    }
+
+    /// Begins the stage the reload is at: its clip plays, or when it takes no ticks it is done
+    /// at once.
+    fn begin_stage(&mut self, kind: ReloadKind) {
+        let Weapon::Reloading(reload, _) = &mut self.weapon else {
+            return;
         };
-        if total == 0 {
-            self.finish_reload(kind);
-        } else {
-            self.weapon = Weapon::Reloading(total, kind);
+        let ticks = reload.stage_ticks();
+        let stage = reload.stage();
+        if ticks == 0 {
+            let step = reload.step();
+            self.after_step(step, kind);
+            return;
+        }
+        let clip = match stage {
+            Stage::Remove => "rifle_mag_out",
+            Stage::Seat => "rifle_mag_in",
+            Stage::Charge => "rifle_charge",
+        };
+        if let (Some(body), Some(ticks)) = (&mut self.held_body, std::num::NonZeroU32::new(ticks)) {
+            crate::fp_body::play_upper_body_action(&body.model, &mut body.animator, clip, ticks);
         }
     }
 
-    /// Swaps in the next magazine from the rig, or the one in hand; the ejected one goes to the
-    /// end of the inventory.
-    fn finish_reload(&mut self, kind: ReloadKind) {
-        match kind {
-            ReloadKind::Key => {
-                if let Some(slot) = self.loadout.reload_into_slot() {
+    /// Takes what a reload's `step` ended: a finished stage has its effect, the next one
+    /// begins, and the last one ends the reload.
+    fn after_step(&mut self, step: Step, kind: ReloadKind) {
+        match step {
+            Step::Running => {}
+            Step::StageDone(stage) => {
+                if self.apply_stage(stage, kind) {
+                    self.begin_stage(kind);
+                } else {
+                    self.end_reload();
+                    self.cancel_reload_clip();
+                }
+            }
+            Step::Done(stage) => {
+                let done = self.apply_stage(stage, kind);
+                self.end_reload();
+                if done {
                     self.outbox.push(Feedback::ReloadDone);
+                } else {
+                    self.cancel_reload_clip();
+                }
+            }
+        }
+    }
+
+    /// The effect of a finished `stage` on the weapon in hand and the loadout; whether the
+    /// reload can go on. A seat with no magazine left to take stops it.
+    fn apply_stage(&mut self, stage: Stage, kind: ReloadKind) -> bool {
+        match stage {
+            Stage::Remove => {
+                self.loadout.stow_magazine();
+                true
+            }
+            Stage::Seat => match kind {
+                ReloadKind::Key => {
+                    let Some(slot) = self.loadout.seat_from_rig() else {
+                        return false;
+                    };
                     if self.loading() == Some(Source::MagazineSlot(slot)) {
                         self.loading = None;
                     }
+                    true
                 }
-            }
-            ReloadKind::Hand => {
-                if self.loadout.finish_hand_reload() {
-                    self.outbox.push(Feedback::ReloadDone);
-                }
+                ReloadKind::Hand => self.loadout.seat_staged(),
+            },
+            Stage::Charge => {
+                self.loadout.charge();
+                true
             }
         }
     }
 
-    /// Stops the reload under way: the weapon in hand keeps its magazine and a magazine in hand goes back
-    /// to the inventory.
-    fn abort_reload(&mut self) {
+    /// Ends the reload under way; a clip still playing plays out.
+    fn end_reload(&mut self) {
         self.weapon = Weapon::Ready;
         self.loadout.cancel_hand_reload();
+    }
+
+    /// Cuts the reload under way, if any, with its clip. Stages done stay done; the running one
+    /// is lost and starts over at the next reload, and a magazine in hand goes back to the
+    /// inventory.
+    fn interrupt_reload(&mut self) {
+        if !self.is_reloading() {
+            return;
+        }
+        if let Weapon::Reloading(reload, _) = std::mem::replace(&mut self.weapon, Weapon::Ready) {
+            reload.interrupt();
+        }
+        self.loadout.cancel_hand_reload();
+        self.cancel_reload_clip();
+    }
+
+    /// Drops the upper-body clip of a reload from the player's body.
+    fn cancel_reload_clip(&mut self) {
+        if let Some(body) = &mut self.held_body {
+            body.animator.cancel_action();
+        }
     }
 
     /// Whether a reload of either kind is running.
@@ -2639,8 +2734,11 @@ impl SearchlightSim {
         {
             Some(def) => Handling {
                 cooldown: def.cooldown_ticks,
-                reload: def.remove_ticks.saturating_add(def.seat_ticks),
-                charge: def.charge_ticks,
+                stages: StageTicks {
+                    remove: def.remove_ticks,
+                    seat: def.seat_ticks,
+                    charge: def.charge_ticks,
+                },
                 factor: def.muzzle_velocity_factor,
                 muzzle: def.muzzle,
                 draw: def.draw_ticks,
@@ -2648,8 +2746,11 @@ impl SearchlightSim {
             },
             None => Handling {
                 cooldown: self.cooldown_ticks,
-                reload: self.remove_ticks.saturating_add(self.seat_ticks),
-                charge: self.charge_ticks,
+                stages: StageTicks {
+                    remove: self.remove_ticks,
+                    seat: self.seat_ticks,
+                    charge: self.charge_ticks,
+                },
                 factor: self.muzzle_velocity_factor,
                 muzzle: config.muzzle,
                 draw: 0,
@@ -2665,9 +2766,7 @@ impl SearchlightSim {
         if !self.loadout.switch_to(slot) {
             return;
         }
-        if self.is_reloading() {
-            self.abort_reload();
-        }
+        self.interrupt_reload();
         match self.handling().draw {
             0 => {
                 self.weapon = Weapon::Ready;
