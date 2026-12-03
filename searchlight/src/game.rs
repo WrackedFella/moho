@@ -3166,7 +3166,7 @@ mod tests {
         headless.step(&mut game, 1);
 
         assert_eq!(game.sim().pending_feedback(), [Feedback::Fired]);
-        assert_eq!(game.sim().rifle().magazine().rounds(), 3);
+        assert_eq!(game.sim().rifle().magazine().unwrap().rounds(), 3);
     }
 
     fn arena_config() -> crate::sim::SimConfig {
@@ -4169,8 +4169,8 @@ mod tests {
         assert_eq!(live_effects(&mut game), 0);
         assert!(renderer.tracers.is_empty());
         assert_eq!(
-            game.sim().rifle().magazine().rounds(),
-            on.sim().rifle().magazine().rounds()
+            game.sim().rifle().magazine().unwrap().rounds(),
+            on.sim().rifle().magazine().unwrap().rounds()
         );
         assert!(game.sim().round_traces().is_empty());
     }
@@ -6871,7 +6871,7 @@ mod tests {
             game.sim().enemy_state(0),
             game.mode.wave(),
             game.mode.score(),
-            game.sim().rifle().magazine().rounds(),
+            game.sim().rifle().magazine().unwrap().rounds(),
         )
     }
 
@@ -11811,7 +11811,8 @@ mod tests {
             well: MagazineWell::new("smg"),
             fire: FireBehaviour::SemiAuto,
             cooldown_ticks: 2,
-            reload_ticks: 8,
+            remove_ticks: 3,
+            seat_ticks: 5,
             charge_ticks: 0,
             muzzle_velocity_factor: VelocityFactor::default(),
             muzzle: MuzzleOffset::new(0.0, 0.0, 0.5).expect("a muzzle in range"),

@@ -87,9 +87,11 @@ pub struct FirearmDef {
     pub fire: FireBehaviour,
     /// Ticks between one shot and the next allowed pull.
     pub cooldown_ticks: u32,
-    /// Ticks a tactical reload (round in the chamber) takes.
-    pub reload_ticks: u32,
-    /// Ticks added to `reload_ticks` when the chamber is empty, to charge the rifle.
+    /// Ticks taking the old magazine out takes.
+    pub remove_ticks: u32,
+    /// Ticks seating a new magazine takes.
+    pub seat_ticks: u32,
+    /// Ticks charging the rifle takes, when the chamber is empty.
     pub charge_ticks: u32,
     /// How much the barrel scales the speed rounds leave at; 1.0 when absent.
     #[serde(default)]
@@ -111,7 +113,8 @@ mod tests {
             "draw_ticks": 0,
             "fire": "semi_auto",
             "cooldown_ticks": 6,
-            "reload_ticks": 120,
+            "remove_ticks": 45,
+            "seat_ticks": 75,
             "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
             "charge_ticks": 30
         })
@@ -130,7 +133,8 @@ mod tests {
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
@@ -279,7 +283,8 @@ mod tests {
             "damage": 30,
             "fire": "semi_auto",
             "cooldown_ticks": 6,
-            "reload_ticks": 120,
+            "remove_ticks": 45,
+            "seat_ticks": 75,
             "charge_ticks": 30
         });
 
@@ -297,6 +302,28 @@ mod tests {
         let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
 
         assert!(error.to_string().contains("charge_ticks"), "{error}");
+    }
+
+    #[test]
+    fn a_rifle_without_remove_or_seat_ticks_is_refused_naming_the_field() {
+        for field in ["remove_ticks", "seat_ticks"] {
+            let mut value = valid();
+            value.as_object_mut().unwrap().remove(field);
+
+            let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
+
+            assert!(error.to_string().contains(field), "{field}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_rifle_that_still_names_one_reload_time_is_refused() {
+        let mut value = valid();
+        value["reload_ticks"] = json!(120);
+
+        let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
+
+        assert!(error.to_string().contains("reload_ticks"), "{error}");
     }
 
     #[test]

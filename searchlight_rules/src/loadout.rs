@@ -772,7 +772,13 @@ mod tests {
     }
 
     fn rifle_item(loadout: &Loadout) -> String {
-        loadout.rifle().magazine().item().as_str().to_owned()
+        loadout
+            .rifle()
+            .magazine()
+            .unwrap()
+            .item()
+            .as_str()
+            .to_owned()
     }
 
     /// The item names of the inventory's magazines, in order.
@@ -797,7 +803,7 @@ mod tests {
         let reloaded = loadout.reload();
 
         assert!(reloaded);
-        assert_eq!(loadout.rifle().magazine(), &full("fresh_a"));
+        assert_eq!(loadout.rifle().magazine(), Some(&full("fresh_a")));
         assert_eq!(loadout.rig().slots(), [None, Some(full("fresh_b"))]);
         assert_eq!(
             loadout.inventory(),
@@ -871,7 +877,7 @@ mod tests {
             loadout.inventory(),
             [Item::Magazine(mag_of("spent", "rifle", 30, 0))]
         );
-        assert_eq!(loadout.rifle().magazine().rounds(), 29);
+        assert_eq!(loadout.rifle().magazine().unwrap().rounds(), 29);
         assert!(loadout.rifle().is_chambered());
     }
 
@@ -1008,11 +1014,11 @@ mod tests {
             shots,
             [Shot::Fired(id("ball")), Shot::Fired(id("ball")), Shot::Dry]
         );
-        assert_eq!(loadout.rifle().magazine().rounds(), 0);
+        assert_eq!(loadout.rifle().magazine().unwrap().rounds(), 0);
     }
 
     fn total_rounds(loadout: &Loadout) -> u32 {
-        loadout.rifle().magazine().rounds()
+        loadout.rifle().magazine().unwrap().rounds()
             + u32::from(loadout.rifle().is_chambered())
             + loadout.rig().magazines().map(Magazine::rounds).sum::<u32>()
             + loadout
@@ -1036,7 +1042,7 @@ mod tests {
                 _ => None,
             }))
             .chain(loadout.staged().map(|m| m.item().clone()))
-            .chain([loadout.rifle().magazine().item().clone()])
+            .chain([loadout.rifle().magazine().unwrap().item().clone()])
             .collect();
         items.sort();
         items
@@ -1231,7 +1237,7 @@ mod tests {
         assert_eq!(loadout.inventory(), [bandage(), mag_item("n")]);
         assert_eq!(
             loadout.rifle().magazine(),
-            &mag_of("held", "rifle", 30, 9),
+            Some(&mag_of("held", "rifle", 30, 9)),
             "the rifle keeps its magazine until the reload finishes"
         );
     }
@@ -1533,8 +1539,8 @@ mod tests {
             match item {
                 Item::Weapon(rifle) => out.push(format!(
                     "mag {} {}",
-                    rifle.magazine().item(),
-                    rifle.magazine().rounds()
+                    rifle.magazine().unwrap().item(),
+                    rifle.magazine().unwrap().rounds()
                 )),
                 Item::Magazine(m) => out.push(format!("mag {} {}", m.item(), m.rounds())),
                 Item::AmmoBox(held) => out.push(format!("box {} {}", held.round(), held.count())),
@@ -1550,7 +1556,7 @@ mod tests {
             );
         }
 
-        let held = loadout.rifle().magazine();
+        let held = loadout.rifle().magazine().unwrap();
         let mut out = vec![format!("mag {} {}", held.item(), held.rounds())];
         out.extend(
             loadout
@@ -2226,7 +2232,7 @@ mod tests {
         assert_eq!(slotted.rounds(), 11);
         assert_eq!(loadout.inventory(), [box_item("ball", 9)]);
         assert_eq!(
-            loadout.rifle().magazine().rounds(),
+            loadout.rifle().magazine().unwrap().rounds(),
             9,
             "the rifle is not touched"
         );
@@ -2471,7 +2477,7 @@ mod tests {
         assert_eq!(with_a_pistol_magazine, before);
         assert!(accepted, "control: its own magazine on the rig reloads it");
         assert_eq!(
-            with_its_own.held_weapon().magazine().item(),
+            with_its_own.held_weapon().magazine().unwrap().item(),
             &id("smg_spare")
         );
     }
@@ -2657,7 +2663,7 @@ mod tests {
         assert!(reloaded, "the pistol magazine in the rig fits the pistol");
         assert_eq!(loadout.weapon(WeaponSlot::Primary).cloned(), rifle_before);
         assert_eq!(
-            loadout.held_weapon().magazine().item(),
+            loadout.held_weapon().magazine().unwrap().item(),
             &id("pistol_spare"),
             "the rig's pistol magazine, not its rifle one, went in"
         );

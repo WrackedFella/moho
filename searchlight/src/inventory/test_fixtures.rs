@@ -299,7 +299,10 @@ pub(super) fn gun(item: &str, well: &str, rounds: u32) -> Firearm {
 
 /// A magazine of the `well` well holding `rounds` of 30.
 pub(super) fn magazine_of(well: &str, rounds: u32) -> Magazine {
-    gun("unused", well, rounds).magazine().clone()
+    gun("unused", well, rounds)
+        .magazine()
+        .expect("a test gun holds its magazine")
+        .clone()
 }
 
 pub(super) fn weapon_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
@@ -314,7 +317,8 @@ pub(super) fn weapon_defs() -> std::collections::BTreeMap<ItemId, ItemDef> {
             well: MagazineWell::new(well),
             fire: FireBehaviour::SemiAuto,
             cooldown_ticks: 2,
-            reload_ticks: 8,
+            remove_ticks: 3,
+            seat_ticks: 5,
             charge_ticks: 0,
             muzzle_velocity_factor: VelocityFactor::default(),
             muzzle: MuzzleOffset::new(0.0, 0.0, 0.5).expect("a muzzle in range"),

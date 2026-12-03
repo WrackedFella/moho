@@ -34,7 +34,7 @@ pub struct Firearm {
     item: Option<ItemId>,
     well: MagazineWell,
     chamber: Option<ItemId>,
-    magazine: Magazine,
+    magazine: Option<Magazine>,
 }
 
 impl Firearm {
@@ -45,18 +45,18 @@ impl Firearm {
     ///
     /// [`FirearmError::DoesNotFit`] when the magazine is for another well.
     pub fn loaded(well: MagazineWell, magazine: Magazine) -> Result<Self, FirearmError> {
+        if magazine.well() != &well {
+            return Err(FirearmError::DoesNotFit {
+                magazine: magazine.item().clone(),
+                well,
+            });
+        }
         let mut rifle = Self {
             item: None,
             well,
             chamber: None,
-            magazine,
+            magazine: Some(magazine),
         };
-        if !rifle.fits(&rifle.magazine) {
-            return Err(FirearmError::DoesNotFit {
-                magazine: rifle.magazine.item().clone(),
-                well: rifle.well,
-            });
-        }
         rifle.feed();
         Ok(rifle)
     }
@@ -77,7 +77,7 @@ impl Firearm {
     /// Chambers a round from the magazine when the chamber is empty.
     fn feed(&mut self) {
         if self.chamber.is_none() {
-            self.chamber = self.magazine.pop();
+            self.chamber = self.magazine.as_mut().and_then(Magazine::pop);
         }
     }
 
@@ -99,13 +99,13 @@ impl Firearm {
         self.chamber.as_ref()
     }
 
-    /// The inserted magazine.
+    /// The inserted magazine, or `None` when it was taken out.
     #[must_use]
-    pub fn magazine(&self) -> &Magazine {
-        &self.magazine
+    pub fn magazine(&self) -> Option<&Magazine> {
+        self.magazine.as_ref()
     }
 
-    /// Spends the chambered round, then chambers the next from the magazine.
+    /// Spends the chambered round, then chambers the next from the magazine when there is one.
     pub fn fire(&mut self) -> Shot {
         let Some(round) = self.chamber.take() else {
             return Shot::Dry;
@@ -120,14 +120,40 @@ impl Firearm {
     ///
     /// # Errors
     ///
-    /// Gives `spare` back, with the rifle unchanged, when it does not fit the well.
+    /// Gives `spare` back, with the rifle unchanged, when it does not fit the well or when
+    /// there is no magazine to eject.
     pub fn reload(&mut self, spare: Magazine) -> Result<Magazine, Magazine> {
         if !self.fits(&spare) {
             return Err(spare);
         }
-        let ejected = std::mem::replace(&mut self.magazine, spare);
+        let Some(inserted) = self.magazine.as_mut() else {
+            return Err(spare);
+        };
+        let ejected = std::mem::replace(inserted, spare);
         self.feed();
         Ok(ejected)
+    }
+
+    /// Takes the magazine out, leaving the chamber as it is.
+    pub fn remove_magazine(&mut self) -> Option<Magazine> {
+        todo!("take the magazine out of the well")
+    }
+
+    /// Puts `magazine` into the empty well; the chamber is not fed until [`Firearm::charge`].
+    ///
+    /// # Errors
+    ///
+    /// Gives `magazine` back, with the rifle unchanged, when a magazine is already in or it
+    /// does not fit the well.
+    pub fn seat(&mut self, magazine: Magazine) -> Result<(), Magazine> {
+        let _ = magazine;
+        todo!("seat a magazine in the empty well")
+    }
+
+    /// Chambers a round from the magazine when the chamber is empty; whether the chamber
+    /// holds a round afterwards.
+    pub fn charge(&mut self) -> bool {
+        todo!("chamber a round from the magazine")
     }
 }
 
@@ -146,13 +172,13 @@ mod tests {
     fn firing_consumes_the_chamber_then_feeds_from_the_magazine() {
         let mut rifle = loaded(mag(30, 3));
         assert!(rifle.is_chambered());
-        assert_eq!(rifle.magazine().rounds(), 2);
+        assert_eq!(rifle.magazine().unwrap().rounds(), 2);
 
         let first = rifle.fire();
 
         assert_eq!(first, Shot::Fired(id("ball")));
         assert!(rifle.is_chambered());
-        assert_eq!(rifle.magazine().rounds(), 1);
+        assert_eq!(rifle.magazine().unwrap().rounds(), 1);
 
         let rest: Vec<Shot> = (0..3).map(|_| rifle.fire()).collect();
 
@@ -161,7 +187,7 @@ mod tests {
             [Shot::Fired(id("ball")), Shot::Fired(id("ball")), Shot::Dry]
         );
         assert!(!rifle.is_chambered());
-        assert_eq!(rifle.magazine().rounds(), 0);
+        assert_eq!(rifle.magazine().unwrap().rounds(), 0);
     }
 
     #[test]
@@ -229,51 +255,59 @@ mod tests {
         assert!(!rifle.fits(&mag_of("other", "pistol", 20, 0)));
     }
 
+    /// A whole reload by its stages: remove, seat, charge. A refused `spare` comes back.
+    fn restage(rifle: &mut Firearm, spare: Magazine) -> Result<Magazine, Magazine> {
+        let ejected = rifle
+            .remove_magazine()
+            .expect("the test rifle has a magazine");
+        rifle.seat(spare)?;
+        rifle.charge();
+        Ok(ejected)
+    }
+
     #[test]
-    fn reload_swaps_the_magazine_and_keeps_the_chambered_round() {
+    fn remove_seat_charge_swaps_the_magazine_and_keeps_the_chambered_round() {
         let mut rifle = loaded(mag(30, 10));
 
-        let ejected = rifle.reload(mag(30, 20));
+        let ejected = restage(&mut rifle, mag(30, 20));
 
         assert_eq!(ejected, Ok(mag(30, 9)));
         assert!(rifle.is_chambered());
-        assert_eq!(rifle.magazine(), &mag(30, 20));
+        assert_eq!(rifle.magazine(), Some(&mag(30, 20)));
     }
 
     #[test]
-    fn reload_with_a_magazine_that_does_not_fit_changes_nothing() {
+    fn seating_a_magazine_that_does_not_fit_leaves_the_well_open_and_the_chamber_alone() {
         let mut rifle = loaded(mag(30, 10));
-        let before = rifle.clone();
         let wrong = mag_of("mag_pistol", "pistol", 15, 15);
 
-        let result = rifle.reload(wrong.clone());
+        let result = restage(&mut rifle, wrong.clone());
 
         assert_eq!(result, Err(wrong));
-        assert_eq!(rifle, before);
+        assert_eq!(rifle.magazine(), None);
+        assert_eq!(rifle.chamber(), Some(&id("ball")));
     }
 
     #[test]
-    fn reload_with_an_empty_chamber_chambers_from_the_new_magazine() {
+    fn remove_seat_charge_with_an_empty_chamber_chambers_from_the_new_magazine() {
         let mut rifle = loaded(mag(30, 0));
 
-        let ejected = rifle.reload(mag(30, 5));
+        let ejected = restage(&mut rifle, mag(30, 5));
 
         assert_eq!(ejected, Ok(mag(30, 0)));
         assert!(rifle.is_chambered());
         assert_eq!(rifle.chamber(), Some(&id("ball")));
-        assert_eq!(rifle.magazine().rounds(), 4);
+        assert_eq!(rifle.magazine().unwrap().rounds(), 4);
     }
 
     #[test]
-    fn reload_keeps_capacity_of_the_inserted_and_ejected_magazines() {
+    fn restaging_keeps_capacity_of_the_inserted_and_ejected_magazines() {
         let mut rifle = loaded(mag(30, 10));
 
-        let ejected = rifle
-            .reload(mag(12, 5))
-            .expect("a fitting spare was supplied");
+        let ejected = restage(&mut rifle, mag(12, 5)).expect("a fitting spare was supplied");
 
         assert_eq!(ejected.capacity(), 30);
-        assert_eq!(rifle.magazine().capacity(), 12);
+        assert_eq!(rifle.magazine().unwrap().capacity(), 12);
     }
 
     #[test]
@@ -285,7 +319,116 @@ mod tests {
         assert!(!rifle.is_chambered());
         assert_eq!(rifle.chamber(), None);
         assert_eq!(shot, Shot::Dry);
-        assert_eq!(rifle.magazine().rounds(), 0);
+        assert_eq!(rifle.magazine().unwrap().rounds(), 0);
+    }
+
+    #[test]
+    fn a_rifle_with_no_magazine_fires_its_chamber_then_is_dry() {
+        let mut rifle = loaded(mag(30, 5));
+        let removed = rifle.remove_magazine();
+
+        let first = rifle.fire();
+        let second = rifle.fire();
+
+        assert_eq!(removed, Some(mag(30, 4)));
+        assert_eq!(rifle.magazine(), None);
+        assert_eq!(first, Shot::Fired(id("ball")));
+        assert_eq!(second, Shot::Dry);
+        assert!(!rifle.is_chambered());
+    }
+
+    #[test]
+    fn removing_the_magazine_keeps_the_chambered_round() {
+        let mut rifle = loaded(mag(30, 5));
+
+        let removed = rifle.remove_magazine();
+
+        assert_eq!(removed, Some(mag(30, 4)));
+        assert_eq!(rifle.chamber(), Some(&id("ball")));
+    }
+
+    #[test]
+    fn removing_a_magazine_from_a_rifle_with_none_gives_nothing() {
+        let mut rifle = loaded(mag(30, 5));
+        rifle.remove_magazine();
+        let before = rifle.clone();
+
+        let removed = rifle.remove_magazine();
+
+        assert_eq!(removed, None);
+        assert_eq!(rifle, before);
+    }
+
+    #[test]
+    fn seating_a_magazine_fills_the_well_and_leaves_the_chamber_alone() {
+        let mut rifle = loaded(mag(30, 1));
+        rifle.fire();
+        rifle.remove_magazine();
+
+        let seated = rifle.seat(mag(30, 20));
+
+        assert_eq!(seated, Ok(()));
+        assert_eq!(rifle.magazine(), Some(&mag(30, 20)));
+        assert!(!rifle.is_chambered(), "only a charge chambers a round");
+    }
+
+    #[test]
+    fn seating_into_a_loaded_well_or_the_wrong_well_is_refused() {
+        let mut full = loaded(mag(30, 10));
+        let before = full.clone();
+        let mut open = loaded(mag(30, 10));
+        open.remove_magazine();
+        let open_before = open.clone();
+        let wrong = mag_of("mag_pistol", "pistol", 15, 15);
+
+        let into_a_loaded_well = full.seat(mag(30, 20));
+        let wrong_well = open.seat(wrong.clone());
+
+        assert_eq!(into_a_loaded_well, Err(mag(30, 20)));
+        assert_eq!(full, before);
+        assert_eq!(wrong_well, Err(wrong));
+        assert_eq!(open, open_before);
+    }
+
+    #[test]
+    fn charging_chambers_a_round_from_the_magazine_when_the_chamber_is_empty() {
+        let mut rifle = loaded(mag(30, 1));
+        rifle.fire();
+        rifle.remove_magazine();
+        rifle.seat(mag(30, 5)).expect("the spare fits an open well");
+
+        let charged = rifle.charge();
+
+        assert!(charged);
+        assert!(rifle.is_chambered());
+        assert_eq!(rifle.magazine().unwrap().rounds(), 4);
+    }
+
+    #[test]
+    fn charging_a_loaded_chamber_takes_nothing_from_the_magazine() {
+        let mut rifle = loaded(mag(30, 5));
+        let before = rifle.clone();
+
+        let charged = rifle.charge();
+
+        assert!(charged);
+        assert_eq!(rifle, before);
+    }
+
+    #[test]
+    fn charging_with_no_magazine_or_an_empty_one_chambers_nothing() {
+        let mut open = loaded(mag(30, 1));
+        open.fire();
+        open.remove_magazine();
+        let mut dry = loaded(mag(30, 0));
+
+        let from_nothing = open.charge();
+        let from_an_empty_magazine = dry.charge();
+
+        assert!(!from_nothing);
+        assert!(!open.is_chambered());
+        assert!(!from_an_empty_magazine);
+        assert!(!dry.is_chambered());
     }
 
     proptest! {
@@ -308,7 +451,7 @@ mod tests {
             }
             if let Some(spare) = spare {
                 let spare = spare.min(capacity);
-                let ejected = rifle.reload(mag(capacity, spare));
+                let ejected = restage(&mut rifle, mag(capacity, spare));
                 prop_assert!(ejected.is_ok());
                 ejected_rounds = ejected.map_or(0, |m| m.rounds());
                 loaded_rounds += spare;

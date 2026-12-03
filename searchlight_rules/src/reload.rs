@@ -1,0 +1,469 @@
+//! A reload in stages: remove the magazine, seat a new one, charge when the chamber is empty.
+//!
+//! The firearm's own state is the progress of a reload, so a plan is made from it each time a
+//! reload starts and a cut reload needs no saved record.
+
+use crate::firearm::Firearm;
+
+/// One part of a reload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// The magazine comes out of the well.
+    Remove,
+    /// A magazine goes into the empty well.
+    Seat,
+    /// A round is chambered from the magazine.
+    Charge,
+}
+
+/// How many ticks each stage takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StageTicks {
+    /// Ticks the remove stage takes.
+    pub remove: u32,
+    /// Ticks the seat stage takes.
+    pub seat: u32,
+    /// Ticks the charge stage takes.
+    pub charge: u32,
+}
+
+impl StageTicks {
+    /// The ticks `stage` takes.
+    #[must_use]
+    pub fn of(&self, stage: Stage) -> u32 {
+        match stage {
+            Stage::Remove => self.remove,
+            Stage::Seat => self.seat,
+            Stage::Charge => self.charge,
+        }
+    }
+}
+
+/// The stages a reload still has to do, in order; never empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReloadPlan {
+    stages: Vec<Stage>,
+}
+
+impl ReloadPlan {
+    /// The stages left from `firearm`'s state, or `None` when no reload starts. `has_spare` is
+    /// whether the rig holds a magazine the firearm takes.
+    ///
+    /// - magazine in and chamber loaded: remove, seat (needs a spare);
+    /// - magazine in with rounds and chamber empty: charge;
+    /// - magazine in, empty, chamber empty: remove, seat, charge (needs a spare);
+    /// - no magazine: seat, then charge when the chamber is empty (needs a spare).
+    #[must_use]
+    pub fn for_firearm(firearm: &Firearm, has_spare: bool) -> Option<Self> {
+        let _ = (firearm, has_spare);
+        todo!("plan the stages left from the firearm's state")
+    }
+
+    /// The stages, in the order they run.
+    #[must_use]
+    pub fn stages(&self) -> &[Stage] {
+        &self.stages
+    }
+}
+
+/// What one tick of a [`Reload`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The running stage goes on.
+    Running,
+    /// A stage that is not the last ended on this tick; the next one starts on the next.
+    StageDone(Stage),
+    /// The last stage ended on this tick: the reload is over.
+    Done(Stage),
+}
+
+/// A reload under way: its plan, the stage running and the ticks that stage has run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reload {
+    plan: ReloadPlan,
+    ticks: StageTicks,
+    running: usize,
+    elapsed: u32,
+}
+
+impl Reload {
+    /// A reload of `plan` at its first stage, each stage taking its time from `ticks`.
+    #[must_use]
+    pub fn start(plan: ReloadPlan, ticks: StageTicks) -> Self {
+        Self {
+            plan,
+            ticks,
+            running: 0,
+            elapsed: 0,
+        }
+    }
+
+    /// The stage running.
+    #[must_use]
+    pub fn stage(&self) -> Stage {
+        self.plan.stages[self.running]
+    }
+
+    /// The ticks the running stage takes.
+    #[must_use]
+    pub fn stage_ticks(&self) -> u32 {
+        self.ticks.of(self.stage())
+    }
+
+    /// Runs one tick. A stage ends on the tick that is its n-th, and a stage of zero ticks on
+    /// its first; the next stage then starts from no elapsed time.
+    pub fn step(&mut self) -> Step {
+        let _ = self.elapsed;
+        todo!("advance the running stage by one tick")
+    }
+
+    /// Drops the running stage, which restarts from its beginning at the next reload, and
+    /// gives it back. Stages already done stay done in the firearm and the loadout.
+    pub fn interrupt(self) -> Stage {
+        todo!("cut the running stage")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::item::ItemId;
+    use crate::magazine::Magazine;
+    use crate::test_support::{mag, mag_of, rifle_well};
+    use proptest::prelude::*;
+
+    fn rifle_with(magazine: Magazine) -> Firearm {
+        Firearm::loaded(rifle_well(), magazine).expect("the test magazine fits the rifle")
+    }
+
+    /// A rifle with no magazine and a chambered round.
+    fn open_and_chambered() -> Firearm {
+        let mut rifle = rifle_with(mag(30, 10));
+        rifle.remove_magazine();
+        rifle
+    }
+
+    /// A rifle with no magazine and an empty chamber.
+    fn open_and_empty() -> Firearm {
+        let mut rifle = open_and_chambered();
+        rifle.fire();
+        rifle
+    }
+
+    fn stages_of(firearm: &Firearm, has_spare: bool) -> Option<Vec<Stage>> {
+        ReloadPlan::for_firearm(firearm, has_spare).map(|plan| plan.stages().to_vec())
+    }
+
+    #[test]
+    fn a_loaded_chamber_plans_remove_and_seat() {
+        let rifle = rifle_with(mag(30, 10));
+
+        let plan = stages_of(&rifle, true);
+
+        assert_eq!(plan, Some(vec![Stage::Remove, Stage::Seat]));
+    }
+
+    #[test]
+    fn a_loaded_chamber_over_an_empty_magazine_still_plans_remove_and_seat() {
+        let rifle = rifle_with(mag(30, 1));
+
+        let plan = stages_of(&rifle, true);
+
+        assert_eq!(plan, Some(vec![Stage::Remove, Stage::Seat]));
+    }
+
+    #[test]
+    fn an_empty_rifle_plans_all_three_stages() {
+        let rifle = rifle_with(mag(30, 0));
+
+        let plan = stages_of(&rifle, true);
+
+        assert_eq!(plan, Some(vec![Stage::Remove, Stage::Seat, Stage::Charge]));
+    }
+
+    #[test]
+    fn an_empty_rifle_with_no_spare_plans_nothing() {
+        let rifle = rifle_with(mag(30, 0));
+
+        assert_eq!(stages_of(&rifle, false), None);
+    }
+
+    #[test]
+    fn no_magazine_plans_seat_then_charge_only_if_empty() {
+        let chambered = open_and_chambered();
+        let empty = open_and_empty();
+
+        assert_eq!(stages_of(&chambered, true), Some(vec![Stage::Seat]));
+        assert_eq!(
+            stages_of(&empty, true),
+            Some(vec![Stage::Seat, Stage::Charge])
+        );
+    }
+
+    #[test]
+    fn no_magazine_and_no_spare_plans_nothing() {
+        assert_eq!(stages_of(&open_and_chambered(), false), None);
+        assert_eq!(stages_of(&open_and_empty(), false), None);
+    }
+
+    #[test]
+    fn a_loaded_magazine_and_empty_chamber_plans_only_the_charge() {
+        let mut rifle = open_and_empty();
+        rifle.seat(mag(30, 5)).expect("the spare fits an open well");
+
+        assert_eq!(stages_of(&rifle, true), Some(vec![Stage::Charge]));
+        assert_eq!(
+            stages_of(&rifle, false),
+            Some(vec![Stage::Charge]),
+            "a charge needs no spare"
+        );
+    }
+
+    #[test]
+    fn a_full_chambered_rifle_with_no_spare_plans_nothing() {
+        let rifle = rifle_with(mag(30, 30));
+
+        assert_eq!(stages_of(&rifle, false), None);
+    }
+
+    fn ticks(remove: u32, seat: u32, charge: u32) -> StageTicks {
+        StageTicks {
+            remove,
+            seat,
+            charge,
+        }
+    }
+
+    fn reload_of(rifle: &Firearm, times: StageTicks) -> Reload {
+        let plan = ReloadPlan::for_firearm(rifle, true).expect("the test rifle can reload");
+        Reload::start(plan, times)
+    }
+
+    #[test]
+    fn a_stage_ends_on_its_last_tick_and_the_next_starts_on_the_following_one() {
+        let mut reload = reload_of(&rifle_with(mag(30, 0)), ticks(2, 3, 1));
+
+        let steps: Vec<Step> = (0..6).map(|_| reload.step()).collect();
+
+        assert_eq!(
+            steps,
+            [
+                Step::Running,
+                Step::StageDone(Stage::Remove),
+                Step::Running,
+                Step::Running,
+                Step::StageDone(Stage::Seat),
+                Step::Done(Stage::Charge),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_running_stage_follows_the_steps() {
+        let mut reload = reload_of(&rifle_with(mag(30, 10)), ticks(2, 3, 1));
+        let mut seen = vec![reload.stage()];
+
+        for _ in 0..3 {
+            reload.step();
+            seen.push(reload.stage());
+        }
+
+        assert_eq!(
+            seen,
+            [Stage::Remove, Stage::Remove, Stage::Seat, Stage::Seat]
+        );
+        assert_eq!(reload.stage_ticks(), 3);
+    }
+
+    #[test]
+    fn a_zero_tick_stage_finishes_on_its_first_tick() {
+        let mut reload = reload_of(&rifle_with(mag(30, 10)), ticks(0, 2, 0));
+
+        let first = reload.step();
+        let second = reload.step();
+        let third = reload.step();
+
+        assert_eq!(first, Step::StageDone(Stage::Remove));
+        assert_eq!(second, Step::Running);
+        assert_eq!(third, Step::Done(Stage::Seat));
+    }
+
+    #[test]
+    fn a_one_stage_plan_is_done_on_that_stages_last_tick() {
+        let mut rifle = open_and_chambered();
+        rifle.fire();
+        rifle.seat(mag(30, 5)).expect("the spare fits an open well");
+        let mut reload = reload_of(&rifle, ticks(9, 9, 2));
+
+        let steps = [reload.step(), reload.step()];
+
+        assert_eq!(steps, [Step::Running, Step::Done(Stage::Charge)]);
+    }
+
+    #[test]
+    fn interrupting_gives_back_the_stage_that_was_cut() {
+        let mut reload = reload_of(&rifle_with(mag(30, 10)), ticks(2, 5, 1));
+        for _ in 0..4 {
+            reload.step();
+        }
+
+        let cut = reload.interrupt();
+
+        assert_eq!(cut, Stage::Seat);
+    }
+
+    #[test]
+    fn a_new_reload_after_an_interrupt_plans_from_the_rifles_state_alone() {
+        let mut rifle = rifle_with(mag(30, 10));
+        let mut reload = reload_of(&rifle, ticks(1, 4, 1));
+        assert_eq!(reload.step(), Step::StageDone(Stage::Remove));
+        rifle.remove_magazine();
+        let cut = reload.interrupt();
+
+        let plan = stages_of(&rifle, true);
+
+        assert_eq!(cut, Stage::Seat);
+        assert_eq!(plan, Some(vec![Stage::Seat]));
+    }
+
+    /// Applies a finished stage's effect the way the sim does: a removed magazine goes to the
+    /// inventory, the seated one comes off the rig, a charge chambers.
+    fn apply(stage: Stage, world: &mut World) {
+        match stage {
+            Stage::Remove => {
+                if let Some(old) = world.rifle.remove_magazine() {
+                    world.inventory.push(old);
+                }
+            }
+            Stage::Seat => {
+                let spare = world.rig.pop().expect("a reload with a seat has a spare");
+                if let Err(refused) = world.rifle.seat(spare) {
+                    world.rig.push(refused);
+                }
+            }
+            Stage::Charge => {
+                world.rifle.charge();
+            }
+        }
+    }
+
+    struct World {
+        rifle: Firearm,
+        rig: Vec<Magazine>,
+        inventory: Vec<Magazine>,
+        fired: u32,
+        reload: Option<Reload>,
+    }
+
+    impl World {
+        fn rounds(&self) -> u32 {
+            u32::from(self.rifle.is_chambered())
+                + self.rifle.magazine().map_or(0, Magazine::rounds)
+                + self.rig.iter().map(Magazine::rounds).sum::<u32>()
+                + self.inventory.iter().map(Magazine::rounds).sum::<u32>()
+                + self.fired
+        }
+
+        fn magazines(&self) -> usize {
+            usize::from(self.rifle.magazine().is_some()) + self.rig.len() + self.inventory.len()
+        }
+
+        fn item_names(&self) -> Vec<ItemId> {
+            let mut names: Vec<ItemId> = self
+                .rifle
+                .magazine()
+                .into_iter()
+                .chain(&self.rig)
+                .chain(&self.inventory)
+                .map(|magazine| magazine.item().clone())
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Op {
+        Start,
+        Tick,
+        Interrupt,
+        Fire,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            1 => Just(Op::Start),
+            4 => Just(Op::Tick),
+            1 => Just(Op::Interrupt),
+            1 => Just(Op::Fire),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn any_interrupt_sequence_keeps_every_magazine_and_round_exactly_once(
+            held_rounds in 0u32..=30,
+            spares in proptest::collection::vec(0u32..=30, 0..3),
+            (remove, seat, charge) in (0u32..4, 0u32..4, 0u32..4),
+            ops in proptest::collection::vec(op(), 0..60),
+        ) {
+            let times = ticks(remove, seat, charge);
+            let rig: Vec<Magazine> = spares
+                .iter()
+                .enumerate()
+                .map(|(index, rounds)| mag_of(&format!("spare_{index}"), "rifle", 30, *rounds))
+                .collect();
+            let mut world = World {
+                rifle: rifle_with(mag_of("held", "rifle", 30, held_rounds)),
+                rig,
+                inventory: Vec::new(),
+                fired: 0,
+                reload: None,
+            };
+            let rounds = world.rounds();
+            let magazines = world.magazines();
+            let names = world.item_names();
+
+            for op in ops {
+                match op {
+                    Op::Start if world.reload.is_none() => {
+                        let plan = ReloadPlan::for_firearm(&world.rifle, !world.rig.is_empty());
+                        world.reload = plan.map(|plan| Reload::start(plan, times));
+                    }
+                    Op::Start => {}
+                    Op::Tick => {
+                        if let Some(running) = world.reload.as_mut() {
+                            match running.step() {
+                                Step::Running => {}
+                                Step::StageDone(stage) => apply(stage, &mut world),
+                                Step::Done(stage) => {
+                                    apply(stage, &mut world);
+                                    world.reload = None;
+                                }
+                            }
+                        }
+                    }
+                    Op::Interrupt => {
+                        if let Some(running) = world.reload.take() {
+                            running.interrupt();
+                        }
+                    }
+                    Op::Fire => {
+                        if world.rifle.is_chambered()
+                            && let Some(running) = world.reload.take()
+                        {
+                            running.interrupt();
+                        }
+                        if matches!(world.rifle.fire(), crate::firearm::Shot::Fired(_)) {
+                            world.fired += 1;
+                        }
+                    }
+                }
+
+                prop_assert_eq!(world.rounds(), rounds);
+                prop_assert_eq!(world.magazines(), magazines);
+                prop_assert_eq!(world.item_names(), names.clone());
+            }
+        }
+    }
+}

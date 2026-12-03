@@ -204,7 +204,10 @@ fn launch_failure(
             let Some(gun) = catalogue.kit.loadout.weapon(slot) else {
                 continue;
             };
-            if !gun.magazine().accepts(spec) {
+            if !gun
+                .magazine()
+                .is_some_and(|magazine| magazine.accepts(spec))
+            {
                 continue;
             }
             let id = gun.item().expect("a weapon a kit resolved knows its item");
@@ -321,7 +324,8 @@ draw_ticks = 0
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
-reload_ticks = 120
+remove_ticks = 45
+seat_ticks = 75
 muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 charge_ticks = 30
 "#;
@@ -413,8 +417,8 @@ name = "Crowbar"
 
         let loadout = &kit.loadout;
         assert!(loadout.rifle().is_chambered());
-        assert_eq!(loadout.rifle().magazine().capacity(), 30);
-        assert_eq!(loadout.rifle().magazine().rounds(), 29);
+        assert_eq!(loadout.rifle().magazine().unwrap().capacity(), 30);
+        assert_eq!(loadout.rifle().magazine().unwrap().rounds(), 29);
         assert_eq!(loadout.rig().slots().len(), 5);
         assert_eq!(loadout.rig().free_slots(), 2);
         assert_eq!(loadout.rig().magazines().count(), 3);
@@ -425,7 +429,8 @@ name = "Crowbar"
                 .all(|m| m.capacity() == 30 && m.rounds() == 30)
         );
         assert_eq!(kit.weapon.cooldown_ticks, 6);
-        assert_eq!(kit.weapon.reload_ticks, 120);
+        assert_eq!(kit.weapon.remove_ticks, 45);
+        assert_eq!(kit.weapon.seat_ticks, 75);
         assert_eq!(kit.weapon.charge_ticks, 30);
         assert_eq!(kit.weapon.well, MagazineWell::new("rifle"));
     }
@@ -992,7 +997,8 @@ draw_ticks = 0
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
-reload_ticks = 120
+remove_ticks = 45
+seat_ticks = 75
 muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 charge_ticks = 30
 
@@ -1144,7 +1150,8 @@ draw_ticks = 4
 well = "pistol"
 fire = "semi_auto"
 cooldown_ticks = 2
-reload_ticks = 60
+remove_ticks = 24
+seat_ticks = 36
 muzzle = {{ side = 0.0, down = 0.1, forward = 0.4 }}
 charge_ticks = 10
 muzzle_velocity_factor = {factor}
@@ -1412,7 +1419,8 @@ muzzle_velocity_factor = {factor}
         set_eye_above_centre(&mut config, torso.offset.y);
         let ticks = |count: u32| (config.load_ticks * count) as usize;
         let load_time = ticks(5);
-        let reload_time = (config.reload_ticks + config.charge_ticks) as usize + 2;
+        let reload_time =
+            (config.remove_ticks + config.seat_ticks + config.charge_ticks) as usize + 2;
         let mut sim = SearchlightSim::new(
             long_floor(),
             Vec3::ZERO,
@@ -1560,9 +1568,10 @@ muzzle_velocity_factor = {factor}
             .weapon(WeaponSlot::Sidearm)
             .expect("the start kit wears a pistol");
         assert_eq!(sidearm.item(), Some(&ItemId::new("pistol")));
-        assert_eq!(sidearm.magazine().item(), &ItemId::new("mag_pistol"));
-        assert_eq!(sidearm.magazine().capacity(), 15);
-        assert_eq!(sidearm.magazine().rounds(), 14, "full, one chambered");
+        let magazine = sidearm.magazine().unwrap();
+        assert_eq!(magazine.item(), &ItemId::new("mag_pistol"));
+        assert_eq!(magazine.capacity(), 15);
+        assert_eq!(magazine.rounds(), 14, "full, one chambered");
         assert_eq!(loadout.weapon(WeaponSlot::Secondary), None);
         assert!(kit.rounds.contains_key(&ItemId::new("round_pistol_ball")));
         let spare_pistol_magazines = loadout
@@ -1631,7 +1640,7 @@ muzzle_velocity_factor = {factor}
         use glam::Vec3;
 
         let mod_items = "[rifle_b]\nclass = \"weapon\"\nsize = [2, 5]\ncondition = 100\nweight = 3.2\nname = \"Rifle B\"\n\
-            [rifle_b.weapon]\nslot = \"long_gun\"\nwell = \"rifle_b\"\nfire = \"semi_auto\"\ncooldown_ticks = 4\nreload_ticks = 30\n\
+            [rifle_b.weapon]\nslot = \"long_gun\"\nwell = \"rifle_b\"\nfire = \"semi_auto\"\ncooldown_ticks = 4\nremove_ticks = 12\nseat_ticks = 18\n\
             charge_ticks = 5\nmuzzle = { side = 0.10, down = 0.29, forward = 0.87 }\n\
             draw_ticks = 7\n\
             [mag_rifle_b]\nclass = \"gear\"\nsize = [1, 2]\nweight = 0.3\nname = \"Rifle B magazine\"\n\
@@ -1707,7 +1716,7 @@ muzzle_velocity_factor = {factor}
         );
         let fired = sim.drain_feedback();
         let held = sim.loadout().held_weapon();
-        let after_the_shot = (held.item().cloned(), held.magazine().rounds());
+        let after_the_shot = (held.item().cloned(), held.magazine().unwrap().rounds());
         sim.tick(
             &ask(InventoryCommand::Load {
                 magazine: Source::MagazineSlot(0),
@@ -1725,7 +1734,7 @@ muzzle_velocity_factor = {factor}
             },
             DT,
         );
-        for _ in 0..numbers.reload_ticks + numbers.charge_ticks + 2 {
+        for _ in 0..numbers.remove_ticks + numbers.seat_ticks + numbers.charge_ticks + 2 {
             sim.tick(&idle, DT);
         }
 
@@ -1742,7 +1751,7 @@ muzzle_velocity_factor = {factor}
             "five rounds load as one chambered and four in the magazine; the shot leaves three"
         );
         assert_eq!(
-            sim.loadout().held_weapon().magazine().rounds(),
+            sim.loadout().held_weapon().magazine().unwrap().rounds(),
             10,
             "the magazine loaded from rifle rounds reloaded into the mod rifle"
         );

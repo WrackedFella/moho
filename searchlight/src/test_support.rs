@@ -196,7 +196,8 @@ pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
         )]),
         weapons: BTreeMap::new(),
         cooldown_ticks: 3,
-        reload_ticks: 10,
+        remove_ticks: 4,
+        seat_ticks: 6,
         charge_ticks: 0,
         muzzle_velocity_factor: VelocityFactor::default(),
         muzzle: MuzzleOffset::new(0.10, 0.29, 0.87)

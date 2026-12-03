@@ -609,6 +609,20 @@ mod tests {
     }
 
     #[test]
+    fn a_body_missing_a_reload_clip_is_refused_naming_it() {
+        for clip in [
+            "rifle_mag_out",
+            "rifle_mag_in",
+            "rifle_charge",
+            "rifle_check",
+        ] {
+            let art = art_editing(&[BODY], |gltf| gltf.rename_clip(clip, "renamed"));
+
+            assert_refused(&art, BODY, clip);
+        }
+    }
+
+    #[test]
     fn bone_name_on_a_non_joint_is_refused() {
         let art = art_editing(&[BODY], |gltf| {
             gltf.insert_root_node(1, json!({ "name": "head", "mesh": 0 }));

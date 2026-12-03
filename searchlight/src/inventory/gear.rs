@@ -126,11 +126,15 @@ fn weapons_list(loadout: &Loadout, names: &Names<'_, '_>, reloading: bool) -> It
                 None => format!("{title} · Empty"),
                 Some(gun) => {
                     let held = slot == loadout.held_slot();
+                    let magazine = gun.magazine().map_or_else(
+                        || "No magazine".to_owned(),
+                        |magazine| {
+                            format!("Magazine {}/{}", magazine.rounds(), magazine.capacity())
+                        },
+                    );
                     format!(
-                        "{title} · {} · Magazine {}/{}{}{}",
+                        "{title} · {} · {magazine}{}{}",
                         names.label(&Shown::Weapon(gun.item())),
-                        gun.magazine().rounds(),
-                        gun.magazine().capacity(),
                         if held { " · In hand" } else { "" },
                         if held && reloading {
                             " · Reloading"
@@ -362,7 +366,7 @@ size = [2, 5]
 weight = 3.4
 name = "Rifle"
 condition = 100
-weapon = { slot = "long_gun", draw_ticks = 0, well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30, muzzle = { side = 0.10, down = 0.29, forward = 0.87 } }
+weapon = { slot = "long_gun", draw_ticks = 0, well = "rifle", fire = "semi_auto", cooldown_ticks = 6, remove_ticks = 45, seat_ticks = 75, charge_ticks = 30, muzzle = { side = 0.10, down = 0.29, forward = 0.87 } }
 
 [mag_rifle]
 class = "gear"

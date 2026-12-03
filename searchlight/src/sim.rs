@@ -199,10 +199,13 @@ pub struct SimConfig {
     /// Ticks between one shot and the next allowed pull: shots on ticks `t` and
     /// `t + cooldown_ticks` are both allowed, one on `t + cooldown_ticks - 1` is not.
     pub cooldown_ticks: u32,
-    /// Ticks a tactical reload (round in the chamber) takes: pressed on tick `t`, the
-    /// weapon can fire again on tick `t + reload_ticks`.
-    pub reload_ticks: u32,
-    /// Ticks added to `reload_ticks` when the chamber is empty at the press.
+    /// Ticks taking the old magazine out takes: a reload pressed on tick `t` removes until
+    /// `t + remove_ticks`.
+    pub remove_ticks: u32,
+    /// Ticks seating a new magazine takes: a tactical reload (round in the chamber) pressed on
+    /// tick `t` lets the weapon fire again on tick `t + remove_ticks + seat_ticks`.
+    pub seat_ticks: u32,
+    /// Ticks charging takes, added after the seat when the chamber is empty.
     pub charge_ticks: u32,
     /// How much the player's barrel scales the speed rounds leave at.
     pub muzzle_velocity_factor: VelocityFactor,
@@ -793,7 +796,8 @@ pub struct SearchlightSim {
     /// from `rounds`; never saved (ADR-0040 rule 2).
     traces: Vec<RoundTrace>,
     cooldown_ticks: u32,
-    reload_ticks: u32,
+    remove_ticks: u32,
+    seat_ticks: u32,
     charge_ticks: u32,
     muzzle_velocity_factor: VelocityFactor,
     loadout: Loadout,
@@ -1076,7 +1080,8 @@ impl SearchlightSim {
             next_round_id: 0,
             traces: Vec::new(),
             cooldown_ticks: config.cooldown_ticks,
-            reload_ticks: config.reload_ticks,
+            remove_ticks: config.remove_ticks,
+            seat_ticks: config.seat_ticks,
             charge_ticks: config.charge_ticks,
             muzzle_velocity_factor: config.muzzle_velocity_factor,
             loadout: config.loadout.clone(),
@@ -2634,7 +2639,7 @@ impl SearchlightSim {
         {
             Some(def) => Handling {
                 cooldown: def.cooldown_ticks,
-                reload: def.reload_ticks,
+                reload: def.remove_ticks.saturating_add(def.seat_ticks),
                 charge: def.charge_ticks,
                 factor: def.muzzle_velocity_factor,
                 muzzle: def.muzzle,
@@ -2643,7 +2648,7 @@ impl SearchlightSim {
             },
             None => Handling {
                 cooldown: self.cooldown_ticks,
-                reload: self.reload_ticks,
+                reload: self.remove_ticks.saturating_add(self.seat_ticks),
                 charge: self.charge_ticks,
                 factor: self.muzzle_velocity_factor,
                 muzzle: config.muzzle,
@@ -3030,7 +3035,7 @@ impl SearchlightSim {
     /// whether a round is chambered.
     pub fn magazine_reading(&self) -> MagazineReading {
         let held = self.loadout.held_weapon();
-        MagazineReading::of(Some(held.magazine()), held.is_chambered())
+        MagazineReading::of(held.magazine(), held.is_chambered())
     }
 
     /// The rig the player reloads from.
@@ -3666,7 +3671,7 @@ mod tests {
         );
         assert_eq!(flat.len(), 4);
         assert!(!sim.rifle().is_chambered());
-        assert_eq!(sim.rifle().magazine().rounds(), 0);
+        assert_eq!(sim.rifle().magazine().unwrap().rounds(), 0);
     }
 
     #[test]
@@ -3685,7 +3690,7 @@ mod tests {
         let ticks = run(&mut sim, &[pull(), pull(), pull(), pull(), pull()]);
 
         assert_eq!(fired_on(&ticks), [0, 3]);
-        assert_eq!(sim.rifle().magazine().rounds(), 27);
+        assert_eq!(sim.rifle().magazine().unwrap().rounds(), 27);
     }
 
     #[test]
@@ -3700,7 +3705,10 @@ mod tests {
     #[test]
     fn checking_the_magazine_reports_its_level() {
         let mut rifle = rifle_from(mag(30, 1));
-        rifle.reload(mag(30, 30)).expect("the test magazine fits");
+        rifle.remove_magazine();
+        rifle
+            .seat(mag(30, 30))
+            .expect("the test magazine fits the open well");
         let mut sim = arena_sim(rifle, vec![]);
 
         let full = run(&mut sim, &[check()]);
@@ -3761,7 +3769,8 @@ mod tests {
         charge_ticks: u32,
     ) -> SearchlightSim {
         let mut config = test_config(rifle, spares);
-        config.reload_ticks = reload_ticks;
+        config.remove_ticks = reload_ticks / 2;
+        config.seat_ticks = reload_ticks - reload_ticks / 2;
         config.charge_ticks = charge_ticks;
         SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
     }
@@ -3775,45 +3784,53 @@ mod tests {
 
     #[test]
     fn the_rifle_cannot_fire_while_reloading() {
-        let cases = [
-            (rifle_with(10), 10, 30, mag(30, 9)),
-            (rifle_with(0), 14, 29, mag(30, 0)),
-        ];
-        for (rifle, duration, rounds, ejected) in cases {
-            let chambered = rifle.is_chambered();
-            let mut sim = charging_sim(rifle, vec![mag(30, 30)], 10, 4);
-            let mut script = vec![reload()];
-            script.extend(std::iter::repeat_n(pull(), duration - 1));
-            script.push(idle());
+        let mut sim = charging_sim(rifle_with(0), vec![mag(30, 30)], 10, 4);
+        let mut script = vec![reload()];
+        script.extend(std::iter::repeat_n(pull(), 13));
+        script.push(idle());
 
-            let ticks = run(&mut sim, &script);
+        let ticks = run(&mut sim, &script);
 
-            assert!(
-                fired_on(&ticks).is_empty(),
-                "chambered {chambered}: fired during the reload"
-            );
-            assert!(
-                ticks.iter().flatten().all(|fb| *fb != Feedback::Dry),
-                "chambered {chambered}: dry feedback during the reload"
-            );
-            assert_eq!(
-                ticks[duration],
-                [Feedback::ReloadDone],
-                "chambered {chambered}"
-            );
-            assert_eq!(
-                sim.rifle().magazine().rounds(),
-                rounds,
-                "chambered {chambered}"
-            );
-            assert_eq!(sim.rig().slots(), [None], "chambered {chambered}");
-            assert_eq!(
-                sim.loadout().inventory(),
-                [Item::Magazine(ejected)],
-                "chambered {chambered}"
-            );
-            assert!(sim.rifle().is_chambered());
-        }
+        assert!(
+            fired_on(&ticks).is_empty(),
+            "fired during a reload of an empty chamber"
+        );
+        assert!(
+            ticks.iter().flatten().all(|fb| *fb != Feedback::Dry),
+            "dry feedback during the reload"
+        );
+        assert_eq!(ticks[14], [Feedback::ReloadDone]);
+        assert_eq!(sim.rifle().magazine().unwrap().rounds(), 29);
+        assert_eq!(sim.rig().slots(), [None]);
+        assert_eq!(sim.loadout().inventory(), [Item::Magazine(mag(30, 0))]);
+        assert!(sim.rifle().is_chambered());
+    }
+
+    #[test]
+    fn a_pull_during_a_chambered_reload_stops_it_and_fires() {
+        let mut sim = charging_sim(rifle_with(10), vec![mag(30, 30)], 10, 4);
+        let mut script = vec![reload()];
+        script.extend(std::iter::repeat_n(pull(), 9));
+        script.push(idle());
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            fired_on(&ticks),
+            [1, 4, 7],
+            "a 3-tick cooldown between shots"
+        );
+        assert!(
+            ticks.iter().flatten().all(|fb| *fb != Feedback::Dry),
+            "no dry click"
+        );
+        assert!(
+            ticks.iter().flatten().all(|fb| *fb != Feedback::ReloadDone),
+            "the reload never finished"
+        );
+        assert_eq!(sim_rounds(&sim), (true, 6));
+        assert_eq!(sim.rig().slots(), [Some(mag(30, 30))]);
+        assert_eq!(sim.loadout().inventory(), []);
     }
 
     #[test]
@@ -3824,14 +3841,25 @@ mod tests {
         let before = run(&mut early, &reload_wait_pull(8));
         let after = run(&mut on_time, &reload_wait_pull(9));
 
-        assert!(fired_on(&before).is_empty());
-        assert_eq!(before[8], []);
+        assert_eq!(
+            before[..9],
+            vec![vec![]; 9][..],
+            "nothing ends before the reload tick"
+        );
+        assert_eq!(
+            before[9],
+            [Feedback::Fired],
+            "a pull before the end stops the reload and fires the chambered round"
+        );
         assert_eq!(after[10], [Feedback::ReloadDone, Feedback::Fired]);
         assert_eq!(sim_rounds(&on_time), (true, 29));
     }
 
     fn sim_rounds(sim: &SearchlightSim) -> (bool, u32) {
-        (sim.rifle().is_chambered(), sim.rifle().magazine().rounds())
+        (
+            sim.rifle().is_chambered(),
+            sim.rifle().magazine().unwrap().rounds(),
+        )
     }
 
     #[test]
@@ -3857,8 +3885,12 @@ mod tests {
         let before = run(&mut early, &reload_wait_pull(8));
         let after = run(&mut on_time, &reload_wait_pull(9));
 
-        assert!(fired_on(&before).is_empty());
-        assert_eq!(before[8], []);
+        assert_eq!(before[..9], vec![vec![]; 9][..]);
+        assert_eq!(
+            before[9],
+            [Feedback::Fired],
+            "the chambered round fires and stops the reload"
+        );
         assert_eq!(after[10], [Feedback::ReloadDone, Feedback::Fired]);
     }
 
@@ -3920,8 +3952,12 @@ mod tests {
         let before = run(&mut early, &wait(8));
         let after = run(&mut on_time, &wait(9));
 
-        assert!(fired_on(&before).is_empty());
-        assert_eq!(before[8], []);
+        assert_eq!(before[..9], vec![vec![]; 9][..]);
+        assert_eq!(
+            fired_on(&before),
+            [9],
+            "a pull before the end stops the reload and fires the chambered round"
+        );
         assert_eq!(fired_on(&after), [10]);
         assert_eq!(after[10], [Feedback::ReloadDone, Feedback::Fired]);
     }
@@ -3936,7 +3972,8 @@ mod tests {
             for free_slots in [0, 3] {
                 let chambered = rifle.is_chambered();
                 let mut config = test_config(rifle.clone(), vec![]);
-                config.reload_ticks = 10;
+                config.remove_ticks = 5;
+                config.seat_ticks = 5;
                 config.charge_ticks = 4;
                 config.loadout = Loadout::new(rifle.clone(), empty_rig(free_slots));
                 let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
@@ -3975,15 +4012,27 @@ mod tests {
         let mut sim = arena_sim(rifle_with(1), vec![mag(30, 30)]);
 
         let mid = run(&mut sim, &[reload(), idle(), idle(), idle(), idle()]);
-        let held_mid_reload = (sim.rifle().magazine().clone(), sim.rig().slots().to_vec());
+        let held_mid_reload = (
+            sim.rifle().magazine().cloned(),
+            sim.rig().slots().to_vec(),
+            sim.loadout().inventory().to_vec(),
+        );
         let rest = run(&mut sim, &[idle(); 6]);
 
         assert!(mid.iter().all(Vec::is_empty), "{mid:?}");
-        assert_eq!(held_mid_reload.0, mag(30, 0));
+        assert_eq!(
+            held_mid_reload.0, None,
+            "the remove took the old magazine out"
+        );
         assert_eq!(held_mid_reload.1, [Some(mag(30, 30))]);
+        assert_eq!(
+            held_mid_reload.2,
+            [Item::Magazine(mag(30, 0))],
+            "the old magazine is in the inventory at the end of the remove"
+        );
         assert!(rest[..5].iter().all(Vec::is_empty), "{rest:?}");
         assert_eq!(rest[5], [Feedback::ReloadDone]);
-        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
         assert_eq!(sim.rig().slots(), [None]);
         assert_eq!(
             sim.loadout().inventory(),
@@ -9337,7 +9386,7 @@ mod tests {
 
         assert!(ticks[..12].iter().all(Vec::is_empty), "{ticks:?}");
         assert_eq!(ticks[12], [Feedback::ReloadDone]);
-        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
         assert_eq!(
             sim.rig().slots(),
             [None, None, None, None, None],
@@ -9369,7 +9418,7 @@ mod tests {
         );
         assert_eq!(
             sim.rifle().magazine(),
-            &mag(30, 8),
+            Some(&mag(30, 8)),
             "the rifle's own magazine, one round chambered and one spent"
         );
         assert_eq!(sim.rig().slots(), [None, None, None, None, None]);
@@ -9392,7 +9441,7 @@ mod tests {
 
         assert!(ticks[..10].iter().all(Vec::is_empty), "{ticks:?}");
         assert_eq!(ticks[10], [Feedback::ReloadDone]);
-        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
         assert_eq!(sim.rig().slots(), [None]);
         assert_eq!(
             sim.loadout().inventory().last(),
@@ -9466,7 +9515,7 @@ mod tests {
 
             assert!(ticks[..10].iter().all(Vec::is_empty), "{from}: {ticks:?}");
             assert_eq!(ticks[10], [Feedback::ReloadDone], "{from}");
-            assert_eq!(sim.rifle().magazine(), &mag(30, 30), "{from}");
+            assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)), "{from}");
             assert_eq!(sim.loadout(), control.loadout(), "{from}");
             let mut expected = inventory();
             expected.push(Item::Magazine(mag(30, 9)));
@@ -10215,7 +10264,7 @@ mod tests {
         sim.tick(&reload(), DT);
         idle_for(&mut sim, 6 * L);
 
-        let loaded = sim.rifle().magazine().rounds();
+        let loaded = sim.rifle().magazine().unwrap().rounds();
         assert_eq!(
             sim.rig().slots(),
             [None],
@@ -10250,7 +10299,7 @@ mod tests {
         sim.tick(&reload(), DT);
         idle_for(&mut sim, 6 * L);
 
-        let loaded = sim.rifle().magazine().rounds();
+        let loaded = sim.rifle().magazine().unwrap().rounds();
         assert_eq!(sim.loading(), None);
         assert_eq!(
             sim.rig().slots(),
@@ -10321,7 +10370,9 @@ mod tests {
         times: (u32, u32),
     ) -> SearchlightSim {
         let mut config = test_config(rifle, spares);
-        (config.reload_ticks, config.charge_ticks) = times;
+        config.remove_ticks = times.0 / 2;
+        config.seat_ticks = times.0 - times.0 / 2;
+        config.charge_ticks = times.1;
         config.loadout = config.loadout.with_inventory(inventory);
         SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
     }
@@ -10344,18 +10395,39 @@ mod tests {
         let started = run(&mut sim, &script[..1]);
         let held = (
             sim.loadout().staged().cloned(),
-            sim.rifle().magazine().clone(),
+            sim.rifle().magazine().cloned(),
             sim.loadout().inventory().to_vec(),
         );
-        let rest = run(&mut sim, &script[1..]);
+        let removed = run(&mut sim, &script[1..6]);
+        let between = (
+            sim.loadout().staged().cloned(),
+            sim.rifle().magazine().cloned(),
+            sim.loadout().inventory().to_vec(),
+        );
+        let rest = run(&mut sim, &script[6..]);
 
         assert_eq!(started, [vec![]]);
         assert_eq!(held.0, Some(mag(30, 30)), "the magazine is in hand");
-        assert_eq!(held.1, mag(30, 9), "the rifle keeps its own until the end");
+        assert_eq!(
+            held.1,
+            Some(mag(30, 9)),
+            "the rifle keeps its own through the remove"
+        );
         assert_eq!(held.2, [rag()]);
-        assert!(rest[..9].iter().all(Vec::is_empty), "{rest:?}");
-        assert_eq!(rest[9], [Feedback::ReloadDone]);
-        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert!(removed.iter().all(Vec::is_empty), "{removed:?}");
+        assert_eq!(between.0, Some(mag(30, 30)), "the magazine stays in hand");
+        assert_eq!(
+            between.1, None,
+            "the rifle has no magazine between remove and seat"
+        );
+        assert_eq!(
+            between.2,
+            [rag(), Item::Magazine(mag(30, 9))],
+            "the old magazine was stowed at the end of the remove"
+        );
+        assert!(rest[..4].iter().all(Vec::is_empty), "{rest:?}");
+        assert_eq!(rest[4], [Feedback::ReloadDone]);
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
         assert_eq!(sim.loadout().staged(), None);
         assert_eq!(
             sim.loadout().inventory(),
@@ -10364,7 +10436,29 @@ mod tests {
     }
 
     #[test]
-    fn the_rifle_cannot_fire_during_a_hand_reload() {
+    fn the_rifle_cannot_fire_during_a_hand_reload_of_an_empty_chamber() {
+        let mut sim = hand_reload_sim(
+            rifle_with(0),
+            vec![],
+            vec![Item::Magazine(mag(30, 30))],
+            (10, 4),
+        );
+        let mut script = vec![hand_reloading(Source::Inventory(0))];
+        script.extend([pull(); 13]);
+        script.push(idle());
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(fired_on(&ticks).is_empty(), "{ticks:?}");
+        assert!(
+            ticks.iter().flatten().all(|fb| *fb != Feedback::Dry),
+            "{ticks:?}"
+        );
+        assert_eq!(ticks[14], [Feedback::ReloadDone]);
+    }
+
+    #[test]
+    fn a_pull_during_a_chambered_hand_reload_stops_it_fires_and_returns_the_magazine() {
         let mut sim = hand_reload_sim(
             rifle_with(10),
             vec![],
@@ -10377,12 +10471,14 @@ mod tests {
 
         let ticks = run(&mut sim, &script);
 
-        assert!(fired_on(&ticks).is_empty(), "{ticks:?}");
+        assert_eq!(fired_on(&ticks), [1, 4, 7]);
         assert!(
-            ticks.iter().flatten().all(|fb| *fb != Feedback::Dry),
+            ticks.iter().flatten().all(|fb| *fb != Feedback::ReloadDone),
             "{ticks:?}"
         );
-        assert_eq!(ticks[10], [Feedback::ReloadDone]);
+        assert_eq!(sim.loadout().staged(), None);
+        assert_eq!(sim.loadout().inventory(), [Item::Magazine(mag(30, 30))]);
+        assert_eq!(sim_rounds(&sim), (true, 6));
     }
 
     #[test]
@@ -10433,7 +10529,11 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(done, [10], "{ticks:?}");
-        assert_eq!(sim.rifle().magazine(), &mag(30, 20), "the key reload's");
+        assert_eq!(
+            sim.rifle().magazine(),
+            Some(&mag(30, 20)),
+            "the key reload's"
+        );
         assert_eq!(sim.loadout().staged(), None);
         assert_eq!(
             sim.loadout().inventory(),
@@ -10462,7 +10562,11 @@ mod tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(done, [10], "{ticks:?}");
-        assert_eq!(sim.rifle().magazine(), &mag(30, 30), "the hand reload's");
+        assert_eq!(
+            sim.rifle().magazine(),
+            Some(&mag(30, 30)),
+            "the hand reload's"
+        );
         assert_eq!(
             sim.rig().slots(),
             [Some(mag(30, 20))],
@@ -10521,7 +10625,7 @@ mod tests {
 
         assert!(ticks[..10].iter().all(Vec::is_empty), "{ticks:?}");
         assert_eq!(ticks[10], [Feedback::ReloadDone]);
-        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
         assert_eq!(sim.loadout().staged(), None);
     }
 
@@ -10554,7 +10658,738 @@ mod tests {
             ],
             "the old rig's magazines, then the staged one at the end"
         );
-        assert_eq!(sim.rifle().magazine(), &mag(30, 8));
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 8)));
+    }
+
+    const OUT: &str = "rifle_mag_out";
+    const IN: &str = "rifle_mag_in";
+    const CHARGE: &str = "rifle_charge";
+
+    /// The placeholder player body's upper-body action on a tick: its clip and its playback.
+    type Action = Option<(String, moho_level::anim::ClipPlayer)>;
+
+    /// What one tick of a staged reload showed.
+    struct Shown {
+        feedback: Vec<Feedback>,
+        action: Action,
+    }
+
+    impl Shown {
+        fn clip(&self) -> Option<&str> {
+            self.action.as_ref().map(|(name, _)| name.as_str())
+        }
+
+        fn finished(&self, model: &moho_level::Model) -> bool {
+            self.action
+                .as_ref()
+                .is_some_and(|(_, player)| player.is_finished(model))
+        }
+    }
+
+    fn action_of(sim: &SearchlightSim, model: &moho_level::Model) -> Action {
+        let player = sim.player_animator()?.action()?;
+        let name = model.clips()[player.clip()].name()?.to_owned();
+        Some((name, player.clone()))
+    }
+
+    /// Ticks once per command in `script`, noting the feedback and the player's action each tick.
+    fn show(
+        sim: &mut SearchlightSim,
+        model: &moho_level::Model,
+        script: &[SearchlightCommand],
+    ) -> Vec<Shown> {
+        script
+            .iter()
+            .map(|command| {
+                sim.tick(command, DT);
+                Shown {
+                    feedback: sim.drain_feedback(),
+                    action: action_of(sim, model),
+                }
+            })
+            .collect()
+    }
+
+    fn ticked(count: u32) -> moho_level::anim::Playback {
+        moho_level::anim::Playback::Ticks(
+            std::num::NonZeroU32::new(count).expect("a stage of ticks"),
+        )
+    }
+
+    /// A sim with the placeholder player body on open ground, settled, whose reload stages take
+    /// `remove`, `seat` and `charge` ticks.
+    fn staged_sim(
+        config: SimConfig,
+        (remove, seat, charge): (u32, u32, u32),
+    ) -> (SearchlightSim, Arc<moho_level::Model>) {
+        let mut config = config;
+        config.remove_ticks = remove;
+        config.seat_ticks = seat;
+        config.charge_ticks = charge;
+        let model = held_model();
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
+            .with_player_body(Arc::clone(&model));
+        hold(&mut sim, &idle(), 5);
+        sim.drain_feedback();
+        (sim, model)
+    }
+
+    fn staged_key_sim(
+        rifle: Firearm,
+        spares: Vec<Magazine>,
+        times: (u32, u32, u32),
+    ) -> (SearchlightSim, Arc<moho_level::Model>) {
+        staged_sim(test_config(rifle, spares), times)
+    }
+
+    fn sprinting_now() -> SearchlightCommand {
+        sprinting(false)
+    }
+
+    fn feedback_ticks(shown: &[Shown], wanted: &Feedback) -> Vec<usize> {
+        shown
+            .iter()
+            .enumerate()
+            .filter(|(_, tick)| tick.feedback.contains(wanted))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    #[test]
+    fn a_tactical_reload_plays_out_then_in_and_ends_when_the_rifle_can_fire() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload()];
+        script.extend([idle(); 12]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(shown[0].clip(), Some(OUT));
+        assert_eq!(
+            shown[0]
+                .action
+                .as_ref()
+                .map(|(_, player)| player.playback()),
+            Some(ticked(4)),
+            "the out clip is stretched to the remove ticks"
+        );
+        assert_eq!(shown[2].clip(), Some(OUT));
+        assert_eq!(shown[7].clip(), Some(IN));
+        assert_eq!(
+            shown[7]
+                .action
+                .as_ref()
+                .map(|(_, player)| player.playback()),
+            Some(ticked(6)),
+            "the in clip is stretched to the seat ticks"
+        );
+        assert!(!shown[9].finished(&model), "the seat clip still has a tick");
+        assert!(
+            shown[10].finished(&model),
+            "the seat clip shows its last pose on the tick the rifle can fire"
+        );
+        assert_eq!(shown[10].clip(), Some(IN));
+        assert_eq!(feedback_ticks(&shown, &Feedback::ReloadDone), [10]);
+        assert!(
+            shown.iter().all(|tick| tick.clip() != Some(CHARGE)),
+            "a chambered round skips the charge"
+        );
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
+        assert!(sim.rifle().is_chambered());
+    }
+
+    #[test]
+    fn an_empty_reload_plays_out_in_and_charge() {
+        let (mut sim, model) = staged_key_sim(rifle_with(0), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload()];
+        script.extend([idle(); 14]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(shown[2].clip(), Some(OUT));
+        assert_eq!(shown[7].clip(), Some(IN));
+        assert_eq!(shown[11].clip(), Some(CHARGE));
+        assert_eq!(
+            shown[11]
+                .action
+                .as_ref()
+                .map(|(_, player)| player.playback()),
+            Some(ticked(3)),
+            "the charge clip is stretched to the charge ticks"
+        );
+        assert!(!shown[12].finished(&model));
+        assert!(
+            shown[13].finished(&model),
+            "the charge clip shows its last pose on the tick the rifle can fire"
+        );
+        assert_eq!(feedback_ticks(&shown, &Feedback::ReloadDone), [13]);
+        assert_eq!(sim_rounds(&sim), (true, 29));
+    }
+
+    #[test]
+    fn a_longer_seat_time_stretches_the_seat_clip_to_the_same_end_tick() {
+        let (mut base, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 8, 3));
+        let (mut slower, _) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 10, 3));
+        let mut script = vec![reload()];
+        script.extend([idle(); 14]);
+
+        let normal = show(&mut base, &model, &script);
+        let stretched = show(&mut slower, &model, &script);
+
+        let progress = |shown: &[Shown]| {
+            let (name, player) = shown[6].action.as_ref().expect("the seat is playing");
+            assert_eq!(name, IN);
+            player.time()
+        };
+        let ratio = progress(&stretched) / progress(&normal);
+        assert!(
+            (ratio - 0.8).abs() < 1e-4,
+            "25% longer plays 25% slower, got {ratio}"
+        );
+        assert_eq!(feedback_ticks(&normal, &Feedback::ReloadDone), [12]);
+        assert_eq!(feedback_ticks(&stretched, &Feedback::ReloadDone), [14]);
+        assert!(normal[12].finished(&model));
+        assert!(!normal[11].finished(&model));
+        assert!(stretched[14].finished(&model));
+        assert!(!stretched[13].finished(&model));
+    }
+
+    fn leg_nodes(model: &moho_level::Model, pose: &Pose) -> Vec<glam::Affine3A> {
+        ["thigh_l", "calf_l", "foot_l", "thigh_r", "calf_r", "foot_r"]
+            .into_iter()
+            .map(|bone| {
+                let at = model
+                    .nodes()
+                    .iter()
+                    .position(|node| node.name.as_deref() == Some(bone))
+                    .unwrap_or_else(|| panic!("the body has {bone}"));
+                pose.nodes()[at]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reload_while_walking_keeps_the_legs_on_the_walk_clip() {
+        let (mut reloading, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let (mut control, _) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        hold(&mut reloading, &walk_forward(), 40);
+        hold(&mut control, &walk_forward(), 40);
+        let reload_walking = SearchlightCommand {
+            reload: true,
+            ..walk_forward()
+        };
+
+        let walk = walk_forward();
+        let mut arms_differ = false;
+        for tick in 0..10 {
+            let command = if tick == 0 { &reload_walking } else { &walk };
+            reloading.tick(command, DT);
+            control.tick(&walk, DT);
+
+            assert_eq!(base_clip(&reloading, &model), "rifle_walk", "tick {tick}");
+            let (a, b) = (
+                reloading.player_pose().expect("a body"),
+                control.player_pose().expect("a body"),
+            );
+            assert_eq!(leg_nodes(&model, &a), leg_nodes(&model, &b), "tick {tick}");
+            arms_differ |= a != b;
+        }
+        assert!(arms_differ, "the arms played the reload");
+        assert_eq!(
+            action_of(&reloading, &model)
+                .map(|(name, _)| name)
+                .as_deref(),
+            Some(IN)
+        );
+    }
+
+    #[test]
+    fn sprinting_after_the_remove_leaves_no_magazine_and_the_old_one_stowed() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload()];
+        script.extend([idle(); 5]);
+
+        let before = show(&mut sim, &model, &script);
+        let mid_seat = (sim.is_reloading(), action_of(&sim, &model).is_some());
+        let cut = show(&mut sim, &model, &[sprinting_now()]);
+        let rest = show(&mut sim, &model, &[idle(); 12]);
+
+        assert_eq!(mid_seat, (true, true), "the seat was under way");
+        assert!(!sim.is_reloading(), "the reload stopped on the sprint tick");
+        assert_eq!(cut[0].action, None, "the hands hold the rifle");
+        assert_eq!(sim.rifle().magazine(), None, "the old magazine is out");
+        assert!(sim.rifle().is_chambered(), "only the chambered round is in");
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(mag(30, 9))],
+            "the old magazine is in the inventory"
+        );
+        assert_eq!(
+            sim.rig().slots(),
+            [Some(mag(30, 30))],
+            "the spare was never taken"
+        );
+        assert!(
+            before
+                .iter()
+                .chain(&cut)
+                .chain(&rest)
+                .all(|tick| !tick.feedback.contains(&Feedback::ReloadDone)),
+            "the reload never finished"
+        );
+        assert!(rest.iter().all(|tick| tick.action.is_none()));
+    }
+
+    #[test]
+    fn sprinting_during_the_charge_cuts_it_and_leaves_the_chamber_empty() {
+        let (mut sim, model) = staged_key_sim(rifle_with(0), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload()];
+        script.extend([idle(); 11]);
+
+        let before = show(&mut sim, &model, &script);
+        let cut = show(&mut sim, &model, &[sprinting_now()]);
+
+        assert_eq!(before[11].clip(), Some(CHARGE), "the charge was running");
+        assert!(!sim.is_reloading());
+        assert_eq!(cut[0].action, None);
+        assert_eq!(
+            sim.rifle().magazine(),
+            Some(&mag(30, 30)),
+            "the seat stayed done"
+        );
+        assert!(!sim.rifle().is_chambered(), "the charge did not finish");
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(mag(30, 0))],
+            "the remove stayed done"
+        );
+    }
+
+    #[test]
+    fn firing_mid_reload_with_a_round_chambered_interrupts_and_fires_it() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload(), idle(), pull()];
+        script.extend([idle(); 14]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(feedback_ticks(&shown, &Feedback::Fired), [2]);
+        assert_eq!(
+            shown[2].action, None,
+            "the reload clip stopped with the reload"
+        );
+        assert!(!sim.is_reloading());
+        assert_eq!(
+            feedback_ticks(&shown, &Feedback::ReloadDone),
+            Vec::<usize>::new()
+        );
+        assert_eq!(
+            sim_rounds(&sim),
+            (true, 8),
+            "one round spent, the magazine kept"
+        );
+        assert_eq!(sim.rig().slots(), [Some(mag(30, 30))]);
+    }
+
+    #[test]
+    fn a_shot_that_interrupts_a_reload_starts_the_cooldown_like_any_shot() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload(), pull()];
+        script.extend([pull(); 3]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(
+            feedback_ticks(&shown, &Feedback::Fired),
+            [1, 4],
+            "the test cooldown is 3 ticks"
+        );
+    }
+
+    #[test]
+    fn firing_after_the_remove_fires_the_chambered_round_from_a_rifle_with_no_magazine() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload()];
+        script.extend([idle(); 5]);
+        script.extend([pull(), idle(), idle(), idle(), pull()]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(feedback_ticks(&shown, &Feedback::Fired), [6]);
+        assert_eq!(feedback_ticks(&shown, &Feedback::Dry), [10]);
+        assert_eq!(sim.rifle().magazine(), None);
+        assert!(!sim.rifle().is_chambered());
+        assert!(!sim.is_reloading());
+    }
+
+    #[test]
+    fn a_pull_during_an_empty_reload_changes_nothing() {
+        let (mut sim, model) = staged_key_sim(rifle_with(0), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload()];
+        script.extend([pull(); 12]);
+        script.push(idle());
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert!(
+            shown[..13].iter().all(|tick| tick.feedback.is_empty()),
+            "no shot and no dry click while an empty chamber reloads"
+        );
+        assert_eq!(shown[12].clip(), Some(CHARGE), "the reload carried on");
+        assert_eq!(feedback_ticks(&shown, &Feedback::ReloadDone), [13]);
+        assert_eq!(sim_rounds(&sim), (true, 29));
+    }
+
+    #[test]
+    fn reloading_a_rifle_with_no_magazine_seats_and_takes_only_the_seat_time() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut cut = vec![reload()];
+        cut.extend([idle(); 5]);
+        cut.push(sprinting_now());
+        show(&mut sim, &model, &cut);
+        assert_eq!(
+            sim.rifle().magazine(),
+            None,
+            "the reload was cut after the remove"
+        );
+        let mut again = vec![reload()];
+        again.extend([idle(); 7]);
+
+        let shown = show(&mut sim, &model, &again);
+
+        assert_eq!(shown[0].clip(), Some(IN), "the remove is not played again");
+        assert_eq!(
+            feedback_ticks(&shown, &Feedback::ReloadDone),
+            [6],
+            "only the seat's ticks"
+        );
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
+        assert!(
+            shown
+                .iter()
+                .all(|tick| tick.clip() != Some(OUT) && tick.clip() != Some(CHARGE)),
+            "no remove and no charge with a round chambered"
+        );
+    }
+
+    #[test]
+    fn reloading_a_rifle_with_no_magazine_and_an_empty_chamber_seats_then_charges() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut cut = vec![reload()];
+        cut.extend([idle(); 5]);
+        cut.push(sprinting_now());
+        cut.push(pull());
+        cut.extend([idle(); 4]);
+        show(&mut sim, &model, &cut);
+        assert_eq!(
+            sim_rounds_or_none(&sim),
+            (false, None),
+            "no magazine, no round"
+        );
+        let mut again = vec![reload()];
+        again.extend([idle(); 10]);
+
+        let shown = show(&mut sim, &model, &again);
+
+        assert_eq!(shown[0].clip(), Some(IN));
+        assert_eq!(shown[7].clip(), Some(CHARGE));
+        assert_eq!(
+            feedback_ticks(&shown, &Feedback::ReloadDone),
+            [9],
+            "the seat and the charge, no remove"
+        );
+        assert_eq!(sim_rounds(&sim), (true, 29));
+    }
+
+    /// Whether a round is chambered and the rounds in the magazine, `None` with no magazine.
+    fn sim_rounds_or_none(sim: &SearchlightSim) -> (bool, Option<u32>) {
+        (
+            sim.rifle().is_chambered(),
+            sim.rifle().magazine().map(Magazine::rounds),
+        )
+    }
+
+    #[test]
+    fn a_cut_seat_restarts_and_leaves_the_spare_in_the_rig() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload()];
+        script.extend([idle(); 7]);
+        show(&mut sim, &model, &script);
+        let mid_seat = action_of(&sim, &model).map(|(name, player)| (name, player.time()));
+
+        show(&mut sim, &model, &[sprinting_now()]);
+        let spare_after_the_cut = sim.rig().slots().to_vec();
+        let mut again = vec![reload()];
+        again.extend([idle(); 7]);
+        let shown = show(&mut sim, &model, &again);
+
+        let (name, time) = mid_seat.expect("the seat was playing");
+        assert_eq!(name, IN);
+        assert!(time > 0.0, "the seat was under way");
+        assert_eq!(
+            spare_after_the_cut,
+            [Some(mag(30, 30))],
+            "the spare is back in the rig"
+        );
+        assert_eq!(shown[0].clip(), Some(IN));
+        assert_eq!(
+            shown[0].action.as_ref().map(|(_, player)| player.time()),
+            Some(0.0),
+            "the seat starts from its beginning"
+        );
+        assert!(!shown[5].finished(&model));
+        assert!(
+            shown[6].finished(&model),
+            "a whole seat's ticks, not what was left"
+        );
+        assert_eq!(feedback_ticks(&shown, &Feedback::ReloadDone), [6]);
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
+        assert_eq!(sim.rig().slots(), [None]);
+        assert_eq!(sim.loadout().inventory(), [Item::Magazine(mag(30, 9))]);
+    }
+
+    #[test]
+    fn an_interrupted_hand_reload_returns_the_staged_magazine_to_the_inventory() {
+        for (cut_after, rifle_magazine, inventory) in [
+            (3, Some(mag(30, 9)), vec![Item::Magazine(mag(30, 30))]),
+            (
+                7,
+                None,
+                vec![Item::Magazine(mag(30, 9)), Item::Magazine(mag(30, 30))],
+            ),
+        ] {
+            let config = {
+                let mut config = test_config(rifle_with(10), vec![]);
+                config.loadout = config
+                    .loadout
+                    .with_inventory(vec![Item::Magazine(mag(30, 30))]);
+                config
+            };
+            let (mut sim, model) = staged_sim(config, (5, 5, 3));
+            let mut script = vec![hand_reloading(Source::Inventory(0))];
+            script.extend(vec![idle(); cut_after]);
+            show(&mut sim, &model, &script);
+            assert!(
+                sim.is_reloading(),
+                "cut after {cut_after}: it was under way"
+            );
+
+            let cut = show(&mut sim, &model, &[sprinting_now()]);
+            let rest = show(&mut sim, &model, &[idle(); 12]);
+
+            assert!(!sim.is_reloading(), "cut after {cut_after}");
+            assert_eq!(cut[0].action, None, "cut after {cut_after}");
+            assert_eq!(sim.loadout().staged(), None, "cut after {cut_after}");
+            assert_eq!(
+                sim.loadout().inventory(),
+                inventory,
+                "cut after {cut_after}"
+            );
+            assert_eq!(
+                sim.rifle().magazine().cloned(),
+                rifle_magazine,
+                "cut after {cut_after}"
+            );
+            assert!(
+                rest.iter()
+                    .all(|tick| !tick.feedback.contains(&Feedback::ReloadDone)),
+                "cut after {cut_after}"
+            );
+        }
+    }
+
+    #[test]
+    fn reload_with_an_empty_rig_still_charges_a_loaded_magazine() {
+        let mut rifle = rifle_with(10);
+        rifle.remove_magazine();
+        rifle.fire();
+        rifle
+            .seat(mag(30, 5))
+            .expect("the spare fits the open well");
+        let (mut sim, model) = staged_key_sim(rifle, vec![], (4, 6, 3));
+        assert_eq!(sim_rounds_or_none(&sim), (false, Some(5)));
+        let mut script = vec![reload()];
+        script.extend([idle(); 4]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(shown[0].clip(), Some(CHARGE), "only the charge plays");
+        assert!(
+            shown
+                .iter()
+                .all(|tick| tick.clip() != Some(OUT) && tick.clip() != Some(IN))
+        );
+        assert_eq!(feedback_ticks(&shown, &Feedback::ReloadDone), [3]);
+        assert_eq!(sim_rounds_or_none(&sim), (true, Some(4)));
+    }
+
+    #[test]
+    fn a_reload_pressed_while_sprinting_does_not_start() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let sprint_and_reload = SearchlightCommand {
+            reload: true,
+            ..sprinting_now()
+        };
+        let mut script = vec![sprint_and_reload, sprinting_now(), sprint_and_reload];
+        script.extend([sprinting_now(); 5]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert!(!sim.is_reloading());
+        assert!(shown.iter().all(|tick| tick.action.is_none()));
+        assert!(shown.iter().all(|tick| tick.feedback.is_empty()));
+        assert_eq!(sim_rounds(&sim), (true, 9), "the rifle is untouched");
+        assert_eq!(sim.rig().slots(), [Some(mag(30, 30))]);
+        let after = show(
+            &mut sim,
+            &model,
+            &[idle(), idle(), idle(), idle(), idle(), idle()],
+        );
+        assert!(
+            after.iter().all(|tick| tick.action.is_none()),
+            "the press did not wait for the sprint to end"
+        );
+    }
+
+    #[test]
+    fn switching_weapon_mid_seat_leaves_the_rifle_without_a_magazine_and_it_resumes_there() {
+        let spare = a_magazine("rifle_spare", "test", "test", 30);
+        let mut config = pistol_worn(vec![spare.clone()]);
+        config.loadout = Loadout::new(
+            a_gun("test_rifle", "test", "half_mag", 15),
+            config.loadout.rig().clone(),
+        )
+        .with_sidearm(a_gun("test_pistol", "test_pistol", "pistol_mag", 5));
+        let mut sim = armed_sim(config);
+        let mut script = vec![reload()];
+        script.extend([idle(); 6]);
+        script.push(switching(WeaponSlot::Sidearm));
+        let first = run(&mut sim, &script);
+
+        let old_magazine = a_gun("test_rifle", "test", "half_mag", 15)
+            .magazine()
+            .cloned()
+            .expect("a loaded gun has its magazine");
+        let switched = (
+            sim.is_reloading(),
+            sim.loadout()
+                .weapon(WeaponSlot::Primary)
+                .map(|rifle| (rifle.magazine().cloned(), rifle.is_chambered())),
+            sim.loadout().inventory().to_vec(),
+        );
+        let mut resume = vec![idle(); 4];
+        resume.push(switching(WeaponSlot::Primary));
+        resume.extend([idle(); 9]);
+        resume.push(reload());
+        resume.extend([idle(); 6]);
+        let rest = run(&mut sim, &resume);
+
+        assert!(!switched.0, "the switch ended the reload");
+        assert_eq!(
+            switched.1,
+            Some((None, true)),
+            "the remove stayed done: no magazine, the chambered round kept"
+        );
+        assert_eq!(
+            switched.2.last(),
+            Some(&Item::Magazine(old_magazine)),
+            "the old magazine was stowed when the remove ended"
+        );
+        assert!(first.iter().flatten().all(|fb| *fb != Feedback::ReloadDone));
+        assert_eq!(
+            ticks_with(&rest, &Feedback::ReloadDone),
+            [19],
+            "after the draw, a reload seats at once: the seat's 5 ticks only"
+        );
+        assert_eq!(
+            sim.loadout()
+                .weapon(WeaponSlot::Primary)
+                .and_then(|rifle| rifle.magazine().map(Magazine::item).cloned()),
+            Some(ItemId::new("rifle_spare"))
+        );
+    }
+
+    #[test]
+    fn wearing_a_new_rig_mid_reload_stops_the_reload_and_its_clip() {
+        for (wear_after, rifle_magazine) in [(2, Some(mag(30, 9))), (6, None)] {
+            let config = with_gear_to_wear(
+                test_config(rifle_with(10), vec![mag(30, 20)]),
+                vec![rig_item("rig_five")],
+            );
+            let (mut sim, model) = staged_sim(config, (4, 6, 3));
+            let mut script = vec![reload()];
+            script.extend(vec![idle(); wear_after]);
+            show(&mut sim, &model, &script);
+            assert!(
+                sim.is_reloading(),
+                "worn after {wear_after}: it was under way"
+            );
+
+            let worn = show(&mut sim, &model, &[wearing(0)]);
+            let mut after = vec![pull()];
+            after.extend([idle(); 11]);
+            let rest = show(&mut sim, &model, &after);
+
+            assert!(!sim.is_reloading(), "worn after {wear_after}");
+            assert_eq!(worn[0].action, None, "worn after {wear_after}");
+            assert_eq!(
+                feedback_ticks(&rest, &Feedback::Fired),
+                [0],
+                "worn after {wear_after}: the chambered round fires at once"
+            );
+            assert!(
+                rest.iter()
+                    .all(|tick| !tick.feedback.contains(&Feedback::ReloadDone)
+                        && tick.action.is_none()),
+                "worn after {wear_after}"
+            );
+            assert_eq!(
+                sim.rifle().magazine().map(Magazine::item).cloned(),
+                rifle_magazine.map(|magazine| magazine.item().clone()),
+                "worn after {wear_after}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_runs_of_an_interrupted_reload_pose_the_body_the_same_every_tick() {
+        let script: Vec<SearchlightCommand> = {
+            let mut script = vec![reload()];
+            script.extend([idle(); 6]);
+            script.push(sprinting_now());
+            script.push(reload());
+            script.extend([idle(); 10]);
+            script
+        };
+        let (mut first, _) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let (mut second, _) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let (mut control, _) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut moved = false;
+
+        for (tick, command) in script.iter().enumerate() {
+            first.tick(command, DT);
+            second.tick(command, DT);
+            control.tick(
+                &SearchlightCommand {
+                    reload: false,
+                    ..*command
+                },
+                DT,
+            );
+
+            let pose = first.player_pose().expect("the first sim has a body");
+            assert_eq!(Some(&pose), second.player_pose().as_ref(), "tick {tick}");
+            assert_eq!(
+                first.player_animator(),
+                second.player_animator(),
+                "tick {tick}"
+            );
+            moved |= Some(&pose) != control.player_pose().as_ref();
+        }
+
+        assert!(
+            moved,
+            "the reload clips moved the body from the same inputs with no reload"
+        );
     }
 
     #[test]
@@ -10584,7 +11419,7 @@ mod tests {
     #[test]
     fn a_hand_reload_begun_in_a_cooldown_blocks_pulls_until_it_ends_and_leaves_no_cooldown() {
         for cooldown_ticks in [3, 30] {
-            let mut config = test_config(rifle_with(10), vec![]);
+            let mut config = test_config(rifle_with(1), vec![]);
             config.cooldown_ticks = cooldown_ticks;
             config.loadout = config
                 .loadout
@@ -10770,7 +11605,11 @@ mod tests {
                 [Feedback::ReloadDone],
                 "chambered {chambered}"
             );
-            assert_eq!(sim.rifle().magazine(), &mag(30, 0), "chambered {chambered}");
+            assert_eq!(
+                sim.rifle().magazine(),
+                Some(&mag(30, 0)),
+                "chambered {chambered}"
+            );
             assert_eq!(sim_rounds(&sim), expected, "chambered {chambered}");
         }
     }
@@ -10797,7 +11636,7 @@ mod tests {
 
             assert!(ticks[..10].iter().all(Vec::is_empty), "{from}: {ticks:?}");
             assert_eq!(ticks[10], [Feedback::ReloadDone], "{from}");
-            assert_eq!(sim.rifle().magazine(), &mag(30, 30), "{from}");
+            assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)), "{from}");
             assert_eq!(sim.loadout(), control.loadout(), "{from}");
             assert_eq!(
                 sim.loadout().inventory(),
@@ -12059,7 +12898,7 @@ mod tests {
     #[test]
     fn firing_rising_from_prone_spends_no_round() {
         let mut sim = rising_from_prone();
-        let rounds = sim.rifle().magazine().rounds();
+        let rounds = sim.rifle().magazine().unwrap().rounds();
         let mut feedback = Vec::new();
 
         for _ in 0..30 {
@@ -12069,7 +12908,7 @@ mod tests {
 
         let state = sim.player();
         assert_ne!(state.from, state.stance, "the rising leg had ended");
-        assert_eq!(sim.rifle().magazine().rounds(), rounds);
+        assert_eq!(sim.rifle().magazine().unwrap().rounds(), rounds);
         assert!(
             feedback.is_empty(),
             "a refused pull gives no feedback: {feedback:?}"
@@ -12141,7 +12980,7 @@ mod tests {
                     fire: true,
                     ..if tick == 0 { press } else { idle() }
                 };
-                let rounds = sim.rifle().magazine().rounds();
+                let rounds = sim.rifle().magazine().unwrap().rounds();
 
                 sim.tick(&command, DT);
 
@@ -12149,7 +12988,7 @@ mod tests {
                 if settled_at.is_none() && (state.from, state.stance) == (target, target) {
                     settled_at = Some(tick);
                 }
-                if first_shot.is_none() && sim.rifle().magazine().rounds() < rounds {
+                if first_shot.is_none() && sim.rifle().magazine().unwrap().rounds() < rounds {
                     first_shot = Some(tick);
                 }
                 sim.drain_feedback();
@@ -12264,7 +13103,7 @@ mod tests {
                     held
                 };
                 let before = sim.player();
-                let rounds = sim.rifle().magazine().rounds();
+                let rounds = sim.rifle().magazine().unwrap().rounds();
 
                 sim.tick(&command, DT);
 
@@ -12274,7 +13113,7 @@ mod tests {
                     settled_before: before.from == before.stance,
                     settled_after: after.from == after.stance,
                     turn: turned_by(before.yaw, after.yaw),
-                    fired: sim.rifle().magazine().rounds() < rounds,
+                    fired: sim.rifle().magazine().unwrap().rounds() < rounds,
                 }
             })
             .collect()
@@ -12397,7 +13236,7 @@ mod tests {
     #[test]
     fn firing_during_the_prone_leg_spends_no_round() {
         let mut sim = crouched_for_prone_with_a_rifle();
-        let rounds = sim.rifle().magazine().rounds();
+        let rounds = sim.rifle().magazine().unwrap().rounds();
         let press_and_fire = SearchlightCommand {
             prone: true,
             fire: true,
@@ -12415,7 +13254,7 @@ mod tests {
         let state = sim.player();
         assert_ne!(state.from, state.stance, "the prone leg had ended");
         assert_eq!(state.stance, moho_physics::Stance::Prone);
-        assert_eq!(sim.rifle().magazine().rounds(), rounds);
+        assert_eq!(sim.rifle().magazine().unwrap().rounds(), rounds);
         assert!(
             feedback.is_empty(),
             "a refused pull gives no feedback: {feedback:?}"
@@ -12426,7 +13265,7 @@ mod tests {
     fn firing_during_the_crouch_leg_spends_no_round() {
         let mut sim = settled_for_prone_on(flat_floor());
         sim.drain_feedback();
-        let rounds = sim.rifle().magazine().rounds();
+        let rounds = sim.rifle().magazine().unwrap().rounds();
         let crouch_and_fire = SearchlightCommand {
             crouch: true,
             fire: true,
@@ -12443,7 +13282,7 @@ mod tests {
 
         let state = sim.player();
         assert_ne!(state.from, state.stance, "the crouch leg had ended");
-        assert_eq!(sim.rifle().magazine().rounds(), rounds);
+        assert_eq!(sim.rifle().magazine().unwrap().rounds(), rounds);
         assert!(
             feedback.is_empty(),
             "a refused pull gives no feedback: {feedback:?}"
@@ -12456,12 +13295,12 @@ mod tests {
         sim.tick(&prone_press(), DT);
         hold(&mut sim, &idle(), PRONE_TICKS + SETTLE_TICKS);
         sim.drain_feedback();
-        let rounds = sim.rifle().magazine().rounds();
+        let rounds = sim.rifle().magazine().unwrap().rounds();
 
         sim.tick(&fire_command(), DT);
 
         assert_eq!(sim.drain_feedback(), [Feedback::Fired]);
-        assert_eq!(sim.rifle().magazine().rounds(), rounds - 1);
+        assert_eq!(sim.rifle().magazine().unwrap().rounds(), rounds - 1);
     }
 
     /// The player at the origin behind a 1.4 m crate across z from 2 to 3 m, and an enemy 8 m
@@ -13637,7 +14476,8 @@ mod tests {
             well: MagazineWell::new(well),
             fire: FireBehaviour::SemiAuto,
             cooldown_ticks,
-            reload_ticks,
+            remove_ticks: reload_ticks / 2,
+            seat_ticks: reload_ticks - reload_ticks / 2,
             charge_ticks,
             muzzle_velocity_factor: VelocityFactor::try_from(factor).expect("a valid factor"),
             muzzle: MuzzleOffset::new(0.0, 0.0, forward).expect("a muzzle in range"),
@@ -13729,6 +14569,7 @@ mod tests {
             .weapon(slot)
             .unwrap_or_else(|| panic!("nothing in the {slot:?} slot"))
             .magazine()
+            .unwrap()
             .rounds()
     }
 
@@ -13921,7 +14762,7 @@ mod tests {
     #[test]
     fn held_fire_during_a_reload_or_draw_fires_nothing() {
         let spare = a_magazine("smg_mag", "test_smg", "test", 30);
-        let mut sim = armed_sim(smg_in_hand(5, FireBehaviour::FullAuto, vec![spare]));
+        let mut sim = armed_sim(smg_in_hand(0, FireBehaviour::FullAuto, vec![spare]));
         let mut script = vec![reload()];
         script.extend(trigger_held_for(9));
 
@@ -14100,8 +14941,8 @@ mod tests {
             .loadout()
             .weapon(WeaponSlot::Primary)
             .expect("the rifle is still worn");
-        assert_eq!(rifle.magazine().item(), &ItemId::new("half_mag"));
-        assert_eq!(rifle.magazine().rounds(), 14);
+        assert_eq!(rifle.magazine().unwrap().item(), &ItemId::new("half_mag"));
+        assert_eq!(rifle.magazine().unwrap().rounds(), 14);
         assert_eq!(sim.rig().magazines().cloned().collect::<Vec<_>>(), [spare]);
         assert_eq!(sim.loadout().inventory(), []);
     }
@@ -14342,9 +15183,11 @@ mod tests {
             );
             assert_eq!(sim.loadout().held_slot(), WeaponSlot::Primary);
             assert_eq!(
-                sim.loadout()
-                    .weapon(WeaponSlot::Primary)
-                    .map(|rifle| rifle.magazine().item().clone()),
+                sim.loadout().weapon(WeaponSlot::Primary).map(|rifle| rifle
+                    .magazine()
+                    .unwrap()
+                    .item()
+                    .clone()),
                 Some(ItemId::new("rifle_spare")),
                 "{refused:?}: the new magazine seated"
             );
@@ -14997,7 +15840,7 @@ mod tests {
         assert_eq!(
             sim.loadout()
                 .weapon(WeaponSlot::Sidearm)
-                .map(|pistol| pistol.magazine().item().clone()),
+                .map(|pistol| pistol.magazine().unwrap().item().clone()),
             Some(ItemId::new("pistol_spare"))
         );
         assert_eq!(
@@ -16284,7 +17127,7 @@ mod adversarial_tests {
     #[test]
     fn a_reload_begun_in_a_cooldown_blocks_pulls_until_it_ends_and_leaves_no_cooldown() {
         for cooldown_ticks in [3, 30] {
-            let mut config = test_config(rifle_with(10), vec![mag(30, 30)]);
+            let mut config = test_config(rifle_with(1), vec![mag(30, 30)]);
             config.cooldown_ticks = cooldown_ticks;
             let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
             let mut script = vec![pull(), reload()];
@@ -16368,13 +17211,14 @@ mod adversarial_tests {
         assert_eq!(ticks[0], [Feedback::Fired, Feedback::MagazineCheck(before)]);
         assert!(ticks[1..10].iter().all(Vec::is_empty), "{ticks:?}");
         assert_eq!(ticks[10], [Feedback::ReloadDone]);
-        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
     }
 
     #[test]
     fn an_instant_reload_completes_before_the_check_reads_the_level() {
         let mut config = test_config(rifle_with(10), vec![mag(30, 30)]);
-        config.reload_ticks = 0;
+        config.remove_ticks = 0;
+        config.seat_ticks = 0;
         let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
         let all = SearchlightCommand {
             fire: true,
@@ -16455,7 +17299,7 @@ mod adversarial_tests {
             .map(|(i, _)| i)
             .collect();
         assert_eq!(done, [10], "{ticks:?}");
-        assert_eq!(sim.rifle().magazine(), &mag(30, 30));
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
         assert_eq!(sim.rig().magazines().count(), 1);
         assert_eq!(sim.rig().free_slots(), 1);
         assert_eq!(
@@ -17242,7 +18086,7 @@ mod enemy_tests {
         }
         let walker_at_death = sim.enemy_state(1).expect("alive").position;
         let player_at_death = sim.player();
-        let rounds = sim.rifle().magazine().rounds();
+        let rounds = sim.rifle().magazine().unwrap().rounds();
         let restless = SearchlightCommand {
             movement: CharacterCommand {
                 forward: 1.0,
@@ -17261,7 +18105,7 @@ mod enemy_tests {
         let walker_after = sim.enemy_state(1).expect("alive").position;
         assert!(horizontal(walker_after, walker_at_death) < 1e-4);
         assert!((sim.player().position - player_at_death.position).length() < 1e-4);
-        assert_eq!(sim.rifle().magazine().rounds(), rounds);
+        assert_eq!(sim.rifle().magazine().unwrap().rounds(), rounds);
     }
 
     #[test]
