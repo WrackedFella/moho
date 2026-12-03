@@ -453,15 +453,35 @@ pub(crate) fn with_giveable_defs(config: SimConfig) -> SimConfig {
 /// The id of every item the shipped `items.toml` defines, in file order.
 ///
 /// # Panics
-/// If the file cannot be read.
+/// If the file cannot be read, a table header is not a bare `[id]` or `[id.section]` (so none is
+/// skipped silently), or an id does not load as an item definition.
 pub(crate) fn shipped_item_ids() -> Vec<String> {
     let text = std::fs::read_to_string(crate::content_root().join("items.toml"))
         .expect("the shipped items.toml reads");
-    text.lines()
-        .filter_map(|line| line.trim().strip_prefix('[')?.strip_suffix(']'))
-        .filter(|name| !name.contains('.'))
-        .map(str::to_owned)
-        .collect()
+    let mut ids = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| l.starts_with('[')) {
+        let header = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap_or_else(|| panic!("an items.toml header this reader cannot take: {line}"));
+        assert!(
+            !header.contains(['[', '"', ' ', '#']),
+            "an items.toml header this reader cannot take: {line}"
+        );
+        if !header.contains('.') {
+            ids.push(header.to_owned());
+        }
+    }
+    let roots = moho_core::content::ContentRoots::base(&crate::content_root())
+        .expect("the shipped content folder");
+    let items = moho_core::content::load_kind::<ItemDef>(&roots, "items")
+        .expect("the shipped items.toml loads");
+    for id in &ids {
+        items
+            .require(id)
+            .unwrap_or_else(|error| panic!("{id} did not load as an item: {error}"));
+    }
+    ids
 }
 
 /// `arena` with the action of control `i` set to `actions[i]`.

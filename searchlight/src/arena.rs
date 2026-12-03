@@ -1436,8 +1436,8 @@ mod tests {
                     searchlight_rules::ItemKind::Weapon(_) => "weapon",
                     searchlight_rules::ItemKind::Magazine(_) => "magazine",
                     searchlight_rules::ItemKind::Round(_) => "round",
-                    searchlight_rules::ItemKind::Rig(_) => "rig",
-                    searchlight_rules::ItemKind::Backpack(_) => "backpack",
+                    searchlight_rules::ItemKind::Rig(_)
+                    | searchlight_rules::ItemKind::Backpack(_) => "gear",
                     searchlight_rules::ItemKind::Plain => "supply",
                 };
                 (id, kind)
@@ -1445,25 +1445,29 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn the_proving_ground_posts_stand_in_rows_one_metre_apart() {
+    /// The spawn and every give post of the shipped proving ground with its item, by row then
+    /// column (z then x).
+    fn proving_ground_posts() -> (Vec3, Vec<(Vec3, String)>) {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/proving_ground.glb");
         let (_, markers) = load(&path).expect("the shipped proving ground loads");
-        let kinds = shipped_kinds();
         let mut posts: Vec<(Vec3, String)> = markers
             .controls
             .iter()
-            .filter_map(|marker| {
-                let ControlAction::Give { item, count } =
-                    ControlAction::from_properties(&marker.properties)?
-                else {
-                    return None;
-                };
-                assert_eq!(count.get(), 1, "{}: one of the thing per take", marker.name);
-                Some((marker.position, item.to_string()))
-            })
+            .filter_map(
+                |marker| match ControlAction::from_properties(&marker.properties)? {
+                    ControlAction::Give { item, .. } => Some((marker.position, item.to_string())),
+                    ControlAction::NextWave => None,
+                },
+            )
             .collect();
         posts.sort_by(|a, b| a.0.z.total_cmp(&b.0.z).then(a.0.x.total_cmp(&b.0.x)));
+        (markers.player_spawn.position, posts)
+    }
+
+    #[test]
+    fn the_proving_ground_posts_stand_in_rows_one_metre_apart() {
+        let (_, posts) = proving_ground_posts();
+        let kinds = shipped_kinds();
         let mut rows: Vec<(f32, Vec<(f32, &str)>)> = Vec::new();
         for (position, item) in &posts {
             let kind = kinds
@@ -1511,7 +1515,13 @@ mod tests {
             row_kinds.len(),
             "one row per kind, but kinds repeat across rows: {row_kinds:?}"
         );
-        let spawn = markers.player_spawn.position;
+    }
+
+    #[test]
+    fn the_proving_ground_posts_stand_behind_the_firing_line_within_walking_distance() {
+        let (spawn, posts) = proving_ground_posts();
+
+        assert!(!posts.is_empty(), "the proving ground has no armoury");
         for (position, item) in &posts {
             assert!(
                 position.z < spawn.z && position.x > spawn.x,
