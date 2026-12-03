@@ -1361,6 +1361,29 @@ mod tests {
     }
 
     #[test]
+    fn stopping_after_a_sprint_plays_rifle_idle_at_rate_exactly_one() {
+        let model = load(PLAYER_BODY);
+        let gaits = crate::body::gaits(&model).expect("the body's strides are measured");
+        let mut animator = animator(&model);
+        animator.advance(&model, 1.0 / TICK_HZ as f32);
+        play_for_speed(&model, &mut animator, 9.0, &gaits, &held());
+        assert_eq!(
+            animator.base().clip(),
+            model.clip("rifle_run").expect("run")
+        );
+        assert!(animator.base().speed() != 1.0, "the sprint rate is not 1");
+
+        animator.advance(&model, 1.0 / TICK_HZ as f32);
+        play_for_speed(&model, &mut animator, 0.0, &gaits, &held());
+
+        assert_eq!(
+            animator.base().clip(),
+            model.clip("rifle_idle").expect("idle")
+        );
+        assert_eq!(animator.base().speed(), 1.0);
+    }
+
+    #[test]
     fn a_speed_wavering_over_the_jog_edge_keeps_the_clip_the_animator_plays() {
         let model = load(PLAYER_BODY);
         let gaits = crate::body::gaits(&model).expect("the body's strides are measured");

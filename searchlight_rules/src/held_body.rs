@@ -420,6 +420,28 @@ mod tests {
         }
 
         #[test]
+        fn odd_measured_strides_never_panic_or_play_a_clip_without_one(
+            walk in 0.05f32..15.0,
+            jog_slow in proptest::option::of(0.05f32..15.0),
+            jog in proptest::option::of(0.05f32..15.0),
+            run in proptest::option::of(0.05f32..15.0),
+            speed in 0.0f32..20.0,
+            previous in any_clip(),
+        ) {
+            let tuning = starting();
+            let gaits = Gaits::new(walk, jog_slow, jog, run);
+
+            let play = held_clip(speed, previous, &gaits, &tuning);
+
+            if play.clip != HeldClip::Idle {
+                prop_assert!(gaits.stride(play.clip).is_some(), "{:?} has no stride", play.clip);
+            }
+            prop_assert!(play.rate.is_finite(), "{}", play.rate);
+            prop_assert!(play.rate >= 1.0 / tuning.stretch - 1e-4, "{}", play.rate);
+            prop_assert!(play.rate <= tuning.stretch + 1e-4, "{}", play.rate);
+        }
+
+        #[test]
         fn rate_never_exceeds_the_stretch_limit(
             speed in 0.0f32..8.0,
             previous in any_clip(),

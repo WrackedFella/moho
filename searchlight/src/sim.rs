@@ -9797,6 +9797,92 @@ mod tests {
     }
 
     #[test]
+    fn crossing_the_jog_edge_past_the_margin_and_back_inside_it_switches_clip_once() {
+        let (mut sim, model) = paced_sim();
+        let stride = |clip| crate::body::stride_speed(&model, clip).expect("a measured clip");
+        let edge = (stride("rifle_jog_slow") * stride("rifle_jog")).sqrt();
+        let margin = crate::tuning::SHIPPED_HELD_BODY.band_margin;
+        let at = |speed: f32| SearchlightCommand {
+            movement: CharacterCommand {
+                forward: speed / crate::tuning::SHIPPED_JOG_SPEED,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        hold(&mut sim, &at(edge - 0.8), 120);
+        assert_moving_at(&sim, edge - 0.8);
+        assert_eq!(base_clip(&sim, &model), "rifle_jog_slow");
+        let mut clips = vec![base_clip(&sim, &model)];
+        let mut slowest_inside = f32::MAX;
+
+        for (speed, ticks) in [(edge + margin + 0.25, 120), (edge + 0.02, 120)] {
+            for _ in 0..ticks {
+                sim.tick(&at(speed), DT);
+                clips.push(base_clip(&sim, &model));
+                if speed < edge + 0.1 {
+                    slowest_inside = slowest_inside.min(ground_speed(&sim));
+                }
+            }
+        }
+
+        assert!(
+            slowest_inside > edge - margin,
+            "the speed fell to {slowest_inside}, out of the margin of {edge}"
+        );
+        assert_moving_at(&sim, edge + 0.02);
+        clips.dedup();
+        assert_eq!(clips, ["rifle_jog_slow", "rifle_jog"]);
+    }
+
+    #[test]
+    fn each_character_plays_its_own_stride_table() {
+        let player_model = held_model();
+        let enemy_model = Arc::new(crate::test_support::model_with_clip_stretched(
+            crate::body::BODY,
+            "rifle_walk",
+            1.9 / 1.5,
+        ));
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.move_settings.max_speed = 2.0;
+        config.enemy.patrol_speed = 1.0;
+        config.enemy.sight_range = 0.5;
+        let arena = arena_with(
+            &[],
+            Vec3::new(0.0, 0.0, -20.0),
+            &[Vec3::new(3.0, 0.0, 4.0)],
+            &[Vec3::new(13.0, 0.0, 4.0)],
+        );
+        let mut sim = SearchlightSim::start(arena, config)
+            .with_player_body(Arc::clone(&player_model))
+            .with_enemy_body(Arc::clone(&enemy_model));
+
+        hold(&mut sim, &walk_forward(), 120);
+
+        let player_stride = crate::body::stride_speed(&player_model, "rifle_walk").expect("walk");
+        let enemy_stride = crate::body::stride_speed(&enemy_model, "rifle_walk").expect("walk");
+        assert!(
+            (player_stride - enemy_stride).abs() > 0.3,
+            "the bodies stride alike: {player_stride}, {enemy_stride}"
+        );
+        let enemy = sim.enemy_state(0).expect("the enemy lives").velocity;
+        let enemy_speed = Vec2::new(enemy.x, enemy.z).length();
+        assert!((enemy_speed - 2.0).abs() < 0.05, "{enemy_speed}");
+        assert_moving_at(&sim, 2.0);
+        let player_rate = base_rate(&sim);
+        let enemy_rate = sim.enemy_animator(0).expect("an enemy body").base().speed();
+        assert!(
+            (player_rate - ground_speed(&sim) / player_stride).abs() < 0.01,
+            "the player plays at {player_rate}, its stride calls for {}",
+            ground_speed(&sim) / player_stride
+        );
+        assert!(
+            (enemy_rate - enemy_speed / enemy_stride).abs() < 0.01,
+            "the enemy plays at {enemy_rate}, its stride calls for {}",
+            enemy_speed / enemy_stride
+        );
+    }
+
+    #[test]
     fn two_sims_with_the_same_inputs_match_clip_and_rate_every_tick() {
         let (mut first, model) = paced_sim();
         let (mut second, _) = paced_sim();

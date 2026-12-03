@@ -57,11 +57,17 @@ const WALK_CLIP: &str = "rifle_walk";
 /// planted: the mannequin's flat ankle is 0.08 m up.
 const CONTACT_HEIGHT: f32 = 0.12;
 
+/// The slowest planted-foot speed, in metres per second, that counts as a stride: a foot that
+/// stands still or creeps (a standing clip, a clip played in slow motion) gives no usable rate,
+/// and no walk is slower.
+const MIN_STRIDE_SPEED: f32 = 0.05;
+
 /// The ground speed, in metres per second, the planted foot of `clip` of `model` moves back at
 /// over one loop of the clip, measured in the body's space: the lower foot, while it is under a
 /// contact height. That height is absolute in the body's space, measured from the model's floor
 /// at y = 0, so a clip with its pelvis raised off the floor has no planted foot. `None` when
-/// `model` lacks the clip, no foot of it is ever planted, or the planted foot does not move back.
+/// `model` lacks the clip, no foot of it is ever planted, or the planted foot moves back at under
+/// 0.05 m/s (standing still, or moving forward).
 #[must_use]
 pub fn stride_speed(model: &Model, clip: &str) -> Option<f32> {
     let humanoid = Humanoid::of(model).ok()?;
@@ -88,7 +94,7 @@ pub fn stride_speed(model: &Model, clip: &str) -> Option<f32> {
         before = now;
     }
     let speed = backward / samples.max(1) as f32;
-    (samples > 0 && speed.is_finite() && speed > 0.0).then_some(speed)
+    (samples > 0 && speed.is_finite() && speed >= MIN_STRIDE_SPEED).then_some(speed)
 }
 
 /// `rifle_walk` has no planted foot to measure a stride from.
@@ -1155,6 +1161,59 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Ways to leave a clip's planted foot with no usable backward speed: standing still, moving
+    /// forward, and creeping back far under the 0.05 m/s floor.
+    type Edit = Box<dyn Fn(&mut Gltf)>;
+
+    fn unusable_strides(clip: &'static str) -> [(&'static str, Edit); 3] {
+        [
+            (
+                "a planted foot that stands still",
+                Box::new(move |gltf| gltf.copy_clip("rifle_idle", clip)),
+            ),
+            (
+                "a planted foot that moves forward",
+                Box::new(move |gltf| gltf.reverse_clip(clip)),
+            ),
+            (
+                "a planted foot creeping back at a few millimetres a second",
+                Box::new(move |gltf| gltf.stretch_clip_time(clip, 1000.0)),
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_gait_clip_whose_planted_foot_does_not_move_back_has_no_stride_and_is_reported_missing() {
+        for (what, edit) in unusable_strides("rifle_jog") {
+            let art = art_editing(&[BODY, PLAYER_BODY], edit);
+            let model = load_model(&art.path().join(BODY)).expect("the edited body loads");
+
+            let stride = stride_speed(&model, "rifle_jog");
+            let report = check_over(Some(art.path()))
+                .unwrap_or_else(|error| panic!("{what}: the body is refused: {error}"));
+
+            assert_eq!(stride, None, "{what}");
+            let line = report_line_naming(&report.to_string(), "rifle_jog");
+            assert!(line.contains("missing"), "{what}: {line}");
+            for gaits in [report.player_gaits(), report.full_gaits()] {
+                assert_eq!(gaits.stride(HeldClip::Jog), None, "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rifle_walk_whose_planted_foot_does_not_move_back_is_refused_naming_the_clip() {
+        for (what, edit) in unusable_strides("rifle_walk") {
+            let art = art_editing(&[BODY], edit);
+
+            let error = check_over(Some(art.path())).expect_err(what);
+
+            let message = error.to_string();
+            assert!(message.contains(file_name(BODY)), "{what}: {message}");
+            assert!(message.contains("rifle_walk"), "{what}: {message}");
         }
     }
 
