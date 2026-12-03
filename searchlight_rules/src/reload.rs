@@ -40,9 +40,9 @@ impl StageTicks {
 }
 
 /// The stages a reload still has to do, in order; never empty.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReloadPlan {
-    stages: Vec<Stage>,
+    stages: &'static [Stage],
 }
 
 impl ReloadPlan {
@@ -55,24 +55,27 @@ impl ReloadPlan {
     /// - no magazine: seat, then charge when the chamber is empty (needs a spare).
     #[must_use]
     pub fn for_firearm(firearm: &Firearm, has_spare: bool) -> Option<Self> {
-        let stages = match firearm.magazine() {
-            Some(_) if firearm.is_chambered() => vec![Stage::Remove, Stage::Seat],
-            Some(magazine) if magazine.rounds() > 0 => {
-                return Some(Self {
-                    stages: vec![Stage::Charge],
-                });
-            }
-            Some(_) => vec![Stage::Remove, Stage::Seat, Stage::Charge],
-            None if firearm.is_chambered() => vec![Stage::Seat],
-            None => vec![Stage::Seat, Stage::Charge],
+        let stages: &'static [Stage] = match firearm.magazine() {
+            Some(_) if firearm.is_chambered() => &[Stage::Remove, Stage::Seat],
+            Some(magazine) if magazine.rounds() > 0 => &[Stage::Charge],
+            Some(_) => &[Stage::Remove, Stage::Seat, Stage::Charge],
+            None if firearm.is_chambered() => &[Stage::Seat],
+            None => &[Stage::Seat, Stage::Charge],
         };
-        has_spare.then_some(Self { stages })
+        (has_spare || stages == [Stage::Charge]).then_some(Self { stages })
+    }
+
+    /// [`Self::for_firearm`] for a reload that seats a magazine already in hand: `None` when
+    /// the plan has no seat in it, a charge alone or nothing to do.
+    #[must_use]
+    pub fn for_staged(firearm: &Firearm) -> Option<Self> {
+        Self::for_firearm(firearm, true).filter(|plan| plan.stages.contains(&Stage::Seat))
     }
 
     /// The stages, in the order they run.
     #[must_use]
     pub fn stages(&self) -> &[Stage] {
-        &self.stages
+        self.stages
     }
 }
 
@@ -244,6 +247,35 @@ mod tests {
         let rifle = rifle_with(mag(30, 30));
 
         assert_eq!(stages_of(&rifle, false), None);
+    }
+
+    #[test]
+    fn a_staged_magazine_plans_only_plans_that_seat() {
+        let mut charge_only = open_and_empty();
+        charge_only.seat(mag(30, 5)).expect("the well is open");
+
+        let plans = [
+            stages_of_staged(&rifle_with(mag(30, 10))),
+            stages_of_staged(&rifle_with(mag(30, 0))),
+            stages_of_staged(&open_and_chambered()),
+            stages_of_staged(&open_and_empty()),
+            stages_of_staged(&charge_only),
+        ];
+
+        assert_eq!(
+            plans,
+            [
+                Some(vec![Stage::Remove, Stage::Seat]),
+                Some(vec![Stage::Remove, Stage::Seat, Stage::Charge]),
+                Some(vec![Stage::Seat]),
+                Some(vec![Stage::Seat, Stage::Charge]),
+                None,
+            ]
+        );
+    }
+
+    fn stages_of_staged(firearm: &Firearm) -> Option<Vec<Stage>> {
+        ReloadPlan::for_staged(firearm).map(|plan| plan.stages().to_vec())
     }
 
     fn ticks(remove: u32, seat: u32, charge: u32) -> StageTicks {

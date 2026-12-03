@@ -651,18 +651,14 @@ impl Loadout {
     /// [`Self::reload`], giving the rig slot the new magazine was taken from, or `None`, changing
     /// nothing, when no magazine fits.
     pub fn reload_into_slot(&mut self) -> Option<usize> {
-        let rifle = self
-            .weapons
-            .get_mut(self.held)
-            .expect("the held slot always holds a weapon");
-        let (slot, spare) = self.rig.take_next(|m| rifle.fits(m))?;
-        if let Some(ejected) = rifle.remove_magazine() {
-            self.inventory.push(Item::Magazine(ejected));
+        if !self.can_reload() {
+            return None;
         }
-        if rifle.seat(spare).is_err() {
-            unreachable!("take_next only yields magazines that fit the rifle");
-        }
-        rifle.charge();
+        self.stow_magazine();
+        let slot = self
+            .seat_from_rig()
+            .expect("can_reload found a fitting magazine and the well is open");
+        self.charge();
         Some(slot)
     }
 
@@ -764,18 +760,14 @@ impl Loadout {
     /// Seats the staged magazine in the weapon in hand and puts the ejected one at the end of the
     /// inventory. Returns `false`, changing nothing, when no magazine is staged.
     pub fn finish_hand_reload(&mut self) -> bool {
-        let Some(staged) = self.staged.take() else {
+        if self.staged.is_none() {
             return false;
-        };
-        let rifle = self.held_weapon_mut();
-        let ejected = rifle.remove_magazine();
-        if rifle.seat(staged).is_err() {
+        }
+        self.stow_magazine();
+        if !self.seat_staged() {
             unreachable!("begin_hand_reload only stages magazines that fit the rifle");
         }
-        rifle.charge();
-        if let Some(ejected) = ejected {
-            self.inventory.push(Item::Magazine(ejected));
-        }
+        self.charge();
         true
     }
 
