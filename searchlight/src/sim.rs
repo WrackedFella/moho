@@ -181,8 +181,11 @@ pub enum SpawnError {
 pub struct SimConfig {
     pub move_settings: MoveSettings,
     /// The player's sprinting speed in m/s, before load and lean scale it, as
-    /// `move_settings.max_speed` is the walking speed.
+    /// `move_settings.max_speed` is the jog speed.
     pub sprint_speed: f32,
+    /// The player's walking speed in m/s, used while any part of the move is backward, before
+    /// load and lean scale it.
+    pub backpedal_speed: f32,
     /// Downward acceleration of the world, m/s², positive down: it pulls the player (whose
     /// `move_settings.gravity` is `None`) and every rigid body.
     pub gravity: f32,
@@ -770,7 +773,8 @@ pub struct SearchlightSim {
     world: PhysicsWorld,
     player: CharacterHandle,
     move_settings: MoveSettings,
-    sprint_speed: f32,
+    /// The speed of each gait before load and lean scale it.
+    gait_speeds: GaitSpeeds,
     /// Simulation state.
     stamina: Stamina,
     /// The hull and eye of the player and every target.
@@ -1058,7 +1062,11 @@ impl SearchlightSim {
             world,
             player,
             move_settings: config.move_settings,
-            sprint_speed: config.sprint_speed,
+            gait_speeds: GaitSpeeds {
+                walk: config.backpedal_speed,
+                jog: config.move_settings.max_speed,
+                sprint: config.sprint_speed,
+            },
             stamina: Stamina::full(config.carry.player.baseline(Stat::Stamina)),
             body: config.character_body,
             round_stats: config.rounds.clone(),
@@ -1238,7 +1246,8 @@ impl SearchlightSim {
     /// While the player is dead only `command.restart` is read, and it puts every character
     /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the
     /// player body's clips advance, the enemies perceive and move, the player's stamina steps and
-    /// the player moves (at sprint speed while sprinting, slower while a lean is held), the world
+    /// the player moves (at sprint speed while sprinting, at the backpedal walk speed with any backward part,
+    /// slower while a lean is held), the world
     /// steps, the player body takes the clip and pitch of the moved
     /// player, the player's lean blends within the room beside it, the player's rounds in flight
     /// step, the player's weapon actions apply (a pull sends a round that first steps next tick,
@@ -1265,12 +1274,10 @@ impl SearchlightSim {
         movement.yaw_delta = self.capped_turn(movement.yaw_delta, dt);
         let sheet = self.carry_sheet();
         let pool = sheet.stat(Stat::Stamina);
-        let sprinting = self.sprint_permitted(command, pool);
-        let gait = if sprinting {
-            self.sprint_speed
-        } else {
-            self.move_settings.max_speed
-        };
+        let sprinting = self.sprint_permitted(command.sprint, &movement, pool);
+        let gait = self
+            .gait_speeds
+            .speed(Gait::of(movement.forward, movement.right, sprinting));
         let settings = MoveSettings {
             max_speed: gait * sheet.stat(Stat::MovementSpeed),
             ..self.move_settings
@@ -2878,7 +2885,7 @@ impl SearchlightSim {
         });
     }
 
-    /// The player's walking speed in m/s, before a lean or load slows it.
+    /// The player's jog speed in m/s, before a lean or load slows it.
     pub fn max_speed(&self) -> f32 {
         self.move_settings.max_speed
     }
@@ -2888,13 +2895,14 @@ impl SearchlightSim {
         self.stamina.current()
     }
 
-    /// Whether this tick's `command` sprints, by the stamina rules over what the command asks and
-    /// whether a lean is held or still blending out, and whether the player stands and wants to.
-    fn sprint_permitted(&self, command: &SearchlightCommand, pool: f32) -> bool {
+    /// Whether this tick sprints, by the stamina rules over the `sprint` key, the `movement` the
+    /// character gets after stance input, whether a lean is held or still blending out, and
+    /// whether the player stands and wants to.
+    fn sprint_permitted(&self, sprint: bool, movement: &CharacterCommand, pool: f32) -> bool {
         let intent = SprintIntent {
-            held: command.sprint,
-            forward: command.movement.forward,
-            right: command.movement.right,
+            held: sprint,
+            forward: movement.forward,
+            right: movement.right,
             leaning: self.leaning_held || self.lean.amount() != 0.0,
             standing: self.stance_input.intent.wants() == Posture::Standing && self.is_standing(),
         };
@@ -7396,6 +7404,15 @@ mod tests {
         SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
     }
 
+    /// [`stamina_sim`] started at (10, 0, 10) instead of the origin. From exactly the origin a
+    /// back-and-left run stops after about 0.25 m, and a start 1 mm off it does not: a contact
+    /// artifact of the player's hull against the `long_floor` surface at that one spot (open
+    /// floor on every side; the floor spans x -30..30, z -30..400), not a movement rule.
+    fn clear_floor_sim(kg: f32) -> SearchlightSim {
+        let config = carrying(test_config(rifle_with(5), vec![]), kg);
+        SearchlightSim::new(long_floor(), Vec3::new(10.0, 0.0, 10.0), &[], config)
+    }
+
     /// [`stamina_sim`] with no load, recovering `recovery_per_second` and restarting a sprint at
     /// `restart_fraction` of the pool.
     fn stamina_sim_tuned(recovery_per_second: f32, restart_fraction: f32) -> SearchlightSim {
@@ -7469,29 +7486,201 @@ mod tests {
     }
 
     #[test]
-    fn sprint_sideways_walks_and_does_not_drain() {
-        for (forward, right) in [
-            (0.0, 1.0),
-            (0.0, -1.0),
-            (-1.0, 0.0),
-            (1.0, 1.0),
-            (1.0, -1.0),
-        ] {
-            let mut walker = stamina_sim(0.0);
+    fn strafing_jogs_and_sprints_and_sprint_drains() {
+        for (forward, right) in [(0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (1.0, -1.0)] {
+            let mut jogger = stamina_sim(0.0);
             let mut runner = stamina_sim(0.0);
 
-            let walked = covered(&mut walker, &moving(forward, right, None, false), 60);
-            let sprinted = covered(&mut runner, &moving(forward, right, None, true), 60);
+            hold(&mut jogger, &moving(forward, right, None, false), 60);
+            hold(&mut runner, &moving(forward, right, None, true), 60);
 
-            assert!(walked > 1.0, "({forward}, {right}): barely moved: {walked}");
             assert!(
-                (sprinted - walked).abs() < 1e-3,
-                "({forward}, {right}): {sprinted} m sprinting vs {walked} m walking"
+                (ground_speed(&jogger) - 4.0).abs() < 0.1,
+                "({forward}, {right}): jogging is the 4 m/s jog, got {}",
+                ground_speed(&jogger)
+            );
+            assert!(
+                (ground_speed(&runner) - 7.0).abs() < 0.1,
+                "({forward}, {right}): sprinting is the 7 m/s sprint, got {}",
+                ground_speed(&runner)
+            );
+            assert_eq!(
+                jogger.stamina(),
+                5.0,
+                "({forward}, {right}): jogging drained"
+            );
+            assert!(
+                (runner.stamina() - 4.0).abs() < 0.05,
+                "({forward}, {right}): a second of sprint costs a second, got {}",
+                runner.stamina()
+            );
+        }
+    }
+
+    #[test]
+    fn backing_up_moves_at_the_backpedal_speed() {
+        let mut sim = stamina_sim(0.0);
+
+        hold(&mut sim, &moving(-1.0, 0.0, None, false), 60);
+
+        assert!(
+            (ground_speed(&sim) - 2.3).abs() < 0.1,
+            "backing up is the 2.3 m/s backpedal speed, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn sprint_held_while_backing_up_walks_and_does_not_drain() {
+        for (forward, right) in [(-1.0, 0.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            let mut runner = clear_floor_sim(0.0);
+
+            hold(&mut runner, &moving(forward, right, None, true), 60);
+
+            assert!(
+                (ground_speed(&runner) - 2.3).abs() < 0.1,
+                "({forward}, {right}): the 2.3 m/s backpedal speed, got {}",
+                ground_speed(&runner)
             );
             assert_eq!(
                 runner.stamina(),
                 5.0,
                 "({forward}, {right}): stamina drained"
+            );
+        }
+    }
+
+    #[test]
+    fn a_diagonal_covers_the_same_ground_as_a_straight_line_at_every_gait() {
+        for (gait, straight, diagonal, sprint) in [
+            ("walk", (-1.0, 0.0), (-1.0, 1.0), false),
+            ("jog", (1.0, 0.0), (1.0, 1.0), false),
+            ("sprint", (1.0, 0.0), (1.0, 1.0), true),
+        ] {
+            let mut along = clear_floor_sim(0.0);
+            let mut across = clear_floor_sim(0.0);
+
+            let straight_line = covered(
+                &mut along,
+                &moving(straight.0, straight.1, None, sprint),
+                60,
+            );
+            let diagonal_line = covered(
+                &mut across,
+                &moving(diagonal.0, diagonal.1, None, sprint),
+                60,
+            );
+
+            assert!(straight_line > 1.0, "{gait}: barely moved: {straight_line}");
+            assert!(
+                (straight_line - diagonal_line).abs() < 0.005 * straight_line,
+                "{gait}: {diagonal_line} m diagonal vs {straight_line} m straight"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slowed_player_backs_up_slower_than_an_unloaded_walk() {
+        let mut slowed = stamina_sim(25.0);
+        let mut unloaded = stamina_sim(0.0);
+
+        let slowed_distance = covered(&mut slowed, &moving(-1.0, 0.0, None, false), 60);
+        let unloaded_distance = covered(&mut unloaded, &moving(-1.0, 0.0, None, false), 60);
+
+        assert!(
+            slowed_distance < unloaded_distance * 0.8,
+            "{slowed_distance} m slowed vs {unloaded_distance} m unloaded"
+        );
+        assert!(
+            (ground_speed(&slowed) - 1.61).abs() < 0.1,
+            "0.7 of the 2.3 m/s backpedal speed, got {}",
+            ground_speed(&slowed)
+        );
+    }
+
+    #[test]
+    fn a_held_lean_halves_the_backpedal_speed() {
+        let mut sim = stamina_sim(0.0);
+
+        hold(
+            &mut sim,
+            &moving(-1.0, 0.0, Some(LeanSide::Left), false),
+            60,
+        );
+
+        assert!(
+            (ground_speed(&sim) - 1.15).abs() < 0.1,
+            "half of the 2.3 m/s backpedal speed, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn a_crouched_player_backs_up_at_half_the_backpedal_speed() {
+        let mut sim = crouched_on(long_floor());
+
+        hold(&mut sim, &moving(-1.0, 0.0, None, false), 60);
+
+        assert!(
+            (ground_speed(&sim) - 1.15).abs() < 0.1,
+            "half of the 2.3 m/s backpedal speed, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn a_prone_player_backs_up_at_a_fifth_of_the_backpedal_speed() {
+        let mut sim = prone_on(long_floor());
+
+        hold(&mut sim, &moving(-1.0, 0.0, None, false), 60);
+
+        assert!(
+            (ground_speed(&sim) - 0.46).abs() < 0.05,
+            "a fifth of the 2.3 m/s backpedal speed, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn sprint_held_forward_and_left_while_crouched_does_not_sprint_until_standing() {
+        let mut sim = crouched_on(long_floor());
+
+        hold(&mut sim, &moving(1.0, -1.0, None, true), 10);
+
+        assert!(!sim.is_standing(), "still in the stand-up leg");
+        assert_eq!(sim.stamina(), 5.0, "a sprint drained while not standing");
+    }
+
+    #[test]
+    fn a_sprint_held_with_no_pool_strafes_at_the_slowed_jog_not_the_sprint() {
+        let mut sim = stamina_sim(25.0);
+
+        hold(&mut sim, &moving(0.0, 1.0, None, true), 60);
+
+        assert_eq!(sim.stat(Stat::Stamina), 0.0, "the load emptied the pool");
+        assert!(
+            (ground_speed(&sim) - 2.8).abs() < 0.1,
+            "0.7 of the 4 m/s jog, not of the 7 m/s sprint, got {}",
+            ground_speed(&sim)
+        );
+    }
+
+    #[test]
+    fn a_forward_diagonal_sprint_that_runs_dry_drops_to_the_jog() {
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.carry.player.recovery_per_second = 0.1;
+        config.carry.player.restart_fraction = 0.5;
+        let mut sim = SearchlightSim::new(long_floor(), Vec3::new(25.0, 0.0, 0.0), &[], config);
+
+        hold(&mut sim, &moving(1.0, 1.0, None, true), 400);
+
+        assert!(sim.stamina() < 0.5, "the sprint never ran dry");
+        for _ in 0..10 {
+            hold(&mut sim, &moving(1.0, 1.0, None, true), 1);
+            assert!(
+                (ground_speed(&sim) - 4.0).abs() < 0.1,
+                "winded is the 4 m/s jog, not a walk or a stall, got {}",
+                ground_speed(&sim)
             );
         }
     }
