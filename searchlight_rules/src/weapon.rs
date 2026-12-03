@@ -87,9 +87,9 @@ pub struct FirearmDef {
     pub fire: FireBehaviour,
     /// Ticks between one shot and the next allowed pull.
     pub cooldown_ticks: u32,
-    /// Ticks taking the old magazine out takes.
+    /// Ticks to take the old magazine out.
     pub remove_ticks: u32,
-    /// Ticks seating a new magazine takes.
+    /// Ticks to seat a new magazine.
     pub seat_ticks: u32,
     /// Ticks charging the rifle takes, when the chamber is empty.
     pub charge_ticks: u32,

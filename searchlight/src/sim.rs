@@ -200,10 +200,10 @@ pub struct SimConfig {
     /// Ticks between one shot and the next allowed pull: shots on ticks `t` and
     /// `t + cooldown_ticks` are both allowed, one on `t + cooldown_ticks - 1` is not.
     pub cooldown_ticks: u32,
-    /// Ticks taking the old magazine out takes: a reload pressed on tick `t` removes until
+    /// Ticks to take the old magazine out: a reload pressed on tick `t` removes until
     /// `t + remove_ticks`.
     pub remove_ticks: u32,
-    /// Ticks seating a new magazine takes: a tactical reload (round in the chamber) pressed on
+    /// Ticks to seat a new magazine: a tactical reload (round in the chamber) pressed on
     /// tick `t` lets the weapon fire again on tick `t + remove_ticks + seat_ticks`.
     pub seat_ticks: u32,
     /// Ticks charging takes, added after the seat when the chamber is empty.
