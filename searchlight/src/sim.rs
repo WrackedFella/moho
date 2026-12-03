@@ -620,8 +620,10 @@ enum Weapon {
     Ready,
     /// A shot was just fired; ready again when the count of ticks left runs out.
     Cooling(u32),
-    /// A reload is under way, stage by stage.
-    Reloading(Reload, ReloadKind),
+    /// A reload is under way, stage by stage. The last number is the ticks left of the cooldown
+    /// of a shot fired before it began: a pull that cuts the reload waits it out, though the
+    /// reload's end does not.
+    Reloading(Reload, ReloadKind, u32),
     /// The weapon just taken in hand is being drawn; ready when the count of ticks left runs
     /// out. Nothing fires or reloads meanwhile.
     Drawing(u32),
@@ -1317,7 +1319,7 @@ impl SearchlightSim {
             self.dry_clicked = false;
             self.pull_trigger(command.simple);
         } else if command.fire_held
-            && self.weapon == Weapon::Ready
+            && matches!(self.weapon, Weapon::Ready | Weapon::Reloading(..))
             && self.handling().fire == FireBehaviour::FullAuto
         {
             self.pull_trigger(command.simple);
@@ -2270,9 +2272,9 @@ impl SearchlightSim {
             Weapon::Ready => Weapon::Ready,
             Weapon::Cooling(left) if left > 1 => Weapon::Cooling(left - 1),
             Weapon::Cooling(_) => Weapon::Ready,
-            Weapon::Reloading(mut reload, kind) => {
+            Weapon::Reloading(mut reload, kind, cooling) => {
                 let step = reload.step();
-                self.weapon = Weapon::Reloading(reload, kind);
+                self.weapon = Weapon::Reloading(reload, kind, cooling.saturating_sub(1));
                 self.after_step(step, kind);
                 // `after_step` left the weapon as the reload goes on, or ready.
                 std::mem::replace(&mut self.weapon, Weapon::Ready)
@@ -2287,12 +2289,10 @@ impl SearchlightSim {
 
     fn pull_trigger(&mut self, simple: bool) {
         // A pull with a round chambered cuts a reload and fires; with none it does nothing.
-        if self.is_reloading() {
-            if !self.loadout.held_weapon().is_chambered() {
-                return;
-            }
-        } else if self.weapon != Weapon::Ready {
-            return;
+        match self.weapon {
+            Weapon::Ready => {}
+            Weapon::Reloading(_, _, 0) if self.loadout.held_weapon().is_chambered() => {}
+            _ => return,
         }
         let (from, to, fraction) = self.stance_leg();
         // Between the two legs of standing <-> prone the body is settled crouched for a tick, but
@@ -2606,14 +2606,18 @@ impl SearchlightSim {
     /// done in the same tick.
     fn start_reload(&mut self, plan: ReloadPlan, kind: ReloadKind) {
         let stages = self.handling().stages;
-        self.weapon = Weapon::Reloading(Reload::start(plan, stages), kind);
+        let cooling = match self.weapon {
+            Weapon::Cooling(left) => left,
+            _ => 0,
+        };
+        self.weapon = Weapon::Reloading(Reload::start(plan, stages), kind, cooling);
         self.begin_stage(kind);
     }
 
     /// Begins the stage the reload is at: its clip plays, or when it takes no ticks it is done
     /// at once.
     fn begin_stage(&mut self, kind: ReloadKind) {
-        let Weapon::Reloading(reload, _) = &mut self.weapon else {
+        let Weapon::Reloading(reload, ..) = &mut self.weapon else {
             return;
         };
         let ticks = reload.stage_ticks();
@@ -2698,7 +2702,7 @@ impl SearchlightSim {
         if !self.is_reloading() {
             return;
         }
-        if let Weapon::Reloading(reload, _) = std::mem::replace(&mut self.weapon, Weapon::Ready) {
+        if let Weapon::Reloading(reload, ..) = std::mem::replace(&mut self.weapon, Weapon::Ready) {
             reload.interrupt();
         }
         self.loadout.cancel_hand_reload();
@@ -11622,6 +11626,73 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_that_cuts_a_key_reload_still_waits_out_the_last_shots_cooldown() {
+        let mut config = test_config(rifle_with(10), vec![mag(30, 30)]);
+        config.cooldown_ticks = 3;
+        let (mut sim, _) = staged_sim(config, (4, 6, 3));
+
+        let ticks = run(&mut sim, &[pull(), reload(), pull(), pull()]);
+
+        assert_eq!(ticks[0], [Feedback::Fired]);
+        assert_eq!(ticks[2], [], "the cooldown of tick 0's shot still holds");
+        assert_eq!(ticks[3], [Feedback::Fired], "it ends on its own tick");
+        assert!(!sim.is_reloading(), "the pull cut the reload");
+        assert!(
+            sim.rifle().magazine().is_some(),
+            "the remove never finished"
+        );
+        assert_eq!(sim.loadout().inventory(), []);
+        assert_eq!(sim.rig().slots(), [Some(mag(30, 30))]);
+    }
+
+    #[test]
+    fn a_pull_that_cuts_a_hand_reload_still_waits_out_the_last_shots_cooldown() {
+        let mut config = test_config(rifle_with(10), vec![]);
+        config.cooldown_ticks = 3;
+        config.loadout = config
+            .loadout
+            .with_inventory(vec![Item::Magazine(mag(30, 30))]);
+        let (mut sim, _) = staged_sim(config, (4, 6, 3));
+
+        let ticks = run(
+            &mut sim,
+            &[pull(), hand_reloading(Source::Inventory(0)), pull(), pull()],
+        );
+
+        assert_eq!(ticks[0], [Feedback::Fired]);
+        assert_eq!(ticks[2], [], "the cooldown of tick 0's shot still holds");
+        assert_eq!(ticks[3], [Feedback::Fired], "it ends on its own tick");
+        assert!(!sim.is_reloading(), "the pull cut the reload");
+        assert!(
+            sim.rifle().magazine().is_some(),
+            "the remove never finished"
+        );
+        assert_eq!(sim.loadout().staged(), None);
+        assert_eq!(
+            sim.loadout().inventory(),
+            [Item::Magazine(mag(30, 30))],
+            "the staged magazine went back"
+        );
+    }
+
+    #[test]
+    fn sprinting_on_the_tick_the_remove_would_end_cuts_it() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload()];
+        script.extend([idle(); 3]);
+
+        let before = show(&mut sim, &model, &script);
+        let cut = show(&mut sim, &model, &[sprinting_now()]);
+
+        assert_eq!(before[3].clip(), Some(OUT), "the remove was running");
+        assert!(!sim.is_reloading());
+        assert_eq!(cut[0].action, None, "no clip plays");
+        assert!(sim.rifle().magazine().is_some(), "nothing was taken out");
+        assert_eq!(sim.loadout().inventory(), []);
+        assert_eq!(sim.rig().slots(), [Some(mag(30, 30))]);
+    }
+
+    #[test]
     fn a_key_reload_over_carry_capacity_still_stows_the_spent_magazine_last() {
         let config =
             crate::test_support::carrying(test_config(rifle_with(10), vec![mag(30, 30)]), 60.0);
@@ -14951,6 +15022,31 @@ mod tests {
             "the held trigger fires on the tick the 8-tick reload completes"
         );
         assert_eq!(ticks_with(&ticks, &Feedback::Fired), [8]);
+    }
+
+    #[test]
+    fn held_fire_with_a_round_chambered_cuts_a_reload_and_keeps_firing_at_the_cooldown_rate() {
+        let spare = a_magazine("smg_mag", "test_smg", "test", 30);
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![spare]));
+        let mut script = vec![reload()];
+        script.extend((0..8).map(|_| trigger(false)));
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::Fired),
+            [1, 3, 5, 7],
+            "the first held tick cuts the reload, then one round per 2-tick cooldown"
+        );
+        assert_eq!(
+            ticks_with(&ticks, &Feedback::ReloadDone),
+            Vec::<usize>::new()
+        );
+        assert!(!sim.is_reloading(), "no reload resumed by itself");
+        assert!(
+            sim.rifle().magazine().is_some(),
+            "the remove stage never finished"
+        );
     }
 
     #[test]
