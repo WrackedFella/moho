@@ -135,7 +135,8 @@ pub struct Hull {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stature {
     pub hull: Hull,
-    /// The eye's height above the feet.
+    /// The eye's height above the feet, which are a [`SKIN`] below the hull's bottom (see
+    /// [`CharacterBody::centre_above_feet`]).
     pub eye_height: f32,
 }
 
@@ -183,7 +184,10 @@ impl Lean {
     }
 }
 
-#[cfg(test)]
+/// Gap, in metres, the slide keeps between a hull and what it touches; a grounded hull rests
+/// this far above its feet.
+///
+/// Fixed rather than relative to the hull so a different hull keeps the same skin.
 pub(crate) const SKIN: f32 = 0.0115;
 
 /// A character's hull as posed: upright, or lying along the facing.
@@ -211,7 +215,8 @@ impl HullPose {
         matches!(self, Self::Lying { .. })
     }
 
-    /// How far the hull's centre rides above the feet.
+    /// How far the hull's centre rides above the hull's bottom. The feet are a [`SKIN`] lower;
+    /// see [`CharacterBody::centre_above_feet`].
     fn centre_height(self) -> f32 {
         match self {
             Self::Upright(hull) => hull.length / 2.0,
@@ -252,9 +257,17 @@ impl CharacterBody {
         }
     }
 
-    /// How far the hull's centre rides above the feet in `stance`.
+    /// How far the centre of the hull `stance` uses rides above the character's feet: the
+    /// hull's bottom-to-centre height plus the [`SKIN`] a grounded hull rests above the floor.
+    /// Resolves the stance like [`Self::pose`], so a body without the stature falls back as it
+    /// does there.
+    ///
+    /// The world feet point is `state.position - Vec3::Y * body.centre_above_feet(state.stance)`,
+    /// right for every stance and hull shape, at rest or mid-leg, because `state.position` is
+    /// always the centre of `state.stance`'s hull. A game poses its hit volumes from that point
+    /// so they stand on the floor.
     pub fn centre_above_feet(&self, stance: Stance) -> f32 {
-        self.pose(stance).centre_height()
+        self.pose(stance).centre_height() + SKIN
     }
 
     /// The stance this body can take that is nearest to `wanted`.
@@ -268,9 +281,11 @@ impl CharacterBody {
 }
 
 impl Stature {
-    /// The eye's offset from the hull's centre when upright.
+    /// The eye's offset from the hull's centre when upright, for a character that has not
+    /// stepped yet. The hull rests a [`SKIN`] above the feet, so the centre is `length / 2 +
+    /// SKIN` above them and the eye sits `eye_height` above the feet.
     pub fn eye_offset(&self) -> Vec3 {
-        Vec3::Y * (self.eye_height - self.hull.length / 2.0)
+        Vec3::Y * (self.eye_height - self.hull.length / 2.0 - SKIN)
     }
 }
 
@@ -774,8 +789,10 @@ fn lean_eye(
 ///
 /// The eye moves in the frame of the leg's anchor, so the anchored end of the hull and the
 /// eye stay together: its height above the feet for a feet-anchored leg, its depth below the
-/// top of the hull for a head-anchored one. A prone eye also slides toward the head end of the
-/// lying hull, along the facing.
+/// top of the hull for a head-anchored one. The feet sit a [`SKIN`] below the hull's bottom, so
+/// the feet-anchored height is measured from [`CharacterBody::centre_above_feet`] and the
+/// head-anchored depth, measured from the top of the hull, drops by one skin from the centre.
+/// A prone eye also slides toward the head end of the lying hull, along the facing.
 fn eye_offset(state: &CharacterState, body: &CharacterBody, settings: &MoveSettings) -> Vec3 {
     let done = leg_done(state, settings);
     let from = body.stature(state.from);
@@ -783,11 +800,11 @@ fn eye_offset(state: &CharacterState, body: &CharacterBody, settings: &MoveSetti
     let y = match state.anchor {
         Anchor::Feet => {
             from.eye_height + (to.eye_height - from.eye_height) * done
-                - body.pose(state.stance).centre_height()
+                - body.centre_above_feet(state.stance)
         }
         Anchor::Head => {
             let depth = |stature: &Stature| stature.hull.length - stature.eye_height;
-            to.hull.length / 2.0 - (depth(from) + (depth(to) - depth(from)) * done)
+            to.hull.length / 2.0 - (depth(from) + (depth(to) - depth(from)) * done) - SKIN
         }
     };
     let (ahead_from, ahead_to) = (

@@ -1,7 +1,7 @@
 //! The collide-and-slide behind [`crate::movement::step`], on parry shape casts.
 
 use crate::movement::{
-    CharacterQueries, Ground, HullPose, HullShape, Slide, STEP_HEIGHT, WALKABLE_NORMAL_Y,
+    CharacterQueries, Ground, HullPose, HullShape, Slide, SKIN, STEP_HEIGHT, WALKABLE_NORMAL_Y,
 };
 use crate::world::CharacterState;
 use crate::ColliderId;
@@ -10,11 +10,6 @@ use rapier3d::parry::query::ShapeCastHit;
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::parry::shape::{Ball, Cylinder};
 use rapier3d::prelude::{ColliderHandle, Pose, QueryPipeline, Ray, Shape, SharedShape};
-
-/// Gap, in metres, the slide keeps between a character's hull and what it touches.
-///
-/// Fixed rather than relative to the hull so a different hull keeps the same skin.
-pub(super) const SKIN: f32 = 0.0115;
 
 const STEP_MIN_WIDTH: f32 = 0.2;
 

@@ -1593,18 +1593,6 @@ impl SearchlightSim {
         }
     }
 
-    /// The height of the centre of the hull `stance` uses above the feet. Mirrors the engine: a
-    /// lying hull is centred at its radius, any other at half its length.
-    fn hull_centre_height(&self, stance: moho_physics::Stance) -> f32 {
-        let lying = stance == moho_physics::Stance::Prone && self.body.prone.is_some();
-        let hull = self.stature(stance).hull;
-        if lying {
-            hull.radius
-        } else {
-            hull.length / 2.0
-        }
-    }
-
     /// How far along its leg the player's stance is, in `[0, 1]`. Mirrors the engine's eye blend:
     /// a prone leg takes `prone_ticks`, any other `crouch_ticks`, and no leg or no ticks is done.
     fn leg_fraction(&self) -> f32 {
@@ -1694,7 +1682,7 @@ impl SearchlightSim {
             let blended = posed[slot];
             let y = match state.anchor {
                 moho_physics::Anchor::Feet => {
-                    blended.offset.y - self.hull_centre_height(state.stance)
+                    blended.offset.y - self.body.centre_above_feet(state.stance)
                 }
                 moho_physics::Anchor::Head => {
                     let depth_from = hull_top(state.from) - from_pose[slot].offset.y;
@@ -11622,7 +11610,7 @@ mod tests {
         );
         // Measured from the body's own feet (the hull centre less its height), since a long crawl
         // leaves the hull resting a skin above the floor.
-        let feet = state.position.y - sim.hull_centre_height(state.stance);
+        let feet = state.position.y - sim.body.centre_above_feet(state.stance);
         let eye_over_the_feet = sim.player_eye().y - feet;
         assert!(
             (eye_over_the_feet - CROUCHED_EYE).abs() < EYE_TOLERANCE,
@@ -13528,37 +13516,6 @@ mod tests {
             struck_from_the_feet(&sim, Vec3::new(0.0, 1.635, 0.0)),
             Some(SurfaceTag::Player(BodyPart::Head)),
             "the restarted player's head is not at standing height"
-        );
-    }
-
-    #[test]
-    fn a_lying_hull_is_centred_at_its_radius_and_an_upright_one_at_half_its_length() {
-        let mut config = crouching_config();
-        let lying = moho_physics::Stature {
-            hull: moho_physics::Hull {
-                shape: moho_physics::HullShape::Capsule,
-                radius: 0.3,
-                length: 1.6,
-            },
-            eye_height: 0.3,
-        };
-        config.character_body.prone = Some(lying);
-        let sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
-        let crouched = sim
-            .body
-            .crouched
-            .expect("the shipped body crouches")
-            .hull
-            .length;
-
-        assert_eq!(sim.hull_centre_height(moho_physics::Stance::Prone), 0.3);
-        assert_eq!(
-            sim.hull_centre_height(moho_physics::Stance::Crouch),
-            crouched / 2.0
-        );
-        assert_eq!(
-            sim.hull_centre_height(moho_physics::Stance::Stand),
-            sim.body.standing.hull.length / 2.0
         );
     }
 
