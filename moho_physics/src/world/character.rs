@@ -4009,6 +4009,176 @@ mod tests {
         }
     }
 
+    /// Holds `stance` for 80 ticks, whatever the body makes of it, and returns the state after one more.
+    fn hold_the_request(
+        world: &mut PhysicsWorld,
+        h: CharacterHandle,
+        stance: Stance,
+    ) -> CharacterState {
+        for _ in 0..80 {
+            tick_with(world, h, &stance_command(0.0, stance));
+        }
+        tick_with(world, h, &stance_command(0.0, stance))
+    }
+
+    #[test]
+    fn a_body_that_cannot_crouch_asked_to_crouch_rests_as_standing_on_the_floor() {
+        let body = CharacterBody {
+            crouched: None,
+            ..crouching_body()
+        };
+        let (mut world, h) = stood_on_a_floor(body, 0.0);
+
+        let rest = hold_the_request(&mut world, h, Stance::Crouch);
+
+        assert_eq!(rest.stance, Stance::Stand, "{rest:?}");
+        assert!(
+            (rest.eye_position().y - 1.63).abs() < 5e-4,
+            "the eye is {} above the floor, not 1.63",
+            rest.eye_position().y
+        );
+        assert!(
+            (rest.position.y - body.centre_above_feet(Stance::Stand)).abs() < 5e-4,
+            "the centre is {} above the floor: {rest:?}",
+            rest.position.y
+        );
+    }
+
+    #[test]
+    fn a_body_that_cannot_go_prone_asked_to_lie_down_rests_crouched_on_the_floor() {
+        let body = crouching_body();
+        let (mut world, h) = stood_on_a_floor(body, 0.0);
+
+        let rest = hold_the_request(&mut world, h, Stance::Prone);
+
+        assert_eq!(rest.stance, Stance::Crouch, "{rest:?}");
+        assert!(
+            (rest.eye_position().y - 0.95).abs() < 5e-4,
+            "the eye is {} above the floor, not 0.95",
+            rest.eye_position().y
+        );
+        assert!(
+            (rest.position.y - body.centre_above_feet(Stance::Crouch)).abs() < 5e-4,
+            "the centre is {} above the floor: {rest:?}",
+            rest.position.y
+        );
+    }
+
+    #[test]
+    fn a_head_anchored_stand_hangs_the_eye_its_authored_depth_and_a_skin_below_the_hull_top() {
+        let mut world = PhysicsWorld::new();
+        world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+        let h = world.add_character(CharacterSpawn {
+            position: Vec3::new(0.0, 10.0, 0.0),
+            yaw: 0.0,
+            pitch: 0.0,
+            body: crouching_body(),
+        });
+        for _ in 0..10 {
+            tick_with(&mut world, h, &stance_command(0.0, Stance::Crouch));
+        }
+
+        let mut checked = 0;
+        for tick in 1..=10 {
+            let leg = tick_with(&mut world, h, &stance_command(0.0, Stance::Stand));
+
+            assert!(
+                !leg.grounded,
+                "tick {tick}: the leg was meant to run in the air"
+            );
+            assert_eq!(leg.anchor, Anchor::Head, "tick {tick}");
+            let length = if leg.stance == Stance::Stand {
+                1.83
+            } else {
+                1.1
+            };
+            let done = if leg.from == Stance::Stand {
+                1.0
+            } else {
+                f32::from(leg.progress) / 8.0
+            };
+            let depth = 0.15 + (0.2 - 0.15) * done;
+            let below_the_top = leg.position.y + length / 2.0 - leg.eye_position().y;
+            assert!(
+                (below_the_top - (depth + crate::movement::SKIN)).abs() < 1e-4,
+                "tick {tick}: the eye hangs {below_the_top} below the top, expected {} ({leg:?})",
+                depth + crate::movement::SKIN
+            );
+            checked += 1;
+        }
+        assert_eq!(checked, 10);
+        rest_in_stance(&mut world, h, Stance::Stand);
+
+        let rest = tick_with(&mut world, h, &stance_command(0.0, Stance::Stand));
+
+        assert!(
+            (rest.eye_position().y - 1.63).abs() < 5e-4,
+            "the eye is {} above the floor, not 1.63",
+            rest.eye_position().y
+        );
+    }
+
+    #[test]
+    fn leaning_and_coming_back_leaves_the_eye_at_its_height_above_the_floor() {
+        use crate::movement::{Lean, LeanReach};
+        let body = CharacterBody {
+            lean: Lean {
+                upright: LeanReach {
+                    distance: 0.35,
+                    roll: 0.2,
+                },
+                prone: LeanReach {
+                    distance: 0.15,
+                    roll: 0.3,
+                },
+                head_radius: 0.1,
+            },
+            ..crouching_body()
+        };
+        let (mut world, h) = stood_on_a_floor(body, 0.0);
+        let settings = MoveSettings {
+            lean_ticks: 6,
+            ..stance_settings()
+        };
+        let lean = |amount: f32| CharacterCommand {
+            lean: amount,
+            ..idle()
+        };
+        let mut eyes = Vec::new();
+        let mut step = |world: &mut PhysicsWorld, amount: f32| {
+            world
+                .move_character(h, &lean(amount), &settings, DT)
+                .expect("character is live");
+            world.step(DT);
+            let after = state(world, h);
+            eyes.push((after.lean, after.eye_position()));
+        };
+
+        for _ in 0..12 {
+            step(&mut world, 1.0);
+        }
+        for _ in 0..12 {
+            step(&mut world, 0.0);
+        }
+
+        assert!(
+            eyes.iter().any(|(lean, _)| lean.abs() > 0.99),
+            "setup: the character leaned fully"
+        );
+        assert_eq!(
+            eyes.last().map(|(lean, _)| *lean),
+            Some(0.0),
+            "setup: it came back"
+        );
+        for (tick, (lean, eye)) in eyes.iter().enumerate() {
+            assert!(
+                (eye.y - 1.63).abs() < 5e-4,
+                "tick {tick} (lean {lean}): the eye is {} above the floor, not 1.63",
+                eye.y
+            );
+        }
+    }
+
     #[test]
     fn an_airborne_head_anchored_crouch_ends_at_the_crouched_eye_above_the_feet() {
         let mut world = PhysicsWorld::new();

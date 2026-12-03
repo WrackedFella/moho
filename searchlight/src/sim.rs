@@ -11256,6 +11256,41 @@ mod tests {
         sim
     }
 
+    /// The lowest height a box of `half` extents rotated by `rotation` and centred `centre`
+    /// high reaches.
+    fn box_bottom(centre: f32, rotation: Quat, half: Vec3) -> f32 {
+        let reach = |axis: Vec3, half: f32| (rotation * axis).y.abs() * half;
+        centre - reach(Vec3::X, half.x) - reach(Vec3::Y, half.y) - reach(Vec3::Z, half.z)
+    }
+
+    #[test]
+    fn a_crouched_and_a_prone_players_posed_volumes_stand_on_the_feet_point() {
+        let cases = [
+            ("crouched", crouched_on(flat_floor()), Posture::Crouched),
+            ("prone", prone_on(flat_floor()), Posture::Prone),
+        ];
+
+        for (name, sim, posture) in cases {
+            let player = sim.player();
+            let feet = player.position.y - sim.body.centre_above_feet(player.stance);
+            let posed = sim
+                .posed_volumes()
+                .iter()
+                .map(|v| box_bottom(player.position.y + v.offset.y, v.rotation, v.half_extents))
+                .fold(f32::MAX, f32::min);
+            let authored = searchlight_rules::pose(posture)
+                .iter()
+                .map(|p| box_bottom(p.offset.y, p.rotation, p.half_extents))
+                .fold(f32::MAX, f32::min);
+
+            assert!(
+                (posed - (feet + authored)).abs() < 5e-4,
+                "{name}: the volumes reach {posed}; the feet are at {feet} and the authored \
+                 pose reaches {authored} above them"
+            );
+        }
+    }
+
     #[test]
     fn prone_from_standing_crouches_first_then_lies_down() {
         let mut sim = settled_for_prone_on(flat_floor());
