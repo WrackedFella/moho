@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 pub enum HeldClip {
     Idle,
     Walk,
+    JogSlow,
+    Jog,
+    Run,
 }
 
 /// When the held body walks and how far it pitches with the view.
@@ -16,6 +19,12 @@ pub enum HeldClip {
 pub struct HeldBodyTuning {
     /// Horizontal speed, in metres per second, at and above which the body walks.
     pub walk_from: f32,
+    /// How far past a gait band's edge, in metres per second, the speed must go before the clip
+    /// changes, so a speed wavering on an edge keeps one clip.
+    pub band_margin: f32,
+    /// How far a gait clip's rate may stray from 1, as a factor: rates stay within
+    /// `[1 / stretch, stretch]`.
+    pub stretch: f32,
     /// The most the body pitches up with the view, in radians.
     pub up_limit: f32,
     /// The most the body pitches down with the view, in radians.
@@ -25,15 +34,68 @@ pub struct HeldBodyTuning {
     pub eye_ahead: f32,
 }
 
-/// The clip for a player moving `horizontal_speed` m/s along the ground: walk at or above
-/// `tuning.walk_from`, idle below.
+/// The ground speed, in metres per second, each forward gait clip's stride covers, measured from
+/// the clip when the body loads. A gait clip the body lacks, or whose stride can't be measured, is
+/// `None` and its band is left out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gaits {
+    walk: f32,
+    jog_slow: Option<f32>,
+    jog: Option<f32>,
+    run: Option<f32>,
+}
+
+impl Gaits {
+    /// The stride speeds of the walk, which every body has, and of the optional slower jog, jog
+    /// and run.
+    #[must_use]
+    pub fn new(walk: f32, jog_slow: Option<f32>, jog: Option<f32>, run: Option<f32>) -> Self {
+        Self {
+            walk,
+            jog_slow,
+            jog,
+            run,
+        }
+    }
+
+    /// The stride speed of `clip`; `None` for idle and for a gait the body has no band for.
+    #[must_use]
+    pub fn stride(&self, clip: HeldClip) -> Option<f32> {
+        match clip {
+            HeldClip::Idle => None,
+            HeldClip::Walk => Some(self.walk),
+            HeldClip::JogSlow => self.jog_slow,
+            HeldClip::Jog => self.jog,
+            HeldClip::Run => self.run,
+        }
+    }
+}
+
+/// What the held body plays: the clip and the rate it plays at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GaitPlay {
+    /// The clip.
+    pub clip: HeldClip,
+    /// The playback rate, 1 for idle; a gait's is the speed over the clip's stride speed, within
+    /// `[1 / stretch, stretch]`.
+    pub rate: f32,
+}
+
+/// The clip and rate for a body moving `horizontal_speed` m/s along the ground that played
+/// `previous` last tick.
 #[must_use]
-pub fn held_clip(horizontal_speed: f32, tuning: &HeldBodyTuning) -> HeldClip {
-    if horizontal_speed >= tuning.walk_from {
+pub fn held_clip(
+    horizontal_speed: f32,
+    _previous: HeldClip,
+    _gaits: &Gaits,
+    tuning: &HeldBodyTuning,
+) -> GaitPlay {
+    let clip = if horizontal_speed >= tuning.walk_from {
         HeldClip::Walk
     } else {
         HeldClip::Idle
-    }
+    };
+    GaitPlay { clip, rate: 1.0 }
 }
 
 /// The pitch, in radians (positive up), the body takes for a view pitched `view_pitch`: the view
@@ -69,10 +131,50 @@ mod tests {
     fn starting() -> HeldBodyTuning {
         HeldBodyTuning {
             walk_from: 0.3,
+            band_margin: 0.15,
+            stretch: 1.6,
             up_limit: 45.0_f32.to_radians(),
             down_limit: 45.0_f32.to_radians(),
             eye_ahead: 0.10,
         }
+    }
+
+    /// A body with only the required walk, strided at 1.9 m/s.
+    fn walk_only() -> Gaits {
+        Gaits::new(1.9, None, None, None)
+    }
+
+    /// A body with all four gait clips, strided at the speeds the game uses.
+    fn all_four() -> Gaits {
+        Gaits::new(1.9, Some(3.75), Some(6.0), Some(8.0))
+    }
+
+    /// Where the speed leaves each band for the next with all four clips: the geometric mean of
+    /// the two clips' stride speeds.
+    fn edges() -> [(HeldClip, HeldClip, f32); 3] {
+        [
+            (HeldClip::Walk, HeldClip::JogSlow, (1.9_f32 * 3.75).sqrt()),
+            (HeldClip::JogSlow, HeldClip::Jog, (3.75_f32 * 6.0).sqrt()),
+            (HeldClip::Jog, HeldClip::Run, (6.0_f32 * 8.0).sqrt()),
+        ]
+    }
+
+    fn any_clip() -> impl Strategy<Value = HeldClip> {
+        prop_oneof![
+            Just(HeldClip::Idle),
+            Just(HeldClip::Walk),
+            Just(HeldClip::JogSlow),
+            Just(HeldClip::Jog),
+            Just(HeldClip::Run),
+        ]
+    }
+
+    fn assert_rate(play: GaitPlay, expected: f32, context: &str) {
+        assert!(
+            (play.rate - expected).abs() < 1e-4,
+            "{context}: rate {} for {expected}",
+            play.rate
+        );
     }
 
     #[test]
@@ -94,7 +196,7 @@ mod tests {
             };
 
             assert_eq!(
-                held_clip(speed, &tuning),
+                held_clip(speed, HeldClip::Idle, &walk_only(), &tuning).clip,
                 expected,
                 "walk_from {walk_from}, speed {speed}"
             );
@@ -105,11 +207,239 @@ mod tests {
     fn a_nan_or_negative_speed_holds_idle() {
         let tuning = starting();
 
-        assert_eq!(held_clip(f32::NAN, &tuning), HeldClip::Idle);
-        assert_eq!(held_clip(-1.0, &tuning), HeldClip::Idle);
+        for previous in [HeldClip::Idle, HeldClip::Walk, HeldClip::Run] {
+            let nan = held_clip(f32::NAN, previous, &all_four(), &tuning);
+            let backwards = held_clip(-1.0, previous, &all_four(), &tuning);
+
+            assert_eq!(nan.clip, HeldClip::Idle, "after {previous:?}");
+            assert_eq!(backwards.clip, HeldClip::Idle, "after {previous:?}");
+        }
+    }
+
+    #[test]
+    fn speed_picks_its_band_and_a_stride_matched_rate() {
+        let rows = [
+            (0.0, HeldClip::Idle, 1.0),
+            (1.9, HeldClip::Walk, 1.0),
+            (2.64, HeldClip::Walk, 2.64 / 1.9),
+            (2.70, HeldClip::JogSlow, 2.70 / 3.75),
+            (3.0, HeldClip::JogSlow, 0.8),
+            (4.72, HeldClip::JogSlow, 4.72 / 3.75),
+            (4.77, HeldClip::Jog, 4.77 / 6.0),
+            (6.0, HeldClip::Jog, 1.0),
+            (6.90, HeldClip::Jog, 6.90 / 6.0),
+            (6.96, HeldClip::Run, 6.96 / 8.0),
+            (8.0, HeldClip::Run, 1.0),
+        ];
+
+        for (speed, clip, rate) in rows {
+            let play = held_clip(speed, HeldClip::Idle, &all_four(), &starting());
+
+            assert_eq!(play.clip, clip, "speed {speed}");
+            assert_rate(play, rate, &format!("speed {speed}"));
+        }
+    }
+
+    #[test]
+    fn a_band_is_picked_from_the_stride_speeds_of_the_clips_the_body_has() {
+        let no_slow_jog = Gaits::new(1.9, None, Some(6.0), Some(8.0));
+        let rows = [
+            (3.0, HeldClip::Walk, 3.0 / 1.9),
+            (3.3, HeldClip::Walk, 1.6),
+            (3.4, HeldClip::Jog, 0.625),
+            (6.0, HeldClip::Jog, 1.0),
+            (8.0, HeldClip::Run, 1.0),
+        ];
+
+        for (speed, clip, rate) in rows {
+            let play = held_clip(speed, HeldClip::Idle, &no_slow_jog, &starting());
+
+            assert_eq!(play.clip, clip, "speed {speed}");
+            assert_rate(play, rate, &format!("speed {speed}"));
+        }
+    }
+
+    #[test]
+    fn a_body_without_gait_clips_plays_the_walk_at_the_stretch_limit() {
+        let rows = [
+            (1.0, HeldClip::Walk, 1.0 / 1.6),
+            (1.9, HeldClip::Walk, 1.0),
+            (3.0, HeldClip::Walk, 3.0 / 1.9),
+            (6.0, HeldClip::Walk, 1.6),
+            (8.0, HeldClip::Walk, 1.6),
+        ];
+
+        for (speed, clip, rate) in rows {
+            let play = held_clip(speed, HeldClip::Walk, &walk_only(), &starting());
+
+            assert_eq!(play.clip, clip, "speed {speed}");
+            assert_rate(play, rate, &format!("speed {speed}"));
+        }
+    }
+
+    #[test]
+    fn a_body_without_a_run_clip_plays_the_jog_faster_then_at_the_stretch_limit() {
+        let no_run = Gaits::new(1.9, Some(3.75), Some(6.0), None);
+
+        let sprint = held_clip(8.0, HeldClip::Jog, &no_run, &starting());
+        let beyond = held_clip(12.0, HeldClip::Jog, &no_run, &starting());
+
+        assert_eq!(sprint.clip, HeldClip::Jog);
+        assert_rate(sprint, 8.0 / 6.0, "sprint");
+        assert_eq!(beyond.clip, HeldClip::Jog);
+        assert_rate(beyond, 1.6, "beyond the stretch");
+    }
+
+    #[test]
+    fn idle_plays_at_rate_one() {
+        let play = held_clip(0.1, HeldClip::Jog, &all_four(), &starting());
+
+        assert_eq!(play.clip, HeldClip::Idle);
+        assert_eq!(play.rate, 1.0);
+    }
+
+    #[test]
+    fn a_speed_past_the_margin_leaves_the_clip_and_inside_it_keeps_it() {
+        let margin = starting().band_margin;
+        let [walk_edge, jog_edge, run_edge] = edges().map(|(_, _, at)| at);
+        let rows = [
+            (HeldClip::Jog, jog_edge, -0.05, HeldClip::Jog),
+            (HeldClip::Jog, jog_edge, -margin - 0.02, HeldClip::JogSlow),
+            (HeldClip::JogSlow, jog_edge, 0.05, HeldClip::JogSlow),
+            (HeldClip::JogSlow, jog_edge, margin + 0.02, HeldClip::Jog),
+            (HeldClip::Walk, walk_edge, margin - 0.02, HeldClip::Walk),
+            (HeldClip::Walk, walk_edge, margin + 0.02, HeldClip::JogSlow),
+            (HeldClip::Run, run_edge, -margin + 0.02, HeldClip::Run),
+            (HeldClip::Run, run_edge, -margin - 0.02, HeldClip::Jog),
+        ];
+
+        for (previous, edge, offset, expected) in rows {
+            let speed = edge + offset;
+
+            let play = held_clip(speed, previous, &all_four(), &starting());
+
+            assert_eq!(
+                play.clip, expected,
+                "after {previous:?}, speed {speed} ({offset:+} from the edge)"
+            );
+            assert_rate(
+                play,
+                speed / all_four().stride(expected).expect("a gait clip"),
+                &format!("speed {speed}"),
+            );
+        }
+    }
+
+    #[test]
+    fn a_jump_over_several_bands_takes_the_band_of_the_speed() {
+        let sprint = held_clip(8.0, HeldClip::Walk, &all_four(), &starting());
+        let stop_to_walk = held_clip(1.9, HeldClip::Run, &all_four(), &starting());
+
+        assert_eq!(sprint.clip, HeldClip::Run);
+        assert_eq!(stop_to_walk.clip, HeldClip::Walk);
+    }
+
+    #[test]
+    fn a_wider_margin_holds_the_clip_further_past_the_edge() {
+        let wide = HeldBodyTuning {
+            band_margin: 0.5,
+            ..starting()
+        };
+        let speed = edges()[1].2 + 0.3;
+
+        let held = held_clip(speed, HeldClip::JogSlow, &all_four(), &wide);
+        let switched = held_clip(speed, HeldClip::JogSlow, &all_four(), &starting());
+
+        assert_eq!(held.clip, HeldClip::JogSlow);
+        assert_eq!(switched.clip, HeldClip::Jog);
+    }
+
+    #[test]
+    fn a_wider_stretch_lets_the_rate_go_further() {
+        let wide = HeldBodyTuning {
+            stretch: 2.0,
+            ..starting()
+        };
+
+        let play = held_clip(6.0, HeldClip::Walk, &walk_only(), &wide);
+
+        assert_eq!(play.clip, HeldClip::Walk);
+        assert_rate(play, 2.0, "a 2x stretch");
     }
 
     proptest! {
+        #[test]
+        fn a_speed_wavering_inside_the_margin_keeps_its_clip(
+            edge in 0usize..3,
+            start_upper in any::<bool>(),
+            offsets in proptest::collection::vec(-0.9f32..0.9, 1..40),
+        ) {
+            let tuning = starting();
+            let (lower, upper, at) = edges()[edge];
+            let start = if start_upper { upper } else { lower };
+            let mut previous = start;
+
+            for offset in offsets {
+                let speed = at + offset * tuning.band_margin;
+
+                let play = held_clip(speed, previous, &all_four(), &tuning);
+
+                prop_assert_eq!(play.clip, start, "speed {} after {:?}", speed, previous);
+                previous = play.clip;
+            }
+        }
+
+        #[test]
+        fn rate_never_exceeds_the_stretch_limit(
+            speed in 0.0f32..8.0,
+            previous in any_clip(),
+            has_slow in any::<bool>(),
+            has_jog in any::<bool>(),
+            has_run in any::<bool>(),
+        ) {
+            let tuning = starting();
+            let gaits = Gaits::new(
+                1.9,
+                has_slow.then_some(3.75),
+                has_jog.then_some(6.0),
+                has_run.then_some(8.0),
+            );
+
+            let play = held_clip(speed, previous, &gaits, &tuning);
+
+            if play.clip == HeldClip::Idle {
+                prop_assert_eq!(play.rate, 1.0);
+            } else {
+                let stride = gaits.stride(play.clip);
+                prop_assert!(stride.is_some(), "{:?} played without a stride", play.clip);
+                prop_assert!(play.rate >= 1.0 / tuning.stretch - 1e-4, "{}", play.rate);
+                prop_assert!(play.rate <= tuning.stretch + 1e-4, "{}", play.rate);
+                let wanted = (speed / stride.unwrap_or(1.0)).clamp(1.0 / tuning.stretch, tuning.stretch);
+                prop_assert!(
+                    (play.rate - wanted).abs() < 1e-3,
+                    "{:?} at {} plays at {}, not {}", play.clip, speed, play.rate, wanted
+                );
+            }
+        }
+
+        #[test]
+        fn from_one_point_two_up_every_speed_is_stride_matched_with_all_four_clips(
+            speed in 1.2f32..12.0,
+            previous in any_clip(),
+        ) {
+            let gaits = all_four();
+
+            let play = held_clip(speed, previous, &gaits, &starting());
+
+            let stride = gaits.stride(play.clip);
+            prop_assert!(stride.is_some(), "{:?} has no stride", play.clip);
+            let matched = speed / stride.unwrap_or(1.0);
+            prop_assert!(
+                (play.rate - matched).abs() < 1e-3,
+                "{:?} at {} plays at {}, not {}", play.clip, speed, play.rate, matched
+            );
+        }
+
         #[test]
         fn body_pitch_clamps_to_limits_and_passes_inside(
             up in 0.1f32..1.5,

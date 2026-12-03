@@ -28,6 +28,41 @@ use crate::wave::WaveTuning;
 
 pub(crate) const DT: f32 = 1.0 / 60.0;
 
+/// The stride speed, in metres per second, each forward gait clip of the placeholder mannequin is
+/// keyed to, slowest first: the one place the tests read the numbers from. The mannequin generator
+/// keys the clips to the same speeds, the jog and the run to the speeds the player jogs and
+/// sprints at.
+pub(crate) const KEYED_STRIDES: [(HeldClip, &str, f32); 4] = [
+    (HeldClip::Walk, "rifle_walk", 1.9),
+    (HeldClip::JogSlow, "rifle_jog_slow", 3.75),
+    (HeldClip::Jog, "rifle_jog", crate::tuning::SHIPPED_JOG_SPEED),
+    (
+        HeldClip::Run,
+        "rifle_run",
+        crate::tuning::SHIPPED_SPRINT_SPEED,
+    ),
+];
+
+/// The placeholder body at `name` with every animation called `clip` taken out, so the body lacks
+/// that clip. A body that never had it comes back unchanged.
+pub(crate) fn model_without_clip(name: &str, clips: &[&str]) -> moho_level::Model {
+    let bytes = std::fs::read(assets_root().join(name)).expect("the placeholder body");
+    let edited = edit_glb_json(&bytes, |json| {
+        json["animations"]
+            .as_array_mut()
+            .expect("animations")
+            .retain(|animation| {
+                !clips
+                    .iter()
+                    .any(|clip| animation["name"].as_str() == Some(clip))
+            });
+    });
+    let dir = tempfile::tempdir().expect("temp folder");
+    let path = dir.path().join("body.glb");
+    std::fs::write(&path, edited).expect("temp body");
+    moho_level::load_model(&path).expect("the edited body loads")
+}
+
 /// What `test_round` flies with: the shipped 5.56 mm ball.
 pub(crate) const TEST_BALLISTICS: Ballistics = Ballistics {
     muzzle_velocity: 940.0,

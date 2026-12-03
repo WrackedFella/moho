@@ -8,6 +8,7 @@ use moho_core::assets::{AssetError, AssetRoots};
 use moho_level::anim::{ClipError, ClipPlayer, Playback};
 use moho_level::humanoid::{Bone, Humanoid, load_humanoid};
 use moho_level::{LevelError, MeshSkin, Model, load_model};
+use searchlight_rules::prelude::Gaits;
 use thiserror::Error;
 
 use crate::TICK_HZ;
@@ -45,6 +46,23 @@ pub const CLIPS: [&str; 10] = [
     "death",
 ];
 
+/// The ground speed, in metres per second, the planted foot of `clip` of `model` moves back at
+/// over one loop of the clip, measured in the body's space: the lower foot, while it is under a
+/// contact height. `None` when `model` lacks the clip or no foot of it is ever planted.
+#[must_use]
+pub fn stride_speed(_model: &Model, _clip: &str) -> Option<f32> {
+    None
+}
+
+/// The stride speed of each forward gait clip of `model`, measured when the body loads.
+///
+/// # Errors
+/// [`BodyError`] naming the file and `rifle_walk` when its stride can't be measured. An optional
+/// gait clip that can't be measured is left out, as if the body lacked it.
+pub fn gaits(_model: &Model) -> Result<Gaits, BodyError> {
+    Ok(Gaits::new(1.0, None, None, None))
+}
+
 /// What the check found in a body the game can use.
 #[derive(Debug)]
 pub struct BodyReport {
@@ -57,9 +75,21 @@ pub struct BodyReport {
     player_model: Model,
     /// The checked full body, which enemies are drawn as.
     full_model: Model,
+    player_gaits: Gaits,
+    full_gaits: Gaits,
 }
 
 impl BodyReport {
+    /// The stride speeds measured on the first-person body, [`PLAYER_BODY`].
+    pub fn player_gaits(&self) -> &Gaits {
+        &self.player_gaits
+    }
+
+    /// The stride speeds measured on the full body, [`BODY`].
+    pub fn full_gaits(&self) -> &Gaits {
+        &self.full_gaits
+    }
+
     /// The checked first-person body, [`PLAYER_BODY`].
     pub fn into_player_body(self) -> Model {
         self.player_model
@@ -216,6 +246,8 @@ pub fn check(assets: &AssetRoots, eye_height: f32) -> Result<BodyReport, BodyErr
         head,
         head_height,
         eye_height,
+        player_gaits: gaits(&player_model)?,
+        full_gaits: gaits(&model)?,
         player_model,
         full_model: model,
     })
@@ -393,8 +425,9 @@ mod tests {
 
     use super::*;
     use crate::assets_root;
-    use crate::test_support::Gltf;
+    use crate::test_support::{Gltf, KEYED_STRIDES};
     use crate::tuning::SHIPPED_BODY;
+    use searchlight_rules::prelude::HeldClip;
 
     impl Gltf {
         fn rename_clip(&mut self, from: &str, to: &str) {
@@ -843,6 +876,215 @@ mod tests {
         let art = art_editing(&[BODY], |gltf| gltf.rename_clip("crawl", "slither"));
 
         assert_refused(&art, BODY, "crawl");
+    }
+
+    impl Gltf {
+        /// Lifts the pelvis of the animation `clip` a metre, so no foot of it is near the floor:
+        /// in place, or, with `copy_as`, on a copy that goes by that name.
+        fn raise_pelvis_of(&mut self, clip: &str, copy_as: Option<&str>) {
+            let animations = self.json["animations"].as_array_mut().expect("animations");
+            let source = animations
+                .iter()
+                .position(|animation| animation["name"] == clip)
+                .unwrap_or_else(|| panic!("fixture has no clip {clip}"));
+            let target = match copy_as {
+                Some(name) => {
+                    let mut copy = animations[source].clone();
+                    copy["name"] = json!(name);
+                    animations.push(copy);
+                    animations.len() - 1
+                }
+                None => source,
+            };
+            let animation = &self.json["animations"][target];
+            let channel = animation["channels"]
+                .as_array()
+                .expect("channels")
+                .iter()
+                .find(|channel| channel["target"]["path"] == "translation")
+                .expect("the clip moves the pelvis");
+            let sampler = channel["sampler"].as_u64().expect("sampler") as usize;
+            let accessor = animation["samplers"][sampler]["output"]
+                .as_u64()
+                .expect("output") as usize;
+            let count = self.json["accessors"][accessor]["count"]
+                .as_u64()
+                .expect("count") as usize;
+            let view = self.json["accessors"][accessor]["bufferView"]
+                .as_u64()
+                .expect("bufferView") as usize;
+            let start = self.json["bufferViews"][view]["byteOffset"]
+                .as_u64()
+                .unwrap_or(0) as usize
+                + self.json["accessors"][accessor]["byteOffset"]
+                    .as_u64()
+                    .unwrap_or(0) as usize;
+            let mut raised = Vec::new();
+            for float in 0..count * 3 {
+                let at = start + float * 4;
+                let value = f32::from_le_bytes(self.bin[at..at + 4].try_into().expect("a float"));
+                let value = if float % 3 == 1 { value + 1.0 } else { value };
+                raised.extend(value.to_le_bytes());
+            }
+            while !self.bin.len().is_multiple_of(4) {
+                self.bin.push(0);
+            }
+            let offset = self.bin.len();
+            self.bin.extend(&raised);
+            self.json["buffers"][0]["byteLength"] = json!(self.bin.len());
+            let views = self.json["bufferViews"]
+                .as_array_mut()
+                .expect("bufferViews");
+            views.push(json!({ "buffer": 0, "byteOffset": offset, "byteLength": raised.len() }));
+            let new_view = views.len() - 1;
+            let mut copy = self.json["accessors"][accessor].clone();
+            let object = copy.as_object_mut().expect("accessor object");
+            for key in ["byteOffset", "min", "max"] {
+                object.remove(key);
+            }
+            copy["bufferView"] = json!(new_view);
+            let accessors = self.json["accessors"].as_array_mut().expect("accessors");
+            accessors.push(copy);
+            let new_accessor = accessors.len() - 1;
+            self.json["animations"][target]["samplers"][sampler]["output"] = json!(new_accessor);
+        }
+
+        /// Takes every animation called one of `clips` out.
+        fn remove_clips(&mut self, clips: &[&str]) {
+            self.json["animations"]
+                .as_array_mut()
+                .expect("animations")
+                .retain(|animation| !clips.iter().any(|clip| animation["name"] == *clip));
+        }
+    }
+
+    fn model_of(file: &str) -> Model {
+        load_model(&assets_root().join(file)).unwrap_or_else(|error| panic!("{file}: {error}"))
+    }
+
+    fn assert_keyed(gaits: &Gaits, context: &str) {
+        for (held, clip, keyed) in KEYED_STRIDES {
+            let measured = gaits.stride(held);
+            assert!(
+                measured.is_some_and(|speed| (speed - keyed).abs() <= 0.02 * keyed),
+                "{context}: {clip} strides at {measured:?}, keyed to {keyed}"
+            );
+        }
+    }
+
+    /// The first line of the report that names `clip`.
+    fn report_line_naming(shown: &str, clip: &str) -> String {
+        shown
+            .lines()
+            .find(|line| line.contains(clip))
+            .unwrap_or_else(|| panic!("the report never names {clip}: {shown}"))
+            .to_owned()
+    }
+
+    #[test]
+    fn stride_speed_of_the_mannequin_clips_is_their_keyed_speed() {
+        for file in [BODY, PLAYER_BODY] {
+            let model = model_of(file);
+
+            for (_, clip, keyed) in KEYED_STRIDES {
+                let measured = stride_speed(&model, clip);
+
+                assert!(
+                    measured.is_some_and(|speed| (speed - keyed).abs() <= 0.02 * keyed),
+                    "{file}: {clip} strides at {measured:?}, keyed to {keyed}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stride_speed_of_a_clip_the_body_lacks_is_none() {
+        let model = model_of(BODY);
+
+        assert_eq!(stride_speed(&model, "rifle_moonwalk"), None);
+    }
+
+    #[test]
+    fn a_clip_with_no_planted_foot_has_no_stride_speed_and_its_neighbours_still_do() {
+        let art = art_editing(&[BODY], |gltf| {
+            gltf.raise_pelvis_of("rifle_walk", Some("rifle_jog"));
+        });
+        let model = load_model(&art.path().join(BODY)).expect("the edited body loads");
+
+        let airborne = stride_speed(&model, "rifle_jog");
+        let walk = stride_speed(&model, "rifle_walk");
+
+        assert_eq!(
+            airborne, None,
+            "a body a metre off the floor plants no foot"
+        );
+        assert!(walk.is_some_and(|speed| speed > 0.0), "{walk:?}");
+    }
+
+    #[test]
+    fn the_check_measures_each_gait_clip_of_each_body() {
+        let report = check_over(None).expect("the box mannequin passes");
+
+        assert_keyed(report.player_gaits(), PLAYER_BODY);
+        assert_keyed(report.full_gaits(), BODY);
+    }
+
+    #[test]
+    fn gaits_of_a_model_are_the_same_strides_the_check_keeps() {
+        let report = check_over(None).expect("the box mannequin passes");
+
+        let measured = gaits(&model_of(BODY)).expect("the full body's strides are measured");
+
+        assert_eq!(&measured, report.full_gaits());
+        assert_keyed(&measured, BODY);
+    }
+
+    #[test]
+    fn a_gait_clip_with_no_planted_foot_is_reported_and_treated_as_missing() {
+        let art = art_editing(&[BODY, PLAYER_BODY], |gltf| {
+            gltf.raise_pelvis_of("rifle_walk", Some("rifle_jog"));
+        });
+
+        let report = check_over(Some(art.path())).expect("an optional gait clip never refuses");
+
+        let line = report_line_naming(&report.to_string(), "rifle_jog");
+        assert!(line.contains("missing"), "{line}");
+        for gaits in [report.player_gaits(), report.full_gaits()] {
+            assert_eq!(gaits.stride(HeldClip::Jog), None);
+            assert!(gaits.stride(HeldClip::Walk).is_some());
+        }
+    }
+
+    #[test]
+    fn a_body_without_an_optional_gait_clip_is_reported_missing_and_not_refused() {
+        let art = art_editing(&[BODY, PLAYER_BODY], |gltf| {
+            gltf.remove_clips(&["rifle_run"]);
+        });
+
+        let report = check_over(Some(art.path())).expect("an optional gait clip never refuses");
+
+        let line = report_line_naming(&report.to_string(), "rifle_run");
+        assert!(line.contains("missing"), "{line}");
+        for gaits in [report.player_gaits(), report.full_gaits()] {
+            assert_eq!(gaits.stride(HeldClip::Run), None);
+            assert!(gaits.stride(HeldClip::Jog).is_some(), "the jog is measured");
+        }
+    }
+
+    #[test]
+    fn a_body_whose_rifle_walk_has_no_planted_foot_is_refused_naming_the_clip() {
+        let art = art_editing(&[BODY], |gltf| gltf.raise_pelvis_of("rifle_walk", None));
+
+        assert_refused(&art, BODY, "rifle_walk");
+    }
+
+    #[test]
+    fn a_player_body_whose_rifle_walk_has_no_planted_foot_is_refused_naming_the_clip() {
+        let art = art_editing(&[PLAYER_BODY], |gltf| {
+            gltf.raise_pelvis_of("rifle_walk", None);
+        });
+
+        assert_refused(&art, PLAYER_BODY, "rifle_walk");
     }
 
     #[test]
