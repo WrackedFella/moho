@@ -1663,7 +1663,8 @@ impl SearchlightSim {
     /// How the held body's height is pinned now: `Floor` settled standing, otherwise the head
     /// under the eye plus the lift of the stance, blended by the leg fraction through a leg.
     pub fn vertical_hold(&self) -> VerticalHold {
-        VerticalHold::Floor
+        let (from, to, fraction) = self.stance_leg();
+        vertical_hold(from, to, fraction, &self.held_body_tuning)
     }
 
     /// The lean tuning the player's volumes read now, blended like [`Self::lean_view_tuning`].

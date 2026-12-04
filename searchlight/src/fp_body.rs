@@ -252,7 +252,7 @@ pub fn frame_pose(
         Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
     let head = standing.transform_point3(nodes[bone(model, Bone::Head)].translation.into());
     let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), held);
-    let root = Affine3A::from_translation(pin_offset(head, spot, VerticalHold::Floor)) * standing;
+    let root = Affine3A::from_translation(pin_offset(head, spot, drawn.hold)) * standing;
     FramePose { root, nodes }
 }
 

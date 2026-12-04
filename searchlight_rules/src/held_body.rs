@@ -45,12 +45,23 @@ pub enum VerticalHold {
 /// `fraction`, clamped to `[0, 1]`.
 #[must_use]
 pub fn vertical_hold(
-    _from: Stance,
-    _to: Stance,
-    _fraction: f32,
-    _tuning: &HeldBodyTuning,
+    from: Stance,
+    to: Stance,
+    fraction: f32,
+    tuning: &HeldBodyTuning,
 ) -> VerticalHold {
-    VerticalHold::Floor
+    if from == Stance::Standing && to == Stance::Standing {
+        return VerticalHold::Floor;
+    }
+    let lift = |stance| match stance {
+        Stance::Standing => 0.0,
+        Stance::Crouched => tuning.crouch_lift,
+        Stance::Prone => tuning.prone_lift,
+    };
+    let (start, end) = (lift(from), lift(to));
+    VerticalHold::Eye {
+        lift: start + (end - start) * fraction.clamp(0.0, 1.0),
+    }
 }
 
 /// The clip for a player moving `horizontal_speed` m/s along the ground: walk at or above
@@ -82,10 +93,15 @@ pub fn head_spot(eye: Vec3, forward: Vec3, tuning: &HeldBodyTuning) -> Vec3 {
 
 /// The vector that moves a body whose posed head bone is at `head` so the bone sits under `spot`.
 /// Its Y is 0 for [`VerticalHold::Floor`], so the feet stay on the floor, and
-/// `spot.y + lift - head.y` for [`VerticalHold::Eye`].
+/// `spot.y + lift - head.y` for [`VerticalHold::Eye`]: the body moves to the eye, not the floor,
+/// until the crouched and prone bodies are drawn and this pin goes.
 #[must_use]
-pub fn pin_offset(head: Vec3, spot: Vec3, _hold: VerticalHold) -> Vec3 {
-    Vec3::new(spot.x - head.x, 0.0, spot.z - head.z)
+pub fn pin_offset(head: Vec3, spot: Vec3, hold: VerticalHold) -> Vec3 {
+    let y = match hold {
+        VerticalHold::Floor => 0.0,
+        VerticalHold::Eye { lift } => spot.y + lift - head.y,
+    };
+    Vec3::new(spot.x - head.x, y, spot.z - head.z)
 }
 
 #[cfg(test)]
