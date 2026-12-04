@@ -15,9 +15,9 @@ pub struct StaminaTuning {
 pub struct SprintIntent {
     /// The sprint input is held.
     pub held: bool,
-    /// Forward move input; above 0 is forward.
+    /// Forward move input; below 0 is a backward part, which cannot sprint.
     pub forward: f32,
-    /// Sideways move input; any non-zero value is a strafe.
+    /// Sideways move input; with no backward part, a strafe or forward diagonal can sprint.
     pub right: f32,
     /// A lean is held or the body is still leaned.
     pub leaning: bool,
@@ -62,13 +62,14 @@ impl Stamina {
     }
 
     /// Whether the player may sprint this tick, the one predicate over every sprint condition:
-    /// the key is held, the move is straight forward, the player is standing and not leaning,
-    /// `pool` (the resolved pool) is above 0, and stamina allows it.
+    /// the key is held, the move has no backward part and some movement (forward, sideways or a
+    /// forward diagonal), the player is standing and not leaning, `pool` (the resolved pool) is
+    /// above 0, and stamina allows it.
     #[must_use]
     pub fn may_sprint(&self, pool: f32, intent: &SprintIntent) -> bool {
         intent.held
-            && intent.forward > 0.0
-            && intent.right == 0.0
+            && intent.forward >= 0.0
+            && (intent.forward > 0.0 || intent.right != 0.0)
             && !intent.leaning
             && intent.standing
             && pool > 0.0
@@ -185,8 +186,8 @@ mod tests {
     }
 
     #[test]
-    fn sprint_is_refused_backward_sideways_and_diagonally() {
-        for (forward, right) in [(-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (0.0, 0.0)] {
+    fn sprint_is_refused_backward_and_on_back_diagonals() {
+        for (forward, right) in [(-1.0, 0.0), (-1.0, 1.0), (-1.0, -1.0), (-0.1, 0.0)] {
             let intent = SprintIntent {
                 forward,
                 right,
@@ -198,6 +199,38 @@ mod tests {
                 "({forward}, {right})"
             );
         }
+    }
+
+    #[test]
+    fn sprint_is_allowed_sideways_and_on_forward_diagonals() {
+        for (forward, right) in [(0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (1.0, -1.0)] {
+            let intent = SprintIntent {
+                forward,
+                right,
+                ..FORWARD
+            };
+
+            assert!(
+                Stamina::full(4.0).may_sprint(4.0, &intent),
+                "({forward}, {right})"
+            );
+        }
+    }
+
+    #[test]
+    fn no_movement_does_not_sprint() {
+        let intent = SprintIntent {
+            forward: 0.0,
+            right: 0.0,
+            ..FORWARD
+        };
+        let mut stamina = Stamina::full(4.0);
+
+        let allowed = stamina.may_sprint(4.0, &intent);
+        stamina.step(allowed, 4.0, 0.5, &TUNING);
+
+        assert!(!allowed);
+        assert_eq!(stamina.current(), 4.0, "no drain");
     }
 
     #[test]

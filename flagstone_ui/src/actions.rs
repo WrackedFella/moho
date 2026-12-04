@@ -47,6 +47,8 @@ pub enum StrategyAction {
 }
 
 impl Action for StrategyAction {
+    type State = ();
+
     const ALL: &'static [Self] = &[
         StrategyAction::MoveForward,
         StrategyAction::MoveBack,
