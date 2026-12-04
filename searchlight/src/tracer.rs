@@ -4,7 +4,7 @@
 use glam::Vec3;
 
 /// How far a round flies, in metres, before the streak's head is exactly the round's path.
-pub const JOIN_LENGTH: f32 = 6.0;
+const JOIN_LENGTH: f32 = 6.0;
 
 /// A round's join from the drawn muzzle to its path, fixed on the first frame the round is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]

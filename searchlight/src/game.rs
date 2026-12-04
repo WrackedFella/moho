@@ -773,37 +773,29 @@ impl Stage {
         let traces = &self.traces;
         self.traces_shown = true;
         for trace in traces {
-            let launch = self.launches.get(&trace.id).copied().unwrap_or(trace.from);
-            let join = *self.joins.entry(trace.id).or_insert_with(|| Join {
-                launch,
-                gap: muzzle.map_or(Vec3::ZERO, |drawn| drawn - launch),
+            let join = *self.joins.entry(trace.id).or_insert_with(|| {
+                let launch = self.launches.get(&trace.id).copied().unwrap_or(trace.from);
+                Join {
+                    launch,
+                    gap: muzzle.unwrap_or(launch) - launch,
+                }
             });
+            let muzzle = muzzle.unwrap_or(join.launch);
             let at = if trace.ended {
                 trace.to
             } else {
                 trace.from.lerp(trace.to, alpha)
             };
-            let head = streak_head(
-                &join,
-                at,
-                trace.heading,
-                muzzle.unwrap_or(launch),
-                trace.ended,
-                TRACER_LENGTH,
-            );
-            let handle = match head {
-                Some(head) => {
-                    let handle = *self
-                        .tracers
-                        .entry(trace.id)
-                        .or_insert_with(|| effects.begin_streak(style));
-                    effects.place_streak(handle, head, trace.heading);
-                    handle
-                }
-                None => match self.tracers.get(&trace.id) {
-                    Some(handle) => *handle,
-                    None => continue,
-                },
+            let head = streak_head(&join, at, trace.heading, muzzle, trace.ended, TRACER_LENGTH);
+            if let Some(head) = head {
+                let handle = *self
+                    .tracers
+                    .entry(trace.id)
+                    .or_insert_with(|| effects.begin_streak(style));
+                effects.place_streak(handle, head, trace.heading);
+            }
+            let Some(&handle) = self.tracers.get(&trace.id) else {
+                continue;
             };
             if trace.ended {
                 effects.end(handle);
