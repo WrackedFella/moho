@@ -469,12 +469,12 @@ A sim given an enemy body (`SearchlightSim::with_enemy_body`, from `ArenaMode::w
 
 ## 13 Sprint
 
-The sprint rule is in `searchlight_rules::stamina`; the sim feeds it the command and applies the result.
+The sprint rule is in `searchlight_rules::stamina`, the pace by direction in `searchlight_rules::gait`; the sim feeds them the command and applies the result.
 
 1. `SearchlightAction::Sprint` (`sprint`, plain `Shift`) is read as a level: `SearchlightCommand::sprint` is whether it is held this tick.
-2. `SearchlightSim::sprint_permitted` builds a `SprintIntent` (held, forward and right input, whether a lean is held or still blending out, and whether the player wants to stand and is settled standing) and asks `Stamina::may_sprint`, the one predicate over every sprint condition: key held, straight forward (no strafe), standing and not leaning, a resolved `Stat::Stamina` pool above 0 (load at `NoSprint` caps it to 0, [load and stats](#11-load-and-stats)) and `Stamina::can_sprint`.
-3. A sprinting tick walks at `SimConfig::sprint_speed` (`tuning::SHIPPED_SPRINT_SPEED`) instead of `MoveSettings::max_speed`; the resolved `MovementSpeed` scales either.
-4. `Stamina::step` drains one second of pool per second sprinting and recovers `PlayerDef::recovery_per_second` per second otherwise, held within 0 and the pool. Reaching 0 sets a winded latch that clears once the pool is at or above `restart_fraction` of the pool, so sprint stays refused until then. `PlayerDef::stamina_tuning` carries both numbers as `StaminaTuning`.
+2. `SearchlightSim::sprint_permitted` builds a `SprintIntent` (held, forward and right input, whether a lean is held or still blending out, and whether the player wants to stand and is settled standing) and asks `Stamina::may_sprint`, the one predicate over every sprint condition: key held, a move with no backward part and some movement (forward, sideways or a forward diagonal, so a strafe can sprint), standing and not leaning, a resolved `Stat::Stamina` pool above 0 (load at `NoSprint` caps it to 0, [load and stats](#11-load-and-stats)) and `Stamina::can_sprint`.
+3. `Gait::of` picks the pace from the move and the permitted sprint: any backward part (`forward` below 0, back-diagonals included) is `Gait::Walk` whatever else holds; otherwise a permitted sprint is `Gait::Sprint` and else `Gait::Jog`. `right` never changes the gait. `GaitSpeeds` (built in `SearchlightSim::new`) maps each gait to a speed: `SimConfig::backpedal_speed` (`tuning::SHIPPED_BACKPEDAL_SPEED`) for walk, `MoveSettings::max_speed` for jog, `SimConfig::sprint_speed` (`tuning::SHIPPED_SPRINT_SPEED`) for sprint. The resolved `MovementSpeed`, lean and stance scale whichever applies. A diagonal covers the same ground per second as a straight move at its gait.
+4. `Stamina::step` drains one second of pool per second sprinting and recovers `PlayerDef::recovery_per_second` per second otherwise, held within 0 and the pool. Reaching 0 sets a winded latch that clears once the pool is at or above `restart_fraction` of the pool, so sprint stays refused until then. `PlayerDef::stamina_tuning` carries both numbers as `StaminaTuning`. Holding sprint while backing up walks and does not drain.
 5. `Stamina` is sim state (`SearchlightSim::stamina`), not derived like the carry sheet.
 
 ## 14 Stance
