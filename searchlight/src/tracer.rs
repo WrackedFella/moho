@@ -58,7 +58,6 @@ mod tests {
         Vec3::new(x, y, z).normalize()
     }
 
-    /// A join whose gap is `gap`, launched at `launch`.
     fn join(launch: Vec3, gap: Vec3) -> Join {
         Join { launch, gap }
     }

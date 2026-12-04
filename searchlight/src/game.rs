@@ -13699,7 +13699,6 @@ mod tests {
         (*rifle * muzzle).translation.into()
     }
 
-    /// The one streak the last frame drew.
     fn only_streak(renderer: &HeldRenderer) -> InstanceGpu {
         let streaks = held_streaks(renderer);
         let [streak] = streaks.as_slice() else {
