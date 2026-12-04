@@ -826,7 +826,7 @@ pub struct SearchlightSim {
     weapon: Weapon,
     /// Ticks left before a pull fires again; a reload that ends and a draw leave none.
     cooldown: u32,
-    /// Whether the player sprinted on the last tick; no reload starts while it is so.
+    /// Whether the player sprints on this tick, set early in it; no reload starts while it is so.
     sprinting: bool,
     /// Whether the trigger's current press already reported an empty chamber, so a held trigger
     /// clicks once.
@@ -1436,14 +1436,17 @@ impl SearchlightSim {
             tracing::debug!(index, "hand reload refused: a reload, a draw or a sprint");
             return;
         }
+        // Planned before the magazine is taken out of the inventory, so a refusal reorders nothing.
+        // Planned before the magazine is taken out of the inventory, so a refusal reorders nothing.
+        let Some(plan) = ReloadPlan::for_staged(self.loadout.held_weapon()) else {
+            tracing::debug!(index, "hand reload refused: the weapon has no use for it");
+            return;
+        };
         if let Err(refused) = self.loadout.begin_hand_reload(index) {
             tracing::debug!(%refused, index, "hand reload refused");
             return;
         }
-        match ReloadPlan::for_staged(self.loadout.held_weapon()) {
-            Some(plan) => self.start_reload(plan, ReloadKind::Hand),
-            None => self.loadout.cancel_hand_reload(),
-        }
+        self.start_reload(plan, ReloadKind::Hand);
     }
 
     /// Ticks one round takes to load: the command's setting, or the config's when the command
@@ -2607,7 +2610,12 @@ impl SearchlightSim {
             reload: Reload::start(plan, stages),
             kind,
         };
+        let cooldown = self.cooldown;
         self.begin_stage(kind);
+        if !self.is_reloading() {
+            // Every stage took no ticks: the reload was over at once and the shot's cooldown runs on.
+            self.cooldown = cooldown;
+        }
     }
 
     /// Begins the stage the reload is at: its clip plays, or when it takes no ticks it is done
@@ -2643,6 +2651,8 @@ impl SearchlightSim {
             Step::Done(stage) => {
                 if self.apply_stage(stage, kind) {
                     self.end_reload();
+                    // A reload that took time leaves no cooldown behind it.
+                    self.cooldown = 0;
                     self.outbox.push(Feedback::ReloadDone);
                 } else {
                     self.stop_reload();
@@ -2678,11 +2688,10 @@ impl SearchlightSim {
         }
     }
 
-    /// Ends the reload under way, which leaves no shot cooldown; a clip still playing plays out.
-    /// A magazine in hand goes back to the inventory.
+    /// Ends the reload under way; a clip still playing plays out. A magazine in hand goes back to
+    /// the inventory. The shot cooldown is not touched.
     fn end_reload(&mut self) {
         self.weapon = Weapon::Ready;
-        self.cooldown = 0;
         self.loadout.cancel_hand_reload();
     }
 
@@ -11610,6 +11619,70 @@ mod tests {
                 "the ordinary cooldown still applies after a shot"
             );
         }
+    }
+
+    #[test]
+    fn a_sprint_cut_reload_leaves_the_last_shots_cooldown_running() {
+        let mut config = test_config(rifle_with(10), vec![mag(30, 30)]);
+        config.cooldown_ticks = 6;
+        let (mut sim, _) = staged_sim(config, (4, 6, 3));
+        let sprint_and_pull = SearchlightCommand {
+            fire: true,
+            ..sprinting_now()
+        };
+        let mut script = vec![pull(), reload(), sprint_and_pull];
+        script.extend([pull(); 5]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(fired_on(&ticks), [0, 6], "the 6-tick cooldown is not cut");
+    }
+
+    #[test]
+    fn a_rig_swap_cut_reload_leaves_the_last_shots_cooldown_running() {
+        let mut config = test_config(rifle_with(10), vec![mag(30, 30)]);
+        config.cooldown_ticks = 6;
+        config.remove_ticks = 4;
+        config.seat_ticks = 6;
+        config.charge_ticks = 3;
+        let config = with_gear_to_wear(config, vec![rig_item("rig_five")]);
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        let mut script = vec![pull(), reload(), wearing(0)];
+        script.extend([pull(); 5]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(fired_on(&ticks), [0, 6], "the 6-tick cooldown is not cut");
+    }
+
+    #[test]
+    fn a_reload_of_no_ticks_begun_in_a_cooldown_leaves_the_cooldown_running() {
+        let mut config = test_config(rifle_with(10), vec![mag(30, 30)]);
+        config.cooldown_ticks = 6;
+        let (mut sim, _) = staged_sim(config, (0, 0, 0));
+        let mut script = vec![pull(), reload()];
+        script.extend([pull(); 6]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(ticks[1], [Feedback::ReloadDone]);
+        assert_eq!(fired_on(&ticks), [0, 6]);
+    }
+
+    #[test]
+    fn a_hand_reload_the_weapon_has_no_use_for_changes_the_inventory_not_at_all() {
+        let mut rifle = rifle_with(10);
+        rifle.remove_magazine();
+        rifle.fire();
+        rifle.seat(mag(30, 5)).expect("the well is open");
+        let inventory = vec![Item::Magazine(mag(30, 30)), rag()];
+        let mut sim = hand_reload_sim(rifle, vec![], inventory.clone(), (10, 4));
+
+        run(&mut sim, &[hand_reloading(Source::Inventory(0))]);
+
+        assert!(!sim.is_reloading());
+        assert_eq!(sim.loadout().inventory(), inventory.as_slice());
+        assert_eq!(sim.loadout().staged(), None);
     }
 
     #[test]

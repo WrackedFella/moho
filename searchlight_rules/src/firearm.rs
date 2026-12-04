@@ -1,4 +1,4 @@
-//! A rifle: one chambered round plus a magazine.
+//! A rifle: one chambered round plus a magazine, which can be taken out and put back.
 
 use crate::item::{ItemId, MagazineWell};
 use crate::magazine::Magazine;
@@ -28,7 +28,7 @@ pub enum FirearmError {
     },
 }
 
-/// A rifle with a chamber and a magazine.
+/// A rifle with a chamber and a well that holds a magazine or, mid-reload, none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Firearm {
     item: Option<ItemId>,
