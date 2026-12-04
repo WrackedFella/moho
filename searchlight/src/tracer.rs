@@ -24,8 +24,9 @@ pub struct Join {
 /// [`JOIN_LENGTH`] metres of flight, so beyond it the head is exactly `path`. While the head
 /// would be less than `length` ahead of `muzzle` along `heading`, it is held at `length` ahead,
 /// so the streak's back end sits on the muzzle and never behind it; a round that has `ended`
-/// in that state draws nothing. Every point of the streak is within the gap's length of the
-/// round's path line.
+/// in that state draws nothing. On the round's first drawn frame every point of the streak is
+/// within the gap's length of the round's path line; later frames add however far the drawn
+/// muzzle has moved since.
 pub fn streak_head(
     join: &Join,
     path: Vec3,

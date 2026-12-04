@@ -30,7 +30,7 @@ pub mod round;
 pub mod shot;
 pub mod sim;
 pub mod tag;
-pub mod tracer;
+mod tracer;
 pub mod tuning;
 pub mod wave;
 pub mod weapon_model;

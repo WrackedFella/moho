@@ -2917,25 +2917,27 @@ impl Game for SearchlightGame {
         self.stage.sync_bodies(self.mode.sim());
         self.stage
             .sync_hit_volumes(self.mode.sim(), self.hit_volumes);
+        let orbit = self
+            .observer
+            .then(|| {
+                orbit_eye(
+                    self.mode.sim().world(),
+                    drawn.eye,
+                    view_forward(drawn.yaw, drawn.pitch),
+                    &OBSERVER_ORBIT,
+                )
+            })
+            .filter(|orbit| !orbit.held_at_min);
         let held_pose = self.stage.held_pose(self.mode.sim(), &drawn);
+        // The first-person rifle is not drawn from the orbit, so its muzzle is no end for a streak.
         let muzzle = held_pose
             .as_ref()
+            .filter(|_| orbit.is_none())
             .and_then(|pose| self.stage.drawn_muzzle(pose));
         self.stage.show_tracers(alpha, muzzle);
         self.stage.scene.effects_mut().advance(ctx.frame_dt);
         if let Some(renderer) = ctx.renderer() {
             let sim = self.mode.sim();
-            let orbit = self
-                .observer
-                .then(|| {
-                    orbit_eye(
-                        sim.world(),
-                        drawn.eye,
-                        view_forward(drawn.yaw, drawn.pitch),
-                        &OBSERVER_ORBIT,
-                    )
-                })
-                .filter(|orbit| !orbit.held_at_min);
             let fov = self.play_fov_degrees();
             if let Some(orbit) = orbit {
                 self.stage.place_observer_body(sim, &drawn);
@@ -13798,6 +13800,36 @@ mod tests {
         assert!(
             tracer_back_end(&streak).distance(muzzle) < 1e-2,
             "the back end is at {}, the drawn barrel end at {muzzle}",
+            tracer_back_end(&streak)
+        );
+    }
+
+    #[test]
+    fn in_observer_view_a_fresh_rounds_back_end_is_at_the_launch_point() {
+        let (mut game, _) = observer_game(&[]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut renderer = HeldRenderer::default();
+        settle(&mut game, &mut clock);
+        run_observer(&mut game);
+        let strafe = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                right: -1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+
+        let launch = fire_after(&mut game, &mut clock, &mut renderer, &strafe, 30);
+
+        let eye = game.sim().player_eye();
+        assert!(
+            camera_eye(&renderer).distance(eye) > 1.0,
+            "the view is not orbiting the player"
+        );
+        let streak = only_streak(&renderer);
+        assert!(
+            tracer_back_end(&streak).distance(launch) < 1e-3,
+            "the back end is at {}, not the launch point {launch}",
             tracer_back_end(&streak)
         );
     }
