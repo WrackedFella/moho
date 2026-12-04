@@ -1660,6 +1660,89 @@ mod tests {
         );
     }
 
+    /// The posed head bone's world position under the Eye pin of `drawn`.
+    fn pinned_head(model: &Model, drawn: &Drawn) -> Vec3 {
+        let pose = frame_pose(model, &animator(model), drawn, &held(), &lean_tuning());
+        Vec3::from(pose.world(node(model, "head")).translation)
+    }
+
+    #[test]
+    fn a_lean_moves_the_pinned_head_sideways_and_never_off_the_eye_height() {
+        let body = load(PLAYER_BODY);
+        let lift = 0.05;
+
+        for side in [LeanSide::Right, LeanSide::Left] {
+            let drawn = Drawn {
+                lean: lean_toward(side, 10.0),
+                hold: VerticalHold::Eye { lift },
+                ..busy()
+            };
+
+            let head = pinned_head(&body, &drawn);
+
+            assert!(
+                drawn.lean.amount().abs() > 0.99,
+                "{side:?} reaches the full lean"
+            );
+            assert!(
+                (head.y - (drawn.eye.y + lift)).abs() < 1e-4,
+                "{side:?}: the head is at {head:?}, the eye at {:?}",
+                drawn.eye
+            );
+        }
+    }
+
+    #[test]
+    fn a_pitch_past_the_body_limit_keeps_the_pinned_head_on_the_eye() {
+        let body = load(PLAYER_BODY);
+
+        for pitch in [1.5, -1.5] {
+            let drawn = Drawn {
+                pitch,
+                lean: Lean::default(),
+                hold: VerticalHold::Eye { lift: 0.0 },
+                ..busy()
+            };
+
+            let head = pinned_head(&body, &drawn);
+
+            let spot = head_spot(drawn.eye, view_forward(drawn.yaw, pitch), &held());
+            assert!(
+                (head.y - drawn.eye.y).abs() < 1e-4,
+                "pitch {pitch}: {head:?}"
+            );
+            assert!(
+                (head.x - spot.x).abs() < 1e-4,
+                "pitch {pitch}: {head:?} vs {spot:?}"
+            );
+            assert!(
+                (head.z - spot.z).abs() < 1e-4,
+                "pitch {pitch}: {head:?} vs {spot:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_turned_view_over_offset_feet_pins_the_head_under_the_eye_spot() {
+        let body = load(PLAYER_BODY);
+        let lift = 0.02;
+        let drawn = Drawn {
+            yaw: 2.0,
+            pitch: 0.0,
+            eye: Vec3::new(4.0, 0.5, 6.0),
+            feet: Vec3::new(5.0, -3.0, 7.0),
+            lean: Lean::default(),
+            hold: VerticalHold::Eye { lift },
+        };
+
+        let head = pinned_head(&body, &drawn);
+
+        let spot = head_spot(drawn.eye, view_forward(2.0, 0.0), &held());
+        assert!((head.y - (drawn.eye.y + lift)).abs() < 1e-4, "{head:?}");
+        assert!((head.x - spot.x).abs() < 1e-4, "{head:?} vs {spot:?}");
+        assert!((head.z - spot.z).abs() < 1e-4, "{head:?} vs {spot:?}");
+    }
+
     #[test]
     fn magazine_attach_sits_on_the_rifle_magazine_point() {
         let rifle = rifle();
