@@ -110,3 +110,25 @@ jobs:
             --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. CI run ${{ env.RUN_ID }} failed on this PR. Read its failed jobs with 'gh run view ${{ env.RUN_ID }} --log-failed', reproduce the failure, fix the cause and push. Never skip, disable or quarantine a test, and never weaken a lint or the gate. Merge the base branch into the PR branch; never rebase or force-push."
             --add-dir /home/runner/.claude/plugins/cache
             --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh issue:*),Bash(gh pr:*),Bash(gh run view:*),Bash(gh run list:*),Bash(gh api:*),Edit,Write,Task,Skill"
+      # One RUN-RECORD line per run, so the cost report covers this job too. The script comes
+      # from the default branch (a PR branch may predate it); the execution log is not
+      # uploaded: the repository is public and artifacts are not secret-masked.
+      - name: Run record
+        if: always() && steps.fix.outputs.execution_file != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTION_FILE: ${{ steps.fix.outputs.execution_file }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB: ci-fix
+          PR: ${{ steps.pr.outputs.pr }}
+          HEAD_SHA: ${{ env.HEAD_SHA }}
+        run: |
+          {
+            d="$RUNNER_TEMP/run-record"; mkdir -p "$d"
+            for f in run-record.sh review-usage.sh; do
+              gh api "repos/$GITHUB_REPOSITORY/contents/scripts/$f?ref=$DEFAULT_BRANCH" -H "Accept: application/vnd.github.raw" > "$d/$f"
+            done
+            chmod +x "$d"/*.sh
+            "$d/run-record.sh" emit
+          } || echo "::warning::run record failed"

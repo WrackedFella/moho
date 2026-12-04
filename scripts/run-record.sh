@@ -26,6 +26,13 @@
 #                                           install), RUN_URL (any may be empty)
 #   run-record.sh limit-reset <file>        the time a usage-limit cut-off says the limit resets
 #                                           ("3:50am"), or nothing when the run was not cut off
+#                                           Optional: JOB (orchestrate, refine, ci-fix,
+#                                           conflict, respond; absent means orchestrate) and
+#                                           PR tag the record; STEP defaults to JOB
+#   run-record.sh emit                      record + print `RUN-RECORD {json}` + job-summary
+#                                           table, for jobs other than orchestrate; reads
+#                                           EXECUTION_FILE and the record's environment, and
+#                                           never fails the job
 #   run-record.sh gate-class                issue body on stdin -> its gate class, or nothing
 #   run-record.sh table                     records on stdin -> markdown, for the job summary
 #   run-record.sh digest                    records on stdin -> markdown: per gate class,
@@ -189,19 +196,32 @@ gate_class() {
 record() {
     local file=$1 usage steps err=false
     is_error "$file" && err=true
-    usage=$(STEP=orchestrate PR="" "$here/review-usage.sh" record "$file")
+    usage=$(STEP="${JOB:-orchestrate}" PR="" "$here/review-usage.sh" record "$file")
     steps=$(steps_of "$file")
     jq -c --arg issue "${ISSUE:-}" --arg gate_class "${GATE_CLASS:-}" --arg head "${HEAD_SHA:-}" \
-        --arg devflow "${DEVFLOW_SHA:-$(devflow_sha)}" --arg run "${RUN_URL:-}" --argjson err "$err" --argjson extra "$steps" '
+        --arg devflow "${DEVFLOW_SHA:-$(devflow_sha)}" --arg run "${RUN_URL:-}" \
+        --arg job "${JOB:-}" --arg pr "${PR:-}" --argjson err "$err" --argjson extra "$steps" '
         {v: 1, at, issue: ($issue | if . == "" then null else tonumber end),
          gate_class: (if $gate_class == "" then null else $gate_class end),
          head: (if $head == "" then null else $head end),
          devflow: (if $devflow == "" then null else $devflow end),
          run: (if $run == "" then null else $run end),
          subtype, turns, duration_ms, models, cost_usd}
+        + (if $job == "" then {} else {job: $job} end)
+        + (if $pr == "" then {} else {pr: ($pr | tonumber)} end)
         + (if .unsplit then {unsplit} else {} end)
         + $extra
         | if $err then .subtype = "error" else . end' <<<"$usage"
+}
+
+# For jobs that keep no other bookkeeping: one RUN-RECORD line in the job log, which `collect`
+# reads, and the table in the job summary. The log file itself is never uploaded.
+emit() {
+    local file=${EXECUTION_FILE:-} rec
+    [[ -f $file ]] || return 0
+    rec=$(record "$file") || { echo "::warning::run record failed"; return 0; }
+    echo "RUN-RECORD $rec"
+    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then table <<<"$rec" >> "$GITHUB_STEP_SUMMARY" || true; fi
 }
 
 # A result the action reports as is_error carries subtype "success"; the record says "error".
@@ -220,7 +240,8 @@ table() {
         def secs: if . == null then "?" else "\(. / 1000 | floor)s" end;
         def usd: if . == null then "?" else "$\(. * 100 | round / 100)" end;
         .[] as $r
-        | "#### Run record: #\($r.issue | fmt) (\($r.gate_class // "?")), devflow \($r.devflow // "?")", "",
+        | (if $r.job == null or $r.job == "orchestrate" then "#### Run record: #\($r.issue | fmt) (\($r.gate_class // "?")), devflow \($r.devflow // "?")"
+          else "#### Run record: \($r.job)\(if $r.pr then " PR #\($r.pr)" else "" end)\(if $r.issue then " issue #\($r.issue)" else "" end), devflow \($r.devflow // "?")" end), "",
           "\($r.subtype // "?"), \($r.turns | fmt) turns, \($r.duration_ms | secs), cost \($r.cost_usd | usd) at API rates. Tokens per model, never summed. Step output is an estimate (the run total shared by size of what each step wrote); other counts are exact:", "",
           "| Step | Calls | Model | Input | Output (est.) | Cache read | Cache write | Files edited | Test files |",
           "|---|--:|---|--:|--:|--:|--:|--:|--:|",
@@ -247,8 +268,8 @@ digest() {
         # A run that did no model work (cut off before its first call) says nothing about a step.
         map(select((.models | length) > 0)) |
         if length == 0 then "No run records." else
-        group_by(.gate_class // "unknown")[] as $g
-        | "### \($g[0].gate_class // "unknown"): \($g | length) runs", "",
+        group_by([(.job // "orchestrate"), (.gate_class // "unknown")])[] as $g
+        | "### \(if ($g[0].job // "orchestrate") == "orchestrate" then "" else "\($g[0].job), " end)\($g[0].gate_class // "unknown"): \($g | length) runs", "",
           "Median tokens per run and model (never summed across models or kinds):", "",
           "| Model | Input | Output | Cache read | Cache write |", "|---|--:|--:|--:|--:|",
           ([$g[] | .models | to_entries[]] | group_by(.key)[]
@@ -279,16 +300,16 @@ gha() {
 # created since, page by page. Most `claude.yml` runs are skipped (an event no job takes),
 # so a fixed count of the latest runs can hold no orchestrate run at all.
 run_ids() {
-    local page=1 ids
+    local wf=${1:-claude.yml} page=1 ids
     if [[ -z ${RUN_RECORD_SINCE:-} ]]; then
-        gha "repos/$(repo)/actions/workflows/claude.yml/runs?per_page=${RUN_RECORD_RUNS:-50}" \
+        gha "repos/$(repo)/actions/workflows/$wf/runs?per_page=${RUN_RECORD_RUNS:-50}" \
             --jq '.workflow_runs[] | select(.status == "completed") | .id'
         return
     fi
     while :; do
-        ids=$(gha "repos/$(repo)/actions/workflows/claude.yml/runs?per_page=100&page=$page&created=>=$RUN_RECORD_SINCE" \
+        ids=$(gha "repos/$(repo)/actions/workflows/$wf/runs?per_page=100&page=$page&created=>=$RUN_RECORD_SINCE" \
             --jq '.workflow_runs[] | select(.status == "completed" and .conclusion != "skipped") | .id')
-        n=$(gha "repos/$(repo)/actions/workflows/claude.yml/runs?per_page=100&page=$page&created=>=$RUN_RECORD_SINCE" --jq '.workflow_runs | length')
+        n=$(gha "repos/$(repo)/actions/workflows/$wf/runs?per_page=100&page=$page&created=>=$RUN_RECORD_SINCE" --jq '.workflow_runs | length')
         [[ -n $ids ]] && echo "$ids"
         (( n < 100 )) && break
         page=$((page + 1))
@@ -331,22 +352,31 @@ outcome() {
                state: (if $pr.merged_at != null then "merged" else $pr.state end)} end)}'
 }
 
+# Workflow file and the job in it that writes a RUN-RECORD line.
+record_jobs() {
+    printf '%s\n' 'claude.yml|Orchestrate' 'claude.yml|Refine feature' 'ci-fix.yml|Fix CI' \
+        'conflicts.yml|Resolve' 'claude-comment.yml|Respond'
+}
+
 collect() {
-    local cache=${RUN_RECORD_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/run-record} job
+    local cache=${RUN_RECORD_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/run-record} wf name job r
     mkdir -p "$cache"
-    run_ids |
-    while read -r r; do
-        [[ -n $r ]] || continue
-        gha "repos/$(repo)/actions/runs/$r/jobs?per_page=100" --jq '.jobs[] | select(.name == "Orchestrate") | .id' |
-        while read -r job; do
-            [[ -s $cache/$job.log ]] || gha "repos/$(repo)/actions/jobs/$job/logs" > "$cache/$job.log"
-            sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z ?//' "$cache/$job.log" | sed -n 's/^RUN-RECORD //p'
+    while IFS='|' read -r wf name; do
+        run_ids "$wf" |
+        while read -r r; do
+            [[ -n $r ]] || continue
+            gha "repos/$(repo)/actions/runs/$r/jobs?per_page=100" --jq ".jobs[] | select(.name == \"$name\") | .id" |
+            while read -r job; do
+                [[ -s $cache/$job.log ]] || gha "repos/$(repo)/actions/jobs/$job/logs" > "$cache/$job.log"
+                sed -E 's/^[0-9]{4}-[0-9-]+T[0-9:.]+Z ?//' "$cache/$job.log" | sed -n 's/^RUN-RECORD //p'
+            done
         done
-    done
+    done < <(record_jobs)
 }
 
 case "${1:-}" in
     record) record "${2:?execution file}" ;;
+    emit) emit ;;
     limit-reset) limit_reset "${2:?execution file}" ;;
     gate-class) gate_class ;;
     table) table ;;
@@ -354,5 +384,5 @@ case "${1:-}" in
     collect) collect ;;
     pulls) pulls ;;
     outcome) outcome "${2:?pulls file}" ;;
-    *) sed -n '2,38p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,52p' "$0" >&2; exit 2 ;;
 esac
