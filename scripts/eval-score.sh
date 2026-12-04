@@ -121,6 +121,16 @@ context() {
 # Test functions the reference added (`#[test]`-style attribute, then `fn name`), and
 # which of them exist in the tree under test. proptest! cases carry no attribute and are
 # not counted.
+# Compares two newline-separated name files. Files, not --arg: a workspace's test list
+# outruns the OS argument limit.
+reftest_compare() {
+    jq -nc --rawfile names "$1" --rawfile listed "$2" '
+        ($names | split("\n") | map(select(. != ""))) as $want
+        | ($listed | split("\n") | map(select(. != ""))) as $have
+        | {total: ($want | length), present: ([$want[] | select(. as $n | $have | index($n))] | length),
+           missing: [$want[] | select(. as $n | $have | index($n) | not)]}'
+}
+
 reftests() {
     local base=$1 reference=$2 names listed
     names=$(git diff -U0 "$base" "$reference" -- '*.rs' | awk '
@@ -134,11 +144,12 @@ reftests() {
         { pending = 0 }' | sort -u)
     listed=$(cargo nextest list --workspace --all-features --message-format oneline 2>/dev/null |
         awk '{ n = $NF; sub(/.*::/, "", n); print n }' | sort -u)
-    jq -nc --arg names "$names" --arg listed "$listed" '
-        ($names | split("\n") | map(select(. != ""))) as $want
-        | ($listed | split("\n") | map(select(. != ""))) as $have
-        | {total: ($want | length), present: ([$want[] | select(. as $n | $have | index($n))] | length),
-           missing: [$want[] | select(. as $n | $have | index($n) | not)]}'
+    local dir
+    dir=$(mktemp -d)
+    printf '%s' "$names" > "$dir/names"
+    printf '%s' "$listed" > "$dir/listed"
+    reftest_compare "$dir/names" "$dir/listed"
+    rm -rf "$dir"
 }
 
 # gh api with retries: the Actions API answers 5xx under load.
@@ -273,6 +284,7 @@ case "${1:-}" in
     review) review ;;
     paused) paused ;;
     context) context "${2:?execution file}" ;;
+    reftest-compare) reftest_compare "${2:?names}" "${3:?listed}" ;;
     reftests) reftests "${2:?base}" "${3:?reference}" ;;
     exposure) exposure "${2:?execution file}" "${3:?reference}" "${4:-}" ;;
     collect) shift; collect "$@" ;;
