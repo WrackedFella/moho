@@ -277,6 +277,26 @@ jobs:
             echo "RUN-RECORD $record"
             scripts/run-record.sh table <<<"$record" >> "$GITHUB_STEP_SUMMARY"
           } || echo "::warning::run record failed"
+      # The action's token expires after an hour, and a run's Stop hook pushes with it, so a
+      # run that stops later loses its last commits with the runner. Push the work branch with
+      # the job's own token (never the default branch), so a pause or a Resume starts from
+      # everything the run committed.
+      - name: Push the work branch
+        if: always()
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          branch=$(git symbolic-ref --short -q HEAD) || exit 0
+          case $branch in main|master|dev|"$DEFAULT_BRANCH") exit 0 ;; esac
+          if git rev-parse -q --verify '@{u}' >/dev/null 2>&1 \
+            && [ "$(git rev-list --count '@{u}..HEAD')" -eq 0 ]; then
+            exit 0
+          fi
+          if git push -q -u origin HEAD; then
+            echo "post-run: pushed $branch"
+          else
+            echo "::warning::could not push $branch"
+          fi
       # PRs opened with the default token start no workflow, so start the review loop here. A
       # PR the Claude app opened starts it through its own opened event; dispatching it too
       # would queue a duplicate.
