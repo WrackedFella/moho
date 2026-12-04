@@ -832,7 +832,7 @@ pub(crate) fn play_for_speed(
     .unwrap_or(HeldClip::Idle);
     let play = held_clip(speed, previous, gaits, tuning);
     let name = clip_name(play.clip);
-    if model.clip(name) != Some(animator.base().clip()) {
+    if model.clip(name) != Some(playing) {
         animator
             .base_mut()
             .play(model, name, Playback::Loop)
