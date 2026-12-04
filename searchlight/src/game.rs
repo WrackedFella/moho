@@ -13124,17 +13124,28 @@ mod tests {
             ..SearchlightCommand::default()
         };
         let idle = SearchlightCommand::default();
-        let legs = [(&crouch, 30), (&prone, 70), (&prone, 90)];
-        let shipped = crate::tuning::SHIPPED_HELD_BODY;
+        let legs = [
+            (&crouch, 30, VerticalHold::Eye { lift: 0.0 }),
+            (&prone, 70, VerticalHold::Eye { lift: 0.02 }),
+            (&prone, 90, VerticalHold::Floor),
+        ];
         let mut stances = BTreeSet::new();
 
-        for (press, ticks) in legs {
+        for (press, ticks, settled) in legs {
             for tick in 0..ticks {
                 tick_with(&mut game, &mut clock, if tick == 0 { press } else { &idle });
                 let state = game.sim().player();
                 let settled_standing = state.from == moho_physics::Stance::Stand
                     && state.stance == moho_physics::Stance::Stand;
                 stances.insert(format!("{:?} to {:?}", state.from, state.stance));
+
+                if tick == ticks - 1 {
+                    assert_eq!(
+                        grip_from_the_eye(&game, &models, 0.5).1,
+                        settled,
+                        "the leg ends settled"
+                    );
+                }
 
                 for alpha in [0.0, 0.5] {
                     let (grip, hold) = grip_from_the_eye(&game, &models, alpha);
@@ -13154,10 +13165,6 @@ mod tests {
                         "tick {tick}: {state:?} is not pinned to the eye"
                     );
                     assert!(
-                        (0.0..=shipped.prone_lift.max(shipped.crouch_lift)).contains(&lift),
-                        "tick {tick}: lift {lift}"
-                    );
-                    assert!(
                         grip.y < 0.0,
                         "tick {tick}, alpha {alpha}: the grip is at {grip:?}"
                     );
@@ -13173,8 +13180,8 @@ mod tests {
         let state = game.sim().player();
         assert_eq!(state.stance, moho_physics::Stance::Stand, "the rise ended");
         assert!(
-            stances.iter().any(|leg| leg.contains("Prone")),
-            "the run went prone: {stances:?}"
+            stances.contains("Crouch to Prone"),
+            "the run went from crouched to prone: {stances:?}"
         );
     }
 

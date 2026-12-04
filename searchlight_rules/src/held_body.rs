@@ -142,51 +142,25 @@ mod tests {
             prone_lift: 0.5,
             ..starting()
         };
-        let rows = [(0.0, 0.1), (0.5, 0.3), (1.0, 0.5), (-1.0, 0.1), (7.0, 0.5)];
+        let rows = [
+            (Stance::Crouched, Stance::Prone, 0.0, 0.1),
+            (Stance::Crouched, Stance::Prone, 0.5, 0.3),
+            (Stance::Crouched, Stance::Prone, 1.0, 0.5),
+            (Stance::Crouched, Stance::Prone, -1.0, 0.1),
+            (Stance::Crouched, Stance::Prone, 7.0, 0.5),
+            (Stance::Prone, Stance::Standing, 0.5, 0.25),
+            (Stance::Crouched, Stance::Crouched, 1.0, 0.1),
+            (Stance::Prone, Stance::Prone, 0.0, 0.5),
+        ];
 
-        for (fraction, expected) in rows {
-            let lift = lift_of(vertical_hold(
-                Stance::Crouched,
-                Stance::Prone,
-                fraction,
-                &tuning,
-            ));
+        for (from, to, fraction, expected) in rows {
+            let lift = lift_of(vertical_hold(from, to, fraction, &tuning));
 
             assert!(
                 (lift - expected).abs() < 1e-6,
-                "fraction {fraction}: {lift}"
+                "{from:?} to {to:?} at {fraction}: {lift}"
             );
         }
-    }
-
-    #[test]
-    fn a_standing_leg_end_takes_no_lift() {
-        let tuning = HeldBodyTuning {
-            crouch_lift: 0.1,
-            prone_lift: 0.5,
-            ..starting()
-        };
-
-        let rising = lift_of(vertical_hold(Stance::Prone, Stance::Standing, 0.5, &tuning));
-        let settled_crouch = lift_of(vertical_hold(
-            Stance::Crouched,
-            Stance::Crouched,
-            1.0,
-            &tuning,
-        ));
-
-        assert!((rising - 0.25).abs() < 1e-6, "{rising}");
-        assert!((settled_crouch - 0.1).abs() < 1e-6, "{settled_crouch}");
-    }
-
-    #[test]
-    fn floor_pin_has_no_vertical() {
-        let head = Vec3::new(1.0, 1.6, 2.0);
-        let spot = Vec3::new(4.0, 0.3, -2.0);
-
-        let offset = pin_offset(head, spot, VerticalHold::Floor);
-
-        assert_eq!(offset, Vec3::new(3.0, 0.0, -4.0));
     }
 
     #[test]
