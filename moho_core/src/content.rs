@@ -441,6 +441,73 @@ mod tests {
     }
 
     #[test]
+    fn two_mods_overriding_one_id_list_it_once_with_the_last_mods_value() {
+        let (_base, roots) = base_with("[rifle]\ncount = 30\nname = \"base\"\n");
+        let mods = tempfile::tempdir().unwrap();
+        write_mod(mods.path(), "a", "[rifle]\ncount = 10\nname = \"a\"\n");
+        write_mod(
+            mods.path(),
+            "b",
+            "[rifle]\ncount = 50\nname = \"b\"\n\n[ak]\ncount = 7\nname = \"ak\"\n",
+        );
+        let roots = roots.with_mods(mods.path(), &names(&["a", "b"])).unwrap();
+        let definitions = load_kind::<Thing>(&roots, "weapons").unwrap();
+
+        let listed: Vec<(&str, &Thing)> = definitions.iter().collect();
+
+        let (ak, rifle) = (
+            Thing {
+                count: 7,
+                name: "ak".into(),
+            },
+            Thing {
+                count: 50,
+                name: "b".into(),
+            },
+        );
+        assert_eq!(listed, vec![("ak", &ak), ("rifle", &rifle)]);
+    }
+
+    #[test]
+    fn a_mod_with_an_empty_kind_file_keeps_the_base_listing() {
+        let (_base, roots) = base_with("[rifle]\ncount = 30\nname = \"base\"\n");
+        let mods = tempfile::tempdir().unwrap();
+        write_mod(mods.path(), "m", "");
+        let roots = roots.with_mods(mods.path(), &names(&["m"])).unwrap();
+        let definitions = load_kind::<Thing>(&roots, "weapons").unwrap();
+
+        let listed: Vec<(&str, &Thing)> = definitions.iter().collect();
+
+        let rifle = Thing {
+            count: 30,
+            name: "base".into(),
+        };
+        assert_eq!(listed, vec![("rifle", &rifle)]);
+    }
+
+    #[test]
+    fn an_empty_base_kind_file_lists_nothing() {
+        let (_dir, roots) = base_with("");
+        let definitions = load_kind::<Thing>(&roots, "weapons").unwrap();
+
+        let listed: Vec<(&str, &Thing)> = definitions.iter().collect();
+
+        assert!(listed.is_empty(), "{listed:?}");
+    }
+
+    #[test]
+    fn hyphen_sorts_before_underscore_in_id_order() {
+        let (_dir, roots) = base_with(
+            "[a_b]\ncount = 1\nname = \"u\"\n\n[a]\ncount = 2\nname = \"p\"\n\n[a-b]\ncount = 3\nname = \"h\"\n",
+        );
+        let definitions = load_kind::<Thing>(&roots, "weapons").unwrap();
+
+        let ids: Vec<&str> = definitions.iter().map(|(id, _)| id).collect();
+
+        assert_eq!(ids, vec!["a", "a-b", "a_b"]);
+    }
+
+    #[test]
     fn ids_are_listed_in_byte_order_not_numeric_order() {
         let (_dir, roots) = base_with(
             "[mag_2]\ncount = 2\nname = \"a\"\n\n[mag_10]\ncount = 10\nname = \"b\"\n\n[Mag_3]\ncount = 3\nname = \"c\"\n",
