@@ -2,9 +2,10 @@ use std::f32::consts::FRAC_PI_2;
 
 use moho_physics::{CharacterCommand, PITCH_LIMIT, first_person_view};
 
+use crate::sim::test_fixtures::{idle, pull, reload, rifle_with, run};
 use crate::sim::*;
 use crate::test_support::{
-    DT, flat_floor, mag, rifle_from, room, run_until_hit, run_until_settled, test_config,
+    DT, flat_floor, mag, room, run_until_hit, run_until_settled, test_config,
 };
 
 #[test]
@@ -64,44 +65,12 @@ fn player_cannot_walk_out_of_the_arena() {
     }
 }
 
-fn rifle_with(rounds: u32) -> Firearm {
-    rifle_from(mag(30, rounds))
-}
-
-fn idle() -> SearchlightCommand {
-    SearchlightCommand::default()
-}
-
-fn pull() -> SearchlightCommand {
-    SearchlightCommand {
-        fire: true,
-        ..SearchlightCommand::default()
-    }
-}
-
-fn reload() -> SearchlightCommand {
-    SearchlightCommand {
-        reload: true,
-        ..SearchlightCommand::default()
-    }
-}
-
 fn volume_of(target: u16, part: BodyPart) -> HitVolume {
     let tag = SurfaceTag::Part { target, part };
     dummy_hit_volumes(target)
         .into_iter()
         .find(|v| v.tag == tag.into())
         .expect("a volume per part")
-}
-
-fn run(sim: &mut SearchlightSim, script: &[SearchlightCommand]) -> Vec<Vec<Feedback>> {
-    script
-        .iter()
-        .map(|command| {
-            sim.tick(command, DT);
-            sim.drain_feedback()
-        })
-        .collect()
 }
 
 #[test]
