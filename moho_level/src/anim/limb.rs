@@ -152,9 +152,7 @@ pub(crate) fn reach(
 mod tests {
     use glam::Vec3;
 
-    use super::bend_pole;
-
-    const ARM: (Vec3, Vec3) = (Vec3::NEG_Y, Vec3::NEG_Z);
+    use super::{ARM, bend_pole};
 
     fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
         assert!(
