@@ -1437,7 +1437,6 @@ impl SearchlightSim {
             return;
         }
         // Planned before the magazine is taken out of the inventory, so a refusal reorders nothing.
-        // Planned before the magazine is taken out of the inventory, so a refusal reorders nothing.
         let Some(plan) = ReloadPlan::for_staged(self.loadout.held_weapon()) else {
             tracing::debug!(index, "hand reload refused: the weapon has no use for it");
             return;
