@@ -97,7 +97,8 @@ fn leg_ticks(seconds: f32) -> u16 {
 }
 
 /// The body the player sees: it walks from 0.3 m/s, pitches with the view up to 45 degrees
-/// either way, and stands with its head bone 0.10 m behind the eye.
+/// either way, and stands with its head bone 0.10 m behind the eye. Crouched the hold sits where it
+/// does standing under the eye; prone it sits 0.02 m higher, so the magazine clears the floor.
 pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     walk_from: 0.3,
     up_limit: 45.0_f32.to_radians(),
