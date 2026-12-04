@@ -143,7 +143,7 @@ impl<T> Definitions<T> {
     /// `"mag_2"`. It is part of the contract: callers pick the lowest id and
     /// the simulation is deterministic.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &T)> + '_ {
-        std::iter::empty()
+        self.entries.iter().map(|(id, def)| (id.as_str(), def))
     }
 
     /// The definition under `id`.
