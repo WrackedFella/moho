@@ -548,4 +548,84 @@ mod tests {
             prop_assert!((back - expected).length() < 1e-4, "{back:?} vs {expected:?}");
         }
     }
+
+    /// Every stride a gait can't have: not a number, zero, negative, infinite either way.
+    const BAD_STRIDES: [f32; 5] = [f32::NAN, 0.0, -1.9, f32::INFINITY, f32::NEG_INFINITY];
+
+    #[test]
+    fn gaits_new_bad_walk_stride_is_refused() {
+        for bad in BAD_STRIDES {
+            let result: Result<Gaits, InvalidStride> =
+                Gaits::new(bad, Some(3.75), Some(6.0), Some(8.0));
+
+            assert!(result.is_err(), "walk {bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn gaits_new_bad_jog_slow_stride_is_refused() {
+        for bad in BAD_STRIDES {
+            let result: Result<Gaits, InvalidStride> =
+                Gaits::new(1.9, Some(bad), Some(6.0), Some(8.0));
+
+            assert!(result.is_err(), "jog_slow {bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn gaits_new_bad_jog_stride_is_refused() {
+        for bad in BAD_STRIDES {
+            let result: Result<Gaits, InvalidStride> =
+                Gaits::new(1.9, Some(3.75), Some(bad), Some(8.0));
+
+            assert!(result.is_err(), "jog {bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn gaits_new_bad_run_stride_is_refused() {
+        for bad in BAD_STRIDES {
+            let result: Result<Gaits, InvalidStride> =
+                Gaits::new(1.9, Some(3.75), Some(6.0), Some(bad));
+
+            assert!(result.is_err(), "run {bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn gaits_new_bad_stride_on_walk_only_body_is_refused() {
+        for bad in BAD_STRIDES {
+            let result: Result<Gaits, InvalidStride> = Gaits::new(bad, None, None, None);
+
+            assert!(result.is_err(), "walk {bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn gaits_new_valid_strides_are_kept() {
+        let gaits = Gaits::new(1.9, Some(3.75), Some(6.0), Some(8.0)).unwrap();
+
+        assert_eq!(gaits.stride(HeldClip::Idle), None);
+        assert_eq!(gaits.stride(HeldClip::Walk), Some(1.9));
+        assert_eq!(gaits.stride(HeldClip::JogSlow), Some(3.75));
+        assert_eq!(gaits.stride(HeldClip::Jog), Some(6.0));
+        assert_eq!(gaits.stride(HeldClip::Run), Some(8.0));
+    }
+
+    #[test]
+    fn gaits_new_absent_optional_strides_are_accepted_as_none() {
+        let gaits = Gaits::new(1.9, None, None, None).unwrap();
+
+        assert_eq!(gaits.stride(HeldClip::Walk), Some(1.9));
+        assert_eq!(gaits.stride(HeldClip::JogSlow), None);
+        assert_eq!(gaits.stride(HeldClip::Jog), None);
+        assert_eq!(gaits.stride(HeldClip::Run), None);
+    }
+
+    #[test]
+    fn gaits_new_tiny_positive_stride_is_accepted() {
+        let gaits = Gaits::new(f32::MIN_POSITIVE, None, None, None).unwrap();
+
+        assert_eq!(gaits.stride(HeldClip::Walk), Some(f32::MIN_POSITIVE));
+    }
 }
