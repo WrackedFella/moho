@@ -1,0 +1,2 @@
+# Seeds for failure cases proptest has generated in the past.
+cc 2ec52bd014dc171191396b6b1e374a8c0e66ec419be2ac8ea7eeebdc7f3206c1

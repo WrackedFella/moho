@@ -52,6 +52,18 @@ fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if length > 1e-12 { v / length } else { fallback }
 }
 
+/// The shortest rotation taking unit `from` to unit `to`. Built as the normalized
+/// quaternion `(from × to, 1 + from · to)`, which keeps the cross product's precision for
+/// near-parallel vectors where `Quat::from_rotation_arc` collapses to identity in `f32`.
+fn arc_between(from: Vec3, to: Vec3) -> Quat {
+    let cos = from.dot(to);
+    if cos < -0.999_999 {
+        return Quat::from_rotation_arc(from, to);
+    }
+    let cross = from.cross(to);
+    Quat::from_xyzw(cross.x, cross.y, cross.z, 1.0 + cos).normalize()
+}
+
 /// Mark in `mask` the node `root` and every node below it. Parents precede children in walk
 /// order, so one pass finds them all.
 fn mark_subtree(model: &Model, root: usize, mask: &mut [bool]) {
@@ -171,7 +183,7 @@ fn plant_leg(
 
     let surface = surface_up(sole_up, target_up, weight);
     let goal = sole.lerp(target.point, weight);
-    let foot_turn = Quat::from_rotation_arc(sole_up, surface);
+    let foot_turn = arc_between(sole_up, surface);
     let ankle_goal = goal - foot_turn * (sole - ankle);
 
     let (thigh_len, calf_len) = (knee.distance(hip), ankle.distance(knee));
@@ -260,7 +272,7 @@ fn turn_subtree(
     arc: (Vec3, Vec3),
 ) {
     mark_subtree(model, root, mask);
-    let turn = Quat::from_rotation_arc(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
+    let turn = arc_between(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
     move_marked(nodes, mask, turn_about(pivot, turn));
 }
 
