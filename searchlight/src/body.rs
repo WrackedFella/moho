@@ -168,29 +168,16 @@ impl BodyReport {
         &self.full_gaits
     }
 
-    /// The checked first-person body, [`PLAYER_BODY`], with the stride speeds measured on it.
-    pub fn into_player_body(self) -> (Model, Gaits) {
-        (self.player_model, self.player_gaits)
+    /// The checked first-person body, [`PLAYER_BODY`].
+    pub fn into_player_body(self) -> Model {
+        self.player_model
     }
 
-    /// The checked bodies, so the game need not load or measure them again: the first-person body
-    /// ([`PLAYER_BODY`]), the full body ([`BODY`]) and the stride speeds measured on each.
-    pub fn into_bodies(self) -> (Model, Model, BodyGaits) {
-        let gaits = BodyGaits {
-            player: self.player_gaits,
-            full: self.full_gaits,
-        };
-        (self.player_model, self.full_model, gaits)
+    /// The checked bodies, so the game need not load them again: the first-person body
+    /// ([`PLAYER_BODY`]) and the full body ([`BODY`]).
+    pub fn into_bodies(self) -> (Model, Model) {
+        (self.player_model, self.full_model)
     }
-}
-
-/// The stride speeds [`check`] measured on each body, which the sim holds.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BodyGaits {
-    /// On the first-person body, [`PLAYER_BODY`].
-    pub player: Gaits,
-    /// On the full body, [`BODY`].
-    pub full: Gaits,
 }
 
 impl fmt::Display for BodyReport {

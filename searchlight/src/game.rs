@@ -12499,10 +12499,7 @@ mod tests {
             arena_with(&[], Vec3::ZERO, &[], &[]),
             test_config(rifle_from(mag(30, 5)), vec![]),
         )
-        .with_player_body(
-            Arc::clone(&models.body),
-            crate::test_support::measured_gaits(&models.body),
-        );
+        .with_player_body(Arc::clone(&models.body));
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
             .with_held_body(models.clone());
@@ -12668,10 +12665,7 @@ mod tests {
             arena_with(boxes, Vec3::ZERO, &[], &[]),
             test_config(rifle_from(mag(30, 5)), vec![]),
         )
-        .with_player_body(
-            Arc::clone(&models.body),
-            crate::test_support::measured_gaits(&models.body),
-        );
+        .with_player_body(Arc::clone(&models.body));
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
             .with_held_body(models.clone());
@@ -12932,10 +12926,7 @@ mod tests {
             Arc::new(arena),
             test_config(rifle_from(mag(30, 30)), vec![]),
         )
-        .with_player_body(
-            Arc::clone(&models.body),
-            crate::test_support::measured_gaits(&models.body),
-        );
+        .with_player_body(Arc::clone(&models.body));
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
             .with_held_body(models.clone());
@@ -13262,10 +13253,7 @@ mod tests {
         config.move_settings.crouch_ticks = 18;
         config.move_settings.prone_ticks = 42;
         let mode = ArenaMode::without_waves(arena_with(&[], Vec3::ZERO, &[], &[]), config)
-            .with_player_body(
-                Arc::clone(&models.body),
-                crate::test_support::measured_gaits(&models.body),
-            );
+            .with_player_body(Arc::clone(&models.body));
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models)
     }
@@ -13485,10 +13473,7 @@ mod tests {
         let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
         config.move_settings.crouch_ticks = 18;
         let mode = ArenaMode::without_waves(arena_with(&[], Vec3::ZERO, &[], &[]), config)
-            .with_player_body(
-                Arc::clone(&models.body),
-                crate::test_support::measured_gaits(&models.body),
-            );
+            .with_player_body(Arc::clone(&models.body));
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
             .with_held_body(models.clone());
@@ -16093,10 +16078,8 @@ mod enemy_body_tests {
         config: crate::sim::SimConfig,
     ) -> SearchlightGame {
         let markers = arena.enemy_spawns.len();
-        let mode = ArenaMode::without_waves(arena, config).with_enemy_body(
-            Arc::clone(&models.full_body),
-            crate::test_support::measured_gaits(&models.full_body),
-        );
+        let mode =
+            ArenaMode::without_waves(arena, config).with_enemy_body(Arc::clone(&models.full_body));
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
             .with_held_body(models.clone());

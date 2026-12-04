@@ -176,18 +176,18 @@ impl ArenaMode {
     /// This mode with the player holding the rifle in `model`; see
     /// [`SearchlightSim::with_player_body`].
     #[must_use]
-    pub fn with_player_body(self, model: Arc<moho_level::Model>, gaits: Gaits) -> Self {
+    pub fn with_player_body(self, model: Arc<moho_level::Model>) -> Self {
         Self {
-            sim: self.sim.with_player_body(model, gaits),
+            sim: self.sim.with_player_body(model),
             ..self
         }
     }
 
     /// This mode with every enemy drawn as `model`; see [`SearchlightSim::with_enemy_body`].
     #[must_use]
-    pub fn with_enemy_body(self, model: Arc<moho_level::Model>, gaits: Gaits) -> Self {
+    pub fn with_enemy_body(self, model: Arc<moho_level::Model>) -> Self {
         Self {
-            sim: self.sim.with_enemy_body(model, gaits),
+            sim: self.sim.with_enemy_body(model),
             ..self
         }
     }

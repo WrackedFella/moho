@@ -889,28 +889,37 @@ struct Spawns {
     bounds: FlightBounds,
     /// The body the player holds the rifle with, which starts its idle clip on every assemble.
     player_model: Option<Arc<moho_level::Model>>,
-    /// The stride speeds of the player body's gait clips, kept so a restart need not measure them.
-    player_gaits: Option<Gaits>,
     /// The body every enemy is drawn as, whose idle clip starts on every spawn.
     enemy_model: Option<Arc<moho_level::Model>>,
-    /// The stride speeds of the enemy body's gait clips.
+    /// The stride speeds of the enemy body's gait clips, measured once with it.
     enemy_gaits: Option<Gaits>,
 }
 
 impl PlayerBody {
     /// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it
-    /// has; `gaits` are the stride speeds measured on it.
+    /// has.
     ///
     /// # Panics
-    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
-    fn new(model: Arc<moho_level::Model>, gaits: Gaits) -> Self {
+    /// When `model` lacks `rifle_idle` or has no stride to measure in `rifle_walk`;
+    /// [`crate::body::check`] refuses such a body at launch.
+    fn new(model: Arc<moho_level::Model>) -> Self {
         let animator = crate::fp_body::idle_animator(&model);
+        let gaits = measured_gaits(&model);
         Self {
             model,
             animator,
             gaits,
         }
     }
+}
+
+/// The stride speeds of `model`'s gait clips.
+///
+/// # Panics
+/// When `rifle_walk` has no stride to measure; [`crate::body::check`] refuses such a body.
+fn measured_gaits(model: &moho_level::Model) -> Gaits {
+    crate::body::gaits(model)
+        .unwrap_or_else(|error| panic!("the body was checked for its strides: {error}"))
 }
 
 /// `body` as a target has it: targets are never asked to lie down, so they have no prone stature.
@@ -1028,7 +1037,6 @@ impl SearchlightSim {
                 FLIGHT_MARGIN,
             ),
             player_model: None,
-            player_gaits: None,
             enemy_model: None,
             enemy_gaits: None,
         };
@@ -1069,11 +1077,7 @@ impl SearchlightSim {
         }
         // Index the new hit volumes so the first tick's rays can strike them.
         world.step(SETTLE_DT);
-        let held_body = spawns
-            .player_model
-            .clone()
-            .zip(spawns.player_gaits)
-            .map(|(model, gaits)| PlayerBody::new(model, gaits));
+        let held_body = spawns.player_model.clone().map(PlayerBody::new);
         let mut sim = Self {
             world,
             player,
@@ -1140,30 +1144,29 @@ impl SearchlightSim {
     }
 
     /// This sim with the player holding the rifle in `model`, a rigged humanoid with the clips
-    /// `rifle_idle` and `rifle_walk`, whose measured stride speeds are `gaits` (from
-    /// [`crate::body::check`]). Without one the sim has no player pose. A restart keeps it.
+    /// `rifle_idle` and `rifle_walk`. Without one the sim has no player pose. A restart keeps it.
     ///
     /// The body starts `rifle_idle` looping, its aim chain on the spine bones it has.
     ///
     /// # Panics
-    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+    /// When `model` lacks `rifle_idle`, or lacks `rifle_walk` on the first tick that walks;
+    /// [`crate::body::check`] refuses such a body at launch.
     #[must_use]
-    pub fn with_player_body(mut self, model: Arc<moho_level::Model>, gaits: Gaits) -> Self {
+    pub fn with_player_body(mut self, model: Arc<moho_level::Model>) -> Self {
         self.origin.0.player_model = Some(Arc::clone(&model));
-        self.origin.0.player_gaits = Some(gaits);
-        self.held_body = Some(PlayerBody::new(model, gaits));
+        self.held_body = Some(PlayerBody::new(model));
         self
     }
 
     /// This sim with every enemy, now and from a spawn or restart on, drawn as `model`, a rigged
-    /// humanoid with the clips `rifle_idle`, `rifle_walk` and `death`, whose measured stride speeds
-    /// are `gaits` (from [`crate::body::check`]).
+    /// humanoid with the clips `rifle_idle`, `rifle_walk` and `death`.
     ///
     /// # Panics
-    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
+    /// When `model` lacks `rifle_idle` or has no stride to measure in `rifle_walk`;
+    /// [`crate::body::check`] refuses such a body at launch.
     #[must_use]
-    pub fn with_enemy_body(mut self, model: Arc<moho_level::Model>, gaits: Gaits) -> Self {
-        self.origin.0.enemy_gaits = Some(gaits);
+    pub fn with_enemy_body(mut self, model: Arc<moho_level::Model>) -> Self {
+        self.origin.0.enemy_gaits = Some(measured_gaits(&model));
         self.origin.0.enemy_model = Some(Arc::clone(&model));
         for (index, target) in self.targets.iter_mut().enumerate() {
             if target.enemy.is_some() {
@@ -3089,7 +3092,6 @@ impl SearchlightSim {
             nav: Arc::clone(&arena.nav),
             bounds: arena.flight_bounds(),
             player_model: None,
-            player_gaits: None,
             enemy_model: None,
             enemy_gaits: None,
         };
@@ -9602,10 +9604,7 @@ mod tests {
 
     fn held_sim() -> (SearchlightSim, Arc<moho_level::Model>) {
         let model = held_model();
-        let sim = arena_sim(rifle_with(5), vec![]).with_player_body(
-            Arc::clone(&model),
-            crate::test_support::measured_gaits(&model),
-        );
+        let sim = arena_sim(rifle_with(5), vec![]).with_player_body(Arc::clone(&model));
         (sim, model)
     }
 
@@ -9639,10 +9638,8 @@ mod tests {
         let model = held_model();
         let mut config = test_config(rifle_with(5), vec![]);
         config.move_settings.max_speed = 2.0;
-        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config).with_player_body(
-            Arc::clone(&model),
-            crate::test_support::measured_gaits(&model),
-        );
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
+            .with_player_body(Arc::clone(&model));
 
         sim.tick(&idle(), DT);
 
@@ -9684,9 +9681,7 @@ mod tests {
     }
 
     fn paced_sim_with(model: Arc<moho_level::Model>) -> SearchlightSim {
-        let gaits = crate::test_support::measured_gaits(&model);
-        SearchlightSim::new(long_floor(), Vec3::ZERO, &[], paced_config())
-            .with_player_body(model, gaits)
+        SearchlightSim::new(long_floor(), Vec3::ZERO, &[], paced_config()).with_player_body(model)
     }
 
     fn paced_sim() -> (SearchlightSim, Arc<moho_level::Model>) {
@@ -9858,14 +9853,8 @@ mod tests {
             &[Vec3::new(13.0, 0.0, 4.0)],
         );
         let mut sim = SearchlightSim::start(arena, config)
-            .with_player_body(
-                Arc::clone(&player_model),
-                crate::test_support::measured_gaits(&player_model),
-            )
-            .with_enemy_body(
-                Arc::clone(&enemy_model),
-                crate::test_support::measured_gaits(&enemy_model),
-            );
+            .with_player_body(Arc::clone(&player_model))
+            .with_enemy_body(Arc::clone(&enemy_model));
 
         hold(&mut sim, &walk_forward(), 120);
 
@@ -21753,8 +21742,7 @@ mod kick_tests {
             moho_level::load_model(&crate::assets_root().join(crate::body::PLAYER_BODY))
                 .expect("the placeholder player body loads"),
         );
-        let gaits = crate::test_support::measured_gaits(&model);
-        let mut sim = sim_with(config()).with_player_body(model, gaits);
+        let mut sim = sim_with(config()).with_player_body(model);
         idle(&mut sim, 5);
         let aimed = turn(&mut sim, 0.3);
         let held = command(true, 0.0);
@@ -23462,10 +23450,7 @@ mod enemy_body_tests {
 
     fn with_body(arena: Arc<Arena>, config: SimConfig) -> (SearchlightSim, Arc<moho_level::Model>) {
         let model = enemy_body_model();
-        let sim = SearchlightSim::start(arena, config).with_enemy_body(
-            Arc::clone(&model),
-            crate::test_support::measured_gaits(&model),
-        );
+        let sim = SearchlightSim::start(arena, config).with_enemy_body(Arc::clone(&model));
         (sim, model)
     }
 
@@ -23814,10 +23799,8 @@ mod enemy_body_tests {
     fn enemies_spawned_after_the_body_was_set_start_idle_at_their_phase() {
         let model = enemy_body_model();
         let arena = row_arena();
-        let mut sim = SearchlightSim::with_start(arena, unaware(), Start::Empty).with_enemy_body(
-            Arc::clone(&model),
-            crate::test_support::measured_gaits(&model),
-        );
+        let mut sim = SearchlightSim::with_start(arena, unaware(), Start::Empty)
+            .with_enemy_body(Arc::clone(&model));
         let duration = idle_duration(&model);
 
         sim.spawn_enemy(1, Grade::default())
@@ -23962,10 +23945,7 @@ mod enemy_body_tests {
     fn enemies_spawned_after_a_kill_resolve_by_their_own_index_and_a_dead_index_has_none() {
         let model = enemy_body_model();
         let mut sim = SearchlightSim::with_start(row_arena(), unaware(), Start::Empty)
-            .with_enemy_body(
-                Arc::clone(&model),
-                crate::test_support::measured_gaits(&model),
-            );
+            .with_enemy_body(Arc::clone(&model));
         let duration = idle_duration(&model);
         sim.spawn_enemy(0, Grade::default())
             .expect("marker 0 is free");

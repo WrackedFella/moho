@@ -51,11 +51,6 @@ pub(crate) fn model_without_clip(name: &str, clips: &[&str]) -> moho_level::Mode
     moho_level::load_model(&path).expect("the edited body loads")
 }
 
-/// The stride speeds of `model`, measured as [`crate::body::check`] does at load.
-pub(crate) fn measured_gaits(model: &moho_level::Model) -> searchlight_rules::prelude::Gaits {
-    crate::body::gaits(model).expect("the body's strides are measured")
-}
-
 /// The asset roots every test uses: the committed placeholders alone, never a named folder.
 pub(crate) fn placeholder_assets() -> AssetRoots {
     AssetRoots::placeholders(&assets_root()).expect("the committed placeholder folder exists")

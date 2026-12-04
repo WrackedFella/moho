@@ -462,15 +462,15 @@ pub enum BobFault {
 /// # Errors
 /// The first [`BobFault`], naming the tick and the bone.
 ///
-/// `gaits` are the stride speeds [`crate::body::check`] measured on `model`.
-///
 /// # Panics
 /// When `model` lacks `rifle_idle`, `rifle_walk` or a humanoid bone; run [`crate::body::check`]
 /// on it first.
-pub fn bob_check(model: &Model, gaits: &Gaits, run: &BobRun) -> Result<(), BobFault> {
+pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
     let dt = 1.0 / TICK_HZ as f32;
     let full_bob = HeadBobLevel::new(HeadBobLevel::MAX).expect("100 % is a head bob level");
     let mut animator = idle_animator(model);
+    let gaits = crate::body::gaits(model)
+        .unwrap_or_else(|error| panic!("the body was checked for its strides: {error}"));
     let mut bob = Bob::REST;
     let mut lean = Lean::default();
     let mut palette = Vec::new();
@@ -485,7 +485,7 @@ pub fn bob_check(model: &Model, gaits: &Gaits, run: &BobRun) -> Result<(), BobFa
             };
             speed += (target - speed).clamp(-BOB_ACCELERATION * dt, BOB_ACCELERATION * dt);
             animator.advance(model, dt);
-            play_for_speed(model, &mut animator, speed, gaits, &run.held);
+            play_for_speed(model, &mut animator, speed, &gaits, &run.held);
             bob = bob.step(true, speed, SHIPPED_JOG_SPEED, dt);
             lean = lean.step(stretch.lean, LeanReach::FULL, dt, &run.lean);
             let drawn = Drawn {
@@ -2280,9 +2280,7 @@ mod tests {
     fn bob_check_passes_on_the_placeholder_body() {
         let model = load(PLAYER_BODY);
 
-        let gaits = crate::test_support::measured_gaits(&model);
-
-        let result = bob_check(&model, &gaits, &BobRun::shipped());
+        let result = bob_check(&model, &BobRun::shipped());
 
         assert_eq!(result, Ok(()));
     }
@@ -2296,9 +2294,7 @@ mod tests {
             ..BobRun::shipped()
         };
 
-        let gaits = crate::test_support::measured_gaits(&model);
-
-        let result = bob_check(&model, &gaits, &run);
+        let result = bob_check(&model, &run);
 
         let Err(BobFault::TooClose {
             tick,
@@ -2446,7 +2442,7 @@ mod tests {
     }
 
     fn result_message(model: &Model, run: &BobRun) -> String {
-        bob_check(model, &crate::test_support::measured_gaits(model), run)
+        bob_check(model, run)
             .expect_err("the check fails")
             .to_string()
     }
@@ -2507,9 +2503,7 @@ mod tests {
     fn assert_stretch_names(bone: &str) {
         let model = body_with_walk_pulling(bone);
 
-        let gaits = crate::test_support::measured_gaits(&model);
-
-        let result = bob_check(&model, &gaits, &BobRun::shipped());
+        let result = bob_check(&model, &BobRun::shipped());
 
         let Err(BobFault::Stretched {
             tick,
