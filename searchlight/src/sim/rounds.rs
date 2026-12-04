@@ -1,5 +1,8 @@
 //! The player's rounds: leaving the muzzle, flying, striking and landing hits.
 
+#[cfg(test)]
+mod pinned_behaviour_tests;
+
 use glam::Vec3;
 use moho_core::rng::SimRng;
 use searchlight_rules::prelude::*;

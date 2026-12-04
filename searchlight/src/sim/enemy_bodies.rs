@@ -1,5 +1,8 @@
 //! The clips the enemies and the bodies they leave are drawn with.
 
+#[cfg(test)]
+mod enemy_body_tests;
+
 use std::sync::Arc;
 
 use moho_level::anim::{Animator, ClipPlayer, Playback};

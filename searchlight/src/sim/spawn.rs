@@ -1,6 +1,9 @@
 //! Where a sim's characters start and where more enemies can be added: spawn markers, groups
 //! and the formation they stand in.
 
+#[cfg(test)]
+mod group_tests;
+
 use std::sync::Arc;
 
 use glam::{Vec2, Vec3};

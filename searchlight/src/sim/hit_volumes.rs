@@ -1,5 +1,8 @@
 //! The hit volumes of the player and the dummies: their boxes, posed and leaned.
 
+#[cfg(test)]
+mod cooldown_tests;
+
 use glam::{Quat, Vec3};
 use moho_physics::{CharacterBody, HitVolume};
 use searchlight_rules::prelude::*;

@@ -1,5 +1,14 @@
 //! The enemies and dummies: their state, perception and movement, firing, deaths and lifts.
 
+#[cfg(test)]
+mod enemy_tests;
+#[cfg(test)]
+mod god_mode_tests;
+#[cfg(test)]
+mod grade_tests;
+#[cfg(test)]
+mod leader_lift_tests;
+
 use glam::Vec3;
 use moho_level::anim::Animator;
 use moho_physics::{

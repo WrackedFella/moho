@@ -1,6 +1,15 @@
 //! The weapon in the player's hands: the trigger, reloads, switching, the muzzle and the spread
 //! a shot leaves in.
 
+#[cfg(test)]
+mod kick_tests;
+#[cfg(test)]
+mod muzzle_tests;
+#[cfg(test)]
+mod player_spread_tests;
+#[cfg(test)]
+mod rapid_fire_tests;
+
 use glam::Vec3;
 use moho_core::sim_math::sin_cos;
 use moho_physics::first_person_view;
