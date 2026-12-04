@@ -422,6 +422,19 @@ run-record-test:
     [[ -z "$(scripts/run-record.sh limit-reset "$f/execution.json")" ]] \
         || { echo "run-record: a run that was not cut off has no reset time"; exit 1; }
     diff "$f/digest.md" <(cat "$f/records.jsonl" <(scripts/run-record.sh record "$f/execution-limit.json") | scripts/run-record.sh digest)
+    # Jobs other than orchestrate tag their record with `job` and `pr`; a record without a tag
+    # keeps the orchestrate shape.
+    tagged=$(JOB=ci-fix PR=12 HEAD_SHA=abc DEVFLOW_SHA=x RUN_URL= scripts/run-record.sh record "$f/execution.json")
+    jq -e '.job == "ci-fix" and .pr == 12 and .issue == null' <<<"$tagged" >/dev/null \
+        || { echo "run-record: JOB and PR must tag the record"; exit 1; }
+    scripts/run-record.sh record "$f/execution.json" | jq -e 'has("job") or has("pr") | not' >/dev/null \
+        || { echo "run-record: an untagged record must carry neither job nor pr"; exit 1; }
+    scripts/run-record.sh table <<<"$tagged" | grep -q '^#### Run record: ci-fix PR #12,' \
+        || { echo "run-record: a tagged table must name the job and PR"; exit 1; }
+    cat "$f/records.jsonl" <(echo "$tagged") | scripts/run-record.sh digest | grep -q '^### ci-fix, unknown: 1 runs' \
+        || { echo "run-record: the digest must group by job"; exit 1; }
+    EXECUTION_FILE="$f/execution.json" JOB=respond PR=3 scripts/run-record.sh emit | grep -q '^RUN-RECORD {.*"job":"respond"' \
+        || { echo "run-record: emit must print a RUN-RECORD line"; exit 1; }
     echo "run-record: OK"
 
 # Platform-transcendental check on the engine sim files in scripts/sim-math.txt, plus
