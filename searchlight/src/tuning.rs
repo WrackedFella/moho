@@ -103,6 +103,8 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     up_limit: 45.0_f32.to_radians(),
     down_limit: 45.0_f32.to_radians(),
     eye_ahead: 0.10,
+    crouch_lift: 0.0,
+    prone_lift: 0.02,
 };
 
 /// The player's attribute sheet as `content/player.toml` ships it, for a config built with no
