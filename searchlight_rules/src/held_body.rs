@@ -86,7 +86,9 @@ pub struct GaitPlay {
 ///
 /// Below `tuning.walk_from` (and for a NaN speed) the body idles at rate 1. Above it the bands are
 /// the walk and each gait clip `gaits` has, slowest first. A band ends at the geometric mean of
-/// its stride speed and the next band's, so a speed in a band plays its clip within the stretch.
+/// its stride speed and the next band's, so for strides in order and no more than stretch² apart
+/// a speed in a band plays its clip within the stretch (else the rate is clamped and the feet
+/// slide).
 /// The body keeps `previous` until the speed is `tuning.band_margin` past the edge it would leave
 /// by, so a speed wavering on an edge keeps one clip. A gait clip plays at the speed over its
 /// stride speed, within `[1 / stretch, stretch]`.
