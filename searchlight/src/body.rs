@@ -1164,10 +1164,10 @@ mod tests {
         }
     }
 
-    /// Ways to leave a clip's planted foot with no usable backward speed: standing still, moving
-    /// forward, and creeping back far under the 0.05 m/s floor.
     type Edit = Box<dyn Fn(&mut Gltf)>;
 
+    /// Ways to leave a clip's planted foot with no usable backward speed: standing still, moving
+    /// forward, and creeping back far under the 0.05 m/s floor.
     fn unusable_strides(clip: &'static str) -> [(&'static str, Edit); 3] {
         [
             (
