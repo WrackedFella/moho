@@ -222,6 +222,11 @@ eval-score-test:
         got=0; scripts/eval-score.sh paused < "$p" || got=1
         [ "$got" = "$want" ] || { echo "eval-score paused: $p gave $got, want $want"; exit 1; }
     done
+    # A workspace-sized test list must not hit the argument limit (it did as `jq --arg`).
+    d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+    seq 1 400000 | sed 's/^/test_name_/' > "$d/listed"
+    printf 'test_name_7\nno_such_test\n' > "$d/names"
+    same <(echo '{"total":2,"present":1,"missing":["no_such_test"]}') <(scripts/eval-score.sh reftest-compare "$d/names" "$d/listed")
     echo "eval-score: OK"
 
 # Self-test of the eval queue's plan: tiers, drafts, sets already run, intent modes, one
