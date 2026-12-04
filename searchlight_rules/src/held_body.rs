@@ -45,19 +45,23 @@ pub struct Gaits {
     run: Option<f32>,
 }
 
-/// A gait stride speed that is not a finite, positive number.
+/// Why a [`Gaits`] table was refused.
 #[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
-#[error("gait stride {stride} is not a finite, positive speed")]
-pub struct InvalidStride {
-    /// The refused stride speed.
-    pub stride: f32,
+#[non_exhaustive]
+pub enum GaitsError {
+    /// A stride speed that is not a finite, positive number.
+    #[error("gait stride {stride} is not a finite, positive speed")]
+    InvalidStride {
+        /// The refused stride speed.
+        stride: f32,
+    },
 }
 
-fn valid_stride(stride: f32) -> Result<f32, InvalidStride> {
+fn valid_stride(stride: f32) -> Result<f32, GaitsError> {
     if stride.is_finite() && stride > 0.0 {
         Ok(stride)
     } else {
-        Err(InvalidStride { stride })
+        Err(GaitsError::InvalidStride { stride })
     }
 }
 
@@ -67,13 +71,13 @@ impl Gaits {
     ///
     /// # Errors
     ///
-    /// [`InvalidStride`] for the first stride that is not finite and positive.
+    /// [`GaitsError::InvalidStride`] for the first stride that is not finite and positive.
     pub fn new(
         walk: f32,
         jog_slow: Option<f32>,
         jog: Option<f32>,
         run: Option<f32>,
-    ) -> Result<Self, InvalidStride> {
+    ) -> Result<Self, GaitsError> {
         Ok(Self {
             walk: valid_stride(walk)?,
             jog_slow: jog_slow.map(valid_stride).transpose()?,
@@ -580,7 +584,7 @@ mod tests {
     #[test]
     fn gaits_new_bad_walk_stride_is_refused() {
         for bad in BAD_STRIDES {
-            let result: Result<Gaits, InvalidStride> =
+            let result: Result<Gaits, GaitsError> =
                 Gaits::new(bad, Some(3.75), Some(6.0), Some(8.0));
 
             assert!(result.is_err(), "walk {bad} was accepted");
@@ -590,7 +594,7 @@ mod tests {
     #[test]
     fn gaits_new_bad_jog_slow_stride_is_refused() {
         for bad in BAD_STRIDES {
-            let result: Result<Gaits, InvalidStride> =
+            let result: Result<Gaits, GaitsError> =
                 Gaits::new(1.9, Some(bad), Some(6.0), Some(8.0));
 
             assert!(result.is_err(), "jog_slow {bad} was accepted");
@@ -600,7 +604,7 @@ mod tests {
     #[test]
     fn gaits_new_bad_jog_stride_is_refused() {
         for bad in BAD_STRIDES {
-            let result: Result<Gaits, InvalidStride> =
+            let result: Result<Gaits, GaitsError> =
                 Gaits::new(1.9, Some(3.75), Some(bad), Some(8.0));
 
             assert!(result.is_err(), "jog {bad} was accepted");
@@ -610,7 +614,7 @@ mod tests {
     #[test]
     fn gaits_new_bad_run_stride_is_refused() {
         for bad in BAD_STRIDES {
-            let result: Result<Gaits, InvalidStride> =
+            let result: Result<Gaits, GaitsError> =
                 Gaits::new(1.9, Some(3.75), Some(6.0), Some(bad));
 
             assert!(result.is_err(), "run {bad} was accepted");
@@ -620,7 +624,7 @@ mod tests {
     #[test]
     fn gaits_new_bad_stride_on_walk_only_body_is_refused() {
         for bad in BAD_STRIDES {
-            let result: Result<Gaits, InvalidStride> = Gaits::new(bad, None, None, None);
+            let result: Result<Gaits, GaitsError> = Gaits::new(bad, None, None, None);
 
             assert!(result.is_err(), "walk {bad} was accepted");
         }
