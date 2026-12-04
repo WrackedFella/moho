@@ -1,6 +1,11 @@
 //! Looting: what the player looks at to use, the bodies enemies leave, and searching and opening
 //! them.
 
+#[cfg(test)]
+mod body_tests;
+#[cfg(test)]
+mod control_tests;
+
 use std::collections::BTreeMap;
 
 use glam::Vec3;

@@ -2,6 +2,8 @@
 //! a shot leaves in.
 
 #[cfg(test)]
+mod armed_tests;
+#[cfg(test)]
 mod kick_tests;
 #[cfg(test)]
 mod muzzle_tests;
@@ -9,6 +11,10 @@ mod muzzle_tests;
 mod player_spread_tests;
 #[cfg(test)]
 mod rapid_fire_tests;
+#[cfg(test)]
+mod stance_spread_tests;
+#[cfg(test)]
+mod trigger_tests;
 
 use glam::Vec3;
 use moho_core::sim_math::sin_cos;

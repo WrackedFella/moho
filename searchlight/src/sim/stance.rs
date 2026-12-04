@@ -1,6 +1,19 @@
 //! The player's stance and lean: the keys that choose a stance, the stance legs, and how far a
 //! lean may go beside a wall.
 
+#[cfg(test)]
+mod crouch_tests;
+#[cfg(test)]
+mod lean_corner_tests;
+#[cfg(test)]
+mod lean_tests;
+#[cfg(test)]
+mod posed_tests;
+#[cfg(test)]
+mod prone_tests;
+#[cfg(test)]
+mod stance_lean_tests;
+
 use glam::{Quat, Vec3};
 use moho_core::sim_math::sin_cos;
 use moho_physics::{CharacterCommand, CharacterState};

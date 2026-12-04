@@ -1,6 +1,8 @@
 //! The hit volumes of the player and the dummies: their boxes, posed and leaned.
 
 #[cfg(test)]
+mod body_volume_tests;
+#[cfg(test)]
 mod cooldown_tests;
 
 use glam::{Quat, Vec3};

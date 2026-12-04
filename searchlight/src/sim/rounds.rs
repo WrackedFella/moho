@@ -1,6 +1,8 @@
 //! The player's rounds: leaving the muzzle, flying, striking and landing hits.
 
 #[cfg(test)]
+mod flight_tests;
+#[cfg(test)]
 mod pinned_behaviour_tests;
 
 use glam::Vec3;

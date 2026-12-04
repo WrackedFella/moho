@@ -3,6 +3,8 @@
 
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod wave_tests;
 
 use std::sync::Arc;
 

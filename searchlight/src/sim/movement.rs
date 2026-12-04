@@ -1,5 +1,8 @@
 //! The player's movement: speed, stamina and sprint, and where the eye is.
 
+#[cfg(test)]
+mod load_tests;
+
 use glam::Vec3;
 use moho_physics::CharacterCommand;
 use searchlight_rules::Stance as Posture;

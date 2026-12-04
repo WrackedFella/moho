@@ -1,6 +1,13 @@
 //! What the player carries: the loadout, wearing and moving items, loading magazines, and the
 //! load and stats that come of it.
 
+#[cfg(test)]
+mod gear_tests;
+#[cfg(test)]
+mod giving_tests;
+#[cfg(test)]
+mod loading_tests;
+
 use std::collections::BTreeMap;
 
 use searchlight_rules::prelude::*;

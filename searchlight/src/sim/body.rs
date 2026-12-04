@@ -1,5 +1,8 @@
 //! The body the player holds the rifle with: its clips and pose.
 
+#[cfg(test)]
+mod held_pose_tests;
+
 use std::sync::Arc;
 
 use moho_level::anim::{Animator, Pose};
