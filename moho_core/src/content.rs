@@ -427,12 +427,29 @@ mod tests {
     #[test]
     fn a_kind_no_root_defines_lists_nothing() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("items.toml"),
+            "[thing]\ncount = 1\nname = \"x\"\n",
+        )
+        .unwrap();
         let roots = ContentRoots::base(dir.path()).unwrap();
         let definitions = load_kind::<Thing>(&roots, "weapons").unwrap();
 
         let listed: Vec<(&str, &Thing)> = definitions.iter().collect();
 
         assert!(listed.is_empty(), "{listed:?}");
+    }
+
+    #[test]
+    fn ids_are_listed_in_byte_order_not_numeric_order() {
+        let (_dir, roots) = base_with(
+            "[mag_2]\ncount = 2\nname = \"a\"\n\n[mag_10]\ncount = 10\nname = \"b\"\n\n[Mag_3]\ncount = 3\nname = \"c\"\n",
+        );
+        let definitions = load_kind::<Thing>(&roots, "weapons").unwrap();
+
+        let ids: Vec<&str> = definitions.iter().map(|(id, _)| id).collect();
+
+        assert_eq!(ids, vec!["Mag_3", "mag_10", "mag_2"]);
     }
 
     #[test]
