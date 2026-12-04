@@ -17,17 +17,34 @@ pub struct Join {
 
 /// Where the streak's head goes this frame, or `None` to draw no streak.
 ///
-/// `path` is where the round is, `heading` its unit direction, `muzzle` this frame's drawn
-/// muzzle, `ended` whether the round has stopped and `length` the streak's length.
+/// `path` is where the round is, `heading` its direction, `muzzle` this frame's drawn muzzle,
+/// `ended` whether the round has stopped and `length` the streak's length.
+///
+/// The gap between the round's launch point and the drawn muzzle fades out over
+/// [`JOIN_LENGTH`] metres of flight, so beyond it the head is exactly `path`. While the head
+/// would be less than `length` ahead of `muzzle` along `heading`, it is held at `length` ahead,
+/// so the streak's back end sits on the muzzle and never behind it; a round that has `ended`
+/// in that state draws nothing. Every point of the streak is within the gap's length of the
+/// round's path line.
 pub fn streak_head(
-    _join: &Join,
+    join: &Join,
     path: Vec3,
-    _heading: Vec3,
-    _muzzle: Vec3,
-    _ended: bool,
-    _length: f32,
+    heading: Vec3,
+    muzzle: Vec3,
+    ended: bool,
+    length: f32,
 ) -> Option<Vec3> {
-    Some(path)
+    let heading = heading.normalize_or_zero();
+    let flown = (path - join.launch).dot(heading);
+    let faded = 1.0 - (flown / JOIN_LENGTH).clamp(0.0, 1.0);
+    let head = path + join.gap * faded;
+    if (head - muzzle).dot(heading) >= length {
+        return Some(head);
+    }
+    if ended {
+        return None;
+    }
+    Some(muzzle + heading * length)
 }
 
 #[cfg(test)]

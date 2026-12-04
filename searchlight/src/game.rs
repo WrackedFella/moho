@@ -64,6 +64,7 @@ use crate::sim::{
     standing_floor,
 };
 use crate::tag::SurfaceTag;
+use crate::tracer::{Join, streak_head};
 use crate::tuning::{CHECK_SHOW_TICKS, SHIPPED_BODY, STRIP_FADE_TICKS};
 use crate::{TICK_HZ, hud};
 
@@ -677,6 +678,11 @@ struct Stage {
     impact_roll: f32,
     /// The streak drawn for each round, by the sim's round id.
     tracers: BTreeMap<u32, EffectHandle>,
+    /// Where each traced round was first seen, by the sim's round id: its launch point.
+    launches: BTreeMap<u32, Vec3>,
+    /// How each round's streak joins the drawn muzzle to its path, by the sim's round id, fixed
+    /// on the round's first drawn frame.
+    joins: BTreeMap<u32, Join>,
     /// The traces of the ticks since the last frame, or of the last tick if a frame has drawn
     /// them.
     traces: Vec<RoundTrace>,
@@ -734,6 +740,7 @@ impl Stage {
             self.traces.clear();
         }
         for trace in traces {
+            self.launches.entry(trace.id).or_insert(trace.from);
             match self.traces.iter_mut().find(|held| held.id == trace.id) {
                 Some(held) => *held = *trace,
                 None => self.traces.push(*trace),
@@ -747,6 +754,8 @@ impl Stage {
         for handle in std::mem::take(&mut self.tracers).into_values() {
             effects.end(handle);
         }
+        self.launches.clear();
+        self.joins.clear();
         self.traces.clear();
         self.traces_shown = false;
     }
@@ -754,22 +763,48 @@ impl Stage {
     /// Draws one streak per absorbed trace, placed `alpha` of the way along its step, and ends
     /// the streak of each round that stopped or is no longer traced. An ended trace stays held
     /// until the next tick, so its streak is kept, ended, until it goes.
-    fn show_tracers(&mut self, alpha: f32) {
+    ///
+    /// `muzzle` is this frame's drawn muzzle, or `None` with no held body, when each round's
+    /// launch point stands in for it. A streak's back end stays on the muzzle (see
+    /// [`streak_head`]); a round that stopped within a streak of it draws none.
+    fn show_tracers(&mut self, alpha: f32, muzzle: Option<Vec3>) {
         let style = tracer_style(self.tracer_material);
         let effects = self.scene.effects_mut();
         let traces = &self.traces;
         self.traces_shown = true;
         for trace in traces {
-            let handle = *self
-                .tracers
-                .entry(trace.id)
-                .or_insert_with(|| effects.begin_streak(style));
+            let launch = self.launches.get(&trace.id).copied().unwrap_or(trace.from);
+            let join = *self.joins.entry(trace.id).or_insert_with(|| Join {
+                launch,
+                gap: muzzle.map_or(Vec3::ZERO, |drawn| drawn - launch),
+            });
             let at = if trace.ended {
                 trace.to
             } else {
                 trace.from.lerp(trace.to, alpha)
             };
-            effects.place_streak(handle, at, trace.heading);
+            let head = streak_head(
+                &join,
+                at,
+                trace.heading,
+                muzzle.unwrap_or(launch),
+                trace.ended,
+                TRACER_LENGTH,
+            );
+            let handle = match head {
+                Some(head) => {
+                    let handle = *self
+                        .tracers
+                        .entry(trace.id)
+                        .or_insert_with(|| effects.begin_streak(style));
+                    effects.place_streak(handle, head, trace.heading);
+                    handle
+                }
+                None => match self.tracers.get(&trace.id) {
+                    Some(handle) => *handle,
+                    None => continue,
+                },
+            };
             if trace.ended {
                 effects.end(handle);
             }
@@ -781,6 +816,9 @@ impl Stage {
             }
             traced
         });
+        let traced = |id: &u32| traces.iter().any(|trace| trace.id == *id);
+        self.launches.retain(|id, _| traced(id));
+        self.joins.retain(|id, _| traced(id));
     }
 
     fn new() -> Self {
@@ -799,6 +837,8 @@ impl Stage {
             impact_material,
             impact_roll: 0.0,
             tracers: BTreeMap::new(),
+            launches: BTreeMap::new(),
+            joins: BTreeMap::new(),
             traces: Vec::new(),
             traces_shown: false,
             body: SHIPPED_BODY,
@@ -893,27 +933,43 @@ impl Stage {
         StagedModel { model, meshes }
     }
 
-    /// Places the player's body as this frame draws it from `drawn`, skinned meshes with their
-    /// palette, and the rifle in its hand with the magazine in it. Nothing without a held body
-    /// or a sim posing one. While the player is not settled standing the body is not drawn (the
+    /// Places the player's body as `pose` (from [`Stage::held_pose`]) draws it, skinned meshes
+    /// with their palette, and the rifle in its hand with the magazine in it. Nothing without a
+    /// held body. While the player is not settled standing the body is not drawn (the
     /// standing body would show its inside), but the rifle and magazine still are: the pose is
     /// pinned to the eye, so the standing hold keeps them where the view expects them.
-    fn place_held_body(&mut self, sim: &SearchlightSim, drawn: &Drawn) {
-        let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
+    fn place_held_body(&mut self, sim: &SearchlightSim, pose: &FramePose) {
+        let Some(held) = &mut self.held else {
             return;
         };
-        let pose = frame_pose(
+        let world = self.scene.world_meshes_mut();
+        if sim.is_standing() {
+            place_skinned_body(&held.body, pose, &mut held.palette, world);
+        }
+        held.place_rifle_and_magazine(&held.body.model, pose, world, None);
+    }
+
+    /// The pose of the player's body as this frame draws it from `drawn`. Nothing without a held
+    /// body or a sim posing one.
+    fn held_pose(&self, sim: &SearchlightSim, drawn: &Drawn) -> Option<FramePose> {
+        let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
+        Some(frame_pose(
             &held.body.model,
             animator,
             drawn,
             sim.held_body_tuning(),
             &sim.lean_view_tuning(),
-        );
-        let world = self.scene.world_meshes_mut();
-        if sim.is_standing() {
-            place_skinned_body(&held.body, &pose, &mut held.palette, world);
-        }
-        held.place_rifle_and_magazine(&held.body.model, &pose, world, None);
+        ))
+    }
+
+    /// Where the rifle's muzzle is drawn in `pose`, or `None` for a held body without a rifle
+    /// muzzle, which the tracers then treat as no held body.
+    fn drawn_muzzle(&self, pose: &FramePose) -> Option<Vec3> {
+        let held = self.held.as_ref()?;
+        let rifle = rifle_transform(&held.body.model, pose, &held.rifle.model)
+            .expect("with_held_body checked the body's hold and the rifle's grip");
+        let muzzle = held.rifle.model.node("muzzle")?.rest;
+        Some((rifle * muzzle).translation.into())
     }
 
     /// Places the player's full body for the observer view: the sim's player animator pitched and
@@ -2869,7 +2925,11 @@ impl Game for SearchlightGame {
         self.stage.sync_bodies(self.mode.sim());
         self.stage
             .sync_hit_volumes(self.mode.sim(), self.hit_volumes);
-        self.stage.show_tracers(alpha);
+        let held_pose = self.stage.held_pose(self.mode.sim(), &drawn);
+        let muzzle = held_pose
+            .as_ref()
+            .and_then(|pose| self.stage.drawn_muzzle(pose));
+        self.stage.show_tracers(alpha, muzzle);
         self.stage.scene.effects_mut().advance(ctx.frame_dt);
         if let Some(renderer) = ctx.renderer() {
             let sim = self.mode.sim();
@@ -2890,7 +2950,9 @@ impl Game for SearchlightGame {
                 let behind = view * Mat4::from_translation(drawn.eye - orbit.eye);
                 self.stage.draw_at(renderer, (behind, orbit.eye), fov);
             } else {
-                self.stage.place_held_body(sim, &drawn);
+                if let Some(pose) = &held_pose {
+                    self.stage.place_held_body(sim, pose);
+                }
                 self.stage.draw_at(renderer, (view, drawn.eye), fov);
             }
         }
