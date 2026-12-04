@@ -45,17 +45,41 @@ pub struct Gaits {
     run: Option<f32>,
 }
 
+/// A gait stride speed that is not a finite, positive number.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[error("gait stride {stride} is not a finite, positive speed")]
+pub struct InvalidStride {
+    /// The refused stride speed.
+    pub stride: f32,
+}
+
+fn valid_stride(stride: f32) -> Result<f32, InvalidStride> {
+    if stride.is_finite() && stride > 0.0 {
+        Ok(stride)
+    } else {
+        Err(InvalidStride { stride })
+    }
+}
+
 impl Gaits {
     /// The stride speeds of the walk, which every body has, and of the optional slower jog, jog
     /// and run.
-    #[must_use]
-    pub fn new(walk: f32, jog_slow: Option<f32>, jog: Option<f32>, run: Option<f32>) -> Self {
-        Self {
-            walk,
-            jog_slow,
-            jog,
-            run,
-        }
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidStride`] for the first stride that is not finite and positive.
+    pub fn new(
+        walk: f32,
+        jog_slow: Option<f32>,
+        jog: Option<f32>,
+        run: Option<f32>,
+    ) -> Result<Self, InvalidStride> {
+        Ok(Self {
+            walk: valid_stride(walk)?,
+            jog_slow: jog_slow.map(valid_stride).transpose()?,
+            jog: jog.map(valid_stride).transpose()?,
+            run: run.map(valid_stride).transpose()?,
+        })
     }
 
     /// The stride speed of `clip`; `None` for idle and for a gait the body has no band for.
@@ -191,12 +215,12 @@ mod tests {
 
     /// A body with only the required walk, strided at 1.9 m/s.
     fn walk_only() -> Gaits {
-        Gaits::new(1.9, None, None, None)
+        Gaits::new(1.9, None, None, None).unwrap()
     }
 
     /// A body with all four gait clips, strided at the speeds the game uses.
     fn all_four() -> Gaits {
-        Gaits::new(1.9, Some(3.75), Some(6.0), Some(8.0))
+        Gaits::new(1.9, Some(3.75), Some(6.0), Some(8.0)).unwrap()
     }
 
     /// Where the speed leaves each band for the next with all four clips: the geometric mean of
@@ -292,8 +316,8 @@ mod tests {
 
     #[test]
     fn a_band_is_picked_from_the_stride_speeds_of_the_clips_the_body_has() {
-        let no_slow_jog = Gaits::new(1.9, None, Some(6.0), Some(8.0));
-        let no_run = Gaits::new(1.9, Some(3.75), Some(6.0), None);
+        let no_slow_jog = Gaits::new(1.9, None, Some(6.0), Some(8.0)).unwrap();
+        let no_run = Gaits::new(1.9, Some(3.75), Some(6.0), None).unwrap();
         let rows = [
             (no_slow_jog, HeldClip::Idle, 3.0, HeldClip::Walk, 3.0 / 1.9),
             (no_slow_jog, HeldClip::Idle, 3.3, HeldClip::Walk, 1.6),
@@ -431,7 +455,7 @@ mod tests {
             previous in any_clip(),
         ) {
             let tuning = starting();
-            let gaits = Gaits::new(walk, jog_slow, jog, run);
+            let gaits = Gaits::new(walk, jog_slow, jog, run).unwrap();
 
             let play = held_clip(speed, previous, &gaits, &tuning);
 
@@ -457,7 +481,8 @@ mod tests {
                 has_slow.then_some(3.75),
                 has_jog.then_some(6.0),
                 has_run.then_some(8.0),
-            );
+            )
+            .unwrap();
 
             let play = held_clip(speed, previous, &gaits, &tuning);
 

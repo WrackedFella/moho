@@ -113,7 +113,8 @@ pub struct UnmeasurableStride {
 pub fn gaits(model: &Model) -> Result<Gaits, UnmeasurableStride> {
     let walk = stride_speed(model, WALK_CLIP).ok_or(UnmeasurableStride { clip: WALK_CLIP })?;
     let [jog_slow, jog, run] = GAIT_CLIPS.map(|clip| stride_speed(model, clip));
-    Ok(Gaits::new(walk, jog_slow, jog, run))
+    // `stride_speed` returns only finite speeds of at least `MIN_STRIDE_SPEED`, so none is refused.
+    Ok(Gaits::new(walk, jog_slow, jog, run).expect("measured strides are finite and positive"))
 }
 
 /// The report lines for the gait clips of one body: those missing first, then the strides.
