@@ -4039,6 +4039,148 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_round_that_then_stops_within_a_streak_of_the_muzzle_leaves_no_live_streak() {
+        let wall = (Vec3::new(-5.0, 0.0, 2.0), Vec3::new(5.0, 4.0, 2.2));
+        let mut game = tracer_game(&[wall], tracer_config());
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut renderer = TracerRenderer::default();
+        tick_with(&mut game, &mut clock, &pull_command());
+        let launch = game.sim().player_eye() + level_muzzle_offset();
+        tracer_frame(&mut game, &mut renderer, 0.5);
+        assert_eq!(
+            tracers_in(&renderer).len(),
+            1,
+            "the round in flight draws its pinned streak"
+        );
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+        let &[trace] = game.sim().round_traces() else {
+            panic!("expected one trace: {:?}", game.sim().round_traces());
+        };
+        assert!(trace.ended, "the round did not hit the wall");
+        assert!(trace.to.distance(launch) < TRACER_LENGTH);
+
+        let most = tracer_frames(&mut game, &mut renderer, FADE_FRAMES);
+
+        assert!(most <= 1, "{most} streaks lived");
+        assert!(tracers_in(&renderer).is_empty(), "a streak is still drawn");
+        assert_eq!(live_tracers(&mut game, &renderer), 0);
+        let marks = drawn_marks(&renderer);
+        let [mark] = marks.as_slice() else {
+            panic!("{} marks on the wall", marks.len());
+        };
+        assert!(column(mark, 3).distance(trace.to) < 0.05);
+    }
+
+    #[test]
+    fn a_round_first_drawn_without_a_muzzle_never_draws_behind_a_later_frames_muzzle() {
+        let launch = Vec3::new(0.0, 1.5, 0.0);
+        let trace = RoundTrace {
+            id: 7,
+            from: launch,
+            to: launch + Vec3::Z * 15.0,
+            heading: Vec3::Z,
+            ended: false,
+        };
+        let mut game = tracer_game(&[], tracer_config());
+        let mut renderer = TracerRenderer::default();
+        let view = (Mat4::IDENTITY, Vec3::ZERO);
+        game.stage.absorb_traces(&[trace]);
+        game.stage.show_tracers(0.0, None);
+        game.stage.draw_at(&mut renderer, view, 60.0);
+        let first = tracers_in(&renderer);
+        let [first] = first.as_slice() else {
+            panic!("{} streaks on the first frame", first.len());
+        };
+        assert!(tracer_back_end(first).distance(launch) < 1e-3);
+        let muzzle = launch + Vec3::new(0.1, -0.2, 0.4);
+
+        for alpha in [0.0, 0.1, 0.2, 0.5] {
+            game.stage.show_tracers(alpha, Some(muzzle));
+            game.stage.draw_at(&mut renderer, view, 60.0);
+
+            let streaks = tracers_in(&renderer);
+            let [streak] = streaks.as_slice() else {
+                panic!("alpha {alpha}: {} streaks", streaks.len());
+            };
+            let behind = (tracer_back_end(streak) - muzzle).dot(Vec3::Z);
+            assert!(
+                behind >= -1e-3,
+                "alpha {alpha}: the streak reaches {} m behind the muzzle",
+                -behind
+            );
+        }
+    }
+
+    #[test]
+    fn each_round_keeps_the_gap_it_had_on_its_own_first_drawn_frame_while_strafing() {
+        let wall = (Vec3::new(-8.0, 0.0, 100.0), Vec3::new(8.0, 4.0, 100.2));
+        let (mut game, models) = observer_game(&[wall]);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let mut renderer = HeldRenderer::default();
+        settle(&mut game, &mut clock);
+        let strafe = SearchlightCommand {
+            movement: moho_physics::CharacterCommand {
+                right: -1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        for _ in 0..30 {
+            tick_with(&mut game, &mut clock, &strafe);
+        }
+        let launch_one = fire_after(&mut game, &mut clock, &mut renderer, &strafe, 0);
+        let muzzle_one = drawn_muzzle_of(&models, &renderer);
+        let [(&id_one, &join_one)] = game.stage.joins.iter().collect::<Vec<_>>()[..] else {
+            panic!("{} joins after the first round", game.stage.joins.len());
+        };
+        assert!(join_one.launch.distance(launch_one) < 1e-4);
+        assert!(join_one.gap.distance(muzzle_one - launch_one) < 1e-3);
+
+        for _ in 0..3 {
+            tick_with(&mut game, &mut clock, &strafe);
+        }
+        let fire = SearchlightCommand {
+            fire: true,
+            ..strafe
+        };
+        tick_with(&mut game, &mut clock, &fire);
+        let launch_two = game
+            .sim()
+            .round_traces()
+            .iter()
+            .find(|trace| trace.id != id_one)
+            .expect("the second round has a trace")
+            .from;
+        held_frame(&mut game, &mut renderer, 0.5);
+        let muzzle_two = drawn_muzzle_of(&models, &renderer);
+
+        assert_eq!(game.stage.joins.len(), 2, "one join a round");
+        assert_eq!(
+            game.stage.joins[&id_one], join_one,
+            "the first round's join moved when the second was drawn"
+        );
+        let (&id_two, &join_two) = game
+            .stage
+            .joins
+            .iter()
+            .find(|(id, _)| **id != id_one)
+            .expect("a second join");
+        assert!(join_two.launch.distance(launch_two) < 1e-4);
+        assert!(
+            join_two.gap.distance(muzzle_two - launch_two) < 1e-3,
+            "the second gap {} is not its own muzzle less its launch {}",
+            join_two.gap,
+            muzzle_two - launch_two
+        );
+        for _ in 0..3 {
+            tick_with(&mut game, &mut clock, &strafe);
+            held_frame(&mut game, &mut renderer, 0.5);
+        }
+        assert_eq!(game.stage.joins[&id_one], join_one);
+        assert_eq!(game.stage.joins[&id_two], join_two);
+    }
+
+    #[test]
     fn under_simple_no_tracer_starts() {
         let wall = (Vec3::new(-5.0, 0.0, 30.0), Vec3::new(5.0, 4.0, 30.2));
         let mut control = tracer_game(&[wall], tracer_config());
