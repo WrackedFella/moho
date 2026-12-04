@@ -93,8 +93,7 @@ pub fn head_spot(eye: Vec3, forward: Vec3, tuning: &HeldBodyTuning) -> Vec3 {
 
 /// The vector that moves a body whose posed head bone is at `head` so the bone sits under `spot`.
 /// Its Y is 0 for [`VerticalHold::Floor`], so the feet stay on the floor, and
-/// `spot.y + lift - head.y` for [`VerticalHold::Eye`]: the body moves to the eye, not the floor,
-/// until the crouched and prone bodies are drawn and this pin goes.
+/// `spot.y + lift - head.y` for [`VerticalHold::Eye`]: the body moves to the eye, not the floor.
 #[must_use]
 pub fn pin_offset(head: Vec3, spot: Vec3, hold: VerticalHold) -> Vec3 {
     let y = match hold {
