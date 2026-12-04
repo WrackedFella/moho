@@ -58,7 +58,7 @@ fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
 fn arc_between(from: Vec3, to: Vec3) -> Quat {
     let cos = from.dot(to);
     if cos < -0.999_999 {
-        return Quat::from_rotation_arc(from, to);
+        return Quat::from_axis_angle(from.any_orthonormal_vector(), std::f32::consts::PI);
     }
     let cross = from.cross(to);
     Quat::from_xyzw(cross.x, cross.y, cross.z, 1.0 + cos).normalize()
@@ -728,6 +728,49 @@ mod tests {
 
             assert_near(pole, perpendicular(Vec3::X, along), "sideways fallback");
             assert!(pole.x > 0.0, "the knee moves toward +X, got {pole}");
+        }
+    }
+
+    mod arc {
+        use glam::{Quat, Vec3};
+
+        use super::super::arc_between;
+
+        /// The normalized `(from × to, 1 + from · to)` quaternion `arc_between` builds away from
+        /// the antiparallel case.
+        fn cross_form(from: Vec3, to: Vec3) -> Quat {
+            let c = from.cross(to);
+            Quat::from_xyzw(c.x, c.y, c.z, 1.0 + from.dot(to)).normalize()
+        }
+
+        #[test]
+        fn antiparallel_vectors_turn_into_each_other_with_a_finite_unit_quaternion() {
+            let turn = arc_between(Vec3::X, Vec3::NEG_X);
+
+            assert!(turn.is_finite() && turn.is_normalized(), "got {turn:?}");
+            assert!((turn * Vec3::X - Vec3::NEG_X).length() < 1e-5);
+        }
+
+        #[test]
+        fn a_quarter_turn_matches_the_cross_product_form_exactly() {
+            let turn = arc_between(Vec3::X, Vec3::Y);
+
+            assert_eq!(turn, cross_form(Vec3::X, Vec3::Y));
+        }
+
+        #[test]
+        fn a_small_turn_matches_the_cross_product_form_exactly() {
+            let to = Vec3::new(0.01, 1.0, 0.0).normalize();
+
+            assert_eq!(arc_between(Vec3::Y, to), cross_form(Vec3::Y, to));
+        }
+
+        #[test]
+        fn a_turn_just_inside_the_antiparallel_threshold_uses_the_cross_product_form() {
+            let cos = -0.999_999_f32;
+            let to = Vec3::new(cos, (1.0 - cos * cos).sqrt(), 0.0);
+
+            assert_eq!(arc_between(Vec3::X, to), cross_form(Vec3::X, to));
         }
     }
 }
