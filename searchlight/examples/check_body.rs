@@ -21,7 +21,8 @@ fn run() -> Result<String, Box<dyn Error>> {
     }
     let report = check(&roots, SHIPPED_BODY.standing.eye_height)?;
     let shown = report.to_string();
-    bob_check(&report.into_player_body(), &BobRun::shipped())?;
+    let (model, gaits) = report.into_player_body();
+    bob_check(&model, &gaits, &BobRun::shipped())?;
     Ok(format!("{shown}\nhead bob check: passed"))
 }
 

@@ -32,6 +32,8 @@ use crate::tuning::SHIPPED_BODY;
 struct PlayerBody {
     model: Arc<moho_level::Model>,
     animator: Animator,
+    /// The stride speeds of the model's gait clips, measured once.
+    gaits: Gaits,
 }
 
 /// How far past a full lean the reach rays go, in metres, so the eye and the near plane stay
@@ -887,19 +889,27 @@ struct Spawns {
     bounds: FlightBounds,
     /// The body the player holds the rifle with, which starts its idle clip on every assemble.
     player_model: Option<Arc<moho_level::Model>>,
+    /// The stride speeds of the player body's gait clips, kept so a restart need not measure them.
+    player_gaits: Option<Gaits>,
     /// The body every enemy is drawn as, whose idle clip starts on every spawn.
     enemy_model: Option<Arc<moho_level::Model>>,
+    /// The stride speeds of the enemy body's gait clips.
+    enemy_gaits: Option<Gaits>,
 }
 
 impl PlayerBody {
     /// `model` playing `rifle_idle` from its start, looping, its aim chain on the spine bones it
-    /// has.
+    /// has; `gaits` are the stride speeds measured on it.
     ///
     /// # Panics
     /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
-    fn new(model: Arc<moho_level::Model>) -> Self {
+    fn new(model: Arc<moho_level::Model>, gaits: Gaits) -> Self {
         let animator = crate::fp_body::idle_animator(&model);
-        Self { model, animator }
+        Self {
+            model,
+            animator,
+            gaits,
+        }
     }
 }
 
@@ -1018,7 +1028,9 @@ impl SearchlightSim {
                 FLIGHT_MARGIN,
             ),
             player_model: None,
+            player_gaits: None,
             enemy_model: None,
+            enemy_gaits: None,
         };
         Self::assemble(world, spawns, config)
     }
@@ -1057,7 +1069,11 @@ impl SearchlightSim {
         }
         // Index the new hit volumes so the first tick's rays can strike them.
         world.step(SETTLE_DT);
-        let held_body = spawns.player_model.clone().map(PlayerBody::new);
+        let held_body = spawns
+            .player_model
+            .clone()
+            .zip(spawns.player_gaits)
+            .map(|(model, gaits)| PlayerBody::new(model, gaits));
         let mut sim = Self {
             world,
             player,
@@ -1124,27 +1140,30 @@ impl SearchlightSim {
     }
 
     /// This sim with the player holding the rifle in `model`, a rigged humanoid with the clips
-    /// `rifle_idle` and `rifle_walk`. Without one the sim has no player pose. A restart keeps it.
+    /// `rifle_idle` and `rifle_walk`, whose measured stride speeds are `gaits` (from
+    /// [`crate::body::check`]). Without one the sim has no player pose. A restart keeps it.
     ///
     /// The body starts `rifle_idle` looping, its aim chain on the spine bones it has.
     ///
     /// # Panics
-    /// When `model` lacks `rifle_idle`, or lacks `rifle_walk` on the first tick that walks;
-    /// [`crate::body::check`] refuses such a body at launch.
+    /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
     #[must_use]
-    pub fn with_player_body(mut self, model: Arc<moho_level::Model>) -> Self {
+    pub fn with_player_body(mut self, model: Arc<moho_level::Model>, gaits: Gaits) -> Self {
         self.origin.0.player_model = Some(Arc::clone(&model));
-        self.held_body = Some(PlayerBody::new(model));
+        self.origin.0.player_gaits = Some(gaits);
+        self.held_body = Some(PlayerBody::new(model, gaits));
         self
     }
 
     /// This sim with every enemy, now and from a spawn or restart on, drawn as `model`, a rigged
-    /// humanoid with the clips `rifle_idle`, `rifle_walk` and `death`.
+    /// humanoid with the clips `rifle_idle`, `rifle_walk` and `death`, whose measured stride speeds
+    /// are `gaits` (from [`crate::body::check`]).
     ///
     /// # Panics
     /// When `model` lacks `rifle_idle`; [`crate::body::check`] refuses such a body at launch.
     #[must_use]
-    pub fn with_enemy_body(mut self, model: Arc<moho_level::Model>) -> Self {
+    pub fn with_enemy_body(mut self, model: Arc<moho_level::Model>, gaits: Gaits) -> Self {
+        self.origin.0.enemy_gaits = Some(gaits);
         self.origin.0.enemy_model = Some(Arc::clone(&model));
         for (index, target) in self.targets.iter_mut().enumerate() {
             if target.enemy.is_some() {
@@ -1188,7 +1207,10 @@ impl SearchlightSim {
     /// Plays the clip each living enemy's ground speed calls for and pitches its body with its
     /// aim, as the player's body is.
     fn pose_enemy_bodies(&mut self) {
-        let Some(model) = self.origin.0.enemy_model.as_deref() else {
+        let (Some(model), Some(gaits)) = (
+            self.origin.0.enemy_model.as_deref(),
+            self.origin.0.enemy_gaits.as_ref(),
+        ) else {
             return;
         };
         let tuning = self.held_body_tuning;
@@ -1200,7 +1222,7 @@ impl SearchlightSim {
                 .world
                 .character(handle)
                 .expect("a living enemy is in the world");
-            crate::fp_body::pose_from_state(model, animator, &state, &tuning);
+            crate::fp_body::pose_from_state(model, animator, &state, gaits, &tuning);
         }
     }
 
@@ -1238,7 +1260,13 @@ impl SearchlightSim {
         let Some(body) = &mut self.held_body else {
             return;
         };
-        crate::fp_body::pose_from_state(&body.model, &mut body.animator, &state, &tuning);
+        crate::fp_body::pose_from_state(
+            &body.model,
+            &mut body.animator,
+            &state,
+            &body.gaits,
+            &tuning,
+        );
     }
 
     /// Runs one tick of `dt` seconds.
@@ -3061,7 +3089,9 @@ impl SearchlightSim {
             nav: Arc::clone(&arena.nav),
             bounds: arena.flight_bounds(),
             player_model: None,
+            player_gaits: None,
             enemy_model: None,
+            enemy_gaits: None,
         };
         Self::assemble(arena.physics_world(), spawns, config)
     }
@@ -9572,7 +9602,10 @@ mod tests {
 
     fn held_sim() -> (SearchlightSim, Arc<moho_level::Model>) {
         let model = held_model();
-        let sim = arena_sim(rifle_with(5), vec![]).with_player_body(Arc::clone(&model));
+        let sim = arena_sim(rifle_with(5), vec![]).with_player_body(
+            Arc::clone(&model),
+            crate::test_support::measured_gaits(&model),
+        );
         (sim, model)
     }
 
@@ -9603,7 +9636,13 @@ mod tests {
 
     #[test]
     fn walking_switches_the_base_to_rifle_walk_and_stopping_back_to_idle() {
-        let (mut sim, model) = held_sim();
+        let model = held_model();
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.move_settings.max_speed = 2.0;
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config).with_player_body(
+            Arc::clone(&model),
+            crate::test_support::measured_gaits(&model),
+        );
 
         sim.tick(&idle(), DT);
 
@@ -9633,6 +9672,262 @@ mod tests {
         assert_eq!(base_clip(&sim, &model), "rifle_idle");
         let animator = sim.player_animator().expect("the sim has a player body");
         assert_eq!(animator.base().playback(), moho_level::anim::Playback::Loop);
+    }
+
+    /// The shipped paces: a jog of 6.0 m/s and a sprint of 8.0, on a floor long enough to run along.
+    fn paced_config() -> SimConfig {
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.move_settings.max_speed = crate::tuning::SHIPPED_JOG_SPEED;
+        config.sprint_speed = crate::tuning::SHIPPED_SPRINT_SPEED;
+        config.backpedal_speed = crate::tuning::SHIPPED_BACKPEDAL_SPEED;
+        config
+    }
+
+    fn paced_sim_with(model: Arc<moho_level::Model>) -> SearchlightSim {
+        let gaits = crate::test_support::measured_gaits(&model);
+        SearchlightSim::new(long_floor(), Vec3::ZERO, &[], paced_config())
+            .with_player_body(model, gaits)
+    }
+
+    fn paced_sim() -> (SearchlightSim, Arc<moho_level::Model>) {
+        let model = held_model();
+        (paced_sim_with(Arc::clone(&model)), model)
+    }
+
+    fn sprint_forward() -> SearchlightCommand {
+        SearchlightCommand {
+            sprint: true,
+            ..walk_forward()
+        }
+    }
+
+    fn base_rate(sim: &SearchlightSim) -> f32 {
+        sim.player_animator()
+            .expect("the sim has a player body")
+            .base()
+            .speed()
+    }
+
+    /// Asserts the player moves at `speed` m/s on the ground, so a clip checked next belongs to it.
+    fn assert_moving_at(sim: &SearchlightSim, speed: f32) {
+        let now = ground_speed(sim);
+        assert!(
+            (now - speed).abs() < 0.05,
+            "the player moves at {now} m/s, not {speed}"
+        );
+    }
+
+    /// Asserts the body plays `clip` at the rate that matches the player's speed to the clip's
+    /// measured stride.
+    fn assert_plays_at_its_stride_rate(
+        sim: &SearchlightSim,
+        model: &moho_level::Model,
+        clip: &str,
+    ) {
+        let stride = crate::body::stride_speed(model, clip)
+            .unwrap_or_else(|| panic!("the placeholder body strides {clip}"));
+        let wanted = ground_speed(sim) / stride;
+        assert_eq!(base_clip(sim, model), clip);
+        assert!(
+            (base_rate(sim) - wanted).abs() < 0.01,
+            "{clip} plays at {}, the speed over its stride is {wanted}",
+            base_rate(sim)
+        );
+    }
+
+    #[test]
+    fn jogging_plays_rifle_jog_and_sprinting_rifle_run_each_at_its_stride_rate() {
+        let (mut sim, model) = paced_sim();
+
+        hold(&mut sim, &walk_forward(), 150);
+
+        assert_moving_at(&sim, 6.0);
+        assert_plays_at_its_stride_rate(&sim, &model, "rifle_jog");
+        assert!((base_rate(&sim) - 1.0).abs() < 0.1, "{}", base_rate(&sim));
+
+        hold(&mut sim, &sprint_forward(), 150);
+
+        assert_moving_at(&sim, 8.0);
+        assert_plays_at_its_stride_rate(&sim, &model, "rifle_run");
+        assert!((base_rate(&sim) - 1.0).abs() < 0.1, "{}", base_rate(&sim));
+    }
+
+    #[test]
+    fn leaning_mid_jog_drops_the_legs_to_the_slower_jog_clip() {
+        let (mut sim, model) = paced_sim();
+        hold(&mut sim, &walk_forward(), 150);
+        assert_moving_at(&sim, 6.0);
+        assert_eq!(base_clip(&sim, &model), "rifle_jog");
+
+        hold(&mut sim, &walking(Some(LeanSide::Left)), 240);
+
+        assert_moving_at(&sim, 3.0);
+        assert_plays_at_its_stride_rate(&sim, &model, "rifle_jog_slow");
+    }
+
+    #[test]
+    fn backing_up_at_the_backpedal_pace_plays_the_walk_at_its_stride_rate() {
+        let (mut sim, model) = paced_sim();
+        let backwards = SearchlightCommand {
+            movement: CharacterCommand {
+                forward: -1.0,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+
+        hold(&mut sim, &backwards, 150);
+
+        assert_moving_at(&sim, crate::tuning::SHIPPED_BACKPEDAL_SPEED);
+        assert_plays_at_its_stride_rate(&sim, &model, "rifle_walk");
+    }
+
+    #[test]
+    fn a_body_without_gait_clips_scales_the_walk_to_the_stretch_limit() {
+        let model = Arc::new(crate::test_support::model_without_clip(
+            crate::body::PLAYER_BODY,
+            &["rifle_jog_slow", "rifle_jog", "rifle_run"],
+        ));
+        let mut sim = paced_sim_with(Arc::clone(&model));
+
+        hold(&mut sim, &walk_forward(), 150);
+
+        assert_moving_at(&sim, 6.0);
+        assert_eq!(base_clip(&sim, &model), "rifle_walk");
+        assert!(
+            (base_rate(&sim) - 1.6).abs() < 1e-3,
+            "the walk plays at {}, not the 1.6 stretch limit",
+            base_rate(&sim)
+        );
+    }
+
+    #[test]
+    fn crossing_the_jog_edge_past_the_margin_and_back_inside_it_switches_clip_once() {
+        let (mut sim, model) = paced_sim();
+        let stride = |clip| crate::body::stride_speed(&model, clip).expect("a measured clip");
+        let edge = (stride("rifle_jog_slow") * stride("rifle_jog")).sqrt();
+        let margin = crate::tuning::SHIPPED_HELD_BODY.band_margin;
+        let at = |speed: f32| SearchlightCommand {
+            movement: CharacterCommand {
+                forward: speed / crate::tuning::SHIPPED_JOG_SPEED,
+                ..CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        hold(&mut sim, &at(edge - 0.8), 120);
+        assert_moving_at(&sim, edge - 0.8);
+        assert_eq!(base_clip(&sim, &model), "rifle_jog_slow");
+        let mut clips = vec![base_clip(&sim, &model)];
+        let mut slowest_inside = f32::MAX;
+
+        for (speed, ticks) in [(edge + margin + 0.25, 120), (edge + 0.02, 120)] {
+            for _ in 0..ticks {
+                sim.tick(&at(speed), DT);
+                clips.push(base_clip(&sim, &model));
+                if speed < edge + 0.1 {
+                    slowest_inside = slowest_inside.min(ground_speed(&sim));
+                }
+            }
+        }
+
+        assert!(
+            slowest_inside > edge - margin,
+            "the speed fell to {slowest_inside}, out of the margin of {edge}"
+        );
+        assert_moving_at(&sim, edge + 0.02);
+        clips.dedup();
+        assert_eq!(clips, ["rifle_jog_slow", "rifle_jog"]);
+    }
+
+    #[test]
+    fn each_character_plays_its_own_stride_table() {
+        let player_model = held_model();
+        let enemy_model = Arc::new(crate::test_support::model_with_clip_stretched(
+            crate::body::BODY,
+            "rifle_walk",
+            1.9 / 1.5,
+        ));
+        let mut config = test_config(rifle_with(5), vec![]);
+        config.move_settings.max_speed = 2.0;
+        config.enemy.patrol_speed = 1.0;
+        config.enemy.sight_range = 0.5;
+        let arena = arena_with(
+            &[],
+            Vec3::new(0.0, 0.0, -20.0),
+            &[Vec3::new(3.0, 0.0, 4.0)],
+            &[Vec3::new(13.0, 0.0, 4.0)],
+        );
+        let mut sim = SearchlightSim::start(arena, config)
+            .with_player_body(
+                Arc::clone(&player_model),
+                crate::test_support::measured_gaits(&player_model),
+            )
+            .with_enemy_body(
+                Arc::clone(&enemy_model),
+                crate::test_support::measured_gaits(&enemy_model),
+            );
+
+        hold(&mut sim, &walk_forward(), 120);
+
+        let player_stride = crate::body::stride_speed(&player_model, "rifle_walk").expect("walk");
+        let enemy_stride = crate::body::stride_speed(&enemy_model, "rifle_walk").expect("walk");
+        assert!(
+            (player_stride - enemy_stride).abs() > 0.3,
+            "the bodies stride alike: {player_stride}, {enemy_stride}"
+        );
+        let enemy = sim.enemy_state(0).expect("the enemy lives").velocity;
+        let enemy_speed = Vec2::new(enemy.x, enemy.z).length();
+        assert!((enemy_speed - 2.0).abs() < 0.05, "{enemy_speed}");
+        assert_moving_at(&sim, 2.0);
+        let player_rate = base_rate(&sim);
+        let enemy_rate = sim.enemy_animator(0).expect("an enemy body").base().speed();
+        assert!(
+            (player_rate - ground_speed(&sim) / player_stride).abs() < 0.01,
+            "the player plays at {player_rate}, its stride calls for {}",
+            ground_speed(&sim) / player_stride
+        );
+        assert!(
+            (enemy_rate - enemy_speed / enemy_stride).abs() < 0.01,
+            "the enemy plays at {enemy_rate}, its stride calls for {}",
+            enemy_speed / enemy_stride
+        );
+    }
+
+    #[test]
+    fn two_sims_with_the_same_inputs_match_clip_and_rate_every_tick() {
+        let (mut first, model) = paced_sim();
+        let (mut second, _) = paced_sim();
+        let script: Vec<SearchlightCommand> = (0..420)
+            .map(|tick| match tick / 60 {
+                0 => idle(),
+                1 | 2 => walk_forward(),
+                3 | 4 => walking(Some(LeanSide::Right)),
+                5 => sprint_forward(),
+                _ => idle(),
+            })
+            .collect();
+        let mut clips = std::collections::BTreeSet::new();
+        let mut rates = Vec::new();
+
+        for (tick, command) in script.iter().enumerate() {
+            first.tick(command, DT);
+            second.tick(command, DT);
+
+            let (clip, rate) = (base_clip(&first, &model), base_rate(&first));
+            assert_eq!(clip, base_clip(&second, &model), "tick {tick}");
+            assert_eq!(rate, base_rate(&second), "tick {tick}");
+            clips.insert(clip);
+            rates.push(rate);
+        }
+
+        assert!(
+            clips.len() >= 4,
+            "the run should show idle, a jog, a slower jog and a run: {clips:?}"
+        );
+        assert!(
+            rates.iter().any(|rate| (rate - 1.0).abs() > 0.05),
+            "the rate never left 1"
+        );
     }
 
     #[test]
@@ -21458,7 +21753,8 @@ mod kick_tests {
             moho_level::load_model(&crate::assets_root().join(crate::body::PLAYER_BODY))
                 .expect("the placeholder player body loads"),
         );
-        let mut sim = sim_with(config()).with_player_body(model);
+        let gaits = crate::test_support::measured_gaits(&model);
+        let mut sim = sim_with(config()).with_player_body(model, gaits);
         idle(&mut sim, 5);
         let aimed = turn(&mut sim, 0.3);
         let held = command(true, 0.0);
@@ -23166,7 +23462,10 @@ mod enemy_body_tests {
 
     fn with_body(arena: Arc<Arena>, config: SimConfig) -> (SearchlightSim, Arc<moho_level::Model>) {
         let model = enemy_body_model();
-        let sim = SearchlightSim::start(arena, config).with_enemy_body(Arc::clone(&model));
+        let sim = SearchlightSim::start(arena, config).with_enemy_body(
+            Arc::clone(&model),
+            crate::test_support::measured_gaits(&model),
+        );
         (sim, model)
     }
 
@@ -23243,6 +23542,58 @@ mod enemy_body_tests {
         let still = animator_of(&standing, 0);
         assert_eq!(clip_of(&model, still), "rifle_idle");
         assert_eq!(still.base().playback(), Playback::Loop);
+    }
+
+    /// A low wall that stops a ray to the hide height but not a level shot, and the point behind it
+    /// as the player at the origin sees it: cover four metres from the enemy at ten metres.
+    const COVER_WALL: (Vec3, Vec3) = (Vec3::new(0.5, 0.0, 9.0), Vec3::new(9.0, 1.2, 9.2));
+    const COVER_POINT: Vec3 = Vec3::new(4.0, 0.0, 10.0);
+
+    #[test]
+    fn an_enemy_running_to_cover_plays_the_band_clip_at_its_stride_rate() {
+        let mut arena = (*arena_with(
+            &[COVER_WALL],
+            Vec3::ZERO,
+            &[Vec3::new(0.0, 0.0, 10.0)],
+            &[Vec3::new(0.0, 0.0, 6.0)],
+        ))
+        .clone();
+        arena.covers = vec![COVER_POINT];
+        let mut config = config();
+        crate::test_support::set_eye_above_centre(&mut config, 0.72);
+        config.enemy.damage = 1;
+        config.body.max_health = 1_000_000;
+        let (mut sim, model) = with_body(Arc::new(arena), config);
+        let pull = SearchlightCommand {
+            fire: true,
+            ..SearchlightCommand::default()
+        };
+        let mut running = Vec::new();
+
+        sim.tick(&pull, DT);
+        for _ in 0..240 {
+            sim.tick(&idle(), DT);
+            let speed = flat_speed(&sim, 0);
+            if speed > 3.9 {
+                let animator = animator_of(&sim, 0);
+                running.push((speed, clip_of(&model, animator), animator.base().speed()));
+            }
+        }
+
+        assert!(
+            running.len() >= 5,
+            "the enemy hit by the player never ran at its top speed: {running:?}"
+        );
+        let stride = crate::body::stride_speed(&model, "rifle_jog_slow")
+            .expect("the placeholder body strides rifle_jog_slow");
+        for (speed, clip, rate) in running {
+            assert_eq!(clip, "rifle_jog_slow", "at {speed} m/s");
+            assert!(
+                (rate - speed / stride).abs() < 0.02,
+                "at {speed} m/s the enemy plays at {rate}, its stride calls for {}",
+                speed / stride
+            );
+        }
     }
 
     /// A player on a 4 m ledge, ten metres in front of an enemy that walks towards it.
@@ -23463,8 +23814,10 @@ mod enemy_body_tests {
     fn enemies_spawned_after_the_body_was_set_start_idle_at_their_phase() {
         let model = enemy_body_model();
         let arena = row_arena();
-        let mut sim = SearchlightSim::with_start(arena, unaware(), Start::Empty)
-            .with_enemy_body(Arc::clone(&model));
+        let mut sim = SearchlightSim::with_start(arena, unaware(), Start::Empty).with_enemy_body(
+            Arc::clone(&model),
+            crate::test_support::measured_gaits(&model),
+        );
         let duration = idle_duration(&model);
 
         sim.spawn_enemy(1, Grade::default())
@@ -23609,7 +23962,10 @@ mod enemy_body_tests {
     fn enemies_spawned_after_a_kill_resolve_by_their_own_index_and_a_dead_index_has_none() {
         let model = enemy_body_model();
         let mut sim = SearchlightSim::with_start(row_arena(), unaware(), Start::Empty)
-            .with_enemy_body(Arc::clone(&model));
+            .with_enemy_body(
+                Arc::clone(&model),
+                crate::test_support::measured_gaits(&model),
+            );
         let duration = idle_duration(&model);
         sim.spawn_enemy(0, Grade::default())
             .expect("marker 0 is free");
