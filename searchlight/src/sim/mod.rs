@@ -1,0 +1,659 @@
+//! The fixed-tick simulation: player, rifle, dummies and the feedback they produce.
+//! It holds no renderer, audio or UI handle.
+
+mod body;
+mod enemies;
+mod enemy_bodies;
+mod hit_volumes;
+mod inventory;
+mod loot;
+mod movement;
+mod rounds;
+mod spawn;
+mod stance;
+#[cfg(test)]
+mod test_fixtures;
+#[cfg(test)]
+mod tests;
+mod weapon;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+#[cfg(test)]
+use glam::Quat;
+#[cfg(test)]
+use glam::Vec2;
+use glam::Vec3;
+use moho_core::rng::{SimRng, StreamId};
+#[cfg(test)]
+use moho_core::sim_math::atan2;
+use moho_level::NavMesh;
+#[cfg(test)]
+use moho_level::anim::{Animator, Playback};
+#[cfg(test)]
+use moho_physics::first_person_view;
+use moho_physics::{
+    CharacterBody, CharacterHandle, CharacterSpawn, CharacterState, HitVolume, MoveSettings,
+    PhysicsWorld,
+};
+use searchlight_rules::Stance as Posture;
+use searchlight_rules::prelude::*;
+
+use self::body::PlayerBody;
+use self::enemies::{Target, new_target, standing_or_crouching_only};
+use self::enemy_bodies::enemy_animator_for;
+use self::hit_volumes::body_volumes;
+pub(crate) use self::hit_volumes::dummy_hit_volumes_of;
+pub use self::hit_volumes::{dummy_hit_volumes, player_hit_volumes};
+#[cfg(test)]
+use self::hit_volumes::{hip_piece, lean_volumes};
+use self::inventory::Loading;
+pub use self::inventory::{CarryConfig, CarrySheet};
+use self::loot::LootState;
+pub use self::loot::{DeadBody, SearchProgress, USE_REACH, UseTarget};
+pub use self::rounds::RoundTrace;
+#[cfg(test)]
+use self::rounds::next_signed;
+pub(crate) use self::spawn::dummy_at;
+#[cfg(test)]
+use self::spawn::nearest_waypoint;
+use self::spawn::{GROUP_STREAM, Spawns, target_number};
+pub use self::spawn::{SpawnError, Start};
+#[cfg(test)]
+use self::stance::engine_stance;
+use self::stance::{StanceInput, posture};
+use self::weapon::{Handling, Weapon};
+use crate::arena::{Arena, FLIGHT_MARGIN, SETTLE_DT};
+#[cfg(test)]
+use crate::brain::Brain;
+use crate::brain::EnemyTuning;
+#[cfg(test)]
+use crate::brain::flat_distance;
+use crate::input::SearchlightCommand;
+use crate::round::RoundInFlight;
+#[cfg(test)]
+use crate::shot::{ShotRay, Strike, resolve_shot};
+use crate::tag::SurfaceTag;
+use crate::tuning::SHIPPED_BODY;
+
+/// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
+/// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
+pub const STAND_HEIGHT: f32 = SHIPPED_BODY.standing.hull.length / 2.0;
+
+/// The capsule centre of `body` standing on the floor point `floor`.
+fn standing_centre(body: &CharacterBody, floor: Vec3) -> Vec3 {
+    floor + Vec3::Y * (body.standing.hull.length / 2.0)
+}
+
+/// The floor point `body` stands on with its capsule centred at `centre`.
+pub(crate) fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
+    centre - Vec3::Y * (body.standing.hull.length / 2.0)
+}
+
+/// Radius of the shipped body's capsule, in metres; two shipped bodies touch at twice this.
+pub const CAPSULE_RADIUS: f32 = SHIPPED_BODY.standing.hull.radius;
+
+/// Tuning the simulation is built with.
+#[derive(Clone, Debug)]
+pub struct SimConfig {
+    pub move_settings: MoveSettings,
+    /// The player's sprinting speed in m/s, before load and lean scale it, as
+    /// `move_settings.max_speed` is the jog speed.
+    pub sprint_speed: f32,
+    /// The player's walking speed in m/s, used while any part of the move is backward, before
+    /// load and lean scale it.
+    pub backpedal_speed: f32,
+    /// Downward acceleration of the world, m/s², positive down: it pulls the player (whose
+    /// `move_settings.gravity` is `None`) and every rigid body.
+    pub gravity: f32,
+    /// The hull and eye of the player and every target. Named apart from `body`, the pools.
+    pub character_body: CharacterBody,
+    /// The ballistics and damage of every round the player can fire, by item.
+    pub rounds: BTreeMap<ItemId, RoundStats>,
+    /// The definition of every weapon the item catalog defines, by item: the held weapon's
+    /// numbers are read from here.
+    pub weapons: BTreeMap<ItemId, FirearmDef>,
+    /// Ticks between one shot and the next allowed pull: shots on ticks `t` and
+    /// `t + cooldown_ticks` are both allowed, one on `t + cooldown_ticks - 1` is not.
+    pub cooldown_ticks: u32,
+    /// Ticks a tactical reload (round in the chamber) takes: pressed on tick `t`, the
+    /// weapon can fire again on tick `t + reload_ticks`.
+    pub reload_ticks: u32,
+    /// Ticks added to `reload_ticks` when the chamber is empty at the press.
+    pub charge_ticks: u32,
+    /// How much the player's barrel scales the speed rounds leave at.
+    pub muzzle_velocity_factor: VelocityFactor,
+    /// Where the player's rounds leave the rifle, from the eye in the view frame.
+    pub muzzle: MuzzleOffset,
+    /// Where the player's rounds aim along the crosshair ray.
+    pub convergence: Convergence,
+    /// Pools of the dummies', enemies' and the player's bodies.
+    pub body: BodyProfile,
+    /// The rifle in hand and the rig it reloads from.
+    pub loadout: Loadout,
+    /// How every enemy notices, aims and fires. `damage` and `cooldown_ticks` here are the
+    /// enemies'; the fields above are the player's.
+    pub enemy: EnemyTuning,
+    /// The player's part the enemies aim at.
+    pub enemy_aim_at: BodyPart,
+    /// How far and how fast the player leans, and how much it slows walking.
+    pub lean: LeanTuning,
+    /// How long the stance legs take and how much each stance slows walking.
+    pub stance: StanceTuning,
+    /// When the player's held body walks and how far it pitches with the view.
+    pub held_body: HeldBodyTuning,
+    /// How wide the player's shots scatter while moving and how quickly that settles.
+    pub accuracy: AccuracyTuning,
+    /// Ticks one round takes to load from an ammo box.
+    pub load_ticks: u32,
+    /// Ticks a search of a dead enemy takes.
+    pub search_ticks: u32,
+    /// How far from the eye a body can be searched, in metres.
+    pub search_reach: f32,
+    /// How close to the use ray a body's point must pass for the body to be in view, in metres.
+    pub body_radius: f32,
+    /// What every enemy carried and wore, which it leaves as a body when it dies.
+    pub enemy_remains: Remains,
+    /// What an enemy of a grade carried and wore instead of `enemy_remains`, by grade.
+    pub grade_remains: BTreeMap<Grade, Remains>,
+    /// What the player's load is priced and resolved from.
+    pub carry: CarryConfig,
+}
+
+impl SimConfig {
+    /// What an enemy of `grade` leaves when it dies: its grade's remains, else `enemy_remains`.
+    /// A target with no grade, a dummy, leaves `enemy_remains`.
+    #[must_use]
+    pub fn remains_for(&self, grade: Option<Grade>) -> &Remains {
+        grade
+            .and_then(|grade| self.grade_remains.get(&grade))
+            .unwrap_or(&self.enemy_remains)
+    }
+}
+
+/// Something the player should see, hear or read, in the order it happened.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Feedback {
+    /// A round was spent.
+    Fired,
+    /// The trigger was pulled on an empty chamber.
+    Dry,
+    /// A shot struck a part of a dummy.
+    Hit {
+        target: u16,
+        part: BodyPart,
+        report: HitReport,
+        point: Vec3,
+    },
+    /// The player checked the magazine.
+    MagazineCheck(MagazineReading),
+    /// A reload finished.
+    ReloadDone,
+    /// The enemy numbered `target` fired a shot.
+    EnemyFired { target: u16, from: Vec3 },
+    /// An enemy shot struck `part` of the player; `from` is where the shot began.
+    PlayerHit { part: BodyPart, from: Vec3 },
+    /// The enemy numbered `target` died and left the arena.
+    EnemyDied { target: u16 },
+    /// A shot struck level geometry or a control at `point`, whose surface faces along `normal`.
+    Impact { point: Vec3, normal: Vec3 },
+    /// The player died.
+    PlayerDied,
+    /// A member of a group called out `kind` from `from`, the caller's eye.
+    Callout { kind: CalloutKind, from: Vec3 },
+    /// A weapon switch finished: the weapon taken in hand can fire.
+    Drawn,
+    /// A search finished, or a searched body was used again: the screen opens with the body
+    /// numbered `body`.
+    SearchOpened { body: u16 },
+    /// The body went out of view or reach before the search finished.
+    SearchCancelled,
+    /// A control put `count` of the item `item` in the inventory.
+    Given {
+        item: ItemId,
+        count: std::num::NonZeroU32,
+    },
+}
+
+/// The only player the sim has; the groups keep room for four.
+const PLAYER_SLOT: PlayerSlot = PlayerSlot::FIRST;
+
+/// The engine stream enemy aim error draws from; later draws add streams of their own.
+const SPREAD_STREAM: StreamId = StreamId::named("searchlight.enemy_spread");
+
+/// The engine stream the player's shot scatter draws from, apart from the enemies' so theirs
+/// stay as they were.
+const PLAYER_SPREAD_STREAM: StreamId = StreamId::named("searchlight.player_spread");
+
+/// The weapon items of `config`: those its carry catalogue defines as weapons, and each weapon
+/// the config defines on top of its catalogue item.
+fn weapon_defs(config: &SimConfig) -> BTreeMap<ItemId, ItemDef> {
+    let carry = &config.carry;
+    let mut defs: BTreeMap<ItemId, ItemDef> = carry
+        .items
+        .iter()
+        .filter(|(_, def)| matches!(def.kind, ItemKind::Weapon(_)))
+        .map(|(id, def)| (id.clone(), def.clone()))
+        .collect();
+    for (id, weapon) in &config.weapons {
+        if let Some(base) = carry.items.get(id) {
+            defs.insert(
+                id.clone(),
+                ItemDef {
+                    kind: ItemKind::Weapon(weapon.clone()),
+                    ..base.clone()
+                },
+            );
+        }
+    }
+    defs
+}
+
+/// The world, the player, the rifle, the dummies and the enemies.
+#[derive(Debug)]
+pub struct SearchlightSim {
+    world: PhysicsWorld,
+    player: CharacterHandle,
+    move_settings: MoveSettings,
+    /// The speed of each gait before load and lean scale it.
+    gait_speeds: GaitSpeeds,
+    /// Simulation state.
+    stamina: Stamina,
+    /// The hull and eye of the player and every target.
+    body: CharacterBody,
+    /// The ballistics and damage of every round the player can fire.
+    round_stats: BTreeMap<ItemId, RoundStats>,
+    /// Every weapon item the player can equip, with the numbers of its own definition.
+    weapon_defs: BTreeMap<ItemId, ItemDef>,
+    /// Where a round may fly; one that leaves is gone.
+    bounds: FlightBounds,
+    /// The player's rounds in the air, in the order they were fired.
+    rounds: Vec<RoundInFlight>,
+    /// The id the next round fired gets; wraps.
+    next_round_id: u32,
+    /// Each round's path over the last tick, for drawing. Derived read-out rebuilt every tick
+    /// from `rounds`; never saved (ADR-0040 rule 2).
+    traces: Vec<RoundTrace>,
+    cooldown_ticks: u32,
+    reload_ticks: u32,
+    charge_ticks: u32,
+    muzzle_velocity_factor: VelocityFactor,
+    loadout: Loadout,
+    /// Indexed by target number: the dummies, then the enemies.
+    targets: Vec<Target>,
+    dummy_count: usize,
+    player_body: Body,
+    player_max_health: u32,
+    route: Vec<Vec3>,
+    covers: Vec<Vec3>,
+    /// The arena's walkable area; empty for a sim without enemies.
+    nav: Arc<NavMesh>,
+    enemy: EnemyTuning,
+    /// The player's six hit volumes standing upright, around the capsule centre of the standing
+    /// hull.
+    upright_volumes: [HitVolume; 6],
+    /// The player's posed volumes with the lean as it stands now, in the body frame around the
+    /// capsule centre.
+    leaned_volumes: [HitVolume; 6],
+    /// Whether the world holds the hip piece after `leaned_volumes`.
+    hip_piece_held: bool,
+    /// The stance the player wants and the key state that turns presses into it. Simulation
+    /// state, saved with the rest of the sim.
+    stance_input: StanceInput,
+    stance_tuning: StanceTuning,
+    aim_part: BodyPart,
+    rng: SimRng,
+    weapon: Weapon,
+    /// Whether the trigger's current press already reported an empty chamber, so a held trigger
+    /// clicks once.
+    dry_clicked: bool,
+    lean: Lean,
+    lean_tuning: LeanTuning,
+    held_body_tuning: HeldBodyTuning,
+    /// Whether the last tick's command held a lean, which the stance source reads. Simulation
+    /// state; every stat contribution is derived from it and the loadout.
+    leaning_held: bool,
+    accuracy: Accuracy,
+    /// The stance the body last came to rest in. A stance leg, even one turned back, leaves it
+    /// as it was, so the cone tightens once the body has settled, never ahead of it.
+    settled_stance: Posture,
+    /// How far shots have kicked the view up, on top of the player's own pitch.
+    kick: Kick,
+    /// Whether the player has touched ground since spawning: a fresh spawn reads airborne until
+    /// its first move, and that is not a jump.
+    landed: bool,
+    accuracy_tuning: AccuracyTuning,
+    /// Draws the direction of each of the player's shots within the cone of `accuracy`.
+    player_rng: SimRng,
+    /// The enemies' groups, in the order they were made.
+    groups: Groups,
+    /// Draws the wake delay of each group member.
+    group_rng: SimRng,
+    /// What reached the groups during the last tick, merged at the start of the next one.
+    group_events: Vec<GroupEvent>,
+    outbox: Vec<Feedback>,
+    /// Lethal player shots on enemies since the sim was built or last restarted.
+    kills: u32,
+    /// The bodies enemies left, by target number.
+    bodies: BTreeMap<u16, DeadBody>,
+    /// Whether a body is being searched or its screen is open.
+    loot: LootState,
+    /// The magazine being loaded from an ammo box, if one is.
+    loading: Option<Loading>,
+    /// What a restart rebuilds the characters from, in the same world.
+    origin: (Spawns, SimConfig),
+    /// The body the player holds the rifle with, if the sim was given one.
+    held_body: Option<PlayerBody>,
+}
+
+impl SearchlightSim {
+    /// A sim over `world` (static geometry already in), the player standing at
+    /// `player_spawn` and one dummy at each of `dummy_spawns`, numbered by position in the
+    /// slice. Spawns are floor points: capsule centres sit half the configured hull above them.
+    ///
+    /// # Panics
+    /// If `dummy_spawns` holds more dummies than a `u16` target number can name.
+    pub fn new(
+        world: PhysicsWorld,
+        player_spawn: Vec3,
+        dummy_spawns: &[Vec3],
+        config: SimConfig,
+    ) -> Self {
+        let spawns = Spawns {
+            player: player_spawn,
+            dummies: dummy_spawns.to_vec(),
+            enemies: Vec::new(),
+            markers: Vec::new(),
+            route: Vec::new(),
+            covers: Vec::new(),
+            nav: Arc::default(),
+            bounds: FlightBounds::around(
+                std::iter::once(player_spawn).chain(dummy_spawns.iter().copied()),
+                FLIGHT_MARGIN,
+            ),
+            player_model: None,
+            enemy_model: None,
+        };
+        Self::assemble(world, spawns, config)
+    }
+
+    fn assemble(mut world: PhysicsWorld, spawns: Spawns, config: SimConfig) -> Self {
+        world.set_gravity(config.gravity);
+        let player = world.add_character(CharacterSpawn {
+            body: config.character_body,
+            ..CharacterSpawn::from(standing_centre(&config.character_body, spawns.player))
+        });
+        let player_volumes = body_volumes(&config.character_body, SurfaceTag::Player);
+        world
+            .set_hit_volumes(player, &player_volumes)
+            .expect("the player was added a moment ago");
+        let mut targets = Vec::new();
+        let mut groups = Groups::default();
+        for (index, &spawn) in spawns.dummies.iter().chain(&spawns.enemies).enumerate() {
+            let enemy = (index >= spawns.dummies.len()).then(|| {
+                let grade = Grade::default();
+                let group = groups.add(vec![(MemberId(target_number(index)), grade)]);
+                (spawns.route.as_slice(), grade, group)
+            });
+            let mut target = new_target(
+                &mut world,
+                index,
+                spawn,
+                enemy,
+                config.body,
+                standing_or_crouching_only(config.character_body),
+            );
+            if target.enemy.is_some() {
+                target.animator =
+                    enemy_animator_for(spawns.enemy_model.as_deref(), target_number(index));
+            }
+            targets.push(target);
+        }
+        // Index the new hit volumes so the first tick's rays can strike them.
+        world.step(SETTLE_DT);
+        let held_body = spawns.player_model.clone().map(PlayerBody::new);
+        let mut sim = Self {
+            world,
+            player,
+            move_settings: config.move_settings,
+            gait_speeds: GaitSpeeds {
+                walk: config.backpedal_speed,
+                jog: config.move_settings.max_speed,
+                sprint: config.sprint_speed,
+            },
+            stamina: Stamina::full(config.carry.player.baseline(Stat::Stamina)),
+            body: config.character_body,
+            round_stats: config.rounds.clone(),
+            weapon_defs: weapon_defs(&config),
+            bounds: spawns.bounds,
+            rounds: Vec::new(),
+            next_round_id: 0,
+            traces: Vec::new(),
+            cooldown_ticks: config.cooldown_ticks,
+            reload_ticks: config.reload_ticks,
+            charge_ticks: config.charge_ticks,
+            muzzle_velocity_factor: config.muzzle_velocity_factor,
+            loadout: config.loadout.clone(),
+            targets,
+            dummy_count: spawns.dummies.len(),
+            player_body: Body::new(config.body),
+            player_max_health: config.body.max_health,
+            route: spawns.route.clone(),
+            covers: spawns.covers.clone(),
+            nav: spawns.nav.clone(),
+            enemy: config.enemy,
+            upright_volumes: player_volumes,
+            leaned_volumes: player_volumes,
+            hip_piece_held: false,
+            stance_input: StanceInput::default(),
+            stance_tuning: config.stance,
+            aim_part: config.enemy_aim_at,
+            rng: SimRng::new(config.enemy.seed, SPREAD_STREAM),
+            weapon: Weapon::Ready,
+            dry_clicked: false,
+            lean: Lean::default(),
+            lean_tuning: config.lean,
+            held_body_tuning: config.held_body,
+            leaning_held: false,
+            accuracy: Accuracy::default(),
+            settled_stance: Posture::Standing,
+            kick: Kick::default(),
+            landed: false,
+            accuracy_tuning: config.accuracy,
+            player_rng: SimRng::new(config.enemy.seed, PLAYER_SPREAD_STREAM),
+            groups,
+            group_rng: SimRng::new(config.enemy.seed, GROUP_STREAM),
+            group_events: Vec::new(),
+            outbox: Vec::new(),
+            kills: 0,
+            bodies: BTreeMap::new(),
+            loot: LootState::Idle,
+            loading: None,
+            origin: (spawns, config),
+            held_body,
+        };
+        // Full against the pool the start kit resolves to, not the bare baseline.
+        sim.stamina = Stamina::full(sim.stat(Stat::Stamina));
+        sim
+    }
+
+    /// The physics world, read-only, for a camera that probes it.
+    pub fn world(&self) -> &PhysicsWorld {
+        &self.world
+    }
+
+    /// Runs one tick of `dt` seconds.
+    ///
+    /// While the player is dead only `command.restart` is read, and it puts every character
+    /// back at its spawn, as a fresh sim over the same world would have them. Otherwise the
+    /// player body's clips advance, the enemies perceive and move, the player's stamina steps and
+    /// the player moves (at sprint speed while sprinting, at the backpedal walk speed with any backward part,
+    /// slower while a lean is held), the world
+    /// steps, the player body takes the clip and pitch of the moved
+    /// player, the player's lean blends within the room beside it, the player's rounds in flight
+    /// step, the player's weapon actions apply (a pull sends a round that first steps next tick,
+    /// or under `command.simple` hits at once), then the enemies that decided to fire do, and
+    /// enemies that died leave the world.
+    pub fn tick(&mut self, command: &SearchlightCommand, dt: f32) {
+        self.traces.clear();
+        if self.player_body.is_dead() {
+            self.loot = LootState::Idle;
+            self.loading = None;
+            self.stance_input
+                .hold_keys(command.sprint, command.movement.jump);
+            if command.restart {
+                self.restart();
+            }
+            return;
+        }
+        self.advance_player_body(dt);
+        self.advance_enemy_bodies(dt);
+        let firing = self.move_enemies(dt);
+        self.leaning_held = command.lean.is_some();
+        let mut movement = self.stance_input.command(command, self.is_standing());
+        let before = self.player();
+        movement.yaw_delta = self.capped_turn(movement.yaw_delta, dt);
+        let sheet = self.carry_sheet();
+        let pool = sheet.stat(Stat::Stamina);
+        let sprinting = self.sprint_permitted(command.sprint, &movement, pool);
+        let gait = self
+            .gait_speeds
+            .speed(Gait::of(movement.forward, movement.right, sprinting));
+        let settings = MoveSettings {
+            max_speed: gait * sheet.stat(Stat::MovementSpeed),
+            ..self.move_settings
+        };
+        self.stamina
+            .step(sprinting, pool, dt, &sheet.player.stamina_tuning());
+        self.world
+            .move_character(self.player, &movement, &settings, dt)
+            .expect("the sim never removes the player");
+        self.stance_input
+            .refuse(&before, posture(self.player().stance));
+        // Before the world steps, which is when volumes take effect, so the volumes follow the
+        // body through its stance legs.
+        self.apply_player_volumes();
+        self.world.step(dt);
+        self.pose_player_body();
+        self.pose_enemy_bodies();
+        self.step_lean(command.lean, dt);
+        self.step_rounds(command.round_gravity.gravity(), dt);
+
+        self.advance_weapon();
+        if let Some(slot) = command.switch {
+            self.switch_weapon(slot);
+        }
+        if command.fire {
+            self.dry_clicked = false;
+            self.pull_trigger(command.simple);
+        } else if command.fire_held
+            && self.weapon == Weapon::Ready
+            && self.handling().fire == FireBehaviour::FullAuto
+        {
+            self.pull_trigger(command.simple);
+        }
+        if command.reload {
+            self.begin_reload();
+        }
+        // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
+        self.step_accuracy(dt);
+        if command.check {
+            self.outbox
+                .push(Feedback::MagazineCheck(self.magazine_reading()));
+        }
+
+        self.fire_enemies(&firing, command.god_mode);
+        self.remove_dead_enemies();
+        if self.player_body.is_dead() {
+            // Death ends looting on the tick it happens: no queued move applies.
+            self.loot = LootState::Idle;
+            self.loading = None;
+            self.outbox.push(Feedback::PlayerDied);
+        } else {
+            self.step_looting(command);
+        }
+    }
+
+    /// Puts every character back at its spawn in the same world, as a fresh sim would be.
+    fn restart(&mut self) {
+        let mut world = std::mem::replace(&mut self.world, PhysicsWorld::new());
+        let characters = self
+            .targets
+            .iter()
+            .filter_map(|target| target.handle)
+            .chain([self.player]);
+        for handle in characters {
+            world
+                .remove_character(handle)
+                .expect("the sim removes each of its characters once");
+        }
+        let (spawns, config) = self.origin.clone();
+        // A sprint or jump key held through the restart is not a new press.
+        let StanceInput {
+            sprint_held,
+            jump_held,
+            ..
+        } = self.stance_input;
+        *self = Self::assemble(world, spawns, config);
+        self.stance_input.hold_keys(sprint_held, jump_held);
+    }
+
+    /// The player's state after the last tick.
+    pub fn player(&self) -> CharacterState {
+        self.world
+            .character(self.player)
+            .expect("the sim never removes the player")
+    }
+
+    /// The simulation's tuning, as it was built.
+    fn config(&self) -> &SimConfig {
+        &self.origin.1
+    }
+
+    /// The body of dummy `target`, or `None` if there is no such dummy.
+    pub fn dummy_body(&self, target: u16) -> Option<&Body> {
+        self.targets[..self.dummy_count]
+            .get(usize::from(target))
+            .map(|dummy| &dummy.body)
+    }
+
+    /// The hull and eye the player and every target were built with.
+    pub fn character_body(&self) -> &CharacterBody {
+        &self.body
+    }
+
+    /// Kills the player outright.
+    #[cfg(test)]
+    pub(crate) fn kill_player(&mut self) {
+        self.player_body.hit(BodyPart::Torso, 1_000_000);
+    }
+
+    /// A sim started from `arena`: the player, one dummy per dummy spawn and one enemy per enemy
+    /// spawn, numbered dummies first. Every enemy starts facing its nearest waypoint.
+    ///
+    /// # Panics
+    /// If the arena has an enemy spawn but no route, or more targets than a `u16` can number.
+    pub fn start(arena: Arc<Arena>, config: SimConfig) -> Self {
+        Self::with_start(arena, config, Start::AtMarkers)
+    }
+
+    pub fn player_body(&self) -> &Body {
+        &self.player_body
+    }
+
+    /// The most health the player's body can hold.
+    pub fn player_max_health(&self) -> u32 {
+        self.player_max_health
+    }
+
+    /// Feedback produced and not yet drained.
+    pub fn pending_feedback(&self) -> &[Feedback] {
+        &self.outbox
+    }
+
+    /// Takes all pending feedback, oldest first.
+    pub fn drain_feedback(&mut self) -> Vec<Feedback> {
+        std::mem::take(&mut self.outbox)
+    }
+}
