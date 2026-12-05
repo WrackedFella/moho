@@ -4,6 +4,8 @@
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
+use crate::posture::Stance;
+
 /// The clip the player's body plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeldClip {
@@ -23,6 +25,43 @@ pub struct HeldBodyTuning {
     /// How far the eye sits ahead of the head bone, in metres, along the level forward: the head
     /// bone is the skull's centre, and the eyes are in front of it.
     pub eye_ahead: f32,
+    /// How far above its standing place under the eye the hold sits when crouched, in metres.
+    pub crouch_lift: f32,
+    /// How far above its standing place under the eye the hold sits when prone, in metres.
+    pub prone_lift: f32,
+}
+
+/// What the held body's height is measured from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VerticalHold {
+    /// The settled standing body: its feet are the height reference.
+    Floor,
+    /// The posed head is pinned to the eye, `lift` metres higher.
+    Eye { lift: f32 },
+}
+
+/// The vertical hold of a body `fraction` of the way through a leg from `from` to `to`: `Floor`
+/// only when both are [`Stance::Standing`], otherwise `Eye` with the stances' lifts blended by
+/// `fraction`, clamped to `[0, 1]`.
+#[must_use]
+pub fn vertical_hold(
+    from: Stance,
+    to: Stance,
+    fraction: f32,
+    tuning: &HeldBodyTuning,
+) -> VerticalHold {
+    if from == Stance::Standing && to == Stance::Standing {
+        return VerticalHold::Floor;
+    }
+    let lift = |stance| match stance {
+        Stance::Standing => 0.0,
+        Stance::Crouched => tuning.crouch_lift,
+        Stance::Prone => tuning.prone_lift,
+    };
+    let (start, end) = (lift(from), lift(to));
+    VerticalHold::Eye {
+        lift: start + (end - start) * fraction.clamp(0.0, 1.0),
+    }
 }
 
 /// The clip for a player moving `horizontal_speed` m/s along the ground: walk at or above
@@ -52,11 +91,16 @@ pub fn head_spot(eye: Vec3, forward: Vec3, tuning: &HeldBodyTuning) -> Vec3 {
     eye - Vec3::new(forward.x, 0.0, forward.z) * tuning.eye_ahead
 }
 
-/// The horizontal vector that moves a body whose posed head bone is at `head` so the bone sits
-/// under `spot`. Its Y is always 0, so the feet stay on the floor.
+/// The vector that moves a body whose posed head bone is at `head` so the bone sits under `spot`.
+/// Its Y is 0 for [`VerticalHold::Floor`], so the feet stay on the floor, and
+/// `spot.y + lift - head.y` for [`VerticalHold::Eye`]: the body moves to the eye, not the floor.
 #[must_use]
-pub fn pin_offset(head: Vec3, spot: Vec3) -> Vec3 {
-    Vec3::new(spot.x - head.x, 0.0, spot.z - head.z)
+pub fn pin_offset(head: Vec3, spot: Vec3, hold: VerticalHold) -> Vec3 {
+    let y = match hold {
+        VerticalHold::Floor => 0.0,
+        VerticalHold::Eye { lift } => spot.y + lift - head.y,
+    };
+    Vec3::new(spot.x - head.x, y, spot.z - head.z)
 }
 
 #[cfg(test)]
@@ -72,6 +116,65 @@ mod tests {
             up_limit: 45.0_f32.to_radians(),
             down_limit: 45.0_f32.to_radians(),
             eye_ahead: 0.10,
+            crouch_lift: 0.0,
+            prone_lift: 0.02,
+        }
+    }
+
+    const STANCES: [Stance; 3] = [Stance::Standing, Stance::Crouched, Stance::Prone];
+
+    fn lift_of(hold: VerticalHold) -> f32 {
+        match hold {
+            VerticalHold::Eye { lift } => lift,
+            VerticalHold::Floor => panic!("expected Eye, got Floor"),
+        }
+    }
+
+    #[test]
+    fn floor_only_when_settled_standing() {
+        let tuning = starting();
+
+        for from in STANCES {
+            for to in STANCES {
+                let hold = vertical_hold(from, to, 0.5, &tuning);
+
+                if from == Stance::Standing && to == Stance::Standing {
+                    assert_eq!(hold, VerticalHold::Floor, "{from:?} to {to:?}");
+                } else {
+                    assert!(
+                        matches!(hold, VerticalHold::Eye { .. }),
+                        "{from:?} to {to:?} gave {hold:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_lift_blends_over_the_leg() {
+        let tuning = HeldBodyTuning {
+            crouch_lift: 0.1,
+            prone_lift: 0.5,
+            ..starting()
+        };
+        let rows = [
+            (Stance::Crouched, Stance::Prone, 0.0, 0.1),
+            (Stance::Crouched, Stance::Prone, 0.5, 0.3),
+            (Stance::Crouched, Stance::Prone, 1.0, 0.5),
+            (Stance::Crouched, Stance::Prone, -1.0, 0.1),
+            (Stance::Crouched, Stance::Prone, 7.0, 0.5),
+            (Stance::Prone, Stance::Standing, 0.5, 0.25),
+            (Stance::Crouched, Stance::Crouched, 1.0, 0.1),
+            (Stance::Prone, Stance::Prone, 0.0, 0.5),
+        ];
+
+        for (from, to, fraction, expected) in rows {
+            let lift = lift_of(vertical_hold(from, to, fraction, &tuning));
+
+            assert!(
+                (lift - expected).abs() < 1e-6,
+                "{from:?} to {to:?} at {fraction}: {lift}"
+            );
         }
     }
 
@@ -137,11 +240,28 @@ mod tests {
             let head = Vec3::new(head.0, head.1, head.2);
             let eye = Vec3::new(eye.0, eye.1, eye.2);
 
-            let offset = pin_offset(head, eye);
+            let offset = pin_offset(head, eye, VerticalHold::Floor);
 
             prop_assert_eq!(offset.y, 0.0);
             prop_assert!(((head + offset).x - eye.x).abs() < 1e-4, "{head:?} + {offset:?} vs {eye:?}");
             prop_assert!(((head + offset).z - eye.z).abs() < 1e-4, "{head:?} + {offset:?} vs {eye:?}");
+        }
+
+        #[test]
+        fn eye_pin_puts_the_head_at_the_eye_plus_lift(
+            head in (-50.0f32..50.0, -5.0f32..5.0, -50.0f32..50.0),
+            spot in (-50.0f32..50.0, -5.0f32..5.0, -50.0f32..50.0),
+            lift in -0.5f32..0.5,
+        ) {
+            let head = Vec3::new(head.0, head.1, head.2);
+            let spot = Vec3::new(spot.0, spot.1, spot.2);
+
+            let offset = pin_offset(head, spot, VerticalHold::Eye { lift });
+
+            let pinned = head + offset;
+            prop_assert!((pinned.x - spot.x).abs() < 1e-4, "{pinned:?} vs {spot:?}");
+            prop_assert!((pinned.y - (spot.y + lift)).abs() < 1e-4, "{pinned:?} vs {spot:?} + {lift}");
+            prop_assert!((pinned.z - spot.z).abs() < 1e-4, "{pinned:?} vs {spot:?}");
         }
 
         #[test]

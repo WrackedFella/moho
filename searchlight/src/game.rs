@@ -2515,6 +2515,7 @@ impl SearchlightGame {
             eye,
             feet: standing_floor(sim.character_body(), centre),
             lean: sim.player_lean(),
+            hold: sim.vertical_hold(),
         };
         (
             rolled_view_matrix(eye, view.forward, amount * tuning.roll),
@@ -13066,6 +13067,143 @@ mod tests {
         assert_eq!(after_off.last().map(String::as_str), Some("Observer: off"));
     }
 
+    /// [`held_game`] on the shipped crouch and prone legs.
+    fn held_game_on_shipped_legs() -> (SearchlightGame, crate::fp_body::HeldModels) {
+        let models = held_models();
+        let mut config = test_config(rifle_from(mag(30, 5)), vec![]);
+        config.move_settings.crouch_ticks = 18;
+        config.move_settings.prone_ticks = 42;
+        let mode = ArenaMode::without_waves(arena_with(&[], Vec3::ZERO, &[], &[]), config)
+            .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        (game, models)
+    }
+
+    /// Where the held body's `hold_r` is relative to the drawn eye in the frame at `alpha`, and
+    /// the vertical hold that frame was posed with.
+    fn grip_from_the_eye(
+        game: &SearchlightGame,
+        models: &crate::fp_body::HeldModels,
+        alpha: f32,
+    ) -> (Vec3, VerticalHold) {
+        bone_from_the_eye(game, models, alpha, "hold_r")
+    }
+
+    /// [`grip_from_the_eye`] for the body bone `name`.
+    fn bone_from_the_eye(
+        game: &SearchlightGame,
+        models: &crate::fp_body::HeldModels,
+        alpha: f32,
+        name: &str,
+    ) -> (Vec3, VerticalHold) {
+        let (_, drawn) = game.frame_view(alpha);
+        let sim = game.sim();
+        let animator = sim.player_animator().expect("the player animates");
+        let pose = crate::fp_body::frame_pose(
+            &models.body,
+            animator,
+            &drawn,
+            sim.held_body_tuning(),
+            &sim.lean_view_tuning(),
+        );
+        let hold_r = models
+            .body
+            .nodes()
+            .iter()
+            .position(|node| node.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the body has {name}"));
+        let at = Vec3::from(pose.world(hold_r).translation);
+        (at - drawn.eye, drawn.hold)
+    }
+
+    #[test]
+    fn the_rifle_stays_under_the_eye_on_every_tick_of_a_crouch_a_prone_leg_and_a_rise() {
+        let (mut game, models) = held_game_on_shipped_legs();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        settle(&mut game, &mut clock);
+        let (standing, standing_hold) = grip_from_the_eye(&game, &models, 1.0);
+        assert_eq!(standing_hold, VerticalHold::Floor);
+        // Standing, the clip's head sits `head_gap` under the eye; the Eye pin puts the head at the
+        // eye (plus the lift), so the hands rise by that gap relative to the eye.
+        let head_gap = -bone_from_the_eye(&game, &models, 1.0, "head").0.y;
+        let crouch = SearchlightCommand {
+            crouch: true,
+            ..SearchlightCommand::default()
+        };
+        let prone = SearchlightCommand {
+            prone: true,
+            ..SearchlightCommand::default()
+        };
+        let idle = SearchlightCommand::default();
+        let legs = [
+            (&crouch, 30, VerticalHold::Eye { lift: 0.0 }),
+            (&prone, 70, VerticalHold::Eye { lift: 0.02 }),
+            (&prone, 90, VerticalHold::Floor),
+        ];
+        let mut stances = BTreeSet::new();
+        let mut was_settled_standing = true;
+
+        for (press, ticks, settled) in legs {
+            for tick in 0..ticks {
+                tick_with(&mut game, &mut clock, if tick == 0 { press } else { &idle });
+                let state = game.sim().player();
+                let settled_standing = state.from == moho_physics::Stance::Stand
+                    && state.stance == moho_physics::Stance::Stand;
+                // The tick the pin flips to Floor: the drawn eye at alpha 0 still lags by a tick's
+                // rise, the settle pop the spec accepts, so this tick alone gets a looser bound.
+                let settle_tick = settled_standing && !was_settled_standing;
+                was_settled_standing = settled_standing;
+                let bound = if settle_tick { 0.05 } else { 0.03 };
+                stances.insert(format!("{:?} to {:?}", state.from, state.stance));
+
+                if tick == ticks - 1 {
+                    assert_eq!(
+                        grip_from_the_eye(&game, &models, 0.5).1,
+                        settled,
+                        "the leg ends settled"
+                    );
+                }
+
+                for alpha in [0.0, 0.5] {
+                    let (grip, hold) = grip_from_the_eye(&game, &models, alpha);
+
+                    let lift = match hold {
+                        VerticalHold::Floor => {
+                            assert!(
+                                settled_standing,
+                                "tick {tick}: {state:?} is pinned to the floor"
+                            );
+                            0.0
+                        }
+                        VerticalHold::Eye { lift } => lift + head_gap,
+                    };
+                    assert!(
+                        settled_standing || matches!(hold, VerticalHold::Eye { .. }),
+                        "tick {tick}: {state:?} is not pinned to the eye"
+                    );
+                    assert!(
+                        grip.y < 0.0,
+                        "tick {tick}, alpha {alpha}: the grip is at {grip:?}"
+                    );
+                    let expected = standing + Vec3::Y * lift;
+                    assert!(
+                        grip.distance(expected) < bound,
+                        "tick {tick}, alpha {alpha}, {state:?}: the grip is {grip:?} from the eye, standing plus lift and head gap is {expected:?}"
+                    );
+                }
+            }
+        }
+
+        let state = game.sim().player();
+        assert_eq!(state.stance, moho_physics::Stance::Stand, "the rise ended");
+        assert!(
+            stances.contains("Crouch to Prone"),
+            "the run went from crouched to prone: {stances:?}"
+        );
+    }
+
     #[test]
     fn the_observer_body_is_pitched_and_leaned_like_the_first_person_body() {
         let (mut game, models) = observer_game(&[]);
@@ -13103,6 +13241,7 @@ mod tests {
             eye: camera_eye(&renderer),
             feet: Vec3::ZERO,
             lean: sim.player_lean(),
+            hold: VerticalHold::Floor,
         };
         assert!(drawn.pitch < -0.3, "the player looks down: {}", drawn.pitch);
         let animator = sim.player_animator().expect("the player animates");

@@ -178,6 +178,8 @@ pub struct Drawn {
     pub feet: Vec3,
     /// The drawn lean.
     pub lean: Lean,
+    /// How the body's height is pinned: by the feet, or with the head under the eye.
+    pub hold: VerticalHold,
 }
 
 /// The body as a frame draws it: node transforms in the body's own frame with the lean laid
@@ -250,7 +252,7 @@ pub fn frame_pose(
         Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
     let head = standing.transform_point3(nodes[bone(model, Bone::Head)].translation.into());
     let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), held);
-    let root = Affine3A::from_translation(pin_offset(head, spot)) * standing;
+    let root = Affine3A::from_translation(pin_offset(head, spot, drawn.hold)) * standing;
     FramePose { root, nodes }
 }
 
@@ -484,6 +486,7 @@ pub fn bob_check(model: &Model, run: &BobRun) -> Result<(), BobFault> {
                     + bob.offset(full_bob, 0.0),
                 feet: Vec3::ZERO,
                 lean,
+                hold: VerticalHold::Floor,
             };
             let pose = frame_pose(model, &animator, &drawn, &run.held, &run.lean);
             let forward = view_forward(0.0, pitch);
@@ -708,6 +711,7 @@ fn check_listed(
         eye: Vec3::Y * run.eye_height,
         feet: Vec3::ZERO,
         lean: Lean::default(),
+        hold: VerticalHold::Floor,
     };
     let dt = 1.0 / TICK_HZ as f32;
     let listed = bored
@@ -1060,6 +1064,8 @@ mod tests {
             up_limit: LIMIT,
             down_limit: LIMIT,
             eye_ahead: EYE_AHEAD,
+            crouch_lift: 0.0,
+            prone_lift: 0.02,
         }
     }
 
@@ -1104,6 +1110,7 @@ mod tests {
             eye: Vec3::new(0.0, 1.63, 0.0),
             feet: Vec3::ZERO,
             lean,
+            hold: VerticalHold::Floor,
         }
     }
 
@@ -1336,6 +1343,7 @@ mod tests {
             eye: Vec3::new(1.0, 1.63, 2.0),
             feet: Vec3::new(1.0, 0.0, 2.0),
             lean: lean_toward(LeanSide::Right, 10.0),
+            hold: VerticalHold::Floor,
         }
     }
 
@@ -1373,7 +1381,8 @@ mod tests {
                 Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
             let at = standing.transform_point3(nodes[head].translation.into());
             let spot = head_spot(drawn.eye, view_forward(drawn.yaw, drawn.pitch), &held());
-            let root = Affine3A::from_translation(pin_offset(at, spot)) * standing;
+            let root =
+                Affine3A::from_translation(pin_offset(at, spot, VerticalHold::Floor)) * standing;
             assert!(pose.root().abs_diff_eq(root, 1e-5), "the pin of {drawn:?}");
         }
     }
@@ -1471,6 +1480,7 @@ mod tests {
             eye,
             feet: Vec3::ZERO,
             lean: Lean::default(),
+            hold: VerticalHold::Floor,
         };
         let roots = moho_core::content::ContentRoots::base(&crate::content_root())
             .expect("the shipped content");
@@ -1494,6 +1504,243 @@ mod tests {
                 clip_name(clip)
             );
         }
+    }
+
+    /// The shipped prone eye's height above the floor.
+    fn prone_eye_height() -> f32 {
+        SHIPPED_BODY
+            .prone
+            .expect("the shipped body goes prone")
+            .eye_height
+    }
+
+    /// The shipped crouched eye's height above the floor.
+    fn crouched_eye_height() -> f32 {
+        SHIPPED_BODY
+            .crouched
+            .expect("the shipped body crouches")
+            .eye_height
+    }
+
+    /// A level view from `eye`, the feet on the floor straight under it at height `feet_y`.
+    fn level_from(eye: Vec3, feet_y: f32, hold: VerticalHold) -> Drawn {
+        Drawn {
+            eye,
+            feet: Vec3::new(eye.x, feet_y, eye.z),
+            hold,
+            ..drawn(0.0, Lean::default())
+        }
+    }
+
+    /// Where `hold_r` and `hold_l` stand relative to `drawn.eye`.
+    fn hands_from_the_eye(model: &Model, pose: &FramePose, drawn: &Drawn) -> [Vec3; 2] {
+        ["hold_r", "hold_l"]
+            .map(|name| Vec3::from(pose.world(node(model, name)).translation) - drawn.eye)
+    }
+
+    /// The lowest point of the held rifle and its magazine in `pose`.
+    fn lowest_of_rifle_and_magazine(body: &Model, pose: &FramePose) -> f32 {
+        let rifle = rifle();
+        let magazine = magazine();
+        let rifle_root = rifle_transform(body, pose, &rifle).expect("the rifle has grip_r");
+        let magazine_root =
+            magazine_transform(rifle_root, &rifle, &magazine).expect("both points exist");
+        [(&rifle, rifle_root), (&magazine, magazine_root)]
+            .into_iter()
+            .flat_map(|(model, root)| {
+                model.placements(root).flat_map(move |(index, placed)| {
+                    model.meshes()[index]
+                        .mesh
+                        .positions()
+                        .iter()
+                        .map(move |&at| placed.transform_point3(Vec3::from(at)).y)
+                })
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    #[test]
+    fn the_rifle_sits_the_same_under_the_eye_in_every_stance() {
+        let body = load(PLAYER_BODY);
+        let animator = animator(&body);
+        let tuning = HeldBodyTuning {
+            crouch_lift: 0.05,
+            prone_lift: 0.08,
+            ..held()
+        };
+        let standing_head_y = posed(&body, &animator, &drawn(0.0, Lean::default()))
+            .world(node(&body, "head"))
+            .translation
+            .y;
+        let standing_eye = Vec3::new(3.0, standing_head_y, -2.0);
+        let standing = level_from(standing_eye, 0.0, VerticalHold::Floor);
+        let reference = hands_from_the_eye(
+            &body,
+            &frame_pose(&body, &animator, &standing, &tuning, &lean_tuning()),
+            &standing,
+        );
+        let rows = [
+            ("crouched", crouched_eye_height(), tuning.crouch_lift),
+            ("prone", prone_eye_height(), tuning.prone_lift),
+        ];
+
+        for (name, eye_height, lift) in rows {
+            let drawn = level_from(
+                Vec3::new(3.0, eye_height, -2.0),
+                0.0,
+                VerticalHold::Eye { lift },
+            );
+
+            let pose = frame_pose(&body, &animator, &drawn, &tuning, &lean_tuning());
+
+            let hands = hands_from_the_eye(&body, &pose, &drawn);
+            for ((hand, standing), point) in hands.into_iter().zip(reference).zip(["r", "l"]) {
+                let expected = standing + Vec3::Y * lift;
+                assert!(
+                    hand.distance(expected) < 1e-3,
+                    "{name} hold_{point} is {hand:?} from the eye, expected {expected:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_prone_rifle_and_magazine_clear_the_floor() {
+        let body = load(PLAYER_BODY);
+        let animator = animator(&body);
+        let floor = 0.0;
+        let eye = Vec3::new(0.0, floor + prone_eye_height(), 0.0);
+
+        for feet_y in [floor - 1.5, floor - 0.9, floor, floor + 0.9] {
+            let drawn = level_from(
+                eye,
+                feet_y,
+                VerticalHold::Eye {
+                    lift: SHIPPED_HELD_BODY.prone_lift,
+                },
+            );
+
+            let pose = frame_pose(&body, &animator, &drawn, &SHIPPED_HELD_BODY, &SHIPPED_LEAN);
+
+            let lowest = lowest_of_rifle_and_magazine(&body, &pose);
+            assert!(
+                lowest >= floor,
+                "feet at {feet_y}: the rifle reaches {lowest}, below the floor at {floor}"
+            );
+            assert!(
+                lowest < floor + 0.1,
+                "feet at {feet_y}: the lowest point {lowest} is not held near the floor"
+            );
+        }
+    }
+
+    #[test]
+    fn feet_do_not_move_the_rifle_when_not_standing() {
+        let body = load(PLAYER_BODY);
+        let rifle = rifle();
+        let animator = animator(&body);
+        let eye = Vec3::new(1.0, crouched_eye_height(), 2.0);
+        let placed = |hold: VerticalHold, feet_y: f32| {
+            let drawn = level_from(eye, feet_y, hold);
+            let pose = frame_pose(&body, &animator, &drawn, &held(), &lean_tuning());
+            rifle_transform(&body, &pose, &rifle).expect("the rifle has grip_r")
+        };
+        let eye_hold = VerticalHold::Eye { lift: 0.02 };
+
+        let on_the_floor = placed(eye_hold, 0.0);
+        let below = placed(eye_hold, -0.9);
+        let above = placed(eye_hold, 0.9);
+
+        assert!(on_the_floor.abs_diff_eq(below, 1e-4), "feet 0.9 m lower");
+        assert!(on_the_floor.abs_diff_eq(above, 1e-4), "feet 0.9 m higher");
+        let floored = placed(VerticalHold::Floor, 0.0);
+        assert!(
+            moved(floored, placed(VerticalHold::Floor, 0.9)),
+            "Floor reads the feet, so this test can tell them apart"
+        );
+    }
+
+    /// The posed head bone's world position under the Eye pin of `drawn`.
+    fn pinned_head(model: &Model, drawn: &Drawn) -> Vec3 {
+        let pose = frame_pose(model, &animator(model), drawn, &held(), &lean_tuning());
+        Vec3::from(pose.world(node(model, "head")).translation)
+    }
+
+    #[test]
+    fn a_lean_moves_the_pinned_head_sideways_and_never_off_the_eye_height() {
+        let body = load(PLAYER_BODY);
+        let lift = 0.05;
+
+        for side in [LeanSide::Right, LeanSide::Left] {
+            let drawn = Drawn {
+                lean: lean_toward(side, 10.0),
+                hold: VerticalHold::Eye { lift },
+                ..busy()
+            };
+
+            let head = pinned_head(&body, &drawn);
+
+            assert!(
+                drawn.lean.amount().abs() > 0.99,
+                "{side:?} reaches the full lean"
+            );
+            assert!(
+                (head.y - (drawn.eye.y + lift)).abs() < 1e-4,
+                "{side:?}: the head is at {head:?}, the eye at {:?}",
+                drawn.eye
+            );
+        }
+    }
+
+    #[test]
+    fn a_pitch_past_the_body_limit_keeps_the_pinned_head_on_the_eye() {
+        let body = load(PLAYER_BODY);
+
+        for pitch in [1.5, -1.5] {
+            let drawn = Drawn {
+                pitch,
+                lean: Lean::default(),
+                hold: VerticalHold::Eye { lift: 0.0 },
+                ..busy()
+            };
+
+            let head = pinned_head(&body, &drawn);
+
+            let spot = head_spot(drawn.eye, view_forward(drawn.yaw, pitch), &held());
+            assert!(
+                (head.y - drawn.eye.y).abs() < 1e-4,
+                "pitch {pitch}: {head:?}"
+            );
+            assert!(
+                (head.x - spot.x).abs() < 1e-4,
+                "pitch {pitch}: {head:?} vs {spot:?}"
+            );
+            assert!(
+                (head.z - spot.z).abs() < 1e-4,
+                "pitch {pitch}: {head:?} vs {spot:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_turned_view_over_offset_feet_pins_the_head_under_the_eye_spot() {
+        let body = load(PLAYER_BODY);
+        let lift = 0.02;
+        let drawn = Drawn {
+            yaw: 2.0,
+            pitch: 0.0,
+            eye: Vec3::new(4.0, 0.5, 6.0),
+            feet: Vec3::new(5.0, -3.0, 7.0),
+            lean: Lean::default(),
+            hold: VerticalHold::Eye { lift },
+        };
+
+        let head = pinned_head(&body, &drawn);
+
+        let spot = head_spot(drawn.eye, view_forward(2.0, 0.0), &held());
+        assert!((head.y - (drawn.eye.y + lift)).abs() < 1e-4, "{head:?}");
+        assert!((head.x - spot.x).abs() < 1e-4, "{head:?} vs {spot:?}");
+        assert!((head.z - spot.z).abs() < 1e-4, "{head:?} vs {spot:?}");
     }
 
     #[test]
