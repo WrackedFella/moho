@@ -123,6 +123,12 @@ impl Reload {
         self.ticks.of(self.stage())
     }
 
+    /// The ticks the running stage has run: 0 as it starts, and again as the next one starts.
+    #[must_use]
+    pub fn elapsed(&self) -> u32 {
+        self.elapsed
+    }
+
     /// Runs one tick. A stage ends on the tick that is its n-th, and a stage of zero ticks on
     /// its first; the next stage then starts from no elapsed time.
     pub fn step(&mut self) -> Step {
@@ -325,6 +331,19 @@ mod tests {
             [Stage::Remove, Stage::Remove, Stage::Seat, Stage::Seat]
         );
         assert_eq!(reload.stage_ticks(), 3);
+    }
+
+    #[test]
+    fn the_elapsed_ticks_count_up_in_a_stage_and_start_over_in_the_next() {
+        let mut reload = reload_of(&rifle_with(mag(30, 10)), ticks(3, 2, 1));
+        let mut seen = vec![reload.elapsed()];
+
+        for _ in 0..5 {
+            reload.step();
+            seen.push(reload.elapsed());
+        }
+
+        assert_eq!(seen, [0, 1, 2, 0, 1, 0]);
     }
 
     #[test]

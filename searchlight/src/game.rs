@@ -41,8 +41,8 @@ use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
 use crate::fp_body::{
-    Drawn, FramePose, HeldModels, drawn_nodes, frame_pose, magazine_transform, rifle_transform,
-    view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, drawn_nodes, frame_pose, magazine_place,
+    magazine_transform, rifle_transform, view_forward,
 };
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
@@ -593,12 +593,43 @@ impl HeldStage {
         world: &mut WorldMeshes,
         flash: Option<u32>,
     ) {
-        let rifle_root = rifle_transform(body, frame, &self.rifle.model)
-            .expect("with_held_body checked the body's hold and the rifle's grip");
-        self.rifle.place_in(world, rifle_root, flash);
+        let rifle_root = self.place_rifle(body, frame, world, flash);
         let magazine_root = magazine_transform(rifle_root, &self.rifle.model, &self.magazine.model)
             .expect("with_held_body checked the rifle's socket and the magazine's attach");
         self.magazine.place_in(world, magazine_root, flash);
+    }
+
+    /// Places the rifle on the hand of `body` as `frame` poses it, in `flash` when it is set, and
+    /// gives where it stands.
+    fn place_rifle(
+        &self,
+        body: &moho_level::Model,
+        frame: &FramePose,
+        world: &mut WorldMeshes,
+        flash: Option<u32>,
+    ) -> Affine3A {
+        let rifle_root = rifle_transform(body, frame, &self.rifle.model)
+            .expect("with_held_body checked the body's hold and the rifle's grip");
+        self.rifle.place_in(world, rifle_root, flash);
+        rifle_root
+    }
+
+    /// Places the player's rifle, and the magazine where the sim's reload has it: in the well,
+    /// in the off hand or nowhere.
+    fn place_player_rifle(&self, frame: &FramePose, world: &mut WorldMeshes, sim: &SearchlightSim) {
+        let rifle_root = self.place_rifle(&self.body.model, frame, world, None);
+        let place = magazine_place(
+            &self.models,
+            &self.grab,
+            frame,
+            sim.reload_view(),
+            sim.rifle().magazine().is_some(),
+            rifle_root,
+        )
+        .expect("with_held_body checked the points the magazine is placed by");
+        if let Some(root) = place {
+            self.magazine.place_in(world, root, None);
+        }
     }
 }
 
@@ -639,6 +670,10 @@ struct HeldStage {
     enemy_body: StagedModel,
     rifle: StagedModel,
     magazine: StagedModel,
+    /// The models as given, for the magazine's place.
+    models: HeldModels,
+    /// Where the off hand holds the magazine it takes, worked out once from the models.
+    grab: GrabOffset,
     /// The body's joint palette, refilled each frame.
     palette: Vec<Affine3A>,
 }
@@ -826,7 +861,8 @@ impl Stage {
 
     /// Uploads every mesh and base-colour image of the player's body, the rifle and the
     /// magazine, skinned meshes with their skins, to be placed each frame.
-    fn add_held_body(&mut self, held: HeldModels) {
+    fn add_held_body(&mut self, held: HeldModels, grab: GrabOffset) {
+        let models = held.clone();
         let mut next = StagedIds {
             mesh: HELD_MESH_BASE,
             texture: 0,
@@ -840,6 +876,8 @@ impl Stage {
             enemy_body,
             rifle,
             magazine,
+            models,
+            grab,
             palette: Vec::new(),
         });
     }
@@ -913,7 +951,7 @@ impl Stage {
         if sim.is_standing() {
             place_skinned_body(&held.body, &pose, &mut held.palette, world);
         }
-        held.place_rifle_and_magazine(&held.body.model, &pose, world, None);
+        held.place_player_rifle(&pose, world, sim);
     }
 
     /// Places the player's full body for the observer view: the sim's player animator pitched and
@@ -2462,7 +2500,9 @@ impl SearchlightGame {
         if let Err(error) = held.check() {
             panic!("the held models were checked at launch: {error}");
         }
-        self.stage.add_held_body(held);
+        let grab = GrabOffset::load(&held)
+            .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
+        self.stage.add_held_body(held, grab);
         self
     }
 

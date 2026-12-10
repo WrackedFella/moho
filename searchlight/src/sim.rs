@@ -2711,8 +2711,16 @@ impl SearchlightSim {
     }
 
     /// The reload under way as a frame draws it, or `None` when none runs.
+    #[must_use]
     pub fn reload_view(&self) -> Option<crate::fp_body::ReloadView> {
-        None
+        match &self.weapon {
+            Weapon::Reloading { reload, .. } => Some(crate::fp_body::ReloadView {
+                stage: reload.stage(),
+                elapsed: reload.elapsed(),
+                ticks: reload.stage_ticks(),
+            }),
+            Weapon::Ready | Weapon::Drawing(_) => None,
+        }
     }
 
     /// Whether a reload of either kind is running.

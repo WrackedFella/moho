@@ -12,7 +12,9 @@ use searchlight_rules::prelude::*;
 use thiserror::Error;
 
 use crate::TICK_HZ;
-use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name};
+use crate::body::{
+    BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, node_name, reload_clip,
+};
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::lean::lean_offset;
 use crate::tuning::{SHIPPED_BODY, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN};
@@ -48,6 +50,9 @@ const LEFT_HAND: Grip = Grip {
     hold: "hold_l",
     grip: "grip_l",
 };
+
+/// The body's off hand, which takes the magazine out and puts the new one in.
+const OFF_HAND: &str = "hand_l";
 
 /// The rifle's point the magazine sits on, and the magazine's point that sits there.
 const MAGAZINE_SOCKET: &str = "magazine";
@@ -345,11 +350,15 @@ pub fn magazine_transform(
     Ok(rifle_root * socket.rest * attach.rest.inverse())
 }
 
+/// The `grab` mark of `rifle_mag_out`: the fraction of the clip at which the off hand takes the
+/// magazine from the well.
+const REMOVE_GRAB: f32 = 0.5;
+
 /// The fraction of reload `clip` at which the off hand takes the magazine from the well: the
 /// clip's `grab` mark, part of the asset contract with the art. `None` for a clip with no mark.
 #[must_use]
 pub fn grab_mark(clip: &str) -> Option<f32> {
-    (clip == "rifle_mag_out").then_some(0.5)
+    (clip == reload_clip(Stage::Remove)).then_some(REMOVE_GRAB)
 }
 
 /// The reload as a frame draws it: the stage running and how far into it.
@@ -369,34 +378,80 @@ pub struct ReloadView {
 pub struct GrabOffset(Affine3A);
 
 impl GrabOffset {
-    /// The offset of the models' shipped clips.
+    /// The offset the body's `rifle_mag_out` has at its `grab` mark: the off hand's inverse
+    /// times the magazine's place in the well. The hand and the rifle share the clip's pose, so
+    /// the base clip under the upper body does not change it.
     ///
     /// # Errors
     /// [`MissingPoint`] naming the point a model lacks.
-    pub fn load(_held: &HeldModels) -> Result<Self, MissingPoint> {
-        Ok(Self(Affine3A::IDENTITY))
-    }
-
-    /// The hand-to-well transform.
-    #[must_use]
-    pub fn transform(&self) -> Affine3A {
-        self.0
+    ///
+    /// # Panics
+    /// When the body lacks `rifle_mag_out`; [`crate::body::check`] refuses such a body.
+    pub fn load(held: &HeldModels) -> Result<Self, MissingPoint> {
+        let clip = reload_clip(Stage::Remove);
+        let index = held
+            .body
+            .clip(clip)
+            .unwrap_or_else(|| panic!("the body was checked for {clip}"));
+        let time = held.body.clips()[index].duration() * REMOVE_GRAB;
+        let pose = FramePose::standing(Affine3A::IDENTITY, &held.body.pose(index, time));
+        let hand = off_hand(&held.body, &pose)?;
+        let rifle_root = rifle_transform(&held.body, &pose, &held.rifle)?;
+        let well = magazine_transform(rifle_root, &held.rifle, &held.magazine)?;
+        Ok(Self(hand.inverse() * well))
     }
 }
 
-/// Where the magazine is drawn, or `None` when none is.
+/// The off hand's node in `pose`, in the world.
+fn off_hand(body: &Model, pose: &FramePose) -> Result<Affine3A, MissingPoint> {
+    node_index(body, OFF_HAND)
+        .map(|hand| pose.world(hand))
+        .ok_or(MissingPoint { node: OFF_HAND })
+}
+
+/// Where the magazine is drawn in `pose`, with the rifle at `rifle_root`, or `None` when none is.
+///
+/// It sits in the well while the rifle holds one and no stage moves it. From the grab mark of
+/// the remove stage to the stage's end it is in the off hand, at `grab` from the hand, and so
+/// is the new one through the seat stage. With an empty well and no seat running there is none.
 ///
 /// # Errors
 /// [`MissingPoint`] naming the point a model lacks.
 pub fn magazine_place(
-    _held: &HeldModels,
-    _grab: &GrabOffset,
-    _pose: &FramePose,
-    _reload: Option<ReloadView>,
-    _rifle_holds_magazine: bool,
-    _rifle_root: Affine3A,
+    held: &HeldModels,
+    grab: &GrabOffset,
+    pose: &FramePose,
+    reload: Option<ReloadView>,
+    rifle_holds_magazine: bool,
+    rifle_root: Affine3A,
 ) -> Result<Option<Affine3A>, MissingPoint> {
-    Ok(Some(Affine3A::IDENTITY))
+    let hand_has_it = match reload {
+        Some(ReloadView {
+            stage: Stage::Remove,
+            elapsed,
+            ticks,
+        }) => {
+            if elapsed >= ticks {
+                return Ok(None);
+            }
+            elapsed as f32 >= REMOVE_GRAB * ticks as f32
+        }
+        Some(ReloadView {
+            stage: Stage::Seat, ..
+        }) => true,
+        _ => false,
+    };
+    if hand_has_it {
+        return Ok(Some(off_hand(&held.body, pose)? * grab.0));
+    }
+    if rifle_holds_magazine {
+        return Ok(Some(magazine_transform(
+            rifle_root,
+            &held.rifle,
+            &held.magazine,
+        )?));
+    }
+    Ok(None)
 }
 
 /// The scripted run of the head bob check.
