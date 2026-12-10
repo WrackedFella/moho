@@ -15234,6 +15234,51 @@ mod tests {
     }
 
     #[test]
+    fn the_reload_view_counts_each_stage_from_zero_and_ends_with_the_reload() {
+        let (mut sim, _model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 3, 2));
+        let mut views = vec![sim.reload_view()];
+        let mut script = vec![reload()];
+        script.extend([idle(); 7]);
+
+        for command in &script {
+            sim.tick(command, DT);
+            views.push(sim.reload_view());
+        }
+
+        let view = |stage, elapsed, ticks| {
+            Some(crate::fp_body::ReloadView {
+                stage,
+                elapsed,
+                ticks,
+            })
+        };
+        assert_eq!(
+            views,
+            [
+                None,
+                view(Stage::Remove, 0, 4),
+                view(Stage::Remove, 1, 4),
+                view(Stage::Remove, 2, 4),
+                view(Stage::Remove, 3, 4),
+                view(Stage::Seat, 0, 3),
+                view(Stage::Seat, 1, 3),
+                view(Stage::Seat, 2, 3),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_reload_view_is_none_while_the_weapon_is_drawn() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+
+        sim.tick(&switching(WeaponSlot::Sidearm), DT);
+
+        assert!(sim.is_drawing());
+        assert_eq!(sim.reload_view(), None);
+    }
+
+    #[test]
     fn the_draw_takes_the_drawn_weapons_own_ticks() {
         let mut sim = armed_sim(pistol_worn(vec![]));
         let mut script = vec![switching(WeaponSlot::Sidearm)];

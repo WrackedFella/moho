@@ -1904,6 +1904,108 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_magazine_leaves_the_well_for_the_hand_on_exactly_the_grab_tick() {
+        let held = held_models();
+        let ticks = 10;
+        let mark = grab_mark(REMOVE_CLIP).expect("rifle_mag_out has a grab mark");
+        let grab_tick = (mark * ticks as f32).round() as u32;
+        let before = hand_away(
+            &held,
+            &clip_pose(&held, REMOVE_CLIP, (grab_tick as f32 - 1.0) / ticks as f32),
+        );
+        let at = hand_away(&held, &clip_pose(&held, REMOVE_CLIP, mark));
+        let remove = |elapsed| {
+            Some(ReloadView {
+                stage: Stage::Remove,
+                elapsed,
+                ticks,
+            })
+        };
+
+        let one_tick_early = placed(&held, &before, remove(grab_tick - 1), true);
+        let on_the_tick = placed(&held, &at, remove(grab_tick), true);
+
+        assert_same_place(
+            one_tick_early,
+            well(&held, &before),
+            "one tick before the mark",
+        );
+        assert_same_place(on_the_tick, in_the_hand(&held, &at), "on the mark's tick");
+        assert!(
+            moved(well(&held, &at), in_the_hand(&held, &at)),
+            "the hand is away from the well, so the two places differ"
+        );
+    }
+
+    /// The placeholder body whose `rifle_mag_out` is one rotation channel of `rifle_walk` turned
+    /// onto the left upper arm, its keys rewritten to a steady swing about X: the left hand moves
+    /// while the rifle stays, so the hand's offset to the well changes over the clip.
+    fn body_whose_remove_clip_moves_the_hands() -> Model {
+        let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
+        let mut gltf = crate::test_support::Gltf::parse(&bytes);
+        let upper_arm = gltf.node("upperarm_l");
+        let animations = gltf.json["animations"].as_array_mut().expect("animations");
+        let mut walk = animations
+            .iter()
+            .find(|clip| clip["name"] == "rifle_walk")
+            .expect("the body walks with the rifle")
+            .clone();
+        walk["name"] = serde_json::json!(REMOVE_CLIP);
+        let channels = walk["channels"].as_array_mut().expect("channels");
+        channels.retain(|channel| channel["target"]["path"] == "rotation");
+        channels.truncate(1);
+        channels[0]["target"]["node"] = serde_json::json!(upper_arm);
+        let sampler = channels[0]["sampler"].as_u64().expect("sampler") as usize;
+        let output = walk["samplers"][sampler]["output"]
+            .as_u64()
+            .expect("output") as usize;
+        let at = animations
+            .iter()
+            .position(|clip| clip["name"] == REMOVE_CLIP)
+            .expect("the body has rifle_mag_out");
+        animations[at] = walk;
+        let accessor = &gltf.json["accessors"][output];
+        let count = accessor["count"].as_u64().expect("count") as usize;
+        let view =
+            &gltf.json["bufferViews"][accessor["bufferView"].as_u64().expect("view") as usize];
+        let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
+            + accessor["byteOffset"].as_u64().unwrap_or(0) as usize;
+        for key in 0..count {
+            let half = key as f32 * 0.3 / 2.0;
+            let quat = [half.sin(), 0.0, 0.0, half.cos()];
+            for (part, value) in quat.iter().enumerate() {
+                let at = start + (key * 4 + part) * 4;
+                gltf.bin[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        model_from(&gltf.pack(), "body.glb")
+    }
+
+    #[test]
+    fn the_grab_offset_is_taken_at_the_grab_mark_of_the_remove_clip() {
+        let held = held_with_body(body_whose_remove_clip_moves_the_hands());
+        let mark = grab_mark(REMOVE_CLIP).expect("rifle_mag_out has a grab mark");
+        let offset_in = |fraction: f32| {
+            let pose = clip_pose(&held, REMOVE_CLIP, fraction);
+            off_hand(&held, &pose).inverse() * well(&held, &pose)
+        };
+        let (start, taken, end) = (offset_in(0.0), offset_in(mark), offset_in(1.0));
+
+        let loaded = GrabOffset::load(&held).expect("the models have their points");
+
+        assert!(
+            start.translation.distance(taken.translation) > 0.02
+                && end.translation.distance(taken.translation) > 0.02,
+            "the test clip must move the hand relative to the well: {start:?} {taken:?} {end:?}"
+        );
+        assert!(
+            loaded.0.abs_diff_eq(taken, 1e-3),
+            "loaded {:?}, the mark's offset is {taken:?}",
+            loaded.0
+        );
+    }
+
     fn rifle_with_muzzle_turned(degrees: f64) -> Model {
         let bytes = std::fs::read(assets_root().join(RIFLE)).expect("the placeholder rifle");
         let edited = edit_glb_json(&bytes, |json| {
