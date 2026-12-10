@@ -193,7 +193,8 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         rounds,
         weapons: BTreeMap::new(),
         cooldown_ticks: weapon.cooldown_ticks,
-        reload_ticks: weapon.reload_ticks,
+        remove_ticks: weapon.remove_ticks,
+        seat_ticks: weapon.seat_ticks,
         charge_ticks: weapon.charge_ticks,
         muzzle_velocity_factor: weapon.muzzle_velocity_factor,
         muzzle: weapon.muzzle,
@@ -456,7 +457,8 @@ mod tests {
             well: MagazineWell::new("test"),
             fire: FireBehaviour::SemiAuto,
             cooldown_ticks: 9,
-            reload_ticks: 77,
+            remove_ticks: 30,
+            seat_ticks: 47,
             charge_ticks: 13,
             muzzle_velocity_factor: VelocityFactor::default(),
             muzzle,
@@ -483,7 +485,8 @@ mod tests {
         let config = tuning(kit);
 
         assert_eq!(config.cooldown_ticks, 9);
-        assert_eq!(config.reload_ticks, 77);
+        assert_eq!(config.remove_ticks, 30);
+        assert_eq!(config.seat_ticks, 47);
         assert_eq!(config.charge_ticks, 13);
         assert_eq!(config.muzzle, muzzle);
         assert_eq!(config.loadout, loadout);
@@ -558,7 +561,8 @@ mod tests {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::try_from(factor).unwrap(),
                 muzzle: test_muzzle(),
@@ -588,7 +592,8 @@ mod tests {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: test_muzzle(),
@@ -707,7 +712,8 @@ mod tests {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: test_muzzle(),

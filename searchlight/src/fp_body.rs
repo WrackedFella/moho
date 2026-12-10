@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use glam::{Affine3A, Quat, Vec2, Vec3};
-use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback, Pose};
+use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback, Pose, Region};
 use moho_level::humanoid::Bone;
 use moho_level::{Model, ModelMesh};
 use searchlight_rules::prelude::*;
@@ -839,6 +839,23 @@ pub(crate) fn play_for_speed(
             .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
     }
     animator.base_mut().set_speed(play.rate);
+}
+
+/// Plays `clip` over the upper body of `animator`, from the spine down, once across `ticks`
+/// ticks; the legs go on with the base clip.
+///
+/// # Panics
+/// When `model` lacks the clip or the spine; [`crate::body::check`] refuses such a body.
+pub(crate) fn play_upper_body_action(
+    model: &Model,
+    animator: &mut Animator,
+    clip: &str,
+    ticks: std::num::NonZeroU32,
+) {
+    let spine = bone(model, Bone::Spine);
+    animator
+        .play_action(model, clip, Playback::Ticks(ticks), Region::From(spine))
+        .unwrap_or_else(|error| panic!("the body was checked for its clips: {error}"));
 }
 
 /// Poses `animator` for a character in `state`: the clip its ground speed calls for
