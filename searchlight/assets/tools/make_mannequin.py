@@ -241,6 +241,12 @@ CLIPS = (
     ("crawl", 1.6, 9, lambda t: prone(arm_phase=t)),
     ("rifle_idle", 2.0, 5, lambda t: hold_rifle(1.0 * math.sin(2 * math.pi * t))),
     ("rifle_walk", 1.0, 9, lambda t: merge(legs_walk(t, 10.0, 0.0), hold_rifle())),
+    # Placeholder reload stages and the magazine check: the rifle held at the ready with the
+    # spine dipping and coming back, a different way for each, so the arms visibly move.
+    ("rifle_mag_out", 1.0, 5, lambda t: hold_rifle(6.0 * math.sin(math.pi * t))),
+    ("rifle_mag_in", 1.0, 5, lambda t: hold_rifle(-6.0 * math.sin(math.pi * t))),
+    ("rifle_charge", 1.0, 5, lambda t: hold_rifle(4.0 * math.sin(2 * math.pi * t))),
+    ("rifle_check", 1.0, 5, lambda t: hold_rifle(8.0 * math.sin(math.pi * t))),
     ("death", 1.2, 13, death),
 )
 AIRBORNE_OK = {"run"}   # a run has both feet off the ground between strides

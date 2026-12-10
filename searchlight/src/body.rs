@@ -8,6 +8,7 @@ use moho_core::assets::{AssetError, AssetRoots};
 use moho_level::anim::{ClipError, ClipPlayer, Playback};
 use moho_level::humanoid::{Bone, Humanoid, load_humanoid};
 use moho_level::{LevelError, MeshSkin, Model, load_model};
+use searchlight_rules::Stage;
 use thiserror::Error;
 
 use crate::TICK_HZ;
@@ -31,8 +32,18 @@ pub const RIFLE: &str = "weapons/rifle/rifle.glb";
 /// The rifle's magazine, as an asset name: a point `attach` that sits on the rifle's `magazine`.
 pub const MAGAZINE: &str = "weapons/rifle/magazine.glb";
 
+/// The upper-body clip a reload `stage` plays.
+#[must_use]
+pub const fn reload_clip(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Remove => "rifle_mag_out",
+        Stage::Seat => "rifle_mag_in",
+        Stage::Charge => "rifle_charge",
+    }
+}
+
 /// The clips every body carries.
-pub const CLIPS: [&str; 10] = [
+pub const CLIPS: [&str; 14] = [
     "idle",
     "walk",
     "run",
@@ -42,6 +53,10 @@ pub const CLIPS: [&str; 10] = [
     "crawl",
     "rifle_idle",
     "rifle_walk",
+    reload_clip(Stage::Remove),
+    reload_clip(Stage::Seat),
+    reload_clip(Stage::Charge),
+    "rifle_check",
     "death",
 ];
 
@@ -606,6 +621,20 @@ mod tests {
         let art = art_editing(&[BODY], |gltf| gltf.rename_clip("crawl", "crawl_slowly"));
 
         assert_refused(&art, BODY, "crawl");
+    }
+
+    #[test]
+    fn a_body_missing_a_reload_clip_is_refused_naming_it() {
+        for clip in [
+            "rifle_mag_out",
+            "rifle_mag_in",
+            "rifle_charge",
+            "rifle_check",
+        ] {
+            let art = art_editing(&[BODY], |gltf| gltf.rename_clip(clip, "renamed"));
+
+            assert_refused(&art, BODY, clip);
+        }
     }
 
     #[test]

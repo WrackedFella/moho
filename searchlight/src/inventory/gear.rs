@@ -126,11 +126,15 @@ fn weapons_list(loadout: &Loadout, names: &Names<'_, '_>, reloading: bool) -> It
                 None => format!("{title} · Empty"),
                 Some(gun) => {
                     let held = slot == loadout.held_slot();
+                    let magazine = gun.magazine().map_or_else(
+                        || "No magazine".to_owned(),
+                        |magazine| {
+                            format!("Magazine {}/{}", magazine.rounds(), magazine.capacity())
+                        },
+                    );
                     format!(
-                        "{title} · {} · Magazine {}/{}{}{}",
+                        "{title} · {} · {magazine}{}{}",
                         names.label(&Shown::Weapon(gun.item())),
-                        gun.magazine().rounds(),
-                        gun.magazine().capacity(),
                         if held { " · In hand" } else { "" },
                         if held && reloading {
                             " · Reloading"
@@ -362,7 +366,7 @@ size = [2, 5]
 weight = 3.4
 name = "Rifle"
 condition = 100
-weapon = { slot = "long_gun", draw_ticks = 0, well = "rifle", fire = "semi_auto", cooldown_ticks = 6, reload_ticks = 120, charge_ticks = 30, muzzle = { side = 0.10, down = 0.29, forward = 0.87 } }
+weapon = { slot = "long_gun", draw_ticks = 0, well = "rifle", fire = "semi_auto", cooldown_ticks = 6, remove_ticks = 45, seat_ticks = 75, charge_ticks = 30, muzzle = { side = 0.10, down = 0.29, forward = 0.87 } }
 
 [mag_rifle]
 class = "gear"
@@ -619,6 +623,25 @@ rig = { magazine_slots = { rifle = 1, pistol = 1 } }
                 "Sidearm · Empty"
             ],
             "a weapon with no item of its own reads the screen's weapon item"
+        );
+    }
+
+    #[test]
+    fn a_weapon_with_no_magazine_reads_no_magazine_in_the_weapons_list() {
+        let defs = weapon_defs();
+        let mut open = gun("test_rifle", "test", 18);
+        open.remove_magazine();
+        let loadout = Loadout::new(open, rig_with(2, 0));
+
+        let shown = gear_lists(&loadout, &weapon(), |id| defs.get(id));
+
+        assert_eq!(
+            weapon_labels(&shown),
+            [
+                "Primary · Service rifle · No magazine · In hand",
+                "Secondary · Empty",
+                "Sidearm · Empty"
+            ]
         );
     }
 
