@@ -11280,6 +11280,8 @@ mod tests {
             reloading.tick(command, DT);
             control.tick(&walk, DT);
 
+            // The legs follow the ground speed, so the reload must leave the clip the
+            // control sim plays alone.
             assert_eq!(
                 base_clip(&reloading, &model),
                 base_clip(&control, &model),
