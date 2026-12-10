@@ -6,7 +6,8 @@
 #
 # The header is one HTML comment in the body:
 #   <!-- board: gate=domain; eligible=yes; priority=P2 -->
-# Keys: gate -> Gate class, eligible -> Agent-eligible, priority -> Priority. Values match
+# Keys: gate -> Gate class, eligible -> Agent-eligible, priority -> Priority. `kind=refactor` marks a
+# behaviour-preserving card (orchestrate skips its red-green steps); it sets no board field. Values match
 # the board's option names case-insensitively. Unknown keys and values are errors, so a
 # typo fails the run instead of silently leaving a field unset. `gate=unset` (a card whose
 # gate class the Tech Lead has not set) leaves Gate class alone. Status moves to Ready when
@@ -37,6 +38,8 @@ for pair in "${pairs[@]}"; do
     gate) [[ ${val,,} == unset ]] || want["Gate class"]=$val ;;
     eligible) want["Agent-eligible"]=$val ;;
     priority) want["Priority"]=$val ;;
+    # A card kind read by devflow's orchestrate, not a board field: a human sets it at card review.
+    kind) [[ ${val,,} == refactor ]] || { echo "board-fields: unknown kind '$val'" >&2; exit 1; } ;;
     *) echo "board-fields: unknown key '$key'" >&2; exit 1 ;;
   esac
 done

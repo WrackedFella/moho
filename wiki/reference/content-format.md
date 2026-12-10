@@ -63,6 +63,9 @@ entry it defines must be complete.
 - `load_kind::<T>(&roots, "items")` reads `<root>/items.toml` from every root (a
   missing file is skipped) and deserializes each table as `T`, giving `Definitions<T>`.
 - `Definitions::get(id)` is optional; `require(id)` fails with `ContentError::MissingId`.
+- `Definitions::iter()` lists every `(id, definition)` of the kind once, in ascending id
+  order. The order is the byte order of the id (`Mag_3` before `mag_10` before `mag_2`), so
+  a caller that picks the lowest id stays deterministic. A kind no root defines lists nothing.
 
 ## Errors
 
