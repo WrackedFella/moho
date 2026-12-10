@@ -1279,4 +1279,17 @@ mod tests {
         assert!(message.contains("clip run"), "{message}");
         assert!(message.contains("non-finite"), "{message}");
     }
+
+    #[test]
+    fn a_gait_clip_with_a_non_finite_pose_is_refused_naming_it() {
+        for file in [BODY, PLAYER_BODY] {
+            let art = art_editing(&[file], |gltf| gltf.poison_rotation_of("rifle_jog"));
+
+            let message = refusal_message(&art);
+
+            assert!(message.contains(file_name(file)), "{message}");
+            assert!(message.contains("clip rifle_jog"), "{message}");
+            assert!(message.contains("non-finite"), "{message}");
+        }
+    }
 }
