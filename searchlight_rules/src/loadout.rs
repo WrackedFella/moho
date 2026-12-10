@@ -651,16 +651,65 @@ impl Loadout {
     /// [`Self::reload`], giving the rig slot the new magazine was taken from, or `None`, changing
     /// nothing, when no magazine fits.
     pub fn reload_into_slot(&mut self) -> Option<usize> {
+        if !self.can_reload() {
+            return None;
+        }
+        self.stow_magazine();
+        let slot = self
+            .seat_from_rig()
+            .expect("can_reload found a fitting magazine and the well is open");
+        self.charge();
+        Some(slot)
+    }
+
+    /// The remove stage of a reload: takes the magazine out of the weapon in hand and puts it
+    /// at the end of the inventory. Returns `false` when the weapon has none.
+    pub fn stow_magazine(&mut self) -> bool {
+        let Some(ejected) = self.held_weapon_mut().remove_magazine() else {
+            return false;
+        };
+        self.inventory.push(Item::Magazine(ejected));
+        true
+    }
+
+    /// The seat stage of a reload: takes the next fitting magazine from the rig and seats it in
+    /// the weapon in hand. Gives the rig slot it left, or `None`, changing nothing, when no
+    /// magazine fits or the well is not open.
+    pub fn seat_from_rig(&mut self) -> Option<usize> {
         let rifle = self
             .weapons
             .get_mut(self.held)
             .expect("the held slot always holds a weapon");
+        if rifle.magazine().is_some() {
+            return None;
+        }
         let (slot, spare) = self.rig.take_next(|m| rifle.fits(m))?;
-        let Ok(ejected) = rifle.reload(spare) else {
+        if rifle.seat(spare).is_err() {
             unreachable!("take_next only yields magazines that fit the rifle");
-        };
-        self.inventory.push(Item::Magazine(ejected));
+        }
         Some(slot)
+    }
+
+    /// The seat stage of a hand reload: seats the staged magazine in the weapon in hand.
+    /// Returns `false`, changing nothing, when none is staged or the well is not open.
+    pub fn seat_staged(&mut self) -> bool {
+        if self.held_weapon().magazine().is_some() {
+            return false;
+        }
+        let Some(staged) = self.staged.take() else {
+            return false;
+        };
+        if let Err(staged) = self.held_weapon_mut().seat(staged) {
+            self.staged = Some(staged);
+            return false;
+        }
+        true
+    }
+
+    /// The charge stage of a reload: chambers a round in the weapon in hand when its chamber is
+    /// empty; whether it holds one afterwards.
+    pub fn charge(&mut self) -> bool {
+        self.held_weapon_mut().charge()
     }
 
     /// The magazine in the player's hand during a hand reload, if any.
@@ -711,13 +760,14 @@ impl Loadout {
     /// Seats the staged magazine in the weapon in hand and puts the ejected one at the end of the
     /// inventory. Returns `false`, changing nothing, when no magazine is staged.
     pub fn finish_hand_reload(&mut self) -> bool {
-        let Some(staged) = self.staged.take() else {
+        if self.staged.is_none() {
             return false;
-        };
-        let Ok(ejected) = self.held_weapon_mut().reload(staged) else {
+        }
+        self.stow_magazine();
+        if !self.seat_staged() {
             unreachable!("begin_hand_reload only stages magazines that fit the rifle");
-        };
-        self.inventory.push(Item::Magazine(ejected));
+        }
+        self.charge();
         true
     }
 
@@ -772,7 +822,13 @@ mod tests {
     }
 
     fn rifle_item(loadout: &Loadout) -> String {
-        loadout.rifle().magazine().item().as_str().to_owned()
+        loadout
+            .rifle()
+            .magazine()
+            .unwrap()
+            .item()
+            .as_str()
+            .to_owned()
     }
 
     /// The item names of the inventory's magazines, in order.
@@ -797,7 +853,7 @@ mod tests {
         let reloaded = loadout.reload();
 
         assert!(reloaded);
-        assert_eq!(loadout.rifle().magazine(), &full("fresh_a"));
+        assert_eq!(loadout.rifle().magazine(), Some(&full("fresh_a")));
         assert_eq!(loadout.rig().slots(), [None, Some(full("fresh_b"))]);
         assert_eq!(
             loadout.inventory(),
@@ -871,7 +927,7 @@ mod tests {
             loadout.inventory(),
             [Item::Magazine(mag_of("spent", "rifle", 30, 0))]
         );
-        assert_eq!(loadout.rifle().magazine().rounds(), 29);
+        assert_eq!(loadout.rifle().magazine().unwrap().rounds(), 29);
         assert!(loadout.rifle().is_chambered());
     }
 
@@ -1008,11 +1064,11 @@ mod tests {
             shots,
             [Shot::Fired(id("ball")), Shot::Fired(id("ball")), Shot::Dry]
         );
-        assert_eq!(loadout.rifle().magazine().rounds(), 0);
+        assert_eq!(loadout.rifle().magazine().unwrap().rounds(), 0);
     }
 
     fn total_rounds(loadout: &Loadout) -> u32 {
-        loadout.rifle().magazine().rounds()
+        loadout.rifle().magazine().unwrap().rounds()
             + u32::from(loadout.rifle().is_chambered())
             + loadout.rig().magazines().map(Magazine::rounds).sum::<u32>()
             + loadout
@@ -1036,7 +1092,7 @@ mod tests {
                 _ => None,
             }))
             .chain(loadout.staged().map(|m| m.item().clone()))
-            .chain([loadout.rifle().magazine().item().clone()])
+            .chain([loadout.rifle().magazine().unwrap().item().clone()])
             .collect();
         items.sort();
         items
@@ -1231,7 +1287,7 @@ mod tests {
         assert_eq!(loadout.inventory(), [bandage(), mag_item("n")]);
         assert_eq!(
             loadout.rifle().magazine(),
-            &mag_of("held", "rifle", 30, 9),
+            Some(&mag_of("held", "rifle", 30, 9)),
             "the rifle keeps its magazine until the reload finishes"
         );
     }
@@ -1533,8 +1589,8 @@ mod tests {
             match item {
                 Item::Weapon(rifle) => out.push(format!(
                     "mag {} {}",
-                    rifle.magazine().item(),
-                    rifle.magazine().rounds()
+                    rifle.magazine().unwrap().item(),
+                    rifle.magazine().unwrap().rounds()
                 )),
                 Item::Magazine(m) => out.push(format!("mag {} {}", m.item(), m.rounds())),
                 Item::AmmoBox(held) => out.push(format!("box {} {}", held.round(), held.count())),
@@ -1550,7 +1606,7 @@ mod tests {
             );
         }
 
-        let held = loadout.rifle().magazine();
+        let held = loadout.rifle().magazine().unwrap();
         let mut out = vec![format!("mag {} {}", held.item(), held.rounds())];
         out.extend(
             loadout
@@ -2226,7 +2282,7 @@ mod tests {
         assert_eq!(slotted.rounds(), 11);
         assert_eq!(loadout.inventory(), [box_item("ball", 9)]);
         assert_eq!(
-            loadout.rifle().magazine().rounds(),
+            loadout.rifle().magazine().unwrap().rounds(),
             9,
             "the rifle is not touched"
         );
@@ -2471,7 +2527,7 @@ mod tests {
         assert_eq!(with_a_pistol_magazine, before);
         assert!(accepted, "control: its own magazine on the rig reloads it");
         assert_eq!(
-            with_its_own.held_weapon().magazine().item(),
+            with_its_own.held_weapon().magazine().unwrap().item(),
             &id("smg_spare")
         );
     }
@@ -2657,7 +2713,7 @@ mod tests {
         assert!(reloaded, "the pistol magazine in the rig fits the pistol");
         assert_eq!(loadout.weapon(WeaponSlot::Primary).cloned(), rifle_before);
         assert_eq!(
-            loadout.held_weapon().magazine().item(),
+            loadout.held_weapon().magazine().unwrap().item(),
             &id("pistol_spare"),
             "the rig's pistol magazine, not its rifle one, went in"
         );
@@ -2819,6 +2875,208 @@ mod tests {
             } else {
                 prop_assert_eq!(last, LoadStep::MagazineFull);
                 prop_assert_eq!(&loadout.inventory()[1], &box_item("ball", boxed - free));
+            }
+        }
+    }
+
+    #[test]
+    fn seating_from_the_rig_with_a_magazine_still_in_changes_nothing() {
+        let mut loadout = loadout(full("a"), &[Some(full("b"))]);
+        let before = loadout.clone();
+
+        let slot = loadout.seat_from_rig();
+
+        assert_eq!(slot, None);
+        assert_eq!(loadout, before, "the rig keeps its magazine");
+    }
+
+    #[test]
+    fn seating_the_staged_magazine_into_an_occupied_well_keeps_it_staged() {
+        let mut loadout =
+            loadout(full("a"), &[]).with_inventory(vec![Item::Magazine(full("staged"))]);
+        loadout.begin_hand_reload(0).expect("the magazine fits");
+
+        let seated = loadout.seat_staged();
+
+        assert!(!seated);
+        assert_eq!(loadout.staged().map(|m| m.item().as_str()), Some("staged"));
+        assert_eq!(rifle_item(&loadout), "a");
+    }
+
+    #[test]
+    fn seating_with_nothing_staged_is_refused() {
+        let mut loadout = loadout(full("a"), &[]);
+        loadout.stow_magazine();
+        let before = loadout.clone();
+
+        let seated = loadout.seat_staged();
+
+        assert!(!seated);
+        assert_eq!(loadout, before);
+    }
+
+    mod stage_effects {
+        use super::*;
+        use crate::reload::{Reload, ReloadPlan, Stage, StageTicks, Step};
+
+        #[derive(Debug, Clone, Copy)]
+        enum Op {
+            Fire,
+            Key,
+            Hand(usize),
+            Tick,
+            Cut,
+        }
+
+        fn op() -> impl Strategy<Value = Op> {
+            prop_oneof![
+                2 => Just(Op::Fire),
+                2 => Just(Op::Key),
+                2 => (0..4usize).prop_map(Op::Hand),
+                6 => Just(Op::Tick),
+                1 => Just(Op::Cut),
+            ]
+        }
+
+        struct Run {
+            loadout: Loadout,
+            times: StageTicks,
+            running: Option<(Reload, bool)>,
+            fired: u32,
+        }
+
+        impl Run {
+            fn apply(&mut self, stage: Stage, hand: bool) -> bool {
+                match stage {
+                    Stage::Remove => {
+                        self.loadout.stow_magazine();
+                        true
+                    }
+                    Stage::Seat if hand => self.loadout.seat_staged(),
+                    Stage::Seat => self.loadout.seat_from_rig().is_some(),
+                    Stage::Charge => {
+                        self.loadout.charge();
+                        true
+                    }
+                }
+            }
+
+            fn cut(&mut self) {
+                self.running = None;
+                self.loadout.cancel_hand_reload();
+            }
+
+            fn step(&mut self, op: Op) {
+                match op {
+                    Op::Fire => {
+                        if self.running.is_some() {
+                            if !self.loadout.rifle().is_chambered() {
+                                return;
+                            }
+                            self.cut();
+                        }
+                        if matches!(self.loadout.fire(), Shot::Fired(_)) {
+                            self.fired += 1;
+                        }
+                    }
+                    Op::Key if self.running.is_none() => {
+                        let plan = ReloadPlan::for_firearm(
+                            self.loadout.rifle(),
+                            self.loadout.can_reload(),
+                        );
+                        self.running = plan.map(|plan| (Reload::start(plan, self.times), false));
+                    }
+                    Op::Hand(index) if self.running.is_none() => {
+                        if let Some(plan) = ReloadPlan::for_staged(self.loadout.rifle())
+                            && self.loadout.begin_hand_reload(index).is_ok()
+                        {
+                            self.running = Some((Reload::start(plan, self.times), true));
+                        }
+                    }
+                    Op::Tick => {
+                        let Some((mut reload, hand)) = self.running.take() else {
+                            return;
+                        };
+                        match reload.step() {
+                            Step::Running => self.running = Some((reload, hand)),
+                            Step::StageDone(stage) => {
+                                if self.apply(stage, hand) {
+                                    self.running = Some((reload, hand));
+                                } else {
+                                    self.cut();
+                                }
+                            }
+                            Step::Done(stage) => {
+                                self.apply(stage, hand);
+                                self.cut();
+                            }
+                        }
+                    }
+                    Op::Cut => self.cut(),
+                    Op::Key | Op::Hand(_) => {}
+                }
+            }
+
+            /// Every round, spent or held, and every magazine's name.
+            fn books(&self) -> (u32, Vec<ItemId>) {
+                let rifle = self.loadout.rifle();
+                let inventory = self
+                    .loadout
+                    .inventory()
+                    .iter()
+                    .filter_map(|item| match item {
+                        Item::Magazine(magazine) => Some(magazine),
+                        _ => None,
+                    });
+                let magazines: Vec<&Magazine> = rifle
+                    .magazine()
+                    .into_iter()
+                    .chain(self.loadout.rig().magazines())
+                    .chain(inventory)
+                    .chain(self.loadout.staged())
+                    .collect();
+                let rounds = u32::from(rifle.is_chambered())
+                    + self.fired
+                    + magazines.iter().map(|m| m.rounds()).sum::<u32>();
+                let mut names: Vec<ItemId> = magazines.iter().map(|m| m.item().clone()).collect();
+                names.sort();
+                (rounds, names)
+            }
+        }
+
+        proptest! {
+            #[test]
+            fn any_run_of_stages_keeps_every_round_and_magazine_exactly_once(
+                held in 0..=30u32,
+                spares in proptest::collection::vec(proptest::option::of(0..=30u32), 3),
+                boxed in proptest::collection::vec(0..=30u32, 2),
+                times in (0..3u32, 0..3u32, 0..3u32),
+                ops in proptest::collection::vec(op(), 0..80),
+            ) {
+                let layout: Vec<Option<Magazine>> = spares
+                    .iter()
+                    .enumerate()
+                    .map(|(i, rounds)| rounds.map(|r| mag_of(&format!("rig{i}"), "rifle", 30, r)))
+                    .collect();
+                let inventory = std::iter::once(Item::Other(id("bandage")))
+                    .chain(boxed.iter().enumerate().map(|(i, r)| {
+                        Item::Magazine(mag_of(&format!("box{i}"), "rifle", 30, *r))
+                    }))
+                    .collect();
+                let mut run = Run {
+                    loadout: loadout(mag_of("held", "rifle", 30, held), &layout)
+                        .with_inventory(inventory),
+                    times: StageTicks { remove: times.0, seat: times.1, charge: times.2 },
+                    running: None,
+                    fired: 0,
+                };
+                let start = run.books();
+
+                for op in ops {
+                    run.step(op);
+
+                    prop_assert_eq!(run.books(), start.clone(), "after {:?}", op);
+                }
             }
         }
     }

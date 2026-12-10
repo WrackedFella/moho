@@ -71,7 +71,7 @@ pub(crate) fn weapon_def(slot: &str, well: &str) -> ItemDef {
     serde_json::from_value(serde_json::json!({
         "name": "Test weapon", "class": "weapon", "size": [2, 4], "weight": 2.0,
         "weapon": {
-            "well": well, "fire": "semi_auto", "cooldown_ticks": 6, "reload_ticks": 100,
+            "well": well, "fire": "semi_auto", "cooldown_ticks": 6, "remove_ticks": 40, "seat_ticks": 60,
             "charge_ticks": 10, "slot": slot, "draw_ticks": 12,
             "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
         }

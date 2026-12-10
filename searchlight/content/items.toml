@@ -10,7 +10,8 @@ slot = "long_gun"
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
-reload_ticks = 120
+remove_ticks = 45
+seat_ticks = 75
 charge_ticks = 30
 draw_ticks = 40
 muzzle = { side = 0.04, down = 0.10, forward = 0.657 }
@@ -28,7 +29,8 @@ slot = "sidearm"
 one_handed = true
 fire = "semi_auto"
 cooldown_ticks = 8
-reload_ticks = 80
+remove_ticks = 30
+seat_ticks = 50
 charge_ticks = 20
 draw_ticks = 18
 muzzle = { side = 0.10, down = 0.20, forward = 0.50 }
@@ -45,7 +47,8 @@ well = "smg"
 slot = "long_gun"
 fire = "full_auto"
 cooldown_ticks = 6
-reload_ticks = 100
+remove_ticks = 38
+seat_ticks = 62
 charge_ticks = 25
 draw_ticks = 28
 muzzle = { side = 0.10, down = 0.25, forward = 0.60 }

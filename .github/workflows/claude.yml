@@ -100,6 +100,27 @@ jobs:
             echo "### Denied commands"
             jq -r '.[] | select(.type == "result") | .permission_denials[]? | "- `\(.tool_name)`: \((.tool_input.command // .tool_input.file_path // "") | tostring | .[0:200])"' "$EXECUTION_FILE"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # One RUN-RECORD line per run, so the cost report covers this job too. The script comes
+      # from the default branch (a PR branch may predate it); the execution log is not
+      # uploaded: the repository is public and artifacts are not secret-masked.
+      - name: Run record
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB: refine
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          {
+            d="$RUNNER_TEMP/run-record"; mkdir -p "$d"
+            for f in run-record.sh review-usage.sh; do
+              gh api "repos/$GITHUB_REPOSITORY/contents/scripts/$f?ref=$DEFAULT_BRANCH" -H "Accept: application/vnd.github.raw" > "$d/$f"
+            done
+            chmod +x "$d"/*.sh
+            "$d/run-record.sh" emit
+          } || echo "::warning::run record failed"
       # Promoted cards carry the queue label (`Queue label` in CLAUDE.md). Labels set with
       # the default token start no workflow, so the chain is started here; it starts each
       # card once every card blocking it is closed.
@@ -197,7 +218,7 @@ jobs:
             --max-turns 200
             --append-system-prompt "This is a headless run that ends when you stop. Run every subagent in the foreground and never end your turn while one is running. Never end your turn with a status message: after a skill or subagent returns, continue with the next step. Stop only after the final report, or after pausing with a comment and the agent-paused label."
             --add-dir /home/runner/.claude/plugins/cache /tmp
-            --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh issue:*),Bash(gh pr:*),Bash(gh api:*),Bash(gh run list:*),Bash(gh run view:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(rg:*),Bash(grep:*),Bash(jq:*),Bash(mkdir:*),Bash(rm:*),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/board *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-facts *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/intake-agree *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/test-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs *),Edit,Write,Task,SendMessage,Skill"
+            --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh issue:*),Bash(gh pr:*),Bash(gh api:*),Bash(gh run list:*),Bash(gh run view:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(sed:*),Bash(wc:*),Bash(rg:*),Bash(grep:*),Bash(jq:*),Bash(mkdir:*),Bash(rm:*),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/board *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-facts *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/intake-agree *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/e2e-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/test-guard *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/path-check *),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs),Bash(/home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/comment-refs *),Edit,Write,Task,SendMessage,Skill"
             --disallowedTools "Bash(rm -r:*),Bash(rm -R:*),Bash(rm -rf:*),Bash(rm -fr:*),Bash(rm -Rf:*),Bash(rm -fR:*),Bash(rm --recursive:*),Bash(git push --force:*),Bash(git push -f:*),Bash(git push --force-with-lease:*),Bash(git push --delete:*),Bash(git push -d:*),Bash(git push origin --force:*),Bash(git push origin -f:*),Bash(git push origin --force-with-lease:*),Bash(git push origin --delete:*),Bash(git push origin -d:*),Bash(git push -u origin --force:*),Bash(git push -u origin -f:*),Bash(gh pr merge:*)"
       # The action hides the run's output, so a denial shows only as a count. List what was
       # denied, so the allow-list can be tuned from evidence.
@@ -245,6 +266,7 @@ jobs:
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           GH_TOKEN: ${{ github.token }}
+          JOB: orchestrate
         run: |
           [ -f "$EXECUTION_FILE" ] || exit 0
           # Never fail the run over its own bookkeeping.
@@ -255,6 +277,26 @@ jobs:
             echo "RUN-RECORD $record"
             scripts/run-record.sh table <<<"$record" >> "$GITHUB_STEP_SUMMARY"
           } || echo "::warning::run record failed"
+      # The action's token expires after an hour, and a run's Stop hook pushes with it, so a
+      # run that stops later loses its last commits with the runner. Push the work branch with
+      # the job's own token (never the default branch), so a pause or a Resume starts from
+      # everything the run committed.
+      - name: Push the work branch
+        if: always()
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          branch=$(git symbolic-ref --short -q HEAD) || exit 0
+          case $branch in main|master|dev|"$DEFAULT_BRANCH") exit 0 ;; esac
+          if git rev-parse -q --verify '@{u}' >/dev/null 2>&1 \
+            && [ "$(git rev-list --count '@{u}..HEAD')" -eq 0 ]; then
+            exit 0
+          fi
+          if git push -q -u origin HEAD; then
+            echo "post-run: pushed $branch"
+          else
+            echo "::warning::could not push $branch"
+          fi
       # PRs opened with the default token start no workflow, so start the review loop here. A
       # PR the Claude app opened starts it through its own opened event; dispatching it too
       # would queue a duplicate.
