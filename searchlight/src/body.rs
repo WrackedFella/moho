@@ -399,6 +399,11 @@ fn check_rig(file: &'static str, path: &Path) -> Result<(Model, Humanoid), BodyE
     for clip in CLIPS {
         play_clip(file, &model, clip)?;
     }
+    for clip in GAIT_CLIPS {
+        if model.clip(clip).is_some() {
+            play_clip(file, &model, clip)?;
+        }
+    }
     check_no_detached_mesh(file, &model, humanoid)?;
     Ok((model, humanoid))
 }
