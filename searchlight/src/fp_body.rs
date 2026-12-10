@@ -7,6 +7,7 @@ use glam::{Affine3A, Quat, Vec2, Vec3};
 use moho_level::anim::{AimLink, Animator, ClipPlayer, Playback, Pose, Region};
 use moho_level::humanoid::Bone;
 use moho_level::{Model, ModelMesh};
+use searchlight_rules::Stage;
 use searchlight_rules::prelude::*;
 use thiserror::Error;
 
@@ -342,6 +343,60 @@ pub fn magazine_transform(
         node: MAGAZINE_ATTACH,
     })?;
     Ok(rifle_root * socket.rest * attach.rest.inverse())
+}
+
+/// The fraction of reload `clip` at which the off hand takes the magazine from the well: the
+/// clip's `grab` mark, part of the asset contract with the art. `None` for a clip with no mark.
+#[must_use]
+pub fn grab_mark(clip: &str) -> Option<f32> {
+    (clip == "rifle_mag_out").then_some(0.5)
+}
+
+/// The reload as a frame draws it: the stage running and how far into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReloadView {
+    /// The stage running.
+    pub stage: Stage,
+    /// The ticks the stage has run.
+    pub elapsed: u32,
+    /// The ticks the stage takes.
+    pub ticks: u32,
+}
+
+/// Where the magazine sits in the off hand: the hand's inverse times the well, in the pose of
+/// `rifle_mag_out` at its `grab` mark.
+#[derive(Clone, Copy, Debug)]
+pub struct GrabOffset(Affine3A);
+
+impl GrabOffset {
+    /// The offset of the models' shipped clips.
+    ///
+    /// # Errors
+    /// [`MissingPoint`] naming the point a model lacks.
+    pub fn load(_held: &HeldModels) -> Result<Self, MissingPoint> {
+        Ok(Self(Affine3A::IDENTITY))
+    }
+
+    /// The hand-to-well transform.
+    #[must_use]
+    pub fn transform(&self) -> Affine3A {
+        self.0
+    }
+}
+
+/// Where the magazine is drawn, or `None` when none is.
+///
+/// # Errors
+/// [`MissingPoint`] naming the point a model lacks.
+pub fn magazine_place(
+    _held: &HeldModels,
+    _grab: &GrabOffset,
+    _pose: &FramePose,
+    _reload: Option<ReloadView>,
+    _rifle_holds_magazine: bool,
+    _rifle_root: Affine3A,
+) -> Result<Option<Affine3A>, MissingPoint> {
+    Ok(Some(Affine3A::IDENTITY))
 }
 
 /// The scripted run of the head bob check.
@@ -1545,6 +1600,255 @@ mod tests {
             rifle: Arc::new(load(RIFLE)),
             magazine: Arc::new(load(MAGAZINE)),
         }
+    }
+
+    const REMOVE_CLIP: &str = "rifle_mag_out";
+    const SEAT_CLIP: &str = "rifle_mag_in";
+    const CHARGE_CLIP: &str = "rifle_charge";
+    /// Ticks the test stages take: fine enough that a tick is under a tenth of a percent of a clip.
+    const STAGE_TICKS: u32 = 1000;
+    /// How far, in metres, a placement may differ and still be the same place.
+    const SAME_PLACE: f32 = 5e-3;
+
+    /// The body in `clip` at `fraction` of it, standing somewhere and turned, so a placement that
+    /// ignores the root is caught.
+    fn clip_pose(held: &HeldModels, clip: &str, fraction: f32) -> FramePose {
+        let index = held
+            .body
+            .clip(clip)
+            .unwrap_or_else(|| panic!("the body has the clip {clip}"));
+        let time = held.body.clips()[index].duration() * fraction;
+        let root = Affine3A::from_rotation_translation(
+            Quat::from_rotation_y(0.6),
+            Vec3::new(2.0, 0.1, -1.0),
+        );
+        FramePose::standing(root, &held.body.pose(index, time))
+    }
+
+    fn rifle_root(held: &HeldModels, pose: &FramePose) -> Affine3A {
+        rifle_transform(&held.body, pose, &held.rifle).expect("the rifle has grip_r")
+    }
+
+    fn off_hand(held: &HeldModels, pose: &FramePose) -> Affine3A {
+        pose.world(node(&held.body, "hand_l"))
+    }
+
+    /// Where the rifle's well holds the magazine in `pose`.
+    fn well(held: &HeldModels, pose: &FramePose) -> Affine3A {
+        magazine_transform(rifle_root(held, pose), &held.rifle, &held.magazine)
+            .expect("both points exist")
+    }
+
+    /// The fraction of a stage that `elapsed` ticks of it are.
+    fn fraction(elapsed: u32) -> f32 {
+        elapsed as f32 / STAGE_TICKS as f32
+    }
+
+    fn view(stage: Stage, elapsed: u32) -> Option<ReloadView> {
+        Some(ReloadView {
+            stage,
+            elapsed,
+            ticks: STAGE_TICKS,
+        })
+    }
+
+    /// The tick of the remove stage the grab mark falls on.
+    fn grab_elapsed() -> u32 {
+        let mark = grab_mark(REMOVE_CLIP).expect("rifle_mag_out has a grab mark");
+        (mark * STAGE_TICKS as f32).round() as u32
+    }
+
+    /// What `magazine_place` answers for `pose` in `reload`, the rifle holding a magazine or not.
+    fn placed(
+        held: &HeldModels,
+        pose: &FramePose,
+        reload: Option<ReloadView>,
+        rifle_holds_magazine: bool,
+    ) -> Option<Affine3A> {
+        let grab = GrabOffset::load(held).expect("the models have their points");
+        magazine_place(
+            held,
+            &grab,
+            pose,
+            reload,
+            rifle_holds_magazine,
+            rifle_root(held, pose),
+        )
+        .expect("the models have their points")
+    }
+
+    /// Where a magazine the off hand took at the grab mark is drawn in `pose`: the hand's
+    /// transform times the hand-to-well offset the remove clip had at its mark.
+    fn in_the_hand(held: &HeldModels, pose: &FramePose) -> Affine3A {
+        let mark = grab_mark(REMOVE_CLIP).expect("rifle_mag_out has a grab mark");
+        let at_mark = clip_pose(held, REMOVE_CLIP, mark);
+        let offset = off_hand(held, &at_mark).inverse() * well(held, &at_mark);
+        off_hand(held, pose) * offset
+    }
+
+    /// `pose` with the node `name` moved 0.3 m up, 0.2 m back and 0.1 m aside in the body's frame,
+    /// the nodes below it following: the shipped clips are placeholders that hold the hands still,
+    /// so a test that needs the hand or the rifle to move moves it itself.
+    fn with_moved(held: &HeldModels, pose: &FramePose, name: &str) -> FramePose {
+        let target = node(&held.body, name);
+        let shift = Affine3A::from_translation(Vec3::new(0.1, 0.3, -0.2));
+        let nodes = pose
+            .nodes()
+            .iter()
+            .enumerate()
+            .map(|(index, node)| {
+                if is_under(&held.body, index, target) {
+                    shift * *node
+                } else {
+                    *node
+                }
+            })
+            .collect();
+        FramePose::from_nodes(pose.root(), nodes)
+    }
+
+    fn hand_away(held: &HeldModels, pose: &FramePose) -> FramePose {
+        with_moved(held, pose, "hand_l")
+    }
+
+    fn rifle_away(held: &HeldModels, pose: &FramePose) -> FramePose {
+        with_moved(held, pose, "hand_r")
+    }
+
+    #[track_caller]
+    fn assert_same_place(place: Option<Affine3A>, expected: Affine3A, what: &str) {
+        let place = place.unwrap_or_else(|| panic!("{what}: no magazine is drawn"));
+        assert!(
+            place.abs_diff_eq(expected, SAME_PLACE),
+            "{what}: drawn at {place:?}, expected {expected:?}"
+        );
+    }
+
+    #[test]
+    fn at_the_grab_mark_the_magazine_in_hand_sits_where_the_well_held_it() {
+        let held = held_models();
+        let at_mark = grab_elapsed();
+        let before = at_mark / 2;
+        let after = (at_mark + STAGE_TICKS) / 2;
+
+        let seen_before = hand_away(&held, &clip_pose(&held, REMOVE_CLIP, fraction(before)));
+        let seen_at = clip_pose(&held, REMOVE_CLIP, fraction(at_mark));
+        let seen_after = hand_away(&held, &clip_pose(&held, REMOVE_CLIP, fraction(after)));
+
+        assert_same_place(
+            placed(&held, &seen_before, view(Stage::Remove, before), true),
+            well(&held, &seen_before),
+            "before the grab the magazine stays in the well",
+        );
+        assert_same_place(
+            placed(&held, &seen_at, view(Stage::Remove, at_mark), true),
+            well(&held, &seen_at),
+            "at the grab mark it has not jumped",
+        );
+        assert_same_place(
+            placed(&held, &seen_after, view(Stage::Remove, after), true),
+            in_the_hand(&held, &seen_after),
+            "after the grab it follows the hand",
+        );
+        assert!(
+            moved(in_the_hand(&held, &seen_after), well(&held, &seen_after)),
+            "the hand is away from the well, so the two places differ"
+        );
+    }
+
+    #[test]
+    fn after_the_remove_stage_no_magazine_is_in_the_hand() {
+        let held = held_models();
+        let last_tick = STAGE_TICKS - 1;
+
+        let last = hand_away(&held, &clip_pose(&held, REMOVE_CLIP, fraction(last_tick)));
+        let ended = clip_pose(&held, REMOVE_CLIP, 1.0);
+
+        assert_same_place(
+            placed(&held, &last, view(Stage::Remove, last_tick), true),
+            in_the_hand(&held, &last),
+            "until the clip's end the old magazine is in the hand",
+        );
+        assert_eq!(
+            placed(&held, &ended, view(Stage::Remove, STAGE_TICKS), false),
+            None,
+            "at the clip's end the old magazine is put away"
+        );
+    }
+
+    #[test]
+    fn from_the_seat_tick_the_magazine_follows_the_rifle() {
+        let held = held_models();
+        let starting = hand_away(&held, &clip_pose(&held, SEAT_CLIP, 0.0));
+        let seating = hand_away(&held, &clip_pose(&held, CHARGE_CLIP, 0.0));
+        let later = rifle_away(&held, &seating);
+
+        assert_same_place(
+            placed(&held, &starting, view(Stage::Seat, 0), false),
+            in_the_hand(&held, &starting),
+            "the new magazine is in the hand from the seat stage's start",
+        );
+        assert_same_place(
+            placed(&held, &seating, view(Stage::Charge, 0), true),
+            well(&held, &seating),
+            "on the tick the seat ends, a charge following",
+        );
+        assert_same_place(
+            placed(&held, &later, None, true),
+            well(&held, &later),
+            "after the reload, the rifle moving on",
+        );
+        assert!(
+            moved(well(&held, &seating), well(&held, &later)),
+            "the rifle moved between the two"
+        );
+    }
+
+    #[test]
+    fn a_rifle_with_no_magazine_and_no_seat_draws_no_magazine() {
+        let held = held_models();
+        let pose = clip_pose(&held, REMOVE_CLIP, 1.0);
+
+        let interrupted = placed(&held, &pose, None, false);
+
+        assert_eq!(interrupted, None);
+    }
+
+    #[test]
+    fn during_the_charge_the_magazine_sits_in_the_well() {
+        let held = held_models();
+
+        for elapsed in [0, STAGE_TICKS / 2, STAGE_TICKS - 1] {
+            let pose = hand_away(&held, &clip_pose(&held, CHARGE_CLIP, fraction(elapsed)));
+
+            assert_same_place(
+                placed(&held, &pose, view(Stage::Charge, elapsed), true),
+                well(&held, &pose),
+                &format!("charge tick {elapsed}"),
+            );
+            assert!(
+                moved(well(&held, &pose), in_the_hand(&held, &pose)),
+                "the hand is away from the well, so the two places differ"
+            );
+        }
+    }
+
+    #[test]
+    fn the_shipped_seat_ends_where_the_remove_took_the_magazine() {
+        let held = held_models();
+        let mark = grab_mark(REMOVE_CLIP).expect("rifle_mag_out has a grab mark");
+        let taken = clip_pose(&held, REMOVE_CLIP, mark);
+        let seated = clip_pose(&held, SEAT_CLIP, 1.0);
+
+        let offset_taken = (off_hand(&held, &taken).inverse() * well(&held, &taken)).translation;
+        let offset_seated = (off_hand(&held, &seated).inverse() * well(&held, &seated)).translation;
+
+        let apart = offset_taken.distance(offset_seated);
+        assert!(
+            apart <= 0.01,
+            "the hand's offset to the well is {offset_taken:?} at the grab and {offset_seated:?} \
+             at the seat's end: {apart} m apart"
+        );
     }
 
     fn rifle_with_muzzle_turned(degrees: f64) -> Model {

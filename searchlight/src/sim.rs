@@ -2710,6 +2710,11 @@ impl SearchlightSim {
         }
     }
 
+    /// The reload under way as a frame draws it, or `None` when none runs.
+    pub fn reload_view(&self) -> Option<crate::fp_body::ReloadView> {
+        None
+    }
+
     /// Whether a reload of either kind is running.
     pub fn is_reloading(&self) -> bool {
         matches!(self.weapon, Weapon::Reloading { .. })
