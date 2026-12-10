@@ -41,8 +41,8 @@ use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
 use crate::fp_body::{
-    Drawn, FramePose, HeldModels, drawn_nodes, frame_pose, magazine_transform, rifle_transform,
-    view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, drawn_nodes, frame_pose, magazine_place,
+    magazine_transform, rifle_transform, view_forward,
 };
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
@@ -593,12 +593,43 @@ impl HeldStage {
         world: &mut WorldMeshes,
         flash: Option<u32>,
     ) {
-        let rifle_root = rifle_transform(body, frame, &self.rifle.model)
-            .expect("with_held_body checked the body's hold and the rifle's grip");
-        self.rifle.place_in(world, rifle_root, flash);
+        let rifle_root = self.place_rifle(body, frame, world, flash);
         let magazine_root = magazine_transform(rifle_root, &self.rifle.model, &self.magazine.model)
             .expect("with_held_body checked the rifle's socket and the magazine's attach");
         self.magazine.place_in(world, magazine_root, flash);
+    }
+
+    /// Places the rifle on the hand of `body` as `frame` poses it, in `flash` when it is set, and
+    /// gives where it stands.
+    fn place_rifle(
+        &self,
+        body: &moho_level::Model,
+        frame: &FramePose,
+        world: &mut WorldMeshes,
+        flash: Option<u32>,
+    ) -> Affine3A {
+        let rifle_root = rifle_transform(body, frame, &self.rifle.model)
+            .expect("with_held_body checked the body's hold and the rifle's grip");
+        self.rifle.place_in(world, rifle_root, flash);
+        rifle_root
+    }
+
+    /// Places the player's rifle, and the magazine where the sim's reload has it: in the well,
+    /// in the off hand or nowhere.
+    fn place_player_rifle(&self, frame: &FramePose, world: &mut WorldMeshes, sim: &SearchlightSim) {
+        let rifle_root = self.place_rifle(&self.body.model, frame, world, None);
+        let place = magazine_place(
+            &self.models,
+            &self.grab,
+            frame,
+            sim.reload_view(),
+            sim.rifle().magazine().is_some(),
+            rifle_root,
+        )
+        .expect("with_held_body checked the points the magazine is placed by");
+        if let Some(root) = place {
+            self.magazine.place_in(world, root, None);
+        }
     }
 }
 
@@ -639,6 +670,10 @@ struct HeldStage {
     enemy_body: StagedModel,
     rifle: StagedModel,
     magazine: StagedModel,
+    /// The models as given, for the magazine's place.
+    models: HeldModels,
+    /// Where the off hand holds the magazine it takes, worked out once from the models.
+    grab: GrabOffset,
     /// The body's joint palette, refilled each frame.
     palette: Vec<Affine3A>,
 }
@@ -826,7 +861,8 @@ impl Stage {
 
     /// Uploads every mesh and base-colour image of the player's body, the rifle and the
     /// magazine, skinned meshes with their skins, to be placed each frame.
-    fn add_held_body(&mut self, held: HeldModels) {
+    fn add_held_body(&mut self, held: HeldModels, grab: GrabOffset) {
+        let models = held.clone();
         let mut next = StagedIds {
             mesh: HELD_MESH_BASE,
             texture: 0,
@@ -840,6 +876,8 @@ impl Stage {
             enemy_body,
             rifle,
             magazine,
+            models,
+            grab,
             palette: Vec::new(),
         });
     }
@@ -913,7 +951,7 @@ impl Stage {
         if sim.is_standing() {
             place_skinned_body(&held.body, &pose, &mut held.palette, world);
         }
-        held.place_rifle_and_magazine(&held.body.model, &pose, world, None);
+        held.place_player_rifle(&pose, world, sim);
     }
 
     /// Places the player's full body for the observer view: the sim's player animator pitched and
@@ -2462,7 +2500,9 @@ impl SearchlightGame {
         if let Err(error) = held.check() {
             panic!("the held models were checked at launch: {error}");
         }
-        self.stage.add_held_body(held);
+        let grab = GrabOffset::load(&held)
+            .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
+        self.stage.add_held_body(held, grab);
         self
     }
 
@@ -13581,6 +13621,79 @@ mod tests {
             "the rifle and magazine are not by the crouched eye {eye:?}: {held:?}"
         );
     }
+    #[test]
+    fn an_interrupted_reload_draws_no_magazine_in_the_rifle_or_the_hand() {
+        use searchlight_rules::Stage;
+
+        let models = held_models();
+        let mode = ArenaMode::without_waves(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, 5)), vec![mag(30, 30)]),
+        )
+        .with_player_body(Arc::clone(&models.body));
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let idle = SearchlightCommand::default();
+        let reload = SearchlightCommand {
+            reload: true,
+            ..SearchlightCommand::default()
+        };
+        let sprint = SearchlightCommand {
+            sprint: true,
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let drawn = |renderer: &HeldRenderer| {
+            renderer
+                .placed
+                .iter()
+                .filter(|instance| !at_identity(instance))
+                .count()
+        };
+        for _ in 0..5 {
+            tick_with(&mut game, &mut clock, &idle);
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let loaded = drawn(&renderer);
+
+        tick_with(&mut game, &mut clock, &reload);
+        let mut ticks = 0;
+        while game.sim().reload_view().map(|view| view.stage) != Some(Stage::Seat) {
+            tick_with(&mut game, &mut clock, &idle);
+            ticks += 1;
+            assert!(ticks < 600, "the reload never reached the seat stage");
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let seating = drawn(&renderer);
+        assert!(
+            game.sim().rifle().magazine().is_none(),
+            "the old magazine is out of the rifle"
+        );
+        tick_with(&mut game, &mut clock, &sprint);
+        held_frame(&mut game, &mut renderer, 1.0);
+        let interrupted = drawn(&renderer);
+
+        let magazine_meshes = models.magazine.meshes().len();
+        assert!(magazine_meshes > 0, "the magazine has meshes");
+        assert!(!game.sim().is_reloading(), "the sprint stopped the reload");
+        assert_eq!(game.sim().rifle().magazine(), None, "the well is empty");
+        assert_eq!(
+            seating, loaded,
+            "the new magazine is drawn in the hand while it seats"
+        );
+        assert_eq!(
+            interrupted,
+            loaded - magazine_meshes,
+            "no magazine is drawn once the reload is cut: {loaded} meshes with one, {interrupted} after"
+        );
+    }
+
     #[test]
     fn restarting_while_crouched_draws_the_first_person_body_again() {
         let (mut game, models) = crouching_held_game();
