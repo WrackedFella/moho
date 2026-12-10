@@ -51,9 +51,6 @@ const LEFT_HAND: Grip = Grip {
     grip: "grip_l",
 };
 
-/// The body's off hand, which takes the magazine out and puts the new one in.
-const OFF_HAND: &str = "hand_l";
-
 /// The rifle's point the magazine sits on, and the magazine's point that sits there.
 const MAGAZINE_SOCKET: &str = "magazine";
 const MAGAZINE_ATTACH: &str = "attach";
@@ -395,7 +392,7 @@ impl GrabOffset {
             .unwrap_or_else(|| panic!("the body was checked for {clip}"));
         let time = held.body.clips()[index].duration() * REMOVE_GRAB;
         let pose = FramePose::standing(Affine3A::IDENTITY, &held.body.pose(index, time));
-        let hand = off_hand(&held.body, &pose)?;
+        let hand = off_hand(&held.body, &pose);
         let rifle_root = rifle_transform(&held.body, &pose, &held.rifle)?;
         let well = magazine_transform(rifle_root, &held.rifle, &held.magazine)?;
         Ok(Self(hand.inverse() * well))
@@ -403,10 +400,11 @@ impl GrabOffset {
 }
 
 /// The off hand's node in `pose`, in the world.
-fn off_hand(body: &Model, pose: &FramePose) -> Result<Affine3A, MissingPoint> {
-    node_index(body, OFF_HAND)
-        .map(|hand| pose.world(hand))
-        .ok_or(MissingPoint { node: OFF_HAND })
+///
+/// # Panics
+/// When `body` has no off hand; [`crate::body::check`] refuses such a body at launch.
+fn off_hand(body: &Model, pose: &FramePose) -> Affine3A {
+    pose.world(bone(body, Bone::HandL))
 }
 
 /// Where the magazine is drawn in `pose`, with the rifle at `rifle_root`, or `None` when none is.
@@ -442,7 +440,7 @@ pub fn magazine_place(
         _ => false,
     };
     if hand_has_it {
-        return Ok(Some(off_hand(&held.body, pose)? * grab.0));
+        return Ok(Some(off_hand(&held.body, pose) * grab.0));
     }
     if rifle_holds_magazine {
         return Ok(Some(magazine_transform(
