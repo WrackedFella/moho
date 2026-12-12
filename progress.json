@@ -1,0 +1,126 @@
+{
+  "automation": [],
+  "counts": {
+    "done": 2,
+    "needs_human": 1,
+    "queued": 1
+  },
+  "generated_at": "2026-12-12T08:53:47Z",
+  "items": [
+    {
+      "closed_at": "2026-12-10T17:35:07Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1188
+          ],
+          "merged_at": "2026-12-10T17:35:06Z",
+          "number": 1388,
+          "title": "feat(searchlight): legs keep pace with ground speed (FPS-F8-13)",
+          "url": "https://github.com/WrackedFella/moho/pull/1388"
+        }
+      ],
+      "number": 1188,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F8-13] The body's legs keep pace with how fast it moves",
+      "updated_at": "2026-12-10T17:35:07Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1188"
+    },
+    {
+      "closed_at": "2026-12-10T15:30:45Z",
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            967
+          ],
+          "merged_at": "2026-12-10T15:30:44Z",
+          "number": 1384,
+          "title": "feat(searchlight): a reload plays in stages, and an interrupted one takes only what is left (FPS-F8-02)",
+          "url": "https://github.com/WrackedFella/moho/pull/1384"
+        }
+      ],
+      "number": 967,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F8-02] A reload plays in stages, and an interrupted one takes only what is left",
+      "updated_at": "2026-12-10T15:30:45Z",
+      "url": "https://github.com/WrackedFella/moho/issues/967"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 968,
+      "prs": [
+        {
+          "automation": [],
+          "ci": "passing",
+          "closes": [
+            968
+          ],
+          "draft": false,
+          "needs_human": true,
+          "number": 1403,
+          "review": {
+            "route": "human",
+            "signoff": "human",
+            "verdict": "reject"
+          },
+          "title": "feat(searchlight): the magazine moves from weapon to hand, and into the weapon again (FPS-F8-03)",
+          "updated_at": "2026-12-10T17:29:35Z",
+          "url": "https://github.com/WrackedFella/moho/pull/1403"
+        }
+      ],
+      "run": null,
+      "state": "needs_human",
+      "title": "[FPS-F8-03] The magazine moves from weapon to hand, and into the weapon again",
+      "updated_at": "2026-12-10T16:23:21Z",
+      "url": "https://github.com/WrackedFella/moho/issues/968"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1186,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F24-09] The player lowers the rifle to low-ready with B, and firing raises it",
+      "updated_at": "2026-12-10T17:36:04Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1186"
+    }
+  ],
+  "open_prs_without_issue": [
+    {
+      "automation": [],
+      "ci": "passing",
+      "closes": [],
+      "draft": false,
+      "needs_human": false,
+      "number": 1412,
+      "review": null,
+      "title": "docs(wiki): fold proposals",
+      "updated_at": "2026-12-10T23:36:55Z",
+      "url": "https://github.com/WrackedFella/moho/pull/1412"
+    }
+  ],
+  "repo": "WrackedFella/moho",
+  "schema": 1
+}
