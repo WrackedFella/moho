@@ -1188,8 +1188,8 @@ mod tests {
         assert_eq!(mark, cell(12, 1, 10), "two away, not eight");
     }
 
-    /// Ground over x -4..16 and z 0..16 with a pillar at (-3, 1, z) for each `z` on an island
-    /// a one-cell gap away from it, and one reachable pillar at (13, 1, 6).
+    /// Ground over x -4..16 and z 0..16, with a marked pillar at (-3, 1, z) for each `z` on the
+    /// island at x -4..=-2, a one-cell gap from the rest.
     fn island_world(zs: std::ops::RangeInclusive<i32>) -> (VoxelGrid, MineMarks) {
         let mut grid = world();
         let mut marks = MineMarks::default();
@@ -1239,7 +1239,7 @@ mod tests {
         );
     }
 
-    /// A pawn that has claimed the pillar at (8, 1, 2) and walks toward `(0, 1, 0)` from `at`.
+    /// A pawn that has claimed the pillar at (8, 1, 2), with `(0, 1, 0)` as its first waypoint.
     fn walking_to_the_corner() -> (Pawn, MineMarks, VoxelGrid) {
         let mut grid = world();
         place(&mut grid, &[(8, 1, 2)]);
@@ -1264,7 +1264,7 @@ mod tests {
         }
     }
 
-    /// A pose `distance` metres east of the centre of cell (0, 1, 0)... on the near side.
+    /// A pose `distance` metres west of the centre of cell (0, 1, 0).
     fn from_the_corner(distance: f32) -> Pose {
         Pose {
             feet: Vec3::new(0.5 - distance, 1.0, 0.5),
