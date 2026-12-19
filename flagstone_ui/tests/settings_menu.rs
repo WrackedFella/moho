@@ -719,9 +719,9 @@ fn cancel_after_stray_key_changes_nothing() {
     assert!(!menu.is_listening());
 }
 
-/// A Ctrl conflict ends listening, a later Shift binds nothing, and Cancel leaves Move Forward alone.
+/// A Ctrl conflict ends listening, a later free Alt binds nothing, and Cancel leaves Move Forward alone.
 #[test]
-fn ctrl_conflict_ends_listening_and_later_shift_binds_nothing() {
+fn ctrl_conflict_ends_listening_and_later_alt_binds_nothing() {
     use flagstone_ui::screens::Screen;
 
     let mut menu = SettingsMenu::with_prefs(Prefs::default());
@@ -739,7 +739,7 @@ fn ctrl_conflict_ends_listening_and_later_shift_binds_nothing() {
     assert!(!menu.is_listening());
 
     modifiers_frame(&mut menu, egui::Modifiers::NONE);
-    modifiers_frame(&mut menu, egui::Modifiers::SHIFT);
+    modifiers_frame(&mut menu, egui::Modifiers::ALT);
     Screen::on_modal_cancel(&mut menu);
 
     assert_eq!(
