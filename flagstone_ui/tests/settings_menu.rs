@@ -840,6 +840,45 @@ fn confirm_after_stray_key_applies_only_prompted_key() {
     assert!(!menu.is_listening());
 }
 
+/// After cancelling a conflict, re-arming the row and pressing Shift again raises the prompt again.
+#[test]
+fn shift_conflict_after_cancel_prompts_again_and_ends_listening() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    open_shift_conflict(&mut menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+    frame_with_modifiers(&mut menu, egui::Modifiers::NONE);
+
+    open_shift_conflict(&mut menu);
+
+    assert!(!menu.is_listening());
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    assert_eq!(menu.get_staged_binding(0)[0], Binding::key(Key::W));
+}
+
+/// After cancelling a conflict, re-arming and pressing a free modifier binds it and ends listening.
+#[test]
+fn free_modifier_after_cancelled_conflict_binds_and_ends_listening() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    open_shift_conflict(&mut menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+    frame_with_modifiers(&mut menu, egui::Modifiers::NONE);
+    menu.start_listening(0);
+
+    frame_with_modifiers(&mut menu, egui::Modifiers::ALT);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Alt), pad_stick(StickDir::Up)]
+    );
+    assert!(!menu.is_listening());
+}
+
 /// Cancelling after a stray key changes nothing.
 #[test]
 fn cancel_after_stray_key_changes_nothing() {
