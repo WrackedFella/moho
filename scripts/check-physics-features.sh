@@ -19,8 +19,8 @@ for crate in rapier3d parry3d; do
     enabled="$(jq -r --arg crate "$crate" --arg feature "$feature" '
         . as $m
         | [$m.packages[] | select(.name == $crate) | .id] as $ids
-        | [$m.resolve.nodes[] | select(.id as $id | $ids | index($id)) | .features[]]
-        | index($feature) != null' "$metadata")"
+        | [$m.resolve.nodes[] | select(.id as $id | $ids | index($id)) | .features | index($feature) != null]
+        | length > 0 and all' "$metadata")"
     if [[ "$enabled" != "true" ]]; then
         echo "check-physics-features: $crate does not enable $feature" >&2
         status=1
