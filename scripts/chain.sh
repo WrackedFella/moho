@@ -13,6 +13,9 @@
 # list) names a path that an open PR into `dev` changes is held until that PR merges or
 # closes, so it starts on a `dev` that already carries the change (D0054). Paths under
 # `wiki/` and `_todo/` do not count: shared wiki pages change by proposal (D0055).
+# The same hold applies against the Footprints of items whose run is in flight with no PR
+# yet, and of items started earlier in the same pass, so two overlapping items never start
+# together. A Footprint path `x.rs` also covers `x/**`, so it survives a file becoming a folder.
 #
 # Slots: `AGENT_MAX_RUNS` counts unattended runs, one per work item. A run of an item that
 # is `agent-paused` or already has an open PR into `dev` (`Closes #<n>`) holds no slot: it
@@ -28,6 +31,14 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 QUEUE=agent-queued
 
+# jq: the backticked paths of an issue body's `### Footprint` list, outside wiki/ and _todo/.
+FOOTPRINT_JQ='def footprint: (. // "") | split("\n")
+    | reduce .[] as $l ({on: false, p: []};
+        if ($l | test("^#+ +Footprint")) then .on = true
+        elif ($l | test("^#")) then .on = false
+        elif .on then .p += [$l | capture("^[-*] +`(?<p>[^` ]+)`")? | .p] else . end)
+    | .p | map(rtrimstr("/") | select(test("[/.]")) | select(test("^(wiki|_todo)/") | not));'
+
 gather() {
     : "${GH_REPO:?}"
     local items='[]' n issue blockers markers active
@@ -38,14 +49,9 @@ gather() {
             --jq '.[] | {number, state, state_reason, labels: [.labels[].name]}' | jq -s .)
         markers=$(gh api "repos/$GH_REPO/issues/$n/comments" --paginate \
             --jq '.[].body | scan("<!-- chain: ([a-z-]+) -->") | .[0]' | jq -R . | jq -s 'unique')
-        items=$(jq --argjson i "$issue" --argjson b "$blockers" --argjson m "$markers" '. + [{
+        items=$(jq --argjson i "$issue" --argjson b "$blockers" --argjson m "$markers" "$FOOTPRINT_JQ"'. + [{
             number: $i.number,
-            footprint: (($i.body // "") | split("\n")
-                | reduce .[] as $l ({on: false, p: []};
-                    if ($l | test("^#+ +Footprint")) then .on = true
-                    elif ($l | test("^#")) then .on = false
-                    elif .on then .p += [$l | capture("^[-*] +`(?<p>[^` ]+)`")? | .p] else . end)
-                | .p | map(rtrimstr("/") | select(test("[/.]")) | select(test("^(wiki|_todo)/") | not))),
+            footprint: ($i.body | footprint),
             labels: [$i.labels[].name],
             priority: ((($i.body // "") | capture("<!-- board:[^>]*\\bpriority=P(?<p>[0-9]+)") | .p | tonumber) // null),
             eligible: ((($i.body // "") | capture("<!-- board:[^>]*\\beligible=(?<e>[a-z]+)") | .e) // null),
@@ -64,7 +70,7 @@ gather() {
             if [ "$t" = - ]; then
                 active=$((active + 1))
             else
-                r=$(gh api "repos/$GH_REPO/issues/$t" --jq '{issue: .number, labels: [.labels[].name]}')
+                r=$(gh api "repos/$GH_REPO/issues/$t" | jq "$FOOTPRINT_JQ"'{issue: .number, labels: [.labels[].name], footprint: (.body | footprint)}')
                 runs=$(jq --argjson r "$r" '. + [$r]' <<<"$runs")
             fi
         done
@@ -90,22 +96,38 @@ decide() {
         # The open PRs that change a path in a Footprint: the path itself, a file
         # under it, or a `*` glob match.
         def globre: gsub("\\."; "\\.") | gsub("\\*\\*"; "\u0001") | gsub("\\*"; "[^/]*") | gsub("\u0001"; ".*") | "^" + . + "$";
+        # Path $p covers $f: equal, under it, a glob match, or, for `x.rs`, under `x/`.
+        def covers($p; $f):
+            $f == $p or ($f | startswith($p + "/"))
+            or ($p | endswith(".rs") and ($f | startswith(($p | rtrimstr(".rs")) + "/")))
+            or ($p | contains("*") and ($f | test($p | globre)));
         def hits($i; $prs):
             [$prs[] | . as $pr
              | ([$i.footprint[] | . as $p
                  | $pr.files[] | . as $f
-                 | select($f == $p or ($f | startswith($p + "/")) or ($p | contains("*") and ($f | test($p | globre))))]
+                 | select(covers($p; $f))]
                 | unique) as $h
              | select(($h | length) > 0) | {number, files: $h}];
+        # The paths of $a and $b that cover one another, as `a`, or `a` and `b` when they differ.
+        def overlap($a; $b):
+            [$a[] | . as $x | $b[] | . as $y
+             | select(covers($x; $y) or covers($y; $x)) | if $x == $y then $x else "\($x) and \($y)" end] | unique;
+        # Running items with no PR yet: the items whose runs hold a slot, with their Footprints.
+        def live($runs; $prs):
+            [$runs[] | . as $r | select(($r.labels | index("agent-paused") | not)
+                and ([$prs[].closes[]?] | index($r.issue) | not))];
         .cap as $cap
         | (.prs // []) as $prs
         # Runs of items that wait for a person or already have a PR hold no slot.
-        | ([(.runs // [])[] | . as $r | select(($r.labels | index("agent-paused") | not)
-            and ([$prs[].closes[]?] | index($r.issue) | not)) | $r.issue] | unique | length) as $held
+        | live(.runs // []; $prs) as $live
+        | ($live | map(.issue) | unique | length) as $held
         | ([$cap - .active - $held, 0] | max) as $free
-        | reduce (.items | sort_by(.priority // 99, .number))[] as $i ({out: [], free: $free};
+        | reduce (.items | sort_by(.priority // 99, .number))[] as $i ({out: [], free: $free, claimed: []};
             ($i.blockers | map(select(.state == "closed" and .state_reason != "completed")) | map("#\(.number)")) as $dropped
             | ($i.blockers | map(select(.state == "open" and ((.labels // []) | index("agent-paused"))) | "#\(.number)")) as $paused
+            | ([$live[] | select(.issue != $i.number) | . as $r
+                | {number: $r.issue, paths: overlap($i.footprint; $r.footprint // [])} | select((.paths | length) > 0)] | first) as $run
+            | ([.claimed[] | select(overlap($i.footprint; .paths) | length > 0)] | first) as $c
             | if ($i.labels | index("agent-paused")) then .out += [stop($i.number; $i.markers; "paused";
                   "This item is paused for a human answer. The chain waits for a comment starting with `Resume`.")]
               elif ($i.labels | index("agent-ready")) then .out += [line("wait"; $i.number; "running"; "already agent-ready")]
@@ -122,7 +144,13 @@ decide() {
                   (hits($i; $prs)) as $h
                   | .out += [stop($i.number; $i.markers; "footprint";
                       "The chain holds this item: open PR #\($h[0].number) changes \($h[0].files | join(", ")) from its Footprint. It starts when that PR merges or closes.")]
+              elif $run != null then
+                  .out += [stop($i.number; $i.markers; "footprint";
+                      "The chain holds this item: #\($run.number) is running and its Footprint overlaps \($run.paths | join(", ")). It starts when that run ends.")]
+              elif $c != null and .free > 0 then
+                  .out += [line("wait"; $i.number; "footprint"; "Footprint overlaps #\($c.number), started in this pass")]
               elif .free > 0 then .out += [line("start"; $i.number; "-"; "no open blocker")] | .free -= 1
+                  | .claimed += [{number: $i.number, paths: $i.footprint}]
               else .out += [line("wait"; $i.number; "cap"; "run cap reached (\($cap))")]
               end)
         | .out[]
