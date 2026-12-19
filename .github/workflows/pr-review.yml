@@ -50,6 +50,11 @@ on:
       devflow_ref:
         description: "Dry run: claude-skills branch or SHA to load devflow from (empty for main)"
         required: false
+      dry_run_sharded:
+        description: "Dry run: review a diff past the size limit in shards (claude-skills D0094), whatever CLAUDE.md's `Sharded review` says"
+        type: choice
+        options: [default, 'on', 'off']
+        default: default
 
 permissions:
   contents: write
@@ -535,6 +540,8 @@ jobs:
       CRITIC: ${{ inputs.dry_run_critic_model }}
       PRIOR: ${{ inputs.dry_run_prior }}
       DEVFLOW_REF: ${{ inputs.devflow_ref }}
+      # Empty (default) leaves the setting in CLAUDE.md in force.
+      DEVFLOW_SHARDED_REVIEW: ${{ inputs.dry_run_sharded == 'default' && '' || inputs.dry_run_sharded }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4

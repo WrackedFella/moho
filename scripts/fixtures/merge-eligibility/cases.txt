@@ -27,3 +27,15 @@
 .comments += [{"login": "Copilot", "assoc": "NONE", "created_at": "2026-11-21T12:00:00Z"}]	ineligible: advisory comment from Copilot after the review
 .comments += [{"login": "Copilot", "assoc": "NONE", "created_at": "2026-11-21T09:00:00Z"}] | .advisory = []	ineligible: comment from Copilot (NONE), not a repository member
 .comments += [{"login": "Copilot", "assoc": "NONE"}]	ineligible: advisory comment from Copilot after the review
+.files += ["scripts/sim-math.txt"]	ineligible: changes scripts/sim-math.txt, which needs a person
+.files += ["scripts/sim-math.txt"] | .append_only = ["scripts/sim-math.txt"]	ineligible: changes scripts/sim-math.txt, which needs a person
+.files += ["scripts/sim-math.txt"] | .additions_only = ["scripts/sim-math.txt"]	ineligible: changes scripts/sim-math.txt, which needs a person
+.files += ["scripts/sim-math.txt"] | .append_only = ["scripts/sim-math.txt"] | .additions_only = ["scripts/sim-math.txt"]	eligible glue
+.files += ["scripts/sim-math.txt", "scripts/other.sh"] | .append_only = ["scripts/sim-math.txt"] | .additions_only = ["scripts/sim-math.txt", "scripts/other.sh"]	ineligible: changes scripts/other.sh, which needs a person
+.files += ["Cargo.lock"]	ineligible: changes Cargo.lock, which needs a person
+.files += ["Cargo.lock"] | .lock_new = null	ineligible: changes Cargo.lock, which needs a person
+.files += ["Cargo.lock"] | .lock_new = ["evil 0.1.0 registry+https://github.com/rust-lang/crates.io-index"]	ineligible: changes Cargo.lock, which needs a person
+.files += ["Cargo.lock"] | .lock_new = []	eligible glue
+.files += ["Cargo.lock", "Cargo.toml"] | .lock_new = []	eligible glue
+.files += ["Cargo.toml"] | .lock_new = []	ineligible: changes Cargo.toml, which needs a person
+.files += ["Cargo.lock", "deny.toml"] | .lock_new = []	ineligible: changes deny.toml, which needs a person
