@@ -338,6 +338,42 @@ mod tests {
         assert_eq!(too_far_above, None);
     }
 
+    #[test]
+    fn equal_routes_are_broken_by_the_order_cells_were_found_in() {
+        let grid = ground(8, 8);
+
+        let path = find(&grid, cell(1, 1, 1), cell(4, 1, 3), ROUTE_NODE_BUDGET);
+
+        let mut expected = row(1..=4, 1, 1);
+        expected.extend([cell(4, 1, 2), cell(4, 1, 3)]);
+        assert_eq!(
+            path,
+            Some(expected),
+            "along x first, as the moves are tried"
+        );
+    }
+
+    #[test]
+    fn manhattan_sums_the_absolute_axis_differences() {
+        let a = cell(1, 2, 3);
+        let b = cell(4, -2, 7);
+
+        assert_eq!(manhattan(a, b), 11);
+        assert_eq!(manhattan(b, a), 11);
+        assert_eq!(manhattan(a, a), 0);
+    }
+
+    #[test]
+    fn a_long_search_across_open_ground_fits_the_budget_only_with_a_goal_directed_heuristic() {
+        let grid = ground(70, 101);
+        let start = cell(0, 1, 50);
+        let goal = cell(60, 1, 50);
+
+        let path = find(&grid, start, goal, 400);
+
+        assert_eq!(path, Some(row(0..=60, 1, 50)));
+    }
+
     /// Columns `5 x 5` of solid ground `height + 1` blocks tall, `heights` in `x`-major order.
     fn hills(heights: &[i32]) -> VoxelGrid {
         let mut grid = VoxelGrid::new(16);

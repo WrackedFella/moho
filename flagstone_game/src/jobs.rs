@@ -930,6 +930,170 @@ mod tests {
         assert_eq!(scene.claimant(cell(6, 1, 5)), None);
     }
 
+    #[test]
+    fn the_eye_is_the_eye_height_above_the_feet() {
+        let pose = Pose {
+            feet: Vec3::new(1.0, 2.0, 3.0),
+            yaw: 0.4,
+        };
+
+        let eye = pose.eye();
+
+        assert!(
+            eye.distance(Vec3::new(1.0, 2.0 + EYE_HEIGHT, 3.0)) < 1e-6,
+            "{eye}"
+        );
+    }
+
+    #[test]
+    fn a_block_open_on_one_face_only_is_exposed_and_aimed_at_through_that_face() {
+        const DIRECTIONS: [(i32, i32, i32); 6] = [
+            (-1, 0, 0),
+            (1, 0, 0),
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+        ];
+        let block = cell(5, 5, 5);
+        let centre = Vec3::new(5.5, 5.5, 5.5);
+
+        for open in DIRECTIONS {
+            let mut grid = VoxelGrid::new(16);
+            place(&mut grid, block);
+            for other in DIRECTIONS.into_iter().filter(|other| *other != open) {
+                place(&mut grid, block + cell(other.0, other.1, other.2));
+            }
+            let open_face = Vec3::new(open.0 as f32, open.1 as f32, open.2 as f32);
+
+            let exposed = is_exposed(&grid, block);
+            let aim = nearest_exposed_face(&grid, block, centre + open_face * 3.0);
+
+            assert!(exposed, "{open:?} open but the block reads as buried");
+            let aim = aim.unwrap_or_else(|| panic!("{open:?} open but nothing to aim at"));
+            assert!(
+                aim.distance(centre + open_face * 0.5) < 1e-4,
+                "{open:?}: aimed at {aim}"
+            );
+        }
+        let mut buried = VoxelGrid::new(16);
+        place(&mut buried, block);
+        for other in DIRECTIONS {
+            place(&mut buried, block + cell(other.0, other.1, other.2));
+        }
+        assert!(!is_exposed(&buried, block));
+    }
+
+    #[test]
+    fn only_the_cells_above_the_block_in_its_own_column_are_not_dig_spots() {
+        let block = cell(5, 5, 5);
+        // (offset, is a dig spot); the rule is by position, standability is routing's.
+        let table = [
+            ((0, 1, 0), false),
+            ((0, 2, 0), false),
+            ((0, 0, 0), true),
+            ((0, -1, 0), true),
+            ((1, 1, 0), true),
+            ((-1, 2, -1), true),
+            ((2, 0, 0), false),
+        ];
+
+        for ((dx, dy, dz), expected) in table {
+            let spot = block + cell(dx, dy, dz);
+
+            assert_eq!(is_dig_spot(block, spot), expected, "{dx} {dy} {dz}");
+        }
+    }
+
+    #[test]
+    fn the_search_resumes_after_the_marks_already_tried_not_on_the_last_of_them() {
+        let mut scene = Scene::new(centre(5, 1, 5));
+        for x in 0..12 {
+            scene.grid.mutator().remove(cell(x, 0, 7));
+        }
+        // Seven marks across the gap, nearest first, then one that can be reached.
+        for x in [5, 4, 6, 3, 7, 2, 8] {
+            scene.mark(cell(x, 1, 9));
+        }
+        scene.mark(cell(11, 1, 0));
+
+        scene.step();
+        let after_one_tick = scene.claimant(cell(11, 1, 0));
+        scene.step();
+
+        assert_eq!(after_one_tick, None);
+        assert_eq!(
+            scene.claimant(cell(11, 1, 0)),
+            Some(PAWN),
+            "the second tick tries the fifth to eighth marks, not the fourth again"
+        );
+    }
+
+    #[test]
+    fn a_pawn_that_keeps_approaching_is_not_released_as_stalled() {
+        let mut scene = Scene::at_the_west_end();
+        scene.mark(cell(8, 1, 5));
+        scene.step();
+
+        for _ in 0..STALL_TICKS + 5 {
+            scene.pose.feet.x += 0.004;
+            let action = scene.step();
+            assert!(matches!(action, JobAction::Walk { .. }), "{action:?}");
+        }
+
+        assert_eq!(scene.claimant(cell(8, 1, 5)), Some(PAWN));
+        assert!(matches!(scene.pawn.job, Job::Mine { .. }));
+    }
+
+    #[test]
+    fn steer_reads_the_bearing_from_the_feet_not_from_the_origin() {
+        use std::f32::consts::FRAC_PI_2;
+        let cap = TURN_RATE / TICK_HZ as f32;
+        let feet = Vec3::new(10.0, 3.0, -4.0);
+        let from = |yaw: f32| Pose { feet, yaw };
+        let toward = |x: f32, z: f32| feet + Vec3::new(x, 0.0, z);
+
+        let exactly_east = steer(from(0.0), toward(5.0, 0.0));
+        let exactly_north = steer(from(0.0), toward(0.0, 5.0));
+        let straight_behind = steer(from(0.0), toward(0.0, -5.0));
+        let on_the_spot = steer(from(0.0), feet);
+        let straight_above = steer(from(0.0), feet + Vec3::new(0.0, 4.0, 0.0));
+        let on_heading = steer(from(0.7), toward(0.7_f32.sin() * 3.0, 0.7_f32.cos() * 3.0));
+        let wrapped_left = steer(
+            from(3.0),
+            toward((-3.0_f32).sin() * 4.0, (-3.0_f32).cos() * 4.0),
+        );
+        let slightly_left = steer(
+            from(FRAC_PI_2),
+            toward((FRAC_PI_2 - 0.03).sin(), (FRAC_PI_2 - 0.03).cos()),
+        );
+
+        assert!(
+            (exactly_east.yaw_delta - cap).abs() < 1e-4,
+            "{exactly_east:?}"
+        );
+        assert_eq!(exactly_east.forward, 0.0);
+        assert!(exactly_north.yaw_delta.abs() < 1e-4, "{exactly_north:?}");
+        assert_eq!(exactly_north.forward, 1.0);
+        assert!((straight_behind.yaw_delta.abs() - cap).abs() < 1e-4);
+        assert_eq!(straight_behind.forward, 0.0);
+        assert_eq!((on_the_spot.yaw_delta, on_the_spot.forward), (0.0, 0.0));
+        assert_eq!(
+            (straight_above.yaw_delta, straight_above.forward),
+            (0.0, 0.0)
+        );
+        assert!(on_heading.yaw_delta.abs() < 1e-4, "{on_heading:?}");
+        assert_eq!(on_heading.forward, 1.0);
+        assert!(
+            (wrapped_left.yaw_delta - cap).abs() < 1e-4,
+            "{wrapped_left:?}"
+        );
+        assert!(
+            (slightly_left.yaw_delta + 0.03).abs() < 1e-4,
+            "{slightly_left:?}"
+        );
+    }
+
     fn facing(yaw: f32) -> Pose {
         Pose {
             feet: Vec3::ZERO,
