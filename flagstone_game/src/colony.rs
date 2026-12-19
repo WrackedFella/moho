@@ -77,6 +77,11 @@ impl MineMarks {
         }
     }
 
+    /// The pawn holding the claim on `pos`, if the block is marked and claimed.
+    pub fn claimed_by(&self, pos: [i32; 3]) -> Option<PawnId> {
+        self.marks.get(&pos)?.claimed_by
+    }
+
     /// The marked blocks nobody has claimed, in key order.
     pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> {
         self.marks

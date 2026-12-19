@@ -205,7 +205,21 @@ fn claim_a_mark(
 const MAX_SPOT_DISTANCE: u32 = 4;
 
 /// One tick of a claimed job. A job that is over gives the claim back and waits.
-fn mine(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) -> JobAction {
+fn mine(
+    pawn: &mut Pawn,
+    id: PawnId,
+    pose: Pose,
+    marks: &mut MineMarks,
+    grid: &VoxelGrid,
+) -> JobAction {
+    /// Frees the claim only if it is still this pawn's: a mark cancelled and made again, or
+    /// taken by another pawn, is not ours to release.
+    fn give_back(marks: &mut MineMarks, key: [i32; 3], id: PawnId) {
+        if marks.claimed_by(key) == Some(id) {
+            marks.release(key);
+        }
+    }
+
     let Job::Mine {
         mark,
         route,
@@ -218,11 +232,11 @@ fn mine(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) ->
     };
     let key = mark.to_array();
     let over = digging
-        || !marks.contains(key)
+        || marks.claimed_by(key) != Some(id)
         || exposed_faces(grid, mark).next().is_none()
         || route[next..].iter().any(|cell| !standable(grid, *cell));
     if over {
-        marks.release(key);
+        give_back(marks, key, id);
         return JobAction::Wait;
     }
 
@@ -235,7 +249,7 @@ fn mine(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) ->
 
     let Some(cell) = route.get(next) else {
         let Some(aim) = nearest_exposed_face(grid, mark, pose.eye()) else {
-            marks.release(key);
+            give_back(marks, key, id);
             return JobAction::Wait;
         };
         pawn.job = Job::Mine {
@@ -258,7 +272,7 @@ fn mine(pawn: &mut Pawn, pose: Pose, marks: &mut MineMarks, grid: &VoxelGrid) ->
         }
     }
     if stall.ticks >= STALL_TICKS {
-        marks.release(key);
+        give_back(marks, key, id);
         return JobAction::Wait;
     }
     pawn.job = Job::Mine {
@@ -292,7 +306,7 @@ pub fn step(
     if matches!(pawn.job, Job::Idle) && !claim_a_mark(pawn, id, pose, marks, grid) {
         return JobAction::Wait;
     }
-    mine(pawn, pose, marks, grid)
+    mine(pawn, id, pose, marks, grid)
 }
 
 /// The widest angle off its heading at which a pawn still walks, in radians: 60 degrees.
@@ -856,6 +870,66 @@ mod tests {
         assert!(scene.is_idle(), "{:?}", scene.pawn.job);
         assert!(scene.marks.contains([8, 1, 5]), "the mark stays");
         assert_eq!(scene.claimant(cell(8, 1, 5)), None);
+    }
+
+    #[test]
+    fn a_mark_cancelled_and_made_again_is_not_walked_to_unclaimed() {
+        let mut scene = Scene::at_the_west_end();
+        scene.mark(cell(6, 1, 5));
+        scene.step();
+        let walking = scene.step();
+        assert!(matches!(walking, JobAction::Walk { .. }), "{walking:?}");
+
+        scene.marks.toggle([6, 1, 5]);
+        scene.marks.toggle([6, 1, 5]);
+        let action = scene.step();
+
+        let holds_it = scene.claimant(cell(6, 1, 5)) == Some(PAWN);
+        assert!(holds_it || scene.is_idle(), "{:?}", scene.pawn.job);
+        if !holds_it {
+            assert_eq!(
+                action,
+                JobAction::Wait,
+                "walking to a mark it no longer holds"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pawn_standing_on_the_marked_block_digs_from_a_neighbouring_spot() {
+        let mut scene = Scene::new(centre(5, 2, 5));
+        scene.mark(cell(5, 1, 5));
+
+        let (_, dig) = scene.walk_to_the_dig();
+
+        let JobAction::Dig { block, .. } = dig else {
+            panic!("expected a dig, got {dig:?}");
+        };
+        let spot = feet_cell(scene.pose.feet);
+        assert_eq!(block, cell(5, 1, 5));
+        assert_ne!(spot, cell(5, 2, 5), "digging its own footing");
+        assert!(is_dig_spot(block, spot), "{spot}");
+    }
+
+    #[test]
+    fn a_pawn_already_at_a_dig_spot_digs_on_the_claim_tick() {
+        let mut scene = Scene::new(centre(5, 1, 5));
+        scene.mark(cell(6, 1, 5));
+
+        let first = scene.step();
+
+        assert!(
+            matches!(first, JobAction::Dig { block, .. } if block == cell(6, 1, 5)),
+            "{first:?}"
+        );
+        assert_eq!(scene.claimant(cell(6, 1, 5)), Some(PAWN));
+
+        let after = scene.step();
+
+        assert_eq!(after, JobAction::Wait);
+        assert!(scene.is_idle());
+        assert!(scene.marks.contains([6, 1, 5]));
+        assert_eq!(scene.claimant(cell(6, 1, 5)), None);
     }
 
     fn facing(yaw: f32) -> Pose {
