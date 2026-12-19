@@ -194,9 +194,11 @@ fn exposed_faces(grid: &VoxelGrid, block: BlockPos) -> impl Iterator<Item = Vec3
 }
 
 /// Whether a pawn standing in `cell` digs `block` from inside the mining reach: a standable cell
-/// within one column of it, with the feet from one below to two above it.
+/// within one column of it, with the feet from one below to two above it. Not the cell on top of
+/// the block: a pawn digging its own ground would be left hanging.
 fn is_stand_cell(grid: &VoxelGrid, block: BlockPos, cell: BlockPos) -> bool {
-    (cell.x - block.x).abs() <= 1
+    cell != block + BlockPos::Y
+        && (cell.x - block.x).abs() <= 1
         && (cell.z - block.z).abs() <= 1
         && (block.y - 1..=block.y + 2).contains(&cell.y)
         && standable(grid, cell)
@@ -551,6 +553,38 @@ mod tests {
         for pos in island {
             assert_eq!(holder(&marks, pos), None, "{pos:?} is unreachable");
         }
+    }
+
+    #[test]
+    fn a_pawn_standing_on_the_mark_walks_off_before_digging() {
+        let mut grid = world();
+        place(&mut grid, &[(8, 1, 2)]);
+        let on_top = cell(8, 2, 2);
+        let mut marks = marks_at(&[[8, 1, 2]]);
+        let mut pawn = Pawn::default();
+        let mut pose = standing(on_top);
+        assert!(standable(&grid, on_top), "setup: the pillar is ground");
+
+        let mut action = step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &grid);
+        let mut dug_from = None;
+        for _ in 0..20 {
+            match action {
+                JobAction::Walk { .. } => {
+                    let (_, route, next) = mining_route(&pawn);
+                    pose.feet = centre(route[next]);
+                }
+                JobAction::Dig { .. } => {
+                    dug_from = Some(feet_cell(pose.feet));
+                    break;
+                }
+                JobAction::Wait => panic!("the pawn gave up"),
+            }
+            action = step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &grid);
+        }
+
+        let dug_from = dug_from.expect("the pawn digs once beside the block");
+        assert_ne!(dug_from, on_top, "digging the ground under its own feet");
+        assert_eq!(dug_from.y, 1, "from the ground beside the pillar");
     }
 
     #[test]

@@ -484,7 +484,12 @@ impl FrameProcessor {
                         .collect(),
                 });
 
-        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        let mut colony_stock: Vec<(u32, u32)> = app
+            .colony
+            .stock
+            .iter()
+            .filter(|&(_, count)| count > 0)
+            .collect();
         colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
 
         let data = flagstone_ui::overlays::HudData {
@@ -1502,6 +1507,70 @@ mod tests {
             assert!(
                 pawn_body(&app).position.x > after.x + 0.1,
                 "set back to the strategy view the pawn takes the job"
+            );
+        }
+
+        #[test]
+        fn a_dig_that_removes_nothing_changes_nothing_and_frees_the_pawn() {
+            use flagstone_game::jobs::StallGuard;
+            use flagstone_game::selection::PLAYER_PAWN;
+            let mut app = dig_world(false, &[(NEAR_BLOCK, Some(ORE))]);
+            app.colony.marks.claim(NEAR_BLOCK, PLAYER_PAWN);
+            // No waypoints left to walk, but no tool in hand: the job digs and the dig misses.
+            app.pawn.select_slot(3);
+            app.pawn.job = Job::Mine {
+                mark: flagstone_voxel::BlockPos::from_array(NEAR_BLOCK),
+                route: Vec::new(),
+                next: 0,
+                stall: StallGuard::default(),
+            };
+            let removals = std::sync::Arc::new(std::sync::Mutex::new(0));
+            let sink = std::sync::Arc::clone(&removals);
+            app.event_bus.subscribe(move |e: &WorldEvent| {
+                if matches!(e, WorldEvent::BlockRemoved { .. }) {
+                    *sink.lock().unwrap() += 1;
+                }
+            });
+            let _ = app.audio_event_rx.try_iter().count();
+
+            tick(&mut app, 1);
+
+            app.event_bus.process_deferred();
+            assert!(block_is_solid(&app, NEAR_BLOCK), "the block stays");
+            assert_eq!(marked(&app), [NEAR_BLOCK], "and so does the mark");
+            assert!(app.colony.stock.is_empty(), "nothing is deposited");
+            assert_eq!(*removals.lock().unwrap(), 0, "no removal is published");
+            assert_eq!(app.audio_event_rx.try_iter().count(), 0, "no cue is played");
+            assert_eq!(app.pawn.job, Job::Idle, "the pawn is free");
+            assert!(
+                app.colony.marks.unclaimed().next().is_some(),
+                "and the claim is released"
+            );
+            tick(&mut app, 1);
+            assert!(
+                matches!(app.pawn.job, Job::Mine { .. }),
+                "so it takes the mark again"
+            );
+        }
+
+        #[test]
+        fn hud_data_lists_the_colony_stock_by_id_without_empty_entries() {
+            let mut app = App::headless();
+            app.colony.stock.add(7, 1);
+            app.colony.stock.add(2, 3);
+            app.colony.stock.add(5, 2);
+            app.colony.stock.add(9, 0);
+
+            let produced = produced_strategy_hud(&mut app);
+
+            let expected = painted_strategy_hud(flagstone_ui::overlays::HudData {
+                colony_stock: vec![(2, 3), (5, 2), (7, 1)],
+                equipped_tool_label: Some("Pickaxe".to_string()),
+                ..strategy_hud_data(&app)
+            });
+            assert!(
+                produced == expected,
+                "not the totals sorted by id with the zero entry left out"
             );
         }
 
