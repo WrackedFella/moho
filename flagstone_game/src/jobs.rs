@@ -221,9 +221,8 @@ fn claim_nearest(
     let mut candidates: Vec<(i64, [i32; 3])> = marks
         .unclaimed()
         .filter(|&key| {
-            exposed_faces(grid, BlockPos::from_array(key))
-                .next()
-                .is_some()
+            let block = BlockPos::from_array(key);
+            grid.is_solid_at(block) && exposed_faces(grid, block).next().is_some()
         })
         .map(|key| {
             let away = (BlockPos::from_array(key) - from).as_i64vec3();
@@ -585,6 +584,162 @@ mod tests {
         let dug_from = dug_from.expect("the pawn digs once beside the block");
         assert_ne!(dug_from, on_top, "digging the ground under its own feet");
         assert_eq!(dug_from.y, 1, "from the ground beside the pillar");
+    }
+
+    /// A grid with ground blocks at `y = 0` over the given ranges.
+    fn ground_over(xs: std::ops::Range<i32>, zs: std::ops::Range<i32>) -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        for x in xs {
+            for z in zs.clone() {
+                place(&mut grid, &[(x, 0, z)]);
+            }
+        }
+        grid
+    }
+
+    /// Steps a pawn that moves to each waypoint it is sent to, until it digs. The cells it
+    /// was sent to, and the cell and block of the dig.
+    fn drive(
+        pawn: &mut Pawn,
+        marks: &mut MineMarks,
+        grid: &VoxelGrid,
+        mut pose: Pose,
+    ) -> (Vec<BlockPos>, Option<(BlockPos, BlockPos)>) {
+        let mut visited = Vec::new();
+        for _ in 0..200 {
+            match step(PLAYER_PAWN, pawn, pose, marks, grid) {
+                JobAction::Walk { .. } => {
+                    let (_, route, next) = mining_route(pawn);
+                    visited.push(route[next]);
+                    pose.feet = centre(route[next]);
+                }
+                JobAction::Dig { block, .. } => {
+                    return (visited, Some((feet_cell(pose.feet), block)));
+                }
+                JobAction::Wait => return (visited, None),
+            }
+        }
+        (visited, None)
+    }
+
+    #[test]
+    fn a_pawn_walks_and_digs_across_negative_coordinates() {
+        let mut grid = ground_over(-12..4, -12..4);
+        place(&mut grid, &[(-8, 1, -5)]);
+        let mut marks = marks_at(&[[-8, 1, -5]]);
+        let mut pawn = Pawn::default();
+        let pose = Pose {
+            feet: Vec3::new(-3.2, 1.0, -5.7),
+            yaw: 0.0,
+        };
+        assert_eq!(feet_cell(pose.feet), cell(-4, 1, -6), "setup: floors");
+
+        let (visited, dug) = drive(&mut pawn, &mut marks, &grid, pose);
+
+        let (from, block) = dug.expect("the pawn digs");
+        assert_eq!(block, cell(-8, 1, -5));
+        assert!(
+            (from.x - block.x).abs() <= 1 && (from.z - block.z).abs() <= 1,
+            "dug from {from}"
+        );
+        assert!(!visited.is_empty());
+        assert!(visited.iter().all(|&c| standable(&grid, c)), "{visited:?}");
+        assert_eq!(
+            visited[0],
+            cell(-5, 1, -6),
+            "the first step from (-4, 1, -6)"
+        );
+    }
+
+    #[test]
+    fn a_pawn_just_west_of_zero_starts_from_the_cell_it_stands_in() {
+        let mut grid = ground_over(-4..10, 0..6);
+        place(&mut grid, &[(5, 1, 2)]);
+        let mut marks = marks_at(&[[5, 1, 2]]);
+        let mut pawn = Pawn::default();
+        let pose = Pose {
+            feet: Vec3::new(-0.2, 1.0, 2.5),
+            yaw: 0.0,
+        };
+
+        let first = step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &grid);
+
+        let to = walk_target(first);
+        assert_eq!((to.x, to.z), (0.5, 2.5), "from cell -1, the next is cell 0");
+    }
+
+    #[test]
+    fn unloaded_terrain_leaves_the_pawn_waiting() {
+        let empty = VoxelGrid::new(16);
+        let mut loose_mark = ground_over(0..16, 0..16);
+        let mut marks = marks_at(&[[8, 1, 2]]);
+        let pose = standing(cell(2, 1, 2));
+
+        for grid in [&empty, &loose_mark] {
+            let mut pawn = Pawn::default();
+            for _ in 0..10 {
+                let action = step(PLAYER_PAWN, &mut pawn, pose, &mut marks, grid);
+
+                assert_eq!(action, JobAction::Wait);
+                assert_eq!(pawn.job, Job::Idle);
+                assert_eq!(holder(&marks, [8, 1, 2]), None, "nothing is claimed");
+            }
+        }
+        // The control: the block loads and the same pawn takes the mark.
+        place(&mut loose_mark, &[(8, 1, 2)]);
+        let mut pawn = Pawn::default();
+        step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &loose_mark);
+        assert!(matches!(pawn.job, Job::Mine { .. }));
+    }
+
+    #[test]
+    fn a_two_deep_hole_across_the_way_leaves_the_mark_unclaimed() {
+        let mut grid = ground_over(0..16, 0..16);
+        for x in 0..16 {
+            for z in 0..16 {
+                place(&mut grid, &[(x, -1, z)]);
+            }
+        }
+        for z in 0..16 {
+            for y in [-1, 0] {
+                grid.mutator().remove(cell(5, y, z));
+            }
+        }
+        place(&mut grid, &[(8, 1, 2)]);
+        let mut marks = marks_at(&[[8, 1, 2]]);
+        let mut pawn = Pawn::default();
+
+        let action = step(
+            PLAYER_PAWN,
+            &mut pawn,
+            standing(cell(2, 1, 2)),
+            &mut marks,
+            &grid,
+        );
+
+        assert_eq!(action, JobAction::Wait);
+        assert_eq!(pawn.job, Job::Idle);
+        assert_eq!(holder(&marks, [8, 1, 2]), None);
+    }
+
+    #[test]
+    fn a_one_deep_trench_is_walked_down_and_up() {
+        let mut grid = ground_over(0..16, 0..16);
+        for z in 0..16 {
+            grid.mutator().remove(cell(5, 0, z));
+            place(&mut grid, &[(5, -1, z)]);
+        }
+        place(&mut grid, &[(8, 1, 2)]);
+        let mut marks = marks_at(&[[8, 1, 2]]);
+        let mut pawn = Pawn::default();
+
+        let (visited, dug) = drive(&mut pawn, &mut marks, &grid, standing(cell(2, 1, 2)));
+
+        assert!(
+            visited.contains(&cell(5, 0, 2)),
+            "down into the trench: {visited:?}"
+        );
+        assert!(dug.is_some(), "and up out of it to dig");
     }
 
     #[test]
