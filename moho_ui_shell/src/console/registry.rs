@@ -152,15 +152,30 @@ fn parse_ssao_quality(args: &[&str]) -> Result<(EngineCommand, String), String> 
     ))
 }
 
+/// Parse a three-level `0`, `1` or `2` argument into the level and its name from `names`.
+/// A missing argument replies `usage`; any other value replies `invalid`.
+fn parse_level3(
+    args: &[&str],
+    usage: &str,
+    invalid: &str,
+    names: [&'static str; 3],
+) -> Result<(u8, &'static str), String> {
+    let arg = args.first().ok_or_else(|| usage.to_owned())?;
+    match *arg {
+        "0" => Ok((0, names[0])),
+        "1" => Ok((1, names[1])),
+        "2" => Ok((2, names[2])),
+        _ => Err(invalid.to_owned()),
+    }
+}
+
 fn parse_bloom(args: &[&str]) -> Result<(EngineCommand, String), String> {
-    const USAGE: &str = "Usage: r_bloom <0-2> (0=Off, 1=Low, 2=High)";
-    let arg = args.first().ok_or_else(|| USAGE.to_owned())?;
-    let (quality, name) = match *arg {
-        "0" => (0, "Off"),
-        "1" => (1, "Low"),
-        "2" => (2, "High"),
-        _ => return Err("Bloom must be 0, 1 or 2".to_owned()),
-    };
+    let (quality, name) = parse_level3(
+        args,
+        "Usage: r_bloom <0-2> (0=Off, 1=Low, 2=High)",
+        "Bloom must be 0, 1 or 2",
+        ["Off", "Low", "High"],
+    )?;
     Ok((
         EngineCommand::BloomQuality(quality),
         format!("Bloom set to: {name} ({quality})"),
@@ -168,14 +183,12 @@ fn parse_bloom(args: &[&str]) -> Result<(EngineCommand, String), String> {
 }
 
 fn parse_mirror_quality(args: &[&str]) -> Result<(EngineCommand, String), String> {
-    const USAGE: &str = "Usage: r_mirror_quality <0-2> (0=Off, 1=Half, 2=Full)";
-    let arg = args.first().ok_or_else(|| USAGE.to_owned())?;
-    let (quality, name) = match *arg {
-        "0" => (0, "Off"),
-        "1" => (1, "Half"),
-        "2" => (2, "Full"),
-        _ => return Err("Mirror quality must be 0, 1 or 2".to_owned()),
-    };
+    let (quality, name) = parse_level3(
+        args,
+        "Usage: r_mirror_quality <0-2> (0=Off, 1=Half, 2=Full)",
+        "Mirror quality must be 0, 1 or 2",
+        ["Off", "Half", "Full"],
+    )?;
     Ok((
         EngineCommand::MirrorQuality(quality),
         format!("Mirror quality set to: {name} ({quality})"),

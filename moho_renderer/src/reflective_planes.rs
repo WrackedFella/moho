@@ -34,6 +34,13 @@ impl ReflectivePlanes {
     pub fn planes(&self) -> Vec<ReflectivePlane> {
         self.live.values().copied().collect()
     }
+
+    /// Replace the contents of `out` with the declared planes in id order, reusing its
+    /// allocation.
+    pub(crate) fn copy_into(&self, out: &mut Vec<ReflectivePlane>) {
+        out.clear();
+        out.extend(self.live.values().copied());
+    }
 }
 
 #[cfg(test)]

@@ -5,6 +5,8 @@ pub(crate) mod select;
 pub(crate) mod surface;
 
 use crate::render_ops::planar_pass_ops::PlanarTarget;
+use crate::resources::ResourcePool;
+use crate::tone_map::HdrTarget;
 use glam::{Mat4, Vec3};
 use moho_render_api::ReflectivePlane;
 use select::{MAX_PLANAR_PASSES, select_planes};
@@ -57,44 +59,30 @@ struct PlanarSlot {
 }
 
 struct SlotTargets {
-    _colour: wgpu::Texture,
-    colour_view: wgpu::TextureView,
+    colour: HdrTarget,
     _depth: wgpu::Texture,
     depth_view: wgpu::TextureView,
 }
 
 impl SlotTargets {
     fn new(device: &wgpu::Device, (width, height): (u32, u32)) -> Self {
-        let texture = |label, format, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            })
-        };
-        let colour = texture(
-            "planar-colour",
-            crate::tone_map::HDR_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let depth = texture(
-            "planar-depth",
-            crate::pipeline::DEPTH_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
+        let depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("planar-depth"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: crate::pipeline::DEPTH_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
         Self {
-            colour_view: colour.create_view(&wgpu::TextureViewDescriptor::default()),
+            colour: HdrTarget::new(device, width, height),
             depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
-            _colour: colour,
             _depth: depth,
         }
     }
@@ -158,7 +146,7 @@ impl PlanarSystem {
                 surface_bind_group: surface.bind_group(
                     device,
                     &surface_buffer,
-                    &targets.colour_view,
+                    targets.colour.view(),
                     &sampler,
                 ),
                 camera_buffer,
@@ -204,7 +192,7 @@ impl PlanarSystem {
             slot.surface_bind_group = self.surface.bind_group(
                 device,
                 &slot.surface_buffer,
-                &slot.targets.colour_view,
+                slot.targets.colour.view(),
                 &self.sampler,
             );
         }
@@ -281,7 +269,7 @@ impl PlanarSystem {
     /// This frame's planar pass targets, one per selected mirror.
     pub(crate) fn pass_targets(&self) -> impl Iterator<Item = PlanarTarget<'_>> {
         self.slots[..self.passes].iter().map(|slot| PlanarTarget {
-            colour: &slot.targets.colour_view,
+            colour: slot.targets.colour.view(),
             depth: &slot.targets.depth_view,
             camera_bind_group: &slot.camera_bind_group,
         })
@@ -331,36 +319,16 @@ fn camera_bind_group(
     ao: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("planar-camera-bind-group"),
+    ResourcePool::create_camera_bind_group(
+        device,
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: shared.material.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: shared.lighting.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: wgpu::BindingResource::TextureView(ao),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: shared.dynamic_lights.as_entire_binding(),
-            },
-        ],
-    })
+        camera_buffer,
+        shared.material,
+        shared.lighting,
+        ao,
+        sampler,
+        shared.dynamic_lights,
+    )
 }
 
 /// How much detail the mirrors draw with.
