@@ -30,12 +30,21 @@ Order is the GDD's: systems arrive in the order they create costs, so the ledger
 
 ## 1.1 Sprints (work order)
 
-Work runs in loose sprints (Justin, 2026-12-19). A sprint is capped twice: at about 15 to 20 points (S/U/T rubric in `_todo/_STANDARDS.md`, PR #1421), and by a playtest that ends it. The playtest's agenda is the play-check queue: the sprint's own cards plus any merged work still waiting on a feel check. It has to fit one session, because Justin is the only tester. Only the next sprint is planned to card level. Later sprints stay at goal level until the one before has been playtested. Cards stay under about 400 changed lines. Each card's gate class follows its footprint: a footprint on a domain-logic path (`CLAUDE.md`) makes the card domain. Two cards run at once, so each sprint names its pairs, and the cards in a pair keep disjoint footprints. Open questions are settled while planning, not mid-build. Order still follows the priorities: player model, camera and controls first, then inventory, search and basic UI.
+Work runs in loose sprints (Justin, 2026-12-19). A sprint is capped twice: at about 15 to 20 points (S/U/T rubric in `_todo/_STANDARDS.md`, PR #1421), and by a playtest that ends it. The playtest's agenda is the play-check queue: the sprint's own cards plus any merged work still waiting on a feel check. It has to fit one session, because Justin is the only tester. Only the next sprint is planned to card level. Later sprints stay at goal level until the one before has been playtested. Cards stay under about 400 changed lines. Each card's gate class follows its footprint: a footprint on a domain-logic path (`CLAUDE.md`) makes the card domain. Two cards run at once until sprint 2, so each sprint names its pairs, and the cards in a pair keep disjoint footprints. From sprint 2, three run at once, once the splits and the re-mapped footprints have landed and devflow's chain also holds items against running work. Each sprint then names triples with disjoint footprints and at most one domain card per triple. Open questions are settled while planning, not mid-build. Order still follows the priorities: player model, camera and controls first, then inventory, search and basic UI.
 
-**Sprint 0: clear the decks** (no new cards; its play-checks join playtest 1). The next wave starts only once this is done.
-- The devflow process changes land (glue auto-queue, the 400-line size, two runs at once).
-- The open PRs merge: #1403 (FPS-F8-03 magazine to hand), #1392 (FPS-F4-15 rifle under the eye), #1412 (wiki fold), and #1391 (FPS-F28-02 sim modules) last. Engine PR #1416 (ENG-F43-05) unblocks #1284.
-- Tech Lead passes settle sprint 1: #1410 and #1418 specs published, #1147's spec checked against the rescope.
+**Sprint 0: clear the decks and split the hot files** (11 points of splits; refactors are checked by the behaviour guard and add nothing to playtest 1). The next wave starts only once this is done. Approved by Justin, 2026-12-19.
+1. The devflow process changes land: glue auto-queue, the 400-line size, two runs at once, and the Business Analyst skill update. No refinement or filing happens before this.
+2. The docs merge: #1412 wiki fold, #1421 process, #1423 roadmap.
+3. #1392 (FPS-F4-15, rifle under the eye) merges, then #1403 (FPS-F8-03, magazine to hand) once its rebase is done.
+4. Four splits run in parallel, because their footprints are disjoint:
+   - FPS-F28-02 #1230 sim modules: PR #1391 is re-cut from a fresh `dev`, not merged up (3).
+   - FPS-F28-03 #1350 game modules (5). Its PR opens before #1391 merges.
+   - FPS-F28-07 fp_body tests by behaviour (2, drafted, not filed).
+   - FPS-F28-08 tuning constants by system (1, drafted, not filed).
+
+   Merge order: #1391, then #1350, then FPS-F28-07 and FPS-F28-08 in either order. With all four running, up to three items wait on Justin's sign-off at once (#1391, #1350, FPS-F28-07).
+5. Open cards whose Footprint names `sim.rs`, `game.rs`, `tuning.rs` or `fp_body.rs` are re-mapped to the new module paths. There are 37 of them on `dev` 98b20a2, and #1186 goes first because it is already queued. The chain matches paths literally, so a path to a file that no longer exists stops holding anything. Cards in the current sprint, and `agent-queued` ones, are re-mapped in the same planning pass. The rest are re-mapped when they are next touched.
+6. The Tech Lead passes for sprint 1 (#1410, #1418, #1147) write their Footprints with the new module paths.
 
 **Sprint 1: the hands say what is happening** (19 points)
 
@@ -51,7 +60,7 @@ Each pair's footprints are checked disjoint in the Tech Lead pass. Where they ca
 
 **Playtest 1** ([FPS-S1 #1422](https://github.com/WrackedFella/moho/issues/1422); one session): (1) the panel shows and hides, and names the weapon and the reload stage; (2) fists on the rifle's support hand and through a reload; (3) B lowers the rifle, a tap raises it, and holding fire raises it and then fires; (4) sprint lowers the rifle, fire does nothing while sprinting, and stopping takes the raise; (5) queue: legs keep pace at walk, jog and sprint (PR 1388); (6) queue: the magazine moves from weapon to hand and back (#1403); (7) queue: the rifle stays under the eye crouched and prone (#1392). Each check is accepted or becomes a follow-up card.
 
-**Sprint 2: the pistol is a pistol** (goal). Switch to the pistol, see it held in both hands on stock clips, and read which reload stage is running. Candidates: #1149 FPS-F8-07 draw (3), #1150 FPS-F8-08 pistol hold (5), #1420 FPS-F8-24 pistol reload stages (3), #1157 FPS-F8-11 quick reload in the hands (3). The playtest adds the by-eye check that the rifle, SMG and pistol read as their types (#1139, #1140). Split `game.rs` (FPS-F28-03 #1350, a refactor with a behaviour guard) before this sprint: every card here draws in it.
+**Sprint 2: the pistol is a pistol** (goal). Switch to the pistol, see it held in both hands on stock clips, and read which reload stage is running. Candidates: #1149 FPS-F8-07 draw (3), #1150 FPS-F8-08 pistol hold (5), #1420 FPS-F8-24 pistol reload stages (3), #1157 FPS-F8-11 quick reload in the hands (3). The playtest adds the by-eye check that the rifle, SMG and pistol read as their types (#1139, #1140). Cards run in triples from this sprint (see above).
 
 **Sprint 3: stance and aim read right** (goal). The eye stands on the floor, the observer view shows the right clip, and torsos turn to the aim, the player's and enemies' alike. Candidates: #1284 (3), #1408 (2), #1189 reshaped (5), #1272 (3), #1212 enemy low-ready (3). #1156 (crouched body, 5) only if there's room; it is first to cut.
 
