@@ -573,6 +573,12 @@ pub(crate) fn lod_for_chunk(chunk_pos: glam::IVec3, player_chunk: glam::IVec3) -
     u8::from(dist >= 4)
 }
 
+/// Tells the world a pawn's job removed the block of `outcome`: the removal and the chunks to
+/// remesh, by the same path as the player's mining, and the dig cue at the block's centre.
+pub(crate) fn publish_pawn_dig(_app: &mut App, _outcome: &flagstone_game::pawn::MineOutcome) {
+    todo!("publish_pawn_dig")
+}
+
 impl Default for EventProcessor {
     fn default() -> Self {
         Self::new()
@@ -1711,6 +1717,121 @@ mod tests {
         let sounds = sounds_after_mining(&mut app);
 
         assert!(sounds.is_empty(), "{sounds:?}");
+    }
+
+    #[test]
+    fn mining_by_hand_leaves_the_colony_stock_alone() {
+        let mut app = app_aimed_at_block_with(Some(7));
+
+        sounds_after_mining(&mut app);
+
+        assert_eq!(
+            app.pawn.inventory.count(7),
+            1,
+            "the possessed pawn keeps its yield"
+        );
+        assert!(
+            app.colony.stock.is_empty(),
+            "only pawn jobs feed the colony"
+        );
+    }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    /// What a pawn's dig of `block` published: the removals, the chunks to remesh and the
+    /// positional cues.
+    fn publications_of_a_pawn_dig(
+        resource: Option<u32>,
+        block: flagstone_voxel::BlockPos,
+    ) -> (
+        Vec<flagstone_voxel::BlockPos>,
+        HashSet<glam::IVec3>,
+        Vec<(String, f32, glam::Vec3)>,
+    ) {
+        let mut app = App::headless();
+        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dirty = std::sync::Arc::new(std::sync::Mutex::new(HashSet::new()));
+        let removed_sink = std::sync::Arc::clone(&removed);
+        let dirty_sink = std::sync::Arc::clone(&dirty);
+        app.event_bus.subscribe(move |e: &WorldEvent| match e {
+            WorldEvent::BlockRemoved { position, .. } => {
+                removed_sink.lock().unwrap().push(*position);
+            }
+            WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                dirty_sink.lock().unwrap().insert(*chunk_pos);
+            }
+            _ => {}
+        });
+        let outcome = flagstone_game::pawn::MineOutcome {
+            block_pos: block,
+            old_material_id: 1,
+            distance: 1.0,
+            yield_: resource.map(|resource_id| flagstone_game::inventory::ResourceYield {
+                resource_id,
+                amount: 1,
+            }),
+        };
+
+        publish_pawn_dig(&mut app, &outcome);
+        app.event_bus.process_deferred();
+
+        let cues = app
+            .audio_event_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                moho_core::events::AudioEvent::PlaySoundAt {
+                    path,
+                    volume,
+                    position,
+                } => Some((path, volume, position)),
+                _ => None,
+            })
+            .collect();
+        let removed = removed.lock().unwrap().clone();
+        let dirty = dirty.lock().unwrap().clone();
+        (removed, dirty, cues)
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        let block = flagstone_voxel::BlockPos::new(16, 70, 3);
+
+        let (removed, dirty, cues) = publications_of_a_pawn_dig(Some(7), block);
+
+        assert_eq!(removed, vec![block]);
+        let expected: HashSet<glam::IVec3> = [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
+            .into_iter()
+            .collect();
+        assert_eq!(dirty, expected, "the chunks a mined block dirties");
+        assert_eq!(cues.len(), 1, "one cue for one dig: {cues:?}");
+        let (path, volume, position) = &cues[0];
+        assert_eq!(std::path::Path::new(path), dig_asset_path().as_path());
+        assert!(*volume > 0.0, "audible: {volume}");
+        assert!(
+            position.distance(glam::Vec3::new(16.5, 70.5, 3.5)) < 1e-4,
+            "the cue sounds at the block's centre: {position}"
+        );
+    }
+
+    #[test]
+    fn a_pawn_dig_of_a_plain_block_plays_the_cue_too() {
+        let block = flagstone_voxel::BlockPos::new(4, 70, 3);
+
+        let (removed, _, cues) = publications_of_a_pawn_dig(None, block);
+
+        assert_eq!(removed, vec![block]);
+        assert_eq!(cues.len(), 1, "{cues:?}");
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
 
     #[test]

@@ -1273,6 +1273,49 @@ mod tests {
         }
 
         #[test]
+        fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+            use crate::app::colony_fixture::{GROUND_TOP, colony_app, pawn_feet, run_until};
+            let block = [8, GROUND_TOP, 16];
+            let mut app = colony_app(
+                |grid| {
+                    grid.mutator()
+                        .place(flagstone_voxel::BlockPos::from_array(block), 1, Some(7));
+                },
+                (4.5, 16.5),
+            );
+            app.colony.marks.toggle(block);
+            let start = pawn_feet(&app);
+            let mut ticks = crate::app::colony_fixture::tick_loop();
+            let dug = run_until(&mut app, &mut ticks, 600, |app| {
+                !app.colony.marks.contains(block)
+            });
+            assert!(
+                dug.is_some(),
+                "the pawn never dug; it is at {}",
+                pawn_feet(&app)
+            );
+            let (walked_to, (walked_yaw, _)) = pose(&app);
+            assert!(
+                pawn_feet(&app).distance(start) > 1.0 && walked_yaw.abs() > 0.5,
+                "the pawn walked and turned toward the block"
+            );
+
+            tap(&mut app);
+            step(&mut app);
+
+            assert_eq!(mode(&app), CameraMode::FirstPerson);
+            let (position, (yaw, _)) = pose(&app);
+            assert!(
+                position.distance(walked_to) < 0.05,
+                "possession starts at {position}, the pawn stood at {walked_to}"
+            );
+            assert!(
+                (yaw - walked_yaw).abs() < 0.05,
+                "possession faces {yaw}, the pawn faced {walked_yaw}"
+            );
+        }
+
+        #[test]
         fn possess_enters_first_person_at_the_pawns_pose() {
             let mut app = app_in(CameraMode::Isometric);
             let before = pose(&app);

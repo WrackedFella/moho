@@ -561,6 +561,41 @@ mod tests {
     }
 
     #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let with_stock = HudData {
+            colony_stock: vec![(1, 3), (7, 12)],
+            ..strategy_data(TOP)
+        };
+
+        let drawn = drawn_texts(&with_stock);
+        let without = drawn_texts(&strategy_data(TOP));
+
+        assert!(drawn.iter().any(|t| t.contains("R1 ×3")), "{drawn:?}");
+        assert!(drawn.iter().any(|t| t.contains("R7 ×12")), "{drawn:?}");
+        assert!(!without.iter().any(|t| t.contains('×')), "{without:?}");
+    }
+
+    #[test]
+    fn colony_totals_follow_the_count_they_are_given() {
+        let before = HudData {
+            colony_stock: vec![(1, 3)],
+            ..strategy_data(TOP)
+        };
+        let after = HudData {
+            colony_stock: vec![(1, 4)],
+            ..strategy_data(TOP)
+        };
+
+        let drawn_before = drawn_texts(&before);
+        let drawn_after = drawn_texts(&after);
+
+        assert!(drawn_before.iter().any(|t| t.contains("R1 ×3")));
+        assert!(!drawn_before.iter().any(|t| t.contains("R1 ×4")));
+        assert!(drawn_after.iter().any(|t| t.contains("R1 ×4")));
+        assert!(!drawn_after.iter().any(|t| t.contains("R1 ×3")));
+    }
+
+    #[test]
     fn the_pointer_over_the_selection_panel_is_over_egui() {
         let data = selected_data(false);
         let ctx = egui::Context::default();
