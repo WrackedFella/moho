@@ -107,7 +107,7 @@ impl FrameProcessor {
         else {
             return;
         };
-        let Some(light_system) = app.light_system.as_ref() else {
+        let Some(light_system) = app.light_system.as_mut() else {
             return;
         };
         let pose = Pose {
@@ -140,9 +140,6 @@ impl FrameProcessor {
                     .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
             }
             JobAction::Dig { block, aim } => {
-                let Some(light_system) = app.light_system.as_mut() else {
-                    return;
-                };
                 let eye = body.position;
                 let dug = app.pawn.dig(
                     light_system.grid_mut(),

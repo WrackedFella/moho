@@ -120,19 +120,15 @@ pub fn step(
         return JobAction::Wait;
     };
     let key = mark.to_array();
-    let outcome = mine_step(pose, grid, marks.contains(key), *mark, route, next, stall);
-    let (action, ends) = match outcome {
-        Mining::Walk(to) => (JobAction::Walk { to }, false),
-        Mining::Dig(aim) => (JobAction::Dig { block: *mark, aim }, true),
-        Mining::GiveUp => (JobAction::Wait, true),
-    };
-    if ends {
+    let progress = Progress { route, next, stall };
+    let outcome = mine_step(pose, grid, marks.contains(key), *mark, progress);
+    if !matches!(outcome, Some(JobAction::Walk { .. })) {
         pawn.job = Job::Idle;
         if marks.claimed_by(key) == Some(id) {
             marks.release(key);
         }
     }
-    action
+    outcome.unwrap_or(JobAction::Wait)
 }
 
 /// The turn and walk that take a pawn at `pose` toward `to`, turning at most [`TURN_RATE`] and
@@ -163,11 +159,12 @@ const MIN_STEER_DISTANCE: f32 = 1e-4;
 /// How much nearer, in metres, counts as progress toward a waypoint.
 const PROGRESS_EPSILON: f32 = 1e-4;
 
-/// What a pawn with a mining job does this tick.
-enum Mining {
-    Walk(Vec3),
-    Dig(Vec3),
-    GiveUp,
+/// How far along its route a mining pawn is: the route, the waypoint it is walking to and its
+/// stall count.
+struct Progress<'a> {
+    route: &'a [BlockPos],
+    next: &'a mut usize,
+    stall: &'a mut StallGuard,
 }
 
 /// The centres of the faces of `block` that touch air.
@@ -261,19 +258,18 @@ fn claim_nearest(
     false
 }
 
-/// One tick of a mining job: gives up when the mark is gone or the way is broken or stuck,
-/// walks the route, and digs past its last waypoint.
+/// One tick of a mining job: `None` when the mark is gone or the way is broken or stuck,
+/// otherwise a walk along the route, or a dig past its last waypoint.
 fn mine_step(
     pose: Pose,
     grid: &VoxelGrid,
     still_marked: bool,
     mark: BlockPos,
-    route: &[BlockPos],
-    next: &mut usize,
-    stall: &mut StallGuard,
-) -> Mining {
+    progress: Progress,
+) -> Option<JobAction> {
+    let Progress { route, next, stall } = progress;
     if !still_marked || !grid.is_solid_at(mark) || exposed_faces(grid, mark).next().is_none() {
-        return Mining::GiveUp;
+        return None;
     }
     while let Some(&waypoint) = route.get(*next)
         && horizontal_distance(pose.feet, waypoint) <= ARRIVE_RADIUS
@@ -285,10 +281,10 @@ fn mine_step(
         let eye = pose.feet + Vec3::Y * PAWN_HALF_EXTENTS.y;
         return exposed_faces(grid, mark)
             .min_by(|a, b| a.distance_squared(eye).total_cmp(&b.distance_squared(eye)))
-            .map_or(Mining::GiveUp, Mining::Dig);
+            .map(|aim| JobAction::Dig { block: mark, aim });
     };
     if !standable(grid, waypoint) {
-        return Mining::GiveUp;
+        return None;
     }
     let distance = horizontal_distance(pose.feet, waypoint);
     if distance < stall.best_distance - PROGRESS_EPSILON {
@@ -298,13 +294,15 @@ fn mine_step(
         stall.stalled_ticks += 1;
     }
     if stall.stalled_ticks >= STALL_TICKS {
-        return Mining::GiveUp;
+        return None;
     }
-    Mining::Walk(Vec3::new(
-        waypoint.x as f32 + 0.5,
-        waypoint.y as f32,
-        waypoint.z as f32 + 0.5,
-    ))
+    Some(JobAction::Walk {
+        to: Vec3::new(
+            waypoint.x as f32 + 0.5,
+            waypoint.y as f32,
+            waypoint.z as f32 + 0.5,
+        ),
+    })
 }
 
 #[cfg(test)]
