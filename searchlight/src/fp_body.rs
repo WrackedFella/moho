@@ -2215,7 +2215,7 @@ mod tests {
     }
 
     /// The placeholder body whose `rifle_mag_out` is one rotation channel of `rifle_walk` turned
-    /// onto the left upper arm, its keys rewritten to a steady swing about X: the left hand moves
+    /// onto the left upper arm, its keys rewritten to a steady 2.4 rad swing about X: the left hand moves
     /// while the rifle stays, so the hand's offset to the well changes over the clip.
     fn body_whose_remove_clip_moves_the_hands() -> Model {
         let bytes = std::fs::read(assets_root().join(PLAYER_BODY)).expect("the placeholder body");
@@ -2247,8 +2247,10 @@ mod tests {
             &gltf.json["bufferViews"][accessor["bufferView"].as_u64().expect("view") as usize];
         let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
             + accessor["byteOffset"].as_u64().unwrap_or(0) as usize;
+        // The swing spans 2.4 rad over the clip whatever its key count, so no sample lands on a
+        // whole turn back at the start.
         for key in 0..count {
-            let half = key as f32 * 0.3 / 2.0;
+            let half = key as f32 / (count - 1) as f32 * 2.4 / 2.0;
             let quat = [half.sin(), 0.0, 0.0, half.cos()];
             for (part, value) in quat.iter().enumerate() {
                 let at = start + (key * 4 + part) * 4;
