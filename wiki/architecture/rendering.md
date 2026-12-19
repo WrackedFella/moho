@@ -570,7 +570,7 @@ issues an `EffectHandle`, monotonic and never reused; a stale, unknown or inert 
 There are three kinds: the streak (a tracer, placed by handle), the flash and the mark
 (spawned once, then owned by the engine). All share one store, one cap and one unshadowed draw.
 
-**10.1 Streak**
+### 10.1 Streak
 
 - `begin_streak(StreakStyle)` starts it; `place_streak(handle, head, heading)` sets its head
   every frame, already interpolated by the game; `end(handle)` starts the fade.
@@ -578,7 +578,7 @@ There are three kinds: the streak (a tracer, placed by handle), the flash and th
   `StreakStyle::max_age` fades as if ended, so a forgotten `end` does not leak.
 - Fade tapers the width linearly over `StreakStyle::fade`; draws are opaque.
 
-**10.2 Flash and mark**
+### 10.2 Flash and mark
 
 - `flash(at, roll, FlashStyle)` spawns a camera-facing four-point star; it shrinks linearly to
   nothing over `FlashStyle::lifetime`.
@@ -589,7 +589,7 @@ There are three kinds: the streak (a tracer, placed by handle), the flash and th
   their lifetime. A zero lifetime, a non-positive or non-finite size, a non-finite position or
   roll, or (for a mark) a zero or non-finite normal is refused.
 
-**10.3 Shared rules**
+### 10.3 Shared rules
 
 - `advance(dt)` ages effects by frame time, not sim time, so pause and time scale do not slow them.
 - `set_quality(0..=4)` sets the live cap (0/32/64/128/256) over all kinds; at the cap
@@ -598,7 +598,7 @@ There are three kinds: the streak (a tracer, placed by handle), the flash and th
 - At the cap a new flash or mark drops the oldest flash or mark; a streak is never dropped, and
   when streaks alone fill the cap the new flash or mark is refused.
 
-**10.4 Drawing**
+### 10.4 Drawing
 
 `Scene::render` calls `Effects::draw` first: each effect becomes one placement of a shared mesh
 per kind (kite, star, square), uploaded on first use under `EFFECT_MESH_IDS_FROM`
@@ -607,4 +607,4 @@ camera eye; marks use their surface normal. Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak
-turned toward the first eye.
+or flash turned toward the first eye; a mark does not depend on the eye.
