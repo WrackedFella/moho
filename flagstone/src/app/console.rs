@@ -376,6 +376,19 @@ mod tests {
     }
 
     #[test]
+    fn reflection_command_saves_prefs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("prefs.ini");
+        let mut app = headless_saving_to(&path);
+        apply_engine_command(&mut app, &EngineCommand::ReflectionQuality(1));
+
+        tick(&mut app);
+
+        assert_eq!(app.prefs.reflections(), 1);
+        assert_eq!(Prefs::load_from(&path).0.reflections(), 1);
+    }
+
+    #[test]
     fn mirror_quality_command_saves_prefs() {
         let dir = tempfile::tempdir().expect("temp dir");
         let path = dir.path().join("prefs.ini");

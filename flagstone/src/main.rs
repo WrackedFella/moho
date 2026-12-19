@@ -876,6 +876,26 @@ mod tests {
     }
 
     #[test]
+    fn adopting_settings_queues_the_reflection_quality() {
+        let mut app = App::headless();
+        let mut dimmer = Prefs::default();
+        dimmer.set_reflections(1);
+
+        app.adopt_settings(dimmer);
+
+        let queued: Vec<u8> = app
+            .pending_render
+            .iter()
+            .filter_map(|request| match request {
+                RenderRequest::ReflectionQuality(value) => Some(*value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(queued, vec![1]);
+        assert_eq!(app.prefs.reflections(), 1);
+    }
+
+    #[test]
     fn adopting_settings_queues_auto_exposure() {
         let mut app = App::headless();
         app.prefs.set_auto_exposure(true);
