@@ -1,0 +1,367 @@
+{
+  "automation": [
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50519170119",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:45:27Z",
+      "status": "queued",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50519012159",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:43:56Z",
+      "status": "queued",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50518854791",
+      "pr": 1423,
+      "run_started_at": "2026-12-19T17:42:22Z",
+      "status": "queued",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50518785731",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:41:41Z",
+      "status": "queued",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50518416948",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:38:08Z",
+      "status": "queued",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50518231071",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:36:18Z",
+      "status": "queued",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50517961138",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:33:43Z",
+      "status": "queued",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50517853067",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:32:42Z",
+      "status": "queued",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50517758326",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:31:48Z",
+      "status": "in_progress",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50516664889",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:21:16Z",
+      "status": "in_progress",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50516662941",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:21:15Z",
+      "status": "in_progress",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50516657237",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:21:11Z",
+      "status": "in_progress",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50516655361",
+      "pr": null,
+      "run_started_at": "2026-12-19T17:21:10Z",
+      "status": "in_progress",
+      "workflow": "pr-review"
+    },
+    {
+      "html_url": "https://github.com/WrackedFella/moho/actions/runs/50518854820",
+      "pr": 1423,
+      "run_started_at": "2026-12-19T17:42:22Z",
+      "status": "queued",
+      "workflow": "conflicts"
+    }
+  ],
+  "counts": {
+    "done": 5,
+    "in_review": 1,
+    "needs_human": 2,
+    "paused": 1,
+    "queued": 1
+  },
+  "generated_at": "2026-12-19T17:48:29Z",
+  "items": [
+    {
+      "closed_at": "2026-12-19T17:31:17Z",
+      "labels": [
+        "bug",
+        "line:fps",
+        "follow-up"
+      ],
+      "merged_prs": [],
+      "number": 1411,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "The rifle grip pops 3.4 cm on the tick a rise settles to standing",
+      "updated_at": "2026-12-19T17:31:17Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1411"
+    },
+    {
+      "closed_at": "2026-12-19T17:16:37Z",
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [
+        {
+          "closes": [
+            1342
+          ],
+          "merged_at": "2026-12-19T17:16:36Z",
+          "number": 1389,
+          "title": "feat(searchlight): every tracer leaves the barrel's end the player sees (FPS-F15-09)",
+          "url": "https://github.com/WrackedFella/moho/pull/1389"
+        }
+      ],
+      "number": 1342,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F15-09] Every tracer leaves the barrel's end the player sees",
+      "updated_at": "2026-12-19T17:16:37Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1342"
+    },
+    {
+      "closed_at": "2026-12-19T17:31:18Z",
+      "labels": [
+        "feature",
+        "line:fps"
+      ],
+      "merged_prs": [],
+      "number": 1183,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F26] Characters' feet stand on the ground under them",
+      "updated_at": "2026-12-19T17:31:18Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1183"
+    },
+    {
+      "closed_at": "2026-12-19T17:31:52Z",
+      "labels": [
+        "line:fps"
+      ],
+      "merged_prs": [],
+      "number": 1140,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F12-13] The SMG and the pistol, with their magazines, are sourced models the game accepts",
+      "updated_at": "2026-12-19T17:31:52Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1140"
+    },
+    {
+      "closed_at": "2026-12-19T17:31:51Z",
+      "labels": [
+        "line:fps"
+      ],
+      "merged_prs": [],
+      "number": 1139,
+      "prs": [],
+      "run": null,
+      "state": "done",
+      "title": "[FPS-F12-01] The rifle and its magazine are a sourced model the game accepts",
+      "updated_at": "2026-12-19T17:31:51Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1139"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [],
+      "number": 1279,
+      "prs": [
+        {
+          "automation": [],
+          "ci": "passing",
+          "closes": [
+            1279
+          ],
+          "draft": false,
+          "needs_human": false,
+          "number": 1416,
+          "review": null,
+          "title": "feat(physics): a grounded character's feet and eye sit on the ground in every stance (ENG-F43-05)",
+          "updated_at": "2026-12-19T17:14:41Z",
+          "url": "https://github.com/WrackedFella/moho/pull/1416"
+        }
+      ],
+      "run": null,
+      "state": "in_review",
+      "title": "[ENG-F43-05] A grounded character's feet and eye sit on the ground in every stance",
+      "updated_at": "2026-12-19T17:10:42Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1279"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2"
+      ],
+      "merged_prs": [],
+      "number": 1356,
+      "prs": [
+        {
+          "automation": [],
+          "ci": "passing",
+          "closes": [
+            1356
+          ],
+          "draft": false,
+          "needs_human": true,
+          "number": 1415,
+          "review": {
+            "route": "human",
+            "signoff": "human",
+            "verdict": "reject"
+          },
+          "title": "refactor(moho_ui_shell): split the UI shell hotspot files by concern (ENG-F18-38)",
+          "updated_at": "2026-12-19T17:07:55Z",
+          "url": "https://github.com/WrackedFella/moho/pull/1415"
+        }
+      ],
+      "run": null,
+      "state": "needs_human",
+      "title": "[ENG-F18-38] UI shell cards that change different widgets edit different files",
+      "updated_at": "2026-12-19T17:40:40Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1356"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-ready"
+      ],
+      "merged_prs": [],
+      "number": 968,
+      "prs": [
+        {
+          "automation": [],
+          "ci": "pending",
+          "closes": [
+            968
+          ],
+          "draft": false,
+          "needs_human": true,
+          "number": 1403,
+          "review": null,
+          "title": "feat(searchlight): the magazine moves from weapon to hand, and into the weapon again (FPS-F8-03)",
+          "updated_at": "2026-12-19T17:43:33Z",
+          "url": "https://github.com/WrackedFella/moho/pull/1403"
+        }
+      ],
+      "run": null,
+      "state": "needs_human",
+      "title": "[FPS-F8-03] The magazine moves from weapon to hand, and into the weapon again",
+      "updated_at": "2026-12-19T16:41:39Z",
+      "url": "https://github.com/WrackedFella/moho/issues/968"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:engine",
+        "agent-ready",
+        "M2",
+        "agent-paused"
+      ],
+      "merged_prs": [],
+      "number": 486,
+      "prs": [],
+      "run": null,
+      "state": "paused",
+      "title": "[ENG-F31-01] A mirror reflects the room",
+      "updated_at": "2026-12-19T17:44:16Z",
+      "url": "https://github.com/WrackedFella/moho/issues/486"
+    },
+    {
+      "closed_at": null,
+      "labels": [
+        "line:fps",
+        "agent-queued"
+      ],
+      "merged_prs": [],
+      "number": 1186,
+      "prs": [],
+      "run": null,
+      "state": "queued",
+      "title": "[FPS-F24-09] The player lowers the rifle to low-ready with B, and firing raises it",
+      "updated_at": "2026-12-19T17:39:19Z",
+      "url": "https://github.com/WrackedFella/moho/issues/1186"
+    }
+  ],
+  "open_prs_without_issue": [
+    {
+      "automation": [
+        "pr-review",
+        "conflicts"
+      ],
+      "ci": "pending",
+      "closes": [],
+      "draft": false,
+      "needs_human": false,
+      "number": 1423,
+      "review": null,
+      "title": "docs(wiki): GDD v0.36 animation scope, roadmap sprints and FPS-F29",
+      "updated_at": "2026-12-19T17:42:21Z",
+      "url": "https://github.com/WrackedFella/moho/pull/1423"
+    },
+    {
+      "automation": [],
+      "ci": "pending",
+      "closes": [],
+      "draft": false,
+      "needs_human": false,
+      "number": 1421,
+      "review": null,
+      "title": "docs(process): card points, loose sprints capped by a playtest",
+      "updated_at": "2026-12-19T17:36:33Z",
+      "url": "https://github.com/WrackedFella/moho/pull/1421"
+    },
+    {
+      "automation": [],
+      "ci": "passing",
+      "closes": [],
+      "draft": false,
+      "needs_human": false,
+      "number": 1412,
+      "review": null,
+      "title": "docs(wiki): fold proposals",
+      "updated_at": "2026-12-10T23:36:55Z",
+      "url": "https://github.com/WrackedFella/moho/pull/1412"
+    }
+  ],
+  "repo": "WrackedFella/moho",
+  "schema": 1
+}
