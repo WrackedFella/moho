@@ -279,7 +279,8 @@ impl PhysicsWorld {
     /// The strength `g * tan(rest_slope)` is the pull that holds a sliding object on the rest
     /// slope, so ground at or under it stops everything and steeper ground is left alone. Spin
     /// about the shape's axis and travel across the axis are cut at matching rates, which keeps
-    /// rolling without slipping while it slows. Tipping, in the plane of the axis and up, and
+    /// rolling without slipping while it slows. A shape standing on its end does not roll, so
+    /// the travel cut shrinks with the sine of the angle between its axis and up. Tipping, in the plane of the axis and up, and
     /// the velocity along up are untouched.
     pub(super) fn brake_rolling(&mut self, dt: f32) {
         let Some(up) = (-self.gravity).try_normalize() else {
@@ -307,9 +308,12 @@ impl PhysicsWorld {
             let along_axis = spin.dot(axis);
             let spin = spin + axis * (shrink(along_axis, decel * dt / radius) - along_axis);
             let mut velocity = body.linvel();
-            if let Some(roll) = axis.cross(up).try_normalize() {
+            let across = axis.cross(up);
+            let rolls = across.length();
+            if rolls > 1e-6 {
+                let roll = across / rolls;
                 let along_roll = velocity.dot(roll);
-                velocity += roll * (shrink(along_roll, decel * dt) - along_roll);
+                velocity += roll * (shrink(along_roll, decel * dt * rolls) - along_roll);
             }
             updates.push((loose.body, velocity, spin));
         }
@@ -1845,6 +1849,187 @@ mod tests {
             }
 
             assert_rows_rejected(&rows, BAD_SHAPE_MESSAGE);
+        }
+
+        mod only_rolling_is_braked {
+            use super::*;
+            use rapier3d::prelude::CoefficientCombineRule;
+
+            /// Spawns `spawn` with a contact friction of 0 against any surface, so only the
+            /// brake can change its velocity along the ground.
+            fn spawn_frictionless(world: &mut PhysicsWorld, spawn: &LooseSpawn) -> LooseId {
+                let id = world.spawn_loose(&LooseSpawn {
+                    friction: 0.0,
+                    ..*spawn
+                });
+                let handle = world.rigid_body_set[world.loose[&id].body].colliders()[0];
+                world.collider_set[handle].set_friction_combine_rule(CoefficientCombineRule::Min);
+                id
+            }
+
+            /// Runs `spawn` for `ticks` in a default-slope world and a slope-0 world and asserts
+            /// its velocity along X is bit-equal in both every tick. Spin about the shape's own
+            /// axis is braked on any ground, so the rest of the state may differ by solver
+            /// noise. Stops comparing once the shape's axis has tipped 1 degree from where it
+            /// started, since a tipped shape rolls and is braked as one. Returns the ticks
+            /// compared and the last compared state of the default-slope world.
+            fn assert_brake_changes_nothing(
+                spawn: &LooseSpawn,
+                ticks: u32,
+                tolerance: f32,
+            ) -> (u32, LooseState) {
+                let mut braked = world_with_floor(&floor_mesh(0.0));
+                let mut free = world_with_floor(&floor_mesh(0.0));
+                free.set_rest_slope(0.0);
+                let braked_id = spawn_frictionless(&mut braked, spawn);
+                let free_id = spawn_frictionless(&mut free, spawn);
+
+                let start_axis = spawn.rotation * Vec3::Y;
+                let mut compared = 0;
+                let mut last = read(&braked, braked_id);
+                for tick in 1..=ticks {
+                    braked.step(DT);
+                    free.step(DT);
+                    let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+                    if (a.rotation * Vec3::Y).dot(start_axis) < 1.0f32.to_radians().cos() {
+                        break;
+                    }
+                    assert!(
+                        a.linear_velocity.is_finite() && a.angular_velocity.is_finite(),
+                        "tick {tick}: non-finite state, {a:?}"
+                    );
+                    assert!(
+                        (a.linear_velocity.x - b.linear_velocity.x).abs() <= tolerance,
+                        "tick {tick}: {a:?} vs {b:?}"
+                    );
+                    compared += 1;
+                    last = a;
+                }
+                (compared, last)
+            }
+
+            #[test]
+            fn a_capsule_sliding_along_its_own_axis_is_not_braked() {
+                let spawn = LooseSpawn {
+                    position: Vec3::new(0.0, CAPSULE_RADIUS, 0.0),
+                    rotation: Quat::from_rotation_z(FRAC_PI_2),
+                    linear_velocity: Vec3::new(2.0, 0.0, 0.0),
+                    ..LooseSpawn::new(capsule(), MASS)
+                };
+
+                let (compared, end) = assert_brake_changes_nothing(&spawn, 60, 0.0);
+
+                assert_eq!(compared, 60, "the lying capsule stays lying");
+                assert!(
+                    end.linear_velocity.x > 1.9,
+                    "the capsule is still sliding along its axis, {end:?}"
+                );
+            }
+
+            #[test]
+            fn a_standing_capsule_or_cylinder_sliding_sideways_is_not_braked() {
+                for (name, shape, half_height) in [
+                    ("capsule", capsule(), CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS),
+                    ("cylinder", cylinder(), CYLINDER_HALF_HEIGHT),
+                ] {
+                    let spawn = LooseSpawn {
+                        position: Vec3::new(0.0, half_height, 0.0),
+                        linear_velocity: Vec3::new(2.0, 0.0, 0.0),
+                        ..LooseSpawn::new(shape, MASS)
+                    };
+
+                    // Solver noise leaves a standing shape up to about 0.01 degrees off vertical,
+                    // so its travel is cut by well under 1e-4 m/s; a cut along an arbitrary
+                    // horizontal direction would be 0.026 m/s.
+                    let (compared, end) = assert_brake_changes_nothing(&spawn, 60, 1e-4);
+
+                    assert!(
+                        compared >= 20,
+                        "the standing {name} was compared for only {compared} ticks"
+                    );
+                    assert!(
+                        end.linear_velocity.x > 1.9,
+                        "the standing {name} is still sliding, {end:?}"
+                    );
+                }
+            }
+
+            /// Two capsules lying along X, end to end and overlapping by `overlap` m, on the
+            /// floor; the first rolls along +Z.
+            fn end_to_end_capsules(overlap: f32) -> [LooseSpawn; 2] {
+                let reach = 2.0 * (CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS) - overlap;
+                let lying = |x: f32| LooseSpawn {
+                    position: Vec3::new(x, CAPSULE_RADIUS, 0.0),
+                    rotation: Quat::from_rotation_z(FRAC_PI_2),
+                    ..LooseSpawn::new(capsule(), MASS)
+                };
+                [
+                    LooseSpawn {
+                        linear_velocity: Vec3::new(0.0, 0.0, 1.0),
+                        angular_velocity: Vec3::new(1.0 / CAPSULE_RADIUS, 0.0, 0.0),
+                        ..lying(0.0)
+                    },
+                    lying(reach),
+                ]
+            }
+
+            /// The first capsule's state bits after each of the first `ticks` ticks, in worlds
+            /// with the default rest slope and with 0.
+            fn first_capsule_bits(overlap: f32, ticks: usize) -> (Vec<[u32; 13]>, Vec<[u32; 13]>) {
+                let run_world = |rest_slope: Option<f32>| {
+                    let mut world = world_with_floor(&floor_mesh(0.0));
+                    if let Some(slope) = rest_slope {
+                        world.set_rest_slope(slope);
+                    }
+                    let ids = end_to_end_capsules(overlap).map(|spawn| world.spawn_loose(&spawn));
+                    (0..ticks)
+                        .map(|_| {
+                            world.step(DT);
+                            bits(&read(&world, ids[0]))
+                        })
+                        .collect::<Vec<_>>()
+                };
+                (run_world(None), run_world(Some(0.0)))
+            }
+
+            #[test]
+            fn a_deep_contact_with_a_second_body_stops_the_brake_on_ground() {
+                let (braked, free) = first_capsule_bits(0.01, 2);
+
+                assert_eq!(braked, free, "the overlapped capsule was braked");
+            }
+
+            #[test]
+            fn the_same_capsules_without_the_overlap_are_braked() {
+                let (braked, free) = first_capsule_bits(-0.1, 2);
+
+                assert_ne!(braked, free, "a separated rolling capsule is braked");
+            }
+
+            #[test]
+            fn the_brake_follows_gravity_not_world_y() {
+                let degrees = 30.0f32;
+                let angle = degrees.to_radians();
+                let mut world = slope_world(degrees);
+                let normal = Vec3::new(0.0, angle.cos(), -angle.sin());
+                world.gravity = -normal * 18.0;
+                let along_slope = Vec3::new(0.0, angle.sin(), angle.cos());
+                let spawn = LooseSpawn {
+                    linear_velocity: along_slope * 2.0,
+                    angular_velocity: Vec3::new(2.0 / CAPSULE_RADIUS, 0.0, 0.0),
+                    ..lying_across_slope(capsule(), degrees)
+                };
+                let id = world.spawn_loose(&spawn);
+
+                run(&mut world, 600);
+
+                let state = read(&world, id);
+                assert!(
+                    (state.position - spawn.position).length() <= 1.5,
+                    "it rolled on past the brake, {state:?}"
+                );
+                assert!(state.asleep, "it sleeps on the tilted floor, {state:?}");
+            }
         }
 
         #[test]
