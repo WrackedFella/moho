@@ -49,8 +49,12 @@ fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos
     })
 }
 
+/// The fewest moves between two cells on open ground. A step up or down changes the height
+/// in the same move as a horizontal one, so height only counts when it exceeds the
+/// horizontal distance.
 fn manhattan(a: BlockPos, b: BlockPos) -> u32 {
-    (a - b).abs().element_sum() as u32
+    let apart = (a - b).abs();
+    (apart.x + apart.z).max(apart.y) as u32
 }
 
 /// The cells to walk from `start` to the nearest cell satisfying `is_goal`, not counting
@@ -451,6 +455,68 @@ mod tests {
             let found = route_between(&grid, start, goal);
 
             prop_assert_eq!(found.map(|steps| steps.len()), fewest_moves(&grid, start, goal));
+        }
+    }
+
+    /// The fewest moves from `start` to every cell it can reach, by breadth-first search.
+    fn all_moves(grid: &VoxelGrid, start: BlockPos) -> HashMap<BlockPos, usize> {
+        let mut seen = HashMap::from([(start, 0_usize)]);
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(at) = queue.pop_front() {
+            let moves = seen[&at];
+            for next in neighbours(grid, at) {
+                if let std::collections::hash_map::Entry::Vacant(slot) = seen.entry(next) {
+                    slot.insert(moves + 1);
+                    queue.push_back(next);
+                }
+            }
+        }
+        seen
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(2000))]
+
+        #[test]
+        fn a_route_over_stepped_ground_is_as_short_as_any_walk(
+            heights in proptest::collection::vec(1..=3i32, 64),
+            from in 0..64usize,
+            to in 0..64usize,
+        ) {
+            let grid = terrain(&heights);
+            let (start, goal) = (surface(&heights, from), surface(&heights, to));
+
+            let found = route_between(&grid, start, goal);
+
+            let fewest = all_moves(&grid, start).get(&goal).copied();
+            prop_assert_eq!(found.map(|steps| steps.len()), fewest);
+        }
+
+        #[test]
+        fn the_nearest_stand_cell_by_route_length_wins_on_stepped_ground(
+            heights in proptest::collection::vec(1..=3i32, 64),
+            from in 0..64usize,
+            at in 0..64usize,
+        ) {
+            let grid = terrain(&heights);
+            let start = surface(&heights, from);
+            let block = surface(&heights, at) - BlockPos::Y;
+            let digs_from = |cell: BlockPos| {
+                let offset = cell - block;
+                (offset.x != 0 || offset.z != 0)
+                    && offset.x.abs() <= 1
+                    && offset.z.abs() <= 1
+                    && (-1..=2).contains(&offset.y)
+            };
+
+            let found = route(&grid, start, digs_from, block, ROUTE_NODE_BUDGET);
+
+            let nearest = all_moves(&grid, start)
+                .into_iter()
+                .filter(|(cell, _)| digs_from(*cell))
+                .map(|(_, moves)| moves)
+                .min();
+            prop_assert_eq!(found.map(|steps| steps.len()), nearest);
         }
     }
 

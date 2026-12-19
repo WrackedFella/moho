@@ -174,6 +174,7 @@ impl FrameProcessor {
         app.colony.marks.release(block.to_array());
         app.pawn.job = flagstone_game::jobs::Job::Idle;
         let Some(outcome) = dug else {
+            tracing::debug!(block = ?block, "pawn dug nothing from its claimed block");
             return;
         };
         if let Some(yielded) = outcome.yield_ {
