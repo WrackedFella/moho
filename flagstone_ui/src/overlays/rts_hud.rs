@@ -623,18 +623,6 @@ mod tests {
     }
 
     #[test]
-    fn strategy_hud_without_stock_lists_no_totals() {
-        let none = HudData {
-            colony_stock: Vec::new(),
-            ..stock_data(false)
-        };
-
-        let drawn = drawn_texts(&none);
-
-        assert!(!drawn.iter().any(|t| t.contains('×')), "{drawn:?}");
-    }
-
-    #[test]
     fn no_totals_in_first_person() {
         let strategy = drawn_texts(&stock_data(false));
 

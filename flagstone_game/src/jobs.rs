@@ -244,17 +244,18 @@ mod tests {
         assert_eq!(rig.pawn.equipped_tool, None, "nothing to dig, no tool out");
     }
 
+    /// Open ground with the ground block at (3, 0, 0) walled in on all six sides, though (2, 1, 0)
+    /// next to it is a cell a pawn could stand in.
+    fn buried_ground_block() -> (VoxelGrid, [i32; 3]) {
+        let mut grid = open_ground();
+        place(&mut grid, 3, GROUND - 1, 0);
+        place(&mut grid, 3, FEET, 0);
+        (grid, [3, GROUND, 0])
+    }
+
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
-        let mut grid = open_ground();
-        for x in 5..=7 {
-            for y in FEET..=FEET + 2 {
-                for z in 5..=7 {
-                    place(&mut grid, x, y, z);
-                }
-            }
-        }
-        let buried = [6, FEET + 1, 6];
+        let (grid, buried) = buried_ground_block();
         let mut rig = Rig::new(grid, &[buried], cell(0, FEET, 0));
 
         let action = rig.tick();
@@ -267,18 +268,10 @@ mod tests {
 
     #[test]
     fn a_buried_mark_does_not_hide_an_exposed_one_behind_it() {
-        let mut grid = open_ground();
-        for x in 1..=3 {
-            for y in FEET..=FEET + 2 {
-                for z in -1..=1 {
-                    place(&mut grid, x, y, z);
-                }
-            }
-        }
-        let buried = [2, FEET + 1, 0];
+        let (mut grid, buried) = buried_ground_block();
         let exposed = [9, FEET, 0];
         place(&mut grid, 9, FEET, 0);
-        let mut rig = Rig::new(grid, &[buried, exposed], cell(-1, FEET, 0));
+        let mut rig = Rig::new(grid, &[buried, exposed], cell(0, FEET, 0));
 
         rig.tick();
 
@@ -366,14 +359,15 @@ mod tests {
         let first = floor_centre(cell(1, FEET, 0));
         let second = floor_centre(cell(2, FEET, 0));
         let cases = [
-            (ARRIVE_RADIUS - 0.05, second, "just inside"),
-            (ARRIVE_RADIUS + 0.05, first, "just outside"),
+            (ARRIVE_RADIUS - 0.05, 0.0, second, "just inside"),
+            (ARRIVE_RADIUS + 0.05, 0.0, first, "just outside"),
+            (0.3, 0.5, second, "inside horizontally, half a metre higher"),
         ];
 
-        for (distance, expected, name) in cases {
+        for (distance, higher, expected, name) in cases {
             let mut rig = Rig::new(block_world(), &[[4, FEET, 0]], cell(0, FEET, 0));
             rig.tick();
-            rig.stand_at(first - Vec3::X * distance);
+            rig.stand_at(first - Vec3::X * distance + Vec3::Y * higher);
 
             let action = rig.tick();
 
@@ -481,38 +475,47 @@ mod tests {
 
     #[test]
     fn a_cancelled_mark_releases_the_pawn_mid_walk() {
-        let mut grid = open_ground();
-        place(&mut grid, 4, FEET, 0);
         let mark = [4, FEET, 0];
-        let mut rig = Rig::new(grid, &[mark], cell(0, FEET, 0));
-        rig.tick();
-        rig.stand_at(floor_centre(cell(1, FEET, 0)));
-        assert!(rig.is_mining(), "setup: the pawn has taken the mark");
-        rig.marks.toggle(mark);
+        type Vanish = fn(&mut Rig, [i32; 3]);
+        let cancelled: Vanish = |rig, mark| {
+            rig.marks.toggle(mark);
+        };
+        let dug_by_another: Vanish = |rig, mark| {
+            rig.grid.mutator().remove(BlockPos::from_array(mark));
+            rig.marks.block_removed(mark);
+        };
 
-        let action = rig.tick();
+        for (name, vanish) in [("cancelled", cancelled), ("dug by another", dug_by_another)] {
+            let mut rig = Rig::new(block_world(), &[mark], cell(0, FEET, 0));
+            rig.tick();
+            rig.stand_at(floor_centre(cell(1, FEET, 0)));
+            assert!(
+                rig.is_mining(),
+                "{name}: setup: the pawn has taken the mark"
+            );
+            vanish(&mut rig, mark);
 
-        assert_eq!(action, JobAction::Wait);
-        assert!(matches!(rig.job, Job::Idle));
-        assert!(!rig.marks.contains(mark));
+            let action = rig.tick();
+
+            assert_eq!(action, JobAction::Wait, "{name}");
+            assert!(matches!(rig.job, Job::Idle), "{name}");
+            assert!(!rig.marks.contains(mark), "{name}");
+            assert_eq!(rig.marks.iter().count(), 0, "{name}: no claim lingers");
+        }
     }
 
     #[test]
-    fn a_mark_dug_by_another_pawn_releases_the_claim() {
+    fn equally_distant_marks_go_to_the_lower_key() {
         let mut grid = open_ground();
-        place(&mut grid, 4, FEET, 0);
-        let mark = [4, FEET, 0];
-        let mut rig = Rig::new(grid, &[mark], cell(0, FEET, 0));
+        place(&mut grid, 4, FEET, 3);
+        place(&mut grid, 4, FEET, -3);
+        let (lower, higher) = ([4, FEET, -3], [4, FEET, 3]);
+        let mut rig = Rig::new(grid, &[higher, lower], cell(0, FEET, 0));
+
         rig.tick();
-        rig.stand_at(floor_centre(cell(1, FEET, 0)));
-        assert!(rig.is_mining(), "setup: the pawn has taken the mark");
-        rig.grid.mutator().remove(cell(4, FEET, 0));
-        rig.marks.block_removed(mark);
 
-        let action = rig.tick();
-
-        assert_eq!(action, JobAction::Wait);
-        assert!(matches!(rig.job, Job::Idle));
+        assert_eq!(rig.claimed_by(lower), Some(ME));
+        assert_eq!(rig.claimed_by(higher), None);
     }
 
     #[test]

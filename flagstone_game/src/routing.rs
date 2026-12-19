@@ -291,19 +291,17 @@ mod tests {
             let start = standing(&heights, from.0, from.1);
             let goal = standing(&heights, to.0, to.1);
 
-            let route = route_to(&grid, start, goal);
+            let route = route_to(&grid, start, goal).expect("connected terrain");
 
-            if let Some(route) = route {
-                let mut previous = start;
-                for step in &route {
-                    prop_assert!(standable(&grid, *step), "{step:?} is not standable");
-                    let delta = *step - previous;
-                    prop_assert_eq!(delta.x.abs() + delta.z.abs(), 1, "{:?} to {:?}", previous, step);
-                    prop_assert!(delta.y.abs() <= 1, "{:?} to {:?}", previous, step);
-                    previous = *step;
-                }
-                prop_assert_eq!(previous, goal);
+            let mut previous = start;
+            for step in &route {
+                prop_assert!(standable(&grid, *step), "{step:?} is not standable");
+                let delta = *step - previous;
+                prop_assert_eq!(delta.x.abs() + delta.z.abs(), 1, "{:?} to {:?}", previous, step);
+                prop_assert!(delta.y.abs() <= 1, "{:?} to {:?}", previous, step);
+                previous = *step;
             }
+            prop_assert_eq!(previous, goal);
         }
 
         #[test]

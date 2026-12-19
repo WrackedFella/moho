@@ -1311,11 +1311,49 @@ mod tests {
     #[test]
     fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
         let mut app = marked_world(Some(1));
+        let removals = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dirtied = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (removal_sink, dirty_sink) = (
+            std::sync::Arc::clone(&removals),
+            std::sync::Arc::clone(&dirtied),
+        );
+        app.event_bus.subscribe(move |e: &WorldEvent| match e {
+            WorldEvent::BlockRemoved { position, .. } => {
+                removal_sink.lock().unwrap().push(position.to_array());
+            }
+            WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                dirty_sink.lock().unwrap().push(*chunk_pos);
+            }
+            _ => {}
+        });
+        let _ = app.audio_event_rx.try_iter().count();
 
         let removed = dug(&mut app, MARK);
 
         assert!(removed, "the pawn never dug the block");
         assert!(!app.colony.marks.contains(MARK), "the marker is gone");
+        assert_eq!(
+            *removals.lock().unwrap(),
+            [MARK],
+            "one removal, at the mark"
+        );
+        assert!(
+            dirtied.lock().unwrap().contains(&glam::IVec3::ZERO),
+            "the block's chunk is not remeshed"
+        );
+        let cues: Vec<_> = app
+            .audio_event_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                moho_core::events::AudioEvent::PlaySoundAt { path, position, .. } => {
+                    Some((path, position))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cues.len(), 1, "one dig cue: {cues:?}");
+        assert!(cues[0].0.ends_with("dig.wav"), "{cues:?}");
+        assert!(cues[0].1.distance(glam::Vec3::new(12.5, 2.5, 8.5)) < 1e-3);
         assert_eq!(app.colony.stock.count(1), 1);
         assert!(
             app.pawn.inventory.is_empty(),
@@ -1375,21 +1413,59 @@ mod tests {
 
     #[test]
     fn the_pawn_digs_within_the_mining_reach() {
-        let mut app = marked_world(Some(1));
+        let far = [18, 2, 8];
+        let mut app = colony_world(|grid| place(grid, far, Some(1)));
+        app.colony.marks.toggle(far);
+        let block_centre = glam::Vec3::new(18.5, 2.5, 8.5);
+        assert!(
+            PAWN_START.distance(block_centre) > MINE_REACH,
+            "setup: the block starts out of reach"
+        );
 
-        let removed = run_until(&mut app, GAVE_UP, |app| !solid(app, MARK)).is_some();
+        let removed = run_until(&mut app, GAVE_UP, |app| !solid(app, far)).is_some();
 
         assert!(removed, "the pawn never dug the block");
         let eye = pawn_state(&app).position;
-        let block_centre = glam::Vec3::new(12.5, 2.5, 8.5);
         assert!(
             eye.distance(block_centre) <= MINE_REACH,
             "dug from {eye}, {} m away",
             eye.distance(block_centre)
         );
+        let feet = flagstone_game::routing::feet_cell(
+            eye - glam::Vec3::Y * crate::app::colony_world::EYE_HEIGHT,
+        );
         assert!(
-            eye.x > PAWN_START.x + 1.0,
-            "the pawn dug without walking: {eye}"
+            (feet.x - far[0]).abs() <= 1 && (feet.z - far[2]).abs() <= 1,
+            "dug from {feet}, more than one column from the block"
+        );
+    }
+
+    #[test]
+    fn a_possessed_pawn_mining_by_hand_fills_its_own_inventory_not_the_colonys() {
+        let mut app = colony_world(|grid| {
+            for x in 7..=9 {
+                for y in 3..=5 {
+                    for z in 10..=12 {
+                        place(grid, [x, y, z], Some(1));
+                    }
+                }
+            }
+        });
+        app.simulation
+            .set_camera_mode(flagstone_game::controller::CameraMode::FirstPerson);
+        let (input, rx) = std::sync::mpsc::channel();
+        app.input.unconsumed_rx = Some(rx);
+        run(&mut app, 30);
+        input
+            .send(crate::input_event::InputEvent::MineRequested)
+            .expect("the receiver is alive");
+
+        run(&mut app, 3);
+
+        assert_eq!(app.pawn.inventory.count(1), 1, "the hand-mined ore");
+        assert!(
+            app.colony.stock.is_empty(),
+            "only pawn jobs feed the colony"
         );
     }
 
