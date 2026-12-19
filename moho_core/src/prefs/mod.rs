@@ -324,6 +324,14 @@ impl Prefs {
         self.graphics_bloom = quality.min(MAX_BLOOM_QUALITY);
     }
 
+    /// Screen-space reflections: 0=Off, 1=Low, 2=High.
+    pub fn reflections(&self) -> u32 {
+        0
+    }
+
+    /// Stores the reflection quality, clamped to `0..=2`.
+    pub fn set_reflections(&mut self, _quality: u32) {}
+
     /// Stores whether exposure adapts to the scene's brightness.
     pub fn set_auto_exposure(&mut self, on: bool) {
         self.graphics_auto_exposure = on;
@@ -685,6 +693,45 @@ mod tests {
         let above = prefs.bloom();
         prefs.set_bloom(u32::MAX);
         let max = prefs.bloom();
+
+        assert_eq!(above, 2);
+        assert_eq!(max, 2);
+    }
+
+    #[test]
+    fn reflections_defaults_to_high() {
+        assert_eq!(Prefs::default().reflections(), 2);
+    }
+
+    #[test]
+    fn reflections_round_trips() {
+        for quality in [0, 1, 2] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config").join("prefs.ini");
+            let mut prefs = Prefs::default();
+            prefs.set_reflections(quality);
+
+            prefs.save_to(&path).unwrap();
+            let (loaded, warnings) = Prefs::load_from(&path);
+
+            assert_eq!(warnings, vec![], "reflections {quality}");
+            assert_eq!(loaded.reflections(), quality);
+            assert!(
+                prefs
+                    .to_ini_string()
+                    .contains(&format!("reflections={quality}\n"))
+            );
+        }
+    }
+
+    #[test]
+    fn reflections_clamps_to_high() {
+        let mut prefs = Prefs::default();
+
+        prefs.set_reflections(3);
+        let above = prefs.reflections();
+        prefs.set_reflections(u32::MAX);
+        let max = prefs.reflections();
 
         assert_eq!(above, 2);
         assert_eq!(max, 2);

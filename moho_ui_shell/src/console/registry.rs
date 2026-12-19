@@ -53,6 +53,8 @@ pub enum EngineCommand {
     SsaoQuality(u8),
     /// Bloom level: 0=Off, 1=Low, 2=High.
     BloomQuality(u8),
+    /// Screen-space reflections: 0=Off, 1=Low, 2=High.
+    ReflectionQuality(u8),
     /// Mirror detail: 0=Off, 1=Half, 2=Full.
     MirrorQuality(u8),
     /// Auto-exposure on or off.
@@ -457,6 +459,39 @@ mod tests {
         }
         let (_, _, usage) = run_line("r_bloom");
         assert!(usage[0].starts_with("Usage: r_bloom"), "{usage:?}");
+    }
+
+    #[test]
+    fn r_reflections_parses_0_to_2_and_refuses_3() {
+        for level in 0..=2u8 {
+            let (engine, game, printed) = run_line(&format!("r_reflections {level}"));
+
+            assert_eq!(
+                engine,
+                [EngineCommand::ReflectionQuality(level)],
+                "level {level}"
+            );
+            assert!(game.is_empty(), "level {level}");
+            assert_eq!(printed.len(), 1, "level {level}: {printed:?}");
+        }
+        for line in [
+            "r_reflections 3",
+            "r_reflections x",
+            "r_reflections -1",
+            "r_reflections 1.5",
+            "r_reflections",
+        ] {
+            let (engine, game, printed) = run_line(line);
+
+            assert!(engine.is_empty(), "{line}: {engine:?}");
+            assert!(game.is_empty(), "{line}");
+            assert_eq!(printed.len(), 1, "{line}: {printed:?}");
+        }
+        let (_, _, usage) = run_line("r_reflections");
+        assert!(
+            usage[0].starts_with("Usage: r_reflections <0-2>"),
+            "{usage:?}"
+        );
     }
 
     #[test]

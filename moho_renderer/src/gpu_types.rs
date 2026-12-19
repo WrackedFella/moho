@@ -11,6 +11,16 @@ pub struct CameraGpu {
     pub cam_pos: [f32; 4],
 }
 
+/// Uniform for the screen-space reflection passes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SsrGpu {
+    pub view_proj: [[f32; 4]; 4],
+    pub inv_view_proj: [[f32; 4]; 4],
+    /// Camera position (xyz) and view-height cut (w), as in `CameraGpu`.
+    pub cam_pos: [f32; 4],
+}
+
 /// Uniform for one mirror surface quad, which the vertex shader expands to six vertices.
 /// Total size: 64 bytes.
 #[repr(C)]
@@ -184,6 +194,8 @@ mod tests {
         assert_eq!(std::mem::size_of::<LightingGpu>(), 144); // 9 vec4s
         assert_eq!(std::mem::size_of::<ToneMapGpu>(), 16);
         assert_eq!(std::mem::size_of::<PlaneSurfaceGpu>(), 64);
+        // SsrGpu: two matrices (128 bytes) + cam_pos vec4 + params vec4
+        assert_eq!(std::mem::size_of::<SsrGpu>(), 160);
         // ShadowGpu: 6 matrices (384 bytes) + 2 split vec4s + 2 texel vec4s + 3 vec4s
         // + 2 depth-range vec4s + 1 pcss vec4 = 544 bytes
         assert_eq!(std::mem::size_of::<ShadowGpu>(), 544);

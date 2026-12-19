@@ -41,6 +41,37 @@ fn main_shader_source_parses_and_validates() {
         .collect();
     assert!(entry_points.contains(&"vs_main"), "{entry_points:?}");
     assert!(entry_points.contains(&"fs_main"), "{entry_points:?}");
+    assert!(entry_points.contains(&"fs_planar"), "{entry_points:?}");
+}
+
+#[test]
+fn ssr_trace_shader_parses_and_validates() {
+    let source = read_shader("ssr_trace.wgsl");
+
+    let module = validate("ssr_trace.wgsl", &source, Capabilities::empty());
+
+    let entry_points: Vec<&str> = module
+        .entry_points
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert!(entry_points.contains(&"vs_main"), "{entry_points:?}");
+    assert!(entry_points.contains(&"fs_main"), "{entry_points:?}");
+}
+
+#[test]
+fn ssr_composite_shader_parses_and_validates() {
+    let source = read_shader("ssr_composite.wgsl");
+
+    let module = validate("ssr_composite.wgsl", &source, Capabilities::empty());
+
+    let entry_points: Vec<&str> = module
+        .entry_points
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert!(entry_points.contains(&"vs_main"), "{entry_points:?}");
+    assert!(entry_points.contains(&"fs_main"), "{entry_points:?}");
 }
 
 #[test]

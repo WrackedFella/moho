@@ -253,6 +253,7 @@ mod tests {
         shadow_cap: Option<u8>,
         bloom_qualities: Vec<u8>,
         mirror_qualities: Vec<u8>,
+        reflection_qualities: Vec<u8>,
         auto_exposures: Vec<bool>,
     }
 
@@ -321,6 +322,9 @@ mod tests {
         fn set_mirror_quality(&mut self, quality: u8) {
             self.mirror_qualities.push(quality);
         }
+        fn set_reflection_quality(&mut self, quality: u8) {
+            self.reflection_qualities.push(quality);
+        }
         fn set_brightness(&mut self, brightness: f32) {
             self.brightnesses.push(brightness);
         }
@@ -339,6 +343,23 @@ mod tests {
             apply_saved_render_settings(&prefs, &mut renderer);
 
             assert_eq!(renderer.mirror_qualities, vec![quality as u8], "{quality}");
+        }
+    }
+
+    #[test]
+    fn startup_applies_the_saved_reflections() {
+        for quality in [0, 1, 2] {
+            let mut prefs = Prefs::default();
+            prefs.set_reflections(quality);
+            let mut renderer = ChannelRecorder::default();
+
+            apply_saved_render_settings(&prefs, &mut renderer);
+
+            assert_eq!(
+                renderer.reflection_qualities,
+                vec![quality as u8],
+                "{quality}"
+            );
         }
     }
 

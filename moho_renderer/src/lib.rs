@@ -50,6 +50,7 @@ mod resources;
 mod shadow;
 mod skinning;
 mod ssao;
+mod ssr;
 mod textures;
 mod types;
 
@@ -254,6 +255,9 @@ pub trait RendererBackend {
     /// Set the mirror detail: 0 Off, 1 Half resolution, 2 Full; any other value gives Full.
     /// No-op by default.
     fn set_mirror_quality(&mut self, _quality: u8) {}
+    /// Set the screen-space reflection quality: 0 Off, 1 Low (half resolution), 2 High; any
+    /// other value gives High. No-op by default.
+    fn set_reflection_quality(&mut self, _quality: u8) {}
 }
 
 pub use moho_render_api::UiSource;
