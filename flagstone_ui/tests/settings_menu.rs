@@ -565,6 +565,160 @@ fn pad_only_action_row_shows_unbound() {
     assert!(!text.contains("Pad"), "pad label shown in:\n{text}");
 }
 
+fn modifiers_frame(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    render_frame(menu, vec![egui::Event::ModifiersChanged(modifiers)]);
+}
+
+/// Shift down, Shift up, Alt down: the release-then-press order that leaks on unfixed code.
+fn press_shift_release_then_alt(menu: &mut SettingsMenu) {
+    modifiers_frame(menu, egui::Modifiers::SHIFT);
+    modifiers_frame(menu, egui::Modifiers::NONE);
+    modifiers_frame(menu, egui::Modifiers::ALT);
+}
+
+/// Text of the conflict dialog the adapter would show.
+fn modal_text(modal: Box<dyn flagstone_ui::Modal>) -> String {
+    let mut modal = modal;
+    let ctx = egui::Context::default();
+    let output = run_ui(&ctx, egui::RawInput::default(), |ui| {
+        modal.render(ui);
+    });
+    rendered_text(&output)
+}
+
+fn row_bindings(menu: &SettingsMenu, row: usize) -> Vec<Binding> {
+    menu.get_staged_binding(row).to_vec()
+}
+
+/// Both a lone modifier and a plain key name the pressed key and its holder, then stop listening.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    use flagstone_ui::screens::Screen;
+
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    shift_menu.start_listening(0);
+    modifiers_frame(&mut shift_menu, egui::Modifiers::SHIFT);
+
+    let shift_modal = Screen::take_pending_modal(&mut shift_menu).expect("Shift conflicts");
+    let shift_text = modal_text(shift_modal);
+
+    assert!(shift_text.contains("'Shift'"), "dialog was:\n{shift_text}");
+    assert!(
+        shift_text.lines().any(|l| l == "Sprint"),
+        "dialog was:\n{shift_text}"
+    );
+    assert!(!shift_menu.is_listening());
+
+    let mut key_menu = SettingsMenu::with_prefs(Prefs::default());
+    key_menu.start_listening(0);
+    render_frame(&mut key_menu, vec![key_event(egui::Key::S, true)]);
+
+    let key_modal = Screen::take_pending_modal(&mut key_menu).expect("S conflicts");
+    let key_text = modal_text(key_modal);
+
+    assert!(key_text.contains("'S'"), "dialog was:\n{key_text}");
+    assert!(
+        key_text.lines().any(|l| l == "Move Back"),
+        "dialog was:\n{key_text}"
+    );
+    assert!(!key_menu.is_listening());
+}
+
+/// With the Shift conflict prompt open, a later lone Alt binds nothing.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+
+    press_shift_release_then_alt(&mut menu);
+
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    assert!(!menu.is_listening());
+    assert_eq!(
+        row_bindings(&menu, 0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    for row in 0..ROW_ACTIONS.len() {
+        assert!(
+            !menu
+                .get_staged_binding(row)
+                .contains(&Binding::key(Key::Alt)),
+            "row {row} bound to Alt"
+        );
+    }
+}
+
+/// Confirming after a stray Alt applies only Shift.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    press_shift_release_then_alt(&mut menu);
+
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    assert_eq!(
+        row_bindings(&menu, 0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)],
+        "nothing may bind while the prompt is open"
+    );
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        row_bindings(&menu, 0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        row_bindings(&menu, 6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    assert!(!menu.is_listening());
+    for row in 0..ROW_ACTIONS.len() {
+        assert!(
+            !menu
+                .get_staged_binding(row)
+                .contains(&Binding::key(Key::Alt)),
+            "row {row} bound to Alt"
+        );
+    }
+}
+
+/// Cancelling after a stray Alt leaves every binding as it was.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before: Vec<Vec<Binding>> = (0..ROW_ACTIONS.len())
+        .map(|row| row_bindings(&menu, row))
+        .collect();
+    menu.start_listening(0);
+    press_shift_release_then_alt(&mut menu);
+
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(
+        row_bindings(&menu, 0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        row_bindings(&menu, 6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    let after: Vec<Vec<Binding>> = (0..ROW_ACTIONS.len())
+        .map(|row| row_bindings(&menu, row))
+        .collect();
+    assert_eq!(before, after);
+    assert!(!menu.is_listening());
+}
+
 /// A modifier pressed alone during a frame binds the listening row.
 #[test]
 fn egui_lone_modifier_while_listening_binds_the_row() {
