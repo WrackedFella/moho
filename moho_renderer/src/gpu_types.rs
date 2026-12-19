@@ -11,14 +11,19 @@ pub struct CameraGpu {
     pub cam_pos: [f32; 4],
 }
 
-/// Uniform for the screen-space reflection passes.
+/// Uniform for the screen-space reflection passes. Total size: 160 bytes.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct SsrGpu {
+    /// The main pass's view-projection, column-major.
     pub view_proj: [[f32; 4]; 4],
+    /// Its inverse, which unprojects depth-buffer values to world positions.
     pub inv_view_proj: [[f32; 4]; 4],
     /// Camera position (xyz) and view-height cut (w), as in `CameraGpu`.
     pub cam_pos: [f32; 4],
+    /// x = max march steps, y = max ray distance (m), z = hit thickness (m),
+    /// w = quality (0 Off, 1 Low, 2 High)
+    pub params: [f32; 4],
 }
 
 /// Uniform for one mirror surface quad, which the vertex shader expands to six vertices.

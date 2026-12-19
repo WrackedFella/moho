@@ -384,6 +384,9 @@ impl RendererBackend for Renderer<'_> {
     fn set_mirror_quality(&mut self, quality: u8) {
         self.set_mirror_quality(quality);
     }
+    fn set_reflection_quality(&mut self, quality: u8) {
+        self.set_reflection_quality(quality);
+    }
     fn add_point_light(
         &mut self,
         position: glam::Vec3,
