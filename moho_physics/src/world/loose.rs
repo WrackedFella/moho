@@ -1345,8 +1345,11 @@ mod tests {
             for tick in 1..=600 {
                 world.step(DT);
                 let speed = ground_speed(&read(&world, id));
+                // Once the capsule has all but stopped, solver noise lifts the speed by at most
+                // 8.8e-5 m/s (measured); while it is moving, the speed never rises at all.
+                let noise = if previous > 1e-3 { 0.0 } else { 1e-4 };
                 assert!(
-                    speed <= previous + 1e-4,
+                    speed <= previous + noise,
                     "tick {tick}: speed rose from {previous} to {speed}"
                 );
                 previous = speed;
@@ -1378,13 +1381,11 @@ mod tests {
 
                 let moved = (state.position - start).length();
                 if rolls {
+                    let down = start.z - state.position.z;
                     assert!(
-                        moved > 1.0,
-                        "{shape:?} on {degrees} degrees moved only {moved} m, {state:?}"
-                    );
-                    assert!(
-                        state.position.z < start.z - 0.5,
-                        "{shape:?} on {degrees} degrees did not roll down, {state:?}"
+                        down > 1.0,
+                        "{shape:?} on {degrees} degrees rolled only {down} m down the slope, \
+                         {state:?}"
                     );
                 } else {
                     assert!(
