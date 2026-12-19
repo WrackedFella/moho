@@ -174,6 +174,75 @@ def hold_rifle(spine_deg=0.0, root=(0.0, 0.0, 0.0)):
     return pose
 
 
+def hold_rifle_braced(root):
+    """The rifle held where hold_rifle holds it, the shoulders lowered with the pelvis to `root`."""
+    pose = {"spine_01": IDENTITY, "root": root}
+    pose.update(arm_to("r", GRIP_R, (-1.0, -1.0, 0.0), IDENTITY, root))
+    pose.update(arm_to("l", GRIP_L, (1.0, -1.0, -0.3), IDENTITY, root))
+    return pose
+
+
+# --- forward gaits: the planted foot moves back at the gait's speed, so the clip's stride speed is
+# a design number and the feet do not slide when it is played at the matching rate ---
+
+THIGH, CALF = 0.42, 0.40
+HIP_HEIGHT = OFFSET["pelvis"][1] + OFFSET["thigh_l"][1]            # standing hip, above the floor
+ANKLE_HEIGHT = HIP_HEIGHT - THIGH - CALF                           # the foot bone, flat on the floor
+LIFT = 0.12                                                        # how high a swinging ankle rises
+
+
+def clamp(x, low, high):
+    return max(low, min(high, x))
+
+
+def leg_ik(dz, dy):
+    """Thigh, calf and foot rotations that put the ankle at (dz forward, dy up) from the hip, the
+    knee forward and the foot level."""
+    d = min(math.hypot(dz, dy), (THIGH + CALF) * 0.999)
+    toward = math.atan2(dz, -dy)    # from straight down, towards +Z
+    hip = math.acos(clamp((THIGH ** 2 + d * d - CALF ** 2) / (2 * THIGH * d), -1.0, 1.0))
+    knee = math.pi - math.acos(clamp((THIGH ** 2 + CALF ** 2 - d * d) / (2 * THIGH * CALF), -1.0, 1.0))
+    thigh = toward + hip
+    return (euler_x(-math.degrees(thigh)), euler_x(math.degrees(knee)),
+            euler_x(math.degrees(thigh - knee)))
+
+
+def ankle_track(phase, duty, stride):
+    """The ankle's (z, height above the flat foot) over one loop: planted and moving back at
+    stride / duty per loop, then swung forward."""
+    if phase < duty:
+        return stride / 2 - stride * phase / duty, 0.0
+    u = (phase - duty) / (1.0 - duty)
+    # The ankle leaves and meets the floor steeply, so a sample just off the floor is not planted.
+    return -stride / 2 + stride * (0.5 - 0.5 * math.cos(math.pi * u)), LIFT * math.sin(math.pi * u) ** 0.25
+
+
+def gait_drop(duty, stride):
+    """How far the pelvis sits below standing so the legs reach every ankle of the track."""
+    reach = (THIGH + CALF) * 0.995
+    drop = 0.0
+    for i in range(240):
+        z, lift = ankle_track(i / 240.0, duty, stride)
+        drop = min(drop, lift - (HIP_HEIGHT - ANKLE_HEIGHT) + math.sqrt(max(reach ** 2 - z * z, 0.0)))
+    return drop
+
+
+def gait(speed, seconds, duty):
+    """A clip's pose function for a forward gait whose planted foot moves back at `speed` m/s:
+    the feet alternate half a loop apart, each planted for `duty` of it."""
+    stride = speed * duty * seconds
+    drop = gait_drop(duty, stride)
+
+    def pose(t):
+        legs = {"root": (0.0, drop, 0.0)}
+        for side, shift in (("l", 0.0), ("r", 0.5)):
+            z, lift = ankle_track((t + shift) % 1.0, duty, stride)
+            thigh, calf, foot = leg_ik(z, lift - (HIP_HEIGHT + drop - ANKLE_HEIGHT))
+            legs.update({f"thigh_{side}": thigh, f"calf_{side}": calf, f"foot_{side}": foot})
+        return merge(legs, hold_rifle_braced((0.0, drop, 0.0)))
+    return pose
+
+
 def prone(arm_phase=None, leg_phase=None):
     pose = {"root": (0.0, -0.84, -0.55), "pelvis": euler_x(90.0),
             "thigh_l": euler_x(-5.0), "thigh_r": euler_x(-5.0),
@@ -240,7 +309,14 @@ CLIPS = (
     ("prone_idle", 2.0, 3, lambda t: prone()),
     ("crawl", 1.6, 9, lambda t: prone(arm_phase=t)),
     ("rifle_idle", 2.0, 5, lambda t: hold_rifle(1.0 * math.sin(2 * math.pi * t))),
-    ("rifle_walk", 1.0, 9, lambda t: merge(legs_walk(t, 10.0, 0.0), hold_rifle())),
+    # The forward gaits: planted-foot speed in m/s (the stride speed the game measures), loop
+    # seconds (a whole number of 60 Hz ticks), the share of the loop each foot is planted, and
+    # keys (one per tick). The jog and the run are the speeds the player jogs and sprints at
+    # (SHIPPED_JOG_SPEED, SHIPPED_SPRINT_SPEED); the walk is the backpedal pace.
+    ("rifle_walk", 0.70, 43, gait(1.9, 0.70, 0.60)),
+    ("rifle_jog_slow", 0.50, 31, gait(3.75, 0.50, 0.50)),
+    ("rifle_jog", 0.40, 25, gait(6.0, 0.40, 0.40)),
+    ("rifle_run", 0.35, 22, gait(8.0, 0.35, 0.35)),
     # Placeholder reload stages and the magazine check: the rifle held at the ready with the
     # spine dipping and coming back, a different way for each, so the arms visibly move.
     ("rifle_mag_out", 1.0, 5, lambda t: hold_rifle(6.0 * math.sin(math.pi * t))),
@@ -249,8 +325,10 @@ CLIPS = (
     ("rifle_check", 1.0, 5, lambda t: hold_rifle(8.0 * math.sin(math.pi * t))),
     ("death", 1.2, 13, death),
 )
-AIRBORNE_OK = {"run"}   # a run has both feet off the ground between strides
-LOOPING = {"idle", "walk", "run", "crouch_idle", "crouch_walk", "prone_idle", "crawl", "rifle_idle", "rifle_walk"}
+# A jog and a run have both feet off the ground between strides.
+AIRBORNE_OK = {"run", "rifle_walk", "rifle_jog_slow", "rifle_jog", "rifle_run"}
+LOOPING = {"idle", "walk", "run", "crouch_idle", "crouch_walk", "prone_idle", "crawl", "rifle_idle",
+           "rifle_walk", "rifle_jog_slow", "rifle_jog", "rifle_run"}
 
 
 def bone_geometry(skip=()):

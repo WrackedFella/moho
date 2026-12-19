@@ -96,10 +96,13 @@ fn leg_ticks(seconds: f32) -> u16 {
     (seconds * crate::TICK_HZ as f32).round() as u16
 }
 
-/// The body the player sees: it walks from 0.3 m/s, pitches with the view up to 45 degrees
-/// either way, and stands with its head bone 0.10 m behind the eye.
+/// The body the player sees: it walks from 0.3 m/s, changes gait clip once the speed is 0.15 m/s
+/// past a band edge, plays a clip at up to 1.6 times (or down to 1/1.6 of) its rate, pitches with
+/// the view up to 45 degrees either way, and stands with its head bone 0.10 m behind the eye.
 pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     walk_from: 0.3,
+    band_margin: 0.15,
+    stretch: 1.6,
     up_limit: 45.0_f32.to_radians(),
     down_limit: 45.0_f32.to_radians(),
     eye_ahead: 0.10,
