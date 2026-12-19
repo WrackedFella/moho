@@ -626,6 +626,32 @@ fn skybox_draws_at_reversed_far_depth_and_unprojects_only_finite_depths() {
 }
 
 #[test]
+fn skybox_planar_entry_points_the_sky_ray_from_the_camera_without_a_half_depth_unproject() {
+    let source = moho_renderer::pipeline::skybox_shader_source();
+    let module = validate("skybox shader", &source, Capabilities::empty());
+    let entry_points: Vec<&str> = module
+        .entry_points
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    let body = source
+        .split("fn vs_planar")
+        .nth(1)
+        .and_then(|rest| rest.split("\nfn ").next())
+        .expect("vs_planar body");
+
+    assert!(entry_points.contains(&"vs_planar"), "{entry_points:?}");
+    assert!(
+        body.contains("- camera.cam_pos.xyz"),
+        "the planar sky ray starts at the camera"
+    );
+    assert!(
+        !body.contains(", 0.5, 1.0)"),
+        "a mirror's oblique projection may never reach depth 0.5"
+    );
+}
+
+#[test]
 fn ssao_blur_shader_parses_and_validates() {
     validate_file("ssao_blur.wgsl", Capabilities::empty());
 }

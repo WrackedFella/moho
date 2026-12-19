@@ -122,6 +122,7 @@ pub(crate) struct PipelineSetup {
     main_pipeline: wgpu::RenderPipeline,
     mirrored_main_pipeline: wgpu::RenderPipeline,
     skybox_pipeline: wgpu::RenderPipeline,
+    planar_skybox_pipeline: wgpu::RenderPipeline,
     marker_pipeline: wgpu::RenderPipeline,
     marker_outline_pipeline: wgpu::RenderPipeline,
 
@@ -191,6 +192,15 @@ impl PipelineSetup {
             &skybox_pipeline_layout,
             crate::tone_map::HDR_FORMAT,
             depth_format,
+            "vs_main",
+        );
+        let planar_skybox_pipeline = Self::create_skybox_render_pipeline(
+            device,
+            &skybox_shader,
+            &skybox_pipeline_layout,
+            crate::tone_map::HDR_FORMAT,
+            depth_format,
+            "vs_planar",
         );
         let marker_pipeline = marker::create_marker_pipeline(
             device,
@@ -216,6 +226,7 @@ impl PipelineSetup {
             main_pipeline,
             mirrored_main_pipeline,
             skybox_pipeline,
+            planar_skybox_pipeline,
             marker_pipeline,
             marker_outline_pipeline,
             depth_format,
@@ -316,19 +327,22 @@ impl PipelineSetup {
     /// - No blending (skybox is opaque background)
     /// - No culling (inside a sphere)
     /// - Doesn't write to depth buffer (renders at far plane)
+    ///
+    /// `vertex_entry` is `vs_main` for the main pass and `vs_planar` for the planar passes.
     fn create_skybox_render_pipeline(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        vertex_entry: &str,
     ) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("skybox-pipeline"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: shader,
-                entry_point: Some("vs_main"),
+                entry_point: Some(vertex_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<[f32; 3]>() as wgpu::BufferAddress,
@@ -383,6 +397,11 @@ impl PipelineSetup {
     /// Get the skybox render pipeline.
     pub fn skybox_pipeline(&self) -> &wgpu::RenderPipeline {
         &self.skybox_pipeline
+    }
+
+    /// Get the skybox pipeline for the planar passes, whose oblique projections need `vs_planar`.
+    pub fn planar_skybox_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.planar_skybox_pipeline
     }
 
     pub fn marker_pipeline(&self) -> &wgpu::RenderPipeline {
