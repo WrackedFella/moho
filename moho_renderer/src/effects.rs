@@ -234,12 +234,7 @@ impl Effects {
     /// that is not positive and finite, or a non-finite `at` or `roll`; at the cap it
     /// replaces the oldest flash or mark, and is refused when only streaks are live.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        let valid = at.is_finite()
-            && roll.is_finite()
-            && style.size.is_finite()
-            && style.size > 0.0
-            && !style.lifetime.is_zero();
-        if valid {
+        if spawnable(at, roll, style.size, style.lifetime) {
             self.spawn_fixed(Effect::Flash(Flash {
                 style,
                 at,
@@ -253,11 +248,7 @@ impl Effects {
     /// radians about it. It draws every frame until its lifetime ends. Refused like a
     /// flash, and also for a zero or non-finite `normal`.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
-        let valid = at.is_finite()
-            && roll.is_finite()
-            && style.size.is_finite()
-            && style.size > 0.0
-            && !style.lifetime.is_zero();
+        let valid = spawnable(at, roll, style.size, style.lifetime);
         if let (true, Some(normal)) = (valid, normal.try_normalize()) {
             self.spawn_fixed(Effect::Mark(Mark {
                 style,
@@ -354,6 +345,12 @@ impl Effects {
             }
         }
     }
+}
+
+/// Whether a flash or mark can exist: a finite position and roll, a finite positive size
+/// and a non-zero lifetime.
+fn spawnable(at: Vec3, roll: f32, size: f32, lifetime: Duration) -> bool {
+    at.is_finite() && roll.is_finite() && size.is_finite() && size > 0.0 && !lifetime.is_zero()
 }
 
 /// The streak's transform if it is placed this frame or fading and has a heading.
