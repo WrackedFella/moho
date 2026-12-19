@@ -1,7 +1,7 @@
 use super::{
-    ACTION_WIDTH, Anchor, BAND, CellPaint, Columns, Corners, FOCUS_STROKE, GridCell, HELD_MARK,
-    ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT, ROW_SIZE,
-    SETTING_SIZE, STROKE, ScreenText, crosses, list_by_id, row_in_slot,
+    ACTION_WIDTH, Anchor, BAND, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, GridCell,
+    HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
+    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id, row_in_slot,
 };
 
 impl<A> OpenLists<A> {
@@ -150,60 +150,59 @@ impl<A> OpenLists<A> {
     ) {
         let list = &self.data.lists[index];
         let band = self.slots_band(index, size, columns);
-        let mut at = 0;
+        let mut slots_seen = 0;
         for part in list.layout.parts() {
-            let place = match part {
-                PanelPart::Slot(place) => place,
+            let rect = self.cell_box(index, part.cell(), columns);
+            let visible = crosses(rect, band);
+            let paint = match part {
+                PanelPart::Slot(place) => {
+                    let focused = index == self.focus && slots_seen == self.views[index].focus;
+                    slots_seen += 1;
+                    visible.then(|| self.slot_paint(palette, list, place, focused, rect, band))
+                }
                 PanelPart::Caption(caption) => {
-                    let rect = self.cell_box(index, &caption.cell, columns);
-                    if crosses(rect, band) {
-                        let color = palette.color(PaintRole::SlotCaption);
-                        cells.push(CellPaint {
-                            rect,
-                            clip: band,
-                            color,
-                            text_color: color,
-                            width: 0.0,
-                            label: Some(caption.text.clone()),
-                            corners: Corners::default(),
-                        });
-                    }
-                    continue;
+                    visible.then(|| caption_paint(palette, caption, rect, band))
                 }
             };
-            let slot_at = at;
-            at += 1;
-            let rect = self.cell_box(index, &place.cell, columns);
-            if !crosses(rect, band) {
-                continue;
-            }
-            let focused = index == self.focus && slot_at == self.views[index].focus;
-            let color = palette.color(if focused {
-                PaintRole::SlotFocused
-            } else {
-                PaintRole::Slot
-            });
-            let (label, text_color, corners) = match row_in_slot(list, place.id) {
-                Some(row) => (
-                    self.row_label(list, row),
-                    color,
-                    list.rows[row].corners.clone(),
-                ),
-                None => (
-                    place.empty.clone(),
-                    palette.color(PaintRole::SlotEmptyText),
-                    Corners::default(),
-                ),
-            };
-            cells.push(CellPaint {
-                rect,
-                clip: band,
+            cells.extend(paint);
+        }
+    }
+
+    /// The box of `place` in `rect`, clipped to `clip`: its stroke, label and corners.
+    fn slot_paint(
+        &self,
+        palette: &Palette,
+        list: &ItemList<A>,
+        place: &SlotPlace,
+        focused: bool,
+        rect: Rect,
+        clip: Rect,
+    ) -> CellPaint {
+        let color = palette.color(if focused {
+            PaintRole::SlotFocused
+        } else {
+            PaintRole::Slot
+        });
+        let (label, text_color, corners) = match row_in_slot(list, place.id) {
+            Some(row) => (
+                self.row_label(list, row),
                 color,
-                text_color,
-                width: if focused { FOCUS_STROKE } else { STROKE },
-                label: Some(label),
-                corners,
-            });
+                list.rows[row].corners.clone(),
+            ),
+            None => (
+                place.empty.clone(),
+                palette.color(PaintRole::SlotEmptyText),
+                Corners::default(),
+            ),
+        };
+        CellPaint {
+            rect,
+            clip,
+            color,
+            text_color,
+            width: if focused { FOCUS_STROKE } else { STROKE },
+            label: Some(label),
+            corners,
         }
     }
 
@@ -221,6 +220,20 @@ impl<A> OpenLists<A> {
             Some(Purpose::Move) => format!("{HELD_MARK}{}", item.label),
             None => item.label.clone(),
         }
+    }
+}
+
+/// The box of `caption` in `rect`, clipped to `clip`: its text in the caption role, no stroke.
+fn caption_paint(palette: &Palette, caption: &Caption, rect: Rect, clip: Rect) -> CellPaint {
+    let color = palette.color(PaintRole::SlotCaption);
+    CellPaint {
+        rect,
+        clip,
+        color,
+        text_color: color,
+        width: 0.0,
+        label: Some(caption.text.clone()),
+        corners: Corners::default(),
     }
 }
 

@@ -83,6 +83,16 @@ pub enum PanelPart {
     Caption(Caption),
 }
 
+impl PanelPart {
+    /// The place and size in cells of this part.
+    fn cell(&self) -> &GridCell {
+        match self {
+            Self::Slot(place) => &place.cell,
+            Self::Caption(caption) => &caption.cell,
+        }
+    }
+}
+
 /// Text placed on a slots panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Caption {
@@ -396,12 +406,8 @@ impl ListLayout {
     /// The size in cells of a slots panel, counting its captions like its slots; `None` for other
     /// layouts.
     fn panel_size(&self) -> Option<(u32, u32)> {
-        self.is_slots().then(|| {
-            slots::extent(self.parts().iter().map(|part| match part {
-                PanelPart::Slot(place) => &place.cell,
-                PanelPart::Caption(caption) => &caption.cell,
-            }))
-        })
+        self.is_slots()
+            .then(|| slots::extent(self.parts().iter().map(PanelPart::cell)))
     }
 }
 
