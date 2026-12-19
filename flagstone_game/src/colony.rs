@@ -110,6 +110,18 @@ mod tests {
     }
 
     #[test]
+    fn forgetting_a_pawns_tried_marks_empties_its_search_and_leaves_the_others() {
+        let mut marks = MineMarks::default();
+        marks.note_tried(PawnId(1), [1, 2, 3]);
+        marks.note_tried(PawnId(2), [4, 5, 6]);
+
+        marks.forget_tried(PawnId(1));
+
+        assert!(marks.tried_by(PawnId(1)).is_empty());
+        assert_eq!(marks.tried_by(PawnId(2)), [[4, 5, 6]]);
+    }
+
+    #[test]
     fn toggling_an_unmarked_block_marks_it() {
         let mut marks = MineMarks::default();
 

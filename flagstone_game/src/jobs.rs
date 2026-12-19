@@ -907,4 +907,136 @@ mod tests {
             prop_assert!((-1..=2).contains(&(stood.y - block.y)), "feet at {stood:?}");
         }
     }
+
+    #[test]
+    fn a_walk_creeping_in_by_exactly_the_progress_distance_stalls() {
+        let mut guard = StallGuard::default();
+        guard.stalled_at(1.0);
+
+        let verdicts: Vec<bool> = (0..STALL_TICKS)
+            .map(|_| guard.stalled_at(1.0 - PROGRESS))
+            .collect();
+
+        let last = verdicts.len() - 1;
+        assert!(verdicts[..last].iter().all(|stalled| !stalled));
+        assert!(verdicts[last], "no progress for the whole of STALL_TICKS");
+    }
+
+    #[test]
+    fn a_walk_closing_in_every_tick_never_stalls() {
+        let mut guard = StallGuard::default();
+
+        for tick in 0..STALL_TICKS * 3 {
+            let stalled = guard.stalled_at(100.0 - tick as f32 * 0.01);
+
+            assert!(!stalled, "stalled at tick {tick} while closing in");
+        }
+    }
+
+    #[test]
+    fn a_pawn_standing_on_its_first_waypoint_walks_on_to_the_next() {
+        let mut rig = at_the_dig(cell(6, 1, 2), cell(2, 1, 2));
+        rig.job = Job::Mine {
+            mark: cell(6, 1, 2),
+            route: vec![cell(2, 1, 2), cell(5, 1, 2)],
+            next: 0,
+            stall: StallGuard::default(),
+        };
+
+        let action = rig.step();
+
+        assert_eq!(
+            action,
+            JobAction::Walk {
+                to: centre_of(cell(5, 1, 2))
+            }
+        );
+    }
+
+    #[test]
+    fn a_search_that_tried_every_mark_in_one_tick_starts_over_the_next() {
+        let mut rig = Rig::flat(cell(2, 10, 2));
+        let floating = [cell(3, 6, 3), cell(4, 6, 3), cell(3, 6, 4), cell(4, 6, 4)];
+        for block in floating {
+            rig.pillar(block);
+            rig.mark(block);
+        }
+
+        let action = rig.step();
+
+        assert_eq!(action, JobAction::Wait);
+        assert!(
+            rig.marks.tried_by(ID).is_empty(),
+            "all four marks were tried, so the next search starts from the nearest"
+        );
+    }
+
+    #[test]
+    fn a_search_leaves_the_marks_it_had_no_time_for_untried() {
+        let mut rig = Rig::flat(cell(2, 10, 2));
+        let floating = [
+            cell(3, 6, 3),
+            cell(4, 6, 3),
+            cell(3, 6, 4),
+            cell(4, 6, 4),
+            cell(5, 6, 5),
+        ];
+        for block in floating {
+            rig.pillar(block);
+            rig.mark(block);
+        }
+
+        rig.step();
+
+        assert_eq!(rig.marks.tried_by(ID).len(), 4);
+    }
+
+    #[test]
+    fn the_dig_aims_at_the_face_toward_the_eye_from_every_side() {
+        let mut grid = VoxelGrid::new(16);
+        let block = cell(4, 4, 4);
+        grid.mutator().place(block, 1, None);
+        let middle = block.as_vec3() + Vec3::splat(0.5);
+        let eyes = FACES
+            .iter()
+            .map(|face| (middle + face.as_vec3() * 6.0, *face))
+            .chain([
+                (middle + Vec3::new(3.0, 5.0, -2.0), BlockPos::Y),
+                (middle + Vec3::new(-5.0, 2.0, 1.0), BlockPos::NEG_X),
+                (middle + Vec3::new(1.0, -2.0, -6.0), BlockPos::NEG_Z),
+                (middle + Vec3::new(2.0, 1.0, 7.0), BlockPos::Z),
+            ]);
+
+        for (eye, face) in eyes {
+            let pose = Pose {
+                feet: eye - Vec3::Y * EYE_HEIGHT,
+                eye,
+                yaw: 0.0,
+            };
+
+            let aim = dig_aim(block, pose, &grid).expect("every face is open");
+
+            assert_near(aim, middle + face.as_vec3() * 0.5);
+        }
+    }
+
+    #[test]
+    fn steer_stands_still_inside_the_progress_distance_and_steers_at_its_edge() {
+        let pose = pose_at(Vec3::ZERO, 0.0);
+        let still = WalkStep {
+            yaw_delta: 0.0,
+            forward: 0.0,
+        };
+
+        let on_it = steer(pose, Vec3::ZERO);
+        let beside = steer(pose, Vec3::new(PROGRESS * 0.1, 0.0, 0.0));
+        let at_the_edge = steer(pose, Vec3::new(0.0, 0.0, PROGRESS));
+
+        assert_eq!(on_it, still);
+        assert_eq!(beside, still);
+        assert_eq!(
+            at_the_edge.forward, 1.0,
+            "a target ahead at the edge is walked to"
+        );
+    }
 }

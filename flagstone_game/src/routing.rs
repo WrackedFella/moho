@@ -398,6 +398,62 @@ mod tests {
         cell((index / 8) as i32, heights[index], (index % 8) as i32)
     }
 
+    #[test]
+    fn a_goal_across_open_ground_is_found_within_the_cells_between() {
+        let grid = floor(0..=40, 0..=40);
+        let (start, goal) = (cell(10, 1, 10), cell(20, 1, 20));
+
+        let found = route(&grid, start, |c| c == goal, goal, 120);
+
+        assert_eq!(found.map(|steps| steps.len()), Some(20));
+    }
+
+    /// The fewest moves from `start` to `goal`, by breadth-first search.
+    fn fewest_moves(grid: &VoxelGrid, start: BlockPos, goal: BlockPos) -> Option<usize> {
+        let mut seen = HashMap::from([(start, 0_usize)]);
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(at) = queue.pop_front() {
+            let moves = seen[&at];
+            if at == goal {
+                return Some(moves);
+            }
+            for next in neighbours(grid, at) {
+                if let std::collections::hash_map::Entry::Vacant(slot) = seen.entry(next) {
+                    slot.insert(moves + 1);
+                    queue.push_back(next);
+                }
+            }
+        }
+        None
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4000))]
+
+        #[test]
+        fn a_route_is_as_short_as_any_walk_around_the_walls(
+            rolls in proptest::collection::vec(0..8u8, 196),
+            density in 1..=4u8,
+            from in 0..196usize,
+            to in 0..196usize,
+        ) {
+            let mut grid = floor(0..=13, 0..=13);
+            for (index, roll) in rolls.iter().enumerate() {
+                if *roll < density && index != from && index != to {
+                    for y in 1..=4 {
+                        place(&mut grid, (index / 14) as i32, y, (index % 14) as i32);
+                    }
+                }
+            }
+            let at = |index: usize| cell((index / 14) as i32, 1, (index % 14) as i32);
+            let (start, goal) = (at(from), at(to));
+
+            let found = route_between(&grid, start, goal);
+
+            prop_assert_eq!(found.map(|steps| steps.len()), fewest_moves(&grid, start, goal));
+        }
+    }
+
     proptest! {
         #[test]
         fn every_route_cell_is_standable_and_adjacent_to_the_previous(
