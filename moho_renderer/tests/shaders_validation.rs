@@ -46,9 +46,9 @@ fn main_shader_source_parses_and_validates() {
 
 #[test]
 fn ssr_trace_shader_parses_and_validates() {
-    let source = read_shader("ssr_trace.wgsl");
+    let source = moho_renderer::pipeline::ssr_trace_shader_source();
 
-    let module = validate("ssr_trace.wgsl", &source, Capabilities::empty());
+    let module = validate("ssr trace shader", &source, Capabilities::empty());
 
     let entry_points: Vec<&str> = module
         .entry_points
@@ -61,9 +61,9 @@ fn ssr_trace_shader_parses_and_validates() {
 
 #[test]
 fn ssr_composite_shader_parses_and_validates() {
-    let source = read_shader("ssr_composite.wgsl");
+    let source = moho_renderer::pipeline::ssr_composite_shader_source();
 
-    let module = validate("ssr_composite.wgsl", &source, Capabilities::empty());
+    let module = validate("ssr composite shader", &source, Capabilities::empty());
 
     let entry_points: Vec<&str> = module
         .entry_points
@@ -1398,6 +1398,26 @@ fn ssr_trace_never_hits_sky_depth_before_unprojecting_it() {
     );
 }
 
+type StoreList = Vec<(
+    naga::Handle<naga::Expression>,
+    naga::Handle<naga::Expression>,
+)>;
+
+/// Every `(pointer, value)` store in `block`, descending into `if` and nested blocks.
+fn collect_stores(block: &naga::Block, out: &mut StoreList) {
+    for statement in block {
+        match statement {
+            naga::Statement::Store { pointer, value } => out.push((*pointer, *value)),
+            naga::Statement::If { accept, reject, .. } => {
+                collect_stores(accept, out);
+                collect_stores(reject, out);
+            }
+            naga::Statement::Block(inner) => collect_stores(inner, out),
+            _ => {}
+        }
+    }
+}
+
 #[test]
 fn shade_writes_zero_f0_to_surface_b_unless_the_pixel_is_opaque() {
     let source = moho_renderer::pipeline::main_shader_source();
@@ -1416,27 +1436,8 @@ fn shade_writes_zero_f0_to_surface_b_unless_the_pixel_is_opaque() {
         )
     };
     // naga lowers `a && b` to a local that `b` is stored into inside `if (a)`.
-    fn stores(
-        block: &naga::Block,
-        out: &mut Vec<(
-            naga::Handle<naga::Expression>,
-            naga::Handle<naga::Expression>,
-        )>,
-    ) {
-        for statement in block.iter() {
-            match statement {
-                naga::Statement::Store { pointer, value } => out.push((*pointer, *value)),
-                naga::Statement::If { accept, reject, .. } => {
-                    stores(accept, out);
-                    stores(reject, out);
-                }
-                naga::Statement::Block(inner) => stores(inner, out),
-                _ => {}
-            }
-        }
-    }
     let mut all_stores = Vec::new();
-    stores(&shade.body, &mut all_stores);
+    collect_stores(&shade.body, &mut all_stores);
     let local_of = |handle: naga::Handle<naga::Expression>| match shade.expressions[handle] {
         naga::Expression::LocalVariable(local) => Some(local),
         _ => None,

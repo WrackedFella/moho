@@ -273,7 +273,7 @@ impl SsrSystem {
         let trace = full_screen_pipeline(
             device,
             "ssr-trace",
-            crate::pipeline::ssr_trace_shader_source(),
+            &crate::pipeline::ssr_trace_shader_source(),
             &trace_layout,
             None,
         );
@@ -282,7 +282,7 @@ impl SsrSystem {
         let composite = full_screen_pipeline(
             device,
             "ssr-composite",
-            crate::pipeline::ssr_composite_shader_source(),
+            &crate::pipeline::ssr_composite_shader_source(),
             &composite_layout,
             Some(wgpu::BlendState {
                 color: additive,

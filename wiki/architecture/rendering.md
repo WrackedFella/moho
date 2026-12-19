@@ -576,8 +576,8 @@ scaled by sky exposure outright, so a covered surface reflects nothing; debug vi
 `shaders/sky.wgsl` holds `sky_gradient`, concatenated ahead of both the main and skybox shaders
 (`main_shader_source`, `skybox_shader_source`), so a mirror shows the sky the player sees.
 `sky_reflection`, its weight `reflection_weight` and `sky_ambient_cube` live in
-`shaders/reflection.wgsl`, which the main shader concatenates and the SSR composite holds a
-verbatim copy of, so the composite subtracts exactly the term the main pass added
+`shaders/reflection.wgsl`, which the main shader and the SSR composite both concatenate, so the
+composite subtracts exactly the term the main pass added
 ([§5.3](#53-screen-space-reflections)).
 
 Block light adds on top, so torches and emissive blocks light caves and night surfaces the sky
@@ -649,9 +649,9 @@ SSR does not see mirror quads (drawn after it), markers and UI (drawn after the 
 anything above the height cut (not in the depth or colour buffers), or anything off screen or
 behind the camera (the sky fallback covers those). There is no SSR inside planar passes.
 
-The trace and composite shaders are standalone files; the shared sources they need
-(`octahedral.wgsl` in both, `sky.wgsl` and `reflection.wgsl` in the composite) are verbatim
-copies, which tests in `pipeline/shaders.rs` keep in step.
+The trace and composite shaders are concatenated like the main shader: `ssr_trace_shader_source`
+joins `octahedral.wgsl` and `ssr_trace.wgsl`; `ssr_composite_shader_source` joins `sky.wgsl`,
+`reflection.wgsl`, `octahedral.wgsl` and `ssr_composite.wgsl`. Each shared function exists once.
 
 ## 6 Markers
 
