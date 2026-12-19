@@ -239,15 +239,10 @@ mod tests {
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
         let mut grid = world();
-        for x in 6..=8 {
-            for y in 1..=3 {
-                for z in 6..=8 {
-                    place(&mut grid, &[(x, y, z)]);
-                }
-            }
-        }
-        place(&mut grid, &[(13, 1, 2)]);
-        let buried = [7, 2, 7];
+        // A ground block with solid above and below and ground on its four sides: the cells
+        // around it are open ground a pawn can reach, yet no face of the block is exposed.
+        place(&mut grid, &[(7, 1, 7), (7, -1, 7), (13, 1, 2)]);
+        let buried = [7, 0, 7];
         let mut marks = marks_at(&[buried]);
         let mut pawn = Pawn::default();
         let pose = standing(cell(2, 1, 2));
@@ -313,6 +308,46 @@ mod tests {
     }
 
     #[test]
+    fn route_attempts_are_capped_per_tick_without_starving_a_farther_mark() {
+        let mut grid = world();
+        // Five pillars on a platform nearer than the reachable one, across a gap.
+        let island: Vec<[i32; 3]> = (3..=7).map(|z| [-3, 1, z]).collect();
+        for x in -4..=-2 {
+            for z in 3..=7 {
+                place(&mut grid, &[(x, 0, z)]);
+            }
+        }
+        for &[x, y, z] in &island {
+            place(&mut grid, &[(x, y, z)]);
+        }
+        place(&mut grid, &[(13, 1, 6)]);
+        let mut marks = marks_at(&island);
+        marks.toggle([13, 1, 6]);
+        let mut pawn = Pawn::default();
+        let pose = standing(cell(2, 1, 6));
+
+        let first = step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &grid);
+
+        assert_eq!(first, JobAction::Wait, "four attempts spent, the rest wait");
+        assert_eq!(pawn.job, Job::Idle);
+        let mut claimed_on = None;
+        for tick_number in 2..=10 {
+            step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &grid);
+            if matches!(pawn.job, Job::Mine { .. }) {
+                claimed_on = Some(tick_number);
+                break;
+            }
+        }
+        let claimed_on = claimed_on.expect("later ticks reach the reachable mark");
+        assert!(claimed_on <= 4, "claimed on tick {claimed_on}");
+        let (mark, _, _) = mining_route(&pawn);
+        assert_eq!(mark, cell(13, 1, 6));
+        for pos in island {
+            assert_eq!(holder(&marks, pos), None, "{pos:?} is unreachable");
+        }
+    }
+
+    #[test]
     fn equidistant_marks_go_to_the_lesser_key() {
         let mut grid = world();
         place(&mut grid, &[(6, 1, 2), (6, 1, 10)]);
@@ -352,28 +387,35 @@ mod tests {
             panic!("expected the dig after the last waypoint, got {action:?}");
         };
         assert_eq!(block, cell(8, 1, 2));
+        assert_eq!(pawn.job, Job::Idle, "the dig ends the job");
+        assert_eq!(holder(&marks, [8, 1, 2]), None, "and frees the claim");
+        assert!(
+            marks.contains([8, 1, 2]),
+            "the mark stays until the block goes"
+        );
     }
 
     #[test]
     fn a_waypoint_counts_as_reached_within_the_arrive_radius() {
         let (mut pawn, mut marks, grid, _, _) = claimed_pillar(cell(2, 1, 2));
         let first = centre(cell(3, 1, 2));
-        let near = |dx: f32| Pose {
-            feet: first + Vec3::new(dx, 0.0, 0.0),
+        let near = |dx: f32, dy: f32| Pose {
+            feet: first + Vec3::new(dx, dy, 0.0),
             yaw: 0.0,
         };
 
         let outside = step(
             PLAYER_PAWN,
             &mut pawn,
-            near(-(ARRIVE_RADIUS + 0.05)),
+            near(-(ARRIVE_RADIUS + 0.05), 0.0),
             &mut marks,
             &grid,
         );
+        // Half a metre above the waypoint: only the horizontal distance counts.
         let inside = step(
             PLAYER_PAWN,
             &mut pawn,
-            near(-(ARRIVE_RADIUS - 0.05)),
+            near(-(ARRIVE_RADIUS - 0.05), 0.5),
             &mut marks,
             &grid,
         );
@@ -439,28 +481,27 @@ mod tests {
 
     #[test]
     fn a_cancelled_mark_releases_the_pawn_mid_walk() {
-        let (mut pawn, mut marks, grid, pose, _) = claimed_pillar(cell(2, 1, 2));
-        marks.toggle([8, 1, 2]);
+        for dug_by_another in [false, true] {
+            let (mut pawn, mut marks, mut grid, pose, _) = claimed_pillar(cell(2, 1, 2));
+            if dug_by_another {
+                grid.mutator().remove(cell(8, 1, 2));
+                marks.block_removed([8, 1, 2]);
+            } else {
+                marks.toggle([8, 1, 2]);
+            }
 
-        let action = step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &grid);
+            let action = step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &grid);
 
-        assert_eq!(action, JobAction::Wait);
-        assert_eq!(pawn.job, Job::Idle);
-        assert!(!marks.contains([8, 1, 2]), "the mark stays cancelled");
-        assert!(grid.is_solid_at(cell(8, 1, 2)), "cancelling digs nothing");
-    }
-
-    #[test]
-    fn a_mark_dug_by_another_pawn_releases_the_claim() {
-        let (mut pawn, mut marks, mut grid, pose, _) = claimed_pillar(cell(2, 1, 2));
-        grid.mutator().remove(cell(8, 1, 2));
-        marks.block_removed([8, 1, 2]);
-
-        let action = step(PLAYER_PAWN, &mut pawn, pose, &mut marks, &grid);
-
-        assert_eq!(action, JobAction::Wait);
-        assert_eq!(pawn.job, Job::Idle);
-        assert!(!marks.contains([8, 1, 2]));
+            let how = if dug_by_another { "dug" } else { "cancelled" };
+            assert_eq!(action, JobAction::Wait, "{how}");
+            assert_eq!(pawn.job, Job::Idle, "{how}");
+            assert!(!marks.contains([8, 1, 2]), "{how}: the mark stays gone");
+            assert_eq!(
+                grid.is_solid_at(cell(8, 1, 2)),
+                !dug_by_another,
+                "{how}: cancelling digs nothing"
+            );
+        }
     }
 
     #[test]
@@ -610,25 +651,34 @@ mod tests {
 
     #[test]
     fn steer_walks_only_when_facing_the_target() {
-        let pose = Pose {
-            feet: Vec3::new(4.0, 1.0, 4.0),
-            yaw: 0.0,
-        };
-        // Degrees from +Z toward +X, and whether the pawn walks.
+        // Facing and bearing of the target, in degrees from +Z toward +X, and whether the
+        // pawn walks.
         let cases = [
-            (0.0, true),
-            (30.0, true),
-            (-30.0, true),
-            (50.0, true),
-            (-50.0, true),
-            (75.0, false),
-            (-75.0, false),
-            (90.0, false),
-            (180.0, false),
+            (0.0, 0.0, true),
+            (0.0, 30.0, true),
+            (0.0, -30.0, true),
+            (0.0, 50.0, true),
+            (0.0, -50.0, true),
+            (0.0, 75.0, false),
+            (0.0, -75.0, false),
+            (0.0, 90.0, false),
+            (0.0, 180.0, false),
+            (90.0, 90.0, true),
+            (90.0, 0.0, false),
+            (90.0, 180.0, false),
+            (-90.0, -90.0, true),
+            (-90.0, 0.0, false),
+            (180.0, 180.0, true),
+            (170.0, -170.0, true),
+            (170.0, 0.0, false),
         ];
 
-        for (degrees, walks) in cases {
-            let angle = f32::to_radians(degrees);
+        for (facing, bearing, walks) in cases {
+            let pose = Pose {
+                feet: Vec3::new(4.0, 1.0, 4.0),
+                yaw: f32::to_radians(facing),
+            };
+            let angle = f32::to_radians(bearing);
             let to = pose.feet + Vec3::new(angle.sin() * 5.0, 0.5, angle.cos() * 5.0);
 
             let step = steer(pose, to);
@@ -636,7 +686,7 @@ mod tests {
             assert_eq!(
                 step.forward,
                 if walks { 1.0 } else { 0.0 },
-                "{degrees} degrees off"
+                "facing {facing}, target at {bearing}"
             );
         }
     }

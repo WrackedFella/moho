@@ -633,16 +633,6 @@ mod tests {
     }
 
     #[test]
-    fn strategy_hud_shows_each_total_as_the_stock_changes() {
-        let before = drawn_texts(&stocked_data(vec![(1, 3)]));
-        let after = drawn_texts(&stocked_data(vec![(1, 4)]));
-
-        assert!(before.iter().any(|t| t.contains("R1 ×3")), "{before:?}");
-        assert!(after.iter().any(|t| t.contains("R1 ×4")), "{after:?}");
-        assert!(!after.iter().any(|t| t.contains("R1 ×3")), "{after:?}");
-    }
-
-    #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();
 

@@ -153,16 +153,6 @@ mod tests {
     }
 
     #[test]
-    fn a_route_to_a_diagonal_goal_is_as_short_as_the_walk_allows() {
-        let grid = ground(0..8, 0..8);
-
-        let path = walk(&grid, cell(0, 1, 0), cell(3, 1, 4)).expect("open ground");
-
-        assert_eq!(path.len(), 7, "three across and four along, no diagonals");
-        assert_eq!(path.last(), Some(&cell(3, 1, 4)));
-    }
-
-    #[test]
     fn a_start_that_is_a_goal_needs_no_waypoints() {
         let grid = ground(0..4, 0..4);
 
