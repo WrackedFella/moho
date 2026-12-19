@@ -12052,6 +12052,174 @@ mod tests {
         assert!(ticks[2..].iter().all(Vec::is_empty), "{ticks:?}");
     }
 
+    fn checks_reported(shown: &[Shown]) -> usize {
+        shown
+            .iter()
+            .flat_map(|tick| &tick.feedback)
+            .filter(|fb| matches!(fb, Feedback::MagazineCheck(_)))
+            .count()
+    }
+
+    #[test]
+    fn a_reload_pressed_on_the_look_tick_keeps_the_reading_and_starts_the_reload() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![check(), idle(), idle(), reload()];
+        script.extend([idle(); 12]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(
+            shown[LOOK].feedback,
+            [level_of(9)],
+            "the look tick's reading"
+        );
+        assert_eq!(checks_reported(&shown), 1, "reported once");
+        assert_eq!(
+            shown[LOOK].clip(),
+            Some(OUT),
+            "the reload starts on that tick"
+        );
+        assert!(
+            shown[LOOK..].iter().all(|tick| tick.clip() != Some(CHECK)),
+            "no check clip plays after"
+        );
+        assert_eq!(sim.check_view(), None);
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)), "the reload ran");
+    }
+
+    #[test]
+    fn a_hand_reload_during_a_check_stops_it_with_no_readout() {
+        let mut sim = hand_reload_sim(
+            rifle_with(10),
+            vec![],
+            vec![Item::Magazine(mag(30, 30))],
+            (4, 0),
+        );
+        let mut script = vec![check(), idle(), hand_reloading(Source::Inventory(0))];
+        script.extend([idle(); 10]);
+
+        let mut views = Vec::new();
+        let mut feedback = Vec::new();
+        for command in &script {
+            sim.tick(command, DT);
+            views.push(sim.check_view());
+            feedback.extend(sim.drain_feedback());
+        }
+
+        assert!(views[0].is_some(), "the check ran");
+        assert!(
+            views[2..].iter().all(Option::is_none),
+            "the check stopped and never came back: {views:?}"
+        );
+        assert!(
+            !feedback
+                .iter()
+                .any(|fb| matches!(fb, Feedback::MagazineCheck(_))),
+            "no readout: {feedback:?}"
+        );
+        assert!(feedback.contains(&Feedback::ReloadDone), "the reload ran");
+    }
+
+    #[test]
+    fn a_held_full_auto_trigger_cancels_a_check_and_fires() {
+        let mut sim = armed_sim(smg_in_hand(10, FireBehaviour::FullAuto, vec![]));
+        let mut script = vec![check(), idle(), trigger(false)];
+        script.extend([idle(); 8]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(ticks[2].contains(&Feedback::Fired), "{ticks:?}");
+        assert!(
+            !ticks
+                .iter()
+                .flatten()
+                .any(|fb| matches!(fb, Feedback::MagazineCheck(_))),
+            "no readout: {ticks:?}"
+        );
+        assert_eq!(sim.check_view(), None);
+    }
+
+    #[test]
+    fn dying_during_a_check_reports_nothing_and_a_restart_checks_afresh() {
+        let mut sim = arena_sim(rifle_with(10), vec![]);
+        run(&mut sim, &[check(), idle()]);
+        assert!(sim.check_view().is_some(), "the check was running");
+        sim.kill_player();
+
+        let dead = run(&mut sim, &[idle(); 8]);
+        let restarted = run(
+            &mut sim,
+            &[SearchlightCommand {
+                restart: true,
+                ..idle()
+            }],
+        );
+        let after_restart = sim.check_view();
+        let fresh = run(&mut sim, &looked_at_check());
+
+        assert!(
+            dead.iter()
+                .flatten()
+                .all(|fb| !matches!(fb, Feedback::MagazineCheck(_))),
+            "no readout while dead: {dead:?}"
+        );
+        assert_eq!(after_restart, None, "the dead check did not survive");
+        assert_eq!(restarted.iter().flatten().count(), 0);
+        assert!(
+            fresh[..LOOK].iter().all(Vec::is_empty),
+            "a fresh check takes its time: {fresh:?}"
+        );
+        assert_eq!(fresh[LOOK], [level_of(9)]);
+    }
+
+    #[test]
+    fn a_check_pressed_with_a_switch_starts_only_when_the_new_weapon_is_drawn_at_once() {
+        let both = |slot| SearchlightCommand {
+            check: true,
+            ..switching(slot)
+        };
+        let mut drawing = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![both(WeaponSlot::Sidearm)];
+        script.extend([idle(); 12]);
+
+        let blocked = run(&mut drawing, &script);
+
+        assert!(
+            blocked
+                .iter()
+                .flatten()
+                .all(|fb| !matches!(fb, Feedback::MagazineCheck(_))),
+            "a draw blocks the check: {blocked:?}"
+        );
+        assert_eq!(drawing.check_view(), None);
+
+        let mut config = pistol_worn(vec![]);
+        let pistol = config
+            .weapons
+            .get_mut(&ItemId::new("test_pistol"))
+            .expect("the pistol is defined");
+        pistol.draw_ticks = 0;
+        pistol.check_ticks = 4;
+        let mut instant = armed_sim(config);
+        let mut script = vec![both(WeaponSlot::Sidearm)];
+        script.extend([idle(); 8]);
+
+        let first = run(&mut instant, &script[..1]);
+        let view = instant.check_view();
+        let expected = Feedback::MagazineCheck(instant.magazine_reading());
+        let rest = run(&mut instant, &script[1..]);
+
+        assert_eq!(first[0], [Feedback::Drawn]);
+        assert_eq!(
+            view.map(|view| view.ticks),
+            Some(4),
+            "the new weapon's own check ticks"
+        );
+        assert!(rest[0].is_empty(), "{rest:?}");
+        assert_eq!(rest[1], [expected], "its look tick is 2");
+        assert!(rest[2..].iter().all(Vec::is_empty), "{rest:?}");
+    }
+
     #[test]
     fn cancelling_after_the_look_keeps_the_reported_level() {
         for (cancel, name) in [(pull(), "a pull"), (sprinting_now(), "a sprint")] {
