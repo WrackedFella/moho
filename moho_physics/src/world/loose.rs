@@ -1841,4 +1841,76 @@ mod tests {
             "the capsule fell away, so the run had a ceiling contact or gravity: {a:?}"
         );
     }
+
+    #[test]
+    fn the_brake_never_reverses_an_upright_capsules_spin() {
+        let LooseShape::Capsule { half_height, .. } = CAPSULE.shape else {
+            unreachable!("CAPSULE is a capsule");
+        };
+
+        for sign in [1.0f32, -1.0] {
+            let mut world = gravity_world(&floor_mesh(0.0));
+            let id = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, half_height + CAPSULE.radius, 0.0),
+                angular_velocity: Vec3::new(0.0, 5.0 * sign, 0.0),
+                ..LooseSpawn::new(CAPSULE.shape, 0.2)
+            });
+
+            for tick in 1..=120 {
+                world.step(DT);
+
+                let spin = read(&world, id).angular_velocity.y * sign;
+                assert!(
+                    spin >= -1e-4,
+                    "spin {sign}: tick {tick}: reversed to {}",
+                    spin * sign
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_brake_never_reverses_a_rolling_capsule() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_on_flat_ground(&CAPSULE, 2.0));
+
+        for tick in 1..=300 {
+            world.step(DT);
+
+            let state = read(&world, id);
+            assert!(
+                state.linear_velocity.z >= -1e-4,
+                "tick {tick}: rolled backwards, {state:?}"
+            );
+            assert!(
+                state.angular_velocity.x >= -1e-3,
+                "tick {tick}: spin reversed, {state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_capsule_spawned_before_the_box_under_it_comes_to_rest() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        let slab = Vec3::new(0.5, 0.1, 0.5);
+        let top = 2.0 * slab.y;
+        let rolling = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, top + CAPSULE.radius + 0.001, 0.0),
+            ..rolling_on_flat_ground(&CAPSULE, 0.5)
+        });
+        let under = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, slab.y, 0.0),
+            ..LooseSpawn::new(cuboid(slab), 5.0)
+        });
+
+        run(&mut world, 300);
+
+        let (box_state, capsule_state) = (read(&world, under), read(&world, rolling));
+        assert!(
+            (capsule_state.position.y - (top + CAPSULE.radius)).abs() <= 0.005,
+            "the capsule stays on the box: {capsule_state:?}"
+        );
+        assert!(capsule_state.asleep, "the capsule stops: {capsule_state:?}");
+        assert!(box_state.asleep, "the box sleeps: {box_state:?}");
+    }
 }
