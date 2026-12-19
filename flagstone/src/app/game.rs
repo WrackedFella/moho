@@ -1201,7 +1201,10 @@ mod tests {
 
         let camera = *fake.cameras.last().expect("a frame began");
         let (view, eye) = (camera.view, camera.eye);
-        let expected = before.lerp(after, 0.5);
+        let body = moho_physics::CharacterBody::default();
+        let eye_above_centre =
+            body.standing.eye_height - body.centre_above_feet(moho_physics::Stance::Stand);
+        let expected = before.lerp(after, 0.5) + glam::Vec3::Y * eye_above_centre;
         assert!(eye.distance(expected) < 1e-4, "eye {eye:?} vs {expected:?}");
         assert!(
             view.transform_point3(eye).length() < 1e-4,
