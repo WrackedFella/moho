@@ -1726,6 +1726,212 @@ mod tests {
         assert_eq!(drawn.len(), 33, "only streaks");
     }
 
+    #[test]
+    fn a_mark_with_a_fade_longer_than_its_lifetime_shrinks_over_the_lifetime() {
+        let mut rig = Rig::new();
+        rig.effects
+            .mark(Vec3::ZERO, Vec3::Y, 0.0, mark_style(0.2, secs(1), secs(5)));
+
+        let start = rig.frame(EYE);
+        rig.effects.advance(ms(500));
+        let half = rig.frame(EYE);
+        rig.effects.advance(ms(500));
+
+        assert_eq!(start.len(), 1);
+        assert!(
+            (x_axis(&start[0]).length() - 0.2).abs() < EPS,
+            "full at age 0"
+        );
+        assert_eq!(half.len(), 1);
+        assert!(
+            (x_axis(&half[0]).length() - 0.1).abs() < EPS,
+            "half at 0.5 s"
+        );
+        assert!(rig.frame(EYE).is_empty(), "gone at 1 s");
+        assert_eq!(rig.effects.live(), 0);
+    }
+
+    #[test]
+    fn a_flash_drawn_with_a_nan_eye_draws_nothing_and_draws_again_with_a_finite_one() {
+        let mut rig = Rig::new();
+        rig.effects
+            .flash(Vec3::new(1.0, 2.0, 3.0), 0.3, flash_style(0.4, 50));
+
+        let blind = rig.frame(Vec3::splat(f32::NAN));
+        let later = rig.frame(EYE);
+
+        assert!(blind.is_empty());
+        assert_eq!(rig.effects.live(), 1, "still live");
+        assert_eq!(later.len(), 1);
+        assert!(is_finite(&later[0]));
+        assert!((x_axis(&later[0]).length() - 0.4).abs() < EPS);
+    }
+
+    #[test]
+    fn extreme_finite_inputs_never_produce_a_non_finite_instance() {
+        let mut rig = Rig::new();
+        rig.effects
+            .flash(Vec3::splat(f32::MAX), 0.0, flash_style(0.4, 50));
+        rig.effects.mark(
+            Vec3::new(f32::MAX, 0.0, 0.0),
+            Vec3::new(1e-3, 0.0, 0.0),
+            1e10,
+            mark_style(0.2, secs(10), secs(1)),
+        );
+
+        let drawn = rig.frame(Vec3::splat(-f32::MAX));
+
+        assert!(
+            drawn.iter().all(is_finite),
+            "no NaN or infinity in a column"
+        );
+    }
+
+    #[test]
+    fn begin_streak_with_the_cap_full_of_marks_returns_an_inert_handle() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        for i in 0..32_i16 {
+            rig.effects.mark(
+                Vec3::new(f32::from(i) * 3.0, 0.0, 0.0),
+                Vec3::Y,
+                0.0,
+                mark_style(0.2, secs(10), secs(1)),
+            );
+        }
+
+        let handle = rig.effects.begin_streak(style(2.0, 0.1));
+        rig.effects
+            .place_streak(handle, Vec3::new(500.0, 5.0, 0.0), Vec3::X);
+        rig.effects.end(handle);
+        rig.effects.advance(ms(1));
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 32, "nothing stored");
+        assert_eq!(drawn.len(), 32);
+        assert!(
+            drawn.iter().all(|i| (translation(i).y - 0.01).abs() < EPS),
+            "only marks draw"
+        );
+    }
+
+    #[test]
+    fn refused_spawns_change_nothing_and_the_next_accepted_spawn_draws() {
+        let mut rig = Rig::new();
+        let kept = [Vec3::new(1.0, 0.0, 0.0), Vec3::new(4.0, 0.0, 0.0)];
+        for at in kept {
+            rig.effects
+                .mark(at, Vec3::Y, 0.0, mark_style(0.2, secs(10), secs(1)));
+        }
+
+        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, 0));
+        rig.effects.mark(
+            Vec3::new(9.0, 0.0, 0.0),
+            Vec3::ZERO,
+            0.0,
+            mark_style(0.2, secs(10), secs(1)),
+        );
+        let after_refusals = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 2);
+        assert_eq!(after_refusals.len(), 2);
+        for at in kept {
+            assert!(
+                after_refusals
+                    .iter()
+                    .any(|i| (translation(i) - (at + Vec3::Y * 0.01)).length() < EPS)
+            );
+        }
+        rig.effects
+            .flash(Vec3::new(0.0, 0.0, 6.0), 0.0, flash_style(0.4, 50));
+        assert_eq!(rig.effects.live(), 3);
+        assert_eq!(rig.frame(EYE).len(), 3, "the next accepted spawn draws");
+    }
+
+    #[test]
+    fn a_mark_refused_by_a_cap_full_of_streaks_changes_nothing_and_a_later_one_draws() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let handles: Vec<EffectHandle> = (0..32)
+            .map(|_| rig.effects.begin_streak(style(2.0, 0.1)))
+            .collect();
+        let place_all = |rig: &mut Rig, handles: &[EffectHandle]| {
+            for handle in handles {
+                rig.effects
+                    .place_streak(*handle, Vec3::new(10.0, 5.0, 0.0), Vec3::X);
+            }
+        };
+        rig.effects
+            .mark(Vec3::ZERO, Vec3::Y, 0.0, mark_style(0.2, secs(10), secs(1)));
+        place_all(&mut rig, &handles);
+        assert_eq!(rig.effects.live(), 32);
+        assert_eq!(rig.frame(EYE).len(), 32);
+
+        rig.effects.end(handles[0]);
+        rig.effects.advance(ms(100));
+        rig.effects.mark(
+            Vec3::new(0.0, 0.0, 8.0),
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, secs(10), secs(1)),
+        );
+        place_all(&mut rig, &handles[1..]);
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 32);
+        assert_eq!(drawn.len(), 32);
+        assert!(
+            drawn
+                .iter()
+                .any(|i| (translation(i) - Vec3::new(0.0, 0.01, 8.0)).length() < EPS),
+            "the accepted mark draws"
+        );
+    }
+
+    #[test]
+    fn a_one_nanosecond_flash_is_gone_after_one_nanosecond_and_full_before() {
+        let tiny = || FlashStyle {
+            size: 0.4,
+            material: 3,
+            lifetime: Duration::from_nanos(1),
+        };
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::ZERO, 0.0, tiny());
+
+        rig.effects.advance(Duration::ZERO);
+        let fresh = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 1);
+        assert_eq!(fresh.len(), 1);
+        assert!((x_axis(&fresh[0]).length() - 0.4).abs() < EPS);
+        rig.effects.advance(Duration::from_nanos(1));
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn many_small_advances_size_a_mark_like_one_big_advance() {
+        let size_after = |steps: &[(u32, Duration)]| {
+            let mut rig = Rig::new();
+            rig.effects
+                .mark(Vec3::ZERO, Vec3::Y, 0.0, mark_style(0.2, secs(10), secs(1)));
+            for (count, dt) in steps {
+                for _ in 0..*count {
+                    rig.effects.advance(*dt);
+                }
+            }
+            let drawn = rig.frame(EYE);
+            assert_eq!(drawn.len(), 1);
+            x_axis(&drawn[0]).length()
+        };
+
+        let stepped = size_after(&[(900, ms(10)), (50, ms(10))]);
+        let at_once = size_after(&[(1, ms(9500))]);
+
+        assert!((stepped - at_once).abs() < 1e-3, "{stepped} vs {at_once}");
+        assert!((at_once - 0.1).abs() < EPS, "half size at 9.5 s");
+    }
+
     fn any_normal() -> impl Strategy<Value = Vec3> {
         prop_oneof![
             Just(Vec3::X),
