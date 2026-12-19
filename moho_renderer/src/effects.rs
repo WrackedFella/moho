@@ -1791,6 +1791,20 @@ mod tests {
     }
 
     #[test]
+    fn a_flash_or_mark_of_no_size_is_refused() {
+        for size in [0.0, -0.5] {
+            let mut rig = Rig::new();
+
+            rig.effects.flash(Vec3::X, 0.0, flash_style(size, ms(50)));
+            let sized = mark_style(size, Duration::from_secs(10), Duration::from_secs(1));
+            rig.effects.mark(Vec3::X, Vec3::Y, 0.0, sized);
+
+            assert_eq!(rig.effects.live(), 0, "size {size}");
+            assert!(rig.frame(EYE).is_empty());
+        }
+    }
+
+    #[test]
     fn a_non_unit_normal_is_normalised() {
         let at = Vec3::new(4.0, 1.0, -2.0);
         let unit = Vec3::new(1.0, 2.0, 2.0) / 3.0;
