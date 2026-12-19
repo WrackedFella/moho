@@ -1721,17 +1721,17 @@ impl SearchlightSim {
         let posed = blended_pose(from, to, fraction);
         let (from_pose, to_pose) = (pose(from), pose(to));
         let hull_top = |stance| self.stature(stance).hull.length;
+        let (top_from, top_to) = (hull_top(state.from), hull_top(state.stance));
+        let centre_above_feet = self.body.centre_above_feet(state.stance);
+        let top = top_to - centre_above_feet;
         let mut volumes = self.upright_volumes;
         for (slot, (volume, part)) in volumes.iter_mut().zip(BodyPart::ALL).enumerate() {
             let blended = posed[slot];
             let y = match state.anchor {
-                moho_physics::Anchor::Feet => {
-                    blended.offset.y - self.body.centre_above_feet(state.stance)
-                }
+                moho_physics::Anchor::Feet => blended.offset.y - centre_above_feet,
                 moho_physics::Anchor::Head => {
-                    let depth_from = hull_top(state.from) - from_pose[slot].offset.y;
-                    let depth_to = hull_top(state.stance) - to_pose[slot].offset.y;
-                    let top = hull_top(state.stance) - self.body.centre_above_feet(state.stance);
+                    let depth_from = top_from - from_pose[slot].offset.y;
+                    let depth_to = top_to - to_pose[slot].offset.y;
                     top - (depth_from + (depth_to - depth_from) * fraction)
                 }
             };
