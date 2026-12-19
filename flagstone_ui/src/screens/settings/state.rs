@@ -218,6 +218,7 @@ impl SettingsState {
     /// Stage a Reflections level (0=Off, 1=Low, 2=High) and mark it dirty.
     pub fn set_reflections(&mut self, quality: u32) {
         self.staged.set_reflections(quality);
+        self.mark_dirty(SettingsField::Reflections);
     }
 
     /// Stage a Mirrors level (0=Off, 1=Half, 2=Full) and mark it dirty.

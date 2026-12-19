@@ -141,6 +141,10 @@ const KNOWN_KEYS: &[(&str, &str, Setter)] = &[
         p.set_bloom(parse_u32(s)?);
         Some(())
     }),
+    ("graphics", "reflections", |p, s| {
+        p.set_reflections(parse_u32(s)?);
+        Some(())
+    }),
     ("graphics", "brightness", |p, s| {
         p.set_brightness(parse_f32(s)?);
         Some(())
@@ -1110,6 +1114,7 @@ mod tests {
              ssao_quality=3\n\
              effects_quality=3\n\
              bloom=2\n\
+             reflections=2\n\
              brightness=1.00\n\
              auto_exposure=true\n\
              mirror_quality=2\n\

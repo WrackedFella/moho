@@ -340,7 +340,9 @@ impl App {
                 }
                 RenderRequest::SsaoQuality(quality) => renderer.set_ssao_quality(quality),
                 RenderRequest::BloomQuality(quality) => renderer.set_bloom_quality(quality),
-                RenderRequest::ReflectionQuality(_) => {}
+                RenderRequest::ReflectionQuality(quality) => {
+                    renderer.set_reflection_quality(quality);
+                }
                 RenderRequest::MirrorQuality(quality) => renderer.set_mirror_quality(quality),
                 RenderRequest::AutoExposure(on) => renderer.set_auto_exposure(on),
                 RenderRequest::ViewHeight(height) => renderer.set_view_height(height),
