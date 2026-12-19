@@ -29,8 +29,9 @@ mod marker;
 mod shaders;
 
 pub use shaders::{
-    bloom_shader_source, luminance_histogram_shader_source, main_shader_source, skin_shader_source,
-    skybox_shader_source, tonemap_shader_source, ui_shader_source,
+    bloom_shader_source, luminance_histogram_shader_source, main_shader_source,
+    mirror_surface_shader_source, skin_shader_source, skybox_shader_source, tonemap_shader_source,
+    ui_shader_source,
 };
 
 use crate::types::{GpuInstance, Vertex};
@@ -119,7 +120,9 @@ pub(crate) struct PipelineSetup {
 
     // Render pipelines
     main_pipeline: wgpu::RenderPipeline,
+    mirrored_main_pipeline: wgpu::RenderPipeline,
     skybox_pipeline: wgpu::RenderPipeline,
+    planar_skybox_pipeline: wgpu::RenderPipeline,
     marker_pipeline: wgpu::RenderPipeline,
     marker_outline_pipeline: wgpu::RenderPipeline,
 
@@ -172,6 +175,16 @@ impl PipelineSetup {
             &main_pipeline_layout,
             crate::tone_map::HDR_FORMAT,
             depth_format,
+            wgpu::FrontFace::Ccw,
+        );
+        // A reflection flips winding, so the planar passes see front faces clockwise.
+        let mirrored_main_pipeline = Self::create_main_render_pipeline(
+            device,
+            &main_shader,
+            &main_pipeline_layout,
+            crate::tone_map::HDR_FORMAT,
+            depth_format,
+            wgpu::FrontFace::Cw,
         );
         let skybox_pipeline = Self::create_skybox_render_pipeline(
             device,
@@ -179,6 +192,15 @@ impl PipelineSetup {
             &skybox_pipeline_layout,
             crate::tone_map::HDR_FORMAT,
             depth_format,
+            "vs_main",
+        );
+        let planar_skybox_pipeline = Self::create_skybox_render_pipeline(
+            device,
+            &skybox_shader,
+            &skybox_pipeline_layout,
+            crate::tone_map::HDR_FORMAT,
+            depth_format,
+            "vs_planar",
         );
         let marker_pipeline = marker::create_marker_pipeline(
             device,
@@ -202,7 +224,9 @@ impl PipelineSetup {
             main_pipeline_layout,
             skybox_pipeline_layout,
             main_pipeline,
+            mirrored_main_pipeline,
             skybox_pipeline,
+            planar_skybox_pipeline,
             marker_pipeline,
             marker_outline_pipeline,
             depth_format,
@@ -214,7 +238,7 @@ impl PipelineSetup {
     /// This pipeline:
     /// - Uses vertex and instance buffers (positions, normals, model matrices, materials)
     /// - Enables alpha blending for transparency
-    /// - Enables back-face culling
+    /// - Culls back faces, with `front_face` the winding of a front face
     /// - Writes to depth buffer with the reversed-Z `Greater` comparison
     fn create_main_render_pipeline(
         device: &wgpu::Device,
@@ -222,9 +246,14 @@ impl PipelineSetup {
         layout: &wgpu::PipelineLayout,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        front_face: wgpu::FrontFace,
     ) -> wgpu::RenderPipeline {
+        let label = match front_face {
+            wgpu::FrontFace::Ccw => "render-pipeline",
+            wgpu::FrontFace::Cw => "mirrored-render-pipeline",
+        };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("render-pipeline"),
+            label: Some(label),
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: shader,
@@ -272,7 +301,7 @@ impl PipelineSetup {
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
+                front_face,
                 cull_mode: Some(wgpu::Face::Back),
                 unclipped_depth: false,
                 polygon_mode: wgpu::PolygonMode::Fill,
@@ -298,19 +327,22 @@ impl PipelineSetup {
     /// - No blending (skybox is opaque background)
     /// - No culling (inside a sphere)
     /// - Doesn't write to depth buffer (renders at far plane)
+    ///
+    /// `vertex_entry` is `vs_main` for the main pass and `vs_planar` for the planar passes.
     fn create_skybox_render_pipeline(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
         color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        vertex_entry: &str,
     ) -> wgpu::RenderPipeline {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("skybox-pipeline"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: shader,
-                entry_point: Some("vs_main"),
+                entry_point: Some(vertex_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<[f32; 3]>() as wgpu::BufferAddress,
@@ -357,9 +389,19 @@ impl PipelineSetup {
         &self.main_pipeline
     }
 
+    /// Get the main render pipeline with clockwise front faces, for the planar passes.
+    pub fn mirrored_main_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.mirrored_main_pipeline
+    }
+
     /// Get the skybox render pipeline.
     pub fn skybox_pipeline(&self) -> &wgpu::RenderPipeline {
         &self.skybox_pipeline
+    }
+
+    /// Get the skybox pipeline for the planar passes, whose oblique projections need `vs_planar`.
+    pub fn planar_skybox_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.planar_skybox_pipeline
     }
 
     pub fn marker_pipeline(&self) -> &wgpu::RenderPipeline {

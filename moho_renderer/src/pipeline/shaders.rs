@@ -35,6 +35,16 @@ pub fn skybox_shader_source() -> String {
     .join("\n\n")
 }
 
+/// The mirror surface shader's WGSL: the shared sky gradient and the mirror surface sources
+/// concatenated.
+pub fn mirror_surface_shader_source() -> String {
+    [
+        include_str!("../../../shaders/sky.wgsl"),
+        include_str!("../../../shaders/mirror_surface.wgsl"),
+    ]
+    .join("\n\n")
+}
+
 /// WGSL source of the tone-map pass shader.
 pub fn tonemap_shader_source() -> &'static str {
     include_str!("../../../shaders/tonemap.wgsl")

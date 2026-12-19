@@ -71,6 +71,7 @@ enum RenderRequest {
     ShadowQuality(u8),
     SsaoQuality(u8),
     BloomQuality(u8),
+    MirrorQuality(u8),
     AutoExposure(bool),
     ViewHeight(Option<f32>),
     Vsync(bool),
@@ -275,6 +276,11 @@ impl App {
         if config.prefs.bloom() != self.prefs.bloom() {
             self.pending_render
                 .push(RenderRequest::BloomQuality(config.prefs.bloom() as u8));
+        }
+        if config.prefs.mirror_quality() != self.prefs.mirror_quality() {
+            self.pending_render.push(RenderRequest::MirrorQuality(
+                config.prefs.mirror_quality() as u8
+            ));
         }
         if config.prefs.auto_exposure() != self.prefs.auto_exposure() {
             self.pending_render

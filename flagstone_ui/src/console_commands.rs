@@ -556,7 +556,7 @@ mod tests {
         let printed: Vec<String> = console.output().lines().iter().cloned().collect();
         let echo = printed.iter().position(|l| l == "> help");
         let help = &printed[echo.expect("help is echoed") + 1..];
-        assert_eq!(help.len(), 17, "{help:?}");
+        assert_eq!(help.len(), 18, "{help:?}");
         for prefix in [
             "  help - ",
             "  clear - ",

@@ -255,9 +255,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let L_moon = moon_dir;
     let diff_moon = max(dot(N, L_moon), 0.0);
     
-    // View depth along the camera's forward axis: what the cascade splits are measured in
-    let cam_pos_vec = vec3<f32>(camera.cam_pos.x, camera.cam_pos.y, camera.cam_pos.z);
-    let view_depth = dot(in.world_pos - cam_pos_vec, shadow_data.camera_forward.xyz);
+    // View depth along the main camera's forward axis: what the cascade splits are measured in.
+    // Measured from the main eye, not camera.cam_pos, which holds the reflected eye in a planar pass.
+    let view_depth = dot(in.world_pos, shadow_data.camera_forward.xyz) - shadow_data.light_intensities.z;
     
     // Shadow factors for sun (light 0) and moon (light 1)
     let sun_shadow = calculate_light_shadow(0u, in.world_pos, N, L, view_depth);

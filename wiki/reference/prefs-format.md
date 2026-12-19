@@ -47,7 +47,7 @@ flowchart LR
 a headless `App`, so its console commands never touch the user's file; a Settings screen
 opened there still saves to the default path).
 
-- **Console graphics commands** (`SetShadowQuality`, `SetSsaoQuality`, `SetBloomQuality`) update `App::prefs`
+- **Console graphics commands** (`SetShadowQuality`, `SetSsaoQuality`, `SetBloomQuality`, `SetMirrorQuality`) update `App::prefs`
   and call `App::save_prefs`, with or without a window; a failed write is logged.
 - **Settings screen** is seeded from `App::prefs` when it opens
   (`EguiAdapter::open_settings`), so a console change made earlier is not overwritten
@@ -76,6 +76,7 @@ opened there still saves to the default path).
 | `[graphics]` | `shadow_quality` `ssao_quality` | unsigned integer; the UI offers 0 (off) to 4 (ultra) | `3` `3` |
 | | `effects_quality` | unsigned integer, clamped to 0 (off) to 4 (ultra); the Settings screen stores it; each game hands it to `Effects::set_quality` on its `Scene` (Searchlight and Flagstone at start, Searchlight when Apply is pressed, Flagstone when the Settings screen saves) | `3` |
 | | `bloom` | unsigned integer, clamped to 0 (Off) to 2 (High); 1 is Low | `2` |
+| | `mirror_quality` | unsigned integer, clamped to 0 (Off) to 2 (Full); 1 is Half resolution; a missing key reads as `2` | `2` |
 | | `brightness` | finite float, clamped to 0.5 to 2.0, written with 2 decimals; NaN, infinity or text is malformed and gives the default | `1.00` |
 | | `auto_exposure` | `true` \| `false`; whether exposure adapts to the scene's brightness, with Brightness as a bias on top; a missing key reads as `true` | `true` |
 | `[video]` | `window_mode` | `Windowed` \| `Fullscreen` \| `Borderless`, exact case | `Windowed` |

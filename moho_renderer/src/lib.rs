@@ -27,6 +27,9 @@ pub use exposure::ExposureSettings;
 mod markers;
 mod ui_pass;
 pub use markers::{MARKER_INFLATE, MarkerDraws, Markers};
+mod planar;
+mod reflective_planes;
+pub use reflective_planes::ReflectivePlanes;
 mod effects;
 pub use effects::{
     EFFECT_MESH_IDS_FROM, EffectHandle, Effects, FlashStyle, MarkStyle, StreakStyle,
@@ -155,9 +158,9 @@ pub trait RendererBackend {
     }
     /// Unregister a previously-registered mesh handle and free GPU resources.
     fn unregister_mesh(&mut self, mesh: u32);
-    /// Begin a new frame: uploads the camera, culls/updates dynamic lights,
-    /// updates shadow matrices, and acquires the swapchain surface texture.
-    /// Must be called once before any `enqueue_draw` calls for the frame.
+    /// Begin a new frame: uploads the camera, updates shadow matrices, and acquires the
+    /// swapchain surface texture. Must be called once before any `enqueue_draw` calls for
+    /// the frame.
     ///
     /// The renderer builds the projection from `camera.lens` and its own surface aspect.
     fn begin_frame(&mut self, camera: ViewCamera) -> Result<(), FrameError>;
@@ -165,9 +168,9 @@ pub trait RendererBackend {
     /// given instances. Must be called after `begin_frame` and before
     /// `submit_frame`.
     fn enqueue_draw(&mut self, mesh: u32, instances: &[moho_render_api::InstanceGpu]);
-    /// Flush all queued draws (shadow passes, main pass, markers, SSAO) and present
-    /// the frame. No-op if `begin_frame` wasn't called or didn't acquire a
-    /// surface texture.
+    /// Flush all queued draws (shadow passes, planar reflection passes, main pass, mirror
+    /// surfaces, markers, SSAO) and present the frame. No-op if `begin_frame` wasn't
+    /// called or didn't acquire a surface texture.
     fn submit_frame(&mut self);
     /// Replace the material table on the GPU.
     fn set_materials(&mut self, materials: &[crate::MaterialGpu]);
@@ -245,6 +248,12 @@ pub trait RendererBackend {
         _outlines: &[moho_render_api::MarkerGpu],
     ) {
     }
+    /// Queue the frame's reflective planes, in id order, once per frame after the world
+    /// draws and before `submit_frame`. No-op by default.
+    fn enqueue_reflective_planes(&mut self, _planes: &[moho_render_api::ReflectivePlane]) {}
+    /// Set the mirror detail: 0 Off, 1 Half resolution, 2 Full; any other value gives Full.
+    /// No-op by default.
+    fn set_mirror_quality(&mut self, _quality: u8) {}
 }
 
 pub use moho_render_api::UiSource;
@@ -364,6 +373,12 @@ impl RendererBackend for Renderer<'_> {
         outlines: &[moho_render_api::MarkerGpu],
     ) {
         self.enqueue_markers(fills, outlines);
+    }
+    fn enqueue_reflective_planes(&mut self, planes: &[moho_render_api::ReflectivePlane]) {
+        self.enqueue_reflective_planes(planes);
+    }
+    fn set_mirror_quality(&mut self, quality: u8) {
+        self.set_mirror_quality(quality);
     }
     fn add_point_light(
         &mut self,
