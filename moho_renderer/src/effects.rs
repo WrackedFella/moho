@@ -149,7 +149,7 @@ impl Effects {
     /// at quality 0, the spawn is refused. A non-finite position, roll or size, or a
     /// zero lifetime, is refused too. The flash is not sim state and has no handle.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        if !at.is_finite() || !roll.is_finite() || !style.size.is_finite() {
+        if !(at.is_finite() && roll.is_finite() && style.size.is_finite() && style.size > 0.0) {
             return;
         }
         if style.lifetime.is_zero() {
@@ -173,10 +173,14 @@ impl Effects {
     /// Eviction and refusal are as for [`Effects::flash`]; a zero or non-finite normal is
     /// refused as well.
     pub fn mark(&mut self, at: Vec3, normal: Vec3, roll: f32, style: MarkStyle) {
-        let Some(normal) = normal.try_normalize() else {
+        // Scaled down by its largest component first, so a huge normal's squared length
+        // cannot overflow and a tiny one's cannot underflow.
+        let largest = normal.abs().max_element();
+        if !largest.is_finite() || largest <= 0.0 {
             return;
-        };
-        if !at.is_finite() || !roll.is_finite() || !style.size.is_finite() {
+        }
+        let normal = (normal / largest).normalize();
+        if !(at.is_finite() && roll.is_finite() && style.size.is_finite() && style.size > 0.0) {
             return;
         }
         if style.lifetime.is_zero() {
@@ -1603,6 +1607,123 @@ mod tests {
             prop_assert!(y_axis(mark).dot(normal).abs() < 1e-3);
             prop_assert!(x_axis(mark).dot(y_axis(mark)).abs() < 1e-3);
             prop_assert!((z_axis(mark).normalize() - normal).length() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_flash_or_mark_with_no_size_is_refused_without_evicting() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        for i in 0..32 {
+            rig.effects
+                .mark(Vec3::X * (i as f32 * 10.0), Vec3::Y, 0.0, mark_style(0.2));
+        }
+
+        for size in [0.0, -0.4] {
+            rig.effects
+                .flash(Vec3::X * 500.0, 0.0, FlashStyle::new(size, 0, ms(50)));
+            rig.effects.mark(
+                Vec3::X * 500.0,
+                Vec3::Y,
+                0.0,
+                MarkStyle::new(size, 0, Duration::from_secs(10), ms(1000)),
+            );
+        }
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 32);
+        assert_eq!(drawn.len(), 32);
+        assert!(
+            drawn.iter().any(|d| translation(d).x.abs() < EPS),
+            "the oldest mark was not evicted"
+        );
+    }
+
+    #[test]
+    fn a_non_finite_size_is_refused_and_a_zero_fade_mark_is_not() {
+        let mut rig = Rig::new();
+
+        for size in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            rig.effects
+                .flash(Vec3::ZERO, 0.0, FlashStyle::new(size, 0, ms(50)));
+            rig.effects.mark(
+                Vec3::ZERO,
+                Vec3::Y,
+                0.0,
+                MarkStyle::new(size, 0, Duration::from_secs(10), ms(1000)),
+            );
+        }
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            MarkStyle::new(0.2, 0, Duration::from_secs(1), Duration::ZERO),
+        );
+        assert_eq!(rig.effects.live(), 1);
+        assert_eq!(rig.frame(EYE).len(), 1);
+    }
+
+    #[test]
+    fn lowering_quality_keeps_fixed_effects_and_refuses_new_ones_until_below_the_cap() {
+        let mut rig = Rig::new();
+        for i in 0..40 {
+            let lifetime = if i < 20 { 1 } else { 10 };
+            rig.effects.mark(
+                Vec3::X * (i as f32 * 10.0),
+                Vec3::Y,
+                0.0,
+                MarkStyle::new(0.2, 0, Duration::from_secs(lifetime), ms(100)),
+            );
+        }
+
+        rig.effects.set_quality(1);
+        rig.effects.flash(Vec3::X * 1000.0, 0.0, flash_style());
+
+        assert_eq!(rig.effects.live(), 40, "kept, and the new flash refused");
+        assert_eq!(rig.frame(EYE).len(), 40);
+        rig.effects.advance(Duration::from_secs(2));
+        assert_eq!(rig.effects.live(), 20);
+        rig.effects.flash(Vec3::X * 1000.0, 0.0, flash_style());
+        assert_eq!(rig.effects.live(), 21, "spawning works below the cap");
+        assert_eq!(rig.frame(EYE).len(), 21);
+    }
+
+    #[test]
+    fn a_flash_with_the_eye_on_it_draws_nothing_then_draws_from_another_eye() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let mut rig = Rig::new();
+        rig.effects
+            .flash(at, 0.3, FlashStyle::new(0.4, 0, Duration::from_secs(10)));
+
+        let on_it = rig.frame(at);
+        let later = rig.frame(EYE);
+
+        assert!(on_it.is_empty());
+        assert_eq!(rig.effects.live(), 1);
+        assert_eq!(later.len(), 1);
+        assert_flash_faces(&later[0], at, EYE, 0.3);
+    }
+
+    #[test]
+    fn a_mark_normal_of_any_magnitude_lies_along_its_direction() {
+        for magnitude in [1e20f32, 1e-20, 1e30, 1e-30] {
+            let mut rig = Rig::new();
+            rig.effects.mark(
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.0, magnitude),
+                0.0,
+                mark_style(0.2),
+            );
+
+            let drawn = rig.frame(EYE);
+
+            assert_eq!(drawn.len(), 1, "magnitude {magnitude}");
+            assert_near(z_axis(&drawn[0]), Vec3::Z);
+            assert!(x_axis(&drawn[0]).dot(Vec3::Z).abs() < EPS);
+            assert!((x_axis(&drawn[0]).length() - 0.2).abs() < EPS);
         }
     }
 
