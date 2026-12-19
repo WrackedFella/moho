@@ -166,7 +166,7 @@ impl Effects {
         // Scaled down by its largest component first, so a huge normal's squared length
         // cannot overflow and a tiny one's cannot underflow.
         let largest = normal.abs().max_element();
-        if !largest.is_finite() || largest <= 0.0 {
+        if !normal.is_finite() || largest <= 0.0 {
             return;
         }
         let normal = (normal / largest).normalize();
@@ -1738,6 +1738,147 @@ mod tests {
             assert!(x_axis(&drawn[0]).dot(Vec3::Z).abs() < EPS);
             assert!((x_axis(&drawn[0]).length() - 0.2).abs() < EPS);
         }
+    }
+
+    #[test]
+    fn a_mark_with_a_non_finite_or_zero_normal_is_refused() {
+        let normals = [
+            Vec3::ZERO,
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(f32::NAN, 1.0, 0.0),
+            Vec3::new(1.0, f32::NAN, f32::NAN),
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Vec3::new(0.0, f32::NEG_INFINITY, 1.0),
+            Vec3::splat(f32::INFINITY),
+        ];
+        for normal in normals {
+            let mut rig = Rig::new();
+
+            rig.effects.mark(Vec3::ZERO, normal, 0.0, mark_style(0.2));
+
+            assert_eq!(rig.effects.live(), 0, "normal {normal}");
+            assert!(rig.frame(EYE).is_empty(), "normal {normal}");
+        }
+    }
+
+    #[test]
+    fn a_new_flash_over_the_cap_is_refused_and_leaves_the_oldest_drawing() {
+        let mut rig = Rig::new();
+        for i in 0..40 {
+            rig.effects
+                .mark(Vec3::X * (i as f32 * 10.0), Vec3::Y, 0.0, mark_style(0.2));
+        }
+        rig.effects.set_quality(1);
+
+        rig.effects.flash(
+            Vec3::X * 1000.0,
+            0.0,
+            FlashStyle::new(0.4, 0, Duration::from_secs(10)),
+        );
+        let drawn = rig.frame(EYE);
+
+        let xs: Vec<f32> = drawn.iter().map(|d| translation(d).x).collect();
+        assert_eq!(xs.len(), 40);
+        assert!(xs.iter().any(|x| x.abs() < EPS), "the oldest still draws");
+        assert!(
+            xs.iter().all(|x| (*x - 1000.0).abs() > EPS),
+            "the new flash did not draw"
+        );
+    }
+
+    #[test]
+    fn each_effect_kind_draws_under_its_own_reserved_mesh_id() {
+        type Spawn = fn(&mut Effects);
+        let spawns: [(&str, u64, Spawn); 3] = [
+            ("streak", 0, |effects| {
+                let handle = effects.begin_streak(style(2.0, 0.1));
+                effects.place_streak(handle, Vec3::X, Vec3::X);
+            }),
+            ("flash", 1, |effects| {
+                effects.flash(Vec3::X, 0.0, FlashStyle::new(0.4, 0, ms(500)));
+            }),
+            ("mark", 2, |effects| {
+                effects.mark(Vec3::X, Vec3::Y, 0.0, mark_style(0.2));
+            }),
+        ];
+        for (name, offset, spawn) in spawns {
+            let mut rig = Rig::new();
+            spawn(&mut rig.effects);
+            assert_eq!(rig.frame(EYE).len(), 1, "{name} draws");
+            assert_eq!(rig.meshes.live_len(), 1, "{name} uploaded one mesh");
+
+            rig.meshes
+                .remove(WorldMeshId(EFFECT_MESH_IDS_FROM + offset));
+            rig.meshes.flush(&mut rig.backend);
+
+            assert_eq!(
+                rig.meshes.live_len(),
+                0,
+                "{name} lives under reserved id {offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_non_finite_roll_is_refused_for_flash_and_mark() {
+        for roll in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut rig = Rig::new();
+
+            rig.effects.flash(Vec3::ZERO, roll, flash_style());
+            rig.effects.mark(Vec3::ZERO, Vec3::Y, roll, mark_style(0.2));
+
+            assert_eq!(rig.effects.live(), 0, "roll {roll}");
+            assert!(rig.frame(EYE).is_empty(), "roll {roll}");
+        }
+    }
+
+    #[test]
+    fn a_roll_of_zero_one_and_minus_one_turns_the_effect_by_that_much() {
+        let normal = Vec3::new(0.0, 0.6, 0.8);
+        let mut base_rig = Rig::new();
+        base_rig
+            .effects
+            .mark(Vec3::ZERO, normal, 0.0, mark_style(1.0));
+        let base = x_axis(&base_rig.frame(EYE)[0]);
+
+        for roll in [1.0f32, -1.0] {
+            let mut rig = Rig::new();
+            rig.effects.mark(Vec3::ZERO, normal, roll, mark_style(1.0));
+
+            let drawn = rig.frame(EYE);
+
+            assert!(
+                (x_axis(&drawn[0]).dot(base) - roll.cos()).abs() < EPS,
+                "roll {roll}"
+            );
+            let sine = z_axis(&drawn[0]).dot(base.cross(x_axis(&drawn[0])));
+            assert!(
+                (sine - roll.sin()).abs() < EPS,
+                "turns by {roll}, not its reverse"
+            );
+        }
+    }
+
+    #[test]
+    fn an_effect_a_nanosecond_from_the_end_draws_nothing_but_is_still_live() {
+        let mut flash = Rig::new();
+        flash
+            .effects
+            .flash(Vec3::X, 0.0, FlashStyle::new(0.4, 0, ms(50)));
+        flash.effects.advance(Duration::from_nanos(49_999_999));
+        let mut mark = Rig::new();
+        mark.effects.mark(
+            Vec3::X,
+            Vec3::Y,
+            0.0,
+            MarkStyle::new(0.2, 0, Duration::from_secs(10), Duration::from_secs(1)),
+        );
+        mark.effects.advance(Duration::from_nanos(9_999_999_999));
+
+        assert_eq!(flash.effects.live(), 1, "the flash is not yet expired");
+        assert!(flash.frame(EYE).is_empty(), "too small to draw");
+        assert_eq!(mark.effects.live(), 1, "the mark is not yet expired");
+        assert!(mark.frame(EYE).is_empty(), "too small to draw");
     }
 
     #[derive(Debug, Clone)]
