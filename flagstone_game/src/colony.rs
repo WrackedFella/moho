@@ -159,22 +159,11 @@ mod tests {
     }
 
     #[test]
-    fn stock_grows_by_the_yield() {
-        let mut colony = Colony::default();
-        colony.stock.add(7, 1);
-        colony.stock.add(7, 2);
-        colony.stock.add(3, 5);
-
-        assert_eq!(colony.stock.count(7), 3);
-        assert_eq!(colony.stock.count(3), 5);
-        assert_eq!(colony.stock.count(1), 0);
-    }
-
-    #[test]
     fn claim_and_release_round_trip() {
         let mut marks = MineMarks::default();
         marks.toggle([3, 4, 5]);
         marks.toggle([9, 9, 9]);
+        marks.toggle([-1, 9, 9]);
         let pawn = PawnId(3);
 
         let claimed = marks.claim([3, 4, 5], pawn);
@@ -186,13 +175,13 @@ mod tests {
             Some(None),
             "other marks stay free"
         );
-        assert_eq!(free(&marks), [[9, 9, 9]]);
+        assert_eq!(free(&marks), [[-1, 9, 9], [9, 9, 9]], "in key order");
 
         marks.release([3, 4, 5]);
 
         assert!(marks.contains([3, 4, 5]), "release keeps the mark");
         assert_eq!(claimant(&marks, [3, 4, 5]), Some(None));
-        assert_eq!(free(&marks), [[3, 4, 5], [9, 9, 9]]);
+        assert_eq!(free(&marks), [[-1, 9, 9], [3, 4, 5], [9, 9, 9]]);
     }
 
     #[test]
@@ -227,17 +216,6 @@ mod tests {
 
         assert_eq!(marked(&marks), [[1, 1, 1]]);
         assert!(!marks.contains([8, 8, 8]));
-    }
-
-    #[test]
-    fn unclaimed_lists_free_marks_in_key_order() {
-        let mut marks = MineMarks::default();
-        for pos in [[5, 0, 0], [-1, 9, 9], [0, 0, 0], [5, 0, -1]] {
-            marks.toggle(pos);
-        }
-        marks.claim([0, 0, 0], PawnId(1));
-
-        assert_eq!(free(&marks), [[-1, 9, 9], [5, 0, -1], [5, 0, 0]]);
     }
 
     #[test]

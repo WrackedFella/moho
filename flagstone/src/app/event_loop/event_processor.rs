@@ -1798,31 +1798,24 @@ mod tests {
     fn a_pawn_dig_publishes_the_removal_and_the_cue() {
         let block = flagstone_voxel::BlockPos::new(16, 70, 3);
 
-        let (removed, dirty, cues) = publications_of_a_pawn_dig(Some(7), block);
+        for (case, resource) in [("ore", Some(7)), ("plain block", None)] {
+            let (removed, dirty, cues) = publications_of_a_pawn_dig(resource, block);
 
-        assert_eq!(removed, vec![block]);
-        let expected: HashSet<glam::IVec3> = [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
-            .into_iter()
-            .collect();
-        assert_eq!(dirty, expected, "the chunks a mined block dirties");
-        assert_eq!(cues.len(), 1, "one cue for one dig: {cues:?}");
-        let (path, volume, position) = &cues[0];
-        assert_eq!(std::path::Path::new(path), dig_asset_path().as_path());
-        assert!(*volume > 0.0, "audible: {volume}");
-        assert!(
-            position.distance(glam::Vec3::new(16.5, 70.5, 3.5)) < 1e-4,
-            "the cue sounds at the block's centre: {position}"
-        );
-    }
-
-    #[test]
-    fn a_pawn_dig_of_a_plain_block_plays_the_cue_too() {
-        let block = flagstone_voxel::BlockPos::new(4, 70, 3);
-
-        let (removed, _, cues) = publications_of_a_pawn_dig(None, block);
-
-        assert_eq!(removed, vec![block]);
-        assert_eq!(cues.len(), 1, "{cues:?}");
+            assert_eq!(removed, vec![block], "{case}");
+            let expected: HashSet<glam::IVec3> =
+                [glam::IVec3::new(1, 4, 0), glam::IVec3::new(0, 4, 0)]
+                    .into_iter()
+                    .collect();
+            assert_eq!(dirty, expected, "{case}: the chunks a mined block dirties");
+            assert_eq!(cues.len(), 1, "{case}: one cue for one dig: {cues:?}");
+            let (path, volume, position) = &cues[0];
+            assert_eq!(std::path::Path::new(path), dig_asset_path().as_path());
+            assert!(*volume > 0.0, "{case}: audible: {volume}");
+            assert!(
+                position.distance(glam::Vec3::new(16.5, 70.5, 3.5)) < 1e-4,
+                "{case}: the cue sounds at the block's centre: {position}"
+            );
+        }
     }
 
     #[test]

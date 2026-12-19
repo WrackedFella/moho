@@ -1280,6 +1280,27 @@ mod tests {
             );
             ticks.step(&mut app, 60);
             assert_eq!(app.colony.stock.count(ORE), 1, "counted once");
+            let dig_cues: Vec<_> = app
+                .audio_event_rx
+                .try_iter()
+                .filter_map(|event| match event {
+                    moho_core::events::AudioEvent::PlaySoundAt { path, position, .. } => {
+                        Some((path, position))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let dig_sound = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/dig.wav");
+            assert_eq!(dig_cues.len(), 1, "exactly one dig cue: {dig_cues:?}");
+            assert_eq!(dig_cues[0].0, dig_sound);
+            assert!(
+                dig_cues[0]
+                    .1
+                    .distance(Vec3::new(8.5, GROUND_TOP as f32 + 0.5, 16.5))
+                    < 1e-4,
+                "the cue sounds at the block's centre: {}",
+                dig_cues[0].1
+            );
         }
 
         #[test]

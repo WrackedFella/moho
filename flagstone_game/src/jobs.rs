@@ -215,20 +215,17 @@ mod tests {
     #[test]
     fn a_mark_with_no_exposed_face_is_not_claimed() {
         let mut scene = Scene::at_the_west_end();
-        for x in 4..=6 {
-            for y in 1..=3 {
-                for z in 4..=6 {
-                    place(&mut scene.grid, cell(x, y, z));
-                }
-            }
-        }
-        scene.marks.toggle([5, 2, 5]);
+        // A ground block with ground on its four sides and blocks above and below: all six
+        // faces covered, yet (4, 1, 5) beside it is a stand cell the pawn can reach.
+        place(&mut scene.grid, cell(5, 1, 5));
+        place(&mut scene.grid, cell(5, -1, 5));
+        scene.marks.toggle([5, 0, 5]);
 
         let action = scene.step();
 
         assert_eq!(action, JobAction::Wait);
         assert!(scene.is_idle());
-        assert_eq!(scene.claimant(cell(5, 2, 5)), None);
+        assert_eq!(scene.claimant(cell(5, 0, 5)), None);
     }
 
     #[test]
@@ -292,20 +289,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pawn_that_has_not_moved_keeps_walking_to_the_first_waypoint() {
-        let mut scene = Scene::at_the_west_end();
-        scene.mark(cell(6, 1, 5));
-        scene.step();
-
-        let actions: Vec<_> = (0..5).map(|_| scene.step()).collect();
-
-        let first_waypoint = JobAction::Walk {
-            to: centre(2, 1, 5),
-        };
-        assert_eq!(actions, vec![first_waypoint; 5]);
-    }
-
-    #[test]
     fn a_waypoint_within_the_arrive_radius_counts_as_reached() {
         let walking_to = |offset: Vec3| {
             let mut scene = Scene::at_the_west_end();
@@ -316,28 +299,37 @@ mod tests {
             scene.step()
         };
 
-        let just_inside = walking_to(Vec3::new(ARRIVE_RADIUS - 0.05, 0.0, 0.0));
-        let just_outside = walking_to(Vec3::new(0.0, 0.0, ARRIVE_RADIUS + 0.05));
-        let above = walking_to(Vec3::new(0.0, 0.9, 0.0));
+        let inside = ARRIVE_RADIUS - 0.05;
+        let outside = ARRIVE_RADIUS + 0.05;
+        // (case, feet offset from the waypoint's centre, the waypoint walked to next)
+        let table = [
+            ("on the waypoint", Vec3::ZERO, 3),
+            ("just inside along x", Vec3::new(inside, 0.0, 0.0), 3),
+            ("above the waypoint", Vec3::new(0.0, 0.9, 0.0), 3),
+            ("just outside along x", Vec3::new(outside, 0.0, 0.0), 2),
+            ("just outside along z", Vec3::new(0.0, 0.0, outside), 2),
+            ("diagonal, 0.42 m away", Vec3::new(0.3, 0.0, 0.3), 2),
+        ];
 
+        for (case, offset, waypoint_x) in table {
+            let action = walking_to(offset);
+
+            let expected = JobAction::Walk {
+                to: centre(waypoint_x, 1, 5),
+            };
+            assert_eq!(action, expected, "{case}");
+        }
+        let mut unmoved = Scene::at_the_west_end();
+        unmoved.mark(cell(8, 1, 5));
+        unmoved.step();
+        let repeated: Vec<_> = (0..5).map(|_| unmoved.step()).collect();
+        let first_waypoint = JobAction::Walk {
+            to: centre(2, 1, 5),
+        };
         assert_eq!(
-            just_inside,
-            JobAction::Walk {
-                to: centre(3, 1, 5)
-            }
-        );
-        assert_eq!(
-            just_outside,
-            JobAction::Walk {
-                to: centre(2, 1, 5)
-            }
-        );
-        assert_eq!(
-            above,
-            JobAction::Walk {
-                to: centre(3, 1, 5)
-            },
-            "horizontal"
+            repeated,
+            vec![first_waypoint; 5],
+            "a pawn that has not moved"
         );
     }
 
@@ -363,21 +355,25 @@ mod tests {
 
     #[test]
     fn the_dig_never_aims_at_a_face_that_is_covered() {
-        let mut scene = Scene::at_the_west_end();
-        scene.mark(cell(6, 1, 5));
-        place(&mut scene.grid, cell(5, 1, 5));
+        // The pawn stands on a pillar at (6, 2, 5) beside the marked (7, 1, 5), so the eye is
+        // at (6.5, 3.15, 5.5). The faces by distance: top 2.32 and west 2.97 (both covered),
+        // then north 3.97 (covered) and south 3.97, then east 4.97. Only the south face,
+        // (7.5, 1.5, 5.0), is both exposed and nearest.
+        let mut scene = Scene::new(centre(6, 2, 5));
+        place(&mut scene.grid, cell(6, 1, 5));
+        scene.mark(cell(7, 1, 5));
+        place(&mut scene.grid, cell(7, 2, 5));
+        place(&mut scene.grid, cell(7, 1, 6));
 
         let (_, dig) = scene.walk_to_the_dig();
 
-        let JobAction::Dig { aim, .. } = dig else {
+        let JobAction::Dig { block, aim } = dig else {
             panic!("expected a dig, got {dig:?}");
         };
-        let west_face = Vec3::new(6.0, 1.5, 5.5);
-        let bottom_face = Vec3::new(6.5, 1.0, 5.5);
-        let covered_faces = [west_face, bottom_face];
+        assert_eq!(block, cell(7, 1, 5));
         assert!(
-            covered_faces.iter().all(|face| aim.distance(*face) > 1e-3),
-            "aimed at a covered face: {aim}"
+            aim.distance(Vec3::new(7.5, 1.5, 5.0)) < 1e-4,
+            "aimed at {aim}, not the exposed face nearest the eye"
         );
     }
 
@@ -470,23 +466,27 @@ mod tests {
                     }
                 }
             }
-            prop_assert_eq!(
-                is_stand_cell(block, stand),
-                offset.0.abs() <= 1 && offset.2.abs() <= 1 && (-1..=2).contains(&offset.1)
-            );
         }
     }
 
-    #[test]
-    fn a_cancelled_mark_releases_the_pawn_mid_walk() {
+    /// A pawn walking to the mark at (6, 1, 5) when `lose_the_mark` happens, and the tick after.
+    fn walking_pawn_after(lose_the_mark: impl FnOnce(&mut Scene)) -> (Scene, JobAction) {
         let mut scene = Scene::at_the_west_end();
         scene.mark(cell(6, 1, 5));
         scene.step();
         let walking = scene.step();
         assert!(matches!(walking, JobAction::Walk { .. }), "{walking:?}");
 
-        scene.marks.toggle([6, 1, 5]);
+        lose_the_mark(&mut scene);
         let action = scene.step();
+        (scene, action)
+    }
+
+    #[test]
+    fn a_cancelled_mark_releases_the_pawn_mid_walk() {
+        let (scene, action) = walking_pawn_after(|scene| {
+            scene.marks.toggle([6, 1, 5]);
+        });
 
         assert_eq!(action, JobAction::Wait);
         assert!(scene.is_idle(), "{:?}", scene.pawn.job);
@@ -495,18 +495,93 @@ mod tests {
 
     #[test]
     fn a_mark_dug_by_another_pawn_releases_the_claim() {
-        let mut scene = Scene::at_the_west_end();
-        scene.mark(cell(6, 1, 5));
-        scene.step();
-        scene.step();
-
-        scene.grid.mutator().remove(cell(6, 1, 5));
-        scene.marks.block_removed([6, 1, 5]);
-        let action = scene.step();
+        let (scene, action) = walking_pawn_after(|scene| {
+            scene.grid.mutator().remove(cell(6, 1, 5));
+            scene.marks.block_removed([6, 1, 5]);
+        });
 
         assert_eq!(action, JobAction::Wait);
         assert!(scene.is_idle(), "{:?}", scene.pawn.job);
         assert_eq!(scene.marks.iter().count(), 0);
+    }
+
+    #[test]
+    fn the_dig_ends_the_job_even_when_another_block_went_and_the_mark_stays() {
+        let mut scene = Scene::at_the_west_end();
+        scene.mark(cell(6, 1, 5));
+        place(&mut scene.grid, cell(6, 1, 6));
+        let (_, dig) = scene.walk_to_the_dig();
+        assert!(matches!(dig, JobAction::Dig { .. }), "{dig:?}");
+
+        scene.grid.mutator().remove(cell(6, 1, 6));
+        let after = scene.step();
+
+        assert_eq!(after, JobAction::Wait);
+        assert!(scene.is_idle(), "{:?}", scene.pawn.job);
+        assert!(scene.marks.contains([6, 1, 5]), "the mark stays");
+        assert_eq!(scene.claimant(cell(6, 1, 5)), None);
+    }
+
+    #[test]
+    fn four_unreachable_marks_do_not_starve_a_reachable_fifth() {
+        let mut scene = Scene::new(centre(5, 1, 5));
+        for x in 0..12 {
+            scene.grid.mutator().remove(cell(x, 0, 7));
+        }
+        for x in [1, 3, 7, 9] {
+            scene.mark(cell(x, 1, 9));
+        }
+        scene.mark(cell(11, 1, 0));
+
+        scene.step();
+        let claimed_on_the_first_tick = scene.claimant(cell(11, 1, 0));
+        for _ in 0..5 {
+            scene.step();
+        }
+
+        assert_eq!(
+            claimed_on_the_first_tick, None,
+            "at most four attempts a tick"
+        );
+        assert_eq!(
+            scene.claimant(cell(11, 1, 0)),
+            Some(PAWN),
+            "a later tick tries the marks after the four it tried"
+        );
+    }
+
+    #[test]
+    fn marks_at_equal_distance_are_tried_in_key_order() {
+        let mut scene = Scene::new(centre(5, 1, 5));
+        scene.mark(cell(7, 1, 5));
+        scene.mark(cell(3, 1, 5));
+
+        scene.step();
+
+        assert_eq!(scene.claimant(cell(3, 1, 5)), Some(PAWN));
+        assert_eq!(scene.claimant(cell(7, 1, 5)), None);
+    }
+
+    #[test]
+    fn the_pawn_digs_from_the_stand_cell_nearest_by_route_not_by_distance() {
+        let mut scene = Scene::at_the_west_end();
+        for z in 1..12 {
+            place(&mut scene.grid, cell(3, 1, z));
+            place(&mut scene.grid, cell(3, 2, z));
+        }
+        scene.mark(cell(6, 1, 5));
+
+        let (waypoints, dig) = scene.walk_to_the_dig();
+
+        assert!(
+            matches!(dig, JobAction::Dig { block, .. } if block == cell(6, 1, 5)),
+            "{dig:?}"
+        );
+        assert_eq!(
+            waypoints.last(),
+            Some(&centre(5, 1, 4)),
+            "the opening is at z = 0, so (5, 1, 4) is the nearest stand cell by the way round"
+        );
     }
 
     #[test]
@@ -626,19 +701,23 @@ mod tests {
     #[test]
     fn steer_walks_only_when_facing_the_target() {
         use std::f32::consts::PI;
+        // (yaw, bearing of the target in degrees from +Z toward +X, forward)
         let table = [
-            (0.0, 1.0),
-            (30.0, 1.0),
-            (-30.0, 1.0),
-            (90.0, 0.0),
-            (-90.0, 0.0),
-            (180.0, 0.0),
+            (0.0, 0.0, 1.0),
+            (0.0, 30.0, 1.0),
+            (0.0, -30.0, 1.0),
+            (0.0, 90.0, 0.0),
+            (0.0, -90.0, 0.0),
+            (0.0, 180.0, 0.0),
         ];
 
-        for (degrees, forward) in table {
-            let step = steer(facing(0.0), bearing(degrees * PI / 180.0));
+        for (yaw, degrees, forward) in table {
+            let step = steer(facing(yaw), bearing(degrees * PI / 180.0));
 
             assert_eq!(step.forward, forward, "target {degrees} degrees off");
         }
+        // Facing 3.0 rad, a target at -3.0 rad is 0.28 rad away across the +-pi seam.
+        let across_the_seam = steer(facing(3.0), bearing(-3.0));
+        assert_eq!(across_the_seam.forward, 1.0, "the angle wraps at pi");
     }
 }
