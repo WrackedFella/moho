@@ -1191,8 +1191,7 @@ mod tests {
         world
     }
 
-    /// How far below the floor plane y = 0 the object's lowest point is, negated: the height of
-    /// its lowest point.
+    /// The height of the object's lowest point above the floor plane y = 0.
     fn lowest_point(shape: LooseShape, state: &LooseState) -> f32 {
         let up = (state.rotation.inverse() * Vec3::Y).abs();
         let reach = match shape {
