@@ -585,7 +585,8 @@ mod tests {
             "draw_ticks": 0,
             "fire": "semi_auto",
             "cooldown_ticks": 6,
-            "reload_ticks": 120,
+            "remove_ticks": 45,
+            "seat_ticks": 75,
             "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
             "charge_ticks": 30
         })
@@ -713,7 +714,8 @@ mod tests {
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: crate::weapon::VelocityFactor::default(),
                 muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
@@ -735,12 +737,12 @@ mod tests {
     #[test]
     fn the_pistol_is_one_handed_and_the_rifle_is_not() {
         let pistol = weapon_of(json!({
-            "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4, "reload_ticks": 60,
+            "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4, "remove_ticks": 24, "seat_ticks": 36,
             "charge_ticks": 15, "slot": "sidearm", "draw_ticks": 20, "one_handed": true,
             "muzzle": { "side": 0.10, "down": 0.20, "forward": 0.5 }
         }));
         let rifle = weapon_of(json!({
-            "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6, "reload_ticks": 120,
+            "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6, "remove_ticks": 45, "seat_ticks": 75,
             "charge_ticks": 30, "slot": "long_gun", "draw_ticks": 40,
             "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
         }));
