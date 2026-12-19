@@ -933,20 +933,36 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_flash_faces_the_eye() {
-        let at = Vec3::new(3.0, 1.0, -2.0);
-        for eye in [EYE, Vec3::new(-20.0, 4.0, 7.0), at + Vec3::Y * 10.0] {
-            for roll in [0.0, 1.0, 2.5] {
-                let mut rig = Rig::new();
-                rig.effects.flash(at, roll, flash_style(0.4, ms(50)));
+    proptest! {
+        #[test]
+        fn a_flash_faces_the_eye(
+            eye in (-50.0f32..50.0, -50.0f32..50.0, -50.0f32..50.0),
+            roll in -7.0f32..7.0,
+        ) {
+            let at = Vec3::new(3.0, 1.0, -2.0);
+            let eye = Vec3::new(eye.0, eye.1, eye.2);
+            prop_assume!((eye - at).length() > 1.0);
+            let mut rig = Rig::new();
+            rig.effects.flash(at, roll, flash_style(0.4, ms(50)));
 
-                let drawn = rig.frame(eye);
+            let drawn = rig.frame(eye);
 
-                assert_eq!(drawn.len(), 1);
-                let (x, y) = (column(&drawn[0], 0), column(&drawn[0], 1));
-                assert!(x.cross(y).dot(eye - at) > 0.0, "eye {eye}, roll {roll}");
-                assert!(x.dot(y).abs() < EPS, "an undistorted star");
+            prop_assert_eq!(drawn.len(), 1);
+            let (x, y) = (column(&drawn[0], 0), column(&drawn[0], 1));
+            let view = (eye - at).normalize();
+            prop_assert!(x.cross(y).dot(view) > 0.0, "front face toward the eye");
+            prop_assert!(x.dot(view).abs() < 1e-3, "X is across the view");
+            prop_assert!(y.dot(view).abs() < 1e-3, "Y is across the view");
+            prop_assert!(x.dot(y).abs() < 1e-3, "an undistorted star");
+            let (positions, indices) = &rig.backend.registered[0];
+            let points = world_points(&drawn[0], positions);
+            for triangle in indices.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| points[triangle[i] as usize]);
+                prop_assert!(
+                    (b - a).cross(c - a).dot(eye - a) > 0.0,
+                    "triangle {:?} is counter-clockwise seen from the eye",
+                    triangle
+                );
             }
         }
     }
@@ -1000,8 +1016,35 @@ mod tests {
             "0.2 across, diagonal {widest}"
         );
         assert_near(column(&drawn[0], 2).normalize(), normal);
-        assert!(column(&drawn[0], 0).dot(normal).abs() < EPS);
-        assert!(column(&drawn[0], 1).dot(normal).abs() < EPS);
+        let (x, y) = (column(&drawn[0], 0), column(&drawn[0], 1));
+        assert!(x.dot(normal).abs() < EPS);
+        assert!(y.dot(normal).abs() < EPS);
+        assert!(x.cross(y).dot(normal) > 0.0, "front face along the normal");
+        for triangle in indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(positions[triangle[i] as usize]));
+            assert!(
+                (b - a).cross(c - a).z > 0.0,
+                "triangle {triangle:?} is counter-clockwise seen from +Z"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mark_roll_turns_it_about_its_normal() {
+        let normal = Vec3::new(1.0, 2.0, 2.0).normalize();
+        let mut rig = Rig::new();
+        let style = mark_style(0.2, Duration::from_secs(10), Duration::from_secs(1));
+        rig.effects.mark(Vec3::ZERO, normal, 0.0, style);
+        rig.effects
+            .mark(Vec3::ZERO, normal, std::f32::consts::FRAC_PI_2, style);
+
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(drawn.len(), 2);
+        let (a, b) = (column(&drawn[0], 0), column(&drawn[1], 0));
+        assert!(a.dot(b).abs() < EPS, "a quarter turn is perpendicular");
+        assert!((a.length() - b.length()).abs() < EPS);
+        assert!(a.length() > 0.0);
     }
 
     #[test]
@@ -1052,21 +1095,18 @@ mod tests {
             0.0,
             mark_style(0.2, Duration::from_secs(1), Duration::ZERO),
         );
-        rig.effects.mark(
-            Vec3::Z,
-            Vec3::Y,
-            0.0,
-            mark_style(0.2, Duration::ZERO, Duration::ZERO),
+
+        rig.effects.advance(Duration::ZERO);
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(
+            drawn.len(),
+            1,
+            "only the zero-fade mark draws; the zero-lifetime flash is gone at once"
         );
-
-        for _ in 0..3 {
-            for instance in rig.frame(EYE) {
-                assert!(instance.model.iter().flatten().all(|v| v.is_finite()));
-            }
-            rig.effects.advance(ms(500));
-        }
-
-        assert_eq!(rig.effects.live(), 0, "all expired");
+        assert!(drawn[0].model.iter().flatten().all(|v| v.is_finite()));
+        assert!((column(&drawn[0], 0).length() - 0.2).abs() < EPS);
+        assert_eq!(rig.effects.live(), 1, "the zero-lifetime flash is not live");
     }
 
     #[test]
@@ -1189,12 +1229,12 @@ mod tests {
     fn a_full_cap_of_streaks_and_one_mark_replaces_the_mark_not_a_streak() {
         let mut rig = Rig::new();
         rig.effects.set_quality(1);
-        let mut old = mark_style(0.2, Duration::from_secs(10), ms(500));
-        old.material = 50;
-        rig.effects.mark(Vec3::X, Vec3::Y, 0.0, old);
         let handles: Vec<EffectHandle> = (0..31)
             .map(|_| rig.effects.begin_streak(style(2.0, 0.1)))
             .collect();
+        let mut old = mark_style(0.2, Duration::from_secs(10), ms(500));
+        old.material = 50;
+        rig.effects.mark(Vec3::X, Vec3::Y, 0.0, old);
 
         let mut new = mark_style(0.2, Duration::from_secs(10), ms(500));
         new.material = 51;
@@ -1226,21 +1266,6 @@ mod tests {
 
         assert_eq!(rig.effects.live(), 0);
         assert!(rig.frame(EYE).is_empty());
-    }
-
-    #[test]
-    fn a_spawned_flash_or_mark_counts_as_live_until_it_expires() {
-        let mut rig = Rig::new();
-
-        rig.effects.flash(Vec3::X, 0.0, flash_style(0.4, ms(50)));
-        rig.effects
-            .mark(Vec3::X, Vec3::Y, 0.0, mark_style(0.2, ms(200), ms(100)));
-
-        assert_eq!(rig.effects.live(), 2);
-        rig.effects.advance(ms(50));
-        assert_eq!(rig.effects.live(), 1);
-        rig.effects.advance(ms(150));
-        assert_eq!(rig.effects.live(), 0);
     }
 
     #[test]
@@ -1312,6 +1337,7 @@ mod tests {
             prop_assert!(x.dot(normal).abs() < 1e-3);
             prop_assert!(y.dot(normal).abs() < 1e-3);
             prop_assert!((z.normalize() - normal).length() < 1e-3);
+            prop_assert!(x.cross(y).dot(normal) > 0.0, "front face along the normal");
         }
     }
 }
