@@ -12,6 +12,10 @@ when a switch or a todo changes.
 Feature → Cards (spec per card) → Implementation (one card per run) → PR → Merge
 ```
 
+Cards are sized in points ([`_STANDARDS.md` § 7.1](_STANDARDS.md#71-card-size)) and run in
+loose sprints of about 15 to 20 points, each ending at a playtest
+([Sprints and playtests](../wiki/process/agentic-workflow.md#sprints-and-playtests)).
+
 ## Run options
 
 | Switch | Where | Values | Effect |
@@ -53,6 +57,13 @@ the workflow by hand (Backfill, dry run by default) moves every item to the Stat
 issue implies. Agent-eligible is set by a human, through the card's board header.
 
 ## Todo
+
+- **Points on the board:** after one sprint with the `**Size:**` line in issue bodies, add a
+  single-select Points field (1, 2, 3, 5, 8) to the board and a `points` key to
+  `.github/scripts/board-fields.sh` (it rejects unknown keys, so the script change lands
+  first), and teach devflow's skills the key.
+- **Work waiting on the user:** the cap of three items routed to a person is a planning rule
+  for now; consider having `chain.yml` hold a human-routed card while three are open.
 
 - **PR agent merges:** `PR_AUTOMERGE=all` (the bar of 10 glue merges with green CI on `dev` and
   no revert was met 2026-11-27: 25 merges by 2026-12-04, 4 domain, no revert). Open: whether
