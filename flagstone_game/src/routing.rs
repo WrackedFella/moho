@@ -369,6 +369,117 @@ mod tests {
     }
 
     #[test]
+    fn a_search_that_needs_exactly_the_budget_succeeds_with_it_and_fails_one_short() {
+        let grid = ground(0..40, 0..1);
+        let (start, goal) = (cell(0, 1, 0), cell(30, 1, 0));
+
+        let exact = route(&grid, start, to(goal), goal, 30);
+        let one_short = route(&grid, start, to(goal), goal, 29);
+
+        assert_eq!(exact.map(|path| path.len()), Some(30), "30 expansions");
+        assert_eq!(one_short, None);
+    }
+
+    #[test]
+    fn a_route_around_a_wall_is_the_shortest_and_ties_break_the_same_way_each_time() {
+        let mut grid = ground(0..7, 0..5);
+        place(
+            &mut grid,
+            &[
+                (2, 1, 2),
+                (2, 2, 2),
+                (3, 1, 2),
+                (3, 2, 2),
+                (4, 1, 2),
+                (4, 2, 2),
+            ],
+        );
+        let (start, goal) = (cell(3, 1, 0), cell(3, 1, 4));
+
+        let path = walk(&grid, start, goal).expect("open either side of the wall");
+
+        assert_eq!(path.len(), 2 + 2 + 4, "two across, four along, two back");
+        assert_eq!(path.last(), Some(&goal));
+        assert_eq!(
+            path,
+            [
+                cell(3, 1, 1),
+                cell(4, 1, 1),
+                cell(5, 1, 1),
+                cell(5, 1, 2),
+                cell(5, 1, 3),
+                cell(4, 1, 3),
+                cell(3, 1, 3),
+                cell(3, 1, 4)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_route_through_a_far_gap_in_a_long_wall_is_as_short_as_the_gap_allows() {
+        let mut grid = ground(0..12, 0..8);
+        let wall: Vec<(i32, i32, i32)> = (1..=9).flat_map(|x| [(x, 1, 3), (x, 2, 3)]).collect();
+        place(&mut grid, &wall);
+        let (start, goal) = (cell(2, 1, 0), cell(6, 1, 6));
+
+        let path = walk(&grid, start, goal).expect("gaps at x = 0 and x = 10");
+
+        assert_eq!(path.len(), 2 + 6 + 6, "through the near gap: {path:?}");
+        assert!(path.contains(&cell(0, 1, 3)), "{path:?}");
+    }
+
+    #[test]
+    fn a_route_across_open_ground_with_a_dead_end_pocket_is_the_shortest() {
+        let mut grid = ground(0..10, 0..10);
+        let mut blocks = Vec::new();
+        for z in 2..=7 {
+            blocks.push((5, 1, z));
+            blocks.push((5, 2, z));
+        }
+        for x in 1..=5 {
+            blocks.push((x, 1, 7));
+            blocks.push((x, 2, 7));
+        }
+        place(&mut grid, &blocks);
+        let (start, goal) = (cell(2, 1, 4), cell(8, 1, 4));
+
+        let path = walk(&grid, start, goal).expect("round the open end");
+
+        assert_eq!(
+            path.len(),
+            6 + 2 * 3,
+            "round the low end of the wall: {path:?}"
+        );
+    }
+
+    #[test]
+    fn a_route_behind_a_u_shaped_trap_does_not_go_into_it() {
+        let mut grid = ground(0..9, 0..9);
+        let mut trap = Vec::new();
+        for x in 2..=6 {
+            trap.push((x, 1, 5));
+            trap.push((x, 2, 5));
+        }
+        for z in 3..=5 {
+            for x in [2, 6] {
+                trap.push((x, 1, z));
+                trap.push((x, 2, z));
+            }
+        }
+        place(&mut grid, &trap);
+        let (start, goal) = (cell(4, 1, 4), cell(4, 1, 7));
+
+        let path = walk(&grid, start, goal).expect("out of the pocket and round");
+
+        assert_eq!(
+            path.len(),
+            13,
+            "out by the open side, round, and back in line"
+        );
+        assert_eq!(path.last(), Some(&goal));
+    }
+
+    #[test]
     fn a_start_that_is_not_standable_tries_the_cells_above_and_below() {
         let grid = ground(0..8, 0..1);
         let goal = cell(5, 1, 0);
@@ -457,5 +568,55 @@ mod tests {
             prop_assert_eq!(&first, &again);
             prop_assert_eq!(&first, &rebuilt);
         }
+
+        #[test]
+        fn a_route_is_as_short_as_a_breadth_first_search_finds(
+            heights in proptest::collection::vec(0..4i32, 64),
+            (sx, sz, gx, gz) in (0..8i32, 0..8i32, 0..8i32, 0..8i32),
+        ) {
+            let mut grid = ground(0..8, 0..8);
+            for x in 0..8 {
+                for z in 0..8 {
+                    for y in 1..=heights[(x * 8 + z) as usize] {
+                        place(&mut grid, &[(x, y, z)]);
+                    }
+                }
+            }
+            let on_top = |x: i32, z: i32| cell(x, 1 + heights[(x * 8 + z) as usize], z);
+            let (start, goal) = (on_top(sx, sz), on_top(gx, gz));
+
+            let found = walk(&grid, start, goal).map(|path| path.len());
+
+            prop_assert_eq!(found, shortest_by_breadth_first(&grid, start, goal));
+        }
+    }
+
+    /// The fewest steps from `start` to `goal` under the same walking rules, by flooding outward.
+    fn shortest_by_breadth_first(
+        grid: &VoxelGrid,
+        start: BlockPos,
+        goal: BlockPos,
+    ) -> Option<usize> {
+        let mut seen = HashMap::from([(start, 0usize)]);
+        let mut queue = std::collections::VecDeque::from([start]);
+        while let Some(at) = queue.pop_front() {
+            let steps = seen[&at];
+            if at == goal {
+                return Some(steps);
+            }
+            for step in STEPS {
+                for rise in [-1, 0, 1] {
+                    if rise == 1 && grid.is_solid_at(at + BlockPos::Y * 3) {
+                        continue;
+                    }
+                    let next = at + step + BlockPos::Y * rise;
+                    if standable(grid, next) && !seen.contains_key(&next) {
+                        seen.insert(next, steps + 1);
+                        queue.push_back(next);
+                    }
+                }
+            }
+        }
+        None
     }
 }
