@@ -597,6 +597,41 @@ mod tests {
     }
 
     #[test]
+    fn a_route_over_scattered_steps_is_the_shortest_the_flood_finds() {
+        let mut grid = ground(0..8, 0..8);
+        let stacks = [
+            (1, 1, 2),
+            (1, 2, 1),
+            (2, 0, 1),
+            (2, 3, 1),
+            (2, 4, 1),
+            (3, 0, 1),
+            (3, 1, 2),
+            (3, 2, 2),
+            (3, 4, 1),
+            (4, 3, 2),
+            (5, 0, 1),
+            (5, 2, 2),
+            (6, 0, 1),
+            (6, 1, 2),
+        ];
+        let mut height = HashMap::new();
+        for (x, z, blocks) in stacks {
+            height.insert((x, z), blocks);
+            for y in 1..=blocks {
+                place(&mut grid, &[(x, y, z)]);
+            }
+        }
+        let on_top = |x: i32, z: i32| cell(x, 1 + height.get(&(x, z)).copied().unwrap_or(0), z);
+        let (start, goal) = (on_top(6, 2), on_top(1, 1));
+
+        let path = walk(&grid, start, goal).expect("steps of at most one block");
+
+        assert_eq!(shortest_by_breadth_first(&grid, start, goal), Some(10));
+        assert_eq!(path.len(), 10, "{path:?}");
+    }
+
+    #[test]
     fn a_route_that_climbs_late_beats_one_that_climbs_early() {
         let mut grid = ground(0..8, 0..8);
         let stacks = |x: i32, z: i32| match (x, z) {
