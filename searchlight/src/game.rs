@@ -42,8 +42,8 @@ use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
 use crate::fp_body::{
-    Drawn, FramePose, GrabOffset, HeldModels, drawn_nodes, frame_pose, magazine_place,
-    magazine_transform, rifle_transform, view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, check_magazine_place, drawn_nodes, frame_pose,
+    magazine_place, magazine_transform, rifle_transform, view_forward,
 };
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
@@ -620,7 +620,7 @@ impl HeldStage {
     /// in the off hand or nowhere.
     fn place_player_rifle(&self, frame: &FramePose, world: &mut WorldMeshes, sim: &SearchlightSim) {
         self.place_reload_rifle(
-            (&self.body.model, &self.models, &self.grab),
+            (&self.body.model, &self.models, &self.grab, &self.check_grab),
             frame,
             world,
             sim,
@@ -640,6 +640,7 @@ impl HeldStage {
                 &self.enemy_body.model,
                 &self.observer_models,
                 &self.observer_grab,
+                &self.observer_check_grab,
             ),
             frame,
             world,
@@ -651,20 +652,36 @@ impl HeldStage {
     /// worked out from `models` and `grab` for that body.
     fn place_reload_rifle(
         &self,
-        (body, models, grab): (&moho_level::Model, &HeldModels, &GrabOffset),
+        (body, models, grab, check_grab): (
+            &moho_level::Model,
+            &HeldModels,
+            &GrabOffset,
+            &GrabOffset,
+        ),
         frame: &FramePose,
         world: &mut WorldMeshes,
         sim: &SearchlightSim,
     ) {
         let rifle_root = self.place_rifle(body, frame, world, None);
-        let place = magazine_place(
-            models,
-            grab,
-            frame,
-            sim.reload_view(),
-            sim.rifle().magazine().is_some(),
-            rifle_root,
-        )
+        let holds_magazine = sim.rifle().magazine().is_some();
+        let place = match sim.check_view() {
+            Some(check) => check_magazine_place(
+                models,
+                check_grab,
+                frame,
+                Some(check),
+                holds_magazine,
+                rifle_root,
+            ),
+            None => magazine_place(
+                models,
+                grab,
+                frame,
+                sim.reload_view(),
+                holds_magazine,
+                rifle_root,
+            ),
+        }
         .expect("with_held_body checked the points the magazine is placed by");
         if let Some(root) = place {
             self.magazine.place_in(world, root, None);
@@ -717,6 +734,10 @@ struct HeldStage {
     observer_models: HeldModels,
     /// [`Self::grab`] worked out from the full body.
     observer_grab: GrabOffset,
+    /// Where the off hand holds the magazine it draws in a check.
+    check_grab: GrabOffset,
+    /// [`Self::check_grab`] worked out from the full body.
+    observer_check_grab: GrabOffset,
     /// The body's joint palette, refilled each frame.
     palette: Vec<Affine3A>,
 }
@@ -941,6 +962,10 @@ impl Stage {
             body: Arc::clone(&held.full_body),
             ..held.clone()
         };
+        let check_grab = GrabOffset::load_check(&models)
+            .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
+        let observer_check_grab = GrabOffset::load_check(&observer_models)
+            .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
         let mut next = StagedIds {
             mesh: HELD_MESH_BASE,
             texture: 0,
@@ -958,6 +983,8 @@ impl Stage {
             grab,
             observer_models,
             observer_grab,
+            check_grab,
+            observer_check_grab,
             palette: Vec::new(),
         });
     }
@@ -5496,14 +5523,14 @@ mod tests {
         game
     }
 
-    /// Ticks `game` through one magazine check up to its look and draws the frame that sees it.
+    /// Ticks `game` through one whole magazine check, so the next one can start, and draws the frame that sees it.
     fn check_the_magazine(game: &mut SearchlightGame, clock: &mut GameClock) {
         let check = SearchlightCommand {
             check: true,
             ..SearchlightCommand::default()
         };
         tick_with(game, clock, &check);
-        idle_ticks(game, clock, crate::test_support::TEST_CHECK_LOOK_TICK);
+        idle_ticks(game, clock, crate::test_support::TEST_CHECK_TICKS);
         draw_frame(game, &mut SettingsRenderer::default());
     }
 

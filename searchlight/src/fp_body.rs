@@ -363,6 +363,14 @@ pub fn grab_mark(clip: &str) -> Option<f32> {
     (clip == reload_clip(Stage::Remove)).then_some(REMOVE_GRAB)
 }
 
+/// The `draw` mark of `rifle_check`: the fraction of the clip at which the off hand takes the
+/// magazine from the well.
+const CHECK_DRAW: f32 = 0.3;
+
+/// The `reseat` mark of `rifle_check`: the fraction of the clip at which the magazine is back in
+/// the well.
+const CHECK_RESEAT: f32 = 0.7;
+
 /// The marks of the `rifle_check` clip, as fractions of it: the off hand draws the magazine from
 /// the well at `draw` and puts it back at `reseat`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -377,8 +385,8 @@ pub struct CheckMarks {
 #[must_use]
 pub fn check_marks() -> CheckMarks {
     CheckMarks {
-        draw: 0.0,
-        reseat: 0.0,
+        draw: CHECK_DRAW,
+        reseat: CHECK_RESEAT,
     }
 }
 
@@ -418,12 +426,16 @@ impl GrabOffset {
     /// # Panics
     /// When the body lacks `rifle_mag_out`; [`crate::body::check`] refuses such a body.
     pub fn load(held: &HeldModels) -> Result<Self, MissingPoint> {
-        let clip = reload_clip(Stage::Remove);
+        Self::at_mark(held, reload_clip(Stage::Remove), REMOVE_GRAB)
+    }
+
+    /// The off hand's inverse times the magazine's place in the well, in `clip` at `fraction`.
+    fn at_mark(held: &HeldModels, clip: &str, fraction: f32) -> Result<Self, MissingPoint> {
         let index = held
             .body
             .clip(clip)
             .unwrap_or_else(|| panic!("the body was checked for {clip}"));
-        let time = held.body.clips()[index].duration() * REMOVE_GRAB;
+        let time = held.body.clips()[index].duration() * fraction;
         let pose = FramePose::standing(Affine3A::IDENTITY, &held.body.pose(index, time));
         let hand = off_hand(&held.body, &pose);
         let rifle_root = rifle_transform(&held.body, &pose, &held.rifle)?;
@@ -442,7 +454,7 @@ impl GrabOffset {
     /// # Panics
     /// When the body lacks `rifle_check`; [`crate::body::check`] refuses such a body.
     pub fn load_check(held: &HeldModels) -> Result<Self, MissingPoint> {
-        Self::load(held)
+        Self::at_mark(held, crate::body::CHECK_CLIP, CHECK_DRAW)
     }
 }
 
@@ -453,13 +465,28 @@ impl GrabOffset {
 /// # Errors
 /// [`MissingPoint`] naming the point a model lacks.
 pub fn check_magazine_place(
-    _held: &HeldModels,
-    _grab: &GrabOffset,
-    _pose: &FramePose,
-    _check: Option<CheckView>,
-    _rifle_holds_magazine: bool,
-    _rifle_root: Affine3A,
+    held: &HeldModels,
+    grab: &GrabOffset,
+    pose: &FramePose,
+    check: Option<CheckView>,
+    rifle_holds_magazine: bool,
+    rifle_root: Affine3A,
 ) -> Result<Option<Affine3A>, MissingPoint> {
+    let hand_has_it = check.is_some_and(|view| {
+        let elapsed = view.elapsed as f32;
+        let ticks = view.ticks as f32;
+        elapsed >= CHECK_DRAW * ticks && elapsed < CHECK_RESEAT * ticks
+    });
+    if hand_has_it {
+        return Ok(Some(off_hand(&held.body, pose) * grab.0));
+    }
+    if rifle_holds_magazine {
+        return Ok(Some(magazine_transform(
+            rifle_root,
+            &held.rifle,
+            &held.magazine,
+        )?));
+    }
     Ok(None)
 }
 

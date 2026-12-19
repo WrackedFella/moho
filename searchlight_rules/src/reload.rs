@@ -177,15 +177,25 @@ pub struct Check {
 impl Check {
     /// A check of `ticks` ticks that looks at `look_at` of the way through.
     #[must_use]
-    pub fn start(ticks: u32, _look_at: crate::weapon::CheckLookAt) -> Self {
+    pub fn start(ticks: u32, look_at: crate::weapon::CheckLookAt) -> Self {
+        let last = ticks.max(1);
+        // `look_at` is within 0 to 1, so the product is within 0 to `ticks` and the cast is exact.
+        let rounded = (ticks as f32 * look_at.get()).round() as u32;
         Self {
             ticks,
-            look_tick: 0,
+            look_tick: rounded.clamp(1, last),
             elapsed: 0,
         }
     }
 
-    /// The tick, counted from 1 as the first one after the press, the look lands on.
+    /// The ticks the check takes.
+    #[must_use]
+    pub fn ticks(&self) -> u32 {
+        self.ticks
+    }
+
+    /// The tick, counted from 1 as the first one after the press, the look lands on: the check's
+    /// ticks times its look point, rounded, within 1 and the last tick.
     #[must_use]
     pub fn look_tick(&self) -> u32 {
         self.look_tick
@@ -197,16 +207,23 @@ impl Check {
         self.elapsed
     }
 
-    /// Runs one tick.
+    /// Runs one tick. The look lands once: on the look tick, which is also the last tick when
+    /// the check looks at its very end or takes no ticks.
     pub fn step(&mut self) -> CheckStep {
         self.elapsed = self.elapsed.saturating_add(1);
-        CheckStep::Running
+        let last = self.elapsed >= self.ticks;
+        match (self.elapsed == self.look_tick, last) {
+            (true, true) => CheckStep::LookDone,
+            (true, false) => CheckStep::Look,
+            (false, true) => CheckStep::Done,
+            (false, false) => CheckStep::Running,
+        }
     }
 
     /// Cuts the check; whether the look had already landed.
     #[must_use]
     pub fn cancel(self) -> bool {
-        false
+        self.elapsed >= self.look_tick
     }
 }
 

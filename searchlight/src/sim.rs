@@ -630,6 +630,8 @@ enum Weapon {
     /// The weapon just taken in hand is being drawn; ready when the count of ticks left runs
     /// out. Nothing fires or reloads meanwhile.
     Drawing(u32),
+    /// The player is looking the magazine over; the look reports its level once.
+    Checking(Check),
 }
 
 /// The numbers of the weapon in hand.
@@ -641,6 +643,8 @@ struct Handling {
     muzzle: MuzzleOffset,
     draw: u32,
     fire: FireBehaviour,
+    check_ticks: u32,
+    check_look_at: CheckLookAt,
 }
 
 /// Which reload is running.
@@ -1342,6 +1346,7 @@ impl SearchlightSim {
         self.sprinting = sprinting;
         if sprinting {
             self.interrupt_reload();
+            self.cancel_check();
         }
         self.advance_weapon();
         if let Some(slot) = command.switch {
@@ -1351,7 +1356,10 @@ impl SearchlightSim {
             self.dry_clicked = false;
             self.pull_trigger(command.simple);
         } else if command.fire_held
-            && matches!(self.weapon, Weapon::Ready | Weapon::Reloading { .. })
+            && matches!(
+                self.weapon,
+                Weapon::Ready | Weapon::Reloading { .. } | Weapon::Checking(_)
+            )
             && self.handling().fire == FireBehaviour::FullAuto
         {
             self.pull_trigger(command.simple);
@@ -1362,8 +1370,7 @@ impl SearchlightSim {
         // After the weapon acts, so a shot leaves in the cone the crosshair last showed.
         self.step_accuracy(dt);
         if command.check {
-            self.outbox
-                .push(Feedback::MagazineCheck(self.magazine_reading()));
+            self.begin_check();
         }
 
         self.fire_enemies(&firing, command.god_mode);
@@ -2304,6 +2311,55 @@ impl SearchlightSim {
                 self.weapon = Weapon::Ready;
                 self.outbox.push(Feedback::Drawn);
             }
+            Weapon::Checking(check) => {
+                let step = check.step();
+                if matches!(step, CheckStep::Look | CheckStep::LookDone) {
+                    self.outbox
+                        .push(Feedback::MagazineCheck(self.magazine_reading()));
+                }
+                if matches!(step, CheckStep::Done | CheckStep::LookDone) {
+                    self.weapon = Weapon::Ready;
+                }
+            }
+        }
+    }
+
+    /// Starts a magazine check from a weapon that is ready, not cooling down and not sprinting.
+    /// With no magazine in, nothing plays and the reading, none, comes at once.
+    fn begin_check(&mut self) {
+        if !matches!(self.weapon, Weapon::Ready) || self.cooldown > 0 || self.sprinting {
+            return;
+        }
+        if self.loadout.held_weapon().magazine().is_none() {
+            self.outbox
+                .push(Feedback::MagazineCheck(self.magazine_reading()));
+            return;
+        }
+        let handling = self.handling();
+        self.weapon = Weapon::Checking(Check::start(handling.check_ticks, handling.check_look_at));
+        if let (Some(ticks), Some(body)) =
+            (NonZeroU32::new(handling.check_ticks), &mut self.held_body)
+        {
+            crate::fp_body::play_upper_body_action(
+                &body.model,
+                &mut body.animator,
+                crate::body::CHECK_CLIP,
+                ticks,
+            );
+        }
+    }
+
+    /// Cuts the magazine check under way, if any, and drops its clip. A look that already
+    /// landed stays reported.
+    fn cancel_check(&mut self) {
+        if !matches!(self.weapon, Weapon::Checking(_)) {
+            return;
+        }
+        if let Weapon::Checking(check) = std::mem::replace(&mut self.weapon, Weapon::Ready) {
+            tracing::debug!(looked = check.cancel(), "the magazine check was cut");
+        }
+        if let Some(body) = &mut self.held_body {
+            body.animator.cancel_action();
         }
     }
 
@@ -2313,7 +2369,7 @@ impl SearchlightSim {
             return;
         }
         match self.weapon {
-            Weapon::Ready => {}
+            Weapon::Ready | Weapon::Checking(_) => {}
             Weapon::Reloading { .. } if self.loadout.held_weapon().is_chambered() => {}
             _ => return,
         }
@@ -2329,6 +2385,7 @@ impl SearchlightSim {
             return;
         }
         self.interrupt_reload();
+        self.cancel_check();
         match self.loadout.fire() {
             Shot::Dry => {
                 if !self.dry_clicked {
@@ -2632,6 +2689,7 @@ impl SearchlightSim {
     /// Starts a reload of `plan`: its first stage begins this tick, and a stage of no ticks is
     /// done in the same tick.
     fn start_reload(&mut self, plan: ReloadPlan, kind: ReloadKind) {
+        self.cancel_check();
         let stages = self.handling().stages;
         self.weapon = Weapon::Reloading {
             reload: Reload::start(plan, stages),
@@ -2747,7 +2805,19 @@ impl SearchlightSim {
                 elapsed: reload.elapsed(),
                 ticks: reload.stage_ticks(),
             }),
-            Weapon::Ready | Weapon::Drawing(_) => None,
+            Weapon::Ready | Weapon::Drawing(_) | Weapon::Checking(_) => None,
+        }
+    }
+
+    /// The magazine check under way as a frame draws it, or `None` when none runs.
+    #[must_use]
+    pub fn check_view(&self) -> Option<crate::fp_body::CheckView> {
+        match &self.weapon {
+            Weapon::Checking(check) => Some(crate::fp_body::CheckView {
+                elapsed: check.elapsed(),
+                ticks: check.ticks(),
+            }),
+            Weapon::Ready | Weapon::Drawing(_) | Weapon::Reloading { .. } => None,
         }
     }
 
@@ -2782,6 +2852,8 @@ impl SearchlightSim {
                 muzzle: def.muzzle,
                 draw: def.draw_ticks,
                 fire: def.fire,
+                check_ticks: def.check_ticks,
+                check_look_at: def.check_look_at,
             },
             None => Handling {
                 cooldown: self.cooldown_ticks,
@@ -2794,6 +2866,8 @@ impl SearchlightSim {
                 muzzle: config.muzzle,
                 draw: 0,
                 fire: FireBehaviour::SemiAuto,
+                check_ticks: config.check_ticks,
+                check_look_at: config.check_look_at,
             },
         }
     }
@@ -2806,6 +2880,7 @@ impl SearchlightSim {
             return;
         }
         self.interrupt_reload();
+        self.cancel_check();
         self.cooldown = 0;
         match self.handling().draw {
             0 => {

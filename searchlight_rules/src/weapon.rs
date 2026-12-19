@@ -72,7 +72,11 @@ impl TryFrom<f32> for CheckLookAt {
     type Error = CheckLookAtError;
 
     fn try_from(fraction: f32) -> Result<Self, Self::Error> {
-        Ok(Self(fraction))
+        if fraction.is_finite() && (0.0..=1.0).contains(&fraction) {
+            Ok(Self(fraction))
+        } else {
+            Err(CheckLookAtError::OutOfRange(fraction))
+        }
     }
 }
 
