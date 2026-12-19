@@ -231,12 +231,12 @@ mod tests {
 
     use super::super::fixtures::{
         CELL, COLOR, FOCUS, LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, TOP, acting,
-        action_picked, box_of, boxes, caption_part, cell_of, find, gcell, grid_list, in_slot,
-        is_shown, list, lists_of, load, marked, marked_cells, marker, on_grid, over_cell,
-        placements, placing_stack, press, rect, row, row_y, rows_named, slot_part, slots_list,
-        stack_of, unload, y_of,
+        action_picked, box_of, boxes, caption_part, cell_of, find, focused_cells, gcell, grid_list,
+        in_slot, is_shown, list, lists_of, load, marked, marked_cells, marker, on_grid, over_cell,
+        placements, placing_stack, press, presses, rect, row, row_y, rows_named, slot_part,
+        slots_list, stack_of, unload, y_of,
     };
-    use super::super::{ListId, ListRow, Place, SlotId};
+    use super::super::{ItemLists, ListId, ListRow, Place, SlotId};
     use crate::menu::MenuStack;
     use crate::text::Anchor;
 
@@ -951,6 +951,111 @@ mod tests {
             "with no skin the caption is today's text colour"
         );
         assert_eq!(skinned_caption.text_color, caption, "the SlotCaption role");
+    }
+
+    #[test]
+    fn a_slots_list_of_only_captions_draws_them_and_survives_input() {
+        let only_captions = || {
+            lists_of(vec![slots_list(
+                1,
+                "Gear",
+                vec![caption_part("Magazines", (0, 0), (1, 1))],
+                vec![in_slot("Orphan", 1, 1)],
+            )])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(only_captions());
+        let point = [SIZE[0] / 2.0, TOP + CELL / 2.0];
+
+        for key in [
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::Enter,
+            Key::Space,
+            Key::Escape,
+        ] {
+            press(&mut stack, key);
+        }
+        stack.hover(point, SIZE);
+        stack.click(point, SIZE, false);
+        stack.left_release(point, SIZE);
+        stack.click(point, SIZE, true);
+        stack.right_click(point, SIZE);
+        stack.set_lists(only_captions());
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(boxes(&stack, SIZE).len(), 1);
+        assert_eq!(cell_of(&stack, "Magazines").width, 0.0);
+        assert_eq!(focused_cells(&stack), Vec::<String>::new());
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    /// A caption first, then three one-cell slots on the row below it.
+    fn captioned_row(parts_before: Vec<PanelPart>) -> ItemLists<u32> {
+        let mut parts = parts_before;
+        parts.extend([
+            slot_part(1, (0, 1), (1, 1), "One (empty)"),
+            slot_part(2, (1, 1), (1, 1), "Two (empty)"),
+            slot_part(3, (2, 1), (1, 1), "Three (empty)"),
+        ]);
+        lists_of(vec![slots_list(1, "Gear", parts, vec![])])
+    }
+
+    #[test]
+    fn a_caption_before_the_focused_slot_leaves_focus_and_stroke_on_that_slot() {
+        let mut stack = MenuStack::new();
+        stack.push_lists(captioned_row(vec![caption_part(
+            "Magazines",
+            (0, 0),
+            (3, 1),
+        )]));
+        let caption = [9, 8, 7, 255];
+        stack.palette_mut().set(PaintRole::SlotCaption, caption);
+
+        press(&mut stack, Key::ArrowRight);
+        let drawn: Vec<_> = stack
+            .cells(SIZE)
+            .into_iter()
+            .map(|cell| (cell.label.unwrap_or_default(), cell.color, cell.width))
+            .collect();
+
+        assert_eq!(
+            drawn,
+            [
+                ("Magazines".to_owned(), caption, 0.0),
+                ("One (empty)".to_owned(), COLOR, STROKE),
+                ("Two (empty)".to_owned(), FOCUS, FOCUS_STROKE),
+                ("Three (empty)".to_owned(), COLOR, STROKE),
+            ]
+        );
+    }
+
+    #[test]
+    fn set_lists_inserting_a_caption_before_the_focused_slot_keeps_that_slot_focused() {
+        let mut stack = MenuStack::new();
+        stack.push_lists(captioned_row(vec![]));
+        presses(&mut stack, Key::ArrowRight, 2);
+        let before = focused_cells(&stack);
+
+        stack.set_lists(captioned_row(vec![caption_part(
+            "Magazines",
+            (0, 0),
+            (3, 1),
+        )]));
+        let with_caption = focused_cells(&stack);
+        stack.set_lists(captioned_row(vec![]));
+        let without = focused_cells(&stack);
+
+        assert_eq!(before, ["Three (empty)"]);
+        assert_eq!(
+            with_caption,
+            ["Three (empty)"],
+            "the focus counts slots, not parts"
+        );
+        assert_eq!(without, ["Three (empty)"]);
     }
 
     #[test]

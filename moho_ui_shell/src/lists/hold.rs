@@ -1829,4 +1829,43 @@ mod tests {
             "a caption is a gap: no move, and the item stays held"
         );
     }
+
+    #[test]
+    fn a_caption_drawn_over_a_slot_does_not_take_the_click_or_the_drag_release() {
+        let covered = || {
+            let mut parts = gear_parts();
+            parts.push(caption_part("Armor notes", (1, 1), (1, 1)));
+            stack_of(vec![
+                grid_list(
+                    10,
+                    "Inventory",
+                    8,
+                    vec![
+                        on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+                        on_grid("Medkit", 2, gcell(4, 0, 1, 1)),
+                    ],
+                ),
+                slots_list(40, "Gear", parts, vec![in_slot("Vest", 10, 3)]),
+            ])
+        };
+        let mut clicked = covered();
+        let mut dragged = covered();
+        let mut picked = covered();
+
+        clicked.click(over_medkit(), SIZE, false);
+        clicked.click(over_slot(1, 1), SIZE, false);
+        dragged.click(over_medkit(), SIZE, false);
+        dragged.hover(over_slot(1, 1), SIZE);
+        dragged.left_release(over_slot(1, 1), SIZE);
+        picked.click(over_slot(1, 1), SIZE, false);
+
+        let to_armor = [(2, ListId(10), ListId(40), Some(Place::Slot(SlotId(3))))];
+        assert_eq!(placements(&mut clicked), to_armor, "click");
+        assert_eq!(placements(&mut dragged), to_armor, "drag release");
+        assert_eq!(
+            marked_cells(&picked),
+            ["» Vest"],
+            "a click picks up the vest"
+        );
+    }
 }
