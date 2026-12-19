@@ -212,12 +212,13 @@ mod tests {
 
     use super::super::fixtures::{
         CELL, COLOR, FOCUS, LOAD, LOAD_LABEL, Moved, PICKING_LOAD_FROM_MAGAZINE, SIZE, TOP, UNLOAD,
-        acting, action_picked, backpack, bandage, box_of, boxes, cell_of, corner_text, find,
-        focused, focused_cells, focused_labels, gcell, gear_parts, gear_stack, gear_stack_with,
-        grid_list, in_slot, is_shown, list, lists_of, load, magazine, marked, marked_cells, marker,
-        marker_box, moves, on_grid, over, over_cell, over_in, over_slot, placements, placing_stack,
-        pos, press, presses, rb_stack, rect, rig, row, row_y, rows_named, slot_part, slots_list,
-        stack_of, unload, with_back, with_corners, y_of,
+        acting, action_picked, backpack, bandage, box_of, boxes, caption_part,
+        captioned_gear_stack, cell_of, corner_text, find, focused, focused_cells, focused_labels,
+        gcell, gear_parts, gear_stack, gear_stack_with, grid_list, in_slot, is_shown, list,
+        lists_of, load, magazine, marked, marked_cells, marker, marker_box, moves, on_grid, over,
+        over_cell, over_in, over_slot, placements, placing_stack, pos, press, presses, rb_stack,
+        rect, rig, row, row_y, rows_named, slot_part, slots_list, stack_of, unload, with_back,
+        with_corners, y_of,
     };
     use super::super::{
         CellPaint, Corners, ItemList, ItemLists, ListId, ListRow, PanelPart, SlotId,
@@ -1718,10 +1719,7 @@ mod tests {
         let without_armor = || {
             let parts: Vec<PanelPart> = gear_parts()
                 .into_iter()
-                .filter(|part| {
-                    let PanelPart::Slot(place) = part;
-                    place.id != SlotId(3)
-                })
+                .filter(|part| !matches!(part, PanelPart::Slot(place) if place.id == SlotId(3)))
                 .collect();
             lists_of(vec![
                 grid_list(
@@ -1757,6 +1755,78 @@ mod tests {
             placements(&mut by_enter),
             [(10, ListId(40), ListId(40), Some(Place::Slot(SlotId(4))))],
             "Enter names the item and the slot the clamped focus is on"
+        );
+    }
+
+    #[test]
+    fn down_from_armor_passes_the_caption_to_mag_1() {
+        // One cell across at 48 points, centred: left edge 616.
+        let mut stack = stack_of(vec![slots_list(
+            1,
+            "Gear",
+            vec![
+                slot_part(3, (0, 0), (1, 1), "Armor (empty)"),
+                caption_part("Magazines", (0, 1), (1, 1)),
+                slot_part(6, (0, 2), (1, 1), "Mag 1 (empty)"),
+            ],
+            vec![],
+        )]);
+        let start = focused_cells(&stack);
+
+        press(&mut stack, Key::ArrowDown);
+        let after_down = focused_cells(&stack);
+        stack.hover(over_cell(616.0, CELL, 0, 0), SIZE);
+        let over_armor = focused_cells(&stack);
+        stack.hover(over_cell(616.0, CELL, 0, 1), SIZE);
+        let over_the_caption = focused_cells(&stack);
+        stack.hover(over_cell(616.0, CELL, 0, 2), SIZE);
+        let over_mag_1 = focused_cells(&stack);
+        stack.hover(over_cell(616.0, CELL, 0, 1), SIZE);
+        press(&mut stack, Key::ArrowUp);
+        let after_up = focused_cells(&stack);
+
+        assert_eq!(start, ["Armor (empty)"]);
+        assert_eq!(after_down, ["Mag 1 (empty)"], "Down passes the caption");
+        assert_eq!(over_armor, ["Armor (empty)"], "the hover reaches the slots");
+        assert_eq!(
+            over_the_caption,
+            ["Armor (empty)"],
+            "hovering the caption keeps the focus"
+        );
+        assert_eq!(over_mag_1, ["Mag 1 (empty)"]);
+        assert_eq!(after_up, ["Armor (empty)"], "Up passes it back");
+    }
+
+    #[test]
+    fn a_drag_released_over_a_caption_lets_go_and_sends_nothing() {
+        let mut stack = captioned_gear_stack();
+
+        stack.click(over_medkit(), SIZE, false);
+        let held = marked_cells(&stack);
+        stack.hover(over_slot(0, 0), SIZE);
+        stack.left_release(over_slot(0, 0), SIZE);
+        let after = (placements(&mut stack), marked_cells(&stack));
+
+        assert_eq!(held, ["» Medkit"]);
+        assert_eq!(
+            after,
+            (vec![], vec![]),
+            "the drag is cancelled as over empty space"
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_caption_while_holding_keeps_the_hold() {
+        let mut stack = captioned_gear_stack();
+
+        stack.click(over_medkit(), SIZE, false);
+        stack.click(over_slot(0, 0), SIZE, false);
+        let after = (placements(&mut stack), marked_cells(&stack));
+
+        assert_eq!(
+            after,
+            (vec![], vec!["» Medkit".to_owned()]),
+            "a caption is a gap: no move, and the item stays held"
         );
     }
 }

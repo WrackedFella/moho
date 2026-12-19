@@ -2,9 +2,9 @@ use moho_input::bindings::Input;
 use moho_input::key::Key;
 
 use super::{
-    ActionTarget, Anchor, CellPaint, CornerText, Corners, GridCell, GridPos, ItemList, ItemLists,
-    ListId, ListLayout, ListRow, PaintRole, PanelPart, Place, Rect, RowAction, RowRef, ScreenText,
-    SlotId, SlotPlace, Tooltip,
+    ActionTarget, Anchor, Caption, CellPaint, CornerText, Corners, GridCell, GridPos, ItemList,
+    ItemLists, ListId, ListLayout, ListRow, PaintRole, PanelPart, Place, Rect, RowAction, RowRef,
+    ScreenText, SlotId, SlotPlace, Tooltip,
 };
 use crate::menu::{MenuEvent, MenuStack};
 
@@ -425,6 +425,17 @@ pub(super) fn slot_part(
     })
 }
 
+pub(super) fn caption_part(
+    text: &str,
+    (column, row): (u16, u16),
+    (width, height): (u16, u16),
+) -> PanelPart {
+    PanelPart::Caption(Caption {
+        text: text.to_owned(),
+        cell: gcell(column, row, width, height),
+    })
+}
+
 pub(super) fn slots_list(
     id: u32,
     title: &str,
@@ -475,6 +486,25 @@ pub(super) fn gear_stack_with(rows: Vec<ListRow<u32>>) -> MenuStack<u32> {
             ],
         ),
         slots_list(40, "Gear", gear_parts(), rows),
+    ])
+}
+
+/// The gear screen with the caption "Magazines" over the cross's top-left corner (cell 0, 0), a
+/// gap between slots, and a vest in the Armor slot.
+pub(super) fn captioned_gear_stack() -> MenuStack<u32> {
+    let mut parts = gear_parts();
+    parts.push(caption_part("Magazines", (0, 0), (1, 1)));
+    stack_of(vec![
+        grid_list(
+            10,
+            "Inventory",
+            8,
+            vec![
+                on_grid("Rifle", 1, gcell(0, 0, 4, 1)),
+                on_grid("Medkit", 2, gcell(4, 0, 1, 1)),
+            ],
+        ),
+        slots_list(40, "Gear", parts, vec![in_slot("Vest", 10, 3)]),
     ])
 }
 

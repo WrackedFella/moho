@@ -55,7 +55,7 @@ impl<A> OpenLists<A> {
                 Some((at, was)) => {
                     let before = &old_views[at];
                     let places = if list.layout.is_slots() {
-                        list.layout.slots().len()
+                        list.layout.slots().count()
                     } else {
                         list.rows.len()
                     };
