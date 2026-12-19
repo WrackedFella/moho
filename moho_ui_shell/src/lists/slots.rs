@@ -23,13 +23,12 @@ pub(crate) fn extent<'a>(cells: impl IntoIterator<Item = &'a GridCell>) -> (u32,
 /// The index of the slot under `point`, measured in cells from the panel's top left: the last of
 /// the boxes holding it, the one drawn on top. Edges are outside. A size of 0 counts as 1.
 pub(crate) fn slot_under<'a>(
-    cells: impl DoubleEndedIterator<Item = &'a GridCell> + ExactSizeIterator,
+    cells: impl Iterator<Item = &'a GridCell>,
     point: [f32; 2],
 ) -> Option<usize> {
     cells
         .enumerate()
-        .rev()
-        .find(|(_, cell)| {
+        .filter(|(_, cell)| {
             let (width, height) = grid::size_of(cell);
             let (left, top) = (f32::from(cell.at.column), f32::from(cell.at.row));
             point[0] > left
@@ -38,6 +37,7 @@ pub(crate) fn slot_under<'a>(
                 && point[1] < top + height as f32
         })
         .map(|(at, _)| at)
+        .last()
 }
 
 /// The index, among `cells`, of the slot nearest the one at `focus` in `direction`, as
@@ -63,7 +63,7 @@ mod tests {
     use proptest::prelude::{Strategy, prop, prop_assert, prop_assert_eq, proptest};
 
     use super::*;
-    use crate::lists::GridPos;
+    use crate::lists::{Caption, GridPos, ListLayout, PanelPart, SlotId, SlotPlace};
 
     fn cell(column: u16, row: u16, width: u16, height: u16) -> GridCell {
         GridCell {
@@ -115,6 +115,59 @@ mod tests {
         assert_eq!(extent(&gear), (4, 2));
         assert_eq!(extent(&zero_sized), (3, 4), "a size of 0 counts as 1");
         assert_eq!(extent(&none), (1, 1));
+    }
+
+    #[test]
+    fn a_caption_above_the_top_slot_counts_in_the_extent() {
+        let slot_parts = vec![
+            PanelPart::Slot(SlotPlace {
+                id: SlotId(1),
+                cell: cell(0, 1, 1, 1),
+                empty: String::new(),
+            }),
+            PanelPart::Slot(SlotPlace {
+                id: SlotId(2),
+                cell: cell(1, 1, 1, 1),
+                empty: String::new(),
+            }),
+        ];
+        let mut captioned = slot_parts.clone();
+        captioned.insert(
+            0,
+            PanelPart::Caption(Caption {
+                text: "Magazines".to_owned(),
+                cell: cell(0, 0, 3, 2),
+            }),
+        );
+        let panel = |parts: Vec<PanelPart>| ListLayout::Slots { parts };
+
+        assert_eq!(panel(slot_parts).panel_size(), Some((2, 2)));
+        assert_eq!(
+            panel(captioned).panel_size(),
+            Some((3, 2)),
+            "the caption widens the panel past its slots"
+        );
+    }
+
+    #[test]
+    fn a_caption_below_the_last_slot_counts_in_the_height_of_the_extent() {
+        let parts = vec![
+            PanelPart::Caption(Caption {
+                text: "Magazines".to_owned(),
+                cell: cell(0, 0, 2, 1),
+            }),
+            PanelPart::Slot(SlotPlace {
+                id: SlotId(1),
+                cell: cell(0, 1, 2, 1),
+                empty: String::new(),
+            }),
+            PanelPart::Caption(Caption {
+                text: "Spare".to_owned(),
+                cell: cell(0, 2, 1, 2),
+            }),
+        ];
+
+        assert_eq!(ListLayout::Slots { parts }.panel_size(), Some((2, 4)));
     }
 
     #[test]

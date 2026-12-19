@@ -33,6 +33,8 @@ pub enum PaintRole {
     SlotFocused,
     /// The text of an empty slot.
     SlotEmptyText,
+    /// A slots panel's caption.
+    SlotCaption,
     /// The panel behind a tooltip.
     TooltipPanel,
     /// A tooltip's text.
@@ -45,9 +47,12 @@ impl PaintRole {
     /// The flat look, straight-alpha sRGBA like `ScreenText::color`.
     pub const fn default_color(self) -> [u8; 4] {
         match self {
-            Self::Text | Self::Cell | Self::KeyBarEntry | Self::Slot | Self::TooltipText => {
-                [220, 220, 220, 255]
-            }
+            Self::Text
+            | Self::Cell
+            | Self::KeyBarEntry
+            | Self::Slot
+            | Self::SlotCaption
+            | Self::TooltipText => [220, 220, 220, 255],
             Self::TextFocused | Self::CellFocused | Self::SlotFocused | Self::TooltipCaption => {
                 [255, 220, 80, 255]
             }
