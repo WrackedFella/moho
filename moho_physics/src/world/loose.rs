@@ -312,9 +312,10 @@ impl PhysicsWorld {
             let Some(radius) = loose.roll_radius else {
                 continue;
             };
-            let Some(body) = self.rigid_body_set.get(loose.body) else {
-                continue;
-            };
+            let body = self
+                .rigid_body_set
+                .get(loose.body)
+                .expect("a loose entry always has its body");
             if body.is_sleeping() {
                 continue;
             }
@@ -324,10 +325,12 @@ impl PhysicsWorld {
             }
 
             let (linear, angular) = braked_velocities(body, up, pull, radius);
-            if let Some(body) = self.rigid_body_set.get_mut(loose.body) {
-                body.set_linvel(linear, false);
-                body.set_angvel(angular, false);
-            }
+            let body = self
+                .rigid_body_set
+                .get_mut(loose.body)
+                .expect("a loose entry always has its body");
+            body.set_linvel(linear, false);
+            body.set_angvel(angular, false);
         }
     }
 
@@ -1523,6 +1526,44 @@ mod tests {
         assert!(
             speed >= speed_at_switch - 0.1 && speed > 1.0,
             "speed {speed} after the switch, {speed_at_switch} at it"
+        );
+    }
+
+    #[test]
+    fn braking_cuts_only_the_rolling_components() {
+        let mut world = PhysicsWorld::new();
+        let id = world.spawn_loose(&LooseSpawn {
+            rotation: Quat::from_rotation_z(0.5) * Quat::from_rotation_x(0.3),
+            linear_velocity: Vec3::new(1.0, 2.0, 0.5),
+            angular_velocity: Vec3::new(0.3, 4.0, -0.2),
+            ..LooseSpawn::new(capsule(), MASS)
+        });
+        let body = &world.rigid_body_set[world.loose[&id].body];
+        let (up, pull) = (Vec3::Y, 0.01);
+        let axis = body.rotation() * Vec3::Y;
+        let along = axis.cross(up).normalize();
+
+        let (linear, angular) = braked_velocities(body, up, pull, CAPSULE_RADIUS);
+
+        assert!(
+            (linear.dot(up) - body.linvel().dot(up)).abs() <= 1e-6,
+            "the vertical velocity is untouched, {linear}"
+        );
+        let cut_along = body.linvel().dot(along).abs() - linear.dot(along).abs();
+        assert!(
+            (cut_along - pull).abs() <= 1e-6,
+            "travel across the axis is cut by exactly the pull, {cut_along}"
+        );
+        let cut_spin = body.angvel().dot(axis).abs() - angular.dot(axis).abs();
+        assert!(
+            (cut_spin - pull / CAPSULE_RADIUS).abs() <= 1e-5,
+            "spin about the axis is cut by pull over radius, {cut_spin}"
+        );
+        let across = linear - along * linear.dot(along) - up * linear.dot(up);
+        let before = body.linvel() - along * body.linvel().dot(along) - up * body.linvel().dot(up);
+        assert!(
+            (across - before).length() <= 1e-6,
+            "travel along the axis is untouched, {across} against {before}"
         );
     }
 
