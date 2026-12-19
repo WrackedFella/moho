@@ -140,7 +140,7 @@ enum Effect {
 
 impl Effect {
     fn is_fixed_lifetime(&self) -> bool {
-        !matches!(self, Self::Streak(_))
+        matches!(self, Self::Flash(_) | Self::Mark(_))
     }
 
     fn age(&mut self, dt: Duration) {
@@ -263,12 +263,12 @@ impl Effects {
     /// Store a fixed-lifetime effect, first dropping the oldest one if the cap is reached.
     fn spawn_fixed(&mut self, effect: Effect) {
         if self.store.len() >= self.cap {
-            let oldest = self
+            let Some(oldest) = self
                 .store
                 .iter()
                 .find(|(_, e)| e.is_fixed_lifetime())
-                .map(|(handle, _)| *handle);
-            let Some(oldest) = oldest else {
+                .map(|(handle, _)| *handle)
+            else {
                 return;
             };
             self.store.remove(&oldest);
@@ -299,10 +299,10 @@ impl Effects {
     /// Age every effect by the frame time, start the fade of any streak past its
     /// `max_age` and drop the finished and expired ones.
     pub fn advance(&mut self, dt: Duration) {
-        for effect in self.store.values_mut() {
+        self.store.retain(|_, effect| {
             effect.age(dt);
-        }
-        self.store.retain(|_, effect| !effect.expired());
+            !effect.expired()
+        });
     }
 
     /// Cap new effects for `quality` (0 off to 4 ultra; higher clamps). Lowering keeps
@@ -451,21 +451,15 @@ fn mark_transform(at: Vec3, normal: Vec3, roll: f32, size: f32) -> Option<Affine
 
 /// A kite from the tail at the origin to the head at x = 1, counter-clockwise seen from +Z.
 fn streak_mesh() -> WorldMesh {
-    WorldMesh::new(
+    flat_mesh(
         vec![
             [0.0, 0.0, 0.0],
             [0.8, -0.5, 0.0],
             [1.0, 0.0, 0.0],
             [0.8, 0.5, 0.0],
         ],
-        vec![[0.0, 0.0, 1.0]; 4],
-        vec![1.0; 4],
-        vec![[1.0; 3]; 4],
-        vec![1.0; 4],
-        vec![0; 4],
         vec![0, 1, 2, 0, 2, 3],
     )
-    .expect("the kite's channels are all four vertices long and its indices are in range")
 }
 
 /// Where a streak from `head - dir * length` to `head` is drawn so that it faces `eye`.
