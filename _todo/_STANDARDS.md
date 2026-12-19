@@ -42,7 +42,10 @@ the only record of item state. Nothing in the repository mirrors them.
   Gate class, Agent-eligible and Priority come from the card: an issue body may start
   with `<!-- board: gate=domain; eligible=yes; priority=P2 -->`, which the Board sync
   workflow applies when the issue is opened or its body edited
-  (Agent-eligible stays the approver's decision, recorded in the card). Parent and
+  (Agent-eligible stays the approver's decision, recorded in the card). A move or split card that adds no behaviour carries `kind=refactor` in the header
+  (`<!-- board: gate=glue; eligible=yes; kind=refactor -->`); only a human adds it, at card review,
+  never the Tech Lead, refine or the implementing run. Such a card's PR changes no test's meaning
+  (devflow orchestrate's *Refactor items*). Parent and
   milestone label are set at filing over REST. A cloud thread does not touch the board
   itself, and an item in the wrong state is a workflow bug to report. Local sessions may
   still use devflow's `scripts/board`.
