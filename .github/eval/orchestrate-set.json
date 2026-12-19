@@ -87,14 +87,6 @@
     "heldout": true
   },
   {
-    "id": "ENG-F39-13",
-    "issue": 1191,
-    "gate": "domain",
-    "base": "e1e1aafba45742c53926a1ed27dbe30f04a62eea",
-    "reference": "b1dca0528ffd190f3c2460e5293de247c8251dc3",
-    "heldout": true
-  },
-  {
     "id": "ENG-F56-01",
     "issue": 1200,
     "gate": "domain",

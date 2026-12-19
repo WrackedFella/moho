@@ -139,6 +139,28 @@ jobs:
             --append-system-prompt "This is a headless run that ends when you stop. Never end your turn with a status message."
             --allowedTools "Bash(git:*),Bash(just:*),Bash(cargo:*),Bash(gh pr:*),Bash(gh issue view:*),Bash(gh api:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(rg:*),Bash(grep:*),Edit,Write"
             --disallowedTools "Bash(git push --force:*),Bash(git push -f:*),Bash(git push --force-with-lease:*),Bash(git push origin --force:*),Bash(git push origin -f:*),Bash(git rebase:*),Bash(git commit --amend:*),Bash(gh pr merge:*)"
+      # One RUN-RECORD line per run, so the cost report covers this job too. The script comes
+      # from the default branch (a PR branch may predate it); the execution log is not
+      # uploaded: the repository is public and artifacts are not secret-masked.
+      - name: Run record
+        if: always() && steps.claude.outputs.execution_file != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB: conflict
+          PR: ${{ needs.find.outputs.pr }}
+          HEAD_SHA: ${{ steps.pr.outputs.sha }}
+        run: |
+          {
+            d="$RUNNER_TEMP/run-record"; mkdir -p "$d"
+            for f in run-record.sh review-usage.sh; do
+              gh api "repos/$GITHUB_REPOSITORY/contents/scripts/$f?ref=$DEFAULT_BRANCH" -H "Accept: application/vnd.github.raw" > "$d/$f"
+            done
+            chmod +x "$d"/*.sh
+            "$d/run-record.sh" emit
+          } || echo "::warning::run record failed"
       # A new head gets a fresh review (reviews are pinned to the reviewed SHA); no new head
       # means the run stopped on a conflict that needs a person.
       - name: Review again or hand over

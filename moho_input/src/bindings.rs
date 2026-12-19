@@ -210,9 +210,35 @@ pub const DEFAULT_HOLD_TICKS: u32 = 18;
 /// the game overrides it.
 pub const DEFAULT_DOUBLE_TICKS: u32 = 15;
 
+/// The states a game's actions act in; exactly one is live at a time.
+pub trait ActionState: Copy + Eq + Debug + 'static {
+    /// Every state; the first is the one an `ActionMap` starts in. Never empty.
+    const ALL: &'static [Self];
+}
+
+/// A game with one state: every action is always live.
+impl ActionState for () {
+    const ALL: &'static [Self] = &[()];
+}
+
+/// Whether `a` and `b` share a state, so one input bound to both would clash.
+///
+/// The rule `ActionMap` resolves by; a game's conflict check asks this instead of copying it.
+pub fn live_together<A: Action>(a: A, b: A) -> bool {
+    a.states().iter().any(|state| b.states().contains(state))
+}
+
 /// A game's action enum: stable names and default bindings, as data.
 pub trait Action: Copy + Eq + Hash + Debug + 'static {
+    /// The game's states; `()` for a game whose actions are always live.
+    type State: ActionState;
+
     const ALL: &'static [Self];
+
+    /// The states this action acts in; every state unless the game narrows it.
+    fn states(self) -> &'static [Self::State] {
+        <Self::State as ActionState>::ALL
+    }
 
     /// Stable id used as the persisted key; never renamed once shipped. Lowercase
     /// `snake_case`: the INI reader lowercases keys, so other ids would not load back.
@@ -475,6 +501,8 @@ mod tests {
     }
 
     impl Action for TestAction {
+        type State = ();
+
         const ALL: &'static [Self] = &[TestAction::MoveForward, TestAction::Jump];
 
         fn name(self) -> &'static str {
@@ -1052,6 +1080,8 @@ mod tests {
         }
 
         impl Action for PlainAction {
+            type State = ();
+
             const ALL: &'static [Self] = &[PlainAction::Fire, PlainAction::Reload];
 
             fn name(self) -> &'static str {
@@ -1396,5 +1426,107 @@ mod tests {
             );
             assert_defaults_except(&bindings, &[]);
         }
+    }
+
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    enum Screen {
+        Playing,
+        Container,
+    }
+
+    impl ActionState for Screen {
+        const ALL: &'static [Self] = &[Screen::Playing, Screen::Container];
+    }
+
+    /// Reload in Playing, `LootAll` in Container, Lean in Playing, Inventory in both.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    enum Staged {
+        Reload,
+        LootAll,
+        Lean,
+        Inventory,
+    }
+
+    impl Action for Staged {
+        type State = Screen;
+
+        const ALL: &'static [Self] = &[
+            Staged::Reload,
+            Staged::LootAll,
+            Staged::Lean,
+            Staged::Inventory,
+        ];
+
+        fn name(self) -> &'static str {
+            match self {
+                Staged::Reload => "reload",
+                Staged::LootAll => "loot_all",
+                Staged::Lean => "lean",
+                Staged::Inventory => "inventory",
+            }
+        }
+
+        fn default_bindings(self) -> &'static [Binding] {
+            match self {
+                Staged::Reload | Staged::LootAll | Staged::Lean => {
+                    const { &[Binding::key(Key::R)] }
+                }
+                Staged::Inventory => const { &[Binding::key(Key::Tab)] },
+            }
+        }
+
+        fn states(self) -> &'static [Screen] {
+            match self {
+                Staged::Reload | Staged::Lean => &[Screen::Playing],
+                Staged::LootAll => &[Screen::Container],
+                Staged::Inventory => &[Screen::Playing, Screen::Container],
+            }
+        }
+    }
+
+    #[test]
+    fn live_together_only_where_states_overlap() {
+        let cases = [
+            (Staged::Reload, Staged::LootAll, false),
+            (Staged::Reload, Staged::Lean, true),
+            (Staged::Inventory, Staged::LootAll, true),
+            (Staged::Inventory, Staged::Reload, true),
+            (Staged::Lean, Staged::LootAll, false),
+        ];
+
+        for (a, b, together) in cases {
+            assert_eq!(live_together(a, b), together, "{a:?} {b:?}");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn live_together_is_symmetric(
+            a in 0..Staged::ALL.len(),
+            b in 0..Staged::ALL.len(),
+        ) {
+            let (a, b) = (Staged::ALL[a], Staged::ALL[b]);
+
+            proptest::prop_assert_eq!(live_together(a, b), live_together(b, a));
+        }
+    }
+
+    #[test]
+    fn a_section_saved_before_states_loads_unchanged() {
+        let saved = section(&[
+            ("reload", "F, Hold G"),
+            ("loot_all", "Ctrl+R"),
+            ("lean", "Q"),
+            ("inventory", "Double Tab"),
+        ]);
+
+        let (bindings, warnings) = ActionBindings::<Staged>::load(&saved);
+
+        assert_eq!(warnings, vec![]);
+        assert_eq!(
+            bindings.get(Staged::Reload),
+            [Binding::key(Key::F), Binding::key(Key::G).held()]
+        );
+        assert_eq!(bindings.to_section(), saved);
     }
 }

@@ -16,6 +16,8 @@ enum Shooter {
 }
 
 impl Action for Shooter {
+    type State = ();
+
     const ALL: &'static [Self] = &[
         Shooter::Check,
         Shooter::Fire,

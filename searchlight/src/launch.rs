@@ -120,7 +120,8 @@ pub fn load_start_kit_with_gives(
 }
 
 /// The player's body, the rifle and its magazine, each from the highest asset folder holding it,
-/// loaded once. The body is checked against `eye_height` as [`crate::body::check`] does.
+/// loaded once. The body is checked against `eye_height` as [`crate::body::check`] does, and the
+/// stride speeds it measured come back with the models.
 ///
 /// # Errors
 /// The failure of the body check, naming the file; of resolving or loading the rifle or the
@@ -130,8 +131,8 @@ pub fn load_start_kit_with_gives(
 pub fn load_held_models(
     assets: &AssetRoots,
     eye_height: f32,
-) -> Result<crate::fp_body::HeldModels, Box<dyn StdError>> {
-    let (body, full_body) = crate::body::check(assets, eye_height)?.into_bodies();
+) -> Result<(crate::fp_body::HeldModels, crate::body::BodyGaits), Box<dyn StdError>> {
+    let (body, full_body, gaits) = crate::body::check(assets, eye_height)?.into_bodies();
     let held = crate::fp_body::HeldModels {
         body: Arc::new(body),
         full_body: Arc::new(full_body),
@@ -144,7 +145,7 @@ pub fn load_held_models(
         ..crate::fp_body::BobRun::shipped()
     };
     crate::fp_body::bore_check(&held, &run)?;
-    Ok(held)
+    Ok((held, gaits))
 }
 
 #[cfg(test)]
@@ -534,7 +535,7 @@ mod tests {
     fn placeholders_load_the_body_the_rifle_and_the_magazine() {
         let roots = asset_roots(&Launch::default(), &assets_root()).unwrap();
 
-        let held = load_held_models(&roots, EYE).expect("the placeholders are usable");
+        let (held, _) = load_held_models(&roots, EYE).expect("the placeholders are usable");
 
         assert!(held.body.clip("rifle_idle").is_some());
         assert!(held.body.node("hold_r").is_some());

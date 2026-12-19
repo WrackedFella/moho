@@ -405,7 +405,10 @@ impl KitDef {
                     };
                     let stats = spec_round.stats();
                     for ((_, worn_entry, def), (_, gun)) in worn.iter().zip(&guns) {
-                        if gun.magazine().accepts(spec_round) {
+                        if gun
+                            .magazine()
+                            .is_some_and(|magazine| magazine.accepts(spec_round))
+                        {
                             check_launch(&worn_entry.weapon, def, &entry.item, &stats)?;
                         }
                     }
@@ -504,7 +507,7 @@ mod tests {
                     "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
                     "slot": "long_gun", "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
-                    "reload_ticks": 120, "charge_ticks": 30
+                    "remove_ticks": 45, "seat_ticks": 75, "charge_ticks": 30
                 }
             },
             "mag_rifle": {
@@ -591,8 +594,8 @@ mod tests {
         let loadout = &kit.loadout;
         assert!(loadout.rifle().is_chambered());
         assert_eq!(loadout.rifle().chamber(), Some(&id("round_ball")));
-        assert_eq!(loadout.rifle().magazine().capacity(), 30);
-        assert_eq!(loadout.rifle().magazine().rounds(), 29);
+        assert_eq!(loadout.rifle().magazine().unwrap().capacity(), 30);
+        assert_eq!(loadout.rifle().magazine().unwrap().rounds(), 29);
         assert_eq!(loadout.rig().item(), &id("rig_chest"));
         assert_eq!(loadout.rig().slots().len(), 3);
         assert_eq!(loadout.rig().free_slots(), 1);
@@ -613,7 +616,8 @@ mod tests {
                 well: MagazineWell::new("rifle"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
@@ -634,7 +638,7 @@ mod tests {
                         "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
                         "slot": "long_gun", "draw_ticks": 0,
                         "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
-                        "reload_ticks": 120, "charge_ticks": 30,
+                        "remove_ticks": 45, "seat_ticks": 75, "charge_ticks": 30,
                         "muzzle_velocity_factor": factor
                     }
                 }),
@@ -955,7 +959,7 @@ mod tests {
 
         let kit = resolve(&def).expect("a kit with no spare magazines resolves");
 
-        assert_eq!(kit.loadout.rifle().magazine().rounds(), 9);
+        assert_eq!(kit.loadout.rifle().magazine().unwrap().rounds(), 9);
         assert!(kit.loadout.rifle().is_chambered());
         assert_eq!(kit.loadout.rig().free_slots(), 3);
     }
@@ -1180,7 +1184,7 @@ mod tests {
                     "class": "weapon", "size": [1, 2], "condition": 100, "weight": 1.0,
                     "weapon": {
                         "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4,
-                        "reload_ticks": 60, "charge_ticks": 15, "slot": "sidearm",
+                        "remove_ticks": 24, "seat_ticks": 36, "charge_ticks": 15, "slot": "sidearm",
                         "draw_ticks": 20, "muzzle": muzzle
                     }
                 }),
@@ -1191,7 +1195,7 @@ mod tests {
                     "class": "weapon", "size": [2, 3], "condition": 100, "weight": 3.0,
                     "weapon": {
                         "well": "smg", "fire": "semi_auto", "cooldown_ticks": 3,
-                        "reload_ticks": 90, "charge_ticks": 20, "slot": "long_gun",
+                        "remove_ticks": 36, "seat_ticks": 54, "charge_ticks": 20, "slot": "long_gun",
                         "draw_ticks": 30, "muzzle": muzzle
                     }
                 }),
@@ -1242,8 +1246,12 @@ mod tests {
             .weapon(WeaponSlot::Sidearm)
             .expect("the pistol is in the sidearm slot");
         assert_eq!(sidearm.item(), Some(&id("pistol")));
-        assert_eq!(sidearm.magazine().item(), &id("mag_pistol"));
-        assert_eq!(sidearm.magazine().rounds(), 4, "five rounds, one chambered");
+        assert_eq!(sidearm.magazine().unwrap().item(), &id("mag_pistol"));
+        assert_eq!(
+            sidearm.magazine().unwrap().rounds(),
+            4,
+            "five rounds, one chambered"
+        );
         assert!(sidearm.is_chambered());
         assert_eq!(
             loadout.weapon(WeaponSlot::Primary).and_then(Firearm::item),
@@ -1265,7 +1273,7 @@ mod tests {
             .weapon(WeaponSlot::Secondary)
             .expect("the SMG is in the secondary slot");
         assert_eq!(secondary.item(), Some(&id("smg")));
-        assert_eq!(secondary.magazine().capacity(), 30);
+        assert_eq!(secondary.magazine().unwrap().capacity(), 30);
         assert_eq!(kit.loadout.weapon(WeaponSlot::Sidearm), None);
     }
 
@@ -1362,8 +1370,8 @@ mod tests {
             .filter_map(|item| match item {
                 Item::Weapon(weapon) => Some((
                     weapon.item(),
-                    weapon.magazine().item(),
-                    weapon.magazine().rounds(),
+                    weapon.magazine().unwrap().item(),
+                    weapon.magazine().unwrap().rounds(),
                     weapon.chamber(),
                 )),
                 _ => None,
@@ -1409,7 +1417,7 @@ mod tests {
                 "weight": 1.0,
                 "weapon": {
                     "well": well, "fire": "semi_auto", "cooldown_ticks": 4,
-                    "reload_ticks": 60, "charge_ticks": 15, "slot": slot,
+                    "remove_ticks": 24, "seat_ticks": 36, "charge_ticks": 15, "slot": slot,
                     "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
                     "muzzle_velocity_factor": 0.1
@@ -1544,7 +1552,7 @@ mod tests {
                 "weight": 1.0,
                 "weapon": {
                     "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4,
-                    "reload_ticks": 60, "charge_ticks": 15, "slot": "sidearm",
+                    "remove_ticks": 24, "seat_ticks": 36, "charge_ticks": 15, "slot": "sidearm",
                     "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
                     "muzzle_velocity_factor": 0.5
@@ -1833,7 +1841,7 @@ mod tests {
         let Item::Weapon(rifle) = &remains.carried[0] else {
             panic!("the rifle comes first, got {:?}", remains.carried[0]);
         };
-        assert_eq!(rifle.magazine().rounds(), 29);
+        assert_eq!(rifle.magazine().unwrap().rounds(), 29);
         assert!(rifle.is_chambered());
         assert_eq!(remains.carried[1], Item::Other(id("bandage")));
         assert_eq!(
@@ -2114,7 +2122,7 @@ mod tests {
                 "weight": 1.0,
                 "weapon": {
                     "well": "smg", "fire": "semi_auto", "cooldown_ticks": 4,
-                    "reload_ticks": 60, "charge_ticks": 15, "slot": "long_gun",
+                    "remove_ticks": 24, "seat_ticks": 36, "charge_ticks": 15, "slot": "long_gun",
                     "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
                     "muzzle_velocity_factor": 0.5
