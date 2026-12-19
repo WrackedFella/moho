@@ -2,9 +2,15 @@ use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
 use crate::inventory::{Inventory, ResourceYield};
+use crate::jobs::Job;
 use crate::pickups::PickupFeed;
 use crate::raycast;
 use crate::tools::{STARTING_TOOL, ToolId};
+
+pub use crate::selection::PawnId;
+
+/// How far a pawn reaches to mine, in metres; a possessed pawn and a job-driven one share it.
+pub const MINE_REACH: f32 = 8.0;
 
 /// Number of hotbar slots. Shared by `select_slot`'s valid range and, today
 /// coincidentally, `flagstone_ui`'s own `HOTBAR_SLOTS` — the two aren't coupled
@@ -33,6 +39,8 @@ pub struct Pawn {
     pub selected_slot: usize,
     /// Recent pickups, for the HUD's popups.
     pub pickups: PickupFeed,
+    /// What the pawn is doing on its own; `Job::Idle` while a player drives it.
+    pub job: Job,
 }
 
 impl Default for Pawn {
@@ -42,6 +50,7 @@ impl Default for Pawn {
             equipped_tool: Some(STARTING_TOOL),
             selected_slot: TOOL_SLOT,
             pickups: PickupFeed::default(),
+            job: Job::Idle,
         }
     }
 }
@@ -80,6 +89,20 @@ impl Pawn {
         } else {
             None
         };
+    }
+
+    /// The tool gate, surface raycast and block removal of [`Pawn::mine`], with the yield
+    /// computed and nothing deposited. `None` when no tool is equipped or nothing solid is
+    /// within `reach`; the world is then unchanged.
+    pub fn dig(
+        &self,
+        grid: &mut VoxelGrid,
+        origin: Vec3,
+        dir: Vec3,
+        reach: f32,
+    ) -> Option<MineOutcome> {
+        let _ = (grid, origin, dir, reach);
+        todo!("SG-F4-03: dig without depositing")
     }
 
     /// Raycast from `origin` along `dir`, break the first solid voxel within
@@ -280,6 +303,117 @@ mod tests {
             .map(|e| (e.resource_id, e.amount))
             .collect();
         assert_eq!(listed, [(7, 1)]);
+    }
+
+    fn grid_with_block(pos: BlockPos, resource: Option<u32>) -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        grid.mutator().place(pos, 1, resource);
+        grid
+    }
+
+    #[test]
+    fn dig_removes_the_block_without_depositing() {
+        let pos = BlockPos::new(0, 0, 0);
+        let mut grid = grid_with_block(pos, Some(7));
+        let pawn = Pawn::default();
+
+        let outcome = pawn
+            .dig(&mut grid, Vec3::new(0.5, 0.5, -5.0), Vec3::Z, MINE_REACH)
+            .expect("ray should hit the placed block");
+
+        let yielded = outcome.yield_.expect("an ore block yields");
+        assert_eq!((yielded.resource_id, yielded.amount), (7, 1));
+        assert_eq!(outcome.block_pos, pos);
+        assert_eq!(outcome.old_material_id, 1);
+        assert!(grid.material_at(pos).is_none(), "the block is removed");
+        assert!(pawn.inventory.is_empty(), "nothing is deposited");
+        assert!(pawn.pickups.entries().is_empty(), "and no pickup shown");
+    }
+
+    #[test]
+    fn dig_on_a_plain_block_yields_nothing() {
+        let pos = BlockPos::new(0, 0, 0);
+        let mut grid = grid_with_block(pos, None);
+        let pawn = Pawn::default();
+
+        let outcome = pawn
+            .dig(&mut grid, Vec3::new(0.5, 0.5, -5.0), Vec3::Z, MINE_REACH)
+            .expect("ray should hit the placed block");
+
+        assert!(outcome.yield_.is_none());
+        assert!(grid.material_at(pos).is_none());
+    }
+
+    #[test]
+    fn mine_is_dig_plus_deposit() {
+        let pos = BlockPos::new(0, 0, 0);
+        let origin = Vec3::new(0.5, 0.5, -5.0);
+        let mut mined_grid = grid_with_block(pos, Some(7));
+        let mut dug_grid = grid_with_block(pos, Some(7));
+        let mut miner = Pawn::default();
+        let mut digger = Pawn::default();
+
+        let mined = miner
+            .mine(&mut mined_grid, origin, Vec3::Z, MINE_REACH)
+            .expect("mine hits");
+        let dug = digger
+            .dig(&mut dug_grid, origin, Vec3::Z, MINE_REACH)
+            .expect("dig hits");
+        let yielded = dug.yield_.expect("an ore block yields");
+        digger.deposit(yielded);
+
+        assert_eq!(mined.block_pos, dug.block_pos);
+        assert_eq!(mined.old_material_id, dug.old_material_id);
+        assert_eq!(mined.distance, dug.distance);
+        assert_eq!(miner.inventory.count(7), digger.inventory.count(7));
+        assert_eq!(miner.inventory.count(7), 1);
+        assert_eq!(
+            miner.pickups.entries().len(),
+            digger.pickups.entries().len()
+        );
+        assert_eq!(
+            mined_grid.material_at(pos),
+            dug_grid.material_at(pos),
+            "the same block is gone"
+        );
+    }
+
+    #[test]
+    fn dig_without_a_tool_is_a_noop() {
+        let pos = BlockPos::new(0, 0, 0);
+        let mut grid = grid_with_block(pos, Some(7));
+        let mut pawn = Pawn::default();
+        pawn.select_slot(1);
+
+        let outcome = pawn.dig(&mut grid, Vec3::new(0.5, 0.5, -5.0), Vec3::Z, MINE_REACH);
+
+        assert!(outcome.is_none());
+        assert!(grid.material_at(pos).is_some(), "the world is unchanged");
+        assert!(pawn.inventory.is_empty());
+    }
+
+    #[test]
+    fn dig_reaches_a_block_inside_the_mine_reach_and_not_beyond() {
+        let origin = Vec3::new(0.5, 0.5, 0.0);
+        let near = BlockPos::new(0, 0, 7);
+        let far = BlockPos::new(0, 0, 9);
+        let mut near_grid = grid_with_block(near, None);
+        let mut far_grid = grid_with_block(far, None);
+        let pawn = Pawn::default();
+
+        let in_reach = pawn.dig(&mut near_grid, origin, Vec3::Z, MINE_REACH);
+        let out_of_reach = pawn.dig(&mut far_grid, origin, Vec3::Z, MINE_REACH);
+
+        assert_eq!(in_reach.map(|o| o.block_pos), Some(near));
+        assert!(out_of_reach.is_none());
+        assert!(far_grid.material_at(far).is_some());
+    }
+
+    #[test]
+    fn a_new_pawn_has_no_job() {
+        let pawn = Pawn::default();
+
+        assert!(matches!(pawn.job, Job::Idle));
     }
 
     #[test]

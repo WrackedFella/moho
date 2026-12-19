@@ -4131,6 +4131,49 @@ mod tests {
     }
 
     #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::colony_world::{PAWN_START, colony_world, pawn_state, solid};
+        let mark = [12, 2, 8];
+        let mut app = colony_world(|grid| {
+            grid.mutator()
+                .place(flagstone_voxel::BlockPos::from_array(mark), 1, Some(1));
+        });
+        app.colony.marks.toggle(mark);
+        for _ in 0..900 {
+            step_once(&mut app);
+            if !solid(&app, mark) {
+                break;
+            }
+        }
+        assert!(!solid(&app, mark), "setup: the pawn dug the block");
+        let walked_to = app.simulation.position();
+        let facing = app.simulation.yaw_pitch().0;
+        assert!(
+            walked_to.x > PAWN_START.x + 1.0,
+            "setup: the pawn walked east, now at {walked_to}"
+        );
+        tap_possess(&mut app);
+
+        step_once(&mut app);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        assert!(
+            app.simulation.position().distance(walked_to) < 0.05,
+            "first person starts at {}, not where the pawn walked to, {walked_to}",
+            app.simulation.position()
+        );
+        assert!(
+            pawn_state(&app).position.distance(walked_to) < 0.05,
+            "the body is not where the pawn walked to"
+        );
+        assert!(
+            (app.simulation.yaw_pitch().0 - facing).abs() < 0.01 && facing > 1.0,
+            "first person faces {}, the pawn faced {facing}",
+            app.simulation.yaw_pitch().0
+        );
+    }
+
+    #[test]
     fn the_click_selects_on_the_next_tick_not_on_the_event() {
         let mut app = app_with_pawn_in_view();
         let centre = app.simulation.position();

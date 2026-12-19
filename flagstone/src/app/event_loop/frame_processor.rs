@@ -436,6 +436,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
+            colony_stock: Vec::new(),
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
@@ -1241,5 +1242,210 @@ mod tests {
             produced == painted_with(vec![(7, 2, 0.25)]),
             "a pickup with 30 of 120 ticks left is drawn at a quarter life"
         );
+    }
+
+    #[test]
+    fn hud_data_carries_the_colony_stock() {
+        let mut app = App::headless();
+        app.colony.stock.add(7, 3);
+        app.colony.stock.add(2, 1);
+        app.colony.stock.add(7, 0);
+
+        let produced = produced_strategy_hud(&mut app);
+
+        let expected = painted_strategy_hud(flagstone_ui::overlays::HudData {
+            equipped_tool_label: Some("Pickaxe".to_string()),
+            colony_stock: vec![(2, 1), (7, 3)],
+            ..strategy_hud_data(&app)
+        });
+        let without = produced_strategy_hud(&mut App::headless());
+        assert!(
+            produced != without,
+            "the colony totals are not on the HUD data"
+        );
+        assert!(produced == expected, "not the totals sorted by resource id");
+    }
+
+    use crate::app::colony_world::{PAWN_START, colony_world, pawn_state, solid};
+    use flagstone_game::pawn::MINE_REACH;
+    use flagstone_voxel::{BlockPos, VoxelGrid};
+    use moho_app::{HeadlessLoop, LoopConfig};
+
+    /// The marked block, four metres east of the pawn's start, standing on the ground.
+    const MARK: [i32; 3] = [12, 2, 8];
+    const GAVE_UP: u32 = 900;
+
+    fn place(grid: &mut VoxelGrid, pos: [i32; 3], resource: Option<u32>) {
+        grid.mutator().place(BlockPos::from_array(pos), 1, resource);
+    }
+
+    /// A world with one block at `MARK` carrying `resource`, marked for mining.
+    fn marked_world(resource: Option<u32>) -> App {
+        let mut app = colony_world(|grid| place(grid, MARK, resource));
+        app.colony.marks.toggle(MARK);
+        app
+    }
+
+    /// Ticks `app` until `done` holds; the tick that satisfied it, or `None` after `limit`.
+    fn run_until(app: &mut App, limit: u32, mut done: impl FnMut(&App) -> bool) -> Option<u32> {
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(flagstone_game::TICK_HZ));
+        for tick in 1..=limit {
+            sim.step(app, 1);
+            if done(app) {
+                return Some(tick);
+            }
+        }
+        None
+    }
+
+    fn run(app: &mut App, ticks: u32) {
+        run_until(app, ticks, |_| false);
+    }
+
+    fn dug(app: &mut App, pos: [i32; 3]) -> bool {
+        let removed = run_until(app, GAVE_UP, |app| !solid(app, pos)).is_some();
+        run(app, 3);
+        removed
+    }
+
+    #[test]
+    fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
+        let mut app = marked_world(Some(1));
+
+        let removed = dug(&mut app, MARK);
+
+        assert!(removed, "the pawn never dug the block");
+        assert!(!app.colony.marks.contains(MARK), "the marker is gone");
+        assert_eq!(app.colony.stock.count(1), 1);
+        assert!(
+            app.pawn.inventory.is_empty(),
+            "a job feeds the colony, not the pawn's own inventory"
+        );
+    }
+
+    #[test]
+    fn a_plain_block_is_dug_and_the_stock_is_unchanged() {
+        let mut app = marked_world(None);
+
+        let removed = dug(&mut app, MARK);
+
+        assert!(removed, "the pawn never dug the block");
+        assert!(!app.colony.marks.contains(MARK), "the marker is gone");
+        assert!(app.colony.stock.is_empty(), "a plain block yields nothing");
+        assert!(app.pawn.inventory.is_empty());
+    }
+
+    #[test]
+    fn the_pawn_crosses_a_one_block_rise_without_leaving_the_ground() {
+        let target = [15, 2, 8];
+        let mut app = colony_world(|grid| {
+            for x in 10..=12 {
+                for z in 0..32 {
+                    place(grid, [x, 2, z], None);
+                }
+            }
+            place(grid, target, Some(1));
+        });
+        app.colony.marks.toggle(target);
+        let mut sim = HeadlessLoop::<App>::new(LoopConfig::new(flagstone_game::TICK_HZ));
+        let mut airborne = Vec::new();
+        let mut highest = f32::MIN;
+        let mut removed = false;
+
+        for tick in 0..GAVE_UP {
+            sim.step(&mut app, 1);
+            let state = pawn_state(&app);
+            highest = highest.max(state.position.y);
+            if tick > 0 && !state.grounded {
+                airborne.push(tick);
+            }
+            if !solid(&app, target) {
+                removed = true;
+                break;
+            }
+        }
+
+        assert!(removed, "the pawn never dug the block behind the rise");
+        assert!(
+            highest > PAWN_START.y + 0.9,
+            "the pawn never climbed: highest {highest}"
+        );
+        assert!(airborne.is_empty(), "airborne on ticks {airborne:?}");
+    }
+
+    #[test]
+    fn the_pawn_digs_within_the_mining_reach() {
+        let mut app = marked_world(Some(1));
+
+        let removed = run_until(&mut app, GAVE_UP, |app| !solid(app, MARK)).is_some();
+
+        assert!(removed, "the pawn never dug the block");
+        let eye = pawn_state(&app).position;
+        let block_centre = glam::Vec3::new(12.5, 2.5, 8.5);
+        assert!(
+            eye.distance(block_centre) <= MINE_REACH,
+            "dug from {eye}, {} m away",
+            eye.distance(block_centre)
+        );
+        assert!(
+            eye.x > PAWN_START.x + 1.0,
+            "the pawn dug without walking: {eye}"
+        );
+    }
+
+    #[test]
+    fn nothing_marked_leaves_the_pawn_where_it_was() {
+        let mut app = colony_world(|grid| place(grid, MARK, Some(1)));
+        let before = (app.simulation.position(), pawn_state(&app).position);
+
+        run(&mut app, 120);
+
+        assert_eq!(app.simulation.position(), before.0);
+        assert_eq!(pawn_state(&app).position, before.1);
+        assert!(solid(&app, MARK), "nothing was dug");
+    }
+
+    #[test]
+    fn cancelling_the_mark_stops_the_pawn_and_keeps_the_block() {
+        let mut app = marked_world(Some(1));
+        run(&mut app, 15);
+        let walked = pawn_state(&app).position.x - PAWN_START.x;
+        assert!(walked > 0.3, "setup: the pawn is walking, moved {walked}");
+
+        app.colony.marks.toggle(MARK);
+        run(&mut app, 10);
+        let stopped_at = pawn_state(&app).position;
+        run(&mut app, 120);
+
+        assert!(
+            pawn_state(&app).position.distance(stopped_at) < 1e-3,
+            "the pawn kept walking from {stopped_at} to {}",
+            pawn_state(&app).position
+        );
+        assert!(solid(&app, MARK), "the block is not removed");
+        assert!(app.colony.stock.is_empty());
+    }
+
+    #[test]
+    fn a_possessed_pawn_runs_no_job() {
+        let mut app = marked_world(Some(1));
+        app.simulation
+            .set_camera_mode(flagstone_game::controller::CameraMode::FirstPerson);
+        run(&mut app, 60);
+        let settled = pawn_state(&app).position;
+
+        run(&mut app, 120);
+
+        assert!(
+            pawn_state(&app).position.distance(settled) < 1e-3,
+            "the possessed pawn walked off on its own"
+        );
+        assert!(solid(&app, MARK));
+        assert_eq!(
+            app.colony.marks.unclaimed().count(),
+            1,
+            "a possessed pawn claims nothing"
+        );
+        assert!(matches!(app.pawn.job, flagstone_game::jobs::Job::Idle));
     }
 }

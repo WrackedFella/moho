@@ -31,6 +31,13 @@ const DEFAULT_POINT_LIGHT_RANGE: f32 = 20.0;
 /// Console markers' colour: translucent amber, linear RGBA with straight alpha.
 const MARKER_COLOR: [f32; 4] = [1.0, 0.55, 0.0, 0.35];
 
+/// Publishes what a pawn's dig of the block in `outcome` changed: the block's removal, the
+/// chunks that remesh for it and the dig cue at the block. The block is already out of the grid.
+pub(crate) fn publish_pawn_dig(app: &mut App, outcome: &flagstone_game::pawn::MineOutcome) {
+    let _ = (app, outcome);
+    todo!("SG-F4-03: publish a pawn's dig")
+}
+
 /// Handles processing of all event types
 pub struct EventProcessor;
 
@@ -1716,6 +1723,91 @@ mod tests {
     #[test]
     fn pickup_asset_exists() {
         let path = pickup_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        let mut app = App::headless();
+        let block = flagstone_voxel::BlockPos::new(16, 5, 3);
+        let outcome = flagstone_game::pawn::MineOutcome {
+            block_pos: block,
+            old_material_id: 1,
+            distance: 3.0,
+            yield_: None,
+        };
+        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dirtied = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (removed_sink, dirtied_sink) = (
+            std::sync::Arc::clone(&removed),
+            std::sync::Arc::clone(&dirtied),
+        );
+        app.event_bus.subscribe(move |e: &WorldEvent| match e {
+            WorldEvent::BlockRemoved {
+                position,
+                old_material_id,
+                ..
+            } => removed_sink
+                .lock()
+                .unwrap()
+                .push((*position, *old_material_id)),
+            WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                dirtied_sink.lock().unwrap().push(*chunk_pos);
+            }
+            _ => {}
+        });
+        let _ = app.audio_event_rx.try_iter().count();
+        let chunk_size = app
+            .light_system
+            .as_ref()
+            .expect("App starts with a light system")
+            .grid()
+            .chunk_size();
+
+        publish_pawn_dig(&mut app, &outcome);
+        app.event_bus.process_deferred();
+
+        assert_eq!(*removed.lock().unwrap(), [(block, 1)], "one removal");
+        let mut dirtied = dirtied.lock().unwrap().clone();
+        let mut expected: Vec<_> = flagstone_voxel::chunks_meshed_from(block, chunk_size).collect();
+        dirtied.sort_by_key(|c| c.to_array());
+        expected.sort_by_key(|c| c.to_array());
+        assert_eq!(
+            dirtied, expected,
+            "every chunk the removal reaches remeshes"
+        );
+        let cues: Vec<_> = app
+            .audio_event_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                moho_core::events::AudioEvent::PlaySoundAt {
+                    path,
+                    volume,
+                    position,
+                } => Some((path, volume, position)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cues.len(), 1, "one cue for one dig: {cues:?}");
+        let (path, volume, position) = &cues[0];
+        assert_eq!(std::path::Path::new(path), dig_asset_path().as_path());
+        assert!(*volume > 0.0, "audible: {volume}");
+        assert!(
+            position.distance(glam::Vec3::new(16.5, 5.5, 3.5)) < 1e-4,
+            "the cue sounds at the block's centre: {position}"
+        );
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
 
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 
