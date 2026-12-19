@@ -436,6 +436,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
+            colony_stock: Vec::new(),
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
@@ -447,6 +448,107 @@ impl FrameProcessor {
 impl Default for FrameProcessor {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// A strategy world for the colony's pawn: three layers of smooth ground over blocks
+/// x `0..32`, z `0..32` (surface at `GROUND_TOP`), in two chunk columns of two chunks each,
+/// with a pawn standing on it, played through `HeadlessLoop` with real meshes and physics.
+#[cfg(test)]
+pub(crate) mod dig_world {
+    use crate::App;
+    use crate::game_state::GameState;
+    use flagstone_voxel::{BlockPos, VoxelChunk, VoxelGrid};
+    use glam::{IVec3, Vec3};
+
+    /// The height of the ground's top face.
+    pub(crate) const GROUND_TOP: f32 = 3.0;
+    /// Feet to capsule centre, where the eye of a pawn at work sits.
+    pub(crate) const CENTRE_HEIGHT: f32 = 1.15;
+    pub(crate) const ORE: u32 = 7;
+
+    /// The world with its pawn at `(x, z)` on the ground, facing +Z. `layout` adds blocks
+    /// before the chunks are meshed.
+    pub(crate) fn world_with_pawn_at(x: f32, z: f32, layout: impl FnOnce(&mut VoxelGrid)) -> App {
+        let mut app = App::headless();
+        app.game_state = GameState::Playing;
+        app.simulation
+            .set_camera_mode(flagstone_game::controller::CameraMode::Isometric);
+        let grid = app.light_system.as_mut().expect("light system").grid_mut();
+        for gx in 0..32 {
+            for gz in 0..32 {
+                for gy in 0..3 {
+                    grid.mutator().place(BlockPos::new(gx, gy, gz), 1, None);
+                }
+            }
+        }
+        layout(grid);
+        let chunks: Vec<VoxelChunk> = (0..2)
+            .flat_map(|cx| (0..2).map(move |cz| IVec3::new(cx, 0, cz)))
+            .map(|pos| VoxelChunk::from_grid_lod(grid, pos, 0))
+            .collect();
+        for chunk in chunks {
+            crate::app::world_geometry::insert_chunk(&mut app, chunk);
+        }
+        let centre = Vec3::new(x, GROUND_TOP + CENTRE_HEIGHT, z);
+        app.physics.spawn_player(centre);
+        app.simulation.set_position_yaw_pitch(centre, 0.0, 0.0);
+        app
+    }
+
+    /// The world with its pawn at the middle of the ground's west half.
+    pub(crate) fn world(layout: impl FnOnce(&mut VoxelGrid)) -> App {
+        world_with_pawn_at(8.5, 8.5, layout)
+    }
+
+    pub(crate) fn mark(app: &mut App, block: BlockPos) {
+        app.colony.marks.toggle(block.to_array());
+    }
+
+    pub(crate) fn tick(app: &mut App, ticks: u32) {
+        moho_app::HeadlessLoop::new(moho_app::LoopConfig::new(flagstone_game::TICK_HZ))
+            .step(app, ticks);
+    }
+
+    /// Ticks until `done` holds, at most `limit` of them; the number it took, or `None`.
+    pub(crate) fn tick_until(
+        app: &mut App,
+        limit: u32,
+        done: impl Fn(&App) -> bool,
+    ) -> Option<u32> {
+        (1..=limit).find(|_| {
+            tick(app, 1);
+            done(app)
+        })
+    }
+
+    pub(crate) fn block_exists(app: &App, block: BlockPos) -> bool {
+        app.light_system
+            .as_ref()
+            .expect("light system")
+            .grid()
+            .material_at(block)
+            .is_some()
+    }
+
+    /// The pawn's character: its position is the capsule centre.
+    pub(crate) fn pawn(app: &App) -> moho_physics::CharacterState {
+        let handle = app.physics.player.expect("the pawn's character is spawned");
+        app.physics
+            .world
+            .as_ref()
+            .expect("physics world")
+            .character(handle)
+            .expect("the handle is the world's own")
+    }
+
+    /// The point on the ground under the pawn.
+    pub(crate) fn feet(app: &App) -> Vec3 {
+        pawn(app).position - Vec3::Y * CENTRE_HEIGHT
+    }
+
+    pub(crate) fn horizontal(a: Vec3, b: Vec3) -> f32 {
+        Vec3::new(a.x - b.x, 0.0, a.z - b.z).length()
     }
 }
 
@@ -1241,5 +1343,239 @@ mod tests {
             produced == painted_with(vec![(7, 2, 0.25)]),
             "a pickup with 30 of 120 ticks left is drawn at a quarter life"
         );
+    }
+
+    use super::dig_world::{
+        GROUND_TOP, ORE, block_exists, feet, horizontal, mark, pawn, tick, tick_until, world,
+        world_with_pawn_at,
+    };
+    use flagstone_game::pawn::MINE_REACH;
+    use flagstone_voxel::BlockPos;
+
+    const TICK_LIMIT: u32 = 900;
+
+    /// The block the outline digs: 4 m east of where the pawn stands.
+    fn block_4m_away() -> BlockPos {
+        BlockPos::new(12, 3, 8)
+    }
+
+    fn dug_by_an_idle_pawn(resource: Option<u32>) -> App {
+        let block = block_4m_away();
+        let mut app = world(|grid| {
+            grid.mutator().place(block, 1, resource);
+        });
+        mark(&mut app, block);
+
+        let ticks = tick_until(&mut app, TICK_LIMIT, |app| !block_exists(app, block));
+
+        assert!(ticks.is_some(), "the pawn never dug the block");
+        app
+    }
+
+    #[test]
+    fn an_idle_pawn_digs_a_marked_ore_block_and_the_stock_grows_by_one() {
+        let block = block_4m_away();
+        let mut app = dug_by_an_idle_pawn(Some(ORE));
+
+        tick(&mut app, 60);
+
+        assert!(
+            !app.colony.marks.contains(block.to_array()),
+            "the marker is gone"
+        );
+        assert_eq!(app.colony.stock.count(ORE), 1, "counted once");
+        assert!(
+            app.pawn.inventory.is_empty(),
+            "a job feeds the colony, not the pawn's own inventory"
+        );
+        let stood = feet(&app);
+        assert!(
+            (stood.x - 12.5).abs() <= 1.5 && (stood.z - 8.5).abs() <= 1.5,
+            "the pawn walked up to the block, stands at {stood:?}"
+        );
+    }
+
+    #[test]
+    fn a_plain_block_is_dug_and_the_stock_is_unchanged() {
+        let block = block_4m_away();
+        let mut app = dug_by_an_idle_pawn(None);
+
+        tick(&mut app, 60);
+
+        assert!(
+            !app.colony.marks.contains(block.to_array()),
+            "the marker is gone"
+        );
+        assert!(app.colony.stock.is_empty(), "plain blocks yield nothing");
+        assert!(app.pawn.inventory.is_empty());
+    }
+
+    #[test]
+    fn the_pawn_crosses_a_one_block_rise_without_leaving_the_ground() {
+        let block = BlockPos::new(15, 3, 8);
+        let mut app = world(|grid| {
+            for x in 10..=12 {
+                for z in 0..32 {
+                    grid.mutator().place(BlockPos::new(x, 3, z), 1, None);
+                }
+            }
+            grid.mutator().place(block, 1, None);
+        });
+        mark(&mut app, block);
+        let start = pawn(&app).position;
+        let mut first_step = None;
+        let mut highest = 0.0_f32;
+        let mut dug = false;
+
+        for tick_number in 0..TICK_LIMIT {
+            tick(&mut app, 1);
+            let state = pawn(&app);
+            highest = highest.max(feet(&app).y);
+            match first_step {
+                None if state.position != start => first_step = Some(tick_number),
+                None => {}
+                Some(first) => assert!(
+                    state.grounded,
+                    "left the ground on tick {tick_number}, {} after the first step, at {:?}",
+                    tick_number - first,
+                    state.position
+                ),
+            }
+            if !block_exists(&app, block) {
+                dug = true;
+                break;
+            }
+        }
+
+        assert!(dug, "the block beyond the rise was never dug");
+        assert!(first_step.is_some(), "the pawn never moved");
+        assert!(
+            highest > GROUND_TOP + 0.8,
+            "the pawn went over the rise, highest feet {highest}"
+        );
+    }
+
+    #[test]
+    fn the_pawn_digs_within_the_mining_reach() {
+        let block = BlockPos::new(13, 3, 8);
+        let mut app = world_with_pawn_at(3.5, 8.5, |grid| {
+            grid.mutator().place(block, 1, None);
+        });
+        mark(&mut app, block);
+        let centre = block.as_vec3() + glam::Vec3::splat(0.5);
+        let started = (pawn(&app).position - centre).length();
+
+        let ticks = tick_until(&mut app, TICK_LIMIT, |app| !block_exists(app, block));
+
+        assert!(started > MINE_REACH, "the block starts out of reach");
+        assert!(ticks.is_some(), "the pawn never dug the block");
+        let eye_to_block = (pawn(&app).position - centre).length();
+        assert!(
+            eye_to_block <= MINE_REACH,
+            "dug from {eye_to_block} m, reach is {MINE_REACH}"
+        );
+    }
+
+    #[test]
+    fn nothing_marked_leaves_the_pawn_where_it_was() {
+        let mut app = world(|_| {});
+        let before = pawn(&app);
+
+        tick(&mut app, 120);
+
+        let after = pawn(&app);
+        assert_eq!(after.position, before.position);
+        assert_eq!(after.yaw, before.yaw);
+        let block = block_4m_away();
+        app.light_system
+            .as_mut()
+            .expect("light system")
+            .grid_mut()
+            .mutator()
+            .place(block, 1, None);
+        mark(&mut app, block);
+        tick(&mut app, 40);
+        assert!(
+            horizontal(pawn(&app).position, before.position) > 0.5,
+            "control: with a mark the same pawn does move"
+        );
+    }
+
+    #[test]
+    fn cancelling_the_mark_stops_the_pawn_and_keeps_the_block() {
+        let block = BlockPos::new(14, 3, 8);
+        let mut app = world(|grid| {
+            grid.mutator().place(block, 1, Some(ORE));
+        });
+        let start = feet(&app);
+        mark(&mut app, block);
+        let walking = tick_until(&mut app, 100, |app| horizontal(feet(app), start) > 1.0);
+        assert!(walking.is_some(), "the pawn sets off toward the mark");
+
+        mark(&mut app, block);
+        tick(&mut app, 1);
+        let stopped_at = pawn(&app).position;
+        tick(&mut app, 60);
+
+        assert!(!app.colony.marks.contains(block.to_array()));
+        assert_eq!(pawn(&app).position, stopped_at, "the pawn keeps walking");
+        assert!(block_exists(&app, block), "the block is still there");
+        assert!(app.colony.stock.is_empty());
+    }
+
+    #[test]
+    fn a_possessed_pawn_runs_no_job() {
+        let block = block_4m_away();
+        let mut app = world(|grid| {
+            grid.mutator().place(block, 1, Some(ORE));
+        });
+        mark(&mut app, block);
+        let start = pawn(&app).position;
+        app.simulation
+            .set_camera_mode(flagstone_game::controller::CameraMode::FirstPerson);
+
+        tick(&mut app, 90);
+
+        let held = pawn(&app).position;
+        assert!(horizontal(held, start) < 1e-3, "walked to {held:?}");
+        assert!(block_exists(&app, block));
+        assert_eq!(
+            app.colony.marks.unclaimed().collect::<Vec<_>>(),
+            [block.to_array()],
+            "no job claimed the mark"
+        );
+        app.simulation
+            .set_camera_mode(flagstone_game::controller::CameraMode::Isometric);
+        tick(&mut app, 40);
+        assert!(
+            horizontal(pawn(&app).position, start) > 0.5,
+            "control: back in the strategy view the pawn works"
+        );
+    }
+
+    #[test]
+    fn hud_data_carries_the_colony_stock() {
+        let mut app = App::headless();
+        app.colony.stock.add(7, 2);
+        app.colony.stock.add(3, 1);
+
+        let produced = produced_strategy_hud(&mut app);
+
+        let expected = painted_strategy_hud(flagstone_ui::overlays::HudData {
+            equipped_tool_label: Some("Pickaxe".to_string()),
+            colony_stock: vec![(3, 1), (7, 2)],
+            ..strategy_hud_data(&app)
+        });
+        let empty = produced_strategy_hud(&mut App::headless());
+        assert!(produced == expected, "not the totals, sorted by id");
+        assert!(produced != empty, "the totals are not drawn");
+    }
+
+    #[test]
+    fn the_dig_world_starts_with_the_pawn_standing_on_its_ground() {
+        let app = world(|_| {});
+
+        assert_eq!(app.game_state, GameState::Playing);
+        assert!((feet(&app).y - GROUND_TOP).abs() < 1e-4);
     }
 }

@@ -4269,4 +4269,42 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::event_loop::frame_processor::dig_world::{
+            GROUND_TOP, block_exists, feet, horizontal, mark, pawn, tick, tick_until, world,
+        };
+        let block = flagstone_voxel::BlockPos::new(14, 3, 8);
+        let mut app = world(|grid| {
+            grid.mutator().place(block, 1, None);
+        });
+        let start = app.simulation.position();
+        mark(&mut app, block);
+        let dug = tick_until(&mut app, 900, |app| !block_exists(app, block));
+        assert!(dug.is_some(), "the pawn never dug the block");
+        let stood_at = pawn(&app).position;
+        assert!(
+            horizontal(stood_at, start) > 2.0,
+            "the pawn walked from {start:?} to {stood_at:?}"
+        );
+
+        app.toggle_camera_mode();
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        assert!(
+            (app.simulation.position() - stood_at).length() < 1e-3,
+            "the view starts at {:?}, the pawn stands at {stood_at:?}",
+            app.simulation.position()
+        );
+        tick(&mut app, 30);
+        assert!(
+            horizontal(app.simulation.position(), stood_at) < 0.05,
+            "the first-person ticks resume where the pawn stands"
+        );
+        assert!(
+            (feet(&app).y - GROUND_TOP).abs() < 0.2,
+            "and the pawn is still on the ground"
+        );
+    }
 }

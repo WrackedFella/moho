@@ -603,6 +603,54 @@ mod tests {
         );
     }
 
+    fn stock_data(is_fps_mode: bool, colony_stock: Vec<(u32, u32)>) -> HudData {
+        HudData {
+            is_fps_mode,
+            colony_stock,
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let data = stock_data(false, vec![(3, 1), (7, 12)]);
+
+        let drawn = drawn_texts(&data);
+
+        assert!(drawn.iter().any(|t| t.contains("R3 ×1")), "{drawn:?}");
+        assert!(drawn.iter().any(|t| t.contains("R7 ×12")), "{drawn:?}");
+        assert!(
+            !drawn.iter().any(|t| t.contains("R5")),
+            "only the resources the colony holds: {drawn:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_colony_draws_no_totals() {
+        let stocked = drawn_texts(&stock_data(false, vec![(3, 1)]));
+
+        let empty = drawn_texts(&stock_data(false, Vec::new()));
+
+        assert!(stocked.iter().any(|t| t.contains('×')), "{stocked:?}");
+        assert!(!empty.iter().any(|t| t.contains('×')), "{empty:?}");
+    }
+
+    #[test]
+    fn no_totals_in_first_person() {
+        let strategy = drawn_texts(&stock_data(false, vec![(3, 1)]));
+
+        let first_person = drawn_texts(&stock_data(true, vec![(3, 1)]));
+
+        assert!(
+            strategy.iter().any(|t| t.contains("R3 ×1")),
+            "the totals show in strategy: {strategy:?}"
+        );
+        assert!(
+            !first_person.iter().any(|t| t.contains("R3")),
+            "{first_person:?}"
+        );
+    }
+
     #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();

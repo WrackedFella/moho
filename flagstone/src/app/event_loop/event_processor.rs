@@ -1721,4 +1721,117 @@ mod tests {
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+    }
+
+    /// What a pawn's dig of a marked block at `(12, 3, 8)` published.
+    struct PublishedByTheDig {
+        removals: Vec<(glam::IVec3, flagstone_voxel::BlockChangeReason)>,
+        dirty: Vec<(glam::IVec3, bool, bool)>,
+        cues: Vec<(String, f32, glam::Vec3)>,
+    }
+
+    fn published_by_the_dig(resource: Option<u32>) -> PublishedByTheDig {
+        use crate::app::event_loop::frame_processor::dig_world::{
+            block_exists, mark, tick_until, world,
+        };
+        let block = flagstone_voxel::BlockPos::new(12, 3, 8);
+        let mut app = world(|grid| {
+            grid.mutator().place(block, 1, resource);
+        });
+        mark(&mut app, block);
+        let (sender, world_events) = std::sync::mpsc::channel();
+        app.event_bus
+            .subscribe(move |event: &flagstone_voxel::WorldEvent| {
+                sender
+                    .send(event.clone())
+                    .expect("the receiver lives to the end of the test");
+            });
+        let _ = app.audio_event_rx.try_iter().count();
+
+        let ticks = tick_until(&mut app, 900, |app| !block_exists(app, block));
+
+        assert!(ticks.is_some(), "the pawn never dug the block");
+        app.event_bus.process_deferred();
+        let mut published = PublishedByTheDig {
+            removals: Vec::new(),
+            dirty: Vec::new(),
+            cues: Vec::new(),
+        };
+        for event in world_events.try_iter() {
+            match event {
+                flagstone_voxel::WorldEvent::BlockRemoved {
+                    position, reason, ..
+                } => published.removals.push((position, reason)),
+                flagstone_voxel::WorldEvent::ChunkMeshDirty {
+                    chunk_pos,
+                    terrain_dirty,
+                    structure_dirty,
+                } => published
+                    .dirty
+                    .push((chunk_pos, terrain_dirty, structure_dirty)),
+                _ => {}
+            }
+        }
+        for event in app.audio_event_rx.try_iter() {
+            if let moho_core::events::AudioEvent::PlaySoundAt {
+                path,
+                volume,
+                position,
+            } = event
+            {
+                published.cues.push((path, volume, position));
+            }
+        }
+        published
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        for resource in [Some(7), None] {
+            let published = published_by_the_dig(resource);
+
+            let removed: Vec<_> = published.removals.iter().map(|(pos, _)| *pos).collect();
+            assert_eq!(
+                removed,
+                [glam::IVec3::new(12, 3, 8)],
+                "{resource:?}: one removal"
+            );
+            assert!(
+                published
+                    .dirty
+                    .contains(&(glam::IVec3::new(0, 0, 0), true, true)),
+                "{resource:?}: the block's chunk is remeshed: {:?}",
+                published.dirty
+            );
+            assert_eq!(
+                published.cues.len(),
+                1,
+                "{resource:?}: one cue: {:?}",
+                published.cues
+            );
+            let (path, volume, position) = &published.cues[0];
+            assert_eq!(
+                std::path::Path::new(path),
+                dig_asset_path().as_path(),
+                "{resource:?}"
+            );
+            assert!(*volume > 0.0, "{resource:?}: audible");
+            assert!(
+                (*position - glam::Vec3::new(12.5, 3.5, 8.5)).length() < 1e-4,
+                "{resource:?}: the cue plays at the block's centre, not {position:?}"
+            );
+        }
+    }
 }
