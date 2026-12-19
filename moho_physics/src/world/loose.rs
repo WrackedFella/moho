@@ -1,6 +1,6 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
 
 /// Stable, engine-issued name of a loose object.
 ///
@@ -161,6 +161,25 @@ fn cut(value: f32, amount: f32) -> f32 {
     value.signum() * (value.abs() - amount).max(0.0)
 }
 
+/// The body's velocities after one tick of braking: spin about its axis cut by `pull / radius`
+/// and travel along `axis x up` cut by `pull`, each to zero at most.
+fn braked_velocities(body: &RigidBody, up: Vec3, pull: f32, radius: f32) -> (Vec3, Vec3) {
+    let axis = body.rotation() * Vec3::Y;
+    let mut linear = body.linvel();
+    let mut angular = body.angvel();
+    if let Some(along) = axis.cross(up).try_normalize() {
+        let speed = linear.dot(along);
+        linear += along * (cut(speed, pull) - speed);
+    }
+    let spin = angular.dot(axis);
+    angular += axis * (cut(spin, pull / radius) - spin);
+    (linear, angular)
+}
+
+fn same_bits(a: Vec3, b: Vec3) -> bool {
+    a.to_array().map(f32::to_bits) == b.to_array().map(f32::to_bits)
+}
+
 /// A loose object as the game reads it back: plain data, no engine handle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LooseState {
@@ -190,9 +209,9 @@ impl PhysicsWorld {
     ///
     /// # Panics
     /// If the spawn would poison the simulation: a mass, half extent, half height or radius that
-    /// is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
-    /// velocity that is not finite, or a rotation that is not finite or whose squared length is
-    /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
+    /// is not positive and finite, a friction, restitution or damping that is negative or not
+    /// finite, a position or velocity that is not finite, or a rotation that is not finite or
+    /// whose squared length is more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
         spawn.assert_valid();
 
@@ -304,47 +323,47 @@ impl PhysicsWorld {
                 continue;
             }
 
-            let mut on_flat_ground = false;
-            let mut separating = false;
-            for &collider in body.colliders() {
-                for pair in self.narrow_phase.contact_pairs_with(collider) {
-                    let into_body = if pair.collider1 == collider {
-                        -1.0
-                    } else {
-                        1.0
-                    };
-                    for manifold in pair.manifolds() {
-                        let normal = manifold.data.normal * into_body;
-                        for point in &manifold.points {
-                            if point.dist > 0.0 {
-                                continue;
-                            }
-                            separating |= -point.dist > DEEP_CONTACT;
-                            on_flat_ground |= normal.dot(up) >= flat;
-                        }
-                    }
-                }
-            }
-            if !on_flat_ground || separating {
+            if !self.ground_contact(body, up, flat) {
                 continue;
             }
 
-            let axis = body.rotation() * Vec3::Y;
-            let mut linear = body.linvel();
-            let mut angular = body.angvel();
-            if let Some(along) = axis.cross(up).try_normalize() {
-                let speed = linear.dot(along);
-                linear += along * (cut(speed, pull) - speed);
+            let (linear, angular) = braked_velocities(body, up, pull, radius);
+            let unchanged = same_bits(linear, body.linvel()) && same_bits(angular, body.angvel());
+            if unchanged {
+                continue;
             }
-            let spin = angular.dot(axis);
-            angular += axis * (cut(spin, pull / radius) - spin);
-
-            let handle = loose.body;
-            if let Some(body) = self.rigid_body_set.get_mut(handle) {
+            if let Some(body) = self.rigid_body_set.get_mut(loose.body) {
                 body.set_linvel(linear, false);
                 body.set_angvel(angular, false);
             }
         }
+    }
+
+    /// Whether `body` touches ground within `flat` (the cosine of the rest slope) of `up` and
+    /// no contact point is deeper than [`DEEP_CONTACT`].
+    ///
+    /// A touching point is one at or inside the surface; predicted contacts are not ground.
+    fn ground_contact(&self, body: &RigidBody, up: Vec3, flat: f32) -> bool {
+        let mut on_flat_ground = false;
+        for &collider in body.colliders() {
+            for pair in self.narrow_phase.contact_pairs_with(collider) {
+                let into_body = if pair.collider1 == collider {
+                    -1.0
+                } else {
+                    1.0
+                };
+                for manifold in pair.manifolds() {
+                    let normal = manifold.data.normal * into_body;
+                    for point in manifold.points.iter().filter(|point| point.dist <= 0.0) {
+                        if -point.dist > DEEP_CONTACT {
+                            return false;
+                        }
+                        on_flat_ground |= normal.dot(up) >= flat;
+                    }
+                }
+            }
+        }
+        on_flat_ground
     }
 
     /// How many loose objects are alive.
