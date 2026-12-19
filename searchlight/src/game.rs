@@ -13713,6 +13713,77 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_reload_draws_no_magazine_in_the_observer_view() {
+        use searchlight_rules::Stage;
+
+        let models = held_models();
+        let mode = ArenaMode::without_waves(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, 5)), vec![mag(30, 30)]),
+        )
+        .with_player_body(
+            Arc::clone(&models.body),
+            crate::test_support::measured_gaits(&models.body),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+            .with_held_body(models.clone());
+        let mut renderer = HeldRenderer::default();
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        let idle = SearchlightCommand::default();
+        let reload = SearchlightCommand {
+            reload: true,
+            ..SearchlightCommand::default()
+        };
+        let sprint = SearchlightCommand {
+            sprint: true,
+            movement: moho_physics::CharacterCommand {
+                forward: 1.0,
+                ..moho_physics::CharacterCommand::default()
+            },
+            ..SearchlightCommand::default()
+        };
+        let drawn = |renderer: &HeldRenderer| {
+            renderer
+                .placed
+                .iter()
+                .filter(|instance| !at_identity(instance))
+                .count()
+        };
+        run_observer(&mut game);
+        for _ in 0..5 {
+            tick_with(&mut game, &mut clock, &idle);
+        }
+        held_frame(&mut game, &mut renderer, 1.0);
+        let loaded = drawn(&renderer);
+
+        tick_with(&mut game, &mut clock, &reload);
+        let mut ticks = 0;
+        while game.sim().reload_view().map(|view| view.stage) != Some(Stage::Seat) {
+            tick_with(&mut game, &mut clock, &idle);
+            ticks += 1;
+            assert!(ticks < 600, "the reload never reached the seat stage");
+        }
+        tick_with(&mut game, &mut clock, &sprint);
+        held_frame(&mut game, &mut renderer, 1.0);
+        let interrupted = drawn(&renderer);
+
+        let magazine_meshes = models.magazine.meshes().len();
+        assert!(magazine_meshes > 0, "the magazine has meshes");
+        assert!(
+            loaded >= magazine_meshes,
+            "the observer view draws the rifle and magazine: {loaded} placed"
+        );
+        assert!(!game.sim().is_reloading(), "the sprint stopped the reload");
+        assert_eq!(game.sim().rifle().magazine(), None, "the well is empty");
+        assert_eq!(
+            interrupted,
+            loaded - magazine_meshes,
+            "no magazine is drawn in the observer view once the reload is cut: {loaded} meshes with one, {interrupted} after"
+        );
+    }
+
+    #[test]
     fn restarting_while_crouched_draws_the_first_person_body_again() {
         let (mut game, models) = crouching_held_game();
         let mut renderer = HeldRenderer::default();
