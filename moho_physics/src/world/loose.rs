@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 use std::f32::consts::FRAC_PI_2;
 
 /// Stable, engine-issued name of a loose object.
@@ -39,6 +41,39 @@ const DEEP_CONTACT: f32 = 0.005;
 pub(super) struct Loose {
     body: RigidBodyHandle,
     roll_radius: Option<f32>,
+}
+
+/// Whether some contact at or inside the surface pushes the body up within `min_up` (the
+/// cosine of the rest slope) of `up`, and none is deeper than [`DEEP_CONTACT`].
+fn rests_on_near_flat_ground(
+    narrow_phase: &NarrowPhase,
+    body: &RigidBody,
+    up: Vec3,
+    min_up: f32,
+) -> bool {
+    let mut on_ground = false;
+    for &collider in body.colliders() {
+        for pair in narrow_phase.contact_pairs_with(collider) {
+            if !pair.has_any_active_contact() {
+                continue;
+            }
+            let into_body = if pair.collider1 == collider {
+                -1.0
+            } else {
+                1.0
+            };
+            for manifold in pair.manifolds() {
+                let normal = manifold.data.normal * into_body;
+                for point in &manifold.points {
+                    if point.dist < -DEEP_CONTACT {
+                        return false;
+                    }
+                    on_ground |= point.dist <= 0.0 && normal.dot(up) >= min_up;
+                }
+            }
+        }
+    }
+    on_ground
 }
 
 /// Moves `value` toward zero by `amount`, stopping at zero.
@@ -178,14 +213,14 @@ impl PhysicsWorld {
     ///
     /// The object advances inside [`PhysicsWorld::step`] under the world's gravity.
     ///
-    /// Characters do not ignore loose objects: a loose box blocks a character or is stepped
-    /// onto like geometry, and any overlap shoves the box because the solver treats the
-    /// character as infinitely heavy. Rays skip loose boxes because their colliders carry no
-    /// tag.
+    /// Characters do not ignore loose objects: a loose object (box, capsule or cylinder) blocks
+    /// a character or is stepped onto like geometry, and any overlap shoves the object because
+    /// the solver treats the character as infinitely heavy. Rays skip loose objects because
+    /// their colliders carry no tag.
     ///
     /// # Panics
-    /// If the spawn would poison the simulation: a mass or half extent that is not positive and
-    /// finite, a friction, restitution or damping that is negative or not finite, a position or
+    /// If the spawn would poison the simulation: a mass, box half extent, or capsule or
+    /// cylinder half height or radius that is not positive and finite, a friction, restitution or damping that is negative or not finite, a position or
     /// velocity that is not finite, or a rotation that is not finite or whose squared length is
     /// more than 2e-4 from 1 (glam's `Quat::is_normalized`).
     pub fn spawn_loose(&mut self, spawn: &LooseSpawn) -> LooseId {
@@ -284,61 +319,32 @@ impl PhysicsWorld {
         let cut = gravity * self.rest_slope.tan() * dt;
         let min_up = self.rest_slope.cos();
 
-        let braked: Vec<_> = self
-            .loose
-            .values()
-            .filter_map(|loose| {
-                let radius = loose.roll_radius?;
-                let body = self.rigid_body_set.get(loose.body)?;
-                if body.is_sleeping() || !self.rests_on_near_flat_ground(body, up, min_up) {
-                    return None;
-                }
-                let axis = body.rotation() * Vec3::Y;
-                let spin = body.angvel();
-                let spin_along = spin.dot(axis);
-                let spin = spin - axis * (spin_along - toward_zero(spin_along, cut / radius));
-                let mut velocity = body.linvel();
-                let roll = axis.cross(up).normalize_or_zero();
-                let travel = velocity.dot(roll);
-                velocity -= roll * (travel - toward_zero(travel, cut));
-                Some((loose.body, velocity, spin))
-            })
-            .collect();
+        for loose in self.loose.values() {
+            let Some(radius) = loose.roll_radius else {
+                continue;
+            };
+            let Some(body) = self.rigid_body_set.get(loose.body) else {
+                continue;
+            };
+            if body.is_sleeping()
+                || !rests_on_near_flat_ground(&self.narrow_phase, body, up, min_up)
+            {
+                continue;
+            }
+            let axis = body.rotation() * Vec3::Y;
+            let spin = body.angvel();
+            let spin_along = spin.dot(axis);
+            let spin = spin - axis * (spin_along - toward_zero(spin_along, cut / radius));
+            let mut velocity = body.linvel();
+            let roll = axis.cross(up).normalize_or_zero();
+            let travel = velocity.dot(roll);
+            velocity -= roll * (travel - toward_zero(travel, cut));
 
-        for (handle, velocity, spin) in braked {
-            if let Some(body) = self.rigid_body_set.get_mut(handle) {
+            if let Some(body) = self.rigid_body_set.get_mut(loose.body) {
                 body.set_linvel(velocity, false);
                 body.set_angvel(spin, false);
             }
         }
-    }
-
-    /// Whether some contact at or inside the surface pushes the body up within `min_up` (the
-    /// cosine of the rest slope) of `up`, and none is deeper than [`DEEP_CONTACT`].
-    fn rests_on_near_flat_ground(&self, body: &RigidBody, up: Vec3, min_up: f32) -> bool {
-        let mut on_ground = false;
-        for &collider in body.colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                if !pair.has_any_active_contact() {
-                    continue;
-                }
-                let into_body = if pair.collider1 == collider {
-                    -1.0
-                } else {
-                    1.0
-                };
-                for manifold in pair.manifolds() {
-                    let normal = manifold.data.normal * into_body;
-                    for point in &manifold.points {
-                        if point.dist < -DEEP_CONTACT {
-                            return false;
-                        }
-                        on_ground |= point.dist <= 0.0 && normal.dot(up) >= min_up;
-                    }
-                }
-            }
-        }
-        on_ground
     }
 
     /// The steepest ground, radians from level, on which loose objects are braked to rest.
