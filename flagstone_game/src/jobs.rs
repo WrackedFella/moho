@@ -99,7 +99,6 @@ pub fn is_stand_cell(block: BlockPos, cell: BlockPos) -> bool {
     offset.x.abs() <= 1 && offset.z.abs() <= 1 && (-1..=2).contains(&offset.y)
 }
 
-/// The six face directions of a block.
 const FACES: [BlockPos; 6] = [
     BlockPos::new(-1, 0, 0),
     BlockPos::new(1, 0, 0),
@@ -135,7 +134,6 @@ fn squared_distance(a: BlockPos, b: [i32; 3]) -> i64 {
     (BlockPos::from_array(b) - a).as_i64vec3().length_squared()
 }
 
-/// Whether any face of `block` borders air.
 fn is_exposed(grid: &VoxelGrid, block: BlockPos) -> bool {
     exposed_faces(grid, block).next().is_some()
 }
