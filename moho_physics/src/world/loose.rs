@@ -176,10 +176,6 @@ fn braked_velocities(body: &RigidBody, up: Vec3, pull: f32, radius: f32) -> (Vec
     (linear, angular)
 }
 
-fn same_bits(a: Vec3, b: Vec3) -> bool {
-    a.to_array().map(f32::to_bits) == b.to_array().map(f32::to_bits)
-}
-
 /// A loose object as the game reads it back: plain data, no engine handle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LooseState {
@@ -328,10 +324,6 @@ impl PhysicsWorld {
             }
 
             let (linear, angular) = braked_velocities(body, up, pull, radius);
-            let unchanged = same_bits(linear, body.linvel()) && same_bits(angular, body.angvel());
-            if unchanged {
-                continue;
-            }
             if let Some(body) = self.rigid_body_set.get_mut(loose.body) {
                 body.set_linvel(linear, false);
                 body.set_angvel(angular, false);
