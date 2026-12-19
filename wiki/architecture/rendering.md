@@ -567,7 +567,21 @@ Effects are engine-owned presentation state a game starts, places and ends by ha
 ([ADR-0031](../../_todo/adr/0031-effects-are-engine-presentation-state-placed-by-handle.md)).
 `moho_renderer::Effects` (`moho_renderer/src/effects.rs`, reached via `Scene::effects_mut`)
 issues an `EffectHandle`, monotonic and never reused; a stale, unknown or inert handle is ignored.
-The one kind is the streak (a tracer):
+There are three kinds: the streak (a tracer), which a game owns by handle, and the flash and the
+impact mark, which are fire-and-forget:
+
+- `flash(at, roll, FlashStyle)` spawns a camera-facing four-point star that shrinks linearly to
+  nothing over `FlashStyle::lifetime`. `mark(at, normal, roll, MarkStyle)` spawns a flat square
+  lying along `normal` (any non-zero magnitude; normalised on entry), lifted off the surface by
+  `MARK_OFFSET`, that holds its size until the last `MarkStyle::fade` of its `lifetime`, then
+  shrinks out (a fade longer than the lifetime shrinks from the start; zero never shrinks).
+  Neither returns a handle and neither is sim state: `advance` alone ages and removes them.
+- One constructor validates both. A non-finite position, roll or size, a size that is not positive,
+  a zero lifetime, or (for a mark) a zero or non-finite normal is refused silently. They share the
+  live cap with streaks: at the cap the oldest flash or mark is dropped to make room, and with
+  none to drop, or at quality 0, the spawn is refused.
+
+Streak:
 
 - `begin_streak(StreakStyle)` starts it; `place_streak(handle, head, heading)` sets its head
   every frame, already interpolated by the game; `end(handle)` starts the fade.
@@ -579,9 +593,10 @@ The one kind is the streak (a tracer):
   inert handle, lowering keeps live effects, 0 clears them. A game hands the saved
   `effects_quality` pref to it on start and on apply.
 
-`Scene::render` calls `Effects::draw` first: each streak becomes one placement of a shared kite
-mesh, uploaded on first use under `EFFECT_MESH_IDS_FROM` (`u64::MAX - 63`, reserved; games keep
-their ids below it), turned to face the camera eye. Placements go through
+`Scene::render` calls `Effects::draw` first: each streak, flash and mark becomes one placement of
+a shared mesh per kind (kite, star, quad), uploaded on first use under `EFFECT_MESH_IDS_FROM`
+(`u64::MAX - 63`, reserved; games keep their ids below it). Streaks and flashes are turned to
+face the camera eye; a mark keeps its normal. Placements go through
 `WorldMeshes::place_unshadowed` and reach the backend via `RendererBackend::enqueue_unshadowed_draw`
 (default: `enqueue_draw`). In the renderer the draw key has `casts_shadow = false`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak
