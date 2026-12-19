@@ -1456,6 +1456,67 @@ mod tests {
     }
 
     #[test]
+    fn an_upright_spinning_capsule_stays_finite_and_loses_its_spin() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS, 0.0),
+            linear_velocity: Vec3::new(1.0, 0.0, 0.0),
+            angular_velocity: Vec3::new(0.0, 10.0, 0.0),
+            ..LooseSpawn::new(capsule(), MASS)
+        });
+        let mut spin = 10.0f32;
+
+        for tick in 1..=60 {
+            world.step(DT);
+            let state = read(&world, id);
+            assert!(
+                state.position.is_finite()
+                    && state.rotation.is_finite()
+                    && state.linear_velocity.is_finite()
+                    && state.angular_velocity.is_finite(),
+                "tick {tick}: not finite, {state:?}"
+            );
+            let next = state.angular_velocity.y.abs();
+            assert!(
+                next <= spin + 1e-3,
+                "tick {tick}: spin rose from {spin} to {next}"
+            );
+            spin = next;
+        }
+
+        assert!(spin <= 1e-3, "the spin never stopped, {spin}");
+    }
+
+    #[test]
+    fn switching_the_brake_off_mid_roll_stops_the_slowing() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        let id = world.spawn_loose(&rolling_capsule(2.0));
+        let bystander = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(3.0, CAPSULE_RADIUS, 0.0),
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            ..LooseSpawn::new(capsule(), MASS)
+        });
+        run(&mut world, 30);
+        let speed_at_switch = read(&world, id).linear_velocity.length();
+
+        world
+            .remove_loose(bystander)
+            .expect("the bystander is alive");
+        world.set_rest_slope(0.0);
+        run(&mut world, 30);
+
+        let speed = read(&world, id).linear_velocity.length();
+        assert!(
+            speed_at_switch < 1.5,
+            "the brake slowed the capsule before the switch, {speed_at_switch}"
+        );
+        assert!(
+            speed >= speed_at_switch - 0.1 && speed > 1.0,
+            "speed {speed} after the switch, {speed_at_switch} at it"
+        );
+    }
+
+    #[test]
     fn a_loose_object_counts_as_ground() {
         let mut world = gravity_world(&floor_mesh(0.0));
         world.spawn_loose(&LooseSpawn {
