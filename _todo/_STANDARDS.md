@@ -262,7 +262,7 @@ something observable when finished.
   sub-issues of the feature, and writes nothing to the repository. The unlabeled issue
   is the draft. While `Card review` is required, you read each card and apply
   `agent-ready` to it, and that label is the approval and the start of its run. Once
-  `Card review` is `not required`, refine applies the label itself and the workflow
+  `Card review` is `not required` (or `domain`, for a card that counts as glue: gate class `glue`, no Footprint path under a `Domain-logic paths` glob), refine applies the label itself and the workflow
   dispatches the runs. An open question reaches you as a comment on the feature.
 - Reference files that are not items (such as `engine/ENG-F13-dependency-audit/audit.md`)
   stay. A feature directory is deleted once it holds neither drafts nor reference files.
