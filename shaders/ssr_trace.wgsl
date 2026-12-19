@@ -177,5 +177,7 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
     let edge = min(hit.uv, 1.0 - hit.uv);
     let edge_fade = saturate(min(edge.x, edge.y) / EDGE_FADE);
     let length_fade = 1.0 - smoothstep(LENGTH_FADE_START, 1.0, hi / max_distance);
-    return vec4<f32>(colour, edge_fade * length_fade * rough_fade);
+    let confidence = edge_fade * length_fade * rough_fade;
+    // Premultiplied, so Low's bilinear sampling of a hit next to a miss stays consistent.
+    return vec4<f32>(colour * confidence, confidence);
 }

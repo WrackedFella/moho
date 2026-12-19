@@ -628,12 +628,12 @@ mirror surfaces and bloom:
    the normal and marches it in world space, projecting each step with `view_proj`. A step hits
    when it lies behind the depth buffer's surface by less than the thickness, compared as
    distances from the eye (`step_hits` is the CPU reference). A hit is refined by a 4-step
-   binary search, then the HDR colour there is read. Output `rgb` is that radiance and `a` the
-   confidence: an edge fade over the last 10 % of the screen, a ray-length fade past half the
+   binary search, then the HDR colour there is read. Output `rgb` is that radiance multiplied by
+   `a` (so Low's bilinear sampling stays consistent at a hit's edge) and `a` the confidence: an edge fade over the last 10 % of the screen, a ray-length fade past half the
    max distance, a roughness fade (`1 − smoothstep(0.4, 0.8, roughness)`), and 0 on a miss, on
    sky depth (reversed-Z depth ≤ 0) or when the ray leaves the screen or the near plane.
 2. **Composite** (`shaders/ssr_composite.wgsl`) draws into the HDR target with additive
-   blending: `K · a · ssr − a · sky_term`, where `K` is `reflection_weight` (Fresnel and
+   blending: `K · a · ssr − a · sky_term` (the trace's `rgb` already carries the `a`), where `K` is `reflection_weight` (Fresnel and
    roughness weight times AO) and `sky_term` is `sky_reflection`. Where `a` is 0 the pixel is
    untouched, so off-screen rays fade to the sky reflection with no seam. At Low the half-size
    trace is sampled bilinearly. The negative term relies on float targets not clamping blend

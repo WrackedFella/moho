@@ -499,8 +499,10 @@ fn shade(in: VsOut, final_albedo: vec3<f32>) -> Shaded {
         return unreflective(vec4<f32>(cascade_debug_colour(pick_cascade(0u, view_depth)), 1.0));
     }
 
-    // The composite recomputes `sky_reflected` from these, so they are its exact inputs.
-    let surface_f0 = select(vec3<f32>(0.0), reflect_f0, reflects);
+    // The composite recomputes `sky_reflected` from these, so they are its exact inputs. A
+    // blended (translucent) pixel added only part of that term to the target, so it does not
+    // take part in SSR.
+    let surface_f0 = select(vec3<f32>(0.0), reflect_f0, reflects && out_alpha >= 1.0);
     return Shaded(
         vec4<f32>(color, out_alpha),
         vec4<f32>(oct_encode(N), reflect_roughness, ao),

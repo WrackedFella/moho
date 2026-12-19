@@ -159,5 +159,6 @@ fn fs_main(@builtin(position) frag_coord: vec4<f32>) -> @location(0) vec4<f32> {
 
     let k = reflection_weight(f0, r, n, v, ao);
     let sky_term = sky_reflection(f0, r, n, v, ao, surface_b.a);
-    return vec4<f32>(a * (k * traced.rgb - sky_term), 0.0);
+    // `traced.rgb` is premultiplied by `a`.
+    return vec4<f32>(k * traced.rgb - a * sky_term, 0.0);
 }
