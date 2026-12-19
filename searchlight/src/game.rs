@@ -2323,7 +2323,11 @@ impl SearchlightGame {
     }
 
     /// Hands the renderer the Reflections level the debug settings' prefs hold.
-    fn apply_saved_reflections(&self, _renderer: &mut dyn RendererBackend) {}
+    fn apply_saved_reflections(&self, renderer: &mut dyn RendererBackend) {
+        if let Some(settings) = &self.debug_settings {
+            renderer.set_reflection_quality(settings.prefs().reflections() as u8);
+        }
+    }
 
     /// Hands the renderer the Auto-exposure setting the debug settings' prefs hold.
     fn apply_saved_auto_exposure(&self, renderer: &mut dyn RendererBackend) {
@@ -2910,6 +2914,7 @@ impl Game for SearchlightGame {
         ctx.renderer.set_ui_source(Some(layers));
         self.apply_saved_brightness(&mut *ctx.renderer);
         self.apply_saved_bloom(&mut *ctx.renderer);
+        self.apply_saved_reflections(&mut *ctx.renderer);
         self.apply_saved_mirror_quality(&mut *ctx.renderer);
         self.apply_shadow_distance(&mut *ctx.renderer);
         self.apply_saved_auto_exposure(&mut *ctx.renderer);

@@ -67,6 +67,7 @@ pub struct Prefs {
     graphics_ssao_quality: u32,   // 0=Off, 1=Low, 2=Medium, 3=High, 4=Ultra
     graphics_effects_quality: u32, // 0=Off, 1=Low, 2=Medium, 3=High, 4=Ultra
     graphics_bloom: u32,          // 0=Off, 1=Low, 2=High
+    graphics_reflections: u32,    // 0=Off, 1=Low, 2=High
     graphics_brightness: f32,
     graphics_auto_exposure: bool,
     graphics_mirror_quality: u32, // 0=Off, 1=Half, 2=Full
@@ -88,6 +89,7 @@ pub struct Prefs {
 
 const MAX_GRAPHICS_QUALITY: u32 = 4;
 const MAX_BLOOM_QUALITY: u32 = 2;
+const MAX_REFLECTION_QUALITY: u32 = 2;
 const MAX_MIRROR_QUALITY: u32 = 2;
 /// Brightness is a linear exposure multiplier.
 const MIN_BRIGHTNESS: f32 = 0.5;
@@ -326,11 +328,13 @@ impl Prefs {
 
     /// Screen-space reflections: 0=Off, 1=Low, 2=High.
     pub fn reflections(&self) -> u32 {
-        0
+        self.graphics_reflections
     }
 
     /// Stores the reflection quality, clamped to `0..=2`.
-    pub fn set_reflections(&mut self, _quality: u32) {}
+    pub fn set_reflections(&mut self, quality: u32) {
+        self.graphics_reflections = quality.min(MAX_REFLECTION_QUALITY);
+    }
 
     /// Stores whether exposure adapts to the scene's brightness.
     pub fn set_auto_exposure(&mut self, on: bool) {
@@ -418,6 +422,7 @@ impl Default for Prefs {
             graphics_ssao_quality: 3,
             graphics_effects_quality: 3,
             graphics_bloom: MAX_BLOOM_QUALITY,
+            graphics_reflections: MAX_REFLECTION_QUALITY,
             graphics_brightness: DEFAULT_BRIGHTNESS,
             graphics_auto_exposure: true,
             graphics_mirror_quality: MAX_MIRROR_QUALITY,
@@ -472,6 +477,7 @@ impl Prefs {
              ssao_quality={ssao}\n\
              effects_quality={effects}\n\
              bloom={bloom}\n\
+             reflections={reflections}\n\
              brightness={brightness:.2}\n\
              auto_exposure={auto_exposure}\n\
              mirror_quality={mirror}\n\
@@ -499,6 +505,7 @@ impl Prefs {
             ssao = self.graphics_ssao_quality,
             effects = self.graphics_effects_quality,
             bloom = self.graphics_bloom,
+            reflections = self.graphics_reflections,
             brightness = self.graphics_brightness,
             auto_exposure = self.graphics_auto_exposure,
             mirror = self.graphics_mirror_quality,

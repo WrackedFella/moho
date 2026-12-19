@@ -278,6 +278,11 @@ impl App {
             self.pending_render
                 .push(RenderRequest::BloomQuality(config.prefs.bloom() as u8));
         }
+        if config.prefs.reflections() != self.prefs.reflections() {
+            self.pending_render.push(RenderRequest::ReflectionQuality(
+                config.prefs.reflections() as u8
+            ));
+        }
         if config.prefs.mirror_quality() != self.prefs.mirror_quality() {
             self.pending_render.push(RenderRequest::MirrorQuality(
                 config.prefs.mirror_quality() as u8
