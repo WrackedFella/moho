@@ -367,13 +367,17 @@ impl ListLayout {
         }
     }
 
-    /// The slots of a slots panel, in part order; empty for other layouts.
-    fn slots(&self) -> impl Iterator<Item = &SlotPlace> + Clone {
-        let parts: &[PanelPart] = match self {
+    /// The parts of a slots panel, in part order; empty for other layouts.
+    fn parts(&self) -> &[PanelPart] {
+        match self {
             Self::Slots { parts } => parts,
             Self::Rows | Self::Grid { .. } => &[],
-        };
-        parts.iter().filter_map(|part| match part {
+        }
+    }
+
+    /// The slots of a slots panel, in part order, captions skipped; empty for other layouts.
+    fn slots(&self) -> impl Iterator<Item = &SlotPlace> + Clone {
+        self.parts().iter().filter_map(|part| match part {
             PanelPart::Slot(place) => Some(place),
             PanelPart::Caption(_) => None,
         })
@@ -389,10 +393,15 @@ impl ListLayout {
         self.slots().enumerate().find(|(_, place)| place.id == id)
     }
 
-    /// The size in cells of a slots panel; `None` for other layouts.
+    /// The size in cells of a slots panel, counting its captions like its slots; `None` for other
+    /// layouts.
     fn panel_size(&self) -> Option<(u32, u32)> {
-        self.is_slots()
-            .then(|| slots::extent(self.slots().map(|place| &place.cell)))
+        self.is_slots().then(|| {
+            slots::extent(self.parts().iter().map(|part| match part {
+                PanelPart::Slot(place) => &place.cell,
+                PanelPart::Caption(caption) => &caption.cell,
+            }))
+        })
     }
 }
 

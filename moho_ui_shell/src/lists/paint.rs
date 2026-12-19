@@ -1,6 +1,6 @@
 use super::{
     ACTION_WIDTH, Anchor, BAND, CellPaint, Columns, Corners, FOCUS_STROKE, GridCell, HELD_MARK,
-    ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, Purpose, ROW_HEIGHT, ROW_SIZE,
+    ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT, ROW_SIZE,
     SETTING_SIZE, STROKE, ScreenText, crosses, list_by_id, row_in_slot,
 };
 
@@ -138,7 +138,8 @@ impl<A> OpenLists<A> {
     }
 
     /// Adds the boxes of slots list `index` in part order: a slot's stroke and label take the
-    /// slot roles, an empty slot shows its own text.
+    /// slot roles, an empty slot shows its own text, and a caption is its text in the caption
+    /// role with no stroke.
     fn slot_cells(
         &self,
         palette: &Palette,
@@ -149,12 +150,34 @@ impl<A> OpenLists<A> {
     ) {
         let list = &self.data.lists[index];
         let band = self.slots_band(index, size, columns);
-        for (at, place) in list.layout.slots().enumerate() {
+        let mut at = 0;
+        for part in list.layout.parts() {
+            let place = match part {
+                PanelPart::Slot(place) => place,
+                PanelPart::Caption(caption) => {
+                    let rect = self.cell_box(index, &caption.cell, columns);
+                    if crosses(rect, band) {
+                        let color = palette.color(PaintRole::SlotCaption);
+                        cells.push(CellPaint {
+                            rect,
+                            clip: band,
+                            color,
+                            text_color: color,
+                            width: 0.0,
+                            label: Some(caption.text.clone()),
+                            corners: Corners::default(),
+                        });
+                    }
+                    continue;
+                }
+            };
+            let slot_at = at;
+            at += 1;
             let rect = self.cell_box(index, &place.cell, columns);
             if !crosses(rect, band) {
                 continue;
             }
-            let focused = index == self.focus && at == self.views[index].focus;
+            let focused = index == self.focus && slot_at == self.views[index].focus;
             let color = palette.color(if focused {
                 PaintRole::SlotFocused
             } else {
