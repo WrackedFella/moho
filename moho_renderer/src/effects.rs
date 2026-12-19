@@ -153,6 +153,9 @@ enum EffectMesh {
 }
 
 impl EffectMesh {
+    /// How many built-in meshes there are.
+    const COUNT: usize = 3;
+
     fn id(self) -> WorldMeshId {
         WorldMeshId(EFFECT_MESH_IDS_FROM + self as u64)
     }
@@ -172,7 +175,7 @@ pub struct Effects {
     next_handle: u64,
     cap: usize,
     /// Whether each [`EffectMesh`] has been uploaded.
-    uploaded: [bool; 3],
+    uploaded: [bool; EffectMesh::COUNT],
 }
 
 impl Default for Effects {
@@ -181,7 +184,7 @@ impl Default for Effects {
             store: BTreeMap::new(),
             next_handle: 0,
             cap: CAPS[DEFAULT_QUALITY],
-            uploaded: [false; 3],
+            uploaded: [false; EffectMesh::COUNT],
         }
     }
 }
@@ -253,9 +256,11 @@ impl Effects {
     /// Store a fixed-lifetime effect, dropping the oldest ones to fit the cap; refuse it
     /// when streaks alone fill the cap.
     fn spawn(&mut self, effect: Effect) {
-        let streaks = self.store.values().filter(|e| e.is_streak()).count();
-        if streaks >= self.cap {
-            return;
+        if self.store.len() >= self.cap {
+            let streaks = self.store.values().filter(|e| e.is_streak()).count();
+            if streaks >= self.cap {
+                return;
+            }
         }
         while self.store.len() >= self.cap {
             let oldest = self
@@ -386,91 +391,85 @@ fn flash_mesh() -> WorldMesh {
         indices.extend([(tip + 7) % 8, tip, tip + 1]);
     }
     indices.extend([1, 3, 5, 1, 5, 7]);
-    WorldMesh::new(
-        positions,
-        vec![[0.0, 0.0, 1.0]; 8],
-        vec![1.0; 8],
-        vec![[1.0; 3]; 8],
-        vec![1.0; 8],
-        vec![0; 8],
-        indices,
-    )
-    .expect("the star's channels are all eight vertices long and its indices are in range")
+    flat_mesh(positions, indices)
 }
 
 /// A unit square centred on the origin in the XY plane, counter-clockwise seen from +Z.
 fn mark_mesh() -> WorldMesh {
-    WorldMesh::new(
+    flat_mesh(
         vec![
             [-0.5, -0.5, 0.0],
             [0.5, -0.5, 0.0],
             [0.5, 0.5, 0.0],
             [-0.5, 0.5, 0.0],
         ],
-        vec![[0.0, 0.0, 1.0]; 4],
-        vec![1.0; 4],
-        vec![[1.0; 3]; 4],
-        vec![1.0; 4],
-        vec![0; 4],
         vec![0, 1, 2, 0, 2, 3],
     )
-    .expect("the square's channels are all four vertices long and its indices are in range")
+}
+
+/// A mesh in the XY plane facing +Z with full light and ambient occlusion and material 0.
+fn flat_mesh(positions: Vec<[f32; 3]>, indices: Vec<u32>) -> WorldMesh {
+    let n = positions.len();
+    WorldMesh::new(
+        positions,
+        vec![[0.0, 0.0, 1.0]; n],
+        vec![1.0; n],
+        vec![[1.0; 3]; n],
+        vec![1.0; n],
+        vec![0; n],
+        indices,
+    )
+    .expect("every channel has one entry per vertex and the built-in indices are in range")
 }
 
 /// The flash scaled to its age, facing `eye` and rolled about the view axis; `None` once
 /// it has shrunk to nothing or when `eye` is not finite.
 fn flash_transform(flash: &Flash, eye: Vec3) -> Option<Affine3A> {
-    let scale = flash.style.size * flash.scale();
-    if !eye.is_finite() || scale <= 0.0 {
+    if !eye.is_finite() {
         return None;
     }
     let view = (eye - flash.at).try_normalize().unwrap_or(Vec3::Z);
-    let turn = Quat::from_axis_angle(view, flash.roll);
-    let x = turn * view.any_orthonormal_vector();
-    let y = view.cross(x);
-    Some(Affine3A::from_cols(
-        (x * scale).into(),
-        (y * scale).into(),
-        view.into(),
-        flash.at.into(),
-    ))
+    facing_transform(flash.at, view, flash.roll, flash.style.size * flash.scale())
 }
 
 /// The mark lying on its surface, lifted by [`MARK_OFFSET`] and scaled by its fade;
 /// `None` once it has shrunk to nothing.
 fn mark_transform(mark: &Mark) -> Option<Affine3A> {
-    let scale = mark.style.size * mark.scale();
+    facing_transform(
+        mark.at + mark.normal * MARK_OFFSET,
+        mark.normal,
+        mark.roll,
+        mark.style.size * mark.scale(),
+    )
+}
+
+/// A square basis centred on `origin` with Z along the unit `axis`, X and Y turned by
+/// `roll` about it and scaled by `scale`; `None` when `scale` is not positive.
+fn facing_transform(origin: Vec3, axis: Vec3, roll: f32, scale: f32) -> Option<Affine3A> {
     if scale <= 0.0 {
         return None;
     }
-    let turn = Quat::from_axis_angle(mark.normal, mark.roll);
-    let x = turn * mark.normal.any_orthonormal_vector();
-    let y = mark.normal.cross(x);
+    let x = Quat::from_axis_angle(axis, roll) * axis.any_orthonormal_vector();
+    let y = axis.cross(x);
     Some(Affine3A::from_cols(
         (x * scale).into(),
         (y * scale).into(),
-        mark.normal.into(),
-        (mark.at + mark.normal * MARK_OFFSET).into(),
+        axis.into(),
+        origin.into(),
     ))
 }
 
 /// A kite from the tail at the origin to the head at x = 1, counter-clockwise seen from +Z.
 fn streak_mesh() -> WorldMesh {
-    WorldMesh::new(
+    flat_mesh(
         vec![
             [0.0, 0.0, 0.0],
             [0.8, -0.5, 0.0],
             [1.0, 0.0, 0.0],
             [0.8, 0.5, 0.0],
         ],
-        vec![[0.0, 0.0, 1.0]; 4],
-        vec![1.0; 4],
-        vec![[1.0; 3]; 4],
-        vec![1.0; 4],
-        vec![0; 4],
         vec![0, 1, 2, 0, 2, 3],
     )
-    .expect("the kite's channels are all four vertices long and its indices are in range")
 }
 
 /// Where a streak from `head - dir * length` to `head` is drawn so that it faces `eye`.
