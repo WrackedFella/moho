@@ -135,4 +135,6 @@ band `EDGE_PAN_MARGIN_PX`) added only while Playing, focused and isometric, then
 `FrameProcessor` supplies it from the `LightSystem` grid): the focus height eases toward the
 ground under the focus, then the focus is raised so the eye stays `CAMERA_CLEARANCE` above
 the surface under the eye. A column that is not loaded skips its rule. Pan speed scales with
-the zoom height (`rts_height`).
+the zoom height (`rts_height`). Right after the camera input, in the isometric view, the pawn's job
+loop runs (`FrameProcessor::run_pawn_job`, [input-and-state](input-and-state.md#1-input-routing)); a
+pawn with nothing to do is not moved.
