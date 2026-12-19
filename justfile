@@ -38,19 +38,24 @@ comment-refs base=base:
 # the check on fixtures and expect it to name the crate that lost the feature.
 deny:
     #!/usr/bin/env bash
-    set -euo pipefail
-    cargo deny check
-    scripts/check-physics-features.sh
+    set -uo pipefail
+    status=0
+    # A new advisory must not mask the feature check, so each part runs and any failure fails the recipe.
+    cargo deny check || status=1
+    scripts/check-physics-features.sh || status=1
     fixtures=scripts/fixtures
-    MOHO_PHYSICS_METADATA=$fixtures/physics-features-ok.json scripts/check-physics-features.sh >/dev/null
-    for case in missing:rapier3d rapier-only:parry3d; do
-        out=$(MOHO_PHYSICS_METADATA=$fixtures/physics-features-${case%%:*}.json scripts/check-physics-features.sh 2>&1) && rc=0 || rc=$?
-        if [[ $rc -eq 0 || $out != *"${case##*:}"* ]]; then
-            echo "check-physics-features self-test failed: ${case%%:*} expected a failure naming ${case##*:}, got exit $rc: $out" >&2
-            exit 1
+    MOHO_PHYSICS_METADATA=$fixtures/physics-features-ok.json scripts/check-physics-features.sh >/dev/null || status=1
+    # fixture:crate named in the failure:crate that must not be named
+    for case in missing:rapier3d:- rapier-only:parry3d:rapier3d parry-absent:parry3d:rapier3d two-versions:rapier3d:parry3d; do
+        IFS=: read -r name named unnamed <<<"$case"
+        rc=0
+        out=$(MOHO_PHYSICS_METADATA=$fixtures/physics-features-$name.json scripts/check-physics-features.sh 2>&1) || rc=$?
+        if [[ $rc -eq 0 || $out != *"$named does not"* || $out == *"$unnamed does not"* ]]; then
+            echo "check-physics-features self-test failed: $name expected a failure naming $named only, got exit $rc: $out" >&2
+            status=1
         fi
     done
-    echo "check-physics-features self-test: OK"
+    exit "$status"
 
 # LCOV coverage report at lcov.info.
 cov:
