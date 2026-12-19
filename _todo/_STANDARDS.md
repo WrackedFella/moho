@@ -28,7 +28,8 @@ in `engine/`.
 
 `<LINE>-F<n>` is a feature, `<LINE>-F<n>-<NN>` a card: `SG-F1-04`,
 `ENG-F3-01`, `FPS-F1`. IDs are unique across the repo and never reused; use
-them verbatim in issue titles and branch names, never in code comments.
+them verbatim in issue titles and branch names, never in code comments. `<LINE>-S<n>`
+is a sprint (`FPS-S1`), used only for its playtest issue.
 
 ## 3 Item state: the board and the issue
 
@@ -147,6 +148,48 @@ of an item that is Ready and Agent-eligible Yes, and that starts a remote run
 removes it. The issue type picks the run: on a work item the orchestrator implements it,
 and on a `feature` issue the refine skill splits it into work items.
 
+### 7.1 Card size
+
+Points size a card by what it costs the pipeline and the user, not by hours: agents make
+writing the code cheap, so what is left is how much the change touches, how likely the
+first build is wrong, and how often it stops for a person or another lane. The Business
+Analyst drafts the score, the Tech Lead corrects it once the Footprint is known, and card
+review confirms it. The issue body carries it as the first line under Summary:
+`**Size:** 3 (S2 U0 T1: play-check)`.
+
+| Factor | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|
+| Scope (S) | Tuning or data, no new rule | A fix or glue in one system | One bounded rule or one presentation path | A rule plus its presentation, two or more systems, or a new seam, rig or body path |
+| Uncertainty (U) | The spec closes every question; refactor cards (behaviour guard) | One feel value to tune in a playtest | Unproven art, rig or feel; a respec is likely | — (a feel spike, not a card) |
+
+Human touches (T): add 1 for each manual play-check, each engine request that must merge
+first, each Blender or asset session or new asset pin, each lane notice the card owes (a
+new or changed seam, a breaking change), and a diff expected over ~400 changed lines. Card review is not counted; every card has it.
+
+| S + U + T | 0 | 1 | 2–3 | 4–5 | 6–7 | 8 or more |
+|---|---|---|---|---|---|---|
+| Points | 1 | 2 | 3 | 5 | 8 | split |
+
+- **Lines anchor the scale.** Changed lines, tests included: a 1 is under ~50, a 2 under
+  ~150, a 3 under ~300, a 5 up to ~400. A Footprint that points past ~400 lines is split
+  before filing. An 8 is the exception: its Notes say why it can't split, and its PR goes
+  to the user for sign-off.
+- **Targets.** Cards average 3 to 5 points; none is over 8. A sprint holds about 15 to 20
+  points ([Sprints and playtests](../wiki/process/agentic-workflow.md#sprints-and-playtests)).
+- **An open question is not a touch.** A card with one is not Ready: questions are settled
+  while planning, and a run that raises one stops for the user.
+- **Split** in this order: asset work into its own card that lands first; the engine
+  request first, with the game card blocked by it; the rule apart from its presentation
+  (the rule card runs unattended, the presentation card carries the play-check); along
+  the acceptance criteria; an uncertainty of 2 into a feel spike. Re-score each half.
+- **Points are for sizing, splitting and forecasting the user's load,** not a velocity
+  target, and never compared across lanes. A reopened card or a follow-up fix earns no
+  new points.
+- **The score is not changed after the build.** When a card needed touches its score
+  missed, say so in an issue comment; the sprint review reads them.
+- **Cards filed before this rule** carry no Size line and are not re-scored; they finish
+  under the rules they were filed with.
+
 ## 8 Card template
 
 ```markdown
@@ -158,6 +201,7 @@ and on a `feature` issue the refine skill splits it into work items.
 **Labels:** line:strategy
 
 ## Summary
+**Size:** 3 (S2 U0 T1: play-check)   <!-- Card size; stays in the issue body -->
 1-3 sentences: what this does and why.
 
 ## Deliverables
@@ -194,7 +238,9 @@ be asserted, so those go under Verification instead.
   them as parts (`A`, `B`, ...) and tag each test-map entry with its part; the
   orchestrator implements parts in parallel. Overlap in one file means one part. Cards
   of one feature are sliced along files and modules so their footprints are disjoint;
-  cards that must share a file are ordered by dependency.
+  cards that must share a file are ordered by dependency. New tests go in a new test
+  file, not appended to a shared test module, so cards running in parallel don't
+  collide there.
 - Test map: each scenario → the test that proves it
   (`crate::module::tests::scenario_expected_result`), and its gate class:
   **domain** (the paths `CLAUDE.md` lists under Domain-logic paths: tests reviewed
@@ -276,6 +322,8 @@ something observable when finished.
 - `/devflow:comment-audit` run on the diff.
 - `/devflow:wiki` run on the diff: the PR lists the pages updated or says none were
   needed.
-- Verification steps performed for anything observable.
+- Verification steps performed for anything observable. A card whose feel or look only
+  a person can judge is merged on its gate and review, and done when its sprint's
+  playtest accepts it (an engine card's, in each game's playtest that uses it); a failed step becomes a new card, not a reopened one.
 - Board Status moved by the workflow. Deviations from the spec are in an issue comment,
   and scope changes are in the issue body; the PR edits no `_todo/` item file.
