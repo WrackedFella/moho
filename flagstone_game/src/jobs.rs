@@ -8,7 +8,7 @@ use glam::Vec3;
 use crate::TICK_HZ;
 use crate::colony::MineMarks;
 use crate::pawn::{Pawn, PawnId, TOOL_SLOT};
-use crate::routing::{ROUTE_NODE_BUDGET, feet_cell, manhattan, route_with, standable};
+use crate::routing::{ROUTE_NODE_BUDGET, feet_cell, flat_distance, route_with, standable};
 
 /// How close, horizontally, the feet must be to a waypoint's centre to have reached it, in metres.
 pub const ARRIVE_RADIUS: f32 = 0.35;
@@ -169,7 +169,7 @@ fn claim_a_mark(
             grid,
             feet,
             |cell| is_dig_spot(block, cell),
-            |cell| manhattan(cell, block).saturating_sub(MAX_SPOT_DISTANCE),
+            |cell| flat_distance(cell, block).saturating_sub(MAX_SPOT_DISTANCE),
             ROUTE_NODE_BUDGET,
         );
         if let Some(route) = route
@@ -196,9 +196,9 @@ fn claim_a_mark(
     false
 }
 
-/// The farthest a dig spot is from its block by Manhattan distance: one column across in x
-/// and z and two cells up.
-const MAX_SPOT_DISTANCE: u32 = 4;
+/// The farthest a dig spot is from its block by horizontal Manhattan distance: one column
+/// across in x and one in z.
+const MAX_SPOT_DISTANCE: u32 = 2;
 
 /// One tick of a claimed job. A job that is over gives the claim back and waits.
 fn mine(
@@ -926,6 +926,65 @@ mod tests {
         assert!(scene.is_idle());
         assert!(scene.marks.contains([6, 1, 5]));
         assert_eq!(scene.claimant(cell(6, 1, 5)), None);
+    }
+
+    #[test]
+    fn a_claim_on_stepped_ground_walks_to_the_nearest_dig_spot_by_route() {
+        let heights = [
+            [1, 1, 1, 1, 1, 1, 2, 3],
+            [1, 1, 1, 1, 2, 2, 3, 3],
+            [2, 2, 2, 1, 3, 4, 4, 4],
+            [1, 2, 1, 2, 4, 5, 5, 5],
+            [2, 3, 2, 3, 3, 4, 5, 6],
+            [3, 3, 4, 4, 5, 5, 6, 7],
+            [2, 3, 5, 4, 4, 4, 4, 5],
+            [2, 4, 6, 5, 6, 5, 6, 7],
+        ];
+        let build = || {
+            let mut grid = VoxelGrid::new(16);
+            for (x, column) in heights.iter().enumerate() {
+                for (z, height) in column.iter().enumerate() {
+                    for y in 0..*height {
+                        place(&mut grid, cell(x as i32, y, z as i32));
+                    }
+                }
+            }
+            grid
+        };
+        let grid = build();
+        let mut worse = Vec::new();
+        for (sx, start_column) in heights.iter().enumerate() {
+            for (sz, start_height) in start_column.iter().enumerate() {
+                let start = cell(sx as i32, *start_height, sz as i32);
+                for (x, column) in heights.iter().enumerate() {
+                    for (z, height) in column.iter().enumerate() {
+                        let block = cell(x as i32, height - 1, z as i32);
+                        let shortest = route_with(
+                            &grid,
+                            start,
+                            |c| is_dig_spot(block, c),
+                            |_| 0,
+                            ROUTE_NODE_BUDGET,
+                        )
+                        .map(|r| r.len());
+                        let mut scene = Scene::new(centre(start.x, start.y, start.z));
+                        scene.grid = build();
+                        scene.marks.toggle(block.to_array());
+
+                        scene.step();
+
+                        let claimed = match scene.pawn.job {
+                            Job::Mine { ref route, .. } => Some(route.len()),
+                            Job::Idle => None,
+                        };
+                        if claimed != shortest {
+                            worse.push((start, block, claimed, shortest));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(worse.is_empty(), "(block, claimed, shortest): {worse:?}");
     }
 
     #[test]

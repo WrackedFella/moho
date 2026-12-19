@@ -27,6 +27,12 @@ pub fn manhattan(a: BlockPos, b: BlockPos) -> u32 {
     (a - b).abs().element_sum().unsigned_abs()
 }
 
+/// The Manhattan distance between two cells ignoring height. A move changes it by at most one,
+/// as a step up or down does, so it never overestimates the number of moves between them.
+pub fn flat_distance(a: BlockPos, b: BlockPos) -> u32 {
+    manhattan(a.with_y(0), b.with_y(0))
+}
+
 /// The four horizontal moves, in the order a search tries them.
 const HORIZONTAL: [BlockPos; 4] = [
     BlockPos::new(1, 0, 0),
@@ -52,7 +58,8 @@ fn neighbours(grid: &VoxelGrid, from: BlockPos) -> impl Iterator<Item = BlockPos
 ///
 /// A* over standable cells with four horizontal neighbours, each one block up, level or one
 /// block down; a step up also needs a fourth cell of air above the current feet. The
-/// heuristic is the Manhattan distance to `toward`. Ties break on (f, g, insertion order), so
+/// heuristic is the horizontal Manhattan distance to `toward`, which never overestimates, so
+/// the route is a shortest one. Ties break on (f, g, insertion order), so
 /// one grid always gives one route. A `start` that is not standable tries the cell above and
 /// the cell below before giving up, and the route begins at the one that works.
 pub fn route(
@@ -62,11 +69,18 @@ pub fn route(
     toward: BlockPos,
     budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    route_with(grid, start, is_goal, |cell| manhattan(cell, toward), budget)
+    route_with(
+        grid,
+        start,
+        is_goal,
+        |cell| flat_distance(cell, toward),
+        budget,
+    )
 }
 
 /// [`route`] with the caller's own heuristic: it must never exceed the true remaining cost to
-/// the nearest goal, or the path found may not be the cheapest.
+/// the nearest goal (one move changes the height by at most one, so [`manhattan`] is too
+/// large), or the path found may not be the cheapest.
 pub fn route_with(
     grid: &VoxelGrid,
     start: BlockPos,
@@ -455,5 +469,110 @@ mod tests {
 
             prop_assert_eq!(first, second);
         }
+
+        #[test]
+        fn a_route_over_hills_is_as_short_as_a_plain_breadth_first_search_finds(
+            heights in proptest::collection::vec(0i32..=3, 25),
+            from in (0i32..5, 0i32..5),
+            to in (0i32..5, 0i32..5),
+        ) {
+            let grid = hills(&heights);
+            let (start, goal) = (top(&heights, from), top(&heights, to));
+
+            let path = find(&grid, start, goal, ROUTE_NODE_BUDGET);
+
+            prop_assert_eq!(
+                path.map(|p| p.len()),
+                shortest_len(&grid, start, goal),
+                "{:?} from {:?} to {:?}", heights, from, to
+            );
+        }
+    }
+
+    /// The number of cells on a shortest path, by breadth-first search over the same moves.
+    fn shortest_len(grid: &VoxelGrid, start: BlockPos, goal: BlockPos) -> Option<usize> {
+        let mut seen = HashSet::from([start]);
+        let mut frontier = vec![start];
+        let mut cells = 1;
+        while !frontier.is_empty() {
+            if frontier.contains(&goal) {
+                return Some(cells);
+            }
+            let mut next_frontier = Vec::new();
+            for at in frontier {
+                for next in neighbours(grid, at) {
+                    if seen.insert(next) {
+                        next_frontier.push(next);
+                    }
+                }
+            }
+            frontier = next_frontier;
+            cells += 1;
+        }
+        None
+    }
+
+    /// Ground whose column `(x, z)` is `heights[x][z]` blocks tall.
+    fn terrain(heights: &[[i32; 8]; 8]) -> VoxelGrid {
+        let mut grid = VoxelGrid::new(16);
+        for (x, column) in heights.iter().enumerate() {
+            for (z, height) in column.iter().enumerate() {
+                for y in 0..*height {
+                    place(&mut grid, x as i32, y, z as i32);
+                }
+            }
+        }
+        grid
+    }
+
+    #[test]
+    fn flat_distance_ignores_height() {
+        assert_eq!(flat_distance(cell(1, 5, 2), cell(4, -3, -2)), 7);
+        assert_eq!(flat_distance(cell(4, -3, -2), cell(1, 5, 2)), 7);
+        assert_eq!(flat_distance(cell(1, 0, 2), cell(1, 9, 2)), 0);
+    }
+
+    #[test]
+    fn a_route_up_stepped_ground_is_as_short_as_the_shortest() {
+        // A rise of several steps changes the Manhattan distance by two per step, so a
+        // heuristic that counts the vertical axis overestimates and settles for a longer way.
+        let heights = [
+            [1, 1, 1, 1, 1, 1, 2, 3],
+            [1, 1, 1, 1, 2, 2, 3, 3],
+            [2, 2, 2, 1, 3, 4, 4, 4],
+            [1, 2, 1, 2, 4, 5, 5, 5],
+            [2, 3, 2, 3, 3, 4, 5, 6],
+            [3, 3, 4, 4, 5, 5, 6, 7],
+            [2, 3, 5, 4, 4, 4, 4, 5],
+            [2, 4, 6, 5, 6, 5, 6, 7],
+        ];
+        let grid = terrain(&heights);
+        let (start, goal) = (cell(0, 1, 3), cell(7, 6, 4));
+
+        let path = find(&grid, start, goal, ROUTE_NODE_BUDGET);
+
+        assert_eq!(shortest_len(&grid, start, goal), Some(9));
+        assert_eq!(path.map(|p| p.len()), Some(9));
+    }
+
+    #[test]
+    fn a_second_stepped_route_is_as_short_as_the_shortest() {
+        let heights = [
+            [1, 1, 1, 1, 1, 1, 1, 2],
+            [2, 3, 3, 1, 2, 3, 3, 3],
+            [3, 2, 4, 3, 4, 3, 4, 3],
+            [2, 2, 2, 3, 4, 4, 3, 2],
+            [3, 3, 2, 4, 5, 4, 5, 3],
+            [4, 5, 5, 4, 6, 4, 6, 5],
+            [5, 6, 6, 4, 5, 4, 5, 4],
+            [6, 6, 7, 5, 6, 4, 4, 3],
+        ];
+        let grid = terrain(&heights);
+        let (start, goal) = (cell(0, 1, 6), cell(6, 5, 0));
+
+        let path = find(&grid, start, goal, ROUTE_NODE_BUDGET);
+
+        assert_eq!(shortest_len(&grid, start, goal), Some(13));
+        assert_eq!(path.map(|p| p.len()), Some(13));
     }
 }
