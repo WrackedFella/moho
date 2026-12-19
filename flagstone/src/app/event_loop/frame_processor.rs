@@ -560,7 +560,6 @@ pub(crate) mod dig_world {
     use flagstone_voxel::{BlockPos, VoxelChunk, VoxelGrid};
     use glam::{IVec3, Vec3};
 
-    /// The height of the ground's top face.
     pub(crate) const GROUND_TOP: f32 = 3.0;
     /// Feet to capsule centre, where the eye of a pawn at work sits.
     pub(crate) const CENTRE_HEIGHT: f32 = 1.15;
