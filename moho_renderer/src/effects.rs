@@ -4,7 +4,7 @@
 use crate::WorldMeshes;
 use glam::{Affine3A, Vec3};
 use moho_render_api::{WorldMesh, WorldMeshId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 /// First mesh id reserved for engine effects; games keep their own ids below it.
@@ -160,17 +160,51 @@ enum Effect {
     Spot(Spot),
 }
 
-/// Reserved mesh ids after the streak's, one per kind of effect.
-const FLASH_MESH_ID: WorldMeshId = WorldMeshId(EFFECT_MESH_IDS_FROM + 1);
-const MARK_MESH_ID: WorldMeshId = WorldMeshId(EFFECT_MESH_IDS_FROM + 2);
+/// The built-in meshes effects draw with, each under its own reserved id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MeshSlot {
+    Streak,
+    Flash,
+    Mark,
+}
+
+impl MeshSlot {
+    fn id(self) -> WorldMeshId {
+        WorldMeshId(
+            EFFECT_MESH_IDS_FROM
+                + match self {
+                    Self::Streak => 0,
+                    Self::Flash => 1,
+                    Self::Mark => 2,
+                },
+        )
+    }
+
+    fn mesh(self) -> WorldMesh {
+        match self {
+            Self::Streak => streak_mesh(),
+            Self::Flash => star_mesh(),
+            Self::Mark => quad_mesh(),
+        }
+    }
+}
+
+impl SpotKind {
+    fn slot(self) -> MeshSlot {
+        match self {
+            Self::Flash => MeshSlot::Flash,
+            Self::Mark => MeshSlot::Mark,
+        }
+    }
+}
 
 #[derive(Debug)]
 pub struct Effects {
     store: BTreeMap<EffectHandle, Effect>,
     next_handle: u64,
     cap: usize,
-    /// Whether the streak, flash and mark meshes have been handed to the world meshes.
-    mesh_uploaded: [bool; 3],
+    /// The meshes already handed to the world meshes.
+    uploaded: BTreeSet<MeshSlot>,
 }
 
 impl Default for Effects {
@@ -179,7 +213,7 @@ impl Default for Effects {
             store: BTreeMap::new(),
             next_handle: 0,
             cap: CAPS[DEFAULT_QUALITY],
-            mesh_uploaded: [false; 3],
+            uploaded: BTreeSet::new(),
         }
     }
 }
@@ -253,26 +287,28 @@ impl Effects {
             && spot.size.is_finite()
             && spot.size > 0.0
             && !spot.lifetime.is_zero();
-        if !valid || self.cap == 0 {
+        if !valid {
             return;
         }
         let spots_to_drop = (self.store.len() + 1).saturating_sub(self.cap);
-        let evictable: Vec<EffectHandle> = self
-            .store
-            .iter()
-            .filter(|(_, effect)| matches!(effect, Effect::Spot(_)))
-            .map(|(handle, _)| *handle)
-            .take(spots_to_drop)
-            .collect();
-        if evictable.len() < spots_to_drop {
+        let victims: Vec<EffectHandle> = self.spot_handles().take(spots_to_drop).collect();
+        if victims.len() < spots_to_drop {
             return;
         }
-        for handle in evictable {
-            self.store.remove(&handle);
+        for victim in victims {
+            self.store.remove(&victim);
         }
         let handle = EffectHandle(self.next_handle);
         self.next_handle += 1;
         self.store.insert(handle, Effect::Spot(spot));
+    }
+
+    /// The flashes and marks, oldest first; the only effects the cap may evict.
+    fn spot_handles(&self) -> impl Iterator<Item = EffectHandle> + '_ {
+        self.store
+            .iter()
+            .filter(|(_, effect)| matches!(effect, Effect::Spot(_)))
+            .map(|(handle, _)| *handle)
     }
 
     /// Place the streak's head for this frame. A zero-length heading keeps the last one;
@@ -296,20 +332,18 @@ impl Effects {
     /// Age every effect by the frame time, start the fade of any streak past its `max_age`
     /// and drop the finished ones.
     pub fn advance(&mut self, dt: Duration) {
-        for effect in self.store.values_mut() {
-            match effect {
-                Effect::Streak(streak) => {
-                    streak.age += dt;
-                    if streak.age >= streak.style.max_age {
-                        streak.ended_at.get_or_insert(streak.style.max_age);
-                    }
-                }
-                Effect::Spot(spot) => spot.age += dt,
-            }
-        }
         self.store.retain(|_, effect| match effect {
-            Effect::Streak(streak) => !streak.finished_fading(),
-            Effect::Spot(spot) => !spot.expired(),
+            Effect::Streak(streak) => {
+                streak.age += dt;
+                if streak.age >= streak.style.max_age {
+                    streak.ended_at.get_or_insert(streak.style.max_age);
+                }
+                !streak.finished_fading()
+            }
+            Effect::Spot(spot) => {
+                spot.age += dt;
+                !spot.expired()
+            }
         });
     }
 
@@ -332,51 +366,29 @@ impl Effects {
     /// unshadowed, facing `eye`.
     pub(crate) fn draw(&mut self, meshes: &mut WorldMeshes, eye: Vec3) {
         for effect in self.store.values_mut() {
-            let (slot, id, transform, material, mesh): (_, _, _, _, fn() -> WorldMesh) =
-                match effect {
-                    Effect::Streak(streak) => {
-                        let placed = std::mem::take(&mut streak.placed_this_frame);
-                        if !placed && streak.ended_at.is_none() {
-                            continue;
-                        }
-                        let Some(heading) = streak.heading else {
-                            continue;
-                        };
-                        let width = streak.style.width * streak.width_scale();
-                        let transform =
-                            streak_transform(streak.head, heading, streak.style.length, width, eye);
-                        (
-                            0,
-                            WorldMeshId(EFFECT_MESH_IDS_FROM),
-                            transform,
-                            streak.style.material,
-                            streak_mesh,
-                        )
+            let (slot, transform, material) = match effect {
+                Effect::Streak(streak) => {
+                    let placed = std::mem::take(&mut streak.placed_this_frame);
+                    if !placed && streak.ended_at.is_none() {
+                        continue;
                     }
-                    Effect::Spot(spot) => match spot.kind {
-                        SpotKind::Flash => (
-                            1,
-                            FLASH_MESH_ID,
-                            spot.transform(eye),
-                            spot.material,
-                            star_mesh as fn() -> WorldMesh,
-                        ),
-                        SpotKind::Mark => (
-                            2,
-                            MARK_MESH_ID,
-                            spot.transform(eye),
-                            spot.material,
-                            quad_mesh as fn() -> WorldMesh,
-                        ),
-                    },
-                };
+                    let Some(heading) = streak.heading else {
+                        continue;
+                    };
+                    let width = streak.style.width * streak.width_scale();
+                    let transform =
+                        streak_transform(streak.head, heading, streak.style.length, width, eye);
+                    (MeshSlot::Streak, transform, streak.style.material)
+                }
+                Effect::Spot(spot) => (spot.kind.slot(), spot.transform(eye), spot.material),
+            };
             let Some(transform) = transform else {
                 continue;
             };
-            if !std::mem::replace(&mut self.mesh_uploaded[slot], true) {
-                meshes.upsert_movable(id, mesh());
+            if self.uploaded.insert(slot) {
+                meshes.upsert_movable(slot.id(), slot.mesh());
             }
-            meshes.place_unshadowed(id, transform, material);
+            meshes.place_unshadowed(slot.id(), transform, material);
         }
     }
 }
@@ -433,21 +445,15 @@ fn quad_mesh() -> WorldMesh {
 
 /// A kite from the tail at the origin to the head at x = 1, counter-clockwise seen from +Z.
 fn streak_mesh() -> WorldMesh {
-    WorldMesh::new(
+    flat_mesh(
         vec![
             [0.0, 0.0, 0.0],
             [0.8, -0.5, 0.0],
             [1.0, 0.0, 0.0],
             [0.8, 0.5, 0.0],
         ],
-        vec![[0.0, 0.0, 1.0]; 4],
-        vec![1.0; 4],
-        vec![[1.0; 3]; 4],
-        vec![1.0; 4],
-        vec![0; 4],
         vec![0, 1, 2, 0, 2, 3],
     )
-    .expect("the kite's channels are all four vertices long and its indices are in range")
 }
 
 /// Where a streak from `head - dir * length` to `head` is drawn so that it faces `eye`.
