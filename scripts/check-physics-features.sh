@@ -7,12 +7,10 @@
 set -euo pipefail
 
 feature="enhanced-determinism"
-metadata="$(mktemp)"
-trap 'rm -f "$metadata"' EXIT
-
-if [[ -n "${MOHO_PHYSICS_METADATA:-}" ]]; then
-    cp "$MOHO_PHYSICS_METADATA" "$metadata"
-else
+metadata="${MOHO_PHYSICS_METADATA:-}"
+if [[ -z "$metadata" ]]; then
+    metadata="$(mktemp)"
+    trap 'rm -f "$metadata"' EXIT
     cargo metadata --format-version 1 --locked --all-features >"$metadata"
 fi
 
