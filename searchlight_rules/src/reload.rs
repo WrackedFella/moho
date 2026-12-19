@@ -222,7 +222,7 @@ impl Check {
 
     /// Cuts the check; whether the look had already landed.
     #[must_use]
-    pub fn cancel(self) -> bool {
+    pub fn cancel(&self) -> bool {
         self.elapsed >= self.look_tick
     }
 }

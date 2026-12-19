@@ -1345,8 +1345,7 @@ impl SearchlightSim {
 
         self.sprinting = sprinting;
         if sprinting {
-            self.interrupt_reload();
-            self.cancel_check();
+            self.interrupt_action();
         }
         self.advance_weapon();
         if let Some(slot) = command.switch {
@@ -2314,8 +2313,7 @@ impl SearchlightSim {
             Weapon::Checking(check) => {
                 let step = check.step();
                 if matches!(step, CheckStep::Look | CheckStep::LookDone) {
-                    self.outbox
-                        .push(Feedback::MagazineCheck(self.magazine_reading()));
+                    self.report_magazine();
                 }
                 if matches!(step, CheckStep::Done | CheckStep::LookDone) {
                     self.weapon = Weapon::Ready;
@@ -2331,8 +2329,7 @@ impl SearchlightSim {
             return;
         }
         if self.loadout.held_weapon().magazine().is_none() {
-            self.outbox
-                .push(Feedback::MagazineCheck(self.magazine_reading()));
+            self.report_magazine();
             return;
         }
         let handling = self.handling();
@@ -2352,15 +2349,26 @@ impl SearchlightSim {
     /// Cuts the magazine check under way, if any, and drops its clip. A look that already
     /// landed stays reported.
     fn cancel_check(&mut self) {
-        if !matches!(self.weapon, Weapon::Checking(_)) {
+        let Weapon::Checking(check) = &self.weapon else {
             return;
-        }
-        if let Weapon::Checking(check) = std::mem::replace(&mut self.weapon, Weapon::Ready) {
-            tracing::debug!(looked = check.cancel(), "the magazine check was cut");
-        }
+        };
+        tracing::debug!(looked = check.cancel(), "the magazine check was cut");
+        self.weapon = Weapon::Ready;
         if let Some(body) = &mut self.held_body {
             body.animator.cancel_action();
         }
+    }
+
+    /// Cuts what the player's hands are doing with the weapon: a reload or a magazine check.
+    fn interrupt_action(&mut self) {
+        self.interrupt_reload();
+        self.cancel_check();
+    }
+
+    /// Reports the level of the magazine in hand as it is now.
+    fn report_magazine(&mut self) {
+        let reading = self.magazine_reading();
+        self.outbox.push(Feedback::MagazineCheck(reading));
     }
 
     fn pull_trigger(&mut self, simple: bool) {
@@ -2384,8 +2392,7 @@ impl SearchlightSim {
         if hands_busy(from, to, fraction >= 1.0) || between_legs {
             return;
         }
-        self.interrupt_reload();
-        self.cancel_check();
+        self.interrupt_action();
         match self.loadout.fire() {
             Shot::Dry => {
                 if !self.dry_clicked {
@@ -2879,8 +2886,7 @@ impl SearchlightSim {
         if !self.loadout.switch_to(slot) {
             return;
         }
-        self.interrupt_reload();
-        self.cancel_check();
+        self.interrupt_action();
         self.cooldown = 0;
         match self.handling().draw {
             0 => {

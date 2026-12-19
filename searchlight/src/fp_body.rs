@@ -442,9 +442,7 @@ impl GrabOffset {
         let well = magazine_transform(rifle_root, &held.rifle, &held.magazine)?;
         Ok(Self(hand.inverse() * well))
     }
-}
 
-impl GrabOffset {
     /// The offset the body's `rifle_check` has at its `draw` mark, as [`Self::load`] takes the
     /// remove clip's at its `grab` mark.
     ///
@@ -456,6 +454,28 @@ impl GrabOffset {
     pub fn load_check(held: &HeldModels) -> Result<Self, MissingPoint> {
         Self::at_mark(held, crate::body::CHECK_CLIP, CHECK_DRAW)
     }
+}
+
+/// Where the magazine is drawn: in the off hand at `grab` from the hand when `hand_has_it`, else
+/// in the well when the rifle holds one, else nowhere.
+fn place_magazine(
+    held: &HeldModels,
+    grab: &GrabOffset,
+    pose: &FramePose,
+    hand_has_it: bool,
+    (rifle_holds_magazine, rifle_root): (bool, Affine3A),
+) -> Result<Option<Affine3A>, MissingPoint> {
+    if hand_has_it {
+        return Ok(Some(off_hand(&held.body, pose) * grab.0));
+    }
+    if rifle_holds_magazine {
+        return Ok(Some(magazine_transform(
+            rifle_root,
+            &held.rifle,
+            &held.magazine,
+        )?));
+    }
+    Ok(None)
 }
 
 /// Where the magazine is drawn in `pose` during a check, or `None` when none is: in the well
@@ -477,17 +497,13 @@ pub fn check_magazine_place(
         let ticks = view.ticks as f32;
         elapsed >= CHECK_DRAW * ticks && elapsed < CHECK_RESEAT * ticks
     });
-    if hand_has_it {
-        return Ok(Some(off_hand(&held.body, pose) * grab.0));
-    }
-    if rifle_holds_magazine {
-        return Ok(Some(magazine_transform(
-            rifle_root,
-            &held.rifle,
-            &held.magazine,
-        )?));
-    }
-    Ok(None)
+    place_magazine(
+        held,
+        grab,
+        pose,
+        hand_has_it,
+        (rifle_holds_magazine, rifle_root),
+    )
 }
 
 /// The off hand's node in `pose`, in the world.
@@ -530,17 +546,13 @@ pub fn magazine_place(
         }) => true,
         _ => false,
     };
-    if hand_has_it {
-        return Ok(Some(off_hand(&held.body, pose) * grab.0));
-    }
-    if rifle_holds_magazine {
-        return Ok(Some(magazine_transform(
-            rifle_root,
-            &held.rifle,
-            &held.magazine,
-        )?));
-    }
-    Ok(None)
+    place_magazine(
+        held,
+        grab,
+        pose,
+        hand_has_it,
+        (rifle_holds_magazine, rifle_root),
+    )
 }
 
 /// The scripted run of the head bob check.
