@@ -48,6 +48,11 @@ impl MineMarks {
         self.marks.contains_key(&pos)
     }
 
+    /// The pawn holding the mark on `pos`, if the block is marked and claimed.
+    pub fn claimed_by(&self, pos: [i32; 3]) -> Option<PawnId> {
+        self.marks.get(&pos).and_then(|mark| mark.claimed_by)
+    }
+
     /// The marked blocks in key order.
     pub fn iter(&self) -> impl Iterator<Item = ([i32; 3], &MineMark)> {
         self.marks.iter().map(|(pos, mark)| (*pos, mark))

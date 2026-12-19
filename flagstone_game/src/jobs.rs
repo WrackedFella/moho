@@ -128,7 +128,7 @@ pub fn step(
     };
     if ends {
         pawn.job = Job::Idle;
-        if holder(marks, key) == Some(id) {
+        if marks.claimed_by(key) == Some(id) {
             marks.release(key);
         }
     }
@@ -168,13 +168,6 @@ enum Mining {
     Walk(Vec3),
     Dig(Vec3),
     GiveUp,
-}
-
-fn holder(marks: &MineMarks, key: [i32; 3]) -> Option<PawnId> {
-    marks
-        .iter()
-        .find(|(marked, _)| *marked == key)
-        .and_then(|(_, mark)| mark.claimed_by)
 }
 
 /// The centres of the faces of `block` that touch air.
