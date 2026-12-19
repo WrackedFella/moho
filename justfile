@@ -37,11 +37,12 @@ comment-refs base=base:
 deny:
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo deny check
+    # The feature check runs first so an open advisory in cargo deny cannot hide it.
     scripts/check-physics-features.sh
     # Forward slashes: bash strips the backslashes of an unquoted Windows path.
     "{{replace(just_executable(), '\', '/')}}" _physics-rejects physics-rapier-missing rapier3d
     "{{replace(just_executable(), '\', '/')}}" _physics-rejects physics-parry-missing parry3d
+    cargo deny check
 
 # Fails unless the physics feature check exits non-zero on the metadata fixture and names the crate.
 [private]
