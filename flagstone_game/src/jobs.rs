@@ -189,11 +189,14 @@ fn take_nearest_mark(
     let from = feet_cell(pose.feet);
     let mut candidates: Vec<BlockPos> = marks
         .unclaimed()
+        .filter(|pos| !marks.tried_by(id).contains(pos))
         .map(BlockPos::from_array)
         .filter(|block| grid.is_solid_at(*block) && is_exposed(*block, grid))
         .collect();
     candidates.sort_by_key(|block| (*block - from).length_squared());
+    let more_to_try = candidates.len() > ROUTE_ATTEMPTS;
     for block in candidates.into_iter().take(ROUTE_ATTEMPTS) {
+        marks.note_tried(id, block.to_array());
         let Some(route) = route(
             grid,
             from,
@@ -204,6 +207,7 @@ fn take_nearest_mark(
             continue;
         };
         if marks.claim(block.to_array(), id) {
+            marks.forget_tried(id);
             pawn.select_slot(TOOL_SLOT);
             return Some(Job::Mine {
                 mark: block,
@@ -213,14 +217,23 @@ fn take_nearest_mark(
             });
         }
     }
+    // With marks left untried the next tick goes on past the ones tried; with none left it
+    // starts over from the nearest.
+    if !more_to_try {
+        marks.forget_tried(id);
+    }
     None
 }
 
 /// Whether a pawn standing in `cell` digs `block` from within the mining reach: within one
-/// column in x and z, with the feet from one cell below to two above it.
+/// column in x and z, with the feet from one cell below to two above it. Never from the
+/// block's own column: a pawn digging the ground under its feet would hang in the air.
 fn can_dig_from(block: BlockPos, cell: BlockPos) -> bool {
     let offset = cell - block;
-    offset.x.abs() <= 1 && offset.z.abs() <= 1 && (-1..=2).contains(&offset.y)
+    (offset.x != 0 || offset.z != 0)
+        && offset.x.abs() <= 1
+        && offset.z.abs() <= 1
+        && (-1..=2).contains(&offset.y)
 }
 
 const FACES: [BlockPos; 6] = [
@@ -765,6 +778,91 @@ mod tests {
             let walk = steer(pose, off_axis(pose, angle, 5.0));
 
             assert_eq!(walk.forward, forward, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_pawn_standing_on_its_marked_block_steps_aside_before_digging() {
+        let mut rig = Rig::flat(cell(5, 1, 5));
+        let block = cell(5, 0, 5);
+        rig.mark(block);
+
+        let dug = rig
+            .drive_to_dig(60)
+            .expect("the pawn digs the block from beside it");
+
+        assert_eq!(dug.block, block);
+        assert!(!dug.walks.is_empty(), "the pawn walked off the block first");
+        let stood = crate::routing::feet_cell(rig.pose.feet);
+        assert!(
+            stood.x != block.x || stood.z != block.z,
+            "dug the floor it stands on, from {stood:?}"
+        );
+    }
+
+    #[test]
+    fn four_unreachable_marks_nearer_than_a_reachable_one_do_not_starve_it() {
+        let mut rig = Rig::flat(cell(2, 1, 2));
+        let floating = [cell(3, 6, 3), cell(4, 6, 3), cell(3, 6, 4), cell(4, 6, 4)];
+        let reachable = cell(12, 1, 12);
+        for block in floating {
+            rig.pillar(block);
+            rig.mark(block);
+        }
+        rig.pillar(reachable);
+        rig.mark(reachable);
+
+        let claimed_on = (1..=3).find(|_| {
+            rig.step();
+            rig.mining().is_some()
+        });
+
+        assert!(claimed_on.is_some(), "the reachable mark was never taken");
+        assert_eq!(rig.mining(), Some(reachable));
+        for block in floating {
+            assert_eq!(rig.claimed_by(block), None);
+        }
+    }
+
+    #[test]
+    fn the_search_starts_over_from_the_nearest_mark_once_every_mark_was_tried() {
+        let mut rig = Rig::flat(cell(2, 1, 2));
+        let floating = cell(3, 6, 3);
+        rig.pillar(floating);
+        rig.mark(floating);
+        for _ in 0..3 {
+            assert_eq!(rig.step(), JobAction::Wait);
+        }
+        let late = cell(12, 1, 12);
+        rig.pillar(late);
+        rig.mark(late);
+
+        let claimed_on = (1..=3).find(|_| {
+            rig.step();
+            rig.mining().is_some()
+        });
+
+        assert!(claimed_on.is_some(), "a mark added later is never tried");
+        assert_eq!(rig.mining(), Some(late));
+    }
+
+    proptest! {
+        #[test]
+        fn no_stand_cell_is_directly_above_the_block(
+            bx in 3..=13i32,
+            bz in 3..=13i32,
+            sx in -1..=1i32,
+            sz in -1..=1i32,
+        ) {
+            let mut rig = Rig::flat(cell(bx + sx, 1, bz + sz));
+            let block = cell(bx, 0, bz);
+            rig.mark(block);
+
+            let dug = rig.drive_to_dig(200).expect("the floor routes to any block on it");
+
+            prop_assert_eq!(dug.block, block);
+            let stood = crate::routing::feet_cell(rig.pose.feet);
+            prop_assert!(stood.x != bx || stood.z != bz, "dug from above, at {stood:?}");
         }
     }
 

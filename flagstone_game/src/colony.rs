@@ -1,6 +1,6 @@
 //! Colony state: the orders the player has given the world, independent of any pawn.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::inventory::Inventory;
 use crate::pawn::PawnId;
@@ -30,6 +30,8 @@ pub struct MineMark {
 #[derive(Debug, Default)]
 pub struct MineMarks {
     marks: BTreeMap<[i32; 3], MineMark>,
+    /// Per pawn, the marks its current search has tried: a search tries a few marks a tick.
+    searches: HashMap<PawnId, Vec<[i32; 3]>>,
 }
 
 impl MineMarks {
@@ -69,6 +71,20 @@ impl MineMarks {
         if let Some(mark) = self.marks.get_mut(&pos) {
             mark.claimed_by = None;
         }
+    }
+
+    /// The marks `pawn`'s search for one to take has already tried, in the order tried.
+    pub fn tried_by(&self, pawn: PawnId) -> &[[i32; 3]] {
+        self.searches.get(&pawn).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn note_tried(&mut self, pawn: PawnId, pos: [i32; 3]) {
+        self.searches.entry(pawn).or_default().push(pos);
+    }
+
+    /// Ends `pawn`'s search, so its next one starts over.
+    pub fn forget_tried(&mut self, pawn: PawnId) {
+        self.searches.remove(&pawn);
     }
 
     /// The marked blocks no pawn has claimed, in key order.
