@@ -60,18 +60,29 @@ impl MineMarks {
 
     /// Gives `pawn` the mark on `pos`. `true` when the block is marked and nobody had
     /// claimed it; `false`, changing nothing, when it is unmarked or already claimed.
-    pub fn claim(&mut self, _pos: [i32; 3], _pawn: PawnId) -> bool {
-        todo!("MineMarks::claim")
+    pub fn claim(&mut self, pos: [i32; 3], pawn: PawnId) -> bool {
+        match self.marks.get_mut(&pos) {
+            Some(mark) if mark.claimed_by.is_none() => {
+                mark.claimed_by = Some(pawn);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Frees the claim on `pos`, keeping the mark; does nothing for an unmarked block.
-    pub fn release(&mut self, _pos: [i32; 3]) {
-        todo!("MineMarks::release")
+    pub fn release(&mut self, pos: [i32; 3]) {
+        if let Some(mark) = self.marks.get_mut(&pos) {
+            mark.claimed_by = None;
+        }
     }
 
     /// The marked blocks nobody has claimed, in key order.
     pub fn unclaimed(&self) -> impl Iterator<Item = [i32; 3]> {
-        self.marks.keys().copied()
+        self.marks
+            .iter()
+            .filter(|(_, mark)| mark.claimed_by.is_none())
+            .map(|(pos, _)| *pos)
     }
 }
 
@@ -147,11 +158,18 @@ mod tests {
         );
     }
 
-    fn claimant(marks: &MineMarks, pos: [i32; 3]) -> Option<Option<PawnId>> {
-        marks
-            .iter()
-            .find(|(marked, _)| *marked == pos)
-            .map(|(_, mark)| mark.claimed_by)
+    #[derive(Debug, PartialEq)]
+    enum Claim {
+        Unmarked,
+        Free,
+        By(PawnId),
+    }
+
+    fn claimant(marks: &MineMarks, pos: [i32; 3]) -> Claim {
+        match marks.iter().find(|(marked, _)| *marked == pos) {
+            None => Claim::Unmarked,
+            Some((_, mark)) => mark.claimed_by.map_or(Claim::Free, Claim::By),
+        }
     }
 
     fn free(marks: &MineMarks) -> Vec<[i32; 3]> {
@@ -169,10 +187,10 @@ mod tests {
         let claimed = marks.claim([3, 4, 5], pawn);
 
         assert!(claimed);
-        assert_eq!(claimant(&marks, [3, 4, 5]), Some(Some(pawn)));
+        assert_eq!(claimant(&marks, [3, 4, 5]), Claim::By(pawn));
         assert_eq!(
             claimant(&marks, [9, 9, 9]),
-            Some(None),
+            Claim::Free,
             "other marks stay free"
         );
         assert_eq!(free(&marks), [[-1, 9, 9], [9, 9, 9]], "in key order");
@@ -180,7 +198,7 @@ mod tests {
         marks.release([3, 4, 5]);
 
         assert!(marks.contains([3, 4, 5]), "release keeps the mark");
-        assert_eq!(claimant(&marks, [3, 4, 5]), Some(None));
+        assert_eq!(claimant(&marks, [3, 4, 5]), Claim::Free);
         assert_eq!(free(&marks), [[-1, 9, 9], [3, 4, 5], [9, 9, 9]]);
     }
 
@@ -193,7 +211,7 @@ mod tests {
         let second = marks.claim([1, 1, 1], PawnId(2));
 
         assert!(!second);
-        assert_eq!(claimant(&marks, [1, 1, 1]), Some(Some(PawnId(1))));
+        assert_eq!(claimant(&marks, [1, 1, 1]), Claim::By(PawnId(1)));
     }
 
     #[test]
@@ -229,7 +247,7 @@ mod tests {
 
         assert_eq!(
             claimant(&marks, [2, 2, 2]),
-            Some(None),
+            Claim::Free,
             "a fresh mark is free"
         );
     }

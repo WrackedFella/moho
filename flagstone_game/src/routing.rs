@@ -1,6 +1,9 @@
 //! Routing a pawn over the voxel ground: which cells it can stand on and the cell path between
 //! two of them. Strategy-line domain code, since what a pawn can stand on is a pawn rule.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -9,13 +12,39 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 
 /// Whether a pawn can stand with its feet in `cell`: ground below (`cell - Y` is solid) and
 /// three cells of air from the feet up, the capsule being 2.3 m tall.
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    todo!("routing::standable")
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..3).all(|up| !grid.is_solid_at(cell + BlockPos::new(0, up, 0)))
 }
 
 /// The cell holding a pawn's feet.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    todo!("routing::feet_cell")
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
+}
+
+/// The Manhattan distance between two cells.
+pub fn manhattan(a: BlockPos, b: BlockPos) -> u32 {
+    (a - b).abs().element_sum().unsigned_abs()
+}
+
+/// The four horizontal moves, in the order a search tries them.
+const HORIZONTAL: [BlockPos; 4] = [
+    BlockPos::new(1, 0, 0),
+    BlockPos::new(-1, 0, 0),
+    BlockPos::new(0, 0, 1),
+    BlockPos::new(0, 0, -1),
+];
+
+/// The standable cells one step from `from`: level, one block up (with a fourth cell of air
+/// above the current feet) or one block down.
+fn neighbours(grid: &VoxelGrid, from: BlockPos) -> impl Iterator<Item = BlockPos> {
+    let headroom = !grid.is_solid_at(from + BlockPos::new(0, 3, 0));
+    HORIZONTAL.into_iter().flat_map(move |step| {
+        [0, 1, -1].into_iter().filter_map(move |rise| {
+            let to = from + step + BlockPos::new(0, rise, 0);
+            ((rise != 1 || headroom) && standable(grid, to)).then_some(to)
+        })
+    })
 }
 
 /// The cheapest path of standable cells from `start` to the first cell `is_goal` accepts,
@@ -27,13 +56,82 @@ pub fn feet_cell(_feet: Vec3) -> BlockPos {
 /// one grid always gives one route. A `start` that is not standable tries the cell above and
 /// the cell below before giving up, and the route begins at the one that works.
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    todo!("routing::route")
+    route_with(grid, start, is_goal, |cell| manhattan(cell, toward), budget)
+}
+
+/// [`route`] with the caller's own heuristic: it must never exceed the true remaining cost to
+/// the nearest goal, or the path found may not be the cheapest.
+pub fn route_with(
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    heuristic: impl Fn(BlockPos) -> u32,
+    budget: usize,
+) -> Option<Vec<BlockPos>> {
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|cell| standable(grid, *cell))?;
+    let mut best: HashMap<BlockPos, (u32, Option<BlockPos>)> = HashMap::new();
+    let mut open = BinaryHeap::new();
+    let mut inserted = 0_u64;
+    best.insert(start, (0, None));
+    open.push(Reverse((
+        heuristic(start),
+        0_u32,
+        inserted,
+        start.to_array(),
+    )));
+    let mut closed: HashSet<BlockPos> = HashSet::new();
+    let mut expansions = 0;
+
+    while let Some(Reverse((_, cost, _, at))) = open.pop() {
+        let at = BlockPos::from_array(at);
+        if !closed.insert(at) {
+            continue;
+        }
+        if is_goal(at) {
+            return Some(path_to(&best, at));
+        }
+        if expansions >= budget {
+            return None;
+        }
+        expansions += 1;
+        for next in neighbours(grid, at) {
+            let next_cost = cost + 1;
+            if best
+                .get(&next)
+                .is_some_and(|(known, _)| *known <= next_cost)
+            {
+                continue;
+            }
+            best.insert(next, (next_cost, Some(at)));
+            inserted += 1;
+            open.push(Reverse((
+                next_cost + heuristic(next),
+                next_cost,
+                inserted,
+                next.to_array(),
+            )));
+        }
+    }
+    None
+}
+
+fn path_to(best: &HashMap<BlockPos, (u32, Option<BlockPos>)>, goal: BlockPos) -> Vec<BlockPos> {
+    let mut path = vec![goal];
+    let mut at = goal;
+    while let Some((_, Some(previous))) = best.get(&at) {
+        path.push(*previous);
+        at = *previous;
+    }
+    path.reverse();
+    path
 }
 
 #[cfg(test)]

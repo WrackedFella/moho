@@ -77,6 +77,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +89,66 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// Runs the pawn's own job for one tick, through the physics step and mining action a
+    /// possessed pawn uses. An idle pawn with nothing to do is not moved.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        let Some(state) = app.physics.player_state() else {
+            return;
+        };
+        let Some(light_system) = app.light_system.as_ref() else {
+            return;
+        };
+        let pose = flagstone_game::jobs::Pose {
+            feet: state.position - glam::Vec3::Y * flagstone_game::jobs::EYE_HEIGHT,
+            yaw: state.yaw,
+        };
+        let action = flagstone_game::jobs::step(
+            &mut app.pawn,
+            flagstone_game::selection::PLAYER_PAWN,
+            pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        );
+        match action {
+            flagstone_game::jobs::JobAction::Wait => {}
+            flagstone_game::jobs::JobAction::Walk { to } => {
+                let walk = flagstone_game::jobs::steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                let settings = moho_physics::MoveSettings {
+                    max_speed: MOVE_SPEED,
+                    air_speed_cap: MOVE_SPEED,
+                    ..STRATEGY_MOVE_SETTINGS
+                };
+                if let Some(moved) = app.physics.move_character(&command, &settings, dt) {
+                    app.simulation
+                        .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+                }
+            }
+            flagstone_game::jobs::JobAction::Dig { aim, .. } => {
+                let eye = pose.eye();
+                let Some(light_system) = app.light_system.as_mut() else {
+                    return;
+                };
+                let dug = app.pawn.dig(
+                    light_system.grid_mut(),
+                    eye,
+                    (aim - eye).normalize_or_zero(),
+                    flagstone_game::pawn::MINE_REACH,
+                );
+                if let Some(outcome) = dug {
+                    if let Some(yield_) = outcome.yield_ {
+                        app.colony.stock.add(yield_.resource_id, yield_.amount);
+                    }
+                    crate::app::event_loop::event_processor::publish_pawn_dig(app, &outcome);
+                }
+            }
+        }
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -392,6 +455,8 @@ impl FrameProcessor {
 
         let mut hotbar: Vec<(u32, u32)> = app.pawn.inventory.iter().collect();
         hotbar.sort_by_key(|(resource_id, _)| *resource_id);
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
 
         // Only one tool exists today (`flagstone_game::tools::STARTING_TOOL`); the
         // label is a fixed string until a real tool-name lookup exists.
@@ -436,7 +501,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {
