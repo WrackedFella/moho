@@ -9,6 +9,7 @@ impl<A> OpenLists<A> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use moho_input::bindings::{Binding, Input};
     use moho_input::key::{Key, MouseButton};
 
@@ -16,7 +17,7 @@ mod tests {
         COLOR, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, focused_labels, is_shown, list,
         lists_of, marked, press, presses, rig_and_backpack, rows_named,
     };
-    use super::super::{ItemList, ItemLists, KeyBarEntry, ListId, Rect, RowRef};
+    use super::super::{ItemList, ItemLists, ListId, Rect, RowRef};
     use crate::menu::{MenuEvent, MenuStack, RowNode, RowRole};
     /// The middle of the first of two bar entries on `SIZE`: 192 wide from x 448, in the 32-point
     /// strip centred in the bottom band.

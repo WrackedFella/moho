@@ -203,6 +203,7 @@ impl<A> OpenLists<A> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use moho_input::key::Key;
 
     use super::super::fixtures::{
@@ -212,7 +213,7 @@ mod tests {
         placing_stack, press, rect, row, row_y, rows_named, slot_part, slots_list, stack_of,
         unload, y_of,
     };
-    use super::super::{CellPaint, Corners, ListId, ListRow, PaintRole, Place, SlotId};
+    use super::super::{ListId, ListRow, Place, SlotId};
     use crate::menu::MenuStack;
     use crate::text::Anchor;
 

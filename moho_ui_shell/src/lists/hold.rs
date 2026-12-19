@@ -206,6 +206,7 @@ impl<A: Clone> OpenLists<A> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use moho_input::bindings::Input;
     use moho_input::key::Key;
 
@@ -219,9 +220,9 @@ mod tests {
         stack_of, unload, with_back, with_corners, y_of,
     };
     use super::super::{
-        CellPaint, Corners, ItemList, ItemLists, ListId, ListRow, PanelPart, Place, SlotId,
+        CellPaint, Corners, ItemList, ItemLists, ListId, ListRow, PanelPart, SlotId,
     };
-    use crate::menu::{MenuEvent, MenuStack};
+    use crate::menu::MenuStack;
     use crate::text::Anchor;
 
     const WIDE: [f32; 2] = [1600.0, 720.0];

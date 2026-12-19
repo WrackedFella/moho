@@ -168,8 +168,7 @@ impl<A: Clone> OpenLists<A> {
 
 #[cfg(test)]
 mod tests {
-    use moho_input::bindings::Input;
-    use moho_input::key::Key;
+    use super::*;
     use proptest::prelude::{any, prop, prop_assert, prop_assert_eq, prop_assume, proptest};
     use proptest::strategy::Strategy;
 
@@ -180,7 +179,7 @@ mod tests {
         over, over_slot, press, presses, rb_stack, rig, rig_and_backpack, row, row_y, shape,
         stack_of, tip_texts, unequip, unload, with_back, y_of,
     };
-    use super::super::{ActionTarget, ItemLists, ListRow, Rect};
+    use super::super::{ItemLists, ListRow};
     use crate::menu::MenuStack;
     use crate::text::Anchor;
 

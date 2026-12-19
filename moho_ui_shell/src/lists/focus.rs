@@ -287,8 +287,7 @@ impl<A: Clone> OpenLists<A> {
 
 #[cfg(test)]
 mod tests {
-    use moho_input::bindings::Input;
-    use moho_input::key::Key;
+    use super::*;
     use proptest::prelude::{prop, prop_assert, proptest};
     use proptest::test_runner::TestCaseError;
 
