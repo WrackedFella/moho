@@ -1539,6 +1539,109 @@ mod tests {
         assert_ne!(a[0], a[3], "and it changed as the flash shrank");
     }
 
+    #[test]
+    fn refused_spawns_at_a_full_cap_evict_nothing() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let long = Duration::from_secs(10);
+        for material in 0..32 {
+            let mut m = mark_style(0.2, long, ms(500));
+            m.material = material;
+            rig.effects.mark(Vec3::X, Vec3::Y, 0.0, m);
+        }
+
+        rig.effects
+            .flash(Vec3::X, 0.0, flash_style(0.4, Duration::ZERO));
+        rig.effects
+            .flash(Vec3::X, 0.0, flash_style(f32::NAN, ms(50)));
+        rig.effects
+            .mark(Vec3::X, Vec3::ZERO, 0.0, mark_style(0.2, long, ms(500)));
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 32);
+        assert_eq!(materials(&drawn), (0..32).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn a_fade_longer_than_the_lifetime_shrinks_over_the_whole_lifetime() {
+        let mut rig = Rig::new();
+        rig.effects.mark(
+            Vec3::ZERO,
+            Vec3::Y,
+            0.0,
+            mark_style(0.2, Duration::from_secs(2), Duration::from_secs(5)),
+        );
+
+        let start = rig.frame(EYE);
+        rig.effects.advance(Duration::from_secs(1));
+        let middle = rig.frame(EYE);
+        rig.effects.advance(Duration::from_secs(1));
+        let end = rig.frame(EYE);
+
+        for (label, drawn, size) in [("0 s", &start, 0.2), ("1 s", &middle, 0.1)] {
+            assert_eq!(drawn.len(), 1, "{label}");
+            assert!(drawn[0].model.iter().flatten().all(|v| v.is_finite()));
+            assert!(
+                (column(&drawn[0], 0).length() - size).abs() < EPS,
+                "{label}"
+            );
+        }
+        assert!(end.is_empty());
+    }
+
+    #[test]
+    fn lowering_quality_then_flashing_drops_exactly_the_oldest() {
+        let mut rig = Rig::new();
+        let long = Duration::from_secs(10);
+        for material in 0..40 {
+            let mut m = mark_style(0.2, long, ms(500));
+            m.material = material;
+            rig.effects.mark(Vec3::X, Vec3::Y, 0.0, m);
+        }
+        rig.effects.set_quality(1);
+
+        let mut newest = flash_style(0.4, long);
+        newest.material = 99;
+        rig.effects.flash(Vec3::X, 0.0, newest);
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 40);
+        let mut expected: Vec<u32> = (1..40).collect();
+        expected.push(99);
+        assert_eq!(materials(&drawn), expected);
+    }
+
+    #[test]
+    fn a_flash_with_the_eye_on_it_draws_nothing_then_draws_when_the_eye_moves() {
+        let at = Vec3::new(3.0, 1.0, -2.0);
+        let mut rig = Rig::new();
+        rig.effects.flash(at, 0.0, flash_style(0.4, ms(500)));
+
+        let blind = rig.frame(at);
+        let seen = rig.frame(EYE);
+
+        assert!(blind.is_empty());
+        assert_eq!(rig.effects.live(), 1);
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].model.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn the_star_survives_a_quality_clear_and_uploads_once() {
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::X, 0.0, flash_style(0.4, ms(500)));
+        assert_eq!(rig.frame(EYE).len(), 1);
+
+        rig.effects.set_quality(0);
+        rig.effects.set_quality(3);
+        rig.effects.flash(Vec3::X, 0.0, flash_style(0.4, ms(500)));
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(rig.backend.registered.len(), 1, "uploaded once overall");
+        assert_eq!(rig.backend.registered[0].0.len(), 8);
+    }
+
     fn unit_normal() -> impl Strategy<Value = Vec3> {
         prop_oneof![
             Just(Vec3::X),
