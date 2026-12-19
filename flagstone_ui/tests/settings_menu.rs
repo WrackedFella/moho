@@ -742,3 +742,129 @@ fn run_ui(
     output.textures_delta.clear();
     output
 }
+
+/// Runs one frame with the given modifier state held.
+fn frame_with_modifiers(menu: &mut SettingsMenu, modifiers: egui::Modifiers) {
+    let ctx = egui::Context::default();
+    let input = egui::RawInput {
+        events: vec![egui::Event::ModifiersChanged(modifiers)],
+        ..Default::default()
+    };
+    run_ui(&ctx, input, |ui| {
+        menu.render(ui);
+    });
+}
+
+/// Opens the conflict prompt by pressing Shift (held by Sprint) on Move Forward's row.
+fn open_shift_conflict(menu: &mut SettingsMenu) {
+    menu.start_listening(0);
+    frame_with_modifiers(menu, egui::Modifiers::SHIFT);
+    assert!(menu.conflict_modal().is_visible(), "Shift should conflict");
+}
+
+fn all_bindings(menu: &SettingsMenu) -> Vec<Vec<Binding>> {
+    (0..ROW_ACTIONS.len())
+        .map(|i| menu.get_staged_binding(i).to_vec())
+        .collect()
+}
+
+/// The prompt names the key being bound and the action that holds it.
+#[test]
+fn conflicting_key_names_key_and_holder() {
+    let mut shift_menu = SettingsMenu::with_prefs(Prefs::default());
+    open_shift_conflict(&mut shift_menu);
+    let mut key_menu = SettingsMenu::with_prefs(Prefs::default());
+    key_menu.start_listening(0);
+
+    key_menu.apply_key_while_listening(Key::S);
+
+    assert_eq!(shift_menu.conflict_modal().conflict_key_name(), "Sprint");
+    assert_eq!(shift_menu.conflict_modal().conflict_binding_desc(), "Shift");
+    assert_eq!(key_menu.conflict_modal().conflict_key_name(), "Move Back");
+    assert_eq!(key_menu.conflict_modal().conflict_binding_desc(), "S");
+}
+
+/// A conflicting lone modifier ends listening, so later modifiers bind nothing.
+#[test]
+fn keys_pressed_while_prompt_open_bind_nothing() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_bindings(&menu);
+    open_shift_conflict(&mut menu);
+
+    frame_with_modifiers(&mut menu, egui::Modifiers::NONE);
+    frame_with_modifiers(&mut menu, egui::Modifiers::ALT);
+
+    assert!(!menu.is_listening());
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert!(
+        all_bindings(&menu)
+            .iter()
+            .flatten()
+            .all(|b| *b != Binding::key(Key::Alt)),
+        "nothing may bind to Alt"
+    );
+    assert_eq!(all_bindings(&menu), before);
+}
+
+/// Confirming applies the prompted key only, not a key pressed while the prompt was open.
+#[test]
+fn confirm_after_stray_key_applies_only_prompted_key() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    open_shift_conflict(&mut menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    frame_with_modifiers(&mut menu, egui::Modifiers::NONE);
+    frame_with_modifiers(&mut menu, egui::Modifiers::ALT);
+
+    Screen::on_modal_confirm(&mut menu);
+
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::Shift), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [Binding::pad(PadInput::Button(PadButton::LeftThumb))]
+    );
+    assert!(
+        all_bindings(&menu)
+            .iter()
+            .flatten()
+            .all(|b| *b != Binding::key(Key::Alt)),
+        "nothing may bind to Alt"
+    );
+    assert!(!menu.is_listening());
+}
+
+/// Cancelling after a stray key changes nothing.
+#[test]
+fn cancel_after_stray_key_changes_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_bindings(&menu);
+    open_shift_conflict(&mut menu);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    frame_with_modifiers(&mut menu, egui::Modifiers::NONE);
+    frame_with_modifiers(&mut menu, egui::Modifiers::ALT);
+
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(all_bindings(&menu), before);
+    assert_eq!(
+        menu.get_staged_binding(0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert_eq!(
+        menu.get_staged_binding(6),
+        [
+            Binding::key(Key::Shift),
+            Binding::pad(PadInput::Button(PadButton::LeftThumb))
+        ]
+    );
+    assert!(!menu.is_listening());
+}
