@@ -46,6 +46,36 @@ impl TryFrom<f32> for VelocityFactor {
     }
 }
 
+/// Why a check look point was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Error)]
+#[non_exhaustive]
+pub enum CheckLookAtError {
+    /// Not a number, infinite, or outside 0 to 1.
+    #[error("check_look_at must be a fraction from 0 to 1, got {0}")]
+    OutOfRange(f32),
+}
+
+/// The fraction of a magazine check at which the player looks at the magazine; from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "f32")]
+pub struct CheckLookAt(f32);
+
+impl CheckLookAt {
+    /// The fraction, always from 0 to 1.
+    #[must_use]
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+impl TryFrom<f32> for CheckLookAt {
+    type Error = CheckLookAtError;
+
+    fn try_from(fraction: f32) -> Result<Self, Self::Error> {
+        Ok(Self(fraction))
+    }
+}
+
 /// How a trigger pull becomes shots, named by id in definition files.
 ///
 /// The snake_case id is the file's contract, so code may resolve ids to behaviour
@@ -93,6 +123,10 @@ pub struct FirearmDef {
     pub seat_ticks: u32,
     /// Ticks charging the rifle takes, when the chamber is empty.
     pub charge_ticks: u32,
+    /// Ticks a magazine check takes.
+    pub check_ticks: u32,
+    /// The fraction of the check at which the player looks at the magazine.
+    pub check_look_at: CheckLookAt,
     /// How much the barrel scales the speed rounds leave at; 1.0 when absent.
     #[serde(default)]
     pub muzzle_velocity_factor: VelocityFactor,
@@ -116,7 +150,9 @@ mod tests {
             "remove_ticks": 45,
             "seat_ticks": 75,
             "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
-            "charge_ticks": 30
+            "charge_ticks": 30,
+            "check_ticks": 54,
+            "check_look_at": 0.6
         })
     }
 
@@ -136,6 +172,8 @@ mod tests {
                 remove_ticks: 45,
                 seat_ticks: 75,
                 charge_ticks: 30,
+                check_ticks: 54,
+                check_look_at: CheckLookAt::try_from(0.6).unwrap(),
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
@@ -313,6 +351,75 @@ mod tests {
             let error = serde_json::from_value::<FirearmDef>(value).unwrap_err();
 
             assert!(error.to_string().contains(field), "{field}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_rifle_without_check_ticks_or_a_look_point_is_refused_naming_the_field() {
+        for field in ["check_ticks", "check_look_at"] {
+            let mut value = valid();
+            value.as_object_mut().unwrap().remove(field);
+
+            let error = serde_json::from_value::<FirearmDef>(value)
+                .expect_err("a rifle says how long its check takes and when it looks");
+
+            assert!(error.to_string().contains(field), "{field}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_rifle_keeps_its_check_ticks_and_look_point() {
+        let mut value = valid();
+        value["check_ticks"] = json!(20);
+        value["check_look_at"] = json!(0.25);
+
+        let rifle: FirearmDef = serde_json::from_value(value).unwrap();
+
+        assert_eq!(rifle.check_ticks, 20);
+        assert_eq!(rifle.check_look_at.get(), 0.25);
+    }
+
+    #[test]
+    fn a_look_point_outside_zero_to_one_is_refused_naming_the_field() {
+        for look_at in [json!(1.01), json!(-0.01), json!(2), json!(-1)] {
+            let mut value = valid();
+            value["check_look_at"] = look_at.clone();
+
+            let error = serde_json::from_value::<FirearmDef>(value)
+                .expect_err("a fraction of the check is from 0 to 1");
+
+            assert!(
+                error.to_string().contains("check_look_at"),
+                "{look_at}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_look_point_that_is_not_finite_is_refused_naming_the_field() {
+        for fraction in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let error = CheckLookAt::try_from(fraction).expect_err("not a fraction");
+
+            assert!(
+                error.to_string().contains("check_look_at"),
+                "{fraction}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_look_point_accepts_the_ends_and_anything_between() {
+        for fraction in [0.0, f32::MIN_POSITIVE, 0.6, 1.0] {
+            let accepted = CheckLookAt::try_from(fraction).expect("a fraction from 0 to 1");
+
+            assert_eq!(accepted.get(), fraction);
+        }
+    }
+
+    #[test]
+    fn a_look_point_just_outside_the_ends_is_refused() {
+        for fraction in [-f32::MIN_POSITIVE, -0.001, 1.001] {
+            assert!(CheckLookAt::try_from(fraction).is_err(), "{fraction}");
         }
     }
 

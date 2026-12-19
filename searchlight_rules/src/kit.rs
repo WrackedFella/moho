@@ -507,7 +507,8 @@ mod tests {
                     "well": "rifle", "fire": "semi_auto", "cooldown_ticks": 6,
                     "slot": "long_gun", "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
-                    "remove_ticks": 45, "seat_ticks": 75, "charge_ticks": 30
+                    "remove_ticks": 45, "seat_ticks": 75, "charge_ticks": 30,
+                    "check_ticks": 54, "check_look_at": 0.6
                 }
             },
             "mag_rifle": {
@@ -619,6 +620,8 @@ mod tests {
                 remove_ticks: 45,
                 seat_ticks: 75,
                 charge_ticks: 30,
+                check_ticks: 54,
+                check_look_at: crate::weapon::CheckLookAt::try_from(0.6).unwrap(),
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: crate::muzzle::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap(),
             }
@@ -639,6 +642,7 @@ mod tests {
                         "slot": "long_gun", "draw_ticks": 0,
                         "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 },
                         "remove_ticks": 45, "seat_ticks": 75, "charge_ticks": 30,
+                        "check_ticks": 54, "check_look_at": 0.6,
                         "muzzle_velocity_factor": factor
                     }
                 }),
@@ -1185,6 +1189,7 @@ mod tests {
                     "weapon": {
                         "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4,
                         "remove_ticks": 24, "seat_ticks": 36, "charge_ticks": 15, "slot": "sidearm",
+                        "check_ticks": 54, "check_look_at": 0.6,
                         "draw_ticks": 20, "muzzle": muzzle
                     }
                 }),
@@ -1196,6 +1201,7 @@ mod tests {
                     "weapon": {
                         "well": "smg", "fire": "semi_auto", "cooldown_ticks": 3,
                         "remove_ticks": 36, "seat_ticks": 54, "charge_ticks": 20, "slot": "long_gun",
+                        "check_ticks": 54, "check_look_at": 0.6,
                         "draw_ticks": 30, "muzzle": muzzle
                     }
                 }),
@@ -1418,6 +1424,7 @@ mod tests {
                 "weapon": {
                     "well": well, "fire": "semi_auto", "cooldown_ticks": 4,
                     "remove_ticks": 24, "seat_ticks": 36, "charge_ticks": 15, "slot": slot,
+                    "check_ticks": 54, "check_look_at": 0.6,
                     "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
                     "muzzle_velocity_factor": 0.1
@@ -1553,6 +1560,7 @@ mod tests {
                 "weapon": {
                     "well": "pistol", "fire": "semi_auto", "cooldown_ticks": 4,
                     "remove_ticks": 24, "seat_ticks": 36, "charge_ticks": 15, "slot": "sidearm",
+                    "check_ticks": 54, "check_look_at": 0.6,
                     "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
                     "muzzle_velocity_factor": 0.5
@@ -2123,6 +2131,7 @@ mod tests {
                 "weapon": {
                     "well": "smg", "fire": "semi_auto", "cooldown_ticks": 4,
                     "remove_ticks": 24, "seat_ticks": 36, "charge_ticks": 15, "slot": "long_gun",
+                    "check_ticks": 54, "check_look_at": 0.6,
                     "draw_ticks": 0,
                     "muzzle": { "side": 0.10, "down": 0.2, "forward": 0.5 },
                     "muzzle_velocity_factor": 0.5

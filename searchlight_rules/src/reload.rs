@@ -153,6 +153,61 @@ impl Reload {
     }
 }
 
+/// What one tick of a [`Check`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStep {
+    /// The check goes on.
+    Running,
+    /// The player looks at the magazine on this tick.
+    Look,
+    /// The last tick of the check: it is over.
+    Done,
+}
+
+/// A magazine check under way: it takes `check_ticks` and looks at the magazine on its look tick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    ticks: u32,
+    look_tick: u32,
+    elapsed: u32,
+}
+
+impl Check {
+    /// A check of `ticks` ticks that looks at `look_at` of the way through.
+    #[must_use]
+    pub fn start(ticks: u32, _look_at: crate::weapon::CheckLookAt) -> Self {
+        Self {
+            ticks,
+            look_tick: 0,
+            elapsed: 0,
+        }
+    }
+
+    /// The tick, counted from 1 as the first one after the press, the look lands on.
+    #[must_use]
+    pub fn look_tick(&self) -> u32 {
+        self.look_tick
+    }
+
+    /// The ticks the check has run.
+    #[must_use]
+    pub fn elapsed(&self) -> u32 {
+        self.elapsed
+    }
+
+    /// Runs one tick.
+    pub fn step(&mut self) -> CheckStep {
+        self.elapsed = self.elapsed.saturating_add(1);
+        CheckStep::Running
+    }
+
+    /// Cuts the check; whether the look had already landed.
+    #[must_use]
+    pub fn cancel(self) -> bool {
+        false
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +436,123 @@ mod tests {
         let cut = reload.interrupt();
 
         assert_eq!(cut, Stage::Seat);
+    }
+
+    fn check_of(ticks: u32, look_at: f32) -> Check {
+        let look_at = crate::weapon::CheckLookAt::try_from(look_at).expect("a fraction");
+        Check::start(ticks, look_at)
+    }
+
+    #[test]
+    fn a_check_looks_on_its_look_tick_and_ends_on_its_last() {
+        let mut check = check_of(10, 0.6);
+
+        let steps: Vec<CheckStep> = (0..10).map(|_| check.step()).collect();
+
+        assert_eq!(check.look_tick(), 6);
+        assert_eq!(
+            steps,
+            [
+                CheckStep::Running,
+                CheckStep::Running,
+                CheckStep::Running,
+                CheckStep::Running,
+                CheckStep::Running,
+                CheckStep::Look,
+                CheckStep::Running,
+                CheckStep::Running,
+                CheckStep::Running,
+                CheckStep::Done,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_look_tick_is_the_check_ticks_times_the_look_point_rounded() {
+        assert_eq!(check_of(54, 0.6).look_tick(), 32, "32.4 rounds down");
+        assert_eq!(check_of(5, 0.5).look_tick(), 3, "2.5 rounds up");
+        assert_eq!(check_of(40, 0.25).look_tick(), 10);
+    }
+
+    #[test]
+    fn a_look_at_the_start_lands_on_the_first_tick_and_one_at_the_end_on_the_last() {
+        assert_eq!(check_of(8, 0.0).look_tick(), 1);
+        assert_eq!(check_of(8, 1.0).look_tick(), 8);
+    }
+
+    #[test]
+    fn a_look_at_the_start_still_looks() {
+        let mut check = check_of(4, 0.0);
+
+        let steps: Vec<CheckStep> = (0..4).map(|_| check.step()).collect();
+
+        assert_eq!(steps[0], CheckStep::Look);
+        assert_eq!(steps[3], CheckStep::Done);
+    }
+
+    #[test]
+    fn the_elapsed_ticks_of_a_check_count_up() {
+        let mut check = check_of(10, 0.6);
+        let mut seen = vec![check.elapsed()];
+
+        for _ in 0..3 {
+            check.step();
+            seen.push(check.elapsed());
+        }
+
+        assert_eq!(seen, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn cancelling_a_check_reports_whether_the_look_had_landed() {
+        let mut early = check_of(10, 0.6);
+        let mut landed = check_of(10, 0.6);
+        let mut just_before = check_of(10, 0.6);
+        for _ in 0..6 {
+            landed.step();
+        }
+        for _ in 0..5 {
+            just_before.step();
+        }
+        for _ in 0..2 {
+            early.step();
+        }
+
+        assert!(!check_of(10, 0.6).cancel(), "on the press tick");
+        assert!(!early.cancel());
+        assert!(!just_before.cancel(), "the tick before the look");
+        assert!(landed.cancel(), "on the look tick");
+    }
+
+    #[test]
+    fn a_check_of_no_ticks_is_done_on_its_first_tick() {
+        let mut check = check_of(0, 0.5);
+
+        assert_eq!(check.step(), CheckStep::Done);
+    }
+
+    proptest! {
+        #[test]
+        fn the_look_tick_lies_within_the_check(ticks in 1u32..2000, look_at in 0.0f32..=1.0) {
+            let mut check = check_of(ticks, look_at);
+            let look_tick = check.look_tick();
+
+            let steps: Vec<CheckStep> = (0..ticks).map(|_| check.step()).collect();
+
+            prop_assert!((1..=ticks).contains(&look_tick), "look tick {look_tick} of {ticks}");
+            prop_assert_eq!(steps.last(), Some(&CheckStep::Done));
+            prop_assert!(
+                steps.iter().filter(|step| **step == CheckStep::Look).count() <= 1,
+                "the look lands once"
+            );
+            if look_tick < ticks {
+                prop_assert_eq!(steps[(look_tick - 1) as usize], CheckStep::Look);
+            }
+            prop_assert!(
+                steps[..steps.len() - 1].iter().all(|step| *step != CheckStep::Done),
+                "only the last tick ends the check"
+            );
+        }
     }
 
     /// Applies a finished stage's effect the way the sim does: a removed magazine goes to the

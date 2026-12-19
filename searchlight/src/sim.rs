@@ -210,6 +210,10 @@ pub struct SimConfig {
     pub seat_ticks: u32,
     /// Ticks charging takes, added after the seat when the chamber is empty.
     pub charge_ticks: u32,
+    /// Ticks a magazine check takes, for a weapon the config does not define.
+    pub check_ticks: u32,
+    /// The fraction of a check at which the player looks, for a weapon the config does not define.
+    pub check_look_at: CheckLookAt,
     /// How much the player's barrel scales the speed rounds leave at.
     pub muzzle_velocity_factor: VelocityFactor,
     /// Where the player's rounds leave the rifle, from the eye in the view frame.
@@ -3848,18 +3852,21 @@ mod tests {
             .expect("the test magazine fits the open well");
         let mut sim = arena_sim(rifle, vec![]);
 
-        let full = run(&mut sim, &[check()]);
-        let after_shot = run(&mut sim, &[pull(), idle(), idle(), check()]);
+        let full = run(&mut sim, &looked_at_check());
+        let after_shot = run(
+            &mut sim,
+            &[pull(), idle(), idle(), check(), idle(), idle(), idle()],
+        );
 
         assert_eq!(
-            full,
-            [vec![Feedback::MagazineCheck(MagazineReading::of(
+            full.last().expect("the check ran"),
+            &[Feedback::MagazineCheck(MagazineReading::of(
                 Some(&mag(30, 30)),
                 true
-            ))]]
+            ))]
         );
         assert_eq!(
-            after_shot.last().expect("four ticks ran"),
+            after_shot.last().expect("seven ticks ran"),
             &[Feedback::MagazineCheck(MagazineReading::of(
                 Some(&mag(30, 29)),
                 true
@@ -3867,18 +3874,28 @@ mod tests {
         );
     }
 
+    /// A check press and the idle ticks up to and including the look tick of the test config.
+    fn looked_at_check() -> Vec<SearchlightCommand> {
+        let mut script = vec![check()];
+        script.extend(std::iter::repeat_n(
+            idle(),
+            crate::test_support::TEST_CHECK_LOOK_TICK as usize,
+        ));
+        script
+    }
+
     #[test]
     fn checking_an_empty_magazine_reports_empty_without_spending_anything() {
         let mut sim = arena_sim(rifle_with(1), vec![]);
 
-        let ticks = run(&mut sim, &[check()]);
+        let ticks = run(&mut sim, &looked_at_check());
 
         assert_eq!(
-            ticks,
-            [vec![Feedback::MagazineCheck(MagazineReading::of(
+            ticks.last().expect("the check ran"),
+            &[Feedback::MagazineCheck(MagazineReading::of(
                 Some(&mag(30, 0)),
                 true
-            ))]]
+            ))]
         );
         assert!(sim.rifle().is_chambered());
     }
@@ -3887,11 +3904,14 @@ mod tests {
     fn checking_a_magazine_fired_dry_reports_an_empty_chamber() {
         let mut sim = arena_sim(rifle_with(1), vec![]);
 
-        let ticks = run(&mut sim, &[pull(), idle(), check()]);
+        let ticks = run(
+            &mut sim,
+            &[pull(), idle(), idle(), check(), idle(), idle(), idle()],
+        );
 
         assert!(!sim.rifle().is_chambered());
         assert_eq!(
-            ticks.last().expect("three ticks ran"),
+            ticks.last().expect("seven ticks ran"),
             &[Feedback::MagazineCheck(MagazineReading::of(
                 Some(&mag(30, 0)),
                 false
@@ -11660,6 +11680,283 @@ mod tests {
         assert!(reading.chambered(), "the chambered round is still reported");
     }
 
+    const CHECK: &str = "rifle_check";
+
+    /// The tick the test config's check looks on.
+    const LOOK: usize = crate::test_support::TEST_CHECK_LOOK_TICK as usize;
+
+    fn level_of(rounds: u32) -> Feedback {
+        Feedback::MagazineCheck(MagazineReading::of(Some(&mag(30, rounds)), true))
+    }
+
+    fn any_check_reported(shown: &[Shown]) -> bool {
+        shown.iter().any(|tick| {
+            tick.feedback
+                .iter()
+                .any(|fb| matches!(fb, Feedback::MagazineCheck(_)))
+        })
+    }
+
+    #[test]
+    fn a_check_reports_the_level_on_the_look_tick_not_the_press() {
+        let mut sim = arena_sim(rifle_with(10), vec![]);
+        let mut script = vec![check()];
+        script.extend([idle(); 8]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(
+            ticks[..LOOK].iter().all(Vec::is_empty),
+            "nothing is read before the look: {ticks:?}"
+        );
+        assert_eq!(ticks[LOOK], [level_of(9)]);
+        assert!(
+            ticks[LOOK + 1..].iter().all(Vec::is_empty),
+            "the level is reported once: {ticks:?}"
+        );
+    }
+
+    #[test]
+    fn a_check_while_walking_keeps_the_legs_on_the_walk_clip() {
+        let model = held_model();
+        let mut config = test_config(rifle_with(10), vec![]);
+        config.move_settings.max_speed = 2.0;
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config).with_player_body(
+            Arc::clone(&model),
+            crate::test_support::measured_gaits(&model),
+        );
+        hold(&mut sim, &walk_forward(), 60);
+        assert_eq!(base_clip(&sim, &model), "rifle_walk", "the player walks");
+        sim.drain_feedback();
+        let checking_while_walking = SearchlightCommand {
+            check: true,
+            ..walk_forward()
+        };
+        let mut script = vec![checking_while_walking];
+        script.extend([walk_forward(); 7]);
+
+        let mut seen = Vec::new();
+        for command in &script {
+            sim.tick(command, DT);
+            seen.push((
+                base_clip(&sim, &model),
+                action_of(&sim, &model),
+                sim.drain_feedback(),
+            ));
+        }
+
+        for (tick, (base, action, _)) in seen.iter().enumerate().take(6) {
+            assert_eq!(base, "rifle_walk", "tick {tick}: the legs keep walking");
+            assert_eq!(
+                action.as_ref().map(|(name, _)| name.as_str()),
+                Some(CHECK),
+                "tick {tick}: the arms play the check"
+            );
+        }
+        assert_eq!(
+            seen[0].1.as_ref().map(|(_, player)| player.playback()),
+            Some(ticked(crate::test_support::TEST_CHECK_TICKS)),
+            "the check clip plays across the check's ticks"
+        );
+        assert_eq!(seen[LOOK].2, [level_of(9)], "the walk does not cancel it");
+    }
+
+    #[test]
+    fn a_pull_during_a_check_cancels_it_and_fires_the_chambered_round() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+        let mut script = vec![check(), idle(), pull()];
+        script.extend([idle(); 8]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(shown[1].clip(), Some(CHECK), "the check was playing");
+        assert_eq!(shown[2].feedback, [Feedback::Fired]);
+        assert_eq!(shown[2].action, None, "the check's clip is dropped");
+        assert!(!any_check_reported(&shown), "no readout: {:?}", shown.len());
+        assert_eq!(sim_rounds(&sim), (true, 8), "one round was spent");
+    }
+
+    #[test]
+    fn a_pull_on_an_empty_chamber_during_a_check_cancels_it_and_dry_fires() {
+        let (mut sim, model) = staged_key_sim(rifle_with(1), vec![], (4, 6, 3));
+        let mut script = vec![pull(), idle(), idle(), check(), idle(), pull()];
+        script.extend([idle(); 8]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(shown[0].feedback, [Feedback::Fired]);
+        assert_eq!(shown[4].clip(), Some(CHECK), "the check was playing");
+        assert_eq!(shown[5].feedback, [Feedback::Dry]);
+        assert_eq!(shown[5].action, None, "the check's clip is dropped");
+        assert!(!any_check_reported(&shown), "no readout");
+        assert_eq!(sim_rounds(&sim), (false, 0), "nothing more was spent");
+    }
+
+    #[test]
+    fn sprinting_before_the_look_cancels_the_check_with_no_readout() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+        let mut script = vec![check(), idle(), sprinting_now()];
+        script.extend([idle(); 8]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(shown[1].clip(), Some(CHECK), "the check was playing");
+        assert_eq!(shown[2].action, None, "the sprint drops the check's clip");
+        assert!(!any_check_reported(&shown), "the look never came");
+    }
+
+    #[test]
+    fn a_reload_during_a_check_cancels_it_and_starts_the_reload() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![check(), idle(), reload()];
+        script.extend([idle(); 12]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(shown[1].clip(), Some(CHECK), "the check was playing");
+        assert_eq!(shown[2].clip(), Some(OUT), "the reload starts on the press");
+        assert!(!any_check_reported(&shown), "no readout");
+        assert_eq!(
+            feedback_ticks(&shown, &Feedback::ReloadDone),
+            [12],
+            "the reload takes its own ticks from the press"
+        );
+        assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
+    }
+
+    #[test]
+    fn switching_weapon_during_a_check_cancels_it_with_no_readout() {
+        let mut sim = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![check(), idle(), switching(WeaponSlot::Sidearm)];
+        script.extend([idle(); 10]);
+
+        let ticks = run(&mut sim, &script);
+
+        assert!(
+            ticks
+                .iter()
+                .flatten()
+                .all(|fb| !matches!(fb, Feedback::MagazineCheck(_))),
+            "no readout: {ticks:?}"
+        );
+        assert!(
+            ticks.iter().flatten().any(|fb| *fb == Feedback::Drawn),
+            "the pistol was drawn: {ticks:?}"
+        );
+    }
+
+    #[test]
+    fn a_check_with_no_magazine_reports_none_at_once_and_plays_nothing() {
+        let mut rifle = rifle_with(10);
+        rifle.remove_magazine();
+        let (mut sim, model) = staged_key_sim(rifle, vec![], (4, 6, 3));
+        let mut script = vec![check()];
+        script.extend([idle(); 8]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(
+            shown[0].feedback,
+            [Feedback::MagazineCheck(MagazineReading::of(None, true))],
+            "on the press tick"
+        );
+        assert!(
+            shown.iter().all(|tick| tick.action.is_none()),
+            "no clip plays"
+        );
+        assert!(
+            shown[1..].iter().all(|tick| tick.feedback.is_empty()),
+            "no look follows"
+        );
+    }
+
+    #[test]
+    fn a_check_pressed_during_a_reload_starts_nothing() {
+        let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
+        let mut script = vec![reload(), idle(), check()];
+        script.extend([idle(); 12]);
+
+        let shown = show(&mut sim, &model, &script);
+
+        assert_eq!(shown[2].clip(), Some(OUT), "the reload's clip plays on");
+        assert!(!any_check_reported(&shown), "no readout");
+        assert!(
+            shown.iter().all(|tick| tick.clip() != Some(CHECK)),
+            "no check clip plays"
+        );
+        assert_eq!(
+            feedback_ticks(&shown, &Feedback::ReloadDone),
+            [10],
+            "the reload ran its course"
+        );
+    }
+
+    #[test]
+    fn a_check_pressed_while_cooling_down_sprinting_or_drawing_starts_nothing() {
+        let (mut cooling, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+        let mut script = vec![pull(), check()];
+        script.extend([idle(); 8]);
+        let after_a_shot = show(&mut cooling, &model, &script);
+
+        let (mut sprinter, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+        let sprinting_check = SearchlightCommand {
+            check: true,
+            ..sprinting_now()
+        };
+        let mut script = vec![sprinting_now(), sprinting_check];
+        script.extend([idle(); 8]);
+        let while_sprinting = show(&mut sprinter, &model, &script);
+
+        let mut drawing = armed_sim(pistol_worn(vec![]));
+        let mut script = vec![switching(WeaponSlot::Sidearm), check()];
+        script.extend([idle(); 10]);
+        let while_drawing = run(&mut drawing, &script);
+
+        assert!(!any_check_reported(&after_a_shot), "while cooling down");
+        assert!(
+            after_a_shot.iter().all(|tick| tick.clip() != Some(CHECK)),
+            "no check clip while cooling down"
+        );
+        assert!(!any_check_reported(&while_sprinting), "while sprinting");
+        assert!(
+            while_sprinting
+                .iter()
+                .all(|tick| tick.clip() != Some(CHECK)),
+            "no check clip while sprinting"
+        );
+        assert!(
+            while_drawing
+                .iter()
+                .flatten()
+                .all(|fb| !matches!(fb, Feedback::MagazineCheck(_))),
+            "while drawing"
+        );
+    }
+
+    #[test]
+    fn cancelling_after_the_look_keeps_the_reported_level() {
+        for (cancel, name) in [(pull(), "a pull"), (sprinting_now(), "a sprint")] {
+            let (mut sim, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+            let mut script = vec![check(), idle(), idle(), idle(), cancel];
+            script.extend([idle(); 8]);
+
+            let shown = show(&mut sim, &model, &script);
+
+            assert_eq!(shown[LOOK].feedback, [level_of(9)], "{name}: the look");
+            assert_eq!(shown[LOOK + 1].action, None, "{name}: the clip is dropped");
+            let readings: usize = shown
+                .iter()
+                .map(|tick| {
+                    tick.feedback
+                        .iter()
+                        .filter(|fb| matches!(fb, Feedback::MagazineCheck(_)))
+                        .count()
+                })
+                .sum();
+            assert_eq!(readings, 1, "{name}: the level is not reported again");
+        }
+    }
+
     #[test]
     fn a_spare_taken_out_of_the_rig_mid_seat_stops_the_reload_and_loses_nothing() {
         let (mut sim, model) = staged_key_sim(rifle_with(10), vec![mag(30, 30)], (4, 6, 3));
@@ -15142,6 +15439,8 @@ mod tests {
             remove_ticks: reload_ticks / 2,
             seat_ticks: reload_ticks - reload_ticks / 2,
             charge_ticks,
+            check_ticks: crate::test_support::TEST_CHECK_TICKS,
+            check_look_at: crate::test_support::test_look_at(),
             muzzle_velocity_factor: VelocityFactor::try_from(factor).expect("a valid factor"),
             muzzle: MuzzleOffset::new(0.0, 0.0, forward).expect("a muzzle in range"),
         }
@@ -17888,29 +18187,6 @@ mod adversarial_tests {
 
     #[test]
     fn pull_reload_and_check_in_one_tick_report_in_order_and_start_the_reload() {
-        let mut reference = SearchlightSim::new(
-            flat_floor(),
-            Vec3::ZERO,
-            &[],
-            test_config(rifle_with(10), vec![mag(30, 30)]),
-        );
-        reference.tick(&pull(), DT);
-        reference.drain_feedback();
-        reference.tick(
-            &SearchlightCommand {
-                check: true,
-                ..idle()
-            },
-            DT,
-        );
-        let Some(Feedback::MagazineCheck(before)) = reference.drain_feedback().pop() else {
-            panic!("the reference check reported no level");
-        };
-        assert_ne!(
-            before.band(),
-            Some(MagazineLevel::Full),
-            "the test needs a non-full pre-reload magazine"
-        );
         let mut sim = SearchlightSim::new(
             flat_floor(),
             Vec3::ZERO,
@@ -17941,7 +18217,11 @@ mod adversarial_tests {
             ],
         );
 
-        assert_eq!(ticks[0], [Feedback::Fired, Feedback::MagazineCheck(before)]);
+        assert_eq!(
+            ticks[0],
+            [Feedback::Fired],
+            "the shot's cooldown and the reload it starts keep the check from starting"
+        );
         assert!(ticks[1..10].iter().all(Vec::is_empty), "{ticks:?}");
         assert_eq!(ticks[10], [Feedback::ReloadDone]);
         assert_eq!(sim.rifle().magazine(), Some(&mag(30, 30)));
@@ -17960,15 +18240,15 @@ mod adversarial_tests {
             ..idle()
         };
 
-        let ticks = run(&mut sim, &[all]);
+        let mut script = vec![all];
+        script.extend([idle(); 8]);
 
-        assert_eq!(
-            ticks[0],
-            vec![
-                Feedback::Fired,
-                Feedback::ReloadDone,
-                Feedback::MagazineCheck(MagazineReading::of(Some(&mag(30, 30)), true)),
-            ]
+        let ticks = run(&mut sim, &script);
+
+        assert_eq!(ticks[0], vec![Feedback::Fired, Feedback::ReloadDone]);
+        assert!(
+            ticks[1..].iter().all(Vec::is_empty),
+            "the shot's cooldown kept the check from starting: {ticks:?}"
         );
     }
 

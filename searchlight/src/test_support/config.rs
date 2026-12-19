@@ -27,6 +27,16 @@ pub(crate) fn test_move_settings() -> MoveSettings {
     }
 }
 
+/// Ticks a magazine check takes in the test config.
+pub(crate) const TEST_CHECK_TICKS: u32 = 6;
+/// The tick, counted from the press, a test config's check looks at the magazine on.
+pub(crate) const TEST_CHECK_LOOK_TICK: u32 = 3;
+
+/// Where in a check the test config looks: [`TEST_CHECK_LOOK_TICK`] of [`TEST_CHECK_TICKS`].
+pub(crate) fn test_look_at() -> CheckLookAt {
+    CheckLookAt::try_from(0.5).expect("half is a fraction")
+}
+
 pub(crate) fn test_profile() -> BodyProfile {
     BodyProfile {
         max_health: 100,
@@ -62,6 +72,8 @@ pub(crate) fn test_config(rifle: Firearm, spares: Vec<Magazine>) -> SimConfig {
         remove_ticks: 4,
         seat_ticks: 6,
         charge_ticks: 0,
+        check_ticks: TEST_CHECK_TICKS,
+        check_look_at: test_look_at(),
         muzzle_velocity_factor: VelocityFactor::default(),
         muzzle: MuzzleOffset::new(0.10, 0.29, 0.87)
             .expect("the shipped placeholder offset is in range"),
