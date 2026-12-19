@@ -1686,4 +1686,144 @@ mod tests {
             "the box stayed put under it"
         );
     }
+
+    #[test]
+    fn a_rolling_shape_is_not_braked_without_gravity() {
+        for shape in [CAPSULE, CYLINDER] {
+            let mut braked = world_with_floor(&floor_mesh(0.0));
+            let mut free = world_with_floor(&floor_mesh(0.0));
+            braked.set_gravity(0.0);
+            free.set_gravity(0.0);
+            free.set_rest_slope(0.0);
+            let spawn = lying_rolling_along_x(shape, 2.0);
+            let braked_id = braked.spawn_loose(&spawn);
+            let free_id = free.spawn_loose(&spawn);
+
+            for tick in 1..=60 {
+                braked.step(DT);
+                free.step(DT);
+
+                assert_eq!(
+                    bits(&read(&braked, braked_id)),
+                    bits(&read(&free, free_id)),
+                    "{shape:?} tick {tick}: the brake acted without gravity"
+                );
+            }
+            assert!(
+                read(&braked, braked_id).linear_velocity.x > 1.9,
+                "{shape:?} kept rolling"
+            );
+        }
+    }
+
+    #[test]
+    fn the_brake_never_wakes_a_sleeping_capsule() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.04, 0.0),
+            rotation: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+            ..LooseSpawn::new(CAPSULE, 0.2)
+        });
+        let mut ticks = 0;
+        while ticks < 300 && !read(&world, id).asleep {
+            world.step(DT);
+            ticks += 1;
+        }
+        let asleep = read(&world, id);
+        assert!(asleep.asleep, "it sleeps within 300 ticks");
+
+        run(&mut world, 120);
+
+        let after = read(&world, id);
+        assert!(after.asleep, "the brake woke it, {after:?}");
+        assert_eq!(bits(&after), bits(&asleep), "a sleeper moved");
+    }
+
+    #[test]
+    fn an_upright_cylinder_spinning_on_its_axis_comes_to_rest() {
+        let mut world = world_with_floor(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.08, 0.0),
+            angular_velocity: Vec3::new(0.0, 6.0, 0.0),
+            ..LooseSpawn::new(CYLINDER, 0.2)
+        });
+
+        run(&mut world, 300);
+
+        let state = read(&world, id);
+        assert!(
+            state.angular_velocity.length() < 0.01,
+            "the spin stopped, {state:?}"
+        );
+        assert!(state.asleep, "it sleeps, {state:?}");
+        let drift = Vec3::new(state.position.x, 0.0, state.position.z).length();
+        assert!(drift <= 0.02, "it stayed put, drifted {drift} m");
+    }
+
+    #[test]
+    fn a_capsule_in_a_deep_overlap_is_not_braked_that_tick() {
+        let radius = radius_of(CAPSULE);
+        let overlapped = |rest_slope: f32| {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            world.set_rest_slope(rest_slope);
+            let ids = [-1.0f32, 1.0].map(|side| {
+                let mut spawn = lying_rolling_along_x(CAPSULE, 1.0);
+                spawn.position.x = side * (radius - 0.005);
+                world.spawn_loose(&spawn)
+            });
+            world.step(DT);
+            ids.map(|id| bits(&read(&world, id)))
+        };
+
+        let braked = overlapped(DEFAULT_REST_SLOPE);
+        let free = overlapped(0.0);
+
+        assert_eq!(braked, free, "the brake acted on a deep overlap");
+    }
+
+    #[test]
+    fn a_rolling_capsule_stops_whichever_way_it_rolls() {
+        let along_z_axis = |speed: f32| {
+            let radius = radius_of(CAPSULE);
+            LooseSpawn {
+                position: Vec3::new(0.0, radius, 0.0),
+                rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                linear_velocity: Vec3::new(0.0, 0.0, speed),
+                angular_velocity: Vec3::new(speed / radius, 0.0, 0.0),
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            }
+        };
+        let rows = [
+            ("rolling -x", lying_rolling_along_x(CAPSULE, -2.0)),
+            ("rolling +z across x axis", along_z_axis(2.0)),
+            ("rolling -z across x axis", along_z_axis(-2.0)),
+        ];
+
+        for (name, spawn) in rows {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let id = world.spawn_loose(&spawn);
+            let horizontal = |state: &LooseState| {
+                Vec3::new(state.linear_velocity.x, 0.0, state.linear_velocity.z).length()
+            };
+            let mut speed = horizontal(&read(&world, id));
+
+            for tick in 1..=300 {
+                world.step(DT);
+                let next = horizontal(&read(&world, id));
+                assert!(
+                    next <= speed + 1e-4,
+                    "{name} tick {tick}: speed rose from {speed} to {next}"
+                );
+                speed = next;
+            }
+
+            let state = read(&world, id);
+            let travelled = (state.position - spawn.position).length();
+            assert!(
+                travelled > 1.0 && travelled <= 1.5,
+                "{name}: rolled {travelled} m"
+            );
+            assert!(state.asleep, "{name}: still awake, {state:?}");
+        }
+    }
 }
