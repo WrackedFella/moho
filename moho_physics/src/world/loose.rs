@@ -37,8 +37,8 @@ const DEEP_CONTACT: f32 = 0.005;
 
 /// A loose object's body, and the radius it rolls on if its shape rolls.
 pub(super) struct Loose {
-    pub(super) body: RigidBodyHandle,
-    pub(super) roll_radius: Option<f32>,
+    body: RigidBodyHandle,
+    roll_radius: Option<f32>,
 }
 
 /// Moves `value` toward zero by `amount`, stopping at zero.
