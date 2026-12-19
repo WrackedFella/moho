@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use glam::{Affine3A, Quat, Vec3};
 use moho_level::Assembly;
-use moho_level::anim::{AimLink, Animator, ClipPlayer, Feet, FootTarget, Leg, Playback, Pose};
+use moho_level::anim::{AimLink, Animator, ClipPlayer, Eye, Feet, FootTarget, Leg, Playback, Pose};
 use moho_level::humanoid::{Bone, Humanoid};
 use moho_level::{Model, load_model};
 use moho_physics::{HitTag, HitVolume};
@@ -217,6 +217,124 @@ fn the_pelvis_lowers_to_the_lower_target_and_both_soles_land() {
     assert_near(origin(&pose, feet.pelvis), lowered, "pelvis");
     assert_near(origin(&pose, feet.left.sole), left, "left sole");
     assert_near(origin(&pose, feet.right.sole), right, "right sole");
+}
+
+fn load_bob() -> (TempDir, Model) {
+    load_with(&HumanoidSpec {
+        extra_spine: 2,
+        bob: true,
+        soles: true,
+        ..HumanoidSpec::default()
+    })
+}
+
+/// The eye on the head, level, read from the steady pose.
+fn steady_eye(animator: &Animator, model: &Model) -> Vec3 {
+    let eye = Eye {
+        pivot: node_named(model, "head"),
+        offset: Vec3::new(0.0, 0.08, 0.10),
+    };
+    eye.point(
+        animator.steady_pose(model).nodes(),
+        Affine3A::IDENTITY,
+        Quat::IDENTITY,
+    )
+}
+
+/// Every tick of one bob cycle: the steady eye with both soles' targets `below` metres under
+/// their steady soles, less the steady eye with no targets, at `weight`.
+fn steady_eye_lowering(weight: f32, below: f32) -> Vec<Vec3> {
+    let (_dir, model) = load_bob();
+    let feet = feet_for(&model, 0.3);
+    let mut unplanted = playing(&model, "bob");
+    let mut lowerings = Vec::new();
+    for _ in 0..60 {
+        unplanted.advance(&model, TICK);
+        let steady = unplanted.steady_pose(&model);
+        let under =
+            |sole: usize| target(origin(&steady, sole) - Vec3::new(0.0, below, 0.0), Vec3::Y);
+        let planted = planting(
+            &unplanted,
+            feet,
+            Some(under(feet.left.sole)),
+            Some(under(feet.right.sole)),
+            weight,
+        );
+        lowerings.push(steady_eye(&unplanted, &model) - steady_eye(&planted, &model));
+    }
+    lowerings
+}
+
+#[test]
+fn steady_eye_drops_by_the_pelvis_drop() {
+    let lowerings = steady_eye_lowering(1.0, 0.1);
+
+    for (tick, lowering) in lowerings.iter().enumerate() {
+        assert_near(*lowering, Vec3::new(0.0, 0.1, 0.0), &format!("tick {tick}"));
+    }
+}
+
+#[test]
+fn steady_eye_drops_by_the_weighted_pelvis_drop() {
+    let lowerings = steady_eye_lowering(0.5, 0.1);
+
+    for (tick, lowering) in lowerings.iter().enumerate() {
+        assert_near(
+            *lowering,
+            Vec3::new(0.0, 0.05, 0.0),
+            &format!("tick {tick}"),
+        );
+    }
+}
+
+#[test]
+fn steady_eye_on_fixed_ground_targets_does_not_bob() {
+    let (_dir, model) = load_bob();
+    let feet = feet_for(&model, 0.3);
+    let start = playing(&model, "bob");
+    let rest = start.pose(&model);
+    let ground = |sole: usize| target(origin(&rest, sole) - Vec3::new(0.0, 0.05, 0.0), Vec3::Y);
+    let mut planted = planting(
+        &start,
+        feet,
+        Some(ground(feet.left.sole)),
+        Some(ground(feet.right.sole)),
+        1.0,
+    );
+    let mut heights = Vec::new();
+    for _ in 0..60 {
+        planted.advance(&model, TICK);
+        heights.push(steady_eye(&planted, &model).y);
+    }
+
+    let range = heights.iter().copied().fold(f32::MIN, f32::max)
+        - heights.iter().copied().fold(f32::MAX, f32::min);
+    assert!(
+        range <= 1e-3,
+        "steady eye height range {range} m over a cycle on fixed ground targets"
+    );
+}
+
+#[test]
+fn steady_pose_with_legs_but_no_target_or_no_weight_is_bit_equal_to_the_one_without_legs() {
+    let (_dir, model) = load_bob();
+    let feet = feet_for(&model, 0.3);
+    let mut bare = playing(&model, "bob");
+    for _ in 0..20 {
+        bare.advance(&model, TICK);
+    }
+    let below = |sole: usize| {
+        let posed = bare.pose(&model);
+        target(origin(&posed, sole) - Vec3::new(0.0, 0.1, 0.0), Vec3::Y)
+    };
+    let (left, right) = (below(feet.left.sole), below(feet.right.sole));
+
+    let no_targets = planting(&bare, feet, None, None, 1.0);
+    let no_weight = planting(&bare, feet, Some(left), Some(right), 0.0);
+
+    let expected = pose_bits(&bare.steady_pose(&model));
+    assert_eq!(pose_bits(&no_targets.steady_pose(&model)), expected);
+    assert_eq!(pose_bits(&no_weight.steady_pose(&model)), expected);
 }
 
 #[test]

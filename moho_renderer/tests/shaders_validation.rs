@@ -601,6 +601,31 @@ fn gtao_skips_sky_at_the_centre_and_at_every_sample_on_one_threshold() {
 }
 
 #[test]
+fn skybox_draws_at_reversed_far_depth_and_unprojects_only_finite_depths() {
+    let source = read_shader("skybox.wgsl");
+    let unprojects = |depth: &str| {
+        source
+            .matches(&format!("inv_vp * vec4<f32>(in.position.xy, {depth}, 1.0)"))
+            .count()
+    };
+
+    assert_eq!(
+        source
+            .matches("out.clip_position = vec4<f32>(in.position.xy, 0.0, 1.0)")
+            .count(),
+        1,
+        "the sky draws at depth 0, the reversed far value"
+    );
+    assert_eq!(unprojects("1.0"), 1, "the near end of the sky ray");
+    assert_eq!(unprojects("0.5"), 1, "the far end of the sky ray");
+    assert_eq!(
+        unprojects("0.0"),
+        0,
+        "depth 0 is the point at infinity under the infinite reversed projection"
+    );
+}
+
+#[test]
 fn ssao_blur_shader_parses_and_validates() {
     validate_file("ssao_blur.wgsl", Capabilities::empty());
 }

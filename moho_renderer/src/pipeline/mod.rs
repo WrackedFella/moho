@@ -196,14 +196,12 @@ impl PipelineSetup {
             device,
             &skybox_pipeline_layout,
             config.format,
-            depth_format,
             wgpu::PrimitiveTopology::TriangleList,
         );
         let marker_outline_pipeline = marker::create_marker_pipeline(
             device,
             &skybox_pipeline_layout,
             config.format,
-            depth_format,
             wgpu::PrimitiveTopology::LineList,
         );
 

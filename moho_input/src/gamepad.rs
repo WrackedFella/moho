@@ -187,6 +187,8 @@ mod tests {
     }
 
     impl Action for PadAction {
+        type State = ();
+
         const ALL: &'static [Self] = &[PadAction::Jump];
 
         fn name(self) -> &'static str {

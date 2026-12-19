@@ -6,5 +6,8 @@
   {"number": 174, "head": "fffffff6666", "base": "bbbbbbb2222", "draft": false, "labels": ["eval:full"], "body": ""},
   {"number": 175, "head": "0000000777", "base": "bbbbbbb2222", "draft": false, "labels": ["eval:none"], "body": ""},
   {"number": 169, "head": "1111111888", "base": "bbbbbbb2222", "draft": false, "labels": ["eval:standard"], "body": ""},
-  {"number": 176, "head": "2222222999", "base": "bbbbbbb2222", "draft": false, "labels": ["eval:smoke"], "body": "Eval intent: intake"}
+  {"number": 176, "head": "2222222999", "base": "bbbbbbb2222", "draft": false, "labels": ["eval:smoke"], "body": "Eval intent: intake"},
+  {"number": 177, "head": "3333333aaa", "base": "bbbbbbb2222", "draft": false, "labels": ["eval:standard", "hotfix"], "body": "Eval intent: quality"},
+  {"number": 178, "head": "4444444bbb", "base": "bbbbbbb2222", "draft": false, "labels": ["hotfix", "eval:full"], "body": ""},
+  {"number": 179, "head": "5555555ccc", "base": "bbbbbbb2222", "draft": false, "labels": ["hotfix", "eval:none"], "body": ""}
 ]

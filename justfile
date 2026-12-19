@@ -207,18 +207,26 @@ eval-score-test:
     #!/usr/bin/env bash
     set -euo pipefail
     f=scripts/fixtures/eval-score
-    diff "$f/reviews.jsonl" <(for r in approve defect conflict follow-up-decision; do
+    # Compare with carriage returns dropped: on Windows the fixtures check out and jq writes
+    # with CRLF, while a literal from echo has LF.
+    same() { diff <(tr -d '\r' < "$1") <(tr -d '\r' < "$2"); }
+    same "$f/reviews.jsonl" <(for r in approve defect conflict follow-up-decision; do
         scripts/eval-score.sh review < "$f/review-$r.md"; done)
-    diff "$f/context.json" <(scripts/eval-score.sh context "$f/execution.json")
-    diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
-    diff "$f/exposure.json" <(scripts/eval-score.sh exposure "$f/execution-exposed.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
-    diff <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution-brief.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
-    diff "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
+    same "$f/context.json" <(scripts/eval-score.sh context "$f/execution.json")
+    same <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    same "$f/exposure.json" <(scripts/eval-score.sh exposure "$f/execution-exposed.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    same <(echo '{"exposed":false,"markers":[]}') <(scripts/eval-score.sh exposure "$f/execution-brief.json" aa080e94ccb9a39bb9c1fbe40e6394bb1853929a 941)
+    same "$f/report.md" <(scripts/eval-score.sh report < "$f/records.jsonl")
     for p in "$f"/paused/*.md; do
         case $(basename "$p") in real*) want=0 ;; *) want=1 ;; esac
         got=0; scripts/eval-score.sh paused < "$p" || got=1
         [ "$got" = "$want" ] || { echo "eval-score paused: $p gave $got, want $want"; exit 1; }
     done
+    # A workspace-sized test list must not hit the argument limit (it did as `jq --arg`).
+    d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+    seq 1 400000 | sed 's/^/test_name_/' > "$d/listed"
+    printf 'test_name_7\nno_such_test\n' > "$d/names"
+    same <(echo '{"total":2,"present":1,"missing":["no_such_test"]}') <(scripts/eval-score.sh reftest-compare "$d/names" "$d/listed")
     echo "eval-score: OK"
 
 # Self-test of the eval queue's plan: tiers, drafts, sets already run, intent modes, one
@@ -419,6 +427,19 @@ run-record-test:
     [[ -z "$(scripts/run-record.sh limit-reset "$f/execution.json")" ]] \
         || { echo "run-record: a run that was not cut off has no reset time"; exit 1; }
     diff "$f/digest.md" <(cat "$f/records.jsonl" <(scripts/run-record.sh record "$f/execution-limit.json") | scripts/run-record.sh digest)
+    # Jobs other than orchestrate tag their record with `job` and `pr`; a record without a tag
+    # keeps the orchestrate shape.
+    tagged=$(JOB=ci-fix PR=12 HEAD_SHA=abc DEVFLOW_SHA=x RUN_URL= scripts/run-record.sh record "$f/execution.json")
+    jq -e '.job == "ci-fix" and .pr == 12 and .issue == null' <<<"$tagged" >/dev/null \
+        || { echo "run-record: JOB and PR must tag the record"; exit 1; }
+    scripts/run-record.sh record "$f/execution.json" | jq -e 'has("job") or has("pr") | not' >/dev/null \
+        || { echo "run-record: an untagged record must carry neither job nor pr"; exit 1; }
+    scripts/run-record.sh table <<<"$tagged" | grep -q '^#### Run record: ci-fix PR #12,' \
+        || { echo "run-record: a tagged table must name the job and PR"; exit 1; }
+    cat "$f/records.jsonl" <(echo "$tagged") | scripts/run-record.sh digest | grep -q '^### ci-fix, unknown: 1 runs' \
+        || { echo "run-record: the digest must group by job"; exit 1; }
+    EXECUTION_FILE="$f/execution.json" JOB=respond PR=3 scripts/run-record.sh emit | grep -q '^RUN-RECORD {.*"job":"respond"' \
+        || { echo "run-record: emit must print a RUN-RECORD line"; exit 1; }
     echo "run-record: OK"
 
 # Platform-transcendental check on the engine sim files in scripts/sim-math.txt, plus

@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use winit::event::{DeviceEvent, ElementState, WindowEvent};
 
-use crate::bindings::{Action, ActionBindings, ActionMode, Binding, Input, Modifiers, Trigger};
+use crate::bindings::{
+    Action, ActionBindings, ActionMode, ActionState, Binding, Input, Modifiers, Trigger,
+};
 use crate::filter::{DeadzoneFilter, MouseSmoothing};
 use crate::key::{Key, MouseButton};
 use crate::pad::{PadButton, PadInput, Stick, StickAxis, StickDir};
@@ -116,7 +118,16 @@ struct Down {
     modifiers: Modifiers,
     /// The second press of a double: it already fired, so neither its press nor its hold does.
     spent: bool,
+    /// Actions live at the press and in every state since: all this input may drive.
+    live: u64,
+    /// Whether some live action bound `Hold` on this input and modifier set at the press.
+    holds: bool,
+    /// Whether some live action bound `Double` on this input and modifier set at the press.
+    doubles: bool,
 }
+
+/// Inputs bound with one trigger, per modifier set.
+type SplitSet = HashSet<(Input, Modifiers)>;
 
 /// An input released inside its double-press window, waiting for a second press.
 #[derive(Copy, Clone, Debug)]
@@ -125,21 +136,27 @@ struct Awaiting {
     age: u32,
     /// Fixed at the first press; the second press acts under it.
     modifiers: Modifiers,
+    /// The actions the first press could drive; the double and the closing tap reach only these.
+    live: u64,
 }
 
 /// Collects input events; frames sample look, and each tick reports it with the edges.
 #[derive(Debug)]
 pub struct ActionMap<A: Action> {
     bindings: ActionBindings<A>,
+    /// The state whose actions are live.
+    state: A::State,
+    /// Mask of the actions whose `states()` contain `state`; resolution reads only these.
+    live: u64,
     /// Inputs now down, each with the ticks it has been down and the modifier set its press
     /// resolved to.
     down: HashMap<Input, Down>,
-    /// Inputs some action binds with `Hold`, per modifier set. Together with `doubles` these
-    /// are the split inputs: their `Press` bindings with that set wait to see which kind the
-    /// input turns out to be.
-    holds: HashSet<(Input, Modifiers)>,
-    /// Inputs some action binds with `Double`, per modifier set.
-    doubles: HashSet<(Input, Modifiers)>,
+    /// Inputs some live action binds with `Hold`, per modifier set. Together with `doubles`
+    /// these are the split inputs: their `Press` bindings with that set wait to see which kind
+    /// the input turns out to be. Consulted at press time only.
+    holds: SplitSet,
+    /// Inputs some live action binds with `Double`, per modifier set.
+    doubles: SplitSet,
     /// Inputs released inside their window, waiting for a second press.
     awaiting: HashMap<Input, Awaiting>,
     /// Actions in toggle mode, fixed at construction.
@@ -181,22 +198,23 @@ impl<A: Action> ActionMap<A> {
         const { assert!(A::ALL.len() <= 64, "frame masks hold at most 64 actions") };
         const { assert!(A::HOLD_TICKS >= 1, "a hold lasts at least one tick") };
         const { assert!(A::DOUBLE_TICKS >= 1, "a window lasts at least one tick") };
-        let bound = |trigger| -> HashSet<(Input, Modifiers)> {
-            A::ALL
-                .iter()
-                .flat_map(|&action| bindings.get(action))
-                .filter(|binding| binding.trigger == trigger)
-                .map(|binding| (binding.input, binding.modifiers))
-                .collect()
+        const {
+            assert!(
+                !<A::State as ActionState>::ALL.is_empty(),
+                "a game has at least one state"
+            );
         };
-        let holds = bound(Trigger::Hold);
-        let doubles = bound(Trigger::Double);
+        let state = <A::State as ActionState>::ALL[0];
+        let live = Self::live_mask(state);
+        let (holds, doubles) = Self::split_sets(&bindings, live);
         let toggled = A::ALL
             .iter()
             .filter(|&&action| bindings.mode(action) == ActionMode::Toggle)
             .fold(0, |mask, &action| mask | bit(action));
         Self {
             bindings,
+            state,
+            live,
             down: HashMap::new(),
             holds,
             doubles,
@@ -217,8 +235,65 @@ impl<A: Action> ActionMap<A> {
         }
     }
 
+    /// Mask of the actions that act in `state`.
+    fn live_mask(state: A::State) -> u64 {
+        A::ALL
+            .iter()
+            .enumerate()
+            .filter(|&(_, &action)| action.states().contains(&state))
+            .map(|(index, _)| 1u64 << index)
+            .sum()
+    }
+
+    /// The actions whose bit is set in `live`.
+    fn live_actions(live: u64) -> impl Iterator<Item = A> {
+        A::ALL
+            .iter()
+            .enumerate()
+            .filter(move |&(index, _)| (live >> index) & 1 == 1)
+            .map(|(_, &action)| action)
+    }
+
+    /// The `Hold` and `Double` input sets of the actions in `live`.
+    fn split_sets(bindings: &ActionBindings<A>, live: u64) -> (SplitSet, SplitSet) {
+        let bound = |trigger| -> SplitSet {
+            Self::live_actions(live)
+                .flat_map(|action| bindings.get(action))
+                .filter(|binding| binding.trigger == trigger)
+                .map(|binding| (binding.input, binding.modifiers))
+                .collect()
+        };
+        (bound(Trigger::Hold), bound(Trigger::Double))
+    }
+
     pub fn bindings(&self) -> &ActionBindings<A> {
         &self.bindings
+    }
+
+    /// The state whose actions are live.
+    pub fn state(&self) -> A::State {
+        self.state
+    }
+
+    /// Makes `state` the live one; only its actions fire from now on.
+    ///
+    /// The same state is a no-op. Otherwise every held action no longer live reports a
+    /// `released` edge this tick, its toggle latch clears, and a pending double is dropped. An
+    /// action live in both states stays held, and an input held through the change keeps
+    /// driving only the actions live since its press. Edges already recorded this tick stay.
+    pub fn set_state(&mut self, state: A::State) {
+        if state == self.state {
+            return;
+        }
+        self.state = state;
+        self.live = Self::live_mask(state);
+        (self.holds, self.doubles) = Self::split_sets(&self.bindings, self.live);
+        self.awaiting.clear();
+        self.latched &= self.live;
+        for down in self.down.values_mut() {
+            down.live &= self.live;
+        }
+        self.refresh_held(0);
     }
 
     pub fn key(&mut self, key: Key, down: bool) {
@@ -330,6 +405,8 @@ impl<A: Action> ActionMap<A> {
     fn fork(&self) -> Self {
         Self {
             bindings: self.bindings.clone(),
+            state: self.state,
+            live: self.live,
             down: self.down.clone(),
             holds: self.holds.clone(),
             doubles: self.doubles.clone(),
@@ -355,6 +432,8 @@ impl<A: Action> ActionMap<A> {
     fn copy_into(&self, copy: &mut Self) {
         let Self {
             bindings,
+            state,
+            live,
             down,
             holds,
             doubles,
@@ -376,6 +455,8 @@ impl<A: Action> ActionMap<A> {
         if copy.bindings != *bindings {
             copy.bindings.clone_from(bindings);
         }
+        copy.state = *state;
+        copy.live = *live;
         copy.down.clone_from(down);
         copy.holds.clone_from(holds);
         copy.doubles.clone_from(doubles);
@@ -416,7 +497,14 @@ impl<A: Action> ActionMap<A> {
             if waiting.age < A::DOUBLE_TICKS {
                 return true;
             }
-            taps |= Self::actions_for_in(bindings, input, waiting.modifiers, Trigger::Press);
+            // `set_state` clears `awaiting`, so `waiting.live` is still within the live set.
+            taps |= Self::actions_for_in(
+                bindings,
+                waiting.live,
+                input,
+                waiting.modifiers,
+                Trigger::Press,
+            );
             false
         });
         self.refresh_held(taps);
@@ -447,53 +535,60 @@ impl<A: Action> ActionMap<A> {
             if self.down.contains_key(&input) {
                 return None;
             }
-            if let Some(Awaiting { modifiers, .. }) = self.awaiting.remove(&input) {
-                self.down.insert(
-                    input,
-                    Down {
-                        ticks: 0,
-                        modifiers,
-                        spent: true,
-                    },
-                );
-                return Some(self.actions_for(input, modifiers, Trigger::Double));
+            if let Some(Awaiting {
+                modifiers, live, ..
+            }) = self.awaiting.remove(&input)
+            {
+                self.press(input, modifiers, true, live);
+                return Some(self.actions_for(input, modifiers, Trigger::Double) & live);
             }
             let modifiers = self.resolve_modifiers(input);
-            self.down.insert(
-                input,
-                Down {
-                    ticks: 0,
-                    modifiers,
-                    spent: false,
-                },
-            );
+            self.press(input, modifiers, false, self.live);
             return Some(0);
         }
         let Down {
             ticks,
             modifiers,
             spent,
+            live,
+            holds,
+            doubles,
         } = self.down.remove(&input)?;
-        let set = (input, modifiers);
-        let holds = self.holds.contains(&set);
         if spent || (holds && ticks >= A::HOLD_TICKS) {
             return Some(0);
         }
-        if self.doubles.contains(&set) && ticks < A::DOUBLE_TICKS {
+        if doubles && ticks < A::DOUBLE_TICKS {
             self.awaiting.insert(
                 input,
                 Awaiting {
                     age: ticks,
                     modifiers,
+                    live,
                 },
             );
             return Some(0);
         }
         Some(if holds {
-            self.actions_for(input, modifiers, Trigger::Press)
+            self.actions_for(input, modifiers, Trigger::Press) & live
         } else {
             0
         })
+    }
+
+    /// Records `input` down under `modifiers`, with the split it presses under now.
+    fn press(&mut self, input: Input, modifiers: Modifiers, spent: bool, live: u64) {
+        let set = (input, modifiers);
+        self.down.insert(
+            input,
+            Down {
+                ticks: 0,
+                modifiers,
+                spent,
+                live,
+                holds: self.holds.contains(&set),
+                doubles: self.doubles.contains(&set),
+            },
+        );
     }
 
     /// The bound modifier set that `input` pressed now acts under: of the sets bound on it
@@ -509,9 +604,8 @@ impl<A: Action> ActionMap<A> {
                 Input::Mouse(_) | Input::Pad(_) => set,
             },
         );
-        A::ALL
-            .iter()
-            .flat_map(|&action| self.bindings.get(action))
+        Self::live_actions(self.live)
+            .flat_map(|action| self.bindings.get(action))
             .filter(|b| b.input == input && held.contains(b.modifiers))
             .map(|b| b.modifiers)
             .max_by_key(|modifiers| modifiers.rank())
@@ -519,42 +613,50 @@ impl<A: Action> ActionMap<A> {
     }
 
     fn actions_for(&self, input: Input, modifiers: Modifiers, trigger: Trigger) -> u64 {
-        Self::actions_for_in(&self.bindings, input, modifiers, trigger)
+        Self::actions_for_in(&self.bindings, self.live, input, modifiers, trigger)
     }
 
-    /// `actions_for` over `bindings` alone, for callers holding a borrow of another field.
+    /// `actions_for` over `bindings` and the `live` mask alone, for callers holding a borrow
+    /// of another field.
     fn actions_for_in(
         bindings: &ActionBindings<A>,
+        live: u64,
         input: Input,
         modifiers: Modifiers,
         trigger: Trigger,
     ) -> u64 {
-        Self::actions_in(bindings, |b| {
+        Self::actions_in(bindings, live, |_, b| {
             b.input == input && b.modifiers == modifiers && b.trigger == trigger
         })
     }
 
-    fn actions_where(&self, matches: impl Fn(&Binding) -> bool) -> u64 {
-        Self::actions_in(&self.bindings, matches)
+    /// Mask of the live actions with a binding that `matches`, given the action's own bit.
+    fn actions_where(&self, matches: impl Fn(u64, &Binding) -> bool) -> u64 {
+        Self::actions_in(&self.bindings, self.live, matches)
     }
 
-    /// Mask of the actions with a binding in `bindings` that `matches`.
-    fn actions_in(bindings: &ActionBindings<A>, matches: impl Fn(&Binding) -> bool) -> u64 {
+    /// Mask of the actions in `live` with a binding in `bindings` that `matches`, given the
+    /// action's own bit.
+    fn actions_in(
+        bindings: &ActionBindings<A>,
+        live: u64,
+        matches: impl Fn(u64, &Binding) -> bool,
+    ) -> u64 {
         A::ALL
             .iter()
             .enumerate()
-            .filter(|&(_, &action)| bindings.get(action).iter().any(&matches))
+            .filter(|&(index, _)| (live >> index) & 1 == 1)
+            .filter(|&(index, &action)| bindings.get(action).iter().any(|b| matches(1 << index, b)))
             .fold(0, |mask, (index, _)| mask | 1 << index)
     }
 
-    fn binding_down(&self, binding: &Binding) -> bool {
-        let set = (binding.input, binding.modifiers);
+    fn binding_down(&self, bit: u64, binding: &Binding) -> bool {
         self.down.get(&binding.input).is_some_and(|down| {
-            down.modifiers == binding.modifiers
+            down.live & bit != 0
+                && down.modifiers == binding.modifiers
                 && match binding.trigger {
                     Trigger::Press => {
-                        !(self.holds.contains(&set) || self.doubles.contains(&set))
-                            || (!down.spent && self.window_closed(set, down))
+                        !(down.holds || down.doubles) || (!down.spent && Self::window_closed(down))
                     }
                     Trigger::Hold => !down.spent && down.ticks >= A::HOLD_TICKS,
                     Trigger::Double => false,
@@ -564,8 +666,8 @@ impl<A: Action> ActionMap<A> {
 
     /// A key with a double binding and no hold binding that is still down once its window
     /// closes: its `Press` actions are held until it is released.
-    fn window_closed(&self, set: (Input, Modifiers), down: &Down) -> bool {
-        self.doubles.contains(&set) && !self.holds.contains(&set) && down.ticks >= A::DOUBLE_TICKS
+    fn window_closed(down: &Down) -> bool {
+        down.doubles && !down.holds && down.ticks >= A::DOUBLE_TICKS
     }
 
     /// Recomputes the held mask; `taps` are actions that press and release in this tick.
@@ -573,7 +675,7 @@ impl<A: Action> ActionMap<A> {
     /// A toggle-mode action's reported bit is its latch, flipped by a rising edge or a tap
     /// of the resolved mask, so its edges come from the latch changing.
     fn refresh_held(&mut self, taps: u64) {
-        let raw = self.actions_where(|b| self.binding_down(b));
+        let raw = self.actions_where(|bit, b| self.binding_down(bit, b));
         let taps = taps & !raw;
         let rising = raw & !self.raw_held;
         self.latched ^= (rising | taps) & self.toggled;
@@ -686,6 +788,8 @@ mod tests {
     }
 
     impl Action for TestAction {
+        type State = ();
+
         const ALL: &'static [Self] = &[TestAction::MoveForward, TestAction::Jump, TestAction::Fire];
 
         fn name(self) -> &'static str {
@@ -2087,6 +2191,8 @@ mod tests {
     }
 
     impl Action for Weapon {
+        type State = ();
+
         const ALL: &'static [Self] = &[Weapon::Reload, Weapon::Check];
 
         fn name(self) -> &'static str {
@@ -2112,6 +2218,8 @@ mod tests {
     }
 
     impl Action for Slow {
+        type State = ();
+
         const ALL: &'static [Self] = &[Slow::Reload, Slow::Check];
         const HOLD_TICKS: u32 = 30;
 
@@ -2150,6 +2258,8 @@ mod tests {
     }
 
     impl Action for Mover {
+        type State = ();
+
         const ALL: &'static [Self] = &[Mover::Sprint, Mover::Jump, Mover::Check];
 
         fn name(self) -> &'static str {
@@ -2548,6 +2658,8 @@ mod tests {
     }
 
     impl Action for StickWeapon {
+        type State = ();
+
         const ALL: &'static [Self] = &[StickWeapon::Reload, StickWeapon::Check];
 
         fn name(self) -> &'static str {
@@ -2611,6 +2723,8 @@ mod tests {
     }
 
     impl Action for Reload {
+        type State = ();
+
         const ALL: &'static [Self] = &[Reload::Reload];
 
         fn name(self) -> &'static str {
@@ -2713,6 +2827,8 @@ mod tests {
     }
 
     impl Action for WeaponAndJump {
+        type State = ();
+
         const ALL: &'static [Self] = &[
             WeaponAndJump::Reload,
             WeaponAndJump::Check,
@@ -2919,6 +3035,8 @@ mod tests {
     }
 
     impl Action for HoldFirst {
+        type State = ();
+
         const ALL: &'static [Self] = &[HoldFirst::Check, HoldFirst::Reload];
 
         fn name(self) -> &'static str {
@@ -3005,6 +3123,8 @@ mod tests {
     }
 
     impl Action for Gun {
+        type State = ();
+
         const ALL: &'static [Self] = &[
             Gun::Reload,
             Gun::Unjam,
@@ -3522,6 +3642,8 @@ mod tests {
     }
 
     impl Action for Inspector {
+        type State = ();
+
         const ALL: &'static [Self] = &[
             Inspector::Reload,
             Inspector::Check,
@@ -3864,6 +3986,8 @@ mod tests {
     }
 
     impl Action for Quick {
+        type State = ();
+
         const ALL: &'static [Self] = &[Quick::Reload, Quick::Inspect];
         const DOUBLE_TICKS: u32 = 5;
 
@@ -3941,6 +4065,8 @@ mod tests {
     }
 
     impl Action for Brisk {
+        type State = ();
+
         const ALL: &'static [Self] = &[Brisk::Reload, Brisk::Check, Brisk::Inspect];
         const HOLD_TICKS: u32 = 3;
 
@@ -4080,6 +4206,8 @@ mod tests {
     }
 
     impl Action for DoubleOnly {
+        type State = ();
+
         const ALL: &'static [Self] = &[DoubleOnly::Inspect];
 
         fn name(self) -> &'static str {
@@ -4127,6 +4255,8 @@ mod tests {
     }
 
     impl Action for TwoKeys {
+        type State = ();
+
         const ALL: &'static [Self] = &[TwoKeys::InspectY, TwoKeys::InspectU];
 
         fn name(self) -> &'static str {
@@ -4171,6 +4301,8 @@ mod tests {
     }
 
     impl Action for Click {
+        type State = ();
+
         const ALL: &'static [Self] = &[Click::Fire, Click::Inspect];
 
         fn name(self) -> &'static str {
@@ -4213,6 +4345,8 @@ mod tests {
     }
 
     impl Action for Latch {
+        type State = ();
+
         const ALL: &'static [Self] = &[Latch::Scan];
 
         fn name(self) -> &'static str {
@@ -4408,6 +4542,8 @@ mod tests {
     }
 
     impl Action for Preview {
+        type State = ();
+
         const ALL: &'static [Self] = &[
             Preview::Sprint,
             Preview::Chord,
@@ -4601,5 +4737,613 @@ mod tests {
                 prop_assert_eq!(second, frame, "tick {}", tick);
             }
         }
+    }
+
+    use crate::bindings::ActionState;
+
+    #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+    enum Screen {
+        Playing,
+        Container,
+    }
+
+    impl ActionState for Screen {
+        const ALL: &'static [Self] = &[Screen::Playing, Screen::Container];
+    }
+
+    /// Reload and `LootAll` share R across states; Use and Inventory act in both.
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    enum Staged {
+        Reload,
+        LootAll,
+        FireMode,
+        Sort,
+        Crouch,
+        Use,
+        Inspect,
+        Inventory,
+        MoveForward,
+        Lean,
+    }
+
+    impl Action for Staged {
+        type State = Screen;
+
+        const ALL: &'static [Self] = &[
+            Staged::Reload,
+            Staged::LootAll,
+            Staged::FireMode,
+            Staged::Sort,
+            Staged::Crouch,
+            Staged::Use,
+            Staged::Inspect,
+            Staged::Inventory,
+            Staged::MoveForward,
+            Staged::Lean,
+        ];
+
+        fn name(self) -> &'static str {
+            match self {
+                Staged::Reload => "reload",
+                Staged::LootAll => "loot_all",
+                Staged::FireMode => "fire_mode",
+                Staged::Sort => "sort",
+                Staged::Crouch => "crouch",
+                Staged::Use => "use",
+                Staged::Inspect => "inspect",
+                Staged::Inventory => "inventory",
+                Staged::MoveForward => "move_forward",
+                Staged::Lean => "lean",
+            }
+        }
+
+        fn default_bindings(self) -> &'static [Binding] {
+            match self {
+                Staged::Reload | Staged::LootAll | Staged::Lean => {
+                    const { &[Binding::key(Key::R)] }
+                }
+                Staged::FireMode => const { &[Binding::key(Key::T)] },
+                Staged::Sort => const { &[Binding::key(Key::T).with(Modifiers::CTRL)] },
+                Staged::Crouch => const { &[Binding::key(Key::Ctrl)] },
+                Staged::Use => const { &[Binding::key(Key::E)] },
+                Staged::Inspect => const { &[Binding::key(Key::E).held()] },
+                Staged::Inventory => const { &[Binding::key(Key::Tab)] },
+                Staged::MoveForward => const { &[Binding::key(Key::W)] },
+            }
+        }
+
+        fn states(self) -> &'static [Screen] {
+            match self {
+                Staged::Reload
+                | Staged::FireMode
+                | Staged::Crouch
+                | Staged::MoveForward
+                | Staged::Lean => &[Screen::Playing],
+                Staged::LootAll | Staged::Sort | Staged::Inspect => &[Screen::Container],
+                Staged::Use | Staged::Inventory => &[Screen::Playing, Screen::Container],
+            }
+        }
+
+        fn toggleable(self) -> bool {
+            matches!(self, Staged::MoveForward | Staged::Inventory)
+        }
+    }
+
+    fn staged_bindings() -> ActionBindings<Staged> {
+        let (bindings, warnings) = ActionBindings::<Staged>::load(&BTreeMap::new());
+        assert_eq!(warnings, vec![]);
+        bindings
+    }
+
+    fn staged_map() -> ActionMap<Staged> {
+        ActionMap::new(staged_bindings(), 1.0)
+    }
+
+    fn staged_map_in(state: Screen) -> ActionMap<Staged> {
+        let mut map = staged_map();
+        map.set_state(state);
+        map
+    }
+
+    #[test]
+    fn a_shared_key_fires_only_the_live_states_action() {
+        let mut playing = staged_map();
+        let mut container = staged_map_in(Screen::Container);
+
+        playing.key(Key::R, true);
+        container.key(Key::R, true);
+        let in_playing = playing.end_tick();
+        let in_container = container.end_tick();
+
+        assert!(in_playing.pressed(Staged::Reload));
+        assert!(in_playing.held(Staged::Reload));
+        assert!(!in_playing.pressed(Staged::LootAll));
+        assert!(!in_playing.held(Staged::LootAll));
+        assert!(in_container.pressed(Staged::LootAll));
+        assert!(in_container.held(Staged::LootAll));
+        assert!(!in_container.pressed(Staged::Reload));
+        assert!(!in_container.held(Staged::Reload));
+    }
+
+    #[test]
+    fn another_states_chord_does_not_swallow_a_live_key() {
+        let mut playing = staged_map();
+        let mut container = staged_map_in(Screen::Container);
+
+        playing.key(Key::Ctrl, true);
+        playing.key(Key::T, true);
+        container.key(Key::Ctrl, true);
+        container.key(Key::T, true);
+        let in_playing = playing.end_tick();
+        let in_container = container.end_tick();
+
+        assert!(in_playing.pressed(Staged::FireMode));
+        assert!(in_playing.held(Staged::FireMode));
+        assert!(!in_playing.held(Staged::Sort));
+        assert!(in_playing.held(Staged::Crouch));
+        assert!(in_container.pressed(Staged::Sort));
+        assert!(in_container.held(Staged::Sort));
+        assert!(!in_container.held(Staged::FireMode));
+        assert!(!in_container.held(Staged::Crouch));
+    }
+
+    #[test]
+    fn another_states_hold_does_not_delay_a_live_press() {
+        let mut map = staged_map();
+
+        map.key(Key::E, true);
+        let press = map.end_tick();
+        let waiting = ticks(&mut map, HOLD + 2);
+        map.key(Key::E, false);
+        let release = map.end_tick();
+
+        assert!(press.pressed(Staged::Use));
+        assert!(press.held(Staged::Use));
+        assert!(!press.pressed(Staged::Inspect));
+        for frame in &waiting {
+            assert!(frame.held(Staged::Use));
+            assert!(!frame.pressed(Staged::Use));
+            assert!(!frame.pressed(Staged::Inspect));
+            assert!(!frame.held(Staged::Inspect));
+        }
+        assert!(release.released(Staged::Use));
+        assert!(!release.held(Staged::Use));
+        assert!(!release.pressed(Staged::Use));
+        assert!(!release.pressed(Staged::Inspect));
+    }
+
+    #[test]
+    fn an_action_in_two_states_fires_in_either() {
+        let mut map = staged_map();
+
+        map.key(Key::Tab, true);
+        let in_playing = map.end_tick();
+        map.key(Key::Tab, false);
+        map.end_tick();
+        map.set_state(Screen::Container);
+        map.key(Key::Tab, true);
+        let in_container = map.end_tick();
+
+        assert!(in_playing.pressed(Staged::Inventory));
+        assert!(in_playing.held(Staged::Inventory));
+        assert!(in_container.pressed(Staged::Inventory));
+        assert!(in_container.held(Staged::Inventory));
+    }
+
+    #[test]
+    fn a_state_change_releases_actions_no_longer_live() {
+        let mut map = staged_map();
+        map.key(Key::W, true);
+        let before = map.end_tick();
+
+        map.set_state(Screen::Container);
+        assert_eq!(map.state(), Screen::Container);
+        let change = map.end_tick();
+        let after = map.end_tick();
+        map.key(Key::W, false);
+        let up = map.end_tick();
+
+        assert!(before.held(Staged::MoveForward));
+        assert!(change.released(Staged::MoveForward));
+        assert!(!change.held(Staged::MoveForward));
+        assert!(!after.released(Staged::MoveForward));
+        assert!(!after.held(Staged::MoveForward));
+        assert!(!up.released(Staged::MoveForward));
+        assert!(!up.held(Staged::MoveForward));
+    }
+
+    #[test]
+    fn an_input_held_through_a_round_trip_stays_released_until_pressed_again() {
+        let mut map = staged_map();
+        map.key(Key::W, true);
+        map.end_tick();
+        map.set_state(Screen::Container);
+        map.end_tick();
+
+        map.set_state(Screen::Playing);
+        let back = map.end_tick();
+        let still = map.end_tick();
+        map.key(Key::W, false);
+        let up = map.end_tick();
+        map.key(Key::W, true);
+        let again = map.end_tick();
+
+        for frame in [&back, &still, &up] {
+            assert!(!frame.held(Staged::MoveForward));
+            assert!(!frame.pressed(Staged::MoveForward));
+            assert!(!frame.released(Staged::MoveForward));
+        }
+        assert!(again.pressed(Staged::MoveForward));
+        assert!(again.held(Staged::MoveForward));
+    }
+
+    #[test]
+    fn an_action_live_in_both_states_stays_held_through_a_change() {
+        let mut map = staged_map();
+        map.key(Key::Tab, true);
+        let before = map.end_tick();
+
+        map.set_state(Screen::Container);
+        let change = map.end_tick();
+        let after = map.end_tick();
+        map.key(Key::Tab, false);
+        let up = map.end_tick();
+
+        assert!(before.held(Staged::Inventory));
+        assert!(change.held(Staged::Inventory));
+        assert!(!change.released(Staged::Inventory));
+        assert!(!change.pressed(Staged::Inventory));
+        assert!(after.held(Staged::Inventory));
+        assert!(!up.held(Staged::Inventory));
+        assert!(up.released(Staged::Inventory));
+    }
+
+    #[test]
+    fn a_stateless_game_has_every_action_live() {
+        let mut map = map(1.0);
+
+        map.key(Key::W, true);
+        map.key(Key::Space, true);
+        map.mouse_button(MouseButton::Left, true);
+        let first = map.end_tick();
+        map.set_state(());
+        let second = map.end_tick();
+
+        for &action in TestAction::ALL {
+            assert!(first.held(action), "{action:?}");
+            assert!(first.pressed(action), "{action:?}");
+            assert!(second.held(action), "{action:?}");
+            assert!(!second.released(action), "{action:?}");
+        }
+    }
+
+    #[test]
+    fn a_map_starts_in_the_first_listed_state() {
+        let mut map = staged_map();
+
+        map.key(Key::R, true);
+        let frame = map.end_tick();
+
+        assert_eq!(map.state(), Screen::Playing);
+        assert!(frame.held(Staged::Reload));
+        assert!(!frame.held(Staged::LootAll));
+    }
+
+    #[test]
+    fn setting_the_live_state_again_releases_nothing() {
+        let mut map = staged_map();
+        map.key(Key::W, true);
+        map.end_tick();
+
+        map.set_state(Screen::Playing);
+        let frame = map.end_tick();
+
+        assert_eq!(map.state(), Screen::Playing);
+        assert!(frame.held(Staged::MoveForward));
+        assert!(!frame.released(Staged::MoveForward));
+
+        let mut bindings = staged_bindings();
+        bindings.set(Staged::Use, vec![Binding::key(Key::E).doubled()]);
+        let mut pending = ActionMap::new(bindings, 1.0);
+        tap(&mut pending, Key::E);
+        let mut frames = ticks(&mut pending, 3);
+
+        pending.set_state(Screen::Playing);
+        tap(&mut pending, Key::E);
+        frames.extend(ticks(&mut pending, 3));
+
+        assert_eq!(pressed_at(&frames, Staged::Use).len(), 1);
+    }
+
+    #[test]
+    fn a_modifier_held_through_a_change_still_forms_a_chord() {
+        let mut map = staged_map();
+        map.key(Key::Ctrl, true);
+        let before = map.end_tick();
+
+        map.set_state(Screen::Container);
+        map.key(Key::T, true);
+        let frame = map.end_tick();
+
+        assert!(before.held(Staged::Crouch));
+        assert!(frame.released(Staged::Crouch));
+        assert!(!frame.held(Staged::Crouch));
+        assert!(frame.pressed(Staged::Sort));
+        assert!(frame.held(Staged::Sort));
+        assert!(!frame.held(Staged::FireMode));
+    }
+
+    #[test]
+    fn a_held_key_never_drives_an_action_live_only_in_the_new_state() {
+        let mut map = staged_map();
+        map.key(Key::R, true);
+        let mut frames = vec![map.end_tick()];
+
+        map.set_state(Screen::Container);
+        frames.extend(ticks(&mut map, 3));
+        map.key(Key::R, true);
+        frames.extend(ticks(&mut map, 2));
+        map.key(Key::R, false);
+        frames.extend(ticks(&mut map, 3));
+
+        assert!(frames[0].held(Staged::Reload));
+        assert!(frames[1].released(Staged::Reload));
+        for (tick, frame) in frames.iter().enumerate() {
+            assert!(!frame.pressed(Staged::LootAll), "tick {tick}");
+            assert!(!frame.held(Staged::LootAll), "tick {tick}");
+            assert!(!frame.released(Staged::LootAll), "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn a_split_key_released_after_a_change_taps_nothing_no_longer_live() {
+        let mut bindings = staged_bindings();
+        bindings.set(Staged::Lean, vec![Binding::key(Key::R).held()]);
+        let mut map = ActionMap::new(bindings, 1.0);
+        map.key(Key::R, true);
+        let mut frames = vec![map.end_tick()];
+
+        map.set_state(Screen::Container);
+        frames.push(map.end_tick());
+        map.key(Key::R, false);
+        frames.extend(ticks(&mut map, 3));
+
+        for (tick, frame) in frames.iter().enumerate() {
+            for action in [Staged::Reload, Staged::LootAll, Staged::Lean] {
+                assert!(!frame.pressed(action), "tick {tick} {action:?}");
+                assert!(!frame.held(action), "tick {tick} {action:?}");
+                assert!(!frame.released(action), "tick {tick} {action:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_input_keeps_the_split_it_pressed_under() {
+        let mut map = staged_map();
+        map.key(Key::E, true);
+        let press = map.end_tick();
+
+        map.set_state(Screen::Container);
+        let frames = ticks(&mut map, HOLD + 3);
+        map.key(Key::E, false);
+        let release = map.end_tick();
+
+        assert!(press.held(Staged::Use));
+        for (tick, frame) in frames.iter().enumerate() {
+            assert!(frame.held(Staged::Use), "tick {tick}");
+            assert!(!frame.released(Staged::Use), "tick {tick}");
+            assert!(!frame.pressed(Staged::Inspect), "tick {tick}");
+            assert!(!frame.held(Staged::Inspect), "tick {tick}");
+        }
+        assert!(release.released(Staged::Use));
+        assert!(!release.held(Staged::Use));
+        assert!(!release.pressed(Staged::Inspect));
+    }
+
+    #[test]
+    fn a_pending_double_does_not_fire_after_a_change() {
+        let mut bindings = staged_bindings();
+        bindings.set(Staged::Use, vec![Binding::key(Key::E).doubled()]);
+        let mut control = ActionMap::new(bindings.clone(), 1.0);
+        let mut map = ActionMap::new(bindings, 1.0);
+        tap(&mut control, Key::E);
+        let mut control_frames = ticks(&mut control, 3);
+        tap(&mut control, Key::E);
+        control_frames.extend(ticks(&mut control, 3));
+        tap(&mut map, Key::E);
+        let mut frames = ticks(&mut map, 3);
+
+        map.set_state(Screen::Container);
+        tap(&mut map, Key::E);
+        frames.extend(ticks(&mut map, DOUBLE + 3));
+
+        assert_eq!(pressed_at(&control_frames, Staged::Use).len(), 1);
+        assert_eq!(pressed_at(&frames, Staged::Use), Vec::<usize>::new());
+        assert_eq!(held_at(&frames, Staged::Use), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_state_change_clears_latches_of_actions_no_longer_live() {
+        let mut bindings = staged_bindings();
+        bindings.set_mode(Staged::MoveForward, ActionMode::Toggle);
+        bindings.set_mode(Staged::Inventory, ActionMode::Toggle);
+        let mut map = ActionMap::new(bindings, 1.0);
+        tap(&mut map, Key::W);
+        tap(&mut map, Key::Tab);
+        let latched = map.end_tick();
+
+        map.set_state(Screen::Container);
+        let change = map.end_tick();
+        map.set_state(Screen::Playing);
+        let back = map.end_tick();
+        tap(&mut map, Key::W);
+        let again = map.end_tick();
+
+        assert!(latched.held(Staged::MoveForward));
+        assert!(latched.held(Staged::Inventory));
+        assert!(change.released(Staged::MoveForward));
+        assert!(!change.held(Staged::MoveForward));
+        assert!(change.held(Staged::Inventory));
+        assert!(!change.released(Staged::Inventory));
+        assert!(!back.held(Staged::MoveForward));
+        assert!(back.held(Staged::Inventory));
+        assert!(again.pressed(Staged::MoveForward));
+        assert!(again.held(Staged::MoveForward));
+        assert!(again.held(Staged::Inventory));
+    }
+
+    #[test]
+    fn a_state_change_keeps_this_ticks_press_edges() {
+        let mut map = staged_map();
+
+        map.key(Key::W, true);
+        map.set_state(Screen::Container);
+        let frame = map.end_tick();
+
+        assert!(frame.pressed(Staged::MoveForward));
+        assert!(frame.released(Staged::MoveForward));
+        assert!(!frame.held(Staged::MoveForward));
+    }
+
+    #[test]
+    fn a_matured_hold_released_by_a_change_does_not_return_in_a_round_trip() {
+        let mut map = staged_map_in(Screen::Container);
+        map.key(Key::E, true);
+        let matured = ticks(&mut map, HOLD + 2);
+
+        map.set_state(Screen::Playing);
+        let change = map.end_tick();
+        let after = ticks(&mut map, 3);
+        map.set_state(Screen::Container);
+        let back = ticks(&mut map, 3);
+
+        assert!(matured.last().unwrap().held(Staged::Inspect));
+        assert!(change.released(Staged::Inspect));
+        assert!(!change.held(Staged::Inspect));
+        for frame in after.iter().chain(&back) {
+            assert!(!frame.held(Staged::Inspect));
+            assert!(!frame.pressed(Staged::Inspect));
+            assert!(!frame.released(Staged::Inspect));
+        }
+    }
+
+    #[test]
+    fn a_press_without_a_hold_split_keeps_its_plain_action_when_a_hold_goes_live() {
+        let mut bindings = staged_bindings();
+        bindings.set(Staged::Inspect, vec![]);
+        bindings.set(Staged::Lean, vec![Binding::key(Key::E).held()]);
+        let mut map = ActionMap::new(bindings, 1.0);
+        map.set_state(Screen::Container);
+        map.key(Key::E, true);
+        let press = map.end_tick();
+
+        map.set_state(Screen::Playing);
+        let frames = ticks(&mut map, HOLD + 3);
+
+        assert!(press.pressed(Staged::Use));
+        assert!(press.held(Staged::Use));
+        for (tick, frame) in frames.iter().enumerate() {
+            assert!(frame.held(Staged::Use), "tick {tick}");
+            assert!(!frame.released(Staged::Use), "tick {tick}");
+            assert!(!frame.pressed(Staged::Lean), "tick {tick}");
+            assert!(!frame.held(Staged::Lean), "tick {tick}");
+        }
+    }
+
+    #[test]
+    fn a_preview_after_a_state_change_equals_the_tick_it_previews() {
+        let mut map = staged_map();
+        let mut storage = TickPreview::default();
+        map.key(Key::W, true);
+        map.key(Key::Tab, true);
+        map.end_tick();
+        map.peek_tick(&mut storage);
+
+        map.set_state(Screen::Container);
+        let preview = map.peek_tick(&mut storage);
+        let again = map.peek_tick(&mut storage);
+        let frame = map.end_tick();
+
+        assert_eq!(preview, frame);
+        assert_eq!(again, frame);
+        assert!(frame.released(Staged::MoveForward));
+        assert!(!frame.held(Staged::MoveForward));
+        assert!(frame.held(Staged::Inventory));
+    }
+
+    #[test]
+    fn release_all_after_a_change_keeps_the_state_and_resets_the_press_mask() {
+        let mut map = staged_map();
+        map.key(Key::W, true);
+        map.end_tick();
+        map.set_state(Screen::Container);
+        map.end_tick();
+
+        map.release_all();
+        let released = ticks(&mut map, 2);
+        map.key(Key::R, true);
+        let frame = map.end_tick();
+
+        assert_eq!(map.state(), Screen::Container);
+        for released in &released {
+            for &action in Staged::ALL {
+                assert!(!released.held(action), "{action:?}");
+            }
+        }
+        assert!(frame.pressed(Staged::LootAll));
+        assert!(frame.held(Staged::LootAll));
+        assert!(!frame.held(Staged::Reload));
+    }
+
+    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    enum ContainerLatch {
+        Scan,
+    }
+
+    impl Action for ContainerLatch {
+        type State = Screen;
+
+        const ALL: &'static [Self] = &[ContainerLatch::Scan];
+
+        fn name(self) -> &'static str {
+            "scan"
+        }
+
+        fn default_bindings(self) -> &'static [Binding] {
+            const { &[Binding::key(Key::Y)] }
+        }
+
+        fn states(self) -> &'static [Screen] {
+            &[Screen::Container]
+        }
+
+        fn toggleable(self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_latch_cleared_by_leaving_its_state_is_off_when_the_state_returns() {
+        let (mut bindings, _) = ActionBindings::<ContainerLatch>::load(&BTreeMap::new());
+        bindings.set_mode(ContainerLatch::Scan, ActionMode::Toggle);
+        let mut map = ActionMap::new(bindings, 1.0);
+        map.set_state(Screen::Container);
+        tap(&mut map, Key::Y);
+        let latched = map.end_tick();
+
+        map.set_state(Screen::Playing);
+        let left = map.end_tick();
+        map.set_state(Screen::Container);
+        let back = map.end_tick();
+        tap(&mut map, Key::Y);
+        let again = map.end_tick();
+
+        assert!(latched.held(ContainerLatch::Scan));
+        assert!(left.released(ContainerLatch::Scan));
+        assert!(!left.held(ContainerLatch::Scan));
+        assert!(!back.held(ContainerLatch::Scan));
+        assert!(!back.pressed(ContainerLatch::Scan));
+        assert!(again.pressed(ContainerLatch::Scan));
+        assert!(again.held(ContainerLatch::Scan));
     }
 }

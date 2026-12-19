@@ -63,11 +63,15 @@ pub const SHIPPED_CONVERGENCE: Convergence = Convergence {
 pub const SHIPPED_JOG_SPEED: f32 = 6.0;
 
 /// The player's sprinting pace, a run, in metres per second, before load and lean slow it.
-pub const SHIPPED_SPRINT_SPEED: f32 = 7.5;
+pub const SHIPPED_SPRINT_SPEED: f32 = 8.0;
+
+/// The player's pace while any part of the move is backward, in metres per second, before load
+/// and lean slow it.
+pub const SHIPPED_BACKPEDAL_SPEED: f32 = 1.9;
 
 /// The player's lean: a full lean shifts the eye 0.35 m and rolls 12 degrees (standing or
-/// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves the jog
-/// while held.
+/// crouched) or 0.2 m and 6 degrees (prone), blends in over 0.25 s, and halves
+/// every gait while held.
 pub const SHIPPED_LEAN: LeanTuning = LeanTuning {
     shift: 0.35,
     roll: 12.0_f32.to_radians(),
@@ -84,6 +88,7 @@ pub const SHIPPED_STANCE: StanceTuning = StanceTuning {
     prone_seconds: 0.7,
     crouch_speed_factor: 0.5,
     crawl_speed_factor: 0.2,
+    prone_turn_rate: 90.0_f32.to_radians(),
 };
 
 /// The ticks a leg of `seconds` takes.
@@ -91,10 +96,13 @@ fn leg_ticks(seconds: f32) -> u16 {
     (seconds * crate::TICK_HZ as f32).round() as u16
 }
 
-/// The body the player sees: it walks from 0.3 m/s, pitches with the view up to 45 degrees
-/// either way, and stands with its head bone 0.10 m behind the eye.
+/// The body the player sees: it walks from 0.3 m/s, changes gait clip once the speed is 0.15 m/s
+/// past a band edge, plays a clip at up to 1.6 times (or down to 1/1.6 of) its rate, pitches with
+/// the view up to 45 degrees either way, and stands with its head bone 0.10 m behind the eye.
 pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     walk_from: 0.3,
+    band_margin: 0.15,
+    stretch: 1.6,
     up_limit: 45.0_f32.to_radians(),
     down_limit: 45.0_f32.to_radians(),
     eye_ahead: 0.10,
@@ -179,12 +187,14 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
             lean_ticks: 0,
         },
         sprint_speed: SHIPPED_SPRINT_SPEED,
+        backpedal_speed: SHIPPED_BACKPEDAL_SPEED,
         gravity: 18.0,
         character_body: SHIPPED_BODY,
         rounds,
         weapons: BTreeMap::new(),
         cooldown_ticks: weapon.cooldown_ticks,
-        reload_ticks: weapon.reload_ticks,
+        remove_ticks: weapon.remove_ticks,
+        seat_ticks: weapon.seat_ticks,
         charge_ticks: weapon.charge_ticks,
         muzzle_velocity_factor: weapon.muzzle_velocity_factor,
         muzzle: weapon.muzzle,
@@ -447,7 +457,8 @@ mod tests {
             well: MagazineWell::new("test"),
             fire: FireBehaviour::SemiAuto,
             cooldown_ticks: 9,
-            reload_ticks: 77,
+            remove_ticks: 30,
+            seat_ticks: 47,
             charge_ticks: 13,
             muzzle_velocity_factor: VelocityFactor::default(),
             muzzle,
@@ -474,7 +485,8 @@ mod tests {
         let config = tuning(kit);
 
         assert_eq!(config.cooldown_ticks, 9);
-        assert_eq!(config.reload_ticks, 77);
+        assert_eq!(config.remove_ticks, 30);
+        assert_eq!(config.seat_ticks, 47);
         assert_eq!(config.charge_ticks, 13);
         assert_eq!(config.muzzle, muzzle);
         assert_eq!(config.loadout, loadout);
@@ -549,7 +561,8 @@ mod tests {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::try_from(factor).unwrap(),
                 muzzle: test_muzzle(),
@@ -579,7 +592,8 @@ mod tests {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: test_muzzle(),
@@ -698,7 +712,8 @@ mod tests {
                 well: MagazineWell::new("test"),
                 fire: FireBehaviour::SemiAuto,
                 cooldown_ticks: 6,
-                reload_ticks: 120,
+                remove_ticks: 45,
+                seat_ticks: 75,
                 charge_ticks: 30,
                 muzzle_velocity_factor: VelocityFactor::default(),
                 muzzle: test_muzzle(),
@@ -740,11 +755,19 @@ mod tests {
     }
 
     #[test]
-    fn the_shipped_config_jogs_at_6_and_sprints_at_7_5() {
+    fn the_shipped_config_jogs_at_6_and_sprints_at_8() {
         let config = shipped_config();
 
         assert_eq!(config.move_settings.max_speed, 6.0);
-        assert_eq!(config.sprint_speed, 7.5);
+        assert_eq!(config.sprint_speed, 8.0);
+    }
+
+    #[test]
+    fn the_shipped_config_backs_up_at_1_9_below_the_jog() {
+        let config = shipped_config();
+
+        assert_eq!(config.backpedal_speed, 1.9);
+        assert!(config.backpedal_speed < config.move_settings.max_speed);
     }
 
     /// Ticks that settle both a lean blend and the climb to a steady speed.
@@ -812,7 +835,7 @@ mod tests {
     }
 
     #[test]
-    fn shipped_sprint_reads_a_speed_ratio_of_1_25() {
+    fn shipped_sprint_reads_a_speed_ratio_of_four_thirds() {
         let config = shipped_config();
         let sim = steady_sim(&forward(None, true));
 
@@ -821,15 +844,15 @@ mod tests {
 
         let ratio = config.sprint_speed / config.move_settings.max_speed;
         assert!(
-            (ratio - 1.25).abs() < 1e-4,
-            "sprint is {ratio} times the jog, not 1.25"
+            (ratio - 4.0 / 3.0).abs() < 1e-4,
+            "sprint is {ratio} times the jog, not 4/3"
         );
         assert!(
             (speed - config.sprint_speed).abs() < 0.01,
             "the player sprinted at {speed} m/s, not {}",
             config.sprint_speed
         );
-        let scaled = config.accuracy.walk_spread * 1.25;
+        let scaled = config.accuracy.walk_spread * 4.0 / 3.0;
         assert!(
             (spread - scaled).abs() < scaled * 0.01,
             "sprint spread {spread}, expected {scaled}"

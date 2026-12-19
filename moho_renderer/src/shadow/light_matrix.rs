@@ -6,8 +6,8 @@ use glam::Vec3;
 use super::cascades::CascadeFit;
 use super::tier::ShadowTier;
 use super::{
-    ActiveShadowLight, CASCADE_BLEND, CASCADE_LAYERS, DEFAULT_LIGHT_ANGULAR_RADIUS,
-    MIN_SHADOW_LIGHT_INTENSITY, MOON_CASCADES, SUN_CASCADES,
+    ActiveShadowLight, CASCADE_BLEND, CASCADE_LAYERS, MIN_SHADOW_LIGHT_INTENSITY, MOON_CASCADES,
+    SUN_CASCADES,
 };
 use crate::gpu_types::ShadowGpu;
 
@@ -58,6 +58,7 @@ pub(super) fn shadow_gpu(
     camera_forward: Vec3,
     (sun_intensity, moon_intensity): (f32, f32),
     tier: ShadowTier,
+    angular_radius: f32,
 ) -> ShadowGpu {
     let mut matrices = [[[0.0; 4]; 4]; CASCADE_LAYERS];
     for (matrix, fit) in matrices.iter_mut().zip(sun.iter().chain(moon)) {
@@ -90,12 +91,7 @@ pub(super) fn shadow_gpu(
             CASCADE_BLEND,
         ],
         light_intensities: [sun_intensity, moon_intensity, 0.0, 0.0],
-        metadata: [
-            splits.0[SUN_CASCADES - 1],
-            DEFAULT_LIGHT_ANGULAR_RADIUS.tan(),
-            0.0,
-            0.0,
-        ],
+        metadata: [splits.0[SUN_CASCADES - 1], angular_radius.tan(), 0.0, 0.0],
         depth_range,
         pcss: [0.0; 4],
     };
@@ -204,6 +200,7 @@ mod tests {
             Vec3::new(0.0, 0.6, -0.8),
             (0.9, 0.3),
             ShadowTier::Off,
+            DEFAULT_LIGHT_ANGULAR_RADIUS,
         );
 
         assert!(layers.is_empty(), "layers {layers:?}");
@@ -221,6 +218,7 @@ mod tests {
             Vec3::NEG_Z,
             (0.9, 0.3),
             ShadowTier::High,
+            DEFAULT_LIGHT_ANGULAR_RADIUS,
         );
         kept.metadata[3] = 42.0;
 
@@ -258,7 +256,15 @@ mod tests {
             (ShadowTier::High, 2.0),
             (ShadowTier::Ultra, 3.0),
         ] {
-            let gpu = shadow_gpu(&sun, &moon, splits, Vec3::NEG_Z, (0.9, 0.3), tier);
+            let gpu = shadow_gpu(
+                &sun,
+                &moon,
+                splits,
+                Vec3::NEG_Z,
+                (0.9, 0.3),
+                tier,
+                DEFAULT_LIGHT_ANGULAR_RADIUS,
+            );
 
             assert_eq!(gpu.metadata[2], radius, "{tier:?}");
             assert_eq!(gpu.metadata[0], 700.0, "{tier:?}: distance stays on");
@@ -280,7 +286,15 @@ mod tests {
         for (level, pcss) in expected.into_iter().enumerate() {
             let tier = ShadowTier::from_level(level as u8);
 
-            let gpu = shadow_gpu(&sun, &moon, splits, Vec3::NEG_Z, (0.9, 0.3), tier);
+            let gpu = shadow_gpu(
+                &sun,
+                &moon,
+                splits,
+                Vec3::NEG_Z,
+                (0.9, 0.3),
+                tier,
+                DEFAULT_LIGHT_ANGULAR_RADIUS,
+            );
 
             assert_eq!(gpu.pcss, pcss, "level {level}");
         }
@@ -290,7 +304,17 @@ mod tests {
     fn low_and_medium_blocks_differ_from_high_only_in_the_filter_fields() {
         let (sun, moon) = fits();
         let splits = ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]);
-        let build = |tier| shadow_gpu(&sun, &moon, splits, Vec3::NEG_Z, (0.9, 0.3), tier);
+        let build = |tier| {
+            shadow_gpu(
+                &sun,
+                &moon,
+                splits,
+                Vec3::NEG_Z,
+                (0.9, 0.3),
+                tier,
+                DEFAULT_LIGHT_ANGULAR_RADIUS,
+            )
+        };
         let high = build(ShadowTier::High);
 
         for tier in [ShadowTier::Low, ShadowTier::Medium] {
@@ -322,10 +346,29 @@ mod tests {
             Vec3::NEG_Z,
             (0.9, 0.3),
             ShadowTier::High,
+            DEFAULT_LIGHT_ANGULAR_RADIUS,
         );
 
         assert_eq!(DEFAULT_LIGHT_ANGULAR_RADIUS, 0.02);
         assert_eq!(gpu.metadata[1], 0.02f32.tan());
+    }
+
+    #[test]
+    fn the_block_carries_the_tangent_of_the_given_angular_radius() {
+        let (sun, moon) = fits();
+        let splits = ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]);
+
+        let gpu = shadow_gpu(
+            &sun,
+            &moon,
+            splits,
+            Vec3::NEG_Z,
+            (0.9, 0.3),
+            ShadowTier::High,
+            0.05,
+        );
+
+        assert_eq!(gpu.metadata[1], 0.05_f32.tan());
     }
 
     #[test]
@@ -340,6 +383,7 @@ mod tests {
             Vec3::NEG_Z,
             (0.9, 0.3),
             ShadowTier::High,
+            DEFAULT_LIGHT_ANGULAR_RADIUS,
         );
 
         assert_eq!(
@@ -374,6 +418,7 @@ mod tests {
             Vec3::new(0.0, 0.6, -0.8),
             (0.9, 0.3),
             ShadowTier::High,
+            DEFAULT_LIGHT_ANGULAR_RADIUS,
         );
 
         for (layer, fit) in sun.iter().chain(&moon).enumerate() {
