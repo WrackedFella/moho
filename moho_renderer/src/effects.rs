@@ -126,7 +126,7 @@ pub struct Effects {
     next_handle: u64,
     cap: usize,
     /// Per `Shape`, whether its mesh has been uploaded.
-    mesh_uploaded: [bool; 3],
+    mesh_uploaded: [bool; SHAPES],
 }
 
 impl Default for Effects {
@@ -136,7 +136,7 @@ impl Default for Effects {
             fixed: BTreeMap::new(),
             next_handle: 0,
             cap: CAPS[DEFAULT_QUALITY],
-            mesh_uploaded: [false; 3],
+            mesh_uploaded: [false; SHAPES],
         }
     }
 }
@@ -149,20 +149,10 @@ impl Effects {
     /// at quality 0, the spawn is refused. A non-finite position, roll or size, or a
     /// zero lifetime, is refused too. The flash is not sim state and has no handle.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
-        if !(at.is_finite() && roll.is_finite() && style.size.is_finite() && style.size > 0.0) {
-            return;
+        let kind = FixedKind::Flash { roll };
+        if let Some(effect) = Fixed::new(kind, at, style.size, style.material, style.lifetime) {
+            self.spawn_fixed(effect);
         }
-        if style.lifetime.is_zero() {
-            return;
-        }
-        self.spawn_fixed(Fixed {
-            kind: FixedKind::Flash { roll },
-            at,
-            size: style.size,
-            material: style.material,
-            lifetime: style.lifetime,
-            age: Duration::ZERO,
-        });
     }
 
     /// Spawn a flat mark at `at` lying along `normal` (any non-zero length), rolled by
@@ -180,24 +170,14 @@ impl Effects {
             return;
         }
         let normal = (normal / largest).normalize();
-        if !(at.is_finite() && roll.is_finite() && style.size.is_finite() && style.size > 0.0) {
-            return;
+        let kind = FixedKind::Mark {
+            normal,
+            roll,
+            fade: style.fade,
+        };
+        if let Some(effect) = Fixed::new(kind, at, style.size, style.material, style.lifetime) {
+            self.spawn_fixed(effect);
         }
-        if style.lifetime.is_zero() {
-            return;
-        }
-        self.spawn_fixed(Fixed {
-            kind: FixedKind::Mark {
-                normal,
-                roll,
-                fade: style.fade,
-            },
-            at,
-            size: style.size,
-            material: style.material,
-            lifetime: style.lifetime,
-            age: Duration::ZERO,
-        });
     }
 
     /// Start a streak. At the quality's cap the handle is inert: never stored, so placing
@@ -327,6 +307,9 @@ impl Effects {
     }
 }
 
+/// How many built-in meshes there are, one `Shape` each.
+const SHAPES: usize = 3;
+
 /// The built-in meshes, one reserved id each.
 #[derive(Debug, Clone, Copy)]
 enum Shape {
@@ -356,7 +339,7 @@ impl Shape {
 /// Upload the shape's mesh on first use, then place it unshadowed.
 fn place(
     meshes: &mut WorldMeshes,
-    uploaded: &mut [bool; 3],
+    uploaded: &mut [bool; SHAPES],
     shape: Shape,
     transform: Affine3A,
     material: u32,
@@ -383,6 +366,12 @@ enum FixedKind {
 }
 
 impl FixedKind {
+    fn roll(self) -> f32 {
+        match self {
+            Self::Flash { roll } | Self::Mark { roll, .. } => roll,
+        }
+    }
+
     fn shape(self) -> Shape {
         match self {
             Self::Flash { .. } => Shape::Flash,
@@ -403,6 +392,30 @@ struct Fixed {
 }
 
 impl Fixed {
+    /// The effect at age zero, or `None` when its position, roll or size is not finite, its
+    /// size is not positive or its lifetime is zero.
+    fn new(
+        kind: FixedKind,
+        at: Vec3,
+        size: f32,
+        material: u32,
+        lifetime: Duration,
+    ) -> Option<Self> {
+        let valid = at.is_finite()
+            && kind.roll().is_finite()
+            && size.is_finite()
+            && size > 0.0
+            && !lifetime.is_zero();
+        valid.then_some(Self {
+            kind,
+            at,
+            size,
+            material,
+            lifetime,
+            age: Duration::ZERO,
+        })
+    }
+
     /// The size factor: a flash shrinks over its whole life, a mark holds full size until
     /// its last `fade` (clamped to the lifetime).
     fn scale(&self) -> f32 {
