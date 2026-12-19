@@ -19,8 +19,8 @@ missing="$(jq -r '
         [ $m.packages[] | select(.name == $crate) | .id ] as $ids
         | [ $m.resolve.nodes[]
             | select(.id as $id | $ids | index($id))
-            | select(.features | index("enhanced-determinism")) ]
-        | length == 0)
+            | .features | index("enhanced-determinism") != null ]
+        | (length == 0) or (all | not))
     | $crate' <<<"$meta")"
 
 if [[ -n "$missing" ]]; then

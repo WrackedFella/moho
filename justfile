@@ -39,11 +39,8 @@ deny: physics-features
 
 # Physics determinism feature check on the real workspace, plus self-tests that a
 # fixture missing the feature on either crate is rejected and names that crate.
-physics-features:
+physics-features: (_physics-rejects "physics-metadata-rapier-lacks" "rapier3d") (_physics-rejects "physics-metadata-parry-lacks" "parry3d") (_physics-accepts "physics-metadata-ok")
     scripts/check-physics-features.sh
-    {{replace(just_executable(), '\', '/')}} _physics-rejects physics-metadata-rapier-lacks rapier3d
-    {{replace(just_executable(), '\', '/')}} _physics-rejects physics-metadata-parry-lacks parry3d
-    {{replace(just_executable(), '\', '/')}} _physics-accepts physics-metadata-ok
 
 # Fails unless the physics feature check exits non-zero on the fixture and names the crate.
 [private]
