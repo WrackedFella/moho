@@ -99,6 +99,8 @@ fn leg_ticks(seconds: f32) -> u16 {
 /// The body the player sees: it walks from 0.3 m/s, changes gait clip once the speed is 0.15 m/s
 /// past a band edge, plays a clip at up to 1.6 times (or down to 1/1.6 of) its rate, pitches with
 /// the view up to 45 degrees either way, and stands with its head bone 0.10 m behind the eye.
+/// Crouched the hold sits where it does standing under the eye; prone it sits 0.02 m higher, so the
+/// magazine clears the floor.
 pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     walk_from: 0.3,
     band_margin: 0.15,
@@ -106,6 +108,8 @@ pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
     up_limit: 45.0_f32.to_radians(),
     down_limit: 45.0_f32.to_radians(),
     eye_ahead: 0.10,
+    crouch_lift: 0.0,
+    prone_lift: 0.02,
 };
 
 /// The player's attribute sheet as `content/player.toml` ships it, for a config built with no
