@@ -13645,7 +13645,10 @@ mod tests {
             arena_with(&[], Vec3::ZERO, &[], &[]),
             test_config(rifle_from(mag(30, 5)), vec![mag(30, 30)]),
         )
-        .with_player_body(Arc::clone(&models.body));
+        .with_player_body(
+            Arc::clone(&models.body),
+            crate::test_support::measured_gaits(&models.body),
+        );
         let (bindings, _) = ActionBindings::load(&BTreeMap::new());
         let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
             .with_held_body(models.clone());
