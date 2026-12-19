@@ -1731,7 +1731,8 @@ impl SearchlightSim {
                 moho_physics::Anchor::Head => {
                     let depth_from = hull_top(state.from) - from_pose[slot].offset.y;
                     let depth_to = hull_top(state.stance) - to_pose[slot].offset.y;
-                    hull_top(state.stance) / 2.0 - (depth_from + (depth_to - depth_from) * fraction)
+                    let top = hull_top(state.stance) - self.body.centre_above_feet(state.stance);
+                    top - (depth_from + (depth_to - depth_from) * fraction)
                 }
             };
             *volume = HitVolume {
@@ -12734,6 +12735,40 @@ mod tests {
                  pose reaches {authored} above them"
             );
         }
+    }
+
+    #[test]
+    fn a_crouch_started_in_the_air_and_landed_has_its_posed_volumes_stand_on_the_floor() {
+        let mut sim = settled_on(flat_floor());
+        sim.tick(&jump_held(), DT);
+        hold(&mut sim, &idle(), 5);
+        assert!(!sim.player().grounded, "the player never left the ground");
+        sim.tick(&crouch_press(), DT);
+
+        hold(&mut sim, &idle(), 120);
+
+        let player = sim.player();
+        assert!(player.grounded, "the player never landed");
+        assert_eq!(
+            player.stance,
+            moho_physics::Stance::Crouch,
+            "the player is not crouched"
+        );
+        let feet = player.position.y - sim.body.centre_above_feet(player.stance);
+        let authored = searchlight_rules::pose(Posture::Crouched)
+            .iter()
+            .map(|p| box_bottom(p.offset.y, p.rotation, p.half_extents))
+            .fold(f32::MAX, f32::min);
+        let posed = sim
+            .posed_volumes()
+            .iter()
+            .map(|v| box_bottom(player.position.y + v.offset.y, v.rotation, v.half_extents))
+            .fold(f32::MAX, f32::min);
+        assert!(
+            (posed - (feet + authored)).abs() < 5e-4,
+            "the volumes reach {posed}; the feet are at {feet} and the authored pose reaches \
+             {authored} above them"
+        );
     }
 
     #[test]
