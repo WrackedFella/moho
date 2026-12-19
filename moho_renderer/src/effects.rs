@@ -39,6 +39,7 @@ impl StreakStyle {
 /// A camera-facing star that shrinks linearly to nothing over `lifetime`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FlashStyle {
+    /// The star's radius, from its centre to a tip (a mark's `size` is its full side).
     pub size: f32,
     pub material: u32,
     pub lifetime: Duration,
@@ -48,6 +49,7 @@ pub struct FlashStyle {
 /// nothing at `lifetime`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarkStyle {
+    /// The square's full side (a flash's `size` is its radius from centre to tip).
     pub size: f32,
     pub material: u32,
     pub lifetime: Duration,
@@ -321,7 +323,7 @@ impl Effects {
     }
 
     /// Place every streak placed this frame or fading, and every live flash and mark,
-    /// unshadowed, facing `eye`.
+    /// unshadowed. Streaks and flashes face `eye`; marks lie on their surface and ignore it.
     pub(crate) fn draw(&mut self, meshes: &mut WorldMeshes, eye: Vec3) {
         for effect in self.store.values_mut() {
             let drawn = match effect {
@@ -1549,6 +1551,68 @@ mod tests {
         assert_eq!(by_material[&10], 1, "streak is the base id");
         assert_eq!(by_material[&11], 2, "flash is base + 1");
         assert_eq!(by_material[&12], 3, "mark is base + 2");
+    }
+
+    #[test]
+    fn invalid_flash_and_mark_inputs_are_refused() {
+        let long = Duration::from_secs(5);
+        let bad_points = [
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, f32::INFINITY, 0.0),
+            Vec3::new(0.0, 0.0, f32::NEG_INFINITY),
+        ];
+        let bad_floats = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        let bad_sizes = [f32::INFINITY, -0.4];
+        let mut rig = Rig::new();
+
+        for at in bad_points {
+            rig.effects.flash(at, 0.0, flash_style(0.4, long));
+            rig.effects
+                .mark(at, Vec3::Y, 0.0, mark_style(0.2, long, ms(500)));
+        }
+        for roll in bad_floats {
+            rig.effects.flash(Vec3::X, roll, flash_style(0.4, long));
+            rig.effects
+                .mark(Vec3::X, Vec3::Y, roll, mark_style(0.2, long, ms(500)));
+        }
+        for size in bad_sizes {
+            rig.effects.flash(Vec3::X, 0.0, flash_style(size, long));
+            rig.effects
+                .mark(Vec3::X, Vec3::Y, 0.0, mark_style(size, long, ms(500)));
+        }
+        for normal in [
+            Vec3::new(f32::NAN, 1.0, 0.0),
+            Vec3::new(0.0, f32::INFINITY, 0.0),
+        ] {
+            rig.effects
+                .mark(Vec3::X, normal, 0.0, mark_style(0.2, long, ms(500)));
+        }
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn a_thirty_third_mark_drops_the_oldest_mark() {
+        let mut rig = Rig::new();
+        rig.effects.set_quality(1);
+        let long = Duration::from_secs(10);
+        for material in 0..32 {
+            let mut m = mark_style(0.2, long, ms(500));
+            m.material = material;
+            rig.effects.mark(Vec3::X, Vec3::Y, 0.0, m);
+        }
+
+        let mut newest = mark_style(0.2, long, ms(500));
+        newest.material = 32;
+        rig.effects.mark(Vec3::X, Vec3::Y, 0.0, newest);
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 32);
+        let found = materials(&drawn);
+        assert!(!found.contains(&0), "the oldest mark is dropped");
+        assert!(found.contains(&32), "the new mark draws");
+        assert_eq!(found.len(), 32);
     }
 
     #[test]

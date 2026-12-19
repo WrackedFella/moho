@@ -563,7 +563,7 @@ functions over `glam` types and run without a GPU.
 
 ## 10 Effects
 
-Effects are engine-owned presentation state a game starts, places and ends by handle
+Effects are engine-owned presentation state a game starts, then places and ends by handle or leaves to expire
 ([ADR-0031](../../_todo/adr/0031-effects-are-engine-presentation-state-placed-by-handle.md)).
 `moho_renderer::Effects` (`moho_renderer/src/effects.rs`, reached via `Scene::effects_mut`)
 issues an `EffectHandle`, monotonic and never reused; a stale, unknown or inert handle is ignored.
@@ -581,7 +581,7 @@ The flash and the impact mark are fire-and-forget: `flash(at, roll, FlashStyle)`
 - A flash is a four-point star facing the camera eye, turned by `roll` about the view axis; it
   shrinks linearly to nothing over `FlashStyle::lifetime`.
 - A mark is a flat square lying on the surface with the given normal, turned by `roll` about it
-  and lifted `MARK_OFFSET` along the normal; it keeps full size until `lifetime - fade`, then
+  and lifted 1 cm along the normal (an engine-internal constant, `MARK_OFFSET`); it keeps full size until `lifetime - fade`, then
   shrinks to nothing at `lifetime`.
 - A spawn is refused, not clamped, for a zero lifetime, a size that is not positive and finite,
   a non-finite position or roll, or (mark) a zero or non-finite normal.
