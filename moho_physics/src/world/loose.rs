@@ -1782,6 +1782,45 @@ mod tests {
     }
 
     #[test]
+    fn a_capsule_rolling_on_a_box_top_stops_in_either_spawn_order() {
+        for capsule_first in [true, false] {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let table_spawn = LooseSpawn {
+                position: Vec3::new(0.0, 0.1, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(2.0, 0.1, 2.0)), 50.0)
+            };
+            let capsule_spawn = LooseSpawn {
+                position: Vec3::new(-0.3, 0.1 + 0.1 + 0.04, 0.0),
+                rotation: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+                linear_velocity: Vec3::new(0.5, 0.0, 0.0),
+                angular_velocity: Vec3::new(0.0, 0.0, -0.5 / 0.04),
+                ..LooseSpawn::new(CAPSULE, 0.2)
+            };
+            let capsule = if capsule_first {
+                let capsule = world.spawn_loose(&capsule_spawn);
+                world.spawn_loose(&table_spawn);
+                capsule
+            } else {
+                world.spawn_loose(&table_spawn);
+                world.spawn_loose(&capsule_spawn)
+            };
+
+            run(&mut world, 300);
+
+            let state = read(&world, capsule);
+            let rolled = state.position.x - capsule_spawn.position.x;
+            assert!(
+                rolled > 0.02 && rolled < 0.5,
+                "capsule first {capsule_first}: rolled {rolled} m, {state:?}"
+            );
+            assert!(
+                state.linear_velocity.length() < 0.01 && state.asleep,
+                "capsule first {capsule_first}: it rests on the box, {state:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_rolling_capsule_stops_whichever_way_it_rolls() {
         let along_z_axis = |speed: f32| {
             let radius = radius_of(CAPSULE);
