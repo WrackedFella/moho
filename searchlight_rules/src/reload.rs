@@ -160,8 +160,10 @@ pub enum CheckStep {
     Running,
     /// The player looks at the magazine on this tick.
     Look,
-    /// The last tick of the check: it is over.
+    /// The last tick of the check, the look having landed before: it is over.
     Done,
+    /// The look tick is also the last tick: the player looks and the check ends.
+    LookDone,
 }
 
 /// A magazine check under way: it takes `check_ticks` and looks at the magazine on its look tick.
@@ -478,6 +480,15 @@ mod tests {
     fn a_look_at_the_start_lands_on_the_first_tick_and_one_at_the_end_on_the_last() {
         assert_eq!(check_of(8, 0.0).look_tick(), 1);
         assert_eq!(check_of(8, 1.0).look_tick(), 8);
+
+        let mut late = check_of(8, 1.0);
+        let steps: Vec<CheckStep> = (0..8).map(|_| late.step()).collect();
+        assert!(steps[..7].iter().all(|step| *step == CheckStep::Running));
+        assert_eq!(
+            steps[7],
+            CheckStep::LookDone,
+            "the look and the end are one tick"
+        );
     }
 
     #[test]
@@ -528,30 +539,27 @@ mod tests {
     fn a_check_of_no_ticks_is_done_on_its_first_tick() {
         let mut check = check_of(0, 0.5);
 
-        assert_eq!(check.step(), CheckStep::Done);
+        assert_eq!(check.step(), CheckStep::LookDone);
     }
 
     proptest! {
         #[test]
-        fn the_look_tick_lies_within_the_check(ticks in 1u32..2000, look_at in 0.0f32..=1.0) {
+        fn the_look_tick_lies_within_the_check(ticks in 0u32..2000, look_at in 0.0f32..=1.0) {
             let mut check = check_of(ticks, look_at);
             let look_tick = check.look_tick();
+            let last = ticks.max(1);
 
-            let steps: Vec<CheckStep> = (0..ticks).map(|_| check.step()).collect();
+            let steps: Vec<CheckStep> = (0..last).map(|_| check.step()).collect();
 
-            prop_assert!((1..=ticks).contains(&look_tick), "look tick {look_tick} of {ticks}");
-            prop_assert_eq!(steps.last(), Some(&CheckStep::Done));
-            prop_assert!(
-                steps.iter().filter(|step| **step == CheckStep::Look).count() <= 1,
-                "the look lands once"
-            );
-            if look_tick < ticks {
-                prop_assert_eq!(steps[(look_tick - 1) as usize], CheckStep::Look);
-            }
-            prop_assert!(
-                steps[..steps.len() - 1].iter().all(|step| *step != CheckStep::Done),
-                "only the last tick ends the check"
-            );
+            prop_assert!((1..=last).contains(&look_tick), "look tick {look_tick} of {ticks}");
+            let looks = |step: &&CheckStep| matches!(step, CheckStep::Look | CheckStep::LookDone);
+            prop_assert_eq!(steps.iter().filter(looks).count(), 1, "the look lands once");
+            let at = steps.iter().position(|step| looks(&step)).expect("one look");
+            prop_assert_eq!(at as u32 + 1, look_tick, "on the look tick");
+            let ends = |step: &&CheckStep| matches!(step, CheckStep::Done | CheckStep::LookDone);
+            prop_assert_eq!(steps.iter().position(|step| ends(&step)), Some(last as usize - 1));
+            prop_assert_eq!(steps.iter().filter(ends).count(), 1, "only the last tick ends it");
+            prop_assert_eq!(steps[last as usize - 1] == CheckStep::LookDone, look_tick == last);
         }
     }
 

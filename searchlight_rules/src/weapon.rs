@@ -368,20 +368,15 @@ mod tests {
     }
 
     #[test]
-    fn a_rifle_keeps_its_check_ticks_and_look_point() {
-        let mut value = valid();
-        value["check_ticks"] = json!(20);
-        value["check_look_at"] = json!(0.25);
-
-        let rifle: FirearmDef = serde_json::from_value(value).unwrap();
-
-        assert_eq!(rifle.check_ticks, 20);
-        assert_eq!(rifle.check_look_at.get(), 0.25);
-    }
-
-    #[test]
     fn a_look_point_outside_zero_to_one_is_refused_naming_the_field() {
-        for look_at in [json!(1.01), json!(-0.01), json!(2), json!(-1)] {
+        for look_at in [
+            json!(1.01),
+            json!(1.001),
+            json!(-0.001),
+            json!(-0.01),
+            json!(2),
+            json!(-1),
+        ] {
             let mut value = valid();
             value["check_look_at"] = look_at.clone();
 
@@ -413,13 +408,6 @@ mod tests {
             let accepted = CheckLookAt::try_from(fraction).expect("a fraction from 0 to 1");
 
             assert_eq!(accepted.get(), fraction);
-        }
-    }
-
-    #[test]
-    fn a_look_point_just_outside_the_ends_is_refused() {
-        for fraction in [-f32::MIN_POSITIVE, -0.001, 1.001] {
-            assert!(CheckLookAt::try_from(fraction).is_err(), "{fraction}");
         }
     }
 

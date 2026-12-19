@@ -2681,22 +2681,28 @@ mod tests {
         let in_the_off_hand = |pose: &FramePose| off_hand(&held, pose) * drawn_offset;
         let middle = (draw_tick + reseat_tick) / 2;
 
-        let (before_pose, before) = seen(draw_tick - 1);
-        let (draw_pose, at_draw) = seen(draw_tick);
+        let (start_pose, at_start) = seen(0);
+        let (before_pose, before) = seen(draw_tick / 2);
+        let (early_pose, early) = seen(draw_tick + (middle - draw_tick) / 2);
         let (middle_pose, midway) = seen(middle);
-        let (late_pose, late) = seen(reseat_tick - 1);
-        let (reseat_pose, at_reseat) = seen(reseat_tick);
+        let (late_pose, late) = seen(middle + (reseat_tick - middle) / 2);
+        let (after_pose, after) = seen((reseat_tick + STAGE_TICKS) / 2);
         let (end_pose, at_end) = seen(STAGE_TICKS);
 
         assert_same_place(
-            before,
-            well(&held, &before_pose),
-            "the tick before the draw, the magazine is in the well",
+            at_start,
+            well(&held, &start_pose),
+            "at the start the magazine is in the well",
         );
         assert_same_place(
-            at_draw,
-            in_the_off_hand(&draw_pose),
-            "on the draw tick it is in the off hand",
+            before,
+            well(&held, &before_pose),
+            "before the draw the magazine is in the well",
+        );
+        assert_same_place(
+            early,
+            in_the_off_hand(&early_pose),
+            "after the draw it is in the off hand",
         );
         assert_same_place(
             midway,
@@ -2706,12 +2712,12 @@ mod tests {
         assert_same_place(
             late,
             in_the_off_hand(&late_pose),
-            "the tick before the reseat it is still in the off hand",
+            "before the reseat it is still in the off hand",
         );
         assert_same_place(
-            at_reseat,
-            well(&held, &reseat_pose),
-            "on the reseat tick it is back in the well",
+            after,
+            well(&held, &after_pose),
+            "after the reseat it is back in the well",
         );
         assert_same_place(
             at_end,

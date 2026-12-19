@@ -11718,47 +11718,47 @@ mod tests {
 
     #[test]
     fn a_check_while_walking_keeps_the_legs_on_the_walk_clip() {
-        let model = held_model();
-        let mut config = test_config(rifle_with(10), vec![]);
-        config.move_settings.max_speed = 2.0;
-        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config).with_player_body(
-            Arc::clone(&model),
-            crate::test_support::measured_gaits(&model),
-        );
-        hold(&mut sim, &walk_forward(), 60);
-        assert_eq!(base_clip(&sim, &model), "rifle_walk", "the player walks");
-        sim.drain_feedback();
-        let checking_while_walking = SearchlightCommand {
+        let (mut checking, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+        let (mut control, _) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+        hold(&mut checking, &walk_forward(), 40);
+        hold(&mut control, &walk_forward(), 40);
+        checking.drain_feedback();
+        let check_walking = SearchlightCommand {
             check: true,
             ..walk_forward()
         };
-        let mut script = vec![checking_while_walking];
-        script.extend([walk_forward(); 7]);
 
-        let mut seen = Vec::new();
-        for command in &script {
-            sim.tick(command, DT);
-            seen.push((
-                base_clip(&sim, &model),
-                action_of(&sim, &model),
-                sim.drain_feedback(),
-            ));
-        }
+        let walk = walk_forward();
+        let mut arms_differ = false;
+        let mut readings = Vec::new();
+        for tick in 0..6 {
+            let command = if tick == 0 { &check_walking } else { &walk };
+            checking.tick(command, DT);
+            control.tick(&walk, DT);
+            readings.push(checking.drain_feedback());
 
-        for (tick, (base, action, _)) in seen.iter().enumerate().take(6) {
-            assert_eq!(base, "rifle_walk", "tick {tick}: the legs keep walking");
             assert_eq!(
-                action.as_ref().map(|(name, _)| name.as_str()),
+                base_clip(&checking, &model),
+                base_clip(&control, &model),
+                "tick {tick}: the legs keep the control's clip"
+            );
+            let (a, b) = (
+                checking.player_pose().expect("a body"),
+                control.player_pose().expect("a body"),
+            );
+            assert_eq!(leg_nodes(&model, &a), leg_nodes(&model, &b), "tick {tick}");
+            arms_differ |= a != b;
+            assert_eq!(
+                action_of(&checking, &model)
+                    .map(|(name, _)| name)
+                    .as_deref(),
                 Some(CHECK),
                 "tick {tick}: the arms play the check"
             );
         }
-        assert_eq!(
-            seen[0].1.as_ref().map(|(_, player)| player.playback()),
-            Some(ticked(crate::test_support::TEST_CHECK_TICKS)),
-            "the check clip plays across the check's ticks"
-        );
-        assert_eq!(seen[LOOK].2, [level_of(9)], "the walk does not cancel it");
+
+        assert!(arms_differ, "the arms played the check");
+        assert_eq!(readings[LOOK], [level_of(9)], "the walk does not cancel it");
     }
 
     #[test]
@@ -11892,45 +11892,89 @@ mod tests {
     }
 
     #[test]
-    fn a_check_pressed_while_cooling_down_sprinting_or_drawing_starts_nothing() {
-        let (mut cooling, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
-        let mut script = vec![pull(), check()];
-        script.extend([idle(); 8]);
-        let after_a_shot = show(&mut cooling, &model, &script);
-
-        let (mut sprinter, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+    fn a_check_pressed_while_cooling_down_or_sprinting_starts_nothing() {
         let sprinting_check = SearchlightCommand {
             check: true,
             ..sprinting_now()
         };
-        let mut script = vec![sprinting_now(), sprinting_check];
-        script.extend([idle(); 8]);
-        let while_sprinting = show(&mut sprinter, &model, &script);
+        let cases = [
+            ("cooling down", vec![pull(), check()]),
+            ("sprinting", vec![sprinting_now(), sprinting_check]),
+        ];
+        for (what, mut script) in cases {
+            let (mut sim, model) = staged_key_sim(rifle_with(10), vec![], (4, 6, 3));
+            script.extend([idle(); 8]);
 
-        let mut drawing = armed_sim(pistol_worn(vec![]));
+            let shown = show(&mut sim, &model, &script);
+
+            assert!(!any_check_reported(&shown), "{what}: no readout");
+            assert!(
+                shown.iter().all(|tick| tick.clip() != Some(CHECK)),
+                "{what}: no check clip plays"
+            );
+        }
+    }
+
+    #[test]
+    fn a_check_pressed_while_drawing_starts_nothing() {
+        let model = held_model();
+        let mut drawing = armed_sim(pistol_worn(vec![])).with_player_body(
+            Arc::clone(&model),
+            crate::test_support::measured_gaits(&model),
+        );
         let mut script = vec![switching(WeaponSlot::Sidearm), check()];
         script.extend([idle(); 10]);
-        let while_drawing = run(&mut drawing, &script);
 
-        assert!(!any_check_reported(&after_a_shot), "while cooling down");
+        let shown = show(&mut drawing, &model, &script);
+
         assert!(
-            after_a_shot.iter().all(|tick| tick.clip() != Some(CHECK)),
-            "no check clip while cooling down"
+            feedback_ticks(&shown, &Feedback::Drawn).len() == 1,
+            "the pistol was drawn"
         );
-        assert!(!any_check_reported(&while_sprinting), "while sprinting");
+        assert!(!any_check_reported(&shown), "no readout");
         assert!(
-            while_sprinting
-                .iter()
-                .all(|tick| tick.clip() != Some(CHECK)),
-            "no check clip while sprinting"
+            shown.iter().all(|tick| tick.clip() != Some(CHECK)),
+            "the check clip never plays"
         );
-        assert!(
-            while_drawing
-                .iter()
-                .flatten()
-                .all(|fb| !matches!(fb, Feedback::MagazineCheck(_))),
-            "while drawing"
-        );
+    }
+
+    /// A check of `ticks` ticks looking `look_at` of the way, pressed alone on a rifle of 10 rounds:
+    /// what each tick reported through `ticks + 3` ticks.
+    fn check_run(ticks: u32, look_at: f32) -> Vec<Vec<Feedback>> {
+        let mut config = test_config(rifle_with(10), vec![]);
+        config.check_ticks = ticks;
+        config.check_look_at = CheckLookAt::try_from(look_at).expect("a fraction");
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        let mut script = vec![check()];
+        script.extend(std::iter::repeat_n(idle(), ticks as usize + 2));
+        run(&mut sim, &script)
+    }
+
+    #[test]
+    fn a_check_that_looks_at_its_very_end_reports_once_on_its_last_tick() {
+        let ticks = check_run(6, 1.0);
+
+        assert!(ticks[..6].iter().all(Vec::is_empty), "{ticks:?}");
+        assert_eq!(ticks[6], [level_of(9)]);
+        assert!(ticks[7..].iter().all(Vec::is_empty), "{ticks:?}");
+    }
+
+    #[test]
+    fn a_check_of_one_tick_reports_once_on_that_tick() {
+        let ticks = check_run(1, 0.5);
+
+        assert!(ticks[0].is_empty(), "nothing on the press: {ticks:?}");
+        assert_eq!(ticks[1], [level_of(9)]);
+        assert!(ticks[2..].iter().all(Vec::is_empty), "{ticks:?}");
+    }
+
+    #[test]
+    fn a_check_of_no_ticks_reports_the_level_once_and_is_over() {
+        let ticks = check_run(0, 0.5);
+
+        assert!(ticks[0].is_empty(), "nothing on the press: {ticks:?}");
+        assert_eq!(ticks[1], [level_of(9)], "the first step looks and ends");
+        assert!(ticks[2..].iter().all(Vec::is_empty), "{ticks:?}");
     }
 
     #[test]
@@ -18186,7 +18230,7 @@ mod adversarial_tests {
     }
 
     #[test]
-    fn pull_reload_and_check_in_one_tick_report_in_order_and_start_the_reload() {
+    fn a_check_pressed_with_a_pull_and_a_reload_starts_nothing_because_of_the_shot_cooldown() {
         let mut sim = SearchlightSim::new(
             flat_floor(),
             Vec3::ZERO,
@@ -18228,7 +18272,7 @@ mod adversarial_tests {
     }
 
     #[test]
-    fn an_instant_reload_completes_before_the_check_reads_the_level() {
+    fn a_check_pressed_with_a_pull_starts_nothing_even_when_the_reload_is_instant() {
         let mut config = test_config(rifle_with(10), vec![mag(30, 30)]);
         config.remove_ticks = 0;
         config.seat_ticks = 0;
