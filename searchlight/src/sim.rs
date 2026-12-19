@@ -1637,18 +1637,6 @@ impl SearchlightSim {
         }
     }
 
-    /// The height of the centre of the hull `stance` uses above the feet. Mirrors the engine: a
-    /// lying hull is centred at its radius, any other at half its length.
-    fn hull_centre_height(&self, stance: moho_physics::Stance) -> f32 {
-        let lying = stance == moho_physics::Stance::Prone && self.body.prone.is_some();
-        let hull = self.stature(stance).hull;
-        if lying {
-            hull.radius
-        } else {
-            hull.length / 2.0
-        }
-    }
-
     /// How far along its leg the player's stance is, in `[0, 1]`. Mirrors the engine's eye blend:
     /// a prone leg takes `prone_ticks`, any other `crouch_ticks`, and no leg or no ticks is done.
     fn leg_fraction(&self) -> f32 {
@@ -1740,17 +1728,18 @@ impl SearchlightSim {
         let posed = blended_pose(from, to, fraction);
         let (from_pose, to_pose) = (pose(from), pose(to));
         let hull_top = |stance| self.stature(stance).hull.length;
+        let (top_from, top_to) = (hull_top(state.from), hull_top(state.stance));
+        let centre_above_feet = self.body.centre_above_feet(state.stance);
+        let top = top_to - centre_above_feet;
         let mut volumes = self.upright_volumes;
         for (slot, (volume, part)) in volumes.iter_mut().zip(BodyPart::ALL).enumerate() {
             let blended = posed[slot];
             let y = match state.anchor {
-                moho_physics::Anchor::Feet => {
-                    blended.offset.y - self.hull_centre_height(state.stance)
-                }
+                moho_physics::Anchor::Feet => blended.offset.y - centre_above_feet,
                 moho_physics::Anchor::Head => {
-                    let depth_from = hull_top(state.from) - from_pose[slot].offset.y;
-                    let depth_to = hull_top(state.stance) - to_pose[slot].offset.y;
-                    hull_top(state.stance) / 2.0 - (depth_from + (depth_to - depth_from) * fraction)
+                    let depth_from = top_from - from_pose[slot].offset.y;
+                    let depth_to = top_to - to_pose[slot].offset.y;
+                    top - (depth_from + (depth_to - depth_from) * fraction)
                 }
             };
             *volume = HitVolume {
@@ -9101,8 +9090,12 @@ mod tests {
         use super::*;
         use crate::test_support::arena_with;
 
+        /// The test tuning with the eye 0.715 m above the centre, where the standing volumes
+        /// were posed to be shot level.
         fn config() -> SimConfig {
-            test_config(rifle_from(mag(30, 30)), vec![])
+            let mut config = test_config(rifle_from(mag(30, 30)), vec![]);
+            crate::test_support::set_eye_above_centre(&mut config, 0.715);
+            config
         }
 
         fn idle() -> SearchlightCommand {
@@ -12288,6 +12281,12 @@ mod tests {
     /// How far the eye may sit from a stated height and still be there, in metres.
     const EYE_TOLERANCE: f32 = 0.01;
 
+    /// The player's eye above the point the engine calls its feet, in metres.
+    fn eye_above_feet(sim: &SearchlightSim) -> f32 {
+        let player = sim.player();
+        sim.player_eye().y - (player.position.y - sim.body.centre_above_feet(player.stance))
+    }
+
     /// The test tuning with the shipped crouch leg.
     fn crouching_config() -> SimConfig {
         let mut config = test_config(rifle_with(30), vec![]);
@@ -12325,13 +12324,13 @@ mod tests {
     #[test]
     fn crouching_lowers_the_eye_every_tick_then_rests_at_crouched_height() {
         let mut sim = settled_on(flat_floor());
-        let mut eyes = vec![sim.player_eye().y];
+        let mut eyes = vec![eye_above_feet(&sim)];
 
         sim.tick(&crouch_press(), DT);
-        eyes.push(sim.player_eye().y);
+        eyes.push(eye_above_feet(&sim));
         for _ in 1..CROUCH_TICKS {
             sim.tick(&idle(), DT);
-            eyes.push(sim.player_eye().y);
+            eyes.push(eye_above_feet(&sim));
         }
         hold(&mut sim, &idle(), SETTLE_TICKS);
 
@@ -12355,9 +12354,9 @@ mod tests {
             eyes[CROUCH_TICKS]
         );
         assert!(
-            (sim.player_eye().y - CROUCHED_EYE).abs() < EYE_TOLERANCE,
+            (eye_above_feet(&sim) - CROUCHED_EYE).abs() < EYE_TOLERANCE,
             "the eye rests at crouched height, got {}",
-            sim.player_eye().y
+            eye_above_feet(&sim)
         );
         assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
     }
@@ -12365,13 +12364,13 @@ mod tests {
     #[test]
     fn a_second_crouch_press_stands_the_player_up() {
         let mut sim = crouched_on(flat_floor());
-        let mut eyes = vec![sim.player_eye().y];
+        let mut eyes = vec![eye_above_feet(&sim)];
 
         sim.tick(&crouch_press(), DT);
-        eyes.push(sim.player_eye().y);
+        eyes.push(eye_above_feet(&sim));
         for _ in 1..CROUCH_TICKS {
             sim.tick(&idle(), DT);
-            eyes.push(sim.player_eye().y);
+            eyes.push(eye_above_feet(&sim));
         }
 
         for (tick, pair) in eyes.windows(2).enumerate() {
@@ -12396,14 +12395,14 @@ mod tests {
         let mut sim = settled_on(flat_floor());
         sim.tick(&crouch_press(), DT);
         hold(&mut sim, &idle(), 8);
-        let lowest = sim.player_eye().y;
+        let lowest = eye_above_feet(&sim);
         let mut eyes = Vec::new();
 
         sim.tick(&crouch_press(), DT);
-        eyes.push(sim.player_eye().y);
+        eyes.push(eye_above_feet(&sim));
         for _ in 1..CROUCH_TICKS {
             sim.tick(&idle(), DT);
-            eyes.push(sim.player_eye().y);
+            eyes.push(eye_above_feet(&sim));
         }
 
         assert!(
@@ -12420,9 +12419,9 @@ mod tests {
             "the eye never dips again: {eyes:?}"
         );
         assert!(
-            (sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE,
+            (eye_above_feet(&sim) - STANDING_EYE).abs() < EYE_TOLERANCE,
             "the player is standing again, got {}",
-            sim.player_eye().y
+            eye_above_feet(&sim)
         );
         assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
     }
@@ -12622,9 +12621,9 @@ mod tests {
         }
         assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
         assert!(
-            (sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE,
+            (eye_above_feet(&sim) - STANDING_EYE).abs() < EYE_TOLERANCE,
             "after the crouch time the eye is at standing height, got {}",
-            sim.player_eye().y
+            eye_above_feet(&sim)
         );
     }
 
@@ -12723,19 +12722,88 @@ mod tests {
         sim
     }
 
+    /// The lowest height a box of `half` extents rotated by `rotation` and centred `centre`
+    /// high reaches.
+    fn box_bottom(centre: f32, rotation: Quat, half: Vec3) -> f32 {
+        let reach = |axis: Vec3, half: f32| (rotation * axis).y.abs() * half;
+        centre - reach(Vec3::X, half.x) - reach(Vec3::Y, half.y) - reach(Vec3::Z, half.z)
+    }
+
+    #[test]
+    fn a_crouched_and_a_prone_players_posed_volumes_stand_on_the_feet_point() {
+        let cases = [
+            ("crouched", crouched_on(flat_floor()), Posture::Crouched),
+            ("prone", prone_on(flat_floor()), Posture::Prone),
+        ];
+
+        for (name, sim, posture) in cases {
+            let player = sim.player();
+            let feet = player.position.y - sim.body.centre_above_feet(player.stance);
+            let posed = sim
+                .posed_volumes()
+                .iter()
+                .map(|v| box_bottom(player.position.y + v.offset.y, v.rotation, v.half_extents))
+                .fold(f32::MAX, f32::min);
+            let authored = searchlight_rules::pose(posture)
+                .iter()
+                .map(|p| box_bottom(p.offset.y, p.rotation, p.half_extents))
+                .fold(f32::MAX, f32::min);
+
+            assert!(
+                (posed - (feet + authored)).abs() < 5e-4,
+                "{name}: the volumes reach {posed}; the feet are at {feet} and the authored \
+                 pose reaches {authored} above them"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crouch_started_in_the_air_and_landed_has_its_posed_volumes_stand_on_the_floor() {
+        let mut sim = settled_on(flat_floor());
+        sim.tick(&jump_held(), DT);
+        hold(&mut sim, &idle(), 5);
+        assert!(!sim.player().grounded, "the player never left the ground");
+        sim.tick(&crouch_press(), DT);
+
+        hold(&mut sim, &idle(), 120);
+
+        let player = sim.player();
+        assert!(player.grounded, "the player never landed");
+        assert_eq!(
+            player.stance,
+            moho_physics::Stance::Crouch,
+            "the player is not crouched"
+        );
+        let feet = player.position.y - sim.body.centre_above_feet(player.stance);
+        let authored = searchlight_rules::pose(Posture::Crouched)
+            .iter()
+            .map(|p| box_bottom(p.offset.y, p.rotation, p.half_extents))
+            .fold(f32::MAX, f32::min);
+        let posed = sim
+            .posed_volumes()
+            .iter()
+            .map(|v| box_bottom(player.position.y + v.offset.y, v.rotation, v.half_extents))
+            .fold(f32::MAX, f32::min);
+        assert!(
+            (posed - (feet + authored)).abs() < 5e-4,
+            "the volumes reach {posed}; the feet are at {feet} and the authored pose reaches \
+             {authored} above them"
+        );
+    }
+
     #[test]
     fn prone_from_standing_crouches_first_then_lies_down() {
         let mut sim = settled_for_prone_on(flat_floor());
         let mut states = Vec::new();
-        let mut eyes = vec![sim.player_eye().y];
+        let mut eyes = vec![eye_above_feet(&sim)];
 
         sim.tick(&prone_press(), DT);
         states.push(sim.player());
-        eyes.push(sim.player_eye().y);
+        eyes.push(eye_above_feet(&sim));
         for _ in 1..(CROUCH_TICKS + PRONE_TICKS) {
             sim.tick(&idle(), DT);
             states.push(sim.player());
-            eyes.push(sim.player_eye().y);
+            eyes.push(eye_above_feet(&sim));
         }
 
         for (tick, state) in states[..CROUCH_TICKS].iter().enumerate() {
@@ -13077,7 +13145,7 @@ mod tests {
         );
         // Measured from the body's own feet (the hull centre less its height), since a long crawl
         // leaves the hull resting a skin above the floor.
-        let feet = state.position.y - sim.hull_centre_height(state.stance);
+        let feet = state.position.y - sim.body.centre_above_feet(state.stance);
         let eye_over_the_feet = sim.player_eye().y - feet;
         assert!(
             (eye_over_the_feet - CROUCHED_EYE).abs() < EYE_TOLERANCE,
@@ -14926,7 +14994,7 @@ mod tests {
         sim.tick(&both, DT);
         let lean_after_one = sim.player_lean().amount().abs();
         let stance_after_one = sim.player().stance;
-        let eye_after_one = sim.player_eye().y;
+        let eye_after_one = eye_above_feet(&sim);
         hold(&mut sim, &idle(), SETTLE_TICKS);
 
         assert_eq!(
@@ -14944,7 +15012,7 @@ mod tests {
         );
         assert_eq!(sim.player_lean().amount(), 0.0, "the lean never came back");
         assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
-        assert!((sim.player_eye().y - CROUCHED_EYE).abs() < EYE_TOLERANCE);
+        assert!((eye_above_feet(&sim) - CROUCHED_EYE).abs() < EYE_TOLERANCE);
         assert_eq!(
             struck_from_the_feet(&sim, Vec3::new(0.0, 1.025, 0.0)),
             Some(SurfaceTag::Player(BodyPart::Head)),
@@ -14978,42 +15046,11 @@ mod tests {
         );
         assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
         assert!(sim.is_standing(), "the restarted player is not standing");
-        assert!((sim.player_eye().y - STANDING_EYE).abs() < EYE_TOLERANCE);
+        assert!((eye_above_feet(&sim) - STANDING_EYE).abs() < EYE_TOLERANCE);
         assert_eq!(
             struck_from_the_feet(&sim, Vec3::new(0.0, 1.635, 0.0)),
             Some(SurfaceTag::Player(BodyPart::Head)),
             "the restarted player's head is not at standing height"
-        );
-    }
-
-    #[test]
-    fn a_lying_hull_is_centred_at_its_radius_and_an_upright_one_at_half_its_length() {
-        let mut config = crouching_config();
-        let lying = moho_physics::Stature {
-            hull: moho_physics::Hull {
-                shape: moho_physics::HullShape::Capsule,
-                radius: 0.3,
-                length: 1.6,
-            },
-            eye_height: 0.3,
-        };
-        config.character_body.prone = Some(lying);
-        let sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
-        let crouched = sim
-            .body
-            .crouched
-            .expect("the shipped body crouches")
-            .hull
-            .length;
-
-        assert_eq!(sim.hull_centre_height(moho_physics::Stance::Prone), 0.3);
-        assert_eq!(
-            sim.hull_centre_height(moho_physics::Stance::Crouch),
-            crouched / 2.0
-        );
-        assert_eq!(
-            sim.hull_centre_height(moho_physics::Stance::Stand),
-            sim.body.standing.hull.length / 2.0
         );
     }
 

@@ -135,7 +135,8 @@ pub struct Hull {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Stature {
     pub hull: Hull,
-    /// The eye's height above the feet.
+    /// The eye's height above the feet, which are a [`SKIN`] below the hull's bottom (see
+    /// [`CharacterBody::centre_above_feet`]).
     pub eye_height: f32,
 }
 
@@ -183,6 +184,10 @@ impl Lean {
     }
 }
 
+/// Gap, in metres, the slide keeps between a hull and what it touches; a grounded hull rests
+/// this far above its feet.
+pub(crate) const SKIN: f32 = 0.0115;
+
 /// A character's hull as posed: upright, or lying along the facing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HullPose {
@@ -208,7 +213,8 @@ impl HullPose {
         matches!(self, Self::Lying { .. })
     }
 
-    /// How far the hull's centre rides above the feet.
+    /// How far the hull's centre rides above the hull's bottom. The feet are a [`SKIN`] lower;
+    /// see [`CharacterBody::centre_above_feet`].
     fn centre_height(self) -> f32 {
         match self {
             Self::Upright(hull) => hull.length / 2.0,
@@ -249,6 +255,19 @@ impl CharacterBody {
         }
     }
 
+    /// How far the centre of the hull `stance` uses rides above the character's feet: the
+    /// hull's bottom-to-centre height plus the [`SKIN`] a grounded hull rests above the floor.
+    /// Resolves the stance like [`Self::pose`], so a body without the stature falls back as it
+    /// does there.
+    ///
+    /// The world feet point is `state.position - Vec3::Y * body.centre_above_feet(state.stance)`,
+    /// right for every stance and hull shape, at rest or mid-leg, because `state.position` is
+    /// always the centre of `state.stance`'s hull. A game poses its hit volumes from that point
+    /// so they stand on the floor.
+    pub fn centre_above_feet(&self, stance: Stance) -> f32 {
+        self.pose(stance).centre_height() + SKIN
+    }
+
     /// The stance this body can take that is nearest to `wanted`.
     fn reachable(&self, wanted: Stance) -> Stance {
         match wanted {
@@ -260,9 +279,11 @@ impl CharacterBody {
 }
 
 impl Stature {
-    /// The eye's offset from the hull's centre when upright.
+    /// The eye's offset from the hull's centre when upright, for a character that has not
+    /// stepped yet. The hull rests a [`SKIN`] above the feet, so the centre is `length / 2 +
+    /// SKIN` above them and the eye sits `eye_height` above the feet.
     pub fn eye_offset(&self) -> Vec3 {
-        Vec3::Y * (self.eye_height - self.hull.length / 2.0)
+        Vec3::Y * (self.eye_height - self.hull.length / 2.0 - SKIN)
     }
 }
 
@@ -766,8 +787,10 @@ fn lean_eye(
 ///
 /// The eye moves in the frame of the leg's anchor, so the anchored end of the hull and the
 /// eye stay together: its height above the feet for a feet-anchored leg, its depth below the
-/// top of the hull for a head-anchored one. A prone eye also slides toward the head end of the
-/// lying hull, along the facing.
+/// top of the hull for a head-anchored one. The feet sit a [`SKIN`] below the hull's bottom, so
+/// the feet-anchored height is measured from [`CharacterBody::centre_above_feet`] and the
+/// head-anchored depth, measured from the top of the hull, drops by one skin from the centre.
+/// A prone eye also slides toward the head end of the lying hull, along the facing.
 fn eye_offset(state: &CharacterState, body: &CharacterBody, settings: &MoveSettings) -> Vec3 {
     let done = leg_done(state, settings);
     let from = body.stature(state.from);
@@ -775,11 +798,11 @@ fn eye_offset(state: &CharacterState, body: &CharacterBody, settings: &MoveSetti
     let y = match state.anchor {
         Anchor::Feet => {
             from.eye_height + (to.eye_height - from.eye_height) * done
-                - body.pose(state.stance).centre_height()
+                - body.centre_above_feet(state.stance)
         }
         Anchor::Head => {
             let depth = |stature: &Stature| stature.hull.length - stature.eye_height;
-            to.hull.length / 2.0 - (depth(from) + (depth(to) - depth(from)) * done)
+            to.hull.length / 2.0 - (depth(from) + (depth(to) - depth(from)) * done) - SKIN
         }
     };
     let (ahead_from, ahead_to) = (
@@ -2810,7 +2833,7 @@ mod tests {
         );
 
         assert!(
-            (state.eye - Vec3::Y * (1.63 - 0.915)).length() < 1e-6,
+            (state.eye - Vec3::Y * (1.63 - 0.915 - SKIN)).length() < 1e-6,
             "{}",
             state.eye
         );
@@ -3693,6 +3716,53 @@ mod tests {
         }
     }
 
+    #[test]
+    fn centre_above_feet_is_the_pose_centre_plus_the_skin() {
+        use crate::world::test_support::{crouching_body, prone_body};
+        let default_body = CharacterBody::default();
+        let cases = [
+            (crouching_body(), Stance::Stand, 0.915),
+            (crouching_body(), Stance::Crouch, 0.55),
+            (crouching_body(), Stance::Prone, 0.55),
+            (prone_body(), Stance::Stand, 0.915),
+            (prone_body(), Stance::Crouch, 0.55),
+            (prone_body(), Stance::Prone, 0.3),
+            (default_body, Stance::Stand, 1.15),
+            (default_body, Stance::Crouch, 1.15),
+            (default_body, Stance::Prone, 1.15),
+        ];
+
+        for (body, stance, centre) in cases {
+            let above = body.centre_above_feet(stance);
+
+            assert!(
+                (above - (centre + SKIN)).abs() < 1e-6,
+                "{stance:?} of {body:?}: centre {above}, expected {}",
+                centre + SKIN
+            );
+        }
+    }
+
+    #[test]
+    fn a_fresh_eye_offset_is_the_eye_height_above_the_feet() {
+        use crate::world::test_support::crouching_body;
+        for body in [crouching_body(), CharacterBody::default()] {
+            let standing = body.standing;
+
+            let offset = standing.eye_offset();
+
+            assert!(
+                (offset.y + body.centre_above_feet(Stance::Stand) - standing.eye_height).abs()
+                    < 1e-6,
+                "{body:?}: {offset:?}"
+            );
+            assert!(
+                (offset.y - (standing.eye_height - standing.hull.length / 2.0 - SKIN)).abs() < 1e-6,
+                "the hull rests a skin above the feet: {body:?}: {offset:?}"
+            );
+        }
+    }
+
     mod stance {
         use super::*;
         use crate::world::test_support::{crouching_body, prone_body};
@@ -3717,7 +3787,7 @@ mod tests {
         }
 
         fn on_the_floor() -> CharacterState {
-            state_at(Vec3::new(0.0, STAND_HALF, 0.0), Vec3::ZERO, true)
+            state_at(Vec3::new(0.0, STAND_HALF + SKIN, 0.0), Vec3::ZERO, true)
         }
 
         fn in_the_air() -> CharacterState {
@@ -3788,17 +3858,72 @@ mod tests {
 
         /// The eye's height above the feet of the hull in use.
         fn eye_above_feet(state: &CharacterState, body: &CharacterBody) -> f32 {
-            let hull = match state.stance {
-                Stance::Stand => body.standing.hull,
-                Stance::Crouch => body.crouched.expect("the body crouches").hull,
-                Stance::Prone => body.prone.expect("the body goes prone").hull,
-            };
-            state.eye.y + hull.length / 2.0
+            state.eye.y + body.centre_above_feet(state.stance)
         }
 
         /// The eye height `down` of the way from standing to crouched.
         fn eye_down(down: f32) -> f32 {
             STAND_EYE + (CROUCH_EYE - STAND_EYE) * down
+        }
+
+        #[test]
+        fn a_stance_leg_moves_the_eye_on_its_old_path_lowered_by_the_skin() {
+            let body = prone_body();
+            let tuning = Tuning {
+                body,
+                settings: MoveSettings {
+                    crouch_ticks: 8,
+                    prone_ticks: 8,
+                    ..test_settings()
+                },
+                gravity: 0.0,
+            };
+            // The last field is the hull centre above the hull's bottom in `to`: half of the
+            // crouched 1.1 m, the prone radius, half of the standing 1.83 m.
+            let cases = [
+                (Stance::Stand, Stance::Crouch, Anchor::Feet, 0.55),
+                (Stance::Crouch, Stance::Prone, Anchor::Feet, 0.3),
+                (Stance::Crouch, Stance::Stand, Anchor::Head, 0.915),
+            ];
+            for (from, to, anchor, centre) in cases {
+                let mut state = match anchor {
+                    Anchor::Feet => on_the_floor(),
+                    Anchor::Head => in_the_air(),
+                };
+                for _ in 0..10 {
+                    tick(&mut state, from, &tuning);
+                }
+                let (start, end) = (body.stature(from), body.stature(to));
+                let depth = |stature: &Stature| stature.hull.length - stature.eye_height;
+
+                for i in 1..=8 {
+                    tick(&mut state, to, &tuning);
+
+                    let done = i as f32 / 8.0;
+                    let before_the_skin = match anchor {
+                        Anchor::Feet => {
+                            start.eye_height + (end.eye_height - start.eye_height) * done - centre
+                        }
+                        Anchor::Head => {
+                            centre - (depth(start) + (depth(end) - depth(start)) * done)
+                        }
+                    };
+                    assert!(
+                        (state.eye.y - (before_the_skin - SKIN)).abs() < 1e-6,
+                        "{from:?} to {to:?} ({anchor:?}) tick {i}: eye {}, expected {}",
+                        state.eye.y,
+                        before_the_skin - SKIN
+                    );
+                }
+
+                assert_eq!(state.stance, to, "{from:?} to {to:?}");
+                assert!(
+                    (state.eye.y + body.centre_above_feet(to) - end.eye_height).abs() < 5e-4,
+                    "{from:?} to {to:?}: the eye ends {} above the feet, not {}",
+                    state.eye.y + body.centre_above_feet(to),
+                    end.eye_height
+                );
+            }
         }
 
         #[test]
@@ -4076,7 +4201,7 @@ mod tests {
 
             assert_eq!(state.stance, Stance::Stand);
             assert!(
-                (state.position.y - STAND_HALF).abs() < EPS,
+                (state.position.y - (STAND_HALF + SKIN)).abs() < EPS,
                 "the feet left the floor: {state:?}"
             );
             assert!(state.grounded);
@@ -4092,7 +4217,7 @@ mod tests {
 
             assert_eq!(state.stance, Stance::Crouch);
             assert!(
-                (state.position.y - CROUCH_HALF).abs() < EPS,
+                (state.position.y - (CROUCH_HALF + SKIN)).abs() < EPS,
                 "the feet left the floor: {state:?}"
             );
             assert!(state.grounded);
@@ -4117,7 +4242,7 @@ mod tests {
             assert_eq!(state.stance, Stance::Stand);
             assert_eq!(state.from, Stance::Stand);
             assert_eq!(state.position, start.position);
-            assert!((state.eye.y + STAND_HALF - STAND_EYE).abs() < EPS);
+            assert!((state.eye.y + body.centre_above_feet(Stance::Stand) - STAND_EYE).abs() < EPS);
         }
 
         #[test]
@@ -4178,7 +4303,7 @@ mod tests {
             for (hull, centre, _) in &asked {
                 assert_eq!(hull.length, 1.83, "it asks about the standing hull");
                 assert!(
-                    (centre.y - STAND_HALF).abs() < EPS,
+                    (centre.y - (STAND_HALF + SKIN)).abs() < EPS,
                     "it asks at the feet-anchored centre: {centre:?}"
                 );
             }
@@ -4238,7 +4363,7 @@ mod tests {
             assert_eq!(state.stance, Stance::Stand);
             assert_eq!(seen.length, 1.83, "the slide sees the standing hull");
             assert!(
-                (state.position.y - STAND_HALF).abs() < EPS,
+                (state.position.y - (STAND_HALF + SKIN)).abs() < EPS,
                 "the feet stayed on the floor: {state:?}"
             );
         }
@@ -4253,7 +4378,7 @@ mod tests {
                 let mut state = in_the_air();
                 let step = (STAND_DEPTH - CROUCH_DEPTH) / f32::from(crouch_ticks);
 
-                let mut previous = state.position.y + STAND_HALF - STAND_DEPTH;
+                let mut previous = state.position.y + STAND_HALF - STAND_DEPTH - SKIN;
                 for crouch in wants {
                     let wanted = if crouch { Stance::Crouch } else { Stance::Stand };
                     tick(&mut state, wanted, &tuning);
@@ -4322,11 +4447,12 @@ mod tests {
 
         /// A grounded character at rest in `stance` on a floor at y = 0, its leg long settled.
         fn settled_on_the_floor(stance: Stance) -> CharacterState {
-            let centre = match stance {
-                Stance::Stand => STAND_HALF,
-                Stance::Crouch => CROUCH_HALF,
-                Stance::Prone => PRONE_CENTRE,
-            };
+            let centre = SKIN
+                + match stance {
+                    Stance::Stand => STAND_HALF,
+                    Stance::Crouch => CROUCH_HALF,
+                    Stance::Prone => PRONE_CENTRE,
+                };
             CharacterState {
                 stance,
                 from: stance,
@@ -4627,7 +4753,10 @@ mod tests {
             step_command(&mut state, &wanting(Stance::Prone), &tuning);
 
             assert_eq!(state.stance, Stance::Prone);
-            assert!((state.position.y - PRONE_CENTRE).abs() < EPS, "{state:?}");
+            assert!(
+                (state.position.y - (PRONE_CENTRE + SKIN)).abs() < EPS,
+                "{state:?}"
+            );
             assert!(state.grounded);
         }
 
@@ -4687,7 +4816,7 @@ mod tests {
             assert!(crouched.position.y > 0.0);
             for centre in target_probes.into_inner() {
                 assert!(
-                    (centre.y - PRONE_CENTRE).abs() < EPS,
+                    (centre.y - (PRONE_CENTRE + SKIN)).abs() < EPS,
                     "the lying probe is at the feet-anchored centre: {centre:?}"
                 );
             }
@@ -4719,7 +4848,7 @@ mod tests {
             assert_eq!(seen[2], (Stance::Crouch, 1), "{seen:?}");
             for centre in target_probes.into_inner() {
                 assert!(
-                    (centre.y - CROUCH_HALF).abs() < EPS,
+                    (centre.y - (CROUCH_HALF + SKIN)).abs() < EPS,
                     "the crouch probe is at the feet-anchored centre: {centre:?}"
                 );
             }
@@ -4884,8 +5013,9 @@ mod tests {
         const HEAD_RADIUS: f32 = 0.1;
         const LEAN_TICKS: u16 = 6;
         const EPS: f32 = 1e-4;
-        /// The standing eye's offset from the hull centre: 1.63 m up less half of 1.83 m.
-        const STAND_EYE_Y: f32 = 0.715;
+        /// The standing eye's offset from the hull centre: 1.63 m up less half of 1.83 m and the
+        /// skin the hull rests above the feet.
+        const STAND_EYE_Y: f32 = 0.715 - SKIN;
         const STAND_HALF: f32 = 0.915;
         const CROUCH_HALF: f32 = 0.55;
 
@@ -4929,7 +5059,7 @@ mod tests {
         }
 
         fn on_the_floor() -> CharacterState {
-            state_at(Vec3::new(0.0, STAND_HALF, 0.0), Vec3::ZERO, true)
+            state_at(Vec3::new(0.0, STAND_HALF + SKIN, 0.0), Vec3::ZERO, true)
         }
 
         fn leaning(lean: f32) -> CharacterCommand {
@@ -5169,7 +5299,7 @@ mod tests {
         #[test]
         fn the_reach_blends_from_upright_to_prone_over_the_prone_leg() {
             let tuning = tuning();
-            let mut state = state_at(Vec3::new(0.0, CROUCH_HALF, 0.0), Vec3::ZERO, true);
+            let mut state = state_at(Vec3::new(0.0, CROUCH_HALF + SKIN, 0.0), Vec3::ZERO, true);
             state.stance = Stance::Crouch;
             state.from = Stance::Crouch;
             let crouched_leaning = CharacterCommand {
@@ -5224,7 +5354,7 @@ mod tests {
         #[test]
         fn the_sweep_runs_from_the_upright_eye_after_the_slide_to_the_leaning_one() {
             let calls: Rc<RefCell<Vec<(Vec3, Vec3, f32)>>> = Rc::default();
-            let mut state = state_at(Vec3::new(1.0, STAND_HALF, 2.0), Vec3::ZERO, true);
+            let mut state = state_at(Vec3::new(1.0, STAND_HALF + SKIN, 2.0), Vec3::ZERO, true);
             state.yaw = std::f32::consts::FRAC_PI_2;
             let recorded = Rc::clone(&calls);
             for _ in 0..6 {
