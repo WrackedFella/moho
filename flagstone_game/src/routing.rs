@@ -43,7 +43,7 @@ struct Node {
 ///
 /// A* over standable cells: four horizontal neighbours, each one block up, level or down
 /// (a step up also needs the cell four above the current feet to be air), with `toward` as the
-/// Manhattan heuristic target. Ties break on lower cost-so-far, then insertion order, so one
+/// target of a horizontal Manhattan heuristic (height ignored, so it never overestimates). Ties break on lower cost-so-far, then insertion order, so one
 /// grid always gives one route. `None` when no goal is reachable or `budget` expansions pass
 /// first. A `start` that is not standable tries the cells one above and one below it.
 pub fn route(
@@ -56,7 +56,12 @@ pub fn route(
     let start = [start, start + BlockPos::Y, start - BlockPos::Y]
         .into_iter()
         .find(|&cell| standable(grid, cell))?;
-    let heuristic = |cell: BlockPos| (cell - toward).abs().element_sum() as u32;
+    // Horizontal only: a step also rises or falls a block at the same cost of 1, so counting
+    // the vertical offset would overestimate and the search could return a longer route.
+    let heuristic = |cell: BlockPos| {
+        let away = (cell - toward).abs();
+        (away.x + away.z) as u32
+    };
     let mut nodes = vec![Node {
         cell: start,
         parent: None,
@@ -589,6 +594,29 @@ mod tests {
 
             prop_assert_eq!(found, shortest_by_breadth_first(&grid, start, goal));
         }
+    }
+
+    #[test]
+    fn a_route_that_climbs_late_beats_one_that_climbs_early() {
+        let mut grid = ground(0..8, 0..8);
+        let stacks = |x: i32, z: i32| match (x, z) {
+            (1..=5, 0 | 4) => [1, 2, 3, 3, 3][(x - 1) as usize],
+            (5, 1..=3) => 3,
+            _ => 0,
+        };
+        for x in 0..8 {
+            for z in 0..8 {
+                for y in 1..=stacks(x, z) {
+                    place(&mut grid, &[(x, y, z)]);
+                }
+            }
+        }
+        let (start, goal) = (cell(0, 1, 0), cell(4, 4, 4));
+
+        let path = walk(&grid, start, goal).expect("up the open column and along the far row");
+
+        assert_eq!(shortest_by_breadth_first(&grid, start, goal), Some(8));
+        assert_eq!(path.len(), 8, "{path:?}");
     }
 
     /// The fewest steps from `start` to `goal` under the same walking rules, by flooding outward.
