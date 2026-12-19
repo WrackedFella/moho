@@ -1834,4 +1834,65 @@ mod tests {
             );
         }
     }
+
+    /// The block the wall of `app_aimed_at_block_with` presents to a camera looking down -Z.
+    const AIMED_BLOCK: [i32; 3] = [4, 70, 3];
+
+    #[test]
+    fn a_players_mine_of_a_marked_ore_block_fills_their_inventory_not_the_colony_stock() {
+        let mut app = app_aimed_at_block_with(Some(7));
+        app.colony.marks.toggle(AIMED_BLOCK);
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+
+        assert_eq!(app.pawn.inventory.count(7), 1, "the pawn's own inventory");
+        assert!(
+            app.colony.stock.is_empty(),
+            "only pawn jobs feed the colony"
+        );
+    }
+
+    #[test]
+    fn a_players_mine_of_a_marked_block_drops_its_mark_and_remeshes_its_chunk() {
+        let mut app = app_aimed_at_block_with(Some(7));
+        app.colony.marks.toggle(AIMED_BLOCK);
+        let chunk = glam::IVec3::new(0, 4, 0);
+        assert!(
+            app.entities.chunks.get(chunk).is_none(),
+            "nothing meshed yet"
+        );
+
+        EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+        app.event_bus.process_deferred();
+        EventProcessor::new().process_world_events(&mut app);
+
+        assert!(
+            !app.colony.marks.contains(AIMED_BLOCK),
+            "the mark is dropped"
+        );
+        assert!(
+            app.entities.chunks.get(chunk).is_some(),
+            "the block's chunk is remeshed"
+        );
+    }
+
+    #[test]
+    fn a_players_mine_reaches_as_far_as_the_pawns_mining_reach() {
+        let reach = flagstone_game::pawn::MINE_REACH;
+        // The wall's near face is the plane z = 4.
+        let mines_from = |distance: f32| {
+            let mut app = app_aimed_at_block_with(None);
+            app.camera.0 =
+                glam::Mat4::from_translation(glam::Vec3::new(4.5, 70.5, 4.0 + distance)).inverse();
+            EventProcessor::new().handle_input_event(&mut app, InputEvent::MineRequested);
+            !app.light_system
+                .as_ref()
+                .expect("light system")
+                .grid()
+                .is_solid_at(flagstone_voxel::BlockPos::from_array(AIMED_BLOCK))
+        };
+
+        assert!(mines_from(reach - 0.5), "just inside the reach");
+        assert!(!mines_from(reach + 0.5), "just beyond the reach");
+    }
 }

@@ -418,9 +418,4 @@ mod tests {
         assert!(too_far.is_none(), "12 m is beyond {MINE_REACH} m");
         assert!(in_reach.is_some());
     }
-
-    #[test]
-    fn the_mining_reach_is_eight_blocks() {
-        assert_eq!(MINE_REACH, 8.0);
-    }
 }

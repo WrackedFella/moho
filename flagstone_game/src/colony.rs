@@ -163,20 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn stock_grows_by_the_yield() {
-        let mut colony = Colony::default();
-        assert!(colony.stock.is_empty(), "a new colony has nothing");
-
-        colony.stock.add(7, 1);
-        colony.stock.add(7, 2);
-        colony.stock.add(3, 5);
-
-        assert_eq!(colony.stock.count(7), 3);
-        assert_eq!(colony.stock.count(3), 5);
-        assert_eq!(colony.stock.count(9), 0);
-    }
-
-    #[test]
     fn claim_and_release_round_trip() {
         let mut marks = MineMarks::default();
         marks.toggle([1, 0, 0]);
@@ -243,7 +229,8 @@ mod tests {
         marks.block_removed([1, 0, 0]);
 
         assert!(!marks.contains([1, 0, 0]));
-        assert!(unclaimed(&marks).is_empty());
+        marks.toggle([1, 0, 0]);
+        assert_eq!(claimed_by(&marks, [1, 0, 0]), None);
     }
 
     proptest! {

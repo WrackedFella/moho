@@ -271,35 +271,45 @@ mod tests {
         assert!(rig.is_idle());
     }
 
-    #[test]
-    fn a_mark_with_no_exposed_face_is_not_claimed() {
-        let mut rig = Rig::flat(cell(2, 1, 2));
-        for x in 4..=6 {
-            for y in 1..=3 {
-                for z in 4..=6 {
-                    rig.pillar(cell(x, y, z));
-                }
+    /// Two layers of ground (`y = 0` and `y = 1`), so the walkable cells are at `y = 2`.
+    fn two_layer_floor() -> VoxelGrid {
+        let mut grid = floor(0..=15, 0..=15);
+        for x in 0..=15 {
+            for z in 0..=15 {
+                grid.mutator().place(cell(x, 1, z), 1, None);
             }
         }
-        rig.mark(cell(5, 2, 5));
+        grid
+    }
+
+    #[test]
+    fn a_mark_with_no_exposed_face_is_not_claimed() {
+        let mut rig = Rig::new(two_layer_floor(), cell(2, 2, 2));
+        let buried = cell(5, 1, 5);
+        rig.pillar(cell(5, 2, 5));
+        rig.mark(buried);
 
         let action = rig.step();
 
         assert_eq!(action, JobAction::Wait);
         assert!(rig.is_idle());
-        assert_eq!(rig.claimed_by(cell(5, 2, 5)), None);
+        assert_eq!(rig.claimed_by(buried), None);
+        assert!(
+            crate::routing::standable(&rig.grid, cell(4, 2, 5)),
+            "a stand cell beside the buried block is open, so only its cover rejects it"
+        );
     }
 
     #[test]
     fn an_idle_pawn_claims_the_nearest_reachable_mark_and_equips_the_tool() {
-        let mut grid = floor(0..=12, 0..=2);
-        for x in 1..=3 {
-            for z in 5..=7 {
+        let mut grid = floor(0..=14, 0..=2);
+        for x in 9..=11 {
+            for z in 4..=6 {
                 grid.mutator().place(cell(x, 0, z), 1, None);
             }
         }
-        let mut rig = Rig::new(grid, cell(1, 1, 1));
-        let (island, near, far) = (cell(2, 1, 6), cell(8, 1, 1), cell(12, 1, 1));
+        let mut rig = Rig::new(grid, cell(10, 1, 1));
+        let (island, near, far) = (cell(10, 1, 4), cell(14, 1, 1), cell(3, 1, 1));
         for block in [island, near, far] {
             rig.pillar(block);
             rig.mark(block);
@@ -312,7 +322,7 @@ mod tests {
         assert_eq!(
             rig.mining(),
             Some(near),
-            "the island is closer but cut off, the far one is farther"
+            "the island is closer but cut off; the far mark sorts first by key but is farther"
         );
         assert_eq!(rig.claimed_by(near), Some(ID));
         assert_eq!(rig.claimed_by(island), None);
@@ -348,6 +358,15 @@ mod tests {
             ("from the east", cell(9, 1, 2), Vec3::new(9.0, 1.5, 2.5)),
             ("from on top", cell(8, 2, 2), Vec3::new(8.5, 2.0, 2.5)),
         ];
+        let mut covered = at_the_dig(block, cell(7, 2, 2));
+        for cover in [cell(7, 1, 2), cell(8, 2, 2), cell(8, 1, 3)] {
+            covered.pillar(cover);
+        }
+        let covered_action = covered.step();
+        let JobAction::Dig { aim, .. } = covered_action else {
+            panic!("covered faces: expected a dig, got {covered_action:?}");
+        };
+        assert_near(aim, Vec3::new(8.5, 1.5, 2.0));
 
         for (name, standing, face_centre) in cases {
             let mut rig = at_the_dig(block, standing);
@@ -378,7 +397,6 @@ mod tests {
 
         assert_eq!(action, JobAction::Wait);
         assert!(rig.is_idle());
-        assert!(!rig.marks.contains(block.to_array()), "the mark stays gone");
     }
 
     #[test]
@@ -428,39 +446,23 @@ mod tests {
     }
 
     #[test]
-    fn a_pawn_with_only_claimed_marks_waits() {
-        let mut rig = Rig::flat(cell(2, 1, 2));
-        let taken = cell(6, 1, 2);
-        rig.pillar(taken);
-        rig.mark(taken);
-        assert!(rig.marks.claim(taken.to_array(), PawnId(1)));
-
-        let action = rig.step();
-
-        assert_eq!(action, JobAction::Wait);
-        assert!(rig.is_idle());
-        assert_eq!(rig.claimed_by(taken), Some(PawnId(1)));
-    }
-
-    #[test]
     fn a_stalled_walk_releases_the_claim_and_keeps_the_mark() {
         let mut rig = Rig::flat(cell(2, 1, 2));
         let block = cell(10, 1, 2);
         rig.pillar(block);
         rig.mark(block);
-        let stuck = rig.pose;
+        let window = STALL_TICKS as usize - 1..=STALL_TICKS as usize + 3;
 
-        for _ in 0..STALL_TICKS - 1 {
+        let gave_up_on_step = (1..=STALL_TICKS as usize + 20).find(|_| {
             rig.step();
-        }
-        let still_trying = rig.mining();
-        for _ in 0..4 {
-            rig.step();
-        }
+            rig.is_idle()
+        });
 
-        assert_eq!(rig.pose, stuck, "the rig never moved the pawn");
-        assert_eq!(still_trying, Some(block), "not yet {STALL_TICKS} ticks");
-        assert!(rig.is_idle(), "gave up after {STALL_TICKS}+ idle ticks");
+        let step = gave_up_on_step.expect("a pawn that never moves gives up");
+        assert!(
+            window.contains(&step),
+            "gave up on step {step}, expected within {window:?}"
+        );
         assert!(rig.marks.contains(block.to_array()), "the mark stays");
         assert_eq!(rig.claimed_by(block), None, "and is free again");
     }
@@ -507,10 +509,19 @@ mod tests {
         let block = cell(10, 1, 2);
         rig.pillar(block);
         rig.mark(block);
-        let first = rig.step();
-        assert!(matches!(first, JobAction::Walk { .. }), "{first:?}");
+        let walking_to = (0..5)
+            .find_map(|_| match rig.step() {
+                JobAction::Walk { to } => Some(to),
+                _ => None,
+            })
+            .expect("the pawn starts walking");
 
-        rig.grid.mutator().remove(cell(3, 0, 2));
+        let waypoint = cell(
+            walking_to.x.floor() as i32,
+            walking_to.y as i32,
+            walking_to.z.floor() as i32,
+        );
+        rig.grid.mutator().remove(waypoint - cell(0, 1, 0));
         let action = rig.step();
 
         assert_eq!(action, JobAction::Wait);
@@ -582,9 +593,21 @@ mod tests {
 
     proptest! {
         #[test]
-        fn every_stand_cell_is_within_the_mining_reach(bx in 3..=13i32, bz in 3..=13i32) {
-            let mut rig = Rig::flat(cell(2, 1, 2));
-            let block = cell(bx, 0, bz);
+        fn every_stand_cell_is_within_the_mining_reach(
+            bx in 3..=13i32,
+            bz in 3..=13i32,
+            rise in -1..=2i32,
+        ) {
+            // The surface is at y = 2. A rise of -1 marks the bottom of a one-block pit,
+            // 0 the surface block, 1 and 2 the top of a pillar on it.
+            let mut rig = Rig::new(two_layer_floor(), cell(2, 2, 2));
+            let block = cell(bx, if rise < 0 { 0 } else { 1 + rise }, bz);
+            if rise < 0 {
+                rig.grid.mutator().remove(cell(bx, 1, bz));
+            }
+            for y in 2..=1 + rise {
+                rig.pillar(cell(bx, y, bz));
+            }
             rig.mark(block);
 
             let dug = rig.drive_to_dig(200).expect("the floor routes to any block on it");

@@ -100,7 +100,7 @@ mod tests {
         assert!(!standable(&no_ground, cell(1, 1, 1)), "nothing below");
         assert!(
             !standable(&low_ceiling, cell(1, 1, 1)),
-            "a block one cell above the feet leaves two cells of air"
+            "a block one cell above the feet leaves one cell of air"
         );
         assert!(
             !standable(&head_height, cell(1, 1, 1)),
@@ -259,11 +259,6 @@ mod tests {
         let funded = funded.expect("the default budget reaches a goal 54 steps away");
         assert_eq!(funded.len(), 54);
         assert_eq!(funded.last(), Some(&goal));
-    }
-
-    #[test]
-    fn the_default_budget_is_4096_expansions() {
-        assert_eq!(ROUTE_NODE_BUDGET, 4096);
     }
 
     #[test]

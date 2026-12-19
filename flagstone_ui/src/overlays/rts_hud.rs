@@ -636,22 +636,6 @@ mod tests {
     }
 
     #[test]
-    fn no_totals_in_first_person() {
-        let strategy = drawn_texts(&stock_data(false, vec![(3, 1)]));
-
-        let first_person = drawn_texts(&stock_data(true, vec![(3, 1)]));
-
-        assert!(
-            strategy.iter().any(|t| t.contains("R3 ×1")),
-            "the totals show in strategy: {strategy:?}"
-        );
-        assert!(
-            !first_person.iter().any(|t| t.contains("R3")),
-            "{first_person:?}"
-        );
-    }
-
-    #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();
 

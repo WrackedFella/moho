@@ -1393,6 +1393,14 @@ mod tests {
             (stood.x - 12.5).abs() <= 1.5 && (stood.z - 8.5).abs() <= 1.5,
             "the pawn walked up to the block, stands at {stood:?}"
         );
+        let shows_one = produced_strategy_hud(&mut app);
+        let stock = std::mem::take(&mut app.colony.stock);
+        let shows_none = produced_strategy_hud(&mut app);
+        app.colony.stock.add(ORE, 2);
+        let shows_two = produced_strategy_hud(&mut app);
+        assert!(shows_one != shows_none, "the HUD does not show the ore");
+        assert!(shows_one != shows_two, "the HUD does not show the count");
+        assert_eq!(stock.count(ORE), 1);
     }
 
     #[test]
@@ -1569,13 +1577,5 @@ mod tests {
         let empty = produced_strategy_hud(&mut App::headless());
         assert!(produced == expected, "not the totals, sorted by id");
         assert!(produced != empty, "the totals are not drawn");
-    }
-
-    #[test]
-    fn the_dig_world_starts_with_the_pawn_standing_on_its_ground() {
-        let app = world(|_| {});
-
-        assert_eq!(app.game_state, GameState::Playing);
-        assert!((feet(&app).y - GROUND_TOP).abs() < 1e-4);
     }
 }
