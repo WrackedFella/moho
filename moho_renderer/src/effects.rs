@@ -1938,6 +1938,83 @@ mod tests {
         assert!((at_once - 0.1).abs() < EPS, "half size at 9.5 s");
     }
 
+    fn spot(kind: SpotKind, age: Duration) -> Spot {
+        Spot {
+            kind,
+            at: Vec3::new(1.0, 2.0, 3.0),
+            normal: Vec3::Y,
+            roll: 0.0,
+            size: 0.4,
+            material: 0,
+            lifetime: secs(1),
+            fade: secs(1),
+            age,
+        }
+    }
+
+    #[test]
+    fn a_spot_transform_is_none_at_zero_scale_and_some_while_it_has_size() {
+        for kind in [SpotKind::Flash, SpotKind::Mark] {
+            let spent = spot(kind, secs(1));
+            let alive = spot(kind, ms(500));
+
+            assert!(spent.transform(EYE).is_none(), "{kind:?} at zero size");
+            assert!(alive.transform(EYE).is_some(), "{kind:?} at half size");
+        }
+    }
+
+    #[test]
+    fn a_drawn_instances_z_column_is_scaled_by_the_drawn_size() {
+        let mut rig = Rig::new();
+        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.4, 50));
+        let flash = rig.frame(EYE);
+        let mut rig = Rig::new();
+        rig.effects
+            .mark(Vec3::ZERO, Vec3::Y, 0.0, mark_style(0.2, secs(10), secs(1)));
+        rig.effects.advance(ms(9500));
+        let mark = rig.frame(EYE);
+
+        assert_eq!(flash.len(), 1);
+        assert_eq!(mark.len(), 1);
+        assert!((z_axis(&flash[0]).length() - 0.4).abs() < EPS);
+        assert!((z_axis(&mark[0]).length() - 0.1).abs() < EPS);
+    }
+
+    #[test]
+    fn a_flash_or_mark_of_size_zero_is_refused() {
+        let mut rig = Rig::new();
+
+        rig.effects.flash(Vec3::ZERO, 0.0, flash_style(0.0, 50));
+        rig.effects
+            .mark(Vec3::ZERO, Vec3::Y, 0.0, mark_style(0.0, secs(10), secs(1)));
+        let drawn = rig.frame(EYE);
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(drawn.is_empty());
+    }
+
+    #[test]
+    fn the_star_has_tips_at_half_a_unit_and_inner_corners_on_the_diagonals_at_0_15() {
+        let positions = star_mesh().positions().to_vec();
+
+        let mut tips = 0;
+        let mut inner = 0;
+        for p in &positions {
+            let radius = Vec3::from(*p).length();
+            if (radius - 0.5).abs() < 1e-6 {
+                tips += 1;
+                assert!(p[0] == 0.0 || p[1] == 0.0, "a tip is on an axis: {p:?}");
+            } else if (radius - 0.15).abs() < 1e-6 {
+                inner += 1;
+                assert!(
+                    (p[0].abs() - p[1].abs()).abs() < 1e-6,
+                    "a corner is on a diagonal: {p:?}"
+                );
+            }
+        }
+        assert_eq!((tips, inner), (4, 4));
+    }
+
     fn any_normal() -> impl Strategy<Value = Vec3> {
         prop_oneof![
             Just(Vec3::X),
