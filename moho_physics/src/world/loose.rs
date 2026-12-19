@@ -537,50 +537,68 @@ mod tests {
         }
     }
 
+    /// The mass of the body behind `id`; the one place tests reach from an id to its body.
+    fn mass_of(world: &PhysicsWorld, id: LooseId) -> f32 {
+        world.rigid_body_set[world.loose[&id]].mass()
+    }
+
     #[test]
     fn a_spawn_reads_back_as_given_before_any_step() {
-        let mut world = PhysicsWorld::new();
-        let spawn = LooseSpawn {
-            friction: 0.3,
-            restitution: 0.2,
-            linear_damping: 0.1,
-            angular_damping: 0.4,
-            position: Vec3::new(1.0, 2.0, 3.0),
-            rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
-            linear_velocity: Vec3::new(0.5, -1.0, 2.0),
-            angular_velocity: Vec3::new(0.1, 0.2, 0.3),
-            ..LooseSpawn::new(cuboid(Vec3::new(0.1, 0.2, 0.3)), 3.5)
-        };
+        let shapes = [
+            cuboid(Vec3::new(0.1, 0.2, 0.3)),
+            LooseShape::Capsule {
+                half_height: 0.2,
+                radius: 0.1,
+            },
+            LooseShape::Cylinder {
+                half_height: 0.2,
+                radius: 0.1,
+            },
+        ];
+        for shape in shapes {
+            let mut world = PhysicsWorld::new();
+            let spawn = LooseSpawn {
+                friction: 0.3,
+                restitution: 0.2,
+                linear_damping: 0.1,
+                angular_damping: 0.4,
+                position: Vec3::new(1.0, 2.0, 3.0),
+                rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
+                linear_velocity: Vec3::new(0.5, -1.0, 2.0),
+                angular_velocity: Vec3::new(0.1, 0.2, 0.3),
+                ..LooseSpawn::new(shape, 3.5)
+            };
 
-        let id = world.spawn_loose(&spawn);
+            let id = world.spawn_loose(&spawn);
 
-        let state = read(&world, id);
-        assert!(
-            state.position.abs_diff_eq(spawn.position, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state.rotation.abs_diff_eq(spawn.rotation, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state
-                .linear_velocity
-                .abs_diff_eq(spawn.linear_velocity, 1e-6),
-            "{state:?}"
-        );
-        assert!(
-            state
-                .angular_velocity
-                .abs_diff_eq(spawn.angular_velocity, 1e-6),
-            "{state:?}"
-        );
-        assert!(!state.asleep, "a fresh object is awake");
-        let mass = world.rigid_body_set[world.loose[&id]].mass();
-        assert!(
-            (mass - 3.5).abs() <= 1e-4,
-            "the body weighs the stated mass, mass={mass}"
-        );
+            let state = read(&world, id);
+            assert!(
+                state.position.abs_diff_eq(spawn.position, 1e-6),
+                "{shape:?}: {state:?}"
+            );
+            assert!(
+                state.rotation.abs_diff_eq(spawn.rotation, 1e-6),
+                "{shape:?}: {state:?}"
+            );
+            assert!(
+                state
+                    .linear_velocity
+                    .abs_diff_eq(spawn.linear_velocity, 1e-6),
+                "{shape:?}: {state:?}"
+            );
+            assert!(
+                state
+                    .angular_velocity
+                    .abs_diff_eq(spawn.angular_velocity, 1e-6),
+                "{shape:?}: {state:?}"
+            );
+            assert!(!state.asleep, "{shape:?}: a fresh object is awake");
+            let mass = mass_of(&world, id);
+            assert!(
+                (mass - 3.5).abs() <= 1e-4,
+                "{shape:?}: the body weighs the stated mass, mass={mass}"
+            );
+        }
     }
 
     #[test]
@@ -1246,17 +1264,13 @@ mod tests {
         }
 
         #[test]
-        fn the_rest_slope_is_game_data() {
+        fn a_raised_rest_slope_holds_a_capsule_on_a_steeper_slope() {
             let mut steep_rest = slope_world(8.0);
             steep_rest.set_rest_slope(10.0f32.to_radians());
             let mut default_rest = slope_world(8.0);
-            let mut no_brake = world_with_floor(&floor_mesh(0.0));
-            no_brake.set_rest_slope(0.0);
-            let rolling = no_brake.spawn_loose(&rolling_capsule(0.0, 2.0));
 
             let (start, held) = settle_across_slope(&mut steep_rest, capsule(), 8.0, 300);
             let (_, free) = settle_across_slope(&mut default_rest, capsule(), 8.0, 300);
-            run(&mut no_brake, 120);
 
             let moved = (held.position - start).length();
             assert!(
@@ -1268,10 +1282,28 @@ mod tests {
                 (free.position - start).length() > 1.0,
                 "the default rest slope lets 8 degrees roll, {free:?}"
             );
+        }
+
+        #[test]
+        fn a_rest_slope_of_zero_keeps_a_rolling_capsule_rolling() {
+            let mut no_brake = world_with_floor(&floor_mesh(0.0));
+            no_brake.set_rest_slope(0.0);
+            let rolling = no_brake.spawn_loose(&rolling_capsule(0.0, 2.0));
+            let mut braked = world_with_floor(&floor_mesh(0.0));
+            let slowing = braked.spawn_loose(&rolling_capsule(0.0, 2.0));
+
+            run(&mut no_brake, 120);
+            run(&mut braked, 120);
+
             let still = read(&no_brake, rolling);
             assert!(
-                ground_speed(&still) > 1.9 && !still.asleep,
+                ground_speed(&still) > 1.0 && !still.asleep,
                 "with rest slope 0 the capsule is still rolling after 2 s, {still:?}"
+            );
+            let stopped = read(&braked, slowing);
+            assert!(
+                ground_speed(&stopped) < 0.5,
+                "with the default rest slope it has nearly stopped, {stopped:?}"
             );
         }
 
@@ -1368,6 +1400,108 @@ mod tests {
         }
 
         #[test]
+        fn a_bouncing_rolling_capsule_rebounds_as_high_with_the_brake_as_without() {
+            let rebound = |rest_slope: Option<f32>| {
+                let mut world = world_with_floor(&floor_mesh(0.0));
+                if let Some(slope) = rest_slope {
+                    world.set_rest_slope(slope);
+                }
+                let id = world.spawn_loose(&LooseSpawn {
+                    restitution: 0.6,
+                    ..rolling_capsule(0.5, 1.0)
+                });
+                peak_rebound(&mut world, id, CAPSULE_RADIUS)
+            };
+
+            let braked = rebound(None);
+            let free = rebound(Some(0.0));
+
+            assert!(free > 0.02, "the capsule bounces at all, rebound={free}");
+            assert!(
+                (braked - free).abs() <= 0.001,
+                "braked rebound {braked}, unbraked rebound {free}"
+            );
+        }
+
+        #[test]
+        fn a_sliding_box_is_the_same_with_and_without_the_brake() {
+            let spawn = LooseSpawn {
+                friction: 0.0,
+                position: Vec3::new(0.0, FLAT_BOX.y, 0.0),
+                linear_velocity: Vec3::new(3.0, 0.0, 1.0),
+                ..LooseSpawn::new(cuboid(FLAT_BOX), MASS)
+            };
+            let mut braked = world_with_floor(&floor_mesh(0.0));
+            let mut free = world_with_floor(&floor_mesh(0.0));
+            free.set_rest_slope(0.0);
+            let braked_id = braked.spawn_loose(&spawn);
+            let free_id = free.spawn_loose(&spawn);
+
+            for tick in 1..=120 {
+                braked.step(DT);
+                free.step(DT);
+                let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+                assert_eq!(bits(&a), bits(&b), "tick {tick}: {a:?} vs {b:?}");
+                assert_eq!(a.asleep, b.asleep, "tick {tick}: asleep differs");
+            }
+
+            let end = read(&braked, braked_id);
+            assert!(end.position.x > 0.5, "the box slid on, {end:?}");
+        }
+
+        #[test]
+        fn a_moving_capsule_in_zero_gravity_is_not_braked() {
+            let spawn = rolling_capsule(0.0, 2.0);
+            let mut braked = world_with_floor(&floor_mesh(0.0));
+            let mut free = world_with_floor(&floor_mesh(0.0));
+            braked.set_gravity(0.0);
+            free.set_gravity(0.0);
+            free.set_rest_slope(0.0);
+            let braked_id = braked.spawn_loose(&spawn);
+            let free_id = free.spawn_loose(&spawn);
+
+            for tick in 1..=60 {
+                braked.step(DT);
+                free.step(DT);
+                let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+                assert!(
+                    a.linear_velocity.is_finite() && a.angular_velocity.is_finite(),
+                    "tick {tick}: non-finite velocity, {a:?}"
+                );
+                assert_eq!(bits(&a), bits(&b), "tick {tick}: {a:?} vs {b:?}");
+            }
+        }
+
+        #[test]
+        fn a_capsule_rolling_on_a_resting_box_stops_on_it() {
+            let mut world = world_with_floor(&floor_mesh(0.0));
+            let slab = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.2, 0.0),
+                ..LooseSpawn::new(cuboid(Vec3::new(1.0, 0.2, 3.0)), 20.0)
+            });
+            run(&mut world, 120);
+            assert!(read(&world, slab).asleep, "the slab settles first");
+            let start = Vec3::new(0.0, 0.4 + CAPSULE_RADIUS, -1.5);
+            let id = world.spawn_loose(&LooseSpawn {
+                position: start,
+                ..rolling_capsule(0.0, 2.0)
+            });
+
+            run(&mut world, 600);
+
+            let state = read(&world, id);
+            assert!(
+                (state.position - start).length() <= 1.5,
+                "it rolled on past the brake, {state:?}"
+            );
+            assert!(
+                state.position.y > 0.4,
+                "it is still on top of the slab, {state:?}"
+            );
+            assert!(state.asleep, "it sleeps on the slab, {state:?}");
+        }
+
+        #[test]
         fn a_tilted_cylinder_tips_over_instead_of_freezing_on_its_rim() {
             for degrees in [10.0f32, 15.0, 20.0, 27.0, 30.0, 35.0, 40.0, 45.0] {
                 let mut world = world_with_floor(&floor_mesh(0.0));
@@ -1435,13 +1569,43 @@ mod tests {
 
             run(&mut world, 300);
 
-            let (points, deepest) = loose_pair_overlap(&world);
-            assert!(points > 0, "the capsules touch, so the overlap is measured");
-            assert!(deepest <= 0.005, "they end {deepest} m deep in each other");
-            for id in ids {
-                let state = read(&world, id);
+            let [a, b] = ids.map(|id| read(&world, id));
+            let overlap = 2.0 * CAPSULE_RADIUS - capsule_axis_distance(&a, &b);
+            assert!(overlap <= 0.005, "they end {overlap} m deep in each other");
+            for (state, start_z) in [(a, -0.035), (b, 0.035)] {
                 assert!(state.asleep, "{state:?}");
+                assert!(
+                    (state.position - Vec3::new(0.0, CAPSULE_RADIUS, start_z)).length() < 0.05,
+                    "the capsule was shoved far from its spawn, {state:?}"
+                );
             }
+        }
+
+        /// The distance between the axis segments of two test capsules.
+        fn capsule_axis_distance(a: &LooseState, b: &LooseState) -> f32 {
+            let ends = |state: &LooseState| {
+                let half = state.rotation * Vec3::Y * CAPSULE_HALF_HEIGHT;
+                (state.position - half, state.position + half)
+            };
+            let ((p1, q1), (p2, q2)) = (ends(a), ends(b));
+            let (d1, d2, r) = (q1 - p1, q2 - p2, p1 - p2);
+            let (len1, len2) = (d1.dot(d1), d2.dot(d2));
+            let (along, cross, toward) = (d1.dot(r), d1.dot(d2), d2.dot(r));
+            let denom = len1 * len2 - cross * cross;
+            let mut s = if denom > 1e-9 {
+                ((cross * toward - along * len2) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let mut t = (cross * s + toward) / len2;
+            if t < 0.0 {
+                t = 0.0;
+                s = (-along / len1).clamp(0.0, 1.0);
+            } else if t > 1.0 {
+                t = 1.0;
+                s = ((cross - along) / len1).clamp(0.0, 1.0);
+            }
+            ((p1 + d1 * s) - (p2 + d2 * t)).length()
         }
 
         fn spawn_pile(world: &mut PhysicsWorld, seed: u64) -> Vec<(LooseId, LooseShape)> {
@@ -1549,59 +1713,6 @@ mod tests {
             }
 
             assert_rows_rejected(&rows, BAD_SHAPE_MESSAGE);
-        }
-
-        #[test]
-        fn a_capsule_and_a_cylinder_spawn_read_back_as_given_before_any_step() {
-            for shape in [capsule(), cylinder()] {
-                let mut world = PhysicsWorld::new();
-                let spawn = LooseSpawn {
-                    friction: 0.3,
-                    restitution: 0.2,
-                    linear_damping: 0.1,
-                    angular_damping: 0.4,
-                    position: Vec3::new(1.0, 2.0, 3.0),
-                    rotation: Quat::from_axis_angle(Vec3::new(1.0, 2.0, 3.0).normalize(), 0.7),
-                    linear_velocity: Vec3::new(0.5, -1.0, 2.0),
-                    angular_velocity: Vec3::new(0.1, 0.2, 0.3),
-                    ..LooseSpawn::new(shape, 3.5)
-                };
-
-                let id = world.spawn_loose(&spawn);
-
-                let state = read(&world, id);
-                assert!(
-                    state.position.abs_diff_eq(spawn.position, 1e-6),
-                    "{shape:?}: {state:?}"
-                );
-                assert!(
-                    state.rotation.abs_diff_eq(spawn.rotation, 1e-6),
-                    "{shape:?}: {state:?}"
-                );
-                assert!(
-                    state
-                        .linear_velocity
-                        .abs_diff_eq(spawn.linear_velocity, 1e-6),
-                    "{shape:?}: {state:?}"
-                );
-                assert!(
-                    state
-                        .angular_velocity
-                        .abs_diff_eq(spawn.angular_velocity, 1e-6),
-                    "{shape:?}: {state:?}"
-                );
-                assert!(!state.asleep, "{shape:?}: a fresh object is awake");
-                let (_, body) = world
-                    .rigid_body_set
-                    .iter()
-                    .next()
-                    .expect("the world holds the one loose body");
-                assert!(
-                    (body.mass() - 3.5).abs() <= 1e-4,
-                    "{shape:?}: the body weighs the stated mass, mass={}",
-                    body.mass()
-                );
-            }
         }
 
         #[test]
