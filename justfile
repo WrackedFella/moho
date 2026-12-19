@@ -35,7 +35,29 @@ comment-refs base=base:
 
 # Licenses, advisories, banned and duplicate crates, crate sources.
 deny:
+    #!/usr/bin/env bash
+    set -euo pipefail
     cargo deny check
+    scripts/check-physics-features.sh
+    # Forward slashes: bash strips the backslashes of an unquoted Windows path.
+    "{{replace(just_executable(), '\', '/')}}" _physics-rejects physics-rapier-missing rapier3d
+    "{{replace(just_executable(), '\', '/')}}" _physics-rejects physics-parry-missing parry3d
+
+# Fails unless the physics feature check exits non-zero on the metadata fixture and names the crate.
+[private]
+_physics-rejects fixture crate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    out=$(MOHO_PHYSICS_METADATA=scripts/fixtures/{{fixture}}.json scripts/check-physics-features.sh 2>&1)
+    status=$?
+    if [ "$status" -ne 0 ] && grep -qF -- '{{crate}}' <<<"$out"; then
+        exit 0
+    fi
+    echo "physics feature self-test failed: {{fixture}}" >&2
+    echo "  expected: non-zero exit and output naming: {{crate}}" >&2
+    echo "  got: exit $status, output:" >&2
+    sed 's/^/    /' <<<"$out" >&2
+    exit 1
 
 # LCOV coverage report at lcov.info.
 cov:
