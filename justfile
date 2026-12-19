@@ -33,9 +33,24 @@ test-doc:
 comment-refs base=base:
     scripts/check-comment-refs.sh {{base}}
 
-# Licenses, advisories, banned and duplicate crates, crate sources.
+# Licenses, advisories, banned and duplicate crates, crate sources, and the physics
+# determinism features, which `cargo deny` can ban but not require. The self-tests run
+# the check on fixtures and expect it to name the crate that lost the feature.
 deny:
+    #!/usr/bin/env bash
+    set -euo pipefail
     cargo deny check
+    scripts/check-physics-features.sh
+    fixtures=scripts/fixtures
+    MOHO_PHYSICS_METADATA=$fixtures/physics-features-ok.json scripts/check-physics-features.sh >/dev/null
+    for case in missing:rapier3d rapier-only:parry3d; do
+        out=$(MOHO_PHYSICS_METADATA=$fixtures/physics-features-${case%%:*}.json scripts/check-physics-features.sh 2>&1) && rc=0 || rc=$?
+        if [[ $rc -eq 0 || $out != *"${case##*:}"* ]]; then
+            echo "check-physics-features self-test failed: ${case%%:*} expected a failure naming ${case##*:}, got exit $rc: $out" >&2
+            exit 1
+        fi
+    done
+    echo "check-physics-features self-test: OK"
 
 # LCOV coverage report at lcov.info.
 cov:
