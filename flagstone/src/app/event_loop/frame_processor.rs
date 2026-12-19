@@ -77,6 +77,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +89,77 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// Runs the job of the pawn nobody possesses: one step of its job, applied through the
+    /// pawn's own actions, the character controller and [`flagstone_game::pawn::Pawn::dig`].
+    /// An idle pawn is not moved at all.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        use flagstone_game::jobs::{JobAction, Pose, steer};
+        let Some(handle) = app.physics.player.filter(|_| !app.physics.noclip) else {
+            return;
+        };
+        let Some(body) = app
+            .physics
+            .world
+            .as_ref()
+            .and_then(|world| world.character(handle))
+        else {
+            return;
+        };
+        let Some(light_system) = app.light_system.as_ref() else {
+            return;
+        };
+        let pose = Pose {
+            feet: body.position - glam::Vec3::Y * flagstone_game::selection::PAWN_HALF_EXTENTS.y,
+            yaw: body.yaw,
+        };
+
+        let action = flagstone_game::jobs::step(
+            flagstone_game::selection::PLAYER_PAWN,
+            &mut app.pawn,
+            pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        );
+
+        match action {
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = steer(pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                let moved = app
+                    .physics
+                    .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                    .expect("the pawn's character exists: it was read above");
+                app.simulation
+                    .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+            }
+            JobAction::Dig { block, aim } => {
+                let Some(light_system) = app.light_system.as_mut() else {
+                    return;
+                };
+                let eye = body.position;
+                let dug = app.pawn.dig(
+                    light_system.grid_mut(),
+                    eye,
+                    aim - eye,
+                    flagstone_game::pawn::MINE_REACH,
+                );
+                let Some(outcome) = dug else {
+                    tracing::debug!(?block, "Pawn dig found nothing solid within reach");
+                    return;
+                };
+                if let Some(yield_) = outcome.yield_ {
+                    app.colony.stock.add(yield_.resource_id, yield_.amount);
+                }
+                crate::app::event_loop::event_processor::publish_pawn_dig(app, &outcome);
+            }
+        }
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -410,6 +484,9 @@ impl FrameProcessor {
                         .collect(),
                 });
 
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
+
         let data = flagstone_ui::overlays::HudData {
             player_position: [pos.x, pos.y, pos.z],
             chunk_position: chunk_pos,
@@ -436,7 +513,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {

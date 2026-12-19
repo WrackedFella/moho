@@ -44,6 +44,9 @@ pub struct Pawn {
     pub pickups: PickupFeed,
     /// What the pawn is doing on its own while nobody possesses it.
     pub job: Job,
+    /// The mark the last idle search stopped after, when the cap on route attempts ended it,
+    /// so the next tick resumes past the marks already tried.
+    pub search_cursor: Option<[i32; 3]>,
 }
 
 impl Default for Pawn {
@@ -54,6 +57,7 @@ impl Default for Pawn {
             selected_slot: TOOL_SLOT,
             pickups: PickupFeed::default(),
             job: Job::Idle,
+            search_cursor: None,
         }
     }
 }
@@ -104,8 +108,26 @@ impl Pawn {
         dir: Vec3,
         reach: f32,
     ) -> Option<MineOutcome> {
-        let _ = (grid, origin, dir, reach);
-        None
+        self.equipped_tool?;
+
+        // Aims at the rendered isosurface, not the raw voxel cubes — see
+        // `raycast_surface`'s docs for why the cube-stepping raycast misses
+        // most of what the player can actually see.
+        let hit = raycast::raycast_surface(grid, origin, dir, reach)?;
+        // material_at is guaranteed Some here — raycast only stops on solid voxels.
+        let old_material_id = grid.material_at(hit.block_pos)?;
+        let resource_id = grid.resource_at(hit.block_pos);
+        grid.mutator().remove(hit.block_pos);
+
+        Some(MineOutcome {
+            block_pos: hit.block_pos,
+            old_material_id,
+            distance: hit.distance,
+            yield_: resource_id.map(|resource_id| ResourceYield {
+                resource_id,
+                amount: 1,
+            }),
+        })
     }
 
     /// Raycast from `origin` along `dir`, break the first solid voxel within
@@ -123,32 +145,11 @@ impl Pawn {
         dir: Vec3,
         max_distance: f32,
     ) -> Option<MineOutcome> {
-        self.equipped_tool?;
-
-        // Aims at the rendered isosurface, not the raw voxel cubes — see
-        // `raycast_surface`'s docs for why the cube-stepping raycast misses
-        // most of what the player can actually see.
-        let hit = raycast::raycast_surface(grid, origin, dir, max_distance)?;
-        // material_at is guaranteed Some here — raycast only stops on solid voxels.
-        let old_material_id = grid.material_at(hit.block_pos)?;
-        let resource_id = grid.resource_at(hit.block_pos);
-        grid.mutator().remove(hit.block_pos);
-
-        let yield_ = resource_id.map(|resource_id| {
-            let yield_ = ResourceYield {
-                resource_id,
-                amount: 1,
-            };
+        let outcome = self.dig(grid, origin, dir, max_distance)?;
+        if let Some(yield_) = outcome.yield_ {
             self.deposit(yield_);
-            yield_
-        });
-
-        Some(MineOutcome {
-            block_pos: hit.block_pos,
-            old_material_id,
-            distance: hit.distance,
-            yield_,
-        })
+        }
+        Some(outcome)
     }
 }
 

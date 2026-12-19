@@ -3,6 +3,9 @@
 //! What a pawn can stand on is a pawn rule, so routing lives here and not in
 //! `flagstone_voxel`. It reads the grid through `is_solid_at` only.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -12,14 +15,27 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 /// Whether a pawn can stand with its feet in `cell`: solid ground below, and the capsule's
 /// height of air (the cell and the two above it).
 pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
-    let _ = (grid, cell);
-    false
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..3).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell a pawn whose feet are at `feet` stands in: each coordinate floored.
 pub fn feet_cell(feet: Vec3) -> BlockPos {
-    let _ = feet;
-    BlockPos::ZERO
+    feet.floor().as_ivec3()
+}
+
+/// The four horizontal steps, in the order a search tries them.
+const STEPS: [BlockPos; 4] = [
+    BlockPos::new(1, 0, 0),
+    BlockPos::new(-1, 0, 0),
+    BlockPos::new(0, 0, 1),
+    BlockPos::new(0, 0, -1),
+];
+
+/// A cell the search reached, and the node it came from.
+struct Node {
+    cell: BlockPos,
+    parent: Option<usize>,
 }
 
 /// The cells to walk, in order, from `start` to the nearest cell satisfying `is_goal`;
@@ -37,7 +53,63 @@ pub fn route(
     toward: BlockPos,
     budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    let _ = (grid, start, is_goal, toward, budget);
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    let heuristic = |cell: BlockPos| (cell - toward).abs().element_sum() as u32;
+    let mut nodes = vec![Node {
+        cell: start,
+        parent: None,
+    }];
+    let mut cheapest: HashMap<BlockPos, u32> = HashMap::from([(start, 0)]);
+    // Ordered by estimate, then cost so far, then insertion (the node's index).
+    let mut open = BinaryHeap::from([Reverse((heuristic(start), 0u32, 0usize))]);
+    let mut expanded = 0;
+
+    while let Some(Reverse((_, cost, index))) = open.pop() {
+        let cell = nodes[index].cell;
+        if cheapest.get(&cell).is_some_and(|&best| best < cost) {
+            continue;
+        }
+        if is_goal(cell) {
+            let mut path = Vec::new();
+            let mut at = index;
+            while let Some(parent) = nodes[at].parent {
+                path.push(nodes[at].cell);
+                at = parent;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        expanded += 1;
+        if expanded > budget {
+            return None;
+        }
+        for step in STEPS {
+            for rise in [0, 1, -1] {
+                if rise == 1 && grid.is_solid_at(cell + BlockPos::Y * 3) {
+                    continue;
+                }
+                let next = cell + step + BlockPos::Y * rise;
+                let next_cost = cost + 1;
+                if cheapest.get(&next).is_some_and(|&best| best <= next_cost)
+                    || !standable(grid, next)
+                {
+                    continue;
+                }
+                cheapest.insert(next, next_cost);
+                nodes.push(Node {
+                    cell: next,
+                    parent: Some(index),
+                });
+                open.push(Reverse((
+                    next_cost + heuristic(next),
+                    next_cost,
+                    nodes.len() - 1,
+                )));
+            }
+        }
+    }
     None
 }
 
