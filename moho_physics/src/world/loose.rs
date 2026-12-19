@@ -2008,6 +2008,118 @@ mod tests {
                 assert_ne!(braked, free, "a separated rolling capsule is braked");
             }
 
+            /// The brake's strength in m/s², `g * tan(5 degrees)`.
+            fn default_decel() -> f32 {
+                18.0 * 5.0f32.to_radians().tan()
+            }
+
+            #[test]
+            fn a_capsule_that_is_first_in_its_contact_pair_is_braked() {
+                let mut world = PhysicsWorld::new();
+                let id = world.spawn_loose(&rolling_capsule(0.0, 2.0));
+                world.set_world_mesh(WorldMeshId(0), &floor_mesh(0.0), TEST_TAG);
+                let handle = world.rigid_body_set[world.loose[&id].body].colliders()[0];
+
+                world.step(DT);
+
+                let first = world
+                    .narrow_phase
+                    .contact_pairs_with(handle)
+                    .any(|pair| pair.collider1 == handle);
+                assert!(
+                    first,
+                    "the loose capsule is collider1 of its pair with the floor"
+                );
+                run(&mut world, 599);
+                let state = read(&world, id);
+                let travelled = (state.position - Vec3::new(0.0, CAPSULE_RADIUS, 0.0)).length();
+                assert!(travelled <= 1.5, "it rolled on past the brake, {state:?}");
+                assert!(state.asleep, "it sleeps, {state:?}");
+            }
+
+            #[test]
+            fn the_spin_cut_per_tick_is_the_decel_over_the_radius() {
+                let spawn = LooseSpawn {
+                    position: Vec3::new(0.0, CAPSULE_RADIUS, 0.0),
+                    rotation: Quat::from_rotation_z(FRAC_PI_2),
+                    angular_velocity: Vec3::new(10.0, 0.0, 0.0),
+                    ..LooseSpawn::new(capsule(), MASS)
+                };
+                let mut braked = world_with_floor(&floor_mesh(0.0));
+                let mut free = world_with_floor(&floor_mesh(0.0));
+                free.set_rest_slope(0.0);
+                let braked_id = spawn_frictionless(&mut braked, &spawn);
+                let free_id = spawn_frictionless(&mut free, &spawn);
+                let expected = default_decel() * DT / CAPSULE_RADIUS;
+                let (mut braked_before, mut free_before) = (10.0f32, 10.0f32);
+
+                for tick in 1..=8 {
+                    braked.step(DT);
+                    free.step(DT);
+                    let braked_spin = read(&braked, braked_id).angular_velocity.x;
+                    let free_spin = read(&free, free_id).angular_velocity.x;
+                    if tick >= 3 {
+                        let cut = braked_before - braked_spin;
+                        assert!(
+                            (cut - expected).abs() <= 5e-3,
+                            "tick {tick}: spin fell by {cut}, expected {expected}"
+                        );
+                    }
+                    assert!(
+                        (free_before - free_spin).abs() <= 1e-2,
+                        "tick {tick}: spin fell by {} with the brake off",
+                        free_before - free_spin
+                    );
+                    (braked_before, free_before) = (braked_spin, free_spin);
+                }
+            }
+
+            #[test]
+            fn the_travel_cut_scales_with_the_sine_of_the_axis_tilt() {
+                let spawn = LooseSpawn {
+                    position: Vec3::new(0.0, 0.5 * CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS, 0.0),
+                    rotation: Quat::from_rotation_z(-60.0f32.to_radians()),
+                    linear_velocity: Vec3::new(0.0, 0.0, 2.0),
+                    ..LooseSpawn::new(capsule(), MASS)
+                };
+                let mut braked = world_with_floor(&floor_mesh(0.0));
+                let mut free = world_with_floor(&floor_mesh(0.0));
+                free.set_rest_slope(0.0);
+                let braked_id = spawn_frictionless(&mut braked, &spawn);
+                let free_id = spawn_frictionless(&mut free, &spawn);
+                let (mut braked_before, mut free_before) = (2.0f32, 2.0f32);
+
+                let mut tilted_ticks_braked = 0;
+
+                for tick in 1..=6 {
+                    braked.step(DT);
+                    free.step(DT);
+                    let state = read(&braked, braked_id);
+                    let braked_z = state.linear_velocity.z;
+                    let free_z = read(&free, free_id).linear_velocity.z;
+                    let sine = (state.rotation * Vec3::Y).cross(Vec3::Y).length();
+                    let expected = default_decel() * DT * sine;
+                    let extra_cut = (free_z - free_before) - (braked_z - braked_before);
+                    // The shape falls over from its end, so the brake only starts once it
+                    // touches down; before that the two worlds agree.
+                    let braked_now = (extra_cut - expected).abs() <= 1e-4;
+                    assert!(
+                        braked_now || extra_cut.abs() <= 1e-6,
+                        "tick {tick}: the brake cut {extra_cut} m/s, expected 0 or {expected} \
+                         at sine {sine}"
+                    );
+                    if braked_now && sine < 0.999 {
+                        tilted_ticks_braked += 1;
+                    }
+                    (braked_before, free_before) = (braked_z, free_z);
+                }
+
+                assert!(
+                    tilted_ticks_braked >= 2,
+                    "only {tilted_ticks_braked} tilted ticks were braked"
+                );
+            }
+
             #[test]
             fn the_brake_follows_gravity_not_world_y() {
                 let degrees = 30.0f32;
