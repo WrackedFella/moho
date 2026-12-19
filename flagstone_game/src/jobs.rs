@@ -132,8 +132,12 @@ fn horizontal_distance(a: Vec3, b: Vec3) -> f32 {
 }
 
 fn squared_distance(a: BlockPos, b: [i32; 3]) -> i64 {
-    let d = BlockPos::from_array(b) - a;
-    [d.x, d.y, d.z].iter().map(|c| i64::from(*c).pow(2)).sum()
+    (BlockPos::from_array(b) - a).as_i64vec3().length_squared()
+}
+
+/// Whether any face of `block` borders air.
+fn is_exposed(grid: &VoxelGrid, block: BlockPos) -> bool {
+    exposed_faces(grid, block).next().is_some()
 }
 
 /// A cell to dig `block` from. The one on top of the block is left out: a pawn digging its
@@ -152,22 +156,16 @@ fn claim_a_mark(
     grid: &VoxelGrid,
 ) -> bool {
     let feet = feet_cell(pose.feet);
+    let resume = pawn.search.0;
     let mut candidates: Vec<(i64, [i32; 3])> = marks
         .unclaimed()
-        .filter(|pos| {
-            exposed_faces(grid, BlockPos::from_array(*pos))
-                .next()
-                .is_some()
-        })
+        .filter(|pos| is_exposed(grid, BlockPos::from_array(*pos)))
         .map(|pos| (squared_distance(feet, pos), pos))
+        .filter(|candidate| resume.is_none_or(|resume| *candidate > resume))
         .collect();
     candidates.sort_unstable();
-    let resume = pawn.search.0;
     let mut tried = 0;
-    for candidate in candidates
-        .into_iter()
-        .filter(|candidate| resume.is_none_or(|resume| *candidate > resume))
-    {
+    for candidate in candidates {
         let block = BlockPos::from_array(candidate.1);
         let route = route_with(
             grid,
@@ -233,7 +231,7 @@ fn mine(
     let key = mark.to_array();
     let over = digging
         || marks.claimed_by(key) != Some(id)
-        || exposed_faces(grid, mark).next().is_none()
+        || !is_exposed(grid, mark)
         || route[next..].iter().any(|cell| !standable(grid, *cell));
     if over {
         give_back(marks, key, id);
@@ -327,7 +325,7 @@ pub fn steer(pose: Pose, to: Vec3) -> WalkStep {
     let per_tick = TURN_RATE / TICK_HZ as f32;
     WalkStep {
         yaw_delta: off.clamp(-per_tick, per_tick),
-        forward: f32::from(u8::from(off.abs() <= WALK_CONE)),
+        forward: if off.abs() <= WALK_CONE { 1.0 } else { 0.0 },
     }
 }
 
