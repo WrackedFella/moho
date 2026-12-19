@@ -493,6 +493,34 @@ mod tests {
     }
 
     #[test]
+    fn a_planar_pass_with_a_mirrored_eye_still_gets_the_main_view_depth() {
+        use moho_render_api::{ReflectiveKind, ReflectivePlane};
+
+        let forward = Vec3::Z;
+        let eye = Vec3::new(0.0, 1.6, -4.0);
+        let mirror = ReflectivePlane::new(
+            ReflectiveKind::Mirror,
+            Vec3::new(0.0, 2.0, 10.0),
+            Vec3::NEG_Z,
+            Vec3::Y,
+            [2.0, 1.5],
+        )
+        .expect("a valid mirror");
+        let reflected_eye = crate::planar::math::reflection(&mirror).transform_point3(eye);
+        let block = with_main_eye(block_for(forward), eye, forward);
+        let point = Vec3::new(0.0, 1.0, 6.0);
+
+        let depth = shader_view_depth(&block, point);
+
+        assert!((depth - 10.0).abs() < 1e-4, "main depth {depth}");
+        let from_reflected_eye = (point - reflected_eye).dot(forward);
+        assert!(
+            (depth - from_reflected_eye).abs() > 1.0,
+            "measuring from the reflected eye ({from_reflected_eye}) would pick other cascades"
+        );
+    }
+
+    #[test]
     fn main_eye_offset_follows_an_oblique_eye_and_forward() {
         let forward = Vec3::new(0.0, 0.6, -0.8);
         let eye = Vec3::new(10.0, 20.0, -5.0);

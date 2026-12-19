@@ -61,7 +61,7 @@ untextured draws bind a 1×1 white texture (handle 0).
 | | `split_far` | far end of each cascade by view depth: sun in `[0]`, moon in `[1].xy` |
 | | `texel_world` | world size of one texel per cascade, packed like `split_far` |
 | | `camera_forward` | xyz camera forward, w cascade blend fraction |
-| | `light_intensities` | x sun, y moon |
+| | `light_intensities` | x sun, y moon, z the main eye's depth along `camera_forward` (the fragment shader subtracts it, so a planar pass's reflected camera still picks cascades by the main view's depth), w unused |
 | | `metadata` | x effective shadow distance (0 = shadows off), y tan of the light's angular radius, z filter radius in texels 0–3, w view-height cut |
 | | `depth_range` | metres the orthographic depth 0..1 spans per cascade, packed like `split_far` |
 | | `pcss` | x blocker-search taps, y filter taps (both 0 = fixed grid filter), z widest penumbra radius in texels, w padding |

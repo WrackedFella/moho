@@ -551,6 +551,15 @@ mod tests {
     }
 
     #[test]
+    fn main_shader_measures_cascade_depth_from_the_main_eye_offset() {
+        let source = crate::pipeline::main_shader_source();
+
+        let line = "let view_depth = dot(in.world_pos, shadow_data.camera_forward.xyz) - shadow_data.light_intensities.z;";
+
+        assert!(source.contains(line), "missing `{line}`");
+    }
+
+    #[test]
     fn main_shader_cascade_counts_match_the_rust_constants() {
         let source = crate::pipeline::main_shader_source();
 
