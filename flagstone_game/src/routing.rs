@@ -1,6 +1,9 @@
 //! Routing for the strategy line's pawns: which cells a pawn can stand on and how it walks
 //! between them over the voxel ground.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -9,13 +12,45 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 
 /// Whether a pawn can stand with its feet in `cell`: solid ground below and the capsule's
 /// height of air (three cells) from the feet up.
-pub fn standable(_grid: &VoxelGrid, _cell: BlockPos) -> bool {
-    false
+pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
+    grid.is_solid_at(cell - BlockPos::Y)
+        && (0..CAPSULE_CELLS).all(|up| !grid.is_solid_at(cell + BlockPos::Y * up))
 }
 
 /// The cell holding the point `feet`.
-pub fn feet_cell(_feet: Vec3) -> BlockPos {
-    BlockPos::ZERO
+pub fn feet_cell(feet: Vec3) -> BlockPos {
+    feet.floor().as_ivec3()
+}
+
+/// Cells of air from the feet up that the 2.3 m capsule needs.
+const CAPSULE_CELLS: i32 = 3;
+
+const HORIZONTAL_MOVES: [BlockPos; 4] = [
+    BlockPos::new(1, 0, 0),
+    BlockPos::new(-1, 0, 0),
+    BlockPos::new(0, 0, 1),
+    BlockPos::new(0, 0, -1),
+];
+
+/// The standable cells one move from `cell`: level, a step up (which needs a fourth cell of
+/// air above the feet) or a step down.
+fn neighbours(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    let headroom = !grid.is_solid_at(cell + BlockPos::Y * CAPSULE_CELLS);
+    HORIZONTAL_MOVES.into_iter().flat_map(move |step| {
+        let beside = cell + step;
+        [
+            Some(beside),
+            headroom.then_some(beside + BlockPos::Y),
+            Some(beside - BlockPos::Y),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|next| standable(grid, *next))
+    })
+}
+
+fn manhattan(a: BlockPos, b: BlockPos) -> u32 {
+    (a - b).abs().element_sum() as u32
 }
 
 /// The cells to walk from `start` to the nearest cell satisfying `is_goal`, not counting
@@ -26,12 +61,55 @@ pub fn feet_cell(_feet: Vec3) -> BlockPos {
 /// `start` that is not standable tries the cell above and the cell below it. `None` when no
 /// goal is reachable, or the search expands more than `budget` cells.
 pub fn route(
-    _grid: &VoxelGrid,
-    _start: BlockPos,
-    _is_goal: impl Fn(BlockPos) -> bool,
-    _toward: BlockPos,
-    _budget: usize,
+    grid: &VoxelGrid,
+    start: BlockPos,
+    is_goal: impl Fn(BlockPos) -> bool,
+    toward: BlockPos,
+    budget: usize,
 ) -> Option<Vec<BlockPos>> {
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|cell| standable(grid, *cell))?;
+
+    // Each node is (cell, index of its parent, steps taken); a node's index is its insertion
+    // order, the last tie-break after the estimate and the steps taken.
+    let mut nodes = vec![(start, None, 0_u32)];
+    let mut best = HashMap::from([(start, 0_u32)]);
+    let mut open = BinaryHeap::from([Reverse((manhattan(start, toward), 0_u32, 0_usize))]);
+    let mut expanded = 0;
+    while let Some(Reverse((_, _, index))) = open.pop() {
+        let (cell, _, steps) = nodes[index];
+        if best.get(&cell).is_some_and(|&known| known < steps) {
+            continue;
+        }
+        if is_goal(cell) {
+            let mut cells = Vec::new();
+            let mut at = index;
+            while let (cell, Some(parent), _) = nodes[at] {
+                cells.push(cell);
+                at = parent;
+            }
+            cells.reverse();
+            return Some(cells);
+        }
+        if expanded == budget {
+            return None;
+        }
+        expanded += 1;
+        for next in neighbours(grid, cell) {
+            let next_steps = steps + 1;
+            if best.get(&next).is_some_and(|&known| known <= next_steps) {
+                continue;
+            }
+            best.insert(next, next_steps);
+            nodes.push((next, Some(index), next_steps));
+            open.push(Reverse((
+                next_steps + manhattan(next, toward),
+                next_steps,
+                nodes.len() - 1,
+            )));
+        }
+    }
     None
 }
 
