@@ -157,22 +157,30 @@ impl FrameProcessor {
                     (aim - pose.eye).normalize_or_zero(),
                     flagstone_game::pawn::MINE_REACH,
                 );
-                app.colony.marks.release(block.to_array());
-                app.pawn.job = flagstone_game::jobs::Job::Idle;
-                let Some(outcome) = dug else {
-                    return;
-                };
-                if let Some(yielded) = outcome.yield_ {
-                    app.colony.stock.add(yielded.resource_id, yielded.amount);
-                }
-                super::event_processor::publish_block_removed(
-                    &app.event_bus,
-                    &outcome,
-                    grid.chunk_size(),
-                );
-                super::event_processor::publish_dig_cue(&app.event_bus, outcome.block_pos);
+                let chunk_size = grid.chunk_size();
+                Self::finish_dig(app, block, dug, chunk_size);
             }
         }
+    }
+
+    /// Ends a dig: frees the mark and the pawn, then banks the yield and announces the
+    /// removal and its sound when a block actually came out.
+    fn finish_dig(
+        app: &mut App,
+        block: flagstone_voxel::BlockPos,
+        dug: Option<flagstone_game::pawn::MineOutcome>,
+        chunk_size: i32,
+    ) {
+        app.colony.marks.release(block.to_array());
+        app.pawn.job = flagstone_game::jobs::Job::Idle;
+        let Some(outcome) = dug else {
+            return;
+        };
+        if let Some(yielded) = outcome.yield_ {
+            app.colony.stock.add(yielded.resource_id, yielded.amount);
+        }
+        super::event_processor::publish_block_removed(&app.event_bus, &outcome, chunk_size);
+        super::event_processor::publish_dig_cue(&app.event_bus, outcome.block_pos);
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {

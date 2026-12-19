@@ -19,7 +19,7 @@ pub const ARRIVE_RADIUS: f32 = 0.35;
 /// Ticks without progress toward a waypoint before the pawn gives up its mark.
 pub const STALL_TICKS: u32 = 120;
 /// The fastest a pawn turns, in radians per second: one full turn.
-pub const TURN_RATE: f32 = std::f32::consts::TAU;
+pub const TURN_RATE: f32 = TAU;
 
 /// What a pawn is doing.
 #[derive(Debug, Clone, Default)]
@@ -245,16 +245,21 @@ const FACES: [BlockPos; 6] = [
     BlockPos::NEG_Z,
 ];
 
+/// The directions of the faces of `block` that no solid block covers.
+fn open_faces(block: BlockPos, grid: &VoxelGrid) -> impl Iterator<Item = BlockPos> + '_ {
+    FACES
+        .into_iter()
+        .filter(move |face| !grid.is_solid_at(block + *face))
+}
+
 fn is_exposed(block: BlockPos, grid: &VoxelGrid) -> bool {
-    FACES.iter().any(|face| !grid.is_solid_at(block + *face))
+    open_faces(block, grid).next().is_some()
 }
 
 /// The centre of the open face of `block` nearest the eye.
 fn dig_aim(block: BlockPos, pose: Pose, grid: &VoxelGrid) -> Option<Vec3> {
     let middle = block.as_vec3() + Vec3::splat(0.5);
-    FACES
-        .iter()
-        .filter(|face| !grid.is_solid_at(block + **face))
+    open_faces(block, grid)
         .map(|face| middle + face.as_vec3() * 0.5)
         .min_by(|a, b| {
             (*a - pose.eye)

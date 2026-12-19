@@ -60,9 +60,7 @@ impl Overlay for RtsHud {
         if let Some(selection) = &data.selection {
             render_selection(ui, selection);
         }
-        if !data.colony_stock.is_empty() {
-            render_colony_stock(ui, &data.colony_stock);
-        }
+        render_colony_stock(ui, &data.colony_stock);
     }
 
     fn take_intents(&mut self, out: &mut HudIntents) {
@@ -100,6 +98,9 @@ fn render_selection(ui: &mut egui::Ui, selection: &SelectionHud) {
 /// The colony's totals under the clock, one `R<id> ×n` line per resource. The resource has
 /// no name table yet, so the line is labelled as the hotbar labels it.
 fn render_colony_stock(ui: &mut egui::Ui, stock: &[(u32, u32)]) {
+    if stock.is_empty() {
+        return;
+    }
     egui::Area::new("rts_colony_stock".into())
         .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-12.0, 48.0))
         .show(ui.ctx(), |ui| {
