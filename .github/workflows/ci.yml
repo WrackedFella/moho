@@ -95,6 +95,22 @@ jobs:
         if: needs.plan.outputs.code == 'true'
         run: rustup toolchain install
 
+      # Git for Windows 2.56.1(2) on the windows-latest image no longer ships unzip, which this
+      # install-action pin needs for zip assets such as just; the shim does what install-action
+      # v2.91+ does itself (runner-images#15504). Drop it when the action is bumped at milestone close.
+      - name: Provide unzip via 7-Zip (Windows)
+        if: runner.os == 'Windows' && needs.plan.outputs.code == 'true'
+        run: |
+          shim_dir="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$shim_dir"
+          cat > "$shim_dir/unzip" <<'SHIM'
+          #!/usr/bin/env bash
+          # install-action calls `unzip -q <archive>`; the archive is the last argument.
+          exec 7z x -tzip -y -bso0 -bsp0 -- "${!#}"
+          SHIM
+          chmod +x "$shim_dir/unzip"
+          cygpath -w "$shim_dir" >> "$GITHUB_PATH"
+
       - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
         if: needs.plan.outputs.code == 'true'
         with:
