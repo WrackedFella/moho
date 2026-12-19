@@ -1753,4 +1753,92 @@ mod tests {
             "the pile fell"
         );
     }
+
+    fn is_finite(state: &LooseState) -> bool {
+        bits(state)
+            .iter()
+            .all(|&pattern| f32::from_bits(pattern).is_finite())
+    }
+
+    #[test]
+    fn an_upright_spinning_capsule_loses_its_spin_and_sleeps() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        let LooseShape::Capsule { half_height, .. } = CAPSULE.shape else {
+            unreachable!("CAPSULE is a capsule");
+        };
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, half_height + CAPSULE.radius, 0.0),
+            angular_velocity: Vec3::new(0.0, 5.0, 0.0),
+            ..LooseSpawn::new(CAPSULE.shape, 0.2)
+        });
+        let mut previous_spin = 5.0f32;
+
+        for tick in 1..=300 {
+            world.step(DT);
+
+            let state = read(&world, id);
+            assert!(is_finite(&state), "tick {tick}: {state:?}");
+            let spin = state.angular_velocity.y.abs();
+            assert!(
+                previous_spin < 1e-3 || spin <= previous_spin + 1e-5,
+                "tick {tick}: spin rose from {previous_spin} to {spin}"
+            );
+            previous_spin = spin;
+        }
+
+        let state = read(&world, id);
+        assert!(state.asleep, "the capsule stops spinning: {state:?}");
+    }
+
+    #[test]
+    fn a_rest_slope_just_under_a_right_angle_stops_a_rolling_capsule_cleanly() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        world.set_rest_slope(1.5);
+        let id = world.spawn_loose(&rolling_on_flat_ground(&CAPSULE, 2.0));
+        let mut previous = 2.0f32;
+
+        for tick in 1..=60 {
+            world.step(DT);
+
+            let state = read(&world, id);
+            assert!(is_finite(&state), "tick {tick}: {state:?}");
+            let speed = horizontal_speed(&state);
+            assert!(
+                previous < 1e-3 || speed <= previous + 1e-5,
+                "tick {tick}: speed rose from {previous} to {speed}"
+            );
+            previous = speed;
+        }
+
+        let state = read(&world, id);
+        assert!(
+            state.asleep || horizontal_speed(&state) < 1e-3,
+            "the capsule stops: {state:?}"
+        );
+    }
+
+    #[test]
+    fn a_capsule_pressed_into_a_ceiling_is_not_braked() {
+        use crate::world::test_support::ceiling_mesh;
+        let underside = 1.0;
+        let mut braked = gravity_world(&ceiling_mesh(underside, -10.0, 10.0));
+        let mut free = gravity_world(&ceiling_mesh(underside, -10.0, 10.0));
+        free.set_rest_slope(0.0);
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, underside - CAPSULE.radius + 0.001, 0.0),
+            ..rolling_on_flat_ground(&CAPSULE, 2.0)
+        };
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        run(&mut braked, 2);
+        run(&mut free, 2);
+
+        let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+        assert_eq!(bits(&a), bits(&b), "a ceiling is not ground");
+        assert!(
+            a.linear_velocity.y < spawn.linear_velocity.y - 0.1,
+            "the capsule fell away, so the run had a ceiling contact or gravity: {a:?}"
+        );
+    }
 }
