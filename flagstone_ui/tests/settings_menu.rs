@@ -850,6 +850,51 @@ fn confirm_after_stray_key_applies_only_prompted_key() {
     );
 }
 
+/// An ordinary key, from a frame or from the raw path, binds nothing while the prompt is open.
+#[test]
+fn ordinary_key_while_prompt_open_binds_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_staged(&menu);
+    menu.start_listening(0);
+    render_frame(
+        &mut menu,
+        vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)],
+    );
+
+    render_frame(&mut menu, vec![key_event(egui::Key::Q, true)]);
+    let raw_consumed = menu.apply_key_while_listening(Key::Q);
+
+    assert!(
+        !raw_consumed,
+        "the raw path ignores keys when not listening"
+    );
+    assert_eq!(all_staged(&menu), before);
+    assert!(!menu.is_listening());
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+    assert_eq!(all_staged(&menu), before);
+    assert!(!menu.is_listening());
+}
+
+/// Escape while the prompt is open changes no binding and leaves nothing listening.
+#[test]
+fn escape_while_prompt_open_changes_no_binding() {
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    let before = all_staged(&menu);
+    menu.start_listening(0);
+    render_frame(
+        &mut menu,
+        vec![egui::Event::ModifiersChanged(egui::Modifiers::SHIFT)],
+    );
+
+    render_frame(&mut menu, vec![key_event(egui::Key::Escape, true)]);
+
+    assert_eq!(all_staged(&menu), before);
+    assert!(!menu.is_listening());
+}
+
 /// Cancelling after a stray key leaves every binding as it was.
 #[test]
 fn cancel_after_stray_key_changes_nothing() {
