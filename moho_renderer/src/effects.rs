@@ -52,7 +52,7 @@ pub struct MarkStyle {
     pub fade: Duration,
 }
 
-/// How far a mark is lifted off its surface along the normal.
+/// Lifts a mark off its surface so it does not z-fight with it.
 const MARK_OFFSET: f32 = 0.01;
 
 /// Live-effect cap per effects quality, indexed like `QUALITY_NAMES`.
@@ -203,7 +203,7 @@ pub struct Effects {
     store: BTreeMap<EffectHandle, Effect>,
     next_handle: u64,
     cap: usize,
-    /// The meshes already handed to the world meshes.
+    /// Slots already inserted into the world meshes, so each is inserted once.
     uploaded: BTreeSet<MeshSlot>,
 }
 
