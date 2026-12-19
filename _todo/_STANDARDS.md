@@ -163,8 +163,8 @@ review confirms it. The issue body carries it as the first line under Summary:
 | Uncertainty (U) | The spec closes every question; refactor cards (behaviour guard) | One feel value to tune in a playtest | Unproven art, rig or feel; a respec is likely | — (a feel spike, not a card) |
 
 Human touches (T): add 1 for each manual play-check, each engine request that must merge
-first, each Blender or asset session or new asset pin, and a diff expected over ~400
-changed lines. Card review is not counted; every card has it.
+first, each Blender or asset session or new asset pin, each lane notice the card owes (a
+new or changed seam, a breaking change), and a diff expected over ~400 changed lines. Card review is not counted; every card has it.
 
 | S + U + T | 0 | 1 | 2–3 | 4–5 | 6–7 | 8 or more |
 |---|---|---|---|---|---|---|
@@ -187,6 +187,8 @@ changed lines. Card review is not counted; every card has it.
   new points.
 - **The score is not changed after the build.** When a card needed touches its score
   missed, say so in an issue comment; the sprint review reads them.
+- **Cards filed before this rule** carry no Size line and are not re-scored; they finish
+  under the rules they were filed with.
 
 ## 8 Card template
 
@@ -236,7 +238,9 @@ be asserted, so those go under Verification instead.
   them as parts (`A`, `B`, ...) and tag each test-map entry with its part; the
   orchestrator implements parts in parallel. Overlap in one file means one part. Cards
   of one feature are sliced along files and modules so their footprints are disjoint;
-  cards that must share a file are ordered by dependency.
+  cards that must share a file are ordered by dependency. New tests go in a new test
+  file, not appended to a shared test module, so cards running in parallel don't
+  collide there.
 - Test map: each scenario → the test that proves it
   (`crate::module::tests::scenario_expected_result`), and its gate class:
   **domain** (the paths `CLAUDE.md` lists under Domain-logic paths: tests reviewed
@@ -320,6 +324,6 @@ something observable when finished.
   needed.
 - Verification steps performed for anything observable. A card whose feel or look only
   a person can judge is merged on its gate and review, and done when its sprint's
-  playtest accepts it; a failed step becomes a new card, not a reopened one.
+  playtest accepts it (an engine card's, in each game's playtest that uses it); a failed step becomes a new card, not a reopened one.
 - Board Status moved by the workflow. Deviations from the spec are in an issue comment,
   and scope changes are in the issue body; the PR edits no `_todo/` item file.
