@@ -4269,4 +4269,31 @@ mod tests {
 
         assert!(outlined_markers(&mut app).is_empty());
     }
+
+    #[test]
+    fn returning_to_first_person_starts_where_the_pawn_walked_to() {
+        use crate::app::dig_world::{dig_world, pawn_body, pawn_feet, tick};
+        let mut app = dig_world(false, &[([16, 7, 8], None)]);
+        let start = pawn_feet(&app);
+        tick(&mut app, 60);
+        let walked_to = pawn_body(&app).position;
+        assert!(
+            walked_to.x > start.x + 1.0,
+            "setup: the pawn walked toward the mark, {start} to {walked_to}"
+        );
+
+        tap_possess(&mut app);
+        step_once(&mut app);
+
+        assert_eq!(app.simulation.camera_mode(), CameraMode::FirstPerson);
+        let resumed = app.simulation.position();
+        assert!(
+            resumed.distance(walked_to) < 0.1,
+            "possessing resumes at {walked_to}, not {resumed}"
+        );
+        assert!(
+            pawn_body(&app).position.distance(walked_to) < 0.1,
+            "and the body stays where it stood"
+        );
+    }
 }

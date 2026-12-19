@@ -1721,4 +1721,76 @@ mod tests {
 
         assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
     }
+
+    fn dig_asset_path() -> std::path::PathBuf {
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dig.wav")
+    }
+
+    #[test]
+    fn dig_asset_exists() {
+        let path = dig_asset_path();
+
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+
+        assert!(bytes.starts_with(b"RIFF"), "not a WAV file");
+        assert!(bytes.len() > 44, "a WAV header and no samples");
+    }
+
+    #[test]
+    fn a_pawn_dig_publishes_the_removal_and_the_cue() {
+        use crate::app::dig_world::{dig_world, tick_until_dug};
+        let dug = [8, crate::app::dig_world::GROUND_TOP, 8];
+        let mut app = dig_world(false, &[(dug, None)]);
+        let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let dirty = std::sync::Arc::new(std::sync::Mutex::new(HashSet::new()));
+        let removed_sink = std::sync::Arc::clone(&removed);
+        let dirty_sink = std::sync::Arc::clone(&dirty);
+        app.event_bus.subscribe(move |e: &WorldEvent| match e {
+            WorldEvent::BlockRemoved { position, .. } => {
+                removed_sink.lock().unwrap().push(*position);
+            }
+            WorldEvent::ChunkMeshDirty { chunk_pos, .. } => {
+                dirty_sink.lock().unwrap().insert(*chunk_pos);
+            }
+            _ => {}
+        });
+        let _ = app.audio_event_rx.try_iter().count();
+        dirty.lock().unwrap().clear();
+
+        let dug_at = tick_until_dug(&mut app, dug, 600);
+
+        assert!(dug_at.is_some(), "setup: the pawn digs the block");
+        app.event_bus.process_deferred();
+        let block = flagstone_voxel::BlockPos::new(dug[0], dug[1], dug[2]);
+        assert_eq!(*removed.lock().unwrap(), vec![block], "one removal");
+        let grid = app.light_system.as_ref().expect("light system").grid();
+        for chunk in flagstone_voxel::chunks_meshed_from(block, grid.chunk_size()) {
+            assert!(
+                dirty.lock().unwrap().contains(&chunk),
+                "chunk {chunk} is not remeshed"
+            );
+        }
+        let cues: Vec<(String, f32, glam::Vec3)> = app
+            .audio_event_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                AudioEvent::PlaySoundAt {
+                    path,
+                    volume,
+                    position,
+                } => Some((path, volume, position)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cues.len(), 1, "one cue for one dig: {cues:?}");
+        assert_eq!(std::path::Path::new(&cues[0].0), dig_asset_path().as_path());
+        assert!(cues[0].1 > 0.0, "audible: {cues:?}");
+        assert!(
+            cues[0]
+                .2
+                .distance(glam::Vec3::new(8.5, dug[1] as f32 + 0.5, 8.5))
+                < 1e-4,
+            "the cue sounds at the block's centre: {cues:?}"
+        );
+    }
 }

@@ -603,6 +603,45 @@ mod tests {
         );
     }
 
+    fn stocked_data(colony_stock: Vec<(u32, u32)>) -> HudData {
+        HudData {
+            colony_stock,
+            ..strategy_data(TOP)
+        }
+    }
+
+    #[test]
+    fn strategy_hud_lists_the_colony_totals() {
+        let stocked = drawn_texts(&stocked_data(vec![(1, 3), (7, 12)]));
+        let empty = drawn_texts(&stocked_data(Vec::new()));
+
+        let shown = stocked.join("\n");
+        let first = shown
+            .find("R1 ×3")
+            .unwrap_or_else(|| panic!("no R1 total: {stocked:?}"));
+        let second = shown
+            .find("R7 ×12")
+            .unwrap_or_else(|| panic!("no R7 total: {stocked:?}"));
+        assert!(
+            first < second,
+            "totals are listed in the order given: {stocked:?}"
+        );
+        assert!(
+            !empty.iter().any(|t| t.contains('×')),
+            "a colony with no stock lists no totals: {empty:?}"
+        );
+    }
+
+    #[test]
+    fn strategy_hud_shows_each_total_as_the_stock_changes() {
+        let before = drawn_texts(&stocked_data(vec![(1, 3)]));
+        let after = drawn_texts(&stocked_data(vec![(1, 4)]));
+
+        assert!(before.iter().any(|t| t.contains("R1 ×3")), "{before:?}");
+        assert!(after.iter().any(|t| t.contains("R1 ×4")), "{after:?}");
+        assert!(!after.iter().any(|t| t.contains("R1 ×3")), "{after:?}");
+    }
+
     #[test]
     fn render_time_of_day_shows_clock_in_top_right() {
         let ctx = egui::Context::default();
