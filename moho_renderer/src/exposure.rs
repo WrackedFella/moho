@@ -137,7 +137,7 @@ impl AutoExposure {
         if dt.is_zero() {
             return;
         }
-        let dt = dt.min(MAX_OBSERVED_DT).as_secs_f32();
+        let dt = dt.as_secs_f32();
         let tau = self.settings.adaptation_time.as_secs_f32() / 3.0;
         let share = if tau > 0.0 {
             1.0 - (-dt / tau).exp()
