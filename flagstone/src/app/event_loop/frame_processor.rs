@@ -77,6 +77,9 @@ impl FrameProcessor {
             };
             let (view, proj, eye) = app.simulation.apply_input(dt, ground);
             app.camera = (view, proj, eye);
+            if app.simulation.camera_mode() == flagstone_game::controller::CameraMode::Isometric {
+                self.run_pawn_job(app, dt);
+            }
         }
 
         // Step rigid bodies in both KCC and non-KCC paths (test spheres, etc.)
@@ -86,6 +89,93 @@ impl FrameProcessor {
 
         // Clear zoom delta after use
         app.simulation.controller_input.zoom_delta = 0.0;
+    }
+
+    /// Runs the job of the pawn nobody possesses: reads the marks, the grid and the pawn's pose,
+    /// and applies what the job asks through the pawn's own actions. An idle pawn is not moved.
+    fn run_pawn_job(&self, app: &mut App, dt: f32) {
+        use flagstone_game::jobs::{self, JobAction, Pose};
+        use flagstone_game::selection::{PAWN_HALF_EXTENTS, PLAYER_PAWN};
+
+        let Some(state) = app
+            .physics
+            .world
+            .as_ref()
+            .zip(app.physics.player)
+            .and_then(|(world, handle)| world.character(handle))
+        else {
+            return;
+        };
+        let Some(light_system) = app.light_system.as_ref() else {
+            return;
+        };
+        let pose = Pose {
+            feet: state.position - glam::Vec3::Y * PAWN_HALF_EXTENTS.y,
+            eye: state.position,
+            yaw: state.yaw,
+        };
+        let mut job = std::mem::take(&mut app.pawn.job);
+        let action = jobs::step(
+            &mut job,
+            &mut app.pawn,
+            PLAYER_PAWN,
+            &pose,
+            &mut app.colony.marks,
+            light_system.grid(),
+        );
+        app.pawn.job = job;
+
+        match action {
+            JobAction::Wait => {}
+            JobAction::Walk { to } => {
+                let walk = jobs::steer(&pose, to);
+                let command = moho_physics::CharacterCommand {
+                    forward: walk.forward,
+                    yaw_delta: walk.yaw_delta,
+                    ..moho_physics::CharacterCommand::default()
+                };
+                if let Some(moved) =
+                    app.physics
+                        .move_character(&command, &STRATEGY_MOVE_SETTINGS, dt)
+                {
+                    app.simulation
+                        .set_position_yaw_pitch(moved.position, moved.yaw, moved.pitch);
+                }
+            }
+            JobAction::Dig { block, aim } => {
+                self.dig_for_colony(app, pose.eye, block, aim);
+            }
+        }
+    }
+
+    /// The pawn digs toward `aim` from `eye` and its yield goes to the colony. Whatever the dig
+    /// removed, the job ends and the claim on `block` is given up, so the pawn takes a mark that
+    /// is still there afresh.
+    fn dig_for_colony(
+        &self,
+        app: &mut App,
+        eye: glam::Vec3,
+        block: flagstone_voxel::BlockPos,
+        aim: glam::Vec3,
+    ) {
+        app.pawn.job = flagstone_game::jobs::Job::Idle;
+        app.colony.marks.release(block.to_array());
+        let Some(light_system) = app.light_system.as_mut() else {
+            return;
+        };
+        let Some(outcome) = app.pawn.dig(
+            light_system.grid_mut(),
+            eye,
+            (aim - eye).normalize_or_zero(),
+            flagstone_game::pawn::MINE_REACH,
+        ) else {
+            tracing::debug!(?block, "Pawn dig found nothing solid within reach");
+            return;
+        };
+        if let Some(yield_) = outcome.yield_ {
+            app.colony.stock.add(yield_.resource_id, yield_.amount);
+        }
+        crate::app::event_loop::event_processor::publish_pawn_dig(app, &outcome);
     }
 
     fn update_game_state_fps_kcc(&self, app: &mut App, dt: f32) {
@@ -410,6 +500,9 @@ impl FrameProcessor {
                         .collect(),
                 });
 
+        let mut colony_stock: Vec<(u32, u32)> = app.colony.stock.iter().collect();
+        colony_stock.sort_by_key(|(resource_id, _)| *resource_id);
+
         let data = flagstone_ui::overlays::HudData {
             player_position: [pos.x, pos.y, pos.z],
             chunk_position: chunk_pos,
@@ -436,7 +529,7 @@ impl FrameProcessor {
                 .collect(),
             selection,
             mine_designation_active: app.input.designation == Designation::Mine,
-            colony_stock: Vec::new(),
+            colony_stock,
         };
 
         if let Ok(mut adapter) = ui_adapter.lock() {

@@ -1,6 +1,9 @@
 //! Walking routes over the voxel ground: which cells a pawn can stand on and the shortest way
 //! between them.
 
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
 use flagstone_voxel::{BlockPos, VoxelGrid};
 use glam::Vec3;
 
@@ -10,8 +13,10 @@ pub const ROUTE_NODE_BUDGET: usize = 4096;
 /// Whether a pawn can stand with its feet in `cell`: solid ground below and three cells of air
 /// from the feet up.
 pub fn standable(grid: &VoxelGrid, cell: BlockPos) -> bool {
-    let _ = (grid, cell);
-    todo!("SG-F4-03: standable")
+    grid.is_solid_at(cell - BlockPos::Y)
+        && !grid.is_solid_at(cell)
+        && !grid.is_solid_at(cell + BlockPos::Y)
+        && !grid.is_solid_at(cell + BlockPos::Y * 2)
 }
 
 /// The cell holding the point `feet`.
@@ -31,8 +36,85 @@ pub fn route(
     toward: BlockPos,
     budget: usize,
 ) -> Option<Vec<BlockPos>> {
-    let _ = (grid, start, is_goal, toward, budget);
-    todo!("SG-F4-03: route")
+    // A pawn on a slope stands a cell off the ground the grid rounds it to.
+    let start = [start, start + BlockPos::Y, start - BlockPos::Y]
+        .into_iter()
+        .find(|&cell| standable(grid, cell))?;
+    let heuristic = |cell: BlockPos| {
+        let delta = (cell - toward).abs();
+        delta.x + delta.y + delta.z
+    };
+
+    // Ordered by (f, g, insertion order), so equal routes always resolve the same way.
+    let mut open = BinaryHeap::new();
+    let mut best: HashMap<[i32; 3], (i32, Option<BlockPos>)> = HashMap::new();
+    let mut closed: HashSet<[i32; 3]> = HashSet::new();
+    let mut inserted = 0_u64;
+    best.insert(start.to_array(), (0, None));
+    open.push(Reverse((heuristic(start), 0, inserted, start.to_array())));
+
+    let mut expanded = 0;
+    while let Some(Reverse((_, g, _, key))) = open.pop() {
+        if !closed.insert(key) {
+            continue;
+        }
+        let cell = BlockPos::from_array(key);
+        if is_goal(cell) {
+            let mut path = Vec::new();
+            let mut at = cell;
+            while let Some((_, Some(parent))) = best.get(&at.to_array()) {
+                path.push(at);
+                at = *parent;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        if expanded >= budget {
+            return None;
+        }
+        expanded += 1;
+        for next in steps(grid, cell) {
+            let next_key = next.to_array();
+            let next_g = g + 1;
+            if closed.contains(&next_key)
+                || best.get(&next_key).is_some_and(|&(old, _)| old <= next_g)
+            {
+                continue;
+            }
+            best.insert(next_key, (next_g, Some(cell)));
+            inserted += 1;
+            open.push(Reverse((
+                next_g + heuristic(next),
+                next_g,
+                inserted,
+                next_key,
+            )));
+        }
+    }
+    None
+}
+
+/// The cells a pawn standing in `cell` can walk to in one move: a horizontal neighbour, one
+/// block up (with a fourth cell of air over the current feet) or one block down.
+fn steps(grid: &VoxelGrid, cell: BlockPos) -> impl Iterator<Item = BlockPos> + '_ {
+    const AHEAD: [BlockPos; 4] = [
+        BlockPos::new(1, 0, 0),
+        BlockPos::new(-1, 0, 0),
+        BlockPos::new(0, 0, 1),
+        BlockPos::new(0, 0, -1),
+    ];
+    AHEAD.into_iter().filter_map(move |ahead| {
+        let next = cell + ahead;
+        if standable(grid, next) {
+            Some(next)
+        } else if standable(grid, next + BlockPos::Y) && !grid.is_solid_at(cell + BlockPos::Y * 3) {
+            Some(next + BlockPos::Y)
+        } else if standable(grid, next - BlockPos::Y) && !grid.is_solid_at(next + BlockPos::Y * 2) {
+            Some(next - BlockPos::Y)
+        } else {
+            None
+        }
+    })
 }
 
 #[cfg(test)]

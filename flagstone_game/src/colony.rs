@@ -60,14 +60,20 @@ impl MineMarks {
     /// Gives the mark on `pos` to `pawn`. `false`, and no change, when the block is not marked
     /// or another pawn already holds the mark.
     pub fn claim(&mut self, pos: [i32; 3], pawn: PawnId) -> bool {
-        let _ = (pos, pawn);
-        todo!("SG-F4-03: claim a mark")
+        match self.marks.get_mut(&pos) {
+            Some(mark) if mark.claimed_by.is_none() => {
+                mark.claimed_by = Some(pawn);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Frees the claim on `pos`, keeping the mark; does nothing for an unmarked or unclaimed block.
     pub fn release(&mut self, pos: [i32; 3]) {
-        let _ = pos;
-        todo!("SG-F4-03: release a claim")
+        if let Some(mark) = self.marks.get_mut(&pos) {
+            mark.claimed_by = None;
+        }
     }
 
     /// The marked blocks no pawn has claimed, in key order.
