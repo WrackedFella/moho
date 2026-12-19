@@ -803,7 +803,7 @@ impl<'a> Renderer<'a> {
     }
 
     fn write_tone_map_params(&self) {
-        let adapted = self.auto_exposure_on.then(|| self.auto_exposure.exposure());
+        let adapted = self.auto_exposure_on.then(|| self.auto_exposure.ev());
         self.tone_map.set_params(
             &self.queue,
             crate::exposure::tone_map_exposure(adapted, self.brightness),
