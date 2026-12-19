@@ -3862,7 +3862,6 @@ mod tests {
         }
     }
 
-    /// One tick of `command`; the state after it.
     fn tick_with(
         world: &mut PhysicsWorld,
         h: CharacterHandle,
