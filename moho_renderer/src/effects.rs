@@ -333,8 +333,8 @@ impl Effects {
                 }
                 Effect::Mark(mark) => {
                     let size = mark.style.size * mark.scale();
-                    mark_transform(mark.at, mark.normal, mark.roll, size)
-                        .map(|t| (EffectMesh::Mark, t, mark.style.material))
+                    let transform = mark_transform(mark.at, mark.normal, mark.roll, size);
+                    Some((EffectMesh::Mark, transform, mark.style.material))
                 }
             };
             if let Some((mesh, transform, material)) = drawn {
@@ -421,9 +421,6 @@ fn rolled_axes(normal: Vec3, roll: f32) -> (Vec3, Vec3) {
 
 /// A star of radius `size` at `at`, turned by `roll`, whose front faces `eye`.
 fn flash_transform(at: Vec3, roll: f32, size: f32, eye: Vec3) -> Option<Affine3A> {
-    if !eye.is_finite() || !size.is_finite() || size <= 0.0 {
-        return None;
-    }
     let facing = (eye - at).try_normalize()?;
     let (x, y) = rolled_axes(facing, roll);
     Some(Affine3A::from_cols(
@@ -436,17 +433,14 @@ fn flash_transform(at: Vec3, roll: f32, size: f32, eye: Vec3) -> Option<Affine3A
 
 /// A square `size` across lying on the surface through `at` with unit `normal`, lifted
 /// off it by `MARK_OFFSET`.
-fn mark_transform(at: Vec3, normal: Vec3, roll: f32, size: f32) -> Option<Affine3A> {
-    if !size.is_finite() || size <= 0.0 {
-        return None;
-    }
+fn mark_transform(at: Vec3, normal: Vec3, roll: f32, size: f32) -> Affine3A {
     let (x, y) = rolled_axes(normal, roll);
-    Some(Affine3A::from_cols(
+    Affine3A::from_cols(
         (x * size).into(),
         (y * size).into(),
         normal.into(),
         (at + normal * MARK_OFFSET).into(),
-    ))
+    )
 }
 
 /// A kite from the tail at the origin to the head at x = 1, counter-clockwise seen from +Z.
@@ -1528,6 +1522,79 @@ mod tests {
         assert_eq!(a, b);
         assert!(a[0].contains("model"), "something was drawn");
         assert_ne!(a[0], a[3], "and it changed as the flash shrank");
+    }
+
+    #[test]
+    fn effect_meshes_take_consecutive_ids_from_the_reserved_base() {
+        let mut rig = Rig::new();
+        let streak = rig.effects.begin_streak(StreakStyle::new(2.0, 0.1, 10));
+        rig.effects.place_streak(streak, Vec3::X * 5.0, Vec3::X);
+        let mut flash = flash_style(0.4, ms(500));
+        flash.material = 11;
+        rig.effects.flash(Vec3::X, 0.0, flash);
+        let mut mark = mark_style(0.2, Duration::from_secs(5), ms(500));
+        mark.material = 12;
+        rig.effects.mark(Vec3::Z, Vec3::Y, 0.0, mark);
+
+        rig.effects.draw(&mut rig.meshes, EYE);
+        rig.meshes.flush(&mut rig.backend);
+        let by_material: std::collections::BTreeMap<u32, u32> = rig
+            .meshes
+            .unshadowed_draws()
+            .map(|(handle, instance)| (instance.material, handle))
+            .collect();
+
+        let sizes: Vec<usize> = rig.backend.registered.iter().map(|m| m.0.len()).collect();
+        assert_eq!(sizes, vec![4, 8, 4], "streak, flash, mark in id order");
+        assert_eq!(by_material[&10], 1, "streak is the base id");
+        assert_eq!(by_material[&11], 2, "flash is base + 1");
+        assert_eq!(by_material[&12], 3, "mark is base + 2");
+    }
+
+    #[test]
+    fn a_zero_size_flash_or_mark_is_refused() {
+        let mut rig = Rig::new();
+
+        rig.effects.flash(Vec3::X, 0.0, flash_style(0.0, ms(500)));
+        rig.effects.mark(
+            Vec3::X,
+            Vec3::Y,
+            0.0,
+            mark_style(0.0, Duration::from_secs(5), ms(500)),
+        );
+
+        assert_eq!(rig.effects.live(), 0);
+        assert!(rig.frame(EYE).is_empty());
+    }
+
+    #[test]
+    fn a_mark_rolls_counter_clockwise_about_its_normal() {
+        let normal = Vec3::new(1.0, 2.0, 2.0).normalize();
+        let mut rig = Rig::new();
+        let style = mark_style(0.2, Duration::from_secs(10), Duration::from_secs(1));
+        rig.effects.mark(Vec3::ZERO, normal, 0.0, style);
+        rig.effects
+            .mark(Vec3::ZERO, normal, std::f32::consts::FRAC_PI_2, style);
+
+        let drawn = rig.frame(EYE);
+
+        let (start, turned) = (column(&drawn[0], 0), column(&drawn[1], 0));
+        assert_near(turned.normalize(), normal.cross(start.normalize()));
+    }
+
+    #[test]
+    fn a_flash_rolls_counter_clockwise_about_its_facing() {
+        let at = Vec3::new(3.0, 1.0, -2.0);
+        let facing = (EYE - at).normalize();
+        let mut rig = Rig::new();
+        rig.effects.flash(at, 0.0, flash_style(0.4, ms(500)));
+        rig.effects
+            .flash(at, std::f32::consts::FRAC_PI_2, flash_style(0.4, ms(500)));
+
+        let drawn = rig.frame(EYE);
+
+        let (start, turned) = (column(&drawn[0], 0), column(&drawn[1], 0));
+        assert_near(turned.normalize(), facing.cross(start.normalize()));
     }
 
     #[test]
