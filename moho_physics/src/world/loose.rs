@@ -1,6 +1,8 @@
 use super::PhysicsWorld;
 use glam::{Quat, Vec3};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, NarrowPhase, Pose, RigidBody, RigidBodyBuilder, RigidBodyHandle,
+};
 use std::f32::consts::FRAC_PI_2;
 
 /// Stable, engine-issued name of a loose object.
@@ -40,6 +42,36 @@ const DEEP_CONTACT: f32 = 0.005;
 /// `value` moved toward zero by `amount`, stopping at zero.
 fn shrink(value: f32, amount: f32) -> f32 {
     value.signum() * (value.abs() - amount).max(0.0)
+}
+
+/// Whether `body` touches a surface within the rest slope of level and is not being pushed out
+/// of an overlap.
+fn is_braked_ground(
+    narrow_phase: &NarrowPhase,
+    body: &RigidBody,
+    up: Vec3,
+    cos_limit: f32,
+) -> bool {
+    let mut on_ground = false;
+    for &collider in body.colliders() {
+        for pair in narrow_phase.contact_pairs_with(collider) {
+            let ours_first = pair.collider1 == collider;
+            for manifold in pair.manifolds() {
+                let into_body = if ours_first {
+                    -manifold.data.normal
+                } else {
+                    manifold.data.normal
+                };
+                for point in &manifold.points {
+                    if -point.dist > DEEP_CONTACT {
+                        return false;
+                    }
+                    on_ground |= point.dist <= 0.0 && into_body.dot(up) >= cos_limit;
+                }
+            }
+        }
+    }
+    on_ground
 }
 
 /// A loose object's body and what the brake needs to know about its shape.
@@ -280,8 +312,8 @@ impl PhysicsWorld {
     /// slope, so ground at or under it stops everything and steeper ground is left alone. Spin
     /// about the shape's axis and travel across the axis are cut at matching rates, which keeps
     /// rolling without slipping while it slows. A shape standing on its end does not roll, so
-    /// the travel cut shrinks with the sine of the angle between its axis and up. Tipping, in the plane of the axis and up, and
-    /// the velocity along up are untouched.
+    /// the travel cut shrinks with the sine of the angle between its axis and up. Tipping, in
+    /// the plane of the axis and up, and the velocity along up are untouched.
     pub(super) fn brake_rolling(&mut self, dt: f32) {
         let Some(up) = (-self.gravity).try_normalize() else {
             return;
@@ -292,15 +324,14 @@ impl PhysicsWorld {
         let decel = self.gravity.length() * self.rest_slope.tan();
         let cos_limit = self.rest_slope.cos();
 
-        let mut updates = Vec::new();
         for loose in self.loose.values() {
             let Some(radius) = loose.roll_radius else {
                 continue;
             };
-            let Some(body) = self.rigid_body_set.get(loose.body) else {
+            let Some(body) = self.rigid_body_set.get_mut(loose.body) else {
                 continue;
             };
-            if body.is_sleeping() || !self.is_braked_ground(body, up, cos_limit) {
+            if body.is_sleeping() || !is_braked_ground(&self.narrow_phase, body, up, cos_limit) {
                 continue;
             }
             let axis = *body.rotation() * Vec3::Y;
@@ -315,38 +346,9 @@ impl PhysicsWorld {
                 let along_roll = velocity.dot(roll);
                 velocity += roll * (shrink(along_roll, decel * dt * rolls) - along_roll);
             }
-            updates.push((loose.body, velocity, spin));
-        }
-        for (handle, velocity, spin) in updates {
-            let body = &mut self.rigid_body_set[handle];
             body.set_linvel(velocity, false);
             body.set_angvel(spin, false);
         }
-    }
-
-    /// Whether `body` touches a surface within the rest slope of level and is not being pushed
-    /// out of an overlap.
-    fn is_braked_ground(&self, body: &RigidBody, up: Vec3, cos_limit: f32) -> bool {
-        let mut on_ground = false;
-        for &collider in body.colliders() {
-            for pair in self.narrow_phase.contact_pairs_with(collider) {
-                let ours_first = pair.collider1 == collider;
-                for manifold in pair.manifolds() {
-                    let into_body = if ours_first {
-                        -manifold.data.normal
-                    } else {
-                        manifold.data.normal
-                    };
-                    for point in &manifold.points {
-                        if -point.dist > DEEP_CONTACT {
-                            return false;
-                        }
-                        on_ground |= point.dist <= 0.0 && into_body.dot(up) >= cos_limit;
-                    }
-                }
-            }
-        }
-        on_ground
     }
 
     /// How many loose objects are alive.
