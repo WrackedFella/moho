@@ -1,5 +1,7 @@
-//! Engine-drawn effects, placed by handle: a game starts one, places it every frame and
-//! ends it; the engine owns its life, fade, cap and unshadowed draw.
+//! Engine-drawn effects. Streaks are placed by handle: a game starts one, places it every
+//! frame and ends it. Flashes and marks are fire-and-forget: spawned once with no handle
+//! and gone when their lifetime ends. The engine owns every effect's life, fade, the one
+//! shared cap and the unshadowed draw.
 
 use crate::WorldMeshes;
 use glam::{Affine3A, Vec3};
@@ -242,8 +244,8 @@ impl Effects {
 
     /// Spawn a camera-facing star at `at`, rolled by `roll` radians about the line of
     /// sight. It shrinks linearly from `style.size` to nothing over `style.lifetime`.
-    /// Refused, spawning nothing, at quality 0, for a zero lifetime or a non-finite or
-    /// non-positive size, or when the cap is full of streaks.
+    /// Refused, spawning nothing, at quality 0, for a non-finite `at` or `roll`, a zero
+    /// lifetime or a non-finite or non-positive size, or when the cap is full of streaks.
     pub fn flash(&mut self, at: Vec3, roll: f32, style: FlashStyle) {
         self.spawn(Spot {
             kind: SpotKind::Flash,
@@ -1787,6 +1789,7 @@ mod tests {
 
         let drawn = rig.frame(Vec3::splat(-f32::MAX));
 
+        assert_eq!(drawn.len(), 2, "the flash and the mark both draw");
         assert!(
             drawn.iter().all(is_finite),
             "no NaN or infinity in a column"
