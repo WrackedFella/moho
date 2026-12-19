@@ -1528,6 +1528,31 @@ mod tests {
     }
 
     #[test]
+    fn a_capsule_spawned_before_the_box_under_it_still_counts_it_as_ground() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        let id = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.3, 0.0),
+            ..rolling_capsule(1.0)
+        });
+        world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 0.1, 0.0),
+            ..LooseSpawn::new(cuboid(Vec3::new(3.0, 0.1, 3.0)), 20.0)
+        });
+
+        run(&mut world, 600);
+
+        let state = read(&world, id);
+        assert!(
+            state.asleep,
+            "the capsule never slept on the box, {state:?}"
+        );
+        assert!(
+            state.position.y > 0.2 && state.position.z.abs() < 3.0,
+            "the capsule rests on top of the box, {state:?}"
+        );
+    }
+
+    #[test]
     fn a_loose_object_counts_as_ground() {
         let mut world = gravity_world(&floor_mesh(0.0));
         world.spawn_loose(&LooseSpawn {
