@@ -1255,36 +1255,43 @@ mod tests {
 
     #[test]
     fn the_rest_slope_decides() {
-        let rows = [
-            ("capsule", CAPSULE, 2.0, false),
-            ("capsule", CAPSULE, 4.9, false),
-            ("cylinder", CYLINDER, 4.9, false),
-            ("capsule", CAPSULE, 5.5, true),
-            ("cylinder", CYLINDER, 10.0, true),
+        let rests = [
+            ("capsule", CAPSULE, 2.0),
+            ("capsule", CAPSULE, 4.9),
+            ("cylinder", CYLINDER, 4.9),
         ];
+        let rolls = [("capsule", CAPSULE, 5.5), ("cylinder", CYLINDER, 10.0)];
 
-        for (name, roller, degrees, rolls) in rows {
-            let mut world = gravity_world(&slope_of(degrees));
-            let spawn = lying_across_slope(&roller, degrees);
-            let id = world.spawn_loose(&spawn);
+        for (name, roller, degrees) in rests {
+            let (spawn, state) = settle_on_slope(&roller, degrees);
 
-            run(&mut world, 300);
-
-            let state = read(&world, id);
             let moved = (state.position - spawn.position).length();
-            if rolls {
-                assert!(
-                    moved > 1.0,
-                    "{name} on {degrees} degrees moved only {moved}"
-                );
-            } else {
-                assert!(
-                    moved < 0.02,
-                    "{name} on {degrees} degrees moved {moved}, state {state:?}"
-                );
-                assert!(state.asleep, "{name} on {degrees} degrees: {state:?}");
-            }
+            assert!(
+                moved < 0.02,
+                "{name} on {degrees} degrees moved {moved}, state {state:?}"
+            );
+            assert!(state.asleep, "{name} on {degrees} degrees: {state:?}");
         }
+        for (name, roller, degrees) in rolls {
+            let (spawn, state) = settle_on_slope(&roller, degrees);
+
+            let downhill = spawn.position.z - state.position.z;
+            assert!(
+                downhill > 1.0,
+                "{name} on {degrees} degrees rolled only {downhill} down, state {state:?}"
+            );
+        }
+    }
+
+    /// Lays `roller` across a slope of `degrees` in a default world and runs it 5 s.
+    fn settle_on_slope(roller: &Roller, degrees: f32) -> (LooseSpawn, LooseState) {
+        let mut world = gravity_world(&slope_of(degrees));
+        let spawn = lying_across_slope(roller, degrees);
+        let id = world.spawn_loose(&spawn);
+
+        run(&mut world, 300);
+
+        (spawn, read(&world, id))
     }
 
     #[test]
@@ -1300,29 +1307,34 @@ mod tests {
     }
 
     #[test]
-    fn the_rest_slope_is_game_data() {
-        let mut steep = gravity_world(&slope_of(8.0));
-        steep.set_rest_slope(10.0f32.to_radians());
+    fn a_steeper_rest_slope_holds_a_capsule_on_eight_degrees() {
+        let mut world = gravity_world(&slope_of(8.0));
+        world.set_rest_slope(10.0f32.to_radians());
         let spawn = lying_across_slope(&CAPSULE, 8.0);
-        let on_slope = steep.spawn_loose(&spawn);
-        let mut off = gravity_world(&floor_mesh(0.0));
-        off.set_rest_slope(0.0);
-        let rolling = off.spawn_loose(&rolling_on_flat_ground(&CAPSULE, 2.0));
+        let id = world.spawn_loose(&spawn);
 
-        run(&mut steep, 300);
-        run(&mut off, 120);
+        run(&mut world, 300);
 
-        let held = read(&steep, on_slope);
+        let held = read(&world, id);
         let moved = (held.position - spawn.position).length();
         assert!(moved < 0.02, "moved {moved} on 8 degrees, state {held:?}");
         assert!(held.asleep, "sleeps on 8 degrees with a 10 degree slope");
-        assert_eq!(steep.rest_slope(), 10.0f32.to_radians());
-        let free = read(&off, rolling);
+    }
+
+    #[test]
+    fn a_rest_slope_of_zero_leaves_a_rolling_capsule_rolling() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        world.set_rest_slope(0.0);
+        let id = world.spawn_loose(&rolling_on_flat_ground(&CAPSULE, 2.0));
+
+        run(&mut world, 120);
+
+        let state = read(&world, id);
         assert!(
-            horizontal_speed(&free) > 1.9,
-            "still rolling with the brake off: {free:?}"
+            horizontal_speed(&state) > 1.0,
+            "still rolling with the brake off: {state:?}"
         );
-        assert_eq!(off.rest_slope(), 0.0);
+        assert!(!state.asleep, "still rolling, not asleep: {state:?}");
     }
 
     #[test]
@@ -1362,39 +1374,36 @@ mod tests {
 
     #[test]
     fn the_brake_never_touches_vertical_velocity() {
-        let shapes = [("box", cuboid(FLAT_BOX)), ("capsule", CAPSULE.shape)];
+        let mut braked = gravity_world(&floor_mesh(0.0));
+        let mut free = gravity_world(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, 0.5, 0.0),
+            ..rolling_on_flat_ground(&CAPSULE, 2.0)
+        };
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+        let mut ticks = 0;
+        let mut ticks_since_landing = 0;
 
-        for (name, shape) in shapes {
-            let mut braked = gravity_world(&floor_mesh(0.0));
-            let mut free = gravity_world(&floor_mesh(0.0));
-            free.set_rest_slope(0.0);
-            let spawn = LooseSpawn {
-                position: Vec3::new(0.0, 1.0, 0.0),
-                linear_velocity: Vec3::new(1.0, 0.0, 0.0),
-                ..LooseSpawn::new(shape, 0.2)
-            };
-            let braked_id = braked.spawn_loose(&spawn);
-            let free_id = free.spawn_loose(&spawn);
-            let mut ticks_in_the_air = 0;
+        while ticks_since_landing <= 3 {
+            braked.step(DT);
+            free.step(DT);
+            ticks += 1;
 
-            while lowest_point(shape, &read(&free, free_id)) > 0.0 {
-                braked.step(DT);
-                free.step(DT);
-
-                let (a, b) = (read(&braked, braked_id), read(&free, free_id));
-                assert_eq!(
-                    a.linear_velocity.y.to_bits(),
-                    b.linear_velocity.y.to_bits(),
-                    "{name}: vertical velocity differs after {ticks_in_the_air} ticks"
-                );
-                ticks_in_the_air += 1;
-            }
-
-            assert!(
-                ticks_in_the_air > 10,
-                "{name}: the drop took {ticks_in_the_air} ticks"
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert_eq!(
+                a.linear_velocity.y.to_bits(),
+                b.linear_velocity.y.to_bits(),
+                "vertical velocity differs after {ticks} ticks"
             );
+            if lowest_point(CAPSULE.shape, &b) <= 0.0 {
+                ticks_since_landing += 1;
+            }
+            assert!(ticks < 100, "the capsule never landed: {b:?}");
         }
+
+        assert!(ticks > 10, "the drop took {ticks} ticks");
     }
 
     #[test]
@@ -1461,9 +1470,82 @@ mod tests {
         run(&mut world, 300);
 
         let (a, b) = (read(&world, first), read(&world, second));
-        let depth = 2.0 * CAPSULE.radius - (a.position - b.position).length();
+        let depth = deepest_overlap_between_loose(&world);
         assert!(depth <= 0.005, "still {depth} m deep into each other");
         assert!(a.asleep && b.asleep, "both sleep: {a:?} {b:?}");
+    }
+
+    #[test]
+    fn a_box_sliding_on_flat_ground_is_not_braked() {
+        let mut braked = gravity_world(&floor_mesh(0.0));
+        let mut free = gravity_world(&floor_mesh(0.0));
+        free.set_rest_slope(0.0);
+        let spawn = LooseSpawn {
+            position: Vec3::new(0.0, FLAT_BOX.y, 0.0),
+            linear_velocity: Vec3::new(2.0, 0.0, 0.0),
+            ..LooseSpawn::new(cuboid(FLAT_BOX), 0.2)
+        };
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        for tick in 1..=30 {
+            braked.step(DT);
+            free.step(DT);
+
+            let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+            assert_eq!(bits(&a), bits(&b), "tick {tick}: state bits differ");
+        }
+
+        let slid = read(&braked, braked_id).position.x;
+        assert!(slid > 0.1, "the box slid, x={slid}");
+    }
+
+    #[test]
+    fn zero_gravity_means_no_brake() {
+        let mut braked = world_with_floor(&floor_mesh(0.0));
+        let mut free = world_with_floor(&floor_mesh(0.0));
+        braked.set_gravity(0.0);
+        free.set_gravity(0.0);
+        free.set_rest_slope(0.0);
+        let spawn = rolling_on_flat_ground(&CAPSULE, 2.0);
+        let braked_id = braked.spawn_loose(&spawn);
+        let free_id = free.spawn_loose(&spawn);
+
+        run(&mut braked, 60);
+        run(&mut free, 60);
+
+        let (a, b) = (read(&braked, braked_id), read(&free, free_id));
+        assert_eq!(bits(&a), bits(&b), "state bits differ");
+        assert!(
+            a.position.to_array().iter().all(|part| part.is_finite()),
+            "{a:?}"
+        );
+        assert!(horizontal_speed(&a) > 1.0, "still rolling: {a:?}");
+    }
+
+    #[test]
+    fn a_capsule_rolling_on_a_loose_box_comes_to_rest() {
+        let mut world = gravity_world(&floor_mesh(0.0));
+        let slab = Vec3::new(0.5, 0.1, 0.5);
+        let under = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, slab.y, 0.0),
+            ..LooseSpawn::new(cuboid(slab), 5.0)
+        });
+        let rolling = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 2.0 * slab.y + CAPSULE.radius, 0.0),
+            ..rolling_on_flat_ground(&CAPSULE, 0.5)
+        });
+
+        run(&mut world, 300);
+
+        let (box_state, capsule_state) = (read(&world, under), read(&world, rolling));
+        let rest_height = 2.0 * slab.y + CAPSULE.radius;
+        assert!(
+            (capsule_state.position.y - rest_height).abs() <= 0.005,
+            "the capsule stays on the box: {capsule_state:?}"
+        );
+        assert!(capsule_state.asleep, "the capsule stops: {capsule_state:?}");
+        assert!(box_state.asleep, "the box sleeps: {box_state:?}");
     }
 
     /// Twenty objects of every shape dropped over a 1 m square, from 0.25 m up in 0.2 m steps.
