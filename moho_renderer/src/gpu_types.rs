@@ -88,7 +88,9 @@ pub struct ShadowGpu {
     pub texel_world: [[f32; 4]; 2],
     /// Camera forward (xyz) and the cascade blend fraction (w)
     pub camera_forward: [f32; 4],
-    /// Light intensities (x=Sun, y=Moon)
+    /// Light intensities (x=Sun, y=Moon), and the main eye's depth along `camera_forward` (z), the
+    /// origin cascade splits are measured from
+    /// (a planar pass's camera uniform holds the reflected eye instead)
     pub light_intensities: [f32; 4],
     /// Metadata: x=shadow distance (0 = shadows off), y=tan of the lights' angular radius, z=filter radius in texels,
     /// w=view-height cut

@@ -460,13 +460,14 @@ sequenceDiagram
     participant B as RendererBackend
     S->>S: prepare: collect instances, dedup materials,<br/>split opaque / transparent
     S->>S: place effects, flush world meshes, group placements<br/>per mesh (shadowed, unshadowed and shadow-only), clear placements
-    S->>B: begin_frame(camera)<br/>upload camera, cull lights, update shadow matrices,<br/>acquire surface
+    S->>B: begin_frame(camera)<br/>upload camera, update shadow matrices,<br/>acquire surface
     S->>B: enqueue_draw(cubes, spheres, each world mesh<br/>with all its instances)
     S->>B: enqueue_unshadowed_draw(effects)
     S->>B: enqueue_shadow_only_draw(shadow-only placements)
     S->>B: enqueue_draw(transparent, sorted back-to-front)
+    S->>B: enqueue_reflective_planes(planes)
     S->>B: enqueue_markers(fills, outlines, each sorted far to near)
-    S->>B: submit_frame()
+    S->>B: submit_frame()<br/>prepare mirrors, cull lights against the main and mirrored views
 ```
 
 `begin_frame` returns `FrameError` if the surface can't be acquired; the frame is

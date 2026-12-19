@@ -487,6 +487,8 @@ impl ShadowSystem {
             self.tier,
             self.light_angular_radius,
         );
+        let block =
+            light_matrix::with_main_eye(block, camera_world.w_axis.truncate(), camera_forward);
 
         if !self.csm_logged_once {
             tracing::info!(

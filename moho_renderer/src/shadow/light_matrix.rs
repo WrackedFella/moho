@@ -98,6 +98,15 @@ pub(super) fn shadow_gpu(
     retier(block, tier)
 }
 
+/// `block` with the depth of the main camera's eye along its forward axis, the origin the
+/// cascade splits are measured from. The shader subtracts it from a fragment's depth along
+/// `camera_forward`, so a planar pass, whose camera uniform holds the reflected eye, still
+/// picks cascades by the main camera's view depth.
+pub(super) fn with_main_eye(mut block: ShadowGpu, eye: Vec3, camera_forward: Vec3) -> ShadowGpu {
+    block.light_intensities[2] = eye.dot(camera_forward);
+    block
+}
+
 /// `block` with `tier`'s filter radius, and its shadow distance zeroed when the tier is Off, so a
 /// block kept across frames follows a tier change.
 pub(super) fn retier(mut block: ShadowGpu, tier: ShadowTier) -> ShadowGpu {
@@ -451,5 +460,61 @@ mod tests {
             [700.0, DEFAULT_LIGHT_ANGULAR_RADIUS.tan(), 2.0, 0.0],
             "the effective shadow distance is the sun's last split"
         );
+    }
+
+    /// What `fragment.wgsl` computes for the cascade depth of a fragment.
+    fn shader_view_depth(block: &ShadowGpu, world_pos: Vec3) -> f32 {
+        let forward = Vec3::from_slice(&block.camera_forward[..3]);
+        world_pos.dot(forward) - block.light_intensities[2]
+    }
+
+    fn block_for(forward: Vec3) -> ShadowGpu {
+        let (sun, moon) = fits();
+        shadow_gpu(
+            &sun,
+            &moon,
+            ([30.0, 90.0, 300.0, 700.0], [50.0, 700.0]),
+            forward,
+            (0.9, 0.3),
+            ShadowTier::High,
+            DEFAULT_LIGHT_ANGULAR_RADIUS,
+        )
+    }
+
+    #[test]
+    fn reflected_fragment_depth_is_measured_from_the_main_eye() {
+        let forward = Vec3::Z;
+        let eye = Vec3::new(0.0, 1.6, -4.0);
+        let block = with_main_eye(block_for(forward), eye, forward);
+
+        let depth = shader_view_depth(&block, Vec3::new(0.0, 1.0, 6.0));
+
+        assert!((depth - 10.0).abs() < 1e-5, "depth {depth}");
+    }
+
+    #[test]
+    fn main_eye_offset_follows_an_oblique_eye_and_forward() {
+        let forward = Vec3::new(0.0, 0.6, -0.8);
+        let eye = Vec3::new(10.0, 20.0, -5.0);
+        let block = with_main_eye(block_for(forward), eye, forward);
+
+        let depth = shader_view_depth(&block, eye + forward * 42.0);
+
+        assert!((depth - 42.0).abs() < 1e-4, "depth {depth}");
+    }
+
+    #[test]
+    fn main_eye_leaves_the_light_intensities_and_other_fields_alone() {
+        let forward = Vec3::Z;
+        let plain = block_for(forward);
+
+        let block = with_main_eye(plain, Vec3::new(1.0, 2.0, 3.0), forward);
+
+        assert_eq!(block.light_intensities[0], 0.9);
+        assert_eq!(block.light_intensities[1], 0.3);
+        assert_eq!(block.light_intensities[3], 0.0);
+        assert_eq!(block.camera_forward, plain.camera_forward);
+        assert_eq!(block.split_far, plain.split_far);
+        assert_eq!(block.metadata, plain.metadata);
     }
 }
