@@ -719,6 +719,59 @@ fn cancel_after_stray_key_changes_nothing() {
     assert!(!menu.is_listening());
 }
 
+/// A Ctrl conflict ends listening, a later Shift binds nothing, and Cancel leaves Move Forward alone.
+#[test]
+fn ctrl_conflict_ends_listening_and_later_shift_binds_nothing() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+
+    modifiers_frame(&mut menu, egui::Modifiers::CTRL);
+
+    let modal = Screen::take_pending_modal(&mut menu).expect("Ctrl conflicts with Descend");
+    let text = modal_text(modal);
+    assert!(text.contains("'Ctrl'"), "dialog was:\n{text}");
+    assert!(
+        text.lines().any(|l| l == "Move Down"),
+        "dialog was:\n{text}"
+    );
+    assert!(!menu.is_listening());
+
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+    modifiers_frame(&mut menu, egui::Modifiers::SHIFT);
+    Screen::on_modal_cancel(&mut menu);
+
+    assert_eq!(
+        row_bindings(&menu, 0),
+        [Binding::key(Key::W), pad_stick(StickDir::Up)]
+    );
+    assert!(!menu.is_listening());
+}
+
+/// Listening again after a cancelled conflict binds a free lone modifier.
+#[test]
+fn listening_again_after_cancel_binds_a_free_lone_modifier() {
+    use flagstone_ui::screens::Screen;
+
+    let mut menu = SettingsMenu::with_prefs(Prefs::default());
+    menu.start_listening(0);
+    modifiers_frame(&mut menu, egui::Modifiers::SHIFT);
+    assert!(Screen::take_pending_modal(&mut menu).is_some());
+    Screen::on_modal_cancel(&mut menu);
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+
+    menu.start_listening(0);
+    modifiers_frame(&mut menu, egui::Modifiers::NONE);
+    modifiers_frame(&mut menu, egui::Modifiers::ALT);
+
+    assert_eq!(
+        row_bindings(&menu, 0),
+        [Binding::key(Key::Alt), pad_stick(StickDir::Up)]
+    );
+    assert!(!menu.is_listening());
+}
+
 /// A modifier pressed alone during a frame binds the listening row.
 #[test]
 fn egui_lone_modifier_while_listening_binds_the_row() {
