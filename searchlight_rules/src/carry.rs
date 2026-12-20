@@ -119,35 +119,35 @@ impl RifleCarry {
         }
 
         let wants_down = input.sprinting || self.chosen == Chosen::LowReady;
-        let fire_held = input.fire_held;
-        let (phase, release_pull) = match self.phase {
-            Phase::Up | Phase::Raising { .. } if wants_down => {
-                let lowering = if tuning.lower_ticks == 0 {
-                    Phase::Down
-                } else {
-                    Phase::Lowering {
-                        left: tuning.lower_ticks,
-                    }
-                };
-                (lowering, false)
+        let (phase, release_pull) = match (self.phase, wants_down) {
+            (Phase::Up | Phase::Raising { .. }, true) => {
+                (Self::lowering(tuning.lower_ticks), false)
             }
-            Phase::Down | Phase::Lowering { .. } if !wants_down => {
-                Self::raising(tuning.raise_ticks, input.fire_pressed, fire_held)
+            (Phase::Down | Phase::Lowering { .. }, false) => {
+                Self::raising(tuning.raise_ticks, input.fire_pressed, input.fire_held)
             }
-            Phase::Lowering { left } if left <= 1 => (Phase::Down, false),
-            Phase::Lowering { left } => (Phase::Lowering { left: left - 1 }, false),
-            Phase::Raising { left, armed } => Self::raising(
+            (Phase::Lowering { left }, true) => (Self::lowering(left.saturating_sub(1)), false),
+            (Phase::Raising { left, armed }, false) => Self::raising(
                 left.saturating_sub(1),
                 armed || input.fire_pressed,
-                fire_held,
+                input.fire_held,
             ),
-            phase @ (Phase::Up | Phase::Down) => (phase, false),
+            (phase @ (Phase::Up | Phase::Down), _) => (phase, false),
         };
         self.phase = phase;
 
         CarryOutcome {
             may_fire: phase == Phase::Up,
             release_pull,
+        }
+    }
+
+    /// The phase with `left` lowering ticks to go: down when none are left.
+    fn lowering(left: u32) -> Phase {
+        if left == 0 {
+            Phase::Down
+        } else {
+            Phase::Lowering { left }
         }
     }
 
