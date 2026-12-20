@@ -1,0 +1,10 @@
+# The closed fist the hands take wherever no authored hand pose exists.
+# curl: degrees per finger joint depth, proximal then middle then distal.
+# thumb_curl: the same for the thumb chain.
+# axis: the bend axis in each finger bone's own frame.
+# trusted: clips whose own finger motion is kept on both hands.
+[fist]
+curl = [75.0, 90.0, 60.0]
+thumb_curl = [30.0, 35.0, 30.0]
+axis = [1.0, 0.0, 0.0]
+trusted = []

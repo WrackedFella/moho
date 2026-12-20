@@ -54,6 +54,34 @@ BONES = (
     ("calf_r", "thigh_r", (0.0, -0.42, 0.0)),
     ("foot_r", "calf_r", (0.0, -0.40, 0.0)),
 )
+
+# Each hand carries four fingers and a thumb of three box joints in a chain, identity at rest and
+# bent about +X, so the game's fist rule has finger bones to pose. The clips never move them.
+# Name, offset of the first joint from the hand (metres, the hand points down -Y).
+FINGER_JOINTS, FINGER_SEGMENT = 3, 0.03
+FINGERS = (
+    ("index", (0.0165, -0.12, 0.0)), ("middle", (0.0055, -0.12, 0.0)),
+    ("ring", (-0.0055, -0.12, 0.0)), ("pinky", (-0.0165, -0.12, 0.0)),
+    ("thumb", (0.03, -0.03, 0.0)),
+)
+
+
+def finger_bones():
+    """The finger joints of both hands, each after its parent: name, parent, offset."""
+    bones = []
+    for side, mirror in (("l", 1.0), ("r", -1.0)):
+        for finger, (x, y, z) in FINGERS:
+            parent = f"hand_{side}"
+            for depth in range(1, FINGER_JOINTS + 1):
+                name = f"digit_{finger}_{depth}_{side}"
+                bones.append((name, parent, (x * mirror, y, z) if depth == 1 else (0.0, -FINGER_SEGMENT, 0.0)))
+                parent = name
+    return tuple(bones)
+
+
+BONES = BONES + finger_bones()
+FINGER_BOXES = {name: ((0.0, -FINGER_SEGMENT / 2, 0.0), (0.01, FINGER_SEGMENT, 0.01), "skin")
+                for name, _, _ in finger_bones()}
 INDEX = {name: i for i, (name, _, _) in enumerate(BONES)}
 PARENT = {name: parent for name, parent, _ in BONES}
 OFFSET = {name: offset for name, _, offset in BONES}
@@ -334,7 +362,7 @@ LOOPING = {"idle", "walk", "run", "crouch_idle", "crouch_walk", "prone_idle", "c
 def bone_geometry(skip=()):
     """One primitive per material, each box skinned to its bone, in bind (model) space."""
     parts = {}
-    for name, (centre, size, material) in BOXES.items():
+    for name, (centre, size, material) in {**BOXES, **FINGER_BOXES}.items():
         if name in skip:
             continue
         geo = parts.setdefault(material, Geometry())

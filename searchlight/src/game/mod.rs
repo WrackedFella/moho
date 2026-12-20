@@ -81,6 +81,8 @@ mod window;
 #[cfg(test)]
 mod read_checks;
 #[cfg(test)]
+mod staging_tests;
+#[cfg(test)]
 mod test_fixtures;
 #[cfg(test)]
 mod tests;

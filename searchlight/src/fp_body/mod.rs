@@ -10,6 +10,9 @@ mod bob_tests;
 #[cfg(test)]
 mod bore_tests;
 mod checks;
+mod fist;
+#[cfg(test)]
+mod fist_tests;
 #[cfg(test)]
 mod gait_tests;
 #[cfg(test)]
@@ -33,6 +36,9 @@ pub use checks::{
     BORE_TOLERANCE_DEGREES, BobFault, BobRun, BoreFault, GRIP_TOLERANCE, MUZZLE_SWAY, bob_check,
     bore_check,
 };
+
+pub use fist::{FingerBones, Fist, finger_bones};
+pub(crate) use fist::{lay_fists, playing_clips};
 
 use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, reload_clip};
 
@@ -270,7 +276,23 @@ pub fn frame_pose(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> FramePose {
-    let nodes = drawn_nodes(model, animator, drawn, held, lean);
+    frame_pose_with(model, animator, drawn, held, lean, &Fist::off())
+}
+
+/// [`frame_pose`] with `fist` laid over the hands' fingers.
+///
+/// # Panics
+/// When `model` lacks `pelvis`, `spine_01` or `head`; [`crate::body::check`] refuses such a body.
+#[must_use]
+pub fn frame_pose_with(
+    model: &Model,
+    animator: &Animator,
+    drawn: &Drawn,
+    held: &HeldBodyTuning,
+    lean: &LeanTuning,
+    fist: &Fist,
+) -> FramePose {
+    let nodes = drawn_nodes_with(model, animator, drawn, held, lean, fist);
     let standing =
         Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
     let head = standing.transform_point3(nodes[bone(model, Bone::Head)].translation.into());
@@ -292,11 +314,27 @@ pub(crate) fn drawn_nodes(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> Vec<Affine3A> {
+    drawn_nodes_with(model, animator, drawn, held, lean, &Fist::off())
+}
+
+/// [`drawn_nodes`] with `fist` laid over the hands' fingers after the lean.
+///
+/// # Panics
+/// When `model` lacks `pelvis`, `spine_01` or `head`.
+pub(crate) fn drawn_nodes_with(
+    model: &Model,
+    animator: &Animator,
+    drawn: &Drawn,
+    held: &HeldBodyTuning,
+    lean: &LeanTuning,
+    fist: &Fist,
+) -> Vec<Affine3A> {
     let mut pitched = animator.clone();
     pitched.set_aim_pitch(body_pitch(drawn.pitch, held));
     let mut nodes = pitched.pose(model).nodes().to_vec();
     let head = bone(model, Bone::Head);
     lay_lean(model, &mut nodes, head, drawn.lean, lean);
+    lay_fists(model, &mut nodes, fist, &playing_clips(model, animator));
     nodes
 }
 
