@@ -2,7 +2,7 @@
 
 **Source:** `moho_core/src/content.rs`, `searchlight_rules/src/item.rs`, `searchlight_rules/src/kit.rs`,
 `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight/src/kit.rs`,
-`searchlight/src/player.rs`, `searchlight/src/tuning.rs`, `searchlight/content/`.
+`searchlight/src/player.rs`, `searchlight/src/tuning/`, `searchlight/content/`.
 
 Tunable game numbers live in definition files, not in code. `moho_core::content` loads
 them; each game line owns the types they deserialize into.
