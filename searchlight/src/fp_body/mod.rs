@@ -307,6 +307,7 @@ pub fn frame_pose_with(
 ///
 /// # Panics
 /// When `model` lacks `pelvis`, `spine_01` or `head`.
+#[cfg(test)]
 pub(crate) fn drawn_nodes(
     model: &Model,
     animator: &Animator,

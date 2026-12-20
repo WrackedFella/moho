@@ -1,5 +1,7 @@
 //! staging
 
+use crate::fp_body::{Fist, drawn_nodes_with, frame_pose_with, lay_fists, playing_clips};
+
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
     FOV_DEGREES, Feedback, FramePose, GrabOffset, HeldModels, HitVolume, InstanceGpu, LeanTuning,
@@ -7,9 +9,9 @@ use super::{
     Quat, ReflectivePlane, ReflectivePlaneId, RenderMaterial, Renderable, RendererBackend,
     SHIPPED_BODY, Scene, SearchlightCommand, SearchlightGame, SearchlightSim, Stage, SurfaceTag,
     TICK_HZ, TextureId, UiShell, UiVertex, Vec3, ViewCamera, WorldMesh, WorldMeshId, WorldMeshes,
-    box_mesh, console_commands, drawn_nodes, dummy_at, dummy_hit_volumes_of, first_person_view,
-    frame_pose, hud, impact_style, lean_offset, look_to_turn, magazine_place, magazine_transform,
-    rifle_transform, rolled_view_matrix, scale_look, standing_floor,
+    box_mesh, console_commands, dummy_at, dummy_hit_volumes_of, first_person_view, hud,
+    impact_style, lean_offset, look_to_turn, magazine_place, magazine_transform, rifle_transform,
+    rolled_view_matrix, scale_look, standing_floor,
 };
 
 /// Ticks a struck dummy segment stays lit.
@@ -243,16 +245,25 @@ impl StagedModel {
 }
 
 impl HeldStage {
-    /// Places the full body standing at `root` in `pose`, skinned meshes with their palette,
-    /// and the rifle on its hand with the magazine in it, both in `flash` when it is set.
+    /// Places the full body standing at `root` in `animator`'s pose with the fist laid over its
+    /// hands, skinned meshes with their palette, and the rifle on its hand with the magazine in
+    /// it, both in `flash` when it is set.
     fn place_enemy(
         &mut self,
         world: &mut WorldMeshes,
         root: Affine3A,
-        pose: &moho_level::anim::Pose,
+        animator: &moho_level::anim::Animator,
         flash: Option<u32>,
     ) {
-        let frame = FramePose::standing(root, pose);
+        let model = &self.enemy_body.model;
+        let mut nodes = animator.pose(model).nodes().to_vec();
+        lay_fists(
+            model,
+            &mut nodes,
+            &self.fist,
+            &playing_clips(model, animator),
+        );
+        let frame = FramePose::from_nodes(root, nodes);
         place_skinned_body(&self.enemy_body, &frame, &mut self.palette, world);
         self.place_rifle_and_magazine(&self.enemy_body.model, &frame, world, flash);
     }
@@ -390,6 +401,8 @@ pub(super) struct HeldStage {
     observer_grab: GrabOffset,
     /// The body's joint palette, refilled each frame.
     palette: Vec<Affine3A>,
+    /// The fist laid over the hands of every body drawn.
+    fist: Fist,
 }
 
 impl Stage {
@@ -431,6 +444,7 @@ impl Stage {
             cursor_captured: false,
             outlines_placed: false,
             held: None,
+            fist: None,
             #[cfg(test)]
             cursor_captures: 0,
         }
@@ -438,7 +452,13 @@ impl Stage {
 
     /// Uploads every mesh and base-colour image of the player's body, the rifle and the
     /// magazine, skinned meshes with their skins, to be placed each frame.
-    fn add_held_body(&mut self, held: HeldModels, grab: GrabOffset, observer_grab: GrabOffset) {
+    fn add_held_body(
+        &mut self,
+        held: HeldModels,
+        grab: GrabOffset,
+        observer_grab: GrabOffset,
+        fist: Fist,
+    ) {
         let models = held.clone();
         let observer_models = HeldModels {
             body: Arc::clone(&held.full_body),
@@ -462,6 +482,7 @@ impl Stage {
             observer_models,
             observer_grab,
             palette: Vec::new(),
+            fist,
         });
     }
 
@@ -534,12 +555,13 @@ impl Stage {
     /// body or a sim posing one.
     pub(super) fn held_pose(&self, sim: &SearchlightSim, drawn: &Drawn) -> Option<FramePose> {
         let (held, animator) = (self.held.as_ref()?, sim.player_animator()?);
-        Some(frame_pose(
+        Some(frame_pose_with(
             &held.body.model,
             animator,
             drawn,
             sim.held_body_tuning(),
             &sim.lean_view_tuning(),
+            &held.fist,
         ))
     }
 
@@ -560,12 +582,13 @@ impl Stage {
         let (Some(held), Some(animator)) = (&mut self.held, sim.player_animator()) else {
             return;
         };
-        let nodes = drawn_nodes(
+        let nodes = drawn_nodes_with(
             &held.enemy_body.model,
             animator,
             drawn,
             sim.held_body_tuning(),
             &sim.lean_view_tuning(),
+            &held.fist,
         );
         let root =
             Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
@@ -705,8 +728,7 @@ impl Stage {
             };
             let floor = standing_floor(sim.character_body(), state.position);
             let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
-            let pose = animator.pose(&held.enemy_body.model);
-            held.place_enemy(self.scene.world_meshes_mut(), root, &pose, flash);
+            held.place_enemy(self.scene.world_meshes_mut(), root, animator, flash);
         }
     }
 
@@ -722,8 +744,7 @@ impl Stage {
             };
             let root =
                 Affine3A::from_rotation_translation(Quat::from_rotation_y(body.yaw), body.point);
-            let pose = animator.pose(&held.enemy_body.model);
-            held.place_enemy(self.scene.world_meshes_mut(), root, &pose, None);
+            held.place_enemy(self.scene.world_meshes_mut(), root, animator, None);
         }
     }
 
@@ -816,7 +837,8 @@ fn draw_scene(
 
 impl SearchlightGame {
     /// Draws the player's body holding the rifle from `held`. The sim's mode needs the same body
-    /// ([`ArenaMode::with_player_body`]) for the pose to exist.
+    /// ([`ArenaMode::with_player_body`]) for the pose to exist. The hands keep the clips' fingers
+    /// unless [`Self::with_fist`] was called first.
     #[must_use]
     ///
     /// # Panics
@@ -832,7 +854,16 @@ impl SearchlightGame {
             ..held.clone()
         })
         .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
-        self.stage.add_held_body(held, grab, observer_grab);
+        let fist = self.stage.fist.take().unwrap_or_else(Fist::off);
+        self.stage.add_held_body(held, grab, observer_grab, fist);
+        self
+    }
+
+    /// Draws the hands of every body [`Self::with_held_body`] stages with `fist`. Call it before
+    /// `with_held_body`; without it the bodies are drawn with [`Fist::off`], no fist.
+    #[must_use]
+    pub fn with_fist(mut self, fist: Fist) -> Self {
+        self.stage.fist = Some(fist);
         self
     }
 

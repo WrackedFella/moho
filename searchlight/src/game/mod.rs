@@ -42,8 +42,8 @@ use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
 use crate::fp_body::{
-    Drawn, FramePose, GrabOffset, HeldModels, drawn_nodes, frame_pose, magazine_place,
-    magazine_transform, rifle_transform, view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, magazine_place, magazine_transform, rifle_transform,
+    view_forward,
 };
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
@@ -143,6 +143,9 @@ struct Stage {
     outlines_placed: bool,
     /// The player's body holding the rifle, when the game draws one.
     held: Option<HeldStage>,
+    /// The fist the held body is drawn with, when [`SearchlightGame::with_fist`] gave one before
+    /// the body is staged.
+    fist: Option<crate::fp_body::Fist>,
     /// Times the cursor was captured, windowed or not, so tests can see it.
     #[cfg(test)]
     cursor_captures: u32,

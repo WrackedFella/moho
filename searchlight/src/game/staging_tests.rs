@@ -38,8 +38,9 @@ fn an_enemy_body_draws_fists_like_the_player_body() {
         crate::test_support::measured_gaits(&models.full_body),
     );
     let (bindings, _) = ActionBindings::load(&BTreeMap::new());
-    let mut game =
-        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models.clone());
+    let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
+        .with_fist(fist.clone())
+        .with_held_body(models.clone());
     game.mode
         .sim_mut()
         .spawn_enemy(0, Grade::default())

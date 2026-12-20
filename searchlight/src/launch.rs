@@ -119,6 +119,18 @@ pub fn load_start_kit_with_gives(
     )?)
 }
 
+/// The hands' fist from `fist.toml` of the content folder `content` and the mods after it.
+///
+/// # Errors
+/// The content failure naming the file: a missing or malformed `fist.toml`.
+pub fn load_fist(
+    content: &Path,
+    mods: &[String],
+) -> Result<crate::fp_body::Fist, Box<dyn StdError>> {
+    let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
+    Ok(crate::fp_body::Fist::load(&roots)?)
+}
+
 /// The player's body, the rifle and its magazine, each from the highest asset folder holding it,
 /// loaded once. The body is checked against `eye_height` as [`crate::body::check`] does, and the
 /// stride speeds it measured come back with the models.

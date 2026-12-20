@@ -518,3 +518,15 @@ fn a_fist_file_with_a_missing_joint_depth_is_refused_naming_it() {
         "the error names the file: {curl_error}"
     );
 }
+
+#[test]
+fn the_launch_loads_the_shipped_fist_and_refuses_a_content_folder_without_one() {
+    let empty = tempfile::tempdir().expect("temp folder");
+
+    let loaded = crate::launch::load_fist(&content_root(), &[]).expect("the shipped fist loads");
+    let refused = crate::launch::load_fist(empty.path(), &[]).expect_err("no fist.toml");
+
+    assert_eq!(loaded, shipped_fist());
+    assert_ne!(loaded, Fist::off());
+    assert!(refused.to_string().contains("fist.toml"), "{refused}");
+}
