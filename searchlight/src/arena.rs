@@ -1634,15 +1634,15 @@ mod tests {
     }
 
     fn assert_plane(plane: &ReflectivePlane, origin: Vec3, normal: Vec3, up: Vec3, half: [f32; 2]) {
-        assert_eq!(plane.kind, ReflectiveKind::Mirror);
-        assert_close(plane.origin, origin, "origin");
-        assert_close(plane.normal, normal, "normal");
-        assert_close(plane.up, up, "up");
+        assert_eq!(plane.kind(), ReflectiveKind::Mirror);
+        assert_close(plane.origin(), origin, "origin");
+        assert_close(plane.normal(), normal, "normal");
+        assert_close(plane.up(), up, "up");
         assert!(
-            (plane.half_extents[0] - half[0]).abs() < 1e-5
-                && (plane.half_extents[1] - half[1]).abs() < 1e-5,
+            (plane.half_extents()[0] - half[0]).abs() < 1e-5
+                && (plane.half_extents()[1] - half[1]).abs() < 1e-5,
             "half extents {:?} are not {half:?}",
-            plane.half_extents
+            plane.half_extents()
         );
     }
 
@@ -1774,21 +1774,21 @@ mod tests {
             Vec3::Y,
             [2.5, 1.5],
         );
-        let to_player = arena.player_spawn - mirror.origin;
+        let to_player = arena.player_spawn - mirror.origin();
         assert!(
-            mirror.normal.dot(to_player) > 0.0,
+            mirror.normal().dot(to_player) > 0.0,
             "the mirror faces the player spawn"
         );
         let world = arena.physics_world();
         let behind = |at: Vec3| {
             world.cast_ray(&RayQuery {
                 origin: at,
-                direction: -mirror.normal,
+                direction: -mirror.normal(),
                 max_distance: 1.0,
                 ignore: None,
             })
         };
-        for (what, at) in std::iter::once(("centre", mirror.origin))
+        for (what, at) in std::iter::once(("centre", mirror.origin()))
             .chain(mirror.corners().into_iter().map(|c| ("corner", c)))
         {
             let hit = behind(at).unwrap_or_else(|| panic!("{what} {at:?}: no wall behind"));

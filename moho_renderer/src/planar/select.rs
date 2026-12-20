@@ -25,10 +25,10 @@ pub(crate) fn select_planes(
     let mut candidates: Vec<(f32, usize)> = planes
         .iter()
         .enumerate()
-        .filter(|(_, plane)| matches!(plane.kind, ReflectiveKind::Mirror))
-        .filter(|(_, plane)| plane.normal.dot(eye - plane.origin) > 0.0)
+        .filter(|(_, plane)| matches!(plane.kind(), ReflectiveKind::Mirror))
+        .filter(|(_, plane)| plane.normal().dot(eye - plane.origin()) > 0.0)
         .filter(|(_, plane)| !outside_frustum(&plane.corners(), view_proj))
-        .map(|(index, plane)| (plane.origin.distance_squared(eye), index))
+        .map(|(index, plane)| (plane.origin().distance_squared(eye), index))
         .collect();
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
     candidates
@@ -73,13 +73,14 @@ mod tests {
     /// A wall mirror `distance` metres ahead of the camera (on its -z side) and `x` to the
     /// right, facing `normal` (+z faces the camera).
     fn wall(x: f32, distance: f32, normal: Vec3, half_extents: [f32; 2]) -> ReflectivePlane {
-        ReflectivePlane {
-            kind: ReflectiveKind::Mirror,
-            origin: Vec3::new(x, 1.7, -distance),
+        ReflectivePlane::new(
+            ReflectiveKind::Mirror,
+            Vec3::new(x, 1.7, -distance),
             normal,
-            up: Vec3::Y,
+            Vec3::Y,
             half_extents,
-        }
+        )
+        .expect("a valid test plane")
     }
 
     fn facing_camera(x: f32, distance: f32) -> ReflectivePlane {
@@ -104,13 +105,14 @@ mod tests {
 
     #[test]
     fn a_plane_edge_on_to_the_camera_is_skipped() {
-        let sideways = ReflectivePlane {
-            kind: ReflectiveKind::Mirror,
-            origin: Vec3::new(0.0, 1.7, -10.0),
-            normal: Vec3::X,
-            up: Vec3::Y,
-            half_extents: [1.0, 1.0],
-        };
+        let sideways = ReflectivePlane::new(
+            ReflectiveKind::Mirror,
+            Vec3::new(0.0, 1.7, -10.0),
+            Vec3::X,
+            Vec3::Y,
+            [1.0, 1.0],
+        )
+        .expect("a valid test plane");
         let planes = [sideways, facing_camera(0.0, 12.0)];
 
         let selected = select(&planes, MirrorQuality::Full);
@@ -128,10 +130,14 @@ mod tests {
             facing_camera(500.0, 10.0),
             facing_camera(0.0, 10.0),
             wall(0.0, -10.0, Vec3::NEG_Z, [1.0, 1.0]),
-            ReflectivePlane {
-                origin: Vec3::new(0.0, 300.0, -10.0),
-                ..facing_camera(0.0, 10.0)
-            },
+            ReflectivePlane::new(
+                ReflectiveKind::Mirror,
+                Vec3::new(0.0, 300.0, -10.0),
+                Vec3::Z,
+                Vec3::Y,
+                [1.0, 1.0],
+            )
+            .expect("a valid test plane"),
         ];
 
         let selected = select(&planes, MirrorQuality::Full);
@@ -198,7 +204,7 @@ mod tests {
     fn a_plane_facing_the_camera_but_wholly_behind_it_is_skipped() {
         let behind = wall(0.0, -10.0, Vec3::NEG_Z, [1.0, 1.0]);
         assert!(
-            behind.normal.dot(EYE - behind.origin) > 0.0,
+            behind.normal().dot(EYE - behind.origin()) > 0.0,
             "the plane's normal faces the eye"
         );
         let planes = [behind, facing_camera(0.0, 10.0)];

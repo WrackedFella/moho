@@ -133,6 +133,9 @@ impl RendererBackend for MockRenderer {
     ) -> Result<(), moho_renderer::FrameError> {
         Ok(())
     }
+    fn set_mirror_quality(&mut self, _quality: u8) {
+        self.frame_log.push("mirror_quality");
+    }
     fn enqueue_reflective_planes(&mut self, planes: &[ReflectivePlane]) {
         self.frame_log.push("planes");
         self.planes.push(planes.to_vec());
@@ -589,13 +592,14 @@ fn interleaved_shadow_only_placements_enqueue_per_id_in_id_then_call_order() {
 }
 
 fn mirror_at(x: f32) -> ReflectivePlane {
-    ReflectivePlane {
-        kind: ReflectiveKind::Mirror,
-        origin: Vec3::new(x, 1.0, -5.0),
-        normal: Vec3::Z,
-        up: Vec3::Y,
-        half_extents: [1.0, 1.0],
-    }
+    ReflectivePlane::new(
+        ReflectiveKind::Mirror,
+        Vec3::new(x, 1.0, -5.0),
+        Vec3::Z,
+        Vec3::Y,
+        [1.0, 1.0],
+    )
+    .expect("a valid test plane")
 }
 
 #[test]
@@ -627,7 +631,7 @@ fn reflective_planes_are_enqueued_before_submit() {
     let xs: Vec<Vec<f32>> = mock
         .planes
         .iter()
-        .map(|frame| frame.iter().map(|p| p.origin.x).collect())
+        .map(|frame| frame.iter().map(|p| p.origin().x).collect())
         .collect();
     assert_eq!(
         xs,

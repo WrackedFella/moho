@@ -1100,29 +1100,27 @@ impl Stage {
         self.shell.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Declares `mirrors` to the scene as reflective planes, the `i`th under id `i`.
-    fn add_mirrors(&mut self, mirrors: &[ReflectivePlane]) {
-        for (index, mirror) in mirrors.iter().enumerate() {
-            self.scene
-                .reflective_planes_mut()
-                .upsert(ReflectivePlaneId(index as u64), *mirror);
-        }
-    }
-
     fn add_arena(&mut self, meshes: Vec<WorldMesh>, dummy_spawns: &[Vec3]) {
-        self.add_named_arena(meshes, &[], dummy_spawns);
+        self.add_named_arena(meshes, &[], dummy_spawns, &[]);
     }
 
     /// Draws `meshes` as the arena, the one named `floor` in the glossy [`Paint::ArenaFloor`],
     /// those named `mark` in [`Paint::ArenaMark`], those named `mark_run` in
     /// [`Paint::ArenaMarkRun`] and the rest, or any past the end of `material_names`, in
-    /// [`Paint::Arena`].
+    /// [`Paint::Arena`]. Declares `mirrors` to the scene as reflective planes, the `i`th
+    /// under id `i`.
     fn add_named_arena(
         &mut self,
         meshes: Vec<WorldMesh>,
         material_names: &[Option<String>],
         dummy_spawns: &[Vec3],
+        mirrors: &[ReflectivePlane],
     ) {
+        for (index, mirror) in mirrors.iter().enumerate() {
+            self.scene
+                .reflective_planes_mut()
+                .upsert(ReflectivePlaneId(index as u64), *mirror);
+        }
         let arena_material = self.scene.material_table.find_or_push(&Paint::Arena);
         let floor_material = self.scene.material_table.find_or_push(&Paint::ArenaFloor);
         let mark_material = self.scene.material_table.find_or_push(&Paint::ArenaMark);
@@ -2446,24 +2444,19 @@ impl SearchlightGame {
     }
 
     /// Like [`Self::with_arena`], with `material_names` (one per mesh) choosing each mesh's
-    /// paint: meshes named `floor` draw glossy.
+    /// paint: meshes named `floor` draw glossy. `mirrors` are declared to the scene, the `i`th
+    /// under plane id `i`.
     #[must_use]
     pub fn with_named_arena(
         mut self,
         meshes: Vec<WorldMesh>,
         material_names: &[Option<String>],
         dummy_spawns: &[Vec3],
+        mirrors: &[ReflectivePlane],
     ) -> Self {
         self.stage.body = *self.mode.sim().character_body();
         self.stage
-            .add_named_arena(meshes, material_names, dummy_spawns);
-        self
-    }
-
-    /// Declares `mirrors` to the scene, the `i`th under plane id `i`.
-    #[must_use]
-    pub fn with_mirrors(mut self, mirrors: &[ReflectivePlane]) -> Self {
-        self.stage.add_mirrors(mirrors);
+            .add_named_arena(meshes, material_names, dummy_spawns, mirrors);
         self
     }
 
@@ -16093,7 +16086,7 @@ mod mutation_tests {
             Some("mark".to_owned()),
             Some("wall".to_owned()),
         ];
-        stage.add_named_arena(meshes, &names, &[]);
+        stage.add_named_arena(meshes, &names, &[], &[]);
         let mut renderer = FakeRenderer::default();
 
         draw_once(&mut stage, &mut renderer);
@@ -16115,7 +16108,7 @@ mod mutation_tests {
             box_mesh(Vec3::new(5.0, 0.0, 0.0), Vec3::ONE),
         ];
         let names = [Some("mark_run".to_owned()), Some("mark".to_owned())];
-        stage.add_named_arena(meshes, &names, &[]);
+        stage.add_named_arena(meshes, &names, &[], &[]);
         let mut renderer = FakeRenderer::default();
 
         draw_once(&mut stage, &mut renderer);
@@ -16582,6 +16575,7 @@ mod enemy_and_hud_tests {
             ],
             &[Some("floor".to_owned()), Some("wall".to_owned())],
             &[],
+            &[],
         );
         let mut renderer = RecordingRenderer::default();
 
@@ -16659,6 +16653,7 @@ mod enemy_and_hud_tests {
                 arena.meshes.clone(),
                 &arena.material_names,
                 &arena.dummy_spawns,
+                &arena.mirrors,
             )
             .with_controls(arena.controls.iter().map(|control| control.mesh.clone()));
         for marker in 0..enemies {
