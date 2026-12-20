@@ -15,7 +15,8 @@
 # are matched to the head by commit id, so a push makes the earlier verdict stale and the
 # status `pending` again. Only a verdict from `reviewers` (the identities pr-review.yml posts
 # with) counts, as in pr-review.yml: the repository is public. A person overrides with the
-# `review-waived` label or an approving review from an owner, member or collaborator.
+# `review-waived` label or an approving review from an owner, member or collaborator on the
+# head. A bot verdict that a person dismisses still counts; those two are the overrides.
 #
 # `report` reads GH_REPO, REVIEWERS (JSON array, default the three bots pr-review.yml posts
 # with) and PR_REVIEW_ENABLED, and posts as GH_TOKEN (needs `statuses: write`).

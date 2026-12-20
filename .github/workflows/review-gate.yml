@@ -7,10 +7,16 @@ name: Review gate
 # item, docs or config only), and `failure` for a reject. A push makes the old verdict stale.
 # pr-review.yml also reports it right after posting its review, before its Merge step.
 #
-# It runs on `pull_request_target` so a PR can neither skip nor edit it, and checks out only
-# the default branch, never the PR head.
+# It runs on `pull_request`, not `pull_request_target`: GitHub's default policy for public
+# repositories refuses `pull_request_target` runs (`startup_failure`, no job starts), and
+# allowing it would need a repository policy per workflow. A same-repository PR gets a token
+# that can write statuses; a fork PR's is read-only, so it has no status and a person merges
+# it. The workflow file is the PR's own copy, but the script is checked out from the default
+# branch, and a PR that edits `.github/` is exempt from review and never agent-merged.
+# Overrides: the `review-waived` label, or an approving review from an owner, member or
+# collaborator on the head. A bot review that a person dismisses still counts.
 on:
-  pull_request_target:
+  pull_request:
     branches: [dev]
     types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, labeled, unlabeled]
   pull_request_review:
