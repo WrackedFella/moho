@@ -5,8 +5,8 @@ use std::fmt;
 
 use glam::{Affine3A, Quat, Vec3};
 use moho_core::content::{ContentError, ContentRoots, load_kind};
-use moho_level::Model;
 use moho_level::anim::Animator;
+use moho_level::{Model, ModelNode};
 use serde::{Deserialize, Deserializer, de::Error as _};
 
 /// The id of the fist's table in `fist.toml`.
@@ -23,6 +23,9 @@ pub struct Fist {
     pub axis: Vec3,
     /// Clips whose own finger motion is kept, on both hands.
     pub trusted: Vec<String>,
+    /// Whether the fist applies at all: true of every loaded fist, even one with no curl, false
+    /// of [`Fist::off`].
+    pub enabled: bool,
 }
 
 /// `fist.toml`'s table as written.
@@ -65,6 +68,7 @@ impl Fist {
             thumb_curl: [0.0; 3],
             axis: Vec3::X,
             trusted: Vec::new(),
+            enabled: false,
         }
     }
 
@@ -81,6 +85,7 @@ impl Fist {
             thumb_curl: def.thumb_curl,
             axis: Vec3::from(def.axis),
             trusted: def.trusted.clone(),
+            enabled: true,
         })
     }
 }
@@ -122,32 +127,45 @@ struct Under {
     moves: bool,
 }
 
-fn is_point(model: &Model, node: usize) -> bool {
-    model.nodes()[node]
-        .name
+fn is_point(node: &ModelNode) -> bool {
+    node.name
         .as_deref()
         .is_some_and(|name| name.starts_with("hold_"))
 }
 
-/// What each node of `model` is under its hands, found by structure: the children of `hand_l` and
+/// The indices of `nodes` with every node after its parent, whatever order the array is in.
+fn parents_first(nodes: &[ModelNode]) -> Vec<usize> {
+    let depth = |start: usize| {
+        let mut depth = 0;
+        let mut at = nodes[start].parent;
+        while let Some(parent) = at.filter(|_| depth < nodes.len()) {
+            depth += 1;
+            at = nodes[parent].parent;
+        }
+        depth
+    };
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_by_cached_key(|&index| depth(index));
+    order
+}
+
+/// What each of `nodes` is under its hands, found by structure: the children of `hand_l` and
 /// `hand_r` that are not named points are finger bones, and so are their descendants; a named
 /// point is moved only when it hangs from a finger bone.
-fn under_hands(model: &Model) -> Vec<Option<Under>> {
+fn under_hands(nodes: &[ModelNode]) -> Vec<Option<Under>> {
     let hands = [("hand_l", true), ("hand_r", false)].map(|(name, left)| {
         (
-            model
-                .nodes()
-                .iter()
-                .position(|n| n.name.as_deref() == Some(name)),
+            nodes.iter().position(|n| n.name.as_deref() == Some(name)),
             left,
         )
     });
-    let mut under: Vec<Option<Under>> = vec![None; model.nodes().len()];
-    for (index, node) in model.nodes().iter().enumerate() {
+    let mut under: Vec<Option<Under>> = vec![None; nodes.len()];
+    for index in parents_first(nodes) {
+        let node = &nodes[index];
         let Some(parent) = node.parent else {
             continue;
         };
-        let point = is_point(model, index);
+        let point = is_point(node);
         let thumb_named = node
             .name
             .as_deref()
@@ -177,8 +195,13 @@ fn under_hands(model: &Model) -> Vec<Option<Under>> {
 /// The finger bones of `model`: per hand, its descendants that are not named points (`hold_*`).
 #[must_use]
 pub fn finger_bones(model: &Model) -> FingerBones {
+    finger_bones_of(model.nodes())
+}
+
+/// [`finger_bones`] over `nodes`, which may list a child before its parent.
+pub(super) fn finger_bones_of(nodes: &[ModelNode]) -> FingerBones {
     let mut bones = FingerBones::default();
-    for (index, under) in under_hands(model).into_iter().enumerate() {
+    for (index, under) in under_hands(nodes).into_iter().enumerate() {
         match under {
             Some(under) if under.finger && under.left => bones.left.push(index),
             Some(under) if under.finger => bones.right.push(index),
@@ -202,21 +225,27 @@ pub(crate) fn playing_clips<'m>(model: &'m Model, animator: &Animator) -> Vec<&'
 /// [`Fist::off`] and a trusted clip leave every node as it is; a hold point on a finger bone follows
 /// it rigidly, and the hands' own points never move.
 pub(crate) fn lay_fists(model: &Model, nodes: &mut [Affine3A], fist: &Fist, playing: &[&str]) {
-    if *fist == Fist::off()
+    if !fist.enabled
         || playing
             .iter()
             .any(|clip| fist.trusted.iter().any(|trusted| trusted == clip))
     {
         return;
     }
+    lay_over(model.nodes(), nodes, fist);
+}
+
+/// The fist laid over `posed`, the model-space transforms of `bones`, in any node order.
+pub(super) fn lay_over(bones: &[ModelNode], posed: &mut [Affine3A], fist: &Fist) {
     let axis = fist.axis.normalize_or(Vec3::X);
-    for (index, under) in under_hands(model).into_iter().enumerate() {
-        let Some(under) = under.filter(|under| under.moves) else {
+    let under = under_hands(bones);
+    for index in parents_first(bones) {
+        let Some(under) = under[index].filter(|under| under.moves) else {
             continue;
         };
-        let bone = &model.nodes()[index];
+        let bone = &bones[index];
         let parent = bone.parent.expect("a node under a hand has a parent");
-        nodes[index] = if under.finger {
+        posed[index] = if under.finger {
             let curls = if under.thumb {
                 fist.thumb_curl
             } else {
@@ -224,9 +253,9 @@ pub(crate) fn lay_fists(model: &Model, nodes: &mut [Affine3A], fist: &Fist, play
             };
             let curl = curls[(under.depth - 1).min(curls.len() - 1)];
             let turn = Quat::from_axis_angle(axis, curl.to_radians());
-            nodes[parent] * bone.local * Affine3A::from_quat(turn)
+            posed[parent] * bone.local * Affine3A::from_quat(turn)
         } else {
-            nodes[parent] * bone.local
+            posed[parent] * bone.local
         };
     }
 }

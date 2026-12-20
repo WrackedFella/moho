@@ -12,6 +12,8 @@ mod bore_tests;
 mod checks;
 mod fist;
 #[cfg(test)]
+mod fist_order_tests;
+#[cfg(test)]
 mod fist_tests;
 #[cfg(test)]
 mod gait_tests;
