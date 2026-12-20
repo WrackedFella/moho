@@ -32,6 +32,8 @@ mod movement;
 mod rounds;
 mod spawn;
 mod stance;
+#[cfg(test)]
+mod test_fixtures;
 mod weapon;
 
 use self::body::{PlayerBody, standing_or_crouching_only};
@@ -660,16 +662,13 @@ mod tests {
 
     use moho_physics::CharacterCommand;
 
+    use super::test_fixtures::*;
     use super::*;
     use crate::tag::SurfaceTag;
     use crate::test_support::{
         DT, arena_on, arena_with, arena_with_controls, flat_floor, foreign_mag, long_floor, mag,
         rifle_from, room, run_until_hit, run_until_settled, set_round_damage, test_config,
     };
-
-    fn rifle_with(rounds: u32) -> Firearm {
-        rifle_from(mag(30, rounds))
-    }
 
     fn part_of(volume: &HitVolume) -> BodyPart {
         match SurfaceTag::try_from(volume.tag).expect("a body volume carries a body tag") {
@@ -736,60 +735,11 @@ mod tests {
         }
     }
 
-    fn empty_rig(slots: u32) -> Rig {
-        Rig::new(
-            ItemId::new("test_rig"),
-            &crate::test_support::rig_spec(slots),
-        )
-    }
-
-    fn idle() -> SearchlightCommand {
-        SearchlightCommand::default()
-    }
-
-    fn pull() -> SearchlightCommand {
-        SearchlightCommand {
-            fire: true,
-            ..SearchlightCommand::default()
-        }
-    }
-
-    fn reload() -> SearchlightCommand {
-        SearchlightCommand {
-            reload: true,
-            ..SearchlightCommand::default()
-        }
-    }
-
     fn check() -> SearchlightCommand {
         SearchlightCommand {
             check: true,
             ..SearchlightCommand::default()
         }
-    }
-
-    fn arena_sim(rifle: Firearm, spares: Vec<Magazine>) -> SearchlightSim {
-        SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], test_config(rifle, spares))
-    }
-
-    /// Ticks once per command in `script`, draining feedback after each tick.
-    fn run(sim: &mut SearchlightSim, script: &[SearchlightCommand]) -> Vec<Vec<Feedback>> {
-        script
-            .iter()
-            .map(|command| {
-                sim.tick(command, DT);
-                sim.drain_feedback()
-            })
-            .collect()
-    }
-
-    fn fired_on(ticks: &[Vec<Feedback>]) -> Vec<usize> {
-        ticks
-            .iter()
-            .enumerate()
-            .filter(|(_, fb)| fb.contains(&Feedback::Fired))
-            .map(|(i, _)| i)
-            .collect()
     }
 
     #[test]
@@ -849,13 +799,6 @@ mod tests {
         }
     }
 
-    /// A sim over a flat floor with `boxes` as walls and `controls` as next-wave posts, the
-    /// player at the origin facing +Z and no enemies.
-    fn control_sim(boxes: &[(Vec3, Vec3)], controls: &[(Vec3, Vec3)]) -> SearchlightSim {
-        let arena = arena_with_controls(boxes, Vec3::ZERO, &[], &[], controls);
-        SearchlightSim::with_start(arena, test_config(rifle_with(30), vec![]), Start::Empty)
-    }
-
     /// Like [`control_sim`] with a dummy standing on `dummy`.
     fn control_sim_with_dummy(controls: &[(Vec3, Vec3)], dummy: Vec3) -> SearchlightSim {
         let arena = arena_with_controls(&[], Vec3::ZERO, &[], &[], controls);
@@ -866,28 +809,9 @@ mod tests {
         SearchlightSim::with_start(arena, test_config(rifle_with(30), vec![]), Start::Empty)
     }
 
-    /// A post 0.6 m wide and 2 m tall whose near face is `distance` m in front of the origin.
-    fn post_at(distance: f32) -> (Vec3, Vec3) {
-        (
-            Vec3::new(-0.3, 0.0, distance),
-            Vec3::new(0.3, 2.0, distance + 0.4),
-        )
-    }
-
     /// A post just behind the player at the origin.
     fn post_behind() -> (Vec3, Vec3) {
         (Vec3::new(-0.3, 0.0, -1.4), Vec3::new(0.3, 2.0, -1.0))
-    }
-
-    fn turning(yaw_delta: f32, pitch_delta: f32) -> SearchlightCommand {
-        SearchlightCommand {
-            movement: CharacterCommand {
-                yaw_delta,
-                pitch_delta,
-                ..CharacterCommand::default()
-            },
-            ..SearchlightCommand::default()
-        }
     }
 
     #[test]
@@ -1484,42 +1408,6 @@ mod tests {
     }
 
     use crate::test_support::world_with;
-
-    /// Ticks that settle any lean: twice the blend time.
-    const SETTLE_TICKS: usize = 30;
-
-    fn leaning(side: Option<LeanSide>) -> SearchlightCommand {
-        SearchlightCommand {
-            lean: side,
-            ..SearchlightCommand::default()
-        }
-    }
-
-    fn walking(side: Option<LeanSide>) -> SearchlightCommand {
-        SearchlightCommand {
-            movement: CharacterCommand {
-                forward: 1.0,
-                ..CharacterCommand::default()
-            },
-            lean: side,
-            ..SearchlightCommand::default()
-        }
-    }
-
-    fn hold(sim: &mut SearchlightSim, command: &SearchlightCommand, ticks: usize) {
-        for _ in 0..ticks {
-            sim.tick(command, DT);
-        }
-    }
-
-    fn standing_eye(sim: &SearchlightSim) -> Vec3 {
-        let player = sim.player();
-        player.eye_position()
-    }
-
-    fn open_sim() -> SearchlightSim {
-        arena_sim(rifle_with(5), vec![])
-    }
 
     #[test]
     fn max_speed_is_the_unleaned_walking_speed_even_while_leaning() {
@@ -2234,12 +2122,6 @@ mod tests {
         run_until_settled(sim, &shot)
     }
 
-    fn hit(feedback: &[Feedback]) -> bool {
-        feedback
-            .iter()
-            .any(|fb| matches!(fb, Feedback::Hit { target: 0, .. }))
-    }
-
     #[test]
     fn without_the_corner_the_same_upright_shot_hits_the_dummy() {
         let mut upright = corner_sim(false);
@@ -2482,25 +2364,6 @@ mod tests {
         }
     }
 
-    /// Ticks `sim` for `ticks` ticks holding `side` with god mode on, and returns all feedback.
-    fn run_leaning(
-        sim: &mut SearchlightSim,
-        side: Option<LeanSide>,
-        ticks: usize,
-    ) -> Vec<Feedback> {
-        let command = SearchlightCommand {
-            lean: side,
-            god_mode: true,
-            ..SearchlightCommand::default()
-        };
-        let mut feedback = Vec::new();
-        for _ in 0..ticks {
-            sim.tick(&command, DT);
-            feedback.extend(sim.drain_feedback());
-        }
-        feedback
-    }
-
     /// The player at the origin facing +Z behind a 3 m wall across z in [0.6, 0.9] whose corner
     /// edge is at x = -0.44 (the wall runs off toward +X), the lean already settled toward
     /// `side`, and then an enemy 8 m ahead and 3 m to the right, facing the player and
@@ -2525,23 +2388,6 @@ mod tests {
         config.enemy.patrol_speed = 0.0;
         config.enemy_aim_at = aim_at;
         SearchlightSim::with_start(arena, config, Start::Empty)
-    }
-
-    fn enemy_fired_count(feedback: &[Feedback]) -> usize {
-        feedback
-            .iter()
-            .filter(|fb| matches!(fb, Feedback::EnemyFired { .. }))
-            .count()
-    }
-
-    fn parts_hit(feedback: &[Feedback]) -> Vec<BodyPart> {
-        feedback
-            .iter()
-            .filter_map(|fb| match fb {
-                Feedback::PlayerHit { part, .. } => Some(*part),
-                _ => None,
-            })
-            .collect()
     }
 
     #[test]
@@ -3309,15 +3155,6 @@ mod tests {
         assert_eq!(leaned, Some(0), "the post hides the leaned eye");
     }
 
-    /// The hit volume of dummy 0's `part`, in the body frame.
-    fn dummy_volume(part: BodyPart) -> HitVolume {
-        let tag = SurfaceTag::Part { target: 0, part };
-        dummy_hit_volumes(0)
-            .into_iter()
-            .find(|v| v.tag == tag.into())
-            .expect("a volume per part")
-    }
-
     /// A config whose only round flies with `ballistics`.
     fn with_ball(ballistics: Ballistics) -> SimConfig {
         let mut config = test_config(rifle_with(30), vec![]);
@@ -3329,34 +3166,6 @@ mod tests {
             },
         )]);
         config
-    }
-
-    /// A sim on a long floor, the player at the origin facing +Z and one dummy `distance`
-    /// metres ahead; the player's eye is level with the centre of the dummy's `part`.
-    fn dummy_ahead(distance: f32, part: BodyPart, mut config: SimConfig) -> SearchlightSim {
-        crate::test_support::set_eye_above_centre(&mut config, dummy_volume(part).offset.y);
-        SearchlightSim::new(
-            long_floor(),
-            Vec3::ZERO,
-            &[Vec3::new(0.0, 0.0, distance)],
-            config,
-        )
-    }
-
-    /// Ticks `ticks` times, `first` on the first and nothing pressed after, with `first`'s host
-    /// levels on every tick; returns each tick's feedback.
-    fn fire_and_wait(
-        sim: &mut SearchlightSim,
-        first: SearchlightCommand,
-        ticks: usize,
-    ) -> Vec<Vec<Feedback>> {
-        let rest = SearchlightCommand {
-            fire: false,
-            ..first
-        };
-        let mut script = vec![first];
-        script.extend(std::iter::repeat_n(rest, ticks - 1));
-        run(sim, &script)
     }
 
     /// Every hit in `ticks`: its tick, part and point.
@@ -3457,15 +3266,6 @@ mod tests {
         fire_and_wait(&mut sim, fire, 60);
 
         sim.dummy_body(0).expect("dummy 0 exists").health()
-    }
-
-    /// A pull with the gravity of rounds off, so a round arrives at the speed it left at.
-    fn pull_without_gravity() -> SearchlightCommand {
-        SearchlightCommand {
-            fire: true,
-            round_gravity: GravityScale::new(0.0).expect("a valid scale"),
-            ..idle()
-        }
     }
 
     #[test]
@@ -4543,135 +4343,7 @@ mod tests {
     use crate::mode::ArenaMode;
     use crate::test_support::{SEARCH_TICKS, wave_tuning};
 
-    /// Where the enemy of a loot sim stands, and so lies once dead: 1.5 m ahead of the player.
-    const BODY_AT: Vec3 = Vec3::new(0.0, 0.0, 1.5);
-
-    fn two_magazines() -> Remains {
-        Remains {
-            carried: vec![Item::Magazine(mag(30, 30)), Item::Magazine(mag(30, 30))],
-            ..Remains::default()
-        }
-    }
-
-    fn rag() -> Item {
-        Item::Other(ItemId::new("rag"))
-    }
-
-    /// Tuning where enemies stay put and see nothing, and each leaves `remains`.
-    fn loot_config(remains: Remains) -> SimConfig {
-        let mut config = test_config(rifle_with(30), vec![]);
-        config.enemy.sight_range = 0.5;
-        config.enemy.patrol_speed = 0.0;
-        config.enemy_remains = remains;
-        config
-    }
-
-    fn loot_arena(boxes: &[(Vec3, Vec3)]) -> Arc<Arena> {
-        arena_with(boxes, Vec3::ZERO, &[BODY_AT], &[Vec3::new(0.0, 0.0, 10.0)])
-    }
-
-    /// A sim with its one enemy standing 1.5 m ahead of the player, who faces +Z.
-    fn loot_sim(config: SimConfig, boxes: &[(Vec3, Vec3)]) -> SearchlightSim {
-        let mut sim = SearchlightSim::start(loot_arena(boxes), config);
-        sim.tick(&idle(), DT);
-        sim.drain_feedback();
-        sim
-    }
-
-    /// Like [`loot_sim`], with the enemy dead and its body lying where it stood.
-    fn sim_with_a_body(config: SimConfig, boxes: &[(Vec3, Vec3)]) -> SearchlightSim {
-        let mut sim = loot_sim(config, boxes);
-        sim.kill_enemy(0);
-        sim.tick(&idle(), DT);
-        sim.drain_feedback();
-        sim
-    }
-
-    /// Tilts the view down so the use ray passes 0.3 m over the body's floor point.
-    fn look_down_at_the_body(sim: &mut SearchlightSim) {
-        let pitch = (sim.eye_height() - 0.3).atan2(BODY_AT.z);
-        sim.tick(&turning(0.0, -pitch), DT);
-        sim.drain_feedback();
-    }
-
-    fn using() -> SearchlightCommand {
-        SearchlightCommand {
-            use_pressed: true,
-            ..SearchlightCommand::default()
-        }
-    }
-
-    fn asking(command: InventoryCommand) -> SearchlightCommand {
-        SearchlightCommand {
-            inventory: Some(command),
-            ..SearchlightCommand::default()
-        }
-    }
-
-    fn taking_the_first_item() -> SearchlightCommand {
-        asking(InventoryCommand::Move {
-            from: Source::BodyCarried(0),
-            to: Place::Inventory,
-        })
-    }
-
-    fn backing_away() -> SearchlightCommand {
-        SearchlightCommand {
-            movement: CharacterCommand {
-                forward: -1.0,
-                ..CharacterCommand::default()
-            },
-            ..SearchlightCommand::default()
-        }
-    }
-
-    fn restart_now() -> SearchlightCommand {
-        SearchlightCommand {
-            restart: true,
-            ..SearchlightCommand::default()
-        }
-    }
-
-    fn opened(feedback: &[Feedback]) -> bool {
-        feedback
-            .iter()
-            .any(|feedback| matches!(feedback, Feedback::SearchOpened { .. }))
-    }
-
-    /// Presses use on the first tick and then idles, up to `cap` ticks, until a tick reports the
-    /// screen opening. Returns that tick's index and all the feedback up to it, drained.
-    fn search(sim: &mut SearchlightSim, cap: usize) -> (Option<usize>, Vec<Feedback>) {
-        let mut all = Vec::new();
-        for tick in 0..cap {
-            let command = if tick == 0 { using() } else { idle() };
-            sim.tick(&command, DT);
-            let feedback = sim.drain_feedback();
-            let done = opened(&feedback);
-            all.extend(feedback);
-            if done {
-                return (Some(tick), all);
-            }
-        }
-        (None, all)
-    }
-
-    /// A sim whose search of the body finished and whose screen is open.
-    fn looting_sim(config: SimConfig) -> SearchlightSim {
-        let mut sim = sim_with_a_body(config, &[]);
-        look_down_at_the_body(&mut sim);
-        let (done, _) = search(&mut sim, 30);
-        assert!(done.is_some(), "the search never finished");
-        assert_eq!(sim.looting(), Some(0));
-        sim
-    }
-
     use crate::test_support::{carrying, weighing};
-
-    /// A sim on open ground whose player carries `kg` against 30 kg of capacity.
-    fn load_sim(kg: f32) -> SearchlightSim {
-        let config = carrying(test_config(rifle_with(5), vec![]), kg);
-        SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
-    }
 
     /// How far `sim`'s player gets over the next 60 ticks of walking forward.
     fn walked(sim: &mut SearchlightSim) -> f32 {
@@ -4679,14 +4351,6 @@ mod tests {
         hold(sim, &walking(None), 60);
         let end = sim.player().position;
         Vec3::new(end.x - start.x, 0.0, end.z - start.z).length()
-    }
-
-    fn movement_speed(sim: &SearchlightSim, source: SourceLabel) -> Vec<Verb> {
-        explain(Stat::MovementSpeed, &sim.stat_contributions())
-            .into_iter()
-            .filter(|c| c.source == source)
-            .map(|c| c.verb)
-            .collect()
     }
 
     #[test]
@@ -4810,38 +4474,6 @@ mod tests {
         config.carry.player.recovery_per_second = recovery_per_second;
         config.carry.player.restart_fraction = restart_fraction;
         SearchlightSim::new(long_floor(), Vec3::ZERO, &[], config)
-    }
-
-    /// Holding `forward` and `right` input, with `sprint` held or not and `lean` held.
-    fn moving(
-        forward: f32,
-        right: f32,
-        lean: Option<LeanSide>,
-        sprint: bool,
-    ) -> SearchlightCommand {
-        SearchlightCommand {
-            movement: CharacterCommand {
-                forward,
-                right,
-                ..CharacterCommand::default()
-            },
-            lean,
-            sprint,
-            ..SearchlightCommand::default()
-        }
-    }
-
-    /// How far `sim`'s player gets over `ticks` ticks of `command`.
-    fn covered(sim: &mut SearchlightSim, command: &SearchlightCommand, ticks: usize) -> f32 {
-        let start = sim.player().position;
-        hold(sim, command, ticks);
-        let end = sim.player().position;
-        Vec3::new(end.x - start.x, 0.0, end.z - start.z).length()
-    }
-
-    fn ground_speed(sim: &SearchlightSim) -> f32 {
-        let velocity = sim.player().velocity;
-        Vec2::new(velocity.x, velocity.z).length()
     }
 
     #[test]
@@ -6597,69 +6229,11 @@ mod tests {
         }
     }
 
-    fn gear_def(
-        kind: searchlight_rules::ItemKind,
-        stats: Vec<searchlight_rules::ItemStat>,
-    ) -> searchlight_rules::ItemDef {
-        searchlight_rules::ItemDef {
-            class: searchlight_rules::ItemClass::Gear,
-            kind,
-            stats,
-            ..crate::test_support::weighing(0.0)
-        }
-    }
-
-    fn capacity_stat(verb: Verb) -> Vec<searchlight_rules::ItemStat> {
-        vec![searchlight_rules::ItemStat {
-            stat: Stat::CarryCapacity,
-            verb,
-        }]
-    }
-
-    fn rig_def(slots: u32, capacity: Option<Verb>) -> searchlight_rules::ItemDef {
-        gear_def(
-            searchlight_rules::ItemKind::Rig(crate::test_support::rig_spec(slots)),
-            capacity.map(capacity_stat).unwrap_or_default(),
-        )
-    }
-
-    fn pack_def(capacity: Option<Verb>) -> searchlight_rules::ItemDef {
-        gear_def(
-            searchlight_rules::ItemKind::Backpack(searchlight_rules::BackpackSpec {}),
-            capacity.map(capacity_stat).unwrap_or_default(),
-        )
-    }
-
-    fn wearing(from: usize) -> SearchlightCommand {
-        asking(InventoryCommand::Wear { from })
-    }
-
     fn slotting_inventory_item(index: usize) -> SearchlightCommand {
         asking(InventoryCommand::Move {
             from: Source::Inventory(index),
             to: Place::MagazineSlots,
         })
-    }
-
-    /// `config` with `inventory` carried, and definitions for the gear the wear tests name: the
-    /// 5-slot `rig_five`, and the backpacks `pack_big` and `pack_frame`.
-    fn with_gear_to_wear(mut config: SimConfig, inventory: Vec<Item>) -> SimConfig {
-        let items = &mut config.carry.items;
-        items.insert(ItemId::new("rig_five"), rig_def(5, None));
-        items.insert(ItemId::new("pack_big"), pack_def(None));
-        items.insert(ItemId::new("pack_frame"), pack_def(Some(Verb::Scale(1.2))));
-        items.insert(ItemId::new("test_rig"), rig_def(1, None));
-        config.loadout = config.loadout.with_inventory(inventory);
-        config
-    }
-
-    fn sim_wearing(spares: Vec<Magazine>, inventory: Vec<Item>) -> SearchlightSim {
-        let config = with_gear_to_wear(test_config(rifle_with(10), spares), inventory);
-        SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
-    }
-
-    fn rig_item(id: &str) -> Item {
-        Item::Rig(ItemId::new(id))
     }
 
     #[test]
@@ -6959,11 +6533,6 @@ mod tests {
         assert_eq!(sim.carry_sheet().capacity, 35.0);
     }
 
-    fn held_model() -> Arc<moho_level::Model> {
-        let path = crate::assets_root().join(crate::body::PLAYER_BODY);
-        Arc::new(moho_level::load_model(&path).expect("the placeholder player body loads"))
-    }
-
     fn held_sim() -> (SearchlightSim, Arc<moho_level::Model>) {
         let model = held_model();
         let sim = arena_sim(rifle_with(5), vec![]).with_player_body(
@@ -6973,29 +6542,11 @@ mod tests {
         (sim, model)
     }
 
-    fn base_clip(sim: &SearchlightSim, model: &moho_level::Model) -> String {
-        let animator = sim.player_animator().expect("the sim has a player body");
-        model.clips()[animator.base().clip()]
-            .name()
-            .expect("the clip is named")
-            .to_owned()
-    }
-
     fn base_time(sim: &SearchlightSim) -> f32 {
         sim.player_animator()
             .expect("the sim has a player body")
             .base()
             .time()
-    }
-
-    fn walk_forward() -> SearchlightCommand {
-        SearchlightCommand {
-            movement: CharacterCommand {
-                forward: 1.0,
-                ..CharacterCommand::default()
-            },
-            ..SearchlightCommand::default()
-        }
     }
 
     #[test]
@@ -7443,43 +6994,7 @@ mod tests {
         assert_eq!(restarted.player_animator(), fresh.player_animator());
     }
 
-    use crate::test_support::{LOAD_TICKS, ammo_box, with_round_defs};
-
-    const L: usize = LOAD_TICKS as usize;
-
-    fn loading(magazine: Source, from: usize) -> SearchlightCommand {
-        asking(InventoryCommand::Load { magazine, from })
-    }
-
-    /// A sim on a flat floor knowing the test rounds, carrying `inventory`.
-    fn loading_sim(rifle: Firearm, spares: Vec<Magazine>, inventory: Vec<Item>) -> SearchlightSim {
-        let mut config = with_round_defs(test_config(rifle, spares));
-        config.loadout = config.loadout.with_inventory(inventory);
-        SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config)
-    }
-
-    fn idle_for(sim: &mut SearchlightSim, ticks: usize) {
-        run(sim, &vec![idle(); ticks]);
-    }
-
-    fn magazine_at(sim: &SearchlightSim, index: usize) -> &Magazine {
-        match &sim.loadout().inventory()[index] {
-            Item::Magazine(magazine) => magazine,
-            other => panic!("expected a magazine at {index}, got {other:?}"),
-        }
-    }
-
-    /// The rounds in the box at inventory `index`, or `None` when it holds no box.
-    fn boxed_in(sim: &SearchlightSim, index: usize) -> Option<u32> {
-        match sim.loadout().inventory().get(index) {
-            Some(Item::AmmoBox(held)) => Some(held.count()),
-            _ => None,
-        }
-    }
-
-    fn bandage() -> Item {
-        Item::Other(ItemId::new("bandage"))
-    }
+    use crate::test_support::{ammo_box, with_round_defs};
 
     #[test]
     fn loading_from_a_box_of_ten_takes_ten_load_steps_and_the_box_is_gone() {
@@ -9473,15 +8988,6 @@ mod tests {
         }
     }
 
-    /// Ticks of a stand-or-crouch leg: 0.3 s at 60 Hz, as shipped.
-    const CROUCH_TICKS: usize = 18;
-
-    /// Height of the standing eye above the floor, in metres.
-    const STANDING_EYE: f32 = 1.63;
-
-    /// Height of the crouched eye above the floor, in metres.
-    const CROUCHED_EYE: f32 = 1.05;
-
     /// How far the eye may sit from a stated height and still be there, in metres.
     const EYE_TOLERANCE: f32 = 0.01;
 
@@ -9489,40 +8995,6 @@ mod tests {
     fn eye_above_feet(sim: &SearchlightSim) -> f32 {
         let player = sim.player();
         sim.player_eye().y - (player.position.y - sim.body.centre_above_feet(player.stance))
-    }
-
-    /// The test tuning with the shipped crouch leg.
-    fn crouching_config() -> SimConfig {
-        let mut config = test_config(rifle_with(30), vec![]);
-        config.move_settings.crouch_ticks = u16::try_from(CROUCH_TICKS).expect("a short leg");
-        config
-    }
-
-    fn crouch_press() -> SearchlightCommand {
-        SearchlightCommand {
-            crouch: true,
-            ..SearchlightCommand::default()
-        }
-    }
-
-    /// A standing player on `world` who has landed and come to rest.
-    fn settled_on(world: PhysicsWorld) -> SearchlightSim {
-        let mut sim = SearchlightSim::new(world, Vec3::ZERO, &[], crouching_config());
-        hold(&mut sim, &idle(), SETTLE_TICKS);
-        sim
-    }
-
-    /// A player on `world` who has pressed crouch and come to rest crouched.
-    fn crouched_on(world: PhysicsWorld) -> SearchlightSim {
-        let mut sim = settled_on(world);
-        sim.tick(&crouch_press(), DT);
-        hold(&mut sim, &idle(), SETTLE_TICKS);
-        assert_eq!(
-            sim.player().stance,
-            moho_physics::Stance::Crouch,
-            "pressing crouch never crouched the player"
-        );
-        sim
     }
 
     #[test]
@@ -9886,45 +9358,7 @@ mod tests {
         );
     }
 
-    /// Ticks of a crouch-or-prone leg: 0.7 s at 60 Hz, as shipped.
-    const PRONE_TICKS: usize = 42;
-
     const PRONE_EYE: f32 = 0.35;
-
-    /// The test tuning with the shipped crouch and prone legs.
-    fn prone_config() -> SimConfig {
-        let mut config = crouching_config();
-        config.move_settings.prone_ticks = u16::try_from(PRONE_TICKS).expect("a short leg");
-        config
-    }
-
-    fn prone_press() -> SearchlightCommand {
-        SearchlightCommand {
-            prone: true,
-            ..SearchlightCommand::default()
-        }
-    }
-
-    /// A standing player on `world`, on the prone tuning, who has landed and come to rest.
-    fn settled_for_prone_on(world: PhysicsWorld) -> SearchlightSim {
-        let mut sim = SearchlightSim::new(world, Vec3::ZERO, &[], prone_config());
-        hold(&mut sim, &idle(), SETTLE_TICKS);
-        sim
-    }
-
-    /// A player on `world` who has pressed prone and come to rest lying down.
-    fn prone_on(world: PhysicsWorld) -> SearchlightSim {
-        let mut sim = settled_for_prone_on(world);
-        sim.tick(&prone_press(), DT);
-        hold(&mut sim, &idle(), CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS);
-        let state = sim.player();
-        assert_eq!(
-            (state.stance, state.from),
-            (moho_physics::Stance::Prone, moho_physics::Stance::Prone),
-            "pressing prone never laid the player down"
-        );
-        sim
-    }
 
     /// The lowest height a box of `half` extents rotated by `rotation` and centred `centre`
     /// high reaches.
@@ -10698,10 +10132,6 @@ mod tests {
         wrapped - std::f32::consts::PI
     }
 
-    fn prone_turn_per_tick() -> f32 {
-        crate::tuning::SHIPPED_STANCE.prone_turn_rate * DT
-    }
-
     #[test]
     fn a_fast_swing_prone_turns_at_most_the_prone_rate() {
         let cap = prone_turn_per_tick();
@@ -11268,17 +10698,6 @@ mod tests {
         }
     }
 
-    /// [`scene_aiming_at`] on the prone tuning.
-    fn prone_scene_aiming_at(boxes: &[(Vec3, Vec3)], aim_at: BodyPart) -> SearchlightSim {
-        let enemy = Vec3::new(0.0, 0.0, 8.0);
-        let toward_crate = enemy + Vec3::new(0.0, 0.0, -0.3);
-        let arena = arena_with(boxes, Vec3::ZERO, &[enemy], &[toward_crate]);
-        let mut config = prone_config();
-        config.enemy.patrol_speed = 0.0;
-        config.enemy_aim_at = aim_at;
-        SearchlightSim::with_start(arena, config, Start::Empty)
-    }
-
     /// Lays `sim`'s player down, lets it settle and spawns the enemy.
     fn lie_down_then_spawn_the_enemy(sim: &mut SearchlightSim) {
         lie_down(sim);
@@ -11363,48 +10782,6 @@ mod tests {
         );
     }
 
-    /// What a ray from 3 m ahead of the player, straight at `above_feet` (in the body's facing
-    /// frame, measured from the feet on a floor at y = 0), strikes first.
-    fn struck_from_the_feet(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
-        let state = sim.player();
-        let facing = Quat::from_rotation_y(state.yaw);
-        let feet = Vec3::new(state.position.x, 0.0, state.position.z);
-        let forward = facing * Vec3::Z;
-        resolve_shot(
-            &sim.world,
-            ShotRay {
-                origin: feet + facing * above_feet + forward * 3.0,
-                direction: -forward,
-                range: 10.0,
-                ignore: None,
-            },
-        )
-        .map(|strike| strike.tag)
-    }
-
-    /// `sim`'s player turned `yaw` radians and left to settle. A prone player turns at most the
-    /// prone rate a tick, so the turn is spread over as many ticks as it takes.
-    fn turned(mut sim: SearchlightSim, yaw: f32) -> SearchlightSim {
-        let lying = sim.player().stance == moho_physics::Stance::Prone;
-        let cap = prone_turn_per_tick();
-        let ticks = if lying {
-            (yaw.abs() / cap).ceil() as usize
-        } else {
-            1
-        };
-        let step = yaw / ticks.max(1) as f32;
-        let turn = SearchlightCommand {
-            movement: CharacterCommand {
-                yaw_delta: step,
-                ..CharacterCommand::default()
-            },
-            ..SearchlightCommand::default()
-        };
-        hold(&mut sim, &turn, ticks.max(1));
-        hold(&mut sim, &idle(), 2);
-        sim
-    }
-
     #[test]
     fn a_ray_at_a_crouched_part_hits_it() {
         let crouched = searchlight_rules::pose(searchlight_rules::Stance::Crouched);
@@ -11454,24 +10831,6 @@ mod tests {
 
             assert_eq!(struck, None, "a ray {height} m above the feet");
         }
-    }
-
-    /// What a ray straight down onto `above_feet` (in the body's facing frame, measured from the
-    /// feet on a floor at y = 0) from 3 m over it strikes first.
-    fn struck_from_above(sim: &SearchlightSim, above_feet: Vec3) -> Option<SurfaceTag> {
-        let state = sim.player();
-        let facing = Quat::from_rotation_y(state.yaw);
-        let feet = Vec3::new(state.position.x, 0.0, state.position.z);
-        resolve_shot(
-            &sim.world,
-            ShotRay {
-                origin: feet + facing * above_feet + Vec3::Y * 3.0,
-                direction: Vec3::NEG_Y,
-                range: 10.0,
-                ignore: None,
-            },
-        )
-        .map(|strike| strike.tag)
     }
 
     /// What a ray from 3 m behind `above_feet`, along the facing, strikes first.
@@ -11736,14 +11095,6 @@ mod tests {
         }
     }
 
-    /// A command that holds sprint and forward, with a crouch press when `crouch`.
-    fn sprinting(crouch: bool) -> SearchlightCommand {
-        SearchlightCommand {
-            crouch,
-            ..moving(1.0, 0.0, None, true)
-        }
-    }
-
     #[test]
     fn crouching_while_holding_sprint_stays_crouched_until_sprint_is_pressed_again() {
         let mut sim = settled_on(long_floor());
@@ -11780,16 +11131,6 @@ mod tests {
             "standing, the player sprints, got {}",
             ground_speed(&sim)
         );
-    }
-
-    fn jump_held() -> SearchlightCommand {
-        SearchlightCommand {
-            movement: CharacterCommand {
-                jump: true,
-                ..CharacterCommand::default()
-            },
-            ..SearchlightCommand::default()
-        }
     }
 
     #[test]
