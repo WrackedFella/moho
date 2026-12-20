@@ -10,7 +10,6 @@ use moho_level::humanoid::Bone;
 use moho_level::{Model, ModelNode};
 use serde::{Deserialize, Deserializer, de::Error as _};
 
-/// The id of the fist's table in `fist.toml`.
 const FIST_ID: &str = "fist";
 
 /// The fist pose and the clips that keep their own fingers.
