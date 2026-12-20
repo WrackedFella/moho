@@ -4884,26 +4884,49 @@ mod tests {
     }
 
     #[test]
-    fn the_arena_mirror_is_declared_to_the_scene() {
-        let plane = |x: f32| ReflectivePlane {
-            kind: moho_render_api::ReflectiveKind::Mirror,
-            origin: Vec3::new(x, 2.0, 11.74),
-            normal: Vec3::NEG_Z,
-            up: Vec3::Y,
-            half_extents: [2.5, 1.5],
-        };
-        let mirrors = [plane(3.5), plane(-3.5)];
-        let mut game = game().with_mirrors(&mirrors);
+    fn the_shipped_arena_mirror_reaches_the_renderer() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/arena.glb");
+        let (level, markers) = crate::arena::load(&path).expect("the shipped arena loads");
+        let arena = Arc::new(
+            crate::arena::Arena::from_level(&level, &markers).expect("the shipped arena builds"),
+        );
+        assert!(
+            !arena.mirrors.is_empty(),
+            "the shipped arena declares a mirror"
+        );
+        let mode = ArenaMode::without_waves(
+            Arc::clone(&arena),
+            test_config(rifle_from(mag(30, 5)), vec![]),
+        );
+        let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+        let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_named_arena(
+            arena.meshes.clone(),
+            &arena.material_names,
+            &arena.dummy_spawns,
+            &arena.mirrors,
+        );
         let mut renderer = SettingsRenderer::default();
 
-        let declared = game.stage.scene.reflective_planes_mut().planes();
         draw_frame(&mut game, &mut renderer);
 
-        assert_eq!(declared, mirrors, "declared in arena order");
         assert_eq!(
             renderer.planes.last(),
-            Some(&mirrors.to_vec()),
-            "the frame hands them to the renderer"
+            Some(&arena.mirrors),
+            "the frame hands the arena's mirrors to the renderer, the i-th under plane id i"
+        );
+    }
+
+    #[test]
+    fn an_arena_without_mirrors_declares_no_planes() {
+        let mut game = game().with_named_arena(Vec::new(), &[], &[], &[]);
+        let mut renderer = SettingsRenderer::default();
+
+        draw_frame(&mut game, &mut renderer);
+
+        assert_eq!(
+            renderer.planes.last(),
+            Some(&Vec::new()),
+            "a frame was drawn and it carried no planes"
         );
     }
 
