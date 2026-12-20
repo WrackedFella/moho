@@ -21,5 +21,14 @@ searchlight/src/sim/enemy_bodies.rs
 searchlight/src/sim/spawn.rs
 searchlight/src/sim/loot.rs
 searchlight/src/sim/inventory.rs
+searchlight/src/sim/tests.rs
+searchlight/src/sim/adversarial_tests.rs
+searchlight/src/sim/enemy_tests.rs
+searchlight/src/sim/pinned_behaviour_tests.rs
+searchlight/src/sim/god_mode_tests.rs
+searchlight/src/sim/grade_tests.rs
+searchlight/src/sim/group_tests.rs
+searchlight/src/sim/leader_lift_tests.rs
+searchlight/src/sim/enemy_body_tests.rs
 searchlight/src/brain.rs
 searchlight/src/lean.rs
