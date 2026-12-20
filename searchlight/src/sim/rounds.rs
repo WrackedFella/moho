@@ -4,7 +4,8 @@ use glam::Vec3;
 use moho_core::rng::{SimRng, StreamId};
 use searchlight_rules::prelude::*;
 
-use super::{Feedback, Handling, PLAYER_SLOT, SearchlightSim, target_number};
+use super::spawn::target_number;
+use super::{Feedback, Handling, PLAYER_SLOT, SearchlightSim};
 use crate::round::{RoundInFlight, step_round};
 use crate::shot::{Strike, passes_within};
 use crate::tag::SurfaceTag;

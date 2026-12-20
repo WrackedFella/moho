@@ -10,11 +10,9 @@ use searchlight_rules::prelude::*;
 
 use super::enemy_bodies::dying_animator;
 use super::rounds::{aim_basis, heard_shot, next_signed};
+use super::spawn::{nearest_waypoint, path_reaches, target_number};
 use super::stance::{standing_centre, standing_floor};
-use super::{
-    DeadBody, Feedback, PLAYER_SLOT, SearchlightSim, body_volumes, nearest_waypoint, path_reaches,
-    target_number,
-};
+use super::{DeadBody, Feedback, PLAYER_SLOT, SearchlightSim, body_volumes};
 use crate::brain::{Brain, Percept, notices};
 use crate::cover::{self, Threat};
 use crate::shot::{ShotRay, Strike, resolve_shot};

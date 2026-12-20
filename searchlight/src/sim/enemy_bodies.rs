@@ -5,7 +5,8 @@ use std::sync::Arc;
 use moho_level::anim::{Animator, ClipPlayer, Playback};
 use searchlight_rules::prelude::*;
 
-use super::{SearchlightSim, target_number};
+use super::SearchlightSim;
+use super::spawn::target_number;
 
 /// The playback of enemy `number` standing: `rifle_idle` looping, its aim chain on the spine
 /// bones `model` has, started `number` times 0.618 of the clip into it so enemies do not breathe
