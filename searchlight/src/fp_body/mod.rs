@@ -1,5 +1,5 @@
 //! The body the player sees: its aim chain, the pose a frame draws, the rifle and magazine placed
-//! on it, and the head bob check.
+//! on it. The art checks live in `checks`.
 
 #[cfg(test)]
 mod aim_tests;
