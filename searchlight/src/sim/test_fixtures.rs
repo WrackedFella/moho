@@ -673,3 +673,17 @@ pub(super) fn jump_held() -> SearchlightCommand {
         ..SearchlightCommand::default()
     }
 }
+
+/// Every hit in `ticks`: its tick, part and point.
+pub(super) fn hits_in(ticks: &[Vec<Feedback>]) -> Vec<(usize, BodyPart, Vec3)> {
+    ticks
+        .iter()
+        .enumerate()
+        .flat_map(|(tick, feedback)| {
+            feedback.iter().filter_map(move |fb| match fb {
+                Feedback::Hit { part, point, .. } => Some((tick, *part, *point)),
+                _ => None,
+            })
+        })
+        .collect()
+}
