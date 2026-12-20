@@ -140,6 +140,11 @@ merge-eligibility-test:
     [[ $(ci '["cancelled","cancelled"]') == none ]] || { echo "merge-eligibility: base-ci trusted cancelled runs" >&2; exit 1; }
     echo "merge-eligibility: OK"
 
+# Re-run the automated review (and the gate's status) on an open PR without a new commit.
+review pr:
+    gh workflow run pr-review.yml --ref dev -f pr={{pr}}
+    gh workflow run review-gate.yml --ref dev -f pr={{pr}}
+
 # Self-test of the review gate's status for a PR head, and that its exempt paths match pr-review.yml.
 review-gate-test:
     #!/usr/bin/env bash
