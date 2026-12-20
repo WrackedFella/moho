@@ -1,0 +1,609 @@
+//! How the rifle is carried: shouldered or low-ready by the player's choice, and lowered by a
+//! sprint. One rule decides when it can fire: after any lowering, a raise must run first.
+
+use serde::{Deserialize, Serialize};
+
+/// The carry the player picked.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Chosen {
+    #[default]
+    Shouldered,
+    LowReady,
+}
+
+/// Where the rifle is between up and down.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Phase {
+    /// Shouldered and ready: the only phase that can fire.
+    #[default]
+    Up,
+    /// Going down; `left` more ticks until it is down.
+    Lowering { left: u32 },
+    /// Fully lowered.
+    Down,
+    /// Coming up; `left` more ticks until it is up. `armed` is set by a fire press that
+    /// started or joined this raise, so a pull still held at the end releases a round.
+    Raising { left: u32, armed: bool },
+}
+
+/// A change of the chosen carry, from the carry key by its mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarryRequest {
+    /// Flip between shouldered and low-ready.
+    Toggle,
+    /// Choose low-ready.
+    Lower,
+    /// Choose shouldered.
+    Raise,
+}
+
+/// What the player did this tick.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CarryInput {
+    pub request: Option<CarryRequest>,
+    /// Fire went down on this tick.
+    pub fire_pressed: bool,
+    /// Fire is down on this tick.
+    pub fire_held: bool,
+    pub aiming: bool,
+    pub sprinting: bool,
+}
+
+/// How many ticks a lowering and a raise take; zero skips the phase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CarryTuning {
+    pub lower_ticks: u32,
+    pub raise_ticks: u32,
+}
+
+/// What one tick of the carry means for the trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CarryOutcome {
+    /// The rifle is up and may fire.
+    pub may_fire: bool,
+    /// A pull that started the raise is still held as it ends: release a round now.
+    pub release_pull: bool,
+}
+
+/// How the carried rifle is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarryPose {
+    Shouldered,
+    Lowering,
+    LowReady,
+    SprintLow,
+    Raising,
+}
+
+/// The carry state: the choice and the phase. Starts shouldered and up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RifleCarry {
+    chosen: Chosen,
+    phase: Phase,
+}
+
+impl RifleCarry {
+    /// The carry the player picked.
+    #[must_use]
+    pub fn chosen(&self) -> Chosen {
+        self.chosen
+    }
+
+    /// Where the rifle is between up and down.
+    #[must_use]
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// Runs one tick of the rule.
+    pub fn step(&mut self, _input: &CarryInput, _tuning: &CarryTuning) -> CarryOutcome {
+        todo!("the carry rule")
+    }
+
+    /// How the rifle is drawn now.
+    #[must_use]
+    pub fn pose(&self, _sprinting: bool) -> CarryPose {
+        todo!("the carry pose")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    const TUNING: CarryTuning = CarryTuning {
+        lower_ticks: 2,
+        raise_ticks: 3,
+    };
+
+    fn at(chosen: Chosen, phase: Phase) -> RifleCarry {
+        RifleCarry { chosen, phase }
+    }
+
+    fn low_ready() -> RifleCarry {
+        at(Chosen::LowReady, Phase::Down)
+    }
+
+    fn idle() -> CarryInput {
+        CarryInput::default()
+    }
+
+    fn press() -> CarryInput {
+        CarryInput {
+            fire_pressed: true,
+            fire_held: true,
+            ..idle()
+        }
+    }
+
+    fn held() -> CarryInput {
+        CarryInput {
+            fire_held: true,
+            ..idle()
+        }
+    }
+
+    fn sprint() -> CarryInput {
+        CarryInput {
+            sprinting: true,
+            ..idle()
+        }
+    }
+
+    fn request(request: CarryRequest) -> CarryInput {
+        CarryInput {
+            request: Some(request),
+            ..idle()
+        }
+    }
+
+    fn run(
+        carry: &mut RifleCarry,
+        tuning: &CarryTuning,
+        inputs: &[CarryInput],
+    ) -> Vec<CarryOutcome> {
+        inputs
+            .iter()
+            .map(|input| carry.step(input, tuning))
+            .collect()
+    }
+
+    fn may_fire(outcomes: &[CarryOutcome]) -> Vec<bool> {
+        outcomes.iter().map(|outcome| outcome.may_fire).collect()
+    }
+
+    fn pulls(outcomes: &[CarryOutcome]) -> Vec<bool> {
+        outcomes
+            .iter()
+            .map(|outcome| outcome.release_pull)
+            .collect()
+    }
+
+    #[test]
+    fn a_held_pull_at_low_ready_fires_on_the_raise_tick_and_not_before() {
+        let mut carry = low_ready();
+
+        let outcomes = run(
+            &mut carry,
+            &TUNING,
+            &[press(), held(), held(), held(), held()],
+        );
+
+        assert_eq!(may_fire(&outcomes), [false, false, false, true, true]);
+        assert_eq!(pulls(&outcomes), [false, false, false, true, false]);
+        assert_eq!(carry.chosen(), Chosen::Shouldered);
+    }
+
+    #[test]
+    fn a_tap_released_before_the_raise_ends_raises_and_fires_nothing() {
+        let mut carry = low_ready();
+
+        let outcomes = run(
+            &mut carry,
+            &TUNING,
+            &[press(), idle(), idle(), idle(), idle()],
+        );
+
+        assert_eq!(may_fire(&outcomes), [false, false, false, true, true]);
+        assert_eq!(pulls(&outcomes), [false; 5]);
+        assert_eq!(carry.chosen(), Chosen::Shouldered);
+        assert_eq!(carry.phase(), Phase::Up);
+    }
+
+    #[test]
+    fn a_pull_released_on_the_raise_tick_itself_releases_nothing() {
+        let mut carry = low_ready();
+
+        let outcomes = run(&mut carry, &TUNING, &[press(), held(), held(), idle()]);
+
+        assert_eq!(pulls(&outcomes), [false; 4]);
+        assert!(outcomes[3].may_fire);
+    }
+
+    #[test]
+    fn a_raise_by_fire_stays_shouldered_until_the_next_toggle() {
+        let mut carry = low_ready();
+        run(&mut carry, &TUNING, &[press(), idle(), idle(), idle()]);
+
+        let waited = run(&mut carry, &TUNING, &[idle(); 10]);
+
+        assert!(waited.iter().all(|outcome| outcome.may_fire));
+        assert_eq!(carry.phase(), Phase::Up);
+
+        let toggled = run(
+            &mut carry,
+            &TUNING,
+            &[request(CarryRequest::Toggle), idle(), idle()],
+        );
+
+        assert_eq!(may_fire(&toggled), [false, false, false]);
+        assert_eq!(carry.chosen(), Chosen::LowReady);
+        assert_eq!(carry.phase(), Phase::Down);
+    }
+
+    #[test]
+    fn aiming_at_low_ready_raises_and_stays_up() {
+        let mut carry = low_ready();
+        let aim = CarryInput {
+            aiming: true,
+            ..idle()
+        };
+
+        let outcomes = run(&mut carry, &TUNING, &[aim, aim, aim, aim]);
+
+        assert_eq!(may_fire(&outcomes), [false, false, false, true]);
+        assert_eq!(pulls(&outcomes), [false; 4]);
+        assert_eq!(carry.chosen(), Chosen::Shouldered);
+
+        let after = run(&mut carry, &TUNING, &[idle(), idle()]);
+
+        assert_eq!(may_fire(&after), [true, true]);
+        assert_eq!(carry.phase(), Phase::Up);
+    }
+
+    #[test]
+    fn sprinting_lowers_and_never_fires() {
+        let mut carry = RifleCarry::default();
+        let sprint_pull = CarryInput {
+            fire_pressed: true,
+            fire_held: true,
+            ..sprint()
+        };
+
+        let outcomes = run(
+            &mut carry,
+            &TUNING,
+            &[sprint(), sprint_pull, sprint_pull, sprint_pull],
+        );
+
+        assert_eq!(may_fire(&outcomes), [false; 4]);
+        assert_eq!(pulls(&outcomes), [false; 4]);
+        assert_eq!(carry.phase(), Phase::Down);
+        assert_eq!(carry.chosen(), Chosen::Shouldered);
+    }
+
+    #[test]
+    fn a_sprint_lowers_over_the_lower_ticks() {
+        let mut carry = RifleCarry::default();
+
+        run(&mut carry, &TUNING, &[sprint()]);
+        assert_eq!(carry.phase(), Phase::Lowering { left: 2 });
+
+        run(&mut carry, &TUNING, &[sprint()]);
+        assert_eq!(carry.phase(), Phase::Lowering { left: 1 });
+
+        run(&mut carry, &TUNING, &[sprint()]);
+        assert_eq!(carry.phase(), Phase::Down);
+    }
+
+    #[test]
+    fn a_fire_press_at_down_while_sprinting_does_nothing() {
+        let mut carry = at(Chosen::Shouldered, Phase::Down);
+        let sprint_press = CarryInput {
+            fire_pressed: true,
+            fire_held: true,
+            ..sprint()
+        };
+
+        let outcomes = run(&mut carry, &TUNING, &[sprint_press, sprint_press]);
+
+        assert_eq!(may_fire(&outcomes), [false, false]);
+        assert_eq!(carry.phase(), Phase::Down);
+    }
+
+    #[test]
+    fn a_fire_press_at_low_ready_while_sprinting_neither_raises_nor_arms() {
+        let mut carry = low_ready();
+        let sprint_press = CarryInput {
+            fire_pressed: true,
+            fire_held: true,
+            ..sprint()
+        };
+
+        run(&mut carry, &TUNING, &[sprint_press]);
+
+        assert_eq!(carry.chosen(), Chosen::LowReady);
+        assert_eq!(carry.phase(), Phase::Down);
+    }
+
+    #[test]
+    fn after_a_sprint_may_fire_waits_the_raise_ticks() {
+        let mut carry = at(Chosen::Shouldered, Phase::Down);
+
+        let outcomes = run(
+            &mut carry,
+            &TUNING,
+            &[idle(), held(), held(), held(), held()],
+        );
+
+        assert_eq!(may_fire(&outcomes), [false, false, false, true, true]);
+        assert_eq!(pulls(&outcomes), [false; 5]);
+        assert_eq!(carry.phase(), Phase::Up);
+    }
+
+    #[test]
+    fn a_raise_starts_with_the_full_raise_ticks() {
+        let mut carry = at(Chosen::Shouldered, Phase::Down);
+
+        run(&mut carry, &TUNING, &[idle()]);
+
+        assert_eq!(
+            carry.phase(),
+            Phase::Raising {
+                left: 3,
+                armed: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_toggle_mid_sprint_ends_the_sprint_in_the_new_carry() {
+        let mut carry = RifleCarry::default();
+        run(&mut carry, &TUNING, &[sprint(), sprint()]);
+        let toggle_sprinting = CarryInput {
+            request: Some(CarryRequest::Toggle),
+            ..sprint()
+        };
+
+        run(&mut carry, &TUNING, &[toggle_sprinting, sprint()]);
+        let stopped = run(&mut carry, &TUNING, &[idle(), idle(), idle(), idle()]);
+
+        assert_eq!(carry.chosen(), Chosen::LowReady);
+        assert_eq!(carry.phase(), Phase::Down);
+        assert_eq!(may_fire(&stopped), [false; 4]);
+    }
+
+    #[test]
+    fn a_toggle_mid_sprint_back_to_shouldered_raises_when_the_sprint_ends() {
+        let mut carry = low_ready();
+        let toggle_sprinting = CarryInput {
+            request: Some(CarryRequest::Toggle),
+            ..sprint()
+        };
+
+        run(&mut carry, &TUNING, &[toggle_sprinting, sprint()]);
+        let stopped = run(&mut carry, &TUNING, &[idle(), idle(), idle(), idle()]);
+
+        assert_eq!(carry.chosen(), Chosen::Shouldered);
+        assert_eq!(may_fire(&stopped), [false, false, false, true]);
+    }
+
+    #[test]
+    fn a_lower_request_goes_to_low_ready_and_a_raise_request_back() {
+        let mut carry = RifleCarry::default();
+
+        run(
+            &mut carry,
+            &TUNING,
+            &[request(CarryRequest::Lower), idle(), idle()],
+        );
+
+        assert_eq!(carry.chosen(), Chosen::LowReady);
+        assert_eq!(carry.phase(), Phase::Down);
+
+        let raised = run(
+            &mut carry,
+            &TUNING,
+            &[request(CarryRequest::Raise), idle(), idle(), idle()],
+        );
+
+        assert_eq!(carry.chosen(), Chosen::Shouldered);
+        assert_eq!(may_fire(&raised), [false, false, false, true]);
+    }
+
+    #[test]
+    fn a_lower_request_at_low_ready_and_a_raise_request_at_shouldered_change_nothing() {
+        let mut lowered = low_ready();
+        let mut up = RifleCarry::default();
+
+        run(&mut lowered, &TUNING, &[request(CarryRequest::Lower)]);
+        let outcome = up.step(&request(CarryRequest::Raise), &TUNING);
+
+        assert_eq!(lowered, low_ready());
+        assert_eq!(up, RifleCarry::default());
+        assert!(outcome.may_fire);
+    }
+
+    #[test]
+    fn zero_raise_ticks_raise_at_once() {
+        let tuning = CarryTuning {
+            lower_ticks: 2,
+            raise_ticks: 0,
+        };
+        let mut carry = low_ready();
+
+        let outcome = carry.step(&press(), &tuning);
+
+        assert!(outcome.may_fire);
+        assert!(outcome.release_pull);
+        assert_eq!(carry.phase(), Phase::Up);
+    }
+
+    #[test]
+    fn zero_lower_ticks_go_straight_down() {
+        let tuning = CarryTuning {
+            lower_ticks: 0,
+            raise_ticks: 3,
+        };
+        let mut carry = RifleCarry::default();
+
+        let outcome = carry.step(&sprint(), &tuning);
+
+        assert!(!outcome.may_fire);
+        assert_eq!(carry.phase(), Phase::Down);
+    }
+
+    #[test]
+    fn sprinting_again_mid_raise_goes_straight_back_to_down() {
+        let mut carry = at(Chosen::Shouldered, Phase::Down);
+        run(&mut carry, &TUNING, &[idle()]);
+
+        let outcome = carry.step(&sprint(), &TUNING);
+
+        assert!(!outcome.may_fire);
+        assert_eq!(carry.phase(), Phase::Lowering { left: 2 });
+
+        let rest = run(&mut carry, &TUNING, &[sprint(), sprint()]);
+
+        assert_eq!(may_fire(&rest), [false, false]);
+        assert_eq!(carry.phase(), Phase::Down);
+    }
+
+    #[test]
+    fn a_raise_cut_by_a_sprint_loses_its_armed_pull() {
+        let mut carry = low_ready();
+        run(&mut carry, &TUNING, &[press(), sprint()]);
+        run(&mut carry, &TUNING, &[sprint(), sprint()]);
+
+        let outcomes = run(&mut carry, &TUNING, &[held(), held(), held(), held()]);
+
+        assert_eq!(may_fire(&outcomes), [false, false, false, true]);
+        assert_eq!(pulls(&outcomes), [false; 4]);
+    }
+
+    #[test]
+    fn a_fire_press_during_a_raise_arms_it() {
+        let mut carry = at(Chosen::Shouldered, Phase::Down);
+        let late_press = CarryInput {
+            fire_pressed: true,
+            fire_held: true,
+            ..idle()
+        };
+
+        let outcomes = run(&mut carry, &TUNING, &[idle(), idle(), late_press, held()]);
+
+        assert_eq!(may_fire(&outcomes), [false, false, false, true]);
+        assert_eq!(pulls(&outcomes), [false, false, false, true]);
+    }
+
+    #[test]
+    fn the_same_inputs_give_the_same_phase_every_tick() {
+        let inputs = [
+            request(CarryRequest::Lower),
+            idle(),
+            idle(),
+            press(),
+            held(),
+            sprint(),
+            sprint(),
+            idle(),
+            request(CarryRequest::Toggle),
+            idle(),
+        ];
+        let trace = |inputs: &[CarryInput]| {
+            let mut carry = RifleCarry::default();
+            inputs
+                .iter()
+                .map(|input| {
+                    let outcome = carry.step(input, &TUNING);
+                    (outcome, carry)
+                })
+                .collect::<Vec<_>>()
+        };
+
+        let first = trace(&inputs);
+        let second = trace(&inputs);
+
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn the_pose_follows_the_phase_and_the_sprint() {
+        let poses = [
+            at(Chosen::Shouldered, Phase::Up).pose(false),
+            at(Chosen::Shouldered, Phase::Lowering { left: 1 }).pose(true),
+            at(Chosen::LowReady, Phase::Down).pose(false),
+            at(Chosen::LowReady, Phase::Down).pose(true),
+            at(
+                Chosen::Shouldered,
+                Phase::Raising {
+                    left: 1,
+                    armed: false,
+                },
+            )
+            .pose(false),
+        ];
+
+        assert_eq!(
+            poses,
+            [
+                CarryPose::Shouldered,
+                CarryPose::Lowering,
+                CarryPose::LowReady,
+                CarryPose::SprintLow,
+                CarryPose::Raising,
+            ]
+        );
+    }
+
+    fn any_input() -> impl Strategy<Value = CarryInput> {
+        (
+            proptest::option::of(prop_oneof![
+                Just(CarryRequest::Toggle),
+                Just(CarryRequest::Lower),
+                Just(CarryRequest::Raise),
+            ]),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+        )
+            .prop_map(
+                |(request, fire_pressed, fire_held, aiming, sprinting)| CarryInput {
+                    request,
+                    fire_pressed,
+                    fire_held,
+                    aiming,
+                    sprinting,
+                },
+            )
+    }
+
+    proptest! {
+        #[test]
+        fn may_fire_only_in_up(
+            lower_ticks in 0u32..5,
+            raise_ticks in 0u32..5,
+            inputs in proptest::collection::vec(any_input(), 0..80),
+        ) {
+            let tuning = CarryTuning { lower_ticks, raise_ticks };
+            let mut carry = RifleCarry::default();
+
+            for input in inputs {
+                let before = carry.phase();
+                let outcome = carry.step(&input, &tuning);
+
+                prop_assert_eq!(outcome.may_fire, carry.phase() == Phase::Up);
+                prop_assert!(!outcome.release_pull || outcome.may_fire);
+                prop_assert!(!outcome.release_pull || before != Phase::Up);
+                if raise_ticks > 0 && matches!(before, Phase::Down | Phase::Lowering { .. }) {
+                    prop_assert!(!outcome.may_fire, "a raise needs its ticks after a lowering");
+                }
+                if input.sprinting && lower_ticks > 0 && matches!(before, Phase::Up) {
+                    prop_assert!(!outcome.may_fire);
+                }
+            }
+        }
+    }
+}
