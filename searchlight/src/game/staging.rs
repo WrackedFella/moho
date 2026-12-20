@@ -1,6 +1,6 @@
 //! staging
 
-use crate::fp_body::{Fist, drawn_nodes_with, frame_pose_with, lay_fists, playing_clips};
+use crate::fp_body::{Fist, drawn_nodes_with, frame_pose_with, posed_nodes};
 
 use super::{
     Affine3A, Arc, AudioSystem, BTreeMap, CalloutSounds, CharacterBody, Crosshair, Drawn,
@@ -255,14 +255,7 @@ impl HeldStage {
         animator: &moho_level::anim::Animator,
         flash: Option<u32>,
     ) {
-        let model = &self.enemy_body.model;
-        let mut nodes = animator.pose(model).nodes().to_vec();
-        lay_fists(
-            model,
-            &mut nodes,
-            &self.fist,
-            &playing_clips(model, animator),
-        );
+        let nodes = posed_nodes(&self.enemy_body.model, animator, &self.fist);
         let frame = FramePose::from_nodes(root, nodes);
         place_skinned_body(&self.enemy_body, &frame, &mut self.palette, world);
         self.place_rifle_and_magazine(&self.enemy_body.model, &frame, world, flash);

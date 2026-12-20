@@ -39,8 +39,10 @@ pub use checks::{
     bore_check,
 };
 
+#[cfg(test)]
+pub(crate) use fist::lay_fists;
 pub use fist::{FingerBones, Fist, finger_bones};
-pub(crate) use fist::{lay_fists, playing_clips};
+pub(crate) use fist::{lay_fists_for, posed_nodes};
 
 use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, reload_clip};
 
@@ -337,7 +339,7 @@ pub(crate) fn drawn_nodes_with(
     let mut nodes = pitched.pose(model).nodes().to_vec();
     let head = bone(model, Bone::Head);
     lay_lean(model, &mut nodes, head, drawn.lean, lean);
-    lay_fists(model, &mut nodes, fist, &playing_clips(model, animator));
+    lay_fists_for(model, &mut nodes, fist, animator);
     nodes
 }
 
