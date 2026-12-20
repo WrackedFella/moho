@@ -12,6 +12,8 @@ mod bore_tests;
 mod checks;
 mod fist;
 #[cfg(test)]
+mod fist_challenge_tests;
+#[cfg(test)]
 mod fist_order_tests;
 #[cfg(test)]
 mod fist_tests;
@@ -41,7 +43,7 @@ pub use checks::{
 
 #[cfg(test)]
 pub(crate) use fist::lay_fists;
-pub use fist::{FingerBones, Fist, finger_bones};
+pub use fist::{FingerBones, Fist, finger_bones, finger_report};
 pub(crate) use fist::{lay_fists_for, posed_nodes};
 
 use crate::body::{BODY, BodyError, MAGAZINE, PLAYER_BODY, RIFLE, is_under, reload_clip};

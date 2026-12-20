@@ -2,7 +2,9 @@ use moho_app::GameClock;
 use moho_core::content::ContentRoots;
 use moho_input::bindings::ActionBindings;
 
-use super::test_fixtures::{HeldRenderer, held_frame, held_models, rows_to_affine, tick_with};
+use super::test_fixtures::{
+    HeldRenderer, HeldSkinned, held_frame, held_models, rows_to_affine, tick_with,
+};
 use super::*;
 use crate::fp_body::Fist;
 use crate::test_support::{arena_with, mag, rifle_from, test_config};
@@ -39,8 +41,8 @@ fn an_enemy_body_draws_fists_like_the_player_body() {
     );
     let (bindings, _) = ActionBindings::load(&BTreeMap::new());
     let mut game = SearchlightGame::new(mode, ActionMap::new(bindings, 1.0))
-        .with_fist(fist.clone())
-        .with_held_body(models.clone());
+        .with_held_body(models.clone())
+        .with_fist(fist.clone());
     game.mode
         .sim_mut()
         .spawn_enemy(0, Grade::default())
@@ -90,4 +92,119 @@ fn an_enemy_body_draws_fists_like_the_player_body() {
         fingers += 1;
     }
     assert_eq!(fingers, 30, "fifteen finger joints on each hand");
+}
+
+/// How far, as a transform, `draw`'s joint palette turns each finger of `body` from where its
+/// drawn parent and its rest-local transform put it: the clip leaves them at rest (identity),
+/// the fist bends them.
+fn finger_turns(body: &moho_level::Model, draw: &HeldSkinned) -> Vec<((bool, usize), Affine3A)> {
+    let skin = &body.skins()[0];
+    let drawn_node = |node: usize| {
+        let joint = skin
+            .joints
+            .iter()
+            .position(|&joint| joint == node)
+            .unwrap_or_else(|| panic!("node {node} is not a joint"));
+        rows_to_affine(&draw.palette[joint]) * skin.inverse_binds[joint].inverse()
+    };
+    body.nodes()
+        .iter()
+        .enumerate()
+        .filter_map(|(index, bone)| {
+            let finger = finger_of(bone.name.as_deref())?;
+            let parent = bone.parent.expect("a finger hangs from the hand");
+            let turn = (drawn_node(parent) * bone.local).inverse() * drawn_node(index);
+            Some((finger, turn))
+        })
+        .collect()
+}
+
+fn fist_turn(fist: &Fist, (thumb, depth): (bool, usize)) -> Affine3A {
+    let curls = if thumb { fist.thumb_curl } else { fist.curl };
+    Affine3A::from_quat(Quat::from_axis_angle(
+        fist.axis,
+        curls[depth - 1].to_radians(),
+    ))
+}
+
+/// A settled game with the player's body, and the fist when one is given.
+fn player_game(fist: Option<&Fist>) -> (SearchlightGame, crate::fp_body::HeldModels) {
+    let models = held_models();
+    let mode = ArenaMode::without_waves(
+        arena_with(&[], Vec3::ZERO, &[], &[]),
+        test_config(rifle_from(mag(30, 5)), vec![]),
+    )
+    .with_player_body(
+        Arc::clone(&models.body),
+        crate::test_support::measured_gaits(&models.body),
+    );
+    let (bindings, _) = ActionBindings::load(&BTreeMap::new());
+    let mut game =
+        SearchlightGame::new(mode, ActionMap::new(bindings, 1.0)).with_held_body(models.clone());
+    if let Some(fist) = fist {
+        game = game.with_fist(fist.clone());
+    }
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    for _ in 0..90 {
+        tick_with(&mut game, &mut clock, &SearchlightCommand::default());
+    }
+    (game, models)
+}
+
+/// The fingers of the first skinned draw of a frame of `game`, as turns from their rest.
+fn drawn_turns(
+    game: &mut SearchlightGame,
+    renderer: &mut HeldRenderer,
+    body: &moho_level::Model,
+) -> Vec<((bool, usize), Affine3A)> {
+    held_frame(game, renderer, 1.0);
+    let draw = renderer
+        .skinned
+        .first()
+        .expect("the body was drawn skinned");
+    finger_turns(body, draw)
+}
+
+#[test]
+fn the_player_and_observer_bodies_draw_fists_with_a_fist_and_clip_fingers_without() {
+    let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
+    let fist = Fist::load(&roots).expect("the shipped fist loads");
+    let (mut fisted, models) = player_game(Some(&fist));
+    let (mut bare, _) = player_game(None);
+
+    let (mut fisted_renderer, mut bare_renderer) =
+        (HeldRenderer::default(), HeldRenderer::default());
+
+    let first_person = drawn_turns(&mut fisted, &mut fisted_renderer, &models.body);
+    let bare_first_person = drawn_turns(&mut bare, &mut bare_renderer, &models.body);
+    fisted.observer = true;
+    bare.observer = true;
+    let observer = drawn_turns(&mut fisted, &mut fisted_renderer, &models.full_body);
+    let bare_observer = drawn_turns(&mut bare, &mut bare_renderer, &models.full_body);
+
+    for (name, turns) in [("first person", &first_person), ("observer", &observer)] {
+        assert_eq!(turns.len(), 30, "{name}: fifteen joints on each hand");
+        for &(finger, turn) in turns {
+            assert!(
+                turn.abs_diff_eq(fist_turn(&fist, finger), 1e-3),
+                "{name}: finger {finger:?} is turned {turn:?}, not into the fist"
+            );
+        }
+    }
+    for (name, turns) in [
+        ("first person", &bare_first_person),
+        ("observer", &bare_observer),
+    ] {
+        assert_eq!(turns.len(), 30, "{name}");
+        for &(finger, turn) in turns {
+            assert!(
+                turn.abs_diff_eq(Affine3A::IDENTITY, 1e-3),
+                "{name}: finger {finger:?} was turned {turn:?} with no fist given"
+            );
+            assert!(
+                !fist_turn(&fist, finger).abs_diff_eq(Affine3A::IDENTITY, 1e-3),
+                "the fist bends {finger:?}"
+            );
+        }
+    }
 }

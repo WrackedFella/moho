@@ -36,19 +36,35 @@ struct FistDef {
     curl: [f32; 3],
     #[serde(deserialize_with = "thumb_curl_depths")]
     thumb_curl: [f32; 3],
+    #[serde(deserialize_with = "bend_axis")]
     axis: [f32; 3],
     trusted: Vec<String>,
 }
 
-/// Three joint depths named `key`, or an error naming it.
+/// The bend axis, or an error saying it is not a direction.
+fn bend_axis<'de, D: Deserializer<'de>>(from: D) -> Result<[f32; 3], D::Error> {
+    let axis = <[f32; 3]>::deserialize(from)?;
+    if axis.iter().all(|c| c.is_finite()) && Vec3::from(axis).length() > 0.0 {
+        Ok(axis)
+    } else {
+        Err(D::Error::custom("axis must be finite and not zero"))
+    }
+}
+
+/// Three finite joint depths named `key`, or an error naming it.
 fn three_depths<'de, D: Deserializer<'de>>(from: D, key: &str) -> Result<[f32; 3], D::Error> {
     let values = Vec::<f32>::deserialize(from)?;
-    <[f32; 3]>::try_from(values.as_slice()).map_err(|_| {
+    let depths = <[f32; 3]>::try_from(values.as_slice()).map_err(|_| {
         D::Error::custom(format!(
             "{key} needs 3 joint depths (proximal, middle, distal), has {}",
             values.len()
         ))
-    })
+    })?;
+    if depths.iter().all(|degrees| degrees.is_finite()) {
+        Ok(depths)
+    } else {
+        Err(D::Error::custom(format!("{key} must be finite")))
+    }
 }
 
 fn curl_depths<'de, D: Deserializer<'de>>(from: D) -> Result<[f32; 3], D::Error> {
@@ -199,6 +215,35 @@ fn under_hands(nodes: &[ModelNode], order: &[usize]) -> Vec<Option<Under>> {
     under
 }
 
+/// What `check_body` prints of `model`'s fingers: [`finger_bones`], and when a chain runs past
+/// the three joints a curl is given for, the deepest chain and what the extra joints do.
+#[must_use]
+pub fn finger_report(model: &Model) -> String {
+    finger_report_of(model.nodes())
+}
+
+/// [`finger_report`] over `nodes`, which may list a child before its parent.
+pub(super) fn finger_report_of(nodes: &[ModelNode]) -> String {
+    let report = finger_bones_of(nodes).to_string();
+    let deepest = under_hands(nodes, &parents_first(nodes))
+        .into_iter()
+        .flatten()
+        .filter(|under| under.finger)
+        .map(|under| under.depth)
+        .max()
+        .unwrap_or(0);
+    if deepest > CURL_DEPTHS {
+        format!(
+            "{report}; the deepest chain has {deepest} joints, the joints past {CURL_DEPTHS} take the distal curl"
+        )
+    } else {
+        report
+    }
+}
+
+/// The joint depths a curl is given for: proximal, middle, distal.
+const CURL_DEPTHS: usize = 3;
+
 /// The finger bones of `model`: per hand, its descendants that are not named points (`hold_*`).
 #[must_use]
 pub fn finger_bones(model: &Model) -> FingerBones {
@@ -265,6 +310,8 @@ pub(crate) fn lay_fists(model: &Model, nodes: &mut [Affine3A], fist: &Fist, play
 
 /// The fist laid over `posed`, the model-space transforms of `bones`, in any node order.
 pub(super) fn lay_over(bones: &[ModelNode], posed: &mut [Affine3A], fist: &Fist) {
+    // A loaded fist's axis is finite and not zero ([`Fist::load`]); the default only covers a
+    // value built by hand.
     let axis = fist.axis.normalize_or(Vec3::X);
     let order = parents_first(bones);
     let under = under_hands(bones, &order);

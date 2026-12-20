@@ -150,8 +150,8 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         .with_menu_cameras(arena.menu_cameras.clone())
         .with_mirrors(&arena.mirrors)
         .with_shot_sound(&shot_sound)
-        .with_fist(fist)
         .with_held_body(held)
+        .with_fist(fist)
         .with_main_menu();
     let game = callout_sounds.iter().fold(game, |game, (kind, path)| {
         game.with_callout_sound(*kind, path)

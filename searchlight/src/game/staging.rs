@@ -437,7 +437,6 @@ impl Stage {
             cursor_captured: false,
             outlines_placed: false,
             held: None,
-            fist: None,
             #[cfg(test)]
             cursor_captures: 0,
         }
@@ -445,13 +444,7 @@ impl Stage {
 
     /// Uploads every mesh and base-colour image of the player's body, the rifle and the
     /// magazine, skinned meshes with their skins, to be placed each frame.
-    fn add_held_body(
-        &mut self,
-        held: HeldModels,
-        grab: GrabOffset,
-        observer_grab: GrabOffset,
-        fist: Fist,
-    ) {
+    fn add_held_body(&mut self, held: HeldModels, grab: GrabOffset, observer_grab: GrabOffset) {
         let models = held.clone();
         let observer_models = HeldModels {
             body: Arc::clone(&held.full_body),
@@ -475,7 +468,7 @@ impl Stage {
             observer_models,
             observer_grab,
             palette: Vec::new(),
-            fist,
+            fist: Fist::off(),
         });
     }
 
@@ -831,7 +824,7 @@ fn draw_scene(
 impl SearchlightGame {
     /// Draws the player's body holding the rifle from `held`. The sim's mode needs the same body
     /// ([`ArenaMode::with_player_body`]) for the pose to exist. The hands keep the clips' fingers
-    /// unless [`Self::with_fist`] was called first.
+    /// unless [`Self::with_fist`] is called after.
     #[must_use]
     ///
     /// # Panics
@@ -847,16 +840,23 @@ impl SearchlightGame {
             ..held.clone()
         })
         .unwrap_or_else(|error| panic!("the held models were checked at launch: {error}"));
-        let fist = self.stage.fist.take().unwrap_or_else(Fist::off);
-        self.stage.add_held_body(held, grab, observer_grab, fist);
+        self.stage.add_held_body(held, grab, observer_grab);
         self
     }
 
-    /// Draws the hands of every body [`Self::with_held_body`] stages with `fist`. Call it before
-    /// `with_held_body`; without it the bodies are drawn with [`Fist::off`], no fist.
+    /// Draws the hands of every body [`Self::with_held_body`] staged with `fist`: the player's,
+    /// the observer's, every enemy's and every dead body's.
+    ///
+    /// # Panics
+    /// Without a held body, which `with_fist` must follow.
     #[must_use]
     pub fn with_fist(mut self, fist: Fist) -> Self {
-        self.stage.fist = Some(fist);
+        let held = self
+            .stage
+            .held
+            .as_mut()
+            .expect("with_fist follows with_held_body, which stages the bodies");
+        held.fist = fist;
         self
     }
 

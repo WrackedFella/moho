@@ -143,9 +143,6 @@ struct Stage {
     outlines_placed: bool,
     /// The player's body holding the rifle, when the game draws one.
     held: Option<HeldStage>,
-    /// The fist the held body is drawn with, when [`SearchlightGame::with_fist`] gave one before
-    /// the body is staged.
-    fist: Option<crate::fp_body::Fist>,
     /// Times the cursor was captured, windowed or not, so tests can see it.
     #[cfg(test)]
     cursor_captures: u32,
