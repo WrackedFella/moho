@@ -87,6 +87,11 @@ mod tests {
         wall(x, distance, Vec3::Z, [1.0, 1.0])
     }
 
+    fn facing_camera_at(origin: Vec3) -> ReflectivePlane {
+        ReflectivePlane::new(ReflectiveKind::Mirror, origin, Vec3::Z, Vec3::Y, [1.0, 1.0])
+            .expect("a valid test plane")
+    }
+
     fn select(planes: &[ReflectivePlane], quality: MirrorQuality) -> Vec<usize> {
         select_planes(planes, EYE, view_proj(), quality)
     }
@@ -130,14 +135,7 @@ mod tests {
             facing_camera(500.0, 10.0),
             facing_camera(0.0, 10.0),
             wall(0.0, -10.0, Vec3::NEG_Z, [1.0, 1.0]),
-            ReflectivePlane::new(
-                ReflectiveKind::Mirror,
-                Vec3::new(0.0, 300.0, -10.0),
-                Vec3::Z,
-                Vec3::Y,
-                [1.0, 1.0],
-            )
-            .expect("a valid test plane"),
+            facing_camera_at(Vec3::new(0.0, 300.0, -10.0)),
         ];
 
         let selected = select(&planes, MirrorQuality::Full);
