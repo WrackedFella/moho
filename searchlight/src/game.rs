@@ -4910,6 +4910,31 @@ mod tests {
     }
 
     #[test]
+    fn several_arena_mirrors_reach_the_renderer_in_arena_order() {
+        let mirror_at = |x: f32| {
+            ReflectivePlane::new(
+                moho_render_api::ReflectiveKind::Mirror,
+                Vec3::new(x, 2.0, 11.74),
+                Vec3::NEG_Z,
+                Vec3::Y,
+                [2.5, 1.5],
+            )
+            .expect("a valid mirror")
+        };
+        let mirrors = [mirror_at(3.5), mirror_at(-3.5), mirror_at(0.0)];
+        let mut game = game().with_named_arena(Vec::new(), &[], &[], &mirrors);
+        let mut renderer = SettingsRenderer::default();
+
+        draw_frame(&mut game, &mut renderer);
+
+        assert_eq!(
+            renderer.planes.last(),
+            Some(&mirrors.to_vec()),
+            "every mirror declared, the i-th under id i, so in arena order"
+        );
+    }
+
+    #[test]
     fn an_arena_without_mirrors_declares_no_planes() {
         let mut game = game().with_named_arena(Vec::new(), &[], &[], &[]);
         let mut renderer = SettingsRenderer::default();
