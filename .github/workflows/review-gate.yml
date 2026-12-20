@@ -1,0 +1,50 @@
+name: Review gate
+
+# Reports the `Review gate` commit status on every PR into `dev`, so the ruleset can require
+# the automated review before a merge (scripts/review-gate.sh holds the rules). The status is
+# `pending` from the moment a PR opens or a commit is pushed until pr-review.yml's review of
+# that head lands, `success` for an approve or a PR that gets no review (review off, no work
+# item, docs or config only), and `failure` for a reject. A push makes the old verdict stale.
+# pr-review.yml also reports it right after posting its review, before its Merge step.
+#
+# It runs on `pull_request_target` so a PR can neither skip nor edit it, and checks out only
+# the default branch, never the PR head.
+on:
+  pull_request_target:
+    branches: [dev]
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, labeled, unlabeled]
+  pull_request_review:
+    types: [submitted, dismissed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: review-gate-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report review gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/review-gate.sh
+      - name: Report the status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: scripts/review-gate.sh report "$PR" | tee -a "$GITHUB_STEP_SUMMARY"

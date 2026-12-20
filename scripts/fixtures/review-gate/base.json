@@ -1,0 +1,11 @@
+{
+  "state": "open",
+  "draft": false,
+  "head_sha": "aaaaaaa1111111",
+  "enabled": true,
+  "labels": [],
+  "body": "Closes #12",
+  "files": ["moho_core/src/lib.rs"],
+  "reviewers": ["github-actions[bot]", "moho-reviewer[bot]"],
+  "reviews": []
+}
