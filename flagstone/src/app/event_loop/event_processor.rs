@@ -359,6 +359,14 @@ impl EventProcessor {
                 app.pending_render
                     .push(RenderRequest::BloomQuality(app.prefs.bloom() as u8));
             }
+            DebugEvent::SetReflectionQuality { quality } => {
+                tracing::info!(quality, "Setting reflection quality");
+                app.prefs.set_reflections(quality);
+                app.save_prefs();
+                app.pending_render.push(RenderRequest::ReflectionQuality(
+                    app.prefs.reflections() as u8
+                ));
+            }
             DebugEvent::SetMirrorQuality { quality } => {
                 tracing::info!(quality, "Setting mirror quality");
                 app.prefs.set_mirror_quality(quality);
@@ -1447,6 +1455,28 @@ mod tests {
             matches!(
                 app.pending_render.as_slice(),
                 [RenderRequest::BloomQuality(1)]
+            ),
+            "queued {} requests",
+            app.pending_render.len()
+        );
+    }
+
+    #[test]
+    fn set_reflection_quality_saves_and_queues_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = prefs_file(&dir);
+        let mut app = headless_saving_to(&path);
+        app.event_bus
+            .publish(DebugEvent::SetReflectionQuality { quality: 1 });
+
+        EventProcessor::new().process_debug_events(&mut app);
+
+        assert_eq!(app.prefs.reflections(), 1);
+        assert_eq!(Prefs::load_from(&path).0.reflections(), 1);
+        assert!(
+            matches!(
+                app.pending_render.as_slice(),
+                [RenderRequest::ReflectionQuality(1)]
             ),
             "queued {} requests",
             app.pending_render.len()

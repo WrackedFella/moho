@@ -215,6 +215,12 @@ impl SettingsState {
         self.mark_dirty(SettingsField::Bloom);
     }
 
+    /// Stage a Reflections level (0=Off, 1=Low, 2=High) and mark it dirty.
+    pub fn set_reflections(&mut self, quality: u32) {
+        self.staged.set_reflections(quality);
+        self.mark_dirty(SettingsField::Reflections);
+    }
+
     /// Stage a Mirrors level (0=Off, 1=Half, 2=Full) and mark it dirty.
     pub fn set_mirror_quality(&mut self, quality: u32) {
         self.staged.set_mirror_quality(quality);
@@ -414,6 +420,33 @@ mod tests {
 
         assert!(!state.is_dirty());
         assert_eq!(state.prefs().bloom(), 1);
+    }
+
+    #[test]
+    fn staging_reflections_marks_the_tab_dirty() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state =
+            SettingsState::from_prefs_at(Prefs::default(), dir.path().join("prefs.ini"));
+        assert!(!state.is_dirty());
+
+        state.set_reflections(0);
+
+        assert!(state.is_dirty());
+        assert!(state.is_field_dirty(SettingsField::Reflections));
+        assert!(!state.is_field_dirty(SettingsField::Bloom));
+        assert_eq!(state.staged().reflections(), 0);
+        assert_eq!(state.prefs().reflections(), 2);
+
+        state.revert_changes();
+
+        assert!(!state.is_dirty());
+        assert_eq!(state.staged().reflections(), 2);
+
+        state.set_reflections(1);
+        state.apply_changes().unwrap();
+
+        assert!(!state.is_dirty());
+        assert_eq!(state.prefs().reflections(), 1);
     }
 
     #[test]

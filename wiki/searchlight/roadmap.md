@@ -44,23 +44,25 @@ Work runs in loose sprints (Justin, 2026-12-19). A sprint is capped twice: at ab
 
    Merge order: #1391, then #1350, then FPS-F28-07 and FPS-F28-08 in either order. With all four running, up to three items wait on Justin's sign-off at once (#1391, #1350, FPS-F28-07).
 5. Open cards whose Footprint names `sim.rs`, `game.rs`, `tuning.rs` or `fp_body.rs` are re-mapped to the new module paths. There are 37 of them on `dev` 98b20a2, and #1186 goes first because it is already queued. The chain matches paths literally, so a path to a file that no longer exists stops holding anything. Cards in the current sprint, and `agent-queued` ones, are re-mapped in the same planning pass. The rest are re-mapped when they are next touched.
-6. The Tech Lead passes for sprint 1 (#1410, #1418, #1147) write their Footprints with the new module paths.
+6. The Tech Lead passes for sprint 1 are done (2026-12-20); their Footprints use the new module paths.
 
-**Sprint 1: the hands say what is happening** (19 points)
+**Sprint 1: the hands say what is happening** (20 points)
 
 | Card | Gate | Pts | Runs |
 |---|---|---|---|
-| #1410 FPS-F24-11 weapon debug panel (true weapon type, reload stage) | glue | 3 | pair A, with #1186 |
-| #1186 FPS-F24-09 low-ready on B; firing raises the rifle | domain | 5 | pair A (already queued) |
-| #1418 FPS-F8-23 hands with no authored pose close to a fist | glue | 3 | pair B, with #1147 |
-| #1147 FPS-F8-05 sprint lowers the rifle, no fire while sprinting, 0.25 s raise | domain | 5 | pair B, after #1186 (shares its raise rule) |
+| #1410 FPS-F24-11 weapon debug panel (true weapon type, reload stage) | glue | 3 | wave 1, with #1186 |
+| #1186 FPS-F24-09 the rifle's carry rule (pure rule, no wiring) | domain | 3 | wave 1, with #1410 |
+| #1437 FPS-F24-13 B lowers the rifle (hold or toggle, rebindable) | glue | 2 | wave 2, after #1186, with #1418 |
+| #1418 FPS-F8-23 hands with no authored pose close to a fist | glue | 3 | wave 2 |
+| #1438 FPS-F24-14 firing at low-ready or while sprinting waits for the raise | glue | 3 | wave 3, after #1437 |
+| #1439 FPS-F24-15 the rifle is drawn lowered at low-ready | glue | 3 | wave 4, after #1438 and #1418 |
 | #1419 FPS-F12-16 stock pistol, turn and use clips on the body (art repo, Justin's machine) | glue | 3 | any time; unblocks sprint 2 |
 
-Each pair's footprints are checked disjoint in the Tech Lead pass. Where they can't be, the pair runs one after the other.
+#1186 was re-cut on 2026-12-20 from one card of about 1,000 changed lines into the rule, #1437, #1438 and #1439, so no PR needs a person's sign-off for size. #1147 FPS-F8-05 (the sprint pose, now glue) moved to sprint 2 to keep this sprint at the cap (Justin, 2026-12-20). Each card's blocked-by links hold it behind the file splits it overlaps (#1230, #1350, #1433, #1434); the chain starts it when they close.
 
-**Playtest 1** ([FPS-S1 #1422](https://github.com/WrackedFella/moho/issues/1422); one session): (1) the panel shows and hides, and names the weapon and the reload stage; (2) fists on the rifle's support hand and through a reload; (3) B lowers the rifle, a tap raises it, and holding fire raises it and then fires; (4) sprint lowers the rifle, fire does nothing while sprinting, and stopping takes the raise; (5) queue: legs keep pace at walk, jog and sprint (PR 1388); (6) queue: the magazine moves from weapon to hand and back (#1403); (7) queue: the rifle stays under the eye crouched and prone (#1392). Each check is accepted or becomes a follow-up card.
+**Playtest 1** ([FPS-S1 #1422](https://github.com/WrackedFella/moho/issues/1422); one session): (1) the panel shows and hides, and names the weapon and the reload stage; (2) fists on the rifle's support hand and through a reload; (3) B lowers the rifle (hold and toggle modes, rebinding in Controls), a tap of fire only raises it, and holding fire raises it and then fires; (4) fire does nothing while sprinting, and stopping takes the raise before the first round; (5) queue: legs keep pace at walk, jog and sprint (PR 1388); (6) queue: the magazine moves from weapon to hand and back (#1403); (7) queue: the rifle stays under the eye crouched and prone (#1392). Each check is accepted or becomes a follow-up card.
 
-**Sprint 2: the pistol is a pistol** (goal). Switch to the pistol, see it held in both hands on stock clips, and read which reload stage is running. Candidates: #1149 FPS-F8-07 draw (3), #1150 FPS-F8-08 pistol hold (5), #1420 FPS-F8-24 pistol reload stages (3), #1157 FPS-F8-11 quick reload in the hands (3). The playtest adds the by-eye check that the rifle, SMG and pistol read as their types (#1139, #1140). Cards run in triples from this sprint (see above).
+**Sprint 2: the pistol is a pistol** (goal). Switch to the pistol, see it held in both hands on stock clips, and read which reload stage is running. Candidates: #1147 FPS-F8-05 sprint pose (3), #1149 FPS-F8-07 draw (3), #1150 FPS-F8-08 pistol hold (5), #1420 FPS-F8-24 pistol reload stages (3), #1157 FPS-F8-11 quick reload in the hands (3). The playtest adds the by-eye check that the rifle, SMG and pistol read as their types (#1139, #1140). Cards run in triples from this sprint (see above).
 
 **Sprint 3: stance and aim read right** (goal). The eye stands on the floor, the observer view shows the right clip, and torsos turn to the aim, the player's and enemies' alike. Candidates: #1284 (3), #1408 (2), #1189 reshaped (5), #1272 (3), #1212 enemy low-ready (3). #1156 (crouched body, 5) only if there's room; it is first to cut.
 

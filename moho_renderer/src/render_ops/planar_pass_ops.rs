@@ -36,22 +36,13 @@ pub(crate) fn render_planar_passes<'a>(
     draws: &SceneDraws,
 ) {
     for target in targets {
-        crate::render_ops::main_pass_ops::render_main_pass(
+        crate::render_ops::main_pass_ops::render_planar_pass(
             encoder,
             target.colour,
             target.depth,
-            draws.skybox_pipeline,
-            draws.skybox_vertex_buffer,
-            draws.skybox_vertex_count,
             mirrored_pipeline,
             target.camera_bind_group,
-            draws.shadow,
-            draws.instance_buffer,
-            draws.pending_draws,
-            draws.textures,
-            draws.mesh_table,
-            draws.offsets,
-            draws.arena,
+            draws,
         );
     }
 }
