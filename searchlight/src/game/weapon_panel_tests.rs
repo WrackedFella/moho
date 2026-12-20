@@ -576,6 +576,47 @@ fn two_scripted_runs_match_every_tick_with_the_panel_on_and_off() {
 }
 
 #[test]
+fn a_panel_switched_on_mid_reload_shows_that_reloads_plan_not_a_stale_one() {
+    let spares = vec![mag(30, 2), mag(30, 2), mag(30, 2)];
+    let mut game = game_of(armed_config(rifle_from(mag(30, 2)), spares));
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    panel_on(&mut game);
+    tick_with(&mut game, &mut clock, &reload());
+    idle_ticks(&mut game, &mut clock, 2);
+    let first = rows_of(&mut game);
+    panel_on(&mut game);
+    for _ in 0..100 {
+        if !game.sim().is_reloading() {
+            break;
+        }
+        tick_with(&mut game, &mut clock, &idle());
+    }
+    for _ in 0..3 {
+        tick_with(&mut game, &mut clock, &fire());
+        idle_ticks(&mut game, &mut clock, 4);
+    }
+    let rifle = game.sim().rifle();
+    let emptied = (
+        rifle.magazine().map(Magazine::rounds),
+        rifle.chamber().cloned(),
+    );
+    tick_with(&mut game, &mut clock, &reload());
+
+    panel_on(&mut game);
+    let second = rows_of(&mut game);
+
+    assert_eq!(first[5].0, "3 -", "the first reload skips charge");
+    assert_eq!(emptied, (Some(0), None), "the rifle is empty");
+    assert!(game.sim().is_reloading());
+    assert_eq!(second[1].0, "Stage: remove");
+    assert_eq!(
+        texts_of(&second)[3..6],
+        ["1 remove", "2 seat", "3 charge"],
+        "the plan of the first reload was kept"
+    );
+}
+
+#[test]
 fn on_hard_the_hud_has_no_count_and_the_panel_has_it() {
     let mut game = game_reading_with(15, hud::AmmoReadout::None, true);
     let mut clock = GameClock::new(0.0, 1.0, 1.0);

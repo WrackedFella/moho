@@ -1,6 +1,6 @@
 //! console
 
-use super::{ConsoleCommand, GodModeArg, HeadBobArg, SearchlightGame, SimpleArg};
+use super::{ConsoleCommand, GodModeArg, HeadBobArg, PlanLatch, SearchlightGame, SimpleArg};
 
 impl SearchlightGame {
     /// Applies the console's queued commands in order, saves god mode once if they changed it,
@@ -69,6 +69,8 @@ impl SearchlightGame {
                 }
                 ConsoleCommand::WeaponPanel => {
                     self.weapon_panel = !self.weapon_panel;
+                    // The latch advances only while shown, so a plan kept from before is stale.
+                    self.panel_latch = PlanLatch::default();
                     let text = if self.weapon_panel {
                         "Weapon panel: on"
                     } else {
