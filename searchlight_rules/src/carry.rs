@@ -96,14 +96,83 @@ impl RifleCarry {
     }
 
     /// Runs one tick of the rule.
-    pub fn step(&mut self, _input: &CarryInput, _tuning: &CarryTuning) -> CarryOutcome {
-        todo!("the carry rule")
+    ///
+    /// A phase that starts on this tick is not counted down on it, so a raise started on tick
+    /// `t` is up on tick `t + raise_ticks`; zero ticks skip the phase.
+    pub fn step(&mut self, input: &CarryInput, tuning: &CarryTuning) -> CarryOutcome {
+        match input.request {
+            Some(CarryRequest::Toggle) => {
+                self.chosen = match self.chosen {
+                    Chosen::Shouldered => Chosen::LowReady,
+                    Chosen::LowReady => Chosen::Shouldered,
+                };
+            }
+            Some(CarryRequest::Lower) => self.chosen = Chosen::LowReady,
+            Some(CarryRequest::Raise) => self.chosen = Chosen::Shouldered,
+            None => {}
+        }
+        if self.chosen == Chosen::LowReady
+            && !input.sprinting
+            && (input.fire_pressed || input.aiming)
+        {
+            self.chosen = Chosen::Shouldered;
+        }
+
+        let wants_down = input.sprinting || self.chosen == Chosen::LowReady;
+        let mut release_pull = false;
+        self.phase = match self.phase {
+            Phase::Up | Phase::Raising { .. } if wants_down => {
+                if tuning.lower_ticks == 0 {
+                    Phase::Down
+                } else {
+                    Phase::Lowering {
+                        left: tuning.lower_ticks,
+                    }
+                }
+            }
+            Phase::Down | Phase::Lowering { .. } if !wants_down => Self::raising(
+                tuning.raise_ticks,
+                input.fire_pressed,
+                input,
+                &mut release_pull,
+            ),
+            Phase::Lowering { left } if left <= 1 => Phase::Down,
+            Phase::Lowering { left } => Phase::Lowering { left: left - 1 },
+            Phase::Raising { left, armed } => Self::raising(
+                left.saturating_sub(1),
+                armed || input.fire_pressed,
+                input,
+                &mut release_pull,
+            ),
+            phase @ (Phase::Up | Phase::Down) => phase,
+        };
+
+        CarryOutcome {
+            may_fire: self.phase == Phase::Up,
+            release_pull,
+        }
     }
 
-    /// How the rifle is drawn now.
+    /// The phase with `left` raise ticks to go: up, releasing an armed held pull, when none are.
+    fn raising(left: u32, armed: bool, input: &CarryInput, release_pull: &mut bool) -> Phase {
+        if left == 0 {
+            *release_pull = armed && input.fire_held;
+            Phase::Up
+        } else {
+            Phase::Raising { left, armed }
+        }
+    }
+
+    /// How the rifle is drawn now; `sprinting` tells a sprint-lowered rifle from a low-ready one.
     #[must_use]
-    pub fn pose(&self, _sprinting: bool) -> CarryPose {
-        todo!("the carry pose")
+    pub fn pose(&self, sprinting: bool) -> CarryPose {
+        match self.phase {
+            Phase::Up => CarryPose::Shouldered,
+            Phase::Lowering { .. } => CarryPose::Lowering,
+            Phase::Down if sprinting => CarryPose::SprintLow,
+            Phase::Down => CarryPose::LowReady,
+            Phase::Raising { .. } => CarryPose::Raising,
+        }
     }
 }
 
