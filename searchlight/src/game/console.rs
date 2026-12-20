@@ -67,7 +67,15 @@ impl SearchlightGame {
                     };
                     self.stage.shell().console_mut().print(text);
                 }
-                ConsoleCommand::WeaponPanel => {}
+                ConsoleCommand::WeaponPanel => {
+                    self.weapon_panel = !self.weapon_panel;
+                    let text = if self.weapon_panel {
+                        "Weapon panel: on"
+                    } else {
+                        "Weapon panel: off"
+                    };
+                    self.stage.shell().console_mut().print(text);
+                }
             }
         }
         if self.simple != simple_before

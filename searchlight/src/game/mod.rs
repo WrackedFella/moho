@@ -67,6 +67,7 @@ use crate::sim::{
 use crate::tag::SurfaceTag;
 use crate::tracer::{Join, streak_head};
 use crate::tuning::{CHECK_SHOW_TICKS, SHIPPED_BODY, STRIP_FADE_TICKS};
+use crate::weapon_panel::{self, PlanLatch};
 use crate::{TICK_HZ, hud};
 
 mod audio;
@@ -264,6 +265,10 @@ pub struct SearchlightGame {
     strip_ticks_left: u32,
     /// Outlines of every character's hit volumes are drawn; session state, off at every launch.
     hit_volumes: bool,
+    /// The held weapon's panel is shown; session state, off at every launch.
+    weapon_panel: bool,
+    /// The plan of the reload the panel saw start.
+    panel_latch: PlanLatch,
     /// The camera orbits behind the player's own body; session state, off at every launch.
     observer: bool,
     /// How the player reads their ammunition.
@@ -316,6 +321,8 @@ impl SearchlightGame {
             refused: None,
             strip_ticks_left: 0,
             hit_volumes: false,
+            weapon_panel: false,
+            panel_latch: PlanLatch::default(),
             observer: false,
             ammo_readout: hud::AmmoReadout::CheckPips,
             colour_coding: true,
@@ -527,6 +534,10 @@ impl Game for SearchlightGame {
         self.check_ticks_left = self.check_ticks_left.saturating_sub(1);
         let dt = ctx.tick_length.as_secs_f32();
         self.mode.tick(command, dt);
+        if self.weapon_panel {
+            // The latch must see the first tick of a reload, which a frame can miss.
+            let _ = weapon_panel::rows(&self.mode.sim().weapon_readout(), &mut self.panel_latch);
+        }
         self.previous_bob = self.bob;
         let player = self.mode.sim().player();
         // A dead player's sim stops moving them, so their last velocity must not keep the view bobbing.

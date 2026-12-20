@@ -55,9 +55,23 @@ impl SearchlightSim {
     /// The weapon in hand as the panel reads it; it changes nothing.
     #[must_use]
     pub fn weapon_readout(&self) -> WeaponReadout {
+        let held = self.loadout().held_weapon();
+        let magazine = held.magazine();
         WeaponReadout {
             name: self.held_weapon_name().to_owned(),
-            ..WeaponReadout::empty()
+            slot: Some(self.loadout().held_slot()),
+            reload: self.reload_view(),
+            plan: ReloadPlan::for_firearm(held, true),
+            magazine: magazine.map(|magazine| MagazineReadout {
+                item: magazine.item().clone(),
+                rounds: magazine.rounds(),
+                capacity: magazine.capacity(),
+            }),
+            chamber: held.chamber().cloned(),
+            next_round: held
+                .chamber()
+                .or_else(|| magazine.and_then(|magazine| magazine.round_items().last()))
+                .cloned(),
         }
     }
 }

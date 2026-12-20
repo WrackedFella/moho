@@ -40,6 +40,14 @@ pub fn parse_hitvolumes(args: &[&str]) -> Result<(ConsoleCommand, String), Strin
     }
 }
 
+/// Parses `weaponpanel`; it takes no arguments.
+pub fn parse_weaponpanel(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        [] => Ok((ConsoleCommand::WeaponPanel, String::new())),
+        _ => Err("Usage: weaponpanel".to_owned()),
+    }
+}
+
 /// Parses `observer`; it takes no arguments.
 pub fn parse_observer(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
     match args {
@@ -248,6 +256,14 @@ fn console_with_grade(
             parse: parse_hitvolumes,
         })
         .expect("\"hitvolumes\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "weaponpanel".to_owned(),
+            usage: "weaponpanel".to_owned(),
+            help: "show or hide the held weapon's live state (test tool)".to_owned(),
+            parse: parse_weaponpanel,
+        })
+        .expect("\"weaponpanel\" is not an engine command and is registered once");
     console
         .register(CommandSpec {
             name: "observer".to_owned(),

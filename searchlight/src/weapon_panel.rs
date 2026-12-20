@@ -24,13 +24,107 @@ pub struct PanelRow {
 /// The plan of the reload the panel last saw start, kept until that reload ends or is cut.
 #[derive(Debug, Default)]
 pub struct PlanLatch {
-    pub plan: Option<ReloadPlan>,
+    plan: Option<ReloadPlan>,
+}
+
+/// Characters in the progress bar.
+const BAR_WIDTH: u32 = 10;
+
+const STAGES: [Stage; 3] = [Stage::Remove, Stage::Seat, Stage::Charge];
+
+fn stage_name(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Remove => "remove",
+        Stage::Seat => "seat",
+        Stage::Charge => "charge",
+    }
+}
+
+fn slot_name(slot: WeaponSlot) -> &'static str {
+    match slot {
+        WeaponSlot::Primary => "primary",
+        WeaponSlot::Secondary => "secondary",
+        WeaponSlot::Sidearm => "sidearm",
+    }
+}
+
+fn row(text: String) -> PanelRow {
+    PanelRow {
+        text,
+        colour: WHITE,
+    }
+}
+
+fn round_name(round: Option<&ItemId>, none: &str) -> String {
+    round.map_or_else(|| none.to_owned(), ToString::to_string)
 }
 
 /// The rows the panel shows for `readout`; `latch` holds the running reload's plan between calls.
+/// An empty hand gives no rows.
 pub fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
-    let _ = (readout, latch);
-    Vec::new()
+    let Some(slot) = readout.slot else {
+        latch.plan = None;
+        return Vec::new();
+    };
+    match readout.reload {
+        None => latch.plan = None,
+        Some(_) if latch.plan.is_none() => latch.plan = readout.plan,
+        Some(_) => {}
+    }
+    let (stage_line, progress) = match readout.reload {
+        None => ("idle", "-".to_owned()),
+        Some(view) => {
+            let filled = view
+                .elapsed
+                .saturating_mul(BAR_WIDTH)
+                .checked_div(view.ticks)
+                .map_or(BAR_WIDTH, |filled| filled.min(BAR_WIDTH));
+            let bar = "#".repeat(filled as usize) + &"-".repeat((BAR_WIDTH - filled) as usize);
+            (
+                stage_name(view.stage),
+                format!("{} of {} [{bar}]", view.elapsed, view.ticks),
+            )
+        }
+    };
+    let mut rows = vec![
+        row(format!("Weapon: {} ({})", readout.name, slot_name(slot))),
+        row(format!("Stage: {stage_line}")),
+        row(format!("Progress: {progress}")),
+    ];
+    for (index, stage) in STAGES.into_iter().enumerate() {
+        let planned = latch
+            .plan
+            .is_some_and(|plan| plan.stages().contains(&stage));
+        let text = if readout.reload.is_none() || planned {
+            format!("{} {}", index + 1, stage_name(stage))
+        } else {
+            format!("{} -", index + 1)
+        };
+        let done = readout.reload.is_none_or(|view| {
+            STAGES.iter().position(|s| *s == stage) < STAGES.iter().position(|s| *s == view.stage)
+        });
+        rows.push(PanelRow {
+            text,
+            colour: if done { WHITE } else { GREY },
+        });
+    }
+    rows.push(row(match &readout.magazine {
+        Some(magazine) => format!("Magazine: {}", magazine.item),
+        None => "Magazine: none".to_owned(),
+    }));
+    rows.push(row(match &readout.magazine {
+        Some(magazine) => format!("Rounds: {} of {}", magazine.rounds, magazine.capacity),
+        None => "Rounds: -".to_owned(),
+    }));
+    rows.push(row(match &readout.chamber {
+        Some(round) => format!("Chamber: loaded ({round})"),
+        None => "Chamber: empty".to_owned(),
+    }));
+    rows.push(row(format!(
+        "Next: {}",
+        round_name(readout.next_round.as_ref(), "none")
+    )));
+    rows
 }
 
 #[cfg(test)]
