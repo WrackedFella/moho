@@ -27,10 +27,32 @@ pub struct PlanLatch {
     plan: Option<ReloadPlan>,
 }
 
+impl PlanLatch {
+    /// Updates the latch from `readout`: dropped for an empty hand or no reload, else it takes
+    /// the readout's plan on the first reloading call and keeps it after.
+    pub fn observe(&mut self, readout: &WeaponReadout) {
+        if readout.slot.is_none() || readout.reload.is_none() {
+            self.plan = None;
+        } else if self.plan.is_none() {
+            self.plan = readout.plan;
+        }
+    }
+}
+
 /// Characters in the progress bar.
 const BAR_WIDTH: u32 = 10;
 
+/// The stages in the order the stage list shows them.
 const STAGES: [Stage; 3] = [Stage::Remove, Stage::Seat, Stage::Charge];
+
+/// Where `stage` sits in [`STAGES`].
+fn stage_index(stage: Stage) -> usize {
+    match stage {
+        Stage::Remove => 0,
+        Stage::Seat => 1,
+        Stage::Charge => 2,
+    }
+}
 
 fn stage_name(stage: Stage) -> &'static str {
     match stage {
@@ -48,6 +70,7 @@ fn slot_name(slot: WeaponSlot) -> &'static str {
     }
 }
 
+/// A row of `text` in the resting colour.
 fn row(text: String) -> PanelRow {
     PanelRow {
         text,
@@ -62,15 +85,10 @@ fn round_name(round: Option<&ItemId>, none: &str) -> String {
 /// The rows the panel shows for `readout`; `latch` holds the running reload's plan between calls.
 /// An empty hand gives no rows.
 pub fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
+    latch.observe(readout);
     let Some(slot) = readout.slot else {
-        latch.plan = None;
         return Vec::new();
     };
-    match readout.reload {
-        None => latch.plan = None,
-        Some(_) if latch.plan.is_none() => latch.plan = readout.plan,
-        Some(_) => {}
-    }
     let (stage_line, progress) = match readout.reload {
         None => ("idle", "-".to_owned()),
         Some(view) => {
@@ -100,9 +118,9 @@ pub fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
         } else {
             format!("{} -", index + 1)
         };
-        let done = readout.reload.is_none_or(|view| {
-            STAGES.iter().position(|s| *s == stage) < STAGES.iter().position(|s| *s == view.stage)
-        });
+        let done = readout
+            .reload
+            .is_none_or(|view| stage_index(stage) < stage_index(view.stage));
         rows.push(PanelRow {
             text,
             colour: if done { WHITE } else { GREY },

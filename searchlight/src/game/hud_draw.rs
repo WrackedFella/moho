@@ -50,8 +50,11 @@ pub(super) const STANCE_MARKER_OFFSET: [f32; 2] = [110.0, -24.0];
 /// crosshair, the prompt and the bottom corners.
 const PANEL_OFFSET_X: f32 = -12.0;
 
+/// The distance between the centres of two panel rows, in logical points.
 const PANEL_PITCH: f32 = 22.0;
 
+/// The size of a panel row's text, in logical points; small enough that the widest row stays
+/// clear of the prompt at 1280x720.
 const PANEL_SIZE: f32 = 16.0;
 
 /// The size of a weight line under a list, in logical points.

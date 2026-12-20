@@ -536,7 +536,7 @@ impl Game for SearchlightGame {
         self.mode.tick(command, dt);
         if self.weapon_panel {
             // The latch must see the first tick of a reload, which a frame can miss.
-            let _ = weapon_panel::rows(&self.mode.sim().weapon_readout(), &mut self.panel_latch);
+            self.panel_latch.observe(&self.mode.sim().weapon_readout());
         }
         self.previous_bob = self.bob;
         let player = self.mode.sim().player();
