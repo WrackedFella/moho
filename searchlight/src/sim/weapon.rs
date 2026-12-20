@@ -9,7 +9,8 @@ use moho_physics::first_person_view;
 use searchlight_rules::Stance as Posture;
 use searchlight_rules::prelude::*;
 
-use super::{Feedback, LootState, SearchlightSim, SimConfig, aim_basis, heard_shot, posture};
+use super::rounds::{aim_basis, heard_shot};
+use super::{Feedback, LootState, SearchlightSim, SimConfig, posture};
 use crate::shot::{ShotRay, Strike, resolve_shot};
 
 /// What the weapon in hand is doing; one thing at a time.
