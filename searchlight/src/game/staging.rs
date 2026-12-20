@@ -575,17 +575,8 @@ impl Stage {
         held.place_observer_rifle(&pose, world, sim);
     }
 
-    /// Declares `mirrors` to the scene as reflective planes, the `i`th under id `i`.
-    pub(super) fn add_mirrors(&mut self, mirrors: &[ReflectivePlane]) {
-        for (index, mirror) in mirrors.iter().enumerate() {
-            self.scene
-                .reflective_planes_mut()
-                .upsert(ReflectivePlaneId(index as u64), *mirror);
-        }
-    }
-
     pub(super) fn add_arena(&mut self, meshes: Vec<WorldMesh>, dummy_spawns: &[Vec3]) {
-        self.add_named_arena(meshes, &[], dummy_spawns);
+        self.add_named_arena(meshes, &[], dummy_spawns, &[]);
     }
 
     /// Draws `meshes` as the arena, the one named `floor` in the glossy [`Paint::ArenaFloor`],
@@ -597,7 +588,13 @@ impl Stage {
         meshes: Vec<WorldMesh>,
         material_names: &[Option<String>],
         dummy_spawns: &[Vec3],
+        mirrors: &[ReflectivePlane],
     ) {
+        for (index, mirror) in mirrors.iter().enumerate() {
+            self.scene
+                .reflective_planes_mut()
+                .upsert(ReflectivePlaneId(index as u64), *mirror);
+        }
         let arena_material = self.scene.material_table.find_or_push(&Paint::Arena);
         let floor_material = self.scene.material_table.find_or_push(&Paint::ArenaFloor);
         let mark_material = self.scene.material_table.find_or_push(&Paint::ArenaMark);
@@ -1578,7 +1575,7 @@ mod mutation_tests {
             Some("mark".to_owned()),
             Some("wall".to_owned()),
         ];
-        stage.add_named_arena(meshes, &names, &[]);
+        stage.add_named_arena(meshes, &names, &[], &[]);
         let mut renderer = FakeRenderer::default();
 
         draw_once(&mut stage, &mut renderer);
@@ -1600,7 +1597,7 @@ mod mutation_tests {
             box_mesh(Vec3::new(5.0, 0.0, 0.0), Vec3::ONE),
         ];
         let names = [Some("mark_run".to_owned()), Some("mark".to_owned())];
-        stage.add_named_arena(meshes, &names, &[]);
+        stage.add_named_arena(meshes, &names, &[], &[]);
         let mut renderer = FakeRenderer::default();
 
         draw_once(&mut stage, &mut renderer);

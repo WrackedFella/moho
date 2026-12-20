@@ -22,11 +22,11 @@ pub enum ReflectiveKind {
 /// along `up`, either side of `origin`. Build one with [`ReflectivePlane::new`].
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ReflectivePlane {
-    pub kind: ReflectiveKind,
-    pub origin: Vec3,
-    pub normal: Vec3,
-    pub up: Vec3,
-    pub half_extents: [f32; 2],
+    kind: ReflectiveKind,
+    origin: Vec3,
+    normal: Vec3,
+    up: Vec3,
+    half_extents: [f32; 2],
 }
 
 /// Why a [`ReflectivePlane`] was refused.
@@ -94,6 +94,36 @@ impl ReflectivePlane {
             up,
             half_extents,
         })
+    }
+
+    /// What the plane reflects like.
+    #[must_use]
+    pub fn kind(&self) -> ReflectiveKind {
+        self.kind
+    }
+
+    /// The rectangle's centre.
+    #[must_use]
+    pub fn origin(&self) -> Vec3 {
+        self.origin
+    }
+
+    /// The unit vector facing the viewer side.
+    #[must_use]
+    pub fn normal(&self) -> Vec3 {
+        self.normal
+    }
+
+    /// The unit vector in the plane the second half extent runs along.
+    #[must_use]
+    pub fn up(&self) -> Vec3 {
+        self.up
+    }
+
+    /// The half extents along [`Self::right`] and [`Self::up`], in metres.
+    #[must_use]
+    pub fn half_extents(&self) -> [f32; 2] {
+        self.half_extents
     }
 
     /// The in-plane axis `up x normal` the first half extent runs along.
