@@ -1,0 +1,626 @@
+//! The builders of the simulation's config: the kit's numbers around the shipped tuning.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use moho_physics::MoveSettings;
+use searchlight_rules::prelude::*;
+
+use moho_core::content::ContentRoots;
+
+#[cfg(test)]
+use super::SHIPPED_PLAYER;
+use super::movement::leg_ticks;
+use super::{
+    BODY_RADIUS, LOAD_TICKS, SEARCH_REACH, SEARCH_TICKS, SHIPPED_BACKPEDAL_SPEED, SHIPPED_BODY,
+    SHIPPED_CONVERGENCE, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED,
+    SHIPPED_STANCE,
+};
+use crate::brain::EnemyTuning;
+use crate::kit::{Catalogue, EnemyKits, KitLoadError, ResolvedEnemy, load_catalogue};
+use crate::sim::{CarryConfig, SimConfig};
+
+/// Builds the simulation tuning around the starting `kit`: its weapon's numbers and its loadout.
+///
+/// The carry config's item definitions are weightless placeholders, one per item the loadout
+/// holds, so load is 0 here. Only tests build a config without content; the shipped game uses
+/// [`shipped`], whose definitions come from the item catalogue.
+#[cfg(test)]
+pub fn tuning(kit: Kit) -> SimConfig {
+    let weapon = rifle_item();
+    let items = weightless(&distinct(loadout_items(&kit.loadout, &weapon)));
+    build(
+        kit,
+        CarryConfig {
+            player: SHIPPED_PLAYER,
+            items,
+            weapon,
+        },
+    )
+}
+
+/// The tuning around the starting `kit` with `carry` as its carry config.
+fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
+    let Kit {
+        weapon,
+        loadout,
+        rounds,
+    } = kit;
+    SimConfig {
+        move_settings: MoveSettings {
+            max_speed: SHIPPED_JOG_SPEED,
+            ground_accel: 80.0,
+            friction: 10.0,
+            stop_speed: 1.0,
+            air_accel: 20.0,
+            air_speed_cap: 1.0,
+            gravity: None,
+            jump_speed: 6.5,
+            max_velocity: 90.0,
+            autohop: false,
+            crouch_ticks: leg_ticks(SHIPPED_STANCE.crouch_seconds),
+            prone_ticks: leg_ticks(SHIPPED_STANCE.prone_seconds),
+            lean_ticks: 0,
+        },
+        sprint_speed: SHIPPED_SPRINT_SPEED,
+        backpedal_speed: SHIPPED_BACKPEDAL_SPEED,
+        gravity: 18.0,
+        character_body: SHIPPED_BODY,
+        rounds,
+        weapons: BTreeMap::new(),
+        cooldown_ticks: weapon.cooldown_ticks,
+        remove_ticks: weapon.remove_ticks,
+        seat_ticks: weapon.seat_ticks,
+        charge_ticks: weapon.charge_ticks,
+        muzzle_velocity_factor: weapon.muzzle_velocity_factor,
+        muzzle: weapon.muzzle,
+        convergence: SHIPPED_CONVERGENCE,
+        body: BodyProfile {
+            max_health: 100,
+            head_status: 30,
+            arm_status: 60,
+            leg_status: 60,
+        },
+        loadout,
+        enemy: EnemyTuning::default(),
+        enemy_aim_at: BodyPart::Torso,
+        lean: SHIPPED_LEAN,
+        stance: SHIPPED_STANCE,
+        held_body: SHIPPED_HELD_BODY,
+        accuracy: AccuracyTuning {
+            walk_spread: 0.03,
+            settle_seconds: 0.35,
+            per_shot: 0.015,
+            fire_cap: 0.03,
+            total_cap: 0.05,
+            kick_per_shot: 0.02,
+            kick_cap: 0.05,
+            standing_cone_scale: 1.0,
+            crouched_cone_scale: 0.7,
+            prone_cone_scale: 0.5,
+        },
+        load_ticks: LOAD_TICKS,
+        search_ticks: SEARCH_TICKS,
+        search_reach: SEARCH_REACH,
+        body_radius: BODY_RADIUS,
+        enemy_remains: Remains::default(),
+        grade_remains: BTreeMap::new(),
+        carry,
+    }
+}
+
+/// The item id of the rifle the player holds, in [`tuning`]'s carry config.
+#[cfg(test)]
+fn rifle_item() -> ItemId {
+    ItemId::new("rifle")
+}
+
+/// The distinct item ids among `carried`, in id order.
+fn distinct(carried: Vec<Carried>) -> Vec<ItemId> {
+    let ids: BTreeSet<ItemId> = carried.into_iter().map(|(id, _)| id).collect();
+    ids.into_iter().collect()
+}
+
+/// A weightless plain definition for each of `ids`.
+#[cfg(test)]
+fn weightless(ids: &[ItemId]) -> BTreeMap<ItemId, searchlight_rules::ItemDef> {
+    ids.iter()
+        .map(|id| (id.clone(), crate::test_support::weighing(0.0)))
+        .collect()
+}
+
+/// The shipped game's tuning: the kit `kit` of the content `roots`, with the catalogue's
+/// definitions of everything it carries and `player.toml` as its carry config.
+///
+/// # Errors
+///
+/// A [`KitLoadError`] when the kit, the items or the player sheet cannot be loaded.
+pub fn shipped(roots: &ContentRoots, kit: &str) -> Result<SimConfig, KitLoadError> {
+    assemble(roots, kit, None, &[])
+}
+
+/// [`shipped`] with the kit `enemy_kit` as what every enemy leaves, its items defined by the
+/// catalogue too.
+///
+/// # Errors
+///
+/// As [`shipped`], and for the enemy kit.
+pub fn shipped_with_enemy(
+    roots: &ContentRoots,
+    kit: &str,
+    enemy_kit: &str,
+) -> Result<SimConfig, KitLoadError> {
+    assemble(roots, kit, Some(enemy_kit), &[])
+}
+
+/// [`shipped_with_enemy`] with every item of `gives` defined too, and the stats of every round
+/// among them checked against the player's barrel and joined to the round stats.
+///
+/// # Errors
+///
+/// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming a give the catalogue lacks;
+/// [`KitLoadError::Given`] naming a given round the player's barrel launches too slowly or at a
+/// speed that is not finite.
+pub fn shipped_with_gives(
+    roots: &ContentRoots,
+    kit: &str,
+    enemy_kit: &str,
+    gives: &[ItemId],
+) -> Result<SimConfig, KitLoadError> {
+    assemble(roots, kit, Some(enemy_kit), gives)
+}
+
+fn assemble(
+    roots: &ContentRoots,
+    kit: &str,
+    enemy_kit: Option<&str>,
+    gives: &[ItemId],
+) -> Result<SimConfig, KitLoadError> {
+    let player = crate::player::load(roots)?;
+    // Every enemy kit loaded here passes the launch check against the player's barrel; grades
+    // follow the enemy kit unless the kits define `{enemy_kit}_{grade}`.
+    let (catalogue, enemy, graded) = match enemy_kit {
+        Some(base) => {
+            let (catalogue, remains, rounds) = crate::kit::load_start_and_enemy(roots, kit, base)?;
+            let graded = graded_remains(&EnemyKits::load(roots)?, &catalogue, base, &remains)?;
+            (catalogue, Some((remains, rounds)), graded)
+        }
+        None => (load_catalogue(roots, kit)?, None, BTreeMap::new()),
+    };
+    let mut carried = loadout_items(&catalogue.kit.loadout, &catalogue.weapon);
+    if let Some((remains, _)) = &enemy {
+        carried.extend(remains_items(remains, &catalogue.weapon));
+    }
+    for (remains, _) in graded.values() {
+        carried.extend(remains_items(remains, &catalogue.weapon));
+    }
+    let ids: Vec<ItemId> = distinct(carried)
+        .into_iter()
+        .chain(gives.iter().cloned())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let items = catalogue.define(&ids)?;
+    let given_rounds: BTreeMap<ItemId, RoundStats> = gives
+        .iter()
+        .filter_map(|id| match &items.get(id)?.kind {
+            ItemKind::Round(spec) => Some((id.clone(), spec.stats())),
+            _ => None,
+        })
+        .collect();
+    crate::kit::check_given_launch(&catalogue, &given_rounds)?;
+    let weapons = items
+        .iter()
+        .filter_map(|(id, def)| match &def.kind {
+            ItemKind::Weapon(weapon) => Some((id.clone(), weapon.clone())),
+            _ => None,
+        })
+        .collect();
+    let mut config = build(
+        catalogue.kit,
+        CarryConfig {
+            player,
+            items,
+            weapon: catalogue.weapon,
+        },
+    );
+    config.weapons = weapons;
+    let mut config = match enemy {
+        Some((remains, rounds)) => with_enemy(config, remains, rounds),
+        None => config,
+    };
+    for (grade, (remains, rounds)) in graded {
+        join_rounds(&mut config, rounds);
+        config.grade_remains.insert(grade, remains);
+    }
+    join_rounds(&mut config, given_rounds);
+    Ok(config)
+}
+
+/// What each grade whose kit differs from `default` leaves, with its rounds' stats.
+fn graded_remains(
+    kits: &EnemyKits,
+    catalogue: &Catalogue,
+    base: &str,
+    default: &Remains,
+) -> Result<BTreeMap<Grade, ResolvedEnemy>, KitLoadError> {
+    let mut graded = BTreeMap::new();
+    for grade in Grade::LADDER {
+        let resolved = kits.resolve_for_grade(base, grade)?;
+        if resolved.0 != *default {
+            crate::kit::check_enemy_launch(
+                catalogue,
+                &kits.kit_for_grade(base, grade),
+                &resolved.1,
+            )?;
+            graded.insert(grade, resolved);
+        }
+    }
+    Ok(graded)
+}
+
+/// Joins `rounds` to the round stats of `config`, which the sim flies and scores rounds with,
+/// so a looted round still fires. A round the config already has keeps its stats.
+fn join_rounds(config: &mut SimConfig, rounds: BTreeMap<ItemId, RoundStats>) {
+    for (round, stats) in rounds {
+        config.rounds.entry(round).or_insert(stats);
+    }
+}
+
+/// `config` with `remains` as what every enemy leaves when it dies, and `rounds` joined to
+/// its round stats.
+fn with_enemy(
+    mut config: SimConfig,
+    remains: Remains,
+    rounds: BTreeMap<ItemId, RoundStats>,
+) -> SimConfig {
+    join_rounds(&mut config, rounds);
+    config.enemy_remains = remains;
+    config
+}
+
+/// [`with_enemy`] for a config built by [`tuning`], where items of `remains` the carry config
+/// does not define get weightless placeholders.
+#[cfg(test)]
+pub fn with_enemy_kit(
+    mut config: SimConfig,
+    remains: Remains,
+    rounds: BTreeMap<ItemId, RoundStats>,
+) -> SimConfig {
+    let weapon = config.carry.weapon.clone();
+    for (id, def) in weightless(&distinct(remains_items(&remains, &weapon))) {
+        config.carry.items.entry(id).or_insert(def);
+    }
+    with_enemy(config, remains, rounds)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+    use crate::test_support::{mag, rifle_from, rig_spec};
+
+    pub(in crate::tuning) fn test_muzzle() -> searchlight_rules::MuzzleOffset {
+        searchlight_rules::MuzzleOffset::new(0.10, 0.29, 0.87).unwrap()
+    }
+
+    #[test]
+    fn every_rifle_number_comes_from_the_kits_weapon() {
+        let muzzle = searchlight_rules::MuzzleOffset::new(0.2, 0.15, 0.5).unwrap();
+        let weapon = FirearmDef {
+            slot: WeaponSlotKind::LongGun,
+            draw_ticks: 0,
+            one_handed: false,
+            well: MagazineWell::new("test"),
+            fire: FireBehaviour::SemiAuto,
+            cooldown_ticks: 9,
+            remove_ticks: 30,
+            seat_ticks: 47,
+            charge_ticks: 13,
+            muzzle_velocity_factor: VelocityFactor::default(),
+            muzzle,
+        };
+        let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(2));
+        rig.stow(mag(17, 17)).unwrap();
+        let loadout = Loadout::new(rifle_from(mag(17, 17)), rig);
+        let rounds = BTreeMap::from([(
+            ItemId::new("test_round"),
+            RoundStats {
+                ballistics: Ballistics {
+                    muzzle_velocity: 812.0,
+                    drag: 1.5,
+                },
+                damage: 41,
+            },
+        )]);
+        let kit = Kit {
+            weapon,
+            loadout: loadout.clone(),
+            rounds: rounds.clone(),
+        };
+
+        let config = tuning(kit);
+
+        assert_eq!(config.cooldown_ticks, 9);
+        assert_eq!(config.remove_ticks, 30);
+        assert_eq!(config.seat_ticks, 47);
+        assert_eq!(config.charge_ticks, 13);
+        assert_eq!(config.muzzle, muzzle);
+        assert_eq!(config.loadout, loadout);
+        assert_eq!(config.rounds, rounds);
+    }
+
+    #[test]
+    fn a_shipped_shot_adds_more_spread_than_one_shipped_cooldown_sheds_so_a_burst_widens() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+        let accuracy = config.accuracy;
+
+        let shed = accuracy.fire_cap / accuracy.settle_seconds
+            * config.cooldown_ticks as f32
+            * crate::test_support::DT;
+
+        assert!(
+            accuracy.per_shot > shed,
+            "a shot adds {} and a cooldown sheds {shed}",
+            accuracy.per_shot
+        );
+    }
+
+    #[test]
+    fn a_shipped_shot_kicks_more_than_one_shipped_cooldown_sheds_so_a_burst_climbs() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+        let accuracy = config.accuracy;
+
+        let shed = accuracy.kick_cap / accuracy.settle_seconds
+            * config.cooldown_ticks as f32
+            * crate::test_support::DT;
+
+        assert!(
+            accuracy.kick_per_shot > shed,
+            "a shot kicks {} and a cooldown sheds {shed}",
+            accuracy.kick_per_shot
+        );
+        assert!(
+            accuracy.kick_per_shot <= accuracy.kick_cap,
+            "one shot kicks {} past the cap {}",
+            accuracy.kick_per_shot,
+            accuracy.kick_cap
+        );
+    }
+
+    #[test]
+    fn the_shipped_stances_tighten_the_cone_from_standing_to_crouched_to_prone() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+        let accuracy = config.accuracy;
+
+        assert!(
+            accuracy.standing_cone_scale > accuracy.crouched_cone_scale
+                && accuracy.crouched_cone_scale > accuracy.prone_cone_scale
+                && accuracy.prone_cone_scale > 0.0,
+            "standing {}, crouched {}, prone {}",
+            accuracy.standing_cone_scale,
+            accuracy.crouched_cone_scale,
+            accuracy.prone_cone_scale
+        );
+    }
+
+    fn config_with_barrel(factor: f32) -> SimConfig {
+        let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
+        rig.stow(mag(17, 17)).unwrap();
+        tuning(Kit {
+            weapon: FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
+                well: MagazineWell::new("test"),
+                fire: FireBehaviour::SemiAuto,
+                cooldown_ticks: 6,
+                remove_ticks: 45,
+                seat_ticks: 75,
+                charge_ticks: 30,
+                muzzle_velocity_factor: VelocityFactor::try_from(factor).unwrap(),
+                muzzle: test_muzzle(),
+            },
+            loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
+            rounds: BTreeMap::new(),
+        })
+    }
+
+    #[test]
+    fn the_config_takes_its_muzzle_velocity_factor_from_the_kits_weapon() {
+        let short = config_with_barrel(0.8);
+        let long = config_with_barrel(1.1);
+
+        assert_eq!(short.muzzle_velocity_factor.get(), 0.8);
+        assert_eq!(long.muzzle_velocity_factor.get(), 1.1);
+    }
+
+    pub(in crate::tuning) fn shipped_config() -> SimConfig {
+        let mut rig = Rig::new(ItemId::new("test_rig"), &rig_spec(1));
+        rig.stow(mag(17, 17)).unwrap();
+        tuning(Kit {
+            weapon: FirearmDef {
+                slot: WeaponSlotKind::LongGun,
+                draw_ticks: 0,
+                one_handed: false,
+                well: MagazineWell::new("test"),
+                fire: FireBehaviour::SemiAuto,
+                cooldown_ticks: 6,
+                remove_ticks: 45,
+                seat_ticks: 75,
+                charge_ticks: 30,
+                muzzle_velocity_factor: VelocityFactor::default(),
+                muzzle: test_muzzle(),
+            },
+            loadout: Loadout::new(rifle_from(mag(17, 17)), rig),
+            rounds: BTreeMap::new(),
+        })
+    }
+
+    #[test]
+    fn the_shipped_start_kit_carries_a_finite_positive_load_that_is_fine() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+
+        let kg = searchlight_rules::load(&config.loadout, &config.carry.weapon, |id| {
+            config.carry.items.get(id)
+        })
+        .expect("every item in the start kit has a definition");
+        let capacity = config
+            .carry
+            .player
+            .baseline(searchlight_rules::Stat::CarryCapacity);
+        assert!(kg.is_finite() && kg > 0.0, "{kg}");
+        assert_eq!(
+            searchlight_rules::load_state(kg, capacity, &config.carry.player.thresholds),
+            searchlight_rules::LoadState::Fine,
+            "{kg} kg of {capacity}"
+        );
+    }
+
+    #[test]
+    fn the_shipped_config_dresses_veterans_in_the_assault_rig() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+
+        let config = shipped_with_enemy(&roots, crate::kit::START_KIT_ID, crate::kit::ENEMY_KIT_ID)
+            .expect("the shipped tuning loads");
+
+        let rig_of = |grade: Grade| {
+            let remains = config
+                .grade_remains
+                .get(&grade)
+                .unwrap_or(&config.enemy_remains);
+            remains.rig.as_ref().map(|rig| rig.item().clone())
+        };
+        assert_eq!(rig_of(Grade::Veteran), Some(ItemId::new("rig_assault")));
+        assert_eq!(rig_of(Grade::Rookie), Some(ItemId::new("rig_chest")));
+        for remains in config.grade_remains.values().chain([&config.enemy_remains]) {
+            for (item, _) in remains_items(remains, &config.carry.weapon) {
+                assert!(
+                    config.carry.items.contains_key(&item),
+                    "{item} is missing from the carry table"
+                );
+            }
+        }
+    }
+
+    fn start_and_enemy(gives: &[&str]) -> Result<SimConfig, KitLoadError> {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+        let gives: Vec<ItemId> = gives.iter().map(|id| ItemId::new(*id)).collect();
+
+        shipped_with_gives(
+            &roots,
+            crate::kit::START_KIT_ID,
+            crate::kit::ENEMY_KIT_ID,
+            &gives,
+        )
+    }
+
+    #[test]
+    fn a_given_round_joins_the_round_stats_and_carry_definitions() {
+        let ap = ItemId::new("round_rifle_ap");
+        let crowbar = ItemId::new("crowbar");
+        let without = start_and_enemy(&[]).expect("no gives load");
+
+        let config = start_and_enemy(&["round_rifle_ap", "crowbar"]).expect("the gives load");
+
+        assert!(
+            !without.rounds.contains_key(&ap),
+            "the shipped kits carry no AP round"
+        );
+        assert!(!without.carry.items.contains_key(&ap));
+        assert!(!without.carry.items.contains_key(&crowbar));
+        assert_eq!(
+            config.rounds.get(&ap),
+            Some(&RoundStats {
+                ballistics: Ballistics {
+                    muzzle_velocity: 960.0,
+                    drag: 0.9,
+                },
+                damage: 40,
+            })
+        );
+        let ball = config
+            .rounds
+            .get(&ItemId::new("round_rifle_ball"))
+            .expect("the start kit's ball round keeps its stats");
+        assert_eq!(ball.damage, 30);
+        let defined = config.carry.items.get(&ap).map(|def| &def.kind);
+        assert!(
+            matches!(defined, Some(ItemKind::Round(spec)) if spec.box_size == 20),
+            "{defined:?}"
+        );
+        let tool = config.carry.items.get(&crowbar);
+        assert!(
+            tool.is_some_and(|def| matches!(def.kind, ItemKind::Plain)),
+            "{tool:?}"
+        );
+        assert!(!config.rounds.contains_key(&crowbar));
+    }
+
+    #[test]
+    fn a_given_round_the_players_barrel_slows_too_far_fails_the_launch_naming_it() {
+        let shipped = crate::content_root();
+        let items = std::fs::read_to_string(shipped.join("items.toml")).expect("items.toml");
+        let items = items.replacen(
+            "charge_ticks = 30",
+            "charge_ticks = 30\nmuzzle_velocity_factor = 0.5",
+            1,
+        );
+        let slow = "\n[round_rifle_slow]\nname = \"Slow round\"\nclass = \"consumable\"\nsize = [1, 1]\nweight = 0.01\nround = { caliber = \"5.56x45\", muzzle_velocity = 150.0, drag = 1.0, damage = 20, box_size = 20 }\n";
+        let dir = tempfile::tempdir().expect("a temporary content folder");
+        std::fs::write(dir.path().join("items.toml"), format!("{items}{slow}")).expect("items");
+        for file in ["kits.toml", "player.toml"] {
+            std::fs::copy(shipped.join(file), dir.path().join(file)).expect("the file copies");
+        }
+        let roots = ContentRoots::base(dir.path()).expect("the copied content");
+        let load = |gives: &[&str]| {
+            let gives: Vec<ItemId> = gives.iter().map(|id| ItemId::new(*id)).collect();
+            shipped_with_gives(
+                &roots,
+                crate::kit::START_KIT_ID,
+                crate::kit::ENEMY_KIT_ID,
+                &gives,
+            )
+        };
+
+        let fast = load(&["round_rifle_ap"]);
+        let slowed = load(&["round_rifle_ap", "round_rifle_slow"]);
+
+        assert!(fast.is_ok(), "{:?}", fast.err());
+        let Err(error) = slowed else {
+            panic!("a round the barrel slows to 75 m/s loaded");
+        };
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Given {
+                    round: given,
+                    source: KitError::TooSlowFromWeapon { weapon, round },
+                } if *weapon == ItemId::new("rifle")
+                    && *round == ItemId::new("round_rifle_slow")
+                    && *given == ItemId::new("round_rifle_slow")
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_give_naming_an_item_the_catalogue_lacks_fails_naming_it() {
+        let Err(error) = start_and_enemy(&["round_rifle_ap", "round_unobtainium"]) else {
+            panic!("a give the catalogue lacks loaded");
+        };
+
+        assert!(
+            matches!(
+                &error,
+                KitLoadError::Content(moho_core::content::ContentError::MissingId { id, .. })
+                    if id == "round_unobtainium"
+            ),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("round_unobtainium"), "{error}");
+    }
+}
