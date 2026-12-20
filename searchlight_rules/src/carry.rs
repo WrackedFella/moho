@@ -119,47 +119,45 @@ impl RifleCarry {
         }
 
         let wants_down = input.sprinting || self.chosen == Chosen::LowReady;
-        let mut release_pull = false;
-        self.phase = match self.phase {
+        let fire_held = input.fire_held;
+        let (phase, release_pull) = match self.phase {
             Phase::Up | Phase::Raising { .. } if wants_down => {
-                if tuning.lower_ticks == 0 {
+                let lowering = if tuning.lower_ticks == 0 {
                     Phase::Down
                 } else {
                     Phase::Lowering {
                         left: tuning.lower_ticks,
                     }
-                }
+                };
+                (lowering, false)
             }
-            Phase::Down | Phase::Lowering { .. } if !wants_down => Self::raising(
-                tuning.raise_ticks,
-                input.fire_pressed,
-                input,
-                &mut release_pull,
-            ),
-            Phase::Lowering { left } if left <= 1 => Phase::Down,
-            Phase::Lowering { left } => Phase::Lowering { left: left - 1 },
+            Phase::Down | Phase::Lowering { .. } if !wants_down => {
+                Self::raising(tuning.raise_ticks, input.fire_pressed, fire_held)
+            }
+            Phase::Lowering { left } if left <= 1 => (Phase::Down, false),
+            Phase::Lowering { left } => (Phase::Lowering { left: left - 1 }, false),
             Phase::Raising { left, armed } => Self::raising(
                 left.saturating_sub(1),
                 armed || input.fire_pressed,
-                input,
-                &mut release_pull,
+                fire_held,
             ),
-            phase @ (Phase::Up | Phase::Down) => phase,
+            phase @ (Phase::Up | Phase::Down) => (phase, false),
         };
+        self.phase = phase;
 
         CarryOutcome {
-            may_fire: self.phase == Phase::Up,
+            may_fire: phase == Phase::Up,
             release_pull,
         }
     }
 
-    /// The phase with `left` raise ticks to go: up, releasing an armed held pull, when none are.
-    fn raising(left: u32, armed: bool, input: &CarryInput, release_pull: &mut bool) -> Phase {
+    /// The phase with `left` raise ticks to go, and whether a held pull releases: when none are
+    /// left the rifle is up, and an armed pull still held fires.
+    fn raising(left: u32, armed: bool, fire_held: bool) -> (Phase, bool) {
         if left == 0 {
-            *release_pull = armed && input.fire_held;
-            Phase::Up
+            (Phase::Up, armed && fire_held)
         } else {
-            Phase::Raising { left, armed }
+            (Phase::Raising { left, armed }, false)
         }
     }
 
