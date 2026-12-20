@@ -809,8 +809,9 @@ turned toward the first eye.
 A game declares a flat rectangle the engine draws reflecting the scene
 ([ADR-0020](../../_todo/adr/0020-reflective-planes-are-an-engine-seam.md)).
 `moho_render_api::ReflectivePlane` holds a `ReflectiveKind` (`Mirror`), `origin`, unit `normal`
-facing the viewer, unit `up` in the plane and `half_extents` (along `up x normal`, then `up`);
-`ReflectivePlane::new` refuses non-finite values, non-unit or skewed axes and non-positive
+facing the viewer, unit `up` in the plane and `half_extents` (along `up x normal`, then `up`).
+The fields are private and read through accessors; `ReflectivePlane::new` is the only way to
+build one and refuses non-finite values, non-unit or skewed axes and non-positive
 extents (`ReflectivePlaneError`). A `ReflectivePlaneId` is the game-chosen key.
 `moho_renderer::ReflectivePlanes` (reached via `Scene::reflective_planes_mut`) holds the live set
 in id order: `upsert`, `remove`. Planes persist until removed, and the game supplies no mesh for
