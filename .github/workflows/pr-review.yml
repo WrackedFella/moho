@@ -14,8 +14,8 @@ name: PR review
 # claude.yml dispatches round 1, since its PRs start no workflow, and this workflow
 # dispatches each later round); and a green CI run on a head with no review yet. A start
 # while CI is still running ends at once, holding no runner, and the green CI run resumes it.
-# On a person's PR the green run resumes only the first review, or one after ci-fix.yml
-# fixed the PR since the last review; an agent PR's green run resumes any unreviewed head.
+# A green run resumes the review of any unreviewed head, a person's push included: the
+# `Review gate` status (review-gate.yml) stays pending until the head has a verdict.
 # Red CI is ci-fix.yml's job: the review skips a head whose CI failed, so the fix step never
 # runs for the same failure twice.
 #
@@ -67,6 +67,7 @@ permissions:
   issues: write
   actions: write
   id-token: write
+  statuses: write
 
 # One group per PR: every start reviews the PR's current head, so a pending start replaced
 # by a newer one loses nothing, and a start that finds its head reviewed skips.
@@ -153,16 +154,8 @@ jobs:
             reason="PR #$PR head $head_sha already has a review."
           elif [ "$mergeable" = "dirty" ]; then
             reason="PR #$PR conflicts with dev; conflicts.yml resolves an agent PR's conflict and dispatches the review of the new head, and a person merges dev into any other."
-          elif [ "$EVENT" = "workflow_run" ]; then
-            last_review=$(jq -r 'map(.submitted_at) | max // ""' <<<"$reviews")
-            last_fix=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("CI fix round"))) | .created_at' | sort | tail -n1)
-            if [ "$RUN_HEAD" != "$head_sha" ]; then
-              reason="CI finished on $RUN_HEAD, but PR #$PR has moved to $head_sha."
-            elif [ "$author" != "claude[bot]" ] && [ "$author" != "github-actions[bot]" ] \
-                && [ -n "$last_review" ] && { [ -z "$last_fix" ] || [[ "$last_fix" < "$last_review" ]]; }; then
-              reason="PR #$PR is a person's, already reviewed, with no CI fix since; nothing to resume."
-            fi
+          elif [ "$EVENT" = "workflow_run" ] && [ "$RUN_HEAD" != "$head_sha" ]; then
+            reason="CI finished on $RUN_HEAD, but PR #$PR has moved to $head_sha."
           fi
           if [ -n "$reason" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -400,6 +393,22 @@ jobs:
             echo "round=$(field Round)"
           } >> "$GITHUB_OUTPUT"
           printf '### Verdict\n\n```\n%s\n```\n' "$(printf '%s\n' "$body" | head -n4)" >> "$GITHUB_STEP_SUMMARY"
+      # Reports the `Review gate` status the ruleset requires, after the review lands and before
+      # the Merge step, and on a skip too (a skipped job still reports; review-gate.yml covers a
+      # job that never starts).
+      - name: Fetch the gate script
+        if: always() && steps.pr.outcome != 'skipped'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/review-gate.sh
+          path: gate
+      - name: Report review gate
+        if: always() && steps.pr.outcome != 'skipped'
+        env:
+          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
+          PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
+        run: gate/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
       # Usage is measurement: a failure to record it never stops the loop.
       - name: Record review usage
         if: always() && steps.review.outputs.execution_file != ''

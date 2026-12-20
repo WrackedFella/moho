@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test review-gate-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -139,6 +139,27 @@ merge-eligibility-test:
     [[ $(ci '["cancelled","failure","success"]') == failure ]] || { echo "merge-eligibility: base-ci skipped a failed run" >&2; exit 1; }
     [[ $(ci '["cancelled","cancelled"]') == none ]] || { echo "merge-eligibility: base-ci trusted cancelled runs" >&2; exit 1; }
     echo "merge-eligibility: OK"
+
+# Self-test of the review gate's status for a PR head, and that its exempt paths match pr-review.yml.
+review-gate-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/review-gate
+    facts="$(mktemp)"
+    trap 'rm -f "$facts"' EXIT
+    while IFS=$'\t' read -r edit want; do
+        [[ -z $edit || $edit == \#* ]] && continue
+        jq "$edit" "$f/base.json" > "$facts"
+        got="$(scripts/review-gate.sh decide "$facts" | tr '\t' '|')"
+        if [[ $got != "$want" ]]; then
+            echo "review-gate [$edit]: expected '$want', got '$got'" >&2
+            exit 1
+        fi
+    done < "$f/cases.txt"
+    want="$(scripts/review-gate.sh non-code-regex)"
+    grep -qF "NON_CODE: '$want'" .github/workflows/pr-review.yml \
+        || { echo "review-gate: NON_CODE in pr-review.yml differs from scripts/review-gate.sh" >&2; exit 1; }
+    echo "review-gate: OK"
 
 # Self-test of the carried-verdict comparison: the same change after a merge of `dev`
 # (new blob ids, shifted lines) carries; a different change does not.
