@@ -1,8 +1,8 @@
 //! The simulation's tuning, with the rifle's numbers taken from its definition.
 //!
-//! The shipped numbers live by system: [`body`] (bodies and the player's sheet), [`movement`]
-//! (paces, lean, stances), [`screens`] (timings and reaches of the HUD and searches) and
-//! [`config`] (the builders that assemble a `SimConfig`). A new constant goes in its system's
+//! The shipped numbers live by system: `body` (bodies and the player's sheet), `movement`
+//! (paces, lean, stances), `screens` (timings and reaches of the HUD and searches) and
+//! `config` (the builders that assemble a `SimConfig`). A new constant goes in its system's
 //! file and is re-exported here.
 
 mod body;
