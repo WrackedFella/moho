@@ -65,6 +65,21 @@ pub const CLIPS: [&str; 14] = [
 /// the required `rifle_walk`, and a body without one plays its neighbours over that band.
 pub const GAIT_CLIPS: [&str; 3] = ["rifle_jog_slow", "rifle_jog", "rifle_run"];
 
+/// The stock Universal Animation Library clips a body may carry, unedited: the pistol set, the
+/// two turns and the drink. Each present one is played through like the required clips; a body
+/// without them, such as the placeholders, is still usable and the report lists what it holds.
+pub const STOCK_CLIPS: [&str; 9] = [
+    "Pistol_Idle_Loop",
+    "Pistol_Aim_Up",
+    "Pistol_Aim_Neutral",
+    "Pistol_Aim_Down",
+    "Pistol_Reload",
+    "Pistol_Shoot",
+    "Turn90_L",
+    "Turn90_R",
+    "Drink",
+];
+
 /// The required forward walk clip, whose stride speed every body must have.
 const WALK_CLIP: &str = "rifle_walk";
 
@@ -130,6 +145,28 @@ pub fn gaits(model: &Model) -> Result<Gaits, UnmeasurableStride> {
     let [jog_slow, jog, run] = GAIT_CLIPS.map(|clip| stride_speed(model, clip));
     // `stride_speed` returns only finite speeds of at least `MIN_STRIDE_SPEED`, so none is refused.
     Ok(Gaits::new(walk, jog_slow, jog, run).expect("measured strides are finite and positive"))
+}
+
+/// The report line for the stock clips `model` holds, and those it lacks when it holds some.
+fn write_stock(f: &mut fmt::Formatter<'_>, model: &Model) -> fmt::Result {
+    let (held, missing): (Vec<_>, Vec<_>) = STOCK_CLIPS
+        .into_iter()
+        .partition(|clip| model.clip(clip).is_some());
+    writeln!(
+        f,
+        "  {} of {} stock clips: {}",
+        held.len(),
+        STOCK_CLIPS.len(),
+        if held.is_empty() {
+            "none".to_owned()
+        } else {
+            held.join(", ")
+        }
+    )?;
+    if !held.is_empty() && !missing.is_empty() {
+        writeln!(f, "  stock clips missing: {}", missing.join(", "))?;
+    }
+    Ok(())
 }
 
 /// The report lines for the gait clips of one body: those missing first, then the strides.
@@ -210,9 +247,14 @@ pub struct BodyGaits {
 
 impl fmt::Display for BodyReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (name, source, gaits) in [
-            (BODY, &self.body, &self.full_gaits),
-            (PLAYER_BODY, &self.player_body, &self.player_gaits),
+        for (name, source, gaits, model) in [
+            (BODY, &self.body, &self.full_gaits, &self.full_model),
+            (
+                PLAYER_BODY,
+                &self.player_body,
+                &self.player_gaits,
+                &self.player_model,
+            ),
         ] {
             writeln!(f, "{name}: {}", source.display())?;
             writeln!(
@@ -222,6 +264,7 @@ impl fmt::Display for BodyReport {
                 CLIPS.len(),
                 CLIPS.join(", ")
             )?;
+            write_stock(f, model)?;
             write_gaits(f, gaits)?;
         }
         writeln!(f, "{HEAD}: {}", self.head.display())?;
@@ -400,6 +443,11 @@ fn check_rig(file: &'static str, path: &Path) -> Result<(Model, Humanoid), BodyE
         play_clip(file, &model, clip)?;
     }
     for clip in GAIT_CLIPS {
+        if model.clip(clip).is_some() {
+            play_clip(file, &model, clip)?;
+        }
+    }
+    for clip in STOCK_CLIPS {
         if model.clip(clip).is_some() {
             play_clip(file, &model, clip)?;
         }
@@ -1294,6 +1342,58 @@ mod tests {
 
             assert!(message.contains(file_name(file)), "{message}");
             assert!(message.contains("clip rifle_jog"), "{message}");
+            assert!(message.contains("non-finite"), "{message}");
+        }
+    }
+
+    #[test]
+    fn placeholders_hold_no_stock_clips_and_the_report_says_so() {
+        let report = check_over(None).expect("placeholders pass");
+
+        let shown = report.to_string();
+        assert_eq!(
+            shown.matches("0 of 9 stock clips: none").count(),
+            2,
+            "{shown}"
+        );
+        assert!(!shown.contains("stock clips missing"), "{shown}");
+    }
+
+    #[test]
+    fn the_report_lists_the_stock_clips_a_body_holds_and_those_it_lacks() {
+        let art = art_editing(&[BODY, PLAYER_BODY], |gltf| {
+            gltf.rename_clip("rifle_run", "Pistol_Reload");
+            gltf.rename_clip("rifle_jog", "Drink");
+        });
+
+        let shown = check_over(Some(art.path()))
+            .expect("stock clips are optional")
+            .to_string();
+
+        assert_eq!(
+            shown
+                .matches("2 of 9 stock clips: Pistol_Reload, Drink")
+                .count(),
+            2,
+            "{shown}"
+        );
+        let missing = report_line_naming(&shown, "stock clips missing");
+        assert!(missing.contains("Pistol_Idle_Loop"), "{missing}");
+        assert!(!missing.contains("Drink"), "{missing}");
+    }
+
+    #[test]
+    fn a_stock_clip_with_a_non_finite_pose_is_refused_naming_it() {
+        for file in [BODY, PLAYER_BODY] {
+            let art = art_editing(&[file], |gltf| {
+                gltf.rename_clip("rifle_run", "Turn90_L");
+                gltf.poison_rotation_of("Turn90_L");
+            });
+
+            let message = refusal_message(&art);
+
+            assert!(message.contains(file_name(file)), "{message}");
+            assert!(message.contains("clip Turn90_L"), "{message}");
             assert!(message.contains("non-finite"), "{message}");
         }
     }
