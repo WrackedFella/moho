@@ -159,6 +159,7 @@ jobs:
           fi
           if [ -n "$reason" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "note=$reason" >> "$GITHUB_OUTPUT"
             echo "Skipped: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -198,12 +199,14 @@ jobs:
               awk '{ n += $1 } END { print n + 0 }')
             if [ "$EVENT" != "workflow_run" ] && [[ "$status" =~ ^(queued|in_progress|waiting|pending|requested)$ ]]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "note=CI is $status; the review starts when it completes green." >> "$GITHUB_OUTPUT"
               echo "Skipped: CI is $status on $HEAD_SHA. The review starts when CI completes green." | tee -a "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             if [ "$pending" -eq 0 ] && { [ "$status" = "completed" ] || { [ "$status" = "none" ] && [ "$SECONDS" -gt 300 ]; }; }; then
               if [ "$status" = "completed" ] && [ "$conclusion" != "success" ]; then
                 echo "skip=true" >> "$GITHUB_OUTPUT"
+                echo "note=CI is $conclusion; fix it, then re-run the review (just review $PR)." >> "$GITHUB_OUTPUT"
                 if [ "$AGENT" = "true" ]; then
                   echo "Skipped: CI is $conclusion on $HEAD_SHA. CI fix fixes it, and its green run restarts this review." | tee -a "$GITHUB_STEP_SUMMARY"
                 else
@@ -380,6 +383,7 @@ jobs:
             said=$(jq -r '[(if type == "array" then .[] else . end) | select(.type == "result") | .result // ""] | last // ""' "$EXECUTION_FILE")
             if printf '%s' "$said" | grep -qiE '\b(skip|wait)'; then
               printf 'No review posted. The skill reported:\n\n%s\n' "$said" >> "$GITHUB_STEP_SUMMARY"
+              echo "note=$(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "::error::No review with a verdict was posted for $HEAD_SHA. See the permission denials in the Step Summary."
@@ -408,6 +412,7 @@ jobs:
         env:
           REVIEWERS: ${{ steps.pr.outputs.reviewers }}
           PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
+          GATE_NOTE: ${{ steps.verdict.outputs.note || steps.pr.outputs.note || steps.ci.outputs.note }}
         run: gate/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
       # Usage is measurement: a failure to record it never stops the loop.
       - name: Record review usage

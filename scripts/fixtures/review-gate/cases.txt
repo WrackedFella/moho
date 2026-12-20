@@ -15,3 +15,4 @@
 .reviews = [{"user":{"login":"outsider"},"commit_id":"aaaaaaa1111111","state":"COMMENTED","submitted_at":"2026-01-01T00:00:00Z","body":"Verdict: approve","author_association":"NONE"}]	pending|Waiting for a review of aaaaaaa
 .reviews = [{"user":{"login":"WrackedFella"},"commit_id":"aaaaaaa1111111","state":"APPROVED","submitted_at":"2026-01-01T00:00:00Z","body":"","author_association":"OWNER"}]	success|Approved by a person on aaaaaaa
 .reviews = [{"user":{"login":"stranger"},"commit_id":"aaaaaaa1111111","state":"APPROVED","submitted_at":"2026-01-01T00:00:00Z","body":"","author_association":"NONE"}]	pending|Waiting for a review of aaaaaaa
+.note = "CI pending on the head"	pending|No review of aaaaaaa: CI pending on the head
