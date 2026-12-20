@@ -311,7 +311,8 @@ fn a_new_game_starts_with_the_panel_hidden() {
     assert_eq!(fresh_rows, vec![]);
 }
 
-/// The rows of the rifle in the primary slot, at rest, for `rounds` of a magazine and a chamber.
+/// The rows of the rifle in the primary slot at rest, with the given stage, magazine, chamber and
+/// next-round lines.
 fn rifle_rows(stage_line: &str, magazine: [&str; 2], chamber: &str, next: &str) -> Vec<String> {
     vec![
         "Weapon: test_rifle (primary)".to_owned(),

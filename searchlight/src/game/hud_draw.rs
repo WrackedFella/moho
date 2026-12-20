@@ -45,9 +45,8 @@ pub(super) const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
 /// load icon and clear of its text. It is drawn at the strip's size.
 pub(super) const STANCE_MARKER_OFFSET: [f32; 2] = [110.0, -24.0];
 
-/// The weapon panel's distance from the right edge, the distance between its rows and their
-/// size, in logical points. The rows are centred on the screen's middle height, clear of the
-/// crosshair, the prompt and the bottom corners.
+/// The weapon panel's offset from the right edge, in logical points. Its rows are centred on the
+/// screen's middle height, clear of the crosshair, the prompt and the bottom corners.
 const PANEL_OFFSET_X: f32 = -12.0;
 
 /// The distance between the centres of two panel rows, in logical points.
