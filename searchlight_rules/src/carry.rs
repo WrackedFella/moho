@@ -12,7 +12,7 @@ pub enum Chosen {
 }
 
 /// Where the rifle is between up and down.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     /// Shouldered and ready: the only phase that can fire.
     #[default]
@@ -76,7 +76,7 @@ pub enum CarryPose {
 }
 
 /// The carry state: the choice and the phase. Starts shouldered and up.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RifleCarry {
     chosen: Chosen,
     phase: Phase,
@@ -298,33 +298,24 @@ mod tests {
     }
 
     #[test]
-    fn a_fire_press_at_down_while_sprinting_does_nothing() {
-        let mut carry = at(Chosen::Shouldered, Phase::Down);
+    fn a_fire_press_or_aiming_at_low_ready_while_sprinting_changes_nothing() {
         let sprint_press = CarryInput {
             fire_pressed: true,
             fire_held: true,
             ..sprint()
         };
-
-        let outcomes = run(&mut carry, &TUNING, &[sprint_press, sprint_press]);
-
-        assert_eq!(may_fire(&outcomes), [false, false]);
-        assert_eq!(carry.phase(), Phase::Down);
-    }
-
-    #[test]
-    fn a_fire_press_at_low_ready_while_sprinting_neither_raises_nor_arms() {
-        let mut carry = low_ready();
-        let sprint_press = CarryInput {
-            fire_pressed: true,
-            fire_held: true,
+        let sprint_aim = CarryInput {
+            aiming: true,
             ..sprint()
         };
 
-        run(&mut carry, &TUNING, &[sprint_press]);
+        for input in [sprint_press, sprint_aim] {
+            let mut carry = low_ready();
 
-        assert_eq!(carry.chosen(), Chosen::LowReady);
-        assert_eq!(carry.phase(), Phase::Down);
+            run(&mut carry, &TUNING, &[input, input]);
+
+            assert_eq!(carry, low_ready(), "{input:?}");
+        }
     }
 
     #[test]
@@ -344,14 +335,14 @@ mod tests {
 
     #[test]
     fn a_raise_starts_with_the_full_raise_ticks() {
-        let mut carry = at(Chosen::Shouldered, Phase::Down);
+        let mut carry = at(Chosen::Shouldered, Phase::Lowering { left: 1 });
 
         run(&mut carry, &TUNING, &[idle()]);
 
         assert_eq!(
             carry.phase(),
             Phase::Raising {
-                left: 3,
+                left: TUNING.raise_ticks,
                 armed: false
             }
         );
@@ -455,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn sprinting_again_mid_raise_goes_straight_back_to_down() {
+    fn sprinting_again_mid_raise_lowers_over_the_lower_ticks() {
         let mut carry = at(Chosen::Shouldered, Phase::Down);
         run(&mut carry, &TUNING, &[idle()]);
 
@@ -473,8 +464,12 @@ mod tests {
     #[test]
     fn a_raise_cut_by_a_sprint_loses_its_armed_pull() {
         let mut carry = low_ready();
-        run(&mut carry, &TUNING, &[press(), sprint()]);
-        run(&mut carry, &TUNING, &[sprint(), sprint()]);
+        let sprint_held = CarryInput {
+            fire_held: true,
+            ..sprint()
+        };
+        run(&mut carry, &TUNING, &[press(), sprint_held]);
+        run(&mut carry, &TUNING, &[sprint_held, sprint_held]);
 
         let outcomes = run(&mut carry, &TUNING, &[held(), held(), held(), held()]);
 
@@ -483,15 +478,36 @@ mod tests {
     }
 
     #[test]
-    fn a_fire_press_during_a_raise_arms_it() {
-        let mut carry = at(Chosen::Shouldered, Phase::Down);
-        let late_press = CarryInput {
-            fire_pressed: true,
+    fn a_press_while_lowering_at_low_ready_raises_a_full_raise_and_fires_at_its_end() {
+        let mut carry = at(Chosen::LowReady, Phase::Lowering { left: 1 });
+
+        let outcomes = run(&mut carry, &TUNING, &[press(), held(), held(), held()]);
+
+        assert_eq!(may_fire(&outcomes), [false, false, false, true]);
+        assert_eq!(pulls(&outcomes), [false, false, false, true]);
+    }
+
+    #[test]
+    fn aiming_with_fire_held_but_not_pressed_raises_without_releasing_the_pull() {
+        let mut carry = low_ready();
+        let aim_held = CarryInput {
+            aiming: true,
             fire_held: true,
             ..idle()
         };
 
-        let outcomes = run(&mut carry, &TUNING, &[idle(), idle(), late_press, held()]);
+        let outcomes = run(&mut carry, &TUNING, &[aim_held; 4]);
+
+        assert_eq!(may_fire(&outcomes), [false, false, false, true]);
+        assert_eq!(pulls(&outcomes), [false; 4]);
+        assert_eq!(carry.chosen(), Chosen::Shouldered);
+    }
+
+    #[test]
+    fn a_fire_press_during_a_raise_arms_it() {
+        let mut carry = at(Chosen::Shouldered, Phase::Down);
+
+        let outcomes = run(&mut carry, &TUNING, &[idle(), idle(), press(), held()]);
 
         assert_eq!(may_fire(&outcomes), [false, false, false, true]);
         assert_eq!(pulls(&outcomes), [false, false, false, true]);
@@ -505,56 +521,91 @@ mod tests {
             idle(),
             press(),
             held(),
+            held(),
+            held(),
+            held(),
+            sprint(),
             sprint(),
             sprint(),
             idle(),
-            request(CarryRequest::Toggle),
-            idle(),
+            held(),
+            held(),
+            held(),
         ];
-        let trace = |inputs: &[CarryInput]| {
-            let mut carry = RifleCarry::default();
-            inputs
-                .iter()
-                .map(|input| {
-                    let outcome = carry.step(input, &TUNING);
-                    (outcome, carry)
-                })
-                .collect::<Vec<_>>()
-        };
+        let raising = |left, armed| Phase::Raising { left, armed };
+        let mut carry = RifleCarry::default();
 
-        let first = trace(&inputs);
-        let second = trace(&inputs);
+        let trace: Vec<(Phase, bool)> = inputs
+            .iter()
+            .map(|input| {
+                let outcome = carry.step(input, &TUNING);
+                (carry.phase(), outcome.release_pull)
+            })
+            .collect();
 
-        assert_eq!(first, second);
+        assert_eq!(
+            trace,
+            [
+                (Phase::Lowering { left: 2 }, false),
+                (Phase::Lowering { left: 1 }, false),
+                (Phase::Down, false),
+                (raising(3, true), false),
+                (raising(2, true), false),
+                (raising(1, true), false),
+                (Phase::Up, true),
+                (Phase::Up, false),
+                (Phase::Lowering { left: 2 }, false),
+                (Phase::Lowering { left: 1 }, false),
+                (Phase::Down, false),
+                (raising(3, false), false),
+                (raising(2, false), false),
+                (raising(1, false), false),
+                (Phase::Up, false),
+            ]
+        );
     }
 
     #[test]
     fn the_pose_follows_the_phase_and_the_sprint() {
-        let poses = [
-            at(Chosen::Shouldered, Phase::Up).pose(false),
-            at(Chosen::Shouldered, Phase::Lowering { left: 1 }).pose(true),
-            at(Chosen::LowReady, Phase::Down).pose(false),
-            at(Chosen::LowReady, Phase::Down).pose(true),
-            at(
-                Chosen::Shouldered,
-                Phase::Raising {
-                    left: 1,
-                    armed: false,
-                },
-            )
-            .pose(false),
+        let raising = Phase::Raising {
+            left: 1,
+            armed: false,
+        };
+        let lowering = Phase::Lowering { left: 1 };
+        let rows = [
+            (
+                at(Chosen::Shouldered, Phase::Up),
+                false,
+                CarryPose::Shouldered,
+            ),
+            (at(Chosen::Shouldered, lowering), true, CarryPose::Lowering),
+            (at(Chosen::Shouldered, lowering), false, CarryPose::Lowering),
+            (
+                at(Chosen::LowReady, Phase::Down),
+                false,
+                CarryPose::LowReady,
+            ),
+            (
+                at(Chosen::LowReady, Phase::Down),
+                true,
+                CarryPose::SprintLow,
+            ),
+            (
+                at(Chosen::Shouldered, Phase::Down),
+                true,
+                CarryPose::SprintLow,
+            ),
+            (at(Chosen::Shouldered, raising), false, CarryPose::Raising),
+            (at(Chosen::Shouldered, raising), true, CarryPose::Raising),
         ];
 
-        assert_eq!(
-            poses,
-            [
-                CarryPose::Shouldered,
-                CarryPose::Lowering,
-                CarryPose::LowReady,
-                CarryPose::SprintLow,
-                CarryPose::Raising,
-            ]
-        );
+        for (carry, sprinting, expected) in rows {
+            assert_eq!(
+                carry.pose(sprinting),
+                expected,
+                "{carry:?}, sprinting {sprinting}"
+            );
+        }
     }
 
     fn any_input() -> impl Strategy<Value = CarryInput> {
@@ -589,20 +640,26 @@ mod tests {
         ) {
             let tuning = CarryTuning { lower_ticks, raise_ticks };
             let mut carry = RifleCarry::default();
+            let mut ticks_since_down = u32::MAX / 2;
 
             for input in inputs {
                 let before = carry.phase();
                 let outcome = carry.step(&input, &tuning);
+                ticks_since_down = if matches!(carry.phase(), Phase::Down | Phase::Lowering { .. }) {
+                    0
+                } else {
+                    ticks_since_down + 1
+                };
 
                 prop_assert_eq!(outcome.may_fire, carry.phase() == Phase::Up);
                 prop_assert!(!outcome.release_pull || outcome.may_fire);
                 prop_assert!(!outcome.release_pull || before != Phase::Up);
-                if raise_ticks > 0 && matches!(before, Phase::Down | Phase::Lowering { .. }) {
-                    prop_assert!(!outcome.may_fire, "a raise needs its ticks after a lowering");
-                }
-                if input.sprinting && lower_ticks > 0 && matches!(before, Phase::Up) {
-                    prop_assert!(!outcome.may_fire);
-                }
+                prop_assert!(!outcome.release_pull || input.fire_held);
+                prop_assert!(!input.sprinting || !outcome.may_fire, "a sprint never fires");
+                prop_assert!(
+                    !outcome.may_fire || before == Phase::Up || ticks_since_down > raise_ticks,
+                    "a raise needs its ticks after a lowering"
+                );
             }
         }
     }
