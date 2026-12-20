@@ -25,17 +25,35 @@ pub struct PanelRow {
 #[derive(Debug, Default)]
 pub struct PlanLatch {
     plan: Option<ReloadPlan>,
+    /// The panel was just switched on or off: the next call may find a reload already running.
+    armed: bool,
+    /// The latched plan was taken from a reload already under way, so the stages before the
+    /// running one have run and the firearm's plan no longer lists them.
+    joined_mid_reload: bool,
 }
 
 impl PlanLatch {
+    /// A latch for a panel just switched on or off: a reload it first sees under way counts the
+    /// stages before the running one as run.
+    #[must_use]
+    pub fn after_toggle() -> Self {
+        Self {
+            armed: true,
+            ..Self::default()
+        }
+    }
+
     /// Updates the latch from `readout`: dropped for an empty hand or no reload, else it takes
-    /// the readout's plan on the first reloading call and keeps it after.
+    /// the readout's plan on the first reloading call and keeps it after. Any call disarms it.
     pub fn observe(&mut self, readout: &WeaponReadout) {
         if readout.slot.is_none() || readout.reload.is_none() {
             self.plan = None;
+            self.joined_mid_reload = false;
         } else if self.plan.is_none() {
             self.plan = readout.plan;
+            self.joined_mid_reload = self.armed;
         }
+        self.armed = false;
     }
 }
 
@@ -110,9 +128,14 @@ pub fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
         row(format!("Progress: {progress}")),
     ];
     for (index, stage) in STAGES.into_iter().enumerate() {
-        let planned = latch
-            .plan
-            .is_some_and(|plan| plan.stages().contains(&stage));
+        let ran = latch.joined_mid_reload
+            && readout
+                .reload
+                .is_some_and(|view| stage_index(stage) < stage_index(view.stage));
+        let planned = ran
+            || latch
+                .plan
+                .is_some_and(|plan| plan.stages().contains(&stage));
         let text = if readout.reload.is_none() || planned {
             format!("{} {}", index + 1, stage_name(stage))
         } else {
@@ -456,5 +479,68 @@ mod tests {
         assert_eq!(empty, Vec::new());
         assert_eq!(again.len(), 10, "the panel recovers with the next weapon");
         assert_eq!(again[ROW_STAGE].text, "Stage: idle");
+    }
+
+    #[test]
+    fn a_panel_switched_on_mid_reload_counts_the_stages_already_run() {
+        let cases = [
+            (
+                "chambered, seating",
+                view(Stage::Seat, 2, 6),
+                plan_after_remove(true),
+                ["1 remove", "2 seat", "3 -"],
+                [WHITE, GREY, GREY],
+            ),
+            (
+                "empty chamber, seating",
+                view(Stage::Seat, 2, 6),
+                plan_after_remove(false),
+                ["1 remove", "2 seat", "3 charge"],
+                [WHITE, GREY, GREY],
+            ),
+            (
+                "empty chamber, charging",
+                view(Stage::Charge, 1, 3),
+                plan_of_seated_empty_chamber(),
+                ["1 remove", "2 seat", "3 charge"],
+                [WHITE, WHITE, GREY],
+            ),
+        ];
+
+        for (case, running, plan, list, colours) in cases {
+            let mut latch = PlanLatch::after_toggle();
+
+            let shown = rows(&readout(running, plan), &mut latch);
+
+            assert_eq!(stage_texts(&shown), list, "{case}");
+            assert_eq!(stage_colours(&shown), colours, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_seat_only_reload_seen_from_its_first_call_keeps_its_dash() {
+        let mut latch = PlanLatch::after_toggle();
+        rows(&readout(None, plan_of(true)), &mut latch);
+
+        let first = rows(
+            &readout(view(Stage::Seat, 0, 6), plan_after_remove(true)),
+            &mut latch,
+        );
+        let later = rows(
+            &readout(view(Stage::Seat, 3, 6), plan_after_remove(true)),
+            &mut latch,
+        );
+
+        assert_eq!(stage_texts(&first), ["1 -", "2 seat", "3 -"]);
+        assert_eq!(stage_texts(&later), ["1 -", "2 seat", "3 -"]);
+    }
+
+    /// The plan of a rifle whose magazine is seated with rounds and whose chamber is empty.
+    fn plan_of_seated_empty_chamber() -> Option<ReloadPlan> {
+        let mut rifle = rifle_from(mag(30, 10));
+        rifle.remove_magazine();
+        rifle.fire();
+        rifle.seat(mag(30, 10)).expect("the magazine fits");
+        ReloadPlan::for_firearm(&rifle, true)
     }
 }

@@ -70,7 +70,7 @@ impl SearchlightGame {
                 ConsoleCommand::WeaponPanel => {
                     self.weapon_panel = !self.weapon_panel;
                     // The latch advances only while shown, so a plan kept from before is stale.
-                    self.panel_latch = PlanLatch::default();
+                    self.panel_latch = PlanLatch::after_toggle();
                     let text = if self.weapon_panel {
                         "Weapon panel: on"
                     } else {

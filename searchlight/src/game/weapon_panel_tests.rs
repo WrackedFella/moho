@@ -618,6 +618,117 @@ fn a_panel_switched_on_mid_reload_shows_that_reloads_plan_not_a_stale_one() {
 }
 
 #[test]
+fn a_panel_switched_on_mid_reload_names_the_stages_already_run() {
+    let cases = [
+        (
+            "chambered, seating",
+            10,
+            Stage::Seat,
+            ["1 remove", "2 seat", "3 -"],
+            [Tone::White, Tone::Grey, Tone::Grey],
+        ),
+        (
+            "empty chamber, seating",
+            0,
+            Stage::Seat,
+            ["1 remove", "2 seat", "3 charge"],
+            [Tone::White, Tone::Grey, Tone::Grey],
+        ),
+        (
+            "empty chamber, charging",
+            0,
+            Stage::Charge,
+            ["1 remove", "2 seat", "3 charge"],
+            [Tone::White, Tone::White, Tone::Grey],
+        ),
+    ];
+
+    for (case, rounds, running, list, tones) in cases {
+        let mut game = game_of(armed_config(rifle_from(mag(30, rounds)), vec![mag(30, 30)]));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        tick_with(&mut game, &mut clock, &reload());
+        run_until_stage(&mut game, &mut clock, running);
+
+        panel_on(&mut game);
+        let shown = rows_of(&mut game);
+
+        assert_eq!(shown.len(), 10, "{case}");
+        assert_eq!(texts_of(&shown)[3..6], list, "{case}");
+        assert_eq!(stage_tones(&shown), tones, "{case}");
+    }
+}
+
+#[test]
+fn the_stage_list_reads_right_when_the_panel_saw_the_reload_start_without_a_frame() {
+    let cases = [
+        (
+            "a seat-only reload",
+            true,
+            Stage::Seat,
+            ["1 -", "2 seat", "3 -"],
+        ),
+        (
+            "a tactical reload at seat",
+            false,
+            Stage::Seat,
+            ["1 remove", "2 seat", "3 -"],
+        ),
+        (
+            "an empty-chamber reload at charge",
+            false,
+            Stage::Charge,
+            ["1 remove", "2 seat", "3 charge"],
+        ),
+    ];
+
+    for (case, magazine_out, running, list) in cases {
+        let mut rifle = rifle_from(mag(30, if running == Stage::Charge { 0 } else { 10 }));
+        if magazine_out {
+            rifle.remove_magazine();
+        }
+        let mut game = game_of(armed_config(rifle, vec![mag(30, 30)]));
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        panel_on(&mut game);
+        idle_ticks(&mut game, &mut clock, 1);
+        tick_with(&mut game, &mut clock, &reload());
+        run_until_stage(&mut game, &mut clock, running);
+
+        let shown = rows_of(&mut game);
+
+        assert_eq!(shown.len(), 10, "{case}");
+        assert_eq!(texts_of(&shown)[3..6], list, "{case}");
+    }
+}
+
+#[test]
+fn the_panel_does_not_overlap_the_ammo_check_pips() {
+    for size in [[1280.0, 720.0], [1920.0, 1080.0]] {
+        let mut game = game_reading_with(15, hud::AmmoReadout::CheckPips, true);
+        let mut clock = GameClock::new(0.0, 1.0, 1.0);
+        panel_on(&mut game);
+        check_the_magazine(&mut game, &mut clock);
+
+        let texts = paint_at(&mut game, size);
+
+        let pips = texts
+            .iter()
+            .find(|shown| shown.text == "•••○○○ +")
+            .unwrap_or_else(|| panic!("{size:?}: the pips are not on screen"));
+        let panel = panel_of(texts.clone());
+        assert_eq!(panel.len(), 10, "{size:?}");
+        for row in &panel {
+            assert!(
+                !row.rect.intersects(pips.rect),
+                "{size:?}: {:?} at {:?} overlaps the pips at {:?}",
+                row.text,
+                row.rect,
+                pips.rect
+            );
+        }
+    }
+}
+
+#[test]
 fn on_hard_the_hud_has_no_count_and_the_panel_has_it() {
     let mut game = game_reading_with(15, hud::AmmoReadout::None, true);
     let mut clock = GameClock::new(0.0, 1.0, 1.0);
