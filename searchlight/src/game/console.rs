@@ -67,6 +67,7 @@ impl SearchlightGame {
                     };
                     self.stage.shell().console_mut().print(text);
                 }
+                ConsoleCommand::WeaponPanel => {}
             }
         }
         if self.simple != simple_before

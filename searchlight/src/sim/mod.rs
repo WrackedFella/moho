@@ -29,6 +29,7 @@ mod hit_volumes;
 mod inventory;
 mod loot;
 mod movement;
+mod readout;
 mod rounds;
 mod spawn;
 mod stance;
@@ -48,6 +49,7 @@ use self::inventory::Loading;
 pub use self::inventory::{CarryConfig, CarrySheet};
 use self::loot::LootState;
 pub use self::loot::{DeadBody, SearchProgress, USE_REACH, UseTarget};
+pub use self::readout::{MagazineReadout, WeaponReadout};
 pub use self::rounds::RoundTrace;
 #[cfg(test)]
 use self::rounds::next_signed;

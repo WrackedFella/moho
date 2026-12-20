@@ -1,0 +1,348 @@
+//! The weapon panel: the held weapon's live state as rows of text, built from a
+//! [`WeaponReadout`] alone.
+//!
+//! Rows, in order: weapon, stage, progress, stage 1, stage 2, stage 3, magazine, rounds, chamber,
+//! next round. An empty hand slot gives no rows.
+
+use searchlight_rules::prelude::*;
+
+use crate::sim::WeaponReadout;
+
+/// The colour of a row at rest and of a stage already done, as straight-alpha sRGBA.
+pub const WHITE: [u8; 4] = [255, 255, 255, 230];
+
+/// The colour of a stage still to run or running.
+pub const GREY: [u8; 4] = [140, 140, 140, 230];
+
+/// One line of the panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelRow {
+    pub text: String,
+    pub colour: [u8; 4],
+}
+
+/// The plan of the reload the panel last saw start, kept until that reload ends or is cut.
+#[derive(Debug, Default)]
+pub struct PlanLatch {
+    pub plan: Option<ReloadPlan>,
+}
+
+/// The rows the panel shows for `readout`; `latch` holds the running reload's plan between calls.
+pub fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
+    let _ = (readout, latch);
+    Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fp_body::ReloadView;
+    use crate::sim::MagazineReadout;
+    use crate::test_support::{mag, rifle_from};
+
+    /// [`super::rows`], which must give the ten rows of a weapon in hand, so that a missing row
+    /// is one clear failure and not an index out of bounds.
+    fn rows(readout: &WeaponReadout, latch: &mut PlanLatch) -> Vec<PanelRow> {
+        let shown = super::rows(readout, latch);
+        if readout.slot.is_some() {
+            assert_eq!(shown.len(), 10, "{shown:?}");
+        }
+        shown
+    }
+
+    const ROW_WEAPON: usize = 0;
+    const ROW_STAGE: usize = 1;
+    const ROW_PROGRESS: usize = 2;
+    const ROW_STAGE_ONE: usize = 3;
+    const ROW_STAGE_THREE: usize = 5;
+    const ROW_MAGAZINE: usize = 6;
+    const ROW_ROUNDS: usize = 7;
+    const ROW_CHAMBER: usize = 8;
+    const ROW_NEXT: usize = 9;
+
+    fn id(name: &str) -> ItemId {
+        ItemId::new(name)
+    }
+
+    /// The plan a reload started now would run on a rifle with a magazine of 30 and, when
+    /// `chambered`, a round chambered.
+    fn plan_of(chambered: bool) -> Option<ReloadPlan> {
+        ReloadPlan::for_firearm(&rifle_from(mag(30, if chambered { 10 } else { 0 })), true)
+    }
+
+    /// The plan of a rifle whose magazine has come out, the chamber as given.
+    fn plan_after_remove(chambered: bool) -> Option<ReloadPlan> {
+        let mut rifle = rifle_from(mag(30, if chambered { 10 } else { 0 }));
+        rifle.remove_magazine();
+        ReloadPlan::for_firearm(&rifle, true)
+    }
+
+    fn view(stage: Stage, elapsed: u32, ticks: u32) -> Option<ReloadView> {
+        Some(ReloadView {
+            stage,
+            elapsed,
+            ticks,
+        })
+    }
+
+    fn readout(reload: Option<ReloadView>, plan: Option<ReloadPlan>) -> WeaponReadout {
+        WeaponReadout {
+            name: "Rifle".to_owned(),
+            slot: Some(WeaponSlot::Primary),
+            reload,
+            plan,
+            magazine: Some(MagazineReadout {
+                item: id("test_mag"),
+                rounds: 29,
+                capacity: 30,
+            }),
+            chamber: Some(id("test_round")),
+            next_round: Some(id("test_round")),
+        }
+    }
+
+    fn texts(rows: &[PanelRow]) -> Vec<&str> {
+        rows.iter().map(|row| row.text.as_str()).collect()
+    }
+
+    fn stage_colours(rows: &[PanelRow]) -> Vec<[u8; 4]> {
+        rows[ROW_STAGE_ONE..=ROW_STAGE_THREE]
+            .iter()
+            .map(|row| row.colour)
+            .collect()
+    }
+
+    fn stage_texts(rows: &[PanelRow]) -> Vec<&str> {
+        texts(&rows[ROW_STAGE_ONE..=ROW_STAGE_THREE])
+    }
+
+    #[test]
+    fn rows_name_remove_then_seat_then_idle_for_a_chambered_rifle() {
+        let mut latch = PlanLatch::default();
+
+        let removing = rows(
+            &readout(view(Stage::Remove, 0, 4), plan_of(true)),
+            &mut latch,
+        );
+        let seating = rows(
+            &readout(view(Stage::Seat, 3, 6), plan_after_remove(true)),
+            &mut latch,
+        );
+        let idle = rows(&readout(None, plan_of(true)), &mut latch);
+
+        assert_eq!(removing.len(), 10, "{removing:?}");
+        assert_eq!(removing[ROW_STAGE].text, "Stage: remove");
+        assert_eq!(removing[ROW_PROGRESS].text, "Progress: 0 of 4 [----------]");
+        assert_eq!(seating[ROW_STAGE].text, "Stage: seat");
+        assert_eq!(seating[ROW_PROGRESS].text, "Progress: 3 of 6 [#####-----]");
+        assert_eq!(idle[ROW_STAGE].text, "Stage: idle");
+        assert_eq!(idle[ROW_PROGRESS].text, "Progress: -");
+        for shown in [&removing, &seating, &idle] {
+            assert_ne!(shown[ROW_STAGE].text, "Stage: charge");
+        }
+        assert_eq!(removing[ROW_WEAPON].text, "Weapon: Rifle (primary)");
+    }
+
+    #[test]
+    fn an_empty_chamber_lists_remove_seat_charge() {
+        let mut latch = PlanLatch::default();
+
+        let removing = rows(
+            &readout(view(Stage::Remove, 1, 4), plan_of(false)),
+            &mut latch,
+        );
+        let seating = rows(
+            &readout(view(Stage::Seat, 0, 6), plan_after_remove(false)),
+            &mut latch,
+        );
+        let charging = rows(
+            &readout(view(Stage::Charge, 2, 3), plan_after_remove(false)),
+            &mut latch,
+        );
+        let idle = rows(&readout(None, plan_of(true)), &mut latch);
+
+        let list = ["1 remove", "2 seat", "3 charge"];
+        for shown in [&removing, &seating, &charging, &idle] {
+            assert_eq!(stage_texts(shown), list);
+        }
+        let stages: Vec<&str> = [&removing, &seating, &charging, &idle]
+            .iter()
+            .map(|shown| shown[ROW_STAGE].text.as_str())
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                "Stage: remove",
+                "Stage: seat",
+                "Stage: charge",
+                "Stage: idle"
+            ]
+        );
+        assert_eq!(charging[ROW_PROGRESS].text, "Progress: 2 of 3 [######----]");
+    }
+
+    #[test]
+    fn magazine_and_chamber_rows_follow_the_readout() {
+        let examples = [
+            (30, true, "Rounds: 30 of 30", "Chamber: loaded (test_round)"),
+            (0, true, "Rounds: 0 of 30", "Chamber: loaded (test_round)"),
+            (0, false, "Rounds: 0 of 30", "Chamber: empty"),
+        ];
+
+        for (rounds, loaded, rounds_row, chamber_row) in examples {
+            let mut latch = PlanLatch::default();
+            let mut at_rest = readout(None, plan_of(loaded));
+            at_rest.magazine = Some(MagazineReadout {
+                item: id("test_mag"),
+                rounds,
+                capacity: 30,
+            });
+            at_rest.chamber = loaded.then(|| id("test_round"));
+            at_rest.next_round = loaded.then(|| id("test_round"));
+
+            let shown = rows(&at_rest, &mut latch);
+
+            let case = format!("mag {rounds}, chamber loaded {loaded}");
+            assert_eq!(shown.len(), 10, "{case}");
+            assert_eq!(shown[ROW_MAGAZINE].text, "Magazine: test_mag", "{case}");
+            assert_eq!(shown[ROW_ROUNDS].text, rounds_row, "{case}");
+            assert_eq!(shown[ROW_CHAMBER].text, chamber_row, "{case}");
+        }
+    }
+
+    #[test]
+    fn after_remove_the_magazine_row_is_absent_and_the_chamber_stays() {
+        let mut latch = PlanLatch::default();
+        rows(
+            &readout(view(Stage::Remove, 3, 4), plan_of(true)),
+            &mut latch,
+        );
+        let mut out = readout(view(Stage::Seat, 0, 6), plan_after_remove(true));
+        out.magazine = None;
+
+        let shown = rows(&out, &mut latch);
+
+        assert_eq!(shown[ROW_MAGAZINE].text, "Magazine: none");
+        assert_eq!(shown[ROW_ROUNDS].text, "Rounds: -");
+        assert_eq!(shown[ROW_CHAMBER].text, "Chamber: loaded (test_round)");
+    }
+
+    #[test]
+    fn stage_rows_turn_white_as_each_stage_completes() {
+        let mut latch = PlanLatch::default();
+
+        let removing = rows(
+            &readout(view(Stage::Remove, 0, 4), plan_of(false)),
+            &mut latch,
+        );
+        let seating = rows(
+            &readout(view(Stage::Seat, 0, 6), plan_after_remove(false)),
+            &mut latch,
+        );
+        let charging = rows(
+            &readout(view(Stage::Charge, 0, 3), plan_after_remove(false)),
+            &mut latch,
+        );
+        let done = rows(&readout(None, plan_of(true)), &mut latch);
+
+        assert_eq!(stage_colours(&removing), [GREY, GREY, GREY]);
+        assert_eq!(stage_colours(&seating), [WHITE, GREY, GREY]);
+        assert_eq!(stage_colours(&charging), [WHITE, WHITE, GREY]);
+        assert_eq!(stage_colours(&done), [WHITE, WHITE, WHITE]);
+        assert_eq!(stage_texts(&seating), ["1 remove", "2 seat", "3 charge"]);
+    }
+
+    #[test]
+    fn at_rest_every_stage_row_is_white() {
+        let mut latch = PlanLatch::default();
+
+        let loaded = rows(&readout(None, plan_of(true)), &mut latch);
+        let empty = rows(&readout(None, plan_of(false)), &mut latch);
+
+        assert_eq!(stage_colours(&loaded), [WHITE, WHITE, WHITE]);
+        assert_eq!(stage_colours(&empty), [WHITE, WHITE, WHITE]);
+        assert_eq!(stage_texts(&loaded), ["1 remove", "2 seat", "3 charge"]);
+        assert_eq!(stage_texts(&empty), ["1 remove", "2 seat", "3 charge"]);
+    }
+
+    #[test]
+    fn a_skipped_stage_shows_a_dash_for_the_whole_reload() {
+        let mut latch = PlanLatch::default();
+
+        let removing = rows(
+            &readout(view(Stage::Remove, 2, 4), plan_of(true)),
+            &mut latch,
+        );
+        let seating = rows(
+            &readout(view(Stage::Seat, 5, 6), plan_after_remove(true)),
+            &mut latch,
+        );
+        let idle = rows(&readout(None, plan_of(true)), &mut latch);
+
+        assert_eq!(removing[ROW_STAGE_THREE].text, "3 -");
+        assert_eq!(seating[ROW_STAGE_THREE].text, "3 -");
+        assert_eq!(idle[ROW_STAGE_THREE].text, "3 charge");
+        assert_eq!(stage_texts(&removing)[..2], ["1 remove", "2 seat"]);
+    }
+
+    #[test]
+    fn the_plan_is_latched_on_the_first_tick_and_dropped_when_the_reload_ends() {
+        let mut latch = PlanLatch::default();
+        rows(
+            &readout(view(Stage::Remove, 0, 4), plan_of(true)),
+            &mut latch,
+        );
+
+        let mid = rows(
+            &readout(view(Stage::Seat, 1, 6), plan_after_remove(false)),
+            &mut latch,
+        );
+        rows(&readout(None, plan_of(false)), &mut latch);
+        let next = rows(
+            &readout(view(Stage::Remove, 0, 4), plan_of(false)),
+            &mut latch,
+        );
+
+        assert_eq!(
+            mid[ROW_STAGE_THREE].text, "3 -",
+            "the plan of the first tick is kept"
+        );
+        assert_eq!(
+            next[ROW_STAGE_THREE].text, "3 charge",
+            "the next reload latches its own plan"
+        );
+    }
+
+    #[test]
+    fn next_round_names_the_chambered_round_over_the_magazines_top() {
+        let mut latch = PlanLatch::default();
+        let mut out = readout(None, plan_of(true));
+        out.chamber = Some(id("ap_round"));
+        out.next_round = Some(id("ap_round"));
+
+        let shown = rows(&out, &mut latch);
+        out.chamber = None;
+        out.next_round = None;
+        let nothing_next = rows(&out, &mut latch);
+
+        assert_eq!(shown[ROW_CHAMBER].text, "Chamber: loaded (ap_round)");
+        assert_eq!(shown[ROW_NEXT].text, "Next: ap_round");
+        assert_eq!(nothing_next[ROW_NEXT].text, "Next: none");
+    }
+
+    #[test]
+    fn an_empty_slot_gives_no_rows_and_does_not_panic() {
+        let mut latch = PlanLatch::default();
+        rows(
+            &readout(view(Stage::Remove, 1, 4), plan_of(true)),
+            &mut latch,
+        );
+
+        let empty = rows(&WeaponReadout::empty(), &mut latch);
+        let again = rows(&readout(None, plan_of(true)), &mut latch);
+
+        assert_eq!(empty, Vec::new());
+        assert_eq!(again.len(), 10, "the panel recovers with the next weapon");
+        assert_eq!(again[ROW_STAGE].text, "Stage: idle");
+    }
+}

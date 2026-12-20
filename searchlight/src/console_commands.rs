@@ -24,6 +24,8 @@ pub enum ConsoleCommand {
     HeadBob(HeadBobArg),
     /// Show or hide the outlines of every character's hit volumes.
     HitVolumes,
+    /// Show or hide the panel of the held weapon's live state.
+    WeaponPanel,
     /// Switch between the first-person view and a view of the player's own body from behind.
     Observer,
     /// Set how much a held Aim magnifies the view.
@@ -735,6 +737,43 @@ mod tests {
         let lines = printed(&console);
         assert!(
             lines.iter().any(|line| line.starts_with("  hitvolumes - ")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn weaponpanel_toggles_the_panel() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("weaponpanel");
+        let queued = (console.take_commands(), last_line(&console));
+        console.submit("weaponpanel");
+        let again = console.take_commands();
+        for line in ["weaponpanel 1", "weaponpanel on", "weaponpanel fullscreen"] {
+            console.submit(line);
+
+            assert_eq!(
+                (console.take_commands(), last_line(&console)),
+                (vec![], "Usage: weaponpanel".to_owned()),
+                "{line}"
+            );
+        }
+        console.submit("help");
+
+        assert_eq!(
+            queued,
+            (
+                vec![ConsoleCommand::WeaponPanel],
+                "> weaponpanel".to_owned()
+            ),
+            "a bare weaponpanel queues the toggle and prints nothing itself"
+        );
+        assert_eq!(again, vec![ConsoleCommand::WeaponPanel]);
+        let lines = printed(&console);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("  weaponpanel - ")),
             "{lines:?}"
         );
     }

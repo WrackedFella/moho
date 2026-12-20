@@ -84,6 +84,8 @@ mod read_checks;
 mod test_fixtures;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod weapon_panel_tests;
 
 use self::audio::CalloutSounds;
 use self::hud_draw::Crosshair;

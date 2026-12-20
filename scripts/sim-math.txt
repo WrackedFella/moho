@@ -23,3 +23,4 @@ searchlight/src/sim/loot.rs
 searchlight/src/sim/inventory.rs
 searchlight/src/brain.rs
 searchlight/src/lean.rs
+searchlight/src/sim/readout.rs
