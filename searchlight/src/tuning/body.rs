@@ -1,0 +1,179 @@
+//! The shipped bodies: the character capsule, where rounds converge, the held body and the
+//! player's attribute sheet.
+
+use moho_physics::{CharacterBody, Hull, HullShape, Stature};
+use searchlight_rules::prelude::*;
+
+/// The player's and every target's body: Source's 0.81 m wide, 1.83 m tall capsule, eye at
+/// 1.63 m.
+pub const SHIPPED_BODY: CharacterBody = CharacterBody {
+    standing: Stature {
+        hull: Hull {
+            shape: HullShape::Capsule,
+            radius: 0.405,
+            length: 1.83,
+        },
+        eye_height: 1.63,
+    },
+    crouched: Some(Stature {
+        hull: Hull {
+            shape: HullShape::Capsule,
+            radius: 0.405,
+            length: 1.15,
+        },
+        eye_height: 1.05,
+    }),
+    // Lying: the hull's length is along the facing, so it is 0.5 m tall and the eye is 0.35 m up.
+    prone: Some(Stature {
+        hull: Hull {
+            shape: HullShape::Capsule,
+            radius: 0.25,
+            length: 1.8,
+        },
+        eye_height: 0.35,
+    }),
+    lean: moho_physics::Lean {
+        upright: moho_physics::LeanReach {
+            distance: 0.0,
+            roll: 0.0,
+        },
+        prone: moho_physics::LeanReach {
+            distance: 0.0,
+            roll: 0.0,
+        },
+        head_radius: 0.0,
+    },
+};
+
+/// Where the player's rounds aim: at the crosshair ray's first hit, at least 1 m out, else at 100 m
+/// (the zeroing distance, until scopes exist).
+pub const SHIPPED_CONVERGENCE: Convergence = Convergence {
+    min: 1.0,
+    fallback: 100.0,
+};
+
+/// The body the player sees: it walks from 0.3 m/s, changes gait clip once the speed is 0.15 m/s
+/// past a band edge, plays a clip at up to 1.6 times (or down to 1/1.6 of) its rate, pitches with
+/// the view up to 45 degrees either way, and stands with its head bone 0.10 m behind the eye.
+/// Crouched the hold sits where it does standing under the eye; prone it sits 0.02 m higher, so the
+/// magazine clears the floor.
+pub const SHIPPED_HELD_BODY: HeldBodyTuning = HeldBodyTuning {
+    walk_from: 0.3,
+    band_margin: 0.15,
+    stretch: 1.6,
+    up_limit: 45.0_f32.to_radians(),
+    down_limit: 45.0_f32.to_radians(),
+    eye_ahead: 0.10,
+    crouch_lift: 0.0,
+    prone_lift: 0.02,
+};
+
+/// The player's attribute sheet as `content/player.toml` ships it, for a config built with no
+/// content roots at hand.
+pub const SHIPPED_PLAYER: PlayerDef = PlayerDef {
+    strength: 10.0,
+    carry_capacity_per_strength: 3.0,
+    movement_speed: 1.0,
+    stamina_pool: 5.0,
+    recovery_per_second: 1.0,
+    restart_fraction: 0.25,
+    slowed_scale: 0.7,
+    thresholds: LoadThresholds {
+        slowed: 0.6,
+        no_sprint: 0.8,
+        cannot_move: 1.0,
+    },
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::SearchlightCommand;
+    use crate::sim::SearchlightSim;
+    use crate::test_support::{DT, arena_with};
+    use crate::tuning::config::tests::shipped_config;
+    use crate::tuning::shipped;
+    use glam::Vec3;
+    use moho_core::content::ContentRoots;
+
+    #[test]
+    fn the_shipped_convergence_is_a_1_m_floor_and_a_100_m_fallback() {
+        let roots = ContentRoots::base(&crate::content_root()).expect("the shipped content");
+
+        let config = shipped(&roots, crate::kit::START_KIT_ID).expect("the shipped tuning loads");
+
+        assert_eq!(
+            config.convergence,
+            searchlight_rules::Convergence {
+                min: 1.0,
+                fallback: 100.0
+            }
+        );
+    }
+
+    #[test]
+    fn the_shipped_standing_body_is_sources_0_81_m_wide_1_83_m_tall_capsule_with_its_eye_at_1_63_m()
+    {
+        let config = shipped_config();
+
+        assert_eq!(
+            config.character_body,
+            CharacterBody {
+                standing: Stature {
+                    hull: Hull {
+                        shape: HullShape::Capsule,
+                        radius: 0.405,
+                        length: 1.83,
+                    },
+                    eye_height: 1.63,
+                },
+                crouched: config.character_body.crouched,
+                prone: config.character_body.prone,
+                lean: moho_physics::Lean::default(),
+            }
+        );
+    }
+
+    #[test]
+    fn the_player_and_a_target_settle_on_a_flat_floor_at_the_shipped_heights() {
+        let arena = arena_with(
+            &[],
+            Vec3::new(0.0, 0.0, -10.0),
+            &[Vec3::new(0.0, 0.0, 10.0)],
+            &[Vec3::new(0.0, 0.0, 6.0)],
+        );
+        let mut sim = SearchlightSim::start(arena, shipped_config());
+
+        for _ in 0..90 {
+            sim.tick(&SearchlightCommand::default(), DT);
+        }
+
+        let player = sim.player();
+        let target = sim.enemy_state(0).expect("the enemy is alive");
+        assert!(player.grounded, "{player:?}");
+        assert!((player.position.y - 0.915).abs() < 0.03, "{player:?}");
+        assert!(
+            (sim.player_eye().y - 1.63).abs() < 0.03,
+            "the player's eye is 1.63 m above the floor, got {}",
+            sim.player_eye().y
+        );
+        assert!((target.position.y - 0.915).abs() < 0.03, "{target:?}");
+    }
+
+    #[test]
+    fn the_shipped_body_crouches_to_a_1_15_m_capsule_with_its_eye_at_1_05_m() {
+        let config = shipped_config();
+
+        assert_eq!(
+            config.character_body.crouched,
+            Some(Stature {
+                hull: Hull {
+                    shape: HullShape::Capsule,
+                    radius: 0.405,
+                    length: 1.15,
+                },
+                eye_height: 1.05,
+            })
+        );
+    }
+}
