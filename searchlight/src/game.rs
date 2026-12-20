@@ -1107,8 +1107,7 @@ impl Stage {
     /// Draws `meshes` as the arena, the one named `floor` in the glossy [`Paint::ArenaFloor`],
     /// those named `mark` in [`Paint::ArenaMark`], those named `mark_run` in
     /// [`Paint::ArenaMarkRun`] and the rest, or any past the end of `material_names`, in
-    /// [`Paint::Arena`]. Declares `mirrors` to the scene as reflective planes, the `i`th
-    /// under id `i`.
+    /// [`Paint::Arena`].
     fn add_named_arena(
         &mut self,
         meshes: Vec<WorldMesh>,
