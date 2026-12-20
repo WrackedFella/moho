@@ -1,8 +1,11 @@
 //! Shader loading and compilation for the pipeline.
 //!
 //! This module handles loading and compiling shader modules:
-//! - Main shader: common, sky, normal, vertex, shadow filter and fragment sources concatenated
+//! - Main shader: common, sky, normal, vertex, shadow filter, reflection, octahedral and
+//!   fragment sources concatenated
 //! - Skybox shader: 2 WGSL files concatenated (sky, skybox)
+//! - SSR trace shader: 2 WGSL files concatenated (octahedral, ssr_trace)
+//! - SSR composite shader: sky, reflection, octahedral and ssr_composite sources concatenated
 
 /// The main shader's WGSL, in the order the module doc lists.
 pub fn main_shader_source() -> String {
@@ -12,6 +15,8 @@ pub fn main_shader_source() -> String {
         include_str!("../../../shaders/normal.wgsl"),
         include_str!("../../../shaders/vertex.wgsl"),
         include_str!("../../../shaders/shadow_filter.wgsl"),
+        include_str!("../../../shaders/reflection.wgsl"),
+        include_str!("../../../shaders/octahedral.wgsl"),
         include_str!("../../../shaders/fragment.wgsl"),
     ]
     .join("\n\n")
@@ -41,6 +46,28 @@ pub fn mirror_surface_shader_source() -> String {
     [
         include_str!("../../../shaders/sky.wgsl"),
         include_str!("../../../shaders/mirror_surface.wgsl"),
+    ]
+    .join("\n\n")
+}
+
+/// The screen-space reflection trace pass's WGSL: the shared octahedral normal codec and the
+/// trace source concatenated.
+pub fn ssr_trace_shader_source() -> String {
+    [
+        include_str!("../../../shaders/octahedral.wgsl"),
+        include_str!("../../../shaders/ssr_trace.wgsl"),
+    ]
+    .join("\n\n")
+}
+
+/// The screen-space reflection composite pass's WGSL: the shared sky gradient, sky reflection
+/// and octahedral normal codec, and the composite source concatenated.
+pub fn ssr_composite_shader_source() -> String {
+    [
+        include_str!("../../../shaders/sky.wgsl"),
+        include_str!("../../../shaders/reflection.wgsl"),
+        include_str!("../../../shaders/octahedral.wgsl"),
+        include_str!("../../../shaders/ssr_composite.wgsl"),
     ]
     .join("\n\n")
 }
@@ -80,4 +107,40 @@ pub fn load_shaders(device: &wgpu::Device) -> (wgpu::ShaderModule, wgpu::ShaderM
     });
 
     (main_shader, skybox_shader)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The byte size naga lays the struct `name` out with in `source`.
+    fn struct_span(source: &str, name: &str) -> usize {
+        let module = naga::front::wgsl::parse_str(source)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("the shader declares {name}"));
+        match &ty.inner {
+            naga::TypeInner::Struct { span, .. } => *span as usize,
+            other => panic!("{name} is {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ssr_shader_structs_match_their_rust_uniforms() {
+        let trace = ssr_trace_shader_source();
+        let composite = ssr_composite_shader_source();
+
+        let ssr_spans = [struct_span(&trace, "Ssr"), struct_span(&composite, "Ssr")];
+        let lighting_span = struct_span(&composite, "Lighting");
+
+        let ssr_size = std::mem::size_of::<crate::gpu_types::SsrGpu>();
+        assert_eq!(ssr_spans, [ssr_size, ssr_size]);
+        assert_eq!(
+            lighting_span,
+            std::mem::size_of::<crate::gpu_types::LightingGpu>()
+        );
+    }
 }

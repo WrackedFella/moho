@@ -18,6 +18,7 @@ Commands are case-insensitive on the first token; arguments are whitespace-separ
 | `r_shadow_quality` | `<0-4>` | Off, Low, Med, High, Ultra |
 | `r_ssao_quality` | `<0-4>` | Off, Low, Med, High, Ultra |
 | `r_bloom` | `<0-2>` | Off, Low, High; saved to `[graphics] bloom` in flagstone, session-only in searchlight; other values are rejected |
+| `r_reflections` | `<0-2>` | Screen-space reflections: Off, Low (half resolution), High (full); saved to `[graphics] reflections` in flagstone, session-only in searchlight; other values are rejected |
 | `r_mirror_quality` | `<0-2>` | Mirror detail: Off, Half, Full; saved to `[graphics] mirror_quality` in flagstone, session-only in searchlight; other values are rejected |
 | `r_auto_exposure` | `<0-1>` | Auto-exposure off or on; saved to `[graphics] auto_exposure` in flagstone, session-only in searchlight; other values are rejected |
 | `r_tonemap` | `<0\|1>` | Tone-map curve off or on for this session (not saved); other values are rejected |
@@ -51,6 +52,7 @@ Out-of-range quality values are rejected with a message. Unknown commands print 
 | `r_shadow_quality` | `<0-4>` | As above |
 | `r_ssao_quality` | `<0-4>` | As above |
 | `r_bloom` | `<0-2>` | As above |
+| `r_reflections` | `<0-2>` | As above |
 | `r_mirror_quality` | `<0-2>` | As above |
 | `r_auto_exposure` | `<0-1>` | As above |
 | `r_tonemap` | `<0\|1>` | As above |

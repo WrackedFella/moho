@@ -186,14 +186,6 @@ fn calculate_point_light(
     return diffuse + specular;
 }
 
-// Valve ambient cube (Mitchell et al. 2006): six colours weighted by the squared normal.
-// The palette is the same at every azimuth, so +-X and +-Z share the horizon colour.
-fn sky_ambient_cube(n: vec3<f32>) -> vec3<f32> {
-    let n2 = n * n;
-    let vertical = select(lighting.sky_ground.xyz, lighting.sky_zenith.xyz, n.y >= 0.0);
-    return (n2.x + n2.z) * lighting.sky_horizon.xyz + n2.y * vertical;
-}
-
 // Jimenez et al. 2016 multibounce: bright albedo loses less light in crevices.
 fn multibounce_ao(ao: f32, albedo: vec3<f32>) -> vec3<f32> {
     let a = 2.0404 * albedo - 0.3324;
@@ -202,39 +194,49 @@ fn multibounce_ao(ao: f32, albedo: vec3<f32>) -> vec3<f32> {
     return max(vec3(ao), ((ao * a + b) * ao + c) * ao);
 }
 
-// Sky mirrored by a surface with Fresnel reflectance `f0` and roughness `r` (0 = mirror).
-// Rough surfaces bend the reflection toward the normal and blur it toward the ambient cube.
-// Sky exposure scales it outright, so a covered surface reflects exactly nothing.
-fn sky_reflection(
-    f0: vec3<f32>,
-    r: f32,
-    n: vec3<f32>,
-    v: vec3<f32>,
-    ao: f32,
-    sky_exposed: f32,
-) -> vec3<f32> {
-    let refl = reflect(-v, n);
-    let dominant = normalize(mix(refl, n, r * r));
-    let env = mix(
-        sky_gradient(
-            dominant,
-            lighting.sky_zenith.xyz,
-            lighting.sky_horizon.xyz,
-            lighting.sky_ground.xyz
-        ),
-        sky_ambient_cube(n),
-        r
-    );
-    let fresnel = f0 + (max(vec3(1.0 - r), f0) - f0) * pow(1.0 - saturate(dot(n, v)), 5.0);
-    return fresnel * env * mix(1.0, 0.4, r) * sky_exposed * ao;
+// The main pass's outputs: the lit colour, and the surface attachments the SSR passes read.
+struct Shaded {
+    @location(0) color: vec4<f32>,
+    // World normal octahedral-encoded (xy), reflection roughness (z), AO (w).
+    @location(1) surface_a: vec4<f32>,
+    // Reflection F0 (rgb), sky exposure (a). F0 = 0 marks a pixel that does not reflect.
+    @location(2) surface_b: vec4<f32>,
 }
 
-@fragment
-fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    // Sampled ahead of every branch: an implicit-derivative sample must stay in uniform
-    // control flow. Alpha is ignored; placed meshes draw opaque.
-    let base_texel = textureSample(base_colour_texture, base_colour_sampler, in.uv);
+// A colour that gets no screen-space reflection: F0 = 0.
+fn unreflective(color: vec4<f32>) -> Shaded {
+    return Shaded(color, vec4<f32>(0.0), vec4<f32>(0.0));
+}
 
+// Material colour before texturing. Terrain (object_type 0) picks a face colour by the
+// normal: mat.albedo.xyz on top (grass), mat.params.xyz on the sides (dirt). All other
+// geometry uses the material albedo.
+fn material_colour(in: VsOut) -> vec3<f32> {
+    let mat = materials[in.material];
+    let is_terrain = in.object_type == 0u;
+    let is_top_face = abs(normalize(in.normal).y) > 0.9;
+    let voxel_albedo = select(mat.params.xyz, mat.albedo.xyz, is_top_face);
+    return select(mat.albedo.xyz, voxel_albedo, is_terrain);
+}
+
+// Both fragment entry points sample the base colour ahead of every branch: an
+// implicit-derivative sample must stay in uniform control flow. Alpha is ignored; placed
+// meshes draw opaque.
+@fragment
+fn fs_main(in: VsOut) -> Shaded {
+    let base_texel = textureSample(base_colour_texture, base_colour_sampler, in.uv);
+    return shade(in, material_colour(in) * base_texel.rgb);
+}
+
+// The planar passes' entry point: their targets hold colour only.
+@fragment
+fn fs_planar(in: VsOut) -> @location(0) vec4<f32> {
+    let base_texel = textureSample(base_colour_texture, base_colour_sampler, in.uv);
+    return shade(in, material_colour(in) * base_texel.rgb).color;
+}
+
+// Lights the fragment `in`, whose textured material colour is `final_albedo`.
+fn shade(in: VsOut, final_albedo: vec3<f32>) -> Shaded {
     if (in.world_pos.y > camera.cam_pos.w) {
         discard;
     }
@@ -270,7 +272,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // Visualize sun shadow (red) and moon shadow (green)
         let sun_contrib = (1.0 - sun_shadow) * sun_intensity;
         let moon_contrib = (1.0 - moon_shadow) * moon_intensity;
-        return vec4<f32>(sun_contrib, moon_contrib, 0.0, 1.0);
+        return unreflective(vec4<f32>(sun_contrib, moon_contrib, 0.0, 1.0));
     }
     
     // use camera-provided world position for view direction
@@ -292,7 +294,6 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let ao = vertex_ao * screen_ssao;
 
     let mat = materials[in.material];
-    let albedo = mat.albedo.xyz;
     // For terrain (object_type 0) params.xyz encodes the side-face colour, not
     // material properties — zero them out so we don't accidentally enter the
     // dielectric or metal branches below.
@@ -304,19 +305,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Emissive short-circuit: skip all lighting, output flat colour * intensity.
     // Any material with params.w > 0 is treated as self-illuminating.
     if mat.params.w > 0.0 {
-        return vec4<f32>(mat.albedo.xyz * mat.params.w, 1.0);
+        return unreflective(vec4<f32>(mat.albedo.xyz * mat.params.w, 1.0));
     }
-
-    // Terrain (object_type 0): normal-based face colour sourced from the material.
-    //   mat.albedo.xyz = top-face colour (grass), mat.params.xyz = side-face colour (dirt).
-    // All other geometry: use material albedo directly.
-    let is_top_face = abs(N.y) > 0.9;
-    let voxel_albedo = select(
-        mat.params.xyz,  // side colour for terrain
-        mat.albedo.xyz,  // top colour for terrain
-        is_top_face
-    );
-    let final_albedo = select(albedo, voxel_albedo, is_terrain) * base_texel.rgb;
 
     // If ref_idx > 0 we treat the material as a dielectric (glass-like).
     // We don't implement true refraction here (no background sampling), but
@@ -478,7 +468,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let debug_mode = u32(lighting.params.y);
     if (debug_mode == 1u) {
         // Mode 1: World Normals (RGB = Normal * 0.5 + 0.5)
-        return vec4<f32>(N * 0.5 + 0.5, 1.0);
+        return unreflective(vec4<f32>(N * 0.5 + 0.5, 1.0));
     } else if (debug_mode == 2u) {
         // Mode 2: Bias Heatmap (Red = High Bias)
         // Re-calculate bias to visualize it
@@ -486,28 +476,36 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // MATCH THE FIX:
         let raw_slope_bias = 0.000005 * sqrt(1.0 - ndotl * ndotl) / max(ndotl, 0.05);
         let slope_bias = min(raw_slope_bias, 0.00002);
-        
+
         // Visualize bias magnitude
         // 0.00002 * 40000.0 = 0.8 (Bright Red)
-        return vec4<f32>(slope_bias * 40000.0, 0.0, 0.0, 1.0);
+        return unreflective(vec4<f32>(slope_bias * 40000.0, 0.0, 0.0, 1.0));
     } else if (debug_mode == 3u) {
         // Mode 3: Shadow Factor (White = Lit, Black = Shadow)
-        return vec4<f32>(vec3<f32>(sun_shadow), 1.0);
+        return unreflective(vec4<f32>(vec3<f32>(sun_shadow), 1.0));
     } else if (debug_mode == 4u) {
         // Mode 4: Raw Light Level
-        return vec4<f32>(vec3<f32>(in.light_level), 1.0);
+        return unreflective(vec4<f32>(vec3<f32>(in.light_level), 1.0));
     } else if (debug_mode == 5u) {
         // Mode 5: Point Lights Contribution
-        return vec4<f32>(point_light_contrib, 1.0);
+        return unreflective(vec4<f32>(point_light_contrib, 1.0));
     } else if (debug_mode == 6u) {
         // Mode 6: Sky Ambient alone
-        return vec4<f32>(sky_ambient, 1.0);
+        return unreflective(vec4<f32>(sky_ambient, 1.0));
     } else if (debug_mode == 7u) {
-        return vec4<f32>(sky_reflected, 1.0);
+        return unreflective(vec4<f32>(sky_reflected, 1.0));
     } else if (debug_mode == 8u) {
         // Mode 8: Sun cascades (red, green, blue, yellow), mixed across the blend band
-        return vec4<f32>(cascade_debug_colour(pick_cascade(0u, view_depth)), 1.0);
+        return unreflective(vec4<f32>(cascade_debug_colour(pick_cascade(0u, view_depth)), 1.0));
     }
 
-    return vec4<f32>(color, out_alpha);
+    // The composite recomputes `sky_reflected` from these, so they are its exact inputs. A
+    // blended (translucent) pixel added only part of that term to the target, so it does not
+    // take part in SSR.
+    let surface_f0 = select(vec3<f32>(0.0), reflect_f0, reflects && out_alpha >= 1.0);
+    return Shaded(
+        vec4<f32>(color, out_alpha),
+        vec4<f32>(oct_encode(N), reflect_roughness, ao),
+        vec4<f32>(surface_f0, in.sky_exposed),
+    );
 }

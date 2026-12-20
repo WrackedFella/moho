@@ -82,6 +82,11 @@ pub fn apply_engine_command(app: &mut App, command: &EngineCommand) {
                 quality: u32::from(*quality),
             });
         }
+        EngineCommand::ReflectionQuality(quality) => {
+            app.event_bus.publish(DebugEvent::SetReflectionQuality {
+                quality: u32::from(*quality),
+            });
+        }
         EngineCommand::MirrorQuality(quality) => {
             app.event_bus.publish(DebugEvent::SetMirrorQuality {
                 quality: u32::from(*quality),
@@ -368,6 +373,19 @@ mod tests {
 
         assert_eq!(app.prefs.bloom(), 1);
         assert_eq!(Prefs::load_from(&path).0.bloom(), 1);
+    }
+
+    #[test]
+    fn reflection_command_saves_prefs() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let path = dir.path().join("prefs.ini");
+        let mut app = headless_saving_to(&path);
+        apply_engine_command(&mut app, &EngineCommand::ReflectionQuality(1));
+
+        tick(&mut app);
+
+        assert_eq!(app.prefs.reflections(), 1);
+        assert_eq!(Prefs::load_from(&path).0.reflections(), 1);
     }
 
     #[test]

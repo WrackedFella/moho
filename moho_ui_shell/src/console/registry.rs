@@ -53,6 +53,8 @@ pub enum EngineCommand {
     SsaoQuality(u8),
     /// Bloom level: 0=Off, 1=Low, 2=High.
     BloomQuality(u8),
+    /// Screen-space reflections: 0=Off, 1=Low, 2=High.
+    ReflectionQuality(u8),
     /// Mirror detail: 0=Off, 1=Half, 2=Full.
     MirrorQuality(u8),
     /// Auto-exposure on or off.
@@ -182,6 +184,19 @@ fn parse_bloom(args: &[&str]) -> Result<(EngineCommand, String), String> {
     ))
 }
 
+fn parse_reflections(args: &[&str]) -> Result<(EngineCommand, String), String> {
+    let (quality, name) = parse_level3(
+        args,
+        "Usage: r_reflections <0-2> (0=Off, 1=Low, 2=High)",
+        "Reflections must be 0, 1 or 2",
+        ["Off", "Low", "High"],
+    )?;
+    Ok((
+        EngineCommand::ReflectionQuality(quality),
+        format!("Reflections set to: {name} ({quality})"),
+    ))
+}
+
 fn parse_mirror_quality(args: &[&str]) -> Result<(EngineCommand, String), String> {
     let (quality, name) = parse_level3(
         args,
@@ -293,6 +308,12 @@ impl<G> Registry<G> {
                     "r_bloom <0-2>",
                     "set bloom quality (Off/Low/High)",
                     Handler::Engine(parse_bloom),
+                ),
+                engine(
+                    "r_reflections",
+                    "r_reflections <0-2>",
+                    "set screen-space reflections (Off/Low/High)",
+                    Handler::Engine(parse_reflections),
                 ),
                 engine(
                     "r_mirror_quality",
@@ -460,6 +481,39 @@ mod tests {
     }
 
     #[test]
+    fn r_reflections_parses_0_to_2_and_refuses_3() {
+        for level in 0..=2u8 {
+            let (engine, game, printed) = run_line(&format!("r_reflections {level}"));
+
+            assert_eq!(
+                engine,
+                [EngineCommand::ReflectionQuality(level)],
+                "level {level}"
+            );
+            assert!(game.is_empty(), "level {level}");
+            assert_eq!(printed.len(), 1, "level {level}: {printed:?}");
+        }
+        for line in [
+            "r_reflections 3",
+            "r_reflections x",
+            "r_reflections -1",
+            "r_reflections 1.5",
+            "r_reflections",
+        ] {
+            let (engine, game, printed) = run_line(line);
+
+            assert!(engine.is_empty(), "{line}: {engine:?}");
+            assert!(game.is_empty(), "{line}");
+            assert_eq!(printed.len(), 1, "{line}: {printed:?}");
+        }
+        let (_, _, usage) = run_line("r_reflections");
+        assert!(
+            usage[0].starts_with("Usage: r_reflections <0-2>"),
+            "{usage:?}"
+        );
+    }
+
+    #[test]
     fn r_mirror_quality_parses_0_to_2_and_refuses_3() {
         for level in 0..=2u8 {
             let (engine, game, printed) = run_line(&format!("r_mirror_quality {level}"));
@@ -607,12 +661,13 @@ mod tests {
         console.submit("help");
 
         let help = help_lines(&console);
-        assert_eq!(help.len(), 12, "{help:?}");
+        assert_eq!(help.len(), 13, "{help:?}");
         for prefix in [
             "  r_debug_view <0-8> - ",
             "  r_shadow_quality <0-4> - ",
             "  r_ssao_quality <0-4> - ",
             "  r_bloom <0-2> - ",
+            "  r_reflections <0-2> - ",
             "  r_mirror_quality <0-2> - ",
             "  r_auto_exposure <0-1> - ",
             "  r_tonemap <0|1> - ",
@@ -625,7 +680,7 @@ mod tests {
             );
         }
         assert_eq!(
-            help[11], "  tgm [0|1] - toggle god mode",
+            help[12], "  tgm [0|1] - toggle god mode",
             "game rows stay last"
         );
     }
@@ -637,6 +692,7 @@ mod tests {
             "r_shadow_quality",
             "r_ssao_quality",
             "r_bloom",
+            "r_reflections",
             "r_mirror_quality",
             "audio_cue",
         ] {
@@ -878,9 +934,9 @@ mod tests {
             })
         );
         let help = help_lines(&console);
-        assert_eq!(help.len(), 12, "{help:?}");
+        assert_eq!(help.len(), 13, "{help:?}");
         assert_eq!(help.iter().filter(|l| l.starts_with("  quit")).count(), 1);
-        assert_eq!(help[11], "  tgm [0|1] - toggle god mode");
+        assert_eq!(help[12], "  tgm [0|1] - toggle god mode");
     }
 
     #[test]

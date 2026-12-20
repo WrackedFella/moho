@@ -2322,6 +2322,13 @@ impl SearchlightGame {
         }
     }
 
+    /// Hands the renderer the Reflections level the debug settings' prefs hold.
+    fn apply_saved_reflections(&self, renderer: &mut dyn RendererBackend) {
+        if let Some(settings) = &self.debug_settings {
+            renderer.set_reflection_quality(settings.prefs().reflections() as u8);
+        }
+    }
+
     /// Hands the renderer the Auto-exposure setting the debug settings' prefs hold.
     fn apply_saved_auto_exposure(&self, renderer: &mut dyn RendererBackend) {
         if let Some(settings) = &self.debug_settings {
@@ -2907,6 +2914,7 @@ impl Game for SearchlightGame {
         ctx.renderer.set_ui_source(Some(layers));
         self.apply_saved_brightness(&mut *ctx.renderer);
         self.apply_saved_bloom(&mut *ctx.renderer);
+        self.apply_saved_reflections(&mut *ctx.renderer);
         self.apply_saved_mirror_quality(&mut *ctx.renderer);
         self.apply_shadow_distance(&mut *ctx.renderer);
         self.apply_saved_auto_exposure(&mut *ctx.renderer);
@@ -4714,6 +4722,7 @@ mod tests {
         brightness: Vec<f32>,
         bloom: Vec<u8>,
         mirror: Vec<u8>,
+        reflections: Vec<u8>,
         shadow_distance: Vec<f32>,
         auto_exposure: Vec<bool>,
         /// The view matrix of every frame begun.
@@ -4728,6 +4737,9 @@ mod tests {
         }
         fn set_mirror_quality(&mut self, quality: u8) {
             self.mirror.push(quality);
+        }
+        fn set_reflection_quality(&mut self, quality: u8) {
+            self.reflections.push(quality);
         }
         fn resize(&mut self, _width: u32, _height: u32) {}
         fn register_mesh(&mut self, _vertices: &[[f32; 3]]) -> u32 {
@@ -4908,6 +4920,21 @@ mod tests {
         game.apply_saved_bloom(&mut renderer);
 
         assert_eq!(renderer.bloom, vec![1]);
+    }
+
+    /// `Game::init` needs a window, so this drives the Reflections step it runs.
+    #[test]
+    fn init_applies_the_saved_reflections() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut prefs = Prefs::default();
+        prefs.set_reflections(1);
+        let settings = DebugSettings::new(prefs, dir.path().join("searchlight.ini"));
+        let game = game().with_debug_settings(settings);
+        let mut renderer = SettingsRenderer::default();
+
+        game.apply_saved_reflections(&mut renderer);
+
+        assert_eq!(renderer.reflections, vec![1]);
     }
 
     /// `Game::init` needs a window, so this drives the brightness step it runs.
