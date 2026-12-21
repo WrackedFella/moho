@@ -40,6 +40,8 @@ pub struct ItemLists<A> {
     /// The key bar along the bottom of the screen, in order; empty draws nothing and takes no
     /// input.
     pub bar: Vec<KeyBarEntry<A>>,
+    /// What the screen does with the inputs it does not use.
+    pub input: InputPassing,
 }
 
 impl<A> Default for ItemLists<A> {
@@ -48,8 +50,21 @@ impl<A> Default for ItemLists<A> {
             lists: Vec::new(),
             back: None,
             bar: Vec::new(),
+            input: InputPassing::TakeAll,
         }
     }
+}
+
+/// What a screen does with the inputs it does not use (ADR-0047).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InputPassing {
+    /// Takes every key and button, as every screen did before.
+    #[default]
+    TakeAll,
+    /// The screen sits over a running game: inputs it does not use go on to the game
+    /// (`Routing::Game`).
+    PassUnused,
 }
 
 /// One titled list of rows.

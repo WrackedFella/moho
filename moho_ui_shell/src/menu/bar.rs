@@ -88,6 +88,14 @@ impl<A> MenuStack<A> {
     }
 }
 
+impl<A> MenuStack<A> {
+    /// Whether the top screen takes `input` rather than passing it on to the game.
+    pub(crate) fn takes(&self, input: Input) -> bool {
+        let _ = input;
+        true
+    }
+}
+
 impl<A: Clone> MenuStack<A> {
     /// The event of choosing entry `at` of the top screen's key bar; `None` for a greyed entry.
     pub(super) fn bar_event(&self, at: usize) -> Option<MenuEvent<A>> {
@@ -620,6 +628,104 @@ mod tests {
         stack.on_key(middle, false, false);
 
         assert_eq!(stack.take_events(), [bar_chosen(Act::Play)]);
+    }
+
+    /// A lists screen marked `PassUnused` holding `bar`.
+    fn passing_stack(bar: Vec<KeyBarEntry<Act>>) -> MenuStack<Act> {
+        let mut stack = MenuStack::new();
+        stack.push_lists(crate::lists::ItemLists {
+            bar,
+            input: crate::lists::InputPassing::PassUnused,
+            ..crate::menu::fixtures::lists_of_acts([1, 1])
+        });
+        stack
+    }
+
+    #[test]
+    fn a_hidden_or_greyed_bar_entrys_key_is_the_screens() {
+        let mut greyed = bar_entry("Loot all", vec![Binding::key(Key::R)], Act::Play);
+        greyed.greyed = true;
+        let stack = passing_stack(vec![greyed]);
+
+        assert!(
+            stack.takes(Input::Key(Key::R)),
+            "greyed R is still the bar's"
+        );
+        assert!(!stack.takes(Input::Key(Key::W)), "W is the game's");
+    }
+
+    #[test]
+    fn a_modifier_is_the_screens_only_when_a_bar_chord_needs_it() {
+        let ctrl_t = bar_entry(
+            "Sort",
+            vec![Binding::key(Key::T).with(Modifiers::CTRL)],
+            Act::Play,
+        );
+        let shift_alt_y = bar_entry(
+            "Close",
+            vec![Binding::key(Key::Y).with(Modifiers::SHIFT.and(Modifiers::ALT))],
+            Act::Back,
+        );
+        let ctrl_only = passing_stack(vec![ctrl_t.clone()]);
+        let both = passing_stack(vec![ctrl_t, shift_alt_y]);
+        let no_chord = passing_stack(vec![bar_entry(
+            "Sort",
+            vec![Binding::key(Key::T)],
+            Act::Play,
+        )]);
+        let ctrl = Input::Key(Key::Ctrl);
+        let shift = Input::Key(Key::Shift);
+        let alt = Input::Key(Key::Alt);
+
+        assert!(ctrl_only.takes(ctrl), "Ctrl+T needs Ctrl");
+        assert!(!ctrl_only.takes(shift), "sprint's Shift reaches the game");
+        assert!(!ctrl_only.takes(alt));
+        assert!(both.takes(ctrl));
+        assert!(both.takes(shift), "Shift+Alt+Y needs Shift");
+        assert!(both.takes(alt), "Shift+Alt+Y needs Alt");
+        assert!(!no_chord.takes(ctrl), "no chord, no modifier");
+        assert!(!no_chord.takes(shift));
+        assert!(!no_chord.takes(alt));
+    }
+
+    #[test]
+    fn a_bar_bindings_input_is_the_screens_whatever_its_trigger() {
+        let stack = passing_stack(vec![
+            bar_entry("Hold", vec![Binding::key(Key::Q).held()], Act::Play),
+            bar_entry("Double", vec![Binding::key(Key::E).doubled()], Act::Back),
+            bar_entry(
+                "Two",
+                vec![Binding::key(Key::F), Binding::key(Key::G)],
+                Act::Quit,
+            ),
+        ]);
+
+        assert!(stack.takes(Input::Key(Key::Q)), "a hold binding's key");
+        assert!(stack.takes(Input::Key(Key::E)), "a double binding's key");
+        assert!(stack.takes(Input::Key(Key::F)), "first of two bindings");
+        assert!(stack.takes(Input::Key(Key::G)), "second of two bindings");
+        assert!(!stack.takes(Input::Key(Key::W)), "an unbound key passes");
+    }
+
+    #[test]
+    fn set_lists_can_mark_and_unmark_the_screen() {
+        let marked = |input| crate::lists::ItemLists {
+            input,
+            ..crate::menu::fixtures::lists_of_acts([1, 1])
+        };
+        let w = Input::Key(Key::W);
+        let mut stack = MenuStack::new();
+
+        stack.push_lists(marked(crate::lists::InputPassing::TakeAll));
+        let unmarked = stack.takes(w);
+        stack.set_lists(marked(crate::lists::InputPassing::PassUnused));
+        let marked_now = stack.takes(w);
+        stack.set_lists(marked(crate::lists::InputPassing::TakeAll));
+        let unmarked_again = stack.takes(w);
+
+        assert!(unmarked, "a default screen takes W");
+        assert!(!marked_now, "a marked screen passes W");
+        assert!(unmarked_again, "set_lists unmarks it");
     }
 
     #[test]

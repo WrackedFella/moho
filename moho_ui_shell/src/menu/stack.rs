@@ -369,6 +369,7 @@ mod tests {
             }],
             back: Some(Act::Back),
             bar: Vec::new(),
+            input: crate::lists::InputPassing::TakeAll,
         });
         let closed = stack.visible_rows(SIZE);
 

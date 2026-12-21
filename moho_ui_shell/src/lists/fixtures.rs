@@ -48,6 +48,7 @@ pub(super) fn lists_of(lists: Vec<ItemList<u32>>) -> ItemLists<u32> {
         lists,
         back: None,
         bar: Vec::new(),
+        input: crate::lists::InputPassing::TakeAll,
     }
 }
 
@@ -56,6 +57,7 @@ pub(super) fn with_back(lists: Vec<ItemList<u32>>, back: u32) -> ItemLists<u32> 
         lists,
         back: Some(back),
         bar: Vec::new(),
+        input: crate::lists::InputPassing::TakeAll,
     }
 }
 

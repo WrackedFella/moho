@@ -398,3 +398,257 @@ fn a_right_click_clears_only_when_the_cursor_is_on_the_focused_slot() {
     assert_eq!(on_label, [], "a label is not the focused slot");
     assert_eq!(in_space, [], "empty space is not the focused slot");
 }
+
+const W: Input = Input::Key(Key::W);
+const R: Input = Input::Key(Key::R);
+
+fn over_play_screen(input: crate::lists::InputPassing) -> ItemLists<Choice> {
+    ItemLists {
+        lists: vec![ItemList {
+            id: ListId(1),
+            title: String::new(),
+            layout: ListLayout::Rows,
+            rows: vec![item("Medkit", Choice::Play, vec![])],
+        }],
+        back: None,
+        bar: vec![crate::key_bar::KeyBarEntry {
+            label: "Loot all".to_owned(),
+            bindings: vec![Binding::key(Key::R)],
+            greyed: false,
+            action: Choice::Quit,
+        }],
+        input,
+    }
+}
+
+/// A lists screen over a running game, whose key bar holds R.
+fn over_play_shell() -> UiShell<Cmd, Choice> {
+    let mut shell = shell();
+    shell
+        .menu_mut()
+        .push_lists(over_play_screen(crate::lists::InputPassing::PassUnused));
+    shell
+}
+
+#[test]
+fn w_on_a_screen_over_play_routes_to_the_game() {
+    let mut shell = over_play_shell();
+
+    let routing = shell.route(W, true, false);
+
+    assert_eq!(routing, Routing::Game);
+}
+
+#[test]
+fn r_on_a_screen_over_play_chooses_its_bar_entry_and_routes_to_the_menu() {
+    let mut shell = over_play_shell();
+
+    let routing = shell.route(R, true, false);
+
+    assert_eq!(routing, Routing::Menu);
+    assert_eq!(
+        shell.menu_mut().take_events(),
+        [MenuEvent::BarChosen {
+            action: Choice::Quit,
+            focused: Some(crate::lists::RowRef {
+                item: Choice::Play,
+                list: ListId(1),
+            }),
+        }]
+    );
+}
+
+#[test]
+fn enter_escape_arrows_space_and_every_mouse_button_stay_with_a_screen_over_play() {
+    let mut shell = over_play_shell();
+    let inputs = [
+        Input::Key(Key::Enter),
+        Input::Key(Key::Escape),
+        Input::Key(Key::ArrowUp),
+        Input::Key(Key::ArrowDown),
+        Input::Key(Key::ArrowLeft),
+        Input::Key(Key::ArrowRight),
+        Input::Key(Key::Space),
+        Input::Mouse(MouseButton::Left),
+        Input::Mouse(MouseButton::Right),
+        Input::Mouse(MouseButton::Middle),
+    ];
+
+    for input in inputs {
+        for (pressed, repeat) in [(true, false), (true, true), (false, false)] {
+            let routing = shell.route(input, pressed, repeat);
+
+            assert_eq!(
+                routing,
+                Routing::Menu,
+                "{input:?} pressed {pressed} repeat {repeat}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_wheel_stays_with_a_screen_over_play() {
+    let mut shell = over_play_shell();
+
+    let by_lines = wheel(&mut shell, MouseScrollDelta::LineDelta(0.0, -1.0));
+    let by_pixels = wheel(
+        &mut shell,
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -32.0)),
+    );
+
+    assert_eq!(by_lines, Routing::Menu);
+    assert_eq!(by_pixels, Routing::Menu);
+}
+
+#[test]
+fn a_release_follows_its_press_on_a_screen_over_play() {
+    let mut shell = over_play_shell();
+
+    let w_press = shell.route(W, true, false);
+    let w_release = shell.route(W, false, false);
+    let r_press = shell.route(R, true, false);
+    let r_release = shell.route(R, false, false);
+
+    assert_eq!(w_press, Routing::Game);
+    assert_eq!(w_release, Routing::Game, "W's press went to the game");
+    assert_eq!(r_press, Routing::Menu);
+    assert_eq!(r_release, Routing::Menu, "R's press went to the screen");
+}
+
+#[test]
+fn w_held_as_a_screen_over_play_opens_is_released_to_the_game() {
+    let mut shell = shell();
+
+    let press = shell.route(W, true, false);
+    shell
+        .menu_mut()
+        .push_lists(over_play_screen(crate::lists::InputPassing::PassUnused));
+    let release = shell.route(W, false, false);
+    let second_release = shell.route(W, false, false);
+
+    assert_eq!(press, Routing::Game, "no screen open: play gets W");
+    assert_eq!(release, Routing::Game, "the game still holds W");
+    assert_eq!(
+        second_release,
+        Routing::Menu,
+        "the first release ended the hold; a stray one is the screen's"
+    );
+}
+
+#[test]
+fn a_capturing_controls_screen_pushed_over_a_screen_over_play_takes_w() {
+    let mut shell = over_play_shell();
+    let screen = MenuScreen {
+        title: None,
+        items: vec![MenuItem::Control {
+            label: "Fire".to_owned(),
+            action: Choice::Play,
+            slots: [Some(Binding::key(Key::R)), None],
+            note: None,
+            chevron: None,
+            mode: None,
+        }],
+        back: None,
+        settings: None,
+        bar: Vec::new(),
+    };
+
+    shell.menu_mut().push(screen);
+    shell.route(Input::Key(Key::Enter), true, false);
+    let capturing = shell.menu_mut().is_capturing();
+    let routing = shell.route(W, true, false);
+
+    assert!(capturing, "Enter starts a capture on the Controls row");
+    assert_eq!(routing, Routing::Menu);
+    assert_eq!(
+        shell.menu_mut().take_events(),
+        [MenuEvent::Captured {
+            action: Choice::Play,
+            slot: Slot::Primary,
+            input: W,
+        }]
+    );
+}
+
+#[test]
+fn an_unmarked_lists_screen_and_a_menu_screen_take_w_as_today() {
+    let mut unmarked = shell();
+    unmarked
+        .menu_mut()
+        .push_lists(over_play_screen(crate::lists::InputPassing::TakeAll));
+    let mut pause = menu_shell();
+
+    let on_lists = unmarked.route(W, true, false);
+    let lists_release = unmarked.route(W, false, false);
+    let on_menu = pause.route(W, true, false);
+    let menu_release = pause.route(W, false, false);
+
+    assert_eq!(on_lists, Routing::Menu);
+    assert_eq!(lists_release, Routing::Menu);
+    assert_eq!(on_menu, Routing::Menu);
+    assert_eq!(menu_release, Routing::Menu);
+}
+
+#[test]
+fn the_open_console_takes_w_over_a_screen_over_play() {
+    let mut shell = over_play_shell();
+
+    let opening = shell.route(Input::Key(Key::Backtick), true, false);
+    let press = shell.route(W, true, false);
+
+    assert_eq!(opening, Routing::Opened);
+    assert_eq!(press, Routing::Console);
+}
+
+#[test]
+fn a_repeated_w_on_a_screen_over_play_routes_to_the_game() {
+    let mut shell = over_play_shell();
+
+    let first = shell.route(W, true, false);
+    let repeat = shell.route(W, true, true);
+    let release = shell.route(W, false, false);
+
+    assert_eq!(first, Routing::Game);
+    assert_eq!(repeat, Routing::Game);
+    assert_eq!(release, Routing::Game);
+}
+
+#[test]
+fn popping_a_pause_screen_back_to_a_screen_over_play_passes_w_again() {
+    let mut shell = over_play_shell();
+
+    shell.menu_mut().push(main_screen());
+    let over_pause = shell.route(W, true, false);
+    shell.route(W, false, false);
+    shell.menu_mut().pop();
+    let popped = shell.route(W, true, false);
+
+    assert_eq!(over_pause, Routing::Menu, "the pause screen takes all");
+    assert_eq!(popped, Routing::Game, "the inventory passes W again");
+}
+
+#[test]
+fn w_held_as_an_unmarked_screen_opens_releases_to_the_menu_as_today() {
+    let mut shell = shell();
+
+    let press = shell.route(W, true, false);
+    shell
+        .menu_mut()
+        .push_lists(over_play_screen(crate::lists::InputPassing::TakeAll));
+    let release = shell.route(W, false, false);
+
+    assert_eq!(press, Routing::Game);
+    assert_eq!(release, Routing::Menu);
+}
+
+#[test]
+fn a_passed_w_queues_no_menu_event() {
+    let mut shell = over_play_shell();
+
+    let press = shell.route(W, true, false);
+    let release = shell.route(W, false, false);
+
+    assert_eq!((press, release), (Routing::Game, Routing::Game));
+    assert_eq!(shell.menu_mut().take_events(), []);
+}
