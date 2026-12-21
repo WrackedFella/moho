@@ -38,6 +38,11 @@ pub(crate) fn move_marked(nodes: &mut [Affine3A], mask: &[bool], motion: Affine3
     }
 }
 
+/// The shortest-arc turn from unit `from` to unit `to`.
+pub(crate) fn rotation_arc(from: Vec3, to: Vec3) -> Quat {
+    Quat::from_rotation_arc(from, to)
+}
+
 /// `pivot` stays put while `turn` rotates everything else.
 fn turn_about(pivot: Vec3, turn: Quat) -> Affine3A {
     Affine3A::from_translation(pivot)
@@ -150,9 +155,37 @@ pub(crate) fn reach(
 
 #[cfg(test)]
 mod tests {
-    use glam::Vec3;
+    use glam::{Quat, Vec3};
 
-    use super::{ARM, bend_pole};
+    use super::{ARM, bend_pole, rotation_arc};
+
+    #[test]
+    fn rotation_arc_of_equal_vectors_is_identity() {
+        let v = Vec3::new(1.0, 2.0, -3.0).normalize();
+
+        assert_eq!(rotation_arc(v, v), Quat::IDENTITY);
+    }
+
+    #[test]
+    fn rotation_arc_of_opposite_vectors_turns_half() {
+        let turn = rotation_arc(Vec3::Y, Vec3::NEG_Y);
+
+        assert!((turn.angle_between(Quat::IDENTITY) - std::f32::consts::PI).abs() < 1e-5);
+        assert!((turn * Vec3::Y).abs_diff_eq(Vec3::NEG_Y, 1e-5));
+    }
+
+    #[test]
+    fn rotation_arc_keeps_a_turn_below_a_thousandth_of_a_radian() {
+        let to = Quat::from_rotation_x(3e-4) * Vec3::Y;
+
+        let turn = rotation_arc(Vec3::Y, to);
+
+        assert!(
+            (turn * Vec3::Y).abs_diff_eq(to, 1e-7),
+            "{:?} != {to}",
+            turn * Vec3::Y
+        );
+    }
 
     fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
         assert!(

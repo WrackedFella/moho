@@ -598,6 +598,34 @@ proptest! {
 }
 
 #[test]
+fn a_sole_turns_toward_a_target_tilted_by_3e_3_rad() {
+    let (_dir, model) = load();
+    let feet = feet_for(&model, 0.3);
+    let unplanted = standing(&model);
+    let clip = unplanted.pose(&model);
+    let tilted = Quat::from_rotation_x(3e-3) * Vec3::Y;
+    let weight = 0.05;
+    let planting = planting(
+        &unplanted,
+        feet,
+        Some(target(origin(&clip, feet.left.sole), tilted)),
+        None,
+        weight,
+    );
+
+    let pose = planting.pose(&model);
+
+    let expected = up_of(&clip, feet.left.sole)
+        .lerp(tilted, weight)
+        .normalize();
+    let sole_up = up_of(&pose, feet.left.sole);
+    assert!(
+        sole_up.abs_diff_eq(expected, 1e-6),
+        "sole up {sole_up} != {expected}"
+    );
+}
+
+#[test]
 fn targets_above_both_clip_soles_never_raise_the_pelvis() {
     let (_dir, model) = load();
     let feet = feet_for(&model, 0.3);
