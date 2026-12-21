@@ -112,6 +112,7 @@ fn build_arena(
         covers: Vec::new(),
         menu_cameras: Vec::new(),
         mirrors: Vec::new(),
+        water: Vec::new(),
     })
 }
 

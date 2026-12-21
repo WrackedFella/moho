@@ -50,6 +50,11 @@ pub fn mirror_surface_shader_source() -> String {
     .join("\n\n")
 }
 
+/// The water surface shader's WGSL.
+pub fn water_surface_shader_source() -> String {
+    String::new()
+}
+
 /// The screen-space reflection trace pass's WGSL: the shared octahedral normal codec and the
 /// trace source concatenated.
 pub fn ssr_trace_shader_source() -> String {

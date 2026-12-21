@@ -2,6 +2,10 @@
 
 use moho_render_api::{ReflectivePlane, ReflectivePlaneId};
 use std::collections::BTreeMap;
+use std::time::Duration;
+
+/// Seconds after which the ripple clock wraps to zero.
+pub const RIPPLE_PERIOD: f32 = 256.0;
 
 /// The reflective planes a game has declared, drawn each frame until removed.
 ///
@@ -9,11 +13,24 @@ use std::collections::BTreeMap;
 #[derive(Debug, Default)]
 pub struct ReflectivePlanes {
     live: BTreeMap<ReflectivePlaneId, ReflectivePlane>,
+    clock: Duration,
 }
 
 impl ReflectivePlanes {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Move the ripple clock on by `dt`; a game that declares water calls it once per frame.
+    pub fn advance(&mut self, dt: Duration) {
+        let _ = dt;
+    }
+
+    /// The ripple clock in seconds, wrapped to `0..`[`RIPPLE_PERIOD`].
+    #[must_use]
+    pub fn ripple_clock(&self) -> f32 {
+        let _ = self.clock;
+        0.0
     }
 
     /// Add or replace the plane under `id`.
@@ -89,5 +106,56 @@ mod tests {
         planes.clear();
 
         assert!(planes.planes().is_empty());
+    }
+
+    #[test]
+    fn advance_accumulates_frame_time() {
+        let mut planes = ReflectivePlanes::new();
+        let start = planes.ripple_clock();
+
+        planes.advance(Duration::from_millis(16));
+        planes.advance(Duration::from_millis(16));
+        planes.advance(Duration::from_millis(16));
+        planes.advance(Duration::ZERO);
+
+        assert_eq!(start, 0.0, "a new store starts at zero");
+        assert!(
+            (planes.ripple_clock() - 0.048).abs() < 1e-6,
+            "{}",
+            planes.ripple_clock()
+        );
+    }
+
+    #[test]
+    fn clock_wraps_at_the_ripple_period() {
+        let mut planes = ReflectivePlanes::new();
+
+        planes.advance(Duration::from_secs_f32(RIPPLE_PERIOD - 1.0));
+        let before = planes.ripple_clock();
+        planes.advance(Duration::from_secs(3));
+        let after = planes.ripple_clock();
+
+        assert_eq!(RIPPLE_PERIOD, 256.0);
+        assert!((before - 255.0).abs() < 1e-3, "{before}");
+        assert!((after - 2.0).abs() < 1e-3, "{after}");
+    }
+
+    #[test]
+    fn clock_is_exactly_zero_at_a_whole_period_and_stays_precise_after_many() {
+        let mut planes = ReflectivePlanes::new();
+
+        planes.advance(Duration::from_secs(256));
+        let at_period = planes.ripple_clock();
+        for _ in 0..1000 {
+            planes.advance(Duration::from_secs(256));
+        }
+        planes.advance(Duration::from_millis(1500));
+
+        assert_eq!(at_period, 0.0);
+        assert!(
+            (planes.ripple_clock() - 1.5).abs() < 1e-4,
+            "a thousand wraps later the clock still reads 1.5 s, got {}",
+            planes.ripple_clock()
+        );
     }
 }

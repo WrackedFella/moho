@@ -990,6 +990,73 @@ fn an_arena_without_mirrors_declares_no_planes() {
     );
 }
 
+fn pool_at(x: f32) -> ReflectivePlane {
+    ReflectivePlane::new(
+        moho_render_api::ReflectiveKind::Water(moho_render_api::WaterLook::default()),
+        Vec3::new(x, 0.9, -15.0),
+        Vec3::Y,
+        Vec3::NEG_Z,
+        [3.0, 2.0],
+    )
+    .expect("a valid pool")
+}
+
+#[test]
+fn the_arena_water_is_declared_to_the_scene() {
+    let mirror = ReflectivePlane::new(
+        moho_render_api::ReflectiveKind::Mirror,
+        Vec3::new(3.5, 2.0, 11.74),
+        Vec3::NEG_Z,
+        Vec3::Y,
+        [2.5, 1.5],
+    )
+    .expect("a valid mirror");
+    let water = [pool_at(-11.0), pool_at(11.0)];
+    let mut game = game()
+        .with_named_arena(Vec::new(), &[], &[], &[mirror])
+        .with_water(&water);
+    let mut renderer = SettingsRenderer::default();
+
+    draw_frame(&mut game, &mut renderer);
+
+    assert_eq!(
+        renderer.planes.last(),
+        Some(&vec![mirror, water[0], water[1]]),
+        "the mirror under id 0, then the water under the ids after it, in arena order"
+    );
+}
+
+#[test]
+fn an_arena_without_water_declares_only_its_mirrors() {
+    let mut game = game()
+        .with_named_arena(Vec::new(), &[], &[], &[])
+        .with_water(&[]);
+    let mut renderer = SettingsRenderer::default();
+
+    draw_frame(&mut game, &mut renderer);
+
+    assert_eq!(renderer.planes.last(), Some(&Vec::new()));
+}
+
+#[test]
+fn the_frame_advances_the_ripple_clock() {
+    let mut game = game().with_water(&[pool_at(-11.0)]);
+    let clock = GameClock::default();
+    let before = game.stage.scene.reflective_planes_mut().ripple_clock();
+
+    for _ in 0..3 {
+        let mut ctx = FrameContext::new(TICK, &clock, None, None);
+        game.frame(&mut ctx, ALPHA);
+    }
+
+    let after = game.stage.scene.reflective_planes_mut().ripple_clock();
+    assert_eq!(before, 0.0);
+    assert!(
+        (after - 3.0 * TICK.as_secs_f32()).abs() < 1e-5,
+        "three {TICK:?} frames advance the ripple clock by 48 ms, got {after}"
+    );
+}
+
 #[test]
 fn a_renderer_command_applies_on_the_next_frame() {
     let mut game = game();

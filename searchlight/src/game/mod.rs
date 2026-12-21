@@ -365,6 +365,13 @@ impl SearchlightGame {
         self
     }
 
+    /// Declares `water` to the scene, the `i`th under the plane id after the arena's mirrors.
+    #[must_use]
+    pub fn with_water(self, water: &[ReflectivePlane]) -> Self {
+        let _ = water;
+        self
+    }
+
     pub fn sim(&self) -> &SearchlightSim {
         self.mode.sim()
     }

@@ -3,6 +3,7 @@
 pub(crate) mod math;
 pub(crate) mod select;
 pub(crate) mod surface;
+pub(crate) mod water;
 
 use crate::render_ops::planar_pass_ops::PlanarTarget;
 use crate::resources::ResourcePool;

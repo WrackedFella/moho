@@ -69,6 +69,10 @@ pub enum ArenaError {
     /// number, or a pose the engine refuses.
     #[error("level mirror `{marker}` needs a positive numeric `width` and `height`")]
     BadMirror { marker: String },
+    /// A `mirror_NN` or `water_NN` marker has no `width` or `height` extra, one that is not a
+    /// positive number, or a pose or look the engine refuses.
+    #[error("level reflective marker `{marker}` needs a positive numeric `width` and `height`")]
+    BadReflectiveMarker { marker: String },
 }
 
 /// The level's markers, grouped by kind. Within a kind, markers keep file order.
@@ -90,6 +94,8 @@ pub struct ArenaMarkers {
     pub menu_cameras: Vec<LevelMarker>,
     /// `mirror_NN`: flat mirrors the engine draws the room reflected in; optional.
     pub mirrors: Vec<LevelMarker>,
+    /// `water_NN`: flat water surfaces the engine draws; optional.
+    pub water: Vec<LevelMarker>,
 }
 
 impl ArenaMarkers {
@@ -159,6 +165,7 @@ impl ArenaMarkers {
             controls,
             menu_cameras,
             mirrors,
+            water: Vec::new(),
         })
     }
 }
@@ -285,6 +292,8 @@ pub struct Arena {
     pub menu_cameras: Vec<MenuCamera>,
     /// The mirrors, in file order; an index is the plane's id.
     pub mirrors: Vec<ReflectivePlane>,
+    /// The water surfaces, in file order.
+    pub water: Vec<ReflectivePlane>,
     /// Where an enemy of [`nav_profile`] size can walk.
     pub nav: Arc<NavMesh>,
     /// Whether the navmesh could not be built and `nav` is empty (levels without enemy spawns only).
@@ -387,6 +396,7 @@ impl Arena {
                 .iter()
                 .map(mirror_plane)
                 .collect::<Result<_, _>>()?,
+            water: Vec::new(),
         })
     }
 
@@ -527,7 +537,7 @@ mod tests {
     use glam::{Quat, Vec3};
     use moho_level::LevelMesh;
     use moho_physics::RayQuery;
-    use moho_render_api::ReflectiveKind;
+    use moho_render_api::{ReflectiveKind, WaterLook};
 
     use super::*;
     use crate::tag::SurfaceTag;
@@ -1798,6 +1808,147 @@ mod tests {
                 hit.distance
             );
             assert_eq!(SurfaceTag::try_from(hit.tag), Ok(SurfaceTag::World));
+        }
+    }
+
+    #[test]
+    fn water_markers_are_sorted_into_their_own_kind() {
+        let level = mirror_level(vec![
+            mirror_marker("mirror_01", Vec3::X, Quat::IDENTITY, Some("1"), Some("1")),
+            mirror_marker("water_01", Vec3::Y, Quat::IDENTITY, Some("1"), Some("1")),
+            mirror_marker("water_02", Vec3::Z, Quat::IDENTITY, Some("1"), Some("1")),
+        ]);
+
+        let markers = ArenaMarkers::from_level(&level).expect("a valid marker set");
+
+        let water: Vec<&str> = markers.water.iter().map(|m| m.name.as_str()).collect();
+        let mirrors: Vec<&str> = markers.mirrors.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(water, ["water_01", "water_02"]);
+        assert_eq!(mirrors, ["mirror_01"], "water is not a mirror");
+        assert_eq!(markers.dummies.len(), 1, "no water is a dummy");
+    }
+
+    #[test]
+    fn a_water_marker_becomes_a_default_look_plane_from_its_pose_and_size() {
+        let level = mirror_level(vec![
+            mirror_marker(
+                "mirror_01",
+                Vec3::new(1.0, 2.0, 3.0),
+                Quat::IDENTITY,
+                Some("1.0"),
+                Some("1.0"),
+            ),
+            mirror_marker(
+                "water_01",
+                Vec3::new(-11.0, 0.9, -15.0),
+                Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+                Some("6.0"),
+                Some("4.0"),
+            ),
+        ]);
+
+        let arena = build(&level).expect("the water is sized");
+
+        assert_eq!(arena.mirrors.len(), 1, "the mirror stays a mirror");
+        assert_eq!(arena.water.len(), 1);
+        let pool = &arena.water[0];
+        assert_eq!(pool.kind(), ReflectiveKind::Water(WaterLook::default()));
+        assert_close(pool.origin(), Vec3::new(-11.0, 0.9, -15.0), "origin");
+        assert_close(pool.normal(), Vec3::Y, "normal");
+        assert_close(pool.up(), Vec3::NEG_Z, "up");
+        assert!(
+            (pool.half_extents()[0] - 3.0).abs() < 1e-5
+                && (pool.half_extents()[1] - 2.0).abs() < 1e-5,
+            "half extents {:?}",
+            pool.half_extents()
+        );
+    }
+
+    #[test]
+    fn a_reflective_marker_without_a_size_is_an_error_naming_it() {
+        let cases = [
+            ("no width", None, Some("3.0")),
+            ("no height", Some("5.0"), None),
+            ("no size", None, None),
+            ("text width", Some("wide"), Some("3.0")),
+            ("text height", Some("5.0"), Some("tall")),
+            ("zero width", Some("0"), Some("3.0")),
+            ("negative height", Some("5.0"), Some("-3.0")),
+            ("not a number", Some("NaN"), Some("3.0")),
+        ];
+        for prefix in ["mirror", "water"] {
+            for (what, width, height) in cases {
+                let good = format!("{prefix}_01");
+                let bad = format!("{prefix}_02");
+                let level = mirror_level(vec![
+                    mirror_marker(
+                        &good,
+                        Vec3::new(1.0, 2.0, 3.0),
+                        Quat::IDENTITY,
+                        Some("5.0"),
+                        Some("3.0"),
+                    ),
+                    mirror_marker(
+                        &bad,
+                        Vec3::new(1.0, 2.0, 6.0),
+                        Quat::IDENTITY,
+                        width,
+                        height,
+                    ),
+                ]);
+
+                let error = refusal(&level);
+
+                assert!(
+                    matches!(&error, ArenaError::BadReflectiveMarker { marker } if *marker == bad),
+                    "{prefix} {what}: {error:?}"
+                );
+                assert!(error.to_string().contains(&bad), "{prefix} {what}: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_shipped_arena_has_a_water_surface_over_the_pool() {
+        let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
+        let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");
+
+        assert_eq!(arena.water.len(), 1, "one test pool");
+        let pool = &arena.water[0];
+        assert_eq!(pool.kind(), ReflectiveKind::Water(WaterLook::default()));
+        assert_close(pool.origin(), Vec3::new(-11.0, 0.9, -15.0), "origin");
+        assert_close(pool.normal(), Vec3::Y, "normal");
+        assert_close(pool.up(), Vec3::NEG_Z, "up");
+        assert!(
+            (pool.half_extents()[0] - 3.0).abs() < 1e-5
+                && (pool.half_extents()[1] - 2.0).abs() < 1e-5,
+            "a 6 by 4 m pool, half extents {:?}",
+            pool.half_extents()
+        );
+        let world = arena.physics_world();
+        let ground_below = |what: &str, x: f32, z: f32| {
+            let hit = world
+                .cast_ray(&RayQuery {
+                    origin: Vec3::new(x, 2.0, z),
+                    direction: Vec3::NEG_Y,
+                    max_distance: 5.0,
+                    ignore: None,
+                })
+                .unwrap_or_else(|| panic!("{what}: nothing below ({x}, {z})"));
+            2.0 - hit.distance
+        };
+        for (what, x, z, top) in [
+            ("the deep middle is the arena floor", -11.0, -15.0, 0.0),
+            ("the shelf along the long side", -8.5, -15.0, 0.75),
+            ("the shelf along the short side", -11.0, -13.5, 0.75),
+            ("the rim", -7.85, -15.0, 1.0),
+            ("outside the rim", -7.0, -15.0, 0.0),
+        ] {
+            let ground = ground_below(what, x, z);
+            assert!(
+                (ground - top).abs() < 2e-3,
+                "{what}: the ground is {ground} m high, not {top} m"
+            );
         }
     }
 

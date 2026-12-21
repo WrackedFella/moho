@@ -29,7 +29,7 @@ mod ui_pass;
 pub use markers::{MARKER_INFLATE, MarkerDraws, Markers};
 mod planar;
 mod reflective_planes;
-pub use reflective_planes::ReflectivePlanes;
+pub use reflective_planes::{RIPPLE_PERIOD, ReflectivePlanes};
 mod effects;
 pub use effects::{
     EFFECT_MESH_IDS_FROM, EffectHandle, Effects, FlashStyle, MarkStyle, StreakStyle,
