@@ -7,7 +7,7 @@ use moho_input::bindings::{
 use moho_input::key::Key;
 use moho_ui_shell::Slot;
 
-use crate::input::SearchlightAction;
+use crate::input::{SearchlightAction, default_mode};
 
 /// One action's bindings: two positional slots, then whatever it holds beyond them.
 #[derive(Clone, Debug)]
@@ -154,7 +154,11 @@ impl ControlsDraft {
     /// Puts every action back on its default bindings.
     pub fn reset_all(&mut self) {
         for row in &mut self.rows {
-            *row = Row::from_bindings(row.action, row.action.default_bindings(), ActionMode::Hold);
+            *row = Row::from_bindings(
+                row.action,
+                row.action.default_bindings(),
+                default_mode(row.action),
+            );
         }
     }
 
@@ -235,7 +239,7 @@ impl ControlsDraft {
     /// Restores `action`'s default bindings and mode.
     pub fn reset(&mut self, action: SearchlightAction) {
         if let Some(row) = self.rows.iter_mut().find(|row| row.action == action) {
-            *row = Row::from_bindings(action, action.default_bindings(), ActionMode::Hold);
+            *row = Row::from_bindings(action, action.default_bindings(), default_mode(action));
         }
     }
 
@@ -352,6 +356,7 @@ pub fn label(action: SearchlightAction) -> &'static str {
         SearchlightAction::Primary => "Primary weapon",
         SearchlightAction::Secondary => "Secondary weapon",
         SearchlightAction::Sidearm => "Sidearm",
+        SearchlightAction::LowReady => "Low-ready",
     }
 }
 
@@ -365,8 +370,11 @@ mod tests {
     use super::*;
 
     fn defaults() -> ActionBindings<SearchlightAction> {
-        let (bindings, warnings) = ActionBindings::load(&BTreeMap::new());
+        let (mut bindings, warnings) = ActionBindings::load(&BTreeMap::new());
         assert!(warnings.is_empty());
+        for &action in SearchlightAction::ALL {
+            bindings.set_mode(action, crate::input::default_mode(action));
+        }
         bindings
     }
 
@@ -999,14 +1007,103 @@ mod tests {
             ActionMode::Toggle
         );
         for &action in SearchlightAction::ALL {
-            assert_eq!(draft.mode(action), ActionMode::Hold, "{action:?}");
+            let expected = if action == SearchlightAction::LowReady {
+                ActionMode::Toggle
+            } else {
+                ActionMode::Hold
+            };
+            assert_eq!(draft.mode(action), expected, "{action:?}");
             assert_eq!(
                 draft.bindings().mode(action),
-                ActionMode::Hold,
+                expected,
                 "{action:?} in the bindings"
             );
         }
         assert_eq!(draft.bindings(), defaults());
+    }
+
+    #[test]
+    fn reset_puts_low_ready_back_on_toggle() {
+        let mut one = draft();
+        one.set_mode(SearchlightAction::LowReady, ActionMode::Hold);
+        one.set_mode(SearchlightAction::LeanLeft, ActionMode::Toggle);
+        let mut all = one.clone();
+
+        one.reset(SearchlightAction::LowReady);
+        all.reset_all();
+
+        assert_eq!(
+            draft().mode(SearchlightAction::LowReady),
+            ActionMode::Toggle,
+            "a fresh draft starts on toggle"
+        );
+        assert_eq!(one.mode(SearchlightAction::LowReady), ActionMode::Toggle);
+        assert_eq!(
+            one.bindings().mode(SearchlightAction::LowReady),
+            ActionMode::Toggle
+        );
+        assert_eq!(
+            one.mode(SearchlightAction::LeanLeft),
+            ActionMode::Toggle,
+            "resetting one action leaves the others"
+        );
+        assert_eq!(all.mode(SearchlightAction::LowReady), ActionMode::Toggle);
+        assert_eq!(all.mode(SearchlightAction::LeanLeft), ActionMode::Hold);
+    }
+
+    #[test]
+    fn low_ready_is_labelled_low_ready_and_can_be_set_to_hold() {
+        let mut draft = draft();
+
+        draft.set_mode(SearchlightAction::LowReady, ActionMode::Hold);
+
+        assert_eq!(label(SearchlightAction::LowReady), "Low-ready");
+        assert_eq!(draft.mode(SearchlightAction::LowReady), ActionMode::Hold);
+        assert_eq!(
+            draft.bindings().mode(SearchlightAction::LowReady),
+            ActionMode::Hold
+        );
+    }
+
+    #[test]
+    fn low_ready_rebound_to_a_mouse_button_sends_a_request() {
+        use crate::game::SearchlightGame;
+        use crate::input::build_action_map;
+        use crate::mode::ArenaMode;
+        use crate::test_support::{arena_with, mag, rifle_from, test_config, wave_tuning};
+        use glam::Vec3;
+        use moho_app::Game;
+        use moho_core::prefs::Prefs;
+        use searchlight_rules::CarryRequest;
+
+        let mut draft = draft();
+        let outcome = draft.capture(
+            SearchlightAction::LowReady,
+            Slot::Primary,
+            Input::Mouse(MouseButton::Middle),
+        );
+        let mode = ArenaMode::new(
+            arena_with(&[], Vec3::ZERO, &[], &[]),
+            test_config(rifle_from(mag(30, 5)), vec![]),
+            wave_tuning(1),
+        );
+        let mut game =
+            SearchlightGame::new(mode, build_action_map(draft.bindings(), &Prefs::default()));
+
+        game.input_mut().key(Key::B, true);
+        let on_old_key = game.command();
+        game.input_mut().key(Key::B, false);
+        let _released = game.command();
+        game.input_mut().mouse_button(MouseButton::Middle, true);
+        let on_mouse = game.command();
+
+        assert_eq!(outcome, Capture::Set);
+        assert_eq!(
+            draft.slots(SearchlightAction::LowReady),
+            [Some(Binding::mouse(MouseButton::Middle)), None]
+        );
+        assert_eq!(on_old_key.low_ready, None, "B no longer lowers");
+        assert_eq!(on_mouse.low_ready, Some(CarryRequest::Toggle));
     }
 
     #[test]

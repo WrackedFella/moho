@@ -795,6 +795,30 @@ mod tests {
     }
 
     #[test]
+    fn the_controls_page_lists_low_ready_on_b_with_its_toggle_mode() {
+        let draft = ControlsDraft::new(&crate::input::load_bindings(
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        ));
+
+        let screen = controls_screen(&draft);
+
+        let row = screen.items.iter().find_map(|item| match item {
+            MenuItem::Control {
+                label, slots, mode, ..
+            } if label == "Low-ready" => Some((*slots, *mode)),
+            _ => None,
+        });
+        assert_eq!(
+            row,
+            Some((
+                [Some(Binding::key(moho_input::key::Key::B)), None],
+                Some(moho_input::bindings::ActionMode::Toggle)
+            ))
+        );
+    }
+
+    #[test]
     fn controls_lists_every_action_with_its_primary_label() {
         let bindings = default_bindings();
         let draft = ControlsDraft::new(&bindings);
@@ -833,6 +857,7 @@ mod tests {
             "1",
             "2",
             "3",
+            "B",
         ]
         .map(|text| Some(text.to_owned()))
         .to_vec();
@@ -893,6 +918,7 @@ mod tests {
                 let mode = match action {
                     SearchlightAction::LeanLeft => Some(ActionMode::Hold),
                     SearchlightAction::LeanRight => Some(ActionMode::Toggle),
+                    SearchlightAction::LowReady => Some(ActionMode::Hold),
                     _ => None,
                 };
                 (action, mode)
