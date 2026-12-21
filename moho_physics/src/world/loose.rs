@@ -577,32 +577,39 @@ impl PhysicsWorld {
 #[cfg(any(test, feature = "test-support"))]
 const ARENA_HALF: f32 = 2.0;
 
-/// Thickness of the arena floor and walls, metres.
-#[cfg(any(test, feature = "test-support"))]
-const ARENA_WALL: f32 = 0.2;
-
-/// Height of the arena walls above the floor, metres.
-#[cfg(any(test, feature = "test-support"))]
-const ARENA_WALL_HEIGHT: f32 = 1.0;
-
 /// The arena's floor slab and four wall slabs as one closed-box mesh, floor top at y = 0.
 #[cfg(any(test, feature = "test-support"))]
 fn arena_mesh() -> moho_render_api::WorldMesh {
-    const HALF: f32 = ARENA_HALF;
-    const WALL: f32 = ARENA_WALL;
-    const WALL_HEIGHT: f32 = ARENA_WALL_HEIGHT;
+    /// Thickness of the floor and walls, metres.
+    const WALL: f32 = 0.2;
+    /// Height of the walls above the floor, metres.
+    const WALL_HEIGHT: f32 = 1.0;
+    /// The twelve triangles of a box over the eight corners pushed below.
+    const FACES: [u32; 36] = [
+        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
+        0, 1, 5, 0, 5, 4,
+    ];
     let slabs = [
-        ([-HALF, -WALL, -HALF], [HALF, 0.0, HALF]),
         (
-            [-HALF - WALL, -WALL, -HALF - WALL],
-            [-HALF, WALL_HEIGHT, HALF + WALL],
+            [-ARENA_HALF, -WALL, -ARENA_HALF],
+            [ARENA_HALF, 0.0, ARENA_HALF],
         ),
         (
-            [HALF, -WALL, -HALF - WALL],
-            [HALF + WALL, WALL_HEIGHT, HALF + WALL],
+            [-ARENA_HALF - WALL, -WALL, -ARENA_HALF - WALL],
+            [-ARENA_HALF, WALL_HEIGHT, ARENA_HALF + WALL],
         ),
-        ([-HALF, -WALL, -HALF - WALL], [HALF, WALL_HEIGHT, -HALF]),
-        ([-HALF, -WALL, HALF], [HALF, WALL_HEIGHT, HALF + WALL]),
+        (
+            [ARENA_HALF, -WALL, -ARENA_HALF - WALL],
+            [ARENA_HALF + WALL, WALL_HEIGHT, ARENA_HALF + WALL],
+        ),
+        (
+            [-ARENA_HALF, -WALL, -ARENA_HALF - WALL],
+            [ARENA_HALF, WALL_HEIGHT, -ARENA_HALF],
+        ),
+        (
+            [-ARENA_HALF, -WALL, ARENA_HALF],
+            [ARENA_HALF, WALL_HEIGHT, ARENA_HALF + WALL],
+        ),
     ];
     let mut verts: Vec<[f32; 3]> = Vec::new();
     let mut idxs: Vec<u32> = Vec::new();
@@ -618,11 +625,7 @@ fn arena_mesh() -> moho_render_api::WorldMesh {
             [x1, y1, z1],
             [x0, y1, z1],
         ]);
-        let faces: [u32; 36] = [
-            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6,
-            5, 0, 1, 5, 0, 5, 4,
-        ];
-        idxs.extend(faces.iter().map(|face| base + face));
+        idxs.extend(FACES.iter().map(|face| base + face));
     }
     let count = verts.len();
     moho_render_api::WorldMesh::new(
