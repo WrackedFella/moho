@@ -1,11 +1,11 @@
 //! Grounded feet: after the clip, upper-body layer and aim pitch pose a humanoid, plant each
 //! foot on a target point the sim gives it.
 
-use glam::{Affine3A, Mat3A, Quat, Vec3};
+use glam::{Affine3A, Mat3A, Vec3};
 
 use crate::Model;
 use crate::anim::Pose;
-use crate::anim::limb::{LEG, at, mark_subtree, move_marked, reach, unit};
+use crate::anim::limb::{LEG, at, mark_subtree, move_marked, reach, rotation_arc, unit};
 
 /// One leg's node indices into [`Model::nodes`], resolved once by the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,7 +132,7 @@ fn plant_leg(
 
     let surface = surface_up(sole_up, target_up, weight);
     let goal = sole.lerp(target.point, weight);
-    let foot_turn = Quat::from_rotation_arc(sole_up, surface);
+    let foot_turn = rotation_arc(sole_up, surface);
     let ankle_goal = goal - foot_turn * (sole - ankle);
 
     let new_ankle = reach(

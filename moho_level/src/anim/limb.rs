@@ -39,8 +39,17 @@ pub(crate) fn move_marked(nodes: &mut [Affine3A], mask: &[bool], motion: Affine3
 }
 
 /// The shortest-arc turn from unit `from` to unit `to`.
+///
+/// [`Quat::from_rotation_arc`] returns the identity when the two dot to more than
+/// `1 - 2 * f32::EPSILON`, snapping any turn under about 7e-4 rad. The cross product keeps
+/// that small angle, so only the near-opposite case, where it vanishes, uses glam's.
 pub(crate) fn rotation_arc(from: Vec3, to: Vec3) -> Quat {
-    Quat::from_rotation_arc(from, to)
+    let dot = from.dot(to);
+    if dot < -1.0 + 2.0 * f32::EPSILON {
+        return Quat::from_rotation_arc(from, to);
+    }
+    let axis = from.cross(to);
+    Quat::from_xyzw(axis.x, axis.y, axis.z, 1.0 + dot).normalize()
 }
 
 /// `pivot` stays put while `turn` rotates everything else.
@@ -61,7 +70,7 @@ fn turn_subtree(
     arc: (Vec3, Vec3),
 ) {
     mark_subtree(model, root, mask);
-    let turn = Quat::from_rotation_arc(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
+    let turn = rotation_arc(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
     move_marked(nodes, mask, turn_about(pivot, turn));
 }
 
