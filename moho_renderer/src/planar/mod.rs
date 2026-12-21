@@ -9,9 +9,10 @@ use crate::render_ops::planar_pass_ops::PlanarTarget;
 use crate::resources::ResourcePool;
 use crate::tone_map::HdrTarget;
 use glam::{Mat4, Vec3};
-use moho_render_api::ReflectivePlane;
-use select::{MAX_PLANAR_PASSES, select_planes};
+use moho_render_api::{ReflectiveKind, ReflectivePlane};
+use select::{MAX_PLANAR_PASSES, nearest_visible, select_planes};
 use surface::{SurfacePipeline, SurfaceSource, surface_uniform};
+use water::{SceneTargets, WaterInputs, WaterSystem};
 use wgpu::util::DeviceExt;
 
 /// The main camera of the frame being drawn, as `begin_frame` received it.
@@ -32,9 +33,9 @@ pub(crate) struct SharedCameraBuffers<'a> {
     pub dynamic_lights: &'a wgpu::Buffer,
 }
 
-/// The planar passes and mirror surfaces: [`MAX_PLANAR_PASSES`] slots, each with its own
-/// reflection target, mirrored camera and surface uniform, filled per frame by
-/// [`prepare`](Self::prepare) from the frame's nearest visible mirrors.
+/// The planar passes, mirror surfaces and water: [`MAX_PLANAR_PASSES`] slots, each with its
+/// own reflection target, mirrored camera and surface uniform, filled per frame by
+/// [`prepare`](Self::prepare) from the frame's nearest visible mirrors and water.
 pub(crate) struct PlanarSystem {
     quality: MirrorQuality,
     surface_size: (u32, u32),
@@ -44,10 +45,11 @@ pub(crate) struct PlanarSystem {
     white_ao_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     surface: SurfacePipeline,
+    water: WaterSystem,
     /// Slots that draw a planar pass this frame.
     passes: usize,
-    /// Slots whose surface draws this frame.
-    surfaces: usize,
+    /// Slots whose mirror surface draws this frame, in draw order.
+    surface_slots: Vec<usize>,
 }
 
 /// One planar pass and the mirror surface that shows it.
@@ -155,6 +157,12 @@ impl PlanarSystem {
                 targets,
             }
         });
+        let water = WaterSystem::new(
+            device,
+            camera_layout,
+            surface_size,
+            reflection_views(&slots),
+        );
         Self {
             quality,
             surface_size,
@@ -163,8 +171,9 @@ impl PlanarSystem {
             white_ao_view,
             sampler,
             surface,
+            water,
             passes: 0,
-            surfaces: 0,
+            surface_slots: Vec::new(),
         }
     }
 
@@ -184,6 +193,8 @@ impl PlanarSystem {
     pub(crate) fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         self.surface_size = size;
         self.recreate_targets(device);
+        self.water
+            .resize(device, size, reflection_views(&self.slots));
     }
 
     fn recreate_targets(&mut self, device: &wgpu::Device) {
@@ -197,6 +208,7 @@ impl PlanarSystem {
                 &self.sampler,
             );
         }
+        self.water.rebind(device, reflection_views(&self.slots));
     }
 
     /// Rebuild the planar camera bind groups after a shared buffer was replaced.
@@ -218,34 +230,48 @@ impl PlanarSystem {
         }
     }
 
-    /// Pick this frame's mirrors from `planes` and write their cameras and surface uniforms.
-    /// Returns the view-projection of each planar pass, for light culling.
+    /// Pick this frame's mirrors and water from `planes`, write their cameras, mirror surface
+    /// uniforms and water uniforms (ripples at `clock` seconds). Returns the view-projection
+    /// of each planar pass, for light culling.
     ///
     /// At quality Off no pass draws; the mirrors the camera can see still draw their
-    /// surfaces, showing the sky.
+    /// surfaces, showing the sky, and visible water still draws, showing the sky too.
     pub(crate) fn prepare(
         &mut self,
+        device: &wgpu::Device,
         queue: &wgpu::Queue,
         planes: &[ReflectivePlane],
         frame: &FrameView,
+        clock: f32,
     ) -> Vec<Mat4> {
         let view_proj = frame.proj * frame.view;
-        // Off still shows the visible mirrors, as sky; the level only decides the source.
-        let shown = select_planes(planes, frame.eye, view_proj, MirrorQuality::Full);
+        let is_mirror = |plane: &ReflectivePlane| matches!(plane.kind(), ReflectiveKind::Mirror);
+        // Slot `i` serves `slotted[i]`: at Off the visible mirrors, which draw as sky with no
+        // pass; otherwise the nearest mirrors and water, which share the passes.
+        let planar = select_planes(planes, frame.eye, view_proj, self.quality);
+        let slotted = if self.quality == MirrorQuality::Off {
+            nearest_visible(planes, frame.eye, view_proj, is_mirror)
+        } else {
+            planar.clone()
+        };
         let source = if self.quality == MirrorQuality::Off {
             SurfaceSource::Sky
         } else {
             SurfaceSource::Planar
         };
 
-        let mut view_projs = Vec::with_capacity(shown.len());
-        for (slot, &index) in self.slots.iter().zip(&shown) {
+        self.surface_slots.clear();
+        let mut view_projs = Vec::with_capacity(slotted.len());
+        for (slot_index, (slot, &index)) in self.slots.iter().zip(&slotted).enumerate() {
             let plane = &planes[index];
-            queue.write_buffer(
-                &slot.surface_buffer,
-                0,
-                bytemuck::bytes_of(&surface_uniform(plane, source)),
-            );
+            if is_mirror(plane) {
+                queue.write_buffer(
+                    &slot.surface_buffer,
+                    0,
+                    bytemuck::bytes_of(&surface_uniform(plane, source)),
+                );
+                self.surface_slots.push(slot_index);
+            }
             if source == SurfaceSource::Planar {
                 let view = math::mirrored_view(frame.view, plane);
                 let proj =
@@ -262,8 +288,18 @@ impl PlanarSystem {
                 view_projs.push(proj * view);
             }
         }
-        self.surfaces = shown.len();
         self.passes = view_projs.len();
+        self.water.prepare(
+            device,
+            queue,
+            WaterInputs {
+                planes,
+                frame,
+                planar: &planar,
+                clock,
+            },
+            reflection_views(&self.slots),
+        );
         view_projs
     }
 
@@ -284,24 +320,43 @@ impl PlanarSystem {
         targets: [&wgpu::TextureView; 2],
         camera_bind_group: &wgpu::BindGroup,
     ) {
-        if self.surfaces == 0 {
+        if self.surface_slots.is_empty() {
             return;
         }
         self.surface.render(
             encoder,
             targets,
             camera_bind_group,
-            self.slots[..self.surfaces]
+            self.surface_slots
                 .iter()
-                .map(|slot| &slot.surface_bind_group),
+                .map(|&slot| &self.slots[slot].surface_bind_group),
         );
     }
 
-    /// Forget this frame's selection, so a frame without `prepare` draws no mirror.
+    /// Record the water pass after copying the main pass's colour and depth, when any water
+    /// is visible this frame.
+    pub(crate) fn render_water(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: SceneTargets<'_>,
+        camera_bind_group: &wgpu::BindGroup,
+    ) {
+        self.water.render(encoder, targets, camera_bind_group);
+    }
+
+    /// Forget this frame's selection, so a frame without `prepare` draws no mirror or water.
     pub(crate) fn end_frame(&mut self) {
         self.passes = 0;
-        self.surfaces = 0;
+        self.surface_slots.clear();
+        self.water.end_frame();
     }
+}
+
+/// The reflection texture of each slot.
+fn reflection_views(
+    slots: &[PlanarSlot; MAX_PLANAR_PASSES],
+) -> [&wgpu::TextureView; MAX_PLANAR_PASSES] {
+    std::array::from_fn(|i| slots[i].targets.colour.view())
 }
 
 /// The reflection target size: the quality's slot size, or one pixel at Off, where the

@@ -584,6 +584,16 @@ impl Stage {
         held.place_observer_rifle(&pose, world, sim);
     }
 
+    /// Declares `water` to the scene, the `i`th under the id after the planes already
+    /// declared, so water takes the ids after the arena's mirrors.
+    pub(super) fn add_water(&mut self, water: &[ReflectivePlane]) {
+        let planes = self.scene.reflective_planes_mut();
+        let first = planes.planes().len() as u64;
+        for (index, plane) in water.iter().enumerate() {
+            planes.upsert(ReflectivePlaneId(first + index as u64), *plane);
+        }
+    }
+
     pub(super) fn add_arena(&mut self, meshes: Vec<WorldMesh>, dummy_spawns: &[Vec3]) {
         self.add_named_arena(meshes, &[], dummy_spawns, &[]);
     }

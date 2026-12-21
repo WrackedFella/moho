@@ -7,7 +7,7 @@ use std::sync::Arc;
 use glam::{Quat, Vec3};
 use moho_level::{AgentProfile, Level, LevelError, LevelMarker, NavBuildError, NavMesh};
 use moho_physics::PhysicsWorld;
-use moho_render_api::{ReflectiveKind, ReflectivePlane, WorldMesh, WorldMeshId};
+use moho_render_api::{ReflectiveKind, ReflectivePlane, WaterLook, WorldMesh, WorldMeshId};
 use searchlight_rules::prelude::*;
 
 use crate::control::ControlAction;
@@ -29,6 +29,7 @@ const COVER_PREFIX: &str = "cover_";
 const CONTROL_PREFIX: &str = "control_";
 const MENU_CAMERA_PREFIX: &str = "menu_camera_";
 const MIRROR_PREFIX: &str = "mirror_";
+const WATER_PREFIX: &str = "water_";
 /// First control mesh id; see [`control_mesh_id`].
 const CONTROL_MESH_BASE: u64 = 3 << 32;
 /// Width, height and depth of a control's post, in metres.
@@ -65,10 +66,6 @@ pub enum ArenaError {
         "level control `{marker}` needs an `action` on the list, and a give an `item` and a positive `count`"
     )]
     BadControl { marker: String },
-    /// A `mirror_NN` marker has no `width` or `height` extra, one that is not a positive
-    /// number, or a pose the engine refuses.
-    #[error("level mirror `{marker}` needs a positive numeric `width` and `height`")]
-    BadMirror { marker: String },
     /// A `mirror_NN` or `water_NN` marker has no `width` or `height` extra, one that is not a
     /// positive number, or a pose or look the engine refuses.
     #[error("level reflective marker `{marker}` needs a positive numeric `width` and `height`")]
@@ -121,6 +118,7 @@ impl ArenaMarkers {
         let mut controls = Vec::new();
         let mut menu_cameras = Vec::new();
         let mut mirrors = Vec::new();
+        let mut water = Vec::new();
         for marker in &level.markers {
             let name = marker.name.as_str();
             let kind = if name == PLAYER_SPAWN {
@@ -139,6 +137,8 @@ impl ArenaMarkers {
                 &mut menu_cameras
             } else if name.starts_with(MIRROR_PREFIX) {
                 &mut mirrors
+            } else if name.starts_with(WATER_PREFIX) {
+                &mut water
             } else {
                 continue;
             };
@@ -165,15 +165,30 @@ impl ArenaMarkers {
             controls,
             menu_cameras,
             mirrors,
-            water: Vec::new(),
+            water,
         })
     }
 }
 
-/// The plane a `mirror_NN` marker declares: its position, `rotation * Z` as the normal,
-/// `rotation * Y` as up, and the `width` and `height` extras as the full size in metres.
-fn mirror_plane(marker: &LevelMarker) -> Result<ReflectivePlane, ArenaError> {
-    let bad = || ArenaError::BadMirror {
+/// The planes `markers` declare, each of `kind`: a marker's position, `rotation * Z` as the
+/// normal, `rotation * Y` as up, and the `width` and `height` extras as the full size in
+/// metres.
+fn reflective_planes(
+    markers: &[LevelMarker],
+    kind: ReflectiveKind,
+) -> Result<Vec<ReflectivePlane>, ArenaError> {
+    markers
+        .iter()
+        .map(|marker| reflective_plane(marker, kind))
+        .collect()
+}
+
+/// The plane one `mirror_NN` or `water_NN` marker declares; see [`reflective_planes`].
+fn reflective_plane(
+    marker: &LevelMarker,
+    kind: ReflectiveKind,
+) -> Result<ReflectivePlane, ArenaError> {
+    let bad = || ArenaError::BadReflectiveMarker {
         marker: marker.name.clone(),
     };
     let size = |key: &str| -> Result<f32, ArenaError> {
@@ -185,7 +200,7 @@ fn mirror_plane(marker: &LevelMarker) -> Result<ReflectivePlane, ArenaError> {
     };
     let half_extents = [size("width")? / 2.0, size("height")? / 2.0];
     ReflectivePlane::new(
-        ReflectiveKind::Mirror,
+        kind,
         marker.position,
         marker.rotation * Vec3::Z,
         marker.rotation * Vec3::Y,
@@ -391,12 +406,8 @@ impl Arena {
             covers: positions(&markers.covers),
             controls,
             menu_cameras: markers.menu_cameras(),
-            mirrors: markers
-                .mirrors
-                .iter()
-                .map(mirror_plane)
-                .collect::<Result<_, _>>()?,
-            water: Vec::new(),
+            mirrors: reflective_planes(&markers.mirrors, ReflectiveKind::Mirror)?,
+            water: reflective_planes(&markers.water, ReflectiveKind::Water(WaterLook::default()))?,
         })
     }
 
@@ -1763,7 +1774,7 @@ mod tests {
             let error = refusal(&level);
 
             assert!(
-                matches!(&error, ArenaError::BadMirror { marker } if marker == "mirror_02"),
+                matches!(&error, ArenaError::BadReflectiveMarker { marker } if marker == "mirror_02"),
                 "{what}: {error:?}"
             );
             assert!(error.to_string().contains("mirror_02"), "{what}: {error}");

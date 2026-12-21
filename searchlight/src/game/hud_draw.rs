@@ -1272,7 +1272,7 @@ mod enemy_and_hud_tests {
         level
             .markers
             .retain(|marker| !marker.name.starts_with("enemy_spawn_"));
-        let rows = [-14.0, -11.0, -8.0, -1.5, 1.0];
+        let rows = [-11.0, -8.0, -2.5, -1.5, 1.0];
         let spawns = rows.into_iter().flat_map(|z| {
             (0..10u8).map(move |column| Vec3::new(-12.0 + 2.5 * f32::from(column), 0.0, z))
         });

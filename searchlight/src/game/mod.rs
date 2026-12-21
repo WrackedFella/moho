@@ -367,8 +367,8 @@ impl SearchlightGame {
 
     /// Declares `water` to the scene, the `i`th under the plane id after the arena's mirrors.
     #[must_use]
-    pub fn with_water(self, water: &[ReflectivePlane]) -> Self {
-        let _ = water;
+    pub fn with_water(mut self, water: &[ReflectivePlane]) -> Self {
+        self.stage.add_water(water);
         self
     }
 
@@ -736,6 +736,10 @@ impl Game for SearchlightGame {
             .and_then(|pose| self.stage.drawn_muzzle(pose));
         self.stage.show_tracers(alpha, muzzle);
         self.stage.scene.effects_mut().advance(ctx.frame_dt);
+        self.stage
+            .scene
+            .reflective_planes_mut()
+            .advance(ctx.frame_dt);
         if let Some(renderer) = ctx.renderer() {
             let sim = self.mode.sim();
             let fov = self.play_fov_degrees();

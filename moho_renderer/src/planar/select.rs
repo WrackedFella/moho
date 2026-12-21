@@ -2,13 +2,13 @@
 
 use super::MirrorQuality;
 use glam::{Mat4, Vec3, Vec4};
-use moho_render_api::{ReflectiveKind, ReflectivePlane};
+use moho_render_api::ReflectivePlane;
 
 /// The most planar passes a frame draws.
 pub(crate) const MAX_PLANAR_PASSES: usize = 2;
 
-/// Indices into `planes` of the mirrors to draw a planar pass for, nearest `origin` to `eye`
-/// first, at most [`MAX_PLANAR_PASSES`].
+/// Indices into `planes` of the mirrors and water to draw a planar pass for, nearest `origin`
+/// to `eye` first, at most [`MAX_PLANAR_PASSES`] between them.
 ///
 /// A plane qualifies when the camera is in front of it (`dot(normal, eye - origin) > 0`)
 /// and its rectangle is not wholly outside the frustum `view_proj` describes (all four
@@ -22,12 +22,18 @@ pub(crate) fn select_planes(
     if quality == MirrorQuality::Off {
         return Vec::new();
     }
-    let mut candidates: Vec<(f32, usize)> = planes
-        .iter()
-        .enumerate()
-        .filter(|(_, plane)| matches!(plane.kind(), ReflectiveKind::Mirror))
-        .filter(|(_, plane)| plane.normal().dot(eye - plane.origin()) > 0.0)
-        .filter(|(_, plane)| !outside_frustum(&plane.corners(), view_proj))
+    nearest_visible(planes, eye, view_proj, |_| true)
+}
+
+/// Like [`select_planes`] at any quality, for the planes `keep` accepts only.
+pub(crate) fn nearest_visible(
+    planes: &[ReflectivePlane],
+    eye: Vec3,
+    view_proj: Mat4,
+    keep: impl Fn(&ReflectivePlane) -> bool,
+) -> Vec<usize> {
+    let mut candidates: Vec<(f32, usize)> = visible_planes(planes, eye, view_proj)
+        .filter(|(_, plane)| keep(plane))
         .map(|(index, plane)| (plane.origin().distance_squared(eye), index))
         .collect();
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -36,6 +42,20 @@ pub(crate) fn select_planes(
         .take(MAX_PLANAR_PASSES)
         .map(|(_, index)| index)
         .collect()
+}
+
+/// The planes, with their indices, the camera is in front of and whose rectangle is not
+/// wholly outside the frustum, in `planes` order.
+pub(crate) fn visible_planes(
+    planes: &[ReflectivePlane],
+    eye: Vec3,
+    view_proj: Mat4,
+) -> impl Iterator<Item = (usize, &ReflectivePlane)> {
+    planes
+        .iter()
+        .enumerate()
+        .filter(move |(_, plane)| plane.normal().dot(eye - plane.origin()) > 0.0)
+        .filter(move |(_, plane)| !outside_frustum(&plane.corners(), view_proj))
 }
 
 /// Whether every one of `corners` is outside the same side of the reversed-Z frustum

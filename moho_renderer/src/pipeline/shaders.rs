@@ -50,9 +50,15 @@ pub fn mirror_surface_shader_source() -> String {
     .join("\n\n")
 }
 
-/// The water surface shader's WGSL.
+/// The water surface shader's WGSL: the shared sky gradient, the shared sky reflection and
+/// the water surface sources concatenated.
 pub fn water_surface_shader_source() -> String {
-    String::new()
+    [
+        include_str!("../../../shaders/sky.wgsl"),
+        include_str!("../../../shaders/reflection.wgsl"),
+        include_str!("../../../shaders/water_surface.wgsl"),
+    ]
+    .join("\n\n")
 }
 
 /// The screen-space reflection trace pass's WGSL: the shared octahedral normal codec and the

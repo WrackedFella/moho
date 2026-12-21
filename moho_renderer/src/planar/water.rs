@@ -1,9 +1,11 @@
 //! Water surfaces: which planes draw as water this frame, what each one's uniform carries
 //! and whether the scene copy they read is needed.
 
+use super::FrameView;
+use super::select::{MAX_PLANAR_PASSES, visible_planes};
 use crate::gpu_types::WaterSurfaceGpu;
 use glam::{Mat4, Vec3};
-use moho_render_api::{ReflectivePlane, WaterLook};
+use moho_render_api::{ReflectiveKind, ReflectivePlane, WaterLook};
 
 /// One water plane to draw this frame and where its reflection comes from.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -23,14 +25,18 @@ pub(crate) fn water_draws(
     view_proj: Mat4,
     planar: &[usize],
 ) -> Vec<WaterDraw> {
-    let _ = (planes, eye, view_proj, planar);
-    Vec::new()
+    visible_planes(planes, eye, view_proj)
+        .filter(|(_, plane)| matches!(plane.kind(), ReflectiveKind::Water(_)))
+        .map(|(plane, _)| WaterDraw {
+            plane,
+            slot: planar.iter().position(|&selected| selected == plane),
+        })
+        .collect()
 }
 
 /// Whether the HDR colour and depth copies the water pass reads must be made this frame.
 pub(crate) fn needs_scene_copy(draws: &[WaterDraw]) -> bool {
-    let _ = draws;
-    true
+    !draws.is_empty()
 }
 
 /// The uniform the water shader reads for `plane` drawn with `look` at ripple `clock`
@@ -41,8 +47,408 @@ pub(crate) fn surface_uniform(
     clock: f32,
     slot: Option<usize>,
 ) -> WaterSurfaceGpu {
-    let _ = (plane, look, clock, slot);
-    bytemuck::Zeroable::zeroed()
+    let xyz_w = |v: Vec3, w: f32| v.extend(w).to_array();
+    WaterSurfaceGpu {
+        origin_clock: xyz_w(plane.origin(), clock),
+        right_half: xyz_w(plane.right() * plane.half_extents()[0], 0.0),
+        up_half: xyz_w(plane.up() * plane.half_extents()[1], 0.0),
+        normal_slot: xyz_w(plane.normal(), slot.map_or(-1.0, |slot| slot as f32)),
+        shallow_clarity: xyz_w(Vec3::from(look.shallow), look.clarity),
+        deep_shore: xyz_w(Vec3::from(look.deep), look.shore_fade),
+        ripple: [
+            look.ripple_strength,
+            look.ripple_scale,
+            look.ripple_speed,
+            0.0,
+        ],
+    }
+}
+
+/// Six vertices per surface, built in the vertex shader from its [`WaterSurfaceGpu`].
+const SURFACE_VERTICES: u32 = 6;
+
+/// Surfaces the uniform buffer holds before it first grows.
+const INITIAL_CAPACITY: usize = 4;
+
+/// The frame's main colour and depth, which the water pass copies and then draws over.
+#[derive(Copy, Clone)]
+pub(crate) struct SceneTargets<'a> {
+    pub hdr_texture: &'a wgpu::Texture,
+    pub hdr_view: &'a wgpu::TextureView,
+    pub depth_texture: &'a wgpu::Texture,
+    pub depth_view: &'a wgpu::TextureView,
+}
+
+/// Copies of the main pass's colour and depth, taken so the water pass can read what it
+/// also draws over and depth-tests against.
+struct SceneCopy {
+    colour: wgpu::Texture,
+    colour_view: wgpu::TextureView,
+    depth: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    size: (u32, u32),
+}
+
+impl SceneCopy {
+    fn new(device: &wgpu::Device, (width, height): (u32, u32)) -> Self {
+        let make = |label, format| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            })
+        };
+        let colour = make("water-scene-colour", crate::tone_map::HDR_FORMAT);
+        let depth = make("water-scene-depth", crate::pipeline::DEPTH_FORMAT);
+        Self {
+            colour_view: colour.create_view(&wgpu::TextureViewDescriptor::default()),
+            depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
+            colour,
+            depth,
+            size: (width, height),
+        }
+    }
+}
+
+/// The water pass: the scene copies, one dynamic-offset uniform per visible water plane and
+/// the pipeline that draws them over the HDR target. Group 0 is the main camera bind group;
+/// group 1 is the surface uniform, the scene copies, a planar reflection and the sampler.
+pub(crate) struct WaterSystem {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    scene: SceneCopy,
+    /// The inverse of the main view-projection, for rebuilding world points from depth.
+    view_buffer: wgpu::Buffer,
+    surfaces: wgpu::Buffer,
+    /// Bytes between two surfaces in `surfaces`, a multiple of the offset alignment.
+    stride: u64,
+    capacity: usize,
+    /// One group per planar slot, then one for the sky, which binds slot 0's texture unused.
+    groups: Vec<wgpu::BindGroup>,
+    draws: Vec<WaterDraw>,
+    staging: Vec<u8>,
+}
+
+impl WaterSystem {
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        camera_layout: &wgpu::BindGroupLayout,
+        surface_size: (u32, u32),
+        reflections: [&wgpu::TextureView; MAX_PLANAR_PASSES],
+    ) -> Self {
+        let texture_entry = |binding, sample_type| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let uniform_entry = |binding, size: usize, dynamic| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: dynamic,
+                min_binding_size: wgpu::BufferSize::new(size as u64),
+            },
+            count: None,
+        };
+        let float = wgpu::TextureSampleType::Float { filterable: true };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("water-surface-bgl"),
+            entries: &[
+                uniform_entry(0, std::mem::size_of::<WaterSurfaceGpu>(), true),
+                texture_entry(1, float),
+                texture_entry(2, wgpu::TextureSampleType::Depth),
+                texture_entry(3, float),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                uniform_entry(5, std::mem::size_of::<[[f32; 4]; 4]>(), false),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("water-surface-pipeline-layout"),
+            bind_group_layouts: &[Some(camera_layout), Some(&layout)],
+            immediate_size: 0,
+        });
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("water-surface-shader"),
+            source: wgpu::ShaderSource::Wgsl(crate::pipeline::water_surface_shader_source().into()),
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("water-surface-pipeline"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: crate::tone_map::HDR_FORMAT,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..wgpu::PrimitiveState::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: crate::pipeline::DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(crate::pipeline::DEPTH_COMPARE),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        let alignment = u64::from(device.limits().min_uniform_buffer_offset_alignment);
+        let stride =
+            (std::mem::size_of::<WaterSurfaceGpu>() as u64).div_ceil(alignment) * alignment;
+        let view_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("water-scene-view-buffer"),
+            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let surfaces = surface_buffer(device, stride, INITIAL_CAPACITY);
+        let scene = SceneCopy::new(device, surface_size);
+        let sampler = crate::bloom::linear_clamp_sampler(device, "water-sampler");
+        let mut system = Self {
+            pipeline,
+            layout,
+            sampler,
+            scene,
+            view_buffer,
+            surfaces,
+            stride,
+            capacity: INITIAL_CAPACITY,
+            groups: Vec::new(),
+            draws: Vec::new(),
+            staging: Vec::new(),
+        };
+        system.rebind(device, reflections);
+        system
+    }
+
+    /// Rebuild the scene copies for a surface of `size` pixels.
+    pub(crate) fn resize(
+        &mut self,
+        device: &wgpu::Device,
+        size: (u32, u32),
+        reflections: [&wgpu::TextureView; MAX_PLANAR_PASSES],
+    ) {
+        self.scene = SceneCopy::new(device, size);
+        self.rebind(device, reflections);
+    }
+
+    /// Rebuild the bind groups over the planar slots' current `reflections` textures.
+    pub(crate) fn rebind(
+        &mut self,
+        device: &wgpu::Device,
+        reflections: [&wgpu::TextureView; MAX_PLANAR_PASSES],
+    ) {
+        let group = |reflection: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("water-surface-bind-group"),
+                layout: &self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                            buffer: &self.surfaces,
+                            offset: 0,
+                            size: wgpu::BufferSize::new(
+                                std::mem::size_of::<WaterSurfaceGpu>() as u64
+                            ),
+                        }),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&self.scene.colour_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&self.scene.depth_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(reflection),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: self.view_buffer.as_entire_binding(),
+                    },
+                ],
+            })
+        };
+        let mut groups: Vec<wgpu::BindGroup> = reflections.iter().map(|r| group(r)).collect();
+        groups.push(group(reflections[0]));
+        self.groups = groups;
+    }
+
+    /// Pick this frame's water from `planes`, `planar` being the plane indices that got a
+    /// planar pass in slot order, and write its uniforms for ripple `clock`.
+    pub(crate) fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        inputs: WaterInputs<'_>,
+        reflections: [&wgpu::TextureView; MAX_PLANAR_PASSES],
+    ) {
+        let WaterInputs {
+            planes,
+            frame,
+            planar,
+            clock,
+        } = inputs;
+        let view_proj = frame.proj * frame.view;
+        self.draws = water_draws(planes, frame.eye, view_proj, planar);
+        if !needs_scene_copy(&self.draws) {
+            return;
+        }
+        if self.draws.len() > self.capacity {
+            self.capacity = self.draws.len().next_power_of_two();
+            self.surfaces = surface_buffer(device, self.stride, self.capacity);
+            self.rebind(device, reflections);
+        }
+        self.staging.clear();
+        self.staging
+            .resize(self.draws.len() * self.stride as usize, 0);
+        for (index, draw) in self.draws.iter().enumerate() {
+            let plane = &planes[draw.plane];
+            let ReflectiveKind::Water(look) = plane.kind() else {
+                unreachable!("water_draws yields water planes only");
+            };
+            let uniform = surface_uniform(plane, &look, clock, draw.slot);
+            let at = index * self.stride as usize;
+            self.staging[at..at + std::mem::size_of::<WaterSurfaceGpu>()]
+                .copy_from_slice(bytemuck::bytes_of(&uniform));
+        }
+        queue.write_buffer(&self.surfaces, 0, &self.staging);
+        queue.write_buffer(
+            &self.view_buffer,
+            0,
+            bytemuck::bytes_of(&view_proj.inverse().to_cols_array_2d()),
+        );
+    }
+
+    /// Copy the main colour and depth, then draw every water surface of this frame over
+    /// the colour, depth-tested against the depth without writing it. Nothing when no water
+    /// is visible, so a frame without water pays for no copy.
+    pub(crate) fn render(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: SceneTargets<'_>,
+        camera_bind_group: &wgpu::BindGroup,
+    ) {
+        if !needs_scene_copy(&self.draws) {
+            return;
+        }
+        let (width, height) = self.scene.size;
+        let extent = wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let whole = |texture| wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        };
+        encoder.copy_texture_to_texture(
+            whole(targets.hdr_texture),
+            whole(&self.scene.colour),
+            extent,
+        );
+        encoder.copy_texture_to_texture(
+            whole(targets.depth_texture),
+            whole(&self.scene.depth),
+            extent,
+        );
+        let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("water-surface-rpass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: targets.hdr_view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: targets.depth_view,
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            occlusion_query_set: None,
+            timestamp_writes: None,
+            multiview_mask: None,
+        });
+        rpass.set_pipeline(&self.pipeline);
+        rpass.set_bind_group(0, camera_bind_group, &[]);
+        for (index, draw) in self.draws.iter().enumerate() {
+            let group = &self.groups[draw.slot.unwrap_or(MAX_PLANAR_PASSES)];
+            rpass.set_bind_group(1, group, &[(index as u64 * self.stride) as u32]);
+            rpass.draw(0..SURFACE_VERTICES, 0..1);
+        }
+    }
+
+    /// Forget this frame's water, so a frame without `prepare` draws none.
+    pub(crate) fn end_frame(&mut self) {
+        self.draws.clear();
+    }
+}
+
+/// What [`WaterSystem::prepare`] reads of the frame.
+pub(crate) struct WaterInputs<'a> {
+    pub planes: &'a [ReflectivePlane],
+    pub frame: &'a FrameView,
+    /// Plane indices that got a planar pass, in slot order.
+    pub planar: &'a [usize],
+    /// Ripple clock in seconds.
+    pub clock: f32,
+}
+
+/// A uniform buffer for `capacity` surfaces `stride` bytes apart.
+fn surface_buffer(device: &wgpu::Device, stride: u64, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("water-surface-buffer"),
+        size: stride * capacity as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 #[cfg(test)]

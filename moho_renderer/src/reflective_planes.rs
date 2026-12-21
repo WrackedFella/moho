@@ -23,14 +23,17 @@ impl ReflectivePlanes {
 
     /// Move the ripple clock on by `dt`; a game that declares water calls it once per frame.
     pub fn advance(&mut self, dt: Duration) {
-        let _ = dt;
+        let period = Duration::from_secs_f32(RIPPLE_PERIOD);
+        let wrapped = (self.clock + dt).as_nanos() % period.as_nanos();
+        self.clock = Duration::from_nanos(
+            u64::try_from(wrapped).expect("a wrapped clock is under 256 s, which fits in u64 ns"),
+        );
     }
 
     /// The ripple clock in seconds, wrapped to `0..`[`RIPPLE_PERIOD`].
     #[must_use]
     pub fn ripple_clock(&self) -> f32 {
-        let _ = self.clock;
-        0.0
+        self.clock.as_secs_f32()
     }
 
     /// Add or replace the plane under `id`.
