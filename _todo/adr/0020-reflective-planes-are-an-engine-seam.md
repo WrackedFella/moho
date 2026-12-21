@@ -1,6 +1,6 @@
 # 0020 — Reflective planes are an engine seam
 
-**Status:** Accepted (Justin, 2026-11-30; extends [0010](0010-world-geometry-is-a-mesh-contract.md) and [0012](0012-engine-crate-map-for-m2.md))
+**Status:** Accepted (Justin, 2026-11-30; extends [0010](0010-world-geometry-is-a-mesh-contract.md) and [0012](0012-engine-crate-map-for-m2.md)); amended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md): reflection passes skip scatter
 
 ## Context
 

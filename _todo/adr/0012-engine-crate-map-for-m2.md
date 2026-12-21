@@ -1,6 +1,6 @@
 # 0012 — Engine capabilities land as modules first; the crate map for M1–M2
 
-**Status:** Accepted (2026-10-08)
+**Status:** Accepted (2026-10-08); extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (seam 13, scatter rules)
 
 ## Context
 
