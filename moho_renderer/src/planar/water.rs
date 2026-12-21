@@ -133,7 +133,7 @@ pub(crate) struct WaterSystem {
     /// Bytes between two surfaces in `surfaces`, a multiple of the offset alignment.
     stride: u64,
     capacity: usize,
-    /// One group per planar slot, then one for the sky, which binds slot 0's texture unused.
+    /// One group per planar slot; a sky draw uses slot 0's, whose texture the shader ignores.
     groups: Vec<wgpu::BindGroup>,
     draws: Vec<WaterDraw>,
     staging: Vec<u8>,
@@ -311,9 +311,7 @@ impl WaterSystem {
                 ],
             })
         };
-        let mut groups: Vec<wgpu::BindGroup> = reflections.iter().map(|r| group(r)).collect();
-        groups.push(group(reflections[0]));
-        self.groups = groups;
+        self.groups = reflections.iter().map(|r| group(r)).collect();
     }
 
     /// Pick this frame's water from `planes`, `planar` being the plane indices that got a
@@ -419,7 +417,7 @@ impl WaterSystem {
         rpass.set_pipeline(&self.pipeline);
         rpass.set_bind_group(0, camera_bind_group, &[]);
         for (index, draw) in self.draws.iter().enumerate() {
-            let group = &self.groups[draw.slot.unwrap_or(MAX_PLANAR_PASSES)];
+            let group = &self.groups[draw.slot.unwrap_or(0)];
             rpass.set_bind_group(1, group, &[(index as u64 * self.stride) as u32]);
             rpass.draw(0..SURFACE_VERTICES, 0..1);
         }
