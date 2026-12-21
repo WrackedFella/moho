@@ -116,6 +116,8 @@ impl SearchlightGame {
         }
         // The platform drops held keys' releases and the grab across a mode change.
         self.input.release_all();
+        // The latch a release clears is not a press: its edge must not reach the next command.
+        self.input.discard_edges();
         self.input.reset_look();
         if !self.input_captured() {
             self.stage.capture_cursor();

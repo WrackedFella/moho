@@ -1,5 +1,6 @@
 //! The low-ready key's request and the fire and aim levels the game puts on each command.
 
+use moho_app::GameClock;
 use moho_input::bindings::ActionMode;
 use moho_input::key::MouseButton;
 use searchlight_rules::CarryRequest;
@@ -150,4 +151,51 @@ fn the_new_fields_change_no_sim_state_until_the_sim_reads_them() {
     let with = shown_after(&with_new_fields);
 
     assert_eq!(without, with);
+}
+
+#[test]
+fn in_hold_mode_a_tap_inside_one_tick_ends_raised() {
+    let mut game = game_with_low_ready(ActionMode::Hold);
+
+    b(&mut game, true);
+    b(&mut game, false);
+    let tapped = game.command().low_ready;
+    let after = game.command().low_ready;
+
+    assert_eq!(tapped, Some(CarryRequest::Raise));
+    assert_eq!(after, None);
+}
+
+/// A toggle-mode game whose rifle was lowered by one press of B.
+fn lowered_by_a_toggle_press() -> SearchlightGame {
+    let mut game = game_with_low_ready(ActionMode::Toggle);
+    b(&mut game, true);
+    assert_eq!(game.command().low_ready, Some(CarryRequest::Toggle));
+    b(&mut game, false);
+    assert_eq!(game.command().low_ready, None);
+    game
+}
+
+#[test]
+fn in_toggle_mode_losing_focus_sends_no_request() {
+    let mut game = lowered_by_a_toggle_press();
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+
+    game.event(&mut ctx, Event::Window(WindowEvent::Focused(false)));
+    let next = game.command().low_ready;
+    let after = game.command().low_ready;
+
+    assert_eq!([next, after], [None, None]);
+}
+
+#[test]
+fn in_toggle_mode_a_window_mode_change_sends_no_request() {
+    let mut game = lowered_by_a_toggle_press();
+
+    game.window_mode_applied(WindowMode::Borderless);
+    let next = game.command().low_ready;
+    let after = game.command().low_ready;
+
+    assert_eq!([next, after], [None, None]);
 }

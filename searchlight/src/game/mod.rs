@@ -499,8 +499,9 @@ fn low_ready_request(
         ActionMode::Toggle => {
             (frame.pressed(action) || frame.released(action)).then_some(CarryRequest::Toggle)
         }
-        ActionMode::Hold if frame.pressed(action) => Some(CarryRequest::Lower),
-        ActionMode::Hold => frame.released(action).then_some(CarryRequest::Raise),
+        // A tap inside one tick is both edges; the key is up at the tick's end.
+        ActionMode::Hold if frame.released(action) => Some(CarryRequest::Raise),
+        ActionMode::Hold => frame.pressed(action).then_some(CarryRequest::Lower),
     }
 }
 
@@ -630,6 +631,11 @@ impl Game for SearchlightGame {
                     && self.screen == Screen::Playing
                 {
                     handle_window_event(&mut self.input, &event);
+                    if matches!(event, WindowEvent::Focused(false)) {
+                        // The latch a release clears is not a press: its edge must not reach
+                        // the next command.
+                        self.input.discard_edges();
+                    }
                 }
             }
             Event::Device(event) => {
