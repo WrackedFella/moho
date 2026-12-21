@@ -14,6 +14,7 @@ mod mesh;
 mod model;
 pub mod nav;
 mod rig;
+mod scatter;
 mod socket;
 
 use std::borrow::Cow;
@@ -34,6 +35,10 @@ use moho_render_api::WorldMesh;
 pub use nav::{
     AgentProfile, CellCost, CellMesh, CellMeshError, CostMultiplier, CostMultiplierError,
     NavBuildError, NavCell, NavMesh,
+};
+pub use scatter::{
+    CellCoord, Interaction, MAX_DENSITY, PieceSet, SCATTER_CELL_METRES, ScatterField,
+    ScatterInstance, ScatterPiece, ScatterRule, ScatterRuleError, ScatterSurface,
 };
 pub use socket::{Assembly, Posed, Released, SocketError};
 

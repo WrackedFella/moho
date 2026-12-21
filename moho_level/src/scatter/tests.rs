@@ -1,0 +1,841 @@
+use super::*;
+use crate::{Level, LevelMarker, LevelMesh};
+use glam::{Quat, Vec3};
+use moho_core::content::{ContentError, ContentRoots, Definitions, load_kind};
+use moho_physics::{HitTag, PhysicsWorld, RayQuery};
+use moho_render_api::{WorldMesh, WorldMeshId};
+use proptest::prelude::*;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+const GRASS_Y: f32 = 0.0;
+const STONE_Y: f32 = 0.5;
+
+/// A flat quad whose corner is `origin`, `width` along +X and `depth` along +Z.
+fn flat_quad(origin: Vec3, width: f32, depth: f32) -> WorldMesh {
+    let corners = [
+        [origin.x, origin.y, origin.z],
+        [origin.x + width, origin.y, origin.z],
+        [origin.x + width, origin.y, origin.z + depth],
+        [origin.x, origin.y, origin.z + depth],
+    ];
+    mesh_of(corners.to_vec(), vec![0, 2, 1, 0, 3, 2])
+}
+
+fn mesh_of(positions: Vec<[f32; 3]>, indices: Vec<u32>) -> WorldMesh {
+    let n = positions.len();
+    WorldMesh::new(
+        positions,
+        vec![[0.0, 1.0, 0.0]; n],
+        vec![1.0; n],
+        vec![[1.0; 3]; n],
+        vec![1.0; n],
+        vec![0; n],
+        indices,
+    )
+    .expect("fixture mesh is well formed")
+}
+
+/// A 20 m x 20 m grass quad beside a 20 m x 20 m stone quad; both straddle cell borders.
+struct Fixture {
+    grass: WorldMesh,
+    stone: WorldMesh,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self {
+            grass: flat_quad(Vec3::new(-8.0, GRASS_Y, -8.0), 20.0, 20.0),
+            stone: flat_quad(Vec3::new(12.0, STONE_Y, -8.0), 20.0, 20.0),
+        }
+    }
+
+    fn surfaces(&self) -> Vec<ScatterSurface<'_>> {
+        vec![
+            ScatterSurface {
+                key: 1,
+                mesh: &self.grass,
+                material: "grass",
+            },
+            ScatterSurface {
+                key: 2,
+                mesh: &self.stone,
+                material: "stone",
+            },
+        ]
+    }
+}
+
+fn rule_text(id: &str, material: &str, density: f32, interaction: Option<&str>) -> String {
+    let interaction = interaction
+        .map(|kind| format!("interaction = \"{kind}\"\n"))
+        .unwrap_or_default();
+    format!(
+        "[{id}]\nmaterial = \"{material}\"\ndensity = {density:?}\n\
+         pieces = [{{ model = \"scatter/{id}.glb\" }}]\n{interaction}"
+    )
+}
+
+fn write_root(text: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::write(dir.path().join("scatter.toml"), text).expect("write scatter.toml");
+    dir
+}
+
+fn load_rules_from(root: &Path) -> Result<Definitions<ScatterRule>, ContentError> {
+    let roots = ContentRoots::base(root).expect("root exists");
+    load_kind::<ScatterRule>(&roots, "scatter")
+}
+
+fn rules(text: &str) -> Definitions<ScatterRule> {
+    let dir = write_root(text);
+    load_rules_from(dir.path()).expect("rules load")
+}
+
+fn load_error(text: &str) -> ContentError {
+    let dir = write_root(text);
+    load_rules_from(dir.path()).expect_err("rule is refused")
+}
+
+fn meadow(density: f32) -> Definitions<ScatterRule> {
+    rules(&rule_text("meadow", "grass", density, None))
+}
+
+fn field_with_scale(
+    fixture: &Fixture,
+    rules: &Definitions<ScatterRule>,
+    seed: u64,
+    scale: f32,
+) -> ScatterField {
+    ScatterField::new(fixture.surfaces(), rules.iter(), seed, scale)
+}
+
+fn field(fixture: &Fixture, rules: &Definitions<ScatterRule>, seed: u64) -> ScatterField {
+    field_with_scale(fixture, rules, seed, 1.0)
+}
+
+fn instances(sets: &[PieceSet]) -> Vec<ScatterInstance> {
+    sets.iter()
+        .flat_map(|set| set.instances.iter().copied())
+        .collect()
+}
+
+fn count(sets: &[PieceSet]) -> usize {
+    sets.iter().map(|set| set.instances.len()).sum()
+}
+
+fn cell_of(position: Vec3) -> CellCoord {
+    CellCoord {
+        x: (position.x / SCATTER_CELL_METRES).floor() as i32,
+        z: (position.z / SCATTER_CELL_METRES).floor() as i32,
+    }
+}
+
+fn inside_rect(position: Vec3, min: (f32, f32), max: (f32, f32)) -> bool {
+    (min.0..=max.0).contains(&position.x) && (min.1..=max.1).contains(&position.z)
+}
+
+#[test]
+fn pieces_lie_only_on_the_rules_material() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let field = field(&fixture, &rules, 7);
+
+    let placed = instances(&field.place_all());
+
+    assert!(!placed.is_empty(), "grass should receive pieces");
+    for piece in &placed {
+        let p = piece.position;
+        assert!(
+            inside_rect(p, (-8.0, -8.0), (12.0, 12.0)),
+            "piece at {p} is outside the grass quad"
+        );
+        assert!(
+            (p.y - GRASS_Y).abs() < 1e-4,
+            "piece at {p} is off the grass plane"
+        );
+        assert!(
+            !(p.x > 12.0 && p.x <= 32.0 && (-8.0..=12.0).contains(&p.z)),
+            "piece at {p} lies on the stone quad"
+        );
+    }
+}
+
+#[test]
+fn piece_count_is_within_ten_percent_of_density_times_area() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let field = field(&fixture, &rules, 7);
+
+    let placed = count(&field.place_all());
+
+    let expected = 4.0 * 20.0 * 20.0;
+    assert!(
+        (placed as f32 - expected).abs() <= expected * 0.10,
+        "placed {placed}, expected {expected} +/- 10%"
+    );
+}
+
+#[test]
+fn density_scale_multiplies_every_rule() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let field = field_with_scale(&fixture, &rules, 7, 0.5);
+
+    let placed = count(&field.place_all());
+
+    let expected = 2.0 * 20.0 * 20.0;
+    assert!(
+        (placed as f32 - expected).abs() <= expected * 0.10,
+        "placed {placed}, expected {expected} +/- 10%"
+    );
+}
+
+#[test]
+fn same_seed_places_identical_pieces() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let first = field(&fixture, &rules, 7);
+    let second = field(&fixture, &rules, 7);
+
+    let a = first.place_all();
+    let b = second.place_all();
+
+    assert!(count(&a) > 0, "the layout must not be empty");
+    assert_eq!(a, b);
+}
+
+#[test]
+fn different_seed_places_a_different_layout() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+
+    let seven = field(&fixture, &rules, 7).place_all();
+    let eight = field(&fixture, &rules, 8).place_all();
+
+    assert!(count(&seven) > 0 && count(&eight) > 0);
+    assert_ne!(seven, eight);
+}
+
+#[test]
+fn instances_carry_yaw_scale_and_rank_in_range() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let field = field(&fixture, &rules, 7);
+
+    let placed = instances(&field.place_all());
+
+    assert!(!placed.is_empty());
+    for piece in &placed {
+        assert!(
+            (0.0..std::f32::consts::TAU).contains(&piece.yaw),
+            "yaw {}",
+            piece.yaw
+        );
+        assert!(
+            (piece.scale - 1.0).abs() < f32::EPSILON,
+            "scale {}",
+            piece.scale
+        );
+        assert!((0.0..1.0).contains(&piece.rank), "rank {}", piece.rank);
+    }
+    let yaws: Vec<f32> = placed.iter().map(|piece| piece.yaw).collect();
+    let ranks: Vec<f32> = placed.iter().map(|piece| piece.rank).collect();
+    assert!(
+        yaws.iter().any(|&y| y > std::f32::consts::PI),
+        "yaw never exceeds pi"
+    );
+    assert!(
+        yaws.iter().any(|&y| y < std::f32::consts::PI),
+        "yaw never below pi"
+    );
+    assert!(ranks.iter().any(|&r| r > 0.5) && ranks.iter().any(|&r| r < 0.5));
+}
+
+#[test]
+fn place_all_merges_every_cell_per_rule_and_piece() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let field = field(&fixture, &rules, 7);
+
+    let all = field.place_all();
+    let per_cell: usize = field
+        .cells()
+        .map(|cell| count(&field.place_cell(cell)))
+        .sum();
+
+    assert_eq!(all.len(), 1, "one set for the one rule and piece");
+    assert_eq!(all[0].rule, "meadow");
+    assert_eq!(all[0].piece, 0);
+    assert_eq!(all[0].instances.len(), per_cell);
+    assert!(per_cell > 0);
+}
+
+#[test]
+fn adding_a_rule_keeps_the_other_rules_pieces() {
+    let fixture = Fixture::new();
+    let one = meadow(4.0);
+    let both = rules(&format!(
+        "{}{}",
+        rule_text("meadow", "grass", 4.0, None),
+        rule_text("pebbles", "stone", 2.0, None)
+    ));
+
+    let alone = field(&fixture, &one, 7).place_all();
+    let with_second = field(&fixture, &both, 7).place_all();
+
+    let meadow_alone = alone
+        .iter()
+        .find(|set| set.rule == "meadow")
+        .expect("meadow");
+    let meadow_with = with_second
+        .iter()
+        .find(|set| set.rule == "meadow")
+        .expect("meadow");
+    let pebbles = with_second
+        .iter()
+        .find(|set| set.rule == "pebbles")
+        .expect("pebbles are placed");
+    assert_eq!(meadow_alone, meadow_with);
+    assert!(!pebbles.instances.is_empty());
+    assert!(
+        pebbles
+            .instances
+            .iter()
+            .all(|p| (p.position.y - STONE_Y).abs() < 1e-4)
+    );
+}
+
+#[test]
+fn adding_a_surface_keeps_the_other_surfaces_pieces() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let far_grass = flat_quad(Vec3::new(100.0, 3.0, 100.0), 20.0, 20.0);
+    let mut surfaces = fixture.surfaces();
+    surfaces.push(ScatterSurface {
+        key: 3,
+        mesh: &far_grass,
+        material: "grass",
+    });
+
+    let alone = instances(&field(&fixture, &rules, 7).place_all());
+    let extended = instances(&ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all());
+
+    assert!(!alone.is_empty());
+    assert!(extended.len() > alone.len());
+    for piece in &alone {
+        assert!(extended.contains(piece), "{piece:?} moved");
+    }
+}
+
+#[test]
+fn instance_transform_scales_then_yaws_then_translates() {
+    let piece = ScatterInstance {
+        position: Vec3::new(1.0, 2.0, 3.0),
+        yaw: std::f32::consts::FRAC_PI_2,
+        scale: 2.0,
+        rank: 0.0,
+    };
+
+    let moved = piece.transform().transform_point3(Vec3::X);
+
+    let expected = Vec3::new(1.0, 2.0, 3.0)
+        + Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * Vec3::new(2.0, 0.0, 0.0);
+    assert!((moved - expected).length() < 1e-5, "{moved} vs {expected}");
+    assert!(
+        (moved - Vec3::new(1.0, 2.0, 1.0)).length() < 1e-5,
+        "{moved}"
+    );
+}
+
+#[test]
+fn no_rule_places_nothing() {
+    let fixture = Fixture::new();
+    let no_rules = ScatterField::new(fixture.surfaces(), std::iter::empty(), 7, 1.0);
+    let unmatched = rules(&rule_text("sand", "sand", 4.0, None));
+    let no_surface = field(&fixture, &unmatched, 7);
+
+    assert!(no_rules.place_all().is_empty());
+    assert_eq!(no_rules.cells().count(), 0);
+    assert!(no_surface.place_all().is_empty());
+    assert_eq!(no_surface.cells().count(), 0);
+}
+
+#[test]
+fn a_gameplay_rule_places_nothing_at_run_time() {
+    let fixture = Fixture::new();
+    for kind in ["solid", "soft", "loose"] {
+        let rules = rules(&rule_text("boulders", "grass", 4.0, Some(kind)));
+
+        let field = field(&fixture, &rules, 7);
+
+        assert!(field.place_all().is_empty(), "{kind} placed pieces");
+        assert_eq!(
+            field.skipped_rules().collect::<Vec<_>>(),
+            ["boulders"],
+            "{kind} is not reported as skipped"
+        );
+    }
+}
+
+#[test]
+fn a_none_rule_beside_gameplay_rules_is_placed_and_the_others_listed_in_order() {
+    let fixture = Fixture::new();
+    let rules = rules(&format!(
+        "{}{}{}",
+        rule_text("zeta_solid", "grass", 4.0, Some("solid")),
+        rule_text("meadow", "grass", 4.0, Some("none")),
+        rule_text("alpha_loose", "stone", 4.0, Some("loose"))
+    ));
+
+    let field = field(&fixture, &rules, 7);
+
+    let placed = field.place_all();
+    assert_eq!(placed.len(), 1);
+    assert_eq!(placed[0].rule, "meadow");
+    assert!(!placed[0].instances.is_empty());
+    assert_eq!(
+        field.skipped_rules().collect::<Vec<_>>(),
+        ["alpha_loose", "zeta_solid"]
+    );
+}
+
+#[test]
+fn degenerate_and_vertical_triangles_place_nothing() {
+    let zero_area = mesh_of(
+        vec![[0.0, 0.0, 0.0], [5.0, 0.0, 0.0], [10.0, 0.0, 0.0]],
+        vec![0, 1, 2],
+    );
+    let not_finite = mesh_of(
+        vec![[0.0, 0.0, 0.0], [f32::NAN, 0.0, 5.0], [5.0, 0.0, 0.0]],
+        vec![0, 1, 2],
+    );
+    let infinite = mesh_of(
+        vec![[0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 5.0], [5.0, 0.0, 0.0]],
+        vec![0, 1, 2],
+    );
+    let wall = mesh_of(
+        vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.0]],
+        vec![0, 1, 2],
+    );
+    let nearly_vertical = mesh_of(
+        vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.087]],
+        vec![0, 1, 2],
+    );
+    let good = flat_quad(Vec3::new(0.0, 0.0, 0.0), 10.0, 10.0);
+    let rules = rules(&format!(
+        "{}{}",
+        rule_text("meadow", "grass", 4.0, None),
+        rule_text("turf", "turf", 4.0, None)
+    ));
+    let bad = [zero_area, not_finite, infinite, wall, nearly_vertical];
+    let mut surfaces: Vec<_> = bad
+        .iter()
+        .enumerate()
+        .map(|(key, mesh)| ScatterSurface {
+            key: key as u32,
+            mesh,
+            material: "grass",
+        })
+        .collect();
+    surfaces.push(ScatterSurface {
+        key: 99,
+        mesh: &good,
+        material: "turf",
+    });
+
+    let placed = ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all();
+
+    assert!(
+        placed
+            .iter()
+            .all(|set| set.rule != "meadow" || set.instances.is_empty()),
+        "degenerate input placed pieces"
+    );
+    let turf = placed.iter().find(|set| set.rule == "turf").expect("turf");
+    assert!(
+        !turf.instances.is_empty(),
+        "a bad neighbour stopped good triangles"
+    );
+}
+
+#[test]
+fn cells_are_ascending_and_only_where_the_rules_material_lies() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let field = field(&fixture, &rules, 7);
+
+    let cells: Vec<CellCoord> = field.cells().collect();
+
+    let expected = vec![
+        CellCoord { x: -1, z: -1 },
+        CellCoord { x: -1, z: 0 },
+        CellCoord { x: 0, z: -1 },
+        CellCoord { x: 0, z: 0 },
+    ];
+    assert_eq!(cells, expected);
+}
+
+#[test]
+fn cell_bounds_cover_the_cells_pieces_and_are_none_elsewhere() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let field = field(&fixture, &rules, 7);
+
+    for cell in field.cells() {
+        let (min, max) = field.cell_bounds(cell).expect("cell has surfaces");
+        for piece in instances(&field.place_cell(cell)) {
+            let p = piece.position;
+            assert!(
+                p.cmpge(min - Vec3::splat(1e-4)).all() && p.cmple(max + Vec3::splat(1e-4)).all(),
+                "{p} outside {min}..{max} of {cell:?}"
+            );
+        }
+    }
+    assert_eq!(field.cell_bounds(CellCoord { x: 5, z: 5 }), None);
+    assert!(field.place_cell(CellCoord { x: 5, z: 5 }).is_empty());
+}
+
+proptest! {
+    #[test]
+    fn proptest_place_cell_is_the_same_alone_or_after_others(
+        others in prop::collection::vec(any::<prop::sample::Index>(), 0..8),
+        target in any::<prop::sample::Index>(),
+        seed in any::<u64>(),
+    ) {
+        let fixture = Fixture::new();
+        let rules = meadow(4.0);
+        let shared = field(&fixture, &rules, seed);
+        let cells: Vec<CellCoord> = shared.cells().collect();
+        prop_assert!(!cells.is_empty());
+        let wanted = cells[target.index(cells.len())];
+
+        for other in &others {
+            shared.place_cell(cells[other.index(cells.len())]);
+        }
+        let after_others = shared.place_cell(wanted);
+        let alone = field(&fixture, &rules, seed).place_cell(wanted);
+
+        prop_assert_eq!(after_others, alone);
+    }
+
+    #[test]
+    fn proptest_every_piece_of_a_cell_lies_in_that_cell(
+        seed in any::<u64>(),
+        ox in -60.0f32..60.0,
+        oz in -60.0f32..60.0,
+        width in 5.0f32..45.0,
+        depth in 5.0f32..45.0,
+    ) {
+        let quad = flat_quad(Vec3::new(ox, 1.0, oz), width, depth);
+        let rules = meadow(4.0);
+        let surfaces = vec![ScatterSurface { key: 1, mesh: &quad, material: "grass" }];
+        let field = ScatterField::new(surfaces, rules.iter(), seed, 1.0);
+
+        for cell in field.cells() {
+            for piece in instances(&field.place_cell(cell)) {
+                prop_assert_eq!(cell_of(piece.position), cell, "{:?}", piece);
+            }
+        }
+    }
+
+    #[test]
+    fn proptest_count_over_a_quad_tracks_area_wherever_it_sits(
+        seed in any::<u64>(),
+        ox in -60.0f32..60.0,
+        oz in -60.0f32..60.0,
+        width in 5.0f32..45.0,
+        depth in 5.0f32..45.0,
+    ) {
+        let quad = flat_quad(Vec3::new(ox, 0.0, oz), width, depth);
+        let rules = meadow(4.0);
+        let surfaces = vec![ScatterSurface { key: 1, mesh: &quad, material: "grass" }];
+        let field = ScatterField::new(surfaces, rules.iter(), seed, 1.0);
+
+        let placed = count(&field.place_all()) as f32;
+
+        let expected = 4.0 * width * depth;
+        prop_assert!(
+            (placed - expected).abs() <= 4.0 * expected.sqrt() + 1.0,
+            "placed {placed}, expected {expected}"
+        );
+    }
+}
+
+fn world_of(meshes: &[(&WorldMesh, u32)]) -> PhysicsWorld {
+    let mut world = PhysicsWorld::new();
+    for (id, (mesh, tag)) in meshes.iter().enumerate() {
+        world.set_world_mesh(WorldMeshId(id as u64), mesh, HitTag(*tag));
+    }
+    world.step(1.0 / 60.0);
+    world
+}
+
+fn down_from(world: &PhysicsWorld, origin: Vec3) -> Option<moho_physics::RayHit> {
+    world.cast_ray(&RayQuery {
+        origin,
+        direction: Vec3::NEG_Y,
+        max_distance: 10.0,
+        ignore: None,
+    })
+}
+
+#[test]
+fn a_ray_through_a_piece_hits_the_surface_below() {
+    let fixture = Fixture::new();
+    let world = world_of(&[(&fixture.grass, 1), (&fixture.stone, 2)]);
+    let bare = down_from(&world, Vec3::new(0.0, 2.0, 0.0)).expect("grass is hit with no rule");
+    assert_eq!(bare.tag, HitTag(1));
+    assert!((bare.point.y - GRASS_Y).abs() < 1e-3);
+    let rules = meadow(4.0);
+    let placed = instances(&field(&fixture, &rules, 7).place_all());
+    assert!(!placed.is_empty());
+
+    for piece in placed.iter().step_by(20) {
+        let hit = down_from(&world, piece.position + Vec3::new(0.0, 2.0, 0.0))
+            .expect("ray reaches the surface");
+
+        assert_eq!(hit.tag, HitTag(1), "piece at {}", piece.position);
+        assert!((hit.point.y - piece.position.y).abs() < 1e-3);
+        assert!((hit.distance - 2.0).abs() < 1e-3);
+    }
+}
+
+#[test]
+fn placement_leaves_the_level_unchanged() {
+    let fixture = Fixture::new();
+    let level = Level {
+        meshes: vec![
+            LevelMesh {
+                mesh: fixture.grass.clone(),
+                material: Some("grass".to_owned()),
+            },
+            LevelMesh {
+                mesh: fixture.stone.clone(),
+                material: Some("stone".to_owned()),
+            },
+        ],
+        markers: vec![LevelMarker {
+            name: "spawn".to_owned(),
+            position: Vec3::new(1.0, 0.0, 2.0),
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+            properties: BTreeMap::new(),
+        }],
+    };
+    let positions_before: Vec<Vec<[f32; 3]>> = level
+        .meshes
+        .iter()
+        .map(|m| m.mesh.positions().to_vec())
+        .collect();
+    let indices_before: Vec<Vec<u32>> = level
+        .meshes
+        .iter()
+        .map(|m| m.mesh.indices().to_vec())
+        .collect();
+    let markers_before = level.markers.clone();
+    let rules = meadow(4.0);
+    let surfaces = level
+        .meshes
+        .iter()
+        .enumerate()
+        .map(|(key, m)| ScatterSurface {
+            key: key as u32,
+            mesh: &m.mesh,
+            material: m.material.as_deref().unwrap_or_default(),
+        });
+
+    let placed = ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all();
+
+    assert!(count(&placed) > 0, "scatter was placed");
+    let positions_after: Vec<Vec<[f32; 3]>> = level
+        .meshes
+        .iter()
+        .map(|m| m.mesh.positions().to_vec())
+        .collect();
+    let indices_after: Vec<Vec<u32>> = level
+        .meshes
+        .iter()
+        .map(|m| m.mesh.indices().to_vec())
+        .collect();
+    assert_eq!(positions_before, positions_after);
+    assert_eq!(indices_before, indices_after);
+    assert_eq!(markers_before, level.markers);
+    assert_eq!(level.meshes.len(), 2);
+}
+
+const MEADOW: &str = "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
+                          pieces = [{ model = \"scatter/grass_clump.glb\" }]\n";
+
+fn reason_of(error: &ContentError) -> (&str, &str) {
+    match error {
+        ContentError::Invalid { id, reason, .. } => (id, reason),
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_rule_reads_from_toml() {
+    let defs = rules(&format!(
+        "{MEADOW}\n[boulders]\nmaterial = \"stone\"\ndensity = 0.5\n\
+             pieces = [{{ model = \"scatter/boulder.glb\" }}]\ninteraction = \"loose\"\n"
+    ));
+
+    let meadow = defs.get("meadow").expect("meadow");
+    let boulders = defs.get("boulders").expect("boulders");
+
+    assert_eq!(meadow.material(), "grass");
+    assert!((meadow.density() - 4.0).abs() < f32::EPSILON);
+    assert_eq!(
+        meadow.pieces(),
+        [ScatterPiece {
+            model: "scatter/grass_clump.glb".to_owned()
+        }]
+    );
+    assert_eq!(meadow.interaction(), Interaction::None);
+    assert_eq!(boulders.material(), "stone");
+    assert!((boulders.density() - 0.5).abs() < f32::EPSILON);
+    assert_eq!(boulders.interaction(), Interaction::Loose);
+}
+
+#[test]
+fn a_rule_reads_every_interaction_name() {
+    for (name, kind) in [
+        ("none", Interaction::None),
+        ("solid", Interaction::Solid),
+        ("soft", Interaction::Soft),
+        ("loose", Interaction::Loose),
+    ] {
+        let defs = rules(&rule_text("thing", "grass", 1.0, Some(name)));
+
+        assert_eq!(defs.get("thing").expect("thing").interaction(), kind);
+    }
+}
+
+#[test]
+fn a_rule_refuses_an_unknown_interaction() {
+    let error = load_error(&rule_text("thing", "grass", 1.0, Some("sticky")));
+
+    let (id, _) = reason_of(&error);
+    assert_eq!(id, "thing");
+}
+
+#[test]
+fn a_rule_refuses_unknown_fields() {
+    let on_rule = load_error(&format!("{MEADOW}colour = \"green\"\n"));
+    let on_piece = load_error(
+        "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
+             pieces = [{ model = \"a.glb\", weight = 2 }]\n",
+    );
+
+    let (rule_id, rule_reason) = reason_of(&on_rule);
+    let (piece_id, piece_reason) = reason_of(&on_piece);
+    assert_eq!(rule_id, "meadow");
+    assert!(rule_reason.contains("colour"), "{rule_reason}");
+    assert_eq!(piece_id, "meadow");
+    assert!(piece_reason.contains("weight"), "{piece_reason}");
+}
+
+#[test]
+fn a_rule_refuses_density_out_of_range() {
+    for density in ["0.0", "-1.0", "nan", "inf", "100.5", "1e30"] {
+        let error = load_error(&format!(
+            "[meadow]\nmaterial = \"grass\"\ndensity = {density}\n\
+                 pieces = [{{ model = \"a.glb\" }}]\n"
+        ));
+
+        let (id, reason) = reason_of(&error);
+        assert_eq!(id, "meadow", "density {density}");
+        assert!(reason.contains("density"), "density {density}: {reason}");
+    }
+}
+
+#[test]
+fn a_rule_accepts_density_up_to_the_maximum() {
+    for density in [0.001, 1.0, MAX_DENSITY] {
+        let defs = rules(&rule_text("meadow", "grass", density, None));
+
+        let read = defs.get("meadow").expect("meadow").density();
+
+        assert!((read - density).abs() < f32::EPSILON, "density {density}");
+    }
+}
+
+#[test]
+fn a_rule_refuses_zero_or_several_pieces() {
+    let none = load_error("[meadow]\nmaterial = \"grass\"\ndensity = 4.0\npieces = []\n");
+    let several = load_error(
+        "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
+             pieces = [{ model = \"a.glb\" }, { model = \"b.glb\" }]\n",
+    );
+
+    for error in [&none, &several] {
+        let (id, reason) = reason_of(error);
+        assert_eq!(id, "meadow");
+        assert!(reason.contains("piece"), "{reason}");
+    }
+}
+
+#[test]
+fn a_rule_refuses_a_missing_required_field() {
+    for text in [
+        "[meadow]\ndensity = 4.0\npieces = [{ model = \"a.glb\" }]\n",
+        "[meadow]\nmaterial = \"grass\"\npieces = [{ model = \"a.glb\" }]\n",
+        "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n",
+    ] {
+        let error = load_error(text);
+
+        assert_eq!(reason_of(&error).0, "meadow");
+    }
+}
+
+#[test]
+fn rules_load_through_content_definitions() {
+    let base = write_root(&format!(
+        "{MEADOW}\n{}",
+        rule_text("boulders", "stone", 1.0, Some("solid"))
+    ));
+    let mods = tempfile::tempdir().expect("mods dir");
+    let modded = mods.path().join("denser");
+    std::fs::create_dir(&modded).expect("mod dir");
+    std::fs::write(
+        modded.join("scatter.toml"),
+        rule_text("meadow", "grass", 8.0, None),
+    )
+    .expect("write mod scatter.toml");
+    let roots = ContentRoots::base(base.path())
+        .expect("base")
+        .with_mods(mods.path(), &["denser".to_owned()])
+        .expect("mod root");
+
+    let defs = load_kind::<ScatterRule>(&roots, "scatter").expect("rules load");
+
+    assert_eq!(
+        defs.iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        ["boulders", "meadow"]
+    );
+    assert!((defs.require("meadow").expect("meadow").density() - 8.0).abs() < f32::EPSILON);
+    assert!(matches!(
+        defs.require("absent"),
+        Err(ContentError::MissingId { .. })
+    ));
+}
+
+#[test]
+fn a_bad_density_names_the_file_and_the_rule_id() {
+    let dir = write_root(&format!(
+        "{}{}",
+        rule_text("alpha", "grass", 4.0, None),
+        rule_text("beta_bad", "grass", 0.0, None)
+    ));
+
+    let error = load_rules_from(dir.path()).expect_err("beta_bad is refused");
+
+    match error {
+        ContentError::Invalid { file, id, .. } => {
+            assert_eq!(id, "beta_bad");
+            assert!(file.ends_with("scatter.toml"), "{}", file.display());
+        }
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+}
