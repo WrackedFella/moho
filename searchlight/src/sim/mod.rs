@@ -153,6 +153,8 @@ pub struct SimConfig {
     pub grade_remains: BTreeMap<Grade, Remains>,
     /// What the player's load is priced and resolved from.
     pub carry: CarryConfig,
+    /// How many ticks the rifle takes to lower and to raise.
+    pub rifle_carry: CarryTuning,
 }
 
 impl SimConfig {
@@ -577,6 +579,12 @@ impl SearchlightSim {
         self.stance_input.hold_keys(sprint_held, jump_held);
     }
 
+    /// How the rifle is carried after the last tick.
+    #[must_use]
+    pub fn carry_pose(&self) -> CarryPose {
+        CarryPose::Shouldered
+    }
+
     /// The player's state after the last tick.
     pub fn player(&self) -> CharacterState {
         self.world
@@ -660,6 +668,9 @@ impl SearchlightSim {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod carry_tests;
 
 #[cfg(test)]
 mod adversarial_tests;

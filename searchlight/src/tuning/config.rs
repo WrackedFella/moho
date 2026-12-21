@@ -105,6 +105,10 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         enemy_remains: Remains::default(),
         grade_remains: BTreeMap::new(),
         carry,
+        rifle_carry: CarryTuning {
+            lower_ticks: 0,
+            raise_ticks: 0,
+        },
     }
 }
 

@@ -16,6 +16,15 @@ pub fn load(roots: &ContentRoots) -> Result<PlayerDef, ContentError> {
     sheets.require(PLAYER_ID).cloned()
 }
 
+/// Loads the `carry` table of `player.toml` through `roots`.
+///
+/// # Errors
+///
+/// A [`ContentError`] naming the file and `carry` when the table is missing or malformed.
+pub fn load_carry(_roots: &ContentRoots) -> Result<CarryTuning, ContentError> {
+    todo!("read the carry table of player.toml")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +107,75 @@ cannot_move = 0.9
         let error = load(&roots).expect_err("no sheet, no player");
 
         assert!(error.to_string().contains(PLAYER_ID), "{error}");
+    }
+
+    const CARRY: &str = "
+[carry]
+lower_ticks = 4
+raise_ticks = 6
+";
+
+    #[test]
+    fn a_sheet_with_a_carry_table_loads_both_the_player_and_the_carry() {
+        let (_dir, roots) = roots_with(Some(&format!("{SHEET}{CARRY}")));
+
+        let player = load(&roots).expect("the carry table is not a player");
+        let carry = load_carry(&roots).expect("the carry table loads");
+
+        assert_eq!(player, sheet_player());
+        assert_eq!(
+            carry,
+            CarryTuning {
+                lower_ticks: 4,
+                raise_ticks: 6
+            }
+        );
+    }
+
+    fn sheet_player() -> PlayerDef {
+        PlayerDef {
+            strength: 8.0,
+            carry_capacity_per_strength: 2.5,
+            movement_speed: 1.2,
+            stamina_pool: 7.0,
+            recovery_per_second: 1.4,
+            restart_fraction: 0.3,
+            slowed_scale: 0.55,
+            thresholds: LoadThresholds {
+                slowed: 0.5,
+                no_sprint: 0.7,
+                cannot_move: 0.9,
+            },
+        }
+    }
+
+    #[test]
+    fn a_carry_table_with_an_unknown_key_is_refused_naming_it() {
+        let carry = CARRY.replace("raise_ticks = 6", "raise_ticks = 6\nbogus = 1");
+        let (_dir, roots) = roots_with(Some(&format!("{SHEET}{carry}")));
+
+        let error = load_carry(&roots).expect_err("an unknown key is refused");
+
+        assert!(error.to_string().contains("bogus"), "{error}");
+    }
+
+    #[test]
+    fn a_carry_table_missing_a_tick_count_is_refused_naming_it() {
+        let carry = CARRY.replace("raise_ticks = 6", "");
+        let (_dir, roots) = roots_with(Some(&format!("{SHEET}{carry}")));
+
+        let error = load_carry(&roots).expect_err("a missing count is refused");
+
+        assert!(error.to_string().contains("raise_ticks"), "{error}");
+    }
+
+    #[test]
+    fn a_player_file_with_no_carry_table_is_an_error_naming_it() {
+        let (_dir, roots) = roots_with(Some(SHEET));
+
+        let error = load_carry(&roots).expect_err("no carry table, no carry");
+
+        assert!(error.to_string().contains("carry"), "{error}");
     }
 
     #[test]
