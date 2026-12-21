@@ -573,6 +573,85 @@ impl PhysicsWorld {
     }
 }
 
+/// Half the side of the arena floor, metres.
+#[cfg(any(test, feature = "test-support"))]
+const ARENA_HALF: f32 = 2.0;
+
+/// Thickness of the arena floor and walls, metres.
+#[cfg(any(test, feature = "test-support"))]
+const ARENA_WALL: f32 = 0.2;
+
+/// Height of the arena walls above the floor, metres.
+#[cfg(any(test, feature = "test-support"))]
+const ARENA_WALL_HEIGHT: f32 = 1.0;
+
+/// The arena's floor slab and four wall slabs as one closed-box mesh, floor top at y = 0.
+#[cfg(any(test, feature = "test-support"))]
+fn arena_mesh() -> moho_render_api::WorldMesh {
+    const HALF: f32 = ARENA_HALF;
+    const WALL: f32 = ARENA_WALL;
+    const WALL_HEIGHT: f32 = ARENA_WALL_HEIGHT;
+    let slabs = [
+        ([-HALF, -WALL, -HALF], [HALF, 0.0, HALF]),
+        (
+            [-HALF - WALL, -WALL, -HALF - WALL],
+            [-HALF, WALL_HEIGHT, HALF + WALL],
+        ),
+        (
+            [HALF, -WALL, -HALF - WALL],
+            [HALF + WALL, WALL_HEIGHT, HALF + WALL],
+        ),
+        ([-HALF, -WALL, -HALF - WALL], [HALF, WALL_HEIGHT, -HALF]),
+        ([-HALF, -WALL, HALF], [HALF, WALL_HEIGHT, HALF + WALL]),
+    ];
+    let mut verts: Vec<[f32; 3]> = Vec::new();
+    let mut idxs: Vec<u32> = Vec::new();
+    for ([x0, y0, z0], [x1, y1, z1]) in slabs {
+        let base = u32::try_from(verts.len()).expect("five boxes are far below u32::MAX");
+        verts.extend([
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y1, z0],
+            [x0, y1, z0],
+            [x0, y0, z1],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x0, y1, z1],
+        ]);
+        let faces: [u32; 36] = [
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6,
+            5, 0, 1, 5, 0, 5, 4,
+        ];
+        idxs.extend(faces.iter().map(|face| base + face));
+    }
+    let count = verts.len();
+    moho_render_api::WorldMesh::new(
+        verts,
+        vec![[0.0, 1.0, 0.0]; count],
+        vec![1.0; count],
+        vec![[0.0; 3]; count],
+        vec![1.0; count],
+        vec![0; count],
+        idxs,
+    )
+    .expect("the arena boxes are a valid mesh")
+}
+
+/// Xorshift32, so the arena is the same on every machine.
+#[cfg(any(test, feature = "test-support"))]
+struct ArenaDice(u32);
+
+#[cfg(any(test, feature = "test-support"))]
+impl ArenaDice {
+    /// In `[0, 1]`.
+    fn unit(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        self.0 as f32 / u32::MAX as f32
+    }
+}
+
 /// The shared arena of the sleep proof and the `loose_arena` benchmark (ADR-0038).
 #[cfg(any(test, feature = "test-support"))]
 impl PhysicsWorld {
@@ -583,9 +662,6 @@ impl PhysicsWorld {
     /// spins in layers 0.15 m apart, and have angular damping 2. The same call builds the same
     /// arena on every machine.
     pub fn loose_arena(objects: usize) -> (PhysicsWorld, Vec<LooseId>) {
-        const HALF: f32 = 2.0;
-        const WALL: f32 = 0.2;
-        const WALL_HEIGHT: f32 = 1.0;
         const LAYER: f32 = 0.15;
         const PER_LAYER: usize = 10;
         const INSET: f32 = 0.3;
@@ -605,78 +681,35 @@ impl PhysicsWorld {
         ];
 
         let mut world = PhysicsWorld::new();
-        let slabs = [
-            ([-HALF, -WALL, -HALF], [HALF, 0.0, HALF]),
-            (
-                [-HALF - WALL, -WALL, -HALF - WALL],
-                [-HALF, WALL_HEIGHT, HALF + WALL],
-            ),
-            (
-                [HALF, -WALL, -HALF - WALL],
-                [HALF + WALL, WALL_HEIGHT, HALF + WALL],
-            ),
-            ([-HALF, -WALL, -HALF - WALL], [HALF, WALL_HEIGHT, -HALF]),
-            ([-HALF, -WALL, HALF], [HALF, WALL_HEIGHT, HALF + WALL]),
-        ];
-        let mut verts: Vec<[f32; 3]> = Vec::new();
-        let mut idxs: Vec<u32> = Vec::new();
-        for ([x0, y0, z0], [x1, y1, z1]) in slabs {
-            let base = u32::try_from(verts.len()).expect("five boxes are far below u32::MAX");
-            verts.extend([
-                [x0, y0, z0],
-                [x1, y0, z0],
-                [x1, y1, z0],
-                [x0, y1, z0],
-                [x0, y0, z1],
-                [x1, y0, z1],
-                [x1, y1, z1],
-                [x0, y1, z1],
-            ]);
-            let faces: [u32; 36] = [
-                0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1,
-                6, 5, 0, 1, 5, 0, 5, 4,
-            ];
-            idxs.extend(faces.iter().map(|face| base + face));
-        }
-        let count = verts.len();
-        let arena = moho_render_api::WorldMesh::new(
-            verts,
-            vec![[0.0, 1.0, 0.0]; count],
-            vec![1.0; count],
-            vec![[0.0; 3]; count],
-            vec![1.0; count],
-            vec![0; count],
-            idxs,
-        )
-        .expect("the arena boxes are a valid mesh");
-        world.set_world_mesh(moho_render_api::WorldMeshId(0), &arena, super::HitTag(1));
+        world.set_world_mesh(
+            moho_render_api::WorldMeshId(0),
+            &arena_mesh(),
+            super::HitTag(1),
+        );
 
-        // Xorshift32, so the arena is the same on every machine.
-        let mut state: u32 = 0x9E37_79B9;
-        let mut unit = move || {
-            state ^= state << 13;
-            state ^= state >> 17;
-            state ^= state << 5;
-            state as f32 / u32::MAX as f32
-        };
-        let span = HALF - INSET;
+        let mut dice = ArenaDice(0x9E37_79B9);
+        let span = ARENA_HALF - INSET;
         let mut ids = Vec::with_capacity(objects);
         for i in 0..objects {
             let layer = (i / PER_LAYER) as f32;
             let rotation = Quat::from_euler(
                 glam::EulerRot::XYZ,
-                unit() * 6.0,
-                unit() * 6.0,
-                unit() * 6.0,
+                dice.unit() * 6.0,
+                dice.unit() * 6.0,
+                dice.unit() * 6.0,
             );
             let spawn = LooseSpawn {
                 position: Vec3::new(
-                    (unit() * 2.0 - 1.0) * span,
+                    (dice.unit() * 2.0 - 1.0) * span,
                     0.3 + layer * LAYER,
-                    (unit() * 2.0 - 1.0) * span,
+                    (dice.unit() * 2.0 - 1.0) * span,
                 ),
                 rotation,
-                angular_velocity: Vec3::new(unit() - 0.5, unit() - 0.5, unit() - 0.5) * 6.0,
+                angular_velocity: Vec3::new(
+                    dice.unit() - 0.5,
+                    dice.unit() - 0.5,
+                    dice.unit() - 0.5,
+                ) * 6.0,
                 angular_damping: 2.0,
                 ..LooseSpawn::new(SHAPES[i % SHAPES.len()], 0.2)
             };
