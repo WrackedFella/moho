@@ -80,6 +80,8 @@ mod tracers;
 mod window;
 
 #[cfg(test)]
+mod low_ready_key_tests;
+#[cfg(test)]
 mod read_checks;
 #[cfg(test)]
 mod staging_tests;
