@@ -21,6 +21,11 @@ pub(crate) fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if length > 1e-12 { v / length } else { fallback }
 }
 
+/// Stub: the unit direction of `v`, or `None` for zero or non-finite `v`.
+pub(crate) fn direction(_v: Vec3) -> Option<Vec3> {
+    None
+}
+
 /// Mark in `mask` the node `root` and every node below it. Parents precede children in walk
 /// order, so one pass finds them all.
 pub(crate) fn mark_subtree(model: &Model, root: usize, mask: &mut [bool]) {
@@ -151,8 +156,62 @@ pub(crate) fn reach(
 #[cfg(test)]
 mod tests {
     use glam::Vec3;
+    use proptest::prelude::*;
 
-    use super::{ARM, bend_pole};
+    use super::{ARM, bend_pole, direction, unit};
+
+    proptest! {
+        #[test]
+        fn direction_equals_unit_bit_for_bit_where_unit_works(
+            axes in prop::array::uniform3(-1.0_f32..=1.0).prop_map(Vec3::from),
+            exponent in -12.0_f32..18.0,
+            fallback in prop::array::uniform3(-1.0_f32..1.0).prop_map(Vec3::from),
+        ) {
+            let v = axes * 10_f32.powf(exponent);
+            prop_assume!(v.length() > 1e-12 && v.length() < 1e18);
+
+            let got = direction(v);
+
+            let want = unit(v, fallback);
+            prop_assert_eq!(got.map(|g| g.to_array()), Some(want.to_array()));
+        }
+    }
+
+    #[test]
+    fn direction_of_zero_or_non_finite_is_none() {
+        let bad = [
+            Vec3::ZERO,
+            Vec3::new(f32::NAN, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, f32::NAN),
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Vec3::new(1.0, f32::NEG_INFINITY, 0.0),
+            Vec3::new(f32::INFINITY, f32::NAN, 1.0),
+        ];
+
+        for v in bad {
+            assert_eq!(direction(v), None, "{v}");
+        }
+    }
+
+    #[test]
+    fn direction_of_tiny_and_huge_vectors_is_unit() {
+        let along = Vec3::new(0.0, 0.94, 0.34).normalize();
+        let subnormal = f32::from_bits(1);
+        let cases = [
+            (along * 1e-13, along),
+            (along * 1e-30, along),
+            (along * 1e30, along),
+            (Vec3::new(subnormal, 0.0, 0.0), Vec3::X),
+        ];
+
+        for (v, expected) in cases {
+            let got = direction(v);
+
+            let got = got.unwrap_or_else(|| panic!("no direction for {v}"));
+            assert!((got.length() - 1.0).abs() <= 1e-5, "{v}: length of {got}");
+            assert!(got.abs_diff_eq(expected, 1e-4), "{v}: {got} != {expected}");
+        }
+    }
 
     fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
         assert!(

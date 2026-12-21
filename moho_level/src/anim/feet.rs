@@ -345,6 +345,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn any_finite_non_zero_up_orients_the_sole_along_it() {
+        let (model, clip) = rig();
+        let slope = 20_f32.to_radians();
+        let normal = Vec3::new(0.0, slope.cos(), slope.sin());
+
+        for scale in [1.0_f32, 1e-13, 1e-30, 1e30] {
+            let target = FootTarget {
+                point: origin(&clip, LEFT.sole),
+                up: normal * scale,
+            };
+
+            let planted = plant(&model, clip.clone(), &feet(), [Some(target), None], 1.0);
+
+            let sole_up = Vec3::from(planted.nodes()[LEFT.sole].matrix3.y_axis);
+            assert!(
+                sole_up.abs_diff_eq(normal, 1e-6),
+                "scale {scale}: sole up {sole_up} != {normal}"
+            );
+        }
+    }
+
     /// Two legs whose thigh and calf are both 0.4031 m, so the reach has no inner bound.
     fn equal_rig() -> (Model, Pose) {
         let at = |x: f32, y: f32, z: f32| Affine3A::from_translation(Vec3::new(x, y, z));
