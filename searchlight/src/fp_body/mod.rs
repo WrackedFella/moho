@@ -282,10 +282,10 @@ pub fn frame_pose(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> FramePose {
-    frame_pose_with(model, animator, drawn, held, lean, &Fist::off())
+    frame_pose_with(model, animator, drawn, held, lean, None)
 }
 
-/// [`frame_pose`] with `fist` laid over the hands' fingers.
+/// [`frame_pose`] with `fist`, when there is one, laid over the hands' fingers.
 ///
 /// # Panics
 /// When `model` lacks `pelvis`, `spine_01` or `head`; [`crate::body::check`] refuses such a body.
@@ -296,7 +296,7 @@ pub fn frame_pose_with(
     drawn: &Drawn,
     held: &HeldBodyTuning,
     lean: &LeanTuning,
-    fist: &Fist,
+    fist: Option<&Fist>,
 ) -> FramePose {
     let nodes = drawn_nodes_with(model, animator, drawn, held, lean, fist);
     let standing =
@@ -321,10 +321,10 @@ pub(crate) fn drawn_nodes(
     held: &HeldBodyTuning,
     lean: &LeanTuning,
 ) -> Vec<Affine3A> {
-    drawn_nodes_with(model, animator, drawn, held, lean, &Fist::off())
+    drawn_nodes_with(model, animator, drawn, held, lean, None)
 }
 
-/// [`drawn_nodes`] with `fist` laid over the hands' fingers after the lean.
+/// [`drawn_nodes`] with `fist`, when there is one, laid over the hands' fingers after the lean.
 ///
 /// # Panics
 /// When `model` lacks `pelvis`, `spine_01` or `head`.
@@ -334,7 +334,7 @@ pub(crate) fn drawn_nodes_with(
     drawn: &Drawn,
     held: &HeldBodyTuning,
     lean: &LeanTuning,
-    fist: &Fist,
+    fist: Option<&Fist>,
 ) -> Vec<Affine3A> {
     let mut pitched = animator.clone();
     pitched.set_aim_pitch(body_pitch(drawn.pitch, held));

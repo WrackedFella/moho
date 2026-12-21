@@ -23,9 +23,6 @@ pub struct Fist {
     pub axis: Vec3,
     /// Clips whose own finger motion is kept, on both hands.
     pub trusted: Vec<String>,
-    /// Whether the fist applies at all: true of every loaded fist, even one with no curl, false
-    /// of [`Fist::off`].
-    pub enabled: bool,
 }
 
 /// `fist.toml`'s table as written.
@@ -76,18 +73,6 @@ fn thumb_curl_depths<'de, D: Deserializer<'de>>(from: D) -> Result<[f32; 3], D::
 }
 
 impl Fist {
-    /// The value for "no fist wanted": [`lay_fists`] leaves every node as it is.
-    #[must_use]
-    pub fn off() -> Self {
-        Self {
-            curl: [0.0; 3],
-            thumb_curl: [0.0; 3],
-            axis: Vec3::X,
-            trusted: Vec::new(),
-            enabled: false,
-        }
-    }
-
     /// Loads the `fist` table of `fist.toml` through `roots`.
     ///
     /// # Errors
@@ -101,7 +86,6 @@ impl Fist {
             thumb_curl: def.thumb_curl,
             axis: Vec3::from(def.axis),
             trusted: def.trusted.clone(),
-            enabled: true,
         })
     }
 }
@@ -275,33 +259,35 @@ fn playing_clips<'m>(model: &'m Model, animator: &Animator) -> Vec<&'m str> {
         .collect()
 }
 
-/// `animator`'s pose of `model` with `fist` laid over the hands' fingers: [`lay_fists`] while
-/// the clips it plays run.
-pub(crate) fn posed_nodes(model: &Model, animator: &Animator, fist: &Fist) -> Vec<Affine3A> {
+/// `animator`'s pose of `model` with `fist`, when there is one, laid over the hands' fingers:
+/// [`lay_fists`] while the clips it plays run.
+pub(crate) fn posed_nodes(model: &Model, animator: &Animator, fist: Option<&Fist>) -> Vec<Affine3A> {
     let mut nodes = animator.pose(model).nodes().to_vec();
     lay_fists_for(model, &mut nodes, fist, animator);
     nodes
 }
 
 /// [`lay_fists`] over `nodes`, the nodes of `model` as `animator` poses it, for the clips it plays.
+/// Without a `fist` every node stays as it is.
 pub(crate) fn lay_fists_for(
     model: &Model,
     nodes: &mut [Affine3A],
-    fist: &Fist,
+    fist: Option<&Fist>,
     animator: &Animator,
 ) {
-    lay_fists(model, nodes, fist, &playing_clips(model, animator));
+    if let Some(fist) = fist {
+        lay_fists(model, nodes, fist, &playing_clips(model, animator));
+    }
 }
 
 /// Lays `fist` over `nodes`, the posed nodes of `model`, while the clips named in `playing` run:
 /// both hands' finger bones take the fist pose unless one of those clips is on the trusted list.
-/// [`Fist::off`] and a trusted clip leave every node as it is; a hold point on a finger bone follows
+/// A trusted clip leaves every node as it is; a hold point on a finger bone follows
 /// it rigidly, and the hands' own points never move.
 pub(crate) fn lay_fists(model: &Model, nodes: &mut [Affine3A], fist: &Fist, playing: &[&str]) {
-    if !fist.enabled
-        || playing
-            .iter()
-            .any(|clip| fist.trusted.iter().any(|trusted| trusted == clip))
+    if playing
+        .iter()
+        .any(|clip| fist.trusted.iter().any(|trusted| trusted == clip))
     {
         return;
     }
