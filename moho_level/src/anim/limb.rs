@@ -202,6 +202,11 @@ mod tests {
             (along * 1e-30, along),
             (along * 1e30, along),
             (Vec3::new(subnormal, 0.0, 0.0), Vec3::X),
+            (-along * 1e-30, -along),
+            (-along * 1e30, -along),
+            (Vec3::new(-0.6, 0.0, 0.8) * 1e30, Vec3::new(-0.6, 0.0, 0.8)),
+            (Vec3::new(-0.6, 0.0, 0.8) * 1e-30, Vec3::new(-0.6, 0.0, 0.8)),
+            (Vec3::new(0.0, -1e-30, 0.0), Vec3::NEG_Y),
         ];
 
         for (v, expected) in cases {

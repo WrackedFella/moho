@@ -367,6 +367,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_zero_up_falls_back_to_plus_y_at_full_weight() {
+        let (model, clip) = rig();
+        let target = FootTarget {
+            point: origin(&clip, LEFT.sole),
+            up: Vec3::ZERO,
+        };
+
+        let planted = plant(&model, clip, &feet(), [Some(target), None], 1.0);
+
+        let sole_up = Vec3::from(planted.nodes()[LEFT.sole].matrix3.y_axis);
+        assert!(
+            sole_up.abs_diff_eq(Vec3::Y, 1e-6),
+            "sole up {sole_up} != +Y"
+        );
+    }
+
     /// Two legs whose thigh and calf are both 0.4031 m, so the reach has no inner bound.
     fn equal_rig() -> (Model, Pose) {
         let at = |x: f32, y: f32, z: f32| Affine3A::from_translation(Vec3::new(x, y, z));
