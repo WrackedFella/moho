@@ -1475,6 +1475,215 @@ mod tests {
         assert_eq!(Fraction::saturating(-9.0), Fraction::ZERO);
     }
 
+    #[test]
+    fn infinities_and_negative_zero_are_read_as_their_ends_or_refused() {
+        assert_eq!(Fraction::saturating(f32::INFINITY).get(), 1.0);
+        assert_eq!(Fraction::saturating(f32::NEG_INFINITY).get(), 0.0);
+        assert!(Fraction::new(f32::INFINITY).is_err());
+        assert!(Fraction::new(f32::NEG_INFINITY).is_err());
+        let zero = Fraction::new(-0.0).expect("negative zero is zero");
+        let bar = StatBar {
+            value: zero,
+            ..stat("Damage", 0.0)
+        };
+
+        let paint = lone_bar(bar, &Palette::default());
+
+        assert_eq!(paint.bars.len(), 1);
+        let fill = paint.bars[0].fill.rect;
+        assert!(
+            fill.min.iter().chain(&fill.max).all(|v| v.is_finite()),
+            "{fill:?}"
+        );
+        assert!(
+            width(fill) >= 0.0 && width(fill) < 1e-6,
+            "an empty fill, not a negative one: {fill:?}"
+        );
+    }
+
+    #[test]
+    fn fill_and_spans_stay_inside_the_track_at_every_end() {
+        let spans = [
+            (0.0, 1.0, PaintRole::StatBetter),
+            (0.0, 0.0, PaintRole::StatWorse),
+            (1.0, 1.0, PaintRole::StatBetter),
+            (1.0, 0.0, PaintRole::StatWorse),
+        ];
+
+        for value in [0.0, 0.5, 1.0] {
+            let bar = StatBar {
+                spans: spans
+                    .iter()
+                    .map(|&(from, to, role)| span(from, to, role))
+                    .collect(),
+                ..stat("Damage", value)
+            };
+
+            let paint = lone_bar(bar, &Palette::default());
+
+            assert_eq!(paint.bars.len(), 1, "{value}");
+            let bar = &paint.bars[0];
+            let track = bar.track.rect;
+            assert!(
+                contains(track, bar.fill.rect),
+                "{value}: {:?}",
+                bar.fill.rect
+            );
+            assert!(
+                near(width(bar.fill.rect), value * width(track)),
+                "{value}: {:?}",
+                bar.fill.rect
+            );
+            assert_eq!(bar.spans.len(), 4, "{value}");
+            for drawn in &bar.spans {
+                assert!(contains(track, drawn.rect), "{value}: {:?}", drawn.rect);
+            }
+            assert!(
+                near(width(bar.spans[0].rect), width(track)),
+                "the whole track"
+            );
+            assert!(near(width(bar.spans[1].rect), 0.0));
+            assert!(
+                near(width(bar.spans[3].rect), width(track)),
+                "reversed, the whole track"
+            );
+        }
+    }
+
+    #[test]
+    fn the_panel_holds_the_widest_line_whether_a_text_or_a_bar() {
+        let wide_text = "w".repeat(40);
+        let with_text = Tooltip {
+            parts: vec![text_part(&wide_text), TooltipPart::Bar(stat("HP", 0.5))],
+        };
+        let with_bar = Tooltip {
+            parts: vec![
+                text_part("Hi"),
+                TooltipPart::Bar(StatBar {
+                    text: Some("78 %".to_owned()),
+                    ..stat("Condition", 0.78)
+                }),
+            ],
+        };
+
+        let text_wins = placed(item_at(480.0, 300.0), Side::Right, &[inner(&with_text)]);
+        let bar_wins = placed(item_at(480.0, 300.0), Side::Right, &[inner(&with_bar)]);
+
+        assert_eq!((text_wins.len(), bar_wins.len()), (1, 1));
+        let paint = &text_wins[0];
+        assert!(
+            near(width(paint.panel), 400.0 + 2.0 * GROW),
+            "{:?}",
+            paint.panel
+        );
+        assert!(near(width(paint.bars[0].track.rect), TRACK_WIDTH));
+        let paint = &bar_wins[0];
+        let label = text_rect(text_named(paint, "Condition"));
+        let end = text_rect(text_named(paint, "78 %"));
+        assert!(
+            near(paint.panel.min[0], label.min[0] - GROW),
+            "{:?}",
+            paint.panel
+        );
+        assert!(
+            near(paint.panel.max[0], end.max[0] + GROW),
+            "{:?}",
+            paint.panel
+        );
+        assert!(near(width(paint.bars[0].track.rect), TRACK_WIDTH));
+        assert!(width(paint.panel) > width(paint.bars[0].track.rect) + 90.0 + 40.0);
+    }
+
+    #[test]
+    fn forty_bars_keep_the_top_in_the_window_and_each_track_on_its_own_line() {
+        let labels: Vec<String> = (0..40).map(|at| format!("B{at}")).collect();
+        let tip = Tooltip {
+            parts: labels
+                .iter()
+                .map(|label| TooltipPart::Bar(stat(label, 0.5)))
+                .collect(),
+        };
+
+        let shown = placed(item_at(480.0, 700.0), Side::Right, &[inner(&tip)]);
+
+        assert_eq!(shown.len(), 1);
+        let paint = &shown[0];
+        assert_eq!(paint.bars.len(), 40);
+        assert_eq!(
+            paint.panel.min[1], 0.0,
+            "too tall: it rests on the window's top"
+        );
+        for (at, label) in labels.iter().enumerate() {
+            let line = centre_y(text_named(paint, label));
+            assert!(
+                near(middle(paint.bars[at].track.rect), line),
+                "{label}: {} against {line}",
+                middle(paint.bars[at].track.rect)
+            );
+            assert!(
+                line >= 0.0 && paint.bars[at].track.rect.min[1] >= 0.0,
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bar_after_a_multi_line_text_is_one_pitch_below_its_last_line() {
+        let tip = Tooltip {
+            parts: vec![text_part("a\nb"), TooltipPart::Bar(stat("Damage", 0.5))],
+        };
+
+        let shown = placed(item_at(480.0, 300.0), Side::Right, &[inner(&tip)]);
+
+        assert_eq!(shown.len(), 1);
+        let paint = &shown[0];
+        assert_eq!(paint.bars.len(), 1);
+        assert_eq!(centre_y(text_named(paint, "a")), 300.0);
+        assert_eq!(centre_y(text_named(paint, "b")), 300.0 + PITCH);
+        assert!(near(middle(paint.bars[0].track.rect), 300.0 + 2.0 * PITCH));
+        assert_eq!(centre_y(text_named(paint, "Damage")), 300.0 + 2.0 * PITCH);
+    }
+
+    #[test]
+    fn each_tooltip_of_a_pair_aligns_its_own_tracks() {
+        let own = Tooltip {
+            parts: vec![
+                TooltipPart::Bar(stat("HP", 0.5)),
+                TooltipPart::Bar(stat("Dmg", 0.2)),
+            ],
+        };
+        let other = Tooltip {
+            parts: vec![
+                TooltipPart::Bar(stat("Condition", 0.5)),
+                TooltipPart::Bar(stat("Wt", 0.2)),
+            ],
+        };
+        let tips = [inner(&own), compared("Cap", &other)];
+
+        let shown = placed(item_at(480.0, 300.0), Side::Right, &tips);
+
+        assert_eq!(shown.len(), 2);
+        let columns: Vec<f32> = [(&shown[0], "Dmg"), (&shown[1], "Condition")]
+            .iter()
+            .map(|(paint, widest)| {
+                assert_eq!(paint.bars.len(), 2);
+                let label_x = text_named(paint, widest).offset[0];
+                let starts: Vec<f32> = paint.bars.iter().map(|b| b.track.rect.min[0]).collect();
+                assert!(
+                    near(starts[0], starts[1]),
+                    "one start in a tooltip: {starts:?}"
+                );
+                let column = stub(widest, SETTING_SIZE);
+                assert!(starts[0] >= label_x + column, "{starts:?} from {label_x}");
+                starts[0] - label_x
+            })
+            .collect();
+        assert!(
+            columns[0] < columns[1],
+            "the shorter labels make a narrower column: {columns:?}"
+        );
+    }
+
     proptest! {
         #[test]
         fn a_pair_beside_the_leftmost_or_rightmost_list_stays_inside_and_apart(
