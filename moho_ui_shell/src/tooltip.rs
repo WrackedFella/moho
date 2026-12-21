@@ -341,7 +341,7 @@ impl Line {
                     .iter()
                     .map(|(name, value)| name.width + PART_GAP + value.width)
                     .sum();
-                shown + PAIR_GAP * (pairs.len() - 1) as f32
+                shown + PAIR_GAP * pairs.len().saturating_sub(1) as f32
             }
         }
     }
