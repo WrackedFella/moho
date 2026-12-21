@@ -79,8 +79,9 @@ fn reach_arm(
     weight: f32,
 ) {
     let (wrist, grip) = (at(nodes, arm.hand), at(nodes, arm.grip));
-    let clip_turn = Quat::from_mat3a(&nodes[arm.grip].matrix3);
-    let target_turn = Quat::from_mat3a(&goal.matrix3);
+    // Globals carry their ancestors' scale, which `Quat::from_mat3a` would read as rotation.
+    let (_, clip_turn, _) = nodes[arm.grip].to_scale_rotation_translation();
+    let (_, target_turn, _) = goal.to_scale_rotation_translation();
     let turn = Quat::IDENTITY.slerp(target_turn * clip_turn.inverse(), weight);
     let grip_goal = grip.lerp(Vec3::from(goal.translation), weight);
     let wrist_goal = grip_goal - turn * (grip - wrist);
@@ -320,6 +321,46 @@ mod tests {
         let along = (origin(pose, arm.hand) - shoulder).normalize();
         let elbow = origin(pose, arm.lower) - shoulder;
         elbow - along * elbow.dot(along)
+    }
+
+    #[test]
+    fn a_rig_under_a_scaled_ancestor_reaches_its_target_as_the_unscaled_rig_does() {
+        let (model, clip) = rig();
+        let scale = 0.01;
+        let shrink = Affine3A::from_scale(Vec3::splat(scale));
+        let small = Pose::new(clip.nodes().iter().map(|node| shrink * *node).collect());
+        let in_chest = Vec3::new(-0.3, 0.1, 0.15);
+        let turn = Quat::from_rotation_y(0.7);
+        let target = HandTarget {
+            anchor: CHEST,
+            offset: Affine3A::from_rotation_translation(turn, in_chest),
+        };
+
+        let held = grip(&model, clip.clone(), &arms(), [Some(target), None], 1.0);
+        let held_small = grip(&model, small.clone(), &arms(), [Some(target), None], 1.0);
+
+        let (_, posed, _) = held_small.nodes()[LEFT.grip].to_scale_rotation_translation();
+        assert!(posed.angle_between(turn) <= 1e-3, "grip turned {posed:?}");
+        for (index, (big, little)) in held.nodes().iter().zip(held_small.nodes()).enumerate() {
+            let expected = shrink * *big;
+            assert!(
+                little.abs_diff_eq(expected, 1e-5),
+                "node {index}: {little:?} != {expected:?}"
+            );
+        }
+        for arm in [LEFT.hand, LEFT.grip] {
+            let columns = held_small.nodes()[arm].matrix3;
+            for column in [columns.x_axis, columns.y_axis, columns.z_axis] {
+                assert!(
+                    (column.length() - scale).abs() <= 1e-5,
+                    "node {arm} column {column}"
+                );
+            }
+            assert!(
+                columns.x_axis.dot(columns.y_axis).abs() <= 1e-7,
+                "node {arm} sheared"
+            );
+        }
     }
 
     #[test]
