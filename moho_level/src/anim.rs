@@ -575,7 +575,7 @@ impl Animator {
                 "foot target point and up must be finite, got {target:?}"
             );
             debug_assert!(
-                target.up.length_squared() > 0.0,
+                target.up != Vec3::ZERO,
                 "foot target up must be non-zero, got {target:?}"
             );
         }
