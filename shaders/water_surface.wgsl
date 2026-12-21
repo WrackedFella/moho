@@ -39,7 +39,6 @@ struct SceneView {
     inv_view_proj: mat4x4<f32>,
 }
 
-// Tuning constants, all in one place.
 // Seconds after which the ripple clock wraps; equals `RIPPLE_PERIOD` in Rust.
 const RIPPLE_PERIOD: f32 = 256.0;
 // Screen UV shift per unit of ripple slope when bending the bottom, before the shore fade.
