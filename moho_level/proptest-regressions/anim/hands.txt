@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2cb12d8d67203ade93fa55e08890cd4098e4e962ad54b716d02ca774908868c5 # shrinks to near = [0.0, 0.0, 0.0], turn = Quat(0.0, 0.0, 0.0, 0.99999994)

@@ -116,6 +116,7 @@ impl SearchlightGame {
         }
         // The platform drops held keys' releases and the grab across a mode change.
         self.input.release_all();
+        self.latch_cleared_by_host = true;
         self.input.reset_look();
         if !self.input_captured() {
             self.stage.capture_cursor();

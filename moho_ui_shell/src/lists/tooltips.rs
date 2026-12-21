@@ -681,6 +681,78 @@ mod tests {
         }
 
         #[test]
+        fn a_compared_tooltip_with_bars_sits_beside_the_rows_own() {
+            use crate::tooltip::{BarSpan, Fraction, StatBar, TooltipPart};
+
+            let fraction = |value| Fraction::new(value).expect("a value in 0 to 1");
+            let damage = |label: &str, value| StatBar {
+                label: label.to_owned(),
+                value: fraction(value),
+                spans: vec![BarSpan {
+                    from: fraction(0.2),
+                    to: fraction(0.4),
+                    role: PaintRole::StatBetter,
+                }],
+                text: None,
+            };
+            let own = Tooltip {
+                parts: vec![
+                    TooltipPart::Text("Wrap".to_owned()),
+                    TooltipPart::Bar(damage("Damage", 0.6)),
+                ],
+            };
+            let worn = Compared {
+                caption: "Worn".to_owned(),
+                tooltip: Tooltip {
+                    parts: vec![TooltipPart::Bar(damage("Damage", 0.3))],
+                },
+            };
+            let mut stack = bandage_stack(ListRow {
+                tooltip: Some(own),
+                compared: Some(worn),
+                ..row("Bandage", None, None, 1)
+            });
+
+            stack.hover(on_bandage(), SIZE);
+            let both = shown(&stack);
+
+            assert_eq!(both.len(), 2, "the cell's tooltip and the compared one");
+            assert_eq!(
+                (both[0].bars.len(), both[1].bars.len()),
+                (1, 1),
+                "a bar in each"
+            );
+            assert_eq!(lines(&both[1]), ["Worn", "Damage"], "headed by the caption");
+            assert!(
+                both[0].panel.max[0] <= both[1].panel.min[0],
+                "the pair is too wide for the left of the grid, so the compared tooltip is beyond the cell's own on the right"
+            );
+            let track_y = |paint: &TooltipPaint| {
+                let track = paint.bars[0].track.rect;
+                (track.min[1] + track.max[1]) / 2.0
+            };
+            assert!(
+                (track_y(&both[0]) - track_y(&both[1])).abs() < 1e-3,
+                "the second lines are level: {} and {}",
+                track_y(&both[0]),
+                track_y(&both[1])
+            );
+            for paint in &both {
+                let bar = &paint.bars[0];
+                for rect in [bar.track.rect, bar.fill.rect, bar.spans[0].rect] {
+                    assert!(
+                        paint.panel.min[0] <= rect.min[0]
+                            && rect.max[0] <= paint.panel.max[0]
+                            && paint.panel.min[1] <= rect.min[1]
+                            && rect.max[1] <= paint.panel.max[1],
+                        "{rect:?} is on its own panel {:?}",
+                        paint.panel
+                    );
+                }
+            }
+        }
+
+        #[test]
         fn a_row_with_only_a_compared_tooltip_shows_it_in_the_inner_place() {
             let only_compared = ListRow {
                 compared: versus("Equipped", "Gauze"),

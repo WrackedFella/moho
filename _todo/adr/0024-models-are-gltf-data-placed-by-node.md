@@ -1,6 +1,6 @@
 # 0024 — Models are glTF data the game places node by node
 
-**Status:** Accepted on merge of #651; amended by #654
+**Status:** Accepted on merge of #651; amended by #654; extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (detail levels and impostors)
 
 ## Context
 

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use moho_core::prefs::Prefs;
 use moho_input::action_map::{ActionFrame, ActionMap, source_look_per_count};
-use moho_input::bindings::{ActionBindings, Binding};
+use moho_input::bindings::{ActionBindings, ActionMode, Binding};
 use moho_input::key::{Key, MouseButton};
 use moho_input::{Action, ActionState, LookSettings};
 use moho_physics::CharacterCommand;
@@ -37,6 +37,8 @@ pub enum SearchlightAction {
     Secondary,
     /// Takes the sidearm in hand.
     Sidearm,
+    /// Lowers or raises the rifle.
+    LowReady,
 }
 
 /// The states the prototype's actions act in; one is live at a time.
@@ -77,6 +79,7 @@ impl Action for SearchlightAction {
         SearchlightAction::Primary,
         SearchlightAction::Secondary,
         SearchlightAction::Sidearm,
+        SearchlightAction::LowReady,
     ];
 
     fn states(self) -> &'static [SearchlightState] {
@@ -112,6 +115,7 @@ impl Action for SearchlightAction {
             SearchlightAction::Primary => "primary",
             SearchlightAction::Secondary => "secondary",
             SearchlightAction::Sidearm => "sidearm",
+            SearchlightAction::LowReady => "low_ready",
         }
     }
 
@@ -140,13 +144,16 @@ impl Action for SearchlightAction {
             SearchlightAction::Primary => const { &[Binding::key(Key::Digit1)] },
             SearchlightAction::Secondary => const { &[Binding::key(Key::Digit2)] },
             SearchlightAction::Sidearm => const { &[Binding::key(Key::Digit3)] },
+            SearchlightAction::LowReady => const { &[Binding::key(Key::B)] },
         }
     }
 
     fn toggleable(self) -> bool {
         matches!(
             self,
-            SearchlightAction::LeanLeft | SearchlightAction::LeanRight
+            SearchlightAction::LeanLeft
+                | SearchlightAction::LeanRight
+                | SearchlightAction::LowReady
         )
     }
 }
@@ -181,6 +188,14 @@ pub fn look_from(saved: f32, smoothing: bool, invert_y: bool) -> LookSettings {
     }
 }
 
+/// The mode `action` starts in.
+pub fn default_mode(action: SearchlightAction) -> ActionMode {
+    match action {
+        SearchlightAction::LowReady => ActionMode::Toggle,
+        _ => ActionMode::Hold,
+    }
+}
+
 /// The bindings the `[bindings]` section and the `[action_modes]` section describe, each unusable
 /// line logged as a warning and left at its default.
 pub fn load_bindings(
@@ -190,6 +205,12 @@ pub fn load_bindings(
     let (mut loaded, warnings) = ActionBindings::load(bindings);
     for warning in warnings {
         tracing::warn!(?warning, "bindings");
+    }
+    for &action in SearchlightAction::ALL {
+        let saved = modes.get(action.name()).and_then(|v| ActionMode::parse(v));
+        if saved.is_none() {
+            loaded.set_mode(action, default_mode(action));
+        }
     }
     for warning in loaded.load_modes(modes) {
         tracing::warn!(?warning, "action mode");
@@ -272,6 +293,10 @@ pub struct SearchlightCommand {
     pub inventory: Option<InventoryCommand>,
     /// The weapon slot a key pressed this tick asks to take in hand.
     pub switch: Option<WeaponSlot>,
+    /// The carry request the low-ready key made this tick, after its mode.
+    pub low_ready: Option<CarryRequest>,
+    /// The player holds aim down sights: a level, read every tick.
+    pub aiming: bool,
 }
 
 /// The lean side held this tick: a side pressed this tick wins (right on a same-tick tie),
@@ -349,6 +374,8 @@ impl SearchlightCommand {
             switch: WeaponSlot::ALL
                 .into_iter()
                 .find(|slot| frame.pressed(switch_action(*slot))),
+            low_ready: None,
+            aiming: false,
         }
     }
 }
@@ -996,7 +1023,11 @@ mod tests {
 
         assert_eq!(
             toggleable,
-            [SearchlightAction::LeanLeft, SearchlightAction::LeanRight]
+            [
+                SearchlightAction::LeanLeft,
+                SearchlightAction::LeanRight,
+                SearchlightAction::LowReady
+            ]
         );
     }
 
@@ -1215,7 +1246,7 @@ mod tests {
     const BOTH: &[SearchlightState] = &[SearchlightState::Playing, SearchlightState::Container];
 
     /// The states each action acts in, written out, not read from `states()`.
-    const STATE_TABLE: [(SearchlightAction, &[SearchlightState]); 21] = [
+    const STATE_TABLE: [(SearchlightAction, &[SearchlightState]); 22] = [
         (SearchlightAction::MoveForward, PLAYING),
         (SearchlightAction::MoveBack, PLAYING),
         (SearchlightAction::MoveLeft, PLAYING),
@@ -1237,6 +1268,7 @@ mod tests {
         (SearchlightAction::Primary, PLAYING),
         (SearchlightAction::Secondary, PLAYING),
         (SearchlightAction::Sidearm, PLAYING),
+        (SearchlightAction::LowReady, PLAYING),
     ];
 
     #[test]
@@ -1410,6 +1442,126 @@ mod tests {
                 assert_eq!(moho_input::live_together(a, b), overlap, "{a:?} and {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn low_ready_is_bound_to_b_by_default() {
+        let (bindings, warnings) = ActionBindings::<SearchlightAction>::load(&BTreeMap::new());
+
+        assert_eq!(warnings, vec![]);
+        assert_eq!(SearchlightAction::LowReady.name(), "low_ready");
+        assert_eq!(
+            SearchlightAction::LowReady.default_bindings(),
+            [Binding::key(Key::B)]
+        );
+        assert_eq!(
+            bindings.get(SearchlightAction::LowReady),
+            [Binding::key(Key::B)]
+        );
+        assert!(SearchlightAction::ALL.contains(&SearchlightAction::LowReady));
+        assert_eq!(
+            SearchlightAction::LowReady.states(),
+            [SearchlightState::Playing]
+        );
+        for &other in SearchlightAction::ALL {
+            let binds_b = other
+                .default_bindings()
+                .iter()
+                .any(|b| b.input == Input::Key(Key::B));
+            assert_eq!(
+                binds_b,
+                other == SearchlightAction::LowReady,
+                "{other:?} on B by default"
+            );
+        }
+    }
+
+    #[test]
+    fn low_ready_defaults_to_toggle_and_a_saved_hold_wins() {
+        let none = BTreeMap::new();
+        let saved_hold = BTreeMap::from([("low_ready".to_owned(), "hold".to_owned())]);
+        let saved_toggle = BTreeMap::from([("low_ready".to_owned(), "toggle".to_owned())]);
+        let leans_only = BTreeMap::from([("lean_left".to_owned(), "toggle".to_owned())]);
+
+        let fresh = load_bindings(&none, &none);
+        let held = load_bindings(&none, &saved_hold);
+        let toggled = load_bindings(&none, &saved_toggle);
+        let other_modes_saved = load_bindings(&none, &leans_only);
+
+        assert_eq!(
+            default_mode(SearchlightAction::LowReady),
+            ActionMode::Toggle
+        );
+        for &other in SearchlightAction::ALL {
+            if other != SearchlightAction::LowReady {
+                assert_eq!(default_mode(other), ActionMode::Hold, "{other:?}");
+                assert_eq!(fresh.mode(other), ActionMode::Hold, "{other:?} loaded");
+            }
+        }
+        assert_eq!(fresh.mode(SearchlightAction::LowReady), ActionMode::Toggle);
+        assert_eq!(held.mode(SearchlightAction::LowReady), ActionMode::Hold);
+        assert_eq!(
+            toggled.mode(SearchlightAction::LowReady),
+            ActionMode::Toggle
+        );
+        assert_eq!(
+            other_modes_saved.mode(SearchlightAction::LowReady),
+            ActionMode::Toggle,
+            "a saved mode for another action does not name low-ready"
+        );
+        assert_eq!(
+            other_modes_saved.mode(SearchlightAction::LeanLeft),
+            ActionMode::Toggle
+        );
+    }
+
+    #[test]
+    fn a_saved_hold_for_low_ready_loads_as_hold() {
+        let first = load_bindings(&BTreeMap::new(), &BTreeMap::new());
+        let saved = first.modes_to_section();
+        let mut edited = first.clone();
+        edited.set_mode(SearchlightAction::LowReady, ActionMode::Hold);
+        let saved_hold = edited.modes_to_section();
+
+        let reloaded = load_bindings(&BTreeMap::new(), &saved_hold);
+        let reloaded_toggle = load_bindings(&BTreeMap::new(), &saved);
+
+        assert_eq!(
+            saved_hold.get("low_ready").map(String::as_str),
+            Some("hold"),
+            "the choice is written even though it is not a lean"
+        );
+        assert_eq!(reloaded.mode(SearchlightAction::LowReady), ActionMode::Hold);
+        assert_eq!(
+            reloaded_toggle.mode(SearchlightAction::LowReady),
+            ActionMode::Toggle
+        );
+    }
+
+    #[test]
+    fn an_unparseable_saved_mode_for_low_ready_loads_as_the_default() {
+        let bogus = BTreeMap::from([
+            ("low_ready".to_owned(), "bogus".to_owned()),
+            ("lean_left".to_owned(), "bogus".to_owned()),
+        ]);
+
+        let loaded = load_bindings(&BTreeMap::new(), &bogus);
+
+        assert_eq!(loaded.mode(SearchlightAction::LowReady), ActionMode::Toggle);
+        assert_eq!(loaded.mode(SearchlightAction::LeanLeft), ActionMode::Hold);
+    }
+
+    #[test]
+    fn a_command_starts_with_no_low_ready_request_and_not_aiming() {
+        let mut map = fresh_map();
+        press(&mut map, SearchlightAction::Fire);
+
+        let sampled = SearchlightCommand::from_frame(&map.end_tick());
+
+        assert_eq!(sampled.low_ready, None);
+        assert!(!sampled.aiming);
+        assert_eq!(SearchlightCommand::default().low_ready, None);
+        assert!(!SearchlightCommand::default().aiming);
     }
 }
 

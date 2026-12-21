@@ -3,7 +3,7 @@
 
 use std::iter::once;
 
-use moho_ui_shell::{ItemList, ItemLists, ListId, ListLayout};
+use moho_ui_shell::{InputPassing, ItemList, ItemLists, ListId, ListLayout};
 use searchlight_rules::prelude::*;
 
 use crate::inventory::{label_of, load_header};
@@ -48,6 +48,7 @@ pub fn character_lists(sim: &SearchlightSim) -> ItemLists<MenuAction> {
         lists,
         back: Some(MenuAction::Back),
         bar: Vec::new(),
+        input: InputPassing::TakeAll,
     }
 }
 

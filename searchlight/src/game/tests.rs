@@ -6245,7 +6245,27 @@ fn commands_recorded_while_aiming_replay_to_the_same_hits_without_aim() {
     );
     assert!((replay_fov - 75.0).abs() < 1e-3, "{replay_fov}");
     assert_eq!(replayed_hits, aimed_hits);
-    assert_eq!(recorded, unaimed_commands, "aim changed a command");
+    // `aiming` is the one field that reports the aim level; every other field, the look
+    // included, must not depend on it.
+    let without_aiming = |commands: &[SearchlightCommand]| -> Vec<SearchlightCommand> {
+        commands
+            .iter()
+            .map(|command| SearchlightCommand {
+                aiming: false,
+                ..*command
+            })
+            .collect()
+    };
+    assert_eq!(
+        without_aiming(&recorded),
+        without_aiming(&unaimed_commands),
+        "aim changed a command"
+    );
+    assert!(
+        recorded.iter().any(|command| command.aiming),
+        "the recorded commands never reported aiming"
+    );
+    assert!(unaimed_commands.iter().all(|command| !command.aiming));
     assert_eq!(aimed_hits, unaimed_hits);
 }
 

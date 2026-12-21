@@ -51,7 +51,7 @@ pub enum Routing {
     /// The input closed the console.
     Closed,
     /// The console did not take the input and a menu screen is open: the menu takes it, every
-    /// key and button, releases included.
+    /// key and button, releases included, unless the screen passes it on.
     Menu,
 }
 

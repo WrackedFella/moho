@@ -3,7 +3,7 @@ use proptest::prelude::*;
 use super::*;
 
 /// Every role a text is drawn in.
-const TEXT_ROLES: [PaintRole; 9] = [
+const TEXT_ROLES: [PaintRole; 10] = [
     PaintRole::Text,
     PaintRole::TextFocused,
     PaintRole::TextWarning,
@@ -13,6 +13,7 @@ const TEXT_ROLES: [PaintRole; 9] = [
     PaintRole::KeyBarEntryGreyed,
     PaintRole::SlotEmptyText,
     PaintRole::SlotCaption,
+    PaintRole::TooltipValueName,
 ];
 
 const WHITE: f32 = 1.0;
