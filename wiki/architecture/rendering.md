@@ -848,12 +848,14 @@ a mirrored camera and a surface uniform.
 Water (`planar/water.rs`, `WaterSystem`) draws every visible water plane, at any mirror quality, after
 the mirror surfaces. When any is visible the pass first copies the HDR colour and the depth (a frame
 without water pays for no copy), then draws each plane as a quad over the colour, depth-tested
-against the copied depth without writing it, from `WaterSurfaceGpu` ([GPU ABI](../reference/gpu-abi.md))
+against the live depth (read-only, no write) while sampling the copies, from `WaterSurfaceGpu` ([GPU ABI](../reference/gpu-abi.md))
 and `shaders/water_surface.wgsl`. The shader bends the bottom through moving ripples, absorbs light
 by the thickness of water behind the surface (rebuilt from the depth copy), mixes the planar
 reflection (or the sky when the plane got no pass) by Fresnel and fades in over `shore_fade`. There is
-one bind group per planar slot, rebuilt on resize or quality change. The game sets the ripple clock with
-`Renderer::set_ripple_clock`; the renderer wraps it so it stays precise over long sessions.
+one bind group per planar slot, rebuilt on resize or quality change. A game that declares water calls
+`ReflectivePlanes::advance(dt)` once per frame beside `effects_mut().advance(dt)`; the store wraps the
+clock at `RIPPLE_PERIOD` so it stays precise over long sessions, and `Scene::render` forwards it to the
+renderer.
 
 Searchlight declares one mirror per `mirror_NN` level marker and one water surface per `water_NN`
 marker (`searchlight/src/arena.rs`; position,
