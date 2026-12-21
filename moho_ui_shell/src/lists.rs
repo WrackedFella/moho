@@ -19,6 +19,7 @@ mod fixtures;
 mod focus;
 mod grid;
 mod hold;
+pub(crate) use hold::moved_far;
 mod layout;
 mod paint;
 mod replace;

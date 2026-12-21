@@ -171,6 +171,7 @@ impl<A: Clone> OpenLists<A> {
                 return self.press_on(self.focus, row, at);
             }
             Input::Key(Key::Escape) if !repeat => {
+                self.grab = None;
                 return if self.held.is_some() {
                     self.release();
                     None

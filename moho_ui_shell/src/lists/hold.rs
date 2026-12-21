@@ -6,7 +6,7 @@ use super::{Grab, GridPos, Held, Hit, MenuEvent, OpenLists, Place, Purpose, RowR
 const DRAG_DISTANCE: f32 = 6.0;
 
 /// Whether `to` is `DRAG_DISTANCE` or more from `from`.
-pub(super) fn moved_far(from: [f32; 2], to: [f32; 2]) -> bool {
+pub(crate) fn moved_far(from: [f32; 2], to: [f32; 2]) -> bool {
     let (across, down) = (to[0] - from[0], to[1] - from[1]);
     across * across + down * down >= DRAG_DISTANCE * DRAG_DISTANCE
 }
@@ -2214,6 +2214,119 @@ mod tests {
             (vec![selected(10, 7)], vec![]),
             "under 6 points the release only ends the click"
         );
+    }
+
+    fn medkit_and_bandage_beside_a_crate(first: &[(&str, u32)]) -> ItemLists<u32> {
+        lists_of(vec![
+            list(
+                1,
+                "Pack",
+                first
+                    .iter()
+                    .map(|&(label, item)| row(label, None, None, item))
+                    .collect(),
+            ),
+            list(2, "Crate", vec![row("Stone", None, None, 20)]),
+        ])
+    }
+
+    #[test]
+    fn an_item_gone_under_a_pending_press_starts_no_drag_and_clears_the_selection_once() {
+        let mut stack = MenuStack::new();
+        stack.push_lists(medkit_and_bandage_beside_a_crate(&[
+            ("Medkit", 10),
+            ("Bandage", 11),
+        ]));
+
+        stack.click(over(0, 2, 0), SIZE, false);
+        stack.set_lists(medkit_and_bandage_beside_a_crate(&[("Bandage", 11)]));
+        stack.hover(over(1, 2, 0), SIZE);
+        stack.left_release(over(1, 2, 0), SIZE);
+
+        assert_eq!(stack.take_events(), [selected(10, 1), cleared()]);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+        assert_eq!(stack.selection_paint(SIZE), None);
+    }
+
+    #[test]
+    fn a_release_far_off_after_the_item_gone_under_a_pending_press_requests_nothing() {
+        let mut stack = MenuStack::new();
+        stack.push_lists(medkit_and_bandage_beside_a_crate(&[
+            ("Medkit", 10),
+            ("Bandage", 11),
+        ]));
+
+        stack.click(over(0, 2, 0), SIZE, false);
+        stack.set_lists(medkit_and_bandage_beside_a_crate(&[("Bandage", 11)]));
+        stack.left_release(over(1, 2, 0), SIZE);
+
+        assert_eq!(stack.take_events(), [selected(10, 1), cleared()]);
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_pending_press_follows_its_item_to_another_index_of_its_own_list() {
+        let mut stack = MenuStack::new();
+        stack.push_lists(medkit_and_bandage_beside_a_crate(&[
+            ("Medkit", 10),
+            ("Bandage", 11),
+        ]));
+
+        stack.click(over(0, 2, 0), SIZE, false);
+        stack.set_lists(medkit_and_bandage_beside_a_crate(&[
+            ("Bandage", 11),
+            ("Medkit", 10),
+        ]));
+        stack.left_release(over(1, 2, 0), SIZE);
+
+        assert_eq!(
+            stack.take_events(),
+            [
+                selected(10, 1),
+                MenuEvent::MoveRequested {
+                    item: 10,
+                    from: ListId(1),
+                    to: ListId(2),
+                    at: None,
+                }
+            ],
+            "the medkit is dragged, not the bandage that now sits at its old index"
+        );
+    }
+
+    #[test]
+    fn escape_or_a_right_press_while_pressing_an_item_drops_the_grab_and_keeps_the_selection() {
+        type Interrupt = fn(&mut MenuStack<u32>);
+        let cases: [(&str, Interrupt); 2] = [
+            ("Escape", |stack| press(stack, Key::Escape)),
+            ("right press", |stack| {
+                stack.right_click(over(0, 2, 0), SIZE);
+            }),
+        ];
+
+        for (name, interrupt) in cases {
+            let mut hovered = MenuStack::new();
+            hovered.push_lists(medkit_and_bandage_beside_a_crate(&[("Medkit", 10)]));
+            let mut released = MenuStack::new();
+            released.push_lists(medkit_and_bandage_beside_a_crate(&[("Medkit", 10)]));
+
+            hovered.click(over(0, 2, 0), SIZE, false);
+            interrupt(&mut hovered);
+            hovered.hover(over(1, 2, 0), SIZE);
+            released.click(over(0, 2, 0), SIZE, false);
+            interrupt(&mut released);
+            released.left_release(over(1, 2, 0), SIZE);
+
+            for (how, stack) in [("hover", &mut hovered), ("release", &mut released)] {
+                assert_eq!(
+                    stack.take_events(),
+                    [selected(10, 1)],
+                    "{name} then {how}: no move, selection kept"
+                );
+                assert_eq!(marked(stack), Vec::<String>::new(), "{name} then {how}");
+                assert!(stack.selection_paint(SIZE).is_some(), "{name} then {how}");
+            }
+        }
     }
 
     #[test]

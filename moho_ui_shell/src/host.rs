@@ -14,7 +14,7 @@ use winit::window::Window;
 use crate::backdrop;
 use crate::console::{Console, Routing};
 use crate::image::{ScreenImage, ScreenImageError, ScreenImageId, ScreenImages};
-use crate::lists::ListId;
+use crate::lists::{ListId, moved_far};
 use crate::menu::{MenuStack, RowNode, RowRole};
 use crate::paint_map::to_ui_frame;
 use crate::shape::{self, Checked, ScreenShape, ScreenShapeError};
@@ -53,8 +53,8 @@ pub struct UiShell<G, A> {
     to_game: HashSet<Input>,
     /// The cursor's last position, in logical points from the window's top left.
     cursor: [f32; 2],
-    /// When and on which list row the last left press landed, for double-click detection.
-    last_press: Option<(Instant, (ListId, usize))>,
+    /// When, on which list row and where the last left press landed, for double-click detection.
+    last_press: Option<(Instant, (ListId, usize), [f32; 2])>,
     texts: Vec<ScreenText>,
     images: ScreenImages,
     shapes: Vec<Checked>,
@@ -359,7 +359,7 @@ impl<G, A: Clone> UiShell<G, A> {
             let under = self.menu.lists_row_at(self.cursor, size);
             // The first press's hold must still exist: a double click is its second press.
             let double = match (self.last_press, under) {
-                (Some((before, was)), Some(now)) => {
+                (Some((before, was, _)), Some(now)) => {
                     was == now && at.saturating_duration_since(before) < DOUBLE_CLICK
                 }
                 _ => false,
@@ -369,11 +369,17 @@ impl<G, A: Clone> UiShell<G, A> {
             // held row or picked a target never does, and a double is not a first click.
             self.last_press = under
                 .filter(|_| !double && self.menu.lists_pressing())
-                .map(|row| (at, row));
+                .map(|row| (at, row, self.cursor));
         } else if input == Input::Mouse(MouseButton::Left) && !pressed {
             let size = self.screen_points();
             let before = self.menu.pending_events();
-            let dragging = self.menu.lists_holding();
+            // A release this far from the press starts a drag the lists screen lets go at once,
+            // which a hold seen after the release no longer shows.
+            let dragging = self.menu.lists_holding()
+                || (self.menu.lists_pressing()
+                    && self
+                        .last_press
+                        .is_some_and(|(_, _, from)| moved_far(from, self.cursor)));
             self.menu.left_release(self.cursor, size);
             if dragging || self.menu.pending_events() > before {
                 // The drag changes what sits under the pressed spot.

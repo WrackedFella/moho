@@ -227,6 +227,27 @@ fn a_press_after_a_drag_is_not_a_double_click() {
 }
 
 #[test]
+fn a_press_after_a_far_release_with_no_hover_is_not_a_double_click() {
+    let left = Input::Mouse(MouseButton::Left);
+    let start = Instant::now();
+    let later = |millis| start + Duration::from_millis(millis);
+    let mut shell = lists_shell();
+
+    cursor_at(&mut shell, MEDKIT);
+    shell.route_at(left, true, false, start);
+    shell.cursor = [MEDKIT[0] as f32 + 10.0, MEDKIT[1] as f32];
+    shell.route_at(left, false, false, later(60));
+    cursor_at(&mut shell, MEDKIT);
+    shell.route_at(left, true, false, later(150));
+
+    assert_eq!(
+        (events(&mut shell), held_marks(&mut shell)),
+        (vec![selected(Choice::Play, 1)], vec![]),
+        "the release 10 points away began and ended a drag, so the next press is a click"
+    );
+}
+
+#[test]
 fn a_press_that_placed_a_held_item_does_not_start_a_double_click() {
     let left = Input::Mouse(MouseButton::Left);
     let start = Instant::now();
