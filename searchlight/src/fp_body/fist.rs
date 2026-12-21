@@ -261,7 +261,11 @@ fn playing_clips<'m>(model: &'m Model, animator: &Animator) -> Vec<&'m str> {
 
 /// `animator`'s pose of `model` with `fist`, when there is one, laid over the hands' fingers:
 /// [`lay_fists`] while the clips it plays run.
-pub(crate) fn posed_nodes(model: &Model, animator: &Animator, fist: Option<&Fist>) -> Vec<Affine3A> {
+pub(crate) fn posed_nodes(
+    model: &Model,
+    animator: &Animator,
+    fist: Option<&Fist>,
+) -> Vec<Affine3A> {
     let mut nodes = animator.pose(model).nodes().to_vec();
     lay_fists_for(model, &mut nodes, fist, animator);
     nodes

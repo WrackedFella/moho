@@ -43,7 +43,12 @@ fn shipped_fist() -> Fist {
 }
 
 /// The nodes `animator` poses `model` in, with `fist` laid over them.
-fn nodes_with(model: &Model, animator: &Animator, drawn: &Drawn, fist: Option<&Fist>) -> Vec<Affine3A> {
+fn nodes_with(
+    model: &Model,
+    animator: &Animator,
+    drawn: &Drawn,
+    fist: Option<&Fist>,
+) -> Vec<Affine3A> {
     frame_pose_with(model, animator, drawn, &held(), &lean_tuning(), fist)
         .nodes()
         .to_vec()
@@ -371,15 +376,9 @@ fn bore_and_grip_checks_give_the_same_results_with_the_fist_rule() {
         per_tick(body, playing, ticks, |tick, animator| {
             let when = format!("{clip}, tick {tick}");
             let level = drawn(0.0, Lean::default());
-            let off = frame_pose_with(
-                body,
-                animator,
-                &level,
-                &held(),
-                &lean_tuning(),
-                None,
-            );
-            let with = frame_pose_with(body, animator, &level, &held(), &lean_tuning(), Some(&fist));
+            let off = frame_pose_with(body, animator, &level, &held(), &lean_tuning(), None);
+            let with =
+                frame_pose_with(body, animator, &level, &held(), &lean_tuning(), Some(&fist));
 
             let (bore_off, muzzle_off, grip_off) = measure(&off);
             let (bore_with, muzzle_with, grip_with) = measure(&with);
