@@ -1,6 +1,15 @@
 //! Scatter: small repeated pieces placed over level surfaces from rules the game supplies.
+//!
+//! A [`ScatterRule`] names a surface material, one piece and a density. A [`ScatterField`]
+//! indexes surfaces by ground cell and places each cell's pieces as a pure function of the
+//! seed, the rule, the surface, the triangle and the cell, so a cell can be placed alone,
+//! in any order, and gives the same pieces every time on a build. Placed pieces are
+//! presentation: nothing here reaches the sim, a save or a replay.
 
-use glam::{Affine3A, Vec3};
+use std::collections::BTreeMap;
+use std::f32::consts::TAU;
+
+use glam::{Affine3A, Quat, Vec3};
 use moho_render_api::WorldMesh;
 use serde::Deserialize;
 use thiserror::Error;
@@ -11,15 +20,30 @@ pub const MAX_DENSITY: f32 = 100.0;
 /// Side of a placement cell on the ground plane, in metres.
 pub const SCATTER_CELL_METRES: f32 = 16.0;
 
+/// Triangles with a vertex farther than this from the origin on X or Z place nothing, which
+/// bounds the cells one triangle can span.
+const MAX_COORDINATE: f32 = 65_536.0;
+
+/// Clipped polygons smaller than this (m²) are rounding noise at a cell border.
+const MIN_POLYGON_AREA: f64 = 1e-6;
+
+/// Triangles whose normal is within this many degrees of horizontal place nothing: their
+/// ground footprint is a sliver and clipping them on the XZ plane degenerates.
+const STEEPEST_DEGREES: f64 = 1.0;
+
 /// What a scatter piece does to the sim; only `None` is placed at run time.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum Interaction {
+    /// Cosmetic: placed at run time and never seen by the sim.
     #[default]
     None,
+    /// Blocks movement, shots and sight; baked into the level, never placed here.
     Solid,
+    /// Slows movement and blocks sight; baked into the level, never placed here.
     Soft,
+    /// A physical prop; baked into the level, never placed here.
     Loose,
 }
 
@@ -27,6 +51,7 @@ pub enum Interaction {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScatterPiece {
+    /// Model path the game resolves.
     pub model: String,
 }
 
@@ -34,13 +59,16 @@ pub struct ScatterPiece {
 #[derive(Debug, Error, PartialEq)]
 #[non_exhaustive]
 pub enum ScatterRuleError {
+    /// The density is not finite or not in `(0, MAX_DENSITY]`.
     #[error("density {0} must be finite and in (0, 100]")]
     BadDensity(f32),
+    /// The rule does not list exactly one piece.
     #[error("a rule needs exactly one piece, found {0}")]
     PieceCount(usize),
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawRule {
     material: String,
     density: f32,
@@ -62,30 +90,46 @@ pub struct ScatterRule {
 impl TryFrom<RawRule> for ScatterRule {
     type Error = ScatterRuleError;
 
-    fn try_from(_raw: RawRule) -> Result<Self, Self::Error> {
-        todo!()
+    fn try_from(raw: RawRule) -> Result<Self, Self::Error> {
+        if !(raw.density.is_finite() && raw.density > 0.0 && raw.density <= MAX_DENSITY) {
+            return Err(ScatterRuleError::BadDensity(raw.density));
+        }
+        if raw.pieces.len() != 1 {
+            return Err(ScatterRuleError::PieceCount(raw.pieces.len()));
+        }
+        Ok(Self {
+            material: raw.material,
+            density: raw.density,
+            pieces: raw.pieces,
+            interaction: raw.interaction,
+        })
     }
 }
 
 impl ScatterRule {
+    /// The surface material the rule places pieces on.
     pub fn material(&self) -> &str {
-        todo!()
+        &self.material
     }
 
+    /// Pieces per m² of surface at the default detail; finite and in `(0, MAX_DENSITY]`.
     pub fn density(&self) -> f32 {
-        todo!()
+        self.density
     }
 
+    /// The pieces the rule places.
     pub fn pieces(&self) -> &[ScatterPiece] {
-        todo!()
+        &self.pieces
     }
 
+    /// What the placed pieces do to the sim.
     pub fn interaction(&self) -> Interaction {
-        todo!()
+        self.interaction
     }
 }
 
-/// A cell of the ground grid: `floor(x / 16)`, `floor(z / 16)`.
+/// A cell of the ground grid: `floor(x / 16)`, `floor(z / 16)`. A cell covers
+/// `[16 * x, 16 * (x + 1))` on X and likewise on Z.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CellCoord {
     pub x: i32,
@@ -94,8 +138,10 @@ pub struct CellCoord {
 
 /// A level surface scatter can land on.
 pub struct ScatterSurface<'a> {
+    /// Names the surface in the placement streams; unique per surface of one field.
     pub key: u32,
     pub mesh: &'a WorldMesh,
+    /// The material name rules match against.
     pub material: &'a str,
 }
 
@@ -104,14 +150,21 @@ pub struct ScatterSurface<'a> {
 #[non_exhaustive]
 pub struct ScatterInstance {
     pub position: Vec3,
+    /// Rotation about +Y in radians, in `[0, TAU)`.
     pub yaw: f32,
     pub scale: f32,
+    /// Uniform in `[0, 1)`; a thinner preset drops the highest ranks first.
     pub rank: f32,
 }
 
 impl ScatterInstance {
+    /// Scale, then yaw about +Y, then translate.
     pub fn transform(&self) -> Affine3A {
-        todo!()
+        Affine3A::from_scale_rotation_translation(
+            Vec3::splat(self.scale),
+            Quat::from_rotation_y(self.yaw),
+            self.position,
+        )
     }
 }
 
@@ -119,6 +172,7 @@ impl ScatterInstance {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PieceSet {
     pub rule: String,
+    /// Index into the rule's pieces.
     pub piece: usize,
     pub instances: Vec<ScatterInstance>,
 }
@@ -145,37 +199,412 @@ pub struct PieceSet {
 /// needs_serialize::<moho_level::ScatterInstance>();
 /// ```
 pub struct ScatterField {
-    _private: (),
+    seed: u64,
+    /// The density multiplier; zero when the caller's was not a positive finite number.
+    scale: f64,
+    /// Rules that place, ascending by id.
+    rules: Vec<ActiveRule>,
+    /// Ids of the rules that are never placed here, ascending.
+    skipped: Vec<String>,
+    cells: BTreeMap<CellCoord, Vec<Patch>>,
+    skipped_triangles: usize,
+}
+
+struct ActiveRule {
+    id: String,
+    id_hash: u64,
+    material: String,
+    density: f32,
+}
+
+/// One triangle of one surface clipped to one cell, for one rule.
+struct Patch {
+    rule: usize,
+    surface: u32,
+    triangle: u32,
+    polygon: Vec<Vec3>,
 }
 
 impl ScatterField {
+    /// Builds the cell index; places nothing yet. `density_scale` multiplies every rule's
+    /// density; zero, negative or non-finite places nothing.
+    ///
+    /// Only rules with [`Interaction::None`] are placed; the others are listed by
+    /// [`skipped_rules`](Self::skipped_rules). Triangles that are not finite, have no area,
+    /// lie within a degree of vertical or are farther than 65 536 m from the origin on X or
+    /// Z are counted by [`skipped_triangles`](Self::skipped_triangles) and place nothing.
     pub fn new<'a>(
-        _surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
-        _rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
-        _seed: u64,
-        _density_scale: f32,
+        surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
+        rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
+        seed: u64,
+        density_scale: f32,
     ) -> Self {
-        todo!()
+        let by_id: BTreeMap<&str, &ScatterRule> = rules.into_iter().collect();
+        let mut active = Vec::new();
+        let mut skipped = Vec::new();
+        for (id, rule) in by_id {
+            if rule.interaction() == Interaction::None {
+                active.push(ActiveRule {
+                    id: id.to_owned(),
+                    id_hash: fnv1a(id),
+                    material: rule.material().to_owned(),
+                    density: rule.density(),
+                });
+            } else {
+                skipped.push(id.to_owned());
+            }
+        }
+
+        let mut cells: BTreeMap<CellCoord, Vec<Patch>> = BTreeMap::new();
+        let mut skipped_triangles = 0;
+        for surface in surfaces {
+            let matching: Vec<usize> = active
+                .iter()
+                .enumerate()
+                .filter(|(_, rule)| rule.material == surface.material)
+                .map(|(index, _)| index)
+                .collect();
+            if matching.is_empty() {
+                continue;
+            }
+            let positions = surface.mesh.positions();
+            for (triangle, corners) in surface.mesh.indices().as_chunks::<3>().0.iter().enumerate()
+            {
+                let corner = |i: usize| Vec3::from(positions[corners[i] as usize]);
+                let corners = [corner(0), corner(1), corner(2)];
+                if !is_placeable(&corners) {
+                    skipped_triangles += 1;
+                    continue;
+                }
+                index_triangle(
+                    &mut cells,
+                    &corners,
+                    (surface.key, triangle as u32),
+                    &matching,
+                );
+            }
+        }
+        for patches in cells.values_mut() {
+            patches.sort_by_key(|patch| (patch.rule, patch.surface, patch.triangle));
+        }
+
+        let scale = if density_scale.is_finite() && density_scale > 0.0 {
+            f64::from(density_scale)
+        } else {
+            0.0
+        };
+        Self {
+            seed,
+            scale,
+            rules: active,
+            skipped,
+            cells,
+            skipped_triangles,
+        }
     }
 
+    /// Cells holding a triangle of a surface a placed rule matches, ascending.
     pub fn cells(&self) -> impl Iterator<Item = CellCoord> + '_ {
-        std::iter::empty()
+        self.cells.keys().copied()
     }
 
-    pub fn cell_bounds(&self, _cell: CellCoord) -> Option<(Vec3, Vec3)> {
-        todo!()
+    /// The axis-aligned box of the matching surfaces' polygons clipped to `cell`, for
+    /// culling; `None` when the cell holds none.
+    pub fn cell_bounds(&self, cell: CellCoord) -> Option<(Vec3, Vec3)> {
+        let patches = self.cells.get(&cell)?;
+        let points = patches
+            .iter()
+            .flat_map(|patch| patch.polygon.iter().copied());
+        points.fold(None, |bounds, point| match bounds {
+            None => Some((point, point)),
+            Some((min, max)) => Some((min.min(point), max.max(point))),
+        })
     }
 
-    pub fn place_cell(&self, _cell: CellCoord) -> Vec<PieceSet> {
-        todo!()
+    /// The pieces of one cell, by rule id then piece index; sets without instances are
+    /// left out. Pure: the same field and cell give the same result.
+    pub fn place_cell(&self, cell: CellCoord) -> Vec<PieceSet> {
+        let mut merged = BTreeMap::new();
+        self.place_into(cell, &mut merged);
+        self.sets_of(merged)
     }
 
+    /// Every cell's pieces, merged per rule and piece. For tests and tools; a game places
+    /// the cells it needs.
     pub fn place_all(&self) -> Vec<PieceSet> {
-        todo!()
+        let mut merged = BTreeMap::new();
+        for &cell in self.cells.keys() {
+            self.place_into(cell, &mut merged);
+        }
+        self.sets_of(merged)
     }
 
+    /// Ids of the rules that are not placed at run time, ascending, for the game to warn
+    /// about.
     pub fn skipped_rules(&self) -> impl Iterator<Item = &str> + '_ {
-        std::iter::empty()
+        self.skipped.iter().map(String::as_str)
+    }
+
+    /// How many triangles of matching surfaces place nothing for being unusable.
+    pub fn skipped_triangles(&self) -> usize {
+        self.skipped_triangles
+    }
+
+    fn place_into(
+        &self,
+        cell: CellCoord,
+        merged: &mut BTreeMap<(usize, usize), Vec<ScatterInstance>>,
+    ) {
+        let Some(patches) = self.cells.get(&cell) else {
+            return;
+        };
+        for patch in patches {
+            let instances = merged.entry((patch.rule, 0)).or_default();
+            self.place_patch(cell, patch, instances);
+        }
+    }
+
+    fn sets_of(&self, merged: BTreeMap<(usize, usize), Vec<ScatterInstance>>) -> Vec<PieceSet> {
+        merged
+            .into_iter()
+            .filter(|(_, instances)| !instances.is_empty())
+            .map(|((rule, piece), instances)| PieceSet {
+                rule: self.rules[rule].id.clone(),
+                piece,
+                instances,
+            })
+            .collect()
+    }
+
+    fn place_patch(&self, cell: CellCoord, patch: &Patch, out: &mut Vec<ScatterInstance>) {
+        let rule = &self.rules[patch.rule];
+        let fans = Fans::of(&patch.polygon);
+        let expected = fans.total * f64::from(rule.density) * self.scale;
+        let key = [
+            rule.id_hash,
+            u64::from(patch.surface),
+            u64::from(patch.triangle),
+            u64::from(cell.x as u32),
+            u64::from(cell.z as u32),
+        ]
+        .into_iter()
+        .fold(mix64(self.seed), fold_key);
+
+        let whole = expected.floor();
+        let rounds_up = f64::from(Stream::new(key).next_f32()) < expected - whole;
+        let count = whole as usize + usize::from(rounds_up);
+        out.reserve(count);
+        for index in 0..count {
+            let mut stream = Stream::new(fold_key(key, index as u64 + 1));
+            let position = clamp_to_cell(fans.point(&patch.polygon, &mut stream), cell);
+            let yaw = (stream.next_f32() * TAU).min(TAU.next_down());
+            let rank = stream.next_f32();
+            out.push(ScatterInstance {
+                position,
+                yaw,
+                scale: 1.0,
+                rank,
+            });
+        }
+    }
+}
+
+/// The triangles a convex polygon fans into from its first vertex, with their areas.
+struct Fans {
+    areas: Vec<f64>,
+    total: f64,
+}
+
+impl Fans {
+    fn of(polygon: &[Vec3]) -> Self {
+        let areas: Vec<f64> = (1..polygon.len() - 1)
+            .map(|i| triangle_area(polygon[0], polygon[i], polygon[i + 1]))
+            .collect();
+        let total = areas.iter().sum();
+        Self { areas, total }
+    }
+
+    /// A point uniform over the polygon: a fan triangle chosen by area, then a uniform
+    /// barycentric point in it. Draws three numbers.
+    fn point(&self, polygon: &[Vec3], stream: &mut Stream) -> Vec3 {
+        let target = f64::from(stream.next_f32()) * self.total;
+        let mut passed = 0.0;
+        let mut chosen = self.areas.len() - 1;
+        for (index, area) in self.areas.iter().enumerate() {
+            passed += area;
+            if target < passed {
+                chosen = index;
+                break;
+            }
+        }
+        let root = stream.next_f32().sqrt();
+        let along = stream.next_f32();
+        let (b, c) = (root * (1.0 - along), root * along);
+        polygon[0] * (1.0 - root) + polygon[chosen + 1] * b + polygon[chosen + 2] * c
+    }
+}
+
+fn triangle_area(a: Vec3, b: Vec3, c: Vec3) -> f64 {
+    f64::from((b - a).cross(c - a).length()) * 0.5
+}
+
+/// Keeps `position` inside `cell`'s half-open square; rounding in the interpolation can
+/// land a point on the border it was clipped to.
+fn clamp_to_cell(position: Vec3, cell: CellCoord) -> Vec3 {
+    let along = |value: f32, index: i32| {
+        let low = index as f32 * SCATTER_CELL_METRES;
+        let high = ((index + 1) as f32).next_down() * SCATTER_CELL_METRES;
+        value.clamp(low, high)
+    };
+    Vec3::new(
+        along(position.x, cell.x),
+        position.y,
+        along(position.z, cell.z),
+    )
+}
+
+/// Whether a triangle can take pieces: finite, near the origin, with area and not within a
+/// degree of vertical.
+fn is_placeable(corners: &[Vec3; 3]) -> bool {
+    let near =
+        |v: Vec3| v.is_finite() && v.x.abs() <= MAX_COORDINATE && v.z.abs() <= MAX_COORDINATE;
+    if !corners.iter().copied().all(near) {
+        return false;
+    }
+    let [a, b, c] = corners.map(Vec3::as_dvec3);
+    let normal = (b - a).cross(c - a);
+    let length = normal.length();
+    length > 0.0
+        && length.is_finite()
+        && normal.y.abs() / length >= STEEPEST_DEGREES.to_radians().sin()
+}
+
+/// Clips the triangle to every cell it may overlap and records the non-empty pieces for
+/// each of `rules`.
+fn index_triangle(
+    cells: &mut BTreeMap<CellCoord, Vec<Patch>>,
+    corners: &[Vec3; 3],
+    (surface, triangle): (u32, u32),
+    rules: &[usize],
+) {
+    let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
+    let min = corners[0].min(corners[1]).min(corners[2]);
+    let max = corners[0].max(corners[1]).max(corners[2]);
+    for x in cell_of(min.x)..=cell_of(max.x) {
+        for z in cell_of(min.z)..=cell_of(max.z) {
+            let cell = CellCoord { x, z };
+            let Some(polygon) = clip_to_cell(corners, cell) else {
+                continue;
+            };
+            let patches = cells.entry(cell).or_default();
+            patches.extend(rules.iter().map(|&rule| Patch {
+                rule,
+                surface,
+                triangle,
+                polygon: polygon.clone(),
+            }));
+        }
+    }
+}
+
+/// The triangle clipped to the cell's square on the XZ plane (Sutherland-Hodgman, four
+/// edges); clipped vertices stay on the triangle's plane. `None` when too small to place on.
+fn clip_to_cell(corners: &[Vec3; 3], cell: CellCoord) -> Option<Vec<Vec3>> {
+    let low_x = cell.x as f32 * SCATTER_CELL_METRES;
+    let low_z = cell.z as f32 * SCATTER_CELL_METRES;
+    let edges = [
+        (0, low_x, true),
+        (0, low_x + SCATTER_CELL_METRES, false),
+        (2, low_z, true),
+        (2, low_z + SCATTER_CELL_METRES, false),
+    ];
+    let mut polygon = corners.to_vec();
+    let mut scratch = Vec::with_capacity(8);
+    for (axis, bound, keep_above) in edges {
+        clip_edge(&polygon, &mut scratch, axis, bound, keep_above);
+        std::mem::swap(&mut polygon, &mut scratch);
+        if polygon.len() < 3 {
+            return None;
+        }
+    }
+    let area: f64 = (1..polygon.len() - 1)
+        .map(|i| triangle_area(polygon[0], polygon[i], polygon[i + 1]))
+        .sum();
+    (area >= MIN_POLYGON_AREA).then_some(polygon)
+}
+
+/// Keeps the part of `input` on one side of `axis = bound`, into `output`.
+fn clip_edge(input: &[Vec3], output: &mut Vec<Vec3>, axis: usize, bound: f32, keep_above: bool) {
+    let inside = |p: Vec3| {
+        if keep_above {
+            p[axis] >= bound
+        } else {
+            p[axis] <= bound
+        }
+    };
+    output.clear();
+    for (index, &current) in input.iter().enumerate() {
+        let next = input[(index + 1) % input.len()];
+        match (inside(current), inside(next)) {
+            (true, true) => output.push(next),
+            (true, false) => output.push(crossing(current, next, axis, bound)),
+            (false, true) => {
+                output.push(crossing(current, next, axis, bound));
+                output.push(next);
+            }
+            (false, false) => {}
+        }
+    }
+}
+
+/// Where the edge `a` to `b` meets `axis = bound`.
+fn crossing(a: Vec3, b: Vec3, axis: usize, bound: f32) -> Vec3 {
+    let t = (bound - a[axis]) / (b[axis] - a[axis]);
+    let mut point = a + (b - a) * t;
+    point[axis] = bound;
+    point
+}
+
+/// SplitMix64's increment: `2^64 / phi`, rounded to odd.
+const GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+
+/// SplitMix64's output finalizer; a bijection on `u64`.
+const fn mix64(x: u64) -> u64 {
+    let z = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Mixes one more part into a stream key.
+fn fold_key(key: u64, part: u64) -> u64 {
+    mix64(key ^ mix64(part))
+}
+
+/// The 64-bit FNV-1a hash of `name`.
+fn fnv1a(name: &str) -> u64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// A SplitMix64 generator, local to scatter: placement is presentation, not sim randomness.
+struct Stream {
+    state: u64,
+}
+
+impl Stream {
+    fn new(key: u64) -> Self {
+        Self { state: mix64(key) }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(GAMMA);
+        mix64(self.state)
+    }
+
+    /// The next value in `[0, 1)`, the top 24 bits times `2^-24`.
+    fn next_f32(&mut self) -> f32 {
+        (self.next_u64() >> 40) as f32 / 16_777_216.0
     }
 }
 
