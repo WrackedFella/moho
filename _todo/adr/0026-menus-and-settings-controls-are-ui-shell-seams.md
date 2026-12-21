@@ -1,6 +1,6 @@
 # 0026 — Menus and settings controls are part of the UI shell seam
 
-**Status:** Accepted on merge of #695; amends [0017](0017-ui-shell-and-debug-values-are-engine-seams.md): seam 9 also covers menu screens and settings controls, seam 10 also covers a game's player settings
+**Status:** Accepted on merge of #695; amends [0017](0017-ui-shell-and-debug-values-are-engine-seams.md): seam 9 also covers menu screens and settings controls, seam 10 also covers a game's player settings; amended by [0047](0047-a-screen-over-a-running-game-passes-on-the-inputs-it-does-not-use.md): a screen its game marks passes on the inputs it does not use
 
 ## Context
 
