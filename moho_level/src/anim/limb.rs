@@ -185,6 +185,22 @@ mod tests {
     }
 
     #[test]
+    fn rotation_arc_just_short_of_opposite_is_a_unit_turn_onto_the_target() {
+        for gap in [1e-3_f32, 1e-4] {
+            let to = Quat::from_rotation_x(std::f32::consts::PI - gap) * Vec3::Y;
+
+            let turn = rotation_arc(Vec3::Y, to);
+
+            assert!((turn.length() - 1.0).abs() < 1e-6, "gap {gap}: {turn:?}");
+            assert!(
+                (turn * Vec3::Y).abs_diff_eq(to, 1e-4),
+                "gap {gap}: {:?} != {to}",
+                turn * Vec3::Y
+            );
+        }
+    }
+
+    #[test]
     fn rotation_arc_keeps_a_turn_below_a_thousandth_of_a_radian() {
         let to = Quat::from_rotation_x(3e-4) * Vec3::Y;
 
