@@ -7,14 +7,14 @@ use searchlight_rules::prelude::*;
 
 use moho_core::content::ContentRoots;
 
-#[cfg(test)]
-use super::SHIPPED_PLAYER;
 use super::movement::leg_ticks;
 use super::{
     BODY_RADIUS, LOAD_TICKS, SEARCH_REACH, SEARCH_TICKS, SHIPPED_BACKPEDAL_SPEED, SHIPPED_BODY,
     SHIPPED_CONVERGENCE, SHIPPED_HELD_BODY, SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED,
     SHIPPED_STANCE,
 };
+#[cfg(test)]
+use super::{SHIPPED_CARRY, SHIPPED_PLAYER};
 use crate::brain::EnemyTuning;
 use crate::kit::{Catalogue, EnemyKits, KitLoadError, ResolvedEnemy, load_catalogue};
 use crate::sim::{CarryConfig, SimConfig};
@@ -35,11 +35,13 @@ pub fn tuning(kit: Kit) -> SimConfig {
             items,
             weapon,
         },
+        SHIPPED_CARRY,
     )
 }
 
-/// The tuning around the starting `kit` with `carry` as its carry config.
-fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
+/// The tuning around the starting `kit` with `carry` as its carry config and `rifle_carry` as
+/// the rifle's lowering and raise times.
+fn build(kit: Kit, carry: CarryConfig, rifle_carry: CarryTuning) -> SimConfig {
     let Kit {
         weapon,
         loadout,
@@ -105,10 +107,7 @@ fn build(kit: Kit, carry: CarryConfig) -> SimConfig {
         enemy_remains: Remains::default(),
         grade_remains: BTreeMap::new(),
         carry,
-        rifle_carry: CarryTuning {
-            lower_ticks: 0,
-            raise_ticks: 0,
-        },
+        rifle_carry,
     }
 }
 
@@ -180,6 +179,7 @@ fn assemble(
     gives: &[ItemId],
 ) -> Result<SimConfig, KitLoadError> {
     let player = crate::player::load(roots)?;
+    let rifle_carry = crate::player::load_carry(roots)?;
     // Every enemy kit loaded here passes the launch check against the player's barrel; grades
     // follow the enemy kit unless the kits define `{enemy_kit}_{grade}`.
     let (catalogue, enemy, graded) = match enemy_kit {
@@ -226,6 +226,7 @@ fn assemble(
             items,
             weapon: catalogue.weapon,
         },
+        rifle_carry,
     );
     config.weapons = weapons;
     let mut config = match enemy {

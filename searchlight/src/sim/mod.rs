@@ -272,6 +272,9 @@ pub struct SearchlightSim {
     cooldown: u32,
     /// Whether the player sprints on this tick, set early in it; no reload starts while it is so.
     sprinting: bool,
+    /// How the rifle is carried, which decides when a pull may fire. Simulation state.
+    carry: RifleCarry,
+    carry_tuning: CarryTuning,
     /// Whether the trigger's current press already reported an empty chamber, so a held trigger
     /// clicks once.
     dry_clicked: bool,
@@ -427,6 +430,8 @@ impl SearchlightSim {
             weapon: Weapon::Ready,
             cooldown: 0,
             sprinting: false,
+            carry: RifleCarry::default(),
+            carry_tuning: config.rifle_carry,
             dry_clicked: false,
             lean: Lean::default(),
             lean_tuning: config.lean,
@@ -520,14 +525,25 @@ impl SearchlightSim {
         if sprinting {
             self.interrupt_reload();
         }
+        let carried = self.carry.step(
+            &CarryInput {
+                request: command.low_ready,
+                fire_pressed: command.fire,
+                fire_held: command.fire_held,
+                aiming: command.aiming,
+                sprinting,
+            },
+            &self.carry_tuning,
+        );
         self.advance_weapon();
         if let Some(slot) = command.switch {
             self.switch_weapon(slot);
         }
-        if command.fire {
+        if carried.may_fire && (command.fire || carried.release_pull) {
             self.dry_clicked = false;
             self.pull_trigger(command.simple);
-        } else if command.fire_held
+        } else if carried.may_fire
+            && command.fire_held
             && matches!(self.weapon, Weapon::Ready | Weapon::Reloading { .. })
             && self.handling().fire == FireBehaviour::FullAuto
         {
@@ -582,7 +598,7 @@ impl SearchlightSim {
     /// How the rifle is carried after the last tick.
     #[must_use]
     pub fn carry_pose(&self) -> CarryPose {
-        CarryPose::Shouldered
+        self.carry.pose(self.sprinting)
     }
 
     /// The player's state after the last tick.

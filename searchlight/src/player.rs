@@ -1,10 +1,44 @@
 //! Loads the player's attribute sheet from the content roots.
 
+use std::path::PathBuf;
+
 use moho_core::content::{ContentError, ContentRoots, load_kind};
 use searchlight_rules::prelude::*;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 /// The id of the player's sheet in `player.toml`.
 pub const PLAYER_ID: &str = "player";
+
+/// The id of the rifle carry's table in `player.toml`.
+pub const CARRY_ID: &str = "carry";
+
+/// The `carry` table as the file spells it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CarryTable {
+    lower_ticks: u32,
+    raise_ticks: u32,
+}
+
+/// Loads the table `id` of `player.toml` through `roots` as a `T`. The file holds tables of
+/// different types, so each is typed on its own.
+fn load_table<T: DeserializeOwned>(roots: &ContentRoots, id: &str) -> Result<T, ContentError> {
+    let tables = load_kind::<toml::Value>(roots, "player")?;
+    tables
+        .require(id)?
+        .clone()
+        .try_into()
+        .map_err(|error: toml::de::Error| ContentError::Invalid {
+            file: PathBuf::from("player.toml"),
+            id: id.to_owned(),
+            reason: error
+                .to_string()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        })
+}
 
 /// Loads the `player` table of `player.toml` through `roots`.
 ///
@@ -12,17 +46,24 @@ pub const PLAYER_ID: &str = "player";
 ///
 /// A [`ContentError`] naming the file and id when the table is missing or malformed.
 pub fn load(roots: &ContentRoots) -> Result<PlayerDef, ContentError> {
-    let sheets = load_kind::<PlayerDef>(roots, "player")?;
-    sheets.require(PLAYER_ID).cloned()
+    load_table(roots, PLAYER_ID)
 }
 
 /// Loads the `carry` table of `player.toml` through `roots`.
 ///
 /// # Errors
 ///
-/// A [`ContentError`] naming the file and `carry` when the table is missing or malformed.
-pub fn load_carry(_roots: &ContentRoots) -> Result<CarryTuning, ContentError> {
-    todo!("read the carry table of player.toml")
+/// A [`ContentError`] naming the file and `carry` when the table is missing or malformed: an
+/// unknown key is refused naming it, and a missing key names it too.
+pub fn load_carry(roots: &ContentRoots) -> Result<CarryTuning, ContentError> {
+    let CarryTable {
+        lower_ticks,
+        raise_ticks,
+    } = load_table(roots, CARRY_ID)?;
+    Ok(CarryTuning {
+        lower_ticks,
+        raise_ticks,
+    })
 }
 
 #[cfg(test)]
