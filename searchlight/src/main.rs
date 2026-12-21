@@ -146,8 +146,8 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             &arena.material_names,
             &arena.dummy_spawns,
             &arena.mirrors,
+            &arena.water,
         )
-        .with_water(&arena.water)
         .with_controls(arena.controls.iter().map(|control| control.mesh.clone()))
         .with_menu_cameras(arena.menu_cameras.clone())
         .with_shot_sound(&shot_sound)

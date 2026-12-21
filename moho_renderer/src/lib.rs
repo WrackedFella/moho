@@ -29,7 +29,7 @@ mod ui_pass;
 pub use markers::{MARKER_INFLATE, MarkerDraws, Markers};
 mod planar;
 mod reflective_planes;
-pub use reflective_planes::{RIPPLE_PERIOD, ReflectivePlanes};
+pub use reflective_planes::ReflectivePlanes;
 mod effects;
 pub use effects::{
     EFFECT_MESH_IDS_FROM, EffectHandle, Effects, FlashStyle, MarkStyle, StreakStyle,
@@ -252,7 +252,7 @@ pub trait RendererBackend {
     /// Queue the frame's reflective planes, in id order, once per frame after the world
     /// draws and before `submit_frame`. No-op by default.
     fn enqueue_reflective_planes(&mut self, _planes: &[moho_render_api::ReflectivePlane]) {}
-    /// Set the clock, in seconds below [`RIPPLE_PERIOD`], water ripples run on this frame.
+    /// Set the clock, in seconds below 256, water ripples run on this frame.
     /// No-op by default.
     fn set_ripple_clock(&mut self, _seconds: f32) {}
     /// Set the mirror detail: 0 Off, 1 Half resolution, 2 Full; any other value gives Full.

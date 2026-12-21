@@ -225,9 +225,14 @@ pub(super) struct SettingsRenderer {
     pub(super) views: Vec<Mat4>,
     /// The reflective planes each frame enqueued.
     pub(super) planes: Vec<Vec<ReflectivePlane>>,
+    /// Each ripple clock the frame set, in seconds.
+    pub(super) ripple_clocks: Vec<f32>,
 }
 
 impl RendererBackend for SettingsRenderer {
+    fn set_ripple_clock(&mut self, seconds: f32) {
+        self.ripple_clocks.push(seconds);
+    }
     fn enqueue_reflective_planes(&mut self, planes: &[ReflectivePlane]) {
         self.planes.push(planes.to_vec());
     }

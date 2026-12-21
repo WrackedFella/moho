@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// Seconds after which the ripple clock wraps to zero.
-pub const RIPPLE_PERIOD: f32 = 256.0;
+pub(crate) const RIPPLE_PERIOD: f32 = 256.0;
 
 /// The reflective planes a game has declared, drawn each frame until removed.
 ///
@@ -33,7 +33,7 @@ impl ReflectivePlanes {
 
     /// The ripple clock in seconds, wrapped to `0..`[`RIPPLE_PERIOD`].
     #[must_use]
-    pub fn ripple_clock(&self) -> f32 {
+    pub(crate) fn ripple_clock(&self) -> f32 {
         let seconds = self.clock.as_secs_f32();
         // A clock a hair under the period rounds up to it in f32; that is the wrap point.
         if seconds >= RIPPLE_PERIOD {
