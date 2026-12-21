@@ -2,11 +2,27 @@
 
 One file per decision that constrains future work: `NNNN-<slug>.md`, numbered
 in order. Record the decision and its consequences, not the deliberation.
-Supersede rather than edit: add a new ADR and set the old one's status to
-`Superseded by NNNN`.
+An accepted ADR's Decision is never reworded. How a later change is recorded
+depends on what it does to the decision:
 
-Format: **Status** (Proposed | Accepted | Superseded by NNNN), **Context**,
-**Decision**, **Consequences**.
+- **No change in meaning** (a typo, a broken link, a renamed path, the Status
+  line): edit in place.
+- **The decision stands and needs more said** (a clarification, an added
+  consequence, an API detail it implies): a dated amendment in place. The Status
+  line gains `Amended YYYY-MM-DD (approver): <what>` and the added text is marked
+  with the same date; no Decision bullet is reworded (0033, 0042).
+- **One rule of the decision changes** (it gains an exception or is replaced)
+  and the rest stands: a new ADR that amends it. The old one's status gains
+  `amended by NNNN` and the new one's says `amends NNNN` (0013 and 0036, 0028
+  and 0037).
+- **The decision is reversed or replaced as a whole:** a new ADR that supersedes
+  it, and the old one's status becomes `Superseded by NNNN` (0014 and 0022).
+
+An amendment is approved like a new ADR. A numbered ADR is never deleted or
+renumbered.
+
+Format: **Status** (Proposed | Accepted, with any amendment notes | Superseded by
+NNNN), **Context**, **Decision**, **Consequences**.
 
 ADRs written before ENG-F27 (2026-10-15) keep the crate names of their day. Read
 `moho_game` as `flagstone_game`, `moho_ui` as `flagstone_ui`, `moho_voxel` as
