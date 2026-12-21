@@ -573,6 +573,17 @@ impl PhysicsWorld {
     }
 }
 
+/// The shared arena of the sleep proof and the `loose_arena` benchmark (ADR-0038).
+#[cfg(any(test, feature = "test-support"))]
+impl PhysicsWorld {
+    /// A 4 m x 4 m floor with four walls and `objects` loose objects dropped into it, with the
+    /// ids in spawn order. `objects == 0` is the empty arena.
+    pub fn loose_arena(objects: usize) -> (PhysicsWorld, Vec<LooseId>) {
+        let _ = objects;
+        (PhysicsWorld::new(), Vec::new())
+    }
+}
+
 /// Whether `collider` touches a surface within the rest slope of `up` and no contact of it is
 /// deeper than [`DEEP_CONTACT`]. A predicted contact, not yet touching, is not ground.
 fn rests_on_flat_ground(
@@ -4018,5 +4029,26 @@ mod tests {
         assert_eq!(ids, vec![b, c]);
         assert_eq!(list[0].1.shape, sphere);
         assert_eq!(list[1].1.shape, CAPSULE);
+    }
+
+    #[test]
+    fn fifty_objects_all_sleep_with_no_active_body() {
+        let (mut world, ids) = PhysicsWorld::loose_arena(50);
+        assert_eq!(ids.len(), 50, "the arena holds fifty objects");
+        assert_eq!(world.loose_count(), 50);
+
+        run(&mut world, 900);
+
+        let awake: Vec<u64> = ids
+            .iter()
+            .filter(|&&id| !read(&world, id).asleep)
+            .map(|id| id.get())
+            .collect();
+        assert!(
+            awake.is_empty(),
+            "objects still awake after 15 s: {awake:?}"
+        );
+        let active = world.island_manager.active_bodies().count();
+        assert_eq!(active, 0, "{active} bodies are still in the active set");
     }
 }
