@@ -48,8 +48,7 @@ pub(crate) fn rotation_arc(from: Vec3, to: Vec3) -> Quat {
     if dot < -1.0 + 2.0 * f32::EPSILON {
         return Quat::from_rotation_arc(from, to);
     }
-    let axis = from.cross(to);
-    Quat::from_xyzw(axis.x, axis.y, axis.z, 1.0 + dot).normalize()
+    Quat::from_vec4(from.cross(to).extend(1.0 + dot)).normalize()
 }
 
 /// `pivot` stays put while `turn` rotates everything else.
