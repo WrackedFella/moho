@@ -487,6 +487,8 @@ impl ShadowSystem {
             self.tier,
             self.light_angular_radius,
         );
+        let block =
+            light_matrix::with_main_eye(block, camera_world.w_axis.truncate(), camera_forward);
 
         if !self.csm_logged_once {
             tracing::info!(
@@ -546,6 +548,15 @@ mod tests {
         let declaration = format!("const SHADOW_MAX_FILTER_RADIUS: f32 = {widest:?};");
 
         assert!(source.contains(&declaration), "missing `{declaration}`");
+    }
+
+    #[test]
+    fn main_shader_measures_cascade_depth_from_the_main_eye_offset() {
+        let source = crate::pipeline::main_shader_source();
+
+        let line = "let view_depth = dot(in.world_pos, shadow_data.camera_forward.xyz) - shadow_data.light_intensities.z;";
+
+        assert!(source.contains(line), "missing `{line}`");
     }
 
     #[test]

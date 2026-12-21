@@ -39,7 +39,9 @@ pub(super) enum SettingsField {
     AutoExposure,
     Brightness,
     Bloom,
+    Reflections,
     ShadowQuality,
+    MirrorQuality,
 }
 
 pub struct SettingsMenu {

@@ -1,4 +1,7 @@
-use crate::{Effects, InstanceCollector, Markers, MaterialTable, RendererBackend, WorldMeshes};
+use crate::{
+    Effects, InstanceCollector, Markers, MaterialTable, ReflectivePlanes, RendererBackend,
+    WorldMeshes,
+};
 use moho_render_api::{InstanceGpu, Renderable};
 
 mod preparation;
@@ -18,6 +21,9 @@ pub struct Scene {
     instance_collector: InstanceCollector,
     world_meshes: WorldMeshes,
     markers: Markers,
+    reflective_planes: ReflectivePlanes,
+    /// Reused each frame to hand the planes to the backend as a slice.
+    plane_scratch: Vec<moho_render_api::ReflectivePlane>,
     effects: Effects,
 }
 
@@ -28,8 +34,15 @@ impl Scene {
             instance_collector: InstanceCollector::new(),
             world_meshes: WorldMeshes::new(),
             markers: Markers::new(),
+            reflective_planes: ReflectivePlanes::new(),
+            plane_scratch: Vec::new(),
             effects: Effects::default(),
         }
+    }
+
+    /// Declare, replace and remove reflective planes; they draw on the next `render`.
+    pub fn reflective_planes_mut(&mut self) -> &mut ReflectivePlanes {
+        &mut self.reflective_planes
     }
 
     /// Add, move and remove box markers; they draw on the next `render`.
@@ -129,6 +142,9 @@ impl Scene {
 
         // Render transparent instances (back-to-front sorted)
         Self::enqueue_transparent(renderer, prepared.transparent_entries, camera.eye);
+
+        self.reflective_planes.copy_into(&mut self.plane_scratch);
+        renderer.enqueue_reflective_planes(&self.plane_scratch);
 
         let markers = self.markers.draws(camera.eye);
         renderer.enqueue_markers(&markers.fills, &markers.outlines);

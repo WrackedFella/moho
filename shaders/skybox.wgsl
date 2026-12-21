@@ -69,6 +69,29 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     return out;
 }
 
+// The planar passes' sky: under a mirror's oblique projection a ray's depth may never fall to
+// 0.5, so the direction runs from the eye through the near-plane point (depth 1) instead.
+@vertex
+fn vs_planar(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+
+    // Same far depth as vs_main: reversed depth makes infinity 0.
+    let far_depth = 0.0;
+    out.clip_position = vec4<f32>(in.position.xy, far_depth, 1.0);
+
+    let planar_vp = mat4x4<f32>(
+        camera.vp0,
+        camera.vp1,
+        camera.vp2,
+        camera.vp3
+    );
+    let inv_planar_vp = inverse_mat4(planar_vp);
+    let planar_near = inv_planar_vp * vec4<f32>(in.position.xy, 1.0, 1.0);
+    out.world_pos = normalize((planar_near.xyz / planar_near.w) - camera.cam_pos.xyz);
+
+    return out;
+}
+
 // 4x4 matrix inverse (needed for view-projection inverse)
 fn inverse_mat4(m: mat4x4<f32>) -> mat4x4<f32> {
     let a00 = m[0][0]; let a01 = m[0][1]; let a02 = m[0][2]; let a03 = m[0][3];

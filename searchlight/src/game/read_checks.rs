@@ -8,7 +8,7 @@ use moho_app::GameClock;
 use moho_core::prefs::Prefs;
 use moho_input::key::MouseButton;
 
-use super::tests::game_with_a_moving_enemy;
+use super::test_fixtures::game_with_a_moving_enemy;
 use super::*;
 
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 720.0);

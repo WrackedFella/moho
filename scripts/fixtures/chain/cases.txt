@@ -36,3 +36,22 @@
 .runs = [{"issue":900,"labels":["agent-ready"]}] | .prs = [{"number":950,"files":["docs/a.md"],"closes":[900]}]	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)
 .runs = [{"issue":900,"labels":["agent-ready"]}] | .prs = [{"number":950,"files":["docs/a.md"],"closes":[901]}]	wait:721:cap:run cap reached (1) | wait:722:blocked:1 open blocker(s)
 .runs = [{"issue":900,"labels":[]}] | .active = 1 | .prs = [{"number":950,"files":[],"closes":[900]}]	wait:721:cap:run cap reached (1) | wait:722:blocked:1 open blocker(s)
+# Running item with no PR: its Footprint holds an overlapping queued item (free slot via cap 2)
+.cap = 2 | .runs = [{"issue":900,"labels":["agent-ready"],"footprint":["searchlight/src/sim.rs"]}]	comment:721:footprint:The chain holds this item: #900 is running and its Footprint overlaps searchlight/src/sim.rs. It starts when that run ends. | wait:722:blocked:1 open blocker(s)
+.cap = 2 | .runs = [{"issue":900,"labels":["agent-ready"],"footprint":["searchlight_rules/src/lib.rs"]}]	comment:721:footprint:The chain holds this item: #900 is running and its Footprint overlaps searchlight_rules/src and searchlight_rules/src/lib.rs. It starts when that run ends. | wait:722:blocked:1 open blocker(s)
+.cap = 2 | .runs = [{"issue":900,"labels":["agent-ready"],"footprint":["searchlight/src/sim.rs"]}] | .items[0].markers = ["footprint"]	wait:721:footprint:reported | wait:722:blocked:1 open blocker(s)
+.cap = 2 | .runs = [{"issue":900,"labels":["agent-ready"],"footprint":["other/a.rs"]}]	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)
+.cap = 2 | .runs = [{"issue":900,"labels":["agent-ready"],"footprint":[]}]	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)
+# A run that is paused or already has a PR does not hold its Footprint
+.cap = 2 | .runs = [{"issue":900,"labels":["agent-paused"],"footprint":["searchlight/src/sim.rs"]}]	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)
+.cap = 2 | .runs = [{"issue":900,"labels":["agent-ready"],"footprint":["searchlight/src/sim.rs"]}] | .prs = [{"number":950,"files":["docs/a.md"],"closes":[900]}]	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)
+# Items started earlier in the same pass hold overlapping later ones
+.cap = 2 | .items[1].open_blockers = 0 | .items[1].footprint = ["searchlight/src/sim.rs"]	start:721:-:no open blocker | wait:722:footprint:Footprint overlaps #721, started in this pass
+.cap = 2 | .items[1].open_blockers = 0 | .items[1].footprint = ["searchlight_rules/src/rifle.rs"]	start:721:-:no open blocker | wait:722:footprint:Footprint overlaps #721, started in this pass
+.cap = 2 | .items[1].open_blockers = 0 | .items[1].footprint = ["moho_core/src/a.rs"]	start:721:-:no open blocker | start:722:-:no open blocker
+.cap = 2 | .items[1].open_blockers = 0 | .items[1].footprint = []	start:721:-:no open blocker | start:722:-:no open blocker
+.items[1].open_blockers = 0 | .items[1].footprint = ["searchlight/src/sim.rs"]	start:721:-:no open blocker | wait:722:cap:run cap reached (1)
+# A Footprint file x.rs also covers x/**
+.prs = [{"number":900,"files":["searchlight/src/sim/deep.rs"]}]	comment:721:footprint:The chain holds this item: open PR #900 changes searchlight/src/sim/deep.rs from its Footprint. It starts when that PR merges or closes. | wait:722:blocked:1 open blocker(s)
+.prs = [{"number":900,"files":["searchlight/src/simulation.rs"]}]	start:721:-:no open blocker | wait:722:blocked:1 open blocker(s)
+.prs = [{"number":900,"files":["searchlight/src/sim/deep.rs"]}] | .items[0].footprint = ["searchlight/src/sim"]	comment:721:footprint:The chain holds this item: open PR #900 changes searchlight/src/sim/deep.rs from its Footprint. It starts when that PR merges or closes. | wait:722:blocked:1 open blocker(s)

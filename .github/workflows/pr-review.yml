@@ -12,12 +12,17 @@ name: PR review
 #
 # Starts: a PR opened ready or marked ready; a dispatch with a PR number (orchestrate in
 # claude.yml dispatches round 1, since its PRs start no workflow, and this workflow
-# dispatches each later round); and a green CI run on a PR head that ci-fix.yml fixed since
-# the last review. Red CI is ci-fix.yml's job: the review skips a head whose CI failed, so
-# the fix step never runs for the same failure twice.
+# dispatches each later round); and a green CI run on a head with no review yet. A start
+# while CI is still running ends at once, holding no runner, and the green CI run resumes it.
+# A green run resumes the review of any unreviewed head, a person's push included: the
+# `Review gate` status (review-gate.yml) stays pending until the head has a verdict.
+# Red CI is ci-fix.yml's job: the review skips a head whose CI failed, so the fix step never
+# runs for the same failure twice.
 #
 # A dispatch with a dry-run range reviews two commits against an issue, posts nothing and
-# runs whether or not the review is enabled; the stage 1 back-test uses it.
+# runs whether or not the review is enabled; the stage 1 back-test uses it. Each dry run
+# holds a runner for up to 90 minutes and a concurrency group would drop queued ones, so
+# dispatch them a few at a time (about 3) or off-hours instead of all at once.
 #
 # Usage: after each review and fix step, scripts/review-usage.sh records tokens per model
 # (input, output, cache read, cache write, never summed) and the API-rate cost to the Step
@@ -50,6 +55,11 @@ on:
       devflow_ref:
         description: "Dry run: claude-skills branch or SHA to load devflow from (empty for main)"
         required: false
+      dry_run_sharded:
+        description: "Dry run: review a diff past the size limit in shards (claude-skills D0094), whatever CLAUDE.md's `Sharded review` says"
+        type: choice
+        options: [default, 'on', 'off']
+        default: default
 
 permissions:
   contents: write
@@ -57,11 +67,12 @@ permissions:
   issues: write
   actions: write
   id-token: write
+  statuses: write
 
-# Resume runs (workflow_run) get their own group: a queued one must not replace a pending
-# review in the PR's group, and it skips unless ci-fix ran since the last review.
+# One group per PR: every start reviews the PR's current head, so a pending start replaced
+# by a newer one loses nothing, and a start that finds its head reviewed skips.
 concurrency:
-  group: pr-review-${{ github.event_name == 'workflow_run' && 'resume-' || '' }}${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr || github.run_id }}
+  group: pr-review-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -121,8 +132,8 @@ jobs:
           RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
           NON_CODE: '\.md$|^wiki/|^_todo/|^\.github/|^\.claude/|^\.vscode/|^\.mcp\.json$|^\.gitignore$|^scripts/|^justfile$'
         run: |
-          read -r state mergeable repo ref head_sha author issue < <(gh api "repos/$GH_REPO/pulls/$PR" \
-            --jq '[.state, .mergeable_state, (.head.repo.full_name // "-"), .head.ref, .head.sha, .user.login,
+          read -r state draft mergeable repo ref head_sha author issue < <(gh api "repos/$GH_REPO/pulls/$PR" \
+            --jq '[.state, .draft, .mergeable_state, (.head.repo.full_name // "-"), .head.ref, .head.sha, .user.login,
               ([.body // "" | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #([0-9]+)") | .[0]] | first // "-")] | @tsv')
           reviews=$(gh api "repos/$GH_REPO/pulls/$PR/reviews" --paginate \
             --jq ".[] | select(.user.login as \$u | $REVIEWERS | index(\$u)) | select(.body | startswith(\"Verdict:\"))" | jq -sc .)
@@ -137,22 +148,18 @@ jobs:
             reason="PR #$PR links no work item (no \`Closes #N\` in its body)."
           elif ! grep -Evq "$NON_CODE" <<<"$files"; then
             reason="PR #$PR changes only docs, agent, CI or gate config; a person reviews it."
+          elif [ "$draft" = "true" ] && [ "$EVENT" != "workflow_dispatch" ]; then
+            reason="PR #$PR is a draft."
           elif [ "$reviewed" -gt 0 ]; then
             reason="PR #$PR head $head_sha already has a review."
           elif [ "$mergeable" = "dirty" ]; then
             reason="PR #$PR conflicts with dev; conflicts.yml resolves an agent PR's conflict and dispatches the review of the new head, and a person merges dev into any other."
-          elif [ "$EVENT" = "workflow_run" ]; then
-            last_review=$(jq -r 'map(.submitted_at) | max // ""' <<<"$reviews")
-            last_fix=$(gh api "repos/$GH_REPO/issues/$PR/comments" --paginate \
-              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("CI fix round"))) | .created_at' | sort | tail -n1)
-            if [ "$RUN_HEAD" != "$head_sha" ]; then
-              reason="CI finished on $RUN_HEAD, but PR #$PR has moved to $head_sha."
-            elif [ -z "$last_fix" ] || [[ "$last_fix" < "$last_review" ]]; then
-              reason="No CI fix on PR #$PR since its last review; nothing to resume."
-            fi
+          elif [ "$EVENT" = "workflow_run" ] && [ "$RUN_HEAD" != "$head_sha" ]; then
+            reason="CI finished on $RUN_HEAD, but PR #$PR has moved to $head_sha."
           fi
           if [ -n "$reason" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "note=$reason" >> "$GITHUB_OUTPUT"
             echo "Skipped: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -163,16 +170,19 @@ jobs:
           echo "reviewers=$REVIEWERS" >> "$GITHUB_OUTPUT"
           [ "$repo" = "$GH_REPO" ] && echo "same_repo=true" >> "$GITHUB_OUTPUT"
           echo "HEAD_SHA=$head_sha" >> "$GITHUB_ENV"
-      # The review reads CI as evidence, and a pending check ends it without a verdict, so
-      # wait until every check on the head has finished (this job's own excepted). A head
-      # with no CI run (a push by the default token starts none) is reviewed after five
-      # minutes. A push while waiting moves the wait to the new head: its CI cancels the old
-      # head's, and the resume path skips a PR that was never reviewed. Polling costs no tokens.
+      # The review reads CI as evidence, and a pending check ends it without a verdict. A start
+      # that finds CI queued or running ends here without holding a runner: the green CI run
+      # restarts the review (the workflow_run trigger), and a red or cancelled one is
+      # ci-fix.yml's or the next push's. What remains is a short wait for other checks of a
+      # finished CI (this job's own excepted), or, for a head with no CI run (a push by the
+      # default token starts none), five minutes before the review goes ahead. A push while
+      # waiting moves the wait to the new head. Polling costs no tokens.
       - name: Wait for checks
         id: ci
         if: steps.pr.outputs.skip != 'true'
         env:
           AGENT: ${{ steps.pr.outputs.agent }}
+          EVENT: ${{ github.event_name }}
         run: |
           deadline=$((SECONDS + 2700))
           while [ "$SECONDS" -lt "$deadline" ]; do
@@ -187,9 +197,16 @@ jobs:
             pending=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/check-runs?per_page=100" --paginate \
               --jq '[.check_runs[] | select(.status != "completed" and .name != "Review and fix")] | length' |
               awk '{ n += $1 } END { print n + 0 }')
+            if [ "$EVENT" != "workflow_run" ] && [[ "$status" =~ ^(queued|in_progress|waiting|pending|requested)$ ]]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "note=CI is $status; the review starts when it completes green." >> "$GITHUB_OUTPUT"
+              echo "Skipped: CI is $status on $HEAD_SHA. The review starts when CI completes green." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             if [ "$pending" -eq 0 ] && { [ "$status" = "completed" ] || { [ "$status" = "none" ] && [ "$SECONDS" -gt 300 ]; }; }; then
               if [ "$status" = "completed" ] && [ "$conclusion" != "success" ]; then
                 echo "skip=true" >> "$GITHUB_OUTPUT"
+                echo "note=CI is $conclusion; fix it, then re-run the review (just review $PR)." >> "$GITHUB_OUTPUT"
                 if [ "$AGENT" = "true" ]; then
                   echo "Skipped: CI is $conclusion on $HEAD_SHA. CI fix fixes it, and its green run restarts this review." | tee -a "$GITHUB_STEP_SUMMARY"
                 else
@@ -366,6 +383,7 @@ jobs:
             said=$(jq -r '[(if type == "array" then .[] else . end) | select(.type == "result") | .result // ""] | last // ""' "$EXECUTION_FILE")
             if printf '%s' "$said" | grep -qiE '\b(skip|wait)'; then
               printf 'No review posted. The skill reported:\n\n%s\n' "$said" >> "$GITHUB_STEP_SUMMARY"
+              echo "note=$(printf '%s' "$said" | tr '\n' ' ' | cut -c1-200)" >> "$GITHUB_OUTPUT"
               exit 0
             fi
             echo "::error::No review with a verdict was posted for $HEAD_SHA. See the permission denials in the Step Summary."
@@ -379,6 +397,23 @@ jobs:
             echo "round=$(field Round)"
           } >> "$GITHUB_OUTPUT"
           printf '### Verdict\n\n```\n%s\n```\n' "$(printf '%s\n' "$body" | head -n4)" >> "$GITHUB_STEP_SUMMARY"
+      # Reports the `Review gate` status the ruleset requires, after the review lands and before
+      # the Merge step, and on a skip too (a skipped job still reports; review-gate.yml covers a
+      # job that never starts).
+      - name: Fetch the gate script
+        if: always() && steps.pr.outcome != 'skipped'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: scripts/review-gate.sh
+          path: gate
+      - name: Report review gate
+        if: always() && steps.pr.outcome != 'skipped'
+        env:
+          REVIEWERS: ${{ steps.pr.outputs.reviewers }}
+          PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
+          GATE_NOTE: ${{ steps.verdict.outputs.note || steps.pr.outputs.note || steps.ci.outputs.note }}
+        run: gate/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
       # Usage is measurement: a failure to record it never stops the loop.
       - name: Record review usage
         if: always() && steps.review.outputs.execution_file != ''
@@ -535,6 +570,8 @@ jobs:
       CRITIC: ${{ inputs.dry_run_critic_model }}
       PRIOR: ${{ inputs.dry_run_prior }}
       DEVFLOW_REF: ${{ inputs.devflow_ref }}
+      # Empty (default) leaves the setting in CLAUDE.md in force.
+      DEVFLOW_SHARDED_REVIEW: ${{ inputs.dry_run_sharded == 'default' && '' || inputs.dry_run_sharded }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4

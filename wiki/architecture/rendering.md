@@ -1,13 +1,14 @@
 # Rendering
 
-**Source:** `moho_render_api/src/` (`world_geometry.rs`, `texture.rs`), `moho_renderer/src/` (`scene.rs`, `sky.rs`,
-`world_meshes.rs`, `effects.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `exposure.rs`, `exposure_pass.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
+**Source:** `moho_render_api/src/` (`world_geometry.rs`, `texture.rs`, `reflective_plane.rs`), `moho_renderer/src/` (`scene.rs`, `sky.rs`,
+`world_meshes.rs`, `effects.rs`, `reflective_planes.rs`, `planar/`, `render_ops/planar_pass_ops.rs`, `skinning.rs`, `textures.rs`, `markers.rs`, `renderer.rs`, `render_ops/`, `shadow.rs`, `shadow/`, `ssao.rs`, `tone_map.rs`, `exposure.rs`, `exposure_pass.rs`, `ui_pass/`), `moho_render_api/src/ui_paint.rs`, `moho_render_api/src/marker.rs`, `flagstone/src/app/world_geometry.rs`, `flagstone/src/app/cut_caps.rs`, `flagstone/src/app/view_level.rs`, `flagstone_voxel/src/mesh/cap.rs`,
 `shaders/`, `moho_level/src/`.
 **Decisions:** [ADR-0001](../../_todo/adr/0001-render-api-boundary.md),
 [ADR-0013](../../_todo/adr/0013-ui-reaches-the-renderer-as-paint-data.md),
 [ADR-0030](../../_todo/adr/0030-skinned-meshes-are-skinned-once-per-frame.md),
 [ADR-0031](../../_todo/adr/0031-effects-are-engine-presentation-state-placed-by-handle.md),
-[ADR-0032](../../_todo/adr/0032-level-switch-is-a-pinned-command.md).
+[ADR-0032](../../_todo/adr/0032-level-switch-is-a-pinned-command.md),
+[ADR-0020](../../_todo/adr/0020-reflective-planes-are-an-engine-seam.md).
 
 ## 1 Boundary
 
@@ -470,13 +471,14 @@ sequenceDiagram
     participant B as RendererBackend
     S->>S: prepare: collect instances, dedup materials,<br/>split opaque / transparent
     S->>S: place effects, flush world meshes, group placements<br/>per mesh (shadowed, unshadowed and shadow-only), clear placements
-    S->>B: begin_frame(camera)<br/>upload camera, cull lights, update shadow matrices,<br/>acquire surface
+    S->>B: begin_frame(camera)<br/>upload camera, update shadow matrices,<br/>acquire surface
     S->>B: enqueue_draw(cubes, spheres, each world mesh<br/>with all its instances)
     S->>B: enqueue_unshadowed_draw(effects)
     S->>B: enqueue_shadow_only_draw(shadow-only placements)
     S->>B: enqueue_draw(transparent, sorted back-to-front)
+    S->>B: enqueue_reflective_planes(planes)
     S->>B: enqueue_markers(fills, outlines, each sorted far to near)
-    S->>B: submit_frame()
+    S->>B: submit_frame()<br/>prepare mirrors, cull lights against the main and mirrored views
 ```
 
 `begin_frame` returns `FrameError` if the surface can't be acquired; the frame is
@@ -500,8 +502,11 @@ command encoder:
 flowchart LR
     A["flatten instances<br/>upload to instance buffer"] --> S["skinning compute<br/>skipped when none (5.2)"]
     S --> B["shadow passes<br/>shadow_ops"]
-    B --> C["main pass into HDR target<br/>skybox, then geometry<br/>main_pass_ops"]
-    C --> H["luminance histogram compute<br/>skipped when auto-exposure or tone map is off"]
+    B --> PL["planar reflection passes<br/>skipped when no mirror is selected (11)"]
+    PL --> C["main pass into HDR target<br/>and surface attachments<br/>skybox, then geometry<br/>main_pass_ops"]
+    C --> R["screen-space reflections<br/>trace, then composite<br/>skipped when Off (5.3)"]
+    R --> MS["mirror surfaces<br/>over the main colour and depth (11)"]
+    MS --> H["luminance histogram compute<br/>skipped when auto-exposure or tone map is off"]
     H --> L["bloom chain<br/>prefilter, downsample, upsample<br/>skipped when Off"]
     L --> T["tone-map pass<br/>HDR target + bloom to swapchain"]
     T --> K["marker pass<br/>marker_pass_ops<br/>only when markers exist"]
@@ -512,10 +517,11 @@ flowchart LR
 
 The egui UI is drawn by the UI pass from paint data (below); `finish_frame` only submits
 and presents. Shader sources are `shaders/*.wgsl` (`common`, `sky`, `vertex`,
-`normal`, `skin`, `fragment`, `shadow`, `skybox`, `gtao`, `shadow_filter`, `ssao_blur`, `instance`, `ui`, `marker`, `bloom`, `luminance_histogram`, `tonemap`).
+`normal`, `skin`, `fragment`, `reflection`, `octahedral`, `shadow`, `skybox`, `mirror_surface`, `gtao`, `shadow_filter`, `ssao_blur`, `ssr_trace`, `ssr_composite`, `instance`, `ui`, `marker`, `bloom`, `luminance_histogram`, `tonemap`).
 
 The skybox and main pipelines render into an `Rgba16Float` HDR target (`tone_map::HdrTarget`,
-recreated on resize), not the swapchain. `bloom::BloomChain` (`shaders/bloom.wgsl`, after
+recreated on resize), not the swapchain, and into two surface attachments for the reflection
+passes ([§5.3](#53-screen-space-reflections)). `bloom::BloomChain` (`shaders/bloom.wgsl`, after
 Jimenez 2014) then blurs its bright pixels into an `Rgba16Float` mip chain, one render pass
 per step: a 13-tap prefilter with the Karis average and a soft-knee threshold
 (`bloom_threshold` 1.0, `bloom_knee` 0.25, pipeline overrides) from the HDR target into
@@ -580,6 +586,10 @@ dielectrics (Fresnel) and glossy world meshes (`MaterialGpu.albedo.w`, roughness
 scaled by sky exposure outright, so a covered surface reflects nothing; debug view 7 shows it alone.
 `shaders/sky.wgsl` holds `sky_gradient`, concatenated ahead of both the main and skybox shaders
 (`main_shader_source`, `skybox_shader_source`), so a mirror shows the sky the player sees.
+`sky_reflection`, its weight `reflection_weight` and `sky_ambient_cube` live in
+`shaders/reflection.wgsl`, which the main shader and the SSR composite both concatenate, so the
+composite subtracts exactly the term the main pass added
+([§5.3](#53-screen-space-reflections)).
 
 Block light adds on top, so torches and emissive blocks light caves and night surfaces the sky
 leaves dark. A surface with no block light (entity meshes, level files) draws as sky
@@ -600,6 +610,59 @@ placement's root transform as the instance model, in the shadow and main passes 
 The shader rewrites position and normal (`normal_to_world` from `shaders/normal.wgsl`, shared
 with `vertex.wgsl`) and copies every other vertex word, so a `Vertex` layout change needs no
 skinning edit. Four influences per vertex.
+
+### 5.3 Screen-space reflections
+
+Glossy surfaces reflect the lit scene on screen; where the reflected ray leaves the screen or
+is hidden the reflection fades to the sky reflection of [§5.1](#51-light-composition).
+
+The main pass writes two colour targets beside the HDR colour, unblended
+(`ssr::SurfaceTargets`, recreated on resize):
+
+| Target | Format | Channels |
+|---|---|---|
+| `surface_a` | `Rgba16Float` | world normal octahedral-encoded (xy, `shaders/octahedral.wgsl`), reflection roughness (z), AO (w) |
+| `surface_b` | `Rgba8Unorm` | reflection F0 (rgb), sky exposure (a); F0 = 0 marks a pixel that does not reflect |
+
+These are the inputs of `sky_reflection`. `fragment.wgsl`'s `shade` returns colour and both
+surfaces; `fs_main` writes all three and `fs_planar`, the entry point of the planar passes'
+mirrored pipeline, only colour. Emissive and debug-view returns write F0 = 0. The skybox draws
+in the main pass with the two surface targets write-masked off, so their clear of 0 marks the
+sky as not reflecting; the planar passes keep a one-target skybox pipeline.
+
+`ssr::SsrSystem` then records two full-screen passes, after the main pass and before the
+mirror surfaces and bloom:
+
+1. **Trace** (`shaders/ssr_trace.wgsl`) into an `Rgba16Float` texture at full size (High) or
+   half size, floored to at least 1×1 (Low; `trace_extent`). Per pixel with F0 > 0 it
+   reconstructs the world position from depth with `inv_view_proj`, reflects the view ray about
+   the normal and marches it in world space, projecting each step with `view_proj`. A step hits
+   when it lies behind the depth buffer's surface by less than the thickness, compared as
+   distances from the eye (`step_hits` is the CPU reference). A hit is refined by a 4-step
+   binary search, then the HDR colour there is read. Output `rgb` is that radiance multiplied by
+   `a` (so Low's bilinear sampling stays consistent at a hit's edge) and `a` the confidence: an edge fade over the last 10 % of the screen, a ray-length fade past half the
+   max distance, a roughness fade (`1 − smoothstep(0.4, 0.8, roughness)`), and 0 on a miss, on
+   sky depth (reversed-Z depth ≤ 0) or when the ray leaves the screen or the near plane.
+2. **Composite** (`shaders/ssr_composite.wgsl`) draws into the HDR target with additive
+   blending: `K · a · ssr − a · sky_term` (the trace's `rgb` already carries the `a`), where `K` is `reflection_weight` (Fresnel and
+   roughness weight times AO) and `sky_term` is `sky_reflection`. Where `a` is 0 the pixel is
+   untouched, so off-screen rays fade to the sky reflection with no seam. At Low the half-size
+   trace is sampled bilinearly. The negative term relies on float targets not clamping blend
+   results.
+
+The uniform is `SsrGpu` ([GPU ABI](../reference/gpu-abi.md)), written in `begin_frame` from the
+main camera. The tuning knobs are the constants in `ssr.rs`: 64 steps at High, 32 at Low, 16 m
+max distance and 0.5 m thickness. `RendererBackend::set_reflection_quality(u8)` (0 Off, 1 Low,
+2 High; others High) recreates the trace texture; Off frees it and skips both passes, so the
+image is the main pass's own. The main pass writes the surface attachments at every quality.
+
+SSR does not see mirror quads (drawn after it), markers and UI (drawn after the tone map),
+anything above the height cut (not in the depth or colour buffers), or anything off screen or
+behind the camera (the sky fallback covers those). There is no SSR inside planar passes.
+
+The trace and composite shaders are concatenated like the main shader: `ssr_trace_shader_source`
+joins `octahedral.wgsl` and `ssr_trace.wgsl`; `ssr_composite_shader_source` joins `sky.wgsl`,
+`reflection.wgsl`, `octahedral.wgsl` and `ssr_composite.wgsl`. Each shared function exists once.
 
 ## 6 Markers
 
@@ -659,6 +722,8 @@ blending, sRGB vertex colours, no custom paint callbacks.
 | SSAO quality 0–4 | `graphics.ssao_quality`, `r_ssao_quality` | Samples 0/4/8/16/32 |
 | Brightness 0.5–2.0 | `graphics.brightness`, Video tab slider | Linear exposure multiplier into the tone-map pass; a bias on the adapted exposure while auto-exposure is on (`RendererBackend::set_brightness`, `brightness_exposure`); clamped, NaN gives 1.0; applied at start by `apply_saved_render_settings` |
 | Bloom 0–2 | `graphics.bloom`, `r_bloom <0-2>`, Video tab combo | Off/Low/High; applied at start by `apply_saved_render_settings` |
+| Mirror detail 0–2 | `graphics.mirror_quality`, `r_mirror_quality <0-2>`, Video tab combo | Off/Half/Full ([§11](#11-reflective-planes)); `RendererBackend::set_mirror_quality`; flagstone saves it, searchlight applies the saved value at start and treats the console command as session-only |
+| Reflections 0–2 | `graphics.reflections`, `r_reflections <0-2>`, Video tab combo | Off/Low/High screen-space reflections ([§5.3](#53-screen-space-reflections)); `RendererBackend::set_reflection_quality` |
 | Tone map 0/1 | `r_tonemap <0\|1>` | `RendererBackend::set_tone_map`; session-only, on at start, not saved |
 | Auto-exposure on/off | `graphics.auto_exposure`, console `r_auto_exposure <0-1>`, Video tab checkbox (`RendererBackend::set_auto_exposure`) | On at start; adapts exposure to the scene, Brightness biases it ([§5](#5-pass-order)) |
 | Debug view | `r_debug_view <mode>` | `Lighting.params.y` |
@@ -749,3 +814,43 @@ flashes are turned to face the camera eye; a mark keeps its surface orientation.
 (default: `enqueue_draw`). In the renderer the draw key has `passes = Passes::MainOnly`, so
 `render_shadow_passes` skips it and the main pass draws it. A second camera sees a streak or flash
 turned toward the first eye.
+
+## 11 Reflective planes
+
+A game declares a flat rectangle the engine draws reflecting the scene
+([ADR-0020](../../_todo/adr/0020-reflective-planes-are-an-engine-seam.md)).
+`moho_render_api::ReflectivePlane` holds a `ReflectiveKind` (`Mirror`), `origin`, unit `normal`
+facing the viewer, unit `up` in the plane and `half_extents` (along `up x normal`, then `up`).
+The fields are private and read through accessors; `ReflectivePlane::new` is the only way to
+build one and refuses non-finite values, non-unit or skewed axes and non-positive
+extents (`ReflectivePlaneError`). A `ReflectivePlaneId` is the game-chosen key.
+`moho_renderer::ReflectivePlanes` (reached via `Scene::reflective_planes_mut`) holds the live set
+in id order: `upsert`, `remove`. Planes persist until removed, and the game supplies no mesh for
+the surface. The engine applies no bias, so a game places a mirror slightly in front of its wall.
+
+Each frame `Renderer::submit_frame` picks the mirrors (`planar/select.rs`, `select_planes`): the
+camera must be in front of the plane and the rectangle not wholly outside one frustum side. The
+nearest `MAX_PLANAR_PASSES` (2) win. Quality Off selects none; the surface then shows the sky along
+the reflected view vector.
+
+Per selected mirror, `PlanarSystem` (`planar/mod.rs`) owns one slot: an `Rgba16Float` colour and a
+depth target (half the surface size at Half, full at Full, recreated on resize or quality change),
+a mirrored camera and a surface uniform.
+
+- The camera is the main view times the Householder reflection across the plane
+  (`planar/math.rs`). The projection takes the plane as an oblique near plane (Lengyel, adapted to
+  the infinite reversed-Z projection), so geometry behind the mirror is clipped.
+- The pass (`render_ops/planar_pass_ops.rs`) draws the skybox and the frame's pending draws with
+  the main pipeline's mirrored variant (clockwise front faces, since reflection flips winding, and
+  the colour-only `fs_planar` entry point), the frame's shadow maps and the view-height cut. It draws no markers, UI or other mirrors, takes no
+  screen AO (a 1x1 white texture is bound) and does not recurse.
+- After the main pass and the screen-space reflections, `planar/surface.rs` draws each rectangle over the main colour, depth-tested
+  and writing the main depth, from `PlaneSurfaceGpu` ([GPU ABI](../reference/gpu-abi.md)); the
+  vertex shader expands it to six vertices and `shaders/mirror_surface.wgsl` samples the slot's
+  texture at the fragment's screen position.
+- Dynamic lights are culled once per frame against the main view and every selected planar view
+  together (`lights.rs`), so a light visible only in a reflection is kept.
+
+Searchlight declares one mirror per `mirror_NN` level marker (`searchlight/src/arena.rs`; position,
+`rotation * Z` as normal, `width` and `height` extras) under the marker's index
+([Searchlight architecture](../searchlight/architecture.md)).

@@ -1,0 +1,18 @@
+# jq edit applied to base.json <TAB> expected `state|description`; empty expectation = no status
+.	pending|Waiting for a review of aaaaaaa
+.state = "closed"	
+.enabled = false	success|Automated review is off
+.draft = true	pending|Draft; review starts when it is ready
+.labels = ["review-waived"]	success|Review waived by a person
+.body = "No issue here"	success|No linked work item; a person reviews
+.body = "fixes #3"	pending|Waiting for a review of aaaaaaa
+.files = ["README.md", "wiki/a.md", ".github/workflows/x.yml", "scripts/a.sh", "justfile"]	success|Docs, agent, CI or gate config only; a person reviews
+.files += ["Cargo.toml"]	pending|Waiting for a review of aaaaaaa
+.reviews = [{"user":{"login":"moho-reviewer[bot]"},"commit_id":"aaaaaaa1111111","state":"COMMENTED","submitted_at":"2026-01-01T00:00:00Z","body":"Verdict: approve\nRoute: none","author_association":"NONE"}]	success|Review approved aaaaaaa
+.reviews = [{"user":{"login":"moho-reviewer[bot]"},"commit_id":"aaaaaaa1111111","state":"CHANGES_REQUESTED","submitted_at":"2026-01-01T00:00:00Z","body":"Verdict: reject\nRoute: fix","author_association":"NONE"}]	failure|Review rejected aaaaaaa: Verdict: reject
+.reviews = [{"user":{"login":"moho-reviewer[bot]"},"commit_id":"bbbbbbb2222222","state":"COMMENTED","submitted_at":"2026-01-01T00:00:00Z","body":"Verdict: approve","author_association":"NONE"}]	pending|Waiting for a review of aaaaaaa
+.reviews = [{"user":{"login":"moho-reviewer[bot]"},"commit_id":"aaaaaaa1111111","state":"CHANGES_REQUESTED","submitted_at":"2026-01-01T00:00:00Z","body":"Verdict: reject","author_association":"NONE"},{"user":{"login":"moho-reviewer[bot]"},"commit_id":"aaaaaaa1111111","state":"COMMENTED","submitted_at":"2026-01-02T00:00:00Z","body":"Verdict: approve","author_association":"NONE"}]	success|Review approved aaaaaaa
+.reviews = [{"user":{"login":"outsider"},"commit_id":"aaaaaaa1111111","state":"COMMENTED","submitted_at":"2026-01-01T00:00:00Z","body":"Verdict: approve","author_association":"NONE"}]	pending|Waiting for a review of aaaaaaa
+.reviews = [{"user":{"login":"WrackedFella"},"commit_id":"aaaaaaa1111111","state":"APPROVED","submitted_at":"2026-01-01T00:00:00Z","body":"","author_association":"OWNER"}]	success|Approved by a person on aaaaaaa
+.reviews = [{"user":{"login":"stranger"},"commit_id":"aaaaaaa1111111","state":"APPROVED","submitted_at":"2026-01-01T00:00:00Z","body":"","author_association":"NONE"}]	pending|Waiting for a review of aaaaaaa
+.note = "CI pending on the head"	pending|No review of aaaaaaa: CI pending on the head

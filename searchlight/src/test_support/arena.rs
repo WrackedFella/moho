@@ -111,6 +111,7 @@ fn build_arena(
         route: route.to_vec(),
         covers: Vec::new(),
         menu_cameras: Vec::new(),
+        mirrors: Vec::new(),
     })
 }
 

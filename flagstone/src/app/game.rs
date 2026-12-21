@@ -340,6 +340,10 @@ impl App {
                 }
                 RenderRequest::SsaoQuality(quality) => renderer.set_ssao_quality(quality),
                 RenderRequest::BloomQuality(quality) => renderer.set_bloom_quality(quality),
+                RenderRequest::ReflectionQuality(quality) => {
+                    renderer.set_reflection_quality(quality);
+                }
+                RenderRequest::MirrorQuality(quality) => renderer.set_mirror_quality(quality),
                 RenderRequest::AutoExposure(on) => renderer.set_auto_exposure(on),
                 RenderRequest::ViewHeight(height) => renderer.set_view_height(height),
                 RenderRequest::Vsync(on) => renderer.set_vsync(on),
@@ -1028,6 +1032,8 @@ mod tests {
         /// Highest shadow level the fake GPU can allocate; `None` allows every level.
         shadow_cap: Option<u8>,
         ssao_qualities: Vec<u8>,
+        mirror_qualities: Vec<u8>,
+        reflection_qualities: Vec<u8>,
         view_heights: Vec<Option<f32>>,
         vsyncs: Vec<bool>,
         brightnesses: Vec<f32>,
@@ -1093,6 +1099,12 @@ mod tests {
         }
         fn set_ssao_quality(&mut self, quality: u8) {
             self.ssao_qualities.push(quality);
+        }
+        fn set_mirror_quality(&mut self, quality: u8) {
+            self.mirror_qualities.push(quality);
+        }
+        fn set_reflection_quality(&mut self, quality: u8) {
+            self.reflection_qualities.push(quality);
         }
         fn set_view_height(&mut self, height: Option<f32>) {
             self.view_heights.push(height);
@@ -1201,7 +1213,10 @@ mod tests {
 
         let camera = *fake.cameras.last().expect("a frame began");
         let (view, eye) = (camera.view, camera.eye);
-        let expected = before.lerp(after, 0.5);
+        let body = moho_physics::CharacterBody::default();
+        let eye_above_centre =
+            body.standing.eye_height - body.centre_above_feet(moho_physics::Stance::Stand);
+        let expected = before.lerp(after, 0.5) + glam::Vec3::Y * eye_above_centre;
         assert!(eye.distance(expected) < 1e-4, "eye {eye:?} vs {expected:?}");
         assert!(
             view.transform_point3(eye).length() < 1e-4,
@@ -1692,6 +1707,35 @@ mod tests {
             assert_eq!(mode(&app), CameraMode::FirstPerson);
             assert!(cues(&app, &audio).is_empty());
         }
+    }
+
+    #[test]
+    fn mirror_quality_request_reaches_the_renderer() {
+        let mut app = playing_app();
+        let mut fake = FakeRenderer::default();
+        app.pending_render.push(RenderRequest::MirrorQuality(0));
+        app.pending_render.push(RenderRequest::MirrorQuality(2));
+
+        run_frame(&mut app, &mut fake);
+
+        assert_eq!(fake.mirror_qualities, vec![0, 2]);
+        assert!(fake.ssao_qualities.is_empty());
+        assert!(app.pending_render.is_empty());
+    }
+
+    #[test]
+    fn reflection_quality_request_reaches_the_renderer() {
+        let mut app = playing_app();
+        let mut fake = FakeRenderer::default();
+        app.pending_render.push(RenderRequest::ReflectionQuality(0));
+        app.pending_render.push(RenderRequest::ReflectionQuality(2));
+
+        run_frame(&mut app, &mut fake);
+
+        assert_eq!(fake.reflection_qualities, vec![0, 2]);
+        assert!(fake.mirror_qualities.is_empty());
+        assert!(fake.ssao_qualities.is_empty());
+        assert!(app.pending_render.is_empty());
     }
 
     mod frame {

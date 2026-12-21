@@ -26,8 +26,34 @@ base_ci() {
     jq -c '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0] // {} | {sha: .head_sha, conclusion}'
 }
 
+# `name version source` of each Cargo.lock package from a registry or git source (stdin).
+lock_external() {
+    awk '
+        /^\[\[package\]\]/ { if (n != "" && s != "") print n, v, s; n = ""; v = ""; s = ""; next }
+        /^name = /    { gsub(/"/, "", $3); n = $3 }
+        /^version = / { gsub(/"/, "", $3); v = $3 }
+        /^source = /  { gsub(/"/, "", $3); s = $3 }
+        END { if (n != "" && s != "") print n, v, s }' | sort -u
+}
+
+# The external packages a PR's Cargo.lock adds over its merge base, as a JSON array; `null`
+# when either lockfile cannot be read, so the rules fail closed.
+lock_new() {
+    local repo=$1 head=$2 mb tmp
+    tmp=$(mktemp -d)
+    mb=$(gh api "repos/$repo/compare/$(jq -r .base.sha <<<"$3")...$head" --jq .merge_base_commit.sha 2>/dev/null) || { echo null; rm -rf "$tmp"; return; }
+    if gh api "repos/$repo/contents/Cargo.lock?ref=$mb" -H 'Accept: application/vnd.github.raw' 2>/dev/null | lock_external >"$tmp/base" \
+        && gh api "repos/$repo/contents/Cargo.lock?ref=$head" -H 'Accept: application/vnd.github.raw' 2>/dev/null | lock_external >"$tmp/head" \
+        && [[ -s $tmp/base && -s $tmp/head ]]; then
+        comm -13 "$tmp/base" "$tmp/head" | jq -R . | jq -sc .
+    else
+        echo null
+    fi
+    rm -rf "$tmp"
+}
+
 gather() {
-    local pr=$1 pull issue_no issue='null' comments base_ci domain advisory
+    local pr=$1 pull issue_no issue='null' comments base_ci domain advisory append_only files_json lock_json
     : "${GH_REPO:?}" "${REVIEWER:?}"
     pull=$(gh api "repos/$GH_REPO/pulls/$pr")
     issue_no=$(jq -r '[.body // "" | scan("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #([0-9]+)") | .[0]] | unique
@@ -47,9 +73,19 @@ gather() {
     domain=$(scripts/domain-paths.sh | jq -R . | jq -s .)
     # The `Advisory reviewers` logins: the backticked items on that CLAUDE.md line.
     advisory=$(grep -m1 'Advisory reviewers:' CLAUDE.md | grep -o '`[^`]*`' | tr -d '`' | jq -R . | jq -s .)
+    # `Append-only paths`: gate lists that only grow stricter (devflow D0093).
+    append_only=$(grep -m1 'Append-only paths:' CLAUDE.md | grep -o '`[^`]*`' | tr -d '`' | jq -R . | jq -s . || echo '[]')
+    files_json=$(gh api "repos/$GH_REPO/pulls/$pr/files" --paginate --jq '.[] | {filename, deletions}' | jq -s .)
+    lock_json=null
+    if jq -e 'any(.[]; .filename == "Cargo.lock")' <<<"$files_json" >/dev/null; then
+        lock_json=$(lock_new "$GH_REPO" "$(jq -r .head.sha <<<"$pull")" "$pull")
+    fi
     jq -n \
         --argjson pull "$pull" \
-        --argjson files "$(gh api "repos/$GH_REPO/pulls/$pr/files" --paginate --jq '.[].filename' | jq -R . | jq -s .)" \
+        --argjson files "$(jq '[.[].filename]' <<<"$files_json")" \
+        --argjson additions_only "$(jq '[.[] | select(.deletions == 0) | .filename]' <<<"$files_json")" \
+        --argjson append_only "${append_only:-[]}" \
+        --argjson lock_new "$lock_json" \
         --argjson reviews "$(gh api "repos/$GH_REPO/pulls/$pr/reviews" --paginate --jq '.[] | {login: .user.login, assoc: .author_association, state, commit_id, submitted_at, head: (.body // "" | split("\n") | .[0:4] | join("\n"))}' | jq -s .)" \
         --argjson comments "$(jq -s . <<<"$comments")" \
         --argjson issue "$issue" \
@@ -66,7 +102,8 @@ gather() {
                 author: $pull.user.login, head_repo: ($pull.head.repo.full_name // null),
                 base: $pull.base.ref, head_sha: $pull.head.sha, labels: [$pull.labels[].name]
             },
-            files: $files, reviews: $reviews, comments: $comments, issue: $issue, base_ci: $base_ci
+            files: $files, additions_only: $additions_only, append_only: $append_only, lock_new: $lock_new,
+            reviews: $reviews, comments: $comments, issue: $issue, base_ci: $base_ci
         }'
 }
 
@@ -81,7 +118,14 @@ decide() {
         | ($f.domain | map(glob_re)) as $domain
         | (if any($f.files[]; . as $p | any($domain[]; . as $re | $p | test($re))) then "domain" else "glue" end) as $class
         | ([$f.reviews[] | select(.login == $f.reviewer and (.head | startswith("Verdict:")))] | sort_by(.submitted_at) | last) as $review
-        | [
+        # A deny path a person need not read: a line-only addition to an append-only gate list,
+        # or a Cargo change whose lockfile gains no registry or git package (both fail closed).
+        | (($f.append_only // []) | map(glob_re)) as $append
+        | ($f.additions_only // []) as $adds
+        | ((($f.lock_new // null) == []) and any($f.files[]; . == "Cargo.lock")) as $lock_ok
+        | def exempt($p): (($adds | index($p)) != null and any($append[]; . as $re | $p | test($re)))
+                          or ($lock_ok and ($p == "Cargo.lock" or $p == "Cargo.toml"));
+        [
             (if $f.scope == "glue" or $f.scope == "all" then empty else "merging is off (PR_AUTOMERGE=\($f.scope))" end),
             (if $f.scope == "glue" and $class == "domain" then "domain change; PR_AUTOMERGE=glue merges glue only" else empty end),
             (if $f.pr.state == "open" and ($f.pr.draft | not) then empty else "PR is \($f.pr.state)\(if $f.pr.draft then ", draft" else "" end)" end),
@@ -89,7 +133,7 @@ decide() {
             (if $f.pr.head_repo == $f.repo then empty else "head is in \($f.pr.head_repo // "a deleted repo"), not \($f.repo)" end),
             (if $f.pr.base == "dev" then empty else "base is \($f.pr.base), not dev" end),
             (if ($f.files | length) > 0 then empty else "no changed files listed" end),
-            ($f.files[] | select(test($deny)) | "changes \(.), which needs a person"),
+            ($f.files[] | select(test($deny) and (exempt(.) | not)) | "changes \(.), which needs a person"),
             (if $review == null then "no review from \($f.reviewer)"
              elif $review.commit_id != $f.pr.head_sha then "latest review is on \($review.commit_id), head is \($f.pr.head_sha)"
              else

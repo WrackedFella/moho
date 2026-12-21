@@ -1,0 +1,293 @@
+use std::ops::Range;
+
+use super::{
+    BAND, Columns, GridCell, Hit, LIST_WIDTH, ListId, ListLayout, OpenLists, ROW_HEIGHT, Rect,
+    crosses, fitting, grid, inside, max_scroll, rect_of, row_in_slot, slots, step_of, viewport,
+};
+
+impl<A> OpenLists<A> {
+    /// The columns of the screen on a window `size` points across.
+    pub(super) fn columns(&self, size: [f32; 2]) -> Columns {
+        let lists = &self.data.lists;
+        let grid_columns: u32 = lists
+            .iter()
+            .filter_map(|list| list.layout.grid_width())
+            .sum();
+        let panel_columns: u32 = lists
+            .iter()
+            .filter_map(|list| list.layout.panel_size())
+            .map(|(columns, _)| columns)
+            .sum();
+        let rows_lists = lists
+            .iter()
+            .filter(|list| matches!(list.layout, ListLayout::Rows))
+            .count();
+        let pitch = grid::pitch(
+            size[0],
+            rows_lists,
+            lists.len().saturating_sub(1),
+            grid_columns + panel_columns,
+        );
+        let widths: Vec<f32> = lists
+            .iter()
+            .map(|list| {
+                list.layout
+                    .grid_width()
+                    .or_else(|| list.layout.panel_size().map(|(columns, _)| columns))
+                    .map_or(LIST_WIDTH, |w| w as f32 * pitch)
+            })
+            .collect();
+        Columns {
+            pitch,
+            lefts: grid::column_lefts(size[0], &widths),
+            widths,
+        }
+    }
+
+    /// The top of grid row `row` of list `index`, scroll included.
+    fn grid_row_top(&self, index: usize, row: u16, pitch: f32) -> f32 {
+        BAND + (f32::from(row) - self.views[index].scroll.get() as f32) * pitch
+    }
+
+    /// The box of `cell` on grid list `index`, before clipping.
+    pub(super) fn cell_box(&self, index: usize, cell: &GridCell, columns: &Columns) -> Rect {
+        let (width, height) = grid::size_of(cell);
+        let pitch = columns.pitch;
+        let min = [
+            columns.lefts[index] + f32::from(cell.at.column) * pitch,
+            self.grid_row_top(index, cell.at.row, pitch),
+        ];
+        rect_of(
+            min,
+            [
+                min[0] + width as f32 * pitch,
+                min[1] + height as f32 * pitch,
+            ],
+        )
+    }
+
+    /// The visible band of grid list `index`: its column from the top band down to its last row
+    /// or the bottom band. It reaches further right when an item runs past the grid's width, so
+    /// that the item is drawn where the game put it.
+    pub(super) fn grid_band(&self, index: usize, size: [f32; 2], columns: &Columns) -> Rect {
+        let (last_row, last_column) = self.data.lists[index]
+            .rows
+            .iter()
+            .filter_map(|row| row.cell.as_ref())
+            .fold((0, 0), |(rows, columns), cell| {
+                let (width, height) = grid::size_of(cell);
+                (
+                    rows.max(u32::from(cell.at.row) + height),
+                    columns.max(u32::from(cell.at.column) + width),
+                )
+            });
+        let bottom = (BAND + (last_row + 1) as f32 * columns.pitch).min(BAND + viewport(size));
+        let left = columns.lefts[index];
+        let right = (left + last_column as f32 * columns.pitch).max(left + columns.widths[index]);
+        rect_of([left, BAND], [right, bottom])
+    }
+
+    /// The visible band of slots list `index`: its panel from the top band down to its last row
+    /// of cells or the bottom band.
+    pub(super) fn slots_band(&self, index: usize, size: [f32; 2], columns: &Columns) -> Rect {
+        let rows = self.data.lists[index]
+            .layout
+            .panel_size()
+            .map_or(1, |(_, rows)| rows);
+        let bottom = (BAND + rows as f32 * columns.pitch).min(BAND + viewport(size));
+        let left = columns.lefts[index];
+        rect_of([left, BAND], [left + columns.widths[index], bottom])
+    }
+
+    /// The rows of grid list `index` with a box that crosses `band`, in row order.
+    pub(super) fn grid_rows_in_view(
+        &self,
+        index: usize,
+        band: Rect,
+        columns: &Columns,
+    ) -> Vec<usize> {
+        self.data.lists[index]
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                row.cell
+                    .as_ref()
+                    .is_some_and(|cell| crosses(self.cell_box(index, cell, columns), band))
+            })
+            .map(|(row, _)| row)
+            .collect()
+    }
+
+    /// The grid row and height in cells that a reveal of grid list `index` brings into view: the
+    /// place marker while an item is held to move on the focused list, otherwise the focused item.
+    fn reveal_target(&self, index: usize) -> Option<(u32, u32)> {
+        if index == self.focus && self.holding_to_move() {
+            return Some((u32::from(self.marker.row), self.held_size().1));
+        }
+        let cell = self.data.lists[index]
+            .rows
+            .get(self.views[index].focus)?
+            .cell
+            .as_ref()?;
+        Some((u32::from(cell.at.row), grid::size_of(cell).1))
+    }
+
+    /// Clamps the scroll of list `index` for a window `size` points across, then brings its
+    /// focused row into view if the focus moved.
+    pub(super) fn settle(&self, index: usize, size: [f32; 2]) {
+        let (Some(list), Some(view)) = (self.data.lists.get(index), self.views.get(index)) else {
+            return;
+        };
+        let pitch = self.columns(size).pitch;
+        let fit = fitting(size, step_of(list, pitch));
+        let last = max_scroll(list, size, pitch);
+        let mut scroll = view.scroll.get().min(last);
+        if list.layout.is_slots() {
+            view.reveal.set(false);
+            view.scroll.set(0);
+            return;
+        }
+        if view.reveal.take() {
+            let target = if list.layout.is_grid() {
+                self.reveal_target(index)
+            } else {
+                Some((view.focus as u32, 1))
+            };
+            if let Some((top, height)) = target {
+                scroll = grid::reveal(scroll as u32, top, height, fit as u32) as usize;
+            }
+        }
+        view.scroll.set(scroll.min(last));
+    }
+
+    pub(super) fn settle_all(&self, size: [f32; 2]) {
+        self.size.set(size);
+        for index in 0..self.data.lists.len() {
+            self.settle(index, size);
+        }
+    }
+
+    /// The rows of list `index` fully in view, after `settle_all`.
+    pub(super) fn visible(&self, index: usize, size: [f32; 2]) -> Range<usize> {
+        let scroll = self.views[index].scroll.get();
+        scroll..(scroll + fitting(size, ROW_HEIGHT)).min(self.data.lists[index].rows.len())
+    }
+
+    /// What is under `point`: a grid's items first, the later of overlapping ones on top and
+    /// wherever they are drawn, then the list column.
+    pub(super) fn hit(&self, point: [f32; 2], size: [f32; 2]) -> Option<Hit> {
+        self.settle_all(size);
+        if point[1] <= BAND || point[1] >= size[1] - BAND {
+            return None;
+        }
+        let columns = self.columns(size);
+        for (index, list) in self.data.lists.iter().enumerate() {
+            let Some(width) = list.layout.grid_width() else {
+                continue;
+            };
+            // A box that overhangs into another list's column does not take hits from it.
+            let in_another_column = columns.lefts.iter().zip(&columns.widths).enumerate().any(
+                |(other, (left, width))| {
+                    other != index && point[0] > *left && point[0] < left + width
+                },
+            );
+            if in_another_column || !inside(self.grid_band(index, size, &columns), point) {
+                continue;
+            }
+            let scrolled = self.views[index].scroll.get() as f32 * columns.pitch;
+            let at = grid::cell_at(
+                [point[0] - columns.lefts[index], point[1] - BAND + scrolled],
+                columns.pitch,
+            );
+            let row = list.rows.iter().rposition(|row| {
+                row.cell
+                    .as_ref()
+                    .is_some_and(|cell| inside(self.cell_box(index, cell, &columns), point))
+            });
+            let at = at.filter(|at| row.is_some() || u32::from(at.column) < width);
+            return Some(Hit {
+                list: index,
+                row,
+                at,
+                slot: None,
+            });
+        }
+        let index = columns
+            .lefts
+            .iter()
+            .zip(&columns.widths)
+            .position(|(left, width)| point[0] > *left && point[0] < left + width)?;
+        let list = &self.data.lists[index];
+        if list.layout.is_grid() {
+            return Some(Hit {
+                list: index,
+                row: None,
+                at: None,
+                slot: None,
+            });
+        }
+        if list.layout.is_slots() {
+            let scrolled = self.views[index].scroll.get() as f32 * columns.pitch;
+            let in_cells = [
+                (point[0] - columns.lefts[index]) / columns.pitch,
+                (point[1] - BAND + scrolled) / columns.pitch,
+            ];
+            let slot = slots::slot_under(list.layout.slots().map(|place| &place.cell), in_cells)
+                .and_then(|at| Some((at, list.layout.slot_at(at)?.id)));
+            return Some(Hit {
+                list: index,
+                row: slot.and_then(|(_, id)| row_in_slot(list, id)),
+                at: None,
+                slot,
+            });
+        }
+        let row = self.views[index].scroll.get() + ((point[1] - BAND) / ROW_HEIGHT) as usize;
+        Some(Hit {
+            list: index,
+            row: self.visible(index, size).contains(&row).then_some(row),
+            at: None,
+            slot: None,
+        })
+    }
+
+    /// The list and row index under `point`, if any.
+    pub(crate) fn row_at(&self, point: [f32; 2], size: [f32; 2]) -> Option<(ListId, usize)> {
+        let hit = self.hit(point, size)?;
+        Some((self.data.lists[hit.list].id, hit.row?))
+    }
+
+    /// The rectangles of every list's title and visible rows, list by list; a grid's visible band
+    /// stands for its rows.
+    pub(crate) fn visible_rows(&self, size: [f32; 2]) -> Vec<Rect> {
+        self.settle_all(size);
+        let columns = self.columns(size);
+        let count = self.data.lists.len();
+        let mut rects = Vec::new();
+        for index in 0..count {
+            let left = columns.lefts[index];
+            rects.push(Rect {
+                min: [left, 0.0],
+                max: [left + columns.widths[index], BAND],
+            });
+            if self.data.lists[index].layout.is_grid() {
+                rects.push(self.grid_band(index, size, &columns));
+                continue;
+            }
+            if self.data.lists[index].layout.is_slots() {
+                rects.push(self.slots_band(index, size, &columns));
+                continue;
+            }
+            let scroll = self.views[index].scroll.get();
+            for row in self.visible(index, size) {
+                let top = BAND + ROW_HEIGHT * (row - scroll) as f32;
+                rects.push(Rect {
+                    min: [left, top],
+                    max: [left + LIST_WIDTH, top + ROW_HEIGHT],
+                });
+            }
+        }
+        rects.extend(self.action_rects(size));
+        rects
+    }
+}
