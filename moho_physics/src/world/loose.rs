@@ -578,9 +578,114 @@ impl PhysicsWorld {
 impl PhysicsWorld {
     /// A 4 m x 4 m floor with four walls and `objects` loose objects dropped into it, with the
     /// ids in spawn order. `objects == 0` is the empty arena.
+    ///
+    /// The objects cycle box, capsule, cylinder and sphere, start at seeded positions and
+    /// spins in layers 0.15 m apart, and have angular damping 2. The same call builds the same
+    /// arena on every machine.
     pub fn loose_arena(objects: usize) -> (PhysicsWorld, Vec<LooseId>) {
-        let _ = objects;
-        (PhysicsWorld::new(), Vec::new())
+        const HALF: f32 = 2.0;
+        const WALL: f32 = 0.2;
+        const WALL_HEIGHT: f32 = 1.0;
+        const LAYER: f32 = 0.15;
+        const PER_LAYER: usize = 10;
+        const INSET: f32 = 0.3;
+        const SHAPES: [LooseShape; 4] = [
+            LooseShape::Box {
+                half_extents: Vec3::new(0.1, 0.05, 0.07),
+            },
+            LooseShape::Capsule {
+                half_height: 0.1,
+                radius: 0.04,
+            },
+            LooseShape::Cylinder {
+                half_height: 0.08,
+                radius: 0.05,
+            },
+            LooseShape::Sphere { radius: 0.05 },
+        ];
+
+        let mut world = PhysicsWorld::new();
+        let slabs = [
+            ([-HALF, -WALL, -HALF], [HALF, 0.0, HALF]),
+            (
+                [-HALF - WALL, -WALL, -HALF - WALL],
+                [-HALF, WALL_HEIGHT, HALF + WALL],
+            ),
+            (
+                [HALF, -WALL, -HALF - WALL],
+                [HALF + WALL, WALL_HEIGHT, HALF + WALL],
+            ),
+            ([-HALF, -WALL, -HALF - WALL], [HALF, WALL_HEIGHT, -HALF]),
+            ([-HALF, -WALL, HALF], [HALF, WALL_HEIGHT, HALF + WALL]),
+        ];
+        let mut verts: Vec<[f32; 3]> = Vec::new();
+        let mut idxs: Vec<u32> = Vec::new();
+        for ([x0, y0, z0], [x1, y1, z1]) in slabs {
+            let base = u32::try_from(verts.len()).expect("five boxes are far below u32::MAX");
+            verts.extend([
+                [x0, y0, z0],
+                [x1, y0, z0],
+                [x1, y1, z0],
+                [x0, y1, z0],
+                [x0, y0, z1],
+                [x1, y0, z1],
+                [x1, y1, z1],
+                [x0, y1, z1],
+            ]);
+            let faces: [u32; 36] = [
+                0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1,
+                6, 5, 0, 1, 5, 0, 5, 4,
+            ];
+            idxs.extend(faces.iter().map(|face| base + face));
+        }
+        let count = verts.len();
+        let arena = moho_render_api::WorldMesh::new(
+            verts,
+            vec![[0.0, 1.0, 0.0]; count],
+            vec![1.0; count],
+            vec![[0.0; 3]; count],
+            vec![1.0; count],
+            vec![0; count],
+            idxs,
+        )
+        .expect("the arena boxes are a valid mesh");
+        world.set_world_mesh(moho_render_api::WorldMeshId(0), &arena, super::HitTag(1));
+
+        // Xorshift32, so the arena is the same on every machine.
+        let mut state: u32 = 0x9E37_79B9;
+        let mut unit = move || {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as f32 / u32::MAX as f32
+        };
+        let span = HALF - INSET;
+        let mut ids = Vec::with_capacity(objects);
+        for i in 0..objects {
+            let layer = (i / PER_LAYER) as f32;
+            let rotation = Quat::from_euler(
+                glam::EulerRot::XYZ,
+                unit() * 6.0,
+                unit() * 6.0,
+                unit() * 6.0,
+            );
+            let spawn = LooseSpawn {
+                position: Vec3::new(
+                    (unit() * 2.0 - 1.0) * span,
+                    0.3 + layer * LAYER,
+                    (unit() * 2.0 - 1.0) * span,
+                ),
+                rotation,
+                angular_velocity: Vec3::new(unit() - 0.5, unit() - 0.5, unit() - 0.5) * 6.0,
+                angular_damping: 2.0,
+                ..LooseSpawn::new(SHAPES[i % SHAPES.len()], 0.2)
+            };
+            ids.push(world.spawn_loose(&spawn));
+        }
+        // Rapier lists a body as active only once a step has seen it, so one tick makes the
+        // fresh arena report the objects it is about to simulate.
+        world.step(1.0 / 60.0);
+        (world, ids)
     }
 }
 

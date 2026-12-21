@@ -19,9 +19,14 @@ moho_render_api = { path = "../moho_render_api" }
 test-support = []
 
 [dev-dependencies]
+criterion = { workspace = true }
 moho_physics = { path = ".", features = ["test-support"] }
 postcard = { workspace = true }
 proptest = { workspace = true }
+
+[[bench]]
+name = "loose_arena"
+harness = false
 
 [lints]
 workspace = true
