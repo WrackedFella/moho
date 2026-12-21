@@ -27,12 +27,12 @@ pub(crate) fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
 /// underflows or overflows is rescaled by its largest component first, so any such `v` has a
 /// direction.
 pub(crate) fn direction(v: Vec3) -> Option<Vec3> {
-    if !v.is_finite() || v == Vec3::ZERO {
-        return None;
-    }
     let length = v.length();
     if length.is_finite() && length > 1e-12 {
         return Some(v / length);
+    }
+    if !v.is_finite() || v == Vec3::ZERO {
+        return None;
     }
     let scaled = v / v.abs().max_element();
     Some(scaled / scaled.length())
