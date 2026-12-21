@@ -374,15 +374,15 @@ impl<G, A: Clone> UiShell<G, A> {
             self.menu.on_key(input, pressed, repeat);
         }
         let to_game = if pressed {
-            !self.menu.takes(input)
+            let passed = !self.menu.takes(input);
+            if passed {
+                self.to_game.insert(input);
+            }
+            passed
         } else {
-            self.menu.passes_unused() && self.to_game.contains(&input)
+            let held = self.to_game.remove(&input);
+            held && self.menu.passes_unused()
         };
-        if !pressed {
-            self.to_game.remove(&input);
-        } else if to_game {
-            self.to_game.insert(input);
-        }
         if to_game {
             Routing::Game
         } else {
