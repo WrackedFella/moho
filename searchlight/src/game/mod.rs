@@ -10,8 +10,10 @@ use std::time::Duration;
 use glam::{Affine3A, Mat3, Mat4, Quat, Vec3};
 use moho_app::{Event, EventContext, FrameContext, Game, InitContext, TickContext, WindowMode};
 use moho_audio::AudioSystem;
-use moho_input::action_map::{ActionMap, TickPreview, handle_device_event, handle_window_event};
-use moho_input::bindings::{Input, Modifiers, Trigger};
+use moho_input::action_map::{
+    ActionFrame, ActionMap, TickPreview, handle_device_event, handle_window_event,
+};
+use moho_input::bindings::{ActionMode, Input, Modifiers, Trigger};
 use moho_input::key::Key;
 use moho_physics::{CharacterBody, CharacterState, HitVolume, Orbit, first_person_view, orbit_eye};
 use moho_render_api::{
@@ -485,6 +487,23 @@ impl SearchlightGame {
     }
 }
 
+/// The carry request the low-ready key made this tick. A toggle-mode key's press edge is its
+/// latch changing, so each change is one `Toggle`; a hold-mode key lowers on press and raises
+/// on release.
+fn low_ready_request(
+    frame: &ActionFrame<SearchlightAction>,
+    mode: ActionMode,
+) -> Option<CarryRequest> {
+    let action = SearchlightAction::LowReady;
+    match mode {
+        ActionMode::Toggle => {
+            (frame.pressed(action) || frame.released(action)).then_some(CarryRequest::Toggle)
+        }
+        ActionMode::Hold if frame.pressed(action) => Some(CarryRequest::Lower),
+        ActionMode::Hold => frame.released(action).then_some(CarryRequest::Raise),
+    }
+}
+
 impl Game for SearchlightGame {
     type Command = SearchlightCommand;
 
@@ -512,6 +531,11 @@ impl Game for SearchlightGame {
         (command.movement.yaw_delta, command.movement.pitch_delta) =
             look_to_turn(scale_look(frame.look(), self.aim_look_scale()));
         self.aiming = frame.held(SearchlightAction::Aim);
+        command.aiming = self.aiming;
+        command.low_ready = low_ready_request(
+            &frame,
+            self.input.bindings().mode(SearchlightAction::LowReady),
+        );
         self.look_scale = if self.aiming {
             look_scale(self.zoom)
         } else {

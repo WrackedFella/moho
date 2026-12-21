@@ -7,7 +7,7 @@ use moho_input::bindings::{
 use moho_input::key::Key;
 use moho_ui_shell::Slot;
 
-use crate::input::SearchlightAction;
+use crate::input::{SearchlightAction, default_mode};
 
 /// One action's bindings: two positional slots, then whatever it holds beyond them.
 #[derive(Clone, Debug)]
@@ -154,7 +154,11 @@ impl ControlsDraft {
     /// Puts every action back on its default bindings.
     pub fn reset_all(&mut self) {
         for row in &mut self.rows {
-            *row = Row::from_bindings(row.action, row.action.default_bindings(), ActionMode::Hold);
+            *row = Row::from_bindings(
+                row.action,
+                row.action.default_bindings(),
+                default_mode(row.action),
+            );
         }
     }
 
@@ -235,7 +239,7 @@ impl ControlsDraft {
     /// Restores `action`'s default bindings and mode.
     pub fn reset(&mut self, action: SearchlightAction) {
         if let Some(row) = self.rows.iter_mut().find(|row| row.action == action) {
-            *row = Row::from_bindings(action, action.default_bindings(), ActionMode::Hold);
+            *row = Row::from_bindings(action, action.default_bindings(), default_mode(action));
         }
     }
 
@@ -352,7 +356,7 @@ pub fn label(action: SearchlightAction) -> &'static str {
         SearchlightAction::Primary => "Primary weapon",
         SearchlightAction::Secondary => "Secondary weapon",
         SearchlightAction::Sidearm => "Sidearm",
-        SearchlightAction::LowReady => "LowReady",
+        SearchlightAction::LowReady => "Low-ready",
     }
 }
 

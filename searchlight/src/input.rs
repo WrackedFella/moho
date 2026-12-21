@@ -189,8 +189,11 @@ pub fn look_from(saved: f32, smoothing: bool, invert_y: bool) -> LookSettings {
 }
 
 /// The mode `action` starts in.
-pub fn default_mode(_action: SearchlightAction) -> ActionMode {
-    ActionMode::Hold
+pub fn default_mode(action: SearchlightAction) -> ActionMode {
+    match action {
+        SearchlightAction::LowReady => ActionMode::Toggle,
+        _ => ActionMode::Hold,
+    }
 }
 
 /// The bindings the `[bindings]` section and the `[action_modes]` section describe, each unusable
@@ -202,6 +205,11 @@ pub fn load_bindings(
     let (mut loaded, warnings) = ActionBindings::load(bindings);
     for warning in warnings {
         tracing::warn!(?warning, "bindings");
+    }
+    for &action in SearchlightAction::ALL {
+        if !modes.contains_key(action.name()) {
+            loaded.set_mode(action, default_mode(action));
+        }
     }
     for warning in loaded.load_modes(modes) {
         tracing::warn!(?warning, "action mode");
