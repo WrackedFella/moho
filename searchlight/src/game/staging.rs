@@ -255,7 +255,7 @@ impl HeldStage {
         animator: &moho_level::anim::Animator,
         flash: Option<u32>,
     ) {
-        let nodes = posed_nodes(&self.enemy_body.model, animator, &self.fist);
+        let nodes = posed_nodes(&self.enemy_body.model, animator, self.fist.as_ref());
         let frame = FramePose::from_nodes(root, nodes);
         place_skinned_body(&self.enemy_body, &frame, &mut self.palette, world);
         self.place_rifle_and_magazine(&self.enemy_body.model, &frame, world, flash);
@@ -395,7 +395,7 @@ pub(super) struct HeldStage {
     /// The body's joint palette, refilled each frame.
     palette: Vec<Affine3A>,
     /// The fist laid over the hands of every body drawn.
-    fist: Fist,
+    fist: Option<Fist>,
 }
 
 impl Stage {
@@ -468,7 +468,7 @@ impl Stage {
             observer_models,
             observer_grab,
             palette: Vec::new(),
-            fist: Fist::off(),
+            fist: None,
         });
     }
 
@@ -547,7 +547,7 @@ impl Stage {
             drawn,
             sim.held_body_tuning(),
             &sim.lean_view_tuning(),
-            &held.fist,
+            held.fist.as_ref(),
         ))
     }
 
@@ -574,7 +574,7 @@ impl Stage {
             drawn,
             sim.held_body_tuning(),
             &sim.lean_view_tuning(),
-            &held.fist,
+            held.fist.as_ref(),
         );
         let root =
             Affine3A::from_rotation_translation(Quat::from_rotation_y(drawn.yaw), drawn.feet);
@@ -856,7 +856,7 @@ impl SearchlightGame {
             .held
             .as_mut()
             .expect("with_fist follows with_held_body, which stages the bodies");
-        held.fist = fist;
+        held.fist = Some(fist);
         self
     }
 

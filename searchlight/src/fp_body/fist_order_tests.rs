@@ -65,7 +65,6 @@ fn a_body_listing_children_before_parents_gets_the_same_fists_as_one_listing_par
         thumb_curl: [30.0, 35.0, 30.0],
         axis: Vec3::X,
         trusted: Vec::new(),
-        enabled: true,
     };
     let forward = in_order();
     let backward = reversed(&forward);
@@ -131,7 +130,6 @@ fn a_loaded_fist_with_no_curl_still_straightens_the_fingers_and_is_not_off() {
 
     lay_fists(&body, &mut nodes, &fist, &["rifle_idle"]);
 
-    assert_ne!(fist, Fist::off());
     assert!(
         !nodes[finger].abs_diff_eq(clip_posed[finger], 1e-3),
         "the clip's finger was left"

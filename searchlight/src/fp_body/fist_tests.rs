@@ -43,7 +43,7 @@ fn shipped_fist() -> Fist {
 }
 
 /// The nodes `animator` poses `model` in, with `fist` laid over them.
-fn nodes_with(model: &Model, animator: &Animator, drawn: &Drawn, fist: &Fist) -> Vec<Affine3A> {
+fn nodes_with(model: &Model, animator: &Animator, drawn: &Drawn, fist: Option<&Fist>) -> Vec<Affine3A> {
     frame_pose_with(model, animator, drawn, &held(), &lean_tuning(), fist)
         .nodes()
         .to_vec()
@@ -130,10 +130,10 @@ fn the_rifle_support_hand_fingers_sit_in_the_fist_pose_on_every_tick_of_rifle_id
 
     per_tick(&body, animator(&body), IDLE_TICKS, |tick, animator| {
         let when = format!("tick {tick}");
-        let off = nodes_with(&body, animator, &busy(), &Fist::off());
+        let off = nodes_with(&body, animator, &busy(), None);
         let (expected, _) = fisted(&body, &off, &fist);
 
-        let actual = nodes_with(&body, animator, &busy(), &fist);
+        let actual = nodes_with(&body, animator, &busy(), Some(&fist));
 
         assert_curled(&off, &actual, &left, &when);
         assert_same_nodes(&actual, &expected, &body, &when);
@@ -161,10 +161,10 @@ fn both_hands_are_fists_through_every_reload_stage() {
         per_tick(&body, reloading, STAGE_TICKS, |tick, animator| {
             let when = format!("{clip} tick {tick}");
             assert!(animator.action().is_some(), "{when}: the action runs");
-            let off = nodes_with(&body, animator, &busy(), &Fist::off());
+            let off = nodes_with(&body, animator, &busy(), None);
             let (expected, _) = fisted(&body, &off, &fist);
 
-            let actual = nodes_with(&body, animator, &busy(), &fist);
+            let actual = nodes_with(&body, animator, &busy(), Some(&fist));
 
             for hand in &hands {
                 assert_curled(&off, &actual, hand, &when);
@@ -195,10 +195,10 @@ fn a_clip_on_the_trusted_list_keeps_its_own_finger_motion() {
     // The base clip is trusted: both hands keep what the clip poses, on every tick.
     per_tick(&body, animator(&body), IDLE_TICKS, |tick, animator| {
         let when = format!("trusted idle, tick {tick}");
-        let off = nodes_with(&body, animator, &busy(), &Fist::off());
+        let off = nodes_with(&body, animator, &busy(), None);
         let (fisted_pose, _) = fisted(&body, &off, &curled);
 
-        let actual = nodes_with(&body, animator, &busy(), &trusting_idle);
+        let actual = nodes_with(&body, animator, &busy(), Some(&trusting_idle));
 
         assert_same_nodes(&actual, &off, &body, &when);
         assert_curled(&actual, &fisted_pose, &fingers, &when);
@@ -212,10 +212,10 @@ fn a_clip_on_the_trusted_list_keeps_its_own_finger_motion() {
         .expect("the body walks");
     per_tick(&body, walking, 42, |tick, animator| {
         let when = format!("untrusted walk, tick {tick}");
-        let off = nodes_with(&body, animator, &busy(), &Fist::off());
+        let off = nodes_with(&body, animator, &busy(), None);
         let (expected, _) = fisted(&body, &off, &trusting_idle);
 
-        let actual = nodes_with(&body, animator, &busy(), &trusting_idle);
+        let actual = nodes_with(&body, animator, &busy(), Some(&trusting_idle));
 
         assert_curled(&off, &actual, &fingers, &when);
         assert_same_nodes(&actual, &expected, &body, &when);
@@ -231,9 +231,9 @@ fn a_clip_on_the_trusted_list_keeps_its_own_finger_motion() {
     );
     per_tick(&body, removing, STAGE_TICKS, |tick, animator| {
         let when = format!("trusted action, tick {tick}");
-        let off = nodes_with(&body, animator, &busy(), &Fist::off());
+        let off = nodes_with(&body, animator, &busy(), None);
 
-        let actual = nodes_with(&body, animator, &busy(), &trusting_remove);
+        let actual = nodes_with(&body, animator, &busy(), Some(&trusting_remove));
 
         assert_same_nodes(&actual, &off, &body, &when);
     });
@@ -244,8 +244,8 @@ fn a_clip_on_the_trusted_list_keeps_its_own_finger_motion() {
         reload_clip(Stage::Charge),
         stage_ticks(),
     );
-    let off = nodes_with(&body, &charging, &busy(), &Fist::off());
-    let actual = nodes_with(&body, &charging, &busy(), &trusting_remove);
+    let off = nodes_with(&body, &charging, &busy(), None);
+    let actual = nodes_with(&body, &charging, &busy(), Some(&trusting_remove));
     assert_curled(&off, &actual, &fingers, "an action not on the list");
 }
 
@@ -275,8 +275,8 @@ fn the_rifle_and_the_magazine_sit_in_the_same_place_with_and_without_the_fist() 
     ]
     .concat();
     let compare = |animator: &Animator, drawn: &Drawn, reload: Option<ReloadView>, when: &str| {
-        let off = frame_pose_with(body, animator, drawn, &held(), &lean_tuning(), &Fist::off());
-        let with = frame_pose_with(body, animator, drawn, &held(), &lean_tuning(), &fist);
+        let off = frame_pose_with(body, animator, drawn, &held(), &lean_tuning(), None);
+        let with = frame_pose_with(body, animator, drawn, &held(), &lean_tuning(), Some(&fist));
 
         let (rifle_off, magazine_off) = placements(&models, &grab, &off, reload);
         let (rifle_with, magazine_with) = placements(&models, &grab, &with, reload);
@@ -377,9 +377,9 @@ fn bore_and_grip_checks_give_the_same_results_with_the_fist_rule() {
                 &level,
                 &held(),
                 &lean_tuning(),
-                &Fist::off(),
+                None,
             );
-            let with = frame_pose_with(body, animator, &level, &held(), &lean_tuning(), &fist);
+            let with = frame_pose_with(body, animator, &level, &held(), &lean_tuning(), Some(&fist));
 
             let (bore_off, muzzle_off, grip_off) = measure(&off);
             let (bore_with, muzzle_with, grip_with) = measure(&with);
@@ -441,9 +441,9 @@ fn a_body_with_no_finger_bones_is_posed_as_before_and_the_report_says_so() {
         "{fingered_report}"
     );
     per_tick(&bare, animator(&bare), IDLE_TICKS, |tick, animator| {
-        let off = nodes_with(&bare, animator, &busy(), &Fist::off());
+        let off = nodes_with(&bare, animator, &busy(), None);
 
-        let with = nodes_with(&bare, animator, &busy(), &fist);
+        let with = nodes_with(&bare, animator, &busy(), Some(&fist));
 
         assert_same_nodes(&with, &off, &bare, &format!("tick {tick}"));
     });
@@ -465,9 +465,9 @@ fn hold_points_are_not_curled() {
 
     per_tick(&body, animator(&body), IDLE_TICKS, |tick, animator| {
         let when = format!("tick {tick}");
-        let off = nodes_with(&body, animator, &busy(), &Fist::off());
+        let off = nodes_with(&body, animator, &busy(), None);
 
-        let with = nodes_with(&body, animator, &busy(), &fist);
+        let with = nodes_with(&body, animator, &busy(), Some(&fist));
 
         assert_curled(&off, &with, &fingers, &when);
         for hold in holds {
@@ -527,6 +527,5 @@ fn the_launch_loads_the_shipped_fist_and_refuses_a_content_folder_without_one() 
     let refused = crate::launch::load_fist(empty.path(), &[]).expect_err("no fist.toml");
 
     assert_eq!(loaded, shipped_fist());
-    assert_ne!(loaded, Fist::off());
     assert!(refused.to_string().contains("fist.toml"), "{refused}");
 }

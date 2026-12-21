@@ -95,7 +95,6 @@ fn joints_past_the_third_take_the_distal_curl() {
         thumb_curl: [1.0, 2.0, 3.0],
         axis: Vec3::X,
         trusted: Vec::new(),
-        enabled: true,
     };
     let mut posed = vec![Affine3A::IDENTITY; nodes.len()];
     for (index, node) in nodes.iter().enumerate() {
