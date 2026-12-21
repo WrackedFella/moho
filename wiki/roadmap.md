@@ -51,6 +51,7 @@ Engine item numbers are those of the [engine roadmap](engine/roadmap.md).
 | FPS-M2 (fast-tracked) | Reload clips the sim times and cancels, over the legs' clip; magazine moves bone to bone and leaves the hand; the upper body follows aim pitch; a shadow-only body | 2.22.1 ENG-F39-07 #943, -08 #944, -09 #945 (#543), -10 #964 (#954); 2.20 ENG-F38-02 #946 (#917) |
 | FPS-M2 | Unload a level and load another by name | 2.27 ENG-F14-04 #750, -05 #752 |
 | FPS-M3 | Large level load budget, loading screen, authored boundary; scatter and distant detail levels | 3.4i ENG-F46 #746; ENG-F14-06 #751; 3.4j ENG-F52 #962; 3.4k ENG-F53 #963 |
+| After FPS-M3 entry | Gameplay scatter: solid and soft pieces baked into levels, physical props knocked by shots and shoved by walkers, baked pieces visible across the level; distant impostors | 3.4o (ENG-F52 second path, ENG-F48-08, ENG-F34-01); 3.4k ENG-F53 |
 | FPS-F9-05 (after FPS-M2) | Ragdoll bodies | 3.4l ENG-F54 #988 (#615) |
 | FPS enemy AI slice 2 | Positional audio; hidden routes and cover | 2.4 ENG-F16; 2.13.1 ENG-F42 |
 | FPS-M3.1 | Beam and dot; first-person view | 3.4d ENG-F40; 2.22.2 ENG-F56 |
