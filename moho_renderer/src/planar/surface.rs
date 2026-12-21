@@ -21,11 +21,13 @@ pub(crate) fn surface_uniform(plane: &ReflectivePlane, source: SurfaceSource) ->
         SurfaceSource::Planar => 1.0,
     };
     PlaneSurfaceGpu {
-        origin: plane.origin.extend(0.0).to_array(),
-        right_half: (plane.right() * plane.half_extents[0])
+        origin: plane.origin().extend(0.0).to_array(),
+        right_half: (plane.right() * plane.half_extents()[0])
             .extend(0.0)
             .to_array(),
-        up_half: (plane.up * plane.half_extents[1]).extend(0.0).to_array(),
+        up_half: (plane.up() * plane.half_extents()[1])
+            .extend(0.0)
+            .to_array(),
         params: [flag, 0.0, 0.0, 0.0],
     }
 }
@@ -204,13 +206,14 @@ mod tests {
     use moho_render_api::ReflectiveKind;
 
     fn plane() -> ReflectivePlane {
-        ReflectivePlane {
-            kind: ReflectiveKind::Mirror,
-            origin: Vec3::new(3.5, 2.0, 11.74),
-            normal: Vec3::NEG_Z,
-            up: Vec3::Y,
-            half_extents: [2.5, 1.5],
-        }
+        ReflectivePlane::new(
+            ReflectiveKind::Mirror,
+            Vec3::new(3.5, 2.0, 11.74),
+            Vec3::NEG_Z,
+            Vec3::Y,
+            [2.5, 1.5],
+        )
+        .expect("a valid test plane")
     }
 
     #[test]
@@ -260,15 +263,15 @@ mod tests {
         let gpu = surface_uniform(&plane, SurfaceSource::Planar);
 
         let xyz = |v: [f32; 4]| Vec3::new(v[0], v[1], v[2]);
-        assert_eq!(xyz(gpu.origin), plane.origin);
+        assert_eq!(xyz(gpu.origin), plane.origin());
         assert_eq!(
             xyz(gpu.right_half),
-            plane.up.cross(plane.normal) * 2.5,
+            plane.up().cross(plane.normal()) * 2.5,
             "right times the first half extent"
         );
         assert_eq!(
             xyz(gpu.up_half),
-            plane.up * 1.5,
+            plane.up() * 1.5,
             "up times the second half extent"
         );
     }

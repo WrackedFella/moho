@@ -1133,6 +1133,7 @@ mod enemy_and_hud_tests {
             ],
             &[Some("floor".to_owned()), Some("wall".to_owned())],
             &[],
+            &[],
         );
         let mut renderer = RecordingRenderer::default();
 
@@ -1210,6 +1211,7 @@ mod enemy_and_hud_tests {
                 arena.meshes.clone(),
                 &arena.material_names,
                 &arena.dummy_spawns,
+                &arena.mirrors,
             )
             .with_controls(arena.controls.iter().map(|control| control.mesh.clone()));
         for marker in 0..enemies {

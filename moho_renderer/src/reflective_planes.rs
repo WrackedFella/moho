@@ -50,17 +50,18 @@ mod tests {
     use moho_render_api::ReflectiveKind;
 
     fn plane_at(x: f32) -> ReflectivePlane {
-        ReflectivePlane {
-            kind: ReflectiveKind::Mirror,
-            origin: Vec3::new(x, 0.0, 0.0),
-            normal: Vec3::Z,
-            up: Vec3::Y,
-            half_extents: [1.0, 1.0],
-        }
+        ReflectivePlane::new(
+            ReflectiveKind::Mirror,
+            Vec3::new(x, 0.0, 0.0),
+            Vec3::Z,
+            Vec3::Y,
+            [1.0, 1.0],
+        )
+        .expect("a valid test plane")
     }
 
     fn xs(planes: &ReflectivePlanes) -> Vec<f32> {
-        planes.planes().iter().map(|p| p.origin.x).collect()
+        planes.planes().iter().map(|p| p.origin().x).collect()
     }
 
     #[test]

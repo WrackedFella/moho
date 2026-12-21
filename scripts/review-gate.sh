@@ -18,7 +18,10 @@
 # `review-waived` label or an approving review from an owner, member or collaborator on the
 # head. A bot verdict that a person dismisses still counts; those two are the overrides.
 #
-# `report` reads GH_REPO, REVIEWERS (JSON array, default the three bots pr-review.yml posts
+# When pr-review.yml ends a run without a verdict (the skill skipped or waited), it passes the
+# reason in GATE_NOTE, and the pending description says so instead of "Waiting for a review".
+#
+# `report` reads GH_REPO, GATE_NOTE, REVIEWERS (JSON array, default the three bots pr-review.yml posts
 # with) and PR_REVIEW_ENABLED, and posts as GH_TOKEN (needs `statuses: write`).
 set -euo pipefail
 
@@ -47,6 +50,7 @@ decide() {
               and (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))] | length) > 0 then
             out("success"; "Approved by a person on \($short)")
         elif $f.draft then out("pending"; "Draft; review starts when it is ready")
+        elif $verdict == null and ($f.note // "") != "" then out("pending"; "No review of \($short): \($f.note[0:90])")
         elif $verdict == null then out("pending"; "Waiting for a review of \($short)")
         elif ($line | test("^Verdict: *approve\\b")) then out("success"; "Review approved \($short)")
         else out("failure"; "Review rejected \($short): \($line[0:100])")
@@ -62,10 +66,10 @@ gather() {
     files=$(gh api "repos/$GH_REPO/pulls/$pr/files" --paginate --jq '.[].filename' | jq -R . | jq -sc .)
     jq -n --argjson pull "$pull" --argjson reviews "$reviews" --argjson files "$files" \
         --argjson reviewers "${REVIEWERS:-$default_reviewers}" \
-        --arg enabled "${PR_REVIEW_ENABLED:-}" '{
+        --arg enabled "${PR_REVIEW_ENABLED:-}" --arg note "${GATE_NOTE:-}" '{
             state: $pull.state, draft: $pull.draft, head_sha: $pull.head.sha,
             enabled: ($enabled == "true"), labels: [$pull.labels[].name], body: ($pull.body // ""),
-            files: $files, reviewers: $reviewers, reviews: $reviews}'
+            files: $files, reviewers: $reviewers, reviews: $reviews, note: $note}'
 }
 
 report() {

@@ -340,24 +340,19 @@ impl SearchlightGame {
     }
 
     /// Like [`Self::with_arena`], with `material_names` (one per mesh) choosing each mesh's
-    /// paint: meshes named `floor` draw glossy.
+    /// paint: meshes named `floor` draw glossy. `mirrors` are declared to the scene, the `i`th
+    /// under plane id `i`.
     #[must_use]
     pub fn with_named_arena(
         mut self,
         meshes: Vec<WorldMesh>,
         material_names: &[Option<String>],
         dummy_spawns: &[Vec3],
+        mirrors: &[ReflectivePlane],
     ) -> Self {
         self.stage.body = *self.mode.sim().character_body();
         self.stage
-            .add_named_arena(meshes, material_names, dummy_spawns);
-        self
-    }
-
-    /// Declares `mirrors` to the scene, the `i`th under plane id `i`.
-    #[must_use]
-    pub fn with_mirrors(mut self, mirrors: &[ReflectivePlane]) -> Self {
-        self.stage.add_mirrors(mirrors);
+            .add_named_arena(meshes, material_names, dummy_spawns, mirrors);
         self
     }
 
