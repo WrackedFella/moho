@@ -412,23 +412,18 @@ impl Block {
             let centre = first + LINE_PITCH * at as f32;
             // Bars and values line up from the content's left edge on either side; a plain text
             // keeps the side's anchor so it ends at the panel's inner edge.
-            let left_text = |text: String, x: f32, color: [u8; 4]| ScreenText {
+            let text_at = |text: String, anchor: Anchor, x: f32, color: [u8; 4]| ScreenText {
                 text,
-                anchor: Anchor::Left,
+                anchor,
                 offset: [x, centre - size[1] / 2.0],
                 size: SETTING_SIZE,
                 color,
                 clip: None,
             };
+            let left_text =
+                |text: String, x: f32, color: [u8; 4]| text_at(text, Anchor::Left, x, color);
             match line {
-                Line::Text(text, color) => texts.push(ScreenText {
-                    text: text.text,
-                    anchor,
-                    offset: [x, centre - size[1] / 2.0],
-                    size: SETTING_SIZE,
-                    color,
-                    clip: None,
-                }),
+                Line::Text(text, color) => texts.push(text_at(text.text, anchor, x, color)),
                 Line::Bar(bar) => {
                     let label_color = self.body;
                     if !bar.label.text.is_empty() {
