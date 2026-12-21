@@ -155,9 +155,10 @@ pub(crate) fn reach(
 
 #[cfg(test)]
 mod tests {
-    use glam::{Quat, Vec3};
+    use glam::{Affine3A, Quat, Vec3};
 
-    use super::{ARM, bend_pole, rotation_arc};
+    use super::{ARM, LEG, at, bend_pole, reach, rotation_arc};
+    use crate::{Model, ModelNode};
 
     #[test]
     fn rotation_arc_of_equal_vectors_is_identity() {
@@ -185,6 +186,46 @@ mod tests {
             "{:?} != {to}",
             turn * Vec3::Y
         );
+    }
+
+    #[test]
+    fn reach_toward_a_goal_swung_by_4e_4_rad_lands_the_end_there_without_stretching() {
+        let (root, mid, end) = (
+            Vec3::ZERO,
+            Vec3::new(0.0, -0.4, 0.3),
+            Vec3::new(0.0, -0.8, 0.0),
+        );
+        let rests = [
+            Affine3A::from_translation(root),
+            Affine3A::from_translation(mid),
+            Affine3A::from_translation(end),
+        ];
+        let model = Model::for_tests(
+            rests
+                .iter()
+                .enumerate()
+                .map(|(index, &rest)| ModelNode {
+                    name: None,
+                    parent: index.checked_sub(1),
+                    local: index
+                        .checked_sub(1)
+                        .map_or(rest, |p| rests[p].inverse() * rest),
+                    rest,
+                })
+                .collect(),
+            Vec::new(),
+        );
+        let mut nodes = rests.to_vec();
+        let mut mask = vec![false; 3];
+        let goal = Quat::from_rotation_x(4e-4) * end;
+
+        reach(&model, &mut nodes, &mut mask, [0, 1, 2], goal, LEG);
+
+        let landed = at(&nodes, 2);
+        assert!(landed.abs_diff_eq(goal, 2e-6), "{landed} != {goal}");
+        let (upper, lower) = (at(&nodes, 1).distance(root), landed.distance(at(&nodes, 1)));
+        assert!((upper - 0.5).abs() < 2e-6, "upper {upper}");
+        assert!((lower - 0.5).abs() < 2e-6, "lower {lower}");
     }
 
     fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
