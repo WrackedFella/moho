@@ -4,8 +4,8 @@
 use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
-use crate::key_bar::{KeyBarEntry, entry_rects, entry_text};
-use crate::lists::{CellPaint, Corners};
+use crate::key_bar::{KeyBarEntry, bar_uses, entry_rects, entry_text};
+use crate::lists::{CellPaint, Corners, InputPassing};
 use crate::paint_role::PaintRole;
 
 use super::{BAR_STROKE, Layer, MenuEvent, MenuStack, Rect};
@@ -88,14 +88,6 @@ impl<A> MenuStack<A> {
     }
 }
 
-impl<A> MenuStack<A> {
-    /// Whether the top screen takes `input` rather than passing it on to the game.
-    pub(crate) fn takes(&self, input: Input) -> bool {
-        let _ = input;
-        true
-    }
-}
-
 impl<A: Clone> MenuStack<A> {
     /// The event of choosing entry `at` of the top screen's key bar; `None` for a greyed entry.
     pub(super) fn bar_event(&self, at: usize) -> Option<MenuEvent<A>> {
@@ -108,6 +100,25 @@ impl<A: Clone> MenuStack<A> {
             action: entry.action.clone(),
             focused,
         })
+    }
+
+    /// Whether the top screen takes `input` rather than passing it on to the game: always, unless
+    /// it is a lists screen marked [`InputPassing::PassUnused`], which keeps only its own keys,
+    /// every mouse button and what its bar's bindings use.
+    pub(crate) fn takes(&self, input: Input) -> bool {
+        !self.passes_unused()
+            || self.reserved_by_screen(input)
+            || matches!(input, Input::Mouse(_))
+            || bar_uses(self.bar(), input)
+    }
+
+    /// Whether the top screen is a lists screen that passes the inputs it does not use to the
+    /// game.
+    pub(crate) fn passes_unused(&self) -> bool {
+        matches!(
+            self.screens.last(),
+            Some(Layer::Lists(open)) if open.data().input == InputPassing::PassUnused
+        )
     }
 
     /// Whether the top screen reads `input` itself, whether or not it does anything with it just

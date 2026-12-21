@@ -1,6 +1,7 @@
 //! The engine's own egui host: one egui pass per frame, drawing the console and
 //! the screen text and images a game queues.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -48,6 +49,8 @@ pub struct UiShell<G, A> {
     state: Option<egui_winit::State>,
     console: Console<G>,
     menu: MenuStack<A>,
+    /// The inputs whose current press was routed `Game`, so their release goes there too.
+    to_game: HashSet<Input>,
     /// The cursor's last position, in logical points from the window's top left.
     cursor: [f32; 2],
     /// When and on which list row the last left press landed, for double-click detection.
@@ -78,6 +81,7 @@ impl<G, A> UiShell<G, A> {
             state: None,
             console,
             menu: MenuStack::new(),
+            to_game: HashSet::new(),
             cursor: [0.0, 0.0],
             last_press: None,
             texts: Vec::new(),
@@ -312,8 +316,10 @@ impl<G, A> UiShell<G, A> {
 /// Routing chooses actions, so it clones them out of the screen.
 impl<G, A: Clone> UiShell<G, A> {
     /// Routes one key or button through the console, then through the open menu screen, which
-    /// takes every input, releases included. `on_window_event` delegates here, so this is the
-    /// platform-free part of that routing.
+    /// takes every input, releases included, except the inputs a lists screen marked
+    /// `InputPassing::PassUnused` does not use: those are `Game`, and a release goes where its
+    /// press went. `on_window_event` delegates here, so this is the platform-free part of that
+    /// routing.
     pub fn route(&mut self, input: Input, pressed: bool, repeat: bool) -> Routing {
         self.route_at(input, pressed, repeat, Instant::now())
     }
@@ -324,8 +330,16 @@ impl<G, A: Clone> UiShell<G, A> {
         if routing == Routing::Opened {
             self.menu.cancel_capture();
         }
-        if routing != Routing::Game || !self.menu.is_open() {
+        if routing != Routing::Game {
             return routing;
+        }
+        if !self.menu.is_open() {
+            if pressed {
+                self.to_game.insert(input);
+            } else {
+                self.to_game.remove(&input);
+            }
+            return Routing::Game;
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.screen_points();
@@ -359,7 +373,21 @@ impl<G, A: Clone> UiShell<G, A> {
         } else {
             self.menu.on_key(input, pressed, repeat);
         }
-        Routing::Menu
+        let to_game = if pressed {
+            !self.menu.takes(input)
+        } else {
+            self.menu.passes_unused() && self.to_game.contains(&input)
+        };
+        if to_game && pressed {
+            self.to_game.insert(input);
+        } else {
+            self.to_game.remove(&input);
+        }
+        if to_game {
+            Routing::Game
+        } else {
+            Routing::Menu
+        }
     }
 
     /// Routes a window event. Keys and mouse buttons go through the console and reach egui only
