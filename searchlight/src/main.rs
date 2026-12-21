@@ -97,6 +97,13 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             return Ok(ExitCode::FAILURE);
         }
     };
+    let fist = match launch::load_fist(&install.root().join("content"), prefs.content_mods()) {
+        Ok(fist) => fist,
+        Err(error) => {
+            tracing::error!(%error, "Content failed to load");
+            return Ok(ExitCode::FAILURE);
+        }
+    };
     let callout_sounds = match launch::resolve_callouts(&assets) {
         Ok(files) => files,
         Err(error) => {
@@ -144,6 +151,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
         .with_menu_cameras(arena.menu_cameras.clone())
         .with_shot_sound(&shot_sound)
         .with_held_body(held)
+        .with_fist(fist)
         .with_main_menu();
     let game = callout_sounds.iter().fold(game, |game, (kind, path)| {
         game.with_callout_sound(*kind, path)

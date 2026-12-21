@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use moho_core::assets::AssetRoots;
 use searchlight::assets_root;
 use searchlight::body::check;
-use searchlight::fp_body::{BobRun, bob_check};
+use searchlight::fp_body::{BobRun, bob_check, finger_report};
 use searchlight::tuning::SHIPPED_BODY;
 
 fn run() -> Result<String, Box<dyn Error>> {
@@ -23,7 +23,8 @@ fn run() -> Result<String, Box<dyn Error>> {
     let shown = report.to_string();
     let (model, gaits) = report.into_player_body();
     bob_check(&model, &gaits, &BobRun::shipped())?;
-    Ok(format!("{shown}\nhead bob check: passed"))
+    let fingers = finger_report(&model);
+    Ok(format!("{shown}\nhead bob check: passed\n{fingers}"))
 }
 
 fn main() -> ExitCode {

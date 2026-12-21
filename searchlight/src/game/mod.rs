@@ -42,8 +42,8 @@ use crate::control::ControlAction;
 use crate::controls::{Capture, ControlsDraft, label};
 use crate::debug_settings::{DebugSettings, GameRows};
 use crate::fp_body::{
-    Drawn, FramePose, GrabOffset, HeldModels, drawn_nodes, frame_pose, magazine_place,
-    magazine_transform, rifle_transform, view_forward,
+    Drawn, FramePose, GrabOffset, HeldModels, magazine_place, magazine_transform, rifle_transform,
+    view_forward,
 };
 use crate::head_bob::{Bob, HeadBobLevel};
 use crate::hud::Edge;
@@ -81,6 +81,8 @@ mod window;
 
 #[cfg(test)]
 mod read_checks;
+#[cfg(test)]
+mod staging_tests;
 #[cfg(test)]
 mod test_fixtures;
 #[cfg(test)]
