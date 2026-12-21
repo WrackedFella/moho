@@ -59,7 +59,7 @@ impl<A> Default for ItemLists<A> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum InputPassing {
-    /// Takes every key and button, as every screen did before.
+    /// Takes every key and button.
     #[default]
     TakeAll,
     /// The screen sits over a running game: inputs it does not use go on to the game
