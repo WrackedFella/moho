@@ -4137,6 +4137,95 @@ mod tests {
     }
 
     #[test]
+    fn two_fifty_object_arenas_stay_bit_equal_through_300_ticks() {
+        let (mut a, ids_a) = PhysicsWorld::loose_arena(50);
+        let (mut b, ids_b) = PhysicsWorld::loose_arena(50);
+        assert_eq!(ids_a, ids_b);
+
+        for checkpoint in 0..5 {
+            run(&mut a, 60);
+            run(&mut b, 60);
+
+            for &id in &ids_a {
+                assert_eq!(
+                    entry_bits(&(id, read(&a, id))),
+                    entry_bits(&(id, read(&b, id))),
+                    "object {} differs at tick {}",
+                    id.get(),
+                    (checkpoint + 1) * 60
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_empty_arena_has_no_objects_a_solid_floor_and_four_walls() {
+        let (mut world, ids) = PhysicsWorld::loose_arena(0);
+        assert!(ids.is_empty());
+        assert_eq!(world.loose_count(), 0);
+        let dropped = world.spawn_loose(&LooseSpawn {
+            position: Vec3::new(0.0, 1.0, 0.0),
+            ..LooseSpawn::new(cuboid(FLAT_BOX), 0.2)
+        });
+
+        run(&mut world, 300);
+
+        let y = read(&world, dropped).position.y;
+        assert!(
+            (FLAT_BOX.y - 0.01..=FLAT_BOX.y + 0.02).contains(&y),
+            "the box rests on the floor at its half height, got y = {y}"
+        );
+        for direction in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let (mut world, _) = PhysicsWorld::loose_arena(0);
+            let fired = world.spawn_loose(&LooseSpawn {
+                position: Vec3::new(0.0, 0.06, 0.0),
+                linear_velocity: direction * 20.0,
+                ..LooseSpawn::new(cuboid(FLAT_BOX), 0.2)
+            });
+
+            run(&mut world, 300);
+
+            let at = read(&world, fired).position;
+            assert!(
+                at.x.abs() <= 2.0 && at.z.abs() <= 2.0,
+                "a box fired along {direction} left the arena, ended at {at}"
+            );
+        }
+    }
+
+    #[test]
+    fn seven_objects_get_ascending_ids_and_cycle_through_every_shape() {
+        let (world, ids) = PhysicsWorld::loose_arena(7);
+
+        assert_eq!(world.loose_count(), 7);
+        assert_eq!(ids.len(), 7);
+        let shapes = every_shape_with_sphere();
+        for (index, id) in ids.iter().enumerate() {
+            assert_eq!(id.get(), index as u64);
+            assert_eq!(
+                std::mem::discriminant(&read(&world, *id).shape),
+                std::mem::discriminant(&shapes[index % 4].1),
+                "object {index} has the wrong shape"
+            );
+        }
+    }
+
+    #[test]
+    fn objects_ten_apart_start_one_layer_apart() {
+        let (world, ids) = PhysicsWorld::loose_arena(50);
+
+        for i in 0..40 {
+            let (low, high) = (read(&world, ids[i]), read(&world, ids[i + 10]));
+            let gap = high.position.y - low.position.y;
+            assert!(
+                (gap - 0.15).abs() < 0.02,
+                "objects {i} and {} are {gap} m apart",
+                i + 10
+            );
+        }
+    }
+
+    #[test]
     fn fifty_objects_all_sleep_with_no_active_body() {
         let (mut world, ids) = PhysicsWorld::loose_arena(50);
         assert_eq!(ids.len(), 50, "the arena holds fifty objects");
