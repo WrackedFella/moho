@@ -237,6 +237,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn direction_at_exactly_the_cutoff_length_is_rescaled_by_its_largest_component() {
+        let v = Vec3::new(7.796_383_4e-13, 2.422_459_7e-13, 5.774_779_5e-13);
+        assert_eq!(v.length(), 1e-12, "the vector sits on the cutoff");
+        let scaled = v / v.abs().max_element();
+
+        let got = direction(v);
+
+        assert_eq!(
+            got.map(|g| g.to_array()),
+            Some((scaled / scaled.length()).to_array())
+        );
+    }
+
     fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
         assert!(
             actual.abs_diff_eq(expected, 1e-5),
