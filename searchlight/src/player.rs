@@ -1,6 +1,6 @@
 //! Loads the player's attribute sheet from the content roots.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use moho_core::content::{ContentError, ContentRoots, load_kind};
 use searchlight_rules::prelude::*;
@@ -25,12 +25,15 @@ struct CarryTable {
 /// different types, so each is typed on its own.
 fn load_table<T: DeserializeOwned>(roots: &ContentRoots, id: &str) -> Result<T, ContentError> {
     let tables = load_kind::<toml::Value>(roots, "player")?;
-    tables
-        .require(id)?
+    let table = tables.require(id)?;
+    let file = tables
+        .source(id)
+        .map_or_else(|| PathBuf::from("player.toml"), Path::to_path_buf);
+    table
         .clone()
         .try_into()
         .map_err(|error: toml::de::Error| ContentError::Invalid {
-            file: PathBuf::from("player.toml"),
+            file,
             id: id.to_owned(),
             reason: error
                 .to_string()
