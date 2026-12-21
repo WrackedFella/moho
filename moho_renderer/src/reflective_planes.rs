@@ -23,8 +23,9 @@ impl ReflectivePlanes {
 
     /// Move the ripple clock on by `dt`; a game that declares water calls it once per frame.
     pub fn advance(&mut self, dt: Duration) {
-        let period = Duration::from_secs_f32(RIPPLE_PERIOD);
-        let wrapped = (self.clock + dt).as_nanos() % period.as_nanos();
+        let period = Duration::from_secs_f32(RIPPLE_PERIOD).as_nanos();
+        // Both terms are under u128's range after the reduction, so the sum cannot overflow.
+        let wrapped = (self.clock.as_nanos() % period + dt.as_nanos() % period) % period;
         self.clock = Duration::from_nanos(
             u64::try_from(wrapped).expect("a wrapped clock is under 256 s, which fits in u64 ns"),
         );
@@ -33,7 +34,13 @@ impl ReflectivePlanes {
     /// The ripple clock in seconds, wrapped to `0..`[`RIPPLE_PERIOD`].
     #[must_use]
     pub fn ripple_clock(&self) -> f32 {
-        self.clock.as_secs_f32()
+        let seconds = self.clock.as_secs_f32();
+        // A clock a hair under the period rounds up to it in f32; that is the wrap point.
+        if seconds >= RIPPLE_PERIOD {
+            0.0
+        } else {
+            seconds
+        }
     }
 
     /// Add or replace the plane under `id`.
@@ -141,6 +148,33 @@ mod tests {
         assert_eq!(RIPPLE_PERIOD, 256.0);
         assert!((before - 255.0).abs() < 1e-3, "{before}");
         assert!((after - 2.0).abs() < 1e-3, "{after}");
+    }
+
+    #[test]
+    fn a_huge_frame_time_does_not_overflow_the_clock() {
+        let mut planes = ReflectivePlanes::new();
+        planes.advance(Duration::from_secs(5));
+
+        planes.advance(Duration::MAX);
+        let after_max = planes.ripple_clock();
+        let mut fresh = ReflectivePlanes::new();
+        fresh.advance(Duration::from_secs(256 * 1000 + 3));
+
+        assert!((0.0..RIPPLE_PERIOD).contains(&after_max), "{after_max}");
+        assert_eq!(fresh.ripple_clock(), 3.0);
+    }
+
+    #[test]
+    fn the_clock_never_reads_as_the_period() {
+        let mut planes = ReflectivePlanes::new();
+
+        planes.advance(Duration::from_secs_f64(255.999_999_9));
+
+        let clock = planes.ripple_clock();
+        assert!(
+            (0.0..RIPPLE_PERIOD).contains(&clock),
+            "a clock just under the period reads {clock}"
+        );
     }
 
     #[test]

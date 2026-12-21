@@ -564,6 +564,23 @@ mod tests {
     }
 
     #[test]
+    fn water_selected_second_reports_slot_one() {
+        let planes = [mirror_ahead(5.0), pool(0.9, 8.0)];
+        let planar = select_planes(&planes, EYE, view_proj(), MirrorQuality::Full);
+
+        let drawn = water_draws(&planes, EYE, view_proj(), &planar);
+
+        assert_eq!(planar, vec![0, 1], "the mirror first, the water second");
+        assert_eq!(
+            drawn,
+            vec![WaterDraw {
+                plane: 1,
+                slot: Some(1)
+            }]
+        );
+    }
+
+    #[test]
     fn water_behind_the_camera_is_not_drawn() {
         let planes = [pool(0.9, -8.0)];
 
