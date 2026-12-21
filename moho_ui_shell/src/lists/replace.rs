@@ -1,8 +1,8 @@
 use std::cell::Cell;
 
 use super::{
-    Grab, GridPos, Held, ItemLists, OpenActions, OpenLists, Purpose, View, ids_are_unique,
-    last_index, list_by_id,
+    Grab, GridPos, Held, ItemLists, MenuEvent, OpenActions, OpenLists, Purpose, Selected, View,
+    ids_are_unique, last_index, list_by_id,
 };
 
 impl<A> OpenLists<A> {
@@ -39,13 +39,22 @@ impl<A> OpenLists<A> {
 
     /// Replaces the data. Each list keeps its focused row (clamped) and scroll by id, the focus
     /// stays on its list while the id is present, and the hold stays while its list and a row
-    /// with the held item remain.
-    pub(crate) fn replace(&mut self, data: ItemLists<A>)
+    /// with the held item remain. The selection follows its item within its own list; when the
+    /// item is gone from it, the selection clears and the event says so.
+    pub(crate) fn replace(&mut self, data: ItemLists<A>) -> Option<MenuEvent<A>>
     where
         A: PartialEq,
     {
         debug_assert!(ids_are_unique(&data), "list ids are unique on a screen");
         let old = std::mem::replace(&mut self.data, data);
+        let was_selected = self.selected.take();
+        self.selected = was_selected.and_then(|selected| {
+            let (_, before) = list_by_id(&old.lists, selected.list)?;
+            let item = &before.rows.get(selected.row)?.item;
+            let (_, now) = list_by_id(&self.data.lists, selected.list)?;
+            let row = now.rows.iter().position(|row| row.item == *item)?;
+            Some(Selected { row, ..selected })
+        });
         let old_views = std::mem::take(&mut self.views);
         self.views = self
             .data
@@ -117,7 +126,13 @@ impl<A> OpenLists<A> {
             })
         });
         self.grab = self.grab.take().and_then(|grab| {
-            let held = self.held.as_ref()?;
+            let Some(held) = self.held.as_ref() else {
+                let (_, before) = list_by_id(&old.lists, grab.list)?;
+                let item = &before.rows.get(grab.row)?.item;
+                let (_, now) = list_by_id(&self.data.lists, grab.list)?;
+                let row = now.rows.iter().position(|row| row.item == *item)?;
+                return Some(Grab { row, ..grab });
+            };
             matches!(held.purpose, Purpose::Move).then_some(Grab {
                 row: held.row,
                 ..grab
@@ -151,6 +166,8 @@ impl<A> OpenLists<A> {
                 row: self.marker.row.min(last_index(height)),
             };
         }
+        (was_selected.is_some() && self.selected.is_none())
+            .then_some(MenuEvent::SelectionChanged { selected: None })
     }
 }
 

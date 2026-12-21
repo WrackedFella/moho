@@ -40,14 +40,29 @@ impl<A> MenuStack<A> {
         }
     }
 
-    /// Each key bar entry of the top screen with its box on a window `size` points across and
-    /// tall, in bar order.
+    /// The indices in the top screen's key bar of the entries it draws, in bar order: the hidden
+    /// ones take no box.
+    fn shown_entries(&self) -> Vec<usize> {
+        self.bar()
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.hidden)
+            .map(|(at, _)| at)
+            .collect()
+    }
+
+    /// Each shown key bar entry of the top screen with its box on a window `size` points across
+    /// and tall, in bar order.
     pub(super) fn bar_boxes(
         &self,
         size: [f32; 2],
     ) -> impl Iterator<Item = (Rect, &KeyBarEntry<A>)> {
         let bar = self.bar();
-        entry_rects(bar.len(), size).into_iter().zip(bar)
+        let shown = self.shown_entries();
+        entry_rects(shown.len(), size)
+            .into_iter()
+            .zip(shown)
+            .map(|(rect, at)| (rect, &bar[at]))
     }
 
     /// The boxes of the top screen's key bar entries on a window `size` points across and tall,
@@ -79,12 +94,14 @@ impl<A> MenuStack<A> {
         if !self.bar_is_live() {
             return None;
         }
-        entry_rects(self.bar().len(), size).iter().position(|rect| {
+        let shown = self.shown_entries();
+        let under = entry_rects(shown.len(), size).iter().position(|rect| {
             point[0] >= rect.min[0]
                 && point[0] < rect.max[0]
                 && point[1] >= rect.min[1]
                 && point[1] < rect.max[1]
-        })
+        })?;
+        shown.get(under).copied()
     }
 }
 
@@ -92,14 +109,14 @@ impl<A: Clone> MenuStack<A> {
     /// The event of choosing entry `at` of the top screen's key bar; `None` for a greyed entry.
     pub(super) fn bar_event(&self, at: usize) -> Option<MenuEvent<A>> {
         let entry = self.bar().get(at).filter(|entry| !entry.greyed)?;
-        let focused = match self.screens.last() {
-            Some(Layer::Lists(open)) => open.focused_row(),
-            _ => None,
+        let (focused, selected) = match self.screens.last() {
+            Some(Layer::Lists(open)) => (open.focused_row(), open.selected_ref()),
+            _ => (None, None),
         };
         Some(MenuEvent::BarChosen {
             action: entry.action.clone(),
             focused,
-            selected: None,
+            selected,
         })
     }
 

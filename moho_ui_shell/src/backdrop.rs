@@ -1,6 +1,6 @@
 //! The look behind an open menu screen: the scene dimmed, and a panel under the rows.
 
-use crate::lists::{CellPaint, CornerText};
+use crate::lists::{CellPaint, CornerText, FillPaint};
 use crate::menu::{BAND, Rect};
 use crate::paint_role::{PaintRole, Palette};
 use crate::text::ScreenText;
@@ -41,6 +41,7 @@ pub(crate) fn paint_menu(
 
 /// [`paint_menu`] with `tooltips` painted after the cells and before the key bar: each one's
 /// panel in the tooltip panel role, then its texts. They stay out of the menu panel's union.
+#[cfg(test)]
 pub(crate) fn paint_screen(
     ctx: &egui::Context,
     palette: &Palette,
@@ -50,6 +51,38 @@ pub(crate) fn paint_screen(
     tooltips: &[TooltipPaint],
     bar: &[CellPaint],
 ) {
+    let layers = Layers {
+        texts,
+        rows,
+        selection: None,
+        cells,
+        tooltips,
+        bar,
+    };
+    paint_layers(ctx, palette, &layers);
+}
+
+/// What a menu screen paints, back to front: the `selection` fill goes after the panel and before
+/// the cells and texts' boxes.
+pub(crate) struct Layers<'a> {
+    pub texts: &'a [ScreenText],
+    pub rows: &'a [Rect],
+    pub selection: Option<&'a FillPaint>,
+    pub cells: &'a [CellPaint],
+    pub tooltips: &'a [TooltipPaint],
+    pub bar: &'a [CellPaint],
+}
+
+/// Paints `layers` as [`paint_screen`] does, with the selection fill over the panel.
+pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Layers<'_>) {
+    let Layers {
+        texts,
+        rows,
+        selection,
+        cells,
+        tooltips,
+        bar,
+    } = *layers;
     let painter = ctx.layer_painter(crate::text::screen_layer());
     let window = ctx.content_rect();
     painter.rect_filled(window, 0.0, color_of(palette, PaintRole::Dim));
@@ -68,6 +101,15 @@ pub(crate) fn paint_screen(
     if let Some(panel) = panel.filter(egui::Rect::is_positive) {
         let fill = color_of(palette, PaintRole::Panel);
         painter.set(slot, egui::Shape::rect_filled(panel, PANEL_ROUNDING, fill));
+    }
+    if let Some(selection) = selection {
+        let clip = egui::Rect::from_min_max(selection.clip.min.into(), selection.clip.max.into());
+        let rect = egui::Rect::from_min_max(selection.rect.min.into(), selection.rect.max.into());
+        painter.with_clip_rect(clip).rect_filled(
+            rect,
+            0.0,
+            color_of(palette, PaintRole::Selection),
+        );
     }
     for cell in cells {
         paint_cell(&painter, cell);

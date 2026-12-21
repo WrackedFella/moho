@@ -452,7 +452,7 @@ impl<A> MenuStack<A> {
     /// Whether the top screen is an item lists screen with a left press pending: pressed on an
     /// item and neither dragged nor released yet.
     pub(crate) fn lists_pressing(&self) -> bool {
-        false
+        matches!(self.screens.last(), Some(Layer::Lists(open)) if open.is_pressing())
     }
 
     /// The events since the last call, oldest first.

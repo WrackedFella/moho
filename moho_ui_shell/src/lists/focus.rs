@@ -2,6 +2,7 @@ use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
 use super::grid::{self, Direction};
+use super::hold::moved_far;
 use super::slots;
 use super::{
     GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, grid_height,
@@ -89,6 +90,12 @@ impl<A> OpenLists<A> {
             }
             return;
         }
+        if self.held.is_none()
+            && let Some(grab) = self.grab
+            && moved_far(grab.point, point)
+        {
+            self.start_drag(grab);
+        }
         let Some(hit) = self.hit(point, size) else {
             return;
         };
@@ -148,10 +155,10 @@ impl<A: Clone> OpenLists<A> {
         }
         match input {
             Input::Key(Key::Space) if !repeat && self.held.is_none() => self.open_actions(),
-            Input::Key(Key::ArrowDown) => self.arrow(Direction::Down),
-            Input::Key(Key::ArrowUp) => self.arrow(Direction::Up),
-            Input::Key(Key::ArrowLeft) => self.arrow(Direction::Left),
-            Input::Key(Key::ArrowRight) => self.arrow(Direction::Right),
+            Input::Key(Key::ArrowDown) => return self.arrow_selecting(Direction::Down),
+            Input::Key(Key::ArrowUp) => return self.arrow_selecting(Direction::Up),
+            Input::Key(Key::ArrowLeft) => return self.arrow_selecting(Direction::Left),
+            Input::Key(Key::ArrowRight) => return self.arrow_selecting(Direction::Right),
             Input::Key(Key::Enter) if !repeat => {
                 let row = self.focus_row(self.focus);
                 let at = if !self.holding_to_move() {
@@ -175,6 +182,20 @@ impl<A: Clone> OpenLists<A> {
             _ => {}
         }
         None
+    }
+
+    /// An arrow key (see `arrow`), then, with nothing held, the focused row of the focused list is
+    /// selected, or the selection clears when there is none.
+    fn arrow_selecting(&mut self, direction: Direction) -> Option<MenuEvent<A>> {
+        self.arrow(direction);
+        if self.held.is_some() {
+            return None;
+        }
+        let list = self.data.lists.get(self.focus)?;
+        let row = self
+            .focus_row(self.focus)
+            .filter(|&row| !list.layout.is_grid() || list.rows[row].cell.is_some());
+        self.select(row.map(|row| (self.focus, row)))
     }
 
     fn step_row(&mut self, forward: bool) {

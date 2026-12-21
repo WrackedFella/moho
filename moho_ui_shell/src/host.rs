@@ -273,14 +273,17 @@ impl<G, A> UiShell<G, A> {
             let screen = ctx.content_rect().size();
             let size = [screen.x, screen.y];
             let measure = |text: &str, text_size: f32| line_width(ctx, text, text_size);
-            backdrop::paint_screen(
+            backdrop::paint_layers(
                 ctx,
                 self.menu.palette(),
-                &self.menu.texts(size),
-                &self.menu.visible_rows(size),
-                &self.menu.cells(size),
-                &self.menu.tooltips(size, &measure),
-                &self.menu.bar_cells(size),
+                &backdrop::Layers {
+                    texts: &self.menu.texts(size),
+                    rows: &self.menu.visible_rows(size),
+                    selection: self.menu.selection_paint(size).as_ref(),
+                    cells: &self.menu.cells(size),
+                    tooltips: &self.menu.tooltips(size, &measure),
+                    bar: &self.menu.bar_cells(size),
+                },
             );
             expose_rows(ctx, &self.menu.row_nodes(size));
         }
@@ -357,24 +360,23 @@ impl<G, A: Clone> UiShell<G, A> {
             // The first press's hold must still exist: a double click is its second press.
             let double = match (self.last_press, under) {
                 (Some((before, was)), Some(now)) => {
-                    was == now
-                        && at.saturating_duration_since(before) < DOUBLE_CLICK
-                        && self.menu.lists_holding()
+                    was == now && at.saturating_duration_since(before) < DOUBLE_CLICK
                 }
                 _ => false,
             };
             self.menu.click(self.cursor, size, double);
-            // Only a press that picked a row up can start a double click: the second press
-            // drops the hold the first one made.
+            // Only a press that left a pending grab can start a double click: one that placed a
+            // held row or picked a target never does, and a double is not a first click.
             self.last_press = under
-                .filter(|_| !double && self.menu.lists_holding())
+                .filter(|_| !double && self.menu.lists_pressing())
                 .map(|row| (at, row));
         } else if input == Input::Mouse(MouseButton::Left) && !pressed {
             let size = self.screen_points();
             let before = self.menu.pending_events();
+            let dragging = self.menu.lists_holding();
             self.menu.left_release(self.cursor, size);
-            if self.menu.pending_events() > before {
-                // The move changes what the game shows at the pressed spot.
+            if dragging || self.menu.pending_events() > before {
+                // The drag changes what sits under the pressed spot.
                 self.last_press = None;
             }
         } else if input == Input::Mouse(MouseButton::Right) && pressed && !repeat {

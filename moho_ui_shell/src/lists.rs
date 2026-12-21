@@ -316,8 +316,16 @@ struct OpenActions {
     focus: usize,
 }
 
-/// Where a left press picked a row up, until the button is let go: the spot it landed on and, on
-/// a grid, how far into the item the pressed cell is.
+/// The selected row: its list and its index there.
+#[derive(Clone, Copy, Debug)]
+struct Selected {
+    list: ListId,
+    row: usize,
+}
+
+/// Where a left press landed on an item, until the button is let go: the spot it landed on and, on
+/// a grid, how far into the item the pressed cell is. It becomes a drag, holding the row, once
+/// the pointer is `DRAG_DISTANCE` away.
 #[derive(Clone, Copy, Debug)]
 struct Grab {
     list: ListId,
@@ -326,6 +334,8 @@ struct Grab {
     at: Option<GridPos>,
     /// Columns and rows from the item's top-left cell to the pressed cell.
     offset: GridPos,
+    /// Where the press landed.
+    point: [f32; 2],
 }
 
 /// Width of the action list.
@@ -340,8 +350,9 @@ pub(crate) struct OpenLists<A> {
     /// The index of the focused list.
     focus: usize,
     held: Option<Held<A>>,
-    /// Set by a left press that picks a row up; ends at the next release.
+    /// Set by a left press on an item; ends at the next release.
     grab: Option<Grab>,
+    selected: Option<Selected>,
     /// The cell a held item would be placed at on the focused grid; used only while an item is
     /// held to move.
     marker: GridPos,
@@ -517,6 +528,7 @@ impl<A> OpenLists<A> {
             focus: 0,
             held: None,
             grab: None,
+            selected: None,
             marker: GridPos { column: 0, row: 0 },
             actions: None,
             size: Cell::new(DEFAULT_SIZE),
@@ -532,7 +544,30 @@ impl<A> OpenLists<A> {
 
 impl<A: Clone> OpenLists<A> {
     /// The selected row, named by its item and list; `None` when nothing is selected.
-    pub(crate) fn selected(&self) -> Option<RowRef<A>> {
-        None
+    pub(crate) fn selected_ref(&self) -> Option<RowRef<A>> {
+        let selected = self.selected?;
+        let (_, list) = list_by_id(&self.data.lists, selected.list)?;
+        Some(RowRef {
+            item: list.rows.get(selected.row)?.item.clone(),
+            list: selected.list,
+        })
+    }
+
+    /// Selects row `to` (list index, row index), or clears the selection; the event names the new
+    /// selection, and is sent only when it is not the one already there.
+    fn select(&mut self, to: Option<(usize, usize)>) -> Option<MenuEvent<A>> {
+        let now = to.map(|(list, row)| Selected {
+            list: self.data.lists[list].id,
+            row,
+        });
+        let same = match (self.selected, now) {
+            (Some(was), Some(now)) => (was.list, was.row) == (now.list, now.row),
+            (None, None) => true,
+            _ => false,
+        };
+        self.selected = now;
+        (!same).then(|| MenuEvent::SelectionChanged {
+            selected: self.selected_ref(),
+        })
     }
 }

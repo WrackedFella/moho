@@ -209,8 +209,33 @@ impl<A> OpenLists<A> {
 
     /// The fill behind the selected item on a window `size` points across; `None` when nothing is
     /// selected or the item is out of view.
-    pub(crate) fn selection_paint(&self, _size: [f32; 2]) -> Option<FillPaint> {
-        None
+    pub(crate) fn selection_paint(&self, size: [f32; 2]) -> Option<FillPaint> {
+        let selected = self.selected?;
+        self.settle_all(size);
+        let (index, list) = list_by_id(&self.data.lists, selected.list)?;
+        let row = list.rows.get(selected.row)?;
+        let columns = self.columns(size);
+        let boxed =
+            |rect: Rect, band: Rect| crosses(rect, band).then_some(FillPaint { rect, clip: band });
+        if list.layout.is_slots() {
+            let (_, place) = list.layout.slot_named(row.slot?)?;
+            let rect = self.cell_box(index, &place.cell, &columns);
+            return boxed(rect, self.slots_band(index, size, &columns));
+        }
+        if list.layout.is_grid() {
+            let rect = self.cell_box(index, row.cell.as_ref()?, &columns);
+            return boxed(rect, self.grid_band(index, size, &columns));
+        }
+        if !self.visible(index, size).contains(&selected.row) {
+            return None;
+        }
+        let top = BAND + ROW_HEIGHT * (selected.row - self.views[index].scroll.get()) as f32;
+        let left = columns.lefts[index];
+        let rect = Rect {
+            min: [left, top],
+            max: [left + columns.widths[index], top + ROW_HEIGHT],
+        };
+        Some(FillPaint { rect, clip: rect })
     }
 
     /// The label of row `row` of `list`, marked while it is held.
