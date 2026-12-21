@@ -1,6 +1,6 @@
 # 0025 — World meshes are placed per frame
 
-**Status:** Accepted on merge of #648; amends [0010](0010-world-geometry-is-a-mesh-contract.md): a world mesh may also be placed at transforms the game sets each frame
+**Status:** Accepted on merge of #648; amends [0010](0010-world-geometry-is-a-mesh-contract.md): a world mesh may also be placed at transforms the game sets each frame; amended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md): scatter and baked pieces are retained sets
 
 ## Context
 
