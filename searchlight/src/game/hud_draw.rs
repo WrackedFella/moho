@@ -4,7 +4,7 @@ use super::{
     Anchor, CarrySheet, ControlAction, Edge, FOV_DEGREES, GameRows, ItemKind, PoisonError, Screen,
     ScreenText, SearchlightAction, SearchlightGame, Stage, Stance, TICK_HZ, UiFrame, UiFrameSource,
     UiImage, UiMesh, UiRect, UiSampler, UiTextureId, UiTextureSet, UseTarget, hud, inventory,
-    push_quad,
+    push_quad, weapon_panel,
 };
 
 /// Ticks a damage edge bar takes to fade out.
@@ -44,6 +44,17 @@ pub(super) const LOAD_ICON_OFFSET: [f32; 2] = [24.0, -24.0];
 /// The stance marker's distance from the bottom left corner, in logical points: level with the
 /// load icon and clear of its text. It is drawn at the strip's size.
 pub(super) const STANCE_MARKER_OFFSET: [f32; 2] = [110.0, -24.0];
+
+/// The weapon panel's offset from the right edge, in logical points. Its rows are centred on the
+/// screen's middle height, clear of the crosshair, the prompt and the bottom corners.
+const PANEL_OFFSET_X: f32 = -12.0;
+
+/// The distance between the centres of two panel rows, in logical points.
+const PANEL_PITCH: f32 = 22.0;
+
+/// The size of a panel row's text, in logical points; small enough that the widest row stays
+/// clear of the prompt at 1280x720.
+const PANEL_SIZE: f32 = 16.0;
 
 /// The size of a weight line under a list, in logical points.
 const WEIGHT_SIZE: f32 = 18.0;
@@ -405,6 +416,18 @@ impl SearchlightGame {
                     clip: None,
                 });
             }
+        }
+        if live && self.weapon_panel {
+            let rows = weapon_panel::rows(&sim.weapon_readout(), &mut self.panel_latch);
+            let middle = (rows.len() as f32 - 1.0) / 2.0;
+            texts.extend(rows.into_iter().enumerate().map(|(index, row)| ScreenText {
+                text: row.text,
+                anchor: Anchor::Right,
+                offset: [PANEL_OFFSET_X, (index as f32 - middle) * PANEL_PITCH],
+                size: PANEL_SIZE,
+                color: row.colour,
+                clip: None,
+            }));
         }
         if let Some(sheet) = sheet
             .as_ref()

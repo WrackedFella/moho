@@ -34,6 +34,7 @@ mod tracer;
 pub mod tuning;
 pub mod wave;
 pub mod weapon_model;
+pub mod weapon_panel;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

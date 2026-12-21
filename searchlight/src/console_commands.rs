@@ -24,6 +24,8 @@ pub enum ConsoleCommand {
     HeadBob(HeadBobArg),
     /// Show or hide the outlines of every character's hit volumes.
     HitVolumes,
+    /// Show or hide the panel of the held weapon's live state.
+    WeaponPanel,
     /// Switch between the first-person view and a view of the player's own body from behind.
     Observer,
     /// Set how much a held Aim magnifies the view.
@@ -35,6 +37,14 @@ pub fn parse_hitvolumes(args: &[&str]) -> Result<(ConsoleCommand, String), Strin
     match args {
         [] => Ok((ConsoleCommand::HitVolumes, String::new())),
         _ => Err("Usage: hitvolumes".to_owned()),
+    }
+}
+
+/// Parses `weaponpanel`; it takes no arguments.
+pub fn parse_weaponpanel(args: &[&str]) -> Result<(ConsoleCommand, String), String> {
+    match args {
+        [] => Ok((ConsoleCommand::WeaponPanel, String::new())),
+        _ => Err("Usage: weaponpanel".to_owned()),
     }
 }
 
@@ -246,6 +256,14 @@ fn console_with_grade(
             parse: parse_hitvolumes,
         })
         .expect("\"hitvolumes\" is not an engine command and is registered once");
+    console
+        .register(CommandSpec {
+            name: "weaponpanel".to_owned(),
+            usage: "weaponpanel".to_owned(),
+            help: "show or hide the held weapon's live state (test tool)".to_owned(),
+            parse: parse_weaponpanel,
+        })
+        .expect("\"weaponpanel\" is not an engine command and is registered once");
     console
         .register(CommandSpec {
             name: "observer".to_owned(),
@@ -735,6 +753,43 @@ mod tests {
         let lines = printed(&console);
         assert!(
             lines.iter().any(|line| line.starts_with("  hitvolumes - ")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn weaponpanel_toggles_the_panel() {
+        let (mut console, _) = console(&BTreeMap::new());
+
+        console.submit("weaponpanel");
+        let queued = (console.take_commands(), last_line(&console));
+        console.submit("weaponpanel");
+        let again = console.take_commands();
+        for line in ["weaponpanel 1", "weaponpanel on", "weaponpanel fullscreen"] {
+            console.submit(line);
+
+            assert_eq!(
+                (console.take_commands(), last_line(&console)),
+                (vec![], "Usage: weaponpanel".to_owned()),
+                "{line}"
+            );
+        }
+        console.submit("help");
+
+        assert_eq!(
+            queued,
+            (
+                vec![ConsoleCommand::WeaponPanel],
+                "> weaponpanel".to_owned()
+            ),
+            "a bare weaponpanel queues the toggle and prints nothing itself"
+        );
+        assert_eq!(again, vec![ConsoleCommand::WeaponPanel]);
+        let lines = printed(&console);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("  weaponpanel - ")),
             "{lines:?}"
         );
     }
