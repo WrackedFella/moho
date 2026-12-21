@@ -207,7 +207,8 @@ pub fn load_bindings(
         tracing::warn!(?warning, "bindings");
     }
     for &action in SearchlightAction::ALL {
-        if !modes.contains_key(action.name()) {
+        let saved = modes.get(action.name()).and_then(|v| ActionMode::parse(v));
+        if saved.is_none() {
             loaded.set_mode(action, default_mode(action));
         }
     }
@@ -1535,6 +1536,19 @@ mod tests {
             reloaded_toggle.mode(SearchlightAction::LowReady),
             ActionMode::Toggle
         );
+    }
+
+    #[test]
+    fn an_unparseable_saved_mode_for_low_ready_loads_as_the_default() {
+        let bogus = BTreeMap::from([
+            ("low_ready".to_owned(), "bogus".to_owned()),
+            ("lean_left".to_owned(), "bogus".to_owned()),
+        ]);
+
+        let loaded = load_bindings(&BTreeMap::new(), &bogus);
+
+        assert_eq!(loaded.mode(SearchlightAction::LowReady), ActionMode::Toggle);
+        assert_eq!(loaded.mode(SearchlightAction::LeanLeft), ActionMode::Hold);
     }
 
     #[test]

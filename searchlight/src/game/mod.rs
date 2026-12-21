@@ -209,6 +209,9 @@ pub struct SearchlightGame {
     lean_side: Option<LeanSide>,
     /// Whether the window has focus; look is sampled only while it does.
     focused: bool,
+    /// The host released every input (focus lost, window mode changed) since the last command, so
+    /// a toggle latch it cleared is not a press of the low-ready key.
+    latch_cleared_by_host: bool,
     stage: Stage,
     /// The views the main menu cuts between behind itself.
     menu_feed: MenuFeed,
@@ -302,6 +305,7 @@ impl SearchlightGame {
             previous_lean_view,
             lean_side: None,
             focused: true,
+            latch_cleared_by_host: false,
             stage: Stage::new(),
             menu_feed: MenuFeed::new(Vec::new()),
             god_mode: false,
@@ -489,19 +493,21 @@ impl SearchlightGame {
 
 /// The carry request the low-ready key made this tick. A toggle-mode key's press edge is its
 /// latch changing, so each change is one `Toggle`; a hold-mode key lowers on press and raises
-/// on release.
+/// on release. A hold-mode tick with any edge follows the key's level at the tick's end, so a tap
+/// ends raised and a release and re-press ends lowered.
 fn low_ready_request(
     frame: &ActionFrame<SearchlightAction>,
     mode: ActionMode,
 ) -> Option<CarryRequest> {
     let action = SearchlightAction::LowReady;
+    let edge = frame.pressed(action) || frame.released(action);
     match mode {
-        ActionMode::Toggle => {
-            (frame.pressed(action) || frame.released(action)).then_some(CarryRequest::Toggle)
-        }
-        // A tap inside one tick is both edges; the key is up at the tick's end.
-        ActionMode::Hold if frame.released(action) => Some(CarryRequest::Raise),
-        ActionMode::Hold => frame.pressed(action).then_some(CarryRequest::Lower),
+        ActionMode::Toggle => edge.then_some(CarryRequest::Toggle),
+        ActionMode::Hold => edge.then_some(if frame.held(action) {
+            CarryRequest::Lower
+        } else {
+            CarryRequest::Raise
+        }),
     }
 }
 
@@ -510,6 +516,7 @@ impl Game for SearchlightGame {
 
     fn command(&mut self) -> SearchlightCommand {
         self.apply_console_commands();
+        let host_cleared_latch = std::mem::take(&mut self.latch_cleared_by_host);
         // The paused loop asks every frame and drops the command; ending the tick would
         // consume the look the frames showed and snap the view back. Edges are dropped
         // instead, so a press made as the console opened does not act when it closes.
@@ -533,10 +540,12 @@ impl Game for SearchlightGame {
             look_to_turn(scale_look(frame.look(), self.aim_look_scale()));
         self.aiming = frame.held(SearchlightAction::Aim);
         command.aiming = self.aiming;
-        command.low_ready = low_ready_request(
-            &frame,
-            self.input.bindings().mode(SearchlightAction::LowReady),
-        );
+        let low_ready_mode = self.input.bindings().mode(SearchlightAction::LowReady);
+        command.low_ready = if host_cleared_latch && low_ready_mode == ActionMode::Toggle {
+            None
+        } else {
+            low_ready_request(&frame, low_ready_mode)
+        };
         self.look_scale = if self.aiming {
             look_scale(self.zoom)
         } else {
@@ -632,9 +641,7 @@ impl Game for SearchlightGame {
                 {
                     handle_window_event(&mut self.input, &event);
                     if matches!(event, WindowEvent::Focused(false)) {
-                        // The latch a release clears is not a press: its edge must not reach
-                        // the next command.
-                        self.input.discard_edges();
+                        self.latch_cleared_by_host = true;
                     }
                 }
             }

@@ -166,6 +166,65 @@ fn in_hold_mode_a_tap_inside_one_tick_ends_raised() {
     assert_eq!(after, None);
 }
 
+#[test]
+fn in_hold_mode_a_release_and_re_press_inside_one_tick_ends_lowered() {
+    let mut game = game_with_low_ready(ActionMode::Hold);
+    b(&mut game, true);
+    let _down = game.command();
+
+    b(&mut game, false);
+    b(&mut game, true);
+    let again = game.command().low_ready;
+
+    assert_eq!(again, Some(CarryRequest::Lower));
+}
+
+#[test]
+fn in_hold_mode_losing_focus_with_b_held_still_raises_and_keeps_other_edges() {
+    let mut game = game_with_low_ready(ActionMode::Hold);
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    b(&mut game, true);
+    let _down = game.command();
+    game.input_mut().mouse_button(MouseButton::Left, true);
+
+    game.event(&mut ctx, Event::Window(WindowEvent::Focused(false)));
+    let next = game.command();
+    let after = game.command();
+
+    assert_eq!(next.low_ready, Some(CarryRequest::Raise));
+    assert!(next.fire, "the fire press is not discarded");
+    assert_eq!(after.low_ready, None);
+}
+
+#[test]
+fn in_hold_mode_a_window_mode_change_with_b_held_still_raises_and_keeps_other_edges() {
+    let mut game = game_with_low_ready(ActionMode::Hold);
+    b(&mut game, true);
+    let _down = game.command();
+    game.input_mut().mouse_button(MouseButton::Left, true);
+
+    game.window_mode_applied(WindowMode::Borderless);
+    let next = game.command();
+
+    assert_eq!(next.low_ready, Some(CarryRequest::Raise));
+    assert!(next.fire, "the fire press is not discarded");
+}
+
+#[test]
+fn in_toggle_mode_a_press_after_losing_focus_still_toggles() {
+    let mut game = lowered_by_a_toggle_press();
+    let clock = GameClock::default();
+    let mut ctx = EventContext::new(&clock, None, None);
+    game.event(&mut ctx, Event::Window(WindowEvent::Focused(false)));
+    let _quiet = game.command();
+
+    b(&mut game, true);
+    let pressed = game.command().low_ready;
+
+    assert_eq!(pressed, Some(CarryRequest::Toggle));
+}
+
 /// A toggle-mode game whose rifle was lowered by one press of B.
 fn lowered_by_a_toggle_press() -> SearchlightGame {
     let mut game = game_with_low_ready(ActionMode::Toggle);
