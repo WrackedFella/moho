@@ -496,3 +496,179 @@ fn a_held_full_auto_trigger_at_low_ready_starts_on_the_raise_tick_and_then_repea
         "the raise ends on tick 3, then one round every 2-tick cooldown"
     );
 }
+
+fn empty_config() -> SimConfig {
+    with_carry(test_config(rifle_with(0), vec![]), LOWER_TICKS, RAISE_TICKS)
+}
+
+fn aiming() -> SearchlightCommand {
+    SearchlightCommand {
+        aiming: true,
+        ..idle()
+    }
+}
+
+#[test]
+fn an_empty_rifle_pulled_at_low_ready_clicks_dry_once_on_the_raise_tick() {
+    let mut sim = at_low_ready(empty_config());
+
+    let shown = observe(&mut sim, &then(press(), held(), 9));
+
+    assert_eq!(dry_ticks(&shown.feedback), [3]);
+    assert_eq!(fired_on(&shown.feedback), Vec::<usize>::new());
+}
+
+#[test]
+fn a_tap_at_low_ready_with_an_empty_rifle_never_clicks_dry() {
+    let mut sim = at_low_ready(empty_config());
+
+    let shown = observe(&mut sim, &then(press(), idle(), 8));
+
+    assert_eq!(dry_ticks(&shown.feedback), Vec::<usize>::new());
+    assert_eq!(fired_on(&shown.feedback), Vec::<usize>::new());
+}
+
+/// The poses of a sim over `script` with `extra` applied to the command at `tick`, and of a
+/// twin sim over the same script without it.
+fn poses_with_and_without(
+    start: impl Fn() -> SearchlightSim,
+    script: &[SearchlightCommand],
+    tick: usize,
+    extra: impl Fn(SearchlightCommand) -> SearchlightCommand,
+) -> (Vec<CarryPose>, Vec<CarryPose>) {
+    let mut changed = script.to_vec();
+    changed[tick] = extra(changed[tick]);
+    let with = observe(&mut start(), &changed).poses;
+    let without = observe(&mut start(), script).poses;
+    (with, without)
+}
+
+#[test]
+fn switching_checking_and_using_leave_the_carry_alone_at_low_ready_and_while_sprinting() {
+    type Extra = fn(SearchlightCommand) -> SearchlightCommand;
+    let extras: [(&str, Extra); 4] = [
+        ("switch to the sidearm", |c| SearchlightCommand {
+            switch: Some(WeaponSlot::Sidearm),
+            ..c
+        }),
+        ("switch to the rifle in hand", |c| SearchlightCommand {
+            switch: Some(WeaponSlot::Primary),
+            ..c
+        }),
+        ("check", |c| SearchlightCommand { check: true, ..c }),
+        ("use", |c| SearchlightCommand {
+            use_pressed: true,
+            ..c
+        }),
+    ];
+    let low_ready_script = [idle(); 6];
+    let sprint_script = [sprint(); 6];
+    for (name, extra) in extras {
+        let (with, without) =
+            poses_with_and_without(|| at_low_ready(config()), &low_ready_script, 2, extra);
+        assert_eq!(with, [CarryPose::LowReady; 6], "{name} at low-ready");
+        assert_eq!(with, without, "{name} at low-ready");
+
+        let (with, without) =
+            poses_with_and_without(|| settled(config()), &sprint_script, 3, extra);
+        assert_eq!(
+            with,
+            [
+                CarryPose::Lowering,
+                CarryPose::Lowering,
+                CarryPose::SprintLow,
+                CarryPose::SprintLow,
+                CarryPose::SprintLow,
+                CarryPose::SprintLow
+            ],
+            "{name} while sprinting"
+        );
+        assert_eq!(with, without, "{name} while sprinting");
+    }
+}
+
+#[test]
+fn a_raise_that_ends_inside_the_cooldown_releases_nothing_and_a_held_pull_fires_no_later() {
+    let mut config = config();
+    config.cooldown_ticks = 10;
+    let mut sim = settled(config);
+    let mut script = vec![press(), lowering(), idle(), idle(), press()];
+    script.extend([held(); 12]);
+
+    let shown = observe(&mut sim, &script);
+
+    assert_eq!(
+        shown.poses[4..9],
+        [
+            CarryPose::Raising,
+            CarryPose::Raising,
+            CarryPose::Raising,
+            CarryPose::Shouldered,
+            CarryPose::Shouldered
+        ],
+        "the raise ends on tick 7, while the first shot's cooldown still runs to tick 10"
+    );
+    assert_eq!(
+        fired_on(&shown.feedback),
+        [0],
+        "the release is spent on the cooldown and a held semi-auto pull never repeats"
+    );
+    assert_eq!(dry_ticks(&shown.feedback), Vec::<usize>::new());
+}
+
+#[test]
+fn a_press_on_the_tick_a_sprint_begins_fires_nothing_and_gives_no_dry_click() {
+    let mut loaded = settled(config());
+    let mut empty = settled(empty_config());
+
+    let with_rounds = observe(&mut loaded, &then(sprint_press(), sprint_held(), 2));
+    let without = observe(&mut empty, &then(sprint_press(), sprint_held(), 2));
+
+    assert_eq!(with_rounds.sprinting, [true; 3]);
+    assert_eq!(fired_on(&with_rounds.feedback), Vec::<usize>::new());
+    assert_eq!(dry_ticks(&with_rounds.feedback), Vec::<usize>::new());
+    assert_eq!(fired_on(&without.feedback), Vec::<usize>::new());
+    assert_eq!(dry_ticks(&without.feedback), Vec::<usize>::new());
+}
+
+#[test]
+fn aiming_at_low_ready_raises_and_a_pull_joining_the_raise_fires_when_it_ends() {
+    let mut sim = at_low_ready(config());
+    let aimed_press = SearchlightCommand {
+        aiming: true,
+        ..press()
+    };
+    let aimed_held = SearchlightCommand {
+        aiming: true,
+        ..held()
+    };
+
+    let shown = observe(
+        &mut sim,
+        &[aiming(), aimed_press, aimed_held, aimed_held, aimed_held],
+    );
+
+    assert_eq!(
+        shown.poses,
+        [
+            CarryPose::Raising,
+            CarryPose::Raising,
+            CarryPose::Raising,
+            CarryPose::Shouldered,
+            CarryPose::Shouldered
+        ]
+    );
+    assert_eq!(fired_on(&shown.feedback), [3], "not on the press tick");
+}
+
+#[test]
+fn after_aiming_has_raised_the_rifle_a_pull_fires_at_once() {
+    let mut sim = at_low_ready(config());
+
+    let aimed = observe(&mut sim, &[aiming(); 4]);
+    let shot = observe(&mut sim, &[press()]);
+
+    assert_eq!(aimed.poses[3], CarryPose::Shouldered);
+    assert_eq!(fired_on(&shot.feedback), [0]);
+    assert_eq!(shot.poses, [CarryPose::Shouldered]);
+}
