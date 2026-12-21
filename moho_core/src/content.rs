@@ -127,17 +127,10 @@ fn is_plain_folder_name(name: &str) -> bool {
 #[derive(Debug)]
 pub struct Definitions<T> {
     entries: BTreeMap<String, T>,
-    sources: BTreeMap<String, PathBuf>,
     kind: String,
 }
 
 impl<T> Definitions<T> {
-    /// The file whose entry `id` is the one in effect, if any root defines it.
-    #[must_use]
-    pub fn source(&self, id: &str) -> Option<&Path> {
-        self.sources.get(id).map(PathBuf::as_path)
-    }
-
     /// The definition under `id`, if any root defines it.
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&T> {
@@ -201,7 +194,6 @@ pub fn load_kind<T: DeserializeOwned>(
     kind: &str,
 ) -> Result<Definitions<T>, ContentError> {
     let mut entries = BTreeMap::new();
-    let mut sources = BTreeMap::new();
     for root in &roots.roots {
         let file = root.path.join(format!("{kind}.toml"));
         let Some(table) = read_table(&file)? else {
@@ -216,13 +208,11 @@ pub fn load_kind<T: DeserializeOwned>(
                     id: id.clone(),
                     reason: one_line(&error.to_string()),
                 })?;
-            sources.insert(id.clone(), file.clone());
             entries.insert(id, typed);
         }
     }
     Ok(Definitions {
         entries,
-        sources,
         kind: kind.to_owned(),
     })
 }
@@ -275,33 +265,6 @@ mod tests {
         assert!(reason.contains("lots"), "{reason}");
         assert!(reason.contains("count"), "{reason}");
         assert!(!reason.contains('\n'), "{reason:?}");
-    }
-
-    #[test]
-    fn an_entry_reports_the_file_of_the_last_root_defining_it() {
-        let (dir, roots) =
-            base_with("[a]\ncount = 1\nname = \"x\"\n[b]\ncount = 2\nname = \"y\"\n");
-        let mods = tempfile::tempdir().unwrap();
-        let mod_dir = mods.path().join("m");
-        std::fs::create_dir(&mod_dir).unwrap();
-        std::fs::write(
-            mod_dir.join("weapons.toml"),
-            "[b]\ncount = 3\nname = \"z\"\n",
-        )
-        .unwrap();
-        let roots = roots.with_mods(mods.path(), &["m".to_owned()]).unwrap();
-
-        let defs = load_kind::<Thing>(&roots, "weapons").unwrap();
-
-        assert_eq!(
-            defs.source("a"),
-            Some(dir.path().join("weapons.toml").as_path())
-        );
-        assert_eq!(
-            defs.source("b"),
-            Some(mod_dir.join("weapons.toml").as_path())
-        );
-        assert_eq!(defs.source("missing"), None);
     }
 
     #[test]
