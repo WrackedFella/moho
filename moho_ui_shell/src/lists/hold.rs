@@ -19,12 +19,6 @@ impl<A> OpenLists<A> {
         self.grab.is_some() && self.held.is_none()
     }
 
-    /// Turns the pending grab into a drag: holds the grabbed row to move and puts the place marker
-    /// on its top-left cell.
-    fn start_drag(&mut self, grab: Grab) {
-        self.hold_to_move(grab.list, grab.row);
-    }
-
     /// Holds row `row` of list `list` to move it, with the place marker on its top-left cell;
     /// nothing happens when the list or row is not there.
     fn hold_to_move(&mut self, list: ListId, row: usize) {
@@ -51,7 +45,7 @@ impl<A> OpenLists<A> {
             && let Some(grab) = self.grab
             && moved_far(grab.point, point)
         {
-            self.start_drag(grab);
+            self.hold_to_move(grab.list, grab.row);
         }
     }
 
