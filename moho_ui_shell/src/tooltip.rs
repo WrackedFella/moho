@@ -16,6 +16,74 @@ pub struct Tooltip {
 #[non_exhaustive]
 pub enum TooltipPart {
     Text(String),
+    Bar(StatBar),
+    /// Name and value pairs on one line, left to right.
+    Values(Vec<NamedValue>),
+}
+
+/// A value from 0 to 1, checked when made.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct Fraction(f32);
+
+impl Fraction {
+    pub const ZERO: Self = Self(0.0);
+    pub const ONE: Self = Self(1.0);
+
+    /// Refuses a value that is not a number in 0 to 1.
+    pub fn new(value: f32) -> Result<Self, FractionError> {
+        Ok(Self(value))
+    }
+
+    /// The value clamped to 0 to 1, with not-a-number read as 0, for a game whose ratios can
+    /// pass the scale (a better-than-best stat).
+    pub fn saturating(value: f32) -> Self {
+        Self(value)
+    }
+
+    pub fn get(self) -> f32 {
+        self.0
+    }
+}
+
+/// A value that is not a number in 0 to 1.
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
+#[error("{value} is not a number in 0 to 1")]
+#[non_exhaustive]
+pub struct FractionError {
+    value: f32,
+}
+
+impl FractionError {
+    /// The refused value.
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+}
+
+/// A labelled bar filled to a value, with marked spans and an optional text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatBar {
+    pub label: String,
+    pub value: Fraction,
+    /// Drawn over the fill in order, each between its two ends (either order).
+    pub spans: Vec<BarSpan>,
+    /// Shown right of the bar ("78 %").
+    pub text: Option<String>,
+}
+
+/// A stretch of a bar marked in a role's colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BarSpan {
+    pub from: Fraction,
+    pub to: Fraction,
+    pub role: PaintRole,
+}
+
+/// A name and its value, as shown in a row of values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedValue {
+    pub name: String,
+    pub value: String,
 }
 
 impl From<String> for Tooltip {
@@ -67,6 +135,22 @@ pub(crate) enum Side {
 pub(crate) struct TooltipPaint {
     pub panel: Rect,
     pub texts: Vec<ScreenText>,
+    pub bars: Vec<BarPaint>,
+}
+
+/// A flat rectangle in one colour.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Fill {
+    pub rect: Rect,
+    pub color: [u8; 4],
+}
+
+/// One bar's flat rects, painted in order: its track, the fill over it, then each span.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct BarPaint {
+    pub track: Fill,
+    pub fill: Fill,
+    pub spans: Vec<Fill>,
 }
 
 /// Lays out the focused row's tooltips beside `item` (the row's or box's rect), away from it on
@@ -160,7 +244,11 @@ impl Block {
                 tip.tooltip
                     .parts
                     .iter()
-                    .flat_map(|TooltipPart::Text(text)| {
+                    .filter_map(|part| match part {
+                        TooltipPart::Text(text) => Some(text),
+                        TooltipPart::Bar(_) | TooltipPart::Values(_) => None,
+                    })
+                    .flat_map(|text| {
                         // Line breaks at the end of a part end its last line; they add no blank one.
                         let shown = text.trim_end_matches('\n');
                         (!shown.is_empty())
@@ -212,6 +300,7 @@ impl Block {
                 max: [span.1, top + height],
             },
             texts,
+            bars: Vec::new(),
         }
     }
 }
@@ -247,8 +336,10 @@ mod tests {
     use super::*;
     use crate::lists::TOOLTIP_GAP;
     use crate::menu::SETTING_SIZE;
+    use crate::paint_role::GameRole;
     use crate::paint_role::PaintRole;
     use crate::text::Anchor;
+    use proptest::prop_oneof;
 
     const SIZE: [f32; 2] = [1280.0, 720.0];
     const PITCH: f32 = 24.0;
@@ -703,6 +794,506 @@ mod tests {
             placed(item_at(480.0, 300.0), Side::Right, &[inner(&tip)]),
             []
         );
+    }
+
+    const TRACK_WIDTH: f32 = 120.0;
+    const TRACK_HEIGHT: f32 = 8.0;
+    const TRACK: [u8; 4] = [60, 60, 70, 255];
+    const FILL: [u8; 4] = [220, 220, 220, 255];
+    const BETTER: [u8; 4] = [110, 200, 110, 255];
+    const WORSE: [u8; 4] = [220, 90, 80, 255];
+    const VALUE_NAME: [u8; 4] = [150, 150, 150, 255];
+    const TEXT: [u8; 4] = [220, 220, 220, 255];
+
+    fn fraction(value: f32) -> Fraction {
+        Fraction::new(value).expect("a test value in 0 to 1")
+    }
+
+    fn stat(label: &str, value: f32) -> StatBar {
+        StatBar {
+            label: label.to_owned(),
+            value: fraction(value),
+            spans: Vec::new(),
+            text: None,
+        }
+    }
+
+    fn span(from: f32, to: f32, role: PaintRole) -> BarSpan {
+        BarSpan {
+            from: fraction(from),
+            to: fraction(to),
+            role,
+        }
+    }
+
+    fn named(name: &str, value: &str) -> NamedValue {
+        NamedValue {
+            name: name.to_owned(),
+            value: value.to_owned(),
+        }
+    }
+
+    fn text_part(text: &str) -> TooltipPart {
+        TooltipPart::Text(text.to_owned())
+    }
+
+    fn bar_tooltip(bar: StatBar) -> Tooltip {
+        Tooltip {
+            parts: vec![TooltipPart::Bar(bar)],
+        }
+    }
+
+    /// The one text of `paint` that reads `text`.
+    fn text_named<'a>(paint: &'a TooltipPaint, text: &str) -> &'a ScreenText {
+        let mut found = paint.texts.iter().filter(|shown| shown.text == text);
+        let first = found
+            .next()
+            .unwrap_or_else(|| panic!("{text:?} is not shown in {:?}", paint.texts));
+        assert!(found.next().is_none(), "{text:?} is shown twice");
+        first
+    }
+
+    fn width(rect: Rect) -> f32 {
+        rect.max[0] - rect.min[0]
+    }
+
+    fn height(rect: Rect) -> f32 {
+        rect.max[1] - rect.min[1]
+    }
+
+    fn middle(rect: Rect) -> f32 {
+        (rect.min[1] + rect.max[1]) / 2.0
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    /// Everything `paint` draws lies inside its panel.
+    fn assert_all_inside_panel(paint: &TooltipPaint, what: &str) {
+        for text in &paint.texts {
+            assert!(
+                contains(paint.panel, text_rect(text)),
+                "{what}: {text:?} leaves {:?}",
+                paint.panel
+            );
+        }
+        for bar in &paint.bars {
+            let fills = [bar.track, bar.fill].into_iter().chain(bar.spans.clone());
+            for fill in fills {
+                assert!(
+                    contains(paint.panel, fill.rect),
+                    "{what}: {:?} leaves {:?}",
+                    fill.rect,
+                    paint.panel
+                );
+            }
+        }
+    }
+
+    /// The paint of a lone tooltip of one bar, beside an item centred at 300.
+    fn lone_bar(bar: StatBar, palette: &Palette) -> TooltipPaint {
+        let tip = bar_tooltip(bar);
+        let mut shown = place(
+            item_at(480.0, 300.0),
+            Side::Right,
+            &[inner(&tip)],
+            SIZE,
+            &stub,
+            palette,
+        );
+        assert_eq!(shown.len(), 1, "a bar alone is a tooltip with one line");
+        shown.remove(0)
+    }
+
+    #[test]
+    fn four_parts_lay_out_top_to_bottom_inside_one_panel() {
+        let tip = Tooltip {
+            parts: vec![
+                text_part("AK-74"),
+                TooltipPart::Bar(stat("Damage", 0.6)),
+                TooltipPart::Values(vec![
+                    named("Caliber", "5.45"),
+                    named("Mode", "Auto"),
+                    named("Mag", "30"),
+                ]),
+                TooltipPart::Bar(StatBar {
+                    text: Some("78 %".to_owned()),
+                    ..stat("Condition", 0.78)
+                }),
+            ],
+        };
+
+        let shown = placed(item_at(480.0, 300.0), Side::Right, &[inner(&tip)]);
+
+        assert_eq!(shown.len(), 1, "one backing panel");
+        let paint = &shown[0];
+        assert_eq!(paint.bars.len(), 2, "a track for each bar part");
+        let at = |text: &str| centre_y(text_named(paint, text));
+        assert_eq!(at("AK-74"), 300.0);
+        assert_eq!(at("Damage"), 300.0 + PITCH);
+        for text in ["Caliber", "5.45", "Mode", "Auto", "Mag", "30"] {
+            assert_eq!(at(text), 300.0 + 2.0 * PITCH, "{text}");
+        }
+        assert_eq!(at("Condition"), 300.0 + 3.0 * PITCH);
+        assert_eq!(at("78 %"), 300.0 + 3.0 * PITCH);
+        assert!(near(middle(paint.bars[0].track.rect), 300.0 + PITCH));
+        assert!(near(middle(paint.bars[1].track.rect), 300.0 + 3.0 * PITCH));
+        let left = text_named(paint, "AK-74").offset[0];
+        for text in ["Damage", "Caliber", "Condition"] {
+            assert_eq!(
+                text_named(paint, text).offset[0],
+                left,
+                "{text} starts the line"
+            );
+        }
+        let order: Vec<f32> = ["Caliber", "5.45", "Mode", "Auto", "Mag", "30"]
+            .map(|text| text_named(paint, text).offset[0])
+            .to_vec();
+        assert!(
+            order.windows(2).all(|pair| pair[0] < pair[1]),
+            "the pairs read left to right: {order:?}"
+        );
+        for name in ["Caliber", "Mode", "Mag"] {
+            assert_eq!(text_named(paint, name).color, VALUE_NAME, "{name}");
+        }
+        for value in ["5.45", "Auto", "30", "AK-74"] {
+            assert_eq!(text_named(paint, value).color, TEXT, "{value}");
+        }
+        assert!(
+            text_named(paint, "78 %").offset[0] >= paint.bars[1].track.rect.max[0],
+            "the bar's text is right of its track"
+        );
+        let panel_height = height(paint.panel);
+        assert!(
+            (4.0 * SETTING_SIZE + 2.0 * GROW..=4.0 * PITCH + 2.0 * GROW).contains(&panel_height),
+            "four lines and a margin: {panel_height}"
+        );
+        assert_all_inside_panel(paint, "four parts");
+    }
+
+    #[test]
+    fn a_bar_at_a_quarter_fills_its_first_quarter() {
+        let paint = lone_bar(stat("Damage", 0.25), &Palette::default());
+
+        assert_eq!(paint.bars.len(), 1);
+        let bar = &paint.bars[0];
+        let track = bar.track.rect;
+        assert!(near(width(track), TRACK_WIDTH), "{track:?}");
+        assert!(near(height(track), TRACK_HEIGHT), "{track:?}");
+        assert!(
+            near(middle(track), 300.0),
+            "the track is centred on its line: {track:?}"
+        );
+        assert_eq!(bar.track.color, TRACK);
+        let fill = bar.fill.rect;
+        assert!(
+            near(fill.min[0], track.min[0]),
+            "the fill starts at the track's start"
+        );
+        assert!(near(width(fill), 30.0), "a quarter of the track: {fill:?}");
+        assert!(near(fill.min[1], track.min[1]) && near(fill.max[1], track.max[1]));
+        assert_eq!(bar.fill.color, FILL);
+        assert_eq!(bar.spans, []);
+    }
+
+    proptest! {
+        #[test]
+        fn a_bars_fill_is_its_value_times_the_track_width(value in 0.0f32..=1.0) {
+            let paint = lone_bar(stat("Damage", value), &Palette::default());
+
+            prop_assert_eq!(paint.bars.len(), 1);
+            let bar = &paint.bars[0];
+            prop_assert!(
+                (width(bar.fill.rect) - value * TRACK_WIDTH).abs() < 1e-2,
+                "{value}: {:?}",
+                bar.fill.rect
+            );
+            prop_assert!((bar.fill.rect.min[0] - bar.track.rect.min[0]).abs() < 1e-3);
+            prop_assert!((width(bar.track.rect) - TRACK_WIDTH).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_span_draws_between_its_ends_in_its_roles_colour() {
+        let cases = [
+            (0.6, 0.7, PaintRole::StatBetter, BETTER),
+            (0.5, 0.6, PaintRole::StatWorse, WORSE),
+        ];
+
+        for (from, to, role, color) in cases {
+            let bar = StatBar {
+                spans: vec![span(from, to, role)],
+                ..stat("Damage", 0.6)
+            };
+
+            let paint = lone_bar(bar, &Palette::default());
+
+            assert_eq!(paint.bars.len(), 1, "{role:?}");
+            let bar = &paint.bars[0];
+            assert_eq!(bar.spans.len(), 1, "{role:?}");
+            let drawn = bar.spans[0];
+            let track = bar.track.rect;
+            assert_eq!(drawn.color, color, "{role:?}");
+            assert!(
+                near(drawn.rect.min[0], track.min[0] + from * TRACK_WIDTH),
+                "{role:?}: {:?}",
+                drawn.rect
+            );
+            assert!(
+                near(drawn.rect.max[0], track.min[0] + to * TRACK_WIDTH),
+                "{role:?}: {:?}",
+                drawn.rect
+            );
+            assert!(near(drawn.rect.min[1], track.min[1]) && near(drawn.rect.max[1], track.max[1]));
+        }
+    }
+
+    #[test]
+    fn spans_draw_in_the_order_given() {
+        let bar = StatBar {
+            spans: vec![
+                span(0.1, 0.4, PaintRole::StatWorse),
+                span(0.3, 0.5, PaintRole::StatBetter),
+            ],
+            ..stat("Damage", 0.2)
+        };
+
+        let paint = lone_bar(bar, &Palette::default());
+
+        assert_eq!(paint.bars.len(), 1);
+        let colours: Vec<_> = paint.bars[0].spans.iter().map(|fill| fill.color).collect();
+        assert_eq!(colours, [WORSE, BETTER]);
+    }
+
+    #[test]
+    fn setting_stat_better_recolours_the_span() {
+        let bar = StatBar {
+            spans: vec![
+                span(0.6, 0.7, PaintRole::StatBetter),
+                span(0.5, 0.6, PaintRole::StatWorse),
+            ],
+            ..stat("Damage", 0.6)
+        };
+        let mut palette = Palette::default();
+        palette.set(PaintRole::StatBetter, [0, 0, 255, 255]);
+
+        let paint = lone_bar(bar, &palette);
+
+        assert_eq!(paint.bars.len(), 1);
+        let colours: Vec<_> = paint.bars[0].spans.iter().map(|fill| fill.color).collect();
+        assert_eq!(
+            colours,
+            [[0, 0, 255, 255], WORSE],
+            "only the better span changes"
+        );
+    }
+
+    #[test]
+    fn a_span_given_high_to_low_draws_the_same() {
+        let with = |from: f32, to: f32| StatBar {
+            spans: vec![span(from, to, PaintRole::StatBetter)],
+            ..stat("Damage", 0.6)
+        };
+
+        let forward = lone_bar(with(0.6, 0.7), &Palette::default());
+        let reversed = lone_bar(with(0.7, 0.6), &Palette::default());
+
+        assert_eq!(forward.bars.len(), 1);
+        assert_eq!(forward.bars[0].spans.len(), 1);
+        assert!(
+            width(forward.bars[0].spans[0].rect) > 1.0,
+            "the span has width"
+        );
+        assert_eq!(reversed, forward);
+    }
+
+    #[test]
+    fn an_unset_game_role_draws_in_text_and_a_set_one_in_its_colour() {
+        let orange = PaintRole::Game(GameRole(7));
+        let bar = || StatBar {
+            spans: vec![span(0.2, 0.4, orange)],
+            ..stat("Components", 0.5)
+        };
+        let mut palette = Palette::default();
+
+        let unset = lone_bar(bar(), &palette);
+        palette.set(orange, [255, 140, 0, 255]);
+        let set = lone_bar(bar(), &palette);
+
+        assert_eq!(unset.bars.len(), 1);
+        assert_eq!(unset.bars[0].spans.len(), 1);
+        assert_eq!(unset.bars[0].spans[0].color, TEXT, "Text's colour");
+        assert_eq!(set.bars[0].spans[0].color, [255, 140, 0, 255]);
+    }
+
+    #[test]
+    fn tracks_of_one_tooltip_start_at_one_x() {
+        let tip = Tooltip {
+            parts: vec![
+                TooltipPart::Bar(stat("HP", 0.5)),
+                TooltipPart::Bar(stat("Condition", 0.78)),
+                TooltipPart::Bar(StatBar {
+                    text: Some("5".to_owned()),
+                    ..stat("Dmg", 0.1)
+                }),
+            ],
+        };
+
+        let shown = placed(item_at(480.0, 300.0), Side::Right, &[inner(&tip)]);
+
+        assert_eq!(shown.len(), 1);
+        let paint = &shown[0];
+        assert_eq!(paint.bars.len(), 3);
+        let starts: Vec<f32> = paint.bars.iter().map(|bar| bar.track.rect.min[0]).collect();
+        assert!(
+            starts.iter().all(|x| near(*x, starts[0])),
+            "one start for every track: {starts:?}"
+        );
+        let label_x = text_named(paint, "Condition").offset[0];
+        for label in ["HP", "Condition", "Dmg"] {
+            assert_eq!(text_named(paint, label).offset[0], label_x, "{label}");
+        }
+        assert!(
+            starts[0] >= label_x + stub("Condition", SETTING_SIZE),
+            "the column is as wide as the widest label: {starts:?} from {label_x}"
+        );
+        for bar in &paint.bars {
+            assert!(near(width(bar.track.rect), TRACK_WIDTH));
+        }
+        assert!(text_named(paint, "5").offset[0] >= starts[0] + TRACK_WIDTH);
+    }
+
+    #[test]
+    fn a_values_line_puts_each_pair_16_points_after_the_last() {
+        let tip = Tooltip {
+            parts: vec![TooltipPart::Values(vec![
+                named("Caliber", "5.45"),
+                named("Mode", "Auto"),
+            ])],
+        };
+
+        let shown = placed(item_at(480.0, 300.0), Side::Right, &[inner(&tip)]);
+
+        assert_eq!(shown.len(), 1);
+        let paint = &shown[0];
+        let right = |text: &str| text_rect(text_named(paint, text)).max[0];
+        let left = |text: &str| text_rect(text_named(paint, text)).min[0];
+        assert!(left("5.45") >= right("Caliber"), "a value follows its name");
+        assert!(
+            near(left("Mode") - right("5.45"), 16.0),
+            "the next pair starts 16 points on: {} to {}",
+            right("5.45"),
+            left("Mode")
+        );
+        assert!(left("Auto") >= right("Mode"));
+        assert_eq!(paint.bars, []);
+        assert_all_inside_panel(paint, "values");
+    }
+
+    #[test]
+    fn an_eight_part_tooltip_at_the_window_edge_stays_inside() {
+        let tip = Tooltip {
+            parts: vec![
+                text_part("Rifle"),
+                TooltipPart::Bar(StatBar {
+                    spans: vec![span(0.6, 0.7, PaintRole::StatBetter)],
+                    text: Some("60".to_owned()),
+                    ..stat("Damage", 0.6)
+                }),
+                TooltipPart::Values(vec![named("Caliber", "5.45"), named("Mode", "Auto")]),
+                TooltipPart::Bar(stat("Range", 0.4)),
+                text_part("Reliable."),
+                TooltipPart::Values(vec![named("Weight", "3.6 kg")]),
+                TooltipPart::Bar(StatBar {
+                    text: Some("78 %".to_owned()),
+                    ..stat("Condition", 0.78)
+                }),
+                text_part("Stock is worn."),
+            ],
+        };
+        let xs = [0.0, 480.0, 960.0];
+        let ys = [16.0, 360.0, 704.0];
+
+        for x in xs {
+            for y in ys {
+                for side in [Side::Right, Side::Left] {
+                    let shown = placed(item_at(x, y), side, &[inner(&tip)]);
+
+                    let what = format!("item at {x},{y}, {side:?}");
+                    assert_eq!(shown.len(), 1, "{what}");
+                    let paint = &shown[0];
+                    assert_eq!(paint.bars.len(), 3, "{what}");
+                    assert!(contains(window(), paint.panel), "{what}: {:?}", paint.panel);
+                    assert_eq!(paint.texts.len(), 12, "{what}: every name, value and label");
+                    assert_all_inside_panel(paint, &what);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_fraction_refused_for_a_bad_value_reads_as_that_value_in_its_message() {
+        let error = Fraction::new(1.5).expect_err("1.5 is past the scale");
+
+        assert_eq!(error.value(), 1.5);
+        assert_eq!(error.to_string(), "1.5 is not a number in 0 to 1");
+    }
+
+    #[test]
+    fn fraction_refuses_values_outside_0_to_1_and_nan() {
+        let refused = [
+            -1.0,
+            -0.0001,
+            1.000_000_1,
+            2.0,
+            f32::MAX,
+            f32::MIN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+
+        for value in refused {
+            let error = Fraction::new(value).expect_err(&format!("{value} is outside 0 to 1"));
+
+            assert_eq!(error.value(), value, "the error names the value");
+        }
+        let nan = Fraction::new(f32::NAN).expect_err("not a number");
+        assert!(nan.value().is_nan(), "the error names the value");
+        let kept = [0.0, 0.25, 1.0].map(|value| Fraction::new(value).map(Fraction::get));
+        assert_eq!(kept, [Ok(0.0), Ok(0.25), Ok(1.0)], "the ends are in range");
+    }
+
+    proptest! {
+        #[test]
+        fn fraction_refuses_any_value_outside_0_to_1(
+            value in prop_oneof![f32::MIN..0.0f32, 1.000_001f32..f32::MAX]
+        ) {
+            let refused = Fraction::new(value);
+
+            prop_assert_eq!(refused.map_err(|error| error.value()), Err(value));
+        }
+    }
+
+    #[test]
+    fn saturating_clamps_and_reads_nan_as_zero() {
+        let cases = [
+            (-3.0, 0.0),
+            (-0.5, 0.0),
+            (0.0, 0.0),
+            (0.3, 0.3),
+            (1.0, 1.0),
+            (1.7, 1.0),
+            (f32::INFINITY, 1.0),
+            (f32::NEG_INFINITY, 0.0),
+            (f32::NAN, 0.0),
+        ];
+
+        for (value, expected) in cases {
+            assert_eq!(Fraction::saturating(value).get(), expected, "{value}");
+        }
+        assert_eq!(Fraction::saturating(9.0), Fraction::ONE);
+        assert_eq!(Fraction::saturating(-9.0), Fraction::ZERO);
     }
 
     proptest! {
