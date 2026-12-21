@@ -378,10 +378,10 @@ impl<G, A: Clone> UiShell<G, A> {
         } else {
             self.menu.passes_unused() && self.to_game.contains(&input)
         };
-        if to_game && pressed {
-            self.to_game.insert(input);
-        } else {
+        if !pressed {
             self.to_game.remove(&input);
+        } else if to_game {
+            self.to_game.insert(input);
         }
         if to_game {
             Routing::Game

@@ -643,6 +643,22 @@ fn w_held_as_an_unmarked_screen_opens_releases_to_the_menu_as_today() {
 }
 
 #[test]
+fn a_repeat_of_a_held_bar_key_on_a_screen_over_play_keeps_its_release_for_the_game() {
+    let mut shell = shell();
+
+    let press = shell.route(R, true, false);
+    shell
+        .menu_mut()
+        .push_lists(over_play_screen(crate::lists::InputPassing::PassUnused));
+    let repeat = shell.route(R, true, true);
+    let release = shell.route(R, false, false);
+
+    assert_eq!(press, Routing::Game, "no screen open: play gets R");
+    assert_eq!(repeat, Routing::Menu, "R is a bar key on the screen");
+    assert_eq!(release, Routing::Game, "the game still holds R");
+}
+
+#[test]
 fn a_passed_w_queues_no_menu_event() {
     let mut shell = over_play_shell();
 
