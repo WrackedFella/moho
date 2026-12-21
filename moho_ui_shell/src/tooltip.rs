@@ -1043,7 +1043,6 @@ mod tests {
         (a - b).abs() < 1e-3
     }
 
-    /// Everything `paint` draws lies inside its panel.
     fn assert_all_inside_panel(paint: &TooltipPaint, what: &str) {
         for text in &paint.texts {
             assert!(
