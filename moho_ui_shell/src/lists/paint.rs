@@ -1,7 +1,8 @@
 use super::{
-    ACTION_WIDTH, Anchor, BAND, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, GridCell,
-    HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
-    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id, row_in_slot,
+    ACTION_WIDTH, Anchor, BAND, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, FillPaint,
+    GridCell, HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose,
+    ROW_HEIGHT, ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id,
+    row_in_slot,
 };
 
 impl<A> OpenLists<A> {
@@ -206,6 +207,12 @@ impl<A> OpenLists<A> {
         }
     }
 
+    /// The fill behind the selected item on a window `size` points across; `None` when nothing is
+    /// selected or the item is out of view.
+    pub(crate) fn selection_paint(&self, _size: [f32; 2]) -> Option<FillPaint> {
+        None
+    }
+
     /// The label of row `row` of `list`, marked while it is held.
     fn row_label(&self, list: &ItemList<A>, row: usize) -> String {
         let item = &list.rows[row];
@@ -244,10 +251,10 @@ mod tests {
 
     use super::super::fixtures::{
         CELL, COLOR, FOCUS, LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, TOP, acting,
-        action_picked, box_of, boxes, caption_part, cell_of, find, focused_cells, gcell, grid_list,
-        in_slot, is_shown, list, lists_of, load, marked, marked_cells, marker, on_grid, over_cell,
-        placements, placing_stack, press, presses, rect, row, row_y, rows_named, slot_part,
-        slots_list, stack_of, unload, y_of,
+        action_picked, box_of, boxes, caption_part, cell_of, drag, find, focused_cells, gcell,
+        grid_list, hold, in_slot, is_shown, list, lists_of, load, marked, marked_cells, marker,
+        on_grid, over_cell, placements, placing_stack, press, presses, rect, row, row_y,
+        rows_named, selected, slot_part, slots_list, stack_of, unload, y_of,
     };
     use super::super::{ItemLists, ListId, ListRow, Place, SlotId};
     use crate::menu::MenuStack;
@@ -444,10 +451,10 @@ mod tests {
             .map(|cell| cell.rect)
             .collect();
         stack.click(over_cell(544.0, CELL, 1, 1), SIZE, false);
-        let on_the_overlap = marked_cells(&stack);
+        let on_the_overlap = stack.take_events();
         press(&mut stack, Key::Escape);
         stack.click(over_cell(544.0, CELL, 4, 0), SIZE, false);
-        let past_the_width = marked_cells(&stack);
+        let past_the_width = stack.take_events();
 
         assert_eq!(
             drawn,
@@ -458,10 +465,14 @@ mod tests {
             ],
             "every item is drawn where the game put it, in the order given"
         );
-        assert_eq!(on_the_overlap, ["» B"], "the later item is the one hit");
+        assert_eq!(
+            on_the_overlap,
+            [selected(2, 1)],
+            "the later item is the one hit"
+        );
         assert_eq!(
             past_the_width,
-            ["» C"],
+            [selected(3, 1)],
             "an item past the width is hit where drawn"
         );
     }
@@ -515,7 +526,7 @@ mod tests {
             vec![on_grid("Medkit", 1, gcell(0, 0, 1, 1))],
         )]);
 
-        stack.click(over_cell(616.0, CELL, 0, 0), SIZE, false);
+        hold(&mut stack, over_cell(616.0, CELL, 0, 0));
         stack.click(over_cell(616.0, CELL, 3, 0), SIZE, false);
         stack.click(over_cell(616.0, CELL, 3, 1), SIZE, false);
         let beyond_the_width = placements(&mut stack);
@@ -594,7 +605,7 @@ mod tests {
                 (cell.rect.min[1] + cell.rect.max[1]) / 2.0,
             ];
             stack.click(centre, SIZE, false);
-            picked.push(marked_cells(&stack));
+            picked.push(stack.take_events());
             press(&mut stack, Key::Escape);
         }
 
@@ -603,7 +614,10 @@ mod tests {
         assert_eq!(cells[0].rect, box_of(-66.0, 36.0, &gcell(0, 0, 1, 1)));
         assert_eq!(cells[1].rect, box_of(286.0, 36.0, &gcell(0, 0, 1, 1)));
         assert_eq!(cells[2].rect, box_of(638.0, 36.0, &gcell(0, 0, 1, 1)));
-        assert_eq!(picked, [["» a"], ["» b"], ["» c"]]);
+        assert_eq!(
+            picked,
+            [[selected(1, 1)], [selected(2, 2)], [selected(3, 3)]]
+        );
     }
 
     #[test]
@@ -616,11 +630,11 @@ mod tests {
         stack.scroll(1.0);
         let tall = cell_of(&stack, "Tall");
         stack.click([640.0, 30.0], SIZE, false);
-        let in_the_title_band = marked_cells(&stack);
+        let in_the_title_band = stack.take_events();
         stack.click([640.0, TOP], SIZE, false);
-        let on_the_edge = marked_cells(&stack);
+        let on_the_edge = stack.take_events();
         stack.click([640.0, 100.0], SIZE, false);
-        let on_the_visible_part = marked_cells(&stack);
+        let on_the_visible_part = stack.take_events();
 
         assert_eq!(
             tall.rect.min[1],
@@ -628,9 +642,9 @@ mod tests {
             "the box starts above the band"
         );
         assert_eq!(tall.clip.min[1], TOP, "and is clipped to it");
-        assert_eq!(in_the_title_band, Vec::<String>::new());
-        assert_eq!(on_the_edge, Vec::<String>::new());
-        assert_eq!(on_the_visible_part, ["» Tall"]);
+        assert_eq!(in_the_title_band, []);
+        assert_eq!(on_the_edge, []);
+        assert_eq!(on_the_visible_part, [selected(1, 1)]);
     }
 
     #[test]
@@ -713,10 +727,10 @@ mod tests {
 
         let drawn = boxes(&stack, SIZE);
         stack.click(over_cell(568.0, CELL, 1, 1), SIZE, false);
-        let on_the_overlap = marked_cells(&stack);
+        let on_the_overlap = stack.take_events();
         press(&mut stack, Key::Escape);
         stack.click(over_cell(568.0, CELL, 0, 0), SIZE, false);
-        let on_the_first = marked_cells(&stack);
+        let on_the_first = stack.take_events();
 
         assert_eq!(
             drawn,
@@ -726,8 +740,12 @@ mod tests {
             ],
             "both are drawn where the game put them, in the order given"
         );
-        assert_eq!(on_the_overlap, ["» Y"], "the later slot is the one hit");
-        assert_eq!(on_the_first, ["» X"]);
+        assert_eq!(
+            on_the_overlap,
+            [selected(2, 1)],
+            "the later slot is the one hit"
+        );
+        assert_eq!(on_the_first, [selected(1, 1)]);
     }
 
     #[test]
@@ -902,8 +920,7 @@ mod tests {
         let in_a = [560.0 + 24.0, TOP + 24.0];
         let in_b = [672.0 + 24.0, TOP + 24.0];
 
-        stack.click(in_a, SIZE, false);
-        stack.click(in_b, SIZE, false);
+        drag(&mut stack, in_a, in_b);
 
         assert_eq!(
             placements(&mut stack),

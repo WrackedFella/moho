@@ -124,6 +124,7 @@ fn bar_stack(count: usize) -> MenuStack<()> {
                 label: format!("E{at}"),
                 bindings: vec![],
                 greyed: false,
+                hidden: false,
                 action: (),
             })
             .collect(),

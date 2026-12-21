@@ -313,12 +313,14 @@ fn bar_entries_are_buttons_with_their_key_and_greyed_ones_are_disabled() {
             label: "Sort".to_owned(),
             bindings: vec![Binding::key(Key::T)],
             greyed: false,
+            hidden: false,
             action: Choice::Play,
         },
         KeyBarEntry {
             label: "Close".to_owned(),
             bindings: vec![Binding::key(Key::Tab)],
             greyed: true,
+            hidden: false,
             action: Choice::Back,
         },
     ];
@@ -343,6 +345,7 @@ fn a_bar_entry_found_by_role_and_label_is_chosen_by_a_click_through_route() {
         label: "Sort".to_owned(),
         bindings: vec![Binding::key(Key::T)],
         greyed: false,
+        hidden: false,
         action: Choice::Play,
     }];
     let mut harness = harness_of(shell_showing(screen));
@@ -355,8 +358,31 @@ fn a_bar_entry_found_by_role_and_label_is_chosen_by_a_click_through_route() {
         [MenuEvent::BarChosen {
             action: Choice::Play,
             focused: None,
+            selected: None,
         }],
         "a click through the shell's own route chooses the entry once"
+    );
+}
+
+#[test]
+fn a_hidden_bar_entry_has_no_node() {
+    let mut screen = main_screen();
+    screen.bar = vec![
+        KeyBarEntry {
+            hidden: true,
+            ..KeyBarEntry::new("Use", Choice::Back)
+        },
+        KeyBarEntry::new("Sort", Choice::Play),
+    ];
+
+    let harness = harness_of(shell_showing(screen));
+
+    harness.get_by_role_and_label(Role::Button, "Sort");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Use")
+            .is_none(),
+        "a hidden entry is not announced"
     );
 }
 

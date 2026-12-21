@@ -178,6 +178,7 @@ impl SearchlightGame {
                 MenuEvent::MoveRequested { .. }
                 | MenuEvent::ActionPicked { .. }
                 | MenuEvent::BarChosen { .. }
+                | MenuEvent::SelectionChanged { .. }
                 | MenuEvent::Chosen(MenuAction::Item(_) | MenuAction::ItemAction(_)) => {}
             }
         }

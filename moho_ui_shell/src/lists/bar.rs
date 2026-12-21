@@ -15,7 +15,7 @@ mod tests {
 
     use super::super::fixtures::{
         COLOR, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, focused_labels, is_shown, list,
-        lists_of, marked, press, presses, rig_and_backpack, rows_named,
+        lists_of, marked, over, press, presses, rig_and_backpack, row, rows_named,
     };
     use super::super::{ItemList, ItemLists, ListId, Rect, RowRef};
     use crate::menu::{MenuEvent, MenuStack, RowNode, RowRole};
@@ -32,6 +32,7 @@ mod tests {
             label: label.to_owned(),
             bindings,
             greyed: false,
+            hidden: false,
             action,
         }
     }
@@ -65,6 +66,24 @@ mod tests {
                 item,
                 list: ListId(list),
             }),
+            selected: None,
+        }
+    }
+
+    /// The event for choosing bar entry `action` with `focused` and `selected` as `(item, list)`.
+    fn bar_chosen_selecting(
+        action: u32,
+        focused: Option<(u32, u32)>,
+        selected: Option<(u32, u32)>,
+    ) -> MenuEvent<u32> {
+        let row = |(item, list)| RowRef {
+            item,
+            list: ListId(list),
+        };
+        MenuEvent::BarChosen {
+            action,
+            focused: focused.map(row),
+            selected: selected.map(row),
         }
     }
 
@@ -124,9 +143,9 @@ mod tests {
         press(&mut stack, Key::D);
 
         assert_eq!(
-            stack.take_events(),
-            [bar_chosen(DETAILS, Some((22, 2)))],
-            "the third row of the second list"
+            bar_choices(&mut stack),
+            [bar_chosen_selecting(DETAILS, Some((22, 2)), Some((22, 2)))],
+            "the third row of the second list, which the arrows selected"
         );
     }
 
@@ -137,7 +156,10 @@ mod tests {
         press(&mut stack, Key::ArrowDown);
         stack.click(FIRST_ENTRY, SIZE, false);
 
-        assert_eq!(stack.take_events(), [bar_chosen(DETAILS, Some((11, 1)))]);
+        assert_eq!(
+            bar_choices(&mut stack),
+            [bar_chosen_selecting(DETAILS, Some((11, 1)), Some((11, 1)))]
+        );
     }
 
     #[test]
@@ -153,7 +175,7 @@ mod tests {
         stack.click(FIRST_ENTRY, SIZE, false);
 
         assert_eq!(
-            stack.take_events(),
+            bar_choices(&mut stack),
             [bar_chosen(DETAILS, None), bar_chosen(DETAILS, None)]
         );
     }
@@ -168,7 +190,7 @@ mod tests {
         let before = focused_labels(&stack);
 
         press(&mut stack, Key::D);
-        let chosen = stack.take_events();
+        let chosen = bar_choices(&mut stack);
         let after = (stack.top_lists().cloned(), focused_labels(&stack));
         let renamed = ItemLists {
             lists: vec![
@@ -182,7 +204,10 @@ mod tests {
         stack.pop();
 
         assert_eq!(before, "b01");
-        assert_eq!(chosen, [bar_chosen(DETAILS, Some((21, 2)))]);
+        assert_eq!(
+            chosen,
+            [bar_chosen_selecting(DETAILS, Some((21, 2)), Some((21, 2)))]
+        );
         assert_eq!(
             after,
             (Some(data), "b01".to_owned()),
@@ -397,5 +422,118 @@ mod tests {
         stack.on_key(middle, false, false);
 
         assert_eq!(stack.take_events(), [bar_chosen(DETAILS, Some((10, 1)))]);
+    }
+
+    /// What the Use entry chooses.
+    const USE: u32 = 102;
+    /// The middle of a lone bar entry on `SIZE`.
+    const LONE_ENTRY: [f32; 2] = [640.0, 692.0];
+
+    /// One list of a medkit (item 10) and a bandage (item 11); list 1.
+    fn pack() -> Vec<ItemList<u32>> {
+        vec![list(
+            1,
+            "Pack",
+            vec![
+                row("Medkit", None, None, 10),
+                row("Bandage", None, None, 11),
+            ],
+        )]
+    }
+
+    fn use_on_f() -> KeyBarEntry<u32> {
+        bar_entry("Use", vec![Binding::key(Key::F)], USE)
+    }
+
+    fn hidden(entry: KeyBarEntry<u32>) -> KeyBarEntry<u32> {
+        KeyBarEntry {
+            hidden: true,
+            ..entry
+        }
+    }
+
+    #[test]
+    fn a_bar_choice_names_the_selected_and_the_focused_row() {
+        let mut stack = barred_stack(pack(), vec![use_on_f()]);
+        stack.click(over(0, 1, 0), SIZE, false);
+        stack.hover(over(0, 1, 1), SIZE);
+
+        press(&mut stack, Key::F);
+        let by_key = bar_choices(&mut stack);
+        stack.click(LONE_ENTRY, SIZE, false);
+        let by_click = bar_choices(&mut stack);
+
+        let expected = [bar_chosen_selecting(USE, Some((11, 1)), Some((10, 1)))];
+        assert_eq!(by_key, expected, "Medkit selected, Bandage focused");
+        assert_eq!(by_click, expected);
+    }
+
+    #[test]
+    fn a_bar_choice_with_nothing_selected_names_no_selection_and_the_focused_row() {
+        let mut stack = barred_stack(pack(), vec![use_on_f()]);
+        stack.hover(over(0, 1, 1), SIZE);
+
+        press(&mut stack, Key::F);
+
+        assert_eq!(
+            bar_choices(&mut stack),
+            [bar_chosen_selecting(USE, Some((11, 1)), None)]
+        );
+    }
+
+    #[test]
+    fn f_on_a_hidden_use_entry_chooses_it_naming_the_selection() {
+        let mut stack = barred_stack(pack(), vec![hidden(use_on_f())]);
+        stack.click(over(0, 1, 0), SIZE, false);
+
+        let drawn = stack.bar_cells(SIZE);
+        let nodes = stack.row_nodes(SIZE);
+        press(&mut stack, Key::F);
+        let by_key = bar_choices(&mut stack);
+        stack.click(LONE_ENTRY, SIZE, false);
+        let by_click = bar_choices(&mut stack);
+
+        assert_eq!(drawn, [], "the bar does not draw Use");
+        assert_eq!(nodes, [], "and it has no node for a reader");
+        assert_eq!(
+            by_key,
+            [bar_chosen_selecting(USE, Some((10, 1)), Some((10, 1)))],
+            "F still chooses it, naming Medkit as selected"
+        );
+        assert_eq!(by_click, [], "a hidden entry takes no click");
+    }
+
+    #[test]
+    fn a_hidden_entry_takes_no_width_so_a_shown_one_sits_where_it_would_alone() {
+        let bar = vec![
+            hidden(use_on_f()),
+            bar_entry("Close", vec![Binding::key(Key::Tab)], CLOSE),
+        ];
+        let mut stack = barred_stack(pack(), bar);
+
+        let cells = stack.bar_cells(SIZE);
+        stack.click(LONE_ENTRY, SIZE, false);
+
+        assert_eq!(cells.len(), 1, "{cells:?}");
+        assert_eq!(
+            cells[0].rect,
+            Rect {
+                min: [544.0, 676.0],
+                max: [736.0, 708.0],
+            }
+        );
+        assert_eq!(bar_choices(&mut stack), [bar_chosen(CLOSE, Some((10, 1)))]);
+    }
+
+    #[test]
+    fn a_hidden_and_greyed_entry_does_nothing() {
+        let mut greyed = hidden(use_on_f());
+        greyed.greyed = true;
+        let mut stack = barred_stack(pack(), vec![greyed]);
+
+        press(&mut stack, Key::F);
+        stack.click(LONE_ENTRY, SIZE, false);
+
+        assert_eq!(bar_choices(&mut stack), []);
     }
 }

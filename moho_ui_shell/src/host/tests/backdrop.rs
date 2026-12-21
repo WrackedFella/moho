@@ -32,6 +32,47 @@ fn the_backdrop_is_drawn_on_every_frame_a_menu_is_open() {
     }
 }
 
+fn selection_colour() -> [u8; 4] {
+    egui::Color32::from_rgba_unmultiplied(90, 140, 230, 90).to_array()
+}
+
+#[test]
+fn a_selected_row_is_filled_in_the_selection_colour_over_the_panel() {
+    let mut shell = shell();
+    shell.menu_mut().push_lists(ItemLists {
+        lists: vec![ItemList {
+            id: ListId(1),
+            title: String::new(),
+            layout: ListLayout::Rows,
+            rows: vec![
+                item("Medkit", Choice::Play, vec![]),
+                item("Bandage", Choice::Settings, vec![]),
+            ],
+        }],
+        back: None,
+        bar: Vec::new(),
+        input: crate::lists::InputPassing::TakeAll,
+    });
+    let unselected = shell.ui_frame([1280, 720]).expect("an open menu draws");
+
+    shell
+        .menu_mut()
+        .click([640.0, 104.0], [1280.0, 720.0], false);
+    let selected = shell.ui_frame([1280, 720]).expect("an open menu draws");
+
+    let before = vertex_colours(&unselected);
+    let after = vertex_colours(&selected);
+    assert!(
+        !before.contains(&selection_colour()),
+        "nothing is selected yet"
+    );
+    let panel = after.iter().position(|c| *c == panel_colour());
+    let fill = after.iter().position(|c| *c == selection_colour());
+    assert!(panel.is_some(), "the panel is drawn");
+    assert!(fill.is_some(), "the selected row has no fill");
+    assert!(panel < fill, "the fill is drawn after the panel");
+}
+
 #[test]
 fn popping_the_last_screen_draws_no_dim_and_keeps_game_text() {
     let mut shell = menu_shell();

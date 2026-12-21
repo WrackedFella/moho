@@ -199,6 +199,14 @@ pub(crate) struct CellPaint {
     pub corners: Corners,
 }
 
+/// A filled rectangle the shell draws behind the selected item, clipped to `clip`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct FillPaint {
+    pub rect: Rect,
+    /// The list's visible band; the fill is drawn clipped to it.
+    pub clip: Rect,
+}
+
 /// One row of a list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListRow<A> {
@@ -519,5 +527,12 @@ impl<A> OpenLists<A> {
 
     pub(crate) fn data(&self) -> &ItemLists<A> {
         &self.data
+    }
+}
+
+impl<A: Clone> OpenLists<A> {
+    /// The selected row, named by its item and list; `None` when nothing is selected.
+    pub(crate) fn selected(&self) -> Option<RowRef<A>> {
+        None
     }
 }

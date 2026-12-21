@@ -147,7 +147,14 @@ pub enum MenuEvent<A> {
     BarChosen {
         action: A,
         focused: Option<RowRef<A>>,
+        /// The selected row of a lists screen, `None` when nothing is selected and always `None`
+        /// on a menu screen.
+        selected: Option<RowRef<A>>,
     },
+    /// The selected row of the open item lists changed: `Some` names the row now selected, `None`
+    /// means nothing is. Sent for every change, whatever caused it (a press, an arrow, or
+    /// `set_lists` moving or dropping the selected item); never for a change of index alone.
+    SelectionChanged { selected: Option<RowRef<A>> },
 }
 
 /// An axis-aligned rectangle in logical points from the window's top left.
@@ -440,6 +447,12 @@ impl<A> MenuStack<A> {
     /// Whether the top screen is an item lists screen with a row held.
     pub(crate) fn lists_holding(&self) -> bool {
         matches!(self.screens.last(), Some(Layer::Lists(open)) if open.is_holding())
+    }
+
+    /// Whether the top screen is an item lists screen with a left press pending: pressed on an
+    /// item and neither dragged nor released yet.
+    pub(crate) fn lists_pressing(&self) -> bool {
+        false
     }
 
     /// The events since the last call, oldest first.

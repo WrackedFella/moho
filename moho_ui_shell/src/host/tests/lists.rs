@@ -55,8 +55,18 @@ fn held_marks(shell: &mut UiShell<Cmd, Choice>) -> Vec<String> {
         .collect()
 }
 
+/// The event for `item` of list `list` becoming the selected row.
+fn selected(item: Choice, list: u32) -> MenuEvent<Choice> {
+    MenuEvent::SelectionChanged {
+        selected: Some(crate::lists::RowRef {
+            item,
+            list: ListId(list),
+        }),
+    }
+}
+
 #[test]
-fn two_presses_within_300_ms_on_one_item_are_a_double_click() {
+fn two_presses_within_300_ms_on_one_row_select_it_once_and_pick_its_first_action() {
     let left = Input::Mouse(MouseButton::Left);
     let start = Instant::now();
     let later = |millis| start + Duration::from_millis(millis);
@@ -81,24 +91,30 @@ fn two_presses_within_300_ms_on_one_item_are_a_double_click() {
     assert_eq!(
         (events(&mut quick), held_marks(&mut quick)),
         (
-            vec![MenuEvent::ActionPicked {
-                action: Choice::Settings,
-                item: Choice::Play,
-                list: ListId(1),
-                target: None,
-            }],
+            vec![
+                selected(Choice::Play, 1),
+                MenuEvent::ActionPicked {
+                    action: Choice::Settings,
+                    item: Choice::Play,
+                    list: ListId(1),
+                    target: None,
+                }
+            ],
             vec![]
         ),
-        "the second press within 300 ms picks the first action and drops the hold"
+        "the first press selects, the second within 300 ms picks the first action"
     );
     assert_eq!(
         (events(&mut slow), held_marks(&mut slow)),
-        (vec![], vec![]),
-        "400 ms apart is two clicks: the second lets go"
+        (vec![selected(Choice::Play, 1)], vec![]),
+        "400 ms apart is two clicks: the second tells the game nothing"
     );
     assert_eq!(
         (events(&mut other_item), held_marks(&mut other_item)),
-        (vec![], vec![]),
+        (
+            vec![selected(Choice::Play, 1), selected(Choice::Settings, 1)],
+            vec![]
+        ),
         "a press on another item is a click, not a double click"
     );
 }
@@ -116,12 +132,15 @@ fn a_left_release_reaches_the_lists_screen_with_the_cursor() {
     assert_eq!((press, release), (Routing::Menu, Routing::Menu));
     assert_eq!(
         events(&mut shell),
-        [MenuEvent::MoveRequested {
-            item: Choice::Play,
-            from: ListId(1),
-            to: ListId(2),
-            at: None,
-        }]
+        [
+            selected(Choice::Play, 1),
+            MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }
+        ]
     );
 }
 
@@ -161,51 +180,50 @@ fn a_double_click_does_not_span_a_move_that_changed_the_row_under_the_cursor() {
 
     assert_eq!(
         moved,
-        [MenuEvent::MoveRequested {
-            item: Choice::Play,
-            from: ListId(1),
-            to: ListId(2),
-            at: None,
-        }]
+        [
+            selected(Choice::Play, 1),
+            MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            }
+        ]
     );
     assert_eq!(
         (events(&mut shell), held_marks(&mut shell)),
-        (vec![], vec!["» Bandage".to_owned()]),
-        "the press picks up the new item; it is not a double click"
+        (
+            vec![
+                MenuEvent::SelectionChanged { selected: None },
+                selected(Choice::Settings, 1)
+            ],
+            vec![]
+        ),
+        "the medkit left, so its selection cleared; the press selects the bandage, and it is \
+         not a double click"
     );
 }
 
 #[test]
-fn a_press_after_the_first_ones_hold_ended_is_not_a_double_click() {
+fn a_press_after_a_drag_is_not_a_double_click() {
     let left = Input::Mouse(MouseButton::Left);
-    let right = Input::Mouse(MouseButton::Right);
     let start = Instant::now();
     let later = |millis| start + Duration::from_millis(millis);
-    let mut by_right_click = lists_shell();
-    let mut by_release_outside = lists_shell();
+    let mut shell = lists_shell();
 
-    cursor_at(&mut by_right_click, MEDKIT);
-    by_right_click.route_at(left, true, false, start);
-    by_right_click.route_at(left, false, false, later(30));
-    by_right_click.route_at(right, true, false, later(60));
-    by_right_click.route_at(left, true, false, later(150));
-    cursor_at(&mut by_release_outside, MEDKIT);
-    by_release_outside.route_at(left, true, false, start);
-    cursor_at(&mut by_release_outside, [5.0, 5.0]);
-    by_release_outside.route_at(left, false, false, later(60));
-    cursor_at(&mut by_release_outside, MEDKIT);
-    by_release_outside.route_at(left, true, false, later(150));
+    cursor_at(&mut shell, MEDKIT);
+    shell.route_at(left, true, false, start);
+    cursor_at(&mut shell, BANDAGE);
+    shell.route_at(left, false, false, later(60));
+    cursor_at(&mut shell, MEDKIT);
+    shell.route_at(left, true, false, later(150));
 
-    for (how, shell) in [
-        ("a right click", &mut by_right_click),
-        ("a release outside", &mut by_release_outside),
-    ] {
-        assert_eq!(
-            (events(shell), held_marks(shell)),
-            (vec![], vec!["» Medkit".to_owned()]),
-            "after {how} the press picks the medkit up again"
-        );
-    }
+    assert_eq!(
+        (events(&mut shell), held_marks(&mut shell)),
+        (vec![selected(Choice::Play, 1)], vec![]),
+        "the drag let go on the bandage; the next press on the medkit is a click, \
+         not a double click, and the medkit is already selected"
+    );
 }
 
 #[test]
@@ -219,9 +237,11 @@ fn a_press_that_placed_a_held_item_does_not_start_a_double_click() {
         vec![item("Stone", Choice::Quit, vec![use_it()])],
     ));
 
+    let enter = Input::Key(Key::Enter);
+
     cursor_at(&mut shell, MEDKIT);
-    shell.route_at(left, true, false, start);
-    shell.route_at(left, false, false, later(50));
+    shell.route_at(enter, true, false, start);
+    shell.route_at(enter, false, false, later(10));
     cursor_at(&mut shell, STONE);
     shell.route_at(left, true, false, later(1000));
     shell.route_at(left, false, false, later(1050));
@@ -229,15 +249,19 @@ fn a_press_that_placed_a_held_item_does_not_start_a_double_click() {
 
     assert_eq!(
         events(&mut shell),
-        [MenuEvent::MoveRequested {
-            item: Choice::Play,
-            from: ListId(1),
-            to: ListId(2),
-            at: None,
-        }],
-        "the first press placed the medkit; no action was picked on the stone"
+        [
+            MenuEvent::MoveRequested {
+                item: Choice::Play,
+                from: ListId(1),
+                to: ListId(2),
+                at: None,
+            },
+            selected(Choice::Quit, 2)
+        ],
+        "the first press placed the medkit; the second only selects the stone, and no action \
+         was picked on it"
     );
-    assert_eq!(held_marks(&mut shell), ["» Stone"]);
+    assert_eq!(held_marks(&mut shell), Vec::<String>::new());
 }
 
 #[test]

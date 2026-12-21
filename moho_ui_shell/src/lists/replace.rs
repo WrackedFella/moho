@@ -165,6 +165,7 @@ mod tests {
         marker_box, moves, on_grid, over, over_cell, placements, press, presses, row, row_y,
         rows_named, slot_part, slots_list, stack_of, with_back, y_of,
     };
+    use super::super::fixtures::{cleared, selected};
     use super::super::{ListId, ListRow, PanelPart};
     use crate::menu::{MenuEvent, MenuStack};
     #[test]
@@ -382,7 +383,7 @@ mod tests {
         stack.set_lists(with_back(Vec::new(), 97));
         let emptied = stack.texts(SIZE);
         press(&mut stack, Key::Escape);
-        let escaped_again = stack.take_events();
+        let escaped_again = super::super::fixtures::quiet(stack.take_events());
         stack.set_lists(with_back(vec![list(1, "A", rows_named("a", 2, 10))], 98));
 
         assert_eq!(drawn, []);
@@ -634,6 +635,79 @@ mod tests {
             focused_cells(&stack),
             ["B"],
             "the focus follows the slot's id, not its index"
+        );
+    }
+
+    /// Two lists, `a` (list 1) with `first` and `b` (list 2) with `second`, as items.
+    fn two_lists_of(first: &[u32], second: &[u32]) -> super::super::ItemLists<u32> {
+        let rows = |items: &[u32]| -> Vec<ListRow<u32>> {
+            items
+                .iter()
+                .map(|item| row(&format!("i{item}"), None, None, *item))
+                .collect()
+        };
+        lists_of(vec![list(1, "A", rows(first)), list(2, "B", rows(second))])
+    }
+
+    fn two_lists_stack(first: &[u32], second: &[u32]) -> MenuStack<u32> {
+        let mut stack = MenuStack::new();
+        stack.push_lists(two_lists_of(first, second));
+        stack
+    }
+
+    #[test]
+    fn set_lists_without_the_selected_item_clears_it_and_tells_the_game() {
+        let mut stack = two_lists_stack(&[10, 11, 12], &[20]);
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        let before = (stack.take_events(), stack.selection_paint(SIZE).is_some());
+
+        stack.set_lists(two_lists_of(&[10, 12], &[20]));
+
+        assert_eq!(before, (vec![selected(11, 1)], true));
+        assert_eq!(
+            stack.take_events(),
+            [cleared()],
+            "the game is told the selection cleared"
+        );
+        assert_eq!(
+            stack.selection_paint(SIZE),
+            None,
+            "no row draws as selected"
+        );
+    }
+
+    #[test]
+    fn set_lists_with_the_selected_item_at_another_index_keeps_it_silently() {
+        let mut stack = two_lists_stack(&[10, 11, 12], &[20]);
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        stack.take_events();
+
+        stack.set_lists(two_lists_of(&[11, 10, 12], &[20]));
+
+        assert_eq!(stack.take_events(), [], "the game is told nothing");
+        assert_eq!(
+            stack.selection_paint(SIZE).map(|fill| fill.rect),
+            Some(super::super::rect_of([288.0, 56.0], [608.0, 88.0])),
+            "the fill follows the item to the first row"
+        );
+    }
+
+    #[test]
+    fn set_lists_with_the_selected_item_only_in_another_list_clears_it_and_tells_the_game() {
+        let mut stack = two_lists_stack(&[10, 11, 12], &[20]);
+        stack.click(over(0, 2, 1), SIZE, false);
+        stack.left_release(over(0, 2, 1), SIZE);
+        stack.take_events();
+
+        stack.set_lists(two_lists_of(&[10, 12], &[20, 11]));
+
+        assert_eq!(stack.take_events(), [cleared()]);
+        assert_eq!(
+            stack.selection_paint(SIZE),
+            None,
+            "the selection does not follow its item to another list"
         );
     }
 }

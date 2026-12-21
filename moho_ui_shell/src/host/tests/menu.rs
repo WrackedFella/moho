@@ -415,6 +415,7 @@ fn over_play_screen(input: crate::lists::InputPassing) -> ItemLists<Choice> {
             label: "Loot all".to_owned(),
             bindings: vec![Binding::key(Key::R)],
             greyed: false,
+            hidden: false,
             action: Choice::Quit,
         }],
         input,
@@ -454,6 +455,7 @@ fn r_on_a_screen_over_play_chooses_its_bar_entry_and_routes_to_the_menu() {
                 item: Choice::Play,
                 list: ListId(1),
             }),
+            selected: None,
         }]
     );
 }

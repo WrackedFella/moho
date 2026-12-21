@@ -297,6 +297,38 @@ mod tests {
     }
 
     #[test]
+    fn set_lists_with_unchanged_data_after_a_selection_event_sends_nothing() {
+        let selection = |item: Act, list: u32| MenuEvent::SelectionChanged {
+            selected: Some(crate::lists::RowRef {
+                item,
+                list: ListId(list),
+            }),
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(lists_of_acts([2, 2]));
+
+        press(&mut stack, Key::ArrowDown);
+        let selecting = stack.take_events();
+        stack.set_lists(lists_of_acts([2, 2]));
+        stack.set_lists(lists_of_acts([2, 2]));
+        let unchanged = stack.take_events();
+        stack.set_lists(lists_of_acts([0, 2]));
+        let dropped = stack.take_events();
+        stack.set_lists(lists_of_acts([0, 2]));
+        stack.set_lists(lists_of_acts([0, 2]));
+        let after_the_clear = stack.take_events();
+
+        assert_eq!(selecting, [selection(Act::Play, 10)]);
+        assert_eq!(unchanged, [], "the same data changes no selection");
+        assert_eq!(
+            dropped,
+            [MenuEvent::SelectionChanged { selected: None }],
+            "the list lost its rows: the game is told once"
+        );
+        assert_eq!(after_the_clear, [], "answering the clear changes nothing");
+    }
+
+    #[test]
     fn set_lists_with_a_menu_on_top_changes_nothing() {
         let mut stack = stack_of(main_screen());
 
