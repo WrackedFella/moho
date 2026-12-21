@@ -68,20 +68,21 @@ impl PaintRole {
             | Self::KeyBarEntry
             | Self::Slot
             | Self::SlotCaption
-            | Self::TooltipText => [220, 220, 220, 255],
+            | Self::TooltipText
+            | Self::StatFill
+            | Self::Game(_) => [220, 220, 220, 255],
             Self::TextFocused | Self::CellFocused | Self::SlotFocused | Self::TooltipCaption => {
                 [255, 220, 80, 255]
             }
             Self::TextWarning => [255, 120, 80, 255],
             Self::Dim => [0, 0, 0, 153],
             Self::Panel | Self::KeyBarPanel | Self::TooltipPanel => [16, 16, 24, 240],
-            Self::KeyBarEntryGreyed | Self::SlotEmptyText => [150, 150, 150, 255],
-            Self::StatTrack
-            | Self::StatFill
-            | Self::StatBetter
-            | Self::StatWorse
-            | Self::TooltipValueName
-            | Self::Game(_) => [0, 0, 0, 0],
+            Self::KeyBarEntryGreyed | Self::SlotEmptyText | Self::TooltipValueName => {
+                [150, 150, 150, 255]
+            }
+            Self::StatTrack => [60, 60, 70, 255],
+            Self::StatBetter => [110, 200, 110, 255],
+            Self::StatWorse => [220, 90, 80, 255],
         }
     }
 }
@@ -93,12 +94,14 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// The colour of `role`, straight-alpha sRGBA.
+    /// The colour of `role`, straight-alpha sRGBA. A game role the game never set draws in
+    /// `Text`'s colour.
     pub fn color(&self, role: PaintRole) -> [u8; 4] {
-        self.overrides
-            .get(&role)
-            .copied()
-            .unwrap_or_else(|| role.default_color())
+        match (self.overrides.get(&role), role) {
+            (Some(color), _) => *color,
+            (None, PaintRole::Game(_)) => self.color(PaintRole::Text),
+            (None, _) => role.default_color(),
+        }
     }
 
     /// Makes `role` draw in `color`, straight-alpha sRGBA.

@@ -31,13 +31,21 @@ impl Fraction {
 
     /// Refuses a value that is not a number in 0 to 1.
     pub fn new(value: f32) -> Result<Self, FractionError> {
-        Ok(Self(value))
+        if (0.0..=1.0).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(FractionError { value })
+        }
     }
 
     /// The value clamped to 0 to 1, with not-a-number read as 0, for a game whose ratios can
     /// pass the scale (a better-than-best stat).
     pub fn saturating(value: f32) -> Self {
-        Self(value)
+        if value.is_nan() {
+            Self::ZERO
+        } else {
+            Self(value.clamp(0.0, 1.0))
+        }
     }
 
     pub fn get(self) -> f32 {
@@ -223,10 +231,120 @@ const LINE_PITCH: f32 = 24.0;
 /// How far a panel reaches past its lines on every side, in points.
 const PANEL_GROW: f32 = 8.0;
 
-/// One tooltip's lines, each with its colour, and the width of the widest.
-struct Block {
-    lines: Vec<(String, [u8; 4])>,
+/// Width of a stat bar's track, in points.
+const TRACK_WIDTH: f32 = 120.0;
+/// Height of a stat bar's track, in points.
+const TRACK_HEIGHT: f32 = 8.0;
+/// Space between a bar's label column, its track and its text, and between a name and its value,
+/// in points.
+const PART_GAP: f32 = 8.0;
+/// Space between two name and value pairs of a values line, in points.
+const PAIR_GAP: f32 = 16.0;
+
+/// A text of a line with its width.
+struct Measured {
+    text: String,
     width: f32,
+}
+
+/// A stat bar's line, its colours resolved.
+struct BarLine {
+    label: Measured,
+    value: f32,
+    track: [u8; 4],
+    fill: [u8; 4],
+    /// Each span's two ends in order, low first, and its colour.
+    spans: Vec<(f32, f32, [u8; 4])>,
+    text: Option<Measured>,
+}
+
+/// One line of a tooltip.
+enum Line {
+    Text(Measured, [u8; 4]),
+    Bar(BarLine),
+    Values(Vec<(Measured, Measured)>),
+}
+
+/// One tooltip's lines, the colours of its bar labels, bar texts, values and value names, the
+/// width of the widest line and the width of the bar labels' column.
+struct Block {
+    lines: Vec<Line>,
+    body: [u8; 4],
+    name: [u8; 4],
+    label_column: f32,
+    width: f32,
+}
+
+fn measured(text: &str, measure: &dyn Fn(&str, f32) -> f32) -> Measured {
+    Measured {
+        text: text.to_owned(),
+        width: measure(text, SETTING_SIZE),
+    }
+}
+
+impl Line {
+    /// The lines `part` makes: a text splits at its line breaks.
+    fn of(part: &TooltipPart, measure: &dyn Fn(&str, f32) -> f32, palette: &Palette) -> Vec<Self> {
+        match part {
+            TooltipPart::Text(text) => {
+                let body = palette.color(PaintRole::TooltipText);
+                // Line breaks at the end of a part end its last line; they add no blank one.
+                let shown = text.trim_end_matches('\n');
+                if shown.is_empty() {
+                    return Vec::new();
+                }
+                shown
+                    .split('\n')
+                    .map(|line| Self::Text(measured(line, measure), body))
+                    .collect()
+            }
+            TooltipPart::Bar(bar) => vec![Self::Bar(BarLine {
+                label: measured(&bar.label, measure),
+                value: bar.value.get(),
+                track: palette.color(PaintRole::StatTrack),
+                fill: palette.color(PaintRole::StatFill),
+                spans: bar
+                    .spans
+                    .iter()
+                    .map(|span| {
+                        let (from, to) = (span.from.get(), span.to.get());
+                        (from.min(to), from.max(to), palette.color(span.role))
+                    })
+                    .collect(),
+                text: bar.text.as_deref().map(|text| measured(text, measure)),
+            })],
+            TooltipPart::Values(pairs) if pairs.is_empty() => Vec::new(),
+            TooltipPart::Values(pairs) => vec![Self::Values(
+                pairs
+                    .iter()
+                    .map(|pair| {
+                        (
+                            measured(&pair.name, measure),
+                            measured(&pair.value, measure),
+                        )
+                    })
+                    .collect(),
+            )],
+        }
+    }
+
+    /// The width of this line, its bar labels in a column `label_column` wide.
+    fn width(&self, label_column: f32) -> f32 {
+        match self {
+            Self::Text(text, _) => text.width,
+            Self::Bar(bar) => {
+                let text = bar.text.as_ref().map_or(0.0, |text| PART_GAP + text.width);
+                label_column + PART_GAP + TRACK_WIDTH + text
+            }
+            Self::Values(pairs) => {
+                let shown: f32 = pairs
+                    .iter()
+                    .map(|(name, value)| name.width + PART_GAP + value.width)
+                    .sum();
+                shown + PAIR_GAP * (pairs.len() - 1) as f32
+            }
+        }
+    }
 }
 
 impl Block {
@@ -236,33 +354,39 @@ impl Block {
         let caption = tip
             .caption
             .filter(|caption| !caption.is_empty())
-            .map(|caption| (caption.to_owned(), palette.color(PaintRole::TooltipCaption)));
-        let body = palette.color(PaintRole::TooltipText);
-        let lines: Vec<(String, [u8; 4])> = caption
+            .map(|caption| {
+                Line::Text(
+                    measured(caption, measure),
+                    palette.color(PaintRole::TooltipCaption),
+                )
+            });
+        let lines: Vec<Line> = caption
             .into_iter()
             .chain(
                 tip.tooltip
                     .parts
                     .iter()
-                    .filter_map(|part| match part {
-                        TooltipPart::Text(text) => Some(text),
-                        TooltipPart::Bar(_) | TooltipPart::Values(_) => None,
-                    })
-                    .flat_map(|text| {
-                        // Line breaks at the end of a part end its last line; they add no blank one.
-                        let shown = text.trim_end_matches('\n');
-                        (!shown.is_empty())
-                            .then(|| shown.split('\n').map(move |line| (line.to_owned(), body)))
-                            .into_iter()
-                            .flatten()
-                    }),
+                    .flat_map(|part| Line::of(part, measure, palette)),
             )
             .collect();
+        let label_column = lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::Bar(bar) => Some(bar.label.width),
+                Line::Text(..) | Line::Values(_) => None,
+            })
+            .fold(0.0, f32::max);
         let width = lines
             .iter()
-            .map(|(line, _)| measure(line, SETTING_SIZE))
+            .map(|line| line.width(label_column))
             .fold(0.0, f32::max);
-        (!lines.is_empty()).then_some(Self { lines, width })
+        (!lines.is_empty()).then_some(Self {
+            lines,
+            body: palette.color(PaintRole::TooltipText),
+            name: palette.color(PaintRole::TooltipValueName),
+            label_column,
+            width,
+        })
     }
 
     fn panel_width(&self) -> f32 {
@@ -281,26 +405,81 @@ impl Block {
             Side::Right => (Anchor::Left, span.0 + PANEL_GROW),
             Side::Left => (Anchor::Right, span.1 - PANEL_GROW - size[0]),
         };
-        let texts = self
-            .lines
-            .into_iter()
-            .enumerate()
-            .map(|(at, (text, color))| ScreenText {
+        let left = span.0 + PANEL_GROW;
+        let mut texts = Vec::new();
+        let mut bars = Vec::new();
+        for (at, line) in self.lines.into_iter().enumerate() {
+            let centre = first + LINE_PITCH * at as f32;
+            // Bars and values line up from the content's left edge on either side; a plain text
+            // keeps the side's anchor so it ends at the panel's inner edge.
+            let left_text = |text: String, x: f32, color: [u8; 4]| ScreenText {
                 text,
-                anchor,
-                offset: [x, first + LINE_PITCH * at as f32 - size[1] / 2.0],
+                anchor: Anchor::Left,
+                offset: [x, centre - size[1] / 2.0],
                 size: SETTING_SIZE,
                 color,
                 clip: None,
-            })
-            .collect();
+            };
+            match line {
+                Line::Text(text, color) => texts.push(ScreenText {
+                    text: text.text,
+                    anchor,
+                    offset: [x, centre - size[1] / 2.0],
+                    size: SETTING_SIZE,
+                    color,
+                    clip: None,
+                }),
+                Line::Bar(bar) => {
+                    let label_color = self.body;
+                    if !bar.label.text.is_empty() {
+                        texts.push(left_text(bar.label.text, left, label_color));
+                    }
+                    let start = left + self.label_column + PART_GAP;
+                    let rect = |from: f32, to: f32| Rect {
+                        min: [start + from * TRACK_WIDTH, centre - TRACK_HEIGHT / 2.0],
+                        max: [start + to * TRACK_WIDTH, centre + TRACK_HEIGHT / 2.0],
+                    };
+                    bars.push(BarPaint {
+                        track: Fill {
+                            rect: rect(0.0, 1.0),
+                            color: bar.track,
+                        },
+                        fill: Fill {
+                            rect: rect(0.0, bar.value),
+                            color: bar.fill,
+                        },
+                        spans: bar
+                            .spans
+                            .iter()
+                            .map(|&(from, to, color)| Fill {
+                                rect: rect(from, to),
+                                color,
+                            })
+                            .collect(),
+                    });
+                    if let Some(text) = bar.text {
+                        let at = start + TRACK_WIDTH + PART_GAP;
+                        texts.push(left_text(text.text, at, label_color));
+                    }
+                }
+                Line::Values(pairs) => {
+                    let mut at = left;
+                    for (name, value) in pairs {
+                        texts.push(left_text(name.text, at, self.name));
+                        at += name.width + PART_GAP;
+                        texts.push(left_text(value.text, at, self.body));
+                        at += value.width + PAIR_GAP;
+                    }
+                }
+            }
+        }
         TooltipPaint {
             panel: Rect {
                 min: [span.0, top],
                 max: [span.1, top + height],
             },
             texts,
-            bars: Vec::new(),
+            bars,
         }
     }
 }
@@ -1225,7 +1404,7 @@ mod tests {
                     let paint = &shown[0];
                     assert_eq!(paint.bars.len(), 3, "{what}");
                     assert!(contains(window(), paint.panel), "{what}: {:?}", paint.panel);
-                    assert_eq!(paint.texts.len(), 12, "{what}: every name, value and label");
+                    assert_eq!(paint.texts.len(), 14, "{what}: every name, value and label");
                     assert_all_inside_panel(paint, &what);
                 }
             }

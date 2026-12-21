@@ -724,8 +724,8 @@ mod tests {
             );
             assert_eq!(lines(&both[1]), ["Worn", "Damage"], "headed by the caption");
             assert!(
-                both[1].panel.max[0] <= both[0].panel.min[0],
-                "the compared tooltip is beyond the cell's own, away from the list"
+                both[0].panel.max[0] <= both[1].panel.min[0],
+                "the pair is too wide for the left of the grid, so the compared tooltip is beyond the cell's own on the right"
             );
             let track_y = |paint: &TooltipPaint| {
                 let track = paint.bars[0].track.rect;
