@@ -364,6 +364,15 @@ jobs:
           fi
           post=$(ls -d /home/runner/.claude/plugins/cache/claude-skills/devflow/*/scripts/pr-post | sort -V | tail -n1)
           "$post" "$PR" /tmp/pr-review.json
+      # A forge outage that outlasts pr-post's retries would otherwise lose a finished review.
+      - name: Keep the unposted review
+        if: always() && steps.post.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-review-unposted-${{ github.run_id }}
+          path: /tmp/pr-review.json
+          if-no-files-found: ignore
+          retention-days: 7
       # The verdict lines open the review the skill posted for this head. No review means the
       # skill stopped before a verdict: a skip or a wait is reported, anything else fails.
       - name: Read verdict
@@ -413,6 +422,7 @@ jobs:
           REVIEWERS: ${{ steps.pr.outputs.reviewers }}
           PR_REVIEW_ENABLED: ${{ vars.PR_REVIEW_ENABLED }}
           GATE_NOTE: ${{ steps.verdict.outputs.note || steps.pr.outputs.note || steps.ci.outputs.note }}
+          GATE_POST_FAILED: ${{ steps.post.outcome == 'failure' }}
         run: gate/scripts/review-gate.sh report "$PR" || echo "::warning::Review gate status not reported."
       # Usage is measurement: a failure to record it never stops the loop.
       - name: Record review usage
