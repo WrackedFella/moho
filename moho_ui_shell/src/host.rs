@@ -357,7 +357,7 @@ impl<G, A: Clone> UiShell<G, A> {
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
             let size = self.screen_points();
             let under = self.menu.lists_row_at(self.cursor, size);
-            // The first press's hold must still exist: a double click is its second press.
+            // A double click is a second press on the same row within the window of a recorded one.
             let double = match (self.last_press, under) {
                 (Some((before, was, _)), Some(now)) => {
                     was == now && at.saturating_duration_since(before) < DOUBLE_CLICK

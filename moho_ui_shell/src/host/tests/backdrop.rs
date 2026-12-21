@@ -71,6 +71,14 @@ fn a_selected_row_is_filled_in_the_selection_colour_over_the_panel() {
     assert!(panel.is_some(), "the panel is drawn");
     assert!(fill.is_some(), "the selected row has no fill");
     assert!(panel < fill, "the fill is drawn after the panel");
+    let focused_text = after
+        .iter()
+        .position(|c| *c == crate::PaintRole::TextFocused.default_color());
+    assert!(
+        focused_text.is_some(),
+        "the focused row's label is drawn in its role"
+    );
+    assert!(fill < focused_text, "the fill is drawn under the label");
 }
 
 #[test]

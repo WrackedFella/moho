@@ -87,8 +87,10 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
     let window = ctx.content_rect();
     painter.rect_filled(window, 0.0, color_of(palette, PaintRole::Dim));
     // The panel's size depends on the texts' laid-out rects, which exist only once painted, so
-    // its slot is reserved here to keep it under them.
+    // its slot is reserved here to keep it under them; the selection fill's follows it, so the
+    // fill sits on the panel and under the texts.
     let slot = painter.add(egui::Shape::Noop);
+    let selection_slot = painter.add(egui::Shape::Noop);
     let painted = crate::text::paint(ctx, texts);
     let bounds = rows
         .iter()
@@ -105,11 +107,11 @@ pub(crate) fn paint_layers(ctx: &egui::Context, palette: &Palette, layers: &Laye
     if let Some(selection) = selection {
         let clip = egui::Rect::from_min_max(selection.clip.min.into(), selection.clip.max.into());
         let rect = egui::Rect::from_min_max(selection.rect.min.into(), selection.rect.max.into());
-        painter.with_clip_rect(clip).rect_filled(
-            rect,
-            0.0,
-            color_of(palette, PaintRole::Selection),
-        );
+        let fill =
+            egui::epaint::RectShape::filled(rect, 0.0, color_of(palette, PaintRole::Selection));
+        painter
+            .with_clip_rect(clip)
+            .set(selection_slot, egui::Shape::Rect(fill));
     }
     for cell in cells {
         paint_cell(&painter, cell);
