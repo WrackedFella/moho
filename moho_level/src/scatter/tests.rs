@@ -983,3 +983,70 @@ fn a_bad_density_names_the_file_and_the_rule_id() {
         other => panic!("expected Invalid, got {other:?}"),
     }
 }
+
+#[test]
+fn a_huge_density_scale_is_capped_at_the_maximum_scale() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let capped = field_with_scale(&fixture, &rules, 7, MAX_DENSITY_SCALE).place_all();
+
+    for scale in [f32::MAX, 1e9] {
+        let started = std::time::Instant::now();
+        let placed = field_with_scale(&fixture, &rules, 7, scale).place_all();
+
+        assert_eq!(placed, capped, "scale {scale}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "scale {scale} was slow"
+        );
+    }
+    assert!(count(&capped) > 0);
+}
+
+#[test]
+fn a_triangle_beyond_the_coordinate_limit_is_skipped_without_indexing_cells() {
+    let giant = mesh_of(
+        vec![
+            [-60000.0, 0.0, -60000.0],
+            [60000.0, 0.0, -60000.0],
+            [-60000.0, 0.0, 60000.0],
+        ],
+        vec![0, 1, 2],
+    );
+    let rules = meadow(4.0);
+    let surfaces = vec![ScatterSurface {
+        key: 1,
+        mesh: &giant,
+        material: "grass",
+    }];
+
+    let field = ScatterField::new(surfaces, rules.iter(), 7, 1.0);
+
+    assert_eq!(field.cells().count(), 0);
+    assert_eq!(field.skipped_triangles(), 1);
+    assert!(field.place_all().is_empty());
+}
+
+#[test]
+fn a_triangle_at_eight_thousand_metres_still_places() {
+    let far = mesh_of(
+        vec![
+            [7000.0, 0.0, 7000.0],
+            [8000.0, 0.0, 7000.0],
+            [7000.0, 0.0, 8000.0],
+        ],
+        vec![0, 2, 1],
+    );
+    let rules = meadow(0.001);
+    let surfaces = vec![ScatterSurface {
+        key: 1,
+        mesh: &far,
+        material: "grass",
+    }];
+
+    let field = ScatterField::new(surfaces, rules.iter(), 7, 1.0);
+
+    assert_eq!(field.skipped_triangles(), 0);
+    assert!(field.cells().count() > 0);
+    assert!(count(&field.place_all()) > 0);
+}

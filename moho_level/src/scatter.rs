@@ -22,7 +22,11 @@ pub const SCATTER_CELL_METRES: f32 = 16.0;
 
 /// Triangles with a vertex farther than this from the origin on X or Z place nothing, which
 /// bounds the cells one triangle can span.
-const MAX_COORDINATE: f32 = 65_536.0;
+const MAX_COORDINATE: f32 = 8_192.0;
+
+/// The largest `density_scale` a field applies; a larger one is treated as this, which keeps
+/// a rule's density at or under `MAX_DENSITY * MAX_DENSITY_SCALE` pieces per m².
+pub const MAX_DENSITY_SCALE: f32 = 8.0;
 
 /// Clipped polygons smaller than this (m²) are rounding noise at a cell border.
 const MIN_POLYGON_AREA: f64 = 1e-6;
@@ -227,11 +231,11 @@ struct Patch {
 
 impl ScatterField {
     /// Builds the cell index; places nothing yet. `density_scale` multiplies every rule's
-    /// density; zero, negative or non-finite places nothing.
+    /// density, up to [`MAX_DENSITY_SCALE`]; zero, negative or non-finite places nothing.
     ///
     /// Only rules with [`Interaction::None`] are placed; the others are listed by
     /// [`skipped_rules`](Self::skipped_rules). Triangles that are not finite, have no area,
-    /// lie within a degree of vertical or are farther than 65 536 m from the origin on X or
+    /// lie within a degree of vertical or are farther than 8 192 m from the origin on X or
     /// Z are counted by [`skipped_triangles`](Self::skipped_triangles) and place nothing.
     pub fn new<'a>(
         surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
@@ -289,7 +293,7 @@ impl ScatterField {
         }
 
         let scale = if density_scale.is_finite() && density_scale > 0.0 {
-            f64::from(density_scale)
+            f64::from(density_scale.min(MAX_DENSITY_SCALE))
         } else {
             0.0
         };

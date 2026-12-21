@@ -37,8 +37,8 @@ pub use nav::{
     NavBuildError, NavCell, NavMesh,
 };
 pub use scatter::{
-    CellCoord, Interaction, MAX_DENSITY, PieceSet, SCATTER_CELL_METRES, ScatterField,
-    ScatterInstance, ScatterPiece, ScatterRule, ScatterRuleError, ScatterSurface,
+    CellCoord, Interaction, MAX_DENSITY, MAX_DENSITY_SCALE, PieceSet, SCATTER_CELL_METRES,
+    ScatterField, ScatterInstance, ScatterPiece, ScatterRule, ScatterRuleError, ScatterSurface,
 };
 pub use socket::{Assembly, Posed, Released, SocketError};
 
