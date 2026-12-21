@@ -500,13 +500,18 @@ fn index_triangle(
             let Some(polygon) = clip_to_cell(corners, cell) else {
                 continue;
             };
+            let Some((&last, others)) = rules.split_last() else {
+                continue;
+            };
             let patches = cells.entry(cell).or_default();
-            patches.extend(rules.iter().map(|&rule| Patch {
+            let patch = |rule, polygon| Patch {
                 rule,
                 surface,
                 triangle,
-                polygon: polygon.clone(),
-            }));
+                polygon,
+            };
+            patches.extend(others.iter().map(|&rule| patch(rule, polygon.clone())));
+            patches.push(patch(last, polygon));
         }
     }
 }
@@ -531,10 +536,7 @@ fn clip_to_cell(corners: &[Vec3; 3], cell: CellCoord) -> Option<Vec<Vec3>> {
             return None;
         }
     }
-    let area: f64 = (1..polygon.len() - 1)
-        .map(|i| triangle_area(polygon[0], polygon[i], polygon[i + 1]))
-        .sum();
-    (area >= MIN_POLYGON_AREA).then_some(polygon)
+    (Fans::of(&polygon).total >= MIN_POLYGON_AREA).then_some(polygon)
 }
 
 /// Keeps the part of `input` on one side of `axis = bound`, into `output`.
