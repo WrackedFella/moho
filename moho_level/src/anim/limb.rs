@@ -38,6 +38,10 @@ pub(crate) fn move_marked(nodes: &mut [Affine3A], mask: &[bool], motion: Affine3
     }
 }
 
+/// The dot of two unit vectors below which they count as opposite: `-1 + 2 * f32::EPSILON`,
+/// glam's own cut.
+const NEAR_OPPOSITE: f32 = -0.999_999_76;
+
 /// The shortest-arc turn from unit `from` to unit `to`.
 ///
 /// [`Quat::from_rotation_arc`] returns the identity when the two dot to more than
@@ -45,7 +49,7 @@ pub(crate) fn move_marked(nodes: &mut [Affine3A], mask: &[bool], motion: Affine3
 /// that small angle, so only the near-opposite case, where it vanishes, uses glam's.
 pub(crate) fn rotation_arc(from: Vec3, to: Vec3) -> Quat {
     let dot = from.dot(to);
-    if dot < -1.0 + 2.0 * f32::EPSILON {
+    if dot < NEAR_OPPOSITE {
         return Quat::from_rotation_arc(from, to);
     }
     Quat::from_vec4(from.cross(to).extend(1.0 + dot)).normalize()
