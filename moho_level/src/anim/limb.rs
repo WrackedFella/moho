@@ -15,10 +15,17 @@ pub(crate) fn at(nodes: &[Affine3A], node: usize) -> Vec3 {
     Vec3::from(nodes[node].translation)
 }
 
+/// The length at or below which [`unit`] treats a vector as having no direction.
+const MIN_LENGTH: f32 = 1e-12;
+
 /// `v` scaled to unit length, or `fallback` when it has none.
 pub(crate) fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     let length = v.length();
-    if length > 1e-12 { v / length } else { fallback }
+    if length > MIN_LENGTH {
+        v / length
+    } else {
+        fallback
+    }
 }
 
 /// The unit direction of `v`, or `None` for a zero or non-finite `v`.
@@ -28,7 +35,7 @@ pub(crate) fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
 /// direction.
 pub(crate) fn direction(v: Vec3) -> Option<Vec3> {
     let length = v.length();
-    if length.is_finite() && length > 1e-12 {
+    if length.is_finite() && length > MIN_LENGTH {
         return Some(v / length);
     }
     if !v.is_finite() || v == Vec3::ZERO {
