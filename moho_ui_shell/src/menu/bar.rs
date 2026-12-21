@@ -40,17 +40,6 @@ impl<A> MenuStack<A> {
         }
     }
 
-    /// The indices in the top screen's key bar of the entries it draws, in bar order: the hidden
-    /// ones take no box.
-    fn shown_entries(&self) -> Vec<usize> {
-        self.bar()
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| !entry.hidden)
-            .map(|(at, _)| at)
-            .collect()
-    }
-
     /// Each shown key bar entry of the top screen with its box on a window `size` points across
     /// and tall, in bar order.
     pub(super) fn bar_boxes(
@@ -58,11 +47,10 @@ impl<A> MenuStack<A> {
         size: [f32; 2],
     ) -> impl Iterator<Item = (Rect, &KeyBarEntry<A>)> {
         let bar = self.bar();
-        let shown = self.shown_entries();
-        entry_rects(shown.len(), size)
+        entry_rects(shown_entries(bar).count(), size)
             .into_iter()
-            .zip(shown)
-            .map(|(rect, at)| (rect, &bar[at]))
+            .zip(shown_entries(bar))
+            .map(|(rect, (_, entry))| (rect, entry))
     }
 
     /// The boxes of the top screen's key bar entries on a window `size` points across and tall,
@@ -94,15 +82,23 @@ impl<A> MenuStack<A> {
         if !self.bar_is_live() {
             return None;
         }
-        let shown = self.shown_entries();
-        let under = entry_rects(shown.len(), size).iter().position(|rect| {
-            point[0] >= rect.min[0]
-                && point[0] < rect.max[0]
-                && point[1] >= rect.min[1]
-                && point[1] < rect.max[1]
-        })?;
-        shown.get(under).copied()
+        let bar = self.bar();
+        let under = entry_rects(shown_entries(bar).count(), size)
+            .iter()
+            .position(|rect| {
+                point[0] >= rect.min[0]
+                    && point[0] < rect.max[0]
+                    && point[1] >= rect.min[1]
+                    && point[1] < rect.max[1]
+            })?;
+        shown_entries(bar).nth(under).map(|(at, _)| at)
     }
+}
+
+/// The entries of `bar` it draws, in bar order, with their index in `bar`: the hidden ones take
+/// no box.
+fn shown_entries<A>(bar: &[KeyBarEntry<A>]) -> impl Iterator<Item = (usize, &KeyBarEntry<A>)> {
+    bar.iter().enumerate().filter(|(_, entry)| !entry.hidden)
 }
 
 impl<A: Clone> MenuStack<A> {

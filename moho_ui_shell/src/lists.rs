@@ -318,7 +318,7 @@ struct OpenActions {
 }
 
 /// The selected row: its list and its index there.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Selected {
     list: ListId,
     row: usize,
@@ -561,11 +561,7 @@ impl<A: Clone> OpenLists<A> {
             list: self.data.lists[list].id,
             row,
         });
-        let same = match (self.selected, now) {
-            (Some(was), Some(now)) => (was.list, was.row) == (now.list, now.row),
-            (None, None) => true,
-            _ => false,
-        };
+        let same = self.selected == now;
         self.selected = now;
         (!same).then(|| MenuEvent::SelectionChanged {
             selected: self.selected_ref(),

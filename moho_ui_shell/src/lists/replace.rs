@@ -1,9 +1,24 @@
 use std::cell::Cell;
 
 use super::{
-    Grab, GridPos, Held, ItemLists, MenuEvent, OpenActions, OpenLists, Purpose, Selected, View,
-    ids_are_unique, last_index, list_by_id,
+    Grab, GridPos, Held, ItemList, ItemLists, ListId, MenuEvent, OpenActions, OpenLists, Purpose,
+    Selected, View, ids_are_unique, last_index, list_by_id,
 };
+
+/// Where row `row` of list `list` in `old` sits in `new`: the first row of the same list holding
+/// its item, and that list. `None` when the list, the row or the item is gone from it.
+fn follow<'a, A: PartialEq>(
+    old: &ItemLists<A>,
+    new: &'a ItemLists<A>,
+    list: ListId,
+    row: usize,
+) -> Option<(usize, &'a ItemList<A>)> {
+    let (_, before) = list_by_id(&old.lists, list)?;
+    let item = &before.rows.get(row)?.item;
+    let (_, now) = list_by_id(&new.lists, list)?;
+    let at = now.rows.iter().position(|row| row.item == *item)?;
+    Some((at, now))
+}
 
 impl<A> OpenLists<A> {
     /// Moves the focus of each grid off a row with no cell, which the grid does not show, to the
@@ -49,10 +64,7 @@ impl<A> OpenLists<A> {
         let old = std::mem::replace(&mut self.data, data);
         let was_selected = self.selected.take();
         self.selected = was_selected.and_then(|selected| {
-            let (_, before) = list_by_id(&old.lists, selected.list)?;
-            let item = &before.rows.get(selected.row)?.item;
-            let (_, now) = list_by_id(&self.data.lists, selected.list)?;
-            let row = now.rows.iter().position(|row| row.item == *item)?;
+            let (row, _) = follow(&old, &self.data, selected.list, selected.row)?;
             Some(Selected { row, ..selected })
         });
         let old_views = std::mem::take(&mut self.views);
@@ -110,10 +122,7 @@ impl<A> OpenLists<A> {
             );
         let held = self.held.take();
         self.held = held.and_then(|held| {
-            let (_, before) = list_by_id(&old.lists, held.list)?;
-            let item = &before.rows.get(held.row)?.item;
-            let (_, now) = list_by_id(&self.data.lists, held.list)?;
-            let row = now.rows.iter().position(|row| row.item == *item)?;
+            let (row, now) = follow(&old, &self.data, held.list, held.row)?;
             let mut purpose = held.purpose;
             if let Purpose::Action { action, label } = &mut purpose {
                 let current = now.rows[row].actions.iter().find(|a| a.action == *action)?;
@@ -127,10 +136,7 @@ impl<A> OpenLists<A> {
         });
         self.grab = self.grab.take().and_then(|grab| {
             let Some(held) = self.held.as_ref() else {
-                let (_, before) = list_by_id(&old.lists, grab.list)?;
-                let item = &before.rows.get(grab.row)?.item;
-                let (_, now) = list_by_id(&self.data.lists, grab.list)?;
-                let row = now.rows.iter().position(|row| row.item == *item)?;
+                let (row, _) = follow(&old, &self.data, grab.list, grab.row)?;
                 return Some(Grab { row, ..grab });
             };
             matches!(held.purpose, Purpose::Move).then_some(Grab {

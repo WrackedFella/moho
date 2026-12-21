@@ -1,5 +1,7 @@
 use super::grid;
-use super::{Grab, GridPos, Held, Hit, MenuEvent, OpenLists, Place, Purpose, RowRef, list_by_id};
+use super::{
+    Grab, GridPos, Held, Hit, ListId, MenuEvent, OpenLists, Place, Purpose, RowRef, list_by_id,
+};
 
 /// How far the pointer travels from a press, in logical points, before the press is a drag. It is
 /// egui's own click distance, so the shell and egui widgets split click from drag alike.
@@ -19,21 +21,38 @@ impl<A> OpenLists<A> {
 
     /// Turns the pending grab into a drag: holds the grabbed row to move and puts the place marker
     /// on its top-left cell.
-    pub(super) fn start_drag(&mut self, grab: Grab) {
-        let Some((_, list)) = list_by_id(&self.data.lists, grab.list) else {
+    fn start_drag(&mut self, grab: Grab) {
+        self.hold_to_move(grab.list, grab.row);
+    }
+
+    /// Holds row `row` of list `list` to move it, with the place marker on its top-left cell;
+    /// nothing happens when the list or row is not there.
+    fn hold_to_move(&mut self, list: ListId, row: usize) {
+        let Some((_, found)) = list_by_id(&self.data.lists, list) else {
             return;
         };
-        let Some(row) = list.rows.get(grab.row) else {
+        let Some(item) = found.rows.get(row) else {
             return;
         };
-        if let Some(cell) = &row.cell {
+        if let Some(cell) = &item.cell {
             self.marker = cell.at;
         }
         self.held = Some(Held {
-            list: grab.list,
-            row: grab.row,
+            list,
+            row,
             purpose: Purpose::Move,
         });
+    }
+
+    /// Turns the pending grab into a drag once `point` is `DRAG_DISTANCE` or more from the press.
+    /// Does nothing with a row already held or no press pending.
+    pub(super) fn promote_grab(&mut self, point: [f32; 2]) {
+        if self.held.is_none()
+            && let Some(grab) = self.grab
+            && moved_far(grab.point, point)
+        {
+            self.start_drag(grab);
+        }
     }
 
     /// The size in cells of the item being held to move, 1 by 1 when it has no cell.
@@ -139,13 +158,13 @@ impl<A: Clone> OpenLists<A> {
     /// by on a grid; a release on the pressed spot or outside every list lets go. Without a press
     /// on an item it does nothing.
     pub(crate) fn left_release(&mut self, point: [f32; 2], size: [f32; 2]) -> Option<MenuEvent<A>> {
-        let grab = self.grab.take()?;
+        let grab = self.grab?;
         if self.actions.is_some() {
+            self.grab = None;
             return None;
         }
-        if self.held.is_none() && moved_far(grab.point, point) {
-            self.start_drag(grab);
-        }
+        self.promote_grab(point);
+        self.grab = None;
         if !self.holding_to_move() {
             return None;
         }
@@ -188,18 +207,10 @@ impl<A: Clone> OpenLists<A> {
         let Some(held) = self.held.take() else {
             let row = row?;
             let list = &self.data.lists[index];
-            let cell = &list.rows.get(row)?.cell;
-            if list.layout.is_grid() && cell.is_none() {
+            if list.layout.is_grid() && list.rows.get(row)?.cell.is_none() {
                 return None;
             }
-            if let Some(cell) = cell {
-                self.marker = cell.at;
-            }
-            self.held = Some(Held {
-                list: id,
-                row,
-                purpose: Purpose::Move,
-            });
+            self.hold_to_move(id, row);
             return None;
         };
         if matches!(held.purpose, Purpose::Action { .. }) && row.is_none() {

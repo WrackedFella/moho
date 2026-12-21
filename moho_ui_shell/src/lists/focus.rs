@@ -2,7 +2,6 @@ use moho_input::bindings::Input;
 use moho_input::key::{Key, MouseButton};
 
 use super::grid::{self, Direction};
-use super::hold::moved_far;
 use super::slots;
 use super::{
     GridCell, GridPos, MenuEvent, OpenLists, Place, RowRef, SlotId, SlotPlace, grid_height,
@@ -90,12 +89,7 @@ impl<A> OpenLists<A> {
             }
             return;
         }
-        if self.held.is_none()
-            && let Some(grab) = self.grab
-            && moved_far(grab.point, point)
-        {
-            self.start_drag(grab);
-        }
+        self.promote_grab(point);
         let Some(hit) = self.hit(point, size) else {
             return;
         };
