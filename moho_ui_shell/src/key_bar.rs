@@ -82,6 +82,19 @@ pub(crate) fn modifiers_after(held: Modifiers, input: Input, pressed: bool) -> M
         .fold(Modifiers::NONE, Modifiers::and)
 }
 
+/// Whether some binding of any entry, greyed or not and whatever its trigger, is on `input`, or
+/// needs `input` as a held modifier.
+pub(crate) fn bar_uses<A>(entries: &[KeyBarEntry<A>], input: Input) -> bool {
+    let modifier = modifier_of(input);
+    entries
+        .iter()
+        .flat_map(|entry| &entry.bindings)
+        .any(|binding| {
+            binding.input == input
+                || (modifier != Modifiers::NONE && binding.modifiers.contains(modifier))
+        })
+}
+
 /// The index of the entry `input` chooses while `held` modifiers are down, if any: among the
 /// enabled entries with a press binding on `input` whose modifiers are all held, the binding with
 /// the most modifiers, then the first in bar order.
