@@ -375,8 +375,7 @@ pub(crate) fn lay_fists(model: &Model, nodes: &mut [Affine3A], fist: &Fist, play
 
 /// The fist laid over `posed`, the model-space transforms of `bones`, in any node order.
 pub(super) fn lay_over(bones: &[ModelNode], posed: &mut [Affine3A], fist: &Fist) {
-    // A loaded fist's axis is finite and not zero ([`Fist::load`]); the default only covers a
-    // value built by hand.
+    // `Fist::new` and `Fist::load` store the axis as a finite unit vector.
     let axis = fist.axis();
     let order = parents_first(bones);
     let under = under_hands(bones, &order);
