@@ -217,6 +217,43 @@ pub fn load_kind<T: DeserializeOwned>(
     })
 }
 
+/// Loads the table `id` of `<root>/<kind>.toml` from every root and types only that table as
+/// `T`; the last root that defines it wins. Other tables in the file are never typed, so one
+/// file can hold tables of different types.
+///
+/// # Errors
+///
+/// [`ContentError::Invalid`] naming the file and `id` when the table does not type as `T`;
+/// [`ContentError::MissingId`] when no root defines it.
+pub fn load_id<T: DeserializeOwned>(
+    roots: &ContentRoots,
+    kind: &str,
+    id: &str,
+) -> Result<T, ContentError> {
+    let mut found = None;
+    for root in &roots.roots {
+        let file = root.path.join(format!("{kind}.toml"));
+        let Some(mut table) = read_table(&file)? else {
+            continue;
+        };
+        let Some(value) = table.remove(id) else {
+            continue;
+        };
+        let typed = value
+            .try_into::<T>()
+            .map_err(|error| ContentError::Invalid {
+                file: file.clone(),
+                id: id.to_owned(),
+                reason: one_line(&error.to_string()),
+            })?;
+        found = Some(typed);
+    }
+    found.ok_or_else(|| ContentError::MissingId {
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
