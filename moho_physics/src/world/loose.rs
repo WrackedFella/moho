@@ -4036,6 +4036,26 @@ mod tests {
         let (mut world, ids) = PhysicsWorld::loose_arena(50);
         assert_eq!(ids.len(), 50, "the arena holds fifty objects");
         assert_eq!(world.loose_count(), 50);
+        let shapes: std::collections::HashSet<_> = ids
+            .iter()
+            .map(|&id| std::mem::discriminant(&read(&world, id).shape))
+            .collect();
+        for (name, shape) in every_shape_with_sphere() {
+            assert!(
+                shapes.contains(&std::mem::discriminant(&shape)),
+                "no {name} among the fifty objects"
+            );
+        }
+        let sleeping_at_start: Vec<u64> = ids
+            .iter()
+            .filter(|&&id| read(&world, id).asleep)
+            .map(|id| id.get())
+            .collect();
+        assert!(
+            sleeping_at_start.is_empty(),
+            "objects asleep before the first tick: {sleeping_at_start:?}"
+        );
+        assert_eq!(world.island_manager.active_bodies().count(), 50);
 
         run(&mut world, 900);
 
