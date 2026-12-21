@@ -66,11 +66,11 @@ fn fisted(model: &Model, off: &[Affine3A], fist: &Fist) -> (Vec<Affine3A>, Vec<u
         };
         let parent = bone.parent.expect("a finger hangs from the hand");
         let curls = if finger.thumb {
-            fist.thumb_curl
+            fist.thumb_curl()
         } else {
-            fist.curl
+            fist.curl()
         };
-        let turn = Quat::from_axis_angle(fist.axis, curls[finger.depth - 1].to_radians());
+        let turn = Quat::from_axis_angle(fist.axis(), curls[finger.depth - 1].to_radians());
         nodes[index] = nodes[parent] * bone.local * Affine3A::from_quat(turn);
         fingers.push(index);
     }
@@ -183,14 +183,8 @@ fn both_hands_are_fists_through_every_reload_stage() {
 fn a_clip_on_the_trusted_list_keeps_its_own_finger_motion() {
     let body = load(PLAYER_BODY);
     let curled = shipped_fist();
-    let trusting_idle = Fist {
-        trusted: vec!["rifle_idle".to_owned()],
-        ..shipped_fist()
-    };
-    let trusting_remove = Fist {
-        trusted: vec![reload_clip(Stage::Remove).to_owned()],
-        ..shipped_fist()
-    };
+    let trusting_idle = shipped_fist().with_trusted(vec!["rifle_idle".to_owned()]);
+    let trusting_remove = shipped_fist().with_trusted(vec![reload_clip(Stage::Remove).to_owned()]);
     let fingers = [
         fingers_of_hand(&body, "hand_l"),
         fingers_of_hand(&body, "hand_r"),
@@ -499,10 +493,10 @@ fn a_fist_file_with_a_missing_joint_depth_is_refused_naming_it() {
     let curl_error = Fist::load(&curl_roots).expect_err("two joint depths are refused");
     let thumb_error = Fist::load(&thumb_roots).expect_err("two thumb depths are refused");
 
-    assert_eq!(loaded.curl, [70.0, 80.0, 50.0]);
-    assert_eq!(loaded.thumb_curl, [30.0, 35.0, 30.0]);
-    assert_eq!(loaded.axis, Vec3::X);
-    assert!(loaded.trusted.is_empty());
+    assert_eq!(loaded.curl(), [70.0, 80.0, 50.0]);
+    assert_eq!(loaded.thumb_curl(), [30.0, 35.0, 30.0]);
+    assert_eq!(loaded.axis(), Vec3::X);
+    assert!(loaded.trusted().is_empty());
     assert!(curl_error.to_string().contains("curl"), "{curl_error}");
     assert!(
         !curl_error.to_string().contains("thumb_curl"),

@@ -90,12 +90,8 @@ fn the_report_names_the_deepest_chain_past_three_joints_and_says_the_extras_take
 #[test]
 fn joints_past_the_third_take_the_distal_curl() {
     let nodes = hand_with_chain(5);
-    let fist = Fist {
-        curl: [10.0, 20.0, 30.0],
-        thumb_curl: [1.0, 2.0, 3.0],
-        axis: Vec3::X,
-        trusted: Vec::new(),
-    };
+    let fist =
+        Fist::new([10.0, 20.0, 30.0], [1.0, 2.0, 3.0], Vec3::X, Vec::new()).expect("a finite fist");
     let mut posed = vec![Affine3A::IDENTITY; nodes.len()];
     for (index, node) in nodes.iter().enumerate() {
         let parent = node

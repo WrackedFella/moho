@@ -79,8 +79,12 @@ fn an_enemy_body_draws_fists_like_the_player_body() {
         };
         let parent = bone.parent.expect("a finger hangs from the hand");
         let from = expected[parent].unwrap_or_else(|| drawn_node(parent));
-        let curls = if thumb { fist.thumb_curl } else { fist.curl };
-        let turn = Quat::from_axis_angle(fist.axis, curls[depth - 1].to_radians());
+        let curls = if thumb {
+            fist.thumb_curl()
+        } else {
+            fist.curl()
+        };
+        let turn = Quat::from_axis_angle(fist.axis(), curls[depth - 1].to_radians());
         let want: Affine3A = from * bone.local * Affine3A::from_quat(turn);
         expected[index] = Some(want);
         let drawn = drawn_node(index);
@@ -120,9 +124,13 @@ fn finger_turns(body: &moho_level::Model, draw: &HeldSkinned) -> Vec<((bool, usi
 }
 
 fn fist_turn(fist: &Fist, (thumb, depth): (bool, usize)) -> Affine3A {
-    let curls = if thumb { fist.thumb_curl } else { fist.curl };
+    let curls = if thumb {
+        fist.thumb_curl()
+    } else {
+        fist.curl()
+    };
     Affine3A::from_quat(Quat::from_axis_angle(
-        fist.axis,
+        fist.axis(),
         curls[depth - 1].to_radians(),
     ))
 }

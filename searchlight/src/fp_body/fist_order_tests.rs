@@ -60,12 +60,8 @@ fn posed(nodes: &[ModelNode]) -> Vec<Affine3A> {
 
 #[test]
 fn a_body_listing_children_before_parents_gets_the_same_fists_as_one_listing_parents_first() {
-    let fist = Fist {
-        curl: [75.0, 90.0, 60.0],
-        thumb_curl: [30.0, 35.0, 30.0],
-        axis: Vec3::X,
-        trusted: Vec::new(),
-    };
+    let fist = Fist::new([75.0, 90.0, 60.0], [30.0, 35.0, 30.0], Vec3::X, Vec::new())
+        .expect("a finite fist");
     let forward = in_order();
     let backward = reversed(&forward);
     let last = forward.len() - 1;

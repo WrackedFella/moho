@@ -15,14 +15,43 @@ const FIST_ID: &str = "fist";
 /// The fist pose and the clips that keep their own fingers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fist {
-    /// Degrees each finger joint bends by, by depth along the chain: proximal, middle, distal.
-    pub curl: [f32; 3],
-    /// [`Self::curl`] for the thumb's chain.
-    pub thumb_curl: [f32; 3],
-    /// The bend axis in each finger bone's own frame.
-    pub axis: Vec3,
-    /// Clips whose own finger motion is kept, on both hands.
-    pub trusted: Vec<String>,
+    curl: [f32; 3],
+    thumb_curl: [f32; 3],
+    axis: Vec3,
+    trusted: Vec<String>,
+}
+
+/// Why a fist's numbers are refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FistError {
+    /// A curl holds a value that is not finite.
+    #[error("{key} must be finite")]
+    CurlNotFinite {
+        /// The key that holds it: `curl` or `thumb_curl`.
+        key: &'static str,
+    },
+    /// The bend axis is not a finite, non-zero direction.
+    #[error("axis must be finite and not zero")]
+    AxisNotDirection,
+}
+
+/// `depths` when every joint's bend is finite.
+fn check_curl(key: &'static str, depths: [f32; 3]) -> Result<[f32; 3], FistError> {
+    if depths.iter().all(|degrees| degrees.is_finite()) {
+        Ok(depths)
+    } else {
+        Err(FistError::CurlNotFinite { key })
+    }
+}
+
+/// `axis` as a unit direction, when it is finite and not zero.
+fn check_axis(axis: Vec3) -> Result<Vec3, FistError> {
+    let unit = axis.normalize_or_zero();
+    if axis.is_finite() && unit != Vec3::ZERO {
+        Ok(unit)
+    } else {
+        Err(FistError::AxisNotDirection)
+    }
 }
 
 /// `fist.toml`'s table as written.
@@ -34,22 +63,21 @@ struct FistDef {
     #[serde(deserialize_with = "thumb_curl_depths")]
     thumb_curl: [f32; 3],
     #[serde(deserialize_with = "bend_axis")]
-    axis: [f32; 3],
+    axis: Vec3,
     trusted: Vec<String>,
 }
 
-/// The bend axis, or an error saying it is not a direction.
-fn bend_axis<'de, D: Deserializer<'de>>(from: D) -> Result<[f32; 3], D::Error> {
+/// The bend axis as a unit direction, or an error saying it is not one.
+fn bend_axis<'de, D: Deserializer<'de>>(from: D) -> Result<Vec3, D::Error> {
     let axis = <[f32; 3]>::deserialize(from)?;
-    if axis.iter().all(|c| c.is_finite()) && Vec3::from(axis).length() > 0.0 {
-        Ok(axis)
-    } else {
-        Err(D::Error::custom("axis must be finite and not zero"))
-    }
+    check_axis(Vec3::from(axis)).map_err(D::Error::custom)
 }
 
 /// Three finite joint depths named `key`, or an error naming it.
-fn three_depths<'de, D: Deserializer<'de>>(from: D, key: &str) -> Result<[f32; 3], D::Error> {
+fn three_depths<'de, D: Deserializer<'de>>(
+    from: D,
+    key: &'static str,
+) -> Result<[f32; 3], D::Error> {
     let values = Vec::<f32>::deserialize(from)?;
     let depths = <[f32; 3]>::try_from(values.as_slice()).map_err(|_| {
         D::Error::custom(format!(
@@ -57,11 +85,7 @@ fn three_depths<'de, D: Deserializer<'de>>(from: D, key: &str) -> Result<[f32; 3
             values.len()
         ))
     })?;
-    if depths.iter().all(|degrees| degrees.is_finite()) {
-        Ok(depths)
-    } else {
-        Err(D::Error::custom(format!("{key} must be finite")))
-    }
+    check_curl(key, depths).map_err(D::Error::custom)
 }
 
 fn curl_depths<'de, D: Deserializer<'de>>(from: D) -> Result<[f32; 3], D::Error> {
@@ -73,6 +97,56 @@ fn thumb_curl_depths<'de, D: Deserializer<'de>>(from: D) -> Result<[f32; 3], D::
 }
 
 impl Fist {
+    /// A fist of `curl` degrees per finger joint (proximal, middle, distal), `thumb_curl` for the
+    /// thumb's chain, bending about `axis` in each finger bone's own frame, that keeps the
+    /// fingers of the clips in `trusted`. The axis is stored as a unit direction.
+    ///
+    /// # Errors
+    /// A [`FistError`] when a curl is not finite, or the axis is not finite or is zero.
+    pub fn new(
+        curl: [f32; 3],
+        thumb_curl: [f32; 3],
+        axis: Vec3,
+        trusted: Vec<String>,
+    ) -> Result<Self, FistError> {
+        Ok(Self {
+            curl: check_curl("curl", curl)?,
+            thumb_curl: check_curl("thumb_curl", thumb_curl)?,
+            axis: check_axis(axis)?,
+            trusted,
+        })
+    }
+
+    /// This fist keeping the fingers of the clips in `trusted` instead.
+    #[must_use]
+    pub fn with_trusted(self, trusted: Vec<String>) -> Self {
+        Self { trusted, ..self }
+    }
+
+    /// Degrees each finger joint bends by, by depth along the chain: proximal, middle, distal.
+    #[must_use]
+    pub fn curl(&self) -> [f32; 3] {
+        self.curl
+    }
+
+    /// [`Self::curl`] for the thumb's chain.
+    #[must_use]
+    pub fn thumb_curl(&self) -> [f32; 3] {
+        self.thumb_curl
+    }
+
+    /// The bend axis in each finger bone's own frame, a unit vector.
+    #[must_use]
+    pub fn axis(&self) -> Vec3 {
+        self.axis
+    }
+
+    /// Clips whose own finger motion is kept, on both hands.
+    #[must_use]
+    pub fn trusted(&self) -> &[String] {
+        &self.trusted
+    }
+
     /// Loads the `fist` table of `fist.toml` through `roots`.
     ///
     /// # Errors
@@ -81,10 +155,11 @@ impl Fist {
     pub fn load(roots: &ContentRoots) -> Result<Self, ContentError> {
         let tables = load_kind::<FistDef>(roots, "fist")?;
         let def = tables.require(FIST_ID)?;
+        // The table's checks ran while it was read, and are the ones `new` makes.
         Ok(Self {
             curl: def.curl,
             thumb_curl: def.thumb_curl,
-            axis: Vec3::from(def.axis),
+            axis: def.axis,
             trusted: def.trusted.clone(),
         })
     }
@@ -291,7 +366,7 @@ pub(crate) fn lay_fists_for(
 pub(crate) fn lay_fists(model: &Model, nodes: &mut [Affine3A], fist: &Fist, playing: &[&str]) {
     if playing
         .iter()
-        .any(|clip| fist.trusted.iter().any(|trusted| trusted == clip))
+        .any(|clip| fist.trusted().iter().any(|trusted| trusted == clip))
     {
         return;
     }
@@ -302,7 +377,7 @@ pub(crate) fn lay_fists(model: &Model, nodes: &mut [Affine3A], fist: &Fist, play
 pub(super) fn lay_over(bones: &[ModelNode], posed: &mut [Affine3A], fist: &Fist) {
     // A loaded fist's axis is finite and not zero ([`Fist::load`]); the default only covers a
     // value built by hand.
-    let axis = fist.axis.normalize_or(Vec3::X);
+    let axis = fist.axis();
     let order = parents_first(bones);
     let under = under_hands(bones, &order);
     for index in order {
@@ -313,9 +388,9 @@ pub(super) fn lay_over(bones: &[ModelNode], posed: &mut [Affine3A], fist: &Fist)
         let parent = bone.parent.expect("a node under a hand has a parent");
         posed[index] = if under.finger {
             let curls = if under.thumb {
-                fist.thumb_curl
+                fist.thumb_curl()
             } else {
-                fist.curl
+                fist.curl()
             };
             let curl = curls[(under.depth - 1).min(curls.len() - 1)];
             let turn = Quat::from_axis_angle(axis, curl.to_radians());
