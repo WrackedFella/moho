@@ -21,7 +21,10 @@
 # When pr-review.yml ends a run without a verdict (the skill skipped or waited), it passes the
 # reason in GATE_NOTE, and the pending description says so instead of "Waiting for a review".
 #
-# `report` reads GH_REPO, GATE_NOTE, REVIEWERS (JSON array, default the three bots pr-review.yml posts
+# When the review finished but the forge refused to post it (GATE_POST_FAILED=true), the status is
+# `failure` and says so: the verdict exists only as a workflow artifact, and `pr-post` posts it.
+#
+# `report` reads GH_REPO, GATE_NOTE, GATE_POST_FAILED, REVIEWERS (JSON array, default the three bots pr-review.yml posts
 # with) and PR_REVIEW_ENABLED, and posts as GH_TOKEN (needs `statuses: write`).
 set -euo pipefail
 
@@ -50,6 +53,8 @@ decide() {
               and (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR")))] | length) > 0 then
             out("success"; "Approved by a person on \($short)")
         elif $f.draft then out("pending"; "Draft; review starts when it is ready")
+        elif $verdict == null and ($f.post_failed // false) then
+            out("failure"; "Review of \($short) not posted (forge error); the run keeps it as an artifact")
         elif $verdict == null and ($f.note // "") != "" then out("pending"; "No review of \($short): \($f.note[0:90])")
         elif $verdict == null then out("pending"; "Waiting for a review of \($short)")
         elif ($line | test("^Verdict: *approve\\b")) then out("success"; "Review approved \($short)")
@@ -66,10 +71,10 @@ gather() {
     files=$(gh api "repos/$GH_REPO/pulls/$pr/files" --paginate --jq '.[].filename' | jq -R . | jq -sc .)
     jq -n --argjson pull "$pull" --argjson reviews "$reviews" --argjson files "$files" \
         --argjson reviewers "${REVIEWERS:-$default_reviewers}" \
-        --arg enabled "${PR_REVIEW_ENABLED:-}" --arg note "${GATE_NOTE:-}" '{
+        --arg enabled "${PR_REVIEW_ENABLED:-}" --arg note "${GATE_NOTE:-}" --arg post_failed "${GATE_POST_FAILED:-}" '{
             state: $pull.state, draft: $pull.draft, head_sha: $pull.head.sha,
             enabled: ($enabled == "true"), labels: [$pull.labels[].name], body: ($pull.body // ""),
-            files: $files, reviewers: $reviewers, reviews: $reviews, note: $note}'
+            files: $files, reviewers: $reviewers, reviews: $reviews, note: $note, post_failed: ($post_failed == "true")}'
 }
 
 report() {
