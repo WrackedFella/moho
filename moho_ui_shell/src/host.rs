@@ -324,6 +324,20 @@ impl<G, A: Clone> UiShell<G, A> {
         self.route_at(input, pressed, repeat, Instant::now())
     }
 
+    /// Keeps `to_game` in step with an input the game may get: a press goes in when `game_now`,
+    /// a release always comes out. Returns whether the game gets this one: a press when
+    /// `game_now`, a release when `game_now` and its press went to the game.
+    fn follow_to_game(&mut self, input: Input, pressed: bool, game_now: bool) -> bool {
+        if pressed {
+            if game_now {
+                self.to_game.insert(input);
+            }
+            game_now
+        } else {
+            self.to_game.remove(&input) && game_now
+        }
+    }
+
     /// `route` for an input that happened at `at`, so a test can place two presses in time.
     fn route_at(&mut self, input: Input, pressed: bool, repeat: bool, at: Instant) -> Routing {
         let routing = self.console.on_key(input, pressed, repeat);
@@ -334,11 +348,7 @@ impl<G, A: Clone> UiShell<G, A> {
             return routing;
         }
         if !self.menu.is_open() {
-            if pressed {
-                self.to_game.insert(input);
-            } else {
-                self.to_game.remove(&input);
-            }
+            self.follow_to_game(input, pressed, true);
             return Routing::Game;
         }
         if input == Input::Mouse(MouseButton::Left) && pressed && !repeat {
@@ -373,17 +383,12 @@ impl<G, A: Clone> UiShell<G, A> {
         } else {
             self.menu.on_key(input, pressed, repeat);
         }
-        let to_game = if pressed {
-            let passed = !self.menu.takes(input);
-            if passed {
-                self.to_game.insert(input);
-            }
-            passed
+        let game_now = if pressed {
+            !self.menu.takes(input)
         } else {
-            let held = self.to_game.remove(&input);
-            held && self.menu.passes_unused()
+            self.menu.passes_unused()
         };
-        if to_game {
+        if self.follow_to_game(input, pressed, game_now) {
             Routing::Game
         } else {
             Routing::Menu
