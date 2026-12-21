@@ -1,11 +1,8 @@
 //! Loads the player's attribute sheet from the content roots.
 
-use std::path::PathBuf;
-
 use moho_core::content::{ContentError, ContentRoots, load_kind};
 use searchlight_rules::prelude::*;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 
 /// The id of the player's sheet in `player.toml`.
 pub const PLAYER_ID: &str = "player";
@@ -14,30 +11,54 @@ pub const PLAYER_ID: &str = "player";
 pub const CARRY_ID: &str = "carry";
 
 /// The `carry` table as the file spells it.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CarryTable {
     lower_ticks: u32,
     raise_ticks: u32,
 }
 
-/// Loads the table `id` of `player.toml` through `roots` as a `T`. The file holds tables of
-/// different types, so each is typed on its own.
-fn load_table<T: DeserializeOwned>(roots: &ContentRoots, id: &str) -> Result<T, ContentError> {
-    let tables = load_kind::<toml::Value>(roots, "player")?;
-    tables
-        .require(id)?
-        .clone()
-        .try_into()
-        .map_err(|error: toml::de::Error| ContentError::Invalid {
-            file: PathBuf::from("player.toml"),
-            id: id.to_owned(),
-            reason: error
-                .to_string()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" "),
-        })
+/// One table of `player.toml`. The file holds tables of different types, and a table with a
+/// tick-count key is the carry's; typing every table here lets `load_kind` name the file that
+/// holds a malformed one.
+#[derive(Clone)]
+enum PlayerFileTable {
+    Player(Box<PlayerDef>),
+    Carry(CarryTable),
+}
+
+impl<'de> Deserialize<'de> for PlayerFileTable {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = toml::Value::deserialize(deserializer)?;
+        let is_carry = value.as_table().is_some_and(|table| {
+            table.contains_key("lower_ticks") || table.contains_key("raise_ticks")
+        });
+        if is_carry {
+            value
+                .try_into()
+                .map(Self::Carry)
+                .map_err(serde::de::Error::custom)
+        } else {
+            value
+                .try_into()
+                .map(|player| Self::Player(Box::new(player)))
+                .map_err(serde::de::Error::custom)
+        }
+    }
+}
+
+/// The table `id` of `player.toml`, typed by [`PlayerFileTable`].
+fn load_table(roots: &ContentRoots, id: &str) -> Result<PlayerFileTable, ContentError> {
+    let tables = load_kind::<PlayerFileTable>(roots, "player")?;
+    tables.require(id).cloned()
+}
+
+/// The error for the table `id` having the other table's shape.
+fn wrong_shape(id: &str) -> ContentError {
+    ContentError::MissingId {
+        kind: "player".to_owned(),
+        id: id.to_owned(),
+    }
 }
 
 /// Loads the `player` table of `player.toml` through `roots`.
@@ -46,7 +67,10 @@ fn load_table<T: DeserializeOwned>(roots: &ContentRoots, id: &str) -> Result<T, 
 ///
 /// A [`ContentError`] naming the file and id when the table is missing or malformed.
 pub fn load(roots: &ContentRoots) -> Result<PlayerDef, ContentError> {
-    load_table(roots, PLAYER_ID)
+    match load_table(roots, PLAYER_ID)? {
+        PlayerFileTable::Player(player) => Ok(*player),
+        PlayerFileTable::Carry(_) => Err(wrong_shape(PLAYER_ID)),
+    }
 }
 
 /// Loads the `carry` table of `player.toml` through `roots`.
@@ -56,10 +80,13 @@ pub fn load(roots: &ContentRoots) -> Result<PlayerDef, ContentError> {
 /// A [`ContentError`] naming the file and `carry` when the table is missing or malformed: an
 /// unknown key is refused naming it, and a missing key names it too.
 pub fn load_carry(roots: &ContentRoots) -> Result<CarryTuning, ContentError> {
-    let CarryTable {
+    let PlayerFileTable::Carry(CarryTable {
         lower_ticks,
         raise_ticks,
-    } = load_table(roots, CARRY_ID)?;
+    }) = load_table(roots, CARRY_ID)?
+    else {
+        return Err(wrong_shape(CARRY_ID));
+    };
     Ok(CarryTuning {
         lower_ticks,
         raise_ticks,
