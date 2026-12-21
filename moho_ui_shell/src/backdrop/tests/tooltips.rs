@@ -1,6 +1,57 @@
 use super::*;
 
 #[test]
+fn a_tooltips_bars_paint_over_its_panel_as_track_then_fill_then_spans() {
+    use crate::tooltip::{BarPaint, Fill};
+
+    const TRACK: [u8; 4] = [11, 11, 11, 255];
+    const FILL: [u8; 4] = [22, 22, 22, 255];
+    const SPAN: [u8; 4] = [33, 33, 33, 255];
+    let size = [1280.0, 720.0];
+    let fill = |min, max, color| Fill {
+        rect: row(min, max),
+        color,
+    };
+    let tip = crate::tooltip::TooltipPaint {
+        panel: row([900.0, 300.0], [1100.0, 356.0]),
+        texts: Vec::new(),
+        bars: vec![BarPaint {
+            track: fill([960.0, 320.0], [1080.0, 328.0], TRACK),
+            fill: fill([960.0, 320.0], [1020.0, 328.0], FILL),
+            spans: vec![fill([1020.0, 320.0], [1032.0, 328.0], SPAN)],
+        }],
+    };
+
+    let (shapes, _) = shapes_of(screen(size[0], size[1]), |ctx| {
+        paint_screen(
+            ctx,
+            &Palette::default(),
+            &[],
+            &[],
+            &[],
+            std::slice::from_ref(&tip),
+            &[],
+        );
+    });
+
+    let panel = fills_of(&shapes, PaintRole::TooltipPanel.default_color());
+    let track = fills_of(&shapes, TRACK);
+    let filled = fills_of(&shapes, FILL);
+    let span = fills_of(&shapes, SPAN);
+    assert_eq!(panel.len(), 1, "{shapes:?}");
+    assert_eq!(track.len(), 1, "{shapes:?}");
+    assert_eq!(filled.len(), 1, "{shapes:?}");
+    assert_eq!(span.len(), 1, "{shapes:?}");
+    assert_eq!(track[0].1, egui_rect(tip.bars[0].track.rect));
+    assert_eq!(filled[0].1, egui_rect(tip.bars[0].fill.rect));
+    assert_eq!(span[0].1, egui_rect(tip.bars[0].spans[0].rect));
+    assert!(
+        panel[0].0 < track[0].0 && track[0].0 < filled[0].0 && filled[0].0 < span[0].0,
+        "the panel, then the track, the fill over it, then the span"
+    );
+}
+
+#[test]
 fn tooltip_texts_do_not_widen_the_menu_panel() {
     const TIP_FILL: [u8; 4] = [7, 8, 9, 255];
     let size = [1280.0, 720.0];
@@ -24,6 +75,7 @@ fn tooltip_texts_do_not_widen_the_menu_panel() {
             color: PaintRole::TooltipText.default_color(),
             clip: None,
         }],
+        bars: Vec::new(),
     };
     let mut palette = bar_palette();
     palette.set(PaintRole::TooltipPanel, TIP_FILL);
