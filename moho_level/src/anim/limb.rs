@@ -21,9 +21,21 @@ pub(crate) fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
     if length > 1e-12 { v / length } else { fallback }
 }
 
-/// Stub: the unit direction of `v`, or `None` for zero or non-finite `v`.
-pub(crate) fn direction(_v: Vec3) -> Option<Vec3> {
-    None
+/// The unit direction of `v`, or `None` for a zero or non-finite `v`.
+///
+/// Where [`unit`] works, the result is bit-identical to it. A finite non-zero `v` whose length
+/// underflows or overflows is rescaled by its largest component first, so any such `v` has a
+/// direction.
+pub(crate) fn direction(v: Vec3) -> Option<Vec3> {
+    if !v.is_finite() || v == Vec3::ZERO {
+        return None;
+    }
+    let length = v.length();
+    if length.is_finite() && length > 1e-12 {
+        return Some(v / length);
+    }
+    let scaled = v / v.abs().max_element();
+    Some(scaled / scaled.length())
 }
 
 /// Mark in `mask` the node `root` and every node below it. Parents precede children in walk

@@ -5,7 +5,7 @@ use glam::{Affine3A, Mat3A, Quat, Vec3};
 
 use crate::Model;
 use crate::anim::Pose;
-use crate::anim::limb::{LEG, at, mark_subtree, move_marked, reach, unit};
+use crate::anim::limb::{LEG, at, direction, mark_subtree, move_marked, reach, unit};
 
 /// One leg's node indices into [`Model::nodes`], resolved once by the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,7 +38,7 @@ pub struct Feet {
 pub struct FootTarget {
     /// Where the sole's origin should land, in metres in the model's frame.
     pub point: Vec3,
-    /// The surface's up in the model's frame; it need not be unit length.
+    /// The surface's up in the model's frame; any finite non-zero length.
     pub up: Vec3,
 }
 
@@ -128,7 +128,7 @@ fn plant_leg(
     let (ankle, sole) = (at(nodes, leg.foot), at(nodes, leg.sole));
     let dropped_foot = nodes[leg.foot];
     let sole_up = unit(Vec3::from(nodes[leg.sole].matrix3.y_axis), Vec3::Y);
-    let target_up = unit(target.up, Vec3::Y);
+    let target_up = direction(target.up).unwrap_or(Vec3::Y);
 
     let surface = surface_up(sole_up, target_up, weight);
     let goal = sole.lerp(target.point, weight);
