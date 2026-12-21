@@ -495,7 +495,8 @@ flowchart LR
     PL --> C["main pass into HDR target<br/>and surface attachments<br/>skybox, then geometry<br/>main_pass_ops"]
     C --> R["screen-space reflections<br/>trace, then composite<br/>skipped when Off (5.3)"]
     R --> MS["mirror surfaces<br/>over the main colour and depth (11)"]
-    MS --> H["luminance histogram compute<br/>skipped when auto-exposure or tone map is off"]
+    MS --> WA["scene copy, then water surfaces<br/>skipped when no water is visible (11)"]
+    WA --> H["luminance histogram compute<br/>skipped when auto-exposure or tone map is off"]
     H --> L["bloom chain<br/>prefilter, downsample, upsample<br/>skipped when Off"]
     L --> T["tone-map pass<br/>HDR target + bloom to swapchain"]
     T --> K["marker pass<br/>marker_pass_ops<br/>only when markers exist"]
@@ -808,18 +809,22 @@ turned toward the first eye.
 
 A game declares a flat rectangle the engine draws reflecting the scene
 ([ADR-0020](../../_todo/adr/0020-reflective-planes-are-an-engine-seam.md)).
-`moho_render_api::ReflectivePlane` holds a `ReflectiveKind` (`Mirror`), `origin`, unit `normal`
+`moho_render_api::ReflectivePlane` holds a `ReflectiveKind` (`Mirror` or `Water(WaterLook)`), `origin`, unit `normal`
 facing the viewer, unit `up` in the plane and `half_extents` (along `up x normal`, then `up`).
 The fields are private and read through accessors; `ReflectivePlane::new` is the only way to
 build one and refuses non-finite values, non-unit or skewed axes and non-positive
-extents (`ReflectivePlaneError`). A `ReflectivePlaneId` is the game-chosen key.
+extents, and a water kind whose `WaterLook` fails `WaterLook::validate` (`ReflectivePlaneError`).
+`WaterLook` carries the shallow and deep tints (linear RGB, 0 to 1), `clarity` and `shore_fade` (metres,
+positive), `ripple_strength` (0 to 1), `ripple_scale` (metres, positive) and `ripple_speed`; its
+`Default` is the shipped look. A `ReflectivePlaneId` is the game-chosen key.
 `moho_renderer::ReflectivePlanes` (reached via `Scene::reflective_planes_mut`) holds the live set
 in id order: `upsert`, `remove`. Planes persist until removed, and the game supplies no mesh for
 the surface. The engine applies no bias, so a game places a mirror slightly in front of its wall.
 
-Each frame `Renderer::submit_frame` picks the mirrors (`planar/select.rs`, `select_planes`): the
-camera must be in front of the plane and the rectangle not wholly outside one frustum side. The
-nearest `MAX_PLANAR_PASSES` (2) win. Quality Off selects none; the surface then shows the sky along
+Each frame `Renderer::submit_frame` picks the planes that get a planar pass (`planar/select.rs`,
+`select_planes`, `nearest_visible`): the camera must be in front of the plane and the rectangle not
+wholly outside one frustum side. The nearest `MAX_PLANAR_PASSES` (2) win, mirrors and water sharing
+the cap. Quality Off selects none; a visible mirror or water surface then shows the sky along
 the reflected view vector.
 
 Per selected mirror, `PlanarSystem` (`planar/mod.rs`) owns one slot: an `Rgba16Float` colour and a
@@ -840,6 +845,17 @@ a mirrored camera and a surface uniform.
 - Dynamic lights are culled once per frame against the main view and every selected planar view
   together (`lights.rs`), so a light visible only in a reflection is kept.
 
-Searchlight declares one mirror per `mirror_NN` level marker (`searchlight/src/arena.rs`; position,
-`rotation * Z` as normal, `width` and `height` extras) under the marker's index
+Water (`planar/water.rs`, `WaterSystem`) draws every visible water plane, at any mirror quality, after
+the mirror surfaces. When any is visible the pass first copies the HDR colour and the depth (a frame
+without water pays for no copy), then draws each plane as a quad over the colour, depth-tested
+against the copied depth without writing it, from `WaterSurfaceGpu` ([GPU ABI](../reference/gpu-abi.md))
+and `shaders/water_surface.wgsl`. The shader bends the bottom through moving ripples, absorbs light
+by the thickness of water behind the surface (rebuilt from the depth copy), mixes the planar
+reflection (or the sky when the plane got no pass) by Fresnel and fades in over `shore_fade`. There is
+one bind group per planar slot, rebuilt on resize or quality change. The game sets the ripple clock with
+`Renderer::set_ripple_clock`; the renderer wraps it so it stays precise over long sessions.
+
+Searchlight declares one mirror per `mirror_NN` level marker and one water surface per `water_NN`
+marker (`searchlight/src/arena.rs`; position,
+`rotation * Z` as normal, `width` and `height` extras; water takes `WaterLook::default()`) under the marker's index
 ([Searchlight architecture](../searchlight/architecture.md)).
