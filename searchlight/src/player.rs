@@ -247,6 +247,73 @@ raise_ticks = 6
     }
 
     #[test]
+    fn a_stray_tick_key_in_the_player_table_is_refused_while_the_carry_still_loads() {
+        let sheet = SHEET.replace(
+            "slowed_scale = 0.55",
+            "slowed_scale = 0.55\nraise_ticks = 3",
+        );
+        let (_dir, roots) = roots_with(Some(&format!("{sheet}{CARRY}")));
+
+        let error = load(&roots).expect_err("an unknown key in the player table is refused");
+        let carry = load_carry(&roots).expect("the carry table is valid");
+
+        assert!(error.to_string().contains("raise_ticks"), "{error}");
+        assert!(
+            matches!(error, ContentError::Invalid { ref id, .. } if id == PLAYER_ID),
+            "{error:?}"
+        );
+        assert_eq!(
+            carry,
+            CarryTuning {
+                lower_ticks: 4,
+                raise_ticks: 6
+            }
+        );
+    }
+
+    #[test]
+    fn a_carry_table_with_misspelt_keys_is_invalid_naming_the_id_and_key() {
+        let carry = "\n[carry]\nlower = 9\nraise = 15\n";
+        let (_dir, roots) = roots_with(Some(&format!("{SHEET}{carry}")));
+
+        let error = load_carry(&roots).expect_err("misspelt keys are refused");
+
+        let ContentError::Invalid { id, reason, .. } = &error else {
+            panic!("expected Invalid, got {error:?}");
+        };
+        assert_eq!(id, CARRY_ID);
+        assert!(
+            reason.contains("lower") || reason.contains("raise"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn a_table_with_the_other_tables_shape_is_invalid_not_missing() {
+        let swapped = "
+[player]
+lower_ticks = 4
+raise_ticks = 6
+
+[carry]
+strength = 8.0
+";
+        let (_dir, roots) = roots_with(Some(swapped));
+
+        let player = load(&roots).expect_err("a carry-shaped player table is refused");
+        let carry = load_carry(&roots).expect_err("a player-shaped carry table is refused");
+
+        assert!(
+            matches!(player, ContentError::Invalid { ref id, .. } if id == PLAYER_ID),
+            "{player:?}"
+        );
+        assert!(
+            matches!(carry, ContentError::Invalid { ref id, .. } if id == CARRY_ID),
+            "{carry:?}"
+        );
+    }
+
+    #[test]
     fn the_shipped_backpack_adds_to_carry_capacity() {
         let roots = ContentRoots::base(&content_root()).expect("the shipped content folder");
         let items = load_kind::<ItemDef>(&roots, "items").expect("the shipped items load");

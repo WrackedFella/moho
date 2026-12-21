@@ -645,6 +645,81 @@ mod tests {
     }
 
     #[test]
+    fn load_id_returns_the_requested_table() {
+        let (_dir, roots) =
+            base_with("[alpha]\ncount = 1\nname = \"a\"\n\n[beta]\ncount = 2\nname = \"b\"\n");
+
+        let beta = load_id::<Thing>(&roots, "weapons", "beta").unwrap();
+
+        assert_eq!(
+            beta,
+            Thing {
+                count: 2,
+                name: "b".into()
+            }
+        );
+    }
+
+    #[test]
+    fn load_id_ignores_a_sibling_table_that_would_not_type() {
+        let (_dir, roots) =
+            base_with("[alpha]\nunrelated = true\n\n[beta]\ncount = 2\nname = \"b\"\n");
+
+        let beta = load_id::<Thing>(&roots, "weapons", "beta").unwrap();
+
+        assert_eq!(beta.count, 2);
+    }
+
+    #[test]
+    fn load_id_takes_the_last_root_that_defines_the_id() {
+        let (_base, roots) = base_with(&thing(30, "base"));
+        let mods = tempfile::tempdir().unwrap();
+        write_mod(mods.path(), "a", &thing(10, "a"));
+        write_mod(mods.path(), "b", &thing(50, "b"));
+        std::fs::create_dir(mods.path().join("c")).unwrap();
+        let roots = roots
+            .with_mods(mods.path(), &names(&["a", "b", "c"]))
+            .unwrap();
+
+        let thing = load_id::<Thing>(&roots, "weapons", "thing").unwrap();
+
+        assert_eq!(
+            thing,
+            Thing {
+                count: 50,
+                name: "b".into()
+            }
+        );
+    }
+
+    #[test]
+    fn load_id_refuses_a_malformed_table_naming_file_and_id() {
+        let (dir, roots) = base_with("[thing]\nname = \"x\"\n");
+
+        let error = load_id::<Thing>(&roots, "weapons", "thing").unwrap_err();
+
+        let ContentError::Invalid { file, id, reason } = &error else {
+            panic!("expected Invalid, got {error:?}");
+        };
+        assert_eq!(file, &dir.path().join("weapons.toml"));
+        assert_eq!(id, "thing");
+        assert!(reason.contains("count"), "{reason}");
+    }
+
+    #[test]
+    fn load_id_for_an_absent_id_is_missing_by_kind_and_id() {
+        let (_dir, roots) = base_with(&thing(30, "base"));
+
+        let error = load_id::<Thing>(&roots, "weapons", "other").unwrap_err();
+
+        let ContentError::MissingId { kind, id } = &error else {
+            panic!("expected MissingId, got {error:?}");
+        };
+        assert_eq!(kind, "weapons");
+        assert_eq!(id, "other");
+    }
+
+    #[test]
     fn a_mod_adds_new_ids_beside_base_ones() {
         let (_base, roots) = base_with(&thing(30, "base"));
         let mods = tempfile::tempdir().unwrap();
