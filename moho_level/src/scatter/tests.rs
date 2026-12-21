@@ -259,16 +259,114 @@ fn place_all_merges_every_cell_per_rule_and_piece() {
     let field = field(&fixture, &rules, 7);
 
     let all = field.place_all();
-    let per_cell: usize = field
+    let per_cell: Vec<ScatterInstance> = field
         .cells()
-        .map(|cell| count(&field.place_cell(cell)))
-        .sum();
+        .flat_map(|cell| instances(&field.place_cell(cell)))
+        .collect();
 
     assert_eq!(all.len(), 1, "one set for the one rule and piece");
     assert_eq!(all[0].rule, "meadow");
     assert_eq!(all[0].piece, 0);
-    assert_eq!(all[0].instances.len(), per_cell);
-    assert!(per_cell > 0);
+    assert!(!per_cell.is_empty());
+    assert_eq!(all[0].instances.len(), per_cell.len());
+    for piece in &per_cell {
+        assert!(
+            all[0].instances.contains(piece),
+            "{piece:?} missing from place_all"
+        );
+    }
+    for piece in &all[0].instances {
+        assert!(per_cell.contains(piece), "{piece:?} missing from the cells");
+    }
+}
+
+#[test]
+fn low_density_rounds_stochastically_instead_of_flooring() {
+    let fixture = Fixture::new();
+    let rules = meadow(0.001);
+    let seeds = 4000_u64;
+
+    let total: usize = (0..seeds)
+        .map(|seed| count(&field(&fixture, &rules, seed).place_all()))
+        .sum();
+
+    let mean = total as f32 / seeds as f32;
+    let expected = 0.001 * 20.0 * 20.0;
+    assert!(
+        (mean - expected).abs() < 0.05,
+        "mean count {mean}, expected {expected}"
+    );
+}
+
+#[test]
+fn a_sloped_quad_gets_pieces_on_its_plane_at_density_times_3d_area() {
+    let tilt = 30.0_f32.to_radians();
+    let (rise, run) = (20.0 * tilt.sin(), 20.0 * tilt.cos());
+    let quad = mesh_of(
+        vec![
+            [3.0, 0.0, 5.0],
+            [23.0, 0.0, 5.0],
+            [23.0, rise, 5.0 + run],
+            [3.0, rise, 5.0 + run],
+        ],
+        vec![0, 2, 1, 0, 3, 2],
+    );
+    let rules = meadow(4.0);
+    let surfaces = vec![ScatterSurface {
+        key: 1,
+        mesh: &quad,
+        material: "grass",
+    }];
+
+    let placed = instances(&ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all());
+
+    let expected = 4.0 * 20.0 * 20.0;
+    assert!(
+        (placed.len() as f32 - expected).abs() <= expected * 0.10,
+        "placed {}, expected {expected} +/- 10%",
+        placed.len()
+    );
+    for piece in &placed {
+        let on_plane = (piece.position.z - 5.0) * tilt.tan();
+        assert!(
+            (piece.position.y - on_plane).abs() < 1e-4,
+            "piece at {} is off the sloped plane (y should be {on_plane})",
+            piece.position
+        );
+    }
+}
+
+#[test]
+fn pieces_spread_evenly_over_the_quad() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+    let placed = instances(&field(&fixture, &rules, 7).place_all());
+
+    let mut quarters = [0_usize; 4];
+    for piece in &placed {
+        let index = usize::from(piece.position.x >= 2.0) + 2 * usize::from(piece.position.z >= 2.0);
+        quarters[index] += 1;
+    }
+
+    for (index, &in_quarter) in quarters.iter().enumerate() {
+        let share = in_quarter as f32 / placed.len() as f32;
+        assert!(
+            (share - 0.25).abs() <= 0.05,
+            "quarter {index} holds {share} of the pieces: {quarters:?}"
+        );
+    }
+}
+
+#[test]
+fn a_density_scale_of_zero_negative_or_nan_places_nothing() {
+    let fixture = Fixture::new();
+    let rules = meadow(4.0);
+
+    for scale in [0.0, -1.0, f32::NAN] {
+        let field = field_with_scale(&fixture, &rules, 7, scale);
+
+        assert!(field.place_all().is_empty(), "scale {scale} placed pieces");
+    }
 }
 
 #[test]
@@ -388,7 +486,15 @@ fn a_none_rule_beside_gameplay_rules_is_placed_and_the_others_listed_in_order() 
         rule_text("alpha_loose", "stone", 4.0, Some("loose"))
     ));
 
-    let field = field(&fixture, &rules, 7);
+    let unsorted = vec![
+        ("zeta_solid", rules.get("zeta_solid").expect("zeta_solid")),
+        ("meadow", rules.get("meadow").expect("meadow")),
+        (
+            "alpha_loose",
+            rules.get("alpha_loose").expect("alpha_loose"),
+        ),
+    ];
+    let field = ScatterField::new(fixture.surfaces(), unsorted, 7, 1.0);
 
     let placed = field.place_all();
     assert_eq!(placed.len(), 1);
@@ -422,40 +528,62 @@ fn degenerate_and_vertical_triangles_place_nothing() {
         vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 10.0, 0.087]],
         vec![0, 1, 2],
     );
+    let two_degrees_off_vertical = mesh_of(
+        vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 9.9939, 0.349]],
+        vec![0, 1, 2],
+    );
     let good = flat_quad(Vec3::new(0.0, 0.0, 0.0), 10.0, 10.0);
     let rules = rules(&format!(
         "{}{}",
         rule_text("meadow", "grass", 4.0, None),
         rule_text("turf", "turf", 4.0, None)
     ));
-    let bad = [zero_area, not_finite, infinite, wall, nearly_vertical];
-    let mut surfaces: Vec<_> = bad
-        .iter()
-        .enumerate()
-        .map(|(key, mesh)| ScatterSurface {
-            key: key as u32,
-            mesh,
-            material: "grass",
-        })
-        .collect();
-    surfaces.push(ScatterSurface {
-        key: 99,
-        mesh: &good,
-        material: "turf",
-    });
+    let bad = [
+        ("zero area", zero_area),
+        ("NaN vertex", not_finite),
+        ("infinite vertex", infinite),
+        ("vertical wall", wall),
+        ("half a degree off vertical", nearly_vertical),
+    ];
 
-    let placed = ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all();
+    for (name, mesh) in &bad {
+        let surfaces = vec![
+            ScatterSurface {
+                key: 1,
+                mesh,
+                material: "grass",
+            },
+            ScatterSurface {
+                key: 99,
+                mesh: &good,
+                material: "turf",
+            },
+        ];
 
+        let placed = ScatterField::new(surfaces, rules.iter(), 7, 1.0).place_all();
+
+        assert!(
+            placed
+                .iter()
+                .all(|set| set.rule != "meadow" || set.instances.is_empty()),
+            "{name} placed pieces"
+        );
+        let turf = placed.iter().find(|set| set.rule == "turf");
+        assert!(
+            turf.is_some_and(|set| !set.instances.is_empty()),
+            "{name} stopped a good neighbour's pieces"
+        );
+    }
+
+    let steep = vec![ScatterSurface {
+        key: 1,
+        mesh: &two_degrees_off_vertical,
+        material: "grass",
+    }];
+    let placed = ScatterField::new(steep, rules.iter(), 7, 1.0).place_all();
     assert!(
-        placed
-            .iter()
-            .all(|set| set.rule != "meadow" || set.instances.is_empty()),
-        "degenerate input placed pieces"
-    );
-    let turf = placed.iter().find(|set| set.rule == "turf").expect("turf");
-    assert!(
-        !turf.instances.is_empty(),
-        "a bad neighbour stopped good triangles"
+        count(&placed) > 0,
+        "a triangle two degrees off vertical must place pieces"
     );
 }
 
@@ -482,6 +610,22 @@ fn cell_bounds_cover_the_cells_pieces_and_are_none_elsewhere() {
     let rules = meadow(4.0);
     let field = field(&fixture, &rules, 7);
 
+    let (min, max) = field
+        .cell_bounds(CellCoord { x: 0, z: 0 })
+        .expect("cell (0, 0) holds grass");
+    assert!(
+        (min - Vec3::new(0.0, 0.0, 0.0)).length() < 1e-4,
+        "min {min}"
+    );
+    assert!(
+        (max - Vec3::new(12.0, 0.0, 12.0)).length() < 1e-4,
+        "max {max}"
+    );
+    assert_eq!(
+        field.cell_bounds(CellCoord { x: 1, z: 0 }),
+        None,
+        "a cell holding only stone has no bounds"
+    );
     for cell in field.cells() {
         let (min, max) = field.cell_bounds(cell).expect("cell has surfaces");
         for piece in instances(&field.place_cell(cell)) {

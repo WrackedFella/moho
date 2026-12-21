@@ -131,6 +131,8 @@ pub struct PieceSet {
 /// ```
 /// fn needs_serialize<T: serde::Serialize>() {}
 /// needs_serialize::<String>();
+/// let _ = std::any::type_name::<moho_level::PieceSet>();
+/// let _ = std::any::type_name::<moho_level::ScatterInstance>();
 /// ```
 ///
 /// ```compile_fail
