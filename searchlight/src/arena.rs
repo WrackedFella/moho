@@ -597,6 +597,15 @@ mod tests {
     }
 
     #[test]
+    fn the_nav_agent_is_as_tall_as_the_hull() {
+        let hull = crate::tuning::SHIPPED_BODY.standing.hull.length;
+
+        let profile = nav_profile();
+
+        assert!((profile.height - hull).abs() < 1e-6, "{profile:?}");
+    }
+
+    #[test]
     fn the_shipped_arena_navmesh_joins_every_spawn_and_waypoint() {
         let (level, markers) = load(&shipped_arena()).expect("the shipped arena loads");
         let arena = Arena::from_level(&level, &markers).expect("the shipped arena builds");

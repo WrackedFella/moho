@@ -44,6 +44,12 @@ pub(crate) fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
     centre - Vec3::Y * (body.standing.hull.length / 2.0)
 }
 
+/// The world point `state`'s character stands on: its hull centre less the engine's
+/// centre-above-feet for the stance it is in (skin included).
+pub(crate) fn feet_of(body: &CharacterBody, state: &CharacterState) -> Vec3 {
+    state.position - Vec3::Y * (body.standing.hull.length / 2.0)
+}
+
 /// The engine's stance for the stance the rules want.
 pub(super) fn engine_stance(stance: Posture) -> moho_physics::Stance {
     match stance {

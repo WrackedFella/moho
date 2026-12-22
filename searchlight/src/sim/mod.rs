@@ -62,8 +62,8 @@ pub use self::spawn::{SpawnError, Start};
 pub use self::stance::STAND_HEIGHT;
 #[cfg(test)]
 use self::stance::engine_stance;
-pub(crate) use self::stance::standing_floor;
 use self::stance::{StanceInput, posture, standing_centre};
+pub(crate) use self::stance::{feet_of, standing_floor};
 use self::weapon::{Handling, Weapon, weapon_defs};
 #[cfg(test)]
 use crate::brain::{Brain, flat_distance};
@@ -684,3 +684,6 @@ mod leader_lift_tests;
 
 #[cfg(test)]
 mod enemy_body_tests;
+
+#[cfg(test)]
+mod feet_tests;

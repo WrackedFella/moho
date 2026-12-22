@@ -8929,3 +8929,96 @@ fn restarting_while_crouched_draws_the_first_person_body_again() {
         "the restarted standing player's body is drawn"
     );
 }
+
+/// How far the drawn feet may be from the floor at y = 0, in metres: the engine's measured rest
+/// gap is within 0.26 to 0.38 mm of the skin.
+const FEET_TOLERANCE: f32 = 5e-4;
+
+/// Ticks `game` pressing `press` on the first tick and nothing after, `ticks` in all.
+fn press_and_wait(
+    game: &mut SearchlightGame,
+    clock: &mut GameClock,
+    press: &SearchlightCommand,
+    ticks: usize,
+) {
+    for tick in 0..ticks {
+        let command = if tick == 0 {
+            press.clone()
+        } else {
+            SearchlightCommand::default()
+        };
+        tick_with(game, clock, &command);
+    }
+}
+
+#[test]
+fn the_drawn_feet_are_on_the_floor_in_every_stance() {
+    let (mut game, _) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    let crouch = SearchlightCommand {
+        crouch: true,
+        ..SearchlightCommand::default()
+    };
+    let prone = SearchlightCommand {
+        prone: true,
+        ..SearchlightCommand::default()
+    };
+    let mut drawn = vec![(moho_physics::Stance::Stand, game.frame_view(1.0).1.feet)];
+
+    press_and_wait(&mut game, &mut clock, &crouch, 60);
+    drawn.push((game.sim().player().stance, game.frame_view(1.0).1.feet));
+    press_and_wait(&mut game, &mut clock, &prone, 120);
+    drawn.push((game.sim().player().stance, game.frame_view(1.0).1.feet));
+
+    let stances = [
+        moho_physics::Stance::Stand,
+        moho_physics::Stance::Crouch,
+        moho_physics::Stance::Prone,
+    ];
+    for ((stance, feet), wanted) in drawn.into_iter().zip(stances) {
+        assert_eq!(stance, wanted, "the player never came to rest");
+        assert!(
+            feet.y.abs() < FEET_TOLERANCE,
+            "{stance:?}: the drawn feet are {} m off the floor",
+            feet.y
+        );
+    }
+}
+
+#[test]
+fn the_drawn_feet_stay_on_the_floor_between_ticks_through_a_stance_change() {
+    let (mut game, _) = held_game_on_shipped_legs();
+    let mut clock = GameClock::new(0.0, 1.0, 1.0);
+    settle(&mut game, &mut clock);
+    let crouch = SearchlightCommand {
+        crouch: true,
+        ..SearchlightCommand::default()
+    };
+    let prone = SearchlightCommand {
+        prone: true,
+        ..SearchlightCommand::default()
+    };
+
+    for (leg, press, ticks) in [("crouch", &crouch, 30), ("prone", &prone, 70)] {
+        for tick in 0..ticks {
+            let command = if tick == 0 {
+                press.clone()
+            } else {
+                SearchlightCommand::default()
+            };
+            tick_with(&mut game, &mut clock, &command);
+
+            for alpha in [0.0, 0.5, 1.0] {
+                let feet = game.frame_view(alpha).1.feet;
+                assert!(
+                    feet.y.abs() < FEET_TOLERANCE,
+                    "{leg} leg, tick {tick}, alpha {alpha}: the drawn feet are {} m off the floor",
+                    feet.y
+                );
+            }
+        }
+    }
+
+    assert_eq!(game.sim().player().stance, moho_physics::Stance::Prone);
+}
