@@ -5,7 +5,7 @@ use glam::{Affine3A, Mat3A, Quat, Vec3};
 
 use crate::Model;
 use crate::anim::Pose;
-use crate::anim::limb::{LEG, at, mark_subtree, move_marked, reach, unit};
+use crate::anim::limb::{LEG, at, direction, mark_subtree, move_marked, reach, unit};
 
 /// One leg's node indices into [`Model::nodes`], resolved once by the game.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,7 +38,7 @@ pub struct Feet {
 pub struct FootTarget {
     /// Where the sole's origin should land, in metres in the model's frame.
     pub point: Vec3,
-    /// The surface's up in the model's frame; it need not be unit length.
+    /// The surface's up in the model's frame; any finite non-zero length.
     pub up: Vec3,
 }
 
@@ -128,7 +128,7 @@ fn plant_leg(
     let (ankle, sole) = (at(nodes, leg.foot), at(nodes, leg.sole));
     let dropped_foot = nodes[leg.foot];
     let sole_up = unit(Vec3::from(nodes[leg.sole].matrix3.y_axis), Vec3::Y);
-    let target_up = unit(target.up, Vec3::Y);
+    let target_up = direction(target.up).unwrap_or(Vec3::Y);
 
     let surface = surface_up(sole_up, target_up, weight);
     let goal = sole.lerp(target.point, weight);
@@ -343,6 +343,45 @@ mod tests {
             prop_assert!(dropped >= -1e-6, "the pelvis rose by {}", -dropped);
             prop_assert!(dropped <= weight * 0.3 + 1e-4, "dropped {dropped} at weight {weight}");
         }
+    }
+
+    #[test]
+    fn any_finite_non_zero_up_orients_the_sole_along_it() {
+        let (model, clip) = rig();
+        let slope = 20_f32.to_radians();
+        let normal = Vec3::new(0.0, slope.cos(), slope.sin());
+
+        for scale in [1.0_f32, 1e-13, 1e-30, 1e30] {
+            let target = FootTarget {
+                point: origin(&clip, LEFT.sole),
+                up: normal * scale,
+            };
+
+            let planted = plant(&model, clip.clone(), &feet(), [Some(target), None], 1.0);
+
+            let sole_up = Vec3::from(planted.nodes()[LEFT.sole].matrix3.y_axis);
+            assert!(
+                sole_up.abs_diff_eq(normal, 1e-6),
+                "scale {scale}: sole up {sole_up} != {normal}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_zero_up_falls_back_to_plus_y_at_full_weight() {
+        let (model, clip) = rig();
+        let target = FootTarget {
+            point: origin(&clip, LEFT.sole),
+            up: Vec3::ZERO,
+        };
+
+        let planted = plant(&model, clip, &feet(), [Some(target), None], 1.0);
+
+        let sole_up = Vec3::from(planted.nodes()[LEFT.sole].matrix3.y_axis);
+        assert!(
+            sole_up.abs_diff_eq(Vec3::Y, 1e-6),
+            "sole up {sole_up} != +Y"
+        );
     }
 
     /// Two legs whose thigh and calf are both 0.4031 m, so the reach has no inner bound.

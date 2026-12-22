@@ -2,13 +2,13 @@
 
 use super::MirrorQuality;
 use glam::{Mat4, Vec3, Vec4};
-use moho_render_api::{ReflectiveKind, ReflectivePlane};
+use moho_render_api::ReflectivePlane;
 
 /// The most planar passes a frame draws.
 pub(crate) const MAX_PLANAR_PASSES: usize = 2;
 
-/// Indices into `planes` of the mirrors to draw a planar pass for, nearest `origin` to `eye`
-/// first, at most [`MAX_PLANAR_PASSES`].
+/// Indices into `planes` of the mirrors and water to draw a planar pass for, nearest `origin`
+/// to `eye` first, at most [`MAX_PLANAR_PASSES`] between them.
 ///
 /// A plane qualifies when the camera is in front of it (`dot(normal, eye - origin) > 0`)
 /// and its rectangle is not wholly outside the frustum `view_proj` describes (all four
@@ -22,12 +22,18 @@ pub(crate) fn select_planes(
     if quality == MirrorQuality::Off {
         return Vec::new();
     }
-    let mut candidates: Vec<(f32, usize)> = planes
-        .iter()
-        .enumerate()
-        .filter(|(_, plane)| matches!(plane.kind(), ReflectiveKind::Mirror))
-        .filter(|(_, plane)| plane.normal().dot(eye - plane.origin()) > 0.0)
-        .filter(|(_, plane)| !outside_frustum(&plane.corners(), view_proj))
+    nearest_visible(planes, eye, view_proj, |_| true)
+}
+
+/// Like [`select_planes`] at any quality, for the planes `keep` accepts only.
+pub(crate) fn nearest_visible(
+    planes: &[ReflectivePlane],
+    eye: Vec3,
+    view_proj: Mat4,
+    keep: impl Fn(&ReflectivePlane) -> bool,
+) -> Vec<usize> {
+    let mut candidates: Vec<(f32, usize)> = visible_planes(planes, eye, view_proj)
+        .filter(|(_, plane)| keep(plane))
         .map(|(index, plane)| (plane.origin().distance_squared(eye), index))
         .collect();
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -36,6 +42,20 @@ pub(crate) fn select_planes(
         .take(MAX_PLANAR_PASSES)
         .map(|(_, index)| index)
         .collect()
+}
+
+/// The planes, with their indices, the camera is in front of and whose rectangle is not
+/// wholly outside the frustum, in `planes` order.
+pub(crate) fn visible_planes(
+    planes: &[ReflectivePlane],
+    eye: Vec3,
+    view_proj: Mat4,
+) -> impl Iterator<Item = (usize, &ReflectivePlane)> {
+    planes
+        .iter()
+        .enumerate()
+        .filter(move |(_, plane)| plane.normal().dot(eye - plane.origin()) > 0.0)
+        .filter(move |(_, plane)| !outside_frustum(&plane.corners(), view_proj))
 }
 
 /// Whether every one of `corners` is outside the same side of the reversed-Z frustum
@@ -58,7 +78,7 @@ fn outside_frustum(corners: &[Vec3; 4], view_proj: Mat4) -> bool {
 mod tests {
     use super::*;
     use glam::camera::rh::view::look_at_mat4;
-    use moho_render_api::{Lens, ReflectiveKind};
+    use moho_render_api::{Lens, ReflectiveKind, WaterLook};
 
     const EYE: Vec3 = Vec3::new(0.0, 1.7, 0.0);
 
@@ -260,6 +280,106 @@ mod tests {
 
         assert_eq!(full, vec![0, 1]);
         assert_eq!(half, vec![0, 1]);
+        assert!(off.is_empty(), "{off:?}");
+    }
+
+    /// A water plane `distance` metres ahead of the camera, facing it like a wall.
+    fn water_wall(distance: f32) -> ReflectivePlane {
+        ReflectivePlane::new(
+            ReflectiveKind::Water(WaterLook::default()),
+            Vec3::new(0.0, 1.7, -distance),
+            Vec3::Z,
+            Vec3::Y,
+            [1.0, 1.0],
+        )
+        .expect("a valid test plane")
+    }
+
+    /// A pool-like water plane lying flat at height `y`, `distance` metres ahead.
+    fn pool(y: f32, distance: f32) -> ReflectivePlane {
+        ReflectivePlane::new(
+            ReflectiveKind::Water(WaterLook::default()),
+            Vec3::new(0.0, y, -distance),
+            Vec3::Y,
+            Vec3::NEG_Z,
+            [3.0, 2.0],
+        )
+        .expect("a valid test plane")
+    }
+
+    #[test]
+    fn a_visible_water_plane_is_selected() {
+        let planes = [water_wall(10.0)];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(selected, vec![0], "water gets a planar pass like a mirror");
+    }
+
+    #[test]
+    fn water_below_the_eye_is_selected_and_water_above_it_is_not() {
+        let planes = [pool(3.0, 8.0), pool(0.9, 8.0)];
+
+        let selected = select(&planes, MirrorQuality::Half);
+
+        assert_eq!(
+            selected,
+            vec![1],
+            "the surface above the eye faces away from it"
+        );
+    }
+
+    #[test]
+    fn a_water_plane_facing_away_or_outside_the_view_is_not_selected() {
+        let away = ReflectivePlane::new(
+            ReflectiveKind::Water(WaterLook::default()),
+            Vec3::new(0.0, 1.7, -10.0),
+            Vec3::NEG_Z,
+            Vec3::Y,
+            [1.0, 1.0],
+        )
+        .expect("a valid test plane");
+        let off_to_the_side = ReflectivePlane::new(
+            ReflectiveKind::Water(WaterLook::default()),
+            Vec3::new(500.0, 1.7, -10.0),
+            Vec3::Z,
+            Vec3::Y,
+            [1.0, 1.0],
+        )
+        .expect("a valid test plane");
+
+        let selected = select(&[away, off_to_the_side], MirrorQuality::Full);
+
+        assert!(selected.is_empty(), "{selected:?}");
+    }
+
+    #[test]
+    fn mirrors_and_water_share_the_cap_nearest_first() {
+        let planes = [
+            facing_camera(0.0, 30.0),
+            water_wall(10.0),
+            facing_camera(0.0, 20.0),
+            water_wall(40.0),
+        ];
+
+        let selected = select(&planes, MirrorQuality::Full);
+
+        assert_eq!(MAX_PLANAR_PASSES, 2);
+        assert_eq!(
+            selected,
+            vec![1, 2],
+            "the 10 m water, then the 20 m mirror; the cap is shared"
+        );
+    }
+
+    #[test]
+    fn quality_off_selects_no_water() {
+        let planes = [water_wall(10.0), facing_camera(0.0, 12.0), pool(0.9, 8.0)];
+
+        let full = select(&planes, MirrorQuality::Full);
+        let off = select(&planes, MirrorQuality::Off);
+
+        assert_eq!(full.len(), 2, "{full:?}");
         assert!(off.is_empty(), "{off:?}");
     }
 }

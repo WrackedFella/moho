@@ -75,6 +75,38 @@ fn ssr_composite_shader_parses_and_validates() {
 }
 
 #[test]
+fn water_surface_shader_parses_and_validates() {
+    let file = read_shader("water_surface.wgsl");
+    let source = moho_renderer::pipeline::water_surface_shader_source();
+
+    let module = validate("water surface shader", &source, Capabilities::empty());
+
+    assert!(
+        source.contains(file.trim()),
+        "the pipeline source embeds water_surface.wgsl unchanged"
+    );
+    let entry_points: Vec<&str> = module
+        .entry_points
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(entry_points, ["vs_main", "fs_main"]);
+    let span = module
+        .types
+        .iter()
+        .find(|(_, t)| t.name.as_deref() == Some("WaterSurface"))
+        .map(|(_, t)| match &t.inner {
+            naga::TypeInner::Struct { span, .. } => *span,
+            other => panic!("WaterSurface is {other:?}"),
+        })
+        .expect("the shader declares WaterSurface");
+    assert_eq!(
+        span, 112,
+        "WaterSurface matches WaterSurfaceGpu's 112 bytes"
+    );
+}
+
+#[test]
 fn skybox_shader_source_parses_and_validates() {
     let source = moho_renderer::pipeline::skybox_shader_source();
 

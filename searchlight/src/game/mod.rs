@@ -358,7 +358,7 @@ impl SearchlightGame {
 
     /// Like [`Self::with_arena`], with `material_names` (one per mesh) choosing each mesh's
     /// paint: meshes named `floor` draw glossy. `mirrors` are declared to the scene, the `i`th
-    /// under plane id `i`.
+    /// under plane id `i`, and `water` under the ids after the mirrors.
     #[must_use]
     pub fn with_named_arena(
         mut self,
@@ -366,10 +366,11 @@ impl SearchlightGame {
         material_names: &[Option<String>],
         dummy_spawns: &[Vec3],
         mirrors: &[ReflectivePlane],
+        water: &[ReflectivePlane],
     ) -> Self {
         self.stage.body = *self.mode.sim().character_body();
         self.stage
-            .add_named_arena(meshes, material_names, dummy_spawns, mirrors);
+            .add_named_arena(meshes, material_names, dummy_spawns, mirrors, water);
         self
     }
 
@@ -768,6 +769,10 @@ impl Game for SearchlightGame {
             .and_then(|pose| self.stage.drawn_muzzle(pose));
         self.stage.show_tracers(alpha, muzzle);
         self.stage.scene.effects_mut().advance(ctx.frame_dt);
+        self.stage
+            .scene
+            .reflective_planes_mut()
+            .advance(ctx.frame_dt);
         if let Some(renderer) = ctx.renderer() {
             let sim = self.mode.sim();
             let fov = self.play_fov_degrees();

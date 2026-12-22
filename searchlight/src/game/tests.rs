@@ -939,6 +939,7 @@ fn the_shipped_arena_mirror_reaches_the_renderer() {
         &arena.material_names,
         &arena.dummy_spawns,
         &arena.mirrors,
+        &[],
     );
     let mut renderer = SettingsRenderer::default();
 
@@ -964,7 +965,7 @@ fn several_arena_mirrors_reach_the_renderer_in_arena_order() {
         .expect("a valid mirror")
     };
     let mirrors = [mirror_at(3.5), mirror_at(-3.5), mirror_at(0.0)];
-    let mut game = game().with_named_arena(Vec::new(), &[], &[], &mirrors);
+    let mut game = game().with_named_arena(Vec::new(), &[], &[], &mirrors, &[]);
     let mut renderer = SettingsRenderer::default();
 
     draw_frame(&mut game, &mut renderer);
@@ -978,7 +979,7 @@ fn several_arena_mirrors_reach_the_renderer_in_arena_order() {
 
 #[test]
 fn an_arena_without_mirrors_declares_no_planes() {
-    let mut game = game().with_named_arena(Vec::new(), &[], &[], &[]);
+    let mut game = game().with_named_arena(Vec::new(), &[], &[], &[], &[]);
     let mut renderer = SettingsRenderer::default();
 
     draw_frame(&mut game, &mut renderer);
@@ -987,6 +988,94 @@ fn an_arena_without_mirrors_declares_no_planes() {
         renderer.planes.last(),
         Some(&Vec::new()),
         "a frame was drawn and it carried no planes"
+    );
+}
+
+fn pool_at(x: f32) -> ReflectivePlane {
+    ReflectivePlane::new(
+        moho_render_api::ReflectiveKind::Water(moho_render_api::WaterLook::default()),
+        Vec3::new(x, 0.9, -15.0),
+        Vec3::Y,
+        Vec3::NEG_Z,
+        [3.0, 2.0],
+    )
+    .expect("a valid pool")
+}
+
+#[test]
+fn the_arena_water_is_declared_to_the_scene() {
+    let mirror = ReflectivePlane::new(
+        moho_render_api::ReflectiveKind::Mirror,
+        Vec3::new(3.5, 2.0, 11.74),
+        Vec3::NEG_Z,
+        Vec3::Y,
+        [2.5, 1.5],
+    )
+    .expect("a valid mirror");
+    let water = [pool_at(-11.0), pool_at(11.0)];
+    let mut game = game().with_named_arena(Vec::new(), &[], &[], &[mirror], &water);
+    let mut renderer = SettingsRenderer::default();
+
+    draw_frame(&mut game, &mut renderer);
+
+    assert_eq!(
+        renderer.planes.last(),
+        Some(&vec![mirror, water[0], water[1]]),
+        "the mirror under id 0, then the water under the ids after it, in arena order"
+    );
+}
+
+#[test]
+fn an_arena_without_water_declares_only_its_mirrors() {
+    let mut game = game().with_named_arena(Vec::new(), &[], &[], &[], &[]);
+    let mut renderer = SettingsRenderer::default();
+
+    draw_frame(&mut game, &mut renderer);
+
+    assert_eq!(renderer.planes.last(), Some(&Vec::new()));
+}
+
+#[test]
+fn the_builder_order_cannot_overwrite_water_with_a_mirror() {
+    let mirror = ReflectivePlane::new(
+        moho_render_api::ReflectiveKind::Mirror,
+        Vec3::new(3.5, 2.0, 11.74),
+        Vec3::NEG_Z,
+        Vec3::Y,
+        [2.5, 1.5],
+    )
+    .expect("a valid mirror");
+    let pool = pool_at(-11.0);
+    let mut game = game().with_named_arena(Vec::new(), &[], &[], &[mirror], &[pool]);
+    let mut renderer = SettingsRenderer::default();
+
+    draw_frame(&mut game, &mut renderer);
+
+    assert_eq!(renderer.planes.last(), Some(&vec![mirror, pool]));
+}
+
+#[test]
+fn the_frame_advances_the_ripple_clock() {
+    let mut game = game().with_named_arena(Vec::new(), &[], &[], &[], &[pool_at(-11.0)]);
+    let mut renderer = SettingsRenderer::default();
+
+    for _ in 0..3 {
+        draw_frame(&mut game, &mut renderer);
+    }
+
+    let [first, .., after] = renderer.ripple_clocks[..] else {
+        panic!(
+            "three frames set the clock, got {:?}",
+            renderer.ripple_clocks
+        );
+    };
+    assert!(
+        (first - TICK.as_secs_f32()).abs() < 1e-5,
+        "the first frame's clock is one {TICK:?} in, got {first}"
+    );
+    assert!(
+        (after - 3.0 * TICK.as_secs_f32()).abs() < 1e-5,
+        "three {TICK:?} frames advance the ripple clock by 48 ms, got {after}"
     );
 }
 
