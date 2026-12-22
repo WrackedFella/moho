@@ -1,6 +1,6 @@
 # 0027 — Characters slide on our own collide-and-slide, not rapier's controller
 
-**Status:** Accepted on merge of #700
+**Status:** Accepted on merge of #700. Amended 2026-12-21 (Justin): characters push loose objects through capped impulses from the step's impacts, not rapier's `solve_character_collision_impulses`
 
 ## Context
 
@@ -34,5 +34,13 @@ stick-to-floor and the flat-base ground read (#330, #496), edge roll-off (#649) 
   `CharacterVirtual` are the references).
 - Characters pushing props stays with the props feature (the `set_position` teleport and
   rapier's `solve_character_collision_impulses`).
+- *Amended 2026-12-21:* rapier's `solve_character_collision_impulses` needs the collision list of
+  `KinematicCharacterController::move_shape`, which decision 3 removed, so it is not used. A walker
+  with push settings hands a loose object that blocks it an impulse from the step's `Impact`
+  (walker mass × speed lost, capped by its push force and by never outrunning the walker). It
+  shoves objects at or below a shove mass aside without being blocked
+  ([ENG-F34-01, #1466](https://github.com/WrackedFella/moho/issues/1466)). The capsule's collision
+  groups still exclude loose objects, so rapier's solver never pushes one with a kinematic body's
+  unbounded mass.
 - Changing the physics backend (for example to Jolt) is reconsidered only if rapier's solver
   falls short on props or ragdolls.
