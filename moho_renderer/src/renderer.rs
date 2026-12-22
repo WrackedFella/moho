@@ -22,7 +22,7 @@ pub struct Renderer<'a> {
     camera_bind_group_layout: wgpu::BindGroupLayout,
     material_buffer: Option<wgpu::Buffer>,
     lighting_buffer: wgpu::Buffer,
-    _depth_texture: wgpu::Texture,
+    depth_texture: wgpu::Texture,
     depth_texture_view: wgpu::TextureView,
     depth_format: wgpu::TextureFormat,
     instance_buffer: Option<wgpu::Buffer>,
@@ -54,6 +54,9 @@ pub struct Renderer<'a> {
     /// Debug view that replaces the game's own in every lighting update, once one is set.
     debug_view: Option<u32>,
     hdr_target: crate::tone_map::HdrTarget,
+    /// The main pass's surface attachments, which the reflection passes read.
+    surfaces: crate::ssr::SurfaceTargets,
+    ssr: crate::ssr::SsrSystem,
     bloom: crate::bloom::BloomChain,
     tone_map: crate::tone_map::ToneMapPass,
     /// The Brightness setting; the tone-map exposure is derived from it every frame.
@@ -72,6 +75,8 @@ pub struct Renderer<'a> {
     frame_view: Option<crate::planar::FrameView>,
     /// This frame's reflective planes, in id order.
     pending_planes: Vec<moho_render_api::ReflectivePlane>,
+    /// The ripple clock water draws with, in seconds below `RIPPLE_PERIOD`.
+    ripple_clock: f32,
 }
 
 impl<'a> Renderer<'a> {
@@ -127,6 +132,21 @@ impl<'a> Renderer<'a> {
             device_setup.config.width,
             device_setup.config.height,
         );
+        let surfaces = crate::ssr::SurfaceTargets::new(
+            &device_setup.device,
+            (device_setup.config.width, device_setup.config.height),
+        );
+        let ssr = crate::ssr::SsrSystem::new(
+            &device_setup.device,
+            &crate::ssr::SsrInputs {
+                hdr: hdr_target.view(),
+                depth: &resources.depth_texture_view,
+                surfaces: &surfaces,
+                lighting: &resources.lighting_buffer,
+            },
+            (device_setup.config.width, device_setup.config.height),
+            crate::ssr::SsrQuality::High,
+        );
         let bloom = crate::bloom::BloomChain::new(
             &device_setup.device,
             hdr_target.view(),
@@ -174,7 +194,7 @@ impl<'a> Renderer<'a> {
             camera_bind_group_layout: pipeline_setup.camera_bind_group_layout().clone(),
             material_buffer: Some(resources.material_buffer),
             lighting_buffer: resources.lighting_buffer,
-            _depth_texture: resources.depth_texture,
+            depth_texture: resources.depth_texture,
             depth_texture_view: resources.depth_texture_view,
             depth_format: pipeline_setup.depth_format(),
             instance_buffer: Some(resources.instance_buffer),
@@ -203,6 +223,8 @@ impl<'a> Renderer<'a> {
             pending_fill_count: 0,
             debug_view: None,
             hdr_target,
+            surfaces,
+            ssr,
             bloom,
             tone_map,
             brightness: 1.0,
@@ -218,6 +240,7 @@ impl<'a> Renderer<'a> {
             planar,
             frame_view: None,
             pending_planes: Vec::new(),
+            ripple_clock: 0.0,
         };
 
         // Recreate camera bind group with SSAO textures if available
@@ -328,23 +351,25 @@ impl<'a> Renderer<'a> {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        let depth_texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("depth-texture"),
-            size: wgpu::Extent3d {
-                width: self.config.width,
-                height: self.config.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: self.depth_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-        self.depth_texture_view =
-            depth_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (self.depth_texture, self.depth_texture_view) =
+            crate::resources::ResourcePool::create_depth_texture(
+                &self.device,
+                self.depth_format,
+                width,
+                height,
+            );
         self.hdr_target = crate::tone_map::HdrTarget::new(&self.device, width, height);
+        self.surfaces = crate::ssr::SurfaceTargets::new(&self.device, (width, height));
+        self.ssr.resize(
+            &self.device,
+            &crate::ssr::SsrInputs {
+                hdr: self.hdr_target.view(),
+                depth: &self.depth_texture_view,
+                surfaces: &self.surfaces,
+                lighting: &self.lighting_buffer,
+            },
+            (width, height),
+        );
         self.bloom
             .resize(&self.device, self.hdr_target.view(), (width, height));
         self.tone_map
@@ -602,6 +627,9 @@ impl<'a> Renderer<'a> {
             cut,
         );
 
+        self.ssr
+            .write_camera(&self.queue, proj_mat * view_mat, cam_pos, self.view_height);
+
         if let Some(ssao) = &self.ssao {
             let inv_proj = proj_mat.inverse();
             let inv_proj_array = inv_proj.to_cols_array_2d();
@@ -836,6 +864,25 @@ impl<'a> Renderer<'a> {
         self.write_tone_map_params();
     }
 
+    /// Set the screen-space reflection quality: 0 Off, 1 Low (half resolution), 2 High; any
+    /// other value gives High.
+    pub fn set_reflection_quality(&mut self, quality: u8) {
+        let quality = crate::ssr::SsrQuality::from_u8(quality);
+        if quality == self.ssr.quality() {
+            return;
+        }
+        self.ssr.set_quality(
+            &self.device,
+            &crate::ssr::SsrInputs {
+                hdr: self.hdr_target.view(),
+                depth: &self.depth_texture_view,
+                surfaces: &self.surfaces,
+                lighting: &self.lighting_buffer,
+            },
+            quality,
+        );
+    }
+
     fn write_tone_map_params(&self) {
         let adapted = self.auto_exposure_on.then(|| self.auto_exposure.exposure());
         self.tone_map.set_params(
@@ -886,6 +933,11 @@ impl<'a> Renderer<'a> {
         self.pending_planes.extend_from_slice(planes);
     }
 
+    /// Set the clock water ripples run on, in seconds.
+    pub fn set_ripple_clock(&mut self, seconds: f32) {
+        self.ripple_clock = seconds;
+    }
+
     /// Set the mirror detail: 0 Off, 1 Half resolution, 2 Full; any other value gives Full.
     pub fn set_mirror_quality(&mut self, quality: u8) {
         self.planar.set_quality(&self.device, quality);
@@ -898,10 +950,13 @@ impl<'a> Renderer<'a> {
             return;
         };
         let mut view_projs = vec![frame.proj * frame.view];
-        view_projs.extend(
-            self.planar
-                .prepare(&self.queue, &self.pending_planes, &frame),
-        );
+        view_projs.extend(self.planar.prepare(
+            &self.device,
+            &self.queue,
+            &self.pending_planes,
+            &frame,
+            self.ripple_clock,
+        ));
         self.light_manager.cull_lights(&view_projs);
         self.light_manager.update_gpu_data();
         self.queue.write_buffer(
@@ -934,8 +989,9 @@ impl<'a> Renderer<'a> {
     }
 
     /// Flush all queued draws (shadow passes, planar reflection passes, main pass into the
-    /// HDR target, mirror surfaces, luminance histogram, bloom chain, tone-map pass,
-    /// markers, SSAO, UI) and present the frame. No-op if `begin_frame` wasn't called or
+    /// HDR target and surface attachments, screen-space reflection trace and composite,
+    /// mirror surfaces, scene copy and water surfaces, luminance histogram, bloom chain, tone-map pass, markers, SSAO, UI)
+    /// and present the frame. No-op if `begin_frame` wasn't called or
     /// didn't acquire a surface texture.
     pub fn submit_frame(&mut self) {
         if self.pending_frame_view.is_none() {
@@ -987,45 +1043,55 @@ impl<'a> Renderer<'a> {
             arena,
         );
 
+        let planar_draws = crate::render_ops::planar_pass_ops::SceneDraws {
+            skybox_pipeline: &self.planar_skybox_pipeline,
+            skybox_vertex_buffer: &self.skybox_vertex_buffer,
+            skybox_vertex_count: self.skybox_vertex_count,
+            shadow: &self.shadow,
+            instance_buffer: ibuf,
+            pending_draws: &self.pending_draws,
+            textures: &self.textures,
+            mesh_table: &self.mesh_table,
+            offsets: &offsets,
+            arena,
+        };
         crate::render_ops::planar_pass_ops::render_planar_passes(
             &mut encoder,
             self.planar.pass_targets(),
             &self.mirrored_pipeline,
+            &planar_draws,
+        );
+
+        let [surface_a, surface_b] = self.surfaces.views();
+        crate::render_ops::main_pass_ops::render_main_pass_with_surfaces(
+            &mut encoder,
+            [self.hdr_target.view(), surface_a, surface_b],
+            &self.depth_texture_view,
+            &self.pipeline,
+            &self.camera_bind_group,
             &crate::render_ops::planar_pass_ops::SceneDraws {
-                skybox_pipeline: &self.planar_skybox_pipeline,
-                skybox_vertex_buffer: &self.skybox_vertex_buffer,
-                skybox_vertex_count: self.skybox_vertex_count,
-                shadow: &self.shadow,
-                instance_buffer: ibuf,
-                pending_draws: &self.pending_draws,
-                textures: &self.textures,
-                mesh_table: &self.mesh_table,
-                offsets: &offsets,
-                arena,
+                skybox_pipeline: &self.skybox_pipeline,
+                ..planar_draws
             },
         );
 
-        crate::render_ops::main_pass_ops::render_main_pass(
-            &mut encoder,
-            self.hdr_target.view(),
-            &self.depth_texture_view,
-            &self.skybox_pipeline,
-            &self.skybox_vertex_buffer,
-            self.skybox_vertex_count,
-            &self.pipeline,
-            &self.camera_bind_group,
-            &self.shadow,
-            ibuf,
-            &self.pending_draws,
-            &self.textures,
-            &self.mesh_table,
-            &offsets,
-            arena,
-        );
+        // Before the mirror surfaces, which SSR does not see (one reflection level).
+        self.ssr.render(&mut encoder, self.hdr_target.view());
 
         self.planar.render_surfaces(
             &mut encoder,
             [self.hdr_target.view(), &self.depth_texture_view],
+            &self.camera_bind_group,
+        );
+
+        self.planar.render_water(
+            &mut encoder,
+            crate::planar::water::SceneTargets {
+                hdr_texture: self.hdr_target.texture(),
+                hdr_view: self.hdr_target.view(),
+                depth_texture: &self.depth_texture,
+                depth_view: &self.depth_texture_view,
+            },
             &self.camera_bind_group,
         );
 

@@ -76,6 +76,13 @@ pub(crate) fn paint_screen(
     for tooltip in tooltips {
         let rect = egui::Rect::from_min_max(tooltip.panel.min.into(), tooltip.panel.max.into());
         painter.rect_filled(rect, PANEL_ROUNDING, fill);
+        for bar in &tooltip.bars {
+            for flat in [&bar.track, &bar.fill].into_iter().chain(&bar.spans) {
+                let rect = egui::Rect::from_min_max(flat.rect.min.into(), flat.rect.max.into());
+                let [r, g, b, a] = flat.color;
+                painter.rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
+            }
+        }
         crate::text::paint(ctx, &tooltip.texts);
     }
     // The panel's top stops at the band the screens keep clear, so it never covers their content;

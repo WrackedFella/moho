@@ -1,6 +1,6 @@
 //! The gear screen: weapons, equipment, magazine slots and inventory.
 
-use moho_ui_shell::{ActionTarget, ItemList, ItemLists, ListLayout, RowAction};
+use moho_ui_shell::{ActionTarget, InputPassing, ItemList, ItemLists, ListLayout, RowAction};
 use searchlight_rules::prelude::*;
 
 use super::names::{Names, Shown};
@@ -107,6 +107,7 @@ pub fn gear_lists_in_hand<'a>(
         ],
         back: Some(MenuAction::Back),
         bar: Vec::new(),
+        input: InputPassing::TakeAll,
     }
 }
 

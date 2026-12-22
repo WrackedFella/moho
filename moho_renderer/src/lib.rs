@@ -50,6 +50,7 @@ mod resources;
 mod shadow;
 mod skinning;
 mod ssao;
+mod ssr;
 mod textures;
 mod types;
 
@@ -251,9 +252,15 @@ pub trait RendererBackend {
     /// Queue the frame's reflective planes, in id order, once per frame after the world
     /// draws and before `submit_frame`. No-op by default.
     fn enqueue_reflective_planes(&mut self, _planes: &[moho_render_api::ReflectivePlane]) {}
+    /// Set the clock, in seconds below 256, water ripples run on this frame.
+    /// No-op by default.
+    fn set_ripple_clock(&mut self, _seconds: f32) {}
     /// Set the mirror detail: 0 Off, 1 Half resolution, 2 Full; any other value gives Full.
     /// No-op by default.
     fn set_mirror_quality(&mut self, _quality: u8) {}
+    /// Set the screen-space reflection quality: 0 Off, 1 Low (half resolution), 2 High; any
+    /// other value gives High. No-op by default.
+    fn set_reflection_quality(&mut self, _quality: u8) {}
 }
 
 pub use moho_render_api::UiSource;
@@ -377,8 +384,14 @@ impl RendererBackend for Renderer<'_> {
     fn enqueue_reflective_planes(&mut self, planes: &[moho_render_api::ReflectivePlane]) {
         self.enqueue_reflective_planes(planes);
     }
+    fn set_ripple_clock(&mut self, seconds: f32) {
+        self.set_ripple_clock(seconds);
+    }
     fn set_mirror_quality(&mut self, quality: u8) {
         self.set_mirror_quality(quality);
+    }
+    fn set_reflection_quality(&mut self, quality: u8) {
+        self.set_reflection_quality(quality);
     }
     fn add_point_light(
         &mut self,

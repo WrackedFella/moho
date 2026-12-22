@@ -33,28 +33,56 @@ pub enum PaintRole {
     SlotFocused,
     /// The text of an empty slot.
     SlotEmptyText,
+    /// A slots panel's caption.
+    SlotCaption,
     /// The panel behind a tooltip.
     TooltipPanel,
     /// A tooltip's text.
     TooltipText,
     /// The caption that heads a compared tooltip.
     TooltipCaption,
+    /// The track of a tooltip's stat bar.
+    StatTrack,
+    /// The fill of a tooltip's stat bar.
+    StatFill,
+    /// A bar span marking better than the fill.
+    StatBetter,
+    /// A bar span marking worse than the fill.
+    StatWorse,
+    /// The name in a tooltip's row of values.
+    TooltipValueName,
+    /// A role the game names itself.
+    Game(GameRole),
 }
+
+/// A role a game names itself; unset, it draws in `Text`'s colour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GameRole(pub u32);
 
 impl PaintRole {
     /// The flat look, straight-alpha sRGBA like `ScreenText::color`.
     pub const fn default_color(self) -> [u8; 4] {
         match self {
-            Self::Text | Self::Cell | Self::KeyBarEntry | Self::Slot | Self::TooltipText => {
-                [220, 220, 220, 255]
-            }
+            Self::Text
+            | Self::Cell
+            | Self::KeyBarEntry
+            | Self::Slot
+            | Self::SlotCaption
+            | Self::TooltipText
+            | Self::StatFill
+            | Self::Game(_) => [220, 220, 220, 255],
             Self::TextFocused | Self::CellFocused | Self::SlotFocused | Self::TooltipCaption => {
                 [255, 220, 80, 255]
             }
             Self::TextWarning => [255, 120, 80, 255],
             Self::Dim => [0, 0, 0, 153],
             Self::Panel | Self::KeyBarPanel | Self::TooltipPanel => [16, 16, 24, 240],
-            Self::KeyBarEntryGreyed | Self::SlotEmptyText => [150, 150, 150, 255],
+            Self::KeyBarEntryGreyed | Self::SlotEmptyText | Self::TooltipValueName => {
+                [150, 150, 150, 255]
+            }
+            Self::StatTrack => [60, 60, 70, 255],
+            Self::StatBetter => [110, 200, 110, 255],
+            Self::StatWorse => [220, 90, 80, 255],
         }
     }
 }
@@ -66,12 +94,14 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// The colour of `role`, straight-alpha sRGBA.
+    /// The colour of `role`, straight-alpha sRGBA. A game role the game never set draws in
+    /// `Text`'s colour.
     pub fn color(&self, role: PaintRole) -> [u8; 4] {
-        self.overrides
-            .get(&role)
-            .copied()
-            .unwrap_or_else(|| role.default_color())
+        match (self.overrides.get(&role), role) {
+            (Some(color), _) => *color,
+            (None, PaintRole::Game(_)) => self.color(PaintRole::Text),
+            (None, _) => role.default_color(),
+        }
     }
 
     /// Makes `role` draw in `color`, straight-alpha sRGBA.
@@ -208,6 +238,47 @@ mod tests {
                 PaintRole::Text.default_color(),
                 PaintRole::TextFocused.default_color(),
             ]
+        );
+    }
+
+    #[test]
+    fn the_stat_roles_default_to_their_colours() {
+        let defaults = [
+            PaintRole::StatTrack,
+            PaintRole::StatFill,
+            PaintRole::StatBetter,
+            PaintRole::StatWorse,
+            PaintRole::TooltipValueName,
+        ]
+        .map(PaintRole::default_color);
+
+        assert_eq!(
+            defaults,
+            [
+                [60, 60, 70, 255],
+                PaintRole::Text.default_color(),
+                [110, 200, 110, 255],
+                [220, 90, 80, 255],
+                [150, 150, 150, 255],
+            ]
+        );
+    }
+
+    #[test]
+    fn an_unset_game_role_has_the_text_colour_and_a_set_one_its_own() {
+        let mut palette = Palette::default();
+        let orange = PaintRole::Game(GameRole(7));
+        let other = PaintRole::Game(GameRole(8));
+
+        let unset = palette.color(orange);
+        palette.set(orange, [255, 140, 0, 255]);
+
+        assert_eq!(unset, PaintRole::Text.default_color());
+        assert_eq!(palette.color(orange), [255, 140, 0, 255]);
+        assert_eq!(
+            palette.color(other),
+            PaintRole::Text.default_color(),
+            "another game role is not affected"
         );
     }
 

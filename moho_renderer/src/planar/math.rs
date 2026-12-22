@@ -6,13 +6,13 @@ use moho_render_api::ReflectivePlane;
 /// The Householder reflection across `plane`: it fixes the plane's points and swaps the
 /// two sides. It flips winding, so what is drawn through it needs front faces clockwise.
 pub(crate) fn reflection(plane: &ReflectivePlane) -> Mat4 {
-    let n = plane.normal;
+    let n = plane.normal();
     let linear = Mat3::from_cols(
         Vec3::X - n * (2.0 * n.x),
         Vec3::Y - n * (2.0 * n.y),
         Vec3::Z - n * (2.0 * n.z),
     );
-    let translation = n * (2.0 * n.dot(plane.origin));
+    let translation = n * (2.0 * n.dot(plane.origin()));
     Mat4::from_mat3_translation(linear, translation)
 }
 
@@ -25,7 +25,8 @@ pub(crate) fn mirrored_view(view: Mat4, plane: &ReflectivePlane) -> Mat4 {
 /// [`mirrored_view`] gives for it: the clip plane [`oblique_projection`] takes, with the
 /// mirrored camera (behind the plane) on its negative side.
 pub(crate) fn clip_plane_in_view(mirrored: Mat4, plane: &ReflectivePlane) -> Vec4 {
-    let world = plane.normal.extend(-plane.normal.dot(plane.origin));
+    let normal = plane.normal();
+    let world = normal.extend(-normal.dot(plane.origin()));
     mirrored.inverse().transpose() * world
 }
 
@@ -56,13 +57,14 @@ mod tests {
     const TOLERANCE: f32 = 1e-3;
 
     fn plane(origin: Vec3, normal: Vec3) -> ReflectivePlane {
-        ReflectivePlane {
-            kind: ReflectiveKind::Mirror,
+        ReflectivePlane::new(
+            ReflectiveKind::Mirror,
             origin,
             normal,
-            up: normal.any_orthonormal_vector(),
-            half_extents: [1.0, 1.0],
-        }
+            normal.any_orthonormal_vector(),
+            [1.0, 1.0],
+        )
+        .expect("a valid test plane")
     }
 
     fn direction(polar: f32, azimuth: f32) -> Vec3 {
@@ -87,8 +89,8 @@ mod tests {
             let origin = Vec3::new(origin.0, origin.1, origin.2);
             let plane = plane(origin, normal);
             let reflect = reflection(&plane);
-            let right = plane.up.cross(normal);
-            let on_plane = origin + right * along_right + plane.up * along_up;
+            let right = plane.up().cross(normal);
+            let on_plane = origin + right * along_right + plane.up() * along_up;
             let off = on_plane + normal * off_plane;
 
             let fixed = reflect.transform_point3(on_plane);
@@ -223,13 +225,8 @@ mod tests {
             -yaw.cos() * pitch.cos(),
         );
         let hit = eye + dir * (8.0 / -dir.z);
-        let wall = ReflectivePlane {
-            kind: ReflectiveKind::Mirror,
-            origin: hit,
-            normal: Vec3::Z,
-            up: Vec3::Y,
-            half_extents: [5.0, 5.0],
-        };
+        let wall = ReflectivePlane::new(ReflectiveKind::Mirror, hit, Vec3::Z, Vec3::Y, [5.0, 5.0])
+            .expect("a valid test plane");
         let view = look_at_mat4(eye, eye + dir, Vec3::Y);
         let mirrored = mirrored_view(view, &wall);
         let oblique = oblique_projection(projection(), clip_plane_in_view(mirrored, &wall));

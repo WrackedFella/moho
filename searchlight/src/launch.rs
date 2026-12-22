@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
-use moho_core::content::ContentRoots;
+use moho_core::content::{ContentError, ContentRoots};
 use moho_core::install::{Install, InstallError};
 use searchlight_rules::{CalloutKind, ItemId};
 
+use crate::fp_body::Fist;
 use crate::kit::{ENEMY_KIT_ID, START_KIT_ID};
 use crate::levels::LevelChoice;
 use crate::sim::SimConfig;
@@ -110,13 +111,26 @@ pub fn load_start_kit_with_gives(
     mods: &[String],
     gives: &[ItemId],
 ) -> Result<SimConfig, Box<dyn StdError>> {
-    let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
+    let roots = content_roots(content, mods)?;
     Ok(shipped_with_gives(
         &roots,
         START_KIT_ID,
         ENEMY_KIT_ID,
         gives,
     )?)
+}
+
+/// The hands' fist from `fist.toml` of the content folder `content` and the mods after it.
+///
+/// # Errors
+/// The content failure naming the file: a missing or malformed `fist.toml`.
+pub fn load_fist(content: &Path, mods: &[String]) -> Result<Fist, Box<dyn StdError>> {
+    Ok(Fist::load(&content_roots(content, mods)?)?)
+}
+
+/// The content folder `content` with the mods after it.
+fn content_roots(content: &Path, mods: &[String]) -> Result<ContentRoots, ContentError> {
+    ContentRoots::base(content)?.with_mods(&mods_dir(), mods)
 }
 
 /// The player's body, the rifle and its magazine, each from the highest asset folder holding it,

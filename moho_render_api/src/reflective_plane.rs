@@ -8,11 +8,84 @@ use std::fmt;
 pub struct ReflectivePlaneId(pub u64);
 
 /// What a plane reflects like.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ReflectiveKind {
     /// A flat mirror.
     Mirror,
+    /// A water surface with its own look.
+    Water(WaterLook),
+}
+
+/// How one water surface looks: its tints, how clear it is and how it ripples.
+///
+/// Build one from [`WaterLook::default`] and set the fields to change; [`ReflectivePlane::new`]
+/// refuses a look that [`WaterLook::validate`] refuses.
+#[derive(Copy, Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct WaterLook {
+    /// Linear RGB seen through a thin layer of water.
+    pub shallow: [f32; 3],
+    /// Linear RGB the water reaches when opaque.
+    pub deep: [f32; 3],
+    /// Metres of water through which half the bottom's light survives.
+    pub clarity: f32,
+    /// Metres of thickness over which the edge fades in.
+    pub shore_fade: f32,
+    /// Normal tilt of the ripples, 0 to 1.
+    pub ripple_strength: f32,
+    /// Metres per ripple.
+    pub ripple_scale: f32,
+    /// Metres per second the ripples travel.
+    pub ripple_speed: f32,
+}
+
+impl WaterLook {
+    /// Refuse a look with a non-finite value, a colour channel outside 0 to 1, a `clarity`,
+    /// `shore_fade` or `ripple_scale` that is not positive or a `ripple_strength` outside
+    /// 0 to 1.
+    ///
+    /// # Errors
+    /// [`ReflectivePlaneError::BadWaterLook`] for any of those.
+    pub fn validate(&self) -> Result<(), ReflectivePlaneError> {
+        let finite = self.shallow.iter().chain(&self.deep).all(|c| c.is_finite())
+            && [
+                self.clarity,
+                self.shore_fade,
+                self.ripple_strength,
+                self.ripple_scale,
+                self.ripple_speed,
+            ]
+            .iter()
+            .all(|v| v.is_finite());
+        let channel = |c: &f32| (0.0..=1.0).contains(c);
+        let valid = finite
+            && self.shallow.iter().all(channel)
+            && self.deep.iter().all(channel)
+            && self.clarity > 0.0
+            && self.shore_fade > 0.0
+            && (0.0..=1.0).contains(&self.ripple_strength)
+            && self.ripple_scale > 0.0;
+        if valid {
+            Ok(())
+        } else {
+            Err(ReflectivePlaneError::BadWaterLook)
+        }
+    }
+}
+
+impl Default for WaterLook {
+    fn default() -> Self {
+        Self {
+            shallow: [0.55, 0.75, 0.75],
+            deep: [0.02, 0.10, 0.12],
+            clarity: 1.5,
+            shore_fade: 0.15,
+            ripple_strength: 0.35,
+            ripple_scale: 0.8,
+            ripple_speed: 0.3,
+        }
+    }
 }
 
 /// A flat rectangle in world space the engine draws reflecting the scene.
@@ -22,11 +95,11 @@ pub enum ReflectiveKind {
 /// along `up`, either side of `origin`. Build one with [`ReflectivePlane::new`].
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ReflectivePlane {
-    pub kind: ReflectiveKind,
-    pub origin: Vec3,
-    pub normal: Vec3,
-    pub up: Vec3,
-    pub half_extents: [f32; 2],
+    kind: ReflectiveKind,
+    origin: Vec3,
+    normal: Vec3,
+    up: Vec3,
+    half_extents: [f32; 2],
 }
 
 /// Why a [`ReflectivePlane`] was refused.
@@ -41,6 +114,8 @@ pub enum ReflectivePlaneError {
     SkewedAxes,
     /// A half extent is zero or negative.
     EmptyExtent,
+    /// A water plane's [`WaterLook`] has a value out of range or not finite.
+    BadWaterLook,
 }
 
 impl fmt::Display for ReflectivePlaneError {
@@ -50,6 +125,7 @@ impl fmt::Display for ReflectivePlaneError {
             Self::NonUnitAxis => write!(f, "normal and up must be unit vectors"),
             Self::SkewedAxes => write!(f, "normal and up must be perpendicular"),
             Self::EmptyExtent => write!(f, "half extents must be positive"),
+            Self::BadWaterLook => write!(f, "the water look has a value out of range"),
         }
     }
 }
@@ -62,7 +138,7 @@ const AXIS_TOLERANCE: f32 = 1e-4;
 
 impl ReflectivePlane {
     /// A plane, refusing non-finite values, non-unit or non-perpendicular axes and
-    /// extents that are not positive.
+    /// extents that are not positive, and a water kind whose [`WaterLook`] is out of range.
     pub fn new(
         kind: ReflectiveKind,
         origin: Vec3,
@@ -87,6 +163,9 @@ impl ReflectivePlane {
         if half_extents.iter().any(|e| *e <= 0.0) {
             return Err(ReflectivePlaneError::EmptyExtent);
         }
+        if let ReflectiveKind::Water(look) = &kind {
+            look.validate()?;
+        }
         Ok(Self {
             kind,
             origin,
@@ -94,6 +173,36 @@ impl ReflectivePlane {
             up,
             half_extents,
         })
+    }
+
+    /// What the plane reflects like.
+    #[must_use]
+    pub fn kind(&self) -> ReflectiveKind {
+        self.kind
+    }
+
+    /// The rectangle's centre.
+    #[must_use]
+    pub fn origin(&self) -> Vec3 {
+        self.origin
+    }
+
+    /// The unit vector facing the viewer side.
+    #[must_use]
+    pub fn normal(&self) -> Vec3 {
+        self.normal
+    }
+
+    /// The unit vector in the plane the second half extent runs along.
+    #[must_use]
+    pub fn up(&self) -> Vec3 {
+        self.up
+    }
+
+    /// The half extents along [`Self::right`] and [`Self::up`], in metres.
+    #[must_use]
+    pub fn half_extents(&self) -> [f32; 2] {
+        self.half_extents
     }
 
     /// The in-plane axis `up x normal` the first half extent runs along.
@@ -278,5 +387,124 @@ mod tests {
             ),
             Err(ReflectivePlaneError::NotFinite)
         );
+    }
+
+    fn water(look: WaterLook) -> Result<ReflectivePlane, ReflectivePlaneError> {
+        ReflectivePlane::new(
+            ReflectiveKind::Water(look),
+            Vec3::new(-11.0, 0.9, -15.0),
+            Vec3::Y,
+            Vec3::NEG_Z,
+            [3.0, 2.0],
+        )
+    }
+
+    /// A look with one value replaced by `value`, picked by `field`: 0..3 shallow rgb,
+    /// 3..6 deep rgb, 6 clarity, 7 shore fade, 8 ripple strength, 9 ripple scale, 10 speed.
+    fn look_with(field: usize, value: f32) -> WaterLook {
+        let mut look = WaterLook::default();
+        match field {
+            0..=2 => look.shallow[field] = value,
+            3..=5 => look.deep[field - 3] = value,
+            6 => look.clarity = value,
+            7 => look.shore_fade = value,
+            8 => look.ripple_strength = value,
+            9 => look.ripple_scale = value,
+            _ => look.ripple_speed = value,
+        }
+        look
+    }
+
+    #[test]
+    fn water_look_default_is_valid() {
+        let look = WaterLook::default();
+
+        let verdict = look.validate();
+
+        assert_eq!(verdict, Ok(()));
+        assert_eq!(look.shallow, [0.55, 0.75, 0.75]);
+        assert_eq!(look.deep, [0.02, 0.10, 0.12]);
+        assert_eq!(look.clarity, 1.5);
+        assert_eq!(look.shore_fade, 0.15);
+        assert_eq!(look.ripple_strength, 0.35);
+        assert_eq!(look.ripple_scale, 0.8);
+        assert_eq!(look.ripple_speed, 0.3);
+    }
+
+    #[test]
+    fn water_look_accepts_the_edges_of_its_ranges() {
+        let edges = [
+            look_with(0, 0.0),
+            look_with(2, 1.0),
+            look_with(3, 0.0),
+            look_with(5, 1.0),
+            look_with(6, f32::MIN_POSITIVE),
+            look_with(7, f32::MIN_POSITIVE),
+            look_with(8, 0.0),
+            look_with(8, 1.0),
+            look_with(9, f32::MIN_POSITIVE),
+            look_with(10, -2.0),
+            look_with(10, 0.0),
+        ];
+
+        for look in edges {
+            assert_eq!(look.validate(), Ok(()), "{look:?}");
+            assert!(water(look).is_ok(), "{look:?}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn water_look_refuses_out_of_range_values(
+            channel_field in 0usize..6,
+            channel in prop_oneof![-100.0f32..-1e-6, 1.000_001f32..100.0],
+            positive_field in 6usize..10,
+            not_positive in -100.0f32..=0.0,
+            strength in prop_oneof![-100.0f32..-1e-6, 1.000_001f32..100.0],
+            bad_float in prop_oneof![
+                Just(f32::NAN),
+                Just(f32::INFINITY),
+                Just(f32::NEG_INFINITY),
+            ],
+            any_field in 0usize..11,
+        ) {
+            let colour = look_with(channel_field, channel);
+            let mut not_positive_look = look_with(positive_field, not_positive);
+            if positive_field == 8 {
+                not_positive_look = look_with(8, strength);
+            }
+            let non_finite = look_with(any_field, bad_float);
+
+            for look in [colour, not_positive_look, non_finite] {
+                prop_assert_eq!(
+                    look.validate(),
+                    Err(ReflectivePlaneError::BadWaterLook),
+                    "{:?}", look
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_plane_with_a_bad_water_look_is_refused() {
+        let mut dark = WaterLook::default();
+        dark.deep[1] = 1.5;
+        let murky = WaterLook {
+            clarity: 0.0,
+            ..WaterLook::default()
+        };
+        let nan = WaterLook {
+            ripple_speed: f32::NAN,
+            ..WaterLook::default()
+        };
+
+        let refused = [water(dark), water(murky), water(nan)];
+        let accepted = water(WaterLook::default());
+
+        for verdict in refused {
+            assert_eq!(verdict, Err(ReflectivePlaneError::BadWaterLook));
+        }
+        let plane = accepted.expect("the default look is a plane");
+        assert_eq!(plane.kind(), ReflectiveKind::Water(WaterLook::default()));
     }
 }

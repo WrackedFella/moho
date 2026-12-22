@@ -26,6 +26,9 @@ pub fn apply_engine_command(command: &EngineCommand, ctx: &mut FrameContext<'_>)
         EngineCommand::BloomQuality(quality) => {
             with_renderer(command, ctx, |r| r.set_bloom_quality(*quality));
         }
+        EngineCommand::ReflectionQuality(quality) => {
+            with_renderer(command, ctx, |r| r.set_reflection_quality(*quality));
+        }
         EngineCommand::MirrorQuality(quality) => {
             with_renderer(command, ctx, |r| r.set_mirror_quality(*quality));
         }
@@ -138,6 +141,7 @@ mod tests {
         tone_map: Vec<bool>,
         bloom: Vec<u8>,
         mirror: Vec<u8>,
+        reflections: Vec<u8>,
         auto_exposure: Vec<bool>,
     }
 
@@ -195,9 +199,31 @@ mod tests {
         fn set_mirror_quality(&mut self, quality: u8) {
             self.mirror.push(quality);
         }
+        fn set_reflection_quality(&mut self, quality: u8) {
+            self.reflections.push(quality);
+        }
         fn set_auto_exposure(&mut self, on: bool) {
             self.auto_exposure.push(on);
         }
+    }
+
+    #[test]
+    fn reflection_quality_reaches_the_renderer() {
+        let clock = GameClock::default();
+        let mut renderer = FakeRenderer::default();
+        {
+            let backend: &mut dyn RendererBackend = &mut renderer;
+            let mut ctx = FrameContext::new(Duration::from_millis(16), &clock, Some(backend), None);
+
+            apply_engine_command(&EngineCommand::ReflectionQuality(0), &mut ctx);
+            apply_engine_command(&EngineCommand::ReflectionQuality(2), &mut ctx);
+        }
+
+        assert_eq!(renderer.reflections, vec![0, 2]);
+        assert!(renderer.bloom.is_empty());
+        assert!(renderer.mirror.is_empty());
+        assert!(renderer.shadow.is_empty());
+        assert!(renderer.ssao.is_empty());
     }
 
     #[test]

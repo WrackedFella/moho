@@ -11,6 +11,21 @@ pub struct CameraGpu {
     pub cam_pos: [f32; 4],
 }
 
+/// Uniform for the screen-space reflection passes. Total size: 160 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct SsrGpu {
+    /// The main pass's view-projection, column-major.
+    pub view_proj: [[f32; 4]; 4],
+    /// Its inverse, which unprojects depth-buffer values to world positions.
+    pub inv_view_proj: [[f32; 4]; 4],
+    /// Camera position (xyz) and view-height cut (w), as in `CameraGpu`.
+    pub cam_pos: [f32; 4],
+    /// x = max march steps, y = max ray distance (m), z = hit thickness (m),
+    /// w = quality (0 Off, 1 Low, 2 High)
+    pub params: [f32; 4],
+}
+
 /// Uniform for one mirror surface quad, which the vertex shader expands to six vertices.
 /// Total size: 64 bytes.
 #[repr(C)]
@@ -24,6 +39,27 @@ pub struct PlaneSurfaceGpu {
     pub up_half: [f32; 4],
     /// x = source (0 sky, 1 planar texture); yzw unused
     pub params: [f32; 4],
+}
+
+/// Uniform for one water surface quad, which the vertex shader expands to six vertices.
+/// Total size: 112 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct WaterSurfaceGpu {
+    /// Rectangle centre (xyz); w = ripple clock in seconds, wrapped
+    pub origin_clock: [f32; 4],
+    /// In-plane `right` scaled by the first half extent (xyz); w unused
+    pub right_half: [f32; 4],
+    /// In-plane `up` scaled by the second half extent (xyz); w unused
+    pub up_half: [f32; 4],
+    /// Plane normal (xyz); w = planar slot index, -1 for the sky
+    pub normal_slot: [f32; 4],
+    /// Shallow tint (xyz); w = clarity in metres
+    pub shallow_clarity: [f32; 4],
+    /// Deep tint (xyz); w = shore fade in metres
+    pub deep_shore: [f32; 4],
+    /// x = ripple strength, y = ripple scale in metres, z = ripple speed in m/s; w unused
+    pub ripple: [f32; 4],
 }
 
 /// GPU-visible lighting data for directional sun/moon light and ambient lighting
@@ -184,6 +220,9 @@ mod tests {
         assert_eq!(std::mem::size_of::<LightingGpu>(), 144); // 9 vec4s
         assert_eq!(std::mem::size_of::<ToneMapGpu>(), 16);
         assert_eq!(std::mem::size_of::<PlaneSurfaceGpu>(), 64);
+        assert_eq!(std::mem::size_of::<WaterSurfaceGpu>(), 112);
+        // SsrGpu: two matrices (128 bytes) + cam_pos vec4 + params vec4
+        assert_eq!(std::mem::size_of::<SsrGpu>(), 160);
         // ShadowGpu: 6 matrices (384 bytes) + 2 split vec4s + 2 texel vec4s + 3 vec4s
         // + 2 depth-range vec4s + 1 pcss vec4 = 544 bytes
         assert_eq!(std::mem::size_of::<ShadowGpu>(), 544);

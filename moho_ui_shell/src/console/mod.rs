@@ -51,7 +51,7 @@ pub enum Routing {
     /// The input closed the console.
     Closed,
     /// The console did not take the input and a menu screen is open: the menu takes it, every
-    /// key and button, releases included.
+    /// key and button, releases included, unless the screen passes it on.
     Menu,
 }
 
@@ -476,7 +476,7 @@ pub(crate) mod tests {
         console.submit("help");
 
         let help = help_lines(&console);
-        assert_eq!(help.len(), 12, "{help:?}");
+        assert_eq!(help.len(), 13, "{help:?}");
         let names = [
             "help",
             "clear",
@@ -485,6 +485,7 @@ pub(crate) mod tests {
             "r_shadow_quality",
             "r_ssao_quality",
             "r_bloom",
+            "r_reflections",
             "r_mirror_quality",
             "r_auto_exposure",
             "r_tonemap",
@@ -495,7 +496,7 @@ pub(crate) mod tests {
             assert!(line.starts_with(&format!("  {name}")), "{line:?}");
             assert!(line.contains(" - "), "{line:?}");
         }
-        assert_eq!(help[11], "  tgm [0|1] - toggle god mode");
+        assert_eq!(help[12], "  tgm [0|1] - toggle god mode");
     }
 
     #[test]

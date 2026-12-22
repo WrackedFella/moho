@@ -137,6 +137,7 @@ fn tooltip_panels_hold_their_painted_text() {
         ],
         back: None,
         bar: Vec::new(),
+        input: crate::lists::InputPassing::TakeAll,
     });
     shell
         .menu_mut()

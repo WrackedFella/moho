@@ -2,7 +2,7 @@
 
 **Source:** `moho_core/src/content.rs`, `searchlight_rules/src/item.rs`, `searchlight_rules/src/kit.rs`,
 `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight/src/kit.rs`,
-`searchlight/src/player.rs`, `searchlight/src/tuning.rs`, `searchlight/content/`.
+`searchlight/src/player.rs`, `searchlight/src/tuning/`, `searchlight/content/`.
 
 Tunable game numbers live in definition files, not in code. `moho_core::content` loads
 them; each game line owns the types they deserialize into.
@@ -86,6 +86,7 @@ are the file's contract.
 | `player` | `player` | `searchlight_rules::PlayerDef` | `strength`, `carry_capacity_per_strength`, `movement_speed`, `stamina_pool` (all finite, 0 or more), `recovery_per_second` (finite, above 0; seconds of sprint regained per second not sprinting), `restart_fraction` (above 0, at most 1; the fraction of the pool an emptied stamina must recover to before sprint starts again), `slowed_scale` (0 to 1) and `thresholds` (`slowed`, `no_sprint`, `cannot_move`: finite and strictly increasing from above 0, as fractions of carry capacity); see [load and stats](../searchlight/architecture.md#11-load-and-stats) |
 | `items` | any item id | `searchlight_rules::ItemDef` | `name` (the display name screens show; required, not blank, trimmed), `class` (`weapon`, `consumable`, `tool`, `gear`), `size` (`[width, height]`, each at least 1), `weight` (kg, finite and 0 or more, required), `condition` (0 to 100) or `uses`, never both, and at most one section: `weapon`, `magazine`, `round`, `rig` or `backpack`, and optional `stats` (list of `{ stat, add }`, `{ stat, scale }` or `{ stat, cap }`, exactly one verb each; `stat` is `carry_capacity`, `movement_speed` or `stamina`), which a worn rig or backpack contributes to that stat; `searchlight_rules::ItemStat` |
 | `kits` | `start` (`START_KIT_ID`), `enemy` (`ENEMY_KIT_ID`), optional `enemy_<grade>` (`rookie`, `novice`, `experienced`, `veteran`, `professional`) | `searchlight_rules::KitDef` | `rig` (item id), `weapons` (`{ primary, secondary, sidearm }`, below), `magazines` (magazine entries, below), optional `backpack` (item id) and `carried` (`KitItem` entries, below) |
+| `fist` | `fist` | `searchlight::fp_body::Fist` | `curl` and `thumb_curl` (three finger-joint bend angles in degrees: proximal, middle, distal), `axis` (three numbers: the bend axis in each finger bone's own frame) and `trusted` (clip names whose own finger motion is kept on both hands; may be empty); all required, and a `curl` or `thumb_curl` without exactly three values fails the load naming the key; see [held body](../searchlight/architecture.md#12-held-body) |
 
 Item sections (`ItemKind`), each valid only on its class:
 

@@ -1,7 +1,7 @@
 use super::{
-    ACTION_WIDTH, Anchor, BAND, CellPaint, Columns, Corners, FOCUS_STROKE, GridCell, HELD_MARK,
-    ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, Purpose, ROW_HEIGHT, ROW_SIZE,
-    SETTING_SIZE, STROKE, ScreenText, crosses, list_by_id, row_in_slot,
+    ACTION_WIDTH, Anchor, BAND, Caption, CellPaint, Columns, Corners, FOCUS_STROKE, GridCell,
+    HELD_MARK, ItemList, LIST_WIDTH, OpenLists, PaintRole, Palette, PanelPart, Purpose, ROW_HEIGHT,
+    ROW_SIZE, Rect, SETTING_SIZE, STROKE, ScreenText, SlotPlace, crosses, list_by_id, row_in_slot,
 };
 
 impl<A> OpenLists<A> {
@@ -138,7 +138,8 @@ impl<A> OpenLists<A> {
     }
 
     /// Adds the boxes of slots list `index` in part order: a slot's stroke and label take the
-    /// slot roles, an empty slot shows its own text.
+    /// slot roles, an empty slot shows its own text, and a caption is its text in the caption
+    /// role with no stroke.
     fn slot_cells(
         &self,
         palette: &Palette,
@@ -149,38 +150,59 @@ impl<A> OpenLists<A> {
     ) {
         let list = &self.data.lists[index];
         let band = self.slots_band(index, size, columns);
-        for (at, place) in list.layout.slots().enumerate() {
-            let rect = self.cell_box(index, &place.cell, columns);
-            if !crosses(rect, band) {
-                continue;
-            }
-            let focused = index == self.focus && at == self.views[index].focus;
-            let color = palette.color(if focused {
-                PaintRole::SlotFocused
-            } else {
-                PaintRole::Slot
-            });
-            let (label, text_color, corners) = match row_in_slot(list, place.id) {
-                Some(row) => (
-                    self.row_label(list, row),
-                    color,
-                    list.rows[row].corners.clone(),
-                ),
-                None => (
-                    place.empty.clone(),
-                    palette.color(PaintRole::SlotEmptyText),
-                    Corners::default(),
-                ),
+        let mut slots_seen = 0;
+        for part in list.layout.parts() {
+            let rect = self.cell_box(index, part.cell(), columns);
+            let visible = crosses(rect, band);
+            let paint = match part {
+                PanelPart::Slot(place) => {
+                    let focused = index == self.focus && slots_seen == self.views[index].focus;
+                    slots_seen += 1;
+                    visible.then(|| self.slot_paint(palette, list, place, focused, rect, band))
+                }
+                PanelPart::Caption(caption) => {
+                    visible.then(|| caption_paint(palette, caption, rect, band))
+                }
             };
-            cells.push(CellPaint {
-                rect,
-                clip: band,
+            cells.extend(paint);
+        }
+    }
+
+    /// The box of `place` in `rect`, clipped to `clip`: its stroke, label and corners.
+    fn slot_paint(
+        &self,
+        palette: &Palette,
+        list: &ItemList<A>,
+        place: &SlotPlace,
+        focused: bool,
+        rect: Rect,
+        clip: Rect,
+    ) -> CellPaint {
+        let color = palette.color(if focused {
+            PaintRole::SlotFocused
+        } else {
+            PaintRole::Slot
+        });
+        let (label, text_color, corners) = match row_in_slot(list, place.id) {
+            Some(row) => (
+                self.row_label(list, row),
                 color,
-                text_color,
-                width: if focused { FOCUS_STROKE } else { STROKE },
-                label: Some(label),
-                corners,
-            });
+                list.rows[row].corners.clone(),
+            ),
+            None => (
+                place.empty.clone(),
+                palette.color(PaintRole::SlotEmptyText),
+                Corners::default(),
+            ),
+        };
+        CellPaint {
+            rect,
+            clip,
+            color,
+            text_color,
+            width: if focused { FOCUS_STROKE } else { STROKE },
+            label: Some(label),
+            corners,
         }
     }
 
@@ -201,6 +223,20 @@ impl<A> OpenLists<A> {
     }
 }
 
+/// The box of `caption` in `rect`, clipped to `clip`: its text in the caption role, no stroke.
+fn caption_paint(palette: &Palette, caption: &Caption, rect: Rect, clip: Rect) -> CellPaint {
+    let color = palette.color(PaintRole::SlotCaption);
+    CellPaint {
+        rect,
+        clip,
+        color,
+        text_color: color,
+        width: 0.0,
+        label: Some(caption.text.clone()),
+        corners: Corners::default(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,12 +244,12 @@ mod tests {
 
     use super::super::fixtures::{
         CELL, COLOR, FOCUS, LOAD, LOAD_LABEL, PICKING_LOAD_FROM_MAGAZINE, SIZE, TOP, acting,
-        action_picked, box_of, boxes, cell_of, find, gcell, grid_list, in_slot, is_shown, list,
-        lists_of, load, marked, marked_cells, marker, on_grid, over_cell, placements,
-        placing_stack, press, rect, row, row_y, rows_named, slot_part, slots_list, stack_of,
-        unload, y_of,
+        action_picked, box_of, boxes, caption_part, cell_of, find, focused_cells, gcell, grid_list,
+        in_slot, is_shown, list, lists_of, load, marked, marked_cells, marker, on_grid, over_cell,
+        placements, placing_stack, press, presses, rect, row, row_y, rows_named, slot_part,
+        slots_list, stack_of, unload, y_of,
     };
-    use super::super::{ListId, ListRow, Place, SlotId};
+    use super::super::{ItemLists, ListId, ListRow, Place, SlotId};
     use crate::menu::MenuStack;
     use crate::text::Anchor;
 
@@ -872,6 +908,202 @@ mod tests {
         assert_eq!(
             placements(&mut stack),
             [(7, ListId(41), ListId(42), Some(Place::Slot(SlotId(1))))]
+        );
+    }
+
+    /// The caption "Magazines" over four one-cell slots: four cells across, left edge 544.
+    fn magazines_stack() -> MenuStack<u32> {
+        stack_of(vec![slots_list(
+            1,
+            "Gear",
+            vec![
+                caption_part("Magazines", (0, 0), (4, 1)),
+                slot_part(1, (0, 1), (1, 1), "Mag 1 (empty)"),
+                slot_part(2, (1, 1), (1, 1), "Mag 2 (empty)"),
+                slot_part(3, (2, 1), (1, 1), "Mag 3 (empty)"),
+                slot_part(4, (3, 1), (1, 1), "Mag 4 (empty)"),
+            ],
+            vec![],
+        )])
+    }
+
+    #[test]
+    fn a_caption_draws_its_text_centred_in_its_place_with_no_stroke() {
+        let mut skinned = magazines_stack();
+        let plain = magazines_stack();
+        let caption = [9, 8, 7, 255];
+        skinned.palette_mut().set(PaintRole::SlotCaption, caption);
+
+        let labels: Vec<String> = boxes(&plain, SIZE)
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect();
+        let drawn = cell_of(&plain, "Magazines");
+        let skinned_caption = cell_of(&skinned, "Magazines");
+
+        assert_eq!(
+            labels,
+            [
+                "Magazines",
+                "Mag 1 (empty)",
+                "Mag 2 (empty)",
+                "Mag 3 (empty)",
+                "Mag 4 (empty)"
+            ],
+            "the caption is drawn in part order with the slots"
+        );
+        assert_eq!(
+            drawn.rect,
+            box_of(544.0, CELL, &gcell(0, 0, 4, 1)),
+            "the text is centred in the cell the game placed it in"
+        );
+        assert_eq!(drawn.width, 0.0, "no stroke");
+        assert_eq!(drawn.corners, Corners::default());
+        assert_eq!(
+            drawn.text_color, COLOR,
+            "with no skin the caption is today's text colour"
+        );
+        assert_eq!(skinned_caption.text_color, caption, "the SlotCaption role");
+    }
+
+    #[test]
+    fn a_slots_list_of_only_captions_draws_them_and_survives_input() {
+        let only_captions = || {
+            lists_of(vec![slots_list(
+                1,
+                "Gear",
+                vec![caption_part("Magazines", (0, 0), (1, 1))],
+                vec![in_slot("Orphan", 1, 1)],
+            )])
+        };
+        let mut stack = MenuStack::new();
+        stack.push_lists(only_captions());
+        let point = [SIZE[0] / 2.0, TOP + CELL / 2.0];
+
+        for key in [
+            Key::ArrowLeft,
+            Key::ArrowRight,
+            Key::ArrowUp,
+            Key::ArrowDown,
+            Key::Enter,
+            Key::Space,
+            Key::Escape,
+        ] {
+            press(&mut stack, key);
+        }
+        stack.hover(point, SIZE);
+        stack.click(point, SIZE, false);
+        stack.left_release(point, SIZE);
+        stack.click(point, SIZE, true);
+        stack.right_click(point, SIZE);
+        stack.set_lists(only_captions());
+        press(&mut stack, Key::Enter);
+
+        assert_eq!(stack.take_events(), []);
+        assert_eq!(boxes(&stack, SIZE).len(), 1);
+        assert_eq!(cell_of(&stack, "Magazines").width, 0.0);
+        assert_eq!(focused_cells(&stack), Vec::<String>::new());
+        assert_eq!(marked(&stack), Vec::<String>::new());
+    }
+
+    /// A caption first, then three one-cell slots on the row below it.
+    fn captioned_row(parts_before: Vec<PanelPart>) -> ItemLists<u32> {
+        let mut parts = parts_before;
+        parts.extend([
+            slot_part(1, (0, 1), (1, 1), "One (empty)"),
+            slot_part(2, (1, 1), (1, 1), "Two (empty)"),
+            slot_part(3, (2, 1), (1, 1), "Three (empty)"),
+        ]);
+        lists_of(vec![slots_list(1, "Gear", parts, vec![])])
+    }
+
+    #[test]
+    fn a_caption_before_the_focused_slot_leaves_focus_and_stroke_on_that_slot() {
+        let mut stack = MenuStack::new();
+        stack.push_lists(captioned_row(vec![caption_part(
+            "Magazines",
+            (0, 0),
+            (3, 1),
+        )]));
+        let caption = [9, 8, 7, 255];
+        stack.palette_mut().set(PaintRole::SlotCaption, caption);
+
+        press(&mut stack, Key::ArrowRight);
+        let drawn: Vec<_> = stack
+            .cells(SIZE)
+            .into_iter()
+            .map(|cell| (cell.label.unwrap_or_default(), cell.color, cell.width))
+            .collect();
+
+        assert_eq!(
+            drawn,
+            [
+                ("Magazines".to_owned(), caption, 0.0),
+                ("One (empty)".to_owned(), COLOR, STROKE),
+                ("Two (empty)".to_owned(), FOCUS, FOCUS_STROKE),
+                ("Three (empty)".to_owned(), COLOR, STROKE),
+            ]
+        );
+    }
+
+    #[test]
+    fn set_lists_inserting_a_caption_before_the_focused_slot_keeps_that_slot_focused() {
+        let mut stack = MenuStack::new();
+        stack.push_lists(captioned_row(vec![]));
+        presses(&mut stack, Key::ArrowRight, 2);
+        let before = focused_cells(&stack);
+
+        stack.set_lists(captioned_row(vec![caption_part(
+            "Magazines",
+            (0, 0),
+            (3, 1),
+        )]));
+        let with_caption = focused_cells(&stack);
+        stack.set_lists(captioned_row(vec![]));
+        let without = focused_cells(&stack);
+
+        assert_eq!(before, ["Three (empty)"]);
+        assert_eq!(
+            with_caption,
+            ["Three (empty)"],
+            "the focus counts slots, not parts"
+        );
+        assert_eq!(without, ["Three (empty)"]);
+    }
+
+    #[test]
+    fn setting_slot_caption_recolours_captions_only() {
+        let mut stack = magazines_stack();
+        let before = stack.cells(SIZE);
+        let texts_before = stack.texts(SIZE);
+
+        stack
+            .palette_mut()
+            .set(PaintRole::SlotCaption, [9, 8, 7, 255]);
+        let after = stack.cells(SIZE);
+
+        let unchanged = |cells: &[CellPaint]| -> Vec<CellPaint> {
+            cells
+                .iter()
+                .filter(|cell| cell.label.as_deref() != Some("Magazines"))
+                .cloned()
+                .collect()
+        };
+        assert_eq!(after.len(), before.len());
+        assert_eq!(
+            unchanged(&after),
+            unchanged(&before),
+            "the slots keep their colours"
+        );
+        assert_eq!(stack.texts(SIZE), texts_before, "so do the titles");
+        assert_eq!(
+            cell_of(&stack, "Magazines").text_color,
+            [9, 8, 7, 255],
+            "the caption takes the new colour"
+        );
+        assert_ne!(
+            cell_of(&magazines_stack(), "Magazines").text_color,
+            [9, 8, 7, 255]
         );
     }
 }

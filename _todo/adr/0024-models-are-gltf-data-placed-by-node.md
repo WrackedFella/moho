@@ -1,6 +1,6 @@
 # 0024 — Models are glTF data the game places node by node
 
-**Status:** Accepted on merge of #651; amended by #654
+**Status:** Accepted on merge of #651; amended by #654; extended by [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) (detail levels and impostors). Amended 2026-12-21 (Justin): detail-level node names, impostor files and the collision node of a piece model
 
 ## Context
 
@@ -32,3 +32,20 @@ places world meshes per frame at final transforms the game composes.
 - `ModelMaterial` reserves a `MaterialKey` variant.
 - A mirrored root transform draws inside-out (back-face culling), so games place with
   positive-determinant roots.
+- *Amended 2026-12-21:* a model's detail levels are sibling nodes `<base>_lod0` to `_lod7` under
+  one parent, with no gaps and at most one group per model. Meshes outside the group belong to
+  every level. Optional extras `moho_switch` set a level's switch size. A malformed group is a load
+  error. `placements` yields level 0, and `placements_at` yields a chosen level
+  ([ENG-F53-01, #1467](https://github.com/WrackedFella/moho/issues/1467); selection per
+  [0048](0048-scatter-is-placed-by-the-engine-from-rules-the-game-supplies.md) decision 6).
+- *Amended 2026-12-21:* a model's octahedral impostor is three files beside `<stem>.glb`:
+  `<stem>.impostor.toml` (version, layout, views, cell, bounds), `<stem>.impostor.png` (albedo,
+  coverage) and `<stem>.impostor_nd.png` (normal, depth, coverage). It is baked on the CPU by
+  `just bake-impostor`, and an unknown version is refused
+  ([ENG-F53-02, #1468](https://github.com/WrackedFella/moho/issues/1468)).
+- *Amended 2026-12-21:* a piece model's collision shape is the meshes under a node named
+  `collider` (or `<anything>_collider`), else the box of level 0's bounds. Baked solid, soft and
+  loose pieces use it ([#1472](https://github.com/WrackedFella/moho/issues/1472),
+  [#1475](https://github.com/WrackedFella/moho/issues/1475),
+  [#1476](https://github.com/WrackedFella/moho/issues/1476)). The asset repo's CONVENTIONS.md
+  follows these three.
