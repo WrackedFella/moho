@@ -4338,6 +4338,65 @@ mod tests {
     }
 
     #[test]
+    fn the_seeded_dice_and_the_first_two_objects_start_where_they_always_have() {
+        let mut dice = ArenaDice(0x9E37_79B9);
+        for want in [0.316_593_53, 0.875_707, 0.483_300_15] {
+            let got = dice.unit();
+            assert!((got - want).abs() < 1e-6, "dice gave {got}, want {want}");
+        }
+
+        let (world, ids) = PhysicsWorld::loose_arena(50);
+        let near = |got: Vec3, want: Vec3, what: &str| {
+            assert!(
+                (got - want).length() < 1e-4,
+                "{what}: got {got}, want {want}"
+            );
+        };
+        let first = read(&world, ids[0]);
+        near(
+            first.position,
+            Vec3::new(-1.679_888_4, 0.296_875, 1.357_355_5),
+            "first position",
+        );
+        near(
+            first.angular_velocity,
+            Vec3::new(2.720_833_3, 1.325_941_9, 2.868_826_4),
+            "first spin",
+        );
+        let want = Quat::from_xyzw(0.164_614_53, 0.747_262_9, -0.450_464_81, -0.459_980_07);
+        assert!(
+            first.rotation.dot(want).abs() > 1.0 - 1e-6,
+            "first rotation {}",
+            first.rotation
+        );
+        let second = read(&world, ids[1]);
+        near(
+            second.position,
+            Vec3::new(1.608_310_7, 0.296_875, -0.242_095_65),
+            "second position",
+        );
+        near(
+            second.angular_velocity,
+            Vec3::new(-1.313_211_4, -2.651_423, -1.294_058_8),
+            "second spin",
+        );
+    }
+
+    #[test]
+    fn every_arena_object_carries_the_fixtures_angular_damping() {
+        let (world, ids) = PhysicsWorld::loose_arena(50);
+
+        for &id in &ids {
+            assert_eq!(
+                body_of(&world, id).angular_damping(),
+                2.0,
+                "object {}",
+                id.get()
+            );
+        }
+    }
+
+    #[test]
     fn fifty_objects_all_sleep_with_no_active_body() {
         let (mut world, ids) = PhysicsWorld::loose_arena(50);
         assert_eq!(ids.len(), 50, "the arena holds fifty objects");
