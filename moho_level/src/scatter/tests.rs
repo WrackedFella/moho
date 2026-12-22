@@ -1336,3 +1336,67 @@ fn rounding_up_needs_the_draw_strictly_below_the_fraction() {
         "an expected count equal to the draw must round down"
     );
 }
+
+#[test]
+fn rounding_up_places_one_piece_when_the_fraction_exceeds_the_draw() {
+    let seed = 3;
+    let polygon = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    let cell = CellCoord { x: 0, z: 0 };
+    let id_hash = fnv1a("meadow");
+    let key = [id_hash, 1, 0, 0, 0]
+        .into_iter()
+        .fold(mix64(seed), fold_key);
+    let draw = Stream::new(key).next_f32();
+    let field = ScatterField {
+        seed,
+        scale: 1.0,
+        rules: vec![ActiveRule {
+            id: "meadow".to_owned(),
+            id_hash,
+            material: "grass".to_owned(),
+            density: (draw * 2.0).next_up(),
+        }],
+        skipped: Vec::new(),
+        cells: BTreeMap::new(),
+        skipped_triangles: 0,
+    };
+    let patch = Patch {
+        rule: 0,
+        surface: 1,
+        triangle: 0,
+        polygon,
+    };
+    let mut placed = Vec::new();
+
+    field.place_patch(cell, &patch, &mut placed);
+
+    assert_eq!(
+        placed.len(),
+        1,
+        "an expected count just above the draw must round up"
+    );
+}
+
+#[test]
+fn two_none_rules_on_one_material_each_place_pieces() {
+    let fixture = Fixture::new();
+    let both = rules(&format!(
+        "{}{}",
+        rule_text("meadow", "grass", 4.0, None),
+        rule_text("tufts", "grass", 3.0, None)
+    ));
+
+    let sets = field(&fixture, &both, 7).place_all();
+
+    for id in ["meadow", "tufts"] {
+        let set = sets
+            .iter()
+            .find(|set| set.rule == id)
+            .unwrap_or_else(|| panic!("{id} has a piece set"));
+        assert!(!set.instances.is_empty(), "{id} places pieces");
+    }
+}
