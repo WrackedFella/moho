@@ -4230,6 +4230,43 @@ mod tests {
     }
 
     #[test]
+    fn the_arena_mesh_is_a_floor_slab_in_a_closed_ring_of_four_walls() {
+        let mesh = arena_mesh();
+
+        let corners: Vec<([f32; 3], [f32; 3])> = mesh
+            .positions()
+            .chunks(8)
+            .map(|slab| (slab[0], slab[6]))
+            .collect();
+
+        // Floor, -x wall, +x wall, -z wall, +z wall; the x walls span the full z
+        // extent so the four corners are closed.
+        let expected = [
+            ([-2.0, -0.2, -2.0], [2.0, 0.0, 2.0]),
+            ([-2.2, -0.2, -2.2], [-2.0, 1.0, 2.2]),
+            ([2.0, -0.2, -2.2], [2.2, 1.0, 2.2]),
+            ([-2.0, -0.2, -2.2], [2.0, 1.0, -2.0]),
+            ([-2.0, -0.2, 2.0], [2.0, 1.0, 2.2]),
+        ];
+        assert_eq!(corners.len(), expected.len(), "five slabs of eight corners");
+        assert_eq!(mesh.positions().len(), 40);
+        for (slab, (got, want)) in corners.iter().zip(expected).enumerate() {
+            for (axis, (g, w)) in got
+                .0
+                .iter()
+                .chain(&got.1)
+                .zip(want.0.iter().chain(&want.1))
+                .enumerate()
+            {
+                assert!(
+                    (g - w).abs() < 1e-5,
+                    "slab {slab} corner component {axis}: got {g}, want {w}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn seven_objects_get_ascending_ids_and_cycle_through_every_shape() {
         let (world, ids) = PhysicsWorld::loose_arena(7);
 
