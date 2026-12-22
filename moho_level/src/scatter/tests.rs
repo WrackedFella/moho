@@ -1082,7 +1082,7 @@ fn a_twenty_kilometre_quad_places_only_inside_the_coordinate_limit() {
     );
     assert!(field.cells().all(|cell| (-512..512).contains(&cell.x)));
     assert!(field.cells().all(|cell| (-512..512).contains(&cell.z)));
-    assert_eq!(field.skipped_triangles(), 0);
+    assert_eq!(field.skipped_triangles(), 2, "both triangles are cut");
     // The corner cells of the range: placing all of its 268 million pieces is a tool's job.
     for (x, z) in [(-512, -512), (-512, 511), (511, -512), (511, 511)] {
         let cell = CellCoord { x, z };
@@ -1516,6 +1516,34 @@ fn a_triangle_beyond_the_coordinate_limit_on_any_one_side_is_not_placeable() {
             None,
             "{side} of the limit was placeable"
         );
+    }
+}
+
+#[test]
+fn a_triangle_past_the_coordinate_limit_on_any_one_side_counts_as_cut() {
+    let crossing = [
+        ("east", flat_triangle_at(MAX_COORDINATE - 5.0, 0.0)),
+        ("west", flat_triangle_at(-MAX_COORDINATE - 5.0, 0.0)),
+        ("north", flat_triangle_at(0.0, MAX_COORDINATE - 5.0)),
+        ("south", flat_triangle_at(0.0, -MAX_COORDINATE - 5.0)),
+    ];
+
+    for (side, corners) in crossing {
+        assert!(reaches_past_range(&corners), "{side} crossing was not cut");
+    }
+}
+
+#[test]
+fn a_triangle_ending_on_the_coordinate_limit_is_not_cut() {
+    let ending = [
+        ("east", flat_triangle_at(MAX_COORDINATE - 10.0, 0.0)),
+        ("west", flat_triangle_at(-MAX_COORDINATE, 0.0)),
+        ("north", flat_triangle_at(0.0, MAX_COORDINATE - 10.0)),
+        ("south", flat_triangle_at(0.0, -MAX_COORDINATE)),
+    ];
+
+    for (side, corners) in ending {
+        assert!(!reaches_past_range(&corners), "{side} edge contact was cut");
     }
 }
 
