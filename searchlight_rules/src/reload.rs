@@ -179,7 +179,8 @@ impl Check {
     #[must_use]
     pub fn start(ticks: u32, look_at: crate::weapon::CheckLookAt) -> Self {
         let last = ticks.max(1);
-        // `look_at` is within 0 to 1, so the product is within 0 to `ticks` and the cast is exact.
+        // `look_at` is within 0 to 1, so the product is within 0 to `ticks` (up to float rounding
+        // for very large `ticks`), and the clamp keeps the result in range.
         let rounded = (ticks as f32 * look_at.get()).round() as u32;
         Self {
             ticks,

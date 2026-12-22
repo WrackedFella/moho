@@ -492,6 +492,56 @@ fn between_draw_and_reseat_the_check_holds_the_magazine_in_the_off_hand() {
 }
 
 #[test]
+fn the_magazine_leaves_the_well_on_exactly_the_draw_tick_and_returns_on_exactly_the_reseat_tick() {
+    let held = held_with_body(body_whose_clip_moves_the_hands(CHECK_CLIP));
+    let marks = check_marks();
+    let draw_tick = (marks.draw * STAGE_TICKS as f32).round() as u32;
+    let reseat_tick = (marks.reseat * STAGE_TICKS as f32).round() as u32;
+    let grab = GrabOffset::load_check(&held).expect("the models have their points");
+    let seen = |elapsed: u32| {
+        let pose = hand_away(&held, &clip_pose(&held, CHECK_CLIP, fraction(elapsed)));
+        let view = CheckView {
+            elapsed,
+            ticks: STAGE_TICKS,
+        };
+        let place = check_magazine_place(
+            &held,
+            &grab,
+            &pose,
+            Some(view),
+            true,
+            rifle_root(&held, &pose),
+        )
+        .expect("the models have their points");
+        (pose, place)
+    };
+    let in_the_hand = |pose: &FramePose| off_hand(&held, pose) * grab.0;
+
+    let (early_pose, one_early) = seen(draw_tick - 1);
+    let (draw_pose, on_draw) = seen(draw_tick);
+    let (last_pose, last_in_hand) = seen(reseat_tick - 1);
+    let (reseat_pose, on_reseat) = seen(reseat_tick);
+
+    assert_same_place(
+        one_early,
+        well(&held, &early_pose),
+        "one tick before the draw",
+    );
+    assert_same_place(on_draw, in_the_hand(&draw_pose), "on the draw tick");
+    assert_same_place(
+        last_in_hand,
+        in_the_hand(&last_pose),
+        "one tick before the reseat",
+    );
+    assert_same_place(on_reseat, well(&held, &reseat_pose), "on the reseat tick");
+    assert!(
+        moved(in_the_hand(&draw_pose), well(&held, &draw_pose))
+            && moved(in_the_hand(&reseat_pose), well(&held, &reseat_pose)),
+        "the hand is away from the well, so the two places differ"
+    );
+}
+
+#[test]
 fn a_cancelled_check_draws_the_magazine_in_the_well() {
     let held = held_with_body(body_whose_clip_moves_the_hands(CHECK_CLIP));
     let grab = GrabOffset::load_check(&held).expect("the models have their points");
