@@ -216,7 +216,16 @@ fn assemble(
             _ => None,
         })
         .collect();
-    crate::kit::check_given_launch(&catalogue, &given_rounds, &given_weapons)?;
+    // Every round the player can come to hold (the kit's, the enemy's, each grade's and the
+    // level's gifts) must launch from each given weapon's barrel.
+    let held_rounds: BTreeMap<ItemId, RoundStats> = items
+        .iter()
+        .filter_map(|(id, def)| match &def.kind {
+            ItemKind::Round(spec) => Some((id.clone(), spec.stats())),
+            _ => None,
+        })
+        .collect();
+    crate::kit::check_given_launch(&catalogue, &held_rounds, &given_weapons)?;
     let weapons = items
         .iter()
         .filter_map(|(id, def)| match &def.kind {

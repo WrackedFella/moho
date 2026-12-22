@@ -25,8 +25,9 @@ pub enum KitLoadError {
         #[source]
         source: KitError,
     },
-    /// A round the level's controls give does not launch from the player's weapons.
-    #[error("round \"{round}\" given by the level's controls: {source}")]
+    /// A round the player can hold, from a kit or the level's controls, does not launch from the
+    /// player's weapons or from a weapon the level's controls give.
+    #[error("round \"{round}\" held alongside the level's given weapons: {source}")]
     Given {
         /// The given round.
         round: ItemId,
