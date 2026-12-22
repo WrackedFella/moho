@@ -20,8 +20,8 @@ pub const MAX_DENSITY: f32 = 100.0;
 /// Side of a placement cell on the ground plane, in metres.
 pub const SCATTER_CELL_METRES: f32 = 16.0;
 
-/// Triangles with a vertex farther than this from the origin on X or Z place nothing, which
-/// bounds the cells one triangle can span.
+/// Pieces land only within this distance of the origin on X and Z, which bounds the cells one
+/// triangle can span; the part of a triangle beyond it is cut off.
 const MAX_COORDINATE: f32 = 8_192.0;
 
 /// The largest `density_scale` a field applies; a larger one is treated as this, which keeps
@@ -235,8 +235,9 @@ impl ScatterField {
     ///
     /// Only rules with [`Interaction::None`] are placed; the others are listed by
     /// [`skipped_rules`](Self::skipped_rules). Triangles that are not finite, have no area,
-    /// lie within a degree of vertical or are farther than 8 192 m from the origin on X or
-    /// Z are counted by [`skipped_triangles`](Self::skipped_triangles) and place nothing.
+    /// lie within a degree of vertical or lie wholly beyond 8 192 m from the origin on X or Z
+    /// are counted by [`skipped_triangles`](Self::skipped_triangles) and place nothing. The
+    /// part of any other triangle beyond 8 192 m is cut off and places nothing.
     pub fn new<'a>(
         surfaces: impl IntoIterator<Item = ScatterSurface<'a>>,
         rules: impl IntoIterator<Item = (&'a str, &'a ScatterRule)>,
@@ -349,7 +350,8 @@ impl ScatterField {
         self.skipped.iter().map(String::as_str)
     }
 
-    /// How many triangles of matching surfaces place nothing for being unusable.
+    /// How many triangles of matching surfaces place nothing for being unusable: not finite,
+    /// without area, near vertical or wholly outside the placement range.
     pub fn skipped_triangles(&self) -> usize {
         self.skipped_triangles
     }
@@ -467,12 +469,19 @@ fn clamp_to_cell(position: Vec3, cell: CellCoord) -> Vec3 {
     )
 }
 
-/// Whether a triangle can take pieces: finite, near the origin, with area and not within a
-/// degree of vertical.
+/// Whether a triangle can take pieces: finite, reaching into the placement range, with area
+/// and not within a degree of vertical.
 fn is_placeable(corners: &[Vec3; 3]) -> bool {
-    let near =
-        |v: Vec3| v.is_finite() && v.x.abs() <= MAX_COORDINATE && v.z.abs() <= MAX_COORDINATE;
-    if !corners.iter().copied().all(near) {
+    if !corners.iter().all(|v| v.is_finite()) {
+        return false;
+    }
+    let min = corners[0].min(corners[1]).min(corners[2]);
+    let max = corners[0].max(corners[1]).max(corners[2]);
+    if min.x > MAX_COORDINATE
+        || max.x < -MAX_COORDINATE
+        || min.z > MAX_COORDINATE
+        || max.z < -MAX_COORDINATE
+    {
         return false;
     }
     let [a, b, c] = corners.map(Vec3::as_dvec3);
@@ -492,10 +501,18 @@ fn index_triangle(
     rules: &[usize],
 ) {
     let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
-    let min = corners[0].min(corners[1]).min(corners[2]);
-    let max = corners[0].max(corners[1]).max(corners[2]);
-    for x in cell_of(min.x)..=cell_of(max.x) {
-        for z in cell_of(min.z)..=cell_of(max.z) {
+    let limit = MAX_COORDINATE;
+    let min = corners[0]
+        .min(corners[1])
+        .min(corners[2])
+        .max(Vec3::splat(-limit));
+    let max = corners[0]
+        .max(corners[1])
+        .max(corners[2])
+        .min(Vec3::splat(limit));
+    let last = cell_of(limit) - 1;
+    for x in cell_of(min.x)..=cell_of(max.x).min(last) {
+        for z in cell_of(min.z)..=cell_of(max.z).min(last) {
             let cell = CellCoord { x, z };
             let Some(polygon) = clip_to_cell(corners, cell) else {
                 continue;

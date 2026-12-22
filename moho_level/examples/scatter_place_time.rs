@@ -1,14 +1,13 @@
-//! Times scatter placement: the cell index build on a 2 km x 2 km grass plane, and index
-//! build plus `place_all` on a 256 m x 256 m patch of it, both at 4 pieces per m².
+//! Times scatter placement at 4 pieces per m² on a 2 km x 2 km grass plane: the cell index
+//! build, then placing only the cells of a 256 m x 256 m patch at its centre.
 //!
 //! Run with `cargo run --release -p moho_level --example scatter_place_time`.
 
 use std::io::Write;
 use std::time::Instant;
 
-use glam::Vec3;
 use moho_core::content::{ContentRoots, load_kind};
-use moho_level::{ScatterField, ScatterRule, ScatterSurface};
+use moho_level::{CellCoord, ScatterField, ScatterRule, ScatterSurface};
 use moho_render_api::WorldMesh;
 
 const RULE: &str = "[meadow]\nmaterial = \"grass\"\ndensity = 4.0\n\
@@ -28,6 +27,9 @@ fn plane(side: f32) -> WorldMesh {
     )
     .expect("plane is well formed")
 }
+
+/// A 256 m patch is 16 cells of 16 m a side.
+const PATCH_CELLS_PER_SIDE: i32 = 16;
 
 fn main() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -52,22 +54,22 @@ fn main() {
     )
     .expect("write stdout");
 
-    let patch = plane(256.0);
+    let patch_cells = PATCH_CELLS_PER_SIDE;
+    let in_patch = |cell: &CellCoord| {
+        (-patch_cells / 2..patch_cells / 2).contains(&cell.x)
+            && (-patch_cells / 2..patch_cells / 2).contains(&cell.z)
+    };
     let started = Instant::now();
-    let field = ScatterField::new([surface(&patch)], rules.iter(), 7, 1.0);
-    let built = started.elapsed();
-    let placed = field.place_all();
-    let total = started.elapsed();
+    let placed: Vec<_> = field
+        .cells()
+        .filter(in_patch)
+        .flat_map(|cell| field.place_cell(cell))
+        .collect();
+    let place_time = started.elapsed();
     let pieces: usize = placed.iter().map(|set| set.instances.len()).sum();
-    let centre = placed
-        .iter()
-        .flat_map(|set| set.instances.iter())
-        .fold(Vec3::ZERO, |sum, piece| sum + piece.position)
-        / pieces as f32;
     writeln!(
         out,
-        "256 m patch: {pieces} pieces (mean position {centre}); new {built:?}, \
-         new + place_all {total:?}"
+        "256 m x 256 m patch of the same field: {pieces} pieces placed in {place_time:?}"
     )
     .expect("write stdout");
 }

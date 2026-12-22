@@ -1004,14 +1004,14 @@ fn a_huge_density_scale_is_capped_at_the_maximum_scale() {
 }
 
 #[test]
-fn a_triangle_beyond_the_coordinate_limit_is_skipped_without_indexing_cells() {
+fn a_triangle_wholly_beyond_the_coordinate_limit_is_skipped_without_indexing_cells() {
     let giant = mesh_of(
         vec![
-            [-60000.0, 0.0, -60000.0],
-            [60000.0, 0.0, -60000.0],
-            [-60000.0, 0.0, 60000.0],
+            [10000.0, 0.0, 10000.0],
+            [70000.0, 0.0, 10000.0],
+            [10000.0, 0.0, 70000.0],
         ],
-        vec![0, 1, 2],
+        vec![0, 2, 1],
     );
     let rules = meadow(4.0);
     let surfaces = vec![ScatterSurface {
@@ -1025,6 +1025,53 @@ fn a_triangle_beyond_the_coordinate_limit_is_skipped_without_indexing_cells() {
     assert_eq!(field.cells().count(), 0);
     assert_eq!(field.skipped_triangles(), 1);
     assert!(field.place_all().is_empty());
+}
+
+#[test]
+fn a_twenty_kilometre_quad_places_only_inside_the_coordinate_limit() {
+    let backdrop = flat_quad(Vec3::new(-10000.0, GRASS_Y, -10000.0), 20000.0, 20000.0);
+    let rules = meadow(0.0001);
+    let surfaces = vec![ScatterSurface {
+        key: 1,
+        mesh: &backdrop,
+        material: "grass",
+    }];
+
+    let field = ScatterField::new(surfaces, rules.iter(), 7, 1.0);
+    let placed = instances(&field.place_all());
+
+    assert!(!placed.is_empty());
+    assert!(
+        placed
+            .iter()
+            .all(|piece| piece.position.x.abs() <= 8192.0 && piece.position.z.abs() <= 8192.0)
+    );
+    assert!(placed.iter().any(|piece| piece.position.x > 4000.0));
+    assert!(placed.iter().any(|piece| piece.position.x < -4000.0));
+    assert!(placed.iter().any(|piece| piece.position.z > 4000.0));
+    assert!(placed.iter().any(|piece| piece.position.z < -4000.0));
+    assert!(field.cells().all(|cell| (-512..512).contains(&cell.x)));
+    assert!(field.cells().all(|cell| (-512..512).contains(&cell.z)));
+    assert_eq!(field.skipped_triangles(), 0);
+}
+
+#[test]
+fn a_triangle_with_a_non_finite_vertex_is_counted_and_places_nothing() {
+    let broken = mesh_of(
+        vec![[0.0, 0.0, 0.0], [10.0, 0.0, 0.0], [f32::NAN, 0.0, 10.0]],
+        vec![0, 2, 1],
+    );
+    let rules = meadow(4.0);
+    let surfaces = vec![ScatterSurface {
+        key: 1,
+        mesh: &broken,
+        material: "grass",
+    }];
+
+    let field = ScatterField::new(surfaces, rules.iter(), 7, 1.0);
+
+    assert_eq!(field.skipped_triangles(), 1);
+    assert_eq!(field.cells().count(), 0);
 }
 
 #[test]
