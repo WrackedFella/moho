@@ -101,7 +101,7 @@ mod tests {
         def(serde_json::json!({
             "name": "Weapon", "class": "weapon", "size": [2, 4], "weight": 2.0,
             "weapon": {
-                "well": well, "fire": "semi_auto", "cooldown_ticks": 6, "reload_ticks": 100,
+                "well": well, "fire": "semi_auto", "cooldown_ticks": 6, "remove_ticks": 38, "seat_ticks": 62,
                 "charge_ticks": 10, "slot": slot, "draw_ticks": 12,
                 "muzzle": { "side": 0.10, "down": 0.29, "forward": 0.87 }
             }
@@ -203,9 +203,12 @@ mod tests {
             assert_eq!(gun.item(), Some(&id(name)), "{name}");
             assert!(!gun.is_chambered(), "{name} arrived chambered");
             assert_eq!(gun.chamber(), None, "{name}");
-            assert_eq!(gun.magazine().item(), &id(mag), "{name}");
-            assert_eq!(gun.magazine().rounds(), 0, "{name}");
-            assert_eq!(gun.magazine().capacity(), capacity, "{name}");
+            let seated = gun
+                .magazine()
+                .expect("a fresh weapon has a magazine seated");
+            assert_eq!(seated.item(), &id(mag), "{name}");
+            assert_eq!(seated.rounds(), 0, "{name}");
+            assert_eq!(seated.capacity(), capacity, "{name}");
         }
     }
 
@@ -236,14 +239,14 @@ mod tests {
         let Item::Weapon(gun) = &item else {
             panic!("expected a weapon, got {item:?}");
         };
-        assert_eq!(gun.magazine().item(), &id("mag_smg"));
+        assert_eq!(gun.magazine().unwrap().item(), &id("mag_smg"));
         items.remove(&id("mag_smg"));
         let item = fresh_item(&id("smg"), &items).expect("the smg is fresh");
         let Item::Weapon(gun) = &item else {
             panic!("expected a weapon, got {item:?}");
         };
-        assert_eq!(gun.magazine().item(), &id("mag_smg_a"));
-        assert_eq!(gun.magazine().capacity(), 20);
+        assert_eq!(gun.magazine().unwrap().item(), &id("mag_smg_a"));
+        assert_eq!(gun.magazine().unwrap().capacity(), 20);
     }
 
     #[test]

@@ -188,7 +188,7 @@ pub fn check_enemy_launch(
     enemy: &str,
     rounds: &BTreeMap<ItemId, RoundStats>,
 ) -> Result<(), KitLoadError> {
-    launch_failure(catalogue, rounds)?.map_or(Ok(()), |(_, source)| {
+    launch_failure(catalogue, rounds, &[])?.map_or(Ok(()), |(_, source)| {
         Err(KitLoadError::Kit {
             kit: enemy.to_owned(),
             source,
@@ -196,8 +196,18 @@ pub fn check_enemy_launch(
     })
 }
 
-/// Checks every round `rounds` that a level's controls give against the player's weapons, as
-/// [`check_enemy_launch`] does for an enemy kit's.
+/// A weapon a level's controls give, with the magazine item it arrives with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivenWeapon {
+    /// The weapon item.
+    pub weapon: ItemId,
+    /// The lowest-id magazine item of the weapon's well.
+    pub magazine: ItemId,
+}
+
+/// Checks every round `rounds` that a level's controls give against the player's weapons and
+/// against the weapons `weapons` that they give, as [`check_enemy_launch`] does for an enemy
+/// kit's.
 ///
 /// # Errors
 ///
@@ -206,22 +216,39 @@ pub fn check_enemy_launch(
 pub fn check_given_launch(
     catalogue: &Catalogue,
     rounds: &BTreeMap<ItemId, RoundStats>,
+    weapons: &[GivenWeapon],
 ) -> Result<(), KitLoadError> {
-    launch_failure(catalogue, rounds)?.map_or(Ok(()), |(round, source)| {
+    launch_failure(catalogue, rounds, weapons)?.map_or(Ok(()), |(round, source)| {
         Err(KitLoadError::Given { round, source })
     })
 }
 
-/// The first round of `rounds` a weapon of the player launches badly, with why.
+/// The first round of `rounds` a weapon of the player, or a given weapon of `given`, launches
+/// badly, with why.
 fn launch_failure(
     catalogue: &Catalogue,
     rounds: &BTreeMap<ItemId, RoundStats>,
+    given: &[GivenWeapon],
 ) -> Result<Option<(ItemId, KitError)>, ContentError> {
     let items = &catalogue.items;
     for (round, stats) in rounds {
         let ItemKind::Round(spec) = &items.require(round.as_str())?.kind else {
             continue;
         };
+        for gift in given {
+            let ItemKind::Magazine(magazine) = &items.require(gift.magazine.as_str())?.kind else {
+                continue;
+            };
+            if magazine.caliber != spec.caliber {
+                continue;
+            }
+            let ItemKind::Weapon(weapon) = &items.require(gift.weapon.as_str())?.kind else {
+                continue;
+            };
+            if let Err(source) = check_launch(&gift.weapon, weapon, round, stats) {
+                return Ok(Some((round.clone(), source)));
+            }
+        }
         for slot in WeaponSlot::ALL {
             let Some(gun) = catalogue.kit.loadout.weapon(slot) else {
                 continue;
@@ -287,6 +314,55 @@ impl Catalogue {
         ids.iter()
             .map(|id| Ok((id.clone(), self.items.require(id.as_str())?.clone())))
             .collect()
+    }
+
+    /// The weapons among `gives`, each with the lowest-id magazine item of its well.
+    /// `defined` holds the definition of every give.
+    ///
+    /// # Errors
+    ///
+    /// [`KitLoadError::GivenWeaponWithoutMagazine`] when no magazine item fits a weapon's well;
+    /// [`KitLoadError::GivenWeaponWithoutRound`] when no round item has the caliber of that
+    /// magazine.
+    pub fn given_weapons(
+        &self,
+        defined: &BTreeMap<ItemId, ItemDef>,
+        gives: &[ItemId],
+    ) -> Result<Vec<GivenWeapon>, KitLoadError> {
+        let mut weapons = Vec::new();
+        for id in gives {
+            let Some(ItemKind::Weapon(weapon)) = defined.get(id).map(|def| &def.kind) else {
+                continue;
+            };
+            let (magazine, spec) = self
+                .items
+                .iter()
+                .find_map(|(magazine, def)| match &def.kind {
+                    ItemKind::Magazine(spec) if spec.well == weapon.well => {
+                        Some((ItemId::new(magazine), spec))
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| KitLoadError::GivenWeaponWithoutMagazine {
+                    weapon: id.clone(),
+                    well: weapon.well.clone(),
+                })?;
+            let has_round = self.items.iter().any(
+                |(_, def)| matches!(&def.kind, ItemKind::Round(round) if round.caliber == spec.caliber),
+            );
+            if !has_round {
+                return Err(KitLoadError::GivenWeaponWithoutRound {
+                    weapon: id.clone(),
+                    magazine,
+                    caliber: spec.caliber.clone(),
+                });
+            }
+            weapons.push(GivenWeapon {
+                weapon: id.clone(),
+                magazine,
+            });
+        }
+        Ok(weapons)
     }
 }
 
@@ -1809,7 +1885,8 @@ well = "smg"
 slot = "long_gun"
 fire = "full_auto"
 cooldown_ticks = 6
-reload_ticks = 100
+remove_ticks = 38
+seat_ticks = 62
 charge_ticks = 25
 draw_ticks = 28
 muzzle_velocity_factor = 0.1

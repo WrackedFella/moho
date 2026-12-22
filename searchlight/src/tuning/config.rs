@@ -158,8 +158,11 @@ pub fn shipped_with_enemy(
 /// # Errors
 ///
 /// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming a give the catalogue lacks;
-/// [`KitLoadError::Given`] naming a given round the player's barrel launches too slowly or at a
-/// speed that is not finite.
+/// [`KitLoadError::Given`] naming a given round the player's barrel or a given weapon's launches
+/// too slowly or at a speed that is not finite;
+/// [`KitLoadError::GivenWeaponWithoutMagazine`] and [`KitLoadError::GivenWeaponWithoutRound`]
+/// naming a given weapon that has no magazine item of its well, or whose magazine's caliber has
+/// no round item.
 pub fn shipped_with_gives(
     roots: &ContentRoots,
     kit: &str,
@@ -199,7 +202,13 @@ fn assemble(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let items = catalogue.define(&ids)?;
+    let mut items = catalogue.define(&ids)?;
+    let given_weapons = catalogue.given_weapons(&items, gives)?;
+    let magazines: Vec<ItemId> = given_weapons
+        .iter()
+        .map(|given| given.magazine.clone())
+        .collect();
+    items.extend(catalogue.define(&magazines)?);
     let given_rounds: BTreeMap<ItemId, RoundStats> = gives
         .iter()
         .filter_map(|id| match &items.get(id)?.kind {
@@ -207,7 +216,7 @@ fn assemble(
             _ => None,
         })
         .collect();
-    crate::kit::check_given_launch(&catalogue, &given_rounds)?;
+    crate::kit::check_given_launch(&catalogue, &given_rounds, &given_weapons)?;
     let weapons = items
         .iter()
         .filter_map(|(id, def)| match &def.kind {
@@ -667,7 +676,8 @@ slot = "long_gun"
 well = "plasma"
 fire = "semi_auto"
 cooldown_ticks = 6
-reload_ticks = 100
+remove_ticks = 45
+seat_ticks = 75
 charge_ticks = 20
 draw_ticks = 28
 muzzle = { side = 0.10, down = 0.25, forward = 0.60 }
