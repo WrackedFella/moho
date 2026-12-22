@@ -46,11 +46,12 @@ impl SearchlightSim {
     /// Cuts the magazine check under way, if any, and drops its clip. A look that already
     /// landed stays reported.
     pub(super) fn cancel_check(&mut self) {
-        let Weapon::Checking(check) = &self.weapon else {
+        if !matches!(self.weapon, Weapon::Checking(_)) {
             return;
-        };
-        tracing::debug!(looked = check.cancel(), "the magazine check was cut");
-        self.weapon = Weapon::Ready;
+        }
+        if let Weapon::Checking(check) = std::mem::replace(&mut self.weapon, Weapon::Ready) {
+            tracing::debug!(looked = check.cancel(), "the magazine check was cut");
+        }
         if let Some(body) = &mut self.held_body {
             body.animator.cancel_action();
         }
