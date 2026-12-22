@@ -662,7 +662,8 @@ mod arena {
         /// ids in spawn order. `objects == 0` is the empty arena.
         ///
         /// The objects cycle box, capsule, cylinder and sphere, start at seeded positions and
-        /// spins in layers 0.15 m apart, and have angular damping 2. The same call builds the same
+        /// spins in layers 0.15 m apart, and have angular damping 2. The world is returned one
+        /// tick in, so rapier already lists the objects as active. The same call builds the same
         /// arena on every machine.
         pub fn loose_arena(objects: usize) -> (PhysicsWorld, Vec<LooseId>) {
             const LAYER: f32 = 0.15;
@@ -4420,7 +4421,7 @@ mod tests {
             .collect();
         assert!(
             sleeping_at_start.is_empty(),
-            "objects asleep before the first tick: {sleeping_at_start:?}"
+            "objects asleep after the arena's first tick: {sleeping_at_start:?}"
         );
         assert_eq!(world.island_manager.active_bodies().count(), 50);
 
