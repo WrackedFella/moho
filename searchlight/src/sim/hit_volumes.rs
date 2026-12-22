@@ -168,6 +168,7 @@ pub(super) fn body_volumes(
     let centre_above_feet = body.centre_above_feet(moho_physics::Stance::Stand);
     let torso_bottom = HIP_Y - centre_above_feet;
     let feet = -centre_above_feet;
+    let torso_y = TORSO_CENTRE_Y - centre_above_feet;
     let leg_centre_y = (torso_bottom + feet) / 2.0;
     let leg = Vec3::new(0.1, (torso_bottom - feet) / 2.0, 0.1);
     [
@@ -178,19 +179,11 @@ pub(super) fn body_volumes(
         ),
         volume(
             BodyPart::Torso,
-            Vec3::new(0.0, TORSO_CENTRE_Y - centre_above_feet, 0.0),
+            Vec3::new(0.0, torso_y, 0.0),
             Vec3::new(0.2, TORSO_HALF_Y, 0.12),
         ),
-        volume(
-            BodyPart::LeftArm,
-            Vec3::new(0.3, TORSO_CENTRE_Y - centre_above_feet, 0.0),
-            arm,
-        ),
-        volume(
-            BodyPart::RightArm,
-            Vec3::new(-0.3, TORSO_CENTRE_Y - centre_above_feet, 0.0),
-            arm,
-        ),
+        volume(BodyPart::LeftArm, Vec3::new(0.3, torso_y, 0.0), arm),
+        volume(BodyPart::RightArm, Vec3::new(-0.3, torso_y, 0.0), arm),
         volume(BodyPart::LeftLeg, Vec3::new(0.12, leg_centre_y, 0.0), leg),
         volume(BodyPart::RightLeg, Vec3::new(-0.12, leg_centre_y, 0.0), leg),
     ]
