@@ -463,6 +463,19 @@ mod tests {
     }
 
     #[test]
+    fn a_check_reports_the_ticks_it_was_started_with() {
+        for ticks in [17, 54] {
+            let mut check = check_of(ticks, 0.5);
+
+            let at_start = check.ticks();
+            check.step();
+
+            assert_eq!(at_start, ticks);
+            assert_eq!(check.ticks(), ticks, "running does not change it");
+        }
+    }
+
+    #[test]
     fn a_check_looks_on_its_look_tick_and_ends_on_its_last() {
         let mut check = check_of(10, 0.6);
 

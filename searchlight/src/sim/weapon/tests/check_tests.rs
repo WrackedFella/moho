@@ -18,6 +18,40 @@ fn any_check_reported(shown: &[Shown]) -> bool {
 }
 
 #[test]
+fn the_check_clip_plays_over_the_configured_check_ticks() {
+    for ticks in [crate::test_support::TEST_CHECK_TICKS, 9] {
+        let mut config = test_config(rifle_with(10), vec![]);
+        config.check_ticks = ticks;
+        let (mut sim, model) = staged_sim(config, (4, 6, 3));
+
+        let shown = show(&mut sim, &model, &[check(), idle()]);
+
+        let playback = |tick: &Shown| tick.action.as_ref().map(|(_, player)| player.playback());
+        assert_eq!(shown[0].clip(), Some(CHECK));
+        assert_eq!(playback(&shown[0]), Some(ticked(ticks)), "on the press");
+        assert_eq!(playback(&shown[1]), Some(ticked(ticks)), "and after it");
+    }
+}
+
+#[test]
+fn the_check_view_counts_from_zero_over_the_configured_check_ticks() {
+    for ticks in [crate::test_support::TEST_CHECK_TICKS, 9] {
+        let mut config = test_config(rifle_with(10), vec![]);
+        config.check_ticks = ticks;
+        let mut sim = SearchlightSim::new(flat_floor(), Vec3::ZERO, &[], config);
+        let mut views = Vec::new();
+
+        for command in [check(), idle(), idle()] {
+            sim.tick(&command, DT);
+            views.push(sim.check_view());
+        }
+
+        let view = |elapsed| Some(crate::fp_body::CheckView { elapsed, ticks });
+        assert_eq!(views, [view(0), view(1), view(2)]);
+    }
+}
+
+#[test]
 fn a_check_reports_the_level_on_the_look_tick_not_the_press() {
     let mut sim = arena_sim(rifle_with(10), vec![]);
     let mut script = vec![check()];
