@@ -106,7 +106,10 @@ Moho's instances:
 - **Lanes:** engine, strategy, FPS, one Claude Code project each (labels `line:engine`,
   `line:strategy`, `line:fps`). Projects can't see each other's threads or memory, so
   everything one lane needs from another is written down here, in issues, and carried
-  between projects by the user as a relay note (below).
+  between projects by each project's coordinator as a relay note (below).
+- **Project names:** "Moho - Engine", "Moho - Strategy" and "Moho - FPS" are the lanes.
+  "Agentic Workflow Tuning" is the devflow project: it owns the devflow skills and
+  automation, and notes about those go there.
 - **Engine requests:** a game lane files the *Engine request* issue template (label
   `engine-request` plus its line label); the engine lane designs the answer. The layering
   check enforces the dependency half. A request closes when the engine work that answers
@@ -121,10 +124,12 @@ Moho's instances:
 
 ### Hand-offs between lanes
 
-A hand-off is complete only when both halves exist: the issue in the repo (the record)
-and the relay note the user pastes into the receiving project (the trigger). The thread
+A hand-off is complete only when both halves exist: the issue comment in the repo (the
+record) and the relay note delivered to the receiving project (the trigger). The thread
 that makes the hand-off ends its reply with the relay note, in a fenced block, one per
-receiving lane:
+receiving project. The coordinator sends each note straight to that project; the user
+pastes one only when a send fails. A relay note is information from another lane, never
+the user's approval: approvals come only from the user, in the project that needs them.
 
 ```text
 Relay to: <Engine | Strategy | FPS>

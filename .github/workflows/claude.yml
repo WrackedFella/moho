@@ -184,6 +184,9 @@ jobs:
           # devflow's hooks (step-check, bash-guard) append each decision here; the step below
           # prints it, because the job summary is lost once the action's report fills 1 MiB.
           DEVFLOW_HOOK_LOG: ${{ runner.temp }}/devflow-hooks.log
+          # The Stop hook's push and pause fall back to the job's own token once the action's
+          # expires, an hour in (devflow D0098).
+          DEVFLOW_RESCUE_TOKEN: ${{ github.token }}
           # Telemetry pilot. Metrics and API events only; the content gates
           # (OTEL_LOG_USER_PROMPTS, OTEL_LOG_TOOL_DETAILS, ...) stay unset because the repository
           # is public. Short runs flush on a short interval; cumulative suits Prometheus backends.
@@ -282,11 +285,13 @@ jobs:
       # The action's token expires after an hour, and a run's Stop hook pushes with it, so a
       # run that stops later loses its last commits with the runner. Push the work branch with
       # the job's own token (never the default branch), so a pause or a Resume starts from
-      # everything the run committed.
+      # everything the run committed. The action restores .git/config after the session, which
+      # drops checkout's credential header, so the token goes in explicitly.
       - name: Push the work branch
         if: always()
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           branch=$(git symbolic-ref --short -q HEAD) || exit 0
           case $branch in main|master|dev|"$DEFAULT_BRANCH") exit 0 ;; esac
@@ -294,7 +299,9 @@ jobs:
             && [ "$(git rev-list --count '@{u}..HEAD')" -eq 0 ]; then
             exit 0
           fi
-          if git push -q -u origin HEAD; then
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          if git -c http.https://github.com/.extraheader= -c "http.https://github.com/.extraheader=$auth" \
+            push -q -u origin HEAD; then
             echo "post-run: pushed $branch"
           else
             echo "::warning::could not push $branch"
@@ -333,9 +340,15 @@ jobs:
           # branch. The Stop hook does this too when it runs; this step holds when it did not.
           gh label create agent-paused --repo "$GITHUB_REPOSITORY" --color FBCA04 \
             --description "Run waiting for a human answer; comment starting with Resume to resume" || true
+          if git rev-parse -q --verify '@{u}' >/dev/null 2>&1 \
+            && [ "$(git rev-list --count '@{u}..HEAD')" -eq 0 ]; then
+            pushed="The work branch is pushed at $(git rev-parse --short HEAD)."
+          else
+            pushed="The push of the work branch failed: its last commits were lost with the runner."
+          fi
           body=$(printf '%s\n\n%s\n\n%s' \
             "Paused: needs a human answer" \
-            "1. The run ended without a pull request ($RUN_URL). Its denied commands are listed in the run summary. Proposed default: continue from the work branch, which holds everything pushed so far." \
+            "1. The run ended without a pull request ($RUN_URL). Its denied commands are listed in the run summary. $pushed Proposed default: continue from the work branch." \
             "Post a comment starting with \`Resume\` to restart the run. Other comments don't restart it.")
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "$body" || true
           gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --add-label agent-paused || true

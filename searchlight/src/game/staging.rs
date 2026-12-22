@@ -9,9 +9,9 @@ use super::{
     Quat, ReflectivePlane, ReflectivePlaneId, RenderMaterial, Renderable, RendererBackend,
     SHIPPED_BODY, Scene, SearchlightCommand, SearchlightGame, SearchlightSim, Stage, SurfaceTag,
     TICK_HZ, TextureId, UiShell, UiVertex, Vec3, ViewCamera, WorldMesh, WorldMeshId, WorldMeshes,
-    box_mesh, console_commands, dummy_at, dummy_hit_volumes_of, first_person_view, hud,
+    box_mesh, console_commands, dummy_at, dummy_hit_volumes_of, feet_of, first_person_view, hud,
     impact_style, lean_offset, look_to_turn, magazine_place, magazine_transform, rifle_transform,
-    rolled_view_matrix, scale_look, standing_floor,
+    rolled_view_matrix, scale_look,
 };
 
 /// Ticks a struck dummy segment stays lit.
@@ -711,7 +711,7 @@ impl Stage {
             let (Some(held), Some(animator)) = (&mut self.held, sim.enemy_animator(index)) else {
                 continue;
             };
-            let floor = standing_floor(sim.character_body(), state.position);
+            let floor = feet_of(sim.character_body(), &state);
             let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
             held.place_enemy(self.scene.world_meshes_mut(), root, animator, flash);
         }
@@ -892,12 +892,13 @@ impl SearchlightGame {
         let bob = self.previous_bob.blend(self.bob, alpha);
         let eye =
             view.eye + lean_offset(yaw, amount * tuning.shift) + bob.offset(self.head_bob, yaw);
-        let centre = self.previous.position.lerp(current.position, alpha);
+        let body = sim.character_body();
+        let feet = feet_of(body, &self.previous).lerp(feet_of(body, &current), alpha);
         let drawn = Drawn {
             yaw,
             pitch: view.forward.y.clamp(-1.0, 1.0).asin(),
             eye,
-            feet: standing_floor(sim.character_body(), centre),
+            feet,
             lean: sim.player_lean(),
             hold: sim.vertical_hold(),
         };
@@ -1202,15 +1203,18 @@ mod tests {
         let volume = dummy_hit_volumes_of(&SHIPPED_BODY, 0)[1];
         assert_eq!(volume.half_extents, Vec3::new(0.2, 0.35, 0.12));
         let reach = (0.2 + 0.12) * std::f32::consts::FRAC_1_SQRT_2;
+        // The torso's centre is 1.165 m above the feet, which are `stand_height()` under the hull
+        // centre.
+        let centre = 1.165 - crate::sim::stand_height();
 
         let (min, max) = volume_bounds(Vec3::ZERO, std::f32::consts::FRAC_PI_4, &volume);
 
         assert!(
-            min.abs_diff_eq(Vec3::new(-reach, -0.1, -reach), 1e-5),
+            min.abs_diff_eq(Vec3::new(-reach, centre - 0.35, -reach), 1e-5),
             "{min:?}"
         );
         assert!(
-            max.abs_diff_eq(Vec3::new(reach, 0.6, reach), 1e-5),
+            max.abs_diff_eq(Vec3::new(reach, centre + 0.35, reach), 1e-5),
             "{max:?}"
         );
         assert!(reach > 0.2, "wider than the box on its own axes");
@@ -1296,7 +1300,7 @@ mod presentation_tests {
 mod mutation_tests {
     use moho_renderer::FrameError;
 
-    use crate::sim::{STAND_HEIGHT, dummy_hit_volumes};
+    use crate::sim::{dummy_hit_volumes, stand_height};
 
     use super::*;
     use crate::game::*;
@@ -1460,7 +1464,7 @@ mod mutation_tests {
         let segments = dummy_segments(&SHIPPED_BODY, &spawns);
 
         assert_eq!(segments.len(), 12);
-        let centre = Vec3::new(3.0, 0.5 + STAND_HEIGHT, -2.0);
+        let centre = Vec3::new(3.0, 0.5 + stand_height(), -2.0);
         for (i, segment) in segments[6..].iter().enumerate() {
             let volume = dummy_hit_volumes(1)[i];
             let positions: Vec<Vec3> = segment
@@ -2294,7 +2298,7 @@ mod enemy_body_tests {
         for index in 0..2 {
             let state = game.sim().enemy_state(index).expect("the enemy lives");
             yaws.push(state.yaw);
-            let floor = standing_floor(game.sim().character_body(), state.position);
+            let floor = feet_of(game.sim().character_body(), &state);
             let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
             let draws = draws_at(&renderer, root);
             assert_eq!(
@@ -2589,7 +2593,7 @@ mod enemy_body_tests {
         index: usize,
     ) -> (Vec<u32>, Vec<u32>) {
         let state = game.sim().enemy_state(index).expect("the enemy lives");
-        let floor = standing_floor(game.sim().character_body(), state.position);
+        let floor = feet_of(game.sim().character_body(), &state);
         let root = Affine3A::from_rotation_translation(Quat::from_rotation_y(state.yaw), floor);
         let draws = draws_at(renderer, root);
         let draw = draws.first().expect("the enemy is drawn skinned");
