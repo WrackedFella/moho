@@ -1,0 +1,312 @@
+//! The two-bone reach shared by the feet and the hands.
+
+use glam::{Affine3A, Quat, Vec3};
+
+use crate::Model;
+
+/// The bend fallbacks of a leg: a knee bends forward (+Z), then sideways (+X).
+pub(crate) const LEG: (Vec3, Vec3) = (Vec3::Z, Vec3::X);
+
+/// The bend fallbacks of an arm: an elbow bends down (-Y), then back (-Z).
+pub(crate) const ARM: (Vec3, Vec3) = (Vec3::NEG_Y, Vec3::NEG_Z);
+
+/// Where `node` sits in `nodes`.
+pub(crate) fn at(nodes: &[Affine3A], node: usize) -> Vec3 {
+    Vec3::from(nodes[node].translation)
+}
+
+/// The length at or below which [`unit`] treats a vector as having no direction.
+const MIN_LENGTH: f32 = 1e-12;
+
+/// `v` scaled to unit length, or `fallback` when it has none.
+pub(crate) fn unit(v: Vec3, fallback: Vec3) -> Vec3 {
+    let length = v.length();
+    if length > MIN_LENGTH {
+        v / length
+    } else {
+        fallback
+    }
+}
+
+/// The unit direction of `v`, or `None` for a zero or non-finite `v`.
+///
+/// Where [`unit`] works, the result is bit-identical to it. A finite non-zero `v` whose length
+/// underflows or overflows is rescaled by its largest component first, so any such `v` has a
+/// direction.
+pub(crate) fn direction(v: Vec3) -> Option<Vec3> {
+    let length = v.length();
+    if length.is_finite() && length > MIN_LENGTH {
+        return Some(v / length);
+    }
+    if !v.is_finite() || v == Vec3::ZERO {
+        return None;
+    }
+    let scaled = v / v.abs().max_element();
+    Some(scaled / scaled.length())
+}
+
+/// Mark in `mask` the node `root` and every node below it. Parents precede children in walk
+/// order, so one pass finds them all.
+pub(crate) fn mark_subtree(model: &Model, root: usize, mask: &mut [bool]) {
+    mask.fill(false);
+    mask[root] = true;
+    for (index, node) in model.nodes().iter().enumerate().skip(root + 1) {
+        mask[index] = node.parent.is_some_and(|parent| mask[parent]);
+    }
+}
+
+/// Apply `motion` to every node of `nodes` that `mask` marks.
+pub(crate) fn move_marked(nodes: &mut [Affine3A], mask: &[bool], motion: Affine3A) {
+    for (node, _) in nodes.iter_mut().zip(mask).filter(|(_, marked)| **marked) {
+        *node = motion * *node;
+    }
+}
+
+/// `pivot` stays put while `turn` rotates everything else.
+fn turn_about(pivot: Vec3, turn: Quat) -> Affine3A {
+    Affine3A::from_translation(pivot)
+        * Affine3A::from_quat(turn)
+        * Affine3A::from_translation(-pivot)
+}
+
+/// Turn the subtree at `root` about `pivot` by the shortest arc from the first direction of
+/// `arc` to the second.
+fn turn_subtree(
+    model: &Model,
+    nodes: &mut [Affine3A],
+    mask: &mut [bool],
+    root: usize,
+    pivot: Vec3,
+    arc: (Vec3, Vec3),
+) {
+    mark_subtree(model, root, mask);
+    let turn = Quat::from_rotation_arc(unit(arc.0, Vec3::NEG_Y), unit(arc.1, Vec3::NEG_Y));
+    move_marked(nodes, mask, turn_about(pivot, turn));
+}
+
+/// The root-to-end distance a limb of segments `upper_len` and `lower_len` can take nearest to
+/// `wanted`: never beyond straight, never inside the folded limb, and never 0.
+fn clamped_reach(wanted: f32, upper_len: f32, lower_len: f32) -> f32 {
+    wanted
+        .max((upper_len - lower_len).abs())
+        .min(upper_len + lower_len)
+        .max(1e-6)
+}
+
+/// The unit direction the middle joint bends away from the root-to-end direction `along`: the
+/// clip joint's own side, or `fallbacks.0` when the clip limb is straight and has no plane,
+/// then `fallbacks.1` when that is parallel to `along`.
+pub(crate) fn bend_pole(
+    root: Vec3,
+    mid: Vec3,
+    end: Vec3,
+    along: Vec3,
+    fallbacks: (Vec3, Vec3),
+) -> Vec3 {
+    let clip_dir = unit(end - root, Vec3::NEG_Y);
+    let mid_offset = mid - root;
+    let clip_side = mid_offset - clip_dir * mid_offset.dot(clip_dir);
+    let side = if clip_side.length() > 1e-4 * mid.distance(root) {
+        mid_offset
+    } else {
+        fallbacks.0
+    };
+    let mut pole = side - along * side.dot(along);
+    if pole.length_squared() <= 1e-12 {
+        pole = fallbacks.1 - along * fallbacks.1.dot(along);
+    }
+    unit(pole, fallbacks.0)
+}
+
+/// Turn the subtrees at `joints[0]` and `joints[1]` of `nodes` so that `joints[2]` lands on
+/// `end_goal` as near as the limb's segments reach without stretching, the middle joint
+/// bending as [`bend_pole`] says. Returns where `joints[2]` lands. `mask` is scratch.
+///
+/// The subtree at `joints[2]` is moved by the turn of the middle joint only: the caller
+/// places it.
+///
+/// # Panics
+/// When a joint is not a node of `model` and `nodes`.
+pub(crate) fn reach(
+    model: &Model,
+    nodes: &mut [Affine3A],
+    mask: &mut [bool],
+    joints: [usize; 3],
+    end_goal: Vec3,
+    fallbacks: (Vec3, Vec3),
+) -> Vec3 {
+    let [root_node, mid_node, end_node] = joints;
+    let (root, mid, end) = (
+        at(nodes, root_node),
+        at(nodes, mid_node),
+        at(nodes, end_node),
+    );
+    let (upper_len, lower_len) = (mid.distance(root), end.distance(mid));
+    let wanted = end_goal - root;
+    let reach = clamped_reach(wanted.length(), upper_len, lower_len);
+    let along = unit(wanted, unit(end - root, Vec3::NEG_Y));
+    let pole = bend_pole(root, mid, end, along, fallbacks);
+
+    let forward = (reach * reach + upper_len * upper_len - lower_len * lower_len) / (2.0 * reach);
+    let bend = (upper_len * upper_len - forward * forward).max(0.0).sqrt();
+    let new_mid = root + along * forward + pole * bend;
+    let new_end = root + along * reach;
+
+    turn_subtree(
+        model,
+        nodes,
+        mask,
+        root_node,
+        root,
+        (mid - root, new_mid - root),
+    );
+    let swung_end = at(nodes, end_node);
+    turn_subtree(
+        model,
+        nodes,
+        mask,
+        mid_node,
+        new_mid,
+        (swung_end - new_mid, new_end - new_mid),
+    );
+    new_end
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Vec3;
+    use proptest::prelude::*;
+
+    use super::{ARM, bend_pole, direction, unit};
+
+    proptest! {
+        #[test]
+        fn direction_equals_unit_bit_for_bit_where_unit_works(
+            axes in prop::array::uniform3(-1.0_f32..=1.0).prop_map(Vec3::from),
+            exponent in -12.0_f32..18.0,
+            fallback in prop::array::uniform3(-1.0_f32..1.0).prop_map(Vec3::from),
+        ) {
+            let v = axes * 10_f32.powf(exponent);
+            prop_assume!(v.length() > 1e-12 && v.length() < 1e18);
+
+            let got = direction(v);
+
+            let want = unit(v, fallback);
+            prop_assert_eq!(got.map(|g| g.to_array()), Some(want.to_array()));
+        }
+    }
+
+    #[test]
+    fn direction_of_zero_or_non_finite_is_none() {
+        let bad = [
+            Vec3::ZERO,
+            Vec3::new(f32::NAN, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, f32::NAN),
+            Vec3::new(f32::INFINITY, 0.0, 0.0),
+            Vec3::new(1.0, f32::NEG_INFINITY, 0.0),
+            Vec3::new(f32::INFINITY, f32::NAN, 1.0),
+        ];
+
+        for v in bad {
+            assert_eq!(direction(v), None, "{v}");
+        }
+    }
+
+    #[test]
+    fn direction_of_tiny_and_huge_vectors_is_unit() {
+        let along = Vec3::new(0.0, 0.94, 0.34).normalize();
+        let subnormal = f32::from_bits(1);
+        let cases = [
+            (along * 1e-13, along),
+            (along * 1e-30, along),
+            (along * 1e30, along),
+            (Vec3::new(subnormal, 0.0, 0.0), Vec3::X),
+            (-along * 1e-30, -along),
+            (-along * 1e30, -along),
+            (Vec3::new(-0.6, 0.0, 0.8) * 1e30, Vec3::new(-0.6, 0.0, 0.8)),
+            (Vec3::new(-0.6, 0.0, 0.8) * 1e-30, Vec3::new(-0.6, 0.0, 0.8)),
+            (Vec3::new(0.0, -1e-30, 0.0), Vec3::NEG_Y),
+        ];
+
+        for (v, expected) in cases {
+            let got = direction(v);
+
+            let got = got.unwrap_or_else(|| panic!("no direction for {v}"));
+            assert!((got.length() - 1.0).abs() <= 1e-5, "{v}: length of {got}");
+            assert!(got.abs_diff_eq(expected, 1e-4), "{v}: {got} != {expected}");
+        }
+    }
+
+    #[test]
+    fn direction_at_exactly_the_cutoff_length_is_rescaled_by_its_largest_component() {
+        let v = Vec3::new(7.796_383_4e-13, 2.422_459_7e-13, 5.774_779_5e-13);
+        assert_eq!(v.length(), 1e-12, "the vector sits on the cutoff");
+        let scaled = v / v.abs().max_element();
+
+        let got = direction(v);
+
+        assert_eq!(
+            got.map(|g| g.to_array()),
+            Some((scaled / scaled.length()).to_array())
+        );
+    }
+
+    fn assert_near(actual: Vec3, expected: Vec3, what: &str) {
+        assert!(
+            actual.abs_diff_eq(expected, 1e-5),
+            "{what}: {actual} != {expected}"
+        );
+    }
+
+    fn perpendicular(v: Vec3, along: Vec3) -> Vec3 {
+        (v - along * v.dot(along)).normalize()
+    }
+
+    #[test]
+    fn a_straight_arm_bends_its_elbow_down_then_back() {
+        let (shoulder, elbow, wrist) = (
+            Vec3::new(0.1, 1.0, 0.1),
+            Vec3::new(0.3, 0.5, 0.2),
+            Vec3::new(0.5, 0.0, 0.3),
+        );
+        let slanted = (wrist - shoulder).normalize();
+
+        let down = bend_pole(shoulder, elbow, wrist, slanted, ARM);
+
+        assert_near(down, perpendicular(Vec3::NEG_Y, slanted), "down fallback");
+
+        let (shoulder, elbow, wrist) = (
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.5, 0.0),
+            Vec3::new(0.0, 0.0, 0.0),
+        );
+
+        let hanging = bend_pole(shoulder, elbow, wrist, Vec3::NEG_Y, ARM);
+        let raised = bend_pole(shoulder, elbow, wrist, Vec3::Y, ARM);
+
+        assert_near(hanging, Vec3::NEG_Z, "back when the arm points down");
+        assert_near(raised, Vec3::NEG_Z, "back when the arm points up");
+    }
+
+    #[test]
+    fn a_bent_clip_arm_keeps_its_elbow_side() {
+        let (shoulder, elbow, wrist) = (
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.25, 1.2, 0.0),
+            Vec3::new(0.5, 1.0, 0.0),
+        );
+
+        let pole = bend_pole(shoulder, elbow, wrist, Vec3::X, ARM);
+
+        assert_near(pole, Vec3::Y, "the elbow stays up, not down");
+
+        let turned = (Vec3::new(1.0, 0.0, 1.0)).normalize();
+        let pole = bend_pole(shoulder, elbow, wrist, turned, ARM);
+
+        assert_near(
+            pole,
+            perpendicular(elbow - shoulder, turned),
+            "the clip's side, projected off the new direction",
+        );
+    }
+}

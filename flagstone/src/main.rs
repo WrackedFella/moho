@@ -71,6 +71,8 @@ enum RenderRequest {
     ShadowQuality(u8),
     SsaoQuality(u8),
     BloomQuality(u8),
+    ReflectionQuality(u8),
+    MirrorQuality(u8),
     AutoExposure(bool),
     ViewHeight(Option<f32>),
     Vsync(bool),
@@ -275,6 +277,16 @@ impl App {
         if config.prefs.bloom() != self.prefs.bloom() {
             self.pending_render
                 .push(RenderRequest::BloomQuality(config.prefs.bloom() as u8));
+        }
+        if config.prefs.reflections() != self.prefs.reflections() {
+            self.pending_render.push(RenderRequest::ReflectionQuality(
+                config.prefs.reflections() as u8
+            ));
+        }
+        if config.prefs.mirror_quality() != self.prefs.mirror_quality() {
+            self.pending_render.push(RenderRequest::MirrorQuality(
+                config.prefs.mirror_quality() as u8
+            ));
         }
         if config.prefs.auto_exposure() != self.prefs.auto_exposure() {
             self.pending_render
@@ -861,6 +873,26 @@ mod tests {
             .collect();
         assert_eq!(queued, vec![1]);
         assert_eq!(app.prefs.bloom(), 1);
+    }
+
+    #[test]
+    fn adopting_settings_queues_the_reflection_quality() {
+        let mut app = App::headless();
+        let mut dimmer = Prefs::default();
+        dimmer.set_reflections(1);
+
+        app.adopt_settings(dimmer);
+
+        let queued: Vec<u8> = app
+            .pending_render
+            .iter()
+            .filter_map(|request| match request {
+                RenderRequest::ReflectionQuality(value) => Some(*value),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(queued, vec![1]);
+        assert_eq!(app.prefs.reflections(), 1);
     }
 
     #[test]

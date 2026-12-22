@@ -13,7 +13,7 @@ fmt:
     cargo fmt --all
 
 # Gate: formatting, lints, tests, doctests, comment refs and layering. Must pass before any commit.
-check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test replay-hashes-test assets-fetch-test assets-check package-test
+check: fmt-check lint test test-doc comment-refs layering sim-math run-record-test eval-score-test eval-queue-test chain-test progress-test carry-verdict-test review-gate-test replay-hashes-test assets-fetch-test assets-check package-test
 
 fmt-check:
     cargo fmt --all --check
@@ -140,6 +140,32 @@ merge-eligibility-test:
     [[ $(ci '["cancelled","cancelled"]') == none ]] || { echo "merge-eligibility: base-ci trusted cancelled runs" >&2; exit 1; }
     echo "merge-eligibility: OK"
 
+# Re-run the automated review (and the gate's status) on an open PR without a new commit.
+review pr:
+    gh workflow run pr-review.yml --ref dev -f pr={{pr}}
+    gh workflow run review-gate.yml --ref dev -f pr={{pr}}
+
+# Self-test of the review gate's status for a PR head, and that its exempt paths match pr-review.yml.
+review-gate-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    f=scripts/fixtures/review-gate
+    facts="$(mktemp)"
+    trap 'rm -f "$facts"' EXIT
+    while IFS=$'\t' read -r edit want; do
+        [[ -z $edit || $edit == \#* ]] && continue
+        jq "$edit" "$f/base.json" > "$facts"
+        got="$(scripts/review-gate.sh decide "$facts" | tr '\t' '|')"
+        if [[ $got != "$want" ]]; then
+            echo "review-gate [$edit]: expected '$want', got '$got'" >&2
+            exit 1
+        fi
+    done < "$f/cases.txt"
+    want="$(scripts/review-gate.sh non-code-regex)"
+    grep -qF "NON_CODE: '$want'" .github/workflows/pr-review.yml \
+        || { echo "review-gate: NON_CODE in pr-review.yml differs from scripts/review-gate.sh" >&2; exit 1; }
+    echo "review-gate: OK"
+
 # Self-test of the carried-verdict comparison: the same change after a merge of `dev`
 # (new blob ids, shifted lines) carries; a different change does not.
 carry-verdict-test:
@@ -222,6 +248,11 @@ eval-score-test:
         got=0; scripts/eval-score.sh paused < "$p" || got=1
         [ "$got" = "$want" ] || { echo "eval-score paused: $p gave $got, want $want"; exit 1; }
     done
+    # A workspace-sized test list must not hit the argument limit (it did as `jq --arg`).
+    d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+    seq 1 400000 | sed 's/^/test_name_/' > "$d/listed"
+    printf 'test_name_7\nno_such_test\n' > "$d/names"
+    same <(echo '{"total":2,"present":1,"missing":["no_such_test"]}') <(scripts/eval-score.sh reftest-compare "$d/names" "$d/listed")
     echo "eval-score: OK"
 
 # Self-test of the eval queue's plan: tiers, drafts, sets already run, intent modes, one
@@ -422,6 +453,19 @@ run-record-test:
     [[ -z "$(scripts/run-record.sh limit-reset "$f/execution.json")" ]] \
         || { echo "run-record: a run that was not cut off has no reset time"; exit 1; }
     diff "$f/digest.md" <(cat "$f/records.jsonl" <(scripts/run-record.sh record "$f/execution-limit.json") | scripts/run-record.sh digest)
+    # Jobs other than orchestrate tag their record with `job` and `pr`; a record without a tag
+    # keeps the orchestrate shape.
+    tagged=$(JOB=ci-fix PR=12 HEAD_SHA=abc DEVFLOW_SHA=x RUN_URL= scripts/run-record.sh record "$f/execution.json")
+    jq -e '.job == "ci-fix" and .pr == 12 and .issue == null' <<<"$tagged" >/dev/null \
+        || { echo "run-record: JOB and PR must tag the record"; exit 1; }
+    scripts/run-record.sh record "$f/execution.json" | jq -e 'has("job") or has("pr") | not' >/dev/null \
+        || { echo "run-record: an untagged record must carry neither job nor pr"; exit 1; }
+    scripts/run-record.sh table <<<"$tagged" | grep -q '^#### Run record: ci-fix PR #12,' \
+        || { echo "run-record: a tagged table must name the job and PR"; exit 1; }
+    cat "$f/records.jsonl" <(echo "$tagged") | scripts/run-record.sh digest | grep -q '^### ci-fix, unknown: 1 runs' \
+        || { echo "run-record: the digest must group by job"; exit 1; }
+    EXECUTION_FILE="$f/execution.json" JOB=respond PR=3 scripts/run-record.sh emit | grep -q '^RUN-RECORD {.*"job":"respond"' \
+        || { echo "run-record: emit must print a RUN-RECORD line"; exit 1; }
     echo "run-record: OK"
 
 # Platform-transcendental check on the engine sim files in scripts/sim-math.txt, plus

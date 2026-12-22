@@ -1,0 +1,22 @@
+//! The simulation's tuning, with the rifle's numbers taken from its definition.
+//!
+//! The shipped numbers live by system: `body` (bodies and the player's sheet), `movement`
+//! (paces, lean, stances), `screens` (timings and reaches of the HUD and searches) and
+//! `config` (the builders that assemble a `SimConfig`). A new constant goes in its system's
+//! file and is re-exported here.
+
+mod body;
+mod config;
+mod movement;
+mod screens;
+
+pub use body::{SHIPPED_BODY, SHIPPED_CONVERGENCE, SHIPPED_HELD_BODY, SHIPPED_PLAYER};
+pub use config::{shipped, shipped_with_enemy, shipped_with_gives};
+#[cfg(test)]
+pub use config::{tuning, with_enemy_kit};
+pub use movement::{
+    SHIPPED_BACKPEDAL_SPEED, SHIPPED_JOG_SPEED, SHIPPED_LEAN, SHIPPED_SPRINT_SPEED, SHIPPED_STANCE,
+};
+pub use screens::{
+    BODY_RADIUS, CHECK_SHOW_TICKS, LOAD_TICKS, SEARCH_REACH, SEARCH_TICKS, STRIP_FADE_TICKS,
+};

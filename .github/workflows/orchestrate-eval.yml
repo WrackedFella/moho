@@ -325,7 +325,8 @@ jobs:
             mapfile -t held < <(git diff --name-only --diff-filter=AM "$BASE_SHA" "$REFERENCE" -- '*/tests/*.rs')
             if [ "${#held[@]}" -gt 0 ]; then
               git checkout "$REFERENCE" -- "${held[@]}"
-              if just test > "$RUNNER_TEMP/heldout.log" 2>&1; then heldout=pass; else heldout=fail; fi
+              # --no-fail-fast: every held-out failure is listed, not only the first.
+              if just test --no-fail-fast > "$RUNNER_TEMP/heldout.log" 2>&1; then heldout=pass; else heldout=fail; fi
               tail -n 40 "$RUNNER_TEMP/heldout.log"
               git checkout --force --detach "$head"
             fi

@@ -44,6 +44,59 @@ Switch settings and where runs happen: [`_todo/WORKFLOW.md`](../../_todo/WORKFLO
 | Test guard | Fix loop and `respond`: no edit to an existing test | `test-guard`, `e2e-guard` |
 | Human review | PRs the review routes to a person, that fail merge eligibility, or that skip review (docs, config, no linked work item); promotions into `main` | You |
 
+## Sprints and playtests
+
+Each line's work runs in loose sprints. A sprint has a small goal and ends at a playtest,
+not on a date. Each line plans its own sprints in its roadmap; this section is the shared
+definition. The reasons: in game work "done" includes "plays right", which only a person
+playing can judge; the user is the only playtester; and the user's time, not agent
+capacity, sets the pace.
+
+- **Goal.** One player-visible outcome, small enough that its playtest fits one solo
+  session. The line roadmap names the goal and its cards. A line with nothing to play
+  (engine work) sets a consumer-visible goal instead: a named game card unblocked, or a
+  seam a named consumer uses. It ends its sprint at a review of the merged work.
+- **Size.** About 15 to 20 points ([card size](../../_todo/_STANDARDS.md#71-card-size)),
+  so a playtest that slips can't let a sprint grow, and the play-check list stays short.
+  Plan by human touches as well as points: a sprint whose cards all carry play-checks or
+  asset sessions is full sooner. A fast-tracked engine request joins the engine's
+  current sprint, and work no game waits on moves to the next sprint by the same number
+  of points, so the sprint doesn't grow. The roadmap change still needs the user's
+  go-ahead.
+- **Specs just in time.** The Tech Lead specs the current sprint's cards, and the next
+  sprint's once the current one is nearly built. Later work stays as features or card
+  drafts. A card specced before its sprint is re-checked against the current direction
+  when its sprint is planned.
+- **Running.** Open questions are settled while planning. Cards meant to run together
+  (`AGENT_MAX_RUNS` allows two) have disjoint Footprints, and their new tests go in new
+  test files. Once `Card review` is `domain`, glue cards that pass the promotion checks
+  queue themselves; domain cards wait for the user's approval. Refactor cards keep existing tests green as their behaviour guard.
+- **Work waiting on the user.** At most three items across all lanes wait on the user at once: PRs
+  routed to a person and `agent-paused` issues. Planning holds the next human-routed card
+  until one clears. Play-checks don't count; they wait for the playtest.
+- **Playtest agenda.** Each sprint has a playtest issue, `[<LINE>-S<n>] Playtest:
+  <goal>`, with the line label and `<!-- board: gate=unset; eligible=no -->`. When the
+  sprint's cards have merged, the thread that prepares the playtest copies each card's
+  Verification steps into it as a checklist. That issue is the play-check queue; nothing
+  else holds it. An engine card whose look only a person can judge copies its
+  Verification steps into the playtest issue of each game that uses it; ticking them
+  there accepts the card.
+- **Feel accepted.** The user ticks the steps that pass. A card is done when its steps
+  are ticked. A failed step becomes a new card for the next sprint (tuning is usually a
+  1), and the merged card is not reopened.
+- **Sprint review.** Closing the playtest issue ends the sprint. Its closing comment
+  lists the new cards and compares the touches the cards predicted with the ones they
+  needed (the card-size comments). That comment is the retrospective; process changes
+  it suggests are proposed as usual.
+- **Feel spikes.** A question no spec can settle (does it feel right, will this asset
+  work) runs as a timeboxed spike on a `spike/<ID>-<slug>` branch that never opens a PR
+  into `dev`. The user plays the branch's build. The spike ends with an issue comment of
+  its findings and the card drafts it justifies, and the branch is deleted. Nothing from
+  it reaches `dev` without a card and the gate.
+- **Tuning.** A number that only a playtest can judge belongs in content data, where it
+  can change without a code card. Values still in code are moved there when a card next
+  touches them.
+
 ## Coordinating lanes
 
 The generic rules (one thread per card, shared files belong to planning, cross-lane

@@ -18,7 +18,7 @@ pub fn brightness_exposure(brightness: f32) -> f32 {
 
 /// Screen-sized colour target the main pass draws into.
 pub(crate) struct HdrTarget {
-    _texture: wgpu::Texture,
+    texture: wgpu::Texture,
     view: wgpu::TextureView,
 }
 
@@ -35,14 +35,17 @@ impl HdrTarget {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: HDR_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Self {
-            _texture: texture,
-            view,
-        }
+        Self { texture, view }
+    }
+
+    pub(crate) fn texture(&self) -> &wgpu::Texture {
+        &self.texture
     }
 
     pub(crate) fn view(&self) -> &wgpu::TextureView {

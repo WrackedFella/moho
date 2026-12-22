@@ -27,6 +27,9 @@ vertex buffers, so they are packed with no padding (`UiVertex`: `Float32x2`, `Fl
 | `DynamicLightsGpu` | 2064 B (16 + 64 × 32) | storage, group 0 binding 5 |
 | `ShadowGpu` | 544 B (6 × mat4 + 10 × vec4) | uniform, group 1 binding 0 (`Shadow` in `common.wgsl`) |
 | `PointLightGpu` | 32 B (2 × vec4) | element of `DynamicLightsGpu` |
+| `PlaneSurfaceGpu` | 64 B (4 × vec4: origin, right × half extent, up × half extent, params with `x` = source, 0 sky or 1 planar texture) | uniform, mirror surface pass group 1 (`shaders/mirror_surface.wgsl`); group 0 is the main camera bind group |
+| `WaterSurfaceGpu` | 112 B (7 × vec4: origin and ripple clock `w`, right × half extent, up × half extent, normal and planar slot `w` (-1 = sky), shallow tint and clarity `w`, deep tint and shore fade `w`, ripple strength / scale / speed) | dynamic-offset uniform, water pass group 1 binding 0 (`shaders/water_surface.wgsl`); group 0 is the main camera bind group |
+| `SsrGpu` | 160 B (2 × mat4 + 2 × vec4) | uniform, group 0 binding 0 of the SSR trace and composite passes (`Ssr` in `shaders/ssr_trace.wgsl`, `shaders/ssr_composite.wgsl`); see the note below for their other bindings |
 | `ToneMapGpu` | 16 B (f32 exposure, u32 enabled, f32 bloom_intensity, u32 pad) | uniform, tone-map pass group 0 binding 1 (`ToneMap` in `shaders/tonemap.wgsl`); binding 0 is the HDR texture, 2 the bloom texture (mip 0, or 1×1 black when Off), 3 its linear clamp sampler |
 | `InstanceGpu` | 80 B (mat4 + 4 × u32) | per-instance vertex buffer |
 | `MarkerGpu` | 48 B (3 × vec4) | per-instance vertex buffer, marker pass |
@@ -60,7 +63,7 @@ untextured draws bind a 1×1 white texture (handle 0).
 | | `split_far` | far end of each cascade by view depth: sun in `[0]`, moon in `[1].xy` |
 | | `texel_world` | world size of one texel per cascade, packed like `split_far` |
 | | `camera_forward` | xyz camera forward, w cascade blend fraction |
-| | `light_intensities` | x sun, y moon |
+| | `light_intensities` | x sun, y moon, z the main eye's depth along `camera_forward` (the fragment shader subtracts it, so a planar pass's reflected camera still picks cascades by the main view's depth), w unused |
 | | `metadata` | x effective shadow distance (0 = shadows off), y tan of the light's angular radius, z filter radius in texels 0–3, w view-height cut |
 | | `depth_range` | metres the orthographic depth 0..1 spans per cascade, packed like `split_far` |
 | | `pcss` | x blocker-search taps, y filter taps (both 0 = fixed grid filter), z widest penumbra radius in texels, w padding |
@@ -77,6 +80,10 @@ untextured draws bind a 1×1 white texture (handle 0).
 | | `uv` | `Float32x2` at location 14, offset 56: base-colour coordinates; `[0, 0]` when the mesh has none |
 | `SkinVertexGpu` | `joints`, `weights` | four joint indices into the placement's palette, and their weights |
 | `SkinParamsGpu` | `vertex_count`, `first_vertex`, `first_joint`, `pad` | vertices to skin; arena index of the placement's first vertex; palette index of its joint 0 |
+| `SsrGpu` | `view_proj` | the main pass's view-projection, column-major |
+| | `inv_view_proj` | its inverse, which unprojects depth-buffer values to world positions |
+| | `cam_pos` | xyz eye position, w view-height cut (as `CameraGpu`) |
+| | `params` | x max march steps (64 High, 32 Low), y max ray distance in metres, z hit thickness in metres, w quality (0 Off, 1 Low, 2 High) |
 | `InstanceGpu` | `model` | column-major mat4 |
 | | `material`, `object_type` | `u32` material index, object kind |
 | | `padding` | `[u32; 2]` |
@@ -102,6 +109,14 @@ Notes:
   `SUN_CASCADES` 4, `MOON_CASCADES` 2, `CASCADE_LAYERS` 6. `SUN_CASCADES` and
   `MOON_CASCADES` are also declared in the shaders; a test keeps them equal. The shader's `SHADOW_MAX_FILTER_RADIUS` equals the Ultra tier's radius; a test keeps them equal.
   `MAX_DYNAMIC_LIGHTS` = 64. Point lights do not cast shadows.
+- Main pass colour targets: location 0 the HDR colour (`Rgba16Float`), 1 `surface_a`
+  (`Rgba16Float`: octahedral normal xy, roughness z, AO w), 2 `surface_b` (`Rgba8Unorm`: F0
+  rgb, sky exposure a). The planar passes have location 0 only (`fs_planar`).
+- SSR trace group 0: binding 0 `SsrGpu`, 1 the main depth (`texture_depth_2d`), 2 the HDR
+  colour, 3 `surface_a`, 4 `surface_b` (all read with `textureLoad`). SSR composite group 0:
+  binding 0 `SsrGpu`, 1 the main depth, 2 `surface_a`, 3 `surface_b`, 4 the trace texture
+  (`Rgba16Float`, filterable), 5 its linear clamp sampler, 6 `LightingGpu` (`Lighting` in
+  `ssr_composite.wgsl`).
 
 ## Changing a struct
 

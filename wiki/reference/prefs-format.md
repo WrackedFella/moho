@@ -47,7 +47,7 @@ flowchart LR
 a headless `App`, so its console commands never touch the user's file; a Settings screen
 opened there still saves to the default path).
 
-- **Console graphics commands** (`SetShadowQuality`, `SetSsaoQuality`, `SetBloomQuality`) update `App::prefs`
+- **Console graphics commands** (`SetShadowQuality`, `SetSsaoQuality`, `SetBloomQuality`, `SetReflectionQuality`, `SetMirrorQuality`) update `App::prefs`
   and call `App::save_prefs`, with or without a window; a failed write is logged.
 - **Settings screen** is seeded from `App::prefs` when it opens
   (`EguiAdapter::open_settings`), so a console change made earlier is not overwritten
@@ -76,6 +76,8 @@ opened there still saves to the default path).
 | `[graphics]` | `shadow_quality` `ssao_quality` | unsigned integer; the UI offers 0 (off) to 4 (ultra) | `3` `3` |
 | | `effects_quality` | unsigned integer, clamped to 0 (off) to 4 (ultra); the Settings screen stores it; each game hands it to `Effects::set_quality` on its `Scene` (Searchlight and Flagstone at start, Searchlight when Apply is pressed, Flagstone when the Settings screen saves) | `3` |
 | | `bloom` | unsigned integer, clamped to 0 (Off) to 2 (High); 1 is Low | `2` |
+| | `reflections` | unsigned integer, clamped to 0 (Off) to 2 (High); 1 is Low (half-resolution screen-space reflections); a missing key reads as `2` | `2` |
+| | `mirror_quality` | unsigned integer, clamped to 0 (Off) to 2 (Full); 1 is Half resolution; a missing key reads as `2` | `2` |
 | | `brightness` | finite float, clamped to 0.5 to 2.0, written with 2 decimals; NaN, infinity or text is malformed and gives the default | `1.00` |
 | | `auto_exposure` | `true` \| `false`; whether exposure adapts to the scene's brightness, with Brightness as a bias on top; a missing key reads as `true` | `true` |
 | `[video]` | `window_mode` | `Windowed` \| `Fullscreen` \| `Borderless`, exact case | `Windowed` |
@@ -127,7 +129,7 @@ action keeps its default. A chord on them (`Ctrl+Enter`) is allowed, and default
 
 A chord prefixes a key or mouse button with `Ctrl+`, `Shift+` and `Alt+` (`Ctrl+R`, `Shift+Mouse Left`, `Hold Ctrl+R`; the `Hold ` prefix stays outermost). Modifiers parse in any order and case and are written back as Ctrl, Shift, Alt. A repeated modifier, a modifier equal to the bound key itself (`Ctrl+Ctrl`), a pad input (`Ctrl+Pad West`), an empty input or any other prefix (`Control+R`) is an unrecognised key and warns. `Shift+Ctrl` (a modifier key under another modifier) is valid. Resolution is in [input](../architecture/input-and-state.md).
 
-`[action_modes]` is stored raw like `[bindings]` (`Prefs::action_modes`, `Prefs::set_action_modes`) and written only when non-empty. Each key is the stable `name()` of a toggleable action, each value `hold` or `toggle` (any case, surrounding whitespace ignored). `ActionBindings::load_modes` reads it; `modes_to_section` writes every toggleable action, `Hold` included. An unknown action, a non-toggleable action or an unknown value yields a `BindingWarning` and the action stays `Hold`.
+`[action_modes]` is stored raw like `[bindings]` (`Prefs::action_modes`, `Prefs::set_action_modes`) and written only when non-empty. Each key is the stable `name()` of a toggleable action, each value `hold` or `toggle` (any case, surrounding whitespace ignored). `ActionBindings::load_modes` reads it; `modes_to_section` writes every toggleable action, `Hold` included. An unknown action, a non-toggleable action or an unknown value yields a `BindingWarning` and the action keeps its default mode. The default is `Hold`, except Searchlight's `low_ready`, which defaults to `toggle` (`searchlight::input::default_mode`); a saved value for it wins.
 
 `[debug]` and `[game]` are game-owned sections of named values (`[debug]` a game's debug
 toggles, `[game]` its own player settings, such as a slider on the Settings screen), stored
@@ -189,6 +191,7 @@ shadow_quality=3
 ssao_quality=3
 effects_quality=3
 bloom=2
+reflections=2
 brightness=1.00
 auto_exposure=true
 

@@ -1,0 +1,791 @@
+//! The prototype as a [`moho_app::Game`]: samples input, ticks the sim, and turns its
+//! feedback into sound, a title status line, a hit flash and a crosshair.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use glam::{Affine3A, Mat3, Mat4, Quat, Vec3};
+use moho_app::{Event, EventContext, FrameContext, Game, InitContext, TickContext, WindowMode};
+use moho_audio::AudioSystem;
+use moho_input::action_map::{
+    ActionFrame, ActionMap, TickPreview, handle_device_event, handle_window_event,
+};
+use moho_input::bindings::{ActionMode, Input, Modifiers, Trigger};
+use moho_input::key::Key;
+use moho_physics::{CharacterBody, CharacterState, HitVolume, Orbit, first_person_view, orbit_eye};
+use moho_render_api::{
+    InstanceGpu, Lens, Marker, MarkerId, MarkerStyle, MaterialGpu, MaterialKey, ReflectivePlane,
+    ReflectivePlaneId, RenderMaterial, Renderable, TextureId, UiFrame, UiFrameSource, UiImage,
+    UiMesh, UiRect, UiSampler, UiSource, UiTextureId, UiTextureSet, UiVertex, ViewCamera,
+    WorldMesh, WorldMeshId,
+};
+use moho_renderer::{
+    EffectHandle, LightingGpu, MarkStyle, RendererBackend, Scene, StreakStyle, WorldMeshes,
+};
+use searchlight_rules::prelude::*;
+use winit::event::WindowEvent;
+use winit::window::{CursorGrabMode, Window};
+
+use moho_core::prefs::Prefs;
+use moho_ui_shell::host::input_of;
+use moho_ui_shell::{
+    Anchor, EngineSettings, ItemLists, ListId, MenuEvent, MenuItem, Routing, RowRef, ScreenText,
+    Slot, UiLayers, UiShell, apply_engine_command, apply_engine_settings,
+};
+
+use crate::aim::{Magnification, aimed_fov_y, look_scale};
+use crate::arena::{box_mesh, control_mesh_id};
+use crate::character;
+use crate::console_commands::{self, ConsoleCommand, GodModeArg, HeadBobArg, SimpleArg};
+use crate::control::ControlAction;
+use crate::controls::{Capture, ControlsDraft, label};
+use crate::debug_settings::{DebugSettings, GameRows};
+use crate::fp_body::{
+    Drawn, FramePose, GrabOffset, HeldModels, magazine_place, magazine_transform, rifle_transform,
+    view_forward,
+};
+use crate::head_bob::{Bob, HeadBobLevel};
+use crate::hud::Edge;
+use crate::input::{
+    InventoryCommand, SearchlightAction, SearchlightCommand, build_action_map, look_from,
+    look_to_turn, resolve_lean, scale_look,
+};
+use crate::inventory;
+use crate::lean::{lean_offset, rolled_view_matrix};
+use crate::load_time::LoadTime;
+use crate::menu::{
+    MenuAction, conflict_screen, controls_rows_with, controls_screen, main_screen, pause_screen,
+    settings_categories_screen, settings_page,
+};
+use crate::menu_feed::{MenuCamera, MenuFeed};
+use crate::mode::ArenaMode;
+use crate::sim::{
+    CarrySheet, Feedback, RoundTrace, SearchlightSim, UseTarget, dummy_at, dummy_hit_volumes_of,
+    standing_floor,
+};
+use crate::tag::SurfaceTag;
+use crate::tracer::{Join, streak_head};
+use crate::tuning::{CHECK_SHOW_TICKS, SHIPPED_BODY, STRIP_FADE_TICKS};
+use crate::weapon_panel::{self, PlanLatch};
+use crate::{TICK_HZ, hud};
+
+mod audio;
+mod console;
+mod hud_draw;
+mod inventory_screens;
+mod settings;
+mod staging;
+mod tracers;
+mod window;
+
+#[cfg(test)]
+mod low_ready_key_tests;
+#[cfg(test)]
+mod read_checks;
+#[cfg(test)]
+mod staging_tests;
+#[cfg(test)]
+mod test_fixtures;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod weapon_panel_tests;
+
+use self::audio::CalloutSounds;
+use self::hud_draw::Crosshair;
+use self::staging::{EnemyRig, HeldStage, Paint, Segment, push_quad};
+use self::tracers::impact_style;
+
+/// The window title before any status line is appended.
+pub const WINDOW_TITLE: &str = "Searchlight";
+/// The vertical field of view before a saved one is applied.
+const FOV_DEGREES: f32 = 75.0;
+
+/// Everything drawn or heard; the sim knows nothing of it.
+#[derive(Debug)]
+struct Stage {
+    scene: Scene,
+    /// Drawn instead of `scene` behind the main menu of a level without menu cameras.
+    backdrop: Scene,
+    segments: Vec<Segment>,
+    dummy_material: u32,
+    struck_material: u32,
+    tracer_material: u32,
+    impact_material: u32,
+    impact_roll: f32,
+    /// The streak drawn for each round, by the sim's round id.
+    tracers: BTreeMap<u32, EffectHandle>,
+    /// Where each traced round was first seen, by the sim's round id: its launch point.
+    launches: BTreeMap<u32, Vec3>,
+    /// How each round's streak joins the drawn muzzle to its path, by the sim's round id, fixed
+    /// on the round's first drawn frame.
+    joins: BTreeMap<u32, Join>,
+    /// The traces of the ticks since the last frame, or of the last tick if a frame has drawn
+    /// them.
+    traces: Vec<RoundTrace>,
+    /// Whether a frame has drawn `traces`.
+    traces_shown: bool,
+    /// The hull and eye the dummies and enemies are drawn from, the sim's own.
+    body: CharacterBody,
+    dummy_count: usize,
+    enemies: Vec<EnemyRig>,
+    edge_left: [u32; 4],
+    crosshair: Arc<Mutex<Crosshair>>,
+    /// Vertical field of view in degrees of every scene drawn.
+    fov_degrees: f32,
+    shot_sound: Option<PathBuf>,
+    callout_sounds: CalloutSounds,
+    window: Option<Arc<Window>>,
+    status: String,
+    /// The display name of the weapon in hand, which a dry click names.
+    weapon_name: String,
+    title: String,
+    shell: Arc<Mutex<UiShell<ConsoleCommand, MenuAction>>>,
+    /// Whether the cursor is captured for mouse look.
+    cursor_captured: bool,
+    /// Hit-volume outlines are in the scene.
+    outlines_placed: bool,
+    /// The player's body holding the rifle, when the game draws one.
+    held: Option<HeldStage>,
+    /// Times the cursor was captured, windowed or not, so tests can see it.
+    #[cfg(test)]
+    cursor_captures: u32,
+}
+
+/// How the observer view stands back from the player's eye: 3 m on open ground, never nearer
+/// than 0.5 m, and 0.2 m off a wall.
+const OBSERVER_ORBIT: Orbit = Orbit {
+    distance: 3.0,
+    min_distance: 0.5,
+    radius: 0.2,
+};
+
+/// What the player is looking at: the main menu, or the arena.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Screen {
+    MainMenu,
+    Playing,
+    Paused,
+    /// The inventory: takes input like a menu while the loop keeps running.
+    Inventory,
+    /// The character screen: the player's stats and what contributes to them; takes input like
+    /// a menu while the loop keeps running.
+    Character,
+}
+
+impl Screen {
+    /// Whether this is a screen over play that takes input like a menu while the loop keeps
+    /// running: the inventory or the character screen.
+    fn is_overlay(self) -> bool {
+        matches!(self, Self::Inventory | Self::Character)
+    }
+}
+
+/// The mode the window opens in for a saved `mode`: both fullscreen kinds open borderless.
+pub fn start_window_mode(mode: moho_core::prefs::WindowMode) -> WindowMode {
+    moho_ui_shell::runtime_window_mode(mode)
+}
+
+/// The FPS prototype's game: one level's rules and the input that drives it.
+#[derive(Debug)]
+pub struct SearchlightGame {
+    screen: Screen,
+    mode: ArenaMode,
+    input: ActionMap<SearchlightAction>,
+    /// The storage `input` previews the next tick into, so a drawn frame allocates nothing once
+    /// warm. Drawing reads the game through a shared reference, hence the cell.
+    tick_preview: RefCell<TickPreview<SearchlightAction>>,
+    /// The player as the tick before the last left them, for blending the view.
+    previous: CharacterState,
+    /// The player's lean as the tick before the last left it, blended like `previous`.
+    previous_lean: Lean,
+    /// The lean tuning the view read as the tick before the last left it, blended like
+    /// `previous_lean`.
+    previous_lean_view: LeanTuning,
+    /// The side the last command held a lean toward, for the most-recent-press rule.
+    lean_side: Option<LeanSide>,
+    /// Whether the window has focus; look is sampled only while it does.
+    focused: bool,
+    /// The host released every input (focus lost, window mode changed) since the last command, so
+    /// a toggle latch it cleared is not a press of the low-ready key.
+    latch_cleared_by_host: bool,
+    stage: Stage,
+    /// The views the main menu cuts between behind itself.
+    menu_feed: MenuFeed,
+    god_mode: bool,
+    /// The grade the `grade` command forces on new enemies; not saved, a force is a tuning
+    /// session's lever. A host action like `god_mode`: once commands are per player slot, only
+    /// slot 0's is read.
+    forced_grade: Option<Grade>,
+    /// Simple is on: shots are hitscan. Saved with the debug settings. A host action like
+    /// `god_mode`.
+    simple: bool,
+    /// How hard gravity pulls on rounds; session state, standard at every launch. A host action
+    /// like `god_mode`.
+    round_gravity: GravityScale,
+    /// How much the view bobs while moving. Saved with the game's settings.
+    head_bob: HeadBobLevel,
+    /// How long loading one round takes. Saved with the game's settings; sent on every command
+    /// as a host level.
+    /// `None` until a setting is loaded or applied: the commands then carry no load time and the
+    /// sim's config applies.
+    load_time: Option<LoadTime>,
+    /// Aim was held as of the last tick: view state, read from the tick's frame once per tick.
+    aiming: bool,
+    /// The scale the pending look was sampled under: 1 unless `aiming` as of the last tick.
+    /// Kept while the console drops `aiming`, and fixed when sampled so a later zoom change
+    /// cannot rescale a look already drawn.
+    look_scale: f32,
+    /// How much a held Aim magnifies the view. Saved with the debug settings.
+    zoom: Magnification,
+    /// The view bob after the last tick, and the tick before it for blending.
+    bob: Bob,
+    previous_bob: Bob,
+    /// The sim's view kick as the last tick began, in radians, blended toward the current one by
+    /// the frame like `previous_bob`.
+    previous_kick: f32,
+    /// The listener of the last frame, read from the view that frame draws.
+    listener: moho_audio::Listener,
+    debug_settings: Option<DebugSettings>,
+    /// A `fullscreen` command waiting for a frame, the first place a window mode can be
+    /// requested.
+    flip_window_pending: bool,
+    /// Engine settings waiting for a frame, the first place the renderer, audio and window can
+    /// be reached.
+    pending_settings: Option<EngineSettings>,
+    /// The move the inventory screen asked for since the last tick, sent with the next command.
+    queued_inventory: Option<InventoryCommand>,
+    /// The inventory as it was when the screen's lists were last built. Rows are indices, so a
+    /// tick that changes the inventory under them (a box emptied, a reload's ejected magazine
+    /// appended) can shift them, and a pick on a stale row would aim at another item. A pick is
+    /// dropped while the live inventory differs from this; a shorter live one also ends a held
+    /// `Load` pick.
+    shown_inventory: Vec<searchlight_rules::Item>,
+    /// The bindings being edited while the Controls page is open.
+    controls: Option<ControlsDraft>,
+    /// The action whose details the Controls page shows; at most one.
+    open_action: Option<SearchlightAction>,
+    /// The action whose last edit was refused as reserved; its row notes it on the next refresh.
+    refused: Option<SearchlightAction>,
+    /// Ticks the rig strip stays up after the last trigger.
+    strip_ticks_left: u32,
+    /// Outlines of every character's hit volumes are drawn; session state, off at every launch.
+    hit_volumes: bool,
+    /// The held weapon's panel is shown; session state, off at every launch.
+    weapon_panel: bool,
+    /// The plan of the reload the panel saw start.
+    panel_latch: PlanLatch,
+    /// The camera orbits behind the player's own body; session state, off at every launch.
+    observer: bool,
+    /// How the player reads their ammunition.
+    ammo_readout: hud::AmmoReadout,
+    /// Whether a reading takes its band's colour.
+    colour_coding: bool,
+    /// The last magazine check, shown while `check_ticks_left` runs.
+    check_reading: Option<MagazineReading>,
+    /// Ticks the last check's reading stays up.
+    check_ticks_left: u32,
+}
+
+impl SearchlightGame {
+    /// A game ticking `mode` with commands sampled from `input`.
+    pub fn new(mode: ArenaMode, input: ActionMap<SearchlightAction>) -> Self {
+        let previous = mode.sim().player();
+        let previous_lean_view = mode.sim().lean_view_tuning();
+        Self {
+            screen: Screen::Playing,
+            mode,
+            input,
+            tick_preview: RefCell::new(TickPreview::default()),
+            previous,
+            previous_lean: Lean::default(),
+            previous_lean_view,
+            lean_side: None,
+            focused: true,
+            latch_cleared_by_host: false,
+            stage: Stage::new(),
+            menu_feed: MenuFeed::new(Vec::new()),
+            god_mode: false,
+            forced_grade: None,
+            simple: false,
+            round_gravity: GravityScale::default(),
+            head_bob: HeadBobLevel::DEFAULT,
+            load_time: None,
+            aiming: false,
+            look_scale: 1.0,
+            zoom: Magnification::DEFAULT,
+            bob: Bob::REST,
+            previous_bob: Bob::REST,
+            previous_kick: 0.0,
+            listener: moho_audio::Listener::default(),
+            debug_settings: None,
+            flip_window_pending: false,
+            pending_settings: None,
+            queued_inventory: None,
+            shown_inventory: Vec::new(),
+            controls: None,
+            open_action: None,
+            refused: None,
+            strip_ticks_left: 0,
+            hit_volumes: false,
+            weapon_panel: false,
+            panel_latch: PlanLatch::default(),
+            observer: false,
+            ammo_readout: hud::AmmoReadout::CheckPips,
+            colour_coding: true,
+            check_reading: None,
+            check_ticks_left: 0,
+        }
+    }
+
+    #[must_use]
+    pub fn with_main_menu(mut self) -> Self {
+        self.screen = Screen::MainMenu;
+        self.stage.shell().menu_mut().push(main_screen());
+        self
+    }
+
+    /// Draws `meshes` as the arena and one dummy at each of `dummy_spawns`.
+    #[must_use]
+    pub fn with_arena(mut self, meshes: Vec<WorldMesh>, dummy_spawns: &[Vec3]) -> Self {
+        self.stage.body = *self.mode.sim().character_body();
+        self.stage.add_arena(meshes, dummy_spawns);
+        self
+    }
+
+    /// Like [`Self::with_arena`], with `material_names` (one per mesh) choosing each mesh's
+    /// paint: meshes named `floor` draw glossy. `mirrors` are declared to the scene, the `i`th
+    /// under plane id `i`, and `water` under the ids after the mirrors.
+    #[must_use]
+    pub fn with_named_arena(
+        mut self,
+        meshes: Vec<WorldMesh>,
+        material_names: &[Option<String>],
+        dummy_spawns: &[Vec3],
+        mirrors: &[ReflectivePlane],
+        water: &[ReflectivePlane],
+    ) -> Self {
+        self.stage.body = *self.mode.sim().character_body();
+        self.stage
+            .add_named_arena(meshes, material_names, dummy_spawns, mirrors, water);
+        self
+    }
+
+    pub fn sim(&self) -> &SearchlightSim {
+        self.mode.sim()
+    }
+
+    /// The input map, for feeding it device events.
+    pub fn input_mut(&mut self) -> &mut ActionMap<SearchlightAction> {
+        &mut self.input
+    }
+
+    /// Replaces the default console shell; a game built to open on the main menu shows it on
+    /// the new shell.
+    #[must_use]
+    pub fn with_shell(mut self, shell: UiShell<ConsoleCommand, MenuAction>) -> Self {
+        self.stage.shell = Arc::new(Mutex::new(shell));
+        if self.screen == Screen::MainMenu {
+            self.stage.shell().menu_mut().push(main_screen());
+        }
+        self
+    }
+
+    /// Opens the inventory on a finished search, and leaves it or the character screen on death,
+    /// before the frame reads its view: both discard the pending look, so the listener and the
+    /// draw share one view.
+    fn settle_screen(&mut self, feedback: &[Feedback]) {
+        let searched = feedback
+            .iter()
+            .any(|f| matches!(f, Feedback::SearchOpened { .. }));
+        if searched && self.screen == Screen::Playing {
+            self.open_inventory();
+        }
+        let on_a_screen_over_play = matches!(self.screen, Screen::Inventory | Screen::Character);
+        if on_a_screen_over_play && self.mode.sim().player_body().is_dead() {
+            self.enter_play();
+        }
+    }
+
+    /// A frame of the main menu: the title bare, the HUD hidden and the level seen from the
+    /// feed's camera, or an empty world on a level without menu cameras; the shell paints the
+    /// menu. The feed follows frame time: the sim is paused here.
+    fn menu_frame(&mut self, ctx: &mut FrameContext<'_>) {
+        self.stage.refresh_title("");
+        self.stage.hide_hud();
+        self.menu_feed.advance(ctx.frame_dt);
+        let view = self.menu_feed.view();
+        if let Some(renderer) = ctx.renderer() {
+            match view {
+                Some(view) => self.stage.draw(renderer, view),
+                None => self.stage.draw_backdrop(renderer),
+            }
+        }
+    }
+
+    /// Where one key or button press or release goes: the console sees it first, so a game
+    /// action bound to the console key never shadows it. The window-event path calls this once
+    /// it has an `Input`, so it is testable without a winit `KeyEvent`.
+    fn route_input(
+        &mut self,
+        ctx: &mut EventContext<'_>,
+        input: Input,
+        pressed: bool,
+        repeat: bool,
+    ) -> Routing {
+        let routing = self.stage.shell().route(input, pressed, repeat);
+        match routing {
+            // A key held as the console opened would otherwise stay held: its release goes to
+            // the console.
+            Routing::Opened => self.input.release_all(),
+            Routing::Console | Routing::Closed => {}
+            Routing::Menu
+                if self.screen == Screen::Inventory
+                    && pressed
+                    && !repeat
+                    && self.is_bound(SearchlightAction::Inventory, input) =>
+            {
+                self.close_inventory();
+            }
+            Routing::Menu
+                if self.screen == Screen::Character
+                    && pressed
+                    && !repeat
+                    && self.is_bound(SearchlightAction::Character, input) =>
+            {
+                self.enter_play();
+            }
+            Routing::Menu => self.answer_menu(ctx),
+            Routing::Game if self.screen != Screen::Playing => {}
+            Routing::Game => {
+                if pressed && !repeat && input == Input::Key(Key::Escape) {
+                    self.pause();
+                    return routing;
+                }
+                if pressed
+                    && !repeat
+                    && self.is_bound(SearchlightAction::Inventory, input)
+                    && !self.mode.sim().player_body().is_dead()
+                {
+                    self.open_inventory();
+                    return routing;
+                }
+                if pressed
+                    && !repeat
+                    && self.is_bound(SearchlightAction::Character, input)
+                    && !self.mode.sim().player_body().is_dead()
+                {
+                    self.open_character();
+                    return routing;
+                }
+                match input {
+                    Input::Key(key) => self.input.key(key, pressed),
+                    Input::Mouse(button) => self.input.mouse_button(button, pressed),
+                    Input::Pad(_) => {}
+                }
+            }
+        }
+        routing
+    }
+}
+
+/// The carry request the low-ready key made this tick. A toggle-mode key's press edge is its
+/// latch changing, so each change is one `Toggle`; a hold-mode key lowers on press and raises
+/// on release. A hold-mode tick with any edge follows the key's level at the tick's end, so a tap
+/// ends raised and a release and re-press ends lowered.
+fn low_ready_request(
+    frame: &ActionFrame<SearchlightAction>,
+    mode: ActionMode,
+) -> Option<CarryRequest> {
+    let action = SearchlightAction::LowReady;
+    let edge = frame.pressed(action) || frame.released(action);
+    match mode {
+        ActionMode::Toggle => edge.then_some(CarryRequest::Toggle),
+        ActionMode::Hold => edge.then_some(if frame.held(action) {
+            CarryRequest::Lower
+        } else {
+            CarryRequest::Raise
+        }),
+    }
+}
+
+impl Game for SearchlightGame {
+    type Command = SearchlightCommand;
+
+    fn command(&mut self) -> SearchlightCommand {
+        self.apply_console_commands();
+        let host_cleared_latch = std::mem::take(&mut self.latch_cleared_by_host);
+        // The paused loop asks every frame and drops the command; ending the tick would
+        // consume the look the frames showed and snap the view back. Edges are dropped
+        // instead, so a press made as the console opened does not act when it closes.
+        if self.input_captured() {
+            self.input.discard_edges();
+            self.lean_side = None;
+            self.aiming = false;
+            // The inventory screen leaves the world running: it keeps the host levels and sends
+            // what the player asked of it, and nothing the player's hands would do.
+            return if self.screen.is_overlay() && !self.loop_paused() {
+                self.with_host_levels(SearchlightCommand::default())
+            } else {
+                SearchlightCommand::default()
+            };
+        }
+        let frame = self.input.end_tick();
+        self.lean_side = resolve_lean(&frame, self.lean_side);
+        let mut command = SearchlightCommand::from_frame(&frame);
+        // The tick's look was sampled under the aim state before this read.
+        (command.movement.yaw_delta, command.movement.pitch_delta) =
+            look_to_turn(scale_look(frame.look(), self.aim_look_scale()));
+        self.aiming = frame.held(SearchlightAction::Aim);
+        command.aiming = self.aiming;
+        let low_ready_mode = self.input.bindings().mode(SearchlightAction::LowReady);
+        command.low_ready = if host_cleared_latch && low_ready_mode == ActionMode::Toggle {
+            None
+        } else {
+            low_ready_request(&frame, low_ready_mode)
+        };
+        self.look_scale = if self.aiming {
+            look_scale(self.zoom)
+        } else {
+            1.0
+        };
+        self.with_host_levels(SearchlightCommand {
+            lean: self.lean_side,
+            ..command
+        })
+    }
+
+    fn tick(&mut self, ctx: &mut TickContext<'_>, command: &SearchlightCommand) {
+        self.previous = self.mode.sim().player();
+        self.previous_lean = self.mode.sim().player_lean();
+        self.previous_lean_view = self.mode.sim().lean_view_tuning();
+        self.previous_kick = self.mode.sim().player_kick();
+        let was_dead = self.mode.sim().player_body().is_dead();
+        self.strip_ticks_left = self.strip_ticks_left.saturating_sub(1);
+        self.check_ticks_left = self.check_ticks_left.saturating_sub(1);
+        let dt = ctx.tick_length.as_secs_f32();
+        self.mode.tick(command, dt);
+        if self.weapon_panel {
+            // The latch must see the first tick of a reload, which a frame can miss.
+            self.panel_latch.observe(&self.mode.sim().weapon_readout());
+        }
+        self.previous_bob = self.bob;
+        let player = self.mode.sim().player();
+        // A dead player's sim stops moving them, so their last velocity must not keep the view bobbing.
+        self.bob = if self.mode.sim().player_body().is_dead() {
+            Bob::REST
+        } else {
+            self.bob.step(
+                player.grounded,
+                player.velocity.x.hypot(player.velocity.z),
+                self.mode.sim().max_speed(),
+                dt,
+            )
+        };
+        if was_dead && !self.mode.sim().player_body().is_dead() {
+            self.previous = self.mode.sim().player();
+            self.previous_lean = self.mode.sim().player_lean();
+            self.previous_lean_view = self.mode.sim().lean_view_tuning();
+            self.previous_bob = Bob::REST;
+            self.previous_kick = self.mode.sim().player_kick();
+            self.bob = Bob::REST;
+            self.stage.status.clear();
+            self.strip_ticks_left = 0;
+            self.check_ticks_left = 0;
+        }
+        // A dead player's rounds are frozen and a restart numbers rounds from 0 again, so the
+        // tracers of either end rather than keep a trace to place.
+        if was_dead || self.mode.sim().player_body().is_dead() {
+            self.stage.end_tracers();
+        } else {
+            self.stage.absorb_traces(self.mode.sim().round_traces());
+        }
+        self.stage.tick_flashes();
+    }
+
+    fn init(&mut self, ctx: &mut InitContext<'_>) {
+        self.stage.window = Some(ctx.window.clone());
+        if self.captures_cursor_on_start() {
+            self.stage.capture_cursor();
+        }
+        self.stage.shell().attach(ctx.window.clone());
+        let crosshair: UiSource = self.stage.crosshair.clone();
+        let shell: UiSource = self.stage.shell.clone();
+        let layers: UiSource = Arc::new(Mutex::new(UiLayers::new(vec![crosshair, shell])));
+        ctx.renderer.set_ui_source(Some(layers));
+        self.apply_saved_brightness(&mut *ctx.renderer);
+        self.apply_saved_bloom(&mut *ctx.renderer);
+        self.apply_saved_reflections(&mut *ctx.renderer);
+        self.apply_saved_mirror_quality(&mut *ctx.renderer);
+        self.apply_shadow_distance(&mut *ctx.renderer);
+        self.apply_saved_auto_exposure(&mut *ctx.renderer);
+    }
+
+    fn window_mode_changed(&mut self, _ctx: &mut EventContext<'_>, mode: WindowMode) {
+        self.window_mode_applied(mode);
+    }
+
+    fn event(&mut self, ctx: &mut EventContext<'_>, event: Event) {
+        match event {
+            Event::Window(event) => {
+                if let WindowEvent::Focused(focused) = event {
+                    self.focused = focused;
+                }
+                if let Some((input, pressed, repeat)) = input_of(&event) {
+                    let routing = self.route_input(ctx, input, pressed, repeat);
+                    self.stage.shell().feed(&event, routing);
+                } else if self.stage.shell().on_window_event(&event) == Routing::Game
+                    && self.screen == Screen::Playing
+                {
+                    handle_window_event(&mut self.input, &event);
+                    if matches!(event, WindowEvent::Focused(false)) {
+                        self.latch_cleared_by_host = true;
+                    }
+                }
+            }
+            Event::Device(event) => {
+                if self.focused && !self.input_captured() {
+                    handle_device_event(&mut self.input, &event);
+                }
+            }
+        }
+        ctx.set_paused(self.loop_paused());
+    }
+
+    fn frame(&mut self, ctx: &mut FrameContext<'_>, alpha: f32) {
+        let captured = self.input_captured();
+        ctx.set_paused(self.loop_paused());
+        if self.focused && !captured {
+            self.input.sample_frame(ctx.frame_dt);
+        }
+        let feedback = self.mode.drain_feedback();
+        self.settle_screen(&feedback);
+        let (view, drawn) = self.frame_view(alpha);
+        self.listener = moho_audio::Listener::from_view(view);
+        if let Some(audio) = ctx.audio() {
+            audio.set_listener(self.listener);
+        }
+        let engine_commands = self.stage.shell().console_mut().take_engine_commands();
+        for command in &engine_commands {
+            apply_engine_command(command, ctx);
+        }
+        if let Some(settings) = self.pending_settings.take() {
+            let applied = apply_engine_settings(&settings, ctx);
+            if applied.shadow_quality != settings.shadow_quality {
+                self.save_fallen_back_settings(applied);
+            }
+            self.stage.set_effects_quality(settings.effects_quality);
+            let mode = start_window_mode(settings.window_mode);
+            if mode != ctx.window_mode() {
+                self.window_mode_applied(mode);
+            }
+        }
+        if std::mem::take(&mut self.flip_window_pending) {
+            let mode = ctx.window_mode().toggled();
+            ctx.set_window_mode(mode);
+            self.stage.shell().console_mut().print(match mode {
+                WindowMode::Windowed => "Window mode: windowed",
+                WindowMode::Borderless => "Window mode: fullscreen",
+            });
+            self.window_mode_applied(mode);
+        }
+        self.stage.weapon_name = self.mode.sim().held_weapon_name().to_owned();
+        if self.screen != Screen::Playing {
+            self.check_ticks_left = 0;
+        }
+        for feedback in feedback {
+            if let Feedback::PlayerHit { from, .. } = feedback {
+                let player = self.mode.sim().player();
+                self.stage
+                    .show_hit_edge(hud::hit_edge(player.position, player.yaw, from));
+            }
+            if hud::shows_strip(&feedback) {
+                self.strip_ticks_left = STRIP_FADE_TICKS;
+            }
+            if let Feedback::MagazineCheck(reading) = &feedback {
+                // Only a check under a Check style is shown; switching style must not reveal
+                // one made under the counter or None.
+                let shown = matches!(
+                    self.ammo_readout,
+                    hud::AmmoReadout::CheckPips | hud::AmmoReadout::CheckWords
+                );
+                self.check_reading = shown.then_some(*reading);
+                self.check_ticks_left = if shown { CHECK_SHOW_TICKS } else { 0 };
+            }
+            self.stage.react(&feedback, ctx.audio());
+        }
+        if self.screen == Screen::MainMenu {
+            self.menu_frame(ctx);
+            return;
+        }
+        let dead = self.mode.sim().player_body().is_dead();
+        let mut inventory_list_count = 0;
+        if self.screen == Screen::Inventory {
+            let mut lists = self.inventory_lists();
+            let live = self.mode.sim().loadout().inventory().to_vec();
+            if live.len() < self.shown_inventory.len() {
+                // Showing the rows without `Load` ends a pick held on a row that has moved.
+                inventory::remove_load_actions(&mut lists);
+            }
+            self.shown_inventory = live;
+            inventory_list_count = lists.lists.len();
+            self.stage.shell().menu_mut().set_lists(lists);
+        }
+        if self.screen == Screen::Character {
+            let lists = character::character_lists(self.mode.sim());
+            self.stage.shell().menu_mut().set_lists(lists);
+        }
+        let vitals = self.vitals_line();
+        self.stage.refresh_title(&vitals);
+        self.stage.refresh_hud(dead);
+        self.stage.show_spread(self.mode.sim().player_spread());
+        if self.screen == Screen::Paused {
+            self.stage.hide_hud();
+        }
+        self.refresh_screen_texts(dead, inventory_list_count);
+        self.stage.sync_enemies(self.mode.sim());
+        self.stage.sync_bodies(self.mode.sim());
+        self.stage
+            .sync_hit_volumes(self.mode.sim(), self.hit_volumes);
+        let orbit = self
+            .observer
+            .then(|| {
+                orbit_eye(
+                    self.mode.sim().world(),
+                    drawn.eye,
+                    view_forward(drawn.yaw, drawn.pitch),
+                    &OBSERVER_ORBIT,
+                )
+            })
+            .filter(|orbit| !orbit.held_at_min);
+        let held_pose = self.stage.held_pose(self.mode.sim(), &drawn);
+        // The first-person rifle is not drawn from the orbit, so its muzzle is no end for a streak.
+        let muzzle = held_pose
+            .as_ref()
+            .filter(|_| orbit.is_none())
+            .and_then(|pose| self.stage.drawn_muzzle(pose));
+        self.stage.show_tracers(alpha, muzzle);
+        self.stage.scene.effects_mut().advance(ctx.frame_dt);
+        self.stage
+            .scene
+            .reflective_planes_mut()
+            .advance(ctx.frame_dt);
+        if let Some(renderer) = ctx.renderer() {
+            let sim = self.mode.sim();
+            let fov = self.play_fov_degrees();
+            if let Some(orbit) = orbit {
+                self.stage.place_observer_body(sim, &drawn);
+                let behind = view * Mat4::from_translation(drawn.eye - orbit.eye);
+                self.stage.draw_at(renderer, (behind, orbit.eye), fov);
+            } else {
+                if let Some(pose) = &held_pose {
+                    self.stage.place_held_body(sim, pose);
+                }
+                self.stage.draw_at(renderer, (view, drawn.eye), fov);
+            }
+        }
+    }
+}

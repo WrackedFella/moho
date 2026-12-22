@@ -141,6 +141,14 @@ pub fn render(menu: &mut SettingsMenu, ui: &mut egui::Ui) {
 
         ui.add_space(8.0);
 
+        reflections_row(menu, ui, label_width);
+
+        ui.add_space(8.0);
+
+        mirror_row(menu, ui, label_width);
+
+        ui.add_space(8.0);
+
         shadow_quality_row(menu, ui, label_width);
     });
 }
@@ -172,6 +180,36 @@ fn bloom_row(menu: &mut SettingsMenu, ui: &mut egui::Ui, label_width: f32) {
     };
     if let Some(level) = combo.show(ui, label_width, staged, saved) {
         menu.state.set_bloom(level);
+    }
+}
+
+const REFLECTION_LEVELS: [&str; 3] = ["Off", "Low", "High"];
+
+fn reflections_row(menu: &mut SettingsMenu, ui: &mut egui::Ui, label_width: f32) {
+    let staged = menu.state.staged().reflections();
+    let saved = menu.state.prefs().reflections();
+    let combo = LevelCombo {
+        label: "Reflections:",
+        id: "reflections_combo",
+        names: &REFLECTION_LEVELS,
+    };
+    if let Some(level) = combo.show(ui, label_width, staged, saved) {
+        menu.state.set_reflections(level);
+    }
+}
+
+const MIRROR_LEVELS: [&str; 3] = ["Off", "Half", "Full"];
+
+fn mirror_row(menu: &mut SettingsMenu, ui: &mut egui::Ui, label_width: f32) {
+    let staged = menu.state.staged().mirror_quality();
+    let saved = menu.state.prefs().mirror_quality();
+    let combo = LevelCombo {
+        label: "Mirrors:",
+        id: "mirror_quality_combo",
+        names: &MIRROR_LEVELS,
+    };
+    if let Some(level) = combo.show(ui, label_width, staged, saved) {
+        menu.state.set_mirror_quality(level);
     }
 }
 

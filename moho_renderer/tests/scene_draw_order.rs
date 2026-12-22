@@ -4,7 +4,8 @@
 use glam::Vec3;
 use moho_render_api::{
     InstanceGpu, Marker, MarkerGpu, MarkerId, MarkerStyle, MaterialGpu, MaterialKey,
-    RenderMaterial, Renderable, Rgba8Image, TextureId, WorldMesh, WorldMeshId,
+    ReflectiveKind, ReflectivePlane, ReflectivePlaneId, RenderMaterial, Renderable, Rgba8Image,
+    TextureId, WorldMesh, WorldMeshId,
 };
 use moho_renderer::{FrameError, LightingGpu, RendererBackend, Scene};
 
@@ -97,6 +98,8 @@ enum Call {
     Draw,
     SkinnedDraw,
     Markers,
+    ReflectivePlanes,
+    MirrorQuality,
     Submit,
 }
 
@@ -126,6 +129,8 @@ struct RecordingRenderer {
     /// Each `register_skin` call as `(mesh handle, joint sets, weight sets)`.
     skins: Vec<(u32, usize, usize)>,
     mesh_uploads: usize,
+    /// The planes each `enqueue_reflective_planes` call carried.
+    plane_batches: Vec<Vec<ReflectivePlane>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -244,6 +249,13 @@ impl RendererBackend for RecordingRenderer {
         self.marker_batches.push(fills.to_vec());
         self.outline_batches.push(outlines.to_vec());
         self.calls.push(Call::Markers);
+    }
+    fn enqueue_reflective_planes(&mut self, planes: &[ReflectivePlane]) {
+        self.plane_batches.push(planes.to_vec());
+        self.calls.push(Call::ReflectivePlanes);
+    }
+    fn set_mirror_quality(&mut self, _quality: u8) {
+        self.calls.push(Call::MirrorQuality);
     }
     fn submit_frame(&mut self) {
         self.calls.push(Call::Submit);
@@ -628,6 +640,77 @@ fn markers_enqueue_once_after_transparent_draws() {
     assert_eq!(renderer.marker_batches.len(), 1);
     assert_eq!(renderer.marker_batches[0].len(), 1);
     assert_eq!(renderer.marker_batches[0][0].color, AMBER);
+}
+
+#[test]
+fn reflective_planes_enqueue_after_world_draws_and_before_markers() {
+    let skin = TextureId(1);
+    let image = Rgba8Image::new([1, 1], vec![[10, 0, 0, 255]]).expect("one pixel");
+    let mut scene = Scene::new();
+    let mut renderer = RecordingRenderer::default();
+    let mirror = ReflectivePlane::new(
+        ReflectiveKind::Mirror,
+        Vec3::new(0.0, 1.0, -5.0),
+        Vec3::Z,
+        Vec3::Y,
+        [1.0, 1.0],
+    )
+    .expect("a valid mirror");
+    let skinned_triangle = triangle()
+        .with_skin(vec![[0, 1, 0, 0]; 3], vec![[0.5, 0.5, 0.0, 0.0]; 3])
+        .expect("one joint set and weight set per vertex");
+    let rest = [glam::Affine3A::IDENTITY, at(1.0)];
+    let world = scene.world_meshes_mut();
+    world.upsert_movable(WorldMeshId(1), triangle());
+    world.upsert_movable(WorldMeshId(2), skinned_triangle);
+    world.upsert_texture(skin, image);
+    world.place(WorldMeshId(1), at(1.0), 0);
+    world.place_textured(WorldMeshId(1), at(2.0), 0, skin);
+    world.place_skinned(WorldMeshId(2), at(3.0), 0, None, &rest);
+    scene
+        .reflective_planes_mut()
+        .upsert(ReflectivePlaneId(0), mirror);
+    scene
+        .markers_mut()
+        .upsert(MarkerId(1), Marker::new([0.0; 3], [1.0; 3], AMBER));
+
+    render_frame(
+        &mut scene,
+        &mut renderer,
+        &[prop(9.0, OPAQUE)],
+        &[prop(8.0, GLASS)],
+    );
+
+    let planes = renderer
+        .calls
+        .iter()
+        .position(|c| *c == Call::ReflectivePlanes);
+    let last_world = renderer
+        .calls
+        .iter()
+        .rposition(|c| matches!(c, Call::Draw | Call::SkinnedDraw));
+    let markers = renderer.calls.iter().position(|c| *c == Call::Markers);
+    assert!(
+        renderer.calls.contains(&Call::SkinnedDraw) && !renderer.textured_draws.is_empty(),
+        "the scene drew world, textured and skinned meshes: {:?}",
+        renderer.calls
+    );
+    assert!(
+        last_world < planes && planes < markers,
+        "planes follow every draw and precede the markers: {:?}",
+        renderer.calls
+    );
+    assert_eq!(
+        renderer
+            .calls
+            .iter()
+            .filter(|c| **c == Call::ReflectivePlanes)
+            .count(),
+        1,
+        "planes enqueue once per frame: {:?}",
+        renderer.calls
+    );
+    assert_eq!(renderer.plane_batches, vec![vec![mirror]]);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 **Source:** `moho_core/src/content.rs`, `searchlight_rules/src/item.rs`, `searchlight_rules/src/kit.rs`,
 `searchlight_rules/src/stats.rs`, `searchlight_rules/src/load.rs`, `searchlight/src/kit.rs`,
-`searchlight/src/player.rs`, `searchlight/src/tuning.rs`, `searchlight/content/`.
+`searchlight/src/player.rs`, `searchlight/src/tuning/`, `searchlight/content/`.
 
 Tunable game numbers live in definition files, not in code. `moho_core::content` loads
 them; each game line owns the types they deserialize into.
@@ -25,7 +25,8 @@ condition = 100
 well = "rifle"
 fire = "semi_auto"
 cooldown_ticks = 6
-reload_ticks = 120
+remove_ticks = 45
+seat_ticks = 75
 charge_ticks = 30
 muzzle = { side = 0.10, down = 0.29, forward = 0.87 }
 
@@ -63,6 +64,9 @@ entry it defines must be complete.
 - `load_kind::<T>(&roots, "items")` reads `<root>/items.toml` from every root (a
   missing file is skipped) and deserializes each table as `T`, giving `Definitions<T>`.
 - `Definitions::get(id)` is optional; `require(id)` fails with `ContentError::MissingId`.
+- `Definitions::iter()` lists every `(id, definition)` of the kind once, in ascending id
+  order. The order is the byte order of the id (`Mag_3` before `mag_10` before `mag_2`), so
+  a caller that picks the lowest id stays deterministic. A kind no root defines lists nothing.
 
 ## Errors
 
@@ -82,12 +86,13 @@ are the file's contract.
 | `player` | `player` | `searchlight_rules::PlayerDef` | `strength`, `carry_capacity_per_strength`, `movement_speed`, `stamina_pool` (all finite, 0 or more), `recovery_per_second` (finite, above 0; seconds of sprint regained per second not sprinting), `restart_fraction` (above 0, at most 1; the fraction of the pool an emptied stamina must recover to before sprint starts again), `slowed_scale` (0 to 1) and `thresholds` (`slowed`, `no_sprint`, `cannot_move`: finite and strictly increasing from above 0, as fractions of carry capacity); see [load and stats](../searchlight/architecture.md#11-load-and-stats) |
 | `items` | any item id | `searchlight_rules::ItemDef` | `name` (the display name screens show; required, not blank, trimmed), `class` (`weapon`, `consumable`, `tool`, `gear`), `size` (`[width, height]`, each at least 1), `weight` (kg, finite and 0 or more, required), `condition` (0 to 100) or `uses`, never both, and at most one section: `weapon`, `magazine`, `round`, `rig` or `backpack`, and optional `stats` (list of `{ stat, add }`, `{ stat, scale }` or `{ stat, cap }`, exactly one verb each; `stat` is `carry_capacity`, `movement_speed` or `stamina`), which a worn rig or backpack contributes to that stat; `searchlight_rules::ItemStat` |
 | `kits` | `start` (`START_KIT_ID`), `enemy` (`ENEMY_KIT_ID`), optional `enemy_<grade>` (`rookie`, `novice`, `experienced`, `veteran`, `professional`) | `searchlight_rules::KitDef` | `rig` (item id), `weapons` (`{ primary, secondary, sidearm }`, below), `magazines` (magazine entries, below), optional `backpack` (item id) and `carried` (`KitItem` entries, below) |
+| `fist` | `fist` | `searchlight::fp_body::Fist` | `curl` and `thumb_curl` (three finger-joint bend angles in degrees: proximal, middle, distal), `axis` (three numbers: the bend axis in each finger bone's own frame) and `trusted` (clip names whose own finger motion is kept on both hands; may be empty); all required, and a `curl` or `thumb_curl` without exactly three values fails the load naming the key; see [held body](../searchlight/architecture.md#12-held-body) |
 
 Item sections (`ItemKind`), each valid only on its class:
 
 | Section | Class | Fields |
 |---|---|---|
-| `weapon` | `weapon` | `well`, `fire` (`semi_auto` or `full_auto`; `searchlight_rules::FireBehaviour`: a semi-auto weapon fires once per press of the fire input, a full-auto weapon fires again each time its cooldown allows while the fire input stays down, until the magazine is empty or the weapon stops being ready; a held empty trigger gives one dry click, not one per tick), `slot` (`long_gun` or `sidearm`, the `WeaponSlotKind` the weapon is worn in; required), `draw_ticks` (ticks a switch to the weapon takes before it can fire or reload; required), `one_handed` (false when absent; data only, GDD §9 Q24 decides its effect), `cooldown_ticks`, `reload_ticks`, `charge_ticks` (ticks added to a reload when the chamber is empty), `muzzle = { side, down, forward }` (metres from the eye in the view frame: `side` toward the shooting hand, `down` below the eye, `forward` ahead of it; each finite and within 0 to 1.5, `forward` above 0; a bad value is refused as `MuzzleError`; the player's rounds and tracers start there), optional `muzzle_velocity_factor` (the barrel's scale on the speed its rounds leave at; finite and above 0, 1.0 when absent; a bad value is refused as `VelocityFactorError`); `searchlight_rules::FirearmDef`. Shipped weapons: `rifle` and `smg` (long guns), `pistol` (sidearm). A weapon that still names a `range` or a `damage` is refused: a round's reach comes from its flight and its damage from the round |
+| `weapon` | `weapon` | `well`, `fire` (`semi_auto` or `full_auto`; `searchlight_rules::FireBehaviour`: a semi-auto weapon fires once per press of the fire input, a full-auto weapon fires again each time its cooldown allows while the fire input stays down, until the magazine is empty or the weapon stops being ready; a held empty trigger gives one dry click, not one per tick), `slot` (`long_gun` or `sidearm`, the `WeaponSlotKind` the weapon is worn in; required), `draw_ticks` (ticks a switch to the weapon takes before it can fire or reload; required), `one_handed` (false when absent; data only, GDD §9 Q24 decides its effect), `cooldown_ticks`, `remove_ticks` (ticks the reload's remove stage takes: the magazine out of the well), `seat_ticks` (ticks its seat stage takes: a magazine into the well), `charge_ticks` (ticks its charge stage takes, run only when the chamber is empty after the seat); a weapon that still names `reload_ticks` is refused, `muzzle = { side, down, forward }` (metres from the eye in the view frame: `side` toward the shooting hand, `down` below the eye, `forward` ahead of it; each finite and within 0 to 1.5, `forward` above 0; a bad value is refused as `MuzzleError`; the player's rounds and tracers start there), optional `muzzle_velocity_factor` (the barrel's scale on the speed its rounds leave at; finite and above 0, 1.0 when absent; a bad value is refused as `VelocityFactorError`); `searchlight_rules::FirearmDef`. Shipped weapons: `rifle` and `smg` (long guns), `pistol` (sidearm). A weapon that still names a `range` or a `damage` is refused: a round's reach comes from its flight and its damage from the round |
 | `magazine` | `gear` | `well` (the weapon's `well` it fits), `caliber`, `capacity`, `slot` (the `SlotKind` of rig slot it takes, such as `rifle` or `pistol`; a kind no rig defines is allowed and fits no slot; the shipped rigs define `rifle` and `pistol` slots, and the SMG's magazine takes a `pistol` slot) |
 | `round` | `consumable` | `caliber`, `muzzle_velocity` (m/s, above `MIN_SPEED` = 100), `drag` (1/s, 0 or more), `damage` (at least 1: the hit's damage at muzzle velocity, scaled down in proportion to the speed the round arrives at, never below 1), `box_size` (at least 1: rounds in a full ammo box of the round); all required, a bad value fails the load naming the round and the field; `searchlight_rules::RoundSpec` |
 | `rig` | `gear` | `magazine_slots`: slot count by `SlotKind`, such as `{ rifle = 3 }`; a kind left out has no slots, and slots run in sorted kind order |

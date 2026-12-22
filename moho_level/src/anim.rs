@@ -10,9 +10,12 @@ use crate::{Model, ModelNode};
 
 mod eye;
 mod feet;
+mod hands;
+mod limb;
 
 pub use eye::Eye;
 pub use feet::{Feet, FootTarget, Leg};
+pub use hands::{Arm, Arms, HandTarget};
 
 /// How a channel blends between neighbouring keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,7 +472,10 @@ impl ClipPlayer {
 ///
 /// It holds the legs, a target per foot and a weight too, set the same way each tick; see
 /// [`Animator::pose`]. The pose order is: clip, upper-body layer, aim pitch, look pitch and aim
-/// yaw, then the feet.
+/// yaw, then the feet, then the hands.
+///
+/// The arms, a target per hand and a hand weight are held the same way; the targets ride a
+/// posed node, so a held item moves with the aimed and dropped torso (see [`HandTarget`]).
 /// Nothing interpolates between ticks: `pose` poses the held tick state only. Presentation
 /// interpolation, when it lands, blends the target points (lerp), the target ups (nlerp) and
 /// the weight beside clip time, never the posed bones, which would let a sole drift off the
@@ -485,6 +491,9 @@ pub struct Animator {
     feet: Option<Feet>,
     targets: [Option<FootTarget>; 2],
     weight: f32,
+    arms: Option<Arms>,
+    hand_targets: [Option<HandTarget>; 2],
+    hand_weight: f32,
 }
 
 impl Animator {
@@ -501,7 +510,52 @@ impl Animator {
             feet: None,
             targets: [None; 2],
             weight: 0.0,
+            arms: None,
+            hand_targets: [None; 2],
+            hand_weight: 0.0,
         }
+    }
+
+    /// Replace the arms the hand targets reach, or clear them with `None`.
+    pub fn set_arms(&mut self, arms: Option<Arms>) {
+        self.arms = arms;
+    }
+
+    /// Hold the left and right hand targets until set again. `None` leaves that arm as the
+    /// clip poses it.
+    ///
+    /// # Panics
+    /// In debug builds, when an offset is not finite.
+    pub fn set_hand_targets(&mut self, left: Option<HandTarget>, right: Option<HandTarget>) {
+        for target in [left, right].into_iter().flatten() {
+            debug_assert!(
+                target.offset.to_cols_array().iter().all(|v| v.is_finite()),
+                "hand target offset must be finite, got {target:?}"
+            );
+        }
+        self.hand_targets = [left, right];
+    }
+
+    /// The held `[left, right]` hand targets; `None` until set.
+    pub fn hand_targets(&self) -> [Option<HandTarget>; 2] {
+        self.hand_targets
+    }
+
+    /// Hold the hand weight, clamped to `[0, 1]`, until set again.
+    ///
+    /// # Panics
+    /// In debug builds, when `weight` is not finite.
+    pub fn set_hand_weight(&mut self, weight: f32) {
+        debug_assert!(
+            weight.is_finite(),
+            "hand weight must be finite, got {weight}"
+        );
+        self.hand_weight = weight.clamp(0.0, 1.0);
+    }
+
+    /// The held hand weight; 0 until set.
+    pub fn hand_weight(&self) -> f32 {
+        self.hand_weight
     }
 
     /// Replace the legs the foot targets plant, or clear them with `None`.
@@ -521,7 +575,7 @@ impl Animator {
                 "foot target point and up must be finite, got {target:?}"
             );
             debug_assert!(
-                target.up.length_squared() > 0.0,
+                target.up != Vec3::ZERO,
                 "foot target up must be non-zero, got {target:?}"
             );
         }
@@ -683,7 +737,7 @@ impl Animator {
 
     /// The base's pose, with the action's clip posing its region if one is running (see
     /// [`Model::layered_pose`]), then the aim pitch, look pitch and aim yaw applied. The order
-    /// is: clip, upper-body layer, aim pitch, look pitch and aim yaw, feet.
+    /// is: clip, upper-body layer, aim pitch, look pitch and aim yaw, feet, hands.
     ///
     /// The look pitch joins the aim pitch in one angle per link, `pitch × pitch_share + look ×
     /// look_share`, the look term added only when the link's look share is non-zero. Everywhere
@@ -720,14 +774,28 @@ impl Animator {
     /// leg), and a goal out of reach straightens the leg toward it without stretching. With no
     /// legs, no target or a weight of exactly 0 the pose is the unplanted one, bit for bit.
     ///
+    /// Last, with arms set, a hand weight above 0 and a target on a hand, the hands reach their
+    /// targets on the planted globals. A target's global is its anchor node's posed global (after
+    /// the aim and the feet, before the hands) times its offset; both are resolved before either
+    /// arm moves. Each targeted grip's goal is the clip grip blended toward the target point by
+    /// the hand weight, and the hand turns toward the target's rotation by the same blend. The
+    /// elbow bends in the plane of the clip's upper arm and forearm (down, -Y, then back, -Z,
+    /// for a straight clip arm), and a goal out of reach straightens the arm toward it without
+    /// stretching. With no arms, no target or a hand weight of exactly 0 the pose is the
+    /// unheld one, bit for bit.
+    ///
     /// # Panics
     /// When `model` has fewer clips than a player was made on, or when a link's node is not a
     /// node of `model` (with yaw shares set every link is checked; otherwise only a link whose
     /// pitch turn is not exactly 0).
     pub fn pose(&self, model: &Model) -> Pose {
         let pose = self.turned(model, self.locals(model));
-        match &self.feet {
+        let pose = match &self.feet {
             Some(feet) => feet::plant(model, pose, feet, self.targets, self.weight),
+            None => pose,
+        };
+        match &self.arms {
+            Some(arms) => hands::grip(model, pose, arms, self.hand_targets, self.hand_weight),
             None => pose,
         }
     }

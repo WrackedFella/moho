@@ -24,7 +24,9 @@ fn magazine_items(magazine: &Magazine, out: &mut Vec<Carried>) {
 /// A weapon's own item, or `weapon` for one that has none.
 fn rifle_items(rifle: &Firearm, weapon: &ItemId, out: &mut Vec<Carried>) {
     out.push((rifle.item().unwrap_or(weapon).clone(), 1));
-    magazine_items(rifle.magazine(), out);
+    if let Some(magazine) = rifle.magazine() {
+        magazine_items(magazine, out);
+    }
     out.extend(rifle.chamber().map(|round| (round.clone(), 1)));
 }
 

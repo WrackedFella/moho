@@ -29,8 +29,10 @@ mod marker;
 mod shaders;
 
 pub use shaders::{
-    bloom_shader_source, luminance_histogram_shader_source, main_shader_source, skin_shader_source,
-    skybox_shader_source, tonemap_shader_source, ui_shader_source,
+    bloom_shader_source, luminance_histogram_shader_source, main_shader_source,
+    mirror_surface_shader_source, skin_shader_source, skybox_shader_source,
+    ssr_composite_shader_source, ssr_trace_shader_source, tonemap_shader_source, ui_shader_source,
+    water_surface_shader_source,
 };
 
 use crate::types::{GpuInstance, Vertex};
@@ -67,6 +69,49 @@ pub const MAIN_INSTANCE_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_at
     8 => Uint32,
     9 => Uint32,
 ];
+
+/// The scene pass a main or skybox pipeline draws in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScenePass {
+    /// The main pass: HDR colour plus the two surface attachments the SSR passes read.
+    Main,
+    /// A planar reflection pass: colour only, seen through a mirror.
+    Planar,
+}
+
+impl ScenePass {
+    /// A reflection flips winding, so the planar passes see front faces clockwise.
+    fn front_face(self) -> wgpu::FrontFace {
+        match self {
+            Self::Main => wgpu::FrontFace::Ccw,
+            Self::Planar => wgpu::FrontFace::Cw,
+        }
+    }
+
+    /// The pass's colour targets: `colour`, then in the main pass the surface attachments,
+    /// unblended and written through `surface_mask`.
+    fn targets(
+        self,
+        colour: wgpu::ColorTargetState,
+        surface_mask: wgpu::ColorWrites,
+    ) -> Vec<Option<wgpu::ColorTargetState>> {
+        let surface = |format| {
+            Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: surface_mask,
+            })
+        };
+        match self {
+            Self::Main => vec![
+                Some(colour),
+                surface(crate::ssr::SURFACE_A_FORMAT),
+                surface(crate::ssr::SURFACE_B_FORMAT),
+            ],
+            Self::Planar => vec![Some(colour)],
+        }
+    }
+}
 
 /// Error type for pipeline initialization failures.
 #[derive(Debug)]
@@ -119,7 +164,9 @@ pub(crate) struct PipelineSetup {
 
     // Render pipelines
     main_pipeline: wgpu::RenderPipeline,
+    mirrored_main_pipeline: wgpu::RenderPipeline,
     skybox_pipeline: wgpu::RenderPipeline,
+    planar_skybox_pipeline: wgpu::RenderPipeline,
     marker_pipeline: wgpu::RenderPipeline,
     marker_outline_pipeline: wgpu::RenderPipeline,
 
@@ -170,15 +217,29 @@ impl PipelineSetup {
             device,
             &main_shader,
             &main_pipeline_layout,
-            crate::tone_map::HDR_FORMAT,
             depth_format,
+            ScenePass::Main,
+        );
+        let mirrored_main_pipeline = Self::create_main_render_pipeline(
+            device,
+            &main_shader,
+            &main_pipeline_layout,
+            depth_format,
+            ScenePass::Planar,
         );
         let skybox_pipeline = Self::create_skybox_render_pipeline(
             device,
             &skybox_shader,
             &skybox_pipeline_layout,
-            crate::tone_map::HDR_FORMAT,
             depth_format,
+            ScenePass::Main,
+        );
+        let planar_skybox_pipeline = Self::create_skybox_render_pipeline(
+            device,
+            &skybox_shader,
+            &skybox_pipeline_layout,
+            depth_format,
+            ScenePass::Planar,
         );
         let marker_pipeline = marker::create_marker_pipeline(
             device,
@@ -202,29 +263,53 @@ impl PipelineSetup {
             main_pipeline_layout,
             skybox_pipeline_layout,
             main_pipeline,
+            mirrored_main_pipeline,
             skybox_pipeline,
+            planar_skybox_pipeline,
             marker_pipeline,
             marker_outline_pipeline,
             depth_format,
         })
     }
 
-    /// Create the main render pipeline.
+    /// Create the main render pipeline for `pass`.
     ///
     /// This pipeline:
     /// - Uses vertex and instance buffers (positions, normals, model matrices, materials)
-    /// - Enables alpha blending for transparency
-    /// - Enables back-face culling
+    /// - Enables alpha blending for transparency on the colour target; the main pass's
+    ///   surface targets are written unblended
+    /// - Culls back faces, clockwise ones in a planar pass
     /// - Writes to depth buffer with the reversed-Z `Greater` comparison
     fn create_main_render_pipeline(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
-        color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        pass: ScenePass,
     ) -> wgpu::RenderPipeline {
+        let (label, fragment_entry) = match pass {
+            ScenePass::Main => ("render-pipeline", "fs_main"),
+            ScenePass::Planar => ("mirrored-render-pipeline", "fs_planar"),
+        };
+        let colour = wgpu::ColorTargetState {
+            format: crate::tone_map::HDR_FORMAT,
+            blend: Some(wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::SrcAlpha,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        };
+        let targets = pass.targets(colour, wgpu::ColorWrites::ALL);
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("render-pipeline"),
+            label: Some(label),
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: shader,
@@ -250,29 +335,14 @@ impl PipelineSetup {
             },
             fragment: Some(wgpu::FragmentState {
                 module: shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some(fragment_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend: Some(wgpu::BlendState {
-                        color: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::SrcAlpha,
-                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                        alpha: wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::One,
-                            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-                            operation: wgpu::BlendOperation::Add,
-                        },
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets,
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
+                front_face: pass.front_face(),
                 cull_mode: Some(wgpu::Face::Back),
                 unclipped_depth: false,
                 polygon_mode: wgpu::PolygonMode::Fill,
@@ -291,26 +361,40 @@ impl PipelineSetup {
         })
     }
 
-    /// Create the skybox render pipeline.
+    /// Create the skybox render pipeline for `pass`.
     ///
     /// This pipeline:
     /// - Uses only vertex buffer (fullscreen quad positions)
     /// - No blending (skybox is opaque background)
     /// - No culling (inside a sphere)
     /// - Doesn't write to depth buffer (renders at far plane)
+    /// - Leaves the main pass's surface targets at their clear of 0, so the sky does not
+    ///   reflect
+    ///
+    /// The vertex entry is `vs_main` for the main pass and `vs_planar` for the planar passes.
     fn create_skybox_render_pipeline(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
-        color_format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        pass: ScenePass,
     ) -> wgpu::RenderPipeline {
+        let vertex_entry = match pass {
+            ScenePass::Main => "vs_main",
+            ScenePass::Planar => "vs_planar",
+        };
+        let colour = wgpu::ColorTargetState {
+            format: crate::tone_map::HDR_FORMAT,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        };
+        let targets = pass.targets(colour, wgpu::ColorWrites::empty());
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("skybox-pipeline"),
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module: shader,
-                entry_point: Some("vs_main"),
+                entry_point: Some(vertex_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<[f32; 3]>() as wgpu::BufferAddress,
@@ -322,11 +406,7 @@ impl PipelineSetup {
                 module: shader,
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: color_format,
-                    blend: None, // No blending for skybox
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &targets,
             }),
             primitive: wgpu::PrimitiveState {
                 topology: wgpu::PrimitiveTopology::TriangleList,
@@ -357,9 +437,19 @@ impl PipelineSetup {
         &self.main_pipeline
     }
 
+    /// Get the main render pipeline with clockwise front faces, for the planar passes.
+    pub fn mirrored_main_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.mirrored_main_pipeline
+    }
+
     /// Get the skybox render pipeline.
     pub fn skybox_pipeline(&self) -> &wgpu::RenderPipeline {
         &self.skybox_pipeline
+    }
+
+    /// Get the skybox pipeline for the planar passes, whose oblique projections need `vs_planar`.
+    pub fn planar_skybox_pipeline(&self) -> &wgpu::RenderPipeline {
+        &self.planar_skybox_pipeline
     }
 
     pub fn marker_pipeline(&self) -> &wgpu::RenderPipeline {

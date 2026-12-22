@@ -31,12 +31,14 @@ pub use image::{ScreenImage, ScreenImageError, ScreenImageId};
 pub use key_bar::KeyBarEntry;
 pub use layers::UiLayers;
 pub use lists::{
-    ActionTarget, CornerText, Corners, GridCell, GridPos, ItemList, ItemLists, ListId, ListLayout,
-    ListRow, PanelPart, Place, RowAction, RowRef, SlotId, SlotPlace,
+    ActionTarget, Caption, CornerText, Corners, GridCell, GridPos, InputPassing, ItemList,
+    ItemLists, ListId, ListLayout, ListRow, PanelPart, Place, RowAction, RowRef, SlotId, SlotPlace,
 };
 pub use menu::{Chevron, MenuEvent, MenuItem, MenuScreen, MenuStack, Slot};
-pub use paint_role::{PaintRole, Palette};
+pub use paint_role::{GameRole, PaintRole, Palette};
 pub use settings::{Control, EngineSetting, EngineSettings, GameChoice, GameSlider};
 pub use shape::{Border, Dot, InsetBorder, Polygon, ScreenShape, ScreenShapeError, ShapeKind};
 pub use text::{Anchor, ScreenRect, ScreenText, ScreenTextError, TextWidthError};
-pub use tooltip::{Compared, Tooltip, TooltipPart};
+pub use tooltip::{
+    BarSpan, Compared, Fraction, FractionError, NamedValue, StatBar, Tooltip, TooltipPart,
+};

@@ -71,12 +71,17 @@ cargo run -p searchlight           # the FPS prototype
   these job names in step with `.github/workflows/ci.yml`.
 - **Queue label:** `agent-queued` (promotion applies it instead of `agent-ready`; `chain.yml`
   starts each queued item once every item blocking it is closed, up to `AGENT_MAX_RUNS`).
-- **Human review points:** `Card review: required`, `Domain-test review: agent` (values: `required`,
+- **Human review points:** `Card review: domain`, `Domain-test review: agent` (values: `required`,
   `agent`, `not required`; `agent` = no pause, `devflow:test-critic` attacks the failing
   tests before implementation and the PR carries its findings). Switches and runtimes: `_todo/WORKFLOW.md`.
 - **PR review:** `PR approval: off`, `PR follow-ups: issue` (devflow `pr-review`: `off` posts
   an approve as a comment; follow-ups are filed as issues labelled `follow-up`, never
   `agent-ready`).
+- **Append-only paths:** `scripts/sim-math.txt` (a gate list: a change that only adds lines
+  is not a Sign-off or merge-eligibility stop; a deleted line is; claude-skills D0093).
+- **Sharded review:** off (`on` reviews a diff of 400 to 3000 lines in shards of at most 400
+  plus an integration pass instead of requiring a person's sign-off for size; set `on` only
+  after the release eval passes, claude-skills D0094).
 - **Advisory reviewers:** `copilot-pull-request-reviewer[bot]`, `Copilot`
   (the automatic Copilot review: devflow pr-review sends its comments to the refuter as
   candidates, respond ignores them, and they don't block an agent merge; D0025).

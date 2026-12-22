@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use moho_app::launch::{LaunchError, split_assets_option};
 use moho_core::assets::{AssetError, AssetRoots};
-use moho_core::content::ContentRoots;
+use moho_core::content::{ContentError, ContentRoots};
 use moho_core::install::{Install, InstallError};
 use searchlight_rules::{CalloutKind, ItemId};
 
+use crate::fp_body::Fist;
 use crate::kit::{ENEMY_KIT_ID, START_KIT_ID};
 use crate::levels::LevelChoice;
 use crate::sim::SimConfig;
@@ -110,7 +111,7 @@ pub fn load_start_kit_with_gives(
     mods: &[String],
     gives: &[ItemId],
 ) -> Result<SimConfig, Box<dyn StdError>> {
-    let roots = ContentRoots::base(content)?.with_mods(&mods_dir(), mods)?;
+    let roots = content_roots(content, mods)?;
     Ok(shipped_with_gives(
         &roots,
         START_KIT_ID,
@@ -119,8 +120,22 @@ pub fn load_start_kit_with_gives(
     )?)
 }
 
+/// The hands' fist from `fist.toml` of the content folder `content` and the mods after it.
+///
+/// # Errors
+/// The content failure naming the file: a missing or malformed `fist.toml`.
+pub fn load_fist(content: &Path, mods: &[String]) -> Result<Fist, Box<dyn StdError>> {
+    Ok(Fist::load(&content_roots(content, mods)?)?)
+}
+
+/// The content folder `content` with the mods after it.
+fn content_roots(content: &Path, mods: &[String]) -> Result<ContentRoots, ContentError> {
+    ContentRoots::base(content)?.with_mods(&mods_dir(), mods)
+}
+
 /// The player's body, the rifle and its magazine, each from the highest asset folder holding it,
-/// loaded once. The body is checked against `eye_height` as [`crate::body::check`] does.
+/// loaded once. The body is checked against `eye_height` as [`crate::body::check`] does, and the
+/// stride speeds it measured come back with the models.
 ///
 /// # Errors
 /// The failure of the body check, naming the file; of resolving or loading the rifle or the
@@ -130,8 +145,8 @@ pub fn load_start_kit_with_gives(
 pub fn load_held_models(
     assets: &AssetRoots,
     eye_height: f32,
-) -> Result<crate::fp_body::HeldModels, Box<dyn StdError>> {
-    let (body, full_body) = crate::body::check(assets, eye_height)?.into_bodies();
+) -> Result<(crate::fp_body::HeldModels, crate::body::BodyGaits), Box<dyn StdError>> {
+    let (body, full_body, gaits) = crate::body::check(assets, eye_height)?.into_bodies();
     let held = crate::fp_body::HeldModels {
         body: Arc::new(body),
         full_body: Arc::new(full_body),
@@ -144,7 +159,7 @@ pub fn load_held_models(
         ..crate::fp_body::BobRun::shipped()
     };
     crate::fp_body::bore_check(&held, &run)?;
-    Ok(held)
+    Ok((held, gaits))
 }
 
 #[cfg(test)]
@@ -534,7 +549,7 @@ mod tests {
     fn placeholders_load_the_body_the_rifle_and_the_magazine() {
         let roots = asset_roots(&Launch::default(), &assets_root()).unwrap();
 
-        let held = load_held_models(&roots, EYE).expect("the placeholders are usable");
+        let (held, _) = load_held_models(&roots, EYE).expect("the placeholders are usable");
 
         assert!(held.body.clip("rifle_idle").is_some());
         assert!(held.body.node("hold_r").is_some());

@@ -4,6 +4,7 @@ mod animator;
 mod collide;
 mod eye;
 mod feet;
+mod hands;
 mod hash;
 mod humanoid;
 mod load;

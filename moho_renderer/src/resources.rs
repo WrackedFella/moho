@@ -281,7 +281,7 @@ impl ResourcePool {
     /// - Binding 3: SSAO texture (placeholder initially)
     /// - Binding 4: SSAO sampler (placeholder initially)
     #[allow(clippy::too_many_arguments)]
-    fn create_camera_bind_group(
+    pub(crate) fn create_camera_bind_group(
         device: &wgpu::Device,
         camera_bgl: &wgpu::BindGroupLayout,
         camera_buffer: &wgpu::Buffer,
@@ -326,8 +326,9 @@ impl ResourcePool {
     /// Create the depth texture and view.
     ///
     /// Format: Depth32Float, reversed (near at 1, infinity at 0), no stencil
-    /// Usage: Render attachment + texture binding (for SSAO)
-    fn create_depth_texture(
+    /// Usage: Render attachment + texture binding (for SSAO) + copy source (for the water
+    /// pass's scene depth copy)
+    pub(crate) fn create_depth_texture(
         device: &wgpu::Device,
         depth_format: wgpu::TextureFormat,
         width: u32,
@@ -344,7 +345,9 @@ impl ResourcePool {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: depth_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let depth_view = depth_texture.create_view(&wgpu::TextureViewDescriptor::default());

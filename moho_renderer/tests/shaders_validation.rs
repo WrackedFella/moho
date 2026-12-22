@@ -41,6 +41,69 @@ fn main_shader_source_parses_and_validates() {
         .collect();
     assert!(entry_points.contains(&"vs_main"), "{entry_points:?}");
     assert!(entry_points.contains(&"fs_main"), "{entry_points:?}");
+    assert!(entry_points.contains(&"fs_planar"), "{entry_points:?}");
+}
+
+#[test]
+fn ssr_trace_shader_parses_and_validates() {
+    let source = moho_renderer::pipeline::ssr_trace_shader_source();
+
+    let module = validate("ssr trace shader", &source, Capabilities::empty());
+
+    let entry_points: Vec<&str> = module
+        .entry_points
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert!(entry_points.contains(&"vs_main"), "{entry_points:?}");
+    assert!(entry_points.contains(&"fs_main"), "{entry_points:?}");
+}
+
+#[test]
+fn ssr_composite_shader_parses_and_validates() {
+    let source = moho_renderer::pipeline::ssr_composite_shader_source();
+
+    let module = validate("ssr composite shader", &source, Capabilities::empty());
+
+    let entry_points: Vec<&str> = module
+        .entry_points
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert!(entry_points.contains(&"vs_main"), "{entry_points:?}");
+    assert!(entry_points.contains(&"fs_main"), "{entry_points:?}");
+}
+
+#[test]
+fn water_surface_shader_parses_and_validates() {
+    let file = read_shader("water_surface.wgsl");
+    let source = moho_renderer::pipeline::water_surface_shader_source();
+
+    let module = validate("water surface shader", &source, Capabilities::empty());
+
+    assert!(
+        source.contains(file.trim()),
+        "the pipeline source embeds water_surface.wgsl unchanged"
+    );
+    let entry_points: Vec<&str> = module
+        .entry_points
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(entry_points, ["vs_main", "fs_main"]);
+    let span = module
+        .types
+        .iter()
+        .find(|(_, t)| t.name.as_deref() == Some("WaterSurface"))
+        .map(|(_, t)| match &t.inner {
+            naga::TypeInner::Struct { span, .. } => *span,
+            other => panic!("WaterSurface is {other:?}"),
+        })
+        .expect("the shader declares WaterSurface");
+    assert_eq!(
+        span, 112,
+        "WaterSurface matches WaterSurfaceGpu's 112 bytes"
+    );
 }
 
 #[test]
@@ -622,6 +685,32 @@ fn skybox_draws_at_reversed_far_depth_and_unprojects_only_finite_depths() {
         unprojects("0.0"),
         0,
         "depth 0 is the point at infinity under the infinite reversed projection"
+    );
+}
+
+#[test]
+fn skybox_planar_entry_points_the_sky_ray_from_the_camera_without_a_half_depth_unproject() {
+    let source = moho_renderer::pipeline::skybox_shader_source();
+    let module = validate("skybox shader", &source, Capabilities::empty());
+    let entry_points: Vec<&str> = module
+        .entry_points
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    let body = source
+        .split("fn vs_planar")
+        .nth(1)
+        .and_then(|rest| rest.split("\nfn ").next())
+        .expect("vs_planar body");
+
+    assert!(entry_points.contains(&"vs_planar"), "{entry_points:?}");
+    assert!(
+        body.contains("- camera.cam_pos.xyz"),
+        "the planar sky ray starts at the camera"
+    );
+    assert!(
+        !body.contains(", 0.5, 1.0)"),
+        "a mirror's oblique projection may never reach depth 0.5"
     );
 }
 
@@ -1302,4 +1391,134 @@ fn shadow_struct_matches_shadow_gpu_in_both_shaders() {
             .collect();
         assert_eq!(found, expected, "{label}: members and offsets");
     }
+}
+
+#[test]
+fn ssr_trace_never_hits_sky_depth_before_unprojecting_it() {
+    let source = moho_renderer::pipeline::ssr_trace_shader_source();
+    let body = |name: &str| -> String {
+        let start = source
+            .find(&format!("fn {name}("))
+            .unwrap_or_else(|| panic!("the trace declares {name}"));
+        let rest = &source[start..];
+        let end = rest.find("\n}\n").unwrap_or(rest.len());
+        rest[..end].to_string()
+    };
+    let behind = body("behind_surface");
+    let fs_main = body("fs_main");
+
+    let sky_guard = behind
+        .find("depth <= 0.0")
+        .expect("behind_surface rejects sky depth");
+    let unproject = behind
+        .find("world_at(")
+        .expect("behind_surface unprojects the surface");
+    assert!(
+        sky_guard < unproject,
+        "sky depth is rejected before it is unprojected"
+    );
+    assert!(
+        behind[sky_guard..unproject].contains("return Behind(0.0, false)"),
+        "the sky guard returns no hit"
+    );
+    let early_return = fs_main
+        .find("depth <= 0.0")
+        .expect("fs_main skips sky pixels");
+    assert!(
+        fs_main.find("world_at(").expect("fs_main unprojects") > early_return,
+        "fs_main skips sky pixels before it unprojects"
+    );
+}
+
+type StoreList = Vec<(
+    naga::Handle<naga::Expression>,
+    naga::Handle<naga::Expression>,
+)>;
+
+/// Every `(pointer, value)` store in `block`, descending into `if` and nested blocks.
+fn collect_stores(block: &naga::Block, out: &mut StoreList) {
+    for statement in block {
+        match statement {
+            naga::Statement::Store { pointer, value } => out.push((*pointer, *value)),
+            naga::Statement::If { accept, reject, .. } => {
+                collect_stores(accept, out);
+                collect_stores(reject, out);
+            }
+            naga::Statement::Block(inner) => collect_stores(inner, out),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn shade_writes_zero_f0_to_surface_b_unless_the_pixel_is_opaque() {
+    let source = moho_renderer::pipeline::main_shader_source();
+    let module = validate("main shader", &source, Capabilities::empty());
+    let shade = &module
+        .functions
+        .iter()
+        .find(|(_, f)| f.name.as_deref() == Some("shade"))
+        .expect("shade")
+        .1;
+
+    let literal = |handle: naga::Handle<naga::Expression>, want: f32| {
+        matches!(
+            shade.expressions[handle],
+            naga::Expression::Literal(naga::Literal::F32(v)) if v == want
+        )
+    };
+    // naga lowers `a && b` to a local that `b` is stored into inside `if (a)`.
+    let mut all_stores = Vec::new();
+    collect_stores(&shade.body, &mut all_stores);
+    let local_of = |handle: naga::Handle<naga::Expression>| match shade.expressions[handle] {
+        naga::Expression::LocalVariable(local) => Some(local),
+        _ => None,
+    };
+    let opaque_gate = |condition: naga::Handle<naga::Expression>| {
+        let naga::Expression::Load { pointer } = shade.expressions[condition] else {
+            return false;
+        };
+        let Some(local) = local_of(pointer) else {
+            return false;
+        };
+        all_stores.iter().any(|(target, value)| {
+            local_of(*target) == Some(local)
+                && matches!(
+                    shade.expressions[*value],
+                    naga::Expression::Binary {
+                        op: naga::BinaryOperator::GreaterEqual,
+                        right,
+                        ..
+                    } if literal(right, 1.0)
+                )
+        })
+    };
+    let is_zero = |handle: naga::Handle<naga::Expression>| match &shade.expressions[handle] {
+        naga::Expression::ZeroValue(_) => true,
+        naga::Expression::Splat { value, .. } => literal(*value, 0.0),
+        naga::Expression::Compose { components, .. } => components.iter().all(|c| literal(*c, 0.0)),
+        _ => false,
+    };
+    let gates: Vec<_> = shade
+        .expressions
+        .iter()
+        .filter(|(_, e)| match e {
+            naga::Expression::Select {
+                condition, reject, ..
+            } => opaque_gate(*condition) && is_zero(*reject),
+            _ => false,
+        })
+        .map(|(handle, _)| handle)
+        .collect();
+
+    assert_eq!(
+        gates.len(),
+        1,
+        "exactly one select zeroes F0 unless `out_alpha >= 1.0`"
+    );
+    let feeds_surface_b = shade.expressions.iter().any(|(_, e)| {
+        matches!(e, naga::Expression::Compose { components, .. }
+            if components.first() == Some(&gates[0]))
+    });
+    assert!(feeds_surface_b, "the gated F0 is surface_b's rgb");
 }
