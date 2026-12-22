@@ -585,24 +585,26 @@ impl Stage {
     }
 
     pub(super) fn add_arena(&mut self, meshes: Vec<WorldMesh>, dummy_spawns: &[Vec3]) {
-        self.add_named_arena(meshes, &[], dummy_spawns, &[]);
+        self.add_named_arena(meshes, &[], dummy_spawns, &[], &[]);
     }
 
     /// Draws `meshes` as the arena, the one named `floor` in the glossy [`Paint::ArenaFloor`],
     /// those named `mark` in [`Paint::ArenaMark`], those named `mark_run` in
     /// [`Paint::ArenaMarkRun`] and the rest, or any past the end of `material_names`, in
-    /// [`Paint::Arena`].
+    /// [`Paint::Arena`]. The `mirrors` are declared under ids from 0 and the `water` under the
+    /// ids after them.
     pub(super) fn add_named_arena(
         &mut self,
         meshes: Vec<WorldMesh>,
         material_names: &[Option<String>],
         dummy_spawns: &[Vec3],
         mirrors: &[ReflectivePlane],
+        water: &[ReflectivePlane],
     ) {
-        for (index, mirror) in mirrors.iter().enumerate() {
+        for (index, plane) in mirrors.iter().chain(water).enumerate() {
             self.scene
                 .reflective_planes_mut()
-                .upsert(ReflectivePlaneId(index as u64), *mirror);
+                .upsert(ReflectivePlaneId(index as u64), *plane);
         }
         let arena_material = self.scene.material_table.find_or_push(&Paint::Arena);
         let floor_material = self.scene.material_table.find_or_push(&Paint::ArenaFloor);
@@ -1599,7 +1601,7 @@ mod mutation_tests {
             Some("mark".to_owned()),
             Some("wall".to_owned()),
         ];
-        stage.add_named_arena(meshes, &names, &[], &[]);
+        stage.add_named_arena(meshes, &names, &[], &[], &[]);
         let mut renderer = FakeRenderer::default();
 
         draw_once(&mut stage, &mut renderer);
@@ -1621,7 +1623,7 @@ mod mutation_tests {
             box_mesh(Vec3::new(5.0, 0.0, 0.0), Vec3::ONE),
         ];
         let names = [Some("mark_run".to_owned()), Some("mark".to_owned())];
-        stage.add_named_arena(meshes, &names, &[], &[]);
+        stage.add_named_arena(meshes, &names, &[], &[], &[]);
         let mut renderer = FakeRenderer::default();
 
         draw_once(&mut stage, &mut renderer);
