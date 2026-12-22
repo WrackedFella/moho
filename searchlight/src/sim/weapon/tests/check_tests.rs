@@ -419,6 +419,28 @@ fn a_held_full_auto_trigger_cancels_a_check_and_fires() {
 }
 
 #[test]
+fn a_held_empty_full_auto_trigger_lets_a_check_read() {
+    let mut sim = armed_sim(smg_in_hand(1, FireBehaviour::FullAuto, vec![]));
+    let mut script = vec![trigger(true)];
+    script.extend([trigger(false); 10]);
+    script.push(SearchlightCommand {
+        check: true,
+        ..trigger(false)
+    });
+    script.extend([trigger(false); 10]);
+
+    let ticks = run(&mut sim, &script);
+
+    assert!(
+        ticks
+            .iter()
+            .flatten()
+            .any(|fb| matches!(fb, Feedback::MagazineCheck(_))),
+        "a held empty trigger must not cancel the check: {ticks:?}"
+    );
+}
+
+#[test]
 fn dying_during_a_check_reports_nothing_and_a_restart_checks_afresh() {
     let mut sim = arena_sim(rifle_with(10), vec![]);
     run(&mut sim, &[check(), idle()]);
