@@ -573,155 +573,156 @@ impl PhysicsWorld {
     }
 }
 
-/// Half the side of the arena floor, metres.
-#[cfg(any(test, feature = "test-support"))]
-const ARENA_HALF: f32 = 2.0;
-
-/// The arena's floor slab and four wall slabs as one closed-box mesh, floor top at y = 0.
-#[cfg(any(test, feature = "test-support"))]
-fn arena_mesh() -> moho_render_api::WorldMesh {
-    /// Thickness of the floor and walls, metres.
-    const WALL: f32 = 0.2;
-    /// Height of the walls above the floor, metres.
-    const WALL_HEIGHT: f32 = 1.0;
-    /// The twelve triangles of a box over the eight corners pushed below.
-    const FACES: [u32; 36] = [
-        0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
-        0, 1, 5, 0, 5, 4,
-    ];
-    let slabs = [
-        (
-            [-ARENA_HALF, -WALL, -ARENA_HALF],
-            [ARENA_HALF, 0.0, ARENA_HALF],
-        ),
-        (
-            [-ARENA_HALF - WALL, -WALL, -ARENA_HALF - WALL],
-            [-ARENA_HALF, WALL_HEIGHT, ARENA_HALF + WALL],
-        ),
-        (
-            [ARENA_HALF, -WALL, -ARENA_HALF - WALL],
-            [ARENA_HALF + WALL, WALL_HEIGHT, ARENA_HALF + WALL],
-        ),
-        (
-            [-ARENA_HALF, -WALL, -ARENA_HALF - WALL],
-            [ARENA_HALF, WALL_HEIGHT, -ARENA_HALF],
-        ),
-        (
-            [-ARENA_HALF, -WALL, ARENA_HALF],
-            [ARENA_HALF, WALL_HEIGHT, ARENA_HALF + WALL],
-        ),
-    ];
-    let mut verts: Vec<[f32; 3]> = Vec::new();
-    let mut idxs: Vec<u32> = Vec::new();
-    for ([x0, y0, z0], [x1, y1, z1]) in slabs {
-        let base = u32::try_from(verts.len()).expect("five boxes are far below u32::MAX");
-        verts.extend([
-            [x0, y0, z0],
-            [x1, y0, z0],
-            [x1, y1, z0],
-            [x0, y1, z0],
-            [x0, y0, z1],
-            [x1, y0, z1],
-            [x1, y1, z1],
-            [x0, y1, z1],
-        ]);
-        idxs.extend(FACES.iter().map(|face| base + face));
-    }
-    let count = verts.len();
-    moho_render_api::WorldMesh::new(
-        verts,
-        vec![[0.0, 1.0, 0.0]; count],
-        vec![1.0; count],
-        vec![[0.0; 3]; count],
-        vec![1.0; count],
-        vec![0; count],
-        idxs,
-    )
-    .expect("the arena boxes are a valid mesh")
-}
-
-/// Xorshift32, so the arena is the same on every machine.
-#[cfg(any(test, feature = "test-support"))]
-struct ArenaDice(u32);
-
-#[cfg(any(test, feature = "test-support"))]
-impl ArenaDice {
-    /// In `[0, 1]`.
-    fn unit(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0 as f32 / u32::MAX as f32
-    }
-}
-
 /// The shared arena of the sleep proof and the `loose_arena` benchmark (ADR-0038).
 #[cfg(any(test, feature = "test-support"))]
-impl PhysicsWorld {
-    /// A 4 m x 4 m floor with four walls and `objects` loose objects dropped into it, with the
-    /// ids in spawn order. `objects == 0` is the empty arena.
-    ///
-    /// The objects cycle box, capsule, cylinder and sphere, start at seeded positions and
-    /// spins in layers 0.15 m apart, and have angular damping 2. The same call builds the same
-    /// arena on every machine.
-    pub fn loose_arena(objects: usize) -> (PhysicsWorld, Vec<LooseId>) {
-        const LAYER: f32 = 0.15;
-        const PER_LAYER: usize = 10;
-        const INSET: f32 = 0.3;
-        const SHAPES: [LooseShape; 4] = [
-            LooseShape::Box {
-                half_extents: Vec3::new(0.1, 0.05, 0.07),
-            },
-            LooseShape::Capsule {
-                half_height: 0.1,
-                radius: 0.04,
-            },
-            LooseShape::Cylinder {
-                half_height: 0.08,
-                radius: 0.05,
-            },
-            LooseShape::Sphere { radius: 0.05 },
+mod arena {
+    use super::{LooseId, LooseShape, LooseSpawn, PhysicsWorld};
+    use glam::{Quat, Vec3};
+
+    /// Half the side of the arena floor, metres.
+    const ARENA_HALF: f32 = 2.0;
+
+    /// The arena's floor slab and four wall slabs as one closed-box mesh, floor top at y = 0.
+    pub(super) fn arena_mesh() -> moho_render_api::WorldMesh {
+        /// Thickness of the floor and walls, metres.
+        const WALL: f32 = 0.2;
+        /// Height of the walls above the floor, metres.
+        const WALL_HEIGHT: f32 = 1.0;
+        /// The twelve triangles of a box over the eight corners pushed below.
+        const FACES: [u32; 36] = [
+            0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6,
+            5, 0, 1, 5, 0, 5, 4,
         ];
-
-        let mut world = PhysicsWorld::new();
-        world.set_world_mesh(
-            moho_render_api::WorldMeshId(0),
-            &arena_mesh(),
-            super::HitTag(1),
-        );
-
-        let mut dice = ArenaDice(0x9E37_79B9);
-        let span = ARENA_HALF - INSET;
-        let mut ids = Vec::with_capacity(objects);
-        for i in 0..objects {
-            let layer = (i / PER_LAYER) as f32;
-            let rotation = Quat::from_euler(
-                glam::EulerRot::XYZ,
-                dice.unit() * 6.0,
-                dice.unit() * 6.0,
-                dice.unit() * 6.0,
-            );
-            let spawn = LooseSpawn {
-                position: Vec3::new(
-                    (dice.unit() * 2.0 - 1.0) * span,
-                    0.3 + layer * LAYER,
-                    (dice.unit() * 2.0 - 1.0) * span,
-                ),
-                rotation,
-                angular_velocity: Vec3::new(
-                    dice.unit() - 0.5,
-                    dice.unit() - 0.5,
-                    dice.unit() - 0.5,
-                ) * 6.0,
-                angular_damping: 2.0,
-                ..LooseSpawn::new(SHAPES[i % SHAPES.len()], 0.2)
-            };
-            ids.push(world.spawn_loose(&spawn));
+        let slabs = [
+            (
+                [-ARENA_HALF, -WALL, -ARENA_HALF],
+                [ARENA_HALF, 0.0, ARENA_HALF],
+            ),
+            (
+                [-ARENA_HALF - WALL, -WALL, -ARENA_HALF - WALL],
+                [-ARENA_HALF, WALL_HEIGHT, ARENA_HALF + WALL],
+            ),
+            (
+                [ARENA_HALF, -WALL, -ARENA_HALF - WALL],
+                [ARENA_HALF + WALL, WALL_HEIGHT, ARENA_HALF + WALL],
+            ),
+            (
+                [-ARENA_HALF, -WALL, -ARENA_HALF - WALL],
+                [ARENA_HALF, WALL_HEIGHT, -ARENA_HALF],
+            ),
+            (
+                [-ARENA_HALF, -WALL, ARENA_HALF],
+                [ARENA_HALF, WALL_HEIGHT, ARENA_HALF + WALL],
+            ),
+        ];
+        let mut verts: Vec<[f32; 3]> = Vec::new();
+        let mut idxs: Vec<u32> = Vec::new();
+        for ([x0, y0, z0], [x1, y1, z1]) in slabs {
+            let base = u32::try_from(verts.len()).expect("five boxes are far below u32::MAX");
+            verts.extend([
+                [x0, y0, z0],
+                [x1, y0, z0],
+                [x1, y1, z0],
+                [x0, y1, z0],
+                [x0, y0, z1],
+                [x1, y0, z1],
+                [x1, y1, z1],
+                [x0, y1, z1],
+            ]);
+            idxs.extend(FACES.iter().map(|face| base + face));
         }
-        // Rapier lists a body as active only once a step has seen it, so one tick makes the
-        // fresh arena report the objects it is about to simulate.
-        world.step(1.0 / 60.0);
-        (world, ids)
+        let count = verts.len();
+        moho_render_api::WorldMesh::new(
+            verts,
+            vec![[0.0, 1.0, 0.0]; count],
+            vec![1.0; count],
+            vec![[0.0; 3]; count],
+            vec![1.0; count],
+            vec![0; count],
+            idxs,
+        )
+        .expect("the arena boxes are a valid mesh")
+    }
+
+    /// Xorshift32, so the arena is the same on every machine.
+    pub(super) struct ArenaDice(pub(super) u32);
+
+    impl ArenaDice {
+        /// In `[0, 1]`.
+        pub(super) fn unit(&mut self) -> f32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            self.0 as f32 / u32::MAX as f32
+        }
+    }
+
+    impl PhysicsWorld {
+        /// A 4 m x 4 m floor with four walls and `objects` loose objects dropped into it, with the
+        /// ids in spawn order. `objects == 0` is the empty arena.
+        ///
+        /// The objects cycle box, capsule, cylinder and sphere, start at seeded positions and
+        /// spins in layers 0.15 m apart, and have angular damping 2. The same call builds the same
+        /// arena on every machine.
+        pub fn loose_arena(objects: usize) -> (PhysicsWorld, Vec<LooseId>) {
+            const LAYER: f32 = 0.15;
+            const PER_LAYER: usize = 10;
+            const INSET: f32 = 0.3;
+            const SHAPES: [LooseShape; 4] = [
+                LooseShape::Box {
+                    half_extents: Vec3::new(0.1, 0.05, 0.07),
+                },
+                LooseShape::Capsule {
+                    half_height: 0.1,
+                    radius: 0.04,
+                },
+                LooseShape::Cylinder {
+                    half_height: 0.08,
+                    radius: 0.05,
+                },
+                LooseShape::Sphere { radius: 0.05 },
+            ];
+
+            let mut world = PhysicsWorld::new();
+            world.set_world_mesh(
+                moho_render_api::WorldMeshId(0),
+                &arena_mesh(),
+                crate::world::HitTag(1),
+            );
+
+            let mut dice = ArenaDice(0x9E37_79B9);
+            let span = ARENA_HALF - INSET;
+            let mut ids = Vec::with_capacity(objects);
+            for i in 0..objects {
+                let layer = (i / PER_LAYER) as f32;
+                let rotation = Quat::from_euler(
+                    glam::EulerRot::XYZ,
+                    dice.unit() * 6.0,
+                    dice.unit() * 6.0,
+                    dice.unit() * 6.0,
+                );
+                let spawn = LooseSpawn {
+                    position: Vec3::new(
+                        (dice.unit() * 2.0 - 1.0) * span,
+                        0.3 + layer * LAYER,
+                        (dice.unit() * 2.0 - 1.0) * span,
+                    ),
+                    rotation,
+                    angular_velocity: Vec3::new(
+                        dice.unit() - 0.5,
+                        dice.unit() - 0.5,
+                        dice.unit() - 0.5,
+                    ) * 6.0,
+                    angular_damping: 2.0,
+                    ..LooseSpawn::new(SHAPES[i % SHAPES.len()], 0.2)
+                };
+                ids.push(world.spawn_loose(&spawn));
+            }
+            // Rapier lists a body as active only once a step has seen it, so one tick makes the
+            // fresh arena report the objects it is about to simulate.
+            world.step(1.0 / 60.0);
+            (world, ids)
+        }
     }
 }
 
@@ -761,6 +762,7 @@ fn shrink(v: Vec3, cut: f32) -> Vec3 {
 
 #[cfg(test)]
 mod tests {
+    use super::arena::{arena_mesh, ArenaDice};
     use super::*;
     use crate::world::test_support::{floor_mesh, slab_mesh, slope_mesh, x_wall_mesh, TEST_TAG};
     use crate::world::{HitTag, RayQuery};
