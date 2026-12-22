@@ -30,17 +30,17 @@ pub(crate) fn dummy_hit_volumes_of(body: &CharacterBody, target: u16) -> [HitVol
     body_volumes(body, |part| SurfaceTag::Part { target, part })
 }
 
-/// Torso box centre height above the capsule centre, in metres.
-const TORSO_CENTRE_Y: f32 = 0.25;
+/// Torso box centre height above the feet, in metres.
+const TORSO_CENTRE_Y: f32 = 1.165;
 
 /// Torso box half height, in metres.
 const TORSO_HALF_Y: f32 = 0.35;
 
-/// Head box centre height above the capsule centre, in metres.
-const HEAD_CENTRE_Y: f32 = 0.72;
+/// Head box centre height above the feet, in metres.
+const HEAD_CENTRE_Y: f32 = 1.635;
 
-/// The hip pivot height above the capsule centre, in metres: the bottom of the torso box. The
-/// lean rolls the upper body about it.
+/// The hip pivot height above the feet, in metres: the bottom of the torso box. The lean rolls
+/// the upper body about it.
 const HIP_Y: f32 = TORSO_CENTRE_Y - TORSO_HALF_Y;
 
 /// The hip pivot the lean rolls `volumes` (the player's six, in [`BodyPart::ALL`] order) about,
@@ -164,23 +164,33 @@ pub(super) fn body_volumes(
         tag: tag_of(part).into(),
     };
     let arm = Vec3::new(0.1, 0.3, 0.1);
-    let torso_bottom = HIP_Y;
-    let feet = -body.standing.hull.length / 2.0;
+    // The boxes are authored from the feet; the volumes sit around the hull centre.
+    let centre_above_feet = body.centre_above_feet(moho_physics::Stance::Stand);
+    let torso_bottom = HIP_Y - centre_above_feet;
+    let feet = -centre_above_feet;
     let leg_centre_y = (torso_bottom + feet) / 2.0;
     let leg = Vec3::new(0.1, (torso_bottom - feet) / 2.0, 0.1);
     [
         volume(
             BodyPart::Head,
-            Vec3::new(0.0, HEAD_CENTRE_Y, 0.0),
+            Vec3::new(0.0, HEAD_CENTRE_Y - centre_above_feet, 0.0),
             Vec3::new(0.12, 0.12, 0.12),
         ),
         volume(
             BodyPart::Torso,
-            Vec3::new(0.0, TORSO_CENTRE_Y, 0.0),
+            Vec3::new(0.0, TORSO_CENTRE_Y - centre_above_feet, 0.0),
             Vec3::new(0.2, TORSO_HALF_Y, 0.12),
         ),
-        volume(BodyPart::LeftArm, Vec3::new(0.3, 0.25, 0.0), arm),
-        volume(BodyPart::RightArm, Vec3::new(-0.3, 0.25, 0.0), arm),
+        volume(
+            BodyPart::LeftArm,
+            Vec3::new(0.3, TORSO_CENTRE_Y - centre_above_feet, 0.0),
+            arm,
+        ),
+        volume(
+            BodyPart::RightArm,
+            Vec3::new(-0.3, TORSO_CENTRE_Y - centre_above_feet, 0.0),
+            arm,
+        ),
         volume(BodyPart::LeftLeg, Vec3::new(0.12, leg_centre_y, 0.0), leg),
         volume(BodyPart::RightLeg, Vec3::new(-0.12, leg_centre_y, 0.0), leg),
     ]
@@ -272,6 +282,8 @@ mod tests {
         const HALF_LENGTH: f32 = 0.915;
         const RADIUS: f32 = 0.405;
         const TOLERANCE: f32 = 1e-4;
+        // The feet are one collision skin below the hull's bottom.
+        let feet_below_centre = stand_height();
         let sets = [
             ("player", player_hit_volumes()),
             ("dummy", dummy_hit_volumes(0)),
@@ -298,7 +310,7 @@ mod tests {
                     "{who}: {volume:?} rises above the {HALF_LENGTH} m half length"
                 );
                 assert!(
-                    centre.y - half.y >= -HALF_LENGTH - TOLERANCE,
+                    centre.y - half.y >= -feet_below_centre - TOLERANCE,
                     "{who}: {volume:?} sinks below the feet"
                 );
                 match part_of(volume) {
@@ -308,8 +320,8 @@ mod tests {
                         legs += 1;
                         let bottom = centre.y - half.y;
                         assert!(
-                            (bottom + HALF_LENGTH).abs() <= TOLERANCE,
-                            "{who}: a leg ends at {bottom}, not at the feet (-{HALF_LENGTH})"
+                            (bottom + feet_below_centre).abs() <= TOLERANCE,
+                            "{who}: a leg ends at {bottom}, not at the feet (-{feet_below_centre})"
                         );
                     }
                     BodyPart::LeftArm | BodyPart::RightArm => {}
@@ -768,12 +780,14 @@ mod tests {
         // 1 cm under the leg tops, where the piece reaches down beside the legs but a shot from
         // the front meets the leg first.
         let legs = [(0.12, BodyPart::LeftLeg), (-0.12, BodyPart::RightLeg)];
+        // The leg tops sit one collision skin lower than under a hull-centred pose.
+        let skin = stand_height() - 0.915;
         for yaw in [0.0, FRAC_PI_2] {
             for side in [LeanSide::Right, LeanSide::Left] {
                 let sim = leaned_player(yaw, side);
 
                 for (x, leg) in legs {
-                    let struck = struck_at(&sim, Vec3::new(x, -0.11, 0.0));
+                    let struck = struck_at(&sim, Vec3::new(x, -0.11 - skin, 0.0));
 
                     assert_eq!(
                         struck,
@@ -1140,7 +1154,7 @@ mod tests {
         let dummy = dummy_hit_volumes(0);
 
         for (i, (volume, posed)) in dummy.iter().zip(&standing).enumerate() {
-            let from_the_feet = volume.offset + Vec3::Y * STAND_HEIGHT;
+            let from_the_feet = volume.offset + Vec3::Y * stand_height();
             assert_eq!(part_of(volume), BodyPart::ALL[i]);
             assert!(
                 from_the_feet.abs_diff_eq(posed.offset, 1e-4),
@@ -1524,15 +1538,18 @@ mod hit_volume_and_cooldown_tests {
         ]
         .map(|part| offset_of(&volumes, part).to_array());
 
+        let centre_above_feet = stand_height();
+        let torso = 1.165 - centre_above_feet;
+        let legs = ((1.165 - 0.35 - centre_above_feet) + -centre_above_feet) / 2.0;
         assert_eq!(
             offsets,
             [
-                [0.0, 0.72, 0.0],
-                [0.0, 0.25, 0.0],
-                [0.3, 0.25, 0.0],
-                [-0.3, 0.25, 0.0],
-                [0.12, -0.5075, 0.0],
-                [-0.12, -0.5075, 0.0],
+                [0.0, 1.635 - centre_above_feet, 0.0],
+                [0.0, torso, 0.0],
+                [0.3, torso, 0.0],
+                [-0.3, torso, 0.0],
+                [0.12, legs, 0.0],
+                [-0.12, legs, 0.0],
             ]
         );
     }

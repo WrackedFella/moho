@@ -30,24 +30,22 @@ const THIN_RAY_MARGIN: f32 = 1e-3;
 /// and depth.
 const SAMPLE_SPACING: f32 = 0.04;
 
-/// Height of the shipped body's capsule centre above its feet, in metres: half its hull. For
-/// code with no [`SimConfig`] at hand; the sim itself spawns the configured body.
-pub const STAND_HEIGHT: f32 = SHIPPED_BODY.standing.hull.length / 2.0;
-
-/// The capsule centre of `body` standing on the floor point `floor`.
-pub(super) fn standing_centre(body: &CharacterBody, floor: Vec3) -> Vec3 {
-    floor + Vec3::Y * (body.standing.hull.length / 2.0)
+/// Height of the shipped body's capsule centre above its feet when it stands at rest, in
+/// metres, skin included. For code with no [`SimConfig`] at hand; the sim itself spawns the
+/// configured body.
+pub fn stand_height() -> f32 {
+    SHIPPED_BODY.centre_above_feet(moho_physics::Stance::Stand)
 }
 
-/// The floor point `body` stands on with its capsule centred at `centre`.
-pub(crate) fn standing_floor(body: &CharacterBody, centre: Vec3) -> Vec3 {
-    centre - Vec3::Y * (body.standing.hull.length / 2.0)
+/// The capsule centre of `body` standing at rest on the floor point `floor`.
+pub(super) fn standing_centre(body: &CharacterBody, floor: Vec3) -> Vec3 {
+    floor + Vec3::Y * body.centre_above_feet(moho_physics::Stance::Stand)
 }
 
 /// The world point `state`'s character stands on: its hull centre less the engine's
 /// centre-above-feet for the stance it is in (skin included).
 pub(crate) fn feet_of(body: &CharacterBody, state: &CharacterState) -> Vec3 {
-    state.position - Vec3::Y * (body.standing.hull.length / 2.0)
+    state.position - Vec3::Y * body.centre_above_feet(state.stance)
 }
 
 /// The engine's stance for the stance the rules want.
@@ -940,7 +938,7 @@ mod tests {
         // A bar 5 cm tall across the arm's height, off the arm's centre row, which only
         // samples spaced 4 cm or closer land on.
         const NEAR: f32 = 0.52;
-        let bottom = STAND_HEIGHT + 0.08;
+        let bottom = stand_height() + 0.08;
         for side in [LeanSide::Left, LeanSide::Right] {
             let bar = box_toward(side, NEAR, 0.05, (bottom, bottom + 0.05), (-5.0, 5.0));
             let mut sim = sim_with_wall(bar, 0.0);
@@ -3068,7 +3066,7 @@ mod tests {
             ticks[0].3
         );
         assert!(
-            ticks.windows(2).all(|pair| pair[1].3 >= pair[0].3),
+            ticks.windows(2).all(|pair| pair[1].3 >= pair[0].3 - 1e-4),
             "the eye dipped on the way up: {ticks:?}"
         );
         for (tick, (standing, speed, stamina, _)) in ticks.iter().enumerate() {

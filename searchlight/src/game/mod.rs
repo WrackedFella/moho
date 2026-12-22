@@ -64,7 +64,7 @@ use crate::menu_feed::{MenuCamera, MenuFeed};
 use crate::mode::ArenaMode;
 use crate::sim::{
     CarrySheet, Feedback, RoundTrace, SearchlightSim, UseTarget, dummy_at, dummy_hit_volumes_of,
-    standing_floor,
+    feet_of,
 };
 use crate::tag::SurfaceTag;
 use crate::tracer::{Join, streak_head};

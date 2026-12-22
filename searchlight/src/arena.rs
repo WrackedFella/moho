@@ -12,8 +12,9 @@ use searchlight_rules::prelude::*;
 
 use crate::control::ControlAction;
 use crate::menu_feed::MenuCamera;
-use crate::sim::{CAPSULE_RADIUS, STAND_HEIGHT};
+use crate::sim::CAPSULE_RADIUS;
 use crate::tag::SurfaceTag;
+use crate::tuning::SHIPPED_BODY;
 
 /// One nominal tick, enough for a step to index freshly added colliders.
 pub(crate) const SETTLE_DT: f32 = 1.0 / 60.0;
@@ -322,7 +323,7 @@ const NAV_CLEARANCE: f32 = 0.1;
 pub fn nav_profile() -> AgentProfile {
     AgentProfile {
         radius: CAPSULE_RADIUS + NAV_CLEARANCE,
-        height: 2.0 * STAND_HEIGHT,
+        height: SHIPPED_BODY.standing.hull.length,
         max_climb: 0.5,
         max_slope: std::f32::consts::FRAC_PI_4,
     }

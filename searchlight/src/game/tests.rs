@@ -7519,7 +7519,7 @@ fn camera_eye(renderer: &HeldRenderer) -> Vec3 {
 /// with no pin under the camera.
 fn unpinned_root(game: &SearchlightGame, renderer: &HeldRenderer) -> Affine3A {
     let forward = camera_forward(renderer);
-    let feet = standing_floor(game.sim().character_body(), game.sim().player().position);
+    let feet = feet_of(game.sim().character_body(), &game.sim().player());
     Affine3A::from_rotation_translation(Quat::from_rotation_y(forward.x.atan2(forward.z)), feet)
 }
 
@@ -8943,7 +8943,7 @@ fn press_and_wait(
 ) {
     for tick in 0..ticks {
         let command = if tick == 0 {
-            press.clone()
+            *press
         } else {
             SearchlightCommand::default()
         };
@@ -9003,7 +9003,7 @@ fn the_drawn_feet_stay_on_the_floor_between_ticks_through_a_stance_change() {
     for (leg, press, ticks) in [("crouch", &crouch, 30), ("prone", &prone, 70)] {
         for tick in 0..ticks {
             let command = if tick == 0 {
-                press.clone()
+                *press
             } else {
                 SearchlightCommand::default()
             };
