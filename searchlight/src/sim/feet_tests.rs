@@ -228,3 +228,153 @@ fn a_dead_enemys_body_is_drawn_on_the_floor() {
         body.point.y
     );
 }
+
+/// The height of the raised floor of the tests below, in metres.
+const RAISED: f32 = 2.0;
+
+/// A floor whose top is at [`RAISED`].
+fn raised_floor() -> PhysicsWorld {
+    crate::test_support::world_with(&[(
+        Vec3::new(-30.0, 1.0, -30.0),
+        Vec3::new(30.0, RAISED, 30.0),
+    )])
+}
+
+/// A raised plateau over the arena's own floor, for sims started from an arena.
+fn plateau() -> (Vec3, Vec3) {
+    (Vec3::new(-30.0, 0.0, -30.0), Vec3::new(30.0, RAISED, 30.0))
+}
+
+/// A sim whose one enemy stands 1.5 m ahead of the player, both on the plateau.
+fn enemy_on_the_plateau() -> SearchlightSim {
+    let arena = crate::test_support::arena_with(
+        &[plateau()],
+        Vec3::new(0.0, RAISED, 0.0),
+        &[Vec3::new(0.0, RAISED, 1.5)],
+        &[Vec3::new(0.0, RAISED, 10.0)],
+    );
+    SearchlightSim::start(arena, loot_config(Remains::default()))
+}
+
+#[test]
+fn a_spawn_on_a_raised_floor_has_its_eye_at_the_floor_plus_the_authored_height() {
+    let mut sim = SearchlightSim::new(
+        raised_floor(),
+        Vec3::new(0.0, RAISED, 0.0),
+        &[],
+        prone_config(),
+    );
+    hold(&mut sim, &idle(), SETTLE_TICKS);
+    let mut eyes = vec![(moho_physics::Stance::Stand, sim.player_eye().y - RAISED)];
+
+    settled_after(&mut sim, &crouch_press());
+    eyes.push((sim.player().stance, sim.player_eye().y - RAISED));
+    settled_after(&mut sim, &prone_press());
+    eyes.push((sim.player().stance, sim.player_eye().y - RAISED));
+
+    let authored = [
+        (moho_physics::Stance::Stand, 1.63),
+        (moho_physics::Stance::Crouch, 1.05),
+        (moho_physics::Stance::Prone, 0.35),
+    ];
+    for ((stance, eye), (wanted_stance, height)) in eyes.into_iter().zip(authored) {
+        assert_eq!(stance, wanted_stance, "the player never came to rest");
+        assert!(
+            (eye - height).abs() < TOLERANCE,
+            "{stance:?}: the eye is {eye} m over the raised floor, authored {height}"
+        );
+    }
+}
+
+#[test]
+fn an_enemys_lowest_hit_volume_rests_on_a_raised_floor() {
+    let mut sim = enemy_on_the_plateau();
+    hold(&mut sim, &idle(), SETTLE_TICKS);
+    let state = sim.enemy_state(0).expect("the sim has an enemy");
+
+    let volumes = dummy_hit_volumes_of(&sim.body, 0);
+
+    let lowest = volumes
+        .iter()
+        .map(|volume| state.position.y + volume.offset.y - volume.half_extents.y)
+        .fold(f32::INFINITY, f32::min);
+    assert!(
+        (lowest - RAISED).abs() < TOLERANCE,
+        "the enemy's lowest volume is at {lowest} m, the floor is at {RAISED}"
+    );
+}
+
+#[test]
+fn a_dead_enemys_body_on_a_raised_floor_lies_on_it() {
+    let mut sim = enemy_on_the_plateau();
+    hold(&mut sim, &idle(), SETTLE_TICKS);
+    sim.kill_enemy(0);
+    sim.tick(&idle(), DT);
+
+    let body = sim.bodies().get(&0).expect("the enemy left a body");
+
+    assert!(
+        (body.point.y - RAISED).abs() < TOLERANCE,
+        "the body lies at {} m, the floor is at {RAISED}",
+        body.point.y
+    );
+}
+
+/// Ticks `sim` pressing `press` once and then idling for `ticks` ticks in all, and returns the
+/// feet's height over the floor at y = 0 after each.
+fn feet_through(sim: &mut SearchlightSim, press: &SearchlightCommand, ticks: usize) -> Vec<f32> {
+    let mut heights = Vec::new();
+    for tick in 0..ticks {
+        let command = if tick == 0 { *press } else { idle() };
+        sim.tick(&command, DT);
+        heights.push(feet_height(sim));
+    }
+    heights
+}
+
+fn stand_press() -> SearchlightCommand {
+    SearchlightCommand {
+        sprint: true,
+        ..SearchlightCommand::default()
+    }
+}
+
+fn assert_on_the_floor(heights: &[f32], leg: &str) {
+    for (tick, height) in heights.iter().enumerate() {
+        assert!(
+            height.abs() < TOLERANCE,
+            "{leg}, tick {tick}: the feet are {height} m off the floor"
+        );
+    }
+}
+
+#[test]
+fn the_feet_stay_on_the_floor_through_the_stand_up_leg_from_prone() {
+    let mut sim = prone_on(flat_floor());
+
+    let heights = feet_through(
+        &mut sim,
+        &stand_press(),
+        CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS,
+    );
+
+    assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
+    assert_on_the_floor(&heights, "prone to stand");
+}
+
+#[test]
+fn the_feet_stay_on_the_floor_through_crouch_then_prone_then_stand() {
+    let mut sim = settled_for_prone_on(flat_floor());
+    let leg = CROUCH_TICKS + PRONE_TICKS + SETTLE_TICKS;
+
+    let crouching = feet_through(&mut sim, &crouch_press(), leg);
+    assert_eq!(sim.player().stance, moho_physics::Stance::Crouch);
+    let lying = feet_through(&mut sim, &prone_press(), leg);
+    assert_eq!(sim.player().stance, moho_physics::Stance::Prone);
+    let rising = feet_through(&mut sim, &stand_press(), leg);
+    assert_eq!(sim.player().stance, moho_physics::Stance::Stand);
+
+    assert_on_the_floor(&crouching, "stand to crouch");
+    assert_on_the_floor(&lying, "crouch to prone");
+    assert_on_the_floor(&rising, "prone to stand");
+}

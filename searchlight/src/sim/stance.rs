@@ -3066,7 +3066,11 @@ mod tests {
             ticks[0].3
         );
         assert!(
-            ticks.windows(2).all(|pair| pair[1].3 >= pair[0].3 - 1e-4),
+            // Strictly while the eye rises; once standing it rests, within the settle's noise.
+            ticks.windows(2).all(|pair| {
+                let slack = if pair[0].0 { 1e-4 } else { 0.0 };
+                pair[1].3 >= pair[0].3 - slack
+            }),
             "the eye dipped on the way up: {ticks:?}"
         );
         for (tick, (standing, speed, stamina, _)) in ticks.iter().enumerate() {
