@@ -19,13 +19,13 @@ pub fn player_hit_volumes() -> [HitVolume; 6] {
 /// body frame around the capsule centre. Each is tagged `SurfaceTag::Part` for its part.
 ///
 /// The body faces +Z at yaw 0, so its left side is +X. The head sits directly on the torso
-/// and the legs under it, reaching the feet of the hull, so a level ray from the player's eye
+/// and the legs under it, reaching the feet (one skin below the hull), so a level ray from the player's eye
 /// height meets a part rather than passing through a gap at the neck.
 pub fn dummy_hit_volumes(target: u16) -> [HitVolume; 6] {
     dummy_hit_volumes_of(&SHIPPED_BODY, target)
 }
 
-/// [`dummy_hit_volumes`] for a dummy built on `body`, whose legs reach the feet of its hull.
+/// [`dummy_hit_volumes`] for a dummy built on `body`, whose legs reach the feet, one skin below its hull.
 pub(crate) fn dummy_hit_volumes_of(body: &CharacterBody, target: u16) -> [HitVolume; 6] {
     body_volumes(body, |part| SurfaceTag::Part { target, part })
 }
@@ -152,7 +152,7 @@ fn player_world_volumes(leaned: &[HitVolume; 6], lean: Lean, posed: bool) -> Vec
 }
 
 /// The six hit volumes every body shares, in [`BodyPart::ALL`] order, each tagged by `tag_of`
-/// for its part. The legs run from the torso's bottom to the feet of `body`'s hull.
+/// for its part. The legs run from the torso's bottom to `body`'s feet, one skin below its hull.
 pub(super) fn body_volumes(
     body: &CharacterBody,
     tag_of: impl Fn(BodyPart) -> SurfaceTag,

@@ -5,3 +5,7 @@ Section: 7 Arena contract (replace the sentence beginning "`SearchlightSim::new`
 ## wiki/searchlight/architecture.md
 Section: 14 Stance, item 12 (append)
 The part boxes in `sim/hit_volumes.rs` are authored as heights above the feet (torso, head, hip pivot); `body_volumes` subtracts the standing `centre_above_feet` to place them around the hull centre. `sim::stance::feet_of` gives the floor point a character stands on from its state and stance.
+
+## wiki/searchlight/architecture.md
+Line 348 (replace "The leg volumes reach the feet of the configured hull")
+The leg volumes reach the feet of the configured body: one skin below its hull's bottom.
