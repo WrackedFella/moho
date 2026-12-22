@@ -83,15 +83,16 @@ proptest! {
     }
 }
 
-/// The roles a text on a selected row, cell or slot is drawn in: the greyed, empty and caption
-/// roles belong to things that cannot be selected.
-const SELECTABLE_TEXT_ROLES: [PaintRole; 6] = [
+/// The roles a text on a selected row, cell or slot can be drawn in (a caption is drawn over a
+/// selected slot). The greyed, empty, warning and tooltip roles are never on the selection fill.
+const SELECTABLE_TEXT_ROLES: [PaintRole; 7] = [
     PaintRole::Text,
     PaintRole::TextFocused,
     PaintRole::Cell,
     PaintRole::CellFocused,
     PaintRole::Slot,
     PaintRole::SlotFocused,
+    PaintRole::SlotCaption,
 ];
 
 /// The contrast of an opaque text colour over a grey scene under the dim, the panel and the
