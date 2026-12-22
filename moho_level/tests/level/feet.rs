@@ -598,6 +598,49 @@ proptest! {
 }
 
 #[test]
+fn a_sole_tilted_by_3e_3_rad_about_z_with_no_shift_lies_on_the_clip_to_target_line() {
+    let (_dir, model) = load();
+    let feet = feet_for(&model, 0.3);
+    let unplanted = standing(&model);
+    let clip = unplanted.pose(&model);
+    let weight = 0.05_f32;
+    let below = 0.0_f32;
+    let from = origin(&clip, feet.left.sole);
+    let goal = from + Vec3::new(-0.1, 0.02, -0.1);
+    let up = Vec3::new(0.0, 1.0, -0.003_174_588_3);
+    let right = origin(&clip, feet.right.sole) - Vec3::new(0.0, below, 0.0);
+    let planting = planting(
+        &unplanted,
+        feet,
+        Some(target(goal, up)),
+        Some(target(right, Vec3::Y)),
+        weight,
+    );
+
+    let pose = planting.pose(&model);
+
+    let drop = Vec3::new(0.0, weight * below, 0.0);
+    let pelvis = origin(&pose, feet.pelvis);
+    let pelvis_expected = origin(&clip, feet.pelvis) - drop;
+    assert!(
+        pelvis.abs_diff_eq(pelvis_expected, EPSILON),
+        "weight {weight}, offset {below}: pelvis {pelvis} != {pelvis_expected}"
+    );
+    let expected = (from - drop).lerp(goal, weight);
+    let sole = origin(&pose, feet.left.sole);
+    assert!(
+        sole.abs_diff_eq(expected, EPSILON),
+        "weight {weight}: {sole} != {expected}"
+    );
+    let blended = Vec3::Y.lerp(up.normalize(), weight).normalize();
+    let sole_up = up_of(&pose, feet.left.sole);
+    assert!(
+        sole_up.abs_diff_eq(blended, EPSILON),
+        "weight {weight}: sole up {sole_up} != {blended}"
+    );
+}
+
+#[test]
 fn a_sole_turns_toward_a_target_tilted_by_3e_3_rad() {
     let (_dir, model) = load();
     let feet = feet_for(&model, 0.3);
