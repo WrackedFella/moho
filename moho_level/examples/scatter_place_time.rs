@@ -54,11 +54,8 @@ fn main() {
     )
     .expect("write stdout");
 
-    let patch_cells = PATCH_CELLS_PER_SIDE;
-    let in_patch = |cell: &CellCoord| {
-        (-patch_cells / 2..patch_cells / 2).contains(&cell.x)
-            && (-patch_cells / 2..patch_cells / 2).contains(&cell.z)
-    };
+    let span = -PATCH_CELLS_PER_SIDE / 2..PATCH_CELLS_PER_SIDE / 2;
+    let in_patch = |cell: &CellCoord| span.contains(&cell.x) && span.contains(&cell.z);
     let started = Instant::now();
     let placed: Vec<_> = field
         .cells()

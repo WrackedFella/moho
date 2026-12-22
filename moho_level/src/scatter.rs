@@ -501,34 +501,30 @@ fn index_triangle(
     rules: &[usize],
 ) {
     let cell_of = |value: f32| (value / SCATTER_CELL_METRES).floor() as i32;
-    let limit = MAX_COORDINATE;
     let min = corners[0]
         .min(corners[1])
         .min(corners[2])
-        .max(Vec3::splat(-limit));
+        .max(Vec3::splat(-MAX_COORDINATE));
     let max = corners[0]
         .max(corners[1])
         .max(corners[2])
-        .min(Vec3::splat(limit));
-    let last = cell_of(limit) - 1;
+        .min(Vec3::splat(MAX_COORDINATE));
+    let last = cell_of(MAX_COORDINATE) - 1;
     for x in cell_of(min.x)..=cell_of(max.x).min(last) {
         for z in cell_of(min.z)..=cell_of(max.z).min(last) {
             let cell = CellCoord { x, z };
             let Some(polygon) = clip_to_cell(corners, cell) else {
                 continue;
             };
-            let Some((&last, others)) = rules.split_last() else {
-                continue;
-            };
-            let patches = cells.entry(cell).or_default();
-            let patch = |rule, polygon| Patch {
-                rule,
-                surface,
-                triangle,
-                polygon,
-            };
-            patches.extend(others.iter().map(|&rule| patch(rule, polygon.clone())));
-            patches.push(patch(last, polygon));
+            cells
+                .entry(cell)
+                .or_default()
+                .extend(rules.iter().map(|&rule| Patch {
+                    rule,
+                    surface,
+                    triangle,
+                    polygon: polygon.clone(),
+                }));
         }
     }
 }
