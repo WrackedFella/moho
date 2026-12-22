@@ -4299,6 +4299,32 @@ mod tests {
     }
 
     #[test]
+    fn the_fifty_start_inside_the_walls_tumbling_in_every_orientation() {
+        let (world, ids) = PhysicsWorld::loose_arena(50);
+
+        let mut turned = 0;
+        for &id in &ids {
+            let state = read(&world, id);
+            assert!(
+                state.position.x.abs() < 2.0 && state.position.z.abs() < 2.0,
+                "object {} starts outside the walls at {}",
+                id.get(),
+                state.position
+            );
+            let spin = state.angular_velocity;
+            assert!(
+                spin.abs().max_element() <= 3.0 + 1e-4,
+                "object {} spins at {spin}, beyond 3 rad/s per axis",
+                id.get()
+            );
+            if state.rotation.angle_between(Quat::IDENTITY) > 0.5 {
+                turned += 1;
+            }
+        }
+        assert!(turned >= 25, "only {turned} of the fifty start turned");
+    }
+
+    #[test]
     fn fifty_objects_all_sleep_with_no_active_body() {
         let (mut world, ids) = PhysicsWorld::loose_arena(50);
         assert_eq!(ids.len(), 50, "the arena holds fifty objects");
