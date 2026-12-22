@@ -1097,3 +1097,115 @@ fn a_triangle_at_eight_thousand_metres_still_places() {
     assert!(field.cells().count() > 0);
     assert!(count(&field.place_all()) > 0);
 }
+
+/// One triangle inside cell (0, 0) with area 7 m².
+fn small_triangle() -> WorldMesh {
+    mesh_of(
+        vec![[1.0, 0.0, 1.0], [8.0, 0.0, 1.0], [1.0, 0.0, 3.0]],
+        vec![0, 2, 1],
+    )
+}
+
+#[test]
+fn an_expected_count_above_one_rounds_to_floor_or_floor_plus_one() {
+    let triangle = small_triangle();
+    let rules = meadow(0.5);
+    let seeds = 400_u64;
+
+    let counts: Vec<usize> = (0..seeds)
+        .map(|seed| {
+            let surfaces = vec![ScatterSurface {
+                key: 1,
+                mesh: &triangle,
+                material: "grass",
+            }];
+            count(&ScatterField::new(surfaces, rules.iter(), seed, 1.0).place_all())
+        })
+        .collect();
+
+    assert_eq!(counts.iter().min(), Some(&3));
+    assert_eq!(counts.iter().max(), Some(&4));
+    let mean = counts.iter().sum::<usize>() as f32 / seeds as f32;
+    assert!((mean - 3.5).abs() < 0.15, "mean count {mean}, expected 3.5");
+}
+
+#[test]
+fn a_fixed_field_places_these_exact_pieces() {
+    let triangle = small_triangle();
+    let rules = meadow(0.5);
+    let surfaces = vec![ScatterSurface {
+        key: 1,
+        mesh: &triangle,
+        material: "grass",
+    }];
+
+    let placed = instances(&ScatterField::new(surfaces, rules.iter(), 42, 1.0).place_all());
+
+    let got: Vec<[f32; 4]> = placed
+        .iter()
+        .map(|p| [p.position.x, p.position.z, p.yaw, p.rank])
+        .collect();
+    let golden = [
+        [1.507_865_2, 2.107_476_5, 5.318_331_2, 0.792_164_6],
+        [1.880_942_6, 1.786_247, 6.078_898, 0.461_671_95],
+        [2.116_641, 1.939_999_6, 0.815_878_9, 0.337_791_68],
+        [3.301_498_7, 1.565_679_6, 2.053_850_2, 0.049_699_068],
+    ];
+    assert_eq!(got.len(), golden.len());
+    for (piece, expected) in got.iter().zip(golden) {
+        for (value, want) in piece.iter().zip(expected) {
+            assert!(
+                (value - want).abs() < 1e-4,
+                "{got:?} differs from {golden:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn points_in_a_multi_fan_polygon_follow_the_fan_areas() {
+    let wedge = mesh_of(
+        vec![[0.0, 0.0, 0.0], [32.0, 0.0, 0.0], [0.0, 0.0, 8.0]],
+        vec![0, 2, 1],
+    );
+    let rules = meadow(20.0);
+    let surfaces = vec![ScatterSurface {
+        key: 1,
+        mesh: &wedge,
+        material: "grass",
+    }];
+    let field = ScatterField::new(surfaces, rules.iter(), 1, 1.0);
+
+    let placed = instances(&field.place_cell(CellCoord { x: 0, z: 0 }));
+
+    let expected = 96.0 * 20.0;
+    assert!(
+        (placed.len() as f32 - expected).abs() <= expected * 0.05,
+        "placed {}, expected {expected}",
+        placed.len()
+    );
+    for piece in &placed {
+        let p = piece.position;
+        assert!(
+            (0.0..=16.0).contains(&p.x) && p.z >= 0.0 && p.z <= 8.0 - p.x / 4.0 + 1e-3,
+            "piece at {p} lies outside the clipped polygon"
+        );
+    }
+    let west = placed.iter().filter(|p| p.position.x < 8.0).count();
+    let share = west as f32 / placed.len() as f32;
+    assert!(
+        (share - 56.0 / 96.0).abs() < 0.04,
+        "west half holds {share} of the pieces, expected {}",
+        56.0 / 96.0
+    );
+    let low = placed
+        .iter()
+        .filter(|p| p.position.z < p.position.x / 4.0)
+        .count();
+    let low_share = low as f32 / placed.len() as f32;
+    assert!(
+        (low_share - 32.0 / 96.0).abs() < 0.04,
+        "lower fan holds {low_share} of the pieces, expected {}",
+        32.0 / 96.0
+    );
+}
