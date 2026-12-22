@@ -1,6 +1,6 @@
 # 0048 — Scatter is placed by the engine from rules the game supplies: cosmetic at run time, gameplay pieces baked into the level
 
-**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame
+**Status:** Accepted (Justin, 2026-12-21; ENG-F52 [#962](https://github.com/WrackedFella/moho/issues/962) and ENG-F53 [#963](https://github.com/WrackedFella/moho/issues/963)); extends [0012](0012-engine-crate-map-for-m2.md) and [0024](0024-models-are-gltf-data-placed-by-node.md); amends [0025](0025-world-meshes-are-placed-per-frame.md): scatter and baked pieces are retained, not placed per frame. Amended 2026-12-21 (Justin): changes to baked pieces in play are scoped to the loaded area
 
 ## Context
 
@@ -68,3 +68,9 @@ ADR-0025 rejects retained instances, which does not fit tens of thousands of sta
   budget measured on the i5-7500 (ENG-F48-06 #781 measures fifty).
 - If the floor misses the budget, the answer is a cheaper far representation or GPU culling,
   not a lower default density.
+- *Amended 2026-12-21:* changes to baked gameplay pieces in play (moved props, and any later marks
+  on soft pieces) are sim state of the loaded area. A save taken in the area holds them
+  ([0040](0040-a-loaded-save-plays-on-as-if-never-saved.md), unchanged). The engine never carries
+  them across an unload, and loading an area starts from its bake. A line that wants them kept
+  stores their records in its own root
+  ([ENG-F52-10, #1476](https://github.com/WrackedFella/moho/issues/1476)).
