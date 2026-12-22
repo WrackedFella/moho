@@ -37,9 +37,14 @@ fn settled(config: SimConfig) -> SearchlightSim {
 }
 
 fn full_auto_config() -> SimConfig {
+    full_auto_with(30)
+}
+
+/// A full-auto rifle holding `rounds`.
+fn full_auto_with(rounds: u32) -> SimConfig {
     let rifle = ItemId::new("test_rifle");
     let mut config = with_carry(
-        test_config(rifle_with(30).with_item(rifle.clone()), vec![]),
+        test_config(rifle_with(rounds).with_item(rifle.clone()), vec![]),
         LOWER_TICKS,
         RAISE_TICKS,
     );
@@ -516,6 +521,37 @@ fn an_empty_rifle_pulled_at_low_ready_clicks_dry_once_on_the_raise_tick() {
 
     assert_eq!(dry_ticks(&shown.feedback), [3]);
     assert_eq!(fired_on(&shown.feedback), Vec::<usize>::new());
+}
+
+#[test]
+fn a_held_empty_full_auto_trigger_after_a_sprint_clicks_dry_whatever_an_earlier_press_did() {
+    let mut fresh = settled(full_auto_with(0));
+    let mut clicked_before = settled(full_auto_with(0));
+    let earlier = observe(&mut clicked_before, &[press(), idle(), idle()]);
+    let script = [
+        vec![sprint(), sprint(), sprint_press()],
+        vec![sprint_held(); 3],
+        vec![jog_held(); 6],
+    ]
+    .concat();
+
+    let from_fresh = observe(&mut fresh, &script);
+    let from_clicked = observe(&mut clicked_before, &script);
+
+    assert_eq!(
+        dry_ticks(&earlier.feedback),
+        [0],
+        "the earlier press clicked dry"
+    );
+    assert_eq!(
+        dry_ticks(&from_fresh.feedback),
+        [9],
+        "the raise ends on tick 9"
+    );
+    assert_eq!(
+        dry_ticks(&from_clicked.feedback),
+        dry_ticks(&from_fresh.feedback)
+    );
 }
 
 #[test]

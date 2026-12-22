@@ -539,14 +539,14 @@ impl SearchlightSim {
         if let Some(slot) = command.switch {
             self.switch_weapon(slot);
         }
-        if carried.may_fire && (command.fire || carried.release_pull) {
+        // Every new press re-arms the dry click, even one the carry holds back.
+        if command.fire {
             self.dry_clicked = false;
-            self.pull_trigger(command.simple);
-        } else if carried.may_fire
-            && command.fire_held
+        }
+        let automatic_repeat = command.fire_held
             && matches!(self.weapon, Weapon::Ready | Weapon::Reloading { .. })
-            && self.handling().fire == FireBehaviour::FullAuto
-        {
+            && self.handling().fire == FireBehaviour::FullAuto;
+        if carried.may_fire && (command.fire || carried.release_pull || automatic_repeat) {
             self.pull_trigger(command.simple);
         }
         if command.reload {

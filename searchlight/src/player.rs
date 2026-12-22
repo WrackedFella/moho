@@ -1,14 +1,24 @@
 //! Loads the player's attribute sheet from the content roots.
 
-use moho_core::content::{ContentError, ContentRoots, load_id};
+use moho_core::content::{ContentError, ContentRoots, load_id, refuse_unknown_ids};
 use searchlight_rules::prelude::*;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 /// The id of the player's sheet in `player.toml`.
 pub const PLAYER_ID: &str = "player";
 
 /// The id of the rifle carry's table in `player.toml`.
 pub const CARRY_ID: &str = "carry";
+
+/// The file `player.toml`, which holds these tables and no others.
+const KIND: &str = "player";
+
+/// Loads table `id` of `player.toml`, refusing first any table the file may not hold.
+fn load_table<T: DeserializeOwned>(roots: &ContentRoots, id: &str) -> Result<T, ContentError> {
+    refuse_unknown_ids(roots, KIND, &[PLAYER_ID, CARRY_ID])?;
+    load_id(roots, KIND, id)
+}
 
 /// The `carry` table as the file spells it.
 #[derive(Clone, Deserialize)]
@@ -22,9 +32,10 @@ struct CarryTable {
 ///
 /// # Errors
 ///
-/// A [`ContentError`] naming the file and id when the table is missing or malformed.
+/// A [`ContentError`] naming the file and id when the table is missing or malformed, or when
+/// the file holds a table other than `player` and `carry`.
 pub fn load(roots: &ContentRoots) -> Result<PlayerDef, ContentError> {
-    load_id(roots, "player", PLAYER_ID)
+    load_table(roots, PLAYER_ID)
 }
 
 /// Loads the `carry` table of `player.toml` through `roots`.
@@ -32,12 +43,13 @@ pub fn load(roots: &ContentRoots) -> Result<PlayerDef, ContentError> {
 /// # Errors
 ///
 /// A [`ContentError`] naming the file and `carry` when the table is missing or malformed: an
-/// unknown key is refused naming it, and a missing key names it too.
+/// unknown key is refused naming it, a missing key names it too, and so does a table other
+/// than `player` and `carry`.
 pub fn load_carry(roots: &ContentRoots) -> Result<CarryTuning, ContentError> {
     let CarryTable {
         lower_ticks,
         raise_ticks,
-    } = load_id(roots, "player", CARRY_ID)?;
+    } = load_table(roots, CARRY_ID)?;
     Ok(CarryTuning {
         lower_ticks,
         raise_ticks,
@@ -262,6 +274,31 @@ strength = 8.0
             matches!(carry, ContentError::Invalid { ref id, .. } if id == CARRY_ID),
             "{carry:?}"
         );
+    }
+
+    #[test]
+    fn a_mod_table_misspelt_as_cary_is_refused_naming_the_mod_file_and_the_table() {
+        let (_base, roots) = roots_with(Some(&format!("{SHEET}{CARRY}")));
+        let mods = tempfile::tempdir().unwrap();
+        let folder = mods.path().join("m");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(
+            folder.join("player.toml"),
+            "[cary]\nlower_ticks = 0\nraise_ticks = 0\n",
+        )
+        .unwrap();
+        let roots = roots.with_mods(mods.path(), &["m".to_owned()]).unwrap();
+
+        for error in [
+            load(&roots).expect_err("the player load refuses the unknown table"),
+            load_carry(&roots).expect_err("the carry load refuses the unknown table"),
+        ] {
+            let ContentError::Invalid { file, id, .. } = &error else {
+                panic!("expected Invalid, got {error:?}");
+            };
+            assert_eq!(file, &folder.join("player.toml"));
+            assert_eq!(id, "cary");
+        }
     }
 
     #[test]
