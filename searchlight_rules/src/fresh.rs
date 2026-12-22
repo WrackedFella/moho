@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use crate::firearm::{Firearm, FirearmError};
 use crate::inventory::{AmmoBox, Item};
-use crate::item::{ItemDef, ItemId, ItemKind, MagazineWell};
+use crate::item::{ItemDef, ItemId, ItemKind, MagazineSpec, MagazineWell};
 use crate::magazine::Magazine;
 
 /// Why a fresh item of an id could not be made.
@@ -38,6 +38,23 @@ pub enum FreshItemError {
     },
 }
 
+/// The magazine item of the well `well` among `items` (id and definition pairs, in any order)
+/// with the lowest id, and its spec: the one a new weapon of that well arrives with.
+#[must_use]
+pub fn magazine_for_well<'a>(
+    items: impl IntoIterator<Item = (&'a str, &'a ItemDef)>,
+    well: &MagazineWell,
+) -> Option<(ItemId, &'a MagazineSpec)> {
+    items
+        .into_iter()
+        .filter_map(|(id, def)| match &def.kind {
+            ItemKind::Magazine(spec) if spec.well == *well => Some((id, spec)),
+            _ => None,
+        })
+        .min_by_key(|(id, _)| *id)
+        .map(|(id, spec)| (ItemId::new(id), spec))
+}
+
 /// A new item of the id `id`, defined by `items`: an empty magazine, a full ammo box, a rig, an
 /// empty weapon (its magazine seated, nothing chambered), or a plain item for a backpack or
 /// anything else.
@@ -59,22 +76,19 @@ pub fn fresh_item(id: &ItemId, items: &BTreeMap<ItemId, ItemDef>) -> Result<Item
         )),
         ItemKind::Rig(_) => Ok(Item::Rig(id.clone())),
         ItemKind::Weapon(weapon) => {
-            let (magazine, spec) = items
-                .iter()
-                .find_map(|(item, def)| match &def.kind {
-                    ItemKind::Magazine(spec) if spec.well == weapon.well => Some((item, spec)),
-                    _ => None,
-                })
-                .ok_or_else(|| FreshItemError::NoMagazineForWell {
+            let (magazine, spec) = magazine_for_well(
+                items.iter().map(|(item, def)| (item.as_str(), def)),
+                &weapon.well,
+            )
+            .ok_or_else(|| FreshItemError::NoMagazineForWell {
+                weapon: id.clone(),
+                well: weapon.well.clone(),
+            })?;
+            let firearm = Firearm::loaded(weapon.well.clone(), Magazine::empty(magazine, spec))
+                .map_err(|source| FreshItemError::Firearm {
                     weapon: id.clone(),
-                    well: weapon.well.clone(),
+                    source,
                 })?;
-            let firearm =
-                Firearm::loaded(weapon.well.clone(), Magazine::empty(magazine.clone(), spec))
-                    .map_err(|source| FreshItemError::Firearm {
-                        weapon: id.clone(),
-                        source,
-                    })?;
             Ok(Item::Weapon(firearm.with_item(id.clone())))
         }
         ItemKind::Backpack(_) | ItemKind::Plain => Ok(Item::Other(id.clone())),
@@ -247,6 +261,28 @@ mod tests {
         };
         assert_eq!(gun.magazine().unwrap().item(), &id("mag_smg_a"));
         assert_eq!(gun.magazine().unwrap().capacity(), 20);
+    }
+
+    #[test]
+    fn the_magazine_for_a_well_is_the_lowest_id_of_that_well_whatever_the_order() {
+        let late = magazine("smg", "9x19", 40);
+        let early = magazine("smg", "9x19", 20);
+        let other = magazine("rifle", "5.56", 30);
+        let plain = weapon("long_gun", "smg");
+        let items = [
+            ("mag_a_rifle", &other),
+            ("smg", &plain),
+            ("mag_smg_b", &late),
+            ("mag_smg_a", &early),
+        ];
+
+        let found = magazine_for_well(items, &MagazineWell::new("smg"));
+        let none = magazine_for_well(items, &MagazineWell::new("plasma"));
+
+        let (item, spec) = found.expect("an smg magazine is defined");
+        assert_eq!(item, id("mag_smg_a"));
+        assert_eq!(spec.capacity, 20);
+        assert!(none.is_none());
     }
 
     #[test]

@@ -197,12 +197,16 @@ pub fn check_enemy_launch(
 }
 
 /// A weapon a level's controls give, with the magazine item it arrives with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct GivenWeapon {
     /// The weapon item.
     pub weapon: ItemId,
+    /// The weapon's definition.
+    pub def: FirearmDef,
     /// The lowest-id magazine item of the weapon's well.
     pub magazine: ItemId,
+    /// The caliber that magazine takes.
+    pub caliber: Caliber,
 }
 
 /// Checks every round `rounds` that a level's controls give against the player's weapons and
@@ -235,17 +239,8 @@ fn launch_failure(
         let ItemKind::Round(spec) = &items.require(round.as_str())?.kind else {
             continue;
         };
-        for gift in given {
-            let ItemKind::Magazine(magazine) = &items.require(gift.magazine.as_str())?.kind else {
-                continue;
-            };
-            if magazine.caliber != spec.caliber {
-                continue;
-            }
-            let ItemKind::Weapon(weapon) = &items.require(gift.weapon.as_str())?.kind else {
-                continue;
-            };
-            if let Err(source) = check_launch(&gift.weapon, weapon, round, stats) {
+        for gift in given.iter().filter(|gift| gift.caliber == spec.caliber) {
+            if let Err(source) = check_launch(&gift.weapon, &gift.def, round, stats) {
                 return Ok(Some((round.clone(), source)));
             }
         }
@@ -334,18 +329,12 @@ impl Catalogue {
             let Some(ItemKind::Weapon(weapon)) = defined.get(id).map(|def| &def.kind) else {
                 continue;
             };
-            let (magazine, spec) = self
-                .items
-                .iter()
-                .find_map(|(magazine, def)| match &def.kind {
-                    ItemKind::Magazine(spec) if spec.well == weapon.well => {
-                        Some((ItemId::new(magazine), spec))
+            let (magazine, spec) =
+                magazine_for_well(self.items.iter(), &weapon.well).ok_or_else(|| {
+                    KitLoadError::GivenWeaponWithoutMagazine {
+                        weapon: id.clone(),
+                        well: weapon.well.clone(),
                     }
-                    _ => None,
-                })
-                .ok_or_else(|| KitLoadError::GivenWeaponWithoutMagazine {
-                    weapon: id.clone(),
-                    well: weapon.well.clone(),
                 })?;
             let has_round = self.items.iter().any(
                 |(_, def)| matches!(&def.kind, ItemKind::Round(round) if round.caliber == spec.caliber),
@@ -359,7 +348,9 @@ impl Catalogue {
             }
             weapons.push(GivenWeapon {
                 weapon: id.clone(),
+                def: weapon.clone(),
                 magazine,
+                caliber: spec.caliber.clone(),
             });
         }
         Ok(weapons)
