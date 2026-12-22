@@ -35,6 +35,11 @@ const MIN_POLYGON_AREA: f64 = 1e-6;
 /// ground footprint is a sliver and clipping them on the XZ plane degenerates.
 const STEEPEST_DEGREES: f64 = 1.0;
 
+/// The largest surface area (m²) a patch can have: a cell's square tilted to the steepest
+/// placeable slope (`1 / sin(1°)`).
+const MAX_PATCH_AREA: f64 =
+    (SCATTER_CELL_METRES * SCATTER_CELL_METRES) as f64 / 0.017_452_406_437_283_51;
+
 /// What a scatter piece does to the sim; only `None` is placed at run time.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -381,7 +386,9 @@ impl ScatterField {
     fn place_patch(&self, cell: CellCoord, patch: &Patch, out: &mut Vec<ScatterInstance>) {
         let rule = &self.rules[patch.rule];
         let fans = Fans::of(&patch.polygon);
-        let expected = fans.total * f64::from(rule.density) * self.scale;
+        // A clipped polygon lies in one cell, so a larger area is a degenerate polygon; the
+        // cap keeps its pieces finite.
+        let expected = fans.total.min(MAX_PATCH_AREA) * f64::from(rule.density) * self.scale;
         let key = [
             rule.id_hash,
             u64::from(patch.surface),
@@ -482,9 +489,8 @@ fn is_placeable(corners: &[Vec3; 3]) -> bool {
     let [a, b, c] = corners.map(Vec3::as_dvec3);
     let normal = (b - a).cross(c - a);
     let length = normal.length();
-    length > 0.0
-        && length.is_finite()
-        && normal.y.abs() / length >= STEEPEST_DEGREES.to_radians().sin()
+    // A zero-length normal divides to NaN, which fails the comparison.
+    length.is_finite() && normal.y.abs() / length >= STEEPEST_DEGREES.to_radians().sin()
 }
 
 /// Clips the triangle to every cell it may overlap and records the non-empty pieces for

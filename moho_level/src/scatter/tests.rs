@@ -1400,3 +1400,39 @@ fn two_none_rules_on_one_material_each_place_pieces() {
         assert!(!set.instances.is_empty(), "{id} places pieces");
     }
 }
+
+fn flat_triangle_at(x: f32, z: f32) -> [Vec3; 3] {
+    [
+        Vec3::new(x, 0.0, z),
+        Vec3::new(x + 10.0, 0.0, z),
+        Vec3::new(x, 0.0, z + 10.0),
+    ]
+}
+
+#[test]
+fn a_triangle_beyond_the_coordinate_limit_on_any_one_side_is_not_placeable() {
+    let beyond = [
+        ("east", flat_triangle_at(9000.0, 0.0)),
+        ("west", flat_triangle_at(-9010.0, 0.0)),
+        ("north", flat_triangle_at(0.0, 9000.0)),
+        ("south", flat_triangle_at(0.0, -9010.0)),
+    ];
+
+    for (side, corners) in beyond {
+        assert!(!is_placeable(&corners), "{side} of the limit was placeable");
+    }
+}
+
+#[test]
+fn a_triangle_touching_the_coordinate_limit_is_placeable() {
+    let touching = [
+        ("east", flat_triangle_at(MAX_COORDINATE, 0.0)),
+        ("west", flat_triangle_at(-MAX_COORDINATE - 10.0, 0.0)),
+        ("north", flat_triangle_at(0.0, MAX_COORDINATE)),
+        ("south", flat_triangle_at(0.0, -MAX_COORDINATE - 10.0)),
+    ];
+
+    for (side, corners) in touching {
+        assert!(is_placeable(&corners), "{side} limit contact was refused");
+    }
+}
