@@ -1209,3 +1209,130 @@ fn points_in_a_multi_fan_polygon_follow_the_fan_areas() {
         32.0 / 96.0
     );
 }
+
+#[test]
+fn fan_points_stay_inside_the_triangle_they_fan_from() {
+    let polygon = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 4.0),
+    ];
+    let fans = Fans::of(&polygon);
+
+    for key in 0..2_000 {
+        let p = fans.point(&polygon, &mut Stream::new(key));
+
+        assert!(
+            p.x >= 0.0 && p.z >= 0.0 && p.x + p.z <= 4.0 + 1e-4,
+            "point {p} lies outside the triangle (key {key})"
+        );
+    }
+}
+
+#[test]
+fn fan_point_follows_the_documented_draw_order() {
+    let polygon = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 4.0),
+    ];
+    let fans = Fans::of(&polygon);
+    let mut draws = Stream::new(11);
+    let _choice = draws.next_f32();
+    let root = draws.next_f32().sqrt();
+    let along = draws.next_f32();
+
+    let p = fans.point(&polygon, &mut Stream::new(11));
+
+    let expected = polygon[1] * (root * (1.0 - along)) + polygon[2] * (root * along);
+    assert!(
+        (p - expected).length() < 1e-4,
+        "got {p}, expected {expected}"
+    );
+}
+
+#[test]
+fn fan_choice_at_an_exact_area_boundary_takes_the_next_triangle() {
+    let polygon = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 1.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    let draw = f64::from(Stream::new(5).next_f32());
+    let fans = Fans {
+        areas: vec![draw, 1.0 - draw],
+        total: 1.0,
+    };
+
+    let p = fans.point(&polygon, &mut Stream::new(5));
+
+    assert!(p.z > p.x, "point {p} came from the first fan triangle");
+}
+
+#[test]
+fn fan_choice_past_the_summed_areas_takes_the_last_triangle() {
+    let polygon = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 1.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    let fans = Fans {
+        areas: vec![1.0, 1.0],
+        total: 3.0,
+    };
+    let key = (0..10_000_u64)
+        .find(|&key| Stream::new(key).next_f32() > 0.9)
+        .expect("some key draws above 0.9");
+
+    let p = fans.point(&polygon, &mut Stream::new(key));
+
+    assert!(
+        p.z > p.x,
+        "point {p} did not come from the last fan triangle"
+    );
+}
+
+#[test]
+fn rounding_up_needs_the_draw_strictly_below_the_fraction() {
+    let seed = 3;
+    let polygon = vec![
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ];
+    let cell = CellCoord { x: 0, z: 0 };
+    let id_hash = fnv1a("meadow");
+    let key = [id_hash, 1, 0, 0, 0]
+        .into_iter()
+        .fold(mix64(seed), fold_key);
+    let draw = Stream::new(key).next_f32();
+    let field = ScatterField {
+        seed,
+        scale: 1.0,
+        rules: vec![ActiveRule {
+            id: "meadow".to_owned(),
+            id_hash,
+            material: "grass".to_owned(),
+            density: draw * 2.0,
+        }],
+        skipped: Vec::new(),
+        cells: BTreeMap::new(),
+        skipped_triangles: 0,
+    };
+    let patch = Patch {
+        rule: 0,
+        surface: 1,
+        triangle: 0,
+        polygon,
+    };
+    let mut placed = Vec::new();
+
+    field.place_patch(cell, &patch, &mut placed);
+
+    assert!(
+        placed.is_empty(),
+        "an expected count equal to the draw must round down"
+    );
+}
