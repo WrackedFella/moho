@@ -25,8 +25,9 @@ pub enum KitLoadError {
         #[source]
         source: KitError,
     },
-    /// A round the level's controls give does not launch from the player's weapons.
-    #[error("round \"{round}\" given by the level's controls: {source}")]
+    /// A round the player can hold, or one the level's controls give, does not launch from the
+    /// player's weapons or from a weapon the level's controls give.
+    #[error("round \"{round}\" with the level's given items: {source}")]
     Given {
         /// The given round.
         round: ItemId,
@@ -209,9 +210,9 @@ pub struct GivenWeapon {
     pub caliber: Caliber,
 }
 
-/// Checks every round `rounds` that a level's controls give against the player's weapons and
-/// against the weapons `weapons` that they give, as [`check_enemy_launch`] does for an enemy
-/// kit's.
+/// Checks every round of `rounds` (the rounds the player can come to hold, the level's among
+/// them) against the player's weapons and against the weapons `weapons` that the level gives, as
+/// [`check_enemy_launch`] does for an enemy kit's.
 ///
 /// # Errors
 ///
