@@ -598,7 +598,7 @@ proptest! {
 }
 
 #[test]
-fn a_sole_tilted_by_3e_3_rad_about_z_with_no_shift_lies_on_the_clip_to_target_line() {
+fn a_sole_tilted_by_3e_3_rad_about_x_with_no_shift_lies_on_the_clip_to_target_line() {
     let (_dir, model) = load();
     let feet = feet_for(&model, 0.3);
     let unplanted = standing(&model);
