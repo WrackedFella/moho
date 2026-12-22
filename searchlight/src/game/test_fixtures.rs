@@ -437,7 +437,8 @@ pub(super) fn game_reading_with(
     game
 }
 
-/// Ticks `game` through one whole magazine check, so the next one can start, and draws the frame that sees it.
+/// Ticks `game` through one whole magazine check, so the next can start, and draws the frame
+/// that sees it.
 pub(super) fn check_the_magazine(game: &mut SearchlightGame, clock: &mut GameClock) {
     let check = SearchlightCommand {
         check: true,
