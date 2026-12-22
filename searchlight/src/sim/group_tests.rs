@@ -662,7 +662,7 @@ fn a_group_stands_its_first_member_on_the_marker_then_the_axis_points_then_the_d
     let offsets: Vec<Vec2> = (0..9)
         .map(|member| {
             let at = position_of(&sim, member);
-            assert!((at.y - STAND_HEIGHT).abs() < 1e-3, "{at:?}");
+            assert!((at.y - stand_height()).abs() < 1e-3, "{at:?}");
             Vec2::new(at.x - GROUP_MARKER.x, at.z - GROUP_MARKER.z)
         })
         .collect();

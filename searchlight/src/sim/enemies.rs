@@ -11,7 +11,7 @@ use searchlight_rules::prelude::*;
 use super::enemy_bodies::dying_animator;
 use super::rounds::{aim_basis, heard_shot, next_signed};
 use super::spawn::{nearest_waypoint, path_reaches, target_number};
-use super::stance::{standing_centre, standing_floor};
+use super::stance::{feet_of, standing_centre};
 use super::{DeadBody, Feedback, PLAYER_SLOT, SearchlightSim, body_volumes};
 use crate::brain::{Brain, Percept, notices};
 use crate::cover::{self, Threat};
@@ -318,7 +318,7 @@ impl SearchlightSim {
                 self.bodies.insert(
                     number,
                     DeadBody {
-                        point: standing_floor(&self.body, state.position),
+                        point: feet_of(&self.body, &state),
                         yaw: state.yaw,
                         animator: dying,
                         remains: self.origin.1.remains_for(grade).clone(),
