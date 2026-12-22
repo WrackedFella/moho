@@ -227,7 +227,7 @@ mod tests {
     use glam::{Vec2, Vec3};
 
     use super::*;
-    use crate::sim::STAND_HEIGHT;
+    use crate::sim::stand_height;
     use crate::test_support::{
         DT, WaveScore, arena_with, arena_with_controls, mag, rifle_from, test_config,
     };
@@ -318,7 +318,7 @@ mod tests {
         assert!(
             (state.position.x - marker.x).abs() < 1e-3
                 && (state.position.z - marker.z).abs() < 1e-3
-                && (state.position.y - STAND_HEIGHT).abs() < 1e-3,
+                && (state.position.y - stand_height()).abs() < 1e-3,
             "enemy {index} at {:?}, marker {marker:?}",
             state.position
         );
@@ -335,7 +335,8 @@ mod tests {
             .unwrap_or_else(|| panic!("enemy {index} is not in the world"));
         let apart = Vec2::new(state.position.x - marker.x, state.position.z - marker.z).length();
         assert!(
-            (apart - FORMATION_RING).abs() < 1e-3 && (state.position.y - STAND_HEIGHT).abs() < 1e-3,
+            (apart - FORMATION_RING).abs() < 1e-3
+                && (state.position.y - stand_height()).abs() < 1e-3,
             "enemy {index} at {:?}, {apart} m from marker {marker:?}",
             state.position
         );
