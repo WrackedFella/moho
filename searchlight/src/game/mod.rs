@@ -86,6 +86,8 @@ mod low_ready_key_tests;
 #[cfg(test)]
 mod read_checks;
 #[cfg(test)]
+mod shipped_arena_tests;
+#[cfg(test)]
 mod staging_tests;
 #[cfg(test)]
 mod test_fixtures;

@@ -158,8 +158,8 @@ pub fn shipped_with_enemy(
 /// # Errors
 ///
 /// As [`shipped_with_enemy`]; [`KitLoadError::Content`] naming a give the catalogue lacks;
-/// [`KitLoadError::Given`] naming a round, from the kits, a grade or the gives, that the player's
-/// barrel or a given weapon's launches too slowly or at a speed that is not finite;
+/// [`KitLoadError::Given`] naming a given round the player's barrel or a given weapon's launches
+/// too slowly or at a speed that is not finite;
 /// [`KitLoadError::GivenWeaponWithoutMagazine`] and [`KitLoadError::GivenWeaponWithoutRound`]
 /// naming a given weapon that has no magazine item of its well, or whose magazine's caliber has
 /// no round item.
@@ -216,15 +216,15 @@ fn assemble(
             _ => None,
         })
         .collect();
-    // A given weapon takes every round the player can come to hold, not only the level's.
-    let mut held_rounds = catalogue.kit.rounds.clone();
-    if let Some((_, rounds)) = &enemy {
-        held_rounds.extend(rounds.clone());
-    }
-    for (_, rounds) in graded.values() {
-        held_rounds.extend(rounds.clone());
-    }
-    held_rounds.extend(given_rounds.clone());
+    // Every round the player can come to hold (the kit's, the enemy's, each grade's and the
+    // level's gifts) must launch from each given weapon's barrel.
+    let held_rounds: BTreeMap<ItemId, RoundStats> = items
+        .iter()
+        .filter_map(|(id, def)| match &def.kind {
+            ItemKind::Round(spec) => Some((id.clone(), spec.stats())),
+            _ => None,
+        })
+        .collect();
     crate::kit::check_given_launch(&catalogue, &held_rounds, &given_weapons)?;
     let weapons = items
         .iter()
