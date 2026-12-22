@@ -70,11 +70,12 @@ const NEAR_OPPOSITE: f32 = -0.999_999_76;
 ///
 /// [`Quat::from_rotation_arc`] returns the identity when the two dot to more than
 /// `1 - 2 * f32::EPSILON`, snapping any turn under about 7e-4 rad. The cross product keeps
-/// that small angle, so only the near-opposite case, where it vanishes, uses glam's.
+/// that small angle. Near opposite, where it vanishes, the turn is a half turn about an axis
+/// square to `from`: that axis as `xyz` with `w = 0`, so no trigonometry.
 pub(crate) fn rotation_arc(from: Vec3, to: Vec3) -> Quat {
     let dot = from.dot(to);
     if dot < NEAR_OPPOSITE {
-        return Quat::from_rotation_arc(from, to);
+        return Quat::from_vec4(from.any_orthonormal_vector().extend(0.0));
     }
     Quat::from_vec4(from.cross(to).extend(1.0 + dot)).normalize()
 }
@@ -210,6 +211,21 @@ mod tests {
 
         assert!((turn.angle_between(Quat::IDENTITY) - std::f32::consts::PI).abs() < 1e-5);
         assert!((turn * Vec3::Y).abs_diff_eq(Vec3::NEG_Y, 1e-5));
+    }
+
+    #[test]
+    fn rotation_arc_at_exactly_the_opposite_cut_turns_onto_the_target() {
+        let cut = super::NEAR_OPPOSITE;
+        let to = Vec3::new(cut, (1.0 - cut * cut).sqrt(), 0.0);
+        assert_eq!(Vec3::X.dot(to), cut);
+
+        let turn = rotation_arc(Vec3::X, to);
+
+        assert!(
+            (turn * Vec3::X).abs_diff_eq(to, 1e-5),
+            "{:?} != {to}",
+            turn * Vec3::X
+        );
     }
 
     #[test]
